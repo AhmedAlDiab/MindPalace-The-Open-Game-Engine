@@ -1,0 +1,13 @@
+[package]
+name = "mp_render"
+description = "Lazy, lifecycle-safe wgpu surface and frame loop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+log.workspace = true
+mp_core = { path = "../mp_core" }
+pollster.workspace = true
+wgpu.workspace = true

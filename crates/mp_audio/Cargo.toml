@@ -1,0 +1,10 @@
+[package]
+name = "mp_audio"
+description = "Allocation-light mixer shared by AAudio (Android) and cpal (desktop)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+log.workspace = true

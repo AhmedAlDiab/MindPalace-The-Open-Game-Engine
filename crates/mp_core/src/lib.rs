@@ -1,0 +1,20 @@
+//! Deterministic, allocation-free building blocks shared by every MindPalace
+//! crate.
+//!
+//! Nothing in this crate may depend on the platform, the renderer or the
+//! operating system clock. Game simulation is driven by explicit tick counts so
+//! `mp sim` can replay a session exactly.
+
+pub mod color;
+pub mod id;
+pub mod rng;
+pub mod time;
+
+pub use color::Color;
+pub use id::StableId;
+pub use rng::DeterministicRng;
+pub use time::{FIXED_TIMESTEP_SECS, FixedClock, MAX_ACCUMULATED_FRAMES};
+
+/// Re-exported math types so game crates do not need a direct `glam`
+/// dependency (and cannot accidentally pick a different version).
+pub use glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
