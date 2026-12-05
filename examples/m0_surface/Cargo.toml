@@ -1,0 +1,18 @@
+[package]
+name = "m0_surface"
+description = "M0 lifecycle proof: a smoothly cycling clear colour"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+log.workspace = true
+mp_android = { path = "../../crates/mp_android" }
+mp_core = { path = "../../crates/mp_core" }
+mp_platform = { path = "../../crates/mp_platform" }
+mp_render = { path = "../../crates/mp_render" }

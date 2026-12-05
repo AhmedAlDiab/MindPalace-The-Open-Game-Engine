@@ -1,0 +1,57 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/mp_core",
+    "crates/mp_platform",
+    "crates/mp_audio",
+    "crates/mp_render",
+    "crates/mp_android",
+    "examples/m0_surface",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/mindpalace/mindpalace"
+
+[workspace.dependencies]
+bytemuck = { version = "1.25", features = ["derive"] }
+glam = "0.34"
+log = "0.4"
+pollster = "1.0"
+raw-window-handle = "0.6"
+# NOTE: wgpu-sync 31.0.0 declares `lock_api = ">=0.4.6, <0.6.0"` but does not
+# compile against lock_api 0.5 (its RawRwLock API changed). Cargo.lock pins
+# parking_lot 0.12.4 + lock_api 0.4.14. Re-check `cargo check` after any
+# `cargo update`; do not let lock_api 0.5 back in until wgpu-sync is fixed.
+wgpu = { version = "31.0.0", default-features = false, features = [
+    "std",
+    "vulkan",
+    "gles",
+    "wgsl",
+    "dx12",
+] }
+
+# Android-only dependencies (resolved only for Android targets).
+android-activity = { version = "0.6.1", features = ["game-activity"] }
+android_logger = "0.15.1"
+ndk = "0.9.0"
+
+# --- Size is a feature -------------------------------------------------------
+# Global size-optimised release profile. The only crates allowed to trade size
+# for speed are the maths library and the audio mixer.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+overflow-checks = false
+
+[profile.release.package.glam]
+opt-level = 3
+
+[profile.release.package.mp_audio]
+opt-level = 3

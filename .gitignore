@@ -1,0 +1,40 @@
+# Rust build output
+/target/
+**/target/
+
+# Gradle / Android build output
+**/build/
+**/.gradle/
+**/.kotlin/
+**/local.properties
+**/jniLibs/
+
+# Release artifacts and signing material (never commit)
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Logs
+*.log
+
+# OS noise
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editor / IDE noise
+.idea/
+.vscode/
+.opencode/
+*.swp
+*~
+
+# --- public mirror only -----------------------------------------------------
+# Internal design and planning documents are never published.
+ARCHITECTURE_PLAN.md
+*.plan.md
+M*_SUMMARY.md
+history*.json
+.opencode/
+scripts/sync-public.ps1
