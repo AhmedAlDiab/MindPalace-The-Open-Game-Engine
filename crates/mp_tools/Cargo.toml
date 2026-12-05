@@ -1,0 +1,13 @@
+[package]
+name = "mp_tools"
+description = "Host-only PNG readback encoding and JSON Schema generation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+mp_schema = { path = "../mp_schema", features = ["schema-gen"] }
+png.workspace = true
+schemars.workspace = true
+serde_json.workspace = true

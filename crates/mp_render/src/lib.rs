@@ -26,6 +26,16 @@ use std::fmt;
 use mp_core::Color;
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 
+pub mod headless;
+pub mod quad;
+pub mod sdf;
+
+pub use headless::HeadlessRenderer;
+pub use quad::{QUAD_FLAG_MSDF_TEXT, QUAD_FLAG_SDF, QUAD_FLAG_SPRITE, QuadInstance};
+pub use sdf::{
+    CameraView, DEFAULT_SDF_SHADER, SdfPipeline, ViewportRect, fit_viewport, phone_viewport,
+};
+
 /// Why the renderer could not be initialised.
 #[derive(Debug)]
 pub enum RenderError {
@@ -33,6 +43,8 @@ pub enum RenderError {
     AdapterRequest(String),
     DeviceRequest(String),
     NoCompatibleFormat,
+    Shader(String),
+    Readback(String),
 }
 
 impl fmt::Display for RenderError {
@@ -44,6 +56,8 @@ impl fmt::Display for RenderError {
             RenderError::NoCompatibleFormat => {
                 f.write_str("surface reports no compatible texture format")
             }
+            RenderError::Shader(error) => write!(f, "shader validation failed: {error}"),
+            RenderError::Readback(error) => write!(f, "readback failed: {error}"),
         }
     }
 }
@@ -118,6 +132,12 @@ pub struct RenderManager {
     surface: Option<SurfaceState>,
     pipelines: PipelineCache,
     clear_color: Color,
+    sdf: Option<SdfPipeline>,
+    sdf_format: Option<wgpu::TextureFormat>,
+    sdf_shader: Option<String>,
+    camera: CameraView,
+    canvas_size: (u32, u32),
+    viewport: Option<ViewportRect>,
 }
 
 impl RenderManager {
@@ -131,6 +151,12 @@ impl RenderManager {
             surface: None,
             pipelines: PipelineCache::default(),
             clear_color: Color::new(0.03, 0.03, 0.05, 1.0),
+            sdf: None,
+            sdf_format: None,
+            sdf_shader: None,
+            camera: CameraView::default(),
+            canvas_size: (1, 1),
+            viewport: None,
         }
     }
 
@@ -164,6 +190,7 @@ impl RenderManager {
         let config = configure_surface(&surface, gpu, width, height)?;
 
         self.pipelines.register(config.format);
+        self.rebuild_sdf(config.format);
         log::info!(
             "surface initialised {}x{} format={:?}",
             config.width,
@@ -172,6 +199,76 @@ impl RenderManager {
         );
         self.surface = Some(SurfaceState { surface, config });
         Ok(())
+    }
+
+    /// (Re)create the SDF pipeline for `format`, or leave it disabled if the
+    /// shader does not validate. Called on every surface creation because a
+    /// foldable or HDR panel can switch the swapchain format.
+    fn rebuild_sdf(&mut self, format: wgpu::TextureFormat) {
+        let Some(gpu) = self.gpu.as_ref() else {
+            self.sdf = None;
+            self.sdf_format = None;
+            return;
+        };
+        let source = self
+            .sdf_shader
+            .clone()
+            .unwrap_or_else(|| DEFAULT_SDF_SHADER.to_owned());
+        match SdfPipeline::new(&gpu.device, format, &source) {
+            Ok(pipeline) => {
+                self.sdf = Some(pipeline);
+                self.sdf_format = Some(format);
+            }
+            Err(error) => {
+                log::error!("SDF pipeline creation failed: {error}");
+                self.sdf = None;
+                self.sdf_format = None;
+            }
+        }
+    }
+
+    /// Replace the SDF shader. Invalid WGSL is rejected and the previous
+    /// pipeline is kept, which is what hot reload needs.
+    pub fn set_sdf_shader(&mut self, source: Option<&str>) -> bool {
+        let previous = self.sdf_shader.clone();
+        self.sdf_shader = source.map(str::to_owned);
+        let Some(format) = self.sdf_format else {
+            return true;
+        };
+        let candidate = self
+            .sdf_shader
+            .clone()
+            .unwrap_or_else(|| DEFAULT_SDF_SHADER.to_owned());
+        let created = match self.gpu.as_ref() {
+            Some(gpu) => SdfPipeline::new(&gpu.device, format, &candidate),
+            None => return true,
+        };
+        match created {
+            Ok(pipeline) => {
+                self.sdf = Some(pipeline);
+                true
+            }
+            Err(error) => {
+                log::error!("SDF shader rejected: {error}");
+                self.sdf_shader = previous;
+                false
+            }
+        }
+    }
+
+    pub fn set_camera(&mut self, camera: CameraView) {
+        self.camera = camera;
+    }
+
+    /// Logical canvas size used by the SDF vertex shader.
+    pub fn set_canvas_size(&mut self, width: u32, height: u32) {
+        self.canvas_size = (width.max(1), height.max(1));
+    }
+
+    /// `None` renders across the whole target. `Some(rect)` is used by
+    /// `mp preview --phone-frame` to letterbox a 9:20 content area.
+    pub fn set_viewport(&mut self, viewport: Option<ViewportRect>) {
+        self.viewport = viewport;
     }
 
     /// Forget the surface but keep the device alive.
@@ -232,8 +329,13 @@ impl RenderManager {
         self.clear_color
     }
 
-    /// Acquire, clear and present one frame.
+    /// Acquire, clear and present one frame with no instances (M0 path).
     pub fn render_frame(&mut self) -> FrameStatus {
+        self.render_frame_with(&[])
+    }
+
+    /// Acquire, clear, draw the SDF instance batch and present one frame.
+    pub fn render_frame_with(&mut self, instances: &[QuadInstance]) -> FrameStatus {
         let acquisition = match self.surface.as_ref() {
             Some(surface_state) => surface_state.surface.get_current_texture(),
             None => return FrameStatus::NoSurface,
@@ -284,6 +386,19 @@ impl RenderManager {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+        }
+
+        if let Some(sdf) = self.sdf.as_ref() {
+            sdf.render(
+                &gpu.device,
+                &gpu.queue,
+                &mut encoder,
+                &view,
+                instances,
+                self.canvas_size,
+                self.camera,
+                self.viewport,
+            );
         }
 
         gpu.queue.submit(Some(encoder.finish()));

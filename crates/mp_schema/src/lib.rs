@@ -1,0 +1,231 @@
+//! Declarative scene format (v1).
+//!
+//! Scenes are strict JSON: every struct uses `deny_unknown_fields`, so a typo
+//! in a component or field is an error rather than silently ignored data. The
+//! same types are deserialised by `mp sim`/`mp snap` and serialised back out by
+//! `mp sim --dump-state`, which keeps round trips honest.
+
+use serde::{Deserialize, Serialize};
+
+pub mod validate;
+
+pub use validate::{ValidationError, ValidationReport, validate_scene};
+
+/// URL embedded in every scene and snapshot for editor/agent tooling.
+pub const SCENE_SCHEMA_URL: &str = "https://mindpalace.dev/schemas/v1/scene.json";
+pub const SNAPSHOT_SCHEMA_URL: &str = "https://mindpalace.dev/schemas/v1/snapshot.json";
+pub const SCENE_VERSION: u32 = 1;
+
+fn default_one() -> f32 {
+    1.0
+}
+
+fn default_white() -> [f32; 4] {
+    [1.0, 1.0, 1.0, 1.0]
+}
+
+fn default_background() -> [f32; 4] {
+    [0.03, 0.03, 0.05, 1.0]
+}
+
+/// Root of a `.scene.json` file.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Scene {
+    /// Format version. M1 understands only `1`.
+    #[serde(default = "Scene::default_version")]
+    pub version: u32,
+    pub name: String,
+    /// Built-in deterministic motion, useful for smoke tests and demos.
+    #[serde(default)]
+    pub demo_motion: bool,
+    pub canvas: Canvas,
+    #[serde(default)]
+    pub root_entities: Vec<EntityDef>,
+}
+
+impl Scene {
+    fn default_version() -> u32 {
+        SCENE_VERSION
+    }
+}
+
+/// Logical canvas size in pixels. Rendering stretches this to the target
+/// surface; a phone-sized canvas keeps authored coordinates meaningful.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Canvas {
+    pub width: u32,
+    pub height: u32,
+    /// sRGB background colour.
+    #[serde(default = "default_background")]
+    pub background: [f32; 4],
+}
+
+/// One authored entity.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct EntityDef {
+    /// Optional stable id. Missing ids are assigned deterministically in array
+    /// order, skipping any explicitly used ids.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// Human/debug name. Also used by snapshot output.
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub components: Components,
+}
+
+/// The registered component set for scene v1.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Components {
+    #[serde(rename = "Transform", default, skip_serializing_if = "Option::is_none")]
+    pub transform: Option<Transform>,
+    #[serde(rename = "Camera2D", default, skip_serializing_if = "Option::is_none")]
+    pub camera_2d: Option<Camera2D>,
+    #[serde(rename = "ShapeSdf", default, skip_serializing_if = "Option::is_none")]
+    pub shape_sdf: Option<ShapeSdf>,
+}
+
+/// 2D transform in canvas pixels, counter-clockwise rotation in radians.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Transform {
+    #[serde(default)]
+    pub x: f32,
+    #[serde(default)]
+    pub y: f32,
+    #[serde(default)]
+    pub rot: f32,
+    #[serde(default = "default_one")]
+    pub scale_x: f32,
+    #[serde(default = "default_one")]
+    pub scale_y: f32,
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            rot: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+        }
+    }
+}
+
+/// Optional camera. `x`/`y` are the world point shown at screen centre.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Camera2D {
+    #[serde(default)]
+    pub x: f32,
+    #[serde(default)]
+    pub y: f32,
+    #[serde(default = "default_one")]
+    pub zoom: f32,
+}
+
+impl Camera2D {
+    pub fn centered_on(width: u32, height: u32) -> Self {
+        Self {
+            x: width as f32 * 0.5,
+            y: height as f32 * 0.5,
+            zoom: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ShapeKind {
+    RoundedRect,
+    Circle,
+}
+
+/// A signed-distance-field shape drawn by the `mp_render` SDF pass.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ShapeSdf {
+    pub shape: ShapeKind,
+    /// Width and height in canvas pixels.
+    pub size: [f32; 2],
+    /// Corner radius in pixels. Circles use `min(size) / 2` regardless.
+    #[serde(default)]
+    pub corner_radius: f32,
+    /// sRGB fill colour.
+    #[serde(default = "default_white")]
+    pub fill: [f32; 4],
+    /// sRGB border colour.
+    #[serde(default = "default_white")]
+    pub border: [f32; 4],
+    /// Border thickness in pixels. `0` disables the border.
+    #[serde(default)]
+    pub border_width: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimal_scene_round_trips() {
+        let json = r#"{
+            "version": 1,
+            "name": "demo",
+            "canvas": { "width": 1080, "height": 2400 },
+            "root_entities": [
+                {
+                    "id": 7,
+                    "name": "card",
+                    "components": {
+                        "Transform": { "x": 540.0, "y": 1200.0 },
+                        "ShapeSdf": {
+                            "shape": "rounded_rect",
+                            "size": [800.0, 500.0],
+                            "corner_radius": 64.0,
+                            "fill": [0.2, 0.6, 0.9, 1.0],
+                            "border": [1.0, 1.0, 1.0, 1.0],
+                            "border_width": 8.0
+                        }
+                    }
+                }
+            ]
+        }"#;
+
+        let scene: Scene = serde_json::from_str(json).expect("scene parses");
+        assert_eq!(scene.root_entities.len(), 1);
+        let shape = scene.root_entities[0]
+            .components
+            .shape_sdf
+            .as_ref()
+            .expect("shape present");
+        assert_eq!(shape.shape, ShapeKind::RoundedRect);
+        let encoded = serde_json::to_string(&scene).unwrap();
+        assert!(encoded.contains("\"ShapeSdf\""));
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        let json = r#"{
+            "version": 1,
+            "name": "demo",
+            "canvas": { "width": 10, "height": 10 },
+            "root_entities": [],
+            "typo": true
+        }"#;
+        let error = serde_json::from_str::<Scene>(json).unwrap_err();
+        assert!(error.to_string().contains("unknown field"));
+    }
+}

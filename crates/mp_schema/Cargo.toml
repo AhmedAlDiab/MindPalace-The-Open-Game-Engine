@@ -1,0 +1,19 @@
+[package]
+name = "mp_schema"
+description = "Strict declarative scene and manifest types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Host-only: pulls `schemars` so `mp new` can emit JSON Schema files. Never
+# enable this for an Android target.
+schema-gen = ["dep:schemars"]
+
+[dependencies]
+schemars = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "mp_ecs"
+description = "Deterministic entity storage on top of hecs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+hecs.workspace = true
+mp_core = { path = "../mp_core" }

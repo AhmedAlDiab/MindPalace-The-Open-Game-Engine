@@ -1,0 +1,148 @@
+//! Host-only helpers: PNG encoding and JSON Schema generation.
+//!
+//! Nothing here may be linked into an Android build. `schemars` and `png` are
+//! deliberately kept out of `mp_schema`/`mp_render` so the shipped `.so` stays
+//! small.
+
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::Path;
+
+/// Encode tightly packed RGBA8 pixels as a PNG.
+pub fn write_png(
+    path: impl AsRef<Path>,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> Result<(), String> {
+    let expected = width as usize * height as usize * 4;
+    if rgba.len() != expected {
+        return Err(format!(
+            "pixel buffer is {} bytes, expected {expected} for {width}x{height} RGBA8",
+            rgba.len()
+        ));
+    }
+
+    let path = path.as_ref();
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+        }
+    }
+
+    let file = File::create(path)
+        .map_err(|error| format!("could not create {}: {error}", path.display()))?;
+    let mut encoder = png::Encoder::new(BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder
+        .write_header()
+        .map_err(|error| format!("PNG header failed: {error}"))?;
+    writer
+        .write_image_data(rgba)
+        .map_err(|error| format!("PNG write failed: {error}"))?;
+    writer
+        .finish()
+        .map_err(|error| format!("PNG finish failed: {error}"))?;
+    Ok(())
+}
+
+/// Statistics used by `mp snap --json` to prove the frame is not blank.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PixelStats {
+    pub total: u64,
+    pub non_background: u64,
+    pub distinct_colours: u32,
+}
+
+/// Count pixels that differ from `background` and approximate the number of
+/// distinct RGB colours (bounded by a small `HashSet` so a 1080x2400 frame is
+/// cheap to inspect).
+pub fn pixel_stats(rgba: &[u8], background: [u8; 4]) -> PixelStats {
+    let mut stats = PixelStats {
+        total: (rgba.len() / 4) as u64,
+        ..PixelStats::default()
+    };
+    let mut seen = std::collections::HashSet::new();
+    for pixel in rgba.chunks_exact(4) {
+        if pixel != background {
+            stats.non_background += 1;
+        }
+        let key = ((pixel[0] as u32) << 16) | ((pixel[1] as u32) << 8) | pixel[2] as u32;
+        if seen.len() < 4096 {
+            seen.insert(key);
+        }
+    }
+    stats.distinct_colours = seen.len() as u32;
+    stats
+}
+
+/// JSON Schema for `Scene`, generated at host build time.
+pub fn scene_schema_value() -> serde_json::Value {
+    let schema = schemars::schema_for!(mp_schema::Scene);
+    serde_json::to_value(schema).expect("schema is serialisable")
+}
+
+/// Write the scene schema as pretty JSON, creating parent directories.
+pub fn write_scene_schema(path: impl AsRef<Path>) -> Result<(), String> {
+    let path = path.as_ref();
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+        }
+    }
+    let json = serde_json::to_string_pretty(&scene_schema_value())
+        .map_err(|error| format!("schema serialisation failed: {error}"))?;
+    let mut file = File::create(path)
+        .map_err(|error| format!("could not create {}: {error}", path.display()))?;
+    file.write_all(json.as_bytes())
+        .and_then(|_| file.write_all(b"\n"))
+        .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::BufReader;
+
+    #[test]
+    fn png_round_trip_is_valid() {
+        let dir = std::env::temp_dir().join("mp-tools-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pixel.png");
+
+        let rgba = vec![255u8; 4 * 2 * 2];
+        write_png(&path, 2, 2, &rgba).unwrap();
+
+        let decoder = png::Decoder::new(BufReader::new(File::open(&path).unwrap()));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buffer = vec![0u8; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buffer).unwrap();
+        assert_eq!(info.width, 2);
+        assert_eq!(info.height, 2);
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stats_detect_non_background_pixels() {
+        let mut rgba = vec![0u8; 4 * 3];
+        rgba[4..8].copy_from_slice(&[255, 0, 0, 255]);
+        let stats = pixel_stats(&rgba, [0, 0, 0, 0]);
+        assert_eq!(stats.total, 3);
+        assert_eq!(stats.non_background, 1);
+        assert_eq!(stats.distinct_colours, 2);
+    }
+
+    #[test]
+    fn schema_mentions_scene_fields() {
+        let schema = scene_schema_value();
+        let text = schema.to_string();
+        assert!(text.contains("root_entities"));
+        assert!(text.contains("ShapeSdf"));
+    }
+}
