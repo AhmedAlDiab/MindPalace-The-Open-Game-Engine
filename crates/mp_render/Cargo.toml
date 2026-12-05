@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+bytemuck.workspace = true
 log.workspace = true
 mp_core = { path = "../mp_core" }
 pollster.workspace = true

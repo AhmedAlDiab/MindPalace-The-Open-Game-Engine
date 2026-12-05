@@ -1,0 +1,23 @@
+[package]
+name = "mp_cli"
+description = "The `mp` command line tool: scaffold, validate, simulate, snapshot, preview"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mp"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+mp_core = { path = "../mp_core" }
+mp_desktop = { path = "../mp_desktop" }
+mp_render = { path = "../mp_render" }
+mp_runtime = { path = "../mp_runtime" }
+mp_schema = { path = "../mp_schema" }
+mp_tools = { path = "../mp_tools" }
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true

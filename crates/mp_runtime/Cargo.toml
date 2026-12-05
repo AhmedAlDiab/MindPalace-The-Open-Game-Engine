@@ -1,0 +1,15 @@
+[package]
+name = "mp_runtime"
+description = "Deterministic game app, component registry and canonical snapshots"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+mp_core = { path = "../mp_core" }
+mp_ecs = { path = "../mp_ecs" }
+mp_render = { path = "../mp_render" }
+mp_schema = { path = "../mp_schema" }
+serde.workspace = true
+serde_json.workspace = true

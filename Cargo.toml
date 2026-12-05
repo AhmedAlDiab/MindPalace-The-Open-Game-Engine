@@ -6,6 +6,12 @@ members = [
     "crates/mp_audio",
     "crates/mp_render",
     "crates/mp_android",
+    "crates/mp_ecs",
+    "crates/mp_schema",
+    "crates/mp_runtime",
+    "crates/mp_desktop",
+    "crates/mp_tools",
+    "crates/mp_cli",
     "examples/m0_surface",
 ]
 
@@ -17,11 +23,23 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/mindpalace/mindpalace"
 
 [workspace.dependencies]
+anyhow = "1"
 bytemuck = { version = "1.25", features = ["derive"] }
+clap = { version = "4.5", features = ["derive"] }
 glam = "0.34"
+hecs = "0.11"
 log = "0.4"
+notify = "8"
+png = "0.18"
 pollster = "1.0"
 raw-window-handle = "0.6"
+schemars = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_path_to_error = "0.1"
+thiserror = "2"
+toml = "0.8"
+winit = "0.30"
 # NOTE: wgpu-sync 31.0.0 declares `lock_api = ">=0.4.6, <0.6.0"` but does not
 # compile against lock_api 0.5 (its RawRwLock API changed). Cargo.lock pins
 # parking_lot 0.12.4 + lock_api 0.4.14. Re-check `cargo check` after any
