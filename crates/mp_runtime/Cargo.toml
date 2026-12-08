@@ -7,9 +7,12 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+mp_audio = { path = "../mp_audio" }
 mp_core = { path = "../mp_core" }
 mp_ecs = { path = "../mp_ecs" }
+mp_platform = { path = "../mp_platform" }
 mp_render = { path = "../mp_render" }
+mp_render_2d = { path = "../mp_render_2d" }
 mp_schema = { path = "../mp_schema" }
 serde.workspace = true
 serde_json.workspace = true

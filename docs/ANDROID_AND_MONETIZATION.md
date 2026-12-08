@@ -1,0 +1,88 @@
+# Android Packaging & Monetization
+
+## 16 KB page-size compliance (Android 15+ requirement)
+
+Every release native library is built with 16 KB ELF page alignment and the
+APKs store them uncompressed and page-aligned:
+
+- `4/4` `LOAD` segments report `Align 0x4000` (`llvm-readelf -lW`).
+- `zipalign -c -P 16 4` passes for both ABI-split APKs.
+- `useLegacyPackaging = false` in the example Gradle shells.
+- Release profile: `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`,
+  `strip = "symbols"`, `opt-level = "z"`; the Android library is `cdylib`-only.
+- Gate: `scripts/verify-16kb.ps1 -Example m0_surface|m2_arcade|m4_hybrid_3d`
+  (exit non-zero on any violation).
+
+Verified `arm64-v8a` artifacts (2026-12-08): `m2_arcade` APK **4,253,590 B**,
+`m4_hybrid_3d` APK **3,973,382 B**, `m0_surface` APK ~3.9 MB — all with `4/4`
+`0x4000` + zipalign PASS.
+
+## Base APK size gate
+
+`mp build android --release` on a **base** (feature-disabled) project hard-fails
+with exit code `4` when the `arm64-v8a` APK reaches `5,000,000 B` (decimal) or
+`5.0 MiB` (5,242,880 B). Feature builds report their sizes informationally
+(`applied: false`) so monetization SDKs can exceed the ceiling deliberately.
+The gate result is included in the `--json` report (`size_gate` object).
+
+## Feature-gated SDK matrix
+
+Switches live in `mindpalace.toml [features]` and map to Cargo features; the
+base build compiles **all** SDK code out (`default = []`):
+
+| Manifest switch | Cargo feature | SDK dependency | Verified APK size |
+|---|---|---|---|
+| `ads = true, ad_provider = "admob"` | `monetization-admob` | `com.google.android.gms:play-services-ads:25.5.0` | 6,209,969 B |
+| `ads = true, ad_provider = "levelplay"` | `monetization-levelplay` | `com.unity3d.ads-mediation:mediation-sdk:9.6.0` (Maven Central) | 5,860,929 B |
+| `billing = true` | `billing-googleplay` | `com.android.billingclient:billing:9.1.0` | 4,461,471 B |
+| `play_games = true` | `play-games` | `com.google.android.gms:play-services-games-v2:22.1.0` | 4,377,383 B |
+
+- `admob` and `levelplay` are **mutually exclusive** (XOR): the manifest
+  validator and a `compile_error!` both reject enabling both (exit `1` /
+  compile failure respectively).
+- `scripts/verify-feature-gating.ps1 -Apk <apk> -Expect none|admob|levelplay|billing|playgames`
+  scans `classes*.dex` (MUTF-8) and the binary `AndroidManifest.xml` (UTF-16)
+  and asserts the base APK contains **no** SDK classes or manifest entries and
+  each feature APK contains exactly its own markers.
+- Feature Java sources, manifest overlays and ProGuard keeps live under
+  `examples/m2_arcade/android/app/src/features/<flag>/` and are wired in only
+  when the matching `-PmpFeatures` flag is set by `mp build android`.
+
+## Event-driven JNI bridge (`EngineShim`)
+
+Pure-Java `EngineShim` is the single JNI endpoint:
+
+- `android_on_create` (exported from the cdylib root so Fat LTO +
+  `--gc-sections` cannot strip it) caches the `GameActivity` as a
+  `Global<JObject>` and the `dispatch(I[B)V` `JMethodID`.
+- `RegisterNatives` maps Java `nativeOnEvent(I[B)V` into a process-static
+  `OnceLock<ArrayQueue<PlatformEvent, 256>>` (lock-free `crossbeam`-style
+  queue, capacity 256).
+- The game thread polls that queue at tick start; it never calls `FindClass`
+  and never polls the JVM.
+- Exported symbols verified `GLOBAL DEFAULT` via `llvm-readelf --dyn-syms`:
+  `android_main`, `android_on_create`, `GameActivity_onCreate`,
+  `Java_com_google_androidgamesdk_GameActivity_initializeNativeCode`,
+  `_rust_glue_entry`.
+
+## `MessageId` wire table (locked, `0x0001–0x003F`)
+
+Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
+
+| Range | IDs |
+|---|---|
+| Core `0x0001–0x000F` | `0x0001` HAPTIC · `0x0002` AUDIO_FOCUS · `0x0003` INSETS · `0x0004` OPEN_URL · `0x0005` TOAST |
+| Ads `0x0010–0x001F` | `0x0010` AD_LOAD_INTERSTITIAL · `0x0011` AD_SHOW_INTERSTITIAL · `0x0012` AD_SHOW_REWARDED · `0x0013` AD_LOAD_REWARDED · `0x001F` AD_EVENT |
+| Billing `0x0020–0x002F` | `0x0020` BILLING_QUERY_PRODUCTS · `0x0021` BILLING_PURCHASE · `0x0022` BILLING_RESTORE · `0x0023` BILLING_ACKNOWLEDGE · `0x0024` BILLING_CONSUME · `0x002F` BILLING_RESULT |
+| Play Games v2 `0x0030–0x003F` | `0x0030` GPGS_SIGN_IN · `0x0031` GPGS_AUTH_RESULT · `0x0032` GPGS_UNLOCK_ACHIEVEMENT · `0x0033` GPGS_INCREMENT_ACHIEVEMENT · `0x0034` GPGS_SHOW_ACHIEVEMENTS · `0x0035` GPGS_SUBMIT_SCORE · `0x0036` GPGS_SHOW_LEADERBOARD · `0x0037` GPGS_SUBMIT_EVENT · `0x003F` GPGS_OP_RESULT |
+
+## Lifecycle & stress gates
+
+- `scripts/verify-android-launch.ps1 -Apk <apk> -Package <id> [-Serial <s>] [-ExpectBridge] [-NoInput]`
+  installs the APK, asserts the process is alive + resumed, scans logcat for
+  fatal signatures, captures a screenshot and checks it is non-blank (with
+  `-NoInput` the input-driven ship assertion is skipped).
+- `scripts/stress-lock-unlock.ps1 -Package <id> -Cycles 50` locks/unlocks the
+  device 50× and fails on any PID change or fatal logcat line; verified
+  `STRESS PASSED` with clean `surface terminated; device retained` →
+  `surface initialised 1080x2400` each cycle.

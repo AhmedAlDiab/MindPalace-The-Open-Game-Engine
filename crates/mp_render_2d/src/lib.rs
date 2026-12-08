@@ -1,0 +1,68 @@
+//! Four-mode instanced 2D rendering, atlases, MSDF text and taffy UI.
+//!
+//! This crate is the drawing layer that sits on top of [`mp_render`]'s device
+//! and surface lifecycle. It is deliberately independent of `winit`, `clap`,
+//! `png`, `fdsm` and `schemars`, so the Android build never links host-only
+//! tooling.
+//!
+//! * [`QuadInstance`] is a 160-byte, 16-byte-aligned instanced vertex record.
+//! * [`QuadBatch`] is a reusable, deterministically sorted instance list.
+//! * One WGSL module implements sprite, SDF, 9-slice and MSDF modes.
+//! * [`Atlas`] and [`Font`] load only raw `.rgba` data plus JSON metadata.
+//! * [`compute_layout`] lays out a [`UINode`] tree with `taffy`, inset by the
+//!   platform's safe area.
+//! * [`Renderer2D`] and [`HeadlessRenderer`] record the actual draws.
+
+pub mod atlas;
+pub mod batch;
+pub mod error;
+pub mod font;
+pub mod headless;
+pub mod pipeline;
+pub mod pipeline_trait;
+pub mod quad;
+pub mod renderer;
+pub mod shader;
+pub mod ui;
+
+pub use atlas::{Atlas, Texture2D, frame_uv, nine_slice_insets};
+pub use batch::{DrawRange, QuadBatch};
+pub use error::AssetError;
+pub use font::{Font, glyph_for, glyph_uv, layout_text, layout_text_into, measure_text};
+pub use headless::HeadlessRenderer;
+pub use pipeline::{
+    CameraView, DEFAULT_SHADER, QuadPipeline, ViewportRect, ViewportUniform, fit_viewport,
+    phone_viewport,
+};
+pub use pipeline_trait::RenderPipeline2D;
+pub use quad::{
+    QUAD_FLAG_MSDF_TEXT, QUAD_FLAG_SDF, QUAD_FLAG_SPRITE, QUAD_MODE_MSDF, QUAD_MODE_NINE_SLICE,
+    QUAD_MODE_SDF, QUAD_MODE_SPRITE, QuadInstance,
+};
+pub use renderer::{Renderer2D, batch_from_slice};
+pub use shader::DEFAULT_QUAD_SHADER;
+pub use ui::{Align, FlexAxis, Justify, UILayout, UINode, UIRect, UIStyle, compute_layout};
+
+/// Backwards-compatible alias for the old `mp_render` shader name.
+pub const DEFAULT_SDF_SHADER: &str = DEFAULT_QUAD_SHADER;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_api_is_wired() {
+        let quad = QuadInstance::circle([0.0, 0.0], 10.0, [1.0; 4]);
+        assert_eq!(quad.mode(), QUAD_MODE_SDF);
+        let mut batch = QuadBatch::new();
+        batch.push(quad);
+        assert_eq!(batch.draw_ranges().len(), 1);
+        let rect = fit_viewport(100, 200, 1.0);
+        assert!(rect.height <= 200.0);
+    }
+
+    #[test]
+    fn legacy_shader_alias_matches_default() {
+        assert_eq!(DEFAULT_SDF_SHADER, DEFAULT_QUAD_SHADER);
+    }
+}

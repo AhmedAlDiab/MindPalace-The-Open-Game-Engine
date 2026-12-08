@@ -1,0 +1,231 @@
+import java.util.Properties
+import javax.inject.Inject
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.FileSystemOperations
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+
+plugins {
+    id("com.android.application")
+}
+
+// ---------------------------------------------------------------------------
+// `mp build android` properties (all have defaults matching the in-repo
+// example so a direct `gradlew assembleRelease` keeps working unchanged).
+// ---------------------------------------------------------------------------
+
+val mpProjectRoot = File((findProperty("mpProjectRoot") as String?)
+    ?: rootProject.projectDir.resolve("..").canonicalPath).canonicalFile
+
+val mpRepoRoot = (findProperty("mpRepoRoot") as String?)?.let { File(it).canonicalFile } ?: run {
+    var dir: File? = mpProjectRoot
+    while (dir != null && !(File(dir, "Cargo.toml").isFile &&
+            File(dir, "Cargo.toml").readText().contains("[workspace]"))) {
+        dir = dir.parentFile
+    }
+    dir ?: mpProjectRoot
+}
+
+val mpLibraryName = (findProperty("mpLibraryName") as String?) ?: "m4_hybrid_3d"
+val mpAppId = (findProperty("mpAppId") as String?) ?: "com.mindpalace.m4"
+val mpAppLabel = (findProperty("mpAppLabel") as String?) ?: "Hybrid 3D"
+val mpVersionCode = ((findProperty("mpVersionCode") as String?) ?: "1").toInt()
+val mpVersionName = (findProperty("mpVersionName") as String?) ?: "0.1.0"
+val mpMinSdk = ((findProperty("mpMinSdk") as String?) ?: "27").toInt()
+val mpTargetSdk = ((findProperty("mpTargetSdk") as String?) ?: "36").toInt()
+val mpOrientation = (findProperty("mpOrientation") as String?) ?: "portrait"
+val mpRelease = ((findProperty("mpRelease") as String?) ?: "true").toBoolean()
+
+// ---------------------------------------------------------------------------
+// Asset sync
+// ---------------------------------------------------------------------------
+
+abstract class SyncGameAssetsTask : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val fontsDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @get:Inject
+    abstract val fs: FileSystemOperations
+
+    @TaskAction
+    fun syncAssets() {
+        val out = outputDir.get().asFile
+        fs.sync {
+            into(out)
+            from(fontsDir) {
+                include("*.msdf.json", "*.msdf.rgba", "OFL.txt")
+                exclude("*.png", "*.ttf", "*.otf")
+                into("assets/fonts")
+            }
+        }
+    }
+}
+
+val syncGameAssets = tasks.register("syncGameAssets", SyncGameAssetsTask::class.java) {
+    group = "rust"
+    description = "Packages the baked MSDF HUD font for Android"
+
+    fontsDir.set(mpProjectRoot.resolve("assets/fonts"))
+    outputDir.set(layout.buildDirectory.dir("generated/mindpalaceAssets"))
+}
+
+// ---------------------------------------------------------------------------
+// Android configuration
+// ---------------------------------------------------------------------------
+
+android {
+    namespace = "com.mindpalace.m4"
+    compileSdk = 36
+    ndkVersion = "28.2.13676358"
+
+    defaultConfig {
+        applicationId = mpAppId
+        minSdk = mpMinSdk
+        targetSdk = mpTargetSdk
+        versionCode = mpVersionCode
+        versionName = mpVersionName
+        manifestPlaceholders.putAll(
+            mapOf(
+                "mpAppLabel" to mpAppLabel,
+                "mpOrientation" to mpOrientation,
+            )
+        )
+    }
+
+    buildTypes {
+        release {
+            // Local-only example builds remain directly installable.
+            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
+    // ABI splits produce one APK per ABI; AGP forbids split APKs when building
+    // an app bundle, so `mp build android --aab` passes -PmpSplits=false for the
+    // bundleRelease invocation only.
+    val mpSplits = (findProperty("mpSplits") as String?)?.toBoolean() ?: true
+    if (mpSplits) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "x86_64")
+                isUniversalApk = false
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig = false
+        // No Prefab: android-activity compiles vendored GameActivity glue.
+        prefab = false
+    }
+
+    packaging {
+        resources {
+            // Kotlin stdlib builtins are unused by this Java-only shell;
+            // removing them plus stray version metadata trims the APK.
+            excludes += setOf("kotlin/**", "DebugProbesKt.bin", "META-INF/*.version")
+        }
+        jniLibs {
+            // Extracted/page-aligned .so packaging is required for 16 KB devices.
+            useLegacyPackaging = false
+        }
+    }
+
+    androidResources {
+        // The example ships an English-only UI; localized appcompat strings
+        // only inflate resources.arsc.
+        localeFilters += listOf("en")
+    }
+
+    lint {
+        abortOnError = false
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dependencies: SDKs are added only for their feature flag, so the base APK
+// contains none of them.
+// ---------------------------------------------------------------------------
+
+dependencies {
+    implementation("androidx.appcompat:appcompat:1.6.1")
+    implementation("androidx.games:games-activity:4.4.0")
+}
+
+// ---------------------------------------------------------------------------
+// Variant source wiring: only the baked font assets are generated.
+// ---------------------------------------------------------------------------
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            syncGameAssets,
+            SyncGameAssetsTask::outputDir,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Native build: a single cargo-ndk invocation is the only feature-passing
+// path. 16 KB linker flags live in the workspace .cargo/config.toml.
+// ---------------------------------------------------------------------------
+
+val cargoNdkBuild by tasks.registering(Exec::class) {
+    group = "rust"
+    description = "Builds lib$mpLibraryName.so for arm64-v8a and x86_64 via cargo-ndk"
+
+    workingDir = mpRepoRoot
+
+    val localProperties = Properties().apply {
+        val file = rootProject.projectDir.resolve("local.properties")
+        if (file.exists()) {
+            file.inputStream().use { load(it) }
+        }
+    }
+    val ndkHome = System.getenv("ANDROID_NDK_HOME")
+        ?: System.getenv("ANDROID_NDK_ROOT")
+        ?: localProperties.getProperty("sdk.dir")?.let { "$it/ndk/28.2.13676358" }
+    if (ndkHome != null) {
+        environment("ANDROID_NDK_HOME", ndkHome)
+    }
+
+    val command = mutableListOf(
+        "cargo",
+        "ndk",
+        "-t", "arm64-v8a",
+        "-t", "x86_64",
+        "--platform", "27",
+        "-o", rootProject.projectDir.resolve("app/src/main/jniLibs").absolutePath,
+        "build",
+    )
+    if (mpRelease) {
+        command += "--release"
+    }
+    command += listOf("--lib", "-p", mpLibraryName)
+    commandLine(command)
+}
+
+tasks.named("preBuild") {
+    dependsOn(cargoNdkBuild, syncGameAssets)
+}

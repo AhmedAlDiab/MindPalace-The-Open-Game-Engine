@@ -5,14 +5,19 @@ members = [
     "crates/mp_platform",
     "crates/mp_audio",
     "crates/mp_render",
+    "crates/mp_render_2d",
+    "crates/mp_render_3d",
     "crates/mp_android",
     "crates/mp_ecs",
     "crates/mp_schema",
     "crates/mp_runtime",
+    "crates/mp_runner",
     "crates/mp_desktop",
     "crates/mp_tools",
     "crates/mp_cli",
     "examples/m0_surface",
+    "examples/m2_arcade",
+    "examples/m4_hybrid_3d",
 ]
 
 [workspace.package]
@@ -26,9 +31,14 @@ repository = "https://github.com/mindpalace/mindpalace"
 anyhow = "1"
 bytemuck = { version = "1.25", features = ["derive"] }
 clap = { version = "4.5", features = ["derive"] }
+crossbeam-queue = "0.3"
+fdsm = "0.8"
+fdsm-ttf-parser = "0.2"
 glam = "0.34"
 hecs = "0.11"
+image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
+nalgebra = "0.34"
 notify = "8"
 png = "0.18"
 pollster = "1.0"
@@ -37,6 +47,7 @@ schemars = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_path_to_error = "0.1"
+taffy = { version = "0.16.1", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
 thiserror = "2"
 toml = "0.8"
 winit = "0.30"
@@ -55,6 +66,7 @@ wgpu = { version = "31.0.0", default-features = false, features = [
 # Android-only dependencies (resolved only for Android targets).
 android-activity = { version = "0.6.1", features = ["game-activity"] }
 android_logger = "0.15.1"
+jni = "0.22.4"
 ndk = "0.9.0"
 
 # --- Size is a feature -------------------------------------------------------

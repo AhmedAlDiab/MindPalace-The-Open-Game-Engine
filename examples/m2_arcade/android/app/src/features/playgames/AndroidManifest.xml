@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Play Games v2 feature overlay. Merged only when -PmpFeatures contains
+     play-games. The app id comes from the Gradle placeholder. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <meta-data
+            android:name="com.google.android.gms.games.APP_ID"
+            android:value="${playGamesAppId}" />
+    </application>
+</manifest>

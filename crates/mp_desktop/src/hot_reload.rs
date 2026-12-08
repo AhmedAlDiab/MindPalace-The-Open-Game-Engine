@@ -33,6 +33,8 @@ pub enum ReloadEvent {
     Scene { path: PathBuf, scene: Scene },
     /// A shader file was read successfully.
     Shader { path: PathBuf, source: String },
+    /// A baked raw texture or JSON metadata file changed.
+    Asset { path: PathBuf },
     /// A watched file changed but could not be used; keep the previous state.
     Error { path: PathBuf, message: String },
 }
@@ -43,6 +45,8 @@ pub struct HotReload {
     events: Receiver<PathBuf>,
     scene_path: PathBuf,
     shader_path: Option<PathBuf>,
+    asset_dirs: Vec<PathBuf>,
+    shader_dirs: Vec<PathBuf>,
     dirty: BTreeSet<PathBuf>,
     last_change: Option<Instant>,
 }
@@ -55,10 +59,20 @@ impl HotReload {
     pub fn new(
         scene_path: &Path,
         shader_path: Option<&Path>,
+        asset_dirs: &[PathBuf],
+        shader_dirs: &[PathBuf],
         wake: impl Fn() + Send + 'static,
     ) -> notify::Result<Self> {
         let scene_path = canonical_target(scene_path);
         let shader_path = shader_path.map(canonical_target);
+        let asset_dirs: Vec<PathBuf> = asset_dirs
+            .iter()
+            .map(|path| canonical_target(path))
+            .collect();
+        let shader_dirs: Vec<PathBuf> = shader_dirs
+            .iter()
+            .map(|path| canonical_target(path))
+            .collect();
 
         let (sender, events) = channel();
         let mut watcher =
@@ -86,6 +100,11 @@ impl HotReload {
         if let Some(parent) = shader_path.as_ref().and_then(|path| path.parent()) {
             parents.insert(parent.to_path_buf());
         }
+        for directory in asset_dirs.iter().chain(shader_dirs.iter()) {
+            if directory.is_dir() {
+                parents.insert(directory.clone());
+            }
+        }
 
         for parent in parents {
             if let Err(error) = watcher.watch(&parent, RecursiveMode::NonRecursive) {
@@ -107,6 +126,8 @@ impl HotReload {
             events,
             scene_path,
             shader_path,
+            asset_dirs,
+            shader_dirs,
             dirty: BTreeSet::new(),
             last_change: None,
         })
@@ -138,11 +159,27 @@ impl HotReload {
     }
 
     fn matches(&self, path: &Path) -> bool {
-        same_file(path, &self.scene_path)
+        if same_file(path, &self.scene_path)
             || self
                 .shader_path
                 .as_ref()
                 .is_some_and(|shader| same_file(path, shader))
+        {
+            return true;
+        }
+        if self.shader_dirs.iter().any(|dir| in_directory(path, dir)) {
+            return path.extension().is_some_and(|ext| ext == "wgsl");
+        }
+        if self.asset_dirs.iter().any(|dir| in_directory(path, dir)) {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
+            return name.ends_with(".rgba")
+                || name.ends_with(".atlas.json")
+                || name.ends_with(".msdf.json");
+        }
+        false
     }
 
     fn load(&self, path: &Path) -> Option<ReloadEvent> {
@@ -153,8 +190,14 @@ impl HotReload {
             .shader_path
             .as_ref()
             .is_some_and(|shader| same_file(path, shader))
+            || self.shader_dirs.iter().any(|dir| in_directory(path, dir))
         {
             return Some(shader_event(path));
+        }
+        if self.asset_dirs.iter().any(|dir| in_directory(path, dir)) {
+            return Some(ReloadEvent::Asset {
+                path: path.to_path_buf(),
+            });
         }
         None
     }
@@ -250,6 +293,13 @@ pub(crate) fn normalize_path(path: &Path) -> String {
 
 fn same_file(a: &Path, b: &Path) -> bool {
     normalize_path(a) == normalize_path(b)
+}
+
+fn in_directory(path: &Path, directory: &Path) -> bool {
+    let path = normalize_path(path);
+    let directory = normalize_path(directory);
+    path.strip_prefix(&directory)
+        .is_some_and(|rest| rest.starts_with('/'))
 }
 
 #[cfg(test)]
@@ -348,7 +398,7 @@ mod tests {
         let old_fill = Color::new(0.9, 0.1, 0.1, 1.0).to_linear();
         assert!(app.quads().iter().any(|quad| quad.color_rgba == old_fill));
 
-        let mut hot_reload = HotReload::new(&path, None, || {}).unwrap();
+        let mut hot_reload = HotReload::new(&path, None, &[], &[], || {}).unwrap();
         // Give the backend a moment to arm before changing the file.
         std::thread::sleep(Duration::from_millis(100));
         std::fs::write(&path, scene_json("0.1, 0.8, 0.2, 1.0")).unwrap();

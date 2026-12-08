@@ -1,0 +1,88 @@
+# Getting Started
+
+## Verified toolchain
+
+| Component | Version / config (verified 2026-12-08) |
+|---|---|
+| Rust | `1.96+` (workspace `rust-version = 1.85`; verified with `rustc 1.96.0`) |
+| `cargo-ndk` | `4.1.2` |
+| Android SDK | `compileSdk 36`, `targetSdk 36`, `minSdk 27` |
+| Android NDK | `28.2.13676358` (used via `cargo ndk --platform 27`) |
+| Gradle / AGP | Gradle `9.3.1` (wrapper-downloaded), AGP `9.1.1` |
+| Java | JDK 17+ (`JAVA_HOME` must point at it) |
+| GPU stack | `wgpu 31.0.0` (Vulkan on Android/desktop, GLES3-safe limits) |
+
+## Host setup
+
+```powershell
+rustup toolchain install stable
+rustup target add aarch64-linux-android x86_64-linux-android
+cargo install cargo-ndk
+# Android SDK + NDK 28.2.13676358 installed; write sdk.dir=... into a local
+# local.properties next to an example's android/ directory (git-ignored).
+# Set $env:JAVA_HOME to a JDK 17+ installation.
+```
+
+## First checks
+
+```powershell
+cargo test --workspace                                        # 139 passed, 0 failed
+cargo run -p mp_cli -- doctor                                 # toolchain + GPU adapter
+cargo run -p mp_cli -- doctor --json                          # machine-readable
+
+# The five zero-allocation hot-loop suites (each proves 0 heap allocs):
+cargo test -p mp_render_3d --test zero_allocation
+cargo test -p mp_audio -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
+```
+
+## Scaffold, simulate, preview
+
+```powershell
+cargo run -p mp_cli -- new my-game --name "My Game" --template 2d-arcade
+cargo run -p mp_cli -- validate my-game
+cargo run -p mp_cli -- sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json
+cargo run -p mp_cli -- snap --scene my-game/scenes/main.scene.json --tick 0 --out frame.png
+cargo run -p mp_cli -- preview my-game                        # live desktop preview
+cargo run -p mp_cli -- preview my-game --phone-frame           # 9:20 phone viewport
+cargo run -p mp_cli -- preview my-game --shader my-game/shaders/quad.wgsl
+```
+
+The desktop preview runs at a fixed 60 Hz. Saving the scene JSON reloads it
+live (component-preserving diff); `--shader` additionally watches a WGSL file.
+Invalid JSON/WGSL is reported on the console while the last valid frame stays
+on screen.
+
+## Building Android APKs / AABs
+
+Each example ships a project-local Gradle shell (`examples/<name>/android/`):
+
+```powershell
+cargo run -p mp_cli --release -- build android --release --apk examples/m2_arcade
+cargo run -p mp_cli --release -- build android --release --aab examples/m2_arcade   # also emits app-release.aab
+cargo run -p mp_cli --release -- build android --release --apk --json examples/m2_arcade  # pure JSON on stdout
+```
+
+Artifacts land in `examples/<name>/android/app/build/outputs/`:
+
+- `apk/release/app-arm64-v8a-release.apk` — install on a physical device:
+  `adb install -r <path>` (release builds are signed with the local debug keystore).
+- `apk/release/app-x86_64-release.apk` — for emulators (`-gpu host`).
+- `bundle/release/app-release.aab` — Play Store bundle.
+
+Release builds automatically run the 16 KB ELF alignment + `zipalign` checks
+and hard-fail (exit code 4) if the base `arm64-v8a` APK reaches
+`5,000,000 B` / `5.0 MiB`.
+
+## Troubleshooting
+
+- **Windows desktop preview pauses while dragging the title bar / resizing.**
+  The Win32 modal loop blocks the render thread during the drag; the
+  `FixedClock` clamps the accumulated time on recovery, so the simulation
+  never jumps. This is expected OS behavior, not a bug.
+- **Android emulator shows a black screen or crashes in wgpu.** Boot the AVD
+  with `-gpu host` (host GPU Vulkan passthrough), e.g.
+  `emulator -avd <name> -gpu host`, and install the `x86_64` APK.
+- **`cargo ndk` cannot find the NDK.** Set `ANDROID_NDK_HOME` or rely on the
+  Gradle fallback `<sdk.dir>/ndk/28.2.13676358`.
+- **`mp build android` hangs after BUILD SUCCESSFUL.** The CLI already passes
+  `--no-daemon` to Gradle; if you invoke `gradlew` manually, do the same.

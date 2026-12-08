@@ -1,0 +1,84 @@
+# Architecture
+
+MindPalace is a workspace of small, single-purpose crates. The Android app is
+a `cdylib`-only native library loaded by `GameActivity`; everything that is not
+needed on device (windowing, CLI parsing, PNG codecs, bakers) is compiled out
+of the Android target.
+
+## Workspace crate map
+
+| Layer | Crate | Purpose |
+|---|---|---|
+| Core & Math | `crates/mp_core` | `FixedClock` (`FIXED_TIMESTEP_SECS = 1/60`), Xoshiro256++ `DeterministicRng`, `StableId`, color conversion |
+| Platform & Assets | `crates/mp_platform` | Lifecycle vocabulary, `SafeAreaInsets`, `AssetSource`, platform service traits + locked JNI `MessageId` wire IDs (`0x0001–0x003F`) |
+| Render | `crates/mp_render` | Lazy `wgpu` adapter/device/queue (`GpuContext`), lifecycle-safe swapchain (`RenderManager`), `RenderPipeline` composition seam |
+| Render / 2D | `crates/mp_render_2d` | 4-mode instanced quad pipeline (sprite / SDF / 9-slice / MSDF), atlases, MSDF fonts, zero-alloc `QuadBatch`, `taffy` safe-area UI, headless renderer |
+| Render / 3D | `crates/mp_render_3d` | Opt-in GLES3-safe 3D: camera/`Mat4`, lit meshes (procedural cube), `Depth24Plus` pipeline, `Renderer3D`, zero-alloc uniforms |
+| Audio | `crates/mp_audio` | 32-voice (`MAX_VOICES = 32`) lock-free mixer over an `rtrb` command ring; AAudio (Android) / `cpal` / null backends |
+| ECS | `crates/mp_ecs` | `hecs`-backed `MpWorld` with ascending `BTreeMap<StableId, Entity>` iteration |
+| Schema | `crates/mp_schema` | Strict `deny_unknown_fields` scene JSON types, baked asset metadata, semantic validator, versioned schema URLs |
+| Runtime | `crates/mp_runtime` | GPU-free deterministic `GameApp`: fixed stages, touch ingestion, `SceneDiff` hot reload, canonical `state_hash`, `quads_into` |
+| Runner | `crates/mp_runner` | Static host binary runner for compiled games (`sim`/`snap`/`preview`), enforcing the `0..4` exit-code contract |
+| CLI | `crates/mp_cli` | The `mp` binary: `new`, `validate`, `sim`, `snap`, `preview`, `bench`, `doctor`, `bake`, `build android` + `mindpalace.toml` parsing |
+| Desktop | `crates/mp_desktop` | `winit` preview window (phone-frame viewport, pointer→touch mapping, `notify` hot reload) |
+| Tools (host-only) | `crates/mp_tools` | PNG encoder/readback, pixel stats, JSON-schema export, MSDF font & atlas bakers — never linked on Android |
+| Android Host | `crates/mp_android` | `GameActivity` event pump, `AAssetManager` asset source, multi-touch/safe-area bridge, AAudio lifecycle, event-driven JNI bridge, feature-gated service adapters, desktop stub |
+| Examples | `examples/m0_surface`, `examples/m2_arcade`, `examples/m4_hybrid_3d` | Lifecycle proof, 2D Star Sweeper flagship, hybrid 3D + 2D HUD |
+
+## Determinism guarantees
+
+- Fixed `1/60 s` timestep (`FIXED_TIMESTEP_SECS`); the clock clamps accumulated
+  time after stalls (`MAX_ACCUMULATED_FRAMES`).
+- Xoshiro256++ seeded RNG (`DeterministicRng`); no wall-clock or hash-map
+  iteration order leaks into the simulation.
+- `MpWorld` iterates entities in ascending `StableId` order (`BTreeMap`).
+- Physics and gameplay never depend on `SafeAreaInsets`; insets only affect UI
+  layout and touch mapping.
+- Canonical asset paths: the Android Gradle shell syncs the exact same asset
+  tree into the APK, so host `mp sim`/`mp snap` and the device agree.
+- The canonical `state_hash` is computed over a sorted, normalized state
+  snapshot — identical on host and Android (verified:
+  `1781c3e031c5840f` for Star Sweeper, 600 ticks / seed 42 / `test-input.json`).
+
+## Render pipeline composition (M4)
+
+`RenderManager::render_frame_with_pipelines(&mut [&mut dyn RenderPipeline])`
+acquires the swapchain texture once, creates **one** `wgpu::CommandEncoder`,
+and runs every pipeline in slice order:
+
+1. The first pipeline owns the colour clear (`clear_first = pipelines.is_empty()`
+   is `false` when a slice is given). `Renderer3D` (mp_render_3d) clears the
+   colour attachment, clears the `Depth24Plus` target, and draws the lit,
+   back-face-culled mesh (`cull_mode: Back`, `FrontFace::Ccw`).
+2. `RenderPipeline2D` (mp_render_2d adapter over `Renderer2D`) records its
+   instanced quad pass with `LoadOp::Load` — the 2D HUD composites over the 3D
+   frame without touching depth.
+
+The headless path (`HeadlessRenderer::render_with`) mirrors this offscreen for
+`mp snap` and the `m4_hybrid_3d --snapshot` PNG.
+
+3D is GLES3-safe by construction: vertex/index/uniform buffers only, no storage
+buffers or compute, `Features::empty()` under `downlevel_webgl2_defaults()`,
+`Depth24Plus` depth format. 2D-only games never link `mp_render_3d` (adds `0 KB`).
+
+## Zero-allocation hot loops
+
+Five integration suites install a counting `#[global_allocator]` and prove **0
+heap bytes** for: 100 audio mixer callbacks, 2,000-quad warmed
+`QuadBatch::build` ×100, 2,000 fixed runtime ticks + `quads_into`, 600 Star
+Sweeper ticks + `quads_into`, and 1,000 per-frame 3D uniform constructions.
+Audio callbacks only set atomics / push into the `rtrb` ring; the AAudio
+callback never calls `AAudioStream_close`.
+
+## Android lifecycle model
+
+- `GpuContext` (adapter/device/queue) is created once and **retained across
+  surface teardown**; lock/unlock destroys and recreates only the
+  `wgpu::Surface` (verified 50/50 cycles with constant PID).
+- `activity_paused` and `window_focused` are tracked separately; a
+  notification-shade `LostFocus` pauses simulation + AAudio, and audio resumes
+  only through `Game::can_resume_audio()` with polite `AudioFocus`
+  re-acquisition (never stealing media apps' focus).
+- The event-driven JNI bridge (`android_on_create` + `RegisterNatives` into a
+  process-static `ArrayQueue<PlatformEvent, 256>`) delivers JVM events to the
+  game thread at tick start — no polling, no game-thread `FindClass`.

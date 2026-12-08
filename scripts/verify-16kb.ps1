@@ -1,4 +1,6 @@
 ﻿param(
+    [ValidateSet("m0_surface", "m2_arcade", "m4_hybrid_3d")]
+    [string]$Example = "m0_surface",
     [string]$So = "",
     [string]$Apk = ""
 )
@@ -13,17 +15,18 @@ if (-not (Test-Path $readelf)) {
     throw "llvm-readelf not found at $readelf. Set ANDROID_NDK_HOME."
 }
 
-$jniRoot = Join-Path $repo "examples/m0_surface/android/app/src/main/jniLibs"
+$jniRoot = Join-Path $repo "examples/$Example/android/app/src/main/jniLibs"
+$libName = "lib$Example.so"
 $targets = @()
 if ($So) {
     if (-not (Test-Path $So)) { throw "Shared object not found: $So" }
     $targets = @(Get-Item $So)
 } else {
-    $targets = @(Get-ChildItem $jniRoot -Recurse -Filter libm0_surface.so -ErrorAction SilentlyContinue |
+    $targets = @(Get-ChildItem $jniRoot -Recurse -Filter $libName -ErrorAction SilentlyContinue |
         Sort-Object FullName)
 }
 if ($targets.Count -eq 0) {
-    throw "No libm0_surface.so found under $jniRoot. Run the release build first."
+    throw "No $libName found under $jniRoot. Run the release build first."
 }
 
 $apks = @()
@@ -31,7 +34,7 @@ if ($Apk) {
     if (-not (Test-Path $Apk)) { throw "APK not found: $Apk" }
     $apks = @(Get-Item $Apk)
 } else {
-    $apks = @(Get-ChildItem (Join-Path $repo "examples/m0_surface/android/app/build/outputs/apk/release") -Filter *.apk -ErrorAction SilentlyContinue |
+    $apks = @(Get-ChildItem (Join-Path $repo "examples/$Example/android/app/build/outputs/apk/release") -Filter *.apk -ErrorAction SilentlyContinue |
         Sort-Object Name)
 }
 
@@ -81,11 +84,25 @@ if ($apks.Count -gt 0) {
         $mb = [math]::Round($apkFile.Length / 1MB, 3)
         Write-Host ("{0,-45} {1,10:n0} bytes ({2} MB)" -f $apkFile.Name, $apkFile.Length, $mb)
 
-        if ($mb -ge 5.0) {
-            Write-Host "FAIL: APK is not strictly under the 5 MB ceiling." -ForegroundColor Red
-            $failed = $true
+        # The arm64 phone split must clear both a strict decimal 5,000,000 B
+        # limit and the traditional 5.0 MiB limit. zipalign runs below.
+        if ($apkFile.Name -match "arm64-v8a") {
+            $decimalCeiling = 5000000
+            $mibCeiling = 5 * 1MB
+            Write-Host ("thresholds: < {0:n0} B (decimal) and < {1:n0} B (5.0 MiB)" -f $decimalCeiling, $mibCeiling)
+            if ($apkFile.Length -ge $decimalCeiling) {
+                $over = $apkFile.Length - $decimalCeiling
+                Write-Host "FAIL: arm64-v8a APK is $over B over the 5,000,000 B ceiling." -ForegroundColor Red
+                $failed = $true
+            } elseif ($apkFile.Length -ge $mibCeiling) {
+                $over = $apkFile.Length - $mibCeiling
+                Write-Host "FAIL: arm64-v8a APK is $over B over the 5.0 MiB ceiling." -ForegroundColor Red
+                $failed = $true
+            } else {
+                Write-Host ("PASS: arm64-v8a is {0:n0} B under decimal and {1:n0} B under 5.0 MiB" -f ($decimalCeiling - $apkFile.Length), ($mibCeiling - $apkFile.Length)) -ForegroundColor Green
+            }
         } else {
-            Write-Host "PASS: under the 5 MB ceiling" -ForegroundColor Green
+            Write-Host "INFO: x86_64 size reported; the 5 MB gate applies to arm64-v8a."
         }
 
         if (Test-Path $zipalign) {

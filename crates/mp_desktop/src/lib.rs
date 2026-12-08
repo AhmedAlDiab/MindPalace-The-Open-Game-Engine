@@ -18,11 +18,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use std::collections::BTreeMap;
+
+use mp_audio::{AudioHandle, ClipBank};
 use mp_core::{Color, FixedClock};
-use mp_render::{
-    DEFAULT_SDF_SHADER, FrameStatus, RenderManager, ViewportRect, fit_viewport, phone_viewport,
+use mp_platform::AssetSource;
+use mp_render::{FrameStatus, RenderManager};
+use mp_render_2d::{
+    Atlas, CameraView, DEFAULT_QUAD_SHADER, Font, QuadBatch, QuadInstance, Renderer2D, Texture2D,
+    ViewportRect, fit_viewport, phone_viewport,
 };
-use mp_runtime::GameApp;
+use mp_runtime::{GameApp, GamePlugin};
 use mp_schema::Scene;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
@@ -52,7 +58,7 @@ pub enum DesktopError {
 }
 
 /// Options for [`run`].
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct PreviewOptions {
     pub title: String,
     pub scene: Scene,
@@ -61,6 +67,16 @@ pub struct PreviewOptions {
     pub phone_frame: bool,
     /// Optional WGSL file that is loaded and watched for hot reload.
     pub shader_path: Option<PathBuf>,
+    /// Compiled game plugin, if this preview is running a Rust game.
+    pub plugin: Option<Arc<dyn GamePlugin>>,
+    /// Baked byte source. Filesystem paths are used by the host preview.
+    pub asset_source: Option<Arc<dyn AssetSource>>,
+    /// Optional clips for interactive playback. Headless tools never pass this.
+    pub audio_bank: Option<Arc<ClipBank>>,
+    /// Additional directories whose raw/JSON asset edits trigger re-upload.
+    pub asset_dirs: Vec<PathBuf>,
+    /// Directories containing hot-reloadable WGSL files.
+    pub shader_dirs: Vec<PathBuf>,
 }
 
 /// Open the preview window and block until it is closed.
@@ -82,12 +98,24 @@ pub fn run(options: PreviewOptions) -> Result<(), DesktopError> {
 struct PreviewState {
     window: Arc<Window>,
     renderer: RenderManager,
+    renderer2d: Renderer2D,
+    batch: QuadBatch,
+    quads: Vec<QuadInstance>,
     app: GameApp,
     clock: FixedClock,
     last_frame: Instant,
     pointer: PointerState,
     phone_frame: bool,
+    canvas: (u32, u32),
+    camera: CameraView,
+    viewport: Option<ViewportRect>,
+    clear: Color,
     hot_reload: Option<HotReload>,
+    /// Owning texture handles; slot ids match `GameApp` metadata.
+    textures: BTreeMap<u32, Texture2D>,
+    /// Declarative M1 scenes still use `apply_pointer` for drag previews.
+    /// Compiled plugins own steering through typed touch events only.
+    declarative_pointer: bool,
 }
 
 struct PreviewApp {
@@ -119,13 +147,16 @@ fn canvas_position(
 
 impl ApplicationHandler<UserEvent> for PreviewApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.state.is_some() {
+        if let Some(state) = self.state.as_mut() {
+            if let Some(audio) = state.app.audio_mut() {
+                let _ = audio.resume();
+            }
             return;
         }
 
         let attributes = Window::default_attributes()
             .with_title(self.options.title.clone())
-            .with_inner_size(LogicalSize::new(405.0, 900.0))
+            .with_inner_size(LogicalSize::new(360.0, 800.0))
             .with_min_inner_size(LogicalSize::new(180.0, 320.0));
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
@@ -144,7 +175,29 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             return;
         }
 
-        let app = match GameApp::from_scene(self.options.scene.clone(), 1) {
+        let app = match (
+            self.options.asset_source.clone(),
+            self.options.plugin.as_deref(),
+        ) {
+            (Some(source), Some(plugin)) => GameApp::from_scene_with_source_and_plugin(
+                self.options.scene.clone(),
+                42,
+                source,
+                self.options.scene_path.clone(),
+                plugin,
+            ),
+            (Some(source), None) => GameApp::from_scene_with_source(
+                self.options.scene.clone(),
+                42,
+                source,
+                self.options.scene_path.clone(),
+            ),
+            (None, Some(plugin)) => {
+                GameApp::from_scene_with_plugin(self.options.scene.clone(), 42, plugin)
+            }
+            (None, None) => GameApp::from_scene(self.options.scene.clone(), 42),
+        };
+        let mut app = match app {
             Ok(app) => app,
             Err(error) => {
                 log::error!("scene build failed: {error}");
@@ -152,25 +205,69 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                 return;
             }
         };
+        if let Some(bank) = self.options.audio_bank.clone() {
+            match AudioHandle::new(bank) {
+                Ok(audio) => app.set_audio(audio),
+                Err(error) => log::warn!("audio disabled: {error}"),
+            }
+        }
 
         let (canvas_w, canvas_h) = app.canvas_size();
-        renderer.set_canvas_size(canvas_w, canvas_h);
-        renderer.set_clear_color(color_from_linear(app.clear_color_linear()));
-        renderer.set_camera(app.camera_view());
+        let format = match renderer.surface_format() {
+            Some(format) => format,
+            None => {
+                log::error!("surface format unavailable after initialisation");
+                event_loop.exit();
+                return;
+            }
+        };
+        let Some(gpu) = renderer.gpu() else {
+            log::error!("GPU context unavailable after initialisation");
+            event_loop.exit();
+            return;
+        };
+        let mut renderer2d = match Renderer2D::new(&gpu.device, &gpu.queue, format) {
+            Ok(renderer) => renderer,
+            Err(error) => {
+                log::error!("2D pipeline creation failed: {error}");
+                event_loop.exit();
+                return;
+            }
+        };
 
         if let Some(path) = self.options.shader_path.as_deref() {
             match load_shader(path) {
                 Ok(source) => {
-                    renderer.set_sdf_shader(Some(&source));
+                    renderer2d.set_shader(&gpu.device, &source);
                 }
                 Err(error) => eprintln!("[hot-reload] shader load failed: {error}"),
             }
         }
 
+        let textures = match upload_preview_textures(&app, &mut renderer2d, gpu, false) {
+            Ok(textures) => textures,
+            Err(error) => {
+                log::error!("asset upload failed: {error}");
+                event_loop.exit();
+                return;
+            }
+        };
+
+        let camera = app.camera_view();
+        let clear = color_from_linear(app.clear_color_linear());
+        let viewport = Some(viewport_for(
+            self.options.phone_frame,
+            size.width,
+            size.height,
+            (canvas_w, canvas_h),
+        ));
+
         let proxy = self.proxy.clone();
         let hot_reload = match HotReload::new(
             &self.options.scene_path,
             self.options.shader_path.as_deref(),
+            &self.options.asset_dirs,
+            &self.options.shader_dirs,
             move || {
                 let _ = proxy.send_event(UserEvent::Reload);
             },
@@ -186,17 +283,29 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
         self.state = Some(PreviewState {
             window,
             renderer,
+            renderer2d,
+            batch: QuadBatch::new(),
+            quads: Vec::with_capacity(4096),
             app,
             clock: FixedClock::new(),
             last_frame: Instant::now(),
             pointer: PointerState::default(),
             phone_frame: self.options.phone_frame,
+            canvas: (canvas_w, canvas_h),
+            camera,
+            viewport,
+            clear,
             hot_reload,
+            textures,
+            declarative_pointer: self.options.plugin.is_none(),
         });
     }
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(state) = self.state.as_mut() {
+            if let Some(audio) = state.app.audio_mut() {
+                let _ = audio.pause();
+            }
             state.renderer.terminate_surface();
         }
     }
@@ -216,12 +325,29 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
         event: WindowEvent,
     ) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                if let Some(state) = self.state.as_mut() {
+                    if let Some(audio) = state.app.audio_mut() {
+                        let _ = audio.pause();
+                    }
+                }
+                event_loop.exit();
+            }
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed
-                    && event.physical_key == PhysicalKey::Code(KeyCode::Escape)
-                {
-                    event_loop.exit();
+                if event.state == ElementState::Pressed {
+                    if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
+                        event_loop.exit();
+                    } else if event.physical_key == PhysicalKey::Code(KeyCode::Space)
+                        && !event.repeat
+                    {
+                        if let Some(state) = self.state.as_mut() {
+                            if let Some([down, up]) = state.pointer.secondary_tap() {
+                                apply_touch(state, down);
+                                apply_touch(state, up);
+                            }
+                            state.window.request_redraw();
+                        }
+                    }
                 }
             }
             WindowEvent::Resized(size) => {
@@ -244,7 +370,14 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                 ..
             } => {
                 if let Some(state) = self.state.as_mut() {
-                    if let Some(event) = state.pointer.mouse_input(button_state, button) {
+                    if button == winit::event::MouseButton::Right
+                        && button_state == ElementState::Pressed
+                    {
+                        if let Some([down, up]) = state.pointer.secondary_tap() {
+                            apply_touch(state, down);
+                            apply_touch(state, up);
+                        }
+                    } else if let Some(event) = state.pointer.mouse_input(button_state, button) {
                         apply_touch(state, event);
                     }
                     state.window.request_redraw();
@@ -295,20 +428,48 @@ impl PreviewApp {
             state.app.step();
         }
 
-        let (width, height) = state.renderer.size().unwrap_or((1, 1));
+        // Keep the swapchain in sync with the real window even if a resize event
+        // was coalesced. Without this the aspect can squash on first paint.
+        let window_size = state.window.inner_size();
+        state
+            .renderer
+            .resize(window_size.width.max(1), window_size.height.max(1));
+        let (width, height) = state
+            .renderer
+            .size()
+            .unwrap_or((window_size.width.max(1), window_size.height.max(1)));
         let canvas = state.app.canvas_size();
+        state.canvas = canvas;
+        state.camera = state.app.camera_view();
+        state.clear = color_from_linear(state.app.clear_color_linear());
+        state.viewport = Some(viewport_for(state.phone_frame, width, height, canvas));
+        state.app.quads_into(&mut state.quads);
+        state.batch.clear();
+        state.batch.extend(state.quads.iter().copied());
+        state.renderer.set_clear_color(state.clear);
 
-        state.renderer.set_canvas_size(canvas.0, canvas.1);
-        state.renderer.set_camera(state.app.camera_view());
-        state
-            .renderer
-            .set_clear_color(color_from_linear(state.app.clear_color_linear()));
-        state
-            .renderer
-            .set_viewport(Some(viewport_for(state.phone_frame, width, height, canvas)));
-
-        let quads = state.app.quads();
-        match state.renderer.render_frame_with(&quads) {
+        let PreviewState {
+            renderer,
+            renderer2d,
+            batch,
+            canvas,
+            camera,
+            viewport,
+            ..
+        } = state;
+        let (canvas, camera, viewport) = (*canvas, *camera, *viewport);
+        match renderer.render_frame_with(|ctx| {
+            renderer2d.render(
+                ctx.device,
+                ctx.queue,
+                ctx.encoder,
+                ctx.view,
+                canvas,
+                camera,
+                viewport,
+                batch,
+            );
+        }) {
             FrameStatus::Presented
             | FrameStatus::Skipped
             | FrameStatus::Reconfigured
@@ -333,9 +494,6 @@ impl PreviewApp {
 }
 
 fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
-    if !matches!(event.phase, TouchPhase::Down | TouchPhase::Move) {
-        return;
-    }
     let (width, height) = state.renderer.size().unwrap_or((1, 1));
     let canvas = state.app.canvas_size();
     let (x, y) = canvas_position(
@@ -345,26 +503,57 @@ fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
         height,
         canvas,
     );
-    state.app.apply_pointer(x, y);
+    let phase = match event.phase {
+        TouchPhase::Down => mp_runtime::TouchPhase::Down,
+        TouchPhase::Move => mp_runtime::TouchPhase::Move,
+        TouchPhase::Up => mp_runtime::TouchPhase::Up,
+        TouchPhase::Cancel => mp_runtime::TouchPhase::Cancel,
+    };
+    state.app.push_touch_event(mp_runtime::TouchEvent {
+        pointer_id: event.pointer_id,
+        x,
+        y,
+        phase,
+    });
+    if state.declarative_pointer && matches!(event.phase, TouchPhase::Down | TouchPhase::Move) {
+        // Preserve M1 declarative preview dragging. Compiled games own steering
+        // through the typed event above instead of a `player` name teleport.
+        state.app.apply_pointer(x, y);
+    }
 }
 
 fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
     match event {
         ReloadEvent::Scene { path, scene } => match state.app.reload_scene(scene) {
             Ok(()) => {
-                let (width, height) = state.app.canvas_size();
-                state.renderer.set_canvas_size(width, height);
-                state
-                    .renderer
-                    .set_clear_color(color_from_linear(state.app.clear_color_linear()));
-                state.renderer.set_camera(state.app.camera_view());
+                state.canvas = state.app.canvas_size();
+                state.clear = color_from_linear(state.app.clear_color_linear());
+                state.camera = state.app.camera_view();
+                state.renderer.set_clear_color(state.clear);
+                match state.renderer.gpu() {
+                    Some(gpu) => {
+                        match upload_preview_textures(&state.app, &mut state.renderer2d, gpu, true)
+                        {
+                            Ok(textures) => {
+                                state.renderer2d.truncate_textures(textures.len() + 1);
+                                state.textures = textures;
+                            }
+                            Err(error) => eprintln!("[hot-reload] texture upload failed: {error}"),
+                        }
+                    }
+                    None => eprintln!("[hot-reload] GPU unavailable for texture upload"),
+                }
                 state.window.request_redraw();
                 println!("[hot-reload] reloaded {}", path.display());
             }
             Err(error) => eprintln!("[hot-reload] {}: {error}", path.display()),
         },
         ReloadEvent::Shader { path, source } => {
-            if state.renderer.set_sdf_shader(Some(&source)) {
+            let accepted = match state.renderer.gpu() {
+                Some(gpu) => state.renderer2d.set_shader(&gpu.device, &source),
+                None => false,
+            };
+            if accepted {
                 state.window.request_redraw();
                 println!("[hot-reload] reloaded {}", path.display());
             } else {
@@ -374,10 +563,82 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
                 );
             }
         }
+        ReloadEvent::Asset { path } => {
+            if let Err(error) = state.app.reload_assets() {
+                eprintln!("[hot-reload] {}: {error}", path.display());
+                return;
+            }
+            match state.renderer.gpu() {
+                Some(gpu) => {
+                    match upload_preview_textures(&state.app, &mut state.renderer2d, gpu, true) {
+                        Ok(textures) => {
+                            state.renderer2d.truncate_textures(textures.len() + 1);
+                            state.textures = textures;
+                            state.window.request_redraw();
+                            println!("[hot-reload] re-uploaded textures after {}", path.display());
+                        }
+                        Err(error) => eprintln!("[hot-reload] {}: {error}", path.display()),
+                    }
+                }
+                None => eprintln!("[hot-reload] GPU unavailable"),
+            }
+        }
         ReloadEvent::Error { path, message } => {
             eprintln!("[hot-reload] {}: {message}", path.display());
         }
     }
+}
+
+/// Upload or replace all baked textures in deterministic slot order.
+fn upload_preview_textures(
+    app: &GameApp,
+    renderer: &mut Renderer2D,
+    gpu: &mp_render::GpuContext,
+    replace: bool,
+) -> Result<BTreeMap<u32, Texture2D>, String> {
+    let Some(source) = app.asset_source() else {
+        return Ok(BTreeMap::new());
+    };
+    let mut textures = BTreeMap::new();
+    for asset in app.atlas_assets() {
+        let atlas =
+            Atlas::load_from_source(&gpu.device, &gpu.queue, source.as_ref(), &asset.meta_path)
+                .map_err(|error| error.to_string())?;
+        if replace {
+            if !renderer.replace_texture(&gpu.device, asset.texture_slot_id, &atlas.texture.view) {
+                let slot = renderer.register_texture(&gpu.device, &atlas.texture.view);
+                if slot != asset.texture_slot_id {
+                    return Err("atlas texture slot mismatch".to_owned());
+                }
+            }
+        } else {
+            let slot = renderer.register_texture(&gpu.device, &atlas.texture.view);
+            if slot != asset.texture_slot_id {
+                return Err("atlas texture slot mismatch".to_owned());
+            }
+        }
+        textures.insert(asset.texture_slot_id, atlas.texture);
+    }
+    for asset in app.font_assets() {
+        let font =
+            Font::load_from_source(&gpu.device, &gpu.queue, source.as_ref(), &asset.meta_path)
+                .map_err(|error| error.to_string())?;
+        if replace {
+            if !renderer.replace_texture(&gpu.device, asset.texture_slot_id, &font.texture.view) {
+                let slot = renderer.register_texture(&gpu.device, &font.texture.view);
+                if slot != asset.texture_slot_id {
+                    return Err("font texture slot mismatch".to_owned());
+                }
+            }
+        } else {
+            let slot = renderer.register_texture(&gpu.device, &font.texture.view);
+            if slot != asset.texture_slot_id {
+                return Err("font texture slot mismatch".to_owned());
+            }
+        }
+        textures.insert(asset.texture_slot_id, font.texture);
+    }
+    Ok(textures)
 }
 
 fn color_from_linear(linear: [f32; 4]) -> Color {
@@ -388,7 +649,7 @@ fn load_shader(path: &Path) -> std::io::Result<String> {
     if path.exists() {
         std::fs::read_to_string(path)
     } else {
-        std::fs::write(path, DEFAULT_SDF_SHADER)?;
-        Ok(DEFAULT_SDF_SHADER.to_owned())
+        std::fs::write(path, DEFAULT_QUAD_SHADER)?;
+        Ok(DEFAULT_QUAD_SHADER.to_owned())
     }
 }

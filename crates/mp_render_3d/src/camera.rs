@@ -1,0 +1,182 @@
+//! Column-major `[[f32; 4]; 4]` matrices (`m[col][row]`), matching WGSL
+//! `mat4x4<f32>` memory layout. Right-handed, WebGPU depth range `[0, 1]`.
+
+pub type Mat4 = [[f32; 4]; 4];
+
+pub const IDENTITY: Mat4 = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+/// A perspective camera looking from `eye` at `target`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Camera3D {
+    pub eye: [f32; 3],
+    pub target: [f32; 3],
+    pub up: [f32; 3],
+    pub fov_y_radians: f32,
+    pub near: f32,
+    pub far: f32,
+}
+
+impl Camera3D {
+    pub fn new(
+        eye: [f32; 3],
+        target: [f32; 3],
+        up: [f32; 3],
+        fov_y_radians: f32,
+        near: f32,
+        far: f32,
+    ) -> Self {
+        Self {
+            eye,
+            target,
+            up,
+            fov_y_radians,
+            near,
+            far,
+        }
+    }
+
+    pub fn view_projection(&self, aspect: f32) -> Mat4 {
+        let view = look_at(self.eye, self.target, self.up);
+        let proj = perspective(self.fov_y_radians, aspect, self.near, self.far);
+        mat_mul(&proj, &view)
+    }
+}
+
+impl Default for Camera3D {
+    fn default() -> Self {
+        Self {
+            eye: [0.0, 2.0, 6.0],
+            target: [0.0; 3],
+            up: [0.0, 1.0, 0.0],
+            fov_y_radians: 60.0_f32.to_radians(),
+            near: 0.1,
+            far: 100.0,
+        }
+    }
+}
+
+/// Right-handed perspective projection mapping view-space `z` in
+/// `[-near, -far]` to clip depth `[0, 1]`.
+pub fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+    let f = 1.0 / (fov_y * 0.5).tan();
+    let range = near - far;
+    [
+        [f / aspect, 0.0, 0.0, 0.0],
+        [0.0, f, 0.0, 0.0],
+        [0.0, 0.0, far / range, -1.0],
+        [0.0, 0.0, near * far / range, 0.0],
+    ]
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn normalize(a: [f32; 3]) -> [f32; 3] {
+    let len = dot(a, a).sqrt();
+    if len <= f32::EPSILON {
+        return a;
+    }
+    [a[0] / len, a[1] / len, a[2] / len]
+}
+
+/// Right-handed view matrix.
+pub fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> Mat4 {
+    let f = normalize(sub(target, eye));
+    let s = normalize(cross(f, up));
+    let u = cross(s, f);
+    [
+        [s[0], u[0], -f[0], 0.0],
+        [s[1], u[1], -f[1], 0.0],
+        [s[2], u[2], -f[2], 0.0],
+        [-dot(s, eye), -dot(u, eye), dot(f, eye), 1.0],
+    ]
+}
+
+/// Rotation about the +Y axis (right-handed, counter-clockwise seen from +Y).
+pub fn rotation_y(angle: f32) -> Mat4 {
+    let (s, c) = angle.sin_cos();
+    [
+        [c, 0.0, -s, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [s, 0.0, c, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
+/// `a * b` (apply `b` first, then `a`).
+pub fn mat_mul(a: &Mat4, b: &Mat4) -> Mat4 {
+    let mut out = [[0.0_f32; 4]; 4];
+    for (col, out_col) in out.iter_mut().enumerate() {
+        for (row, value) in out_col.iter_mut().enumerate() {
+            let mut sum = 0.0;
+            for (k, a_col) in a.iter().enumerate() {
+                sum += a_col[row] * b[col][k];
+            }
+            *value = sum;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn transform(m: &Mat4, p: [f32; 3]) -> [f32; 4] {
+        let v = [p[0], p[1], p[2], 1.0];
+        let mut out = [0.0; 4];
+        for (row, value) in out.iter_mut().enumerate() {
+            for (col, component) in v.iter().enumerate() {
+                *value += m[col][row] * component;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn perspective_maps_near_and_far_to_zero_and_one() {
+        let m = perspective(1.0, 1.5, 0.1, 100.0);
+        let near = transform(&m, [0.0, 0.0, -0.1]);
+        let far = transform(&m, [0.0, 0.0, -100.0]);
+        assert!((near[2] / near[3]).abs() < 1e-5);
+        assert!((far[2] / far[3] - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn rotation_y_quarter_turn_maps_x_to_negative_z() {
+        let r = transform(&rotation_y(core::f32::consts::FRAC_PI_2), [1.0, 0.0, 0.0]);
+        assert!(r[0].abs() < 1e-6 && r[1].abs() < 1e-6 && (r[2] + 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mat_mul_identity_is_neutral() {
+        let m = Camera3D::default().view_projection(0.5);
+        assert_eq!(mat_mul(&IDENTITY, &m), m);
+        assert_eq!(mat_mul(&m, &IDENTITY), m);
+    }
+
+    #[test]
+    fn look_at_places_target_in_front() {
+        let m = look_at([0.0, 0.0, 5.0], [0.0; 3], [0.0, 1.0, 0.0]);
+        let p = transform(&m, [0.0; 3]);
+        assert!((p[2] + 5.0).abs() < 1e-5);
+    }
+}

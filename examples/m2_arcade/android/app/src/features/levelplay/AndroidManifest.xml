@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LevelPlay feature overlay. Merged only when -PmpFeatures contains
+     monetization-levelplay. Since mediation-sdk 9.x the app key is passed in
+     code via LevelPlayInitRequest, so no ApplicationKey meta-data is needed;
+     the SDK's own manifest contributes its activities/providers. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+</manifest>

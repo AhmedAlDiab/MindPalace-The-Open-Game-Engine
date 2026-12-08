@@ -35,12 +35,17 @@ impl SafeAreaInsets {
     /// `GameActivity` reports the surface view's rectangle in window
     /// coordinates (`left`/`top` are offsets, `right`/`bottom` are edges), so
     /// the right/bottom insets are derived from the window size rather than
-    /// read directly.
+    /// read directly. An empty rectangle (common during early startup or a
+    /// transient surface teardown) reports zero insets instead of treating the
+    /// whole window as system UI.
     pub fn from_content_rect(
         rect: crate::lifecycle::ContentRect,
         window_width: u32,
         window_height: u32,
     ) -> Self {
+        if rect.width() == 0 || rect.height() == 0 {
+            return Self::ZERO;
+        }
         let left = rect.left.max(0) as u32;
         let top = rect.top.max(0) as u32;
         let right_edge = rect.right.max(0) as u32;
@@ -142,11 +147,32 @@ mod tests {
                 left: -3,
                 top: 7,
                 right: 2000,
-                bottom: -1,
+                bottom: 1800,
             },
             1080,
             2400,
         );
-        assert_eq!(insets, SafeAreaInsets::new(0, 7, 0, 2400));
+        assert_eq!(insets, SafeAreaInsets::new(0, 7, 0, 600));
+    }
+
+    #[test]
+    fn empty_content_rect_reports_zero_insets() {
+        assert_eq!(
+            SafeAreaInsets::from_content_rect(ContentRect::default(), 1080, 2400),
+            SafeAreaInsets::ZERO
+        );
+        assert_eq!(
+            SafeAreaInsets::from_content_rect(
+                ContentRect {
+                    left: 100,
+                    top: 100,
+                    right: 100,
+                    bottom: 2400,
+                },
+                1080,
+                2400,
+            ),
+            SafeAreaInsets::ZERO
+        );
     }
 }

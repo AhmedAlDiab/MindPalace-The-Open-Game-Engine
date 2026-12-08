@@ -1,28 +1,60 @@
-//! Deterministic runtime: ECS, fixed 60 Hz stepping, JSON snapshots.
+//! Deterministic ECS runtime, baked asset metadata, and quad emission.
 //!
-//! The runtime is deliberately free of windowing and file IO. `mp sim`,
-//! `mp snap`, `mp preview` and a real Android app all drive the same
-//! [`GameApp`], so what a headless test hashes is what the device renders.
+//! [`GameApp`] owns no GPU device and performs no filesystem access unless a
+//! caller explicitly supplies an [`AssetSource`]. CPU atlas/font metadata is
+//! kept separate from `mp_render_2d` GPU textures, allowing `mp sim` to run a
+//! fully textured scene headlessly. Fixed systems execute in registration order
+//! within [`FixedStage`]. Callers reuse vectors through [`GameApp::quads_into`]
+//! and [`GameApp::reserve_quad_capacity`] to keep the fixed-tick/render hot path
+//! allocation-free.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use mp_audio::{AudioHandle, ClipBank};
 use mp_core::{Color, DeterministicRng, Mat4, StableId, Vec3};
 use mp_ecs::{Entity, MpWorld};
-use mp_render::{CameraView, QUAD_FLAG_SDF, QuadInstance};
+use mp_platform::{AssetSource, SafeAreaInsets, normalize_asset_path};
+use mp_render_2d::{
+    CameraView, QUAD_FLAG_SDF, QuadInstance, frame_uv, layout_text_into, nine_slice_insets,
+};
+use mp_schema::assets::{AtlasMeta, MsdfFontMeta};
 use mp_schema::{
-    Camera2D, Components, EntityDef, SNAPSHOT_SCHEMA_URL, Scene, ShapeKind, ShapeSdf, Transform,
+    Camera2D, EntityDef, NineSlice, SNAPSHOT_SCHEMA_URL, Scene, ShapeKind, ShapeSdf,
+    SpriteRenderer, TextMsdf, Transform,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// A hook that registers components and systems before the scene is loaded.
-pub trait GamePlugin: Send + Sync + 'static {
-    fn register(&self, app: &mut GameApp);
+/// Ordered phases of one fixed 60 Hz tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FixedStage {
+    /// Read input and enqueue spawn/work decisions.
+    PreUpdate,
+    /// Gameplay, movement, spawning, and collision.
+    Update,
+    /// Cleanup, despawning, and presentation side effects.
+    PostUpdate,
 }
 
-/// M1's built-in plugin: the declarative scene components.
+/// A deterministic fixed-tick system. Registration order is execution order.
+pub type FixedSystem = fn(&mut GameApp);
+
+/// A hook that registers components and systems before scene entities load.
+pub trait GamePlugin: Send + Sync + 'static {
+    fn register(&self, app: &mut GameApp);
+
+    /// Optional procedural/predecoded clips created during host setup. The
+    /// default keeps declarative projects and headless simulation silent.
+    fn audio_bank(&self) -> Option<Arc<ClipBank>> {
+        None
+    }
+}
+
+/// Built-in declarative scene components.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DeclarativePlugin;
 
@@ -31,7 +63,94 @@ impl GamePlugin for DeclarativePlugin {
         app.register_component::<Transform>("Transform");
         app.register_component::<Camera2D>("Camera2D");
         app.register_component::<ShapeSdf>("ShapeSdf");
+        app.register_component::<SpriteRenderer>("SpriteRenderer");
+        app.register_component::<NineSlice>("NineSlice");
+        app.register_component::<TextMsdf>("TextMsdf");
     }
+}
+
+/// Strongly typed touch phase shared by replay files and live platform input.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TouchPhase {
+    #[default]
+    Down,
+    Move,
+    Up,
+    Cancel,
+}
+
+/// One pointer sample in an input replay script.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputEvent {
+    pub tick: u64,
+    /// Stable id to move. When omitted, an entity named `player` is moved.
+    #[serde(default)]
+    pub target: Option<u64>,
+    pub x: f32,
+    pub y: f32,
+    #[serde(default)]
+    pub phase: TouchPhase,
+}
+
+/// One live multi-touch sample, ingested at the next tick boundary.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TouchEvent {
+    pub pointer_id: u32,
+    pub x: f32,
+    pub y: f32,
+    pub phase: TouchPhase,
+}
+
+/// JSON input script. Events are grouped by tick when installed.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputScript {
+    #[serde(default)]
+    pub events: Vec<InputEvent>,
+}
+
+/// Why a scene could not be turned into a live world.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BuildError {
+    DuplicateId(u64),
+    Asset(String),
+}
+
+impl fmt::Display for BuildError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BuildError::DuplicateId(id) => write!(f, "duplicate entity id {id}"),
+            BuildError::Asset(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for BuildError {}
+
+/// CPU-only atlas metadata and its deterministic renderer texture slot.
+#[derive(Clone, Debug)]
+pub struct AtlasAsset {
+    /// Original component reference used as the lookup key.
+    pub reference: String,
+    /// Resolved `.atlas.json` path passed to the asset source.
+    pub meta_path: PathBuf,
+    /// Resolved raw `.rgba` path passed to the asset source.
+    pub image_path: PathBuf,
+    pub meta: AtlasMeta,
+    /// Slot 0 is reserved for the renderer's white texture.
+    pub texture_slot_id: u32,
+}
+
+/// CPU-only MSDF metadata and its deterministic renderer texture slot.
+#[derive(Clone, Debug)]
+pub struct FontAsset {
+    pub reference: String,
+    pub meta_path: PathBuf,
+    pub image_path: PathBuf,
+    pub meta: MsdfFontMeta,
+    pub texture_slot_id: u32,
 }
 
 type ExtractFn = fn(&mp_ecs::World, Entity) -> Option<Value>;
@@ -42,9 +161,6 @@ struct ComponentEntry {
 }
 
 /// Type-erased serde hooks for registered components.
-///
-/// This is what makes JSON scenes and `--dump-state` work without reflection:
-/// each registered type knows how to serialise itself from a `hecs::Entity`.
 #[derive(Default)]
 pub struct ComponentRegistry {
     entries: Vec<ComponentEntry>,
@@ -95,45 +211,6 @@ where
     serde_json::to_value(&*component).ok()
 }
 
-/// One pointer sample in an input replay script.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct InputEvent {
-    pub tick: u64,
-    /// Stable id to move. When omitted, an entity named `player` is moved.
-    #[serde(default)]
-    pub target: Option<u64>,
-    pub x: f32,
-    pub y: f32,
-    /// Free-form phase label (`down`, `move`, `up`); M1 only uses position.
-    #[serde(default)]
-    pub phase: Option<String>,
-}
-
-/// JSON input script, sorted by tick when installed.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct InputScript {
-    #[serde(default)]
-    pub events: Vec<InputEvent>,
-}
-
-/// Why a scene could not be turned into a live world.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BuildError {
-    DuplicateId(u64),
-}
-
-impl fmt::Display for BuildError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            BuildError::DuplicateId(id) => write!(f, "duplicate entity id {id}"),
-        }
-    }
-}
-
-impl std::error::Error for BuildError {}
-
 /// Canonical snapshot of the whole simulation.
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
@@ -152,15 +229,10 @@ pub struct SnapshotEntity {
     pub components: BTreeMap<String, Value>,
 }
 
-struct PendingEntity {
-    id: StableId,
-    def: EntityDef,
-    transform: Option<Transform>,
-}
-
 /// The deterministic app. All gameplay state lives here.
 pub struct GameApp {
     scene: Scene,
+    scene_path: PathBuf,
     world: MpWorld,
     registry: ComponentRegistry,
     rng: DeterministicRng,
@@ -168,26 +240,98 @@ pub struct GameApp {
     camera: Camera2D,
     names: BTreeMap<StableId, Option<String>>,
     input: BTreeMap<u64, Vec<InputEvent>>,
+    fixed_systems: BTreeMap<FixedStage, Vec<FixedSystem>>,
+    pending_touches: Vec<TouchEvent>,
+    tick_touches: Vec<TouchEvent>,
+    safe_area: SafeAreaInsets,
+    atlases: BTreeMap<String, AtlasAsset>,
+    fonts: BTreeMap<String, FontAsset>,
+    asset_source: Option<Arc<dyn AssetSource>>,
+    audio: Option<AudioHandle>,
+    id_scratch: Vec<StableId>,
 }
 
 impl GameApp {
-    /// Build an app from an already-validated scene.
-    ///
-    /// The built-in [`DeclarativePlugin`] is installed before entities are
-    /// spawned, so a freshly loaded scene can be snapshotted immediately.
+    /// Build a declarative app without reading assets or creating a GPU device.
     pub fn from_scene(scene: Scene, seed: u64) -> Result<Self, BuildError> {
+        Self::build(
+            scene,
+            seed,
+            None,
+            PathBuf::from("scenes/main.scene.json"),
+            None,
+        )
+    }
+
+    /// Build an app and register one game plugin before loading entities.
+    pub fn from_scene_with_plugin(
+        scene: Scene,
+        seed: u64,
+        plugin: &dyn GamePlugin,
+    ) -> Result<Self, BuildError> {
+        Self::build(
+            scene,
+            seed,
+            None,
+            PathBuf::from("scenes/main.scene.json"),
+            Some(plugin),
+        )
+    }
+
+    /// Build an app and load CPU asset metadata through `source`.
+    pub fn from_scene_with_source(
+        scene: Scene,
+        seed: u64,
+        source: Arc<dyn AssetSource>,
+        scene_path: impl Into<PathBuf>,
+    ) -> Result<Self, BuildError> {
+        Self::build(scene, seed, Some(source), scene_path.into(), None)
+    }
+
+    /// Build an app with a game plugin and CPU asset metadata.
+    pub fn from_scene_with_source_and_plugin(
+        scene: Scene,
+        seed: u64,
+        source: Arc<dyn AssetSource>,
+        scene_path: impl Into<PathBuf>,
+        plugin: &dyn GamePlugin,
+    ) -> Result<Self, BuildError> {
+        Self::build(scene, seed, Some(source), scene_path.into(), Some(plugin))
+    }
+
+    fn build(
+        scene: Scene,
+        seed: u64,
+        source: Option<Arc<dyn AssetSource>>,
+        scene_path: PathBuf,
+        plugin: Option<&dyn GamePlugin>,
+    ) -> Result<Self, BuildError> {
         let mut app = Self {
             camera: Camera2D::centered_on(scene.canvas.width, scene.canvas.height),
             scene,
+            scene_path,
             world: MpWorld::new(),
             registry: ComponentRegistry::new(),
             rng: DeterministicRng::new(seed),
             tick: 0,
             names: BTreeMap::new(),
             input: BTreeMap::new(),
+            fixed_systems: BTreeMap::new(),
+            pending_touches: Vec::with_capacity(64),
+            tick_touches: Vec::with_capacity(64),
+            safe_area: SafeAreaInsets::ZERO,
+            atlases: BTreeMap::new(),
+            fonts: BTreeMap::new(),
+            asset_source: source,
+            audio: None,
+            id_scratch: Vec::with_capacity(256),
         };
         DeclarativePlugin.register(&mut app);
+        if let Some(plugin) = plugin {
+            plugin.register(&mut app);
+        }
         app.load_entities()?;
+        app.reload_assets()?;
         Ok(app)
     }
 
@@ -206,21 +350,55 @@ impl GameApp {
         &self.scene
     }
 
-    /// Rebuild the world from a new scene while preserving deterministic
-    /// progress: the tick counter, replay input and RNG state survive. The
-    /// rebuild is transactional — if the new scene cannot be loaded, the
-    /// current app is left untouched.
-    pub fn reload_scene(&mut self, scene: Scene) -> Result<(), BuildError> {
-        let mut rebuilt = Self::from_scene(scene, 0)?;
-        rebuilt.tick = self.tick;
-        rebuilt.input = self.input.clone();
-        rebuilt.rng = self.rng.clone();
-        *self = rebuilt;
-        Ok(())
+    pub fn scene_path(&self) -> &Path {
+        &self.scene_path
     }
 
     pub fn world(&self) -> &MpWorld {
         &self.world
+    }
+
+    /// Mutable ECS access for game systems. Stable-id spawning should prefer
+    /// [`GameApp::spawn`] so names and the id index remain consistent.
+    pub fn world_mut(&mut self) -> &mut MpWorld {
+        &mut self.world
+    }
+
+    /// Spawn with the next deterministic id.
+    pub fn spawn(&mut self) -> (StableId, Entity) {
+        let (id, entity) = self.world.spawn();
+        self.names.insert(id, None);
+        (id, entity)
+    }
+
+    /// Spawn with an explicit stable id.
+    pub fn spawn_with_id(&mut self, id: StableId) -> Option<Entity> {
+        let entity = self.world.spawn_with_id(id)?;
+        self.names.insert(id, None);
+        Some(entity)
+    }
+
+    /// Despawn by stable id, removing its name and all components.
+    pub fn despawn(&mut self, id: StableId) -> bool {
+        self.names.remove(&id);
+        self.world.despawn(id)
+    }
+
+    pub fn entity(&self, id: StableId) -> Option<Entity> {
+        self.world.entity(id)
+    }
+
+    pub fn set_name(&mut self, id: StableId, name: Option<String>) {
+        self.names.insert(id, name);
+    }
+
+    pub fn find_named(&self, name: &str) -> Option<StableId> {
+        self.names.iter().find_map(|(id, candidate)| {
+            candidate
+                .as_deref()
+                .filter(|value| *value == name)
+                .map(|_| *id)
+        })
     }
 
     pub fn tick(&self) -> u64 {
@@ -235,8 +413,73 @@ impl GameApp {
         &self.camera
     }
 
-    /// Replace the input replay script. Events are applied at exact tick
-    /// boundaries by [`GameApp::step`].
+    pub fn rng(&self) -> &DeterministicRng {
+        &self.rng
+    }
+
+    /// Deterministic PRNG access for game systems. Draw order must be stable.
+    pub fn rng_mut(&mut self) -> &mut DeterministicRng {
+        &mut self.rng
+    }
+
+    /// Install the game-thread audio owner. Headless simulations leave this
+    /// unset, so no operating-system stream is ever opened by `mp sim`.
+    pub fn set_audio(&mut self, audio: AudioHandle) {
+        self.audio = Some(audio);
+    }
+
+    /// Game-thread audio commands for gameplay systems. Sending is lock-free;
+    /// mixing remains exclusively in the backend callback.
+    pub fn audio_mut(&mut self) -> Option<&mut AudioHandle> {
+        self.audio.as_mut()
+    }
+
+    pub fn safe_area(&self) -> SafeAreaInsets {
+        self.safe_area
+    }
+
+    pub fn set_safe_area(&mut self, insets: SafeAreaInsets) {
+        self.safe_area = insets;
+    }
+
+    /// Queue live input. The buffer is reused and drained only at a tick edge.
+    pub fn push_touch_event(&mut self, event: TouchEvent) {
+        self.pending_touches.push(event);
+    }
+
+    /// Strongly typed live and replay touches for the current tick.
+    pub fn touch_events(&self) -> &[TouchEvent] {
+        &self.tick_touches
+    }
+
+    /// Register a fixed system. Systems run in insertion order per stage.
+    pub fn add_fixed_system(&mut self, stage: FixedStage, system: FixedSystem) {
+        self.fixed_systems.entry(stage).or_default().push(system);
+    }
+
+    /// Whether a compiled plugin registered any fixed systems.
+    ///
+    /// Declarative scenes have none, so the legacy pointer teleport remains
+    /// available to the M1 preview. Compiled games always receive typed
+    /// [`TouchEvent`]s and own their steering.
+    pub fn has_fixed_systems(&self) -> bool {
+        self.fixed_systems
+            .values()
+            .any(|systems| !systems.is_empty())
+    }
+
+    fn run_fixed_systems(&mut self, stage: FixedStage) {
+        let count = self
+            .fixed_systems
+            .get(&stage)
+            .map_or(0, |systems| systems.len());
+        for index in 0..count {
+            let system = self.fixed_systems[&stage][index];
+            system(self);
+        }
+    }
+
+    /// Replace the input replay script. Events apply at exact tick boundaries.
     pub fn set_input_script(&mut self, script: InputScript) {
         self.input.clear();
         for event in script.events {
@@ -247,13 +490,17 @@ impl GameApp {
     /// Advance exactly one 60 Hz tick.
     pub fn step(&mut self) {
         self.tick = self.tick.wrapping_add(1);
+        self.tick_touches.clear();
+        self.run_fixed_systems(FixedStage::PreUpdate);
+        self.ingest_live_touches();
         self.apply_input(self.tick);
+        self.run_fixed_systems(FixedStage::Update);
         if self.scene.demo_motion {
             self.demo_motion_tick();
         }
+        self.run_fixed_systems(FixedStage::PostUpdate);
     }
 
-    /// Advance `count` ticks.
     pub fn run_ticks(&mut self, count: u64) {
         for _ in 0..count {
             self.step();
@@ -262,67 +509,148 @@ impl GameApp {
 
     fn load_entities(&mut self) -> Result<(), BuildError> {
         let assigned = assign_ids(&self.scene.root_entities);
-        let mut pending = Vec::with_capacity(self.scene.root_entities.len());
-
-        for (def, id) in self.scene.root_entities.iter().cloned().zip(assigned) {
-            let id = StableId(id);
-            let transform = def.components.transform.clone();
-            pending.push(PendingEntity { id, def, transform });
+        let mut seen = BTreeSet::new();
+        for id in &assigned {
+            if !seen.insert(*id) {
+                return Err(BuildError::DuplicateId(*id));
+            }
         }
-
-        let mut camera_loaded = false;
-        for PendingEntity { id, def, transform } in pending {
-            let Some(entity) = self.world.spawn_with_id(id) else {
-                return Err(BuildError::DuplicateId(id.raw()));
-            };
-
-            let Components {
-                camera_2d,
-                shape_sdf,
-                ..
-            } = def.components;
-
-            if let Some(transform) = transform {
-                self.insert_component(entity, transform);
-            }
-
-            if let Some(camera) = camera_2d {
-                if !camera_loaded {
-                    self.camera = camera.clone();
-                    camera_loaded = true;
-                }
-                self.insert_component(entity, camera);
-            }
-
-            if let Some(shape) = shape_sdf {
-                // A shape without a transform is drawn at the canvas origin.
-                if self.world.world().get::<&Transform>(entity).is_err() {
-                    self.insert_component(entity, Transform::default());
-                }
-                self.insert_component(entity, shape);
-            }
-
-            self.names.insert(id, def.name);
+        let definitions = self.scene.root_entities.clone();
+        for (def, raw_id) in definitions.iter().zip(assigned) {
+            self.spawn_scene_entity(StableId(raw_id), def)?;
         }
-
         Ok(())
     }
 
-    fn insert_component<T>(&mut self, entity: Entity, component: T)
-    where
-        T: Send + Sync + 'static,
-    {
-        // `insert` fails only if the entity was despawned; that cannot happen
-        // during scene loading.
-        let _ = self.world.world_mut().insert_one(entity, component);
+    fn spawn_scene_entity(&mut self, id: StableId, def: &EntityDef) -> Result<(), BuildError> {
+        let Some(entity) = self.world.spawn_with_id(id) else {
+            return Err(BuildError::DuplicateId(id.raw()));
+        };
+        self.names.insert(id, def.name.clone());
+        self.sync_scene_components(entity, def);
+        Ok(())
+    }
+
+    /// Apply built-in component values while leaving custom components intact.
+    fn sync_scene_components(&mut self, entity: Entity, def: &EntityDef) {
+        sync_component(&mut self.world, entity, &def.components.transform);
+        sync_component(&mut self.world, entity, &def.components.camera_2d);
+        sync_component(&mut self.world, entity, &def.components.shape_sdf);
+        sync_component(&mut self.world, entity, &def.components.sprite_renderer);
+        sync_component(&mut self.world, entity, &def.components.nine_slice);
+        sync_component(&mut self.world, entity, &def.components.text_msdf);
+        if let Some(camera) = &def.components.camera_2d {
+            self.camera = camera.clone();
+        }
+        if def.components.shape_sdf.is_some()
+            || def.components.sprite_renderer.is_some()
+            || def.components.nine_slice.is_some()
+            || def.components.text_msdf.is_some()
+        {
+            self.ensure_transform(entity);
+        }
+    }
+
+    fn ensure_transform(&mut self, entity: Entity) {
+        if self.world.world().get::<&Transform>(entity).is_err() {
+            let _ = self
+                .world
+                .world_mut()
+                .insert_one(entity, Transform::default());
+        }
+    }
+
+    /// Apply a new scene in place, keyed by `StableId`.
+    ///
+    /// Tick, replay input, RNG, live touch state, and unregistered/custom
+    /// components survive. Built-in components are replaced or removed per
+    /// entity. Duplicate ids are rejected before any mutation.
+    pub fn reload_scene(&mut self, scene: Scene) -> Result<(), BuildError> {
+        let assigned = assign_ids(&scene.root_entities);
+        let mut new_entities = BTreeMap::new();
+        for (def, raw_id) in scene.root_entities.iter().zip(assigned) {
+            let id = StableId(raw_id);
+            if new_entities.insert(id, def).is_some() {
+                return Err(BuildError::DuplicateId(raw_id));
+            }
+        }
+
+        let old_ids: BTreeSet<StableId> = self.world.ids().collect();
+        for id in old_ids.iter().copied() {
+            if !new_entities.contains_key(&id) {
+                self.despawn(id);
+            }
+        }
+        // Reset to canvas-centered before syncing entities so any `Camera2D`
+        // component in the reloaded scene overrides it, while removing
+        // `Camera2D` falls back cleanly to centered.
+        self.camera = Camera2D::centered_on(scene.canvas.width, scene.canvas.height);
+        for (id, def) in &new_entities {
+            if let Some(entity) = self.world.entity(*id) {
+                self.names.insert(*id, def.name.clone());
+                self.sync_scene_components(entity, def);
+            } else {
+                self.spawn_scene_entity(*id, def)?;
+            }
+        }
+        self.scene = scene;
+        self.reload_assets()
+    }
+
+    /// Reload baked metadata after a scene or atlas/font edit. GPU upload is a
+    /// separate renderer concern and is never required by this method.
+    pub fn reload_assets(&mut self) -> Result<(), BuildError> {
+        let Some(source) = self.asset_source.clone() else {
+            return Ok(());
+        };
+        let base = self
+            .scene_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let (atlases, fonts) = load_asset_metadata(&self.scene, &base, source.as_ref())?;
+        self.atlases = atlases;
+        self.fonts = fonts;
+        Ok(())
+    }
+
+    pub fn atlas_assets(&self) -> impl Iterator<Item = &AtlasAsset> {
+        self.atlases.values()
+    }
+
+    pub fn font_assets(&self) -> impl Iterator<Item = &FontAsset> {
+        self.fonts.values()
+    }
+
+    pub fn asset_source(&self) -> Option<&Arc<dyn AssetSource>> {
+        self.asset_source.as_ref()
+    }
+
+    fn ingest_live_touches(&mut self) {
+        for event in self.pending_touches.drain(..) {
+            self.tick_touches.push(event);
+        }
     }
 
     fn apply_input(&mut self, tick: u64) {
-        let Some(events) = self.input.get(&tick) else {
-            return;
+        // Take the vector rather than cloning it; its allocation is returned to
+        // the map immediately, so replaying a tick performs no heap allocation.
+        let mut events = match self.input.get_mut(&tick) {
+            Some(events) => std::mem::take(events),
+            None => return,
         };
-        let events = events.clone();
-        for event in events {
+        for event in events.drain(..) {
+            self.tick_touches.push(TouchEvent {
+                pointer_id: 0,
+                x: event.x,
+                y: event.y,
+                phase: event.phase,
+            });
+            // A compiled plugin drives transforms from the typed event above.
+            // Teleporting the named entity too would bypass smoothing/clamps.
+            if self.has_fixed_systems() {
+                continue;
+            }
             let target = match event.target {
                 Some(id) => Some(StableId(id)),
                 None => self.find_named("player"),
@@ -336,32 +664,25 @@ impl GameApp {
                 transform.y = event.y;
             }
         }
-    }
-
-    fn find_named(&self, name: &str) -> Option<StableId> {
-        self.names.iter().find_map(|(id, candidate)| {
-            candidate
-                .as_deref()
-                .filter(|value| *value == name)
-                .map(|_| *id)
-        })
+        if let Some(slot) = self.input.get_mut(&tick) {
+            *slot = events;
+        }
     }
 
     fn demo_motion_tick(&mut self) {
-        let ids: Vec<StableId> = self.world.ids().collect();
+        self.id_scratch.clear();
+        self.id_scratch.extend(self.world.ids());
         let time = self.tick as f32 * mp_core::FIXED_TIMESTEP_SECS as f32;
-        for (index, id) in ids.into_iter().enumerate() {
+        for index in 0..self.id_scratch.len() {
+            let id = self.id_scratch[index];
             let Some(entity) = self.world.entity(id) else {
                 continue;
             };
-            let Ok(mut transform) = self.world.world_mut().get::<&mut Transform>(entity) else {
-                continue;
-            };
-            // Deterministic RNG draw in StableId order. This is the only
-            // entropy source during a tick.
             let jitter = (self.rng.next_f32() - 0.5) * 0.04;
-            transform.rot += jitter;
-            transform.y += (time * 0.9 + index as f32 * 0.7).sin() * 0.35;
+            if let Ok(mut transform) = self.world.world_mut().get::<&mut Transform>(entity) {
+                transform.rot += jitter;
+                transform.y += (time * 0.9 + index as f32 * 0.7).sin() * 0.35;
+            }
         }
     }
 
@@ -378,7 +699,6 @@ impl GameApp {
                 components: self.registry.snapshot_entity(self.world.world(), entity),
             });
         }
-
         let state_hash = canonical_state_hash(self.tick, self.time_seconds(), &entities);
         Snapshot {
             schema: SNAPSHOT_SCHEMA_URL,
@@ -389,17 +709,28 @@ impl GameApp {
         }
     }
 
-    /// Canonical compact JSON of `{tick, time_seconds, entities}`. Two runs
-    /// with the same seed and inputs produce identical bytes.
     pub fn canonical_state_string(&self) -> String {
         let snapshot = self.snapshot();
         let value = canonical_state_value(snapshot.tick, snapshot.time_seconds, &snapshot.entities);
         serde_json::to_string(&value).expect("canonical state is serialisable")
     }
 
-    /// Build one draw instance per visible `ShapeSdf`.
+    /// Convenience allocating form of [`GameApp::quads_into`].
     pub fn quads(&self) -> Vec<QuadInstance> {
         let mut quads = Vec::new();
+        self.quads_into(&mut quads);
+        quads
+    }
+
+    /// Reserve reusable quad capacity outside the measured hot loop.
+    pub fn reserve_quad_capacity(&self, out: &mut Vec<QuadInstance>, additional: usize) {
+        out.reserve(additional);
+    }
+
+    /// Clear and refill a caller-owned vector with all four quad modes.
+    /// With sufficient capacity this performs no heap allocation.
+    pub fn quads_into(&self, out: &mut Vec<QuadInstance>) {
+        out.clear();
         for id in self.world.ids() {
             let Some(entity) = self.world.entity(id) else {
                 continue;
@@ -407,15 +738,83 @@ impl GameApp {
             let Ok(transform) = self.world.world().get::<&Transform>(entity) else {
                 continue;
             };
-            let Ok(shape) = self.world.world().get::<&ShapeSdf>(entity) else {
+            if transform.scale_x == 0.0 || transform.scale_y == 0.0 {
                 continue;
-            };
-            quads.push(shape_quad(&transform, &shape));
+            }
+            if let Ok(shape) = self.world.world().get::<&ShapeSdf>(entity) {
+                if shape.fill[3] > 0.0 || (shape.border_width > 0.0 && shape.border[3] > 0.0) {
+                    out.push(shape_quad(&transform, &shape));
+                }
+            }
+            if let Ok(sprite) = self.world.world().get::<&SpriteRenderer>(entity) {
+                if sprite.color[3] > 0.0 {
+                    if let Some(atlas) = self.atlases.get(&sprite.atlas) {
+                        if let Some(uv) = frame_uv(&atlas.meta, &sprite.frame) {
+                            if let Some(frame) = atlas.meta.frames.get(&sprite.frame) {
+                                out.push(QuadInstance::sprite(
+                                    [transform.x, transform.y],
+                                    [
+                                        frame.w as f32 * transform.scale_x.abs(),
+                                        frame.h as f32 * transform.scale_y.abs(),
+                                    ],
+                                    transform.rot,
+                                    uv,
+                                    linear_rgba(sprite.color),
+                                    atlas.texture_slot_id,
+                                    sprite.z_layer,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            if let Ok(nine) = self.world.world().get::<&NineSlice>(entity) {
+                if nine.color[3] > 0.0 {
+                    if let Some(atlas) = self.atlases.get(&nine.atlas) {
+                        if let (Some(uv), Some(insets), Some(frame)) = (
+                            frame_uv(&atlas.meta, &nine.frame),
+                            nine_slice_insets(&atlas.meta, &nine.frame, nine.border),
+                            atlas.meta.frames.get(&nine.frame),
+                        ) {
+                            out.push(QuadInstance::nine_slice(
+                                [transform.x, transform.y],
+                                [
+                                    frame.w as f32 * transform.scale_x.abs(),
+                                    frame.h as f32 * transform.scale_y.abs(),
+                                ],
+                                transform.rot,
+                                uv,
+                                insets,
+                                nine.border,
+                                linear_rgba(nine.color),
+                                atlas.texture_slot_id,
+                                nine.z_layer,
+                            ));
+                        }
+                    }
+                }
+            }
+            if let Ok(text) = self.world.world().get::<&TextMsdf>(entity) {
+                if text.color[3] > 0.0 && !text.text.is_empty() {
+                    if let Some(font) = self.fonts.get(&text.font) {
+                        layout_text_into(
+                            &font.meta,
+                            font.texture_slot_id,
+                            &text.text,
+                            [transform.x, transform.y],
+                            text.size,
+                            linear_rgba(text.color),
+                            text.z_layer,
+                            text.max_width,
+                            text.align,
+                            out,
+                        );
+                    }
+                }
+            }
         }
-        quads
     }
 
-    /// Camera in a form the renderer understands.
     pub fn camera_view(&self) -> CameraView {
         CameraView {
             x: self.camera.x,
@@ -424,7 +823,6 @@ impl GameApp {
         }
     }
 
-    /// Logical canvas size (authoring coordinates).
     pub fn canvas_size(&self) -> (u32, u32) {
         (
             self.scene.canvas.width.max(1),
@@ -432,43 +830,26 @@ impl GameApp {
         )
     }
 
-    /// Background colour in linear-light RGBA, ready for a clear pass.
     pub fn clear_color_linear(&self) -> [f32; 4] {
         let background = self.scene.canvas.background;
         Color::new(background[0], background[1], background[2], background[3]).to_linear()
     }
 
-    /// Background colour as 8-bit sRGB, for pixel-difference checks.
     pub fn background_srgb8(&self) -> [u8; 4] {
         let background = self.scene.canvas.background;
         Color::new(background[0], background[1], background[2], background[3]).to_srgb8()
     }
 
-    /// Move the preview pointer. Targets the entity named `player` when one
-    /// exists, otherwise the first shape, which makes `mp preview` immediately
-    /// interactive for any scaffolded scene.
-    ///
-    /// This is *not* part of deterministic stepping: `mp sim` only consumes
-    /// [`InputScript`] events, so a live window can never influence a replay.
+    /// Live-preview convenience pointer movement, outside deterministic replay.
     pub fn apply_pointer(&mut self, x: f32, y: f32) {
         let target = self.find_named("player").or_else(|| {
-            let mut found = None;
-            for id in self.world.ids() {
-                let Some(entity) = self.world.entity(id) else {
-                    continue;
-                };
-                if self.world.world().get::<&ShapeSdf>(entity).is_ok() {
-                    found = Some(id);
-                    break;
-                }
-            }
-            found
+            self.world.ids().find(|id| {
+                self.world
+                    .entity(*id)
+                    .is_some_and(|entity| self.world.world().get::<&ShapeSdf>(entity).is_ok())
+            })
         });
-
-        let Some(id) = target else {
-            return;
-        };
-        let Some(entity) = self.world.entity(id) else {
+        let Some(entity) = target.and_then(|id| self.world.entity(id)) else {
             return;
         };
         if let Ok(mut transform) = self.world.world_mut().get::<&mut Transform>(entity) {
@@ -478,19 +859,116 @@ impl GameApp {
     }
 }
 
+fn sync_component<T>(world: &mut MpWorld, entity: Entity, value: &Option<T>)
+where
+    T: Clone + Send + Sync + 'static,
+{
+    match value {
+        Some(value) => {
+            if let Ok(mut current) = world.world_mut().get::<&mut T>(entity) {
+                *current = value.clone();
+            } else {
+                let _ = world.world_mut().insert_one(entity, value.clone());
+            }
+        }
+        None => {
+            let _ = world.world_mut().remove_one::<T>(entity);
+        }
+    }
+}
+
+type AssetMaps = (BTreeMap<String, AtlasAsset>, BTreeMap<String, FontAsset>);
+
+fn load_asset_metadata(
+    scene: &Scene,
+    base: &Path,
+    source: &dyn AssetSource,
+) -> Result<AssetMaps, BuildError> {
+    let mut atlas_refs = BTreeSet::new();
+    let mut font_refs = BTreeSet::new();
+    for entity in &scene.root_entities {
+        if let Some(sprite) = &entity.components.sprite_renderer {
+            atlas_refs.insert(sprite.atlas.clone());
+        }
+        if let Some(nine) = &entity.components.nine_slice {
+            atlas_refs.insert(nine.atlas.clone());
+        }
+        if let Some(text) = &entity.components.text_msdf {
+            font_refs.insert(text.font.clone());
+        }
+    }
+
+    let mut next_slot = 1u32;
+    let mut atlases = BTreeMap::new();
+    for reference in atlas_refs {
+        let meta_path = resolve_reference(base, &reference);
+        let meta: AtlasMeta = read_json(source, &meta_path)?;
+        let image_path = resolve_reference(
+            meta_path.parent().unwrap_or_else(|| Path::new(".")),
+            &meta.image,
+        );
+        atlases.insert(
+            reference.clone(),
+            AtlasAsset {
+                reference,
+                meta_path,
+                image_path,
+                meta,
+                texture_slot_id: next_slot,
+            },
+        );
+        next_slot += 1;
+    }
+    let mut fonts = BTreeMap::new();
+    for reference in font_refs {
+        let meta_path = resolve_reference(base, &reference);
+        let meta: MsdfFontMeta = read_json(source, &meta_path)?;
+        let image_path = resolve_reference(
+            meta_path.parent().unwrap_or_else(|| Path::new(".")),
+            &meta.image,
+        );
+        fonts.insert(
+            reference.clone(),
+            FontAsset {
+                reference,
+                meta_path,
+                image_path,
+                meta,
+                texture_slot_id: next_slot,
+            },
+        );
+        next_slot += 1;
+    }
+    Ok((atlases, fonts))
+}
+
+fn resolve_reference(base: &Path, reference: &str) -> PathBuf {
+    let path = Path::new(reference);
+    if base.is_absolute() || path.is_absolute() {
+        base.join(path)
+    } else {
+        normalize_asset_path(base, reference)
+    }
+}
+
+fn read_json<T: DeserializeOwned>(source: &dyn AssetSource, path: &Path) -> Result<T, BuildError> {
+    let text = source.read_string(path).map_err(|error| {
+        BuildError::Asset(format!("could not read {}: {error}", path.display()))
+    })?;
+    serde_json::from_str(&text)
+        .map_err(|error| BuildError::Asset(format!("{}: {error}", path.display())))
+}
+
 fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
     let half_w = (shape.size[0] * transform.scale_x.abs() * 0.5).max(0.0);
     let half_h = (shape.size[1] * transform.scale_y.abs() * 0.5).max(0.0);
-
     let model = Mat4::from_translation(Vec3::new(transform.x, transform.y, 0.0))
         * Mat4::from_rotation_z(transform.rot)
         * Mat4::from_scale(Vec3::new(half_w, half_h, 1.0));
-
     let radius = match shape.shape {
         ShapeKind::Circle => half_w.min(half_h),
         ShapeKind::RoundedRect => shape.corner_radius.min(half_w.min(half_h)),
     };
-
     QuadInstance {
         model_matrix: model.to_cols_array(),
         uv_min_max: [half_w, half_h, 0.0, 0.0],
@@ -512,7 +990,6 @@ pub fn assign_ids(entities: &[EntityDef]) -> Vec<u64> {
     let explicit: BTreeSet<u64> = entities.iter().filter_map(|entity| entity.id).collect();
     let mut assigned = BTreeSet::new();
     let mut next = 1u64;
-
     entities
         .iter()
         .map(|entity| match entity.id {
@@ -551,7 +1028,6 @@ fn canonical_state_hash(tick: u64, time_seconds: f64, entities: &[SnapshotEntity
     format!("{:016x}", fnv1a64(&bytes))
 }
 
-/// Recursively normalise numbers so `-0.0` and `0.0` hash identically.
 fn canonicalize(value: &mut Value) {
     match value {
         Value::Number(number) => {
@@ -589,7 +1065,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mp_schema::{Canvas, ShapeKind};
+    use mp_schema::{Canvas, Components, ShapeKind};
 
     fn scene() -> Scene {
         Scene {
@@ -619,6 +1095,7 @@ mod tests {
                         border: [1.0, 1.0, 1.0, 1.0],
                         border_width: 8.0,
                     }),
+                    ..Components::default()
                 },
             }],
         }
@@ -685,7 +1162,6 @@ mod tests {
     fn reload_scene_preserves_tick_and_updates_quads() {
         let mut app = GameApp::from_scene(scene(), 1).unwrap();
         app.run_ticks(37);
-
         let mut next = scene();
         next.root_entities[0]
             .components
@@ -694,7 +1170,6 @@ mod tests {
             .unwrap()
             .fill = [0.9, 0.1, 0.2, 1.0];
         app.reload_scene(next).unwrap();
-
         assert_eq!(app.tick(), 37);
         let expected = Color::new(0.9, 0.1, 0.2, 1.0).to_linear();
         assert!(app.quads().iter().any(|quad| quad.color_rgba == expected));
@@ -704,14 +1179,248 @@ mod tests {
     fn reload_scene_rejects_duplicate_ids_without_mutating() {
         let mut app = GameApp::from_scene(scene(), 1).unwrap();
         let before = app.canonical_state_string();
-
         let mut bad = scene();
         bad.root_entities[0].id = Some(1);
         let mut duplicate = bad.root_entities[0].clone();
         duplicate.id = Some(1);
         bad.root_entities.push(duplicate);
-
         assert!(app.reload_scene(bad).is_err());
         assert_eq!(before, app.canonical_state_string());
+    }
+
+    #[test]
+    fn scene_diff_preserves_custom_components() {
+        #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+        struct CustomState(u32);
+
+        let mut app = GameApp::from_scene(scene(), 1).unwrap();
+        let id = app.world().ids().next().unwrap();
+        let entity = app.entity(id).unwrap();
+        app.world_mut()
+            .world_mut()
+            .insert_one(entity, CustomState(77))
+            .unwrap();
+        let rng_before = app.rng().state();
+        app.run_ticks(12);
+        let rng_after = app.rng().state();
+        assert_ne!(rng_before, rng_after);
+        app.reload_scene(scene()).unwrap();
+        assert_eq!(app.tick(), 12);
+        assert_eq!(app.rng().state(), rng_after);
+        assert_eq!(
+            app.world().world().get::<&CustomState>(entity).unwrap().0,
+            77
+        );
+    }
+
+    #[test]
+    fn typed_touch_is_ingested_at_tick_boundary() {
+        let mut app = GameApp::from_scene(scene(), 1).unwrap();
+        app.push_touch_event(TouchEvent {
+            pointer_id: 7,
+            x: 10.0,
+            y: 20.0,
+            phase: TouchPhase::Down,
+        });
+        assert!(app.touch_events().is_empty());
+        app.step();
+        assert_eq!(app.touch_events().len(), 1);
+        assert_eq!(app.touch_events()[0].pointer_id, 7);
+    }
+
+    #[test]
+    fn reload_scene_preserves_custom_camera_and_resets_when_removed() {
+        let mut app = GameApp::from_scene(scene(), 1).unwrap();
+        let mut with_camera = scene();
+        with_camera.root_entities.push(EntityDef {
+            id: Some(99),
+            name: Some("camera".into()),
+            components: Components {
+                transform: Some(Transform::default()),
+                camera_2d: Some(Camera2D {
+                    x: 100.0,
+                    y: 200.0,
+                    zoom: 2.5,
+                }),
+                ..Components::default()
+            },
+        });
+        app.reload_scene(with_camera).unwrap();
+        assert_eq!(app.camera().x, 100.0);
+        assert_eq!(app.camera().y, 200.0);
+        assert_eq!(app.camera().zoom, 2.5);
+
+        app.reload_scene(scene()).unwrap();
+        assert_eq!(app.camera().x, 540.0);
+        assert_eq!(app.camera().y, 1200.0);
+        assert_eq!(app.camera().zoom, 1.0);
+    }
+
+    #[test]
+    fn quads_into_skips_zero_scale_and_transparent_entities() {
+        use mp_schema::TextAlign;
+
+        struct MemoryAssets;
+        impl AssetSource for MemoryAssets {
+            fn read_bytes(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+                let text = path.to_string_lossy();
+                if text.ends_with(".atlas.json") {
+                    Ok(br#"{"version":1,"image":"ui.rgba","width":64,"height":64,"frames":{"box":{"x":0,"y":0,"w":32,"h":32}}}"#.to_vec())
+                } else if text.ends_with(".msdf.json") {
+                    Ok(br#"{"version":1,"image":"font.msdf.rgba","width":64,"height":64,"size":48.0,"px_range":4.0,"line_height":48.0,"glyphs":{"A":{"x":0,"y":0,"w":24,"h":32,"advance":28.0,"offset_x":2.0,"offset_y":-30.0}}}"#.to_vec())
+                } else {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        text.into_owned(),
+                    ))
+                }
+            }
+        }
+
+        let scene = Scene {
+            version: 1,
+            name: "cull".into(),
+            demo_motion: false,
+            canvas: Canvas {
+                width: 1080,
+                height: 2400,
+                background: [0.0, 0.0, 0.0, 1.0],
+            },
+            root_entities: vec![
+                // 1: Zero scale -> skipped even though fill is opaque.
+                EntityDef {
+                    id: Some(1),
+                    name: None,
+                    components: Components {
+                        transform: Some(Transform {
+                            scale_x: 0.0,
+                            scale_y: 1.0,
+                            ..Transform::default()
+                        }),
+                        shape_sdf: Some(ShapeSdf {
+                            shape: ShapeKind::Circle,
+                            size: [40.0, 40.0],
+                            corner_radius: 20.0,
+                            fill: [1.0, 1.0, 1.0, 1.0],
+                            border: [1.0, 1.0, 1.0, 1.0],
+                            border_width: 0.0,
+                        }),
+                        ..Components::default()
+                    },
+                },
+                // 2: Transparent SDF with no visible border -> skipped.
+                EntityDef {
+                    id: Some(2),
+                    name: None,
+                    components: Components {
+                        transform: Some(Transform::default()),
+                        shape_sdf: Some(ShapeSdf {
+                            shape: ShapeKind::Circle,
+                            size: [40.0, 40.0],
+                            corner_radius: 20.0,
+                            fill: [1.0, 1.0, 1.0, 0.0],
+                            border: [1.0, 1.0, 1.0, 1.0],
+                            border_width: 0.0,
+                        }),
+                        ..Components::default()
+                    },
+                },
+                // 3: Hollow border-only SDF (fill alpha = 0, border alpha = 1, width > 0) -> kept.
+                EntityDef {
+                    id: Some(3),
+                    name: None,
+                    components: Components {
+                        transform: Some(Transform::default()),
+                        shape_sdf: Some(ShapeSdf {
+                            shape: ShapeKind::Circle,
+                            size: [40.0, 40.0],
+                            corner_radius: 20.0,
+                            fill: [1.0, 1.0, 1.0, 0.0],
+                            border: [0.0, 1.0, 1.0, 1.0],
+                            border_width: 4.0,
+                        }),
+                        ..Components::default()
+                    },
+                },
+                // 4: Transparent SpriteRenderer -> skipped.
+                EntityDef {
+                    id: Some(4),
+                    name: None,
+                    components: Components {
+                        transform: Some(Transform::default()),
+                        sprite_renderer: Some(SpriteRenderer {
+                            atlas: "ui.atlas.json".into(),
+                            frame: "box".into(),
+                            color: [1.0, 1.0, 1.0, 0.0],
+                            z_layer: 0.0,
+                        }),
+                        ..Components::default()
+                    },
+                },
+                // 5: Transparent NineSlice -> skipped.
+                EntityDef {
+                    id: Some(5),
+                    name: None,
+                    components: Components {
+                        transform: Some(Transform::default()),
+                        nine_slice: Some(NineSlice {
+                            atlas: "ui.atlas.json".into(),
+                            frame: "box".into(),
+                            border: [4.0; 4],
+                            color: [1.0, 1.0, 1.0, 0.0],
+                            z_layer: 0.0,
+                        }),
+                        ..Components::default()
+                    },
+                },
+                // 6: Transparent TextMsdf -> skipped.
+                EntityDef {
+                    id: Some(6),
+                    name: None,
+                    components: Components {
+                        transform: Some(Transform::default()),
+                        text_msdf: Some(TextMsdf {
+                            font: "font.msdf.json".into(),
+                            text: "A".into(),
+                            size: 48.0,
+                            color: [1.0, 1.0, 1.0, 0.0],
+                            z_layer: 0.0,
+                            max_width: None,
+                            align: TextAlign::Left,
+                        }),
+                        ..Components::default()
+                    },
+                },
+                // 7: Empty TextMsdf -> skipped.
+                EntityDef {
+                    id: Some(7),
+                    name: None,
+                    components: Components {
+                        transform: Some(Transform::default()),
+                        text_msdf: Some(TextMsdf {
+                            font: "font.msdf.json".into(),
+                            text: String::new(),
+                            size: 48.0,
+                            color: [1.0, 1.0, 1.0, 1.0],
+                            z_layer: 0.0,
+                            max_width: None,
+                            align: TextAlign::Left,
+                        }),
+                        ..Components::default()
+                    },
+                },
+            ],
+        };
+
+        let app = GameApp::from_scene_with_source(
+            scene,
+            1,
+            Arc::new(MemoryAssets),
+            "scenes/cull.scene.json",
+        )
+        .unwrap();
+        let quads = app.quads();
+        assert_eq!(quads.len(), 1, "only the border-only SDF quad should emit");
+        assert_eq!(quads[0].flags[0], QUAD_FLAG_SDF);
     }
 }

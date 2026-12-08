@@ -1,0 +1,229 @@
+//! Surface-agnostic 2D renderer.
+//!
+//! [`Renderer2D`] owns the compiled pipeline, one bind group per texture slot,
+//! and a **single reused GPU instance buffer**. It never creates a device or a
+//! surface; the caller (a desktop window or [`crate::HeadlessRenderer`]) does
+//! that through `mp_render` and hands in the encoder and target view.
+//!
+//! Texture slot `0` is always a 1x1 white texture so SDF quads (which sample no
+//! atlas) can share the same pipeline and bind-group layout.
+
+use crate::atlas::Texture2D;
+use crate::batch::QuadBatch;
+use crate::pipeline::{CameraView, QuadPipeline, ViewportRect, ViewportUniform};
+use crate::quad::QuadInstance;
+use crate::shader::DEFAULT_QUAD_SHADER;
+
+/// One uploaded texture slot.
+struct TextureSlot {
+    view: wgpu::TextureView,
+}
+
+/// Draws instanced quads into a target view.
+pub struct Renderer2D {
+    pipeline: QuadPipeline,
+    shader_source: String,
+    format: wgpu::TextureFormat,
+    textures: Vec<TextureSlot>,
+    bind_groups: Vec<wgpu::BindGroup>,
+    instance_buffer: wgpu::Buffer,
+    instance_capacity: u64,
+}
+
+impl Renderer2D {
+    /// Build a renderer for `format`. Slot `0` is a white texture.
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, String> {
+        let pipeline = QuadPipeline::new(device, format, DEFAULT_QUAD_SHADER)?;
+        let white = Texture2D::white(device, queue);
+        let mut renderer = Self {
+            pipeline,
+            shader_source: DEFAULT_QUAD_SHADER.to_owned(),
+            format,
+            textures: Vec::new(),
+            bind_groups: Vec::new(),
+            instance_buffer: create_instance_buffer(device, 0),
+            instance_capacity: 0,
+        };
+        renderer.register_texture(device, &white.view);
+        Ok(renderer)
+    }
+
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.format
+    }
+
+    /// Register a texture view and return its slot id. Slot `0` is the white
+    /// texture created by [`Renderer2D::new`].
+    pub fn register_texture(&mut self, device: &wgpu::Device, view: &wgpu::TextureView) -> u32 {
+        let id = self.textures.len() as u32;
+        let bind_group = self.pipeline.create_bind_group(device, view);
+        self.textures.push(TextureSlot { view: view.clone() });
+        self.bind_groups.push(bind_group);
+        id
+    }
+
+    /// Replace an existing texture slot after an asset hot reload.
+    ///
+    /// The bind group is rebuilt while all other slots keep their identities.
+    /// Returns `false` when `slot` is not currently registered.
+    pub fn replace_texture(
+        &mut self,
+        device: &wgpu::Device,
+        slot: u32,
+        view: &wgpu::TextureView,
+    ) -> bool {
+        let index = slot as usize;
+        if index >= self.textures.len() {
+            return false;
+        }
+        self.textures[index].view = view.clone();
+        self.bind_groups[index] = self.pipeline.create_bind_group(device, view);
+        true
+    }
+
+    /// Drop texture slots past `count` after a hot reload removed assets.
+    ///
+    /// Slot 0 is always kept. Shrinking the vectors also drops the old
+    /// `wgpu::TextureView` and bind-group owners so they can be freed.
+    pub fn truncate_textures(&mut self, count: usize) {
+        let keep = count.max(1).min(self.textures.len());
+        self.textures.truncate(keep);
+        self.bind_groups.truncate(keep);
+    }
+
+    /// Replace the WGSL source. Returns `false` and keeps the previous pipeline
+    /// when validation fails, which is what the preview's hot reload expects.
+    pub fn set_shader(&mut self, device: &wgpu::Device, source: &str) -> bool {
+        let pipeline = match QuadPipeline::new(device, self.format, source) {
+            Ok(pipeline) => pipeline,
+            Err(error) => {
+                log::error!("shader reload rejected: {error}");
+                return false;
+            }
+        };
+        let bind_groups: Vec<wgpu::BindGroup> = self
+            .textures
+            .iter()
+            .map(|slot| pipeline.create_bind_group(device, &slot.view))
+            .collect();
+        self.pipeline = pipeline;
+        self.bind_groups = bind_groups;
+        self.shader_source = source.to_owned();
+        true
+    }
+
+    pub fn shader_source(&self) -> &str {
+        &self.shader_source
+    }
+
+    /// Record one quad pass into `encoder`.
+    ///
+    /// The target has already been cleared by the caller, so the pass uses
+    /// [`wgpu::LoadOp::Load`]. Quads are sorted in place and split into draws
+    /// whenever the atlas or mode changes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        canvas: (u32, u32),
+        camera: CameraView,
+        viewport: Option<ViewportRect>,
+        batch: &mut QuadBatch,
+    ) {
+        if batch.is_empty() {
+            return;
+        }
+
+        let uniform = ViewportUniform::new(canvas, camera);
+        queue.write_buffer(
+            &self.pipeline.viewport_buffer,
+            0,
+            bytemuck::bytes_of(&uniform),
+        );
+
+        batch.build();
+        let bytes = bytemuck::cast_slice(batch.instances());
+        self.ensure_instance_capacity(device, bytes.len() as u64);
+        queue.write_buffer(&self.instance_buffer, 0, bytes);
+
+        let ranges = batch.draw_ranges();
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("mp-quad-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+
+        if let Some(rect) = viewport {
+            pass.set_viewport(rect.x, rect.y, rect.width, rect.height, 0.0, 1.0);
+        }
+        pass.set_pipeline(self.pipeline.pipeline());
+        pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
+
+        for range in ranges {
+            let slot = self
+                .bind_groups
+                .get(range.atlas_id as usize)
+                .unwrap_or(&self.bind_groups[0]);
+            pass.set_bind_group(0, slot, &[]);
+            pass.draw(0..6, range.start..range.start + range.count);
+        }
+    }
+
+    fn ensure_instance_capacity(&mut self, device: &wgpu::Device, bytes: u64) {
+        if bytes <= self.instance_capacity {
+            return;
+        }
+        let capacity = bytes.next_power_of_two().max(160);
+        self.instance_buffer = create_instance_buffer(device, capacity);
+        self.instance_capacity = capacity;
+    }
+}
+
+fn create_instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("mp-quad-instances"),
+        size: size.max(160),
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// Convenience: build a [`QuadBatch`] from a slice of instances.
+pub fn batch_from_slice(instances: &[QuadInstance]) -> QuadBatch {
+    let mut batch = QuadBatch::with_capacity(instances.len());
+    batch.extend(instances.iter().copied());
+    batch
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_from_slice_preserves_instances() {
+        let quads = vec![
+            QuadInstance::circle([0.0, 0.0], 1.0, [1.0; 4]),
+            QuadInstance::circle([1.0, 1.0], 1.0, [1.0; 4]),
+        ];
+        let batch = batch_from_slice(&quads);
+        assert_eq!(batch.len(), 2);
+    }
+}

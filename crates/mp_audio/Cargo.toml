@@ -1,10 +1,13 @@
 [package]
 name = "mp_audio"
-description = "Allocation-light mixer shared by AAudio (Android) and cpal (desktop)"
+description = "Real-time stereo mixer with AAudio, cpal, and headless backends"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-log.workspace = true
+rtrb = "0.4.1"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+cpal = { version = "0.18.2", default-features = false }

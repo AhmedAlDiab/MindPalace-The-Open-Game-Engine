@@ -1,0 +1,22 @@
+[package]
+name = "mp_runner"
+description = "Static host runner for games with a compiled GamePlugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+mp_audio = { path = "../mp_audio" }
+mp_core = { path = "../mp_core" }
+mp_platform = { path = "../mp_platform" }
+mp_render_2d = { path = "../mp_render_2d" }
+mp_runtime = { path = "../mp_runtime" }
+mp_schema = { path = "../mp_schema" }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+mp_desktop = { path = "../mp_desktop" }
+mp_tools = { path = "../mp_tools" }
+toml.workspace = true

@@ -1,0 +1,27 @@
+[project]
+name = "Star Sweeper"
+main_scene = "scenes/game.scene.json"
+
+[game]
+id = "com.mindpalace.m2"
+version = "0.1.0"
+orientation = "portrait"
+
+[features]
+# Exactly one ad provider may be enabled. `mp build android` maps these to
+# Cargo features: ads+admob -> monetization-admob, ads+levelplay ->
+# monetization-levelplay, billing -> billing-googleplay, play_games ->
+# play-games.
+ads = false
+ad_provider = "admob"
+billing = false
+play_games = false
+
+[android]
+min_sdk = 27
+target_sdk = 36
+version_code = 1
+version_name = "0.1.0"
+
+[sim]
+default_seed = 42

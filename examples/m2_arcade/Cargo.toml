@@ -1,0 +1,46 @@
+[package]
+name = "m2_arcade"
+description = "M2 Star Sweeper: deterministic portrait arcade shooter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+monetization-admob = ["mp_android/admob"]
+monetization-levelplay = ["mp_android/levelplay"]
+billing-googleplay = ["mp_android/play-billing"]
+play-games = ["mp_android/play-games"]
+
+[lib]
+# cdylib only: an `rlib` sibling disables the workspace `lto = "fat"` profile for
+# the Android library. The host binary compiles the shared modules directly.
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "m2_arcade"
+path = "src/main.rs"
+
+[dependencies]
+hecs.workspace = true
+mp_audio = { path = "../../crates/mp_audio" }
+mp_core = { path = "../../crates/mp_core" }
+mp_ecs = { path = "../../crates/mp_ecs" }
+mp_platform = { path = "../../crates/mp_platform" }
+mp_render = { path = "../../crates/mp_render" }
+mp_render_2d = { path = "../../crates/mp_render_2d" }
+mp_runtime = { path = "../../crates/mp_runtime" }
+mp_schema = { path = "../../crates/mp_schema" }
+serde.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+mp_runner = { path = "../../crates/mp_runner" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+log.workspace = true
+mp_android = { path = "../../crates/mp_android" }
+
+[dev-dependencies]
+serde_json.workspace = true

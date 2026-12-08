@@ -1,0 +1,35 @@
+[package]
+name = "m4_hybrid_3d"
+description = "M4 hybrid 3D: lit depth-tested cube with an MSDF/SDF 2D HUD overlay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+
+[lib]
+# cdylib only (see m2_arcade): keeps workspace Fat LTO for the Android library.
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "m4_hybrid_3d"
+path = "src/main.rs"
+
+[dependencies]
+mp_core = { path = "../../crates/mp_core" }
+mp_platform = { path = "../../crates/mp_platform" }
+mp_render = { path = "../../crates/mp_render" }
+mp_render_2d = { path = "../../crates/mp_render_2d" }
+mp_render_3d = { path = "../../crates/mp_render_3d" }
+mp_schema = { path = "../../crates/mp_schema" }
+wgpu.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+mp_tools = { path = "../../crates/mp_tools" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+log.workspace = true
+mp_android = { path = "../../crates/mp_android" }

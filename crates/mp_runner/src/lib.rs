@@ -1,0 +1,11 @@
+//! Static runner support for games with compiled Rust gameplay.
+//!
+//! A game binary calls [`host::run::<Game>`] from `src/main.rs`. Declarative
+//! projects can continue using the CLI's embedded runner. No dynamic Rust ABI
+//! or plugin unloading is involved, so `hecs` component layouts stay within a
+//! single compiled program.
+
+#[cfg(not(target_os = "android"))]
+pub mod host;
+
+pub use mp_runtime::{FixedStage, GameApp, GamePlugin};

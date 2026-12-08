@@ -1,0 +1,23 @@
+//! M4 hybrid 3D: a lit, depth-tested cube with a 2D MSDF/SDF HUD overlay.
+//!
+//! `[lib]` is a `cdylib` only so workspace Fat LTO applies to the Android
+//! library; the host snapshot binary in `src/main.rs` compiles the shared
+//! modules directly.
+
+pub mod scene;
+
+#[cfg(target_os = "android")]
+mod android_host;
+
+#[cfg(not(target_os = "android"))]
+pub mod snapshot;
+
+#[cfg(target_os = "android")]
+// SAFETY: `android-activity`'s GameActivity native glue looks up the unmangled
+// `android_main` symbol with the `fn(AndroidApp)` ABI.
+#[unsafe(no_mangle)]
+fn android_main(app: mp_android::AndroidApp) {
+    mp_android::init_logging();
+    let game = android_host::Hybrid3DHost::new(&app);
+    mp_android::run(app, game);
+}

@@ -33,6 +33,9 @@ Desktop.ini
 # --- public mirror only -----------------------------------------------------
 # Internal design and planning documents are never published.
 ARCHITECTURE_PLAN.md
+Core_Idea.md
+plan.md
+walkthrough.md
 *.plan.md
 M*_SUMMARY.md
 history*.json

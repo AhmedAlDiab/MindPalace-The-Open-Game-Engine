@@ -1,13 +1,18 @@
 [package]
 name = "mp_tools"
-description = "Host-only PNG readback encoding and JSON Schema generation"
+description = "Host-only PNG encoding, asset baking and JSON Schema generation"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+fdsm.workspace = true
+fdsm-ttf-parser.workspace = true
+image.workspace = true
 mp_schema = { path = "../mp_schema", features = ["schema-gen"] }
+nalgebra.workspace = true
 png.workspace = true
 schemars.workspace = true
+serde.workspace = true
 serde_json.workspace = true

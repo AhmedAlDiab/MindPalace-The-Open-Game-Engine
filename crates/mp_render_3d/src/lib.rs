@@ -1,0 +1,14 @@
+//! GLES3-safe depth-buffered 3D rendering: vertex/index/uniform buffers only.
+pub mod camera;
+pub mod mesh;
+pub mod pipeline;
+pub mod renderer;
+pub mod shader;
+pub mod uniforms;
+
+pub use camera::{Camera3D, look_at, mat_mul, perspective, rotation_y};
+pub use mesh::{Mesh3D, Vertex3D, cube};
+pub use pipeline::Pipeline3D;
+pub use renderer::Renderer3D;
+pub use shader::DEFAULT_3D_SHADER;
+pub use uniforms::{DirectionalLight, ObjectUniform, SceneUniform};

@@ -4,9 +4,16 @@
 //! touch only moves an entity while a finger is on the glass, so the preview
 //! tracks the left button and only emits `Move` events between `Down` and `Up`.
 //! `Up`/`Cancel` are emitted for completeness but never reposition anything.
+//!
+//! Left-button samples use pointer id `0`. Right click and Space synthesise a
+//! one-frame tap on pointer id `1`, matching a second finger on Android without
+//! ever leaving a stuck pointer behind.
 
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton};
+
+/// Stable id used by the synthetic right-click/Space tap.
+pub const SECONDARY_POINTER_ID: u32 = 1;
 
 /// The touch phase a pointer sample maps to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +27,7 @@ pub enum TouchPhase {
 /// One normalised pointer sample in physical window coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchEvent {
+    pub pointer_id: u32,
     pub x: f64,
     pub y: f64,
     pub phase: TouchPhase,
@@ -62,6 +70,30 @@ impl PointerState {
         }
     }
 
+    /// Emit a synthetic one-frame tap for a right click or Space press.
+    ///
+    /// Both events are produced on the press, so a held button cannot create a
+    /// stuck pointer and the game sees exactly one quick tap. The tap uses
+    /// pointer id [`SECONDARY_POINTER_ID`] so it never disturbs an active left
+    /// drag.
+    pub fn secondary_tap(&self) -> Option<[TouchEvent; 2]> {
+        let cursor = self.cursor?;
+        Some([
+            TouchEvent {
+                pointer_id: SECONDARY_POINTER_ID,
+                x: cursor.x,
+                y: cursor.y,
+                phase: TouchPhase::Down,
+            },
+            TouchEvent {
+                pointer_id: SECONDARY_POINTER_ID,
+                x: cursor.x,
+                y: cursor.y,
+                phase: TouchPhase::Up,
+            },
+        ])
+    }
+
     /// Losing focus mid-drag emits `Cancel` and clears the button state so the
     /// preview cannot get stuck moving the entity on hover afterwards.
     pub fn focused(&mut self, focused: bool) -> Option<TouchEvent> {
@@ -75,6 +107,7 @@ impl PointerState {
 
     fn event(&self, phase: TouchPhase) -> Option<TouchEvent> {
         self.cursor.map(|cursor| TouchEvent {
+            pointer_id: 0,
             x: cursor.x,
             y: cursor.y,
             phase,
@@ -111,6 +144,7 @@ mod tests {
         assert_eq!(
             state.mouse_input(ElementState::Pressed, MouseButton::Left),
             Some(TouchEvent {
+                pointer_id: 0,
                 x: 100.0,
                 y: 100.0,
                 phase: TouchPhase::Down,
@@ -119,6 +153,7 @@ mod tests {
         assert_eq!(
             state.cursor_moved(position(120.0, 140.0)),
             Some(TouchEvent {
+                pointer_id: 0,
                 x: 120.0,
                 y: 140.0,
                 phase: TouchPhase::Move,
@@ -127,6 +162,7 @@ mod tests {
         assert_eq!(
             state.mouse_input(ElementState::Released, MouseButton::Left),
             Some(TouchEvent {
+                pointer_id: 0,
                 x: 120.0,
                 y: 140.0,
                 phase: TouchPhase::Up,
@@ -151,6 +187,7 @@ mod tests {
         assert_eq!(
             state.cursor_moved(position(1.0, 2.0)),
             Some(TouchEvent {
+                pointer_id: 0,
                 x: 1.0,
                 y: 2.0,
                 phase: TouchPhase::Move,
@@ -160,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn right_click_is_ignored() {
+    fn right_click_does_not_start_a_drag_and_synthesises_a_secondary_tap() {
         let mut state = PointerState::default();
         state.cursor_moved(position(5.0, 5.0));
         assert_eq!(
@@ -168,6 +205,18 @@ mod tests {
             None
         );
         assert!(!state.left_button_down);
+        let [down, up] = state.secondary_tap().expect("cursor is known");
+        assert_eq!(down.pointer_id, SECONDARY_POINTER_ID);
+        assert_eq!(down.phase, TouchPhase::Down);
+        assert_eq!(up.pointer_id, SECONDARY_POINTER_ID);
+        assert_eq!(up.phase, TouchPhase::Up);
+        assert_eq!((down.x, down.y), (5.0, 5.0));
+    }
+
+    #[test]
+    fn secondary_tap_needs_a_cursor() {
+        let state = PointerState::default();
+        assert_eq!(state.secondary_tap(), None);
     }
 
     #[test]
@@ -179,6 +228,7 @@ mod tests {
         assert_eq!(
             state.focused(false),
             Some(TouchEvent {
+                pointer_id: 0,
                 x: 50.0,
                 y: 60.0,
                 phase: TouchPhase::Cancel,

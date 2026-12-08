@@ -4,7 +4,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
-    Camera2D, Components, EntityDef, SCENE_VERSION, Scene, ShapeKind, ShapeSdf, Transform,
+    Camera2D, Components, EntityDef, NineSlice, SCENE_VERSION, Scene, ShapeKind, ShapeSdf,
+    SpriteRenderer, TextMsdf, Transform,
 };
 
 /// One machine-readable validation problem.
@@ -28,7 +29,7 @@ impl ValidationReport {
         self.errors.is_empty()
     }
 
-    fn error(
+    pub fn error(
         &mut self,
         file: &str,
         path: impl Into<String>,
@@ -163,6 +164,9 @@ fn validate_entity(file: &str, base: &str, entity: &EntityDef, report: &mut Vali
         transform,
         camera_2d,
         shape_sdf,
+        sprite_renderer,
+        nine_slice,
+        text_msdf,
     } = &entity.components;
 
     if let Some(transform) = transform {
@@ -178,6 +182,20 @@ fn validate_entity(file: &str, base: &str, entity: &EntityDef, report: &mut Vali
     }
     if let Some(shape) = shape_sdf {
         validate_shape(file, &format!("{base}.components.ShapeSdf"), shape, report);
+    }
+    if let Some(sprite) = sprite_renderer {
+        validate_sprite(
+            file,
+            &format!("{base}.components.SpriteRenderer"),
+            sprite,
+            report,
+        );
+    }
+    if let Some(nine) = nine_slice {
+        validate_nine_slice(file, &format!("{base}.components.NineSlice"), nine, report);
+    }
+    if let Some(text) = text_msdf {
+        validate_text(file, &format!("{base}.components.TextMsdf"), text, report);
     }
 }
 
@@ -299,6 +317,100 @@ fn validate_shape(file: &str, base: &str, shape: &ShapeSdf, report: &mut Validat
 
     check_color(file, &format!("{base}.fill"), &shape.fill, report);
     check_color(file, &format!("{base}.border"), &shape.border, report);
+}
+
+fn validate_sprite(file: &str, base: &str, sprite: &SpriteRenderer, report: &mut ValidationReport) {
+    if sprite.atlas.trim().is_empty() {
+        report.error(
+            file,
+            format!("{base}.atlas"),
+            "EMPTY_ASSET_PATH",
+            "atlas path must not be empty",
+        );
+    }
+    if sprite.frame.trim().is_empty() {
+        report.error(
+            file,
+            format!("{base}.frame"),
+            "EMPTY_FRAME",
+            "frame name must not be empty",
+        );
+    }
+    check_color(file, &format!("{base}.color"), &sprite.color, report);
+    check_finite(file, &format!("{base}.z_layer"), sprite.z_layer, report);
+}
+
+fn validate_nine_slice(file: &str, base: &str, nine: &NineSlice, report: &mut ValidationReport) {
+    if nine.atlas.trim().is_empty() {
+        report.error(
+            file,
+            format!("{base}.atlas"),
+            "EMPTY_ASSET_PATH",
+            "atlas path must not be empty",
+        );
+    }
+    if nine.frame.trim().is_empty() {
+        report.error(
+            file,
+            format!("{base}.frame"),
+            "EMPTY_FRAME",
+            "frame name must not be empty",
+        );
+    }
+    for (index, value) in nine.border.iter().enumerate() {
+        check_finite(file, &format!("{base}.border[{index}]"), *value, report);
+        if value.is_finite() && *value < 0.0 {
+            report.error(
+                file,
+                format!("{base}.border[{index}]"),
+                "INVALID_BORDER",
+                "border sizes must be non-negative",
+            );
+        }
+    }
+    check_color(file, &format!("{base}.color"), &nine.color, report);
+    check_finite(file, &format!("{base}.z_layer"), nine.z_layer, report);
+}
+
+fn validate_text(file: &str, base: &str, text: &TextMsdf, report: &mut ValidationReport) {
+    if text.font.trim().is_empty() {
+        report.error(
+            file,
+            format!("{base}.font"),
+            "EMPTY_ASSET_PATH",
+            "font path must not be empty",
+        );
+    }
+    if text.text.is_empty() {
+        report.error(
+            file,
+            format!("{base}.text"),
+            "EMPTY_TEXT",
+            "text must not be empty",
+        );
+    }
+    check_finite(file, &format!("{base}.size"), text.size, report);
+    if text.size.is_finite() && !(text.size > 0.0 && text.size <= 4096.0) {
+        report.error(
+            file,
+            format!("{base}.size"),
+            "INVALID_TEXT_SIZE",
+            "text size must be in 0..=4096",
+        );
+    }
+    check_color(file, &format!("{base}.color"), &text.color, report);
+    check_finite(file, &format!("{base}.z_layer"), text.z_layer, report);
+    if let Some(max_width) = text.max_width {
+        check_finite(file, &format!("{base}.max_width"), max_width, report);
+        if max_width.is_finite() && max_width <= 0.0 {
+            report.error(
+                file,
+                format!("{base}.max_width"),
+                "INVALID_MAX_WIDTH",
+                "max_width must be greater than 0",
+            );
+        }
+    }
 }
 
 fn check_finite(file: &str, path: &str, value: f32, report: &mut ValidationReport) {
