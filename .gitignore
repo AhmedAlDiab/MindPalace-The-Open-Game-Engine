@@ -34,6 +34,9 @@ Desktop.ini
 # Internal design and planning documents are never published.
 ARCHITECTURE_PLAN.md
 Core_Idea.md
+ENGINE_INDEX.md
+AGENTS.md
+Code_Review.md
 plan.md
 walkthrough.md
 *.plan.md
