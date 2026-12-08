@@ -44,3 +44,4 @@ M*_SUMMARY.md
 history*.json
 .opencode/
 scripts/sync-public.ps1
+scripts/sync-wiki.ps1
