@@ -1,0 +1,425 @@
+//! Host-only asset bakers: PNG atlases and MSDF fonts.
+//!
+//! These run in `mp` on the developer machine. Android never decodes PNG or
+//! parses a font: the runtime only loads the raw `.rgba` bytes and the JSON
+//! metadata written here.
+//!
+//! The font path is pure Rust (`fdsm` + `fdsm-ttf-parser`), so no external
+//! `msdfgen` binary is required.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use fdsm::bezier::scanline::FillRule;
+use fdsm::generate::generate_msdf;
+use fdsm::render::correct_sign_msdf;
+use fdsm::shape::Shape;
+use fdsm::transform::Transform;
+use fdsm_ttf_parser::ttf_parser::{Face, GlyphId};
+use image::RgbImage;
+use mp_schema::assets::{AtlasFrame, AtlasMeta, MsdfFontMeta, MsdfGlyph};
+
+/// Options for [`bake_font`].
+#[derive(Clone, Debug)]
+pub struct FontBakeOptions {
+    /// Em size in pixels.
+    pub size: f32,
+    /// Distance-field range in pixels.
+    pub px_range: f32,
+    /// Characters to bake, in atlas order.
+    pub charset: Vec<char>,
+}
+
+impl Default for FontBakeOptions {
+    fn default() -> Self {
+        Self {
+            size: 48.0,
+            px_range: 4.0,
+            charset: ascii_charset(),
+        }
+    }
+}
+
+/// Printable ASCII 32..=126.
+pub fn ascii_charset() -> Vec<char> {
+    (32u8..=126).map(char::from).collect()
+}
+
+/// Options for [`bake_atlas`].
+#[derive(Clone, Debug, Default)]
+pub struct AtlasBakeOptions {
+    /// Optional explicit frames. Defaults to a single `full` frame.
+    pub frames: BTreeMap<String, AtlasFrame>,
+}
+
+/// What a bake produced.
+#[derive(Clone, Debug, Default)]
+pub struct BakeReport {
+    pub files: Vec<PathBuf>,
+    pub glyphs: usize,
+    pub missing: Vec<char>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Bake a TTF/OTF into `.msdf.rgba`, `.msdf.json` and a host-only `.msdf.png`.
+///
+/// `out_prefix` is a path without extension, e.g. `assets/font`.
+pub fn bake_font(
+    input: impl AsRef<Path>,
+    out_prefix: impl AsRef<Path>,
+    options: &FontBakeOptions,
+) -> Result<BakeReport, String> {
+    let input = input.as_ref();
+    let out_prefix = out_prefix.as_ref();
+    if !(options.size > 0.0 && options.size <= 4096.0) {
+        return Err(format!("font size {} is outside 0..=4096", options.size));
+    }
+    if !(options.px_range >= 0.5 && options.px_range <= 64.0) {
+        return Err(format!("px_range {} is outside 0.5..=64", options.px_range));
+    }
+
+    let bytes = std::fs::read(input)
+        .map_err(|error| format!("could not read {}: {error}", input.display()))?;
+    let face = Face::parse(&bytes, 0)
+        .map_err(|error| format!("could not parse {}: {error}", input.display()))?;
+
+    let units_per_em = face.units_per_em() as f64;
+    if units_per_em <= 0.0 {
+        return Err("font reports zero units per em".to_owned());
+    }
+    let scale = options.size as f64 / units_per_em;
+    let px_range = options.px_range as f64;
+
+    struct Pending {
+        ch: char,
+        advance: f32,
+        offset_x: f32,
+        offset_y: f32,
+        image: Option<RgbImage>,
+    }
+
+    let mut pending = Vec::with_capacity(options.charset.len());
+    let mut missing = Vec::new();
+
+    for &ch in &options.charset {
+        let Some(glyph_id) = face.glyph_index(ch) else {
+            missing.push(ch);
+            continue;
+        };
+        let advance = face.glyph_hor_advance(glyph_id).unwrap_or(0) as f64 * scale;
+        let Some(image) = rasterize_glyph(&face, glyph_id, scale, px_range) else {
+            pending.push(Pending {
+                ch,
+                advance: advance as f32,
+                offset_x: 0.0,
+                offset_y: 0.0,
+                image: None,
+            });
+            continue;
+        };
+
+        let bbox = face
+            .glyph_bounding_box(glyph_id)
+            .ok_or_else(|| format!("glyph `{ch}` has no bounding box"))?;
+        let offset_x = bbox.x_min as f64 * scale - px_range;
+        let offset_y = -(bbox.y_max as f64) * scale - px_range;
+
+        pending.push(Pending {
+            ch,
+            advance: advance as f32,
+            offset_x: offset_x as f32,
+            offset_y: offset_y as f32,
+            image: Some(image),
+        });
+    }
+
+    let cell_width = pending
+        .iter()
+        .filter_map(|p| p.image.as_ref().map(|image| image.width()))
+        .max()
+        .unwrap_or(1);
+    let cell_height = pending
+        .iter()
+        .filter_map(|p| p.image.as_ref().map(|image| image.height()))
+        .max()
+        .unwrap_or(1);
+    let drawable = pending.iter().filter(|p| p.image.is_some()).count();
+    if drawable == 0 {
+        return Err("font produced no drawable glyphs".to_owned());
+    }
+
+    let columns = (drawable as f64).sqrt().ceil() as u32;
+    let columns = columns.max(1);
+    let rows = (drawable as u32).div_ceil(columns).max(1);
+    let width = columns * cell_width.max(1);
+    let height = rows * cell_height.max(1);
+    if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
+        return Err(format!(
+            "MSDF atlas {width}x{height} is outside 1..=16384; lower --size or the charset"
+        ));
+    }
+
+    let mut atlas = RgbImage::new(width, height);
+    let mut glyphs = BTreeMap::new();
+    let mut index = 0u32;
+
+    for entry in pending {
+        let (x, y, w, h) = if let Some(image) = &entry.image {
+            let column = index % columns;
+            let row = index / columns;
+            index += 1;
+            let x = column * cell_width;
+            let y = row * cell_height;
+            for (gx, gy, pixel) in image.enumerate_pixels() {
+                atlas.put_pixel(x + gx, y + gy, *pixel);
+            }
+            (x, y, image.width(), image.height())
+        } else {
+            (0, 0, 0, 0)
+        };
+
+        glyphs.insert(
+            entry.ch.to_string(),
+            MsdfGlyph {
+                x,
+                y,
+                w,
+                h,
+                advance: entry.advance,
+                offset_x: entry.offset_x,
+                offset_y: entry.offset_y,
+            },
+        );
+    }
+
+    let rgba = rgb_to_rgba(&atlas);
+    let line_height =
+        (face.ascender() as f64 - face.descender() as f64 + face.line_gap() as f64) * scale;
+
+    let (json_path, raw_path, png_path) = output_paths(out_prefix, "msdf");
+    write_parent(&raw_path)?;
+    std::fs::write(&raw_path, &rgba)
+        .map_err(|error| format!("could not write {}: {error}", raw_path.display()))?;
+    image::save_buffer(&png_path, &rgba, width, height, image::ColorType::Rgba8)
+        .map_err(|error| format!("could not write {}: {error}", png_path.display()))?;
+
+    let meta = MsdfFontMeta {
+        version: 1,
+        image: raw_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("font.msdf.rgba")
+            .to_owned(),
+        width,
+        height,
+        size: options.size,
+        px_range: options.px_range,
+        line_height: line_height as f32,
+        glyphs,
+    };
+    write_json(&json_path, &meta)?;
+
+    Ok(BakeReport {
+        files: vec![raw_path, json_path, png_path],
+        glyphs: drawable,
+        missing,
+        width,
+        height,
+    })
+}
+
+fn rasterize_glyph(
+    face: &Face<'_>,
+    glyph_id: GlyphId,
+    scale: f64,
+    px_range: f64,
+) -> Option<RgbImage> {
+    let shape = fdsm_ttf_parser::load_shape_from_face(face, glyph_id)?;
+    let bbox = face.glyph_bounding_box(glyph_id)?;
+    let ink_width = ((bbox.x_max as f64 - bbox.x_min as f64) * scale).max(0.0);
+    let ink_height = ((bbox.y_max as f64 - bbox.y_min as f64) * scale).max(0.0);
+    if ink_width < 0.01 || ink_height < 0.01 {
+        return None;
+    }
+
+    let margin = px_range.ceil() as u32;
+    let width = ink_width.ceil() as u32 + margin * 2;
+    let height = ink_height.ceil() as u32 + margin * 2;
+    if width == 0 || height == 0 || width > 4096 || height > 4096 {
+        return None;
+    }
+
+    // Map font units into the local image. Fonts use y-up, so the generated
+    // image is flipped vertically afterwards.
+    let translation = nalgebra::Vector2::new(
+        px_range - bbox.x_min as f64 * scale,
+        px_range - bbox.y_min as f64 * scale,
+    );
+    let similarity = nalgebra::Similarity2::new(translation, 0.0, scale);
+    let affine: nalgebra::Affine2<f64> = nalgebra::convert(similarity);
+
+    let mut shape = shape;
+    shape.transform(&affine);
+    let colored = Shape::edge_coloring_simple(shape, 0.03, 0x5EED_1234);
+    let prepared = colored.prepare();
+
+    let mut image = RgbImage::new(width, height);
+    generate_msdf(&prepared, px_range, &mut image);
+    correct_sign_msdf(&mut image, &prepared, FillRule::Nonzero);
+
+    // Flip vertically: font space is y-up, texture space is y-down.
+    let mut flipped = RgbImage::new(width, height);
+    for (x, y, pixel) in image.enumerate_pixels() {
+        flipped.put_pixel(x, height - 1 - y, *pixel);
+    }
+    Some(flipped)
+}
+
+/// Bake a PNG into a raw `.rgba` plus `.atlas.json`.
+///
+/// `out_prefix` is a path without extension, e.g. `assets/ui`.
+pub fn bake_atlas(
+    input: impl AsRef<Path>,
+    out_prefix: impl AsRef<Path>,
+    options: &AtlasBakeOptions,
+) -> Result<BakeReport, String> {
+    let input = input.as_ref();
+    let out_prefix = out_prefix.as_ref();
+
+    let image = image::open(input)
+        .map_err(|error| format!("could not decode {}: {error}", input.display()))?
+        .into_rgba8();
+    let width = image.width();
+    let height = image.height();
+    if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
+        return Err(format!("atlas {width}x{height} is outside 1..=16384"));
+    }
+
+    let mut frames = options.frames.clone();
+    if frames.is_empty() {
+        frames.insert(
+            "full".to_owned(),
+            AtlasFrame {
+                x: 0,
+                y: 0,
+                w: width,
+                h: height,
+            },
+        );
+    }
+    validate_frames(&frames, width, height)?;
+
+    let (json_path, raw_path, _png_path) = output_paths(out_prefix, "atlas");
+    write_parent(&raw_path)?;
+    std::fs::write(&raw_path, image.as_raw())
+        .map_err(|error| format!("could not write {}: {error}", raw_path.display()))?;
+
+    let meta = AtlasMeta {
+        version: 1,
+        image: raw_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("atlas.rgba")
+            .to_owned(),
+        width,
+        height,
+        frames,
+    };
+    write_json(&json_path, &meta)?;
+
+    Ok(BakeReport {
+        files: vec![raw_path, json_path],
+        glyphs: 0,
+        missing: Vec::new(),
+        width,
+        height,
+    })
+}
+
+fn validate_frames(
+    frames: &BTreeMap<String, AtlasFrame>,
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    for (name, frame) in frames {
+        if frame.w == 0 || frame.h == 0 {
+            return Err(format!("frame `{name}` has zero size"));
+        }
+        if frame.x + frame.w > width || frame.y + frame.h > height {
+            return Err(format!(
+                "frame `{name}` {}x{} at ({}, {}) exceeds {width}x{height}",
+                frame.w, frame.h, frame.x, frame.y
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn output_paths(prefix: &Path, kind: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let json = PathBuf::from(format!("{}.{kind}.json", prefix.display()));
+    let raw = PathBuf::from(format!("{}.{kind}.rgba", prefix.display()));
+    let png = PathBuf::from(format!("{}.{kind}.png", prefix.display()));
+    (json, raw, png)
+}
+
+fn write_parent(path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    write_parent(path)?;
+    let json = serde_json::to_string_pretty(value)
+        .map_err(|error| format!("could not encode {}: {error}", path.display()))?;
+    std::fs::write(path, format!("{json}\n"))
+        .map_err(|error| format!("could not write {}: {error}", path.display()))
+}
+
+fn rgb_to_rgba(image: &RgbImage) -> Vec<u8> {
+    let mut rgba = Vec::with_capacity(image.width() as usize * image.height() as usize * 4);
+    for pixel in image.pixels() {
+        rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+    }
+    rgba
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ascii_charset_is_printable() {
+        let charset = ascii_charset();
+        assert_eq!(charset.len(), 95);
+        assert_eq!(charset[0], ' ');
+        assert_eq!(*charset.last().unwrap(), '~');
+    }
+
+    #[test]
+    fn atlas_bake_round_trips_a_tiny_png() {
+        let dir = std::env::temp_dir().join("mp-bake-atlas-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("ui.png");
+        let rgba = vec![255u8; 4 * 2 * 2];
+        image::save_buffer(&png, &rgba, 2, 2, image::ColorType::Rgba8).unwrap();
+
+        let prefix = dir.join("ui");
+        let report = bake_atlas(&png, &prefix, &AtlasBakeOptions::default()).unwrap();
+        assert_eq!(report.width, 2);
+        assert_eq!(report.height, 2);
+        assert!(dir.join("ui.atlas.json").exists());
+        assert_eq!(std::fs::read(dir.join("ui.atlas.rgba")).unwrap().len(), 16);
+
+        let text = std::fs::read_to_string(dir.join("ui.atlas.json")).unwrap();
+        let meta: AtlasMeta = serde_json::from_str(&text).unwrap();
+        assert!(meta.frames.contains_key("full"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

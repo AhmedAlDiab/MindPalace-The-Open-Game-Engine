@@ -7,8 +7,19 @@
 
 mod game;
 
+#[cfg(all(feature = "admob", feature = "levelplay"))]
+compile_error!("enable only one ad provider: `admob` XOR `levelplay`");
+
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(target_os = "android")]
+mod assets;
+#[cfg(target_os = "android")]
+mod jni;
+// Payload builders are used by the Android dispatcher; on host builds only the
+// unit tests exercise them.
+#[allow(dead_code)]
+mod services;
 
 #[cfg(not(target_os = "android"))]
 mod desktop;
@@ -16,10 +27,14 @@ mod desktop;
 pub use game::Game;
 
 #[cfg(target_os = "android")]
-pub use android::{AndroidPlatform, run};
+pub use android::{AndroidPlatform, init_logging, run};
+#[cfg(target_os = "android")]
+pub use assets::AndroidAssetSource;
+#[cfg(target_os = "android")]
+pub use jni::on_create;
 
 #[cfg(target_os = "android")]
-pub use android_activity::AndroidApp;
+pub use android_activity::{AndroidApp, OnCreateState};
 
 #[cfg(not(target_os = "android"))]
 pub use desktop::{DesktopApp, DesktopPlatform, run};

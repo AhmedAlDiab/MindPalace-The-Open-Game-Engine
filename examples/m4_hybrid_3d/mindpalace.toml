@@ -1,0 +1,20 @@
+[project]
+name = "Hybrid 3D"
+
+[game]
+id = "com.mindpalace.m4"
+name = "Hybrid 3D"
+version = "0.1.0"
+orientation = "portrait"
+
+[features]
+ads = false
+ad_provider = "admob"
+billing = false
+play_games = false
+
+[android]
+min_sdk = 27
+target_sdk = 36
+version_code = 1
+version_name = "0.1.0"

@@ -8,8 +8,14 @@
 //! The Android adapter lives in `mp_android`; this crate only defines the
 //! vocabulary.
 
+pub mod assets;
 pub mod lifecycle;
 pub mod services;
 
+pub use assets::{AssetSource, FsAssetSource, normalize_asset_path};
 pub use lifecycle::{LifecycleEvent, SafeAreaInsets};
-pub use services::{EngineShim, NoopPlatform, PlatformServices, UiCommand, UiDispatcher};
+pub use services::{
+    AdService, AudioFocus, BillingProductType, BillingService, EngineShim, GameServices,
+    HapticKind, HapticService, MessageId, NoopPlatform, PlatformEvent, PlatformServices,
+    StorageService, UiCommand, UiDispatcher,
+};

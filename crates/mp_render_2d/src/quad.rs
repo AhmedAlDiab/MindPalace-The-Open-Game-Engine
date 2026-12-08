@@ -1,0 +1,372 @@
+//! One 160-byte instance per quad, GLES3-safe.
+//!
+//! The batch is uploaded as a **vertex instance buffer** and expanded with
+//! `@builtin(vertex_index)` (six vertices per quad). No storage buffers are
+//! used, so devices limited to GLES3/WebGL2 can render it.
+//!
+//! The layout is deliberately 16-byte aligned: every field starts on a `vec4`
+//! boundary and the whole struct is a multiple of 16 bytes. The first four
+//! `f32` of [`QuadInstance::model_matrix`] are the first column of a
+//! column-major `mat4x4<f32>`.
+//!
+//! A single WGSL module switches on `flags.x`:
+//!
+//! | mode | constant | meaning |
+//! |------|----------|---------|
+//! | `0` | [`QUAD_MODE_SPRITE`] | textured sprite |
+//! | `1` | [`QUAD_MODE_SDF`] | procedural signed-distance-field shape |
+//! | `2` | [`QUAD_MODE_NINE_SLICE`] | textured 9-slice |
+//! | `3` | [`QUAD_MODE_MSDF`] | multi-channel signed-distance-field text |
+
+/// Instance mode: textured sprite.
+pub const QUAD_MODE_SPRITE: u32 = 0;
+/// Instance mode: signed-distance-field shape.
+pub const QUAD_MODE_SDF: u32 = 1;
+/// Instance mode: textured nine-slice.
+pub const QUAD_MODE_NINE_SLICE: u32 = 2;
+/// Instance mode: MSDF text.
+pub const QUAD_MODE_MSDF: u32 = 3;
+
+/// Backwards-compatible alias used by the M1 scene path.
+pub const QUAD_FLAG_SDF: u32 = QUAD_MODE_SDF;
+/// Backwards-compatible alias.
+pub const QUAD_FLAG_SPRITE: u32 = QUAD_MODE_SPRITE;
+/// Backwards-compatible alias.
+pub const QUAD_FLAG_MSDF_TEXT: u32 = QUAD_MODE_MSDF;
+
+#[repr(C, align(16))]
+#[derive(Copy, Clone, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct QuadInstance {
+    /// 0..64 — translate * rotate * scale(half_extent)
+    pub model_matrix: [f32; 16],
+    /// 64..80 — sprite/MSDF/9-slice: `[u0, v0, u1, v1]`; SDF: `[half_w, half_h, 0, 0]`.
+    pub uv_min_max: [f32; 4],
+    /// 80..96 — straight-alpha linear RGBA.
+    pub color_rgba: [f32; 4],
+    /// 96..112 — SDF: `[corner_radius, 0, 0, 0]`; 9-slice: normalized UV
+    /// insets `[left, top, right, bottom]` inside `uv_min_max`.
+    pub corner_radii: [f32; 4],
+    /// 112..128 — SDF border colour; 9-slice stores its draw-order layer in
+    /// `.x`; unused by other textured modes.
+    pub border_color: [f32; 4],
+    /// 128..144 — SDF: `[border_thickness, aa_px, z_layer, 0]`;
+    /// 9-slice: destination border pixels `[left, top, right, bottom]`;
+    /// MSDF: `[px_range, 0, z_layer, 0]`; sprite: `[0, 0, z_layer, 0]`.
+    pub params: [f32; 4],
+    /// 144..160 — `[mode, atlas_id, blend, 0]`.
+    pub flags: [u32; 4],
+}
+
+const _: () = assert!(core::mem::size_of::<QuadInstance>() == 160);
+const _: () = assert!(core::mem::align_of::<QuadInstance>() == 16);
+
+impl QuadInstance {
+    /// Build a centred SDF shape. `half_extent` is in canvas pixels; colours
+    /// are straight-alpha linear RGBA.
+    pub fn sdf(
+        center: [f32; 2],
+        half_extent: [f32; 2],
+        rotation: f32,
+        radius: f32,
+        fill: [f32; 4],
+        border: [f32; 4],
+        border_width: f32,
+    ) -> Self {
+        Self::sdf_with_layer(
+            center,
+            half_extent,
+            rotation,
+            radius,
+            fill,
+            border,
+            border_width,
+            0.0,
+        )
+    }
+
+    /// Like [`QuadInstance::sdf`] with an explicit draw-order layer.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sdf_with_layer(
+        center: [f32; 2],
+        half_extent: [f32; 2],
+        rotation: f32,
+        radius: f32,
+        fill: [f32; 4],
+        border: [f32; 4],
+        border_width: f32,
+        z_layer: f32,
+    ) -> Self {
+        let half_w = half_extent[0].abs();
+        let half_h = half_extent[1].abs();
+        Self {
+            model_matrix: model(center, [half_w, half_h], rotation),
+            uv_min_max: [half_w, half_h, 0.0, 0.0],
+            color_rgba: fill,
+            corner_radii: [radius, 0.0, 0.0, 0.0],
+            border_color: border,
+            params: [border_width.max(0.0), 1.0, z_layer, 0.0],
+            flags: [QUAD_MODE_SDF, 0, 0, 0],
+        }
+    }
+
+    /// A circle marker, handy for pointer visualisation in the preview.
+    pub fn circle(center: [f32; 2], radius: f32, color: [f32; 4]) -> Self {
+        Self::sdf(center, [radius, radius], 0.0, radius, color, color, 0.0)
+    }
+
+    /// Build a textured sprite. `size` is the full destination size in canvas
+    /// pixels; `uv_rect` is `[u0, v0, u1, v1]` in normalized atlas space.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sprite(
+        center: [f32; 2],
+        size: [f32; 2],
+        rotation: f32,
+        uv_rect: [f32; 4],
+        color: [f32; 4],
+        atlas_id: u32,
+        z_layer: f32,
+    ) -> Self {
+        Self {
+            model_matrix: model(center, half_size(size), rotation),
+            uv_min_max: uv_rect,
+            color_rgba: color,
+            corner_radii: [0.0; 4],
+            border_color: [0.0; 4],
+            params: [0.0, 0.0, z_layer, 0.0],
+            flags: [QUAD_MODE_SPRITE, atlas_id, 0, 0],
+        }
+    }
+
+    /// Build a 9-slice quad.
+    ///
+    /// * `uv_rect` is the source frame in normalized atlas space.
+    /// * `uv_insets` are the normalized insets *inside that frame*:
+    ///   `[left, top, right, bottom]`.
+    /// * `border_pixels` are the destination border sizes in canvas pixels.
+    #[allow(clippy::too_many_arguments)]
+    pub fn nine_slice(
+        center: [f32; 2],
+        size: [f32; 2],
+        rotation: f32,
+        uv_rect: [f32; 4],
+        uv_insets: [f32; 4],
+        border_pixels: [f32; 4],
+        color: [f32; 4],
+        atlas_id: u32,
+        z_layer: f32,
+    ) -> Self {
+        Self {
+            model_matrix: model(center, half_size(size), rotation),
+            uv_min_max: uv_rect,
+            color_rgba: color,
+            corner_radii: uv_insets,
+            // params carries the four destination borders, so the layer lives
+            // in the otherwise-unused border colour.
+            border_color: [z_layer, 0.0, 0.0, 0.0],
+            params: [
+                border_pixels[0].max(0.0),
+                border_pixels[1].max(0.0),
+                border_pixels[2].max(0.0),
+                border_pixels[3].max(0.0),
+            ],
+            flags: [QUAD_MODE_NINE_SLICE, atlas_id, 0, 0],
+        }
+    }
+
+    /// Build an MSDF glyph quad.
+    #[allow(clippy::too_many_arguments)]
+    pub fn msdf(
+        center: [f32; 2],
+        size: [f32; 2],
+        rotation: f32,
+        uv_rect: [f32; 4],
+        color: [f32; 4],
+        atlas_id: u32,
+        px_range: f32,
+        z_layer: f32,
+    ) -> Self {
+        Self {
+            model_matrix: model(center, half_size(size), rotation),
+            uv_min_max: uv_rect,
+            color_rgba: color,
+            corner_radii: [0.0; 4],
+            border_color: [0.0; 4],
+            params: [px_range, 0.0, z_layer, 0.0],
+            flags: [QUAD_MODE_MSDF, atlas_id, 0, 0],
+        }
+    }
+
+    /// Overwrite the draw-order layer. For 9-slice quads the layer lives in
+    /// `border_color.x` because `params` already carries the border sizes.
+    pub fn with_z_layer(mut self, z_layer: f32) -> Self {
+        if self.flags[0] == QUAD_MODE_NINE_SLICE {
+            self.border_color[0] = z_layer;
+        } else {
+            self.params[2] = z_layer;
+        }
+        self
+    }
+
+    pub fn mode(&self) -> u32 {
+        self.flags[0]
+    }
+
+    pub fn atlas_id(&self) -> u32 {
+        self.flags[1]
+    }
+
+    /// Draw-order layer used by [`crate::QuadBatch`] sorting.
+    pub fn z_layer(&self) -> f32 {
+        if self.flags[0] == QUAD_MODE_NINE_SLICE {
+            self.border_color[0]
+        } else {
+            self.params[2]
+        }
+    }
+
+    pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+        array_stride: core::mem::size_of::<QuadInstance>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &[
+            wgpu::VertexAttribute {
+                offset: 0,
+                shader_location: 0,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 16,
+                shader_location: 1,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 32,
+                shader_location: 2,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 48,
+                shader_location: 3,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 64,
+                shader_location: 4,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 80,
+                shader_location: 5,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 96,
+                shader_location: 6,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 112,
+                shader_location: 7,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 128,
+                shader_location: 8,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 144,
+                shader_location: 9,
+                format: wgpu::VertexFormat::Uint32x4,
+            },
+        ],
+    };
+}
+
+fn half_size(size: [f32; 2]) -> [f32; 2] {
+    [size[0].abs() * 0.5, size[1].abs() * 0.5]
+}
+
+fn model(center: [f32; 2], half_extent: [f32; 2], rotation: f32) -> [f32; 16] {
+    let model = mp_core::Mat4::from_translation(mp_core::Vec3::new(center[0], center[1], 0.0))
+        * mp_core::Mat4::from_rotation_z(rotation)
+        * mp_core::Mat4::from_scale(mp_core::Vec3::new(half_extent[0], half_extent[1], 1.0));
+    model.to_cols_array()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instance_is_160_bytes_and_16_aligned() {
+        assert_eq!(core::mem::size_of::<QuadInstance>(), 160);
+        assert_eq!(core::mem::align_of::<QuadInstance>(), 16);
+    }
+
+    #[test]
+    fn vertex_layout_covers_every_byte() {
+        let attributes = QuadInstance::LAYOUT.attributes;
+        assert_eq!(attributes.len(), 10);
+        let mut seen = [false; 160];
+        for attribute in attributes {
+            let size = match attribute.format {
+                wgpu::VertexFormat::Float32x4 | wgpu::VertexFormat::Uint32x4 => 16,
+                other => panic!("unexpected format {other:?}"),
+            };
+            let start = attribute.offset as usize;
+            for byte in &mut seen[start..start + size] {
+                assert!(!*byte, "attribute overlaps at byte {start}");
+                *byte = true;
+            }
+        }
+        assert!(seen.iter().all(|byte| *byte));
+    }
+
+    #[test]
+    fn mode_constants_match_the_shader_contract() {
+        assert_eq!(QUAD_MODE_SPRITE, 0);
+        assert_eq!(QUAD_MODE_SDF, 1);
+        assert_eq!(QUAD_MODE_NINE_SLICE, 2);
+        assert_eq!(QUAD_MODE_MSDF, 3);
+        assert_eq!(QUAD_FLAG_SDF, QUAD_MODE_SDF);
+        assert_eq!(QUAD_FLAG_SPRITE, QUAD_MODE_SPRITE);
+        assert_eq!(QUAD_FLAG_MSDF_TEXT, QUAD_MODE_MSDF);
+    }
+
+    #[test]
+    fn sprite_encodes_atlas_and_uvs() {
+        let quad = QuadInstance::sprite(
+            [100.0, 200.0],
+            [40.0, 20.0],
+            0.0,
+            [0.0, 0.0, 0.5, 0.5],
+            [1.0, 1.0, 1.0, 1.0],
+            7,
+            3.0,
+        );
+        assert_eq!(quad.mode(), QUAD_MODE_SPRITE);
+        assert_eq!(quad.atlas_id(), 7);
+        assert_eq!(quad.uv_min_max, [0.0, 0.0, 0.5, 0.5]);
+        assert_eq!(quad.z_layer(), 3.0);
+    }
+
+    #[test]
+    fn nine_slice_keeps_borders_and_layer_separate() {
+        let quad = QuadInstance::nine_slice(
+            [50.0, 50.0],
+            [100.0, 40.0],
+            0.0,
+            [0.0, 0.0, 1.0, 1.0],
+            [0.25, 0.25, 0.25, 0.25],
+            [8.0, 6.0, 8.0, 6.0],
+            [1.0; 4],
+            2,
+            9.0,
+        );
+        assert_eq!(quad.mode(), QUAD_MODE_NINE_SLICE);
+        assert_eq!(quad.atlas_id(), 2);
+        assert_eq!(quad.params, [8.0, 6.0, 8.0, 6.0]);
+        assert_eq!(quad.border_color[0], 9.0);
+        assert_eq!(quad.z_layer(), 9.0);
+    }
+}

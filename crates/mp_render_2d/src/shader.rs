@@ -1,0 +1,240 @@
+//! One GLES3-safe WGSL module for all four quad modes.
+//!
+//! The vertex shader expands six vertices per instance with
+//! `@builtin(vertex_index)` and transforms them through the instance's model
+//! matrix. The fragment shader switches on the flat `flags.x` mode:
+//!
+//! * `0` sprite — sample the atlas and multiply by the tint;
+//! * `1` SDF — evaluate a rounded box with anti-aliasing;
+//! * `2` 9-slice — map the local quad to the source frame with fixed corners;
+//! * `3` MSDF — take the median of RGB and smoothstep the distance.
+//!
+//! There are no storage buffers, no texture arrays and no derivative features
+//! beyond `fwidth`, so the module runs on GLES3/WebGL2-class devices.
+
+/// The default shader used by [`crate::Renderer2D`].
+pub const DEFAULT_QUAD_SHADER: &str = r#"
+struct Viewport {
+    size: vec4<f32>,
+    camera: vec4<f32>,
+    params: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> viewport: Viewport;
+@group(0) @binding(1) var atlas_texture: texture_2d<f32>;
+@group(0) @binding(2) var atlas_sampler: sampler;
+
+struct InstanceIn {
+    @location(0) model_0: vec4<f32>,
+    @location(1) model_1: vec4<f32>,
+    @location(2) model_2: vec4<f32>,
+    @location(3) model_3: vec4<f32>,
+    @location(4) uv_min_max: vec4<f32>,
+    @location(5) color_rgba: vec4<f32>,
+    @location(6) corner_radii: vec4<f32>,
+    @location(7) border_color: vec4<f32>,
+    @location(8) params: vec4<f32>,
+    @location(9) flags: vec4<u32>,
+};
+
+struct VsOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) uv_rect: vec4<f32>,
+    @location(2) color_rgba: vec4<f32>,
+    @location(3) corner_radii: vec4<f32>,
+    @location(4) border_color: vec4<f32>,
+    @location(5) params: vec4<f32>,
+    @location(6) half_size: vec2<f32>,
+    @location(7) @interpolate(flat) flags: vec4<u32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32, instance: InstanceIn) -> VsOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>( 1.0, -1.0),
+        vec2<f32>(-1.0,  1.0),
+        vec2<f32>(-1.0,  1.0),
+        vec2<f32>( 1.0, -1.0),
+        vec2<f32>( 1.0,  1.0),
+    );
+    let corner = corners[vertex_index];
+    let model = mat4x4<f32>(
+        instance.model_0,
+        instance.model_1,
+        instance.model_2,
+        instance.model_3,
+    );
+    let world = model * vec4<f32>(corner, 0.0, 1.0);
+    let half_screen = max(viewport.size.xy * 0.5, vec2<f32>(1.0));
+    let centered = (world.xy - viewport.camera.xy) * viewport.camera.z;
+    let ndc = centered / half_screen;
+
+    var out: VsOut;
+    out.position = vec4<f32>(ndc.x, -ndc.y, 0.0, 1.0);
+    out.local = corner;
+    out.uv_rect = instance.uv_min_max;
+    out.color_rgba = instance.color_rgba;
+    out.corner_radii = instance.corner_radii;
+    out.border_color = instance.border_color;
+    out.params = instance.params;
+    // The model matrix's first two columns are the half extents rotated into
+    // world space. Their lengths recover the unscaled half size.
+    out.half_size = vec2<f32>(
+        length(model[0].xyz),
+        length(model[1].xyz),
+    );
+    out.flags = instance.flags;
+    return out;
+}
+
+fn median3(r: f32, g: f32, b: f32) -> f32 {
+    return max(min(r, g), min(max(r, g), b));
+}
+
+fn sample_atlas(uv: vec2<f32>) -> vec4<f32> {
+    return textureSample(atlas_texture, atlas_sampler, uv);
+}
+
+fn sd_round_box(p: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
+    let q = abs(p) - half_size + vec2<f32>(radius);
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+fn nine_slice_uv(input: VsOut) -> vec2<f32> {
+    let half_size = max(input.half_size, vec2<f32>(0.0001));
+    let border = vec4<f32>(
+        min(input.params.x, half_size.x),
+        min(input.params.y, half_size.y),
+        min(input.params.z, half_size.x),
+        min(input.params.w, half_size.y),
+    );
+    let inset = clamp(input.corner_radii, vec4<f32>(0.0), vec4<f32>(1.0));
+    let uv_span = input.uv_rect.zw - input.uv_rect.xy;
+    let p = input.local * half_size;
+
+    let left_edge = -half_size.x + border.x;
+    let right_edge = half_size.x - border.z;
+    var u = 0.0;
+    if (border.x > 0.0 && p.x <= left_edge) {
+        let t = (p.x + half_size.x) / border.x;
+        u = input.uv_rect.x + t * inset.x * uv_span.x;
+    } else if (border.z > 0.0 && p.x >= right_edge) {
+        let t = (half_size.x - p.x) / border.z;
+        u = input.uv_rect.z - t * inset.z * uv_span.x;
+    } else {
+        let span = max(right_edge - left_edge, 0.0001);
+        let t = clamp((p.x - left_edge) / span, 0.0, 1.0);
+        let u0 = input.uv_rect.x + inset.x * uv_span.x;
+        let u1 = input.uv_rect.z - inset.z * uv_span.x;
+        u = mix(u0, u1, t);
+    }
+
+    let top_edge = -half_size.y + border.y;
+    let bottom_edge = half_size.y - border.w;
+    var v = 0.0;
+    if (border.y > 0.0 && p.y <= top_edge) {
+        let t = (p.y + half_size.y) / border.y;
+        v = input.uv_rect.y + t * inset.y * uv_span.y;
+    } else if (border.w > 0.0 && p.y >= bottom_edge) {
+        let t = (half_size.y - p.y) / border.w;
+        v = input.uv_rect.w - t * inset.w * uv_span.y;
+    } else {
+        let span = max(bottom_edge - top_edge, 0.0001);
+        let t = clamp((p.y - top_edge) / span, 0.0, 1.0);
+        let v0 = input.uv_rect.y + inset.y * uv_span.y;
+        let v1 = input.uv_rect.w - inset.w * uv_span.y;
+        v = mix(v0, v1, t);
+    }
+
+    return vec2<f32>(u, v);
+}
+
+@fragment
+fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
+    let mode = input.flags.x;
+
+    if (mode == 0u) {
+        let uv = mix(input.uv_rect.xy, input.uv_rect.zw, input.local * 0.5 + 0.5);
+        return sample_atlas(uv) * input.color_rgba;
+    }
+
+    if (mode == 2u) {
+        return sample_atlas(nine_slice_uv(input)) * input.color_rgba;
+    }
+
+    if (mode == 3u) {
+        let uv = mix(input.uv_rect.xy, input.uv_rect.zw, input.local * 0.5 + 0.5);
+        let sample = sample_atlas(uv);
+        let sd = median3(sample.r, sample.g, sample.b) - 0.5;
+        let aa = max(fwidth(sd), 0.0001);
+        let alpha = smoothstep(-aa, aa, sd);
+        return vec4<f32>(input.color_rgba.rgb, input.color_rgba.a * alpha);
+    }
+
+    // Mode 1: procedural SDF shape. Unknown modes fall through to SDF so a
+    // malformed instance still renders something visible instead of nothing.
+    let half_size = max(input.uv_rect.xy, vec2<f32>(0.0001));
+    let radius = clamp(input.corner_radii.x, 0.0, min(half_size.x, half_size.y));
+    let p = input.local * half_size;
+    let distance = sd_round_box(p, half_size, radius);
+    let aa = max(fwidth(distance), 0.0001);
+    let outer = 1.0 - smoothstep(-aa, aa, distance);
+
+    var colour = input.color_rgba;
+    var alpha = outer * input.color_rgba.a;
+
+    let border = max(input.params.x, 0.0);
+    if (border > 0.0) {
+        let inner = distance + border;
+        let inner_alpha = 1.0 - smoothstep(-aa, aa, inner);
+        colour = mix(input.border_color, input.color_rgba, inner_alpha);
+        alpha = outer * mix(input.border_color.a, input.color_rgba.a, inner_alpha);
+    }
+
+    return vec4<f32>(colour.rgb, alpha);
+}
+"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::quad::{QUAD_MODE_MSDF, QUAD_MODE_NINE_SLICE, QUAD_MODE_SDF, QUAD_MODE_SPRITE};
+
+    #[test]
+    fn shader_has_one_module_for_all_four_modes() {
+        assert!(DEFAULT_QUAD_SHADER.contains("fn vs_main"));
+        assert!(DEFAULT_QUAD_SHADER.contains("fn fs_main"));
+        assert!(DEFAULT_QUAD_SHADER.contains("mode == 0u"));
+        assert!(DEFAULT_QUAD_SHADER.contains("mode == 2u"));
+        assert!(DEFAULT_QUAD_SHADER.contains("mode == 3u"));
+        assert!(DEFAULT_QUAD_SHADER.contains("sd_round_box"));
+        assert!(DEFAULT_QUAD_SHADER.contains("nine_slice_uv"));
+        assert!(DEFAULT_QUAD_SHADER.contains("median3"));
+    }
+
+    #[test]
+    fn shader_is_gles3_safe() {
+        for forbidden in [
+            "var<storage",
+            "texture_storage",
+            "texture_2d_array",
+            "sampler_comparison",
+            "atomic",
+        ] {
+            assert!(
+                !DEFAULT_QUAD_SHADER.contains(forbidden),
+                "shader must not contain {forbidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn mode_constants_are_the_values_the_shader_switches_on() {
+        assert_eq!(QUAD_MODE_SPRITE, 0);
+        assert_eq!(QUAD_MODE_SDF, 1);
+        assert_eq!(QUAD_MODE_NINE_SLICE, 2);
+        assert_eq!(QUAD_MODE_MSDF, 3);
+    }
+}

@@ -1,0 +1,19 @@
+[package]
+name = "mp_render_2d"
+description = "Four-mode instanced 2D quads, atlases, MSDF text and taffy UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+log.workspace = true
+mp_core = { path = "../mp_core" }
+mp_platform = { path = "../mp_platform" }
+mp_render = { path = "../mp_render" }
+mp_schema = { path = "../mp_schema" }
+pollster.workspace = true
+serde_json.workspace = true
+taffy.workspace = true
+wgpu.workspace = true

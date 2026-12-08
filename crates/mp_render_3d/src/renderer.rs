@@ -1,0 +1,209 @@
+use mp_render::{GpuContext, RenderPipeline};
+
+use crate::camera::IDENTITY;
+use crate::mesh::{Mesh3D, cube};
+use crate::pipeline::{DEPTH_FORMAT, Pipeline3D};
+use crate::shader::DEFAULT_3D_SHADER;
+use crate::uniforms::{DirectionalLight, ObjectUniform, SceneUniform};
+
+struct DepthTarget {
+    view: wgpu::TextureView,
+    size: (u32, u32),
+}
+
+/// Owns the 3D pipeline, uniforms, mesh and a resize-aware depth buffer.
+pub struct Renderer3D {
+    pipeline: Pipeline3D,
+    format: wgpu::TextureFormat,
+    scene_buffer: wgpu::Buffer,
+    object_buffer: wgpu::Buffer,
+    scene_bind_group: wgpu::BindGroup,
+    object_bind_group: wgpu::BindGroup,
+    mesh: Mesh3D,
+    scene: SceneUniform,
+    object: ObjectUniform,
+    depth: Option<DepthTarget>,
+    pub clear_color: wgpu::Color,
+}
+
+impl Renderer3D {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Result<Self, String> {
+        let pipeline = Pipeline3D::new(device, format, DEFAULT_3D_SHADER)?;
+        let scene_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mp-3d-scene"),
+            size: core::mem::size_of::<SceneUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let object_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mp-3d-object"),
+            size: core::mem::size_of::<ObjectUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mp-3d-scene-bind-group"),
+            layout: &pipeline.scene_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: scene_buffer.as_entire_binding(),
+            }],
+        });
+        let object_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mp-3d-object-bind-group"),
+            layout: &pipeline.object_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: object_buffer.as_entire_binding(),
+            }],
+        });
+        let (vertices, indices) = cube(1.0);
+        let mesh = Mesh3D::from_raw(device, &vertices, &indices);
+        let scene = SceneUniform::new(
+            &crate::camera::Camera3D::default(),
+            1.0,
+            &DirectionalLight::default(),
+        );
+        let object = ObjectUniform::new(IDENTITY, [0.8, 0.8, 0.8, 1.0], 32.0, 0.5);
+        Ok(Self {
+            pipeline,
+            format,
+            scene_buffer,
+            object_buffer,
+            scene_bind_group,
+            object_bind_group,
+            mesh,
+            scene,
+            object,
+            depth: None,
+            clear_color: wgpu::Color {
+                r: 0.02,
+                g: 0.02,
+                b: 0.05,
+                a: 1.0,
+            },
+        })
+    }
+
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.format
+    }
+
+    pub fn mesh(&self) -> &Mesh3D {
+        &self.mesh
+    }
+
+    pub fn set_mesh(&mut self, mesh: Mesh3D) {
+        self.mesh = mesh;
+    }
+
+    pub fn set_scene_uniform(&mut self, scene: SceneUniform) {
+        self.scene = scene;
+    }
+
+    pub fn set_object_uniform(&mut self, object: ObjectUniform) {
+        self.object = object;
+    }
+
+    pub fn scene_uniform(&self) -> &SceneUniform {
+        &self.scene
+    }
+
+    pub fn object_uniform(&self) -> &ObjectUniform {
+        &self.object
+    }
+
+    /// (Re)create the `Depth24Plus` target only when the size changes.
+    pub fn ensure_depth(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        let size = (width.max(1), height.max(1));
+        if self.depth.as_ref().is_some_and(|depth| depth.size == size) {
+            return;
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mp-3d-depth"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        self.depth = Some(DepthTarget {
+            view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            size,
+        });
+    }
+
+    /// Upload uniforms and draw the mesh with a cleared depth buffer.
+    pub fn draw_frame(
+        &mut self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        color_load: wgpu::LoadOp<wgpu::Color>,
+    ) {
+        self.ensure_depth(&gpu.device, width, height);
+        gpu.queue
+            .write_buffer(&self.scene_buffer, 0, bytemuck::bytes_of(&self.scene));
+        gpu.queue
+            .write_buffer(&self.object_buffer, 0, bytemuck::bytes_of(&self.object));
+        let Some(depth) = self.depth.as_ref() else {
+            return;
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("mp-3d-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: color_load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth.view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(self.pipeline.pipeline());
+        pass.set_bind_group(0, &self.scene_bind_group, &[]);
+        pass.set_bind_group(1, &self.object_bind_group, &[]);
+        pass.set_vertex_buffer(0, self.mesh.vertex_buffer.slice(..));
+        pass.set_index_buffer(self.mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..self.mesh.index_count, 0, 0..1);
+    }
+}
+
+impl RenderPipeline for Renderer3D {
+    fn name(&self) -> &'static str {
+        "mp-render-3d"
+    }
+
+    fn draw(
+        &mut self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+    ) {
+        let clear = wgpu::LoadOp::Clear(self.clear_color);
+        self.draw_frame(gpu, encoder, target, width, height, clear);
+    }
+}

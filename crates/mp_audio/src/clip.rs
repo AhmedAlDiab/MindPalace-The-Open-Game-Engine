@@ -1,0 +1,159 @@
+//! Immutable, pre-decoded audio clips shared with the real-time thread.
+
+use crate::{CHANNELS, DEFAULT_SAMPLE_RATE};
+use std::sync::Arc;
+
+/// A stable index into a [`ClipBank`].
+///
+/// IDs are valid only for the bank that created them. Commands containing an ID
+/// from another bank, or an ID that is out of range, are ignored by the mixer.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct ClipId(pub u32);
+
+/// One pre-generated, interleaved stereo clip at 48 kHz.
+#[derive(Clone, Debug)]
+pub struct Clip {
+    samples: Box<[f32]>,
+}
+
+impl Clip {
+    /// Creates a clip from interleaved left/right samples.
+    ///
+    /// The data is copied into an owned boxed slice. Generating and decoding
+    /// clips is intentionally a game-thread operation, never a callback one.
+    pub fn new(samples: impl AsRef<[f32]>) -> Result<Self, ClipError> {
+        Self::from_boxed(samples.as_ref().to_vec().into_boxed_slice())
+    }
+
+    /// Creates a clip without copying its already-owned sample storage.
+    pub fn from_boxed(samples: Box<[f32]>) -> Result<Self, ClipError> {
+        if samples.is_empty() {
+            return Err(ClipError::Empty);
+        }
+        if samples.len() % CHANNELS != 0 {
+            return Err(ClipError::NotInterleavedStereo);
+        }
+        Ok(Self { samples })
+    }
+
+    /// Returns the interleaved stereo samples.
+    pub fn samples(&self) -> &[f32] {
+        &self.samples
+    }
+
+    /// Returns the number of stereo frames in the clip.
+    pub fn frames(&self) -> usize {
+        self.samples.len() / CHANNELS
+    }
+
+    /// Returns the clip's fixed source sample rate (48 kHz).
+    pub const fn sample_rate(&self) -> u32 {
+        DEFAULT_SAMPLE_RATE
+    }
+}
+
+/// An owned collection of clips that becomes immutable when wrapped in [`Arc`].
+///
+/// Build the bank, share it as `Arc<ClipBank>`, and only then start audio. This
+/// lets voices borrow samples without locking or allocating during playback.
+#[derive(Debug, Default)]
+pub struct ClipBank {
+    clips: Vec<Clip>,
+}
+
+impl ClipBank {
+    /// Creates an empty clip bank.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds an owned clip and returns its stable ID.
+    pub fn add_clip(&mut self, clip: Clip) -> Result<ClipId, ClipError> {
+        let id = u32::try_from(self.clips.len()).map_err(|_| ClipError::TooManyClips)?;
+        self.clips.push(clip);
+        Ok(ClipId(id))
+    }
+
+    /// Validates and adds interleaved stereo samples without an extra copy.
+    pub fn add_samples(&mut self, samples: Box<[f32]>) -> Result<ClipId, ClipError> {
+        self.add_clip(Clip::from_boxed(samples)?)
+    }
+
+    /// Returns a clip by ID, or `None` when the ID is not in this bank.
+    pub fn get(&self, id: ClipId) -> Option<&Clip> {
+        self.clips.get(id.0 as usize)
+    }
+
+    /// Returns the number of clips in the bank.
+    pub fn len(&self) -> usize {
+        self.clips.len()
+    }
+
+    /// Returns whether the bank contains no clips.
+    pub fn is_empty(&self) -> bool {
+        self.clips.is_empty()
+    }
+
+    /// Freezes the bank for lock-free sharing with an audio callback.
+    pub fn into_shared(self) -> Arc<Self> {
+        Arc::new(self)
+    }
+}
+
+/// An error encountered while constructing a clip or clip bank.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClipError {
+    /// A clip must contain at least one stereo frame.
+    Empty,
+    /// Interleaved stereo data must contain an even number of samples.
+    NotInterleavedStereo,
+    /// The bank cannot contain more than `u32::MAX + 1` clips.
+    TooManyClips,
+}
+
+impl std::fmt::Display for ClipError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => f.write_str("audio clip is empty"),
+            Self::NotInterleavedStereo => f.write_str("audio clip is not interleaved stereo data"),
+            Self::TooManyClips => f.write_str("audio clip bank is full"),
+        }
+    }
+}
+
+impl std::error::Error for ClipError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_interleaved_stereo_storage() {
+        assert!(matches!(
+            Clip::from_boxed(Box::new([])),
+            Err(ClipError::Empty)
+        ));
+        assert!(matches!(
+            Clip::from_boxed(Box::new([0.0])),
+            Err(ClipError::NotInterleavedStereo)
+        ));
+        let clip = Clip::new([0.25, -0.25]).unwrap();
+        assert_eq!(clip.frames(), 1);
+        assert_eq!(clip.sample_rate(), DEFAULT_SAMPLE_RATE);
+        assert_eq!(clip.samples(), &[0.25, -0.25]);
+    }
+
+    #[test]
+    fn bank_ids_are_stable_and_lookup_is_checked() {
+        let mut bank = ClipBank::new();
+        assert!(bank.is_empty());
+        let first = bank.add_samples(Box::new([0.0, 0.0])).unwrap();
+        let second = bank.add_samples(Box::new([1.0, 1.0])).unwrap();
+        assert_eq!(first, ClipId(0));
+        assert_eq!(second, ClipId(1));
+        assert_eq!(bank.len(), 2);
+        assert!(bank.get(ClipId(2)).is_none());
+        let shared = bank.into_shared();
+        assert_eq!(shared.get(second).unwrap().samples(), &[1.0, 1.0]);
+    }
+}

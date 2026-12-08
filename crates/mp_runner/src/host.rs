@@ -1,0 +1,516 @@
+//! Host-side `sim`, `snap`, and `preview` entry points.
+//!
+//! The runner is intentionally argument-driven: `mp` forwards its command-line
+//! contract to the generated game binary. Simulation loads only CPU metadata;
+//! snapshot and preview additionally upload the same raw bytes to the GPU.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Instant;
+
+use mp_audio::AudioHandle;
+use mp_core::Color;
+use mp_desktop::PreviewOptions;
+use mp_platform::{AssetSource, FsAssetSource};
+use mp_render_2d::{Atlas, Font, HeadlessRenderer, Texture2D, fit_viewport};
+use mp_runtime::{GameApp, GamePlugin, InputScript};
+use mp_schema::{Scene, validate_scene};
+use serde_json::{Value, json};
+
+const EXIT_VALIDATION: u8 = 1;
+const EXIT_ASSET: u8 = 2;
+const EXIT_DIVERGENCE: u8 = 3;
+const EXIT_TOOLCHAIN: u8 = 4;
+
+#[derive(Debug, PartialEq, Eq)]
+struct RunnerError {
+    code: u8,
+    message: String,
+}
+
+impl RunnerError {
+    fn validation(message: impl Into<String>) -> Self {
+        Self {
+            code: EXIT_VALIDATION,
+            message: message.into(),
+        }
+    }
+
+    fn asset(message: impl Into<String>) -> Self {
+        Self {
+            code: EXIT_ASSET,
+            message: message.into(),
+        }
+    }
+
+    fn divergence(message: impl Into<String>) -> Self {
+        Self {
+            code: EXIT_DIVERGENCE,
+            message: message.into(),
+        }
+    }
+
+    fn toolchain(message: impl Into<String>) -> Self {
+        Self {
+            code: EXIT_TOOLCHAIN,
+            message: message.into(),
+        }
+    }
+}
+
+/// Run the compiled game host using process arguments.
+///
+/// Supported forms are `sim`, `snap`, and `preview`, with the same flags as the
+/// corresponding `mp` commands. `G` is constructed once with `Default` and
+/// registered before scene entities are loaded.
+///
+/// Returns a process [`ExitCode`] matching `mp`'s exit-code contract (`0`
+/// success, `1` validation/args, `2` asset/IO, `3` simulation divergence,
+/// `4` toolchain/GPU).
+pub fn run<G: GamePlugin + Default>() -> ExitCode {
+    let mut args = std::env::args().skip(1);
+    let Some(command) = args.next() else {
+        eprintln!("{}", usage());
+        return ExitCode::from(EXIT_VALIDATION);
+    };
+    let args: Vec<String> = args.collect();
+    let result = match command.as_str() {
+        "sim" => sim::<G>(&args),
+        "snap" => snap::<G>(&args),
+        "preview" => preview::<G>(&args),
+        _ => {
+            eprintln!("{}", usage());
+            return ExitCode::from(EXIT_VALIDATION);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {}", error.message);
+            ExitCode::from(error.code)
+        }
+    }
+}
+
+fn usage() -> String {
+    "usage: game sim|snap|preview [--path DIR] [--scene FILE] [PATH] [command flags]".to_owned()
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+struct Args {
+    values: Vec<(String, String)>,
+    flags: Vec<String>,
+    positional: Option<String>,
+}
+
+impl Args {
+    fn parse(args: &[String]) -> Result<Self, RunnerError> {
+        let mut parsed = Self::default();
+        let mut index = 0;
+        while index < args.len() {
+            let key = &args[index];
+            if matches!(key.as_str(), "--json" | "--phone-frame") {
+                parsed.flags.push(key.clone());
+                index += 1;
+                continue;
+            }
+            if !key.starts_with('-') {
+                if parsed.positional.is_some() {
+                    return Err(RunnerError::validation(format!(
+                        "unexpected positional argument: {key}"
+                    )));
+                }
+                parsed.positional = Some(key.clone());
+                index += 1;
+                continue;
+            }
+            let value = args
+                .get(index + 1)
+                .ok_or_else(|| RunnerError::validation(format!("missing value after {key}")))?;
+            parsed.values.push((key.clone(), value.clone()));
+            index += 2;
+        }
+        Ok(parsed)
+    }
+
+    fn value(&self, key: &str) -> Option<&str> {
+        self.values
+            .iter()
+            .find_map(|(candidate, value)| (candidate == key).then_some(value.as_str()))
+    }
+
+    fn flag(&self, key: &str) -> bool {
+        self.flags.iter().any(|candidate| candidate == key)
+    }
+
+    fn number<T: std::str::FromStr>(&self, key: &str, default: T) -> Result<T, RunnerError> {
+        self.value(key)
+            .map(|value| {
+                value
+                    .parse()
+                    .map_err(|_| RunnerError::validation(format!("invalid {key} value: {value}")))
+            })
+            .unwrap_or(Ok(default))
+    }
+}
+
+fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
+    let args = Args::parse(raw)?;
+    let scene_path = scene_path(&args)?;
+    let ticks = args.number("--ticks", 600u64)?;
+    let seed = args.number("--seed", 42u64)?;
+    let started = Instant::now();
+    let mut app = load_app::<G>(&scene_path, seed)?;
+    if let Some(input) = args.value("--input") {
+        let text = std::fs::read_to_string(input).map_err(|error| {
+            RunnerError::asset(format!("could not read input script {input}: {error}"))
+        })?;
+        let script: InputScript = serde_json::from_str(&text).map_err(|error| {
+            RunnerError::asset(format!("invalid input script {input}: {error}"))
+        })?;
+        app.set_input_script(script);
+    }
+    app.run_ticks(ticks);
+    let snapshot = app.snapshot();
+    let canonical = app.canonical_state_string();
+    if let Some(path) = args.value("--dump-state") {
+        std::fs::write(path, canonical)
+            .map_err(|error| RunnerError::asset(format!("could not write {path}: {error}")))?;
+    }
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    if args.flag("--json") {
+        print_json(&json!({
+            "ok": true,
+            "file": scene_path.display().to_string(),
+            "tick": snapshot.tick,
+            "time_seconds": snapshot.time_seconds,
+            "state_hash": snapshot.state_hash,
+            "entities": snapshot.entities.len(),
+            "seed": seed,
+            "elapsed_ms": (elapsed_ms * 1000.0).round() / 1000.0,
+        }));
+    } else {
+        println!("tick        {}", snapshot.tick);
+        println!("entities    {}", snapshot.entities.len());
+        println!("state_hash  {}", snapshot.state_hash);
+        println!("elapsed     {elapsed_ms:.3} ms");
+    }
+    if let Some(expected) = args.value("--expect") {
+        if !expected.eq_ignore_ascii_case(&snapshot.state_hash) {
+            return Err(RunnerError::divergence(format!(
+                "state_hash {} does not match expected {expected}",
+                snapshot.state_hash
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
+    let args = Args::parse(raw)?;
+    let scene_path = args
+        .value("--scene")
+        .map(PathBuf::from)
+        .or_else(|| args.positional.as_deref().map(PathBuf::from))
+        .ok_or_else(|| RunnerError::validation("snap requires --scene FILE"))?;
+    let scene = load_scene(&scene_path)?;
+    let canvas = (scene.canvas.width.max(1), scene.canvas.height.max(1));
+    let width = args.number("--width", canvas.0)?;
+    let height = args.number("--height", canvas.1)?;
+    if !(1..=16_384).contains(&width) || !(1..=16_384).contains(&height) {
+        return Err(RunnerError::validation(format!(
+            "snapshot size {width}x{height} is outside 1..=16384"
+        )));
+    }
+    let tick = args.number("--tick", 0u64)?;
+    let seed = args.number("--seed", 1u64)?;
+    let out = args.value("--out").unwrap_or("snap.png");
+
+    let mut app = load_app_from_scene::<G>(scene_path.clone(), scene, seed)?;
+    app.run_ticks(tick);
+    let mut renderer = HeadlessRenderer::new(width, height)
+        .map_err(|error| RunnerError::toolchain(error.to_string()))?;
+    let _textures = upload_assets(&app, &mut renderer)?;
+    let mut quads = Vec::with_capacity(4096);
+    app.quads_into(&mut quads);
+    let linear = app.clear_color_linear();
+    renderer.render(
+        Color::new(linear[0], linear[1], linear[2], linear[3]),
+        &quads,
+        canvas,
+        app.camera_view(),
+        Some(fit_viewport(
+            width,
+            height,
+            canvas.0 as f32 / canvas.1 as f32,
+        )),
+    );
+    let rgba = renderer
+        .read_rgba()
+        .map_err(|error| RunnerError::toolchain(error.to_string()))?;
+    let background = [rgba[0], rgba[1], rgba[2], rgba[3]];
+    let stats = mp_tools::pixel_stats(&rgba, background);
+    if stats.non_background == 0 || stats.distinct_colours <= 1 {
+        return Err(RunnerError::toolchain("rendered frame is blank"));
+    }
+    mp_tools::write_png(out, width, height, &rgba)
+        .map_err(|error| RunnerError::asset(format!("could not write {out}: {error}")))?;
+    let snapshot = app.snapshot();
+    if args.flag("--json") {
+        let info = renderer.adapter_info();
+        print_json(&json!({
+            "ok": true,
+            "scene": scene_path.display().to_string(),
+            "out": out,
+            "width": width,
+            "height": height,
+            "tick": app.tick(),
+            "entities": snapshot.entities.len(),
+            "non_background_pixels": stats.non_background,
+            "distinct_colours": stats.distinct_colours,
+            "state_hash": snapshot.state_hash,
+            "adapter": info.name,
+            "backend": format!("{:?}", info.backend),
+        }));
+    } else {
+        println!(
+            "wrote {out} ({width}x{height}, {} shaped pixels, {} colours)",
+            stats.non_background, stats.distinct_colours
+        );
+    }
+    Ok(())
+}
+
+fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
+    let args = Args::parse(raw)?;
+    let scene_path = scene_path(&args)?;
+    let scene = load_scene(&scene_path)?;
+    let plugin = G::default();
+    let audio_bank = plugin.audio_bank();
+    let source: Arc<dyn AssetSource> = Arc::new(FsAssetSource::new(""));
+    let project_root = scene_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
+    let asset_dirs = vec![project_root.join("../assets"), project_root.join("assets")];
+    let shader_dirs = args
+        .value("--shader")
+        .and_then(|path| Path::new(path).parent().map(Path::to_path_buf))
+        .into_iter()
+        .collect();
+    mp_desktop::run(PreviewOptions {
+        title: format!("MindPalace — {}", scene.name),
+        scene,
+        scene_path: scene_path.clone(),
+        phone_frame: args.flag("--phone-frame"),
+        shader_path: args.value("--shader").map(PathBuf::from),
+        plugin: Some(Arc::new(plugin)),
+        asset_source: Some(source),
+        audio_bank,
+        asset_dirs,
+        shader_dirs,
+    })
+    .map_err(|error| RunnerError::toolchain(error.to_string()))
+}
+
+fn scene_path(args: &Args) -> Result<PathBuf, RunnerError> {
+    if let Some(scene) = args.value("--scene") {
+        return Ok(PathBuf::from(scene));
+    }
+    let root = PathBuf::from(
+        args.value("--path")
+            .or(args.positional.as_deref())
+            .unwrap_or("."),
+    );
+    if root.is_file() {
+        return Ok(root);
+    }
+    if !root.exists() {
+        return Err(RunnerError::asset(format!(
+            "{} does not exist",
+            root.display()
+        )));
+    }
+    let manifest_path = root.join("mindpalace.toml");
+    if manifest_path.is_file() {
+        #[derive(serde::Deserialize)]
+        struct Manifest {
+            project: Option<Project>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Project {
+            main_scene: Option<String>,
+        }
+        let text = std::fs::read_to_string(&manifest_path).map_err(|error| {
+            RunnerError::asset(format!(
+                "could not read {}: {error}",
+                manifest_path.display()
+            ))
+        })?;
+        let manifest: Manifest = toml::from_str(&text).map_err(|error| {
+            RunnerError::asset(format!("invalid {}: {error}", manifest_path.display()))
+        })?;
+        if let Some(scene) = manifest.project.and_then(|project| project.main_scene) {
+            return Ok(root.join(scene));
+        }
+    }
+    Ok(root.join("scenes/main.scene.json"))
+}
+
+fn load_app<G: GamePlugin + Default>(scene_path: &Path, seed: u64) -> Result<GameApp, RunnerError> {
+    let scene = load_scene(scene_path)?;
+    load_app_from_scene::<G>(scene_path.to_path_buf(), scene, seed)
+}
+
+fn load_app_from_scene<G: GamePlugin + Default>(
+    scene_path: PathBuf,
+    scene: Scene,
+    seed: u64,
+) -> Result<GameApp, RunnerError> {
+    let source: Arc<dyn AssetSource> = Arc::new(FsAssetSource::new(""));
+    let plugin = G::default();
+    let bank = plugin.audio_bank();
+    let mut app =
+        GameApp::from_scene_with_source_and_plugin(scene, seed, source, scene_path, &plugin)
+            .map_err(|error| RunnerError::validation(error.to_string()))?;
+    if let Some(bank) = bank {
+        app.set_audio(AudioHandle::null(bank));
+    }
+    Ok(app)
+}
+
+fn load_scene(path: &Path) -> Result<Scene, RunnerError> {
+    let text = std::fs::read_to_string(path).map_err(|error| {
+        RunnerError::asset(format!("could not read {}: {error}", path.display()))
+    })?;
+    validate_scene(&path.display().to_string(), &text).map_err(|report| {
+        let message = report
+            .errors
+            .first()
+            .map(|error| format!("{}: {}", error.path, error.message))
+            .unwrap_or_else(|| "scene validation failed".to_owned());
+        RunnerError::validation(message)
+    })
+}
+
+/// Upload every runtime metadata asset in deterministic slot order. The
+/// returned texture owners must remain alive for as long as rendering continues.
+fn upload_assets(
+    app: &GameApp,
+    renderer: &mut HeadlessRenderer,
+) -> Result<Vec<Texture2D>, RunnerError> {
+    let Some(source) = app.asset_source() else {
+        return Ok(Vec::new());
+    };
+    let device = renderer.gpu().device.clone();
+    let queue = renderer.gpu().queue.clone();
+    let mut textures = Vec::new();
+    for asset in app.atlas_assets() {
+        let atlas = Atlas::load_from_source(&device, &queue, source.as_ref(), &asset.meta_path)
+            .map_err(|error| RunnerError::asset(error.to_string()))?;
+        let slot = renderer
+            .renderer_mut()
+            .register_texture(&device, &atlas.texture.view);
+        if slot != asset.texture_slot_id {
+            return Err(RunnerError::asset(format!(
+                "atlas slot mismatch: expected {}, got {slot}",
+                asset.texture_slot_id
+            )));
+        }
+        textures.push(atlas.texture);
+    }
+    for asset in app.font_assets() {
+        let font = Font::load_from_source(&device, &queue, source.as_ref(), &asset.meta_path)
+            .map_err(|error| RunnerError::asset(error.to_string()))?;
+        let slot = renderer
+            .renderer_mut()
+            .register_texture(&device, &font.texture.view);
+        if slot != asset.texture_slot_id {
+            return Err(RunnerError::asset(format!(
+                "font slot mismatch: expected {}, got {slot}",
+                asset.texture_slot_id
+            )));
+        }
+        textures.push(font.texture);
+    }
+    Ok(textures)
+}
+
+fn print_json(value: &Value) {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(value).expect("JSON values are serialisable")
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct EmptyPlugin;
+    impl GamePlugin for EmptyPlugin {
+        fn register(&self, _app: &mut GameApp) {}
+    }
+
+    #[test]
+    fn args_parse_accepts_flags_and_single_positional_path() {
+        let raw: Vec<String> = [
+            "--ticks",
+            "120",
+            "--json",
+            "examples/m2_arcade",
+            "--expect",
+            "deadbeef",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let parsed = Args::parse(&raw).unwrap();
+        assert!(parsed.flag("--json"));
+        assert_eq!(parsed.value("--ticks"), Some("120"));
+        assert_eq!(parsed.value("--expect"), Some("deadbeef"));
+        assert_eq!(parsed.positional.as_deref(), Some("examples/m2_arcade"));
+    }
+
+    #[test]
+    fn args_parse_rejects_multiple_positional_arguments() {
+        let raw = vec!["one".to_owned(), "two".to_owned()];
+        let err = Args::parse(&raw).unwrap_err();
+        assert_eq!(err.code, EXIT_VALIDATION);
+    }
+
+    #[test]
+    fn exit_codes_match_cli_contract() {
+        let missing = load_scene(Path::new("nonexistent-scene-12345.json")).unwrap_err();
+        assert_eq!(missing.code, EXIT_ASSET);
+
+        let dir = std::env::temp_dir().join(format!("mp-runner-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad_scene = dir.join("bad.scene.json");
+        std::fs::write(&bad_scene, r#"{ "version": 1, "typo": true }"#).unwrap();
+        let invalid = load_scene(&bad_scene).unwrap_err();
+        assert_eq!(invalid.code, EXIT_VALIDATION);
+
+        let valid_scene = dir.join("ok.scene.json");
+        std::fs::write(
+            &valid_scene,
+            r#"{"version":1,"name":"ok","canvas":{"width":100,"height":100},"root_entities":[]}"#,
+        )
+        .unwrap();
+        let div = sim::<EmptyPlugin>(&[
+            "--scene".to_owned(),
+            valid_scene.display().to_string(),
+            "--ticks".to_owned(),
+            "1".to_owned(),
+            "--expect".to_owned(),
+            "0000000000000000".to_owned(),
+        ])
+        .unwrap_err();
+        assert_eq!(div.code, EXIT_DIVERGENCE);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

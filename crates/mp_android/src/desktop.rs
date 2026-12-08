@@ -3,7 +3,11 @@
 //! The real desktop preview will use `winit`. Until then this keeps `Game`
 //! type-checked on non-Android targets without pulling in Android-only crates.
 
-use mp_platform::{PlatformServices, UiCommand, UiDispatcher};
+use std::path::PathBuf;
+
+use mp_platform::{
+    HapticKind, HapticService, PlatformServices, StorageService, UiCommand, UiDispatcher,
+};
 
 use crate::Game;
 
@@ -21,6 +25,18 @@ impl UiDispatcher for DesktopPlatform {
     }
 }
 
+impl HapticService for DesktopPlatform {
+    fn play(&self, kind: HapticKind) {
+        log::info!("[desktop] haptic {kind:?}");
+    }
+}
+
+impl StorageService for DesktopPlatform {
+    fn internal_data_dir(&self) -> Option<PathBuf> {
+        None
+    }
+}
+
 impl PlatformServices for DesktopPlatform {
     fn name(&self) -> &'static str {
         "desktop"
@@ -31,6 +47,14 @@ impl PlatformServices for DesktopPlatform {
     }
 
     fn set_keep_screen_on(&self, _keep_on: bool) {}
+
+    fn haptics(&self) -> &dyn HapticService {
+        self
+    }
+
+    fn storage(&self) -> &dyn StorageService {
+        self
+    }
 }
 
 /// No-op loop used only by `cargo check`/tests on the host.

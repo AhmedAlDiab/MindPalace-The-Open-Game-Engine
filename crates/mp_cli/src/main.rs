@@ -15,16 +15,22 @@
 //! | 3 | simulation divergence |
 //! | 4 | toolchain, GPU or render failure |
 
+mod build;
+mod manifest;
 mod project;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, ExitCode};
+use std::sync::Arc;
 use std::time::Instant;
 
 use clap::{Parser, Subcommand};
 use mp_core::Color;
-use mp_render::{HeadlessRenderer, fit_viewport};
+use mp_platform::FsAssetSource;
+use mp_render_2d::{Atlas, Font, HeadlessRenderer, Texture2D, fit_viewport};
 use mp_runtime::InputScript;
+use mp_schema::assets::AtlasFrame;
 use mp_schema::{ValidationReport, validate_scene};
 use serde_json::{Value, json};
 
@@ -58,6 +64,9 @@ enum Command {
         /// Project name. Defaults to the directory name.
         #[arg(long)]
         name: Option<String>,
+        /// Project template: `empty` (default) or `2d-arcade`.
+        #[arg(long)]
+        template: Option<String>,
     },
     /// Validate the main scene of a project (or a scene file).
     Validate {
@@ -128,11 +137,99 @@ enum Command {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
+    /// Measure reusable quad batching and headless rendering.
+    Bench {
+        /// Number of quads emitted per frame.
+        #[arg(long, default_value_t = 2000)]
+        quads: usize,
+        /// Number of frames to measure.
+        #[arg(long, default_value_t = 600)]
+        frames: u64,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Check the Rust toolchain and the GPU.
     Doctor {
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Bake host assets into raw formats the Android runtime can load.
+    Bake {
+        #[command(subcommand)]
+        command: BakeCommand,
+    },
+    /// Build a platform artifact through the project-local platform shell.
+    Build {
+        #[command(subcommand)]
+        command: BuildCommand,
+    },
+}
+
+/// Platform build subcommands.
+#[derive(Subcommand)]
+enum BuildCommand {
+    /// Build the Android APK/AAB via the project-local `android/` Gradle shell.
+    ///
+    /// No flags builds the debug APK. `--apk` is implied when neither `--apk`
+    /// nor `--aab` is given. `--aab` implies `--release`. On a base (feature-
+    /// disabled) release build the arm64-v8a APK hard-fails with exit code 4
+    /// at >= 5,000,000 B or >= 5.0 MiB; 16 KB ELF + zipalign checks always run
+    /// on release builds.
+    Android {
+        /// Release build: enables minify, the 16 KB gates and the size gate.
+        #[arg(long)]
+        release: bool,
+        /// Emit the APK (default when neither --apk nor --aab is given).
+        #[arg(long)]
+        apk: bool,
+        /// Additionally emit the release AAB (implies --release).
+        #[arg(long)]
+        aab: bool,
+        /// Comma-separated Cargo feature override; defaults to the manifest
+        /// `[features]` table. Ad providers are mutually exclusive.
+        #[arg(long)]
+        features: Option<String>,
+        /// Emit machine-readable JSON on stdout (Gradle output goes to stderr).
+        #[arg(long)]
+        json: bool,
+        /// Project directory containing mindpalace.toml and android/.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+}
+
+/// Host-only asset bakers. Android never runs these: it loads the raw output.
+#[derive(Subcommand)]
+enum BakeCommand {
+    /// Bake a TTF/OTF into `.msdf.rgba`, `.msdf.json` and a host-only `.msdf.png`.
+    Font {
+        /// Input TTF or OTF file.
+        input: PathBuf,
+        /// Output prefix without extension, e.g. `assets/font`.
+        #[arg(long)]
+        out: PathBuf,
+        /// Em size in pixels.
+        #[arg(long, default_value_t = 48.0)]
+        size: f32,
+        /// Distance-field range in pixels.
+        #[arg(long = "px-range", default_value_t = 4.0)]
+        px_range: f32,
+        /// `ascii` for printable ASCII, or a literal string of characters.
+        #[arg(long, default_value = "ascii")]
+        charset: String,
+    },
+    /// Bake a PNG atlas into raw `.rgba` plus `.atlas.json`.
+    Atlas {
+        /// Input PNG file.
+        input: PathBuf,
+        /// Output prefix without extension, e.g. `assets/ui`.
+        #[arg(long)]
+        out: PathBuf,
+        /// Optional JSON map of frame name -> `{ "x", "y", "w", "h" }`.
+        #[arg(long)]
+        frames: Option<PathBuf>,
     },
 }
 
@@ -185,11 +282,48 @@ impl CliError {
     }
 }
 
+fn absolute_path(path: &Path) -> Result<PathBuf, CliError> {
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .map_err(|error| {
+                CliError::asset(format!("could not resolve {}: {error}", path.display()))
+            })
+    }
+}
+
+/// Forward a command to a game's statically compiled `mp_runner` binary.
+fn run_compiled(
+    root: &Path,
+    package: &str,
+    command: &str,
+    args: Vec<String>,
+) -> Result<u8, CliError> {
+    let status = ProcessCommand::new("cargo")
+        .current_dir(root)
+        .arg("run")
+        .arg("--quiet")
+        .arg("--package")
+        .arg(package)
+        .arg("--")
+        .arg(command)
+        .args(args)
+        .status()
+        .map_err(|error| CliError::toolchain(format!("could not launch cargo: {error}")))?;
+    Ok(status.code().unwrap_or(EXIT_TOOLCHAIN as i32) as u8)
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let result = match cli.command {
-        Command::New { path, name } => cmd_new(&path, name),
+        Command::New {
+            path,
+            name,
+            template,
+        } => cmd_new(&path, name, template.as_deref()),
         Command::Validate { json, path } => cmd_validate(&path, json),
         Command::Sim {
             ticks,
@@ -222,7 +356,23 @@ fn main() -> ExitCode {
             shader,
             path,
         } => cmd_preview(&path, phone_frame, shader.as_deref()),
+        Command::Bench {
+            quads,
+            frames,
+            json,
+        } => cmd_bench(quads, frames, json),
         Command::Doctor { json } => cmd_doctor(json),
+        Command::Bake { command } => cmd_bake(command),
+        Command::Build { command } => match command {
+            BuildCommand::Android {
+                release,
+                apk,
+                aab,
+                features,
+                json,
+                path,
+            } => build::cmd_build_android(&path, release, apk, aab, features.as_deref(), json),
+        },
     };
 
     match result {
@@ -237,7 +387,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn cmd_new(path: &Path, name: Option<String>) -> Result<u8, CliError> {
+fn cmd_new(path: &Path, name: Option<String>, template: Option<&str>) -> Result<u8, CliError> {
     let project_name = name.unwrap_or_else(|| {
         path.file_name()
             .and_then(|name| name.to_str())
@@ -245,7 +395,7 @@ fn cmd_new(path: &Path, name: Option<String>) -> Result<u8, CliError> {
             .unwrap_or("game")
             .to_owned()
     });
-    project::scaffold(path, &project_name)?;
+    project::scaffold_with_template(path, &project_name, template)?;
     println!("created {} (project `{}`)", path.display(), project_name);
     println!("next: mp validate {}", path.display());
     Ok(0)
@@ -260,6 +410,23 @@ fn cmd_validate(path: &Path, json_output: bool) -> Result<u8, CliError> {
 
     match validate_scene(&file, &text) {
         Ok(scene) => {
+            // Schema is valid; now verify every referenced atlas/font asset.
+            let asset_report = mp_tools::validate_scene_assets(&scene, &scene_path);
+            if !asset_report.errors.is_empty() {
+                if json_output {
+                    print_json(&json!({
+                        "ok": false,
+                        "file": file,
+                        "errors": asset_report.errors,
+                        "warnings": asset_report.warnings,
+                    }));
+                } else {
+                    print_validation_text(&asset_report);
+                    eprintln!("{file}: {} asset error(s)", asset_report.errors.len());
+                }
+                return Ok(EXIT_VALIDATION);
+            }
+
             if json_output {
                 print_json(&json!({
                     "ok": true,
@@ -307,6 +474,42 @@ fn cmd_sim(
     expect: Option<&str>,
     json_output: bool,
 ) -> Result<u8, CliError> {
+    if let Some((root, package)) = project::compiled_runner(path) {
+        let mut args = Vec::new();
+        if path.is_file() {
+            args.extend([
+                "--scene".to_owned(),
+                absolute_path(path)?.display().to_string(),
+            ]);
+        } else {
+            args.extend(["--path".to_owned(), ".".to_owned()]);
+        }
+        args.extend([
+            "--ticks".to_owned(),
+            ticks.to_string(),
+            "--seed".to_owned(),
+            seed.to_string(),
+        ]);
+        if let Some(input) = input {
+            args.extend([
+                "--input".to_owned(),
+                absolute_path(input)?.display().to_string(),
+            ]);
+        }
+        if let Some(dump) = dump_state {
+            args.extend([
+                "--dump-state".to_owned(),
+                absolute_path(dump)?.display().to_string(),
+            ]);
+        }
+        if let Some(expect) = expect {
+            args.extend(["--expect".to_owned(), expect.to_owned()]);
+        }
+        if json_output {
+            args.push("--json".to_owned());
+        }
+        return run_compiled(&root, &package, "sim", args);
+    }
     let scene_path = project::resolve_scene(path)?;
     let scene = match project::load_scene(&scene_path) {
         Ok(scene) => scene,
@@ -346,7 +549,13 @@ fn cmd_sim(
     };
 
     let started = Instant::now();
-    let mut app = project::build_app(scene, seed)?;
+    let mut app = mp_runtime::GameApp::from_scene_with_source(
+        scene,
+        seed,
+        Arc::new(FsAssetSource::new("")),
+        scene_path.clone(),
+    )
+    .map_err(|error| CliError::validation(error.to_string()))?;
     if let Some(script) = script {
         app.set_input_script(script);
     }
@@ -407,6 +616,28 @@ fn cmd_snap(
     height: Option<u32>,
     json_output: bool,
 ) -> Result<u8, CliError> {
+    if let Some((root, package)) = project::compiled_runner(scene_path) {
+        let mut args = vec![
+            "--scene".to_owned(),
+            absolute_path(scene_path)?.display().to_string(),
+            "--tick".to_owned(),
+            tick.to_string(),
+            "--seed".to_owned(),
+            seed.to_string(),
+            "--out".to_owned(),
+            absolute_path(out)?.display().to_string(),
+        ];
+        if let Some(width) = width {
+            args.extend(["--width".to_owned(), width.to_string()]);
+        }
+        if let Some(height) = height {
+            args.extend(["--height".to_owned(), height.to_string()]);
+        }
+        if json_output {
+            args.push("--json".to_owned());
+        }
+        return run_compiled(&root, &package, "snap", args);
+    }
     let scene = project::load_scene(scene_path)?;
     let (canvas_width, canvas_height) = (scene.canvas.width.max(1), scene.canvas.height.max(1));
     let width = width.unwrap_or(canvas_width);
@@ -417,11 +648,19 @@ fn cmd_snap(
         )));
     }
 
-    let mut app = project::build_app(scene, seed)?;
+    let source: Arc<dyn mp_platform::AssetSource> = Arc::new(FsAssetSource::new(""));
+    let mut app = mp_runtime::GameApp::from_scene_with_source(
+        scene,
+        seed,
+        source.clone(),
+        scene_path.to_path_buf(),
+    )
+    .map_err(|error| CliError::validation(error.to_string()))?;
     app.run_ticks(tick);
 
     let mut renderer = HeadlessRenderer::new(width, height)
         .map_err(|error| CliError::toolchain(error.to_string()))?;
+    let _textures = upload_headless_assets(&app, &mut renderer)?;
 
     let clear = {
         let linear = app.clear_color_linear();
@@ -484,7 +723,63 @@ fn cmd_snap(
     Ok(0)
 }
 
+fn upload_headless_assets(
+    app: &mp_runtime::GameApp,
+    renderer: &mut HeadlessRenderer,
+) -> Result<Vec<Texture2D>, CliError> {
+    let Some(source) = app.asset_source() else {
+        return Ok(Vec::new());
+    };
+    let device = renderer.gpu().device.clone();
+    let queue = renderer.gpu().queue.clone();
+    let mut textures = Vec::new();
+    for asset in app.atlas_assets() {
+        let atlas = Atlas::load_from_source(&device, &queue, source.as_ref(), &asset.meta_path)
+            .map_err(|error| CliError::asset(error.to_string()))?;
+        let slot = renderer
+            .renderer_mut()
+            .register_texture(&device, &atlas.texture.view);
+        if slot != asset.texture_slot_id {
+            return Err(CliError::asset("atlas texture slot mismatch"));
+        }
+        textures.push(atlas.texture);
+    }
+    for asset in app.font_assets() {
+        let font = Font::load_from_source(&device, &queue, source.as_ref(), &asset.meta_path)
+            .map_err(|error| CliError::asset(error.to_string()))?;
+        let slot = renderer
+            .renderer_mut()
+            .register_texture(&device, &font.texture.view);
+        if slot != asset.texture_slot_id {
+            return Err(CliError::asset("font texture slot mismatch"));
+        }
+        textures.push(font.texture);
+    }
+    Ok(textures)
+}
+
 fn cmd_preview(path: &Path, phone_frame: bool, shader: Option<&Path>) -> Result<u8, CliError> {
+    if let Some((root, package)) = project::compiled_runner(path) {
+        let mut args = Vec::new();
+        if path.is_file() {
+            args.extend([
+                "--scene".to_owned(),
+                absolute_path(path)?.display().to_string(),
+            ]);
+        } else {
+            args.extend(["--path".to_owned(), ".".to_owned()]);
+        }
+        if phone_frame {
+            args.push("--phone-frame".to_owned());
+        }
+        if let Some(shader) = shader {
+            args.extend([
+                "--shader".to_owned(),
+                absolute_path(shader)?.display().to_string(),
+            ]);
+        }
+        return run_compiled(&root, &package, "preview", args);
+    }
     let scene_path = project::resolve_scene(path)?;
     let scene = project::load_scene(&scene_path)?;
     let title = format!("MindPalace — {}", scene.name);
@@ -494,9 +789,83 @@ fn cmd_preview(path: &Path, phone_frame: bool, shader: Option<&Path>) -> Result<
         scene_path,
         phone_frame,
         shader_path: shader.map(Path::to_path_buf),
+        plugin: None,
+        asset_source: Some(Arc::new(FsAssetSource::new(""))),
+        audio_bank: None,
+        asset_dirs: Vec::new(),
+        shader_dirs: Vec::new(),
     })
     .map_err(|error| CliError::toolchain(error.to_string()))?;
     Ok(0)
+}
+
+fn cmd_bench(quads: usize, frames: u64, json_output: bool) -> Result<u8, CliError> {
+    if quads == 0 || frames == 0 {
+        return Err(CliError::validation(
+            "--quads and --frames must be positive",
+        ));
+    }
+    let mut renderer = HeadlessRenderer::new(1080, 2400)
+        .map_err(|error| CliError::toolchain(error.to_string()))?;
+    let mut batch = mp_render_2d::QuadBatch::with_capacity(quads);
+    let mut build_ms = Vec::with_capacity(frames as usize);
+    let mut frame_ms = Vec::with_capacity(frames as usize);
+
+    for frame in 0..frames {
+        let frame_started = Instant::now();
+        let build_started = Instant::now();
+        batch.clear();
+        for index in 0..quads {
+            let x = (index % 40) as f32 * 27.0 + 13.5;
+            let y = (index / 40) as f32 * 27.0 + 13.5;
+            batch.push(mp_render_2d::QuadInstance::sprite(
+                [x, y],
+                [24.0, 24.0],
+                (frame as f32 + index as f32) * 0.001,
+                [0.0, 0.0, 1.0, 1.0],
+                [0.3, 0.7, 1.0, 1.0],
+                0,
+                (index % 17) as f32,
+            ));
+        }
+        batch.build();
+        build_ms.push(build_started.elapsed().as_secs_f64() * 1000.0);
+        renderer.render(
+            Color::new(0.02, 0.02, 0.04, 1.0),
+            batch.instances(),
+            (1080, 2400),
+            mp_render_2d::CameraView::default(),
+            None,
+        );
+        frame_ms.push(frame_started.elapsed().as_secs_f64() * 1000.0);
+    }
+
+    let avg_build_ms = build_ms.iter().sum::<f64>() / frames as f64;
+    let mut sorted_frames = frame_ms.clone();
+    sorted_frames.sort_by(f64::total_cmp);
+    let p95_index = ((frames as f64 * 0.95).ceil() as usize).saturating_sub(1);
+    let p95_frame_ms = sorted_frames[p95_index.min(sorted_frames.len() - 1)];
+    let max_build_ms = build_ms.iter().copied().fold(0.0, f64::max);
+    let pass = avg_build_ms < 1.0 && max_build_ms < 1.0 && p95_frame_ms < 16.6;
+    if json_output {
+        print_json(&json!({
+            "ok": pass,
+            "quads": quads,
+            "frames": frames,
+            "avg_batch_build_ms": avg_build_ms,
+            "max_batch_build_ms": max_build_ms,
+            "p95_frame_ms": p95_frame_ms,
+            "gates": { "batch_build_ms": 1.0, "p95_frame_ms": 16.6 },
+        }));
+    } else {
+        println!("quads             {quads}");
+        println!("frames            {frames}");
+        println!("avg batch build   {avg_build_ms:.3} ms");
+        println!("max batch build   {max_build_ms:.3} ms");
+        println!("p95 frame         {p95_frame_ms:.3} ms");
+        println!("status            {}", if pass { "ok" } else { "FAILED" });
+    }
+    Ok(if pass { 0 } else { EXIT_TOOLCHAIN })
 }
 
 fn cmd_doctor(json_output: bool) -> Result<u8, CliError> {
@@ -568,6 +937,72 @@ fn cmd_doctor(json_output: bool) -> Result<u8, CliError> {
     }
 
     if ok { Ok(0) } else { Ok(EXIT_TOOLCHAIN) }
+}
+
+fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
+    match command {
+        BakeCommand::Font {
+            input,
+            out,
+            size,
+            px_range,
+            charset,
+        } => {
+            let options = mp_tools::FontBakeOptions {
+                size,
+                px_range,
+                charset: parse_charset(&charset),
+            };
+            let report = mp_tools::bake_font(&input, &out, &options).map_err(CliError::asset)?;
+            if !report.missing.is_empty() {
+                let missing: String = report.missing.iter().collect();
+                eprintln!("mp: font has no glyphs for: {missing:?}");
+            }
+            println!(
+                "baked {} glyphs into a {}x{} MSDF atlas",
+                report.glyphs, report.width, report.height
+            );
+            for file in &report.files {
+                println!("  {}", file.display());
+            }
+            Ok(0)
+        }
+        BakeCommand::Atlas { input, out, frames } => {
+            let mut options = mp_tools::AtlasBakeOptions::default();
+            if let Some(frames_path) = frames {
+                let text = std::fs::read_to_string(&frames_path).map_err(|error| {
+                    CliError::asset(format!("could not read {}: {error}", frames_path.display()))
+                })?;
+                let parsed: BTreeMap<String, AtlasFrame> =
+                    serde_json::from_str(&text).map_err(|error| {
+                        CliError::asset(format!(
+                            "invalid frames {}: {error}",
+                            frames_path.display()
+                        ))
+                    })?;
+                options.frames = parsed;
+            }
+            let report = mp_tools::bake_atlas(&input, &out, &options).map_err(CliError::asset)?;
+            println!(
+                "baked a {}x{} atlas with {} frame(s)",
+                report.width,
+                report.height,
+                report.files.len().saturating_sub(1)
+            );
+            for file in &report.files {
+                println!("  {}", file.display());
+            }
+            Ok(0)
+        }
+    }
+}
+
+fn parse_charset(value: &str) -> Vec<char> {
+    match value {
+        "ascii" => mp_tools::ascii_charset(),
+        "" => mp_tools::ascii_charset(),
+        other => other.chars().collect(),
+    }
 }
 
 fn command_version(program: &str) -> Option<String> {

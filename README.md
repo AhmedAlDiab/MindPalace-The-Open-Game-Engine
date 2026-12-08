@@ -1,192 +1,92 @@
 # MindPalace
 
-An agentic Rust game engine built for mobile.
+Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 
-MindPalace pairs a deterministic fixed-timestep runtime with a tiny,
-size-focused Rust core. The same game logic is validated headlessly, previewed
-on a workstation, and shipped in a small mobile binary. Scenes are plain JSON,
-so an AI agent can generate, inspect and diff them directly.
+[![Rust](https://img.shields.io/badge/rust-1.96%2B-orange)](https://www.rust-lang.org/)
+[![Android 16 KB](https://img.shields.io/badge/Android-16%20KB%20page--size%20aligned-blue)](docs/ANDROID_AND_MONETIZATION.md)
+[![Base APK](https://img.shields.io/badge/base%20arm64%20APK-%3C%205%20MB-green)](docs/ANDROID_AND_MONETIZATION.md)
+[![Version](https://img.shields.io/badge/version-v0.1.0-blue)](#)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](LICENSE-MIT)
 
-**Status: M1 complete.** M1 adds the `mp` command-line toolchain, a schema-backed
-scene format, a deterministic simulation with replayable input, SDF-rendered
-PNG snapshots, and a live desktop preview with scene and shader hot reload. The
-M0 Android proof still boots, survives lifecycle churn, and produces 16 KB-
-aligned arm64 and x86_64 release APKs under the 5 MB budget.
+## Live screenshots
 
-## Repository layout
+<table>
+<tr>
+<td align="center"><img src="docs/images/star-sweeper.png" width="260" alt="Star Sweeper 2D Arcade" /><br/><b>Star Sweeper (m2_arcade)</b> — 4.25 MB arm64-v8a APK · 0 hot-loop heap allocs</td>
+<td align="center"><img src="docs/images/hybrid-3d.png" width="260" alt="M4 Hybrid 3D + 2D HUD" /><br/><b>Hybrid 3D (m4_hybrid_3d)</b> — 3.97 MB arm64-v8a APK · GLES3 depth + 2D MSDF HUD</td>
+</tr>
+</table>
 
-| Path | Purpose |
-| :--- | :--- |
-| `crates/mp_core` | Deterministic RNG, stable IDs, fixed-timestep timing, colors |
-| `crates/mp_platform` | Lifecycle vocabulary and platform service seams |
-| `crates/mp_ecs` | Small archetype ECS with stable entity IDs |
-| `crates/mp_schema` | Scene JSON types, strict parsing and semantic validation |
-| `crates/mp_runtime` | Deterministic app loop, scene build, snapshots, replays |
-| `crates/mp_render` | Lazy `wgpu` device, Android surface lifecycle, SDF pass |
-| `crates/mp_desktop` | `winit` preview window with scene/shader hot reload |
-| `crates/mp_tools` | Host-only helpers: scaffolding, validation, PNG readback |
-| `crates/mp_cli` | The `mp` binary: `new`, `validate`, `sim`, `snap`, `preview`, `doctor` |
-| `crates/mp_android` | `GameActivity` event pump, JNI host, desktop stub |
-| `crates/mp_audio` | Audio mixer scaffolding |
-| `examples/m0_surface` | M0 acceptance app: lifecycle-proof cycling surface |
-| `scripts/verify-16kb.ps1` | 16 KB alignment, APK size and `zipalign` gate |
-| `scripts/stress-lock-unlock.ps1` | 50-cycle lock/unlock lifecycle stress test |
+## Why MindPalace?
 
-Detailed architecture notes live in the private development repository.
+1. **AI-native headless CLI** — `validate`, `sim`, `snap`, `bench`, `build android`, all with pure `--json` stdout and strict `0–4` exit codes, so agents can branch on results mechanically.
+2. **Structural 60 Hz determinism** — `FixedClock`, Xoshiro256++ RNG, `BTreeMap`-ordered ECS iteration, and a canonical `state_hash` that is byte-identical across host and Android.
+3. **Hard-enforced packaging limits** — base `arm64-v8a` APK strictly `< 5,000,000 B` and 16 KB ELF page-size alignment (`4/4` `LOAD` segments at `0x4000`, `zipalign -c -P 16 4` clean), both gated in CI scripts.
+4. **Zero-overhead compile-out monetization** — `mindpalace.toml` switches for AdMob `25.5.0`, Unity LevelPlay `9.6.0`, Play Billing `9.1.0`, Play Games v2 `22.1.0`; the base APK contains no SDK classes (verified by DEX bytecode + manifest scans).
+5. **Proven zero-allocation hot loops** — 5 automated `#[global_allocator]` integration test suites prove the simulation tick, quad batching, touch ingestion, audio mixer callback and 3D uniform path allocate 0 heap bytes.
+6. **Opt-in modular GLES3 3D** — `mp_render_3d` adds `0 KB` to 2D-only games and composites cleanly with `mp_render_2d` in a single `wgpu::CommandEncoder` (one clear, depth-tested 3D pass, `LoadOp::Load` 2D HUD overlay).
 
-## Requirements
+## Verified benchmarks & metrics
 
-- Rust 1.85+ (M1 was verified with 1.96)
-- Desktop preview: a Vulkan, D3D12 or Metal capable GPU
-- Android: `rustup target add aarch64-linux-android x86_64-linux-android`,
-  `cargo-ndk` 4.1+, Android SDK platform 36 and NDK `28.2.13676358`
-- JDK 17+ (the Android example was verified with JDK 25)
-- Gradle 9.3.1 (the wrapper downloads it)
+| Area | Metric | Verified value |
+|---|---|---|
+| Workspace quality | `cargo test --workspace` | **139 passed, 0 failed** |
+| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` | both clean |
+| Workspace quality | zero-allocation suites | **5/5 ok, 0 allocations** (`mp_audio`, `mp_render_2d`, `mp_render_3d`, `mp_runtime`, `m2_arcade`) |
+| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` release APK | **4,253,590 B (4.06 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
+| `m2_arcade` | release AAB | **8,339,038 B** |
+| `m2_arcade` | determinism `state_hash` | **`1781c3e031c5840f`** (600 ticks, seed 42, `test-input.json`, 174 entities) |
+| `m4_hybrid_3d` (3D + 2D HUD) | `arm64-v8a` release APK | **3,973,382 B (3.79 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
+| `m4_hybrid_3d` | lock/unlock stress | **50/50 cycles PASS**, constant PID, crash-free surface recreation |
+| `mp bench --quads 2000 --frames 600` | batch build avg / max | **0.3118 ms / 0.9183 ms** |
+| `mp bench --quads 2000 --frames 600` | p95 frame | **0.7935 ms** |
+| Android lifecycle | lock/unlock + notification shade | 50/50 surface recreations without PID change; `LostFocus` pauses sim + audio; `AudioFocus` re-acquired safely |
 
-## Build the CLI
-
-```powershell
-cargo build -p mp_cli --release
-```
-
-The binary is `target/release/mp` (`mp.exe` on Windows). Add it to `PATH` or
-call it by path.
-
-## Quick start
+## 5-minute quickstart
 
 ```powershell
-mp new my-game
-mp validate my-game
-mp sim my-game --ticks 600 --seed 42 --json
-mp snap --scene my-game/scenes/main.scene.json --tick 0 --out frame.png
-mp preview my-game --phone-frame
-```
-
-`mp new` writes `scenes/main.scene.json`, a JSON schema for the scene format and
-an `AGENTS.md` describing the workflow to an AI agent.
-
-### Deterministic simulation
-
-`mp sim` runs the same fixed 60 Hz ticks on every machine and prints a canonical
-`state_hash` over a sorted, normalized snapshot.
-
-```powershell
-# Replay recorded pointer input.
-mp sim my-game --ticks 600 --seed 42 --input input.json --json
-
-# Fail with exit code 3 if the hash moved.
-mp sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121
-
-# Write the exact snapshot that produced the hash.
-mp sim my-game --ticks 600 --seed 42 --dump-state state.json
-```
-
-Exit codes: `0` success, `1` validation, `2` asset, `3` simulation divergence,
-`4` toolchain/GPU.
-
-### Snapshot rendering
-
-`mp snap` renders one frame offscreen to PNG using the same SDF pipeline as the
-desktop preview, at the scene canvas size or an explicit `--width`/`--height`.
-
-### Desktop preview
-
-`mp preview` opens a `winit` window at a fixed 60 Hz. Hovering does nothing;
-left-drag moves the entity like a touch. Saving the scene file reloads it live;
-`--shader path.wgsl` additionally watches and reloads a WGSL file. Invalid JSON
-or WGSL is reported in the console while the last valid frame stays on screen.
-
-```powershell
-mp preview my-game --phone-frame
-mp preview my-game --shader my-game/shaders/sdf.wgsl
-```
-
-`mp doctor --json` checks the Rust toolchain and the GPU adapter.
-
-## Android example (M0 surface)
-
-```powershell
-cd examples/m0_surface/android
-$env:JAVA_HOME = "<path-to-jdk>"
-.\gradlew.bat :app:assembleRelease --no-daemon
-```
-
-`preBuild` compiles the Rust library for both ABIs with `cargo ndk`. Per-ABI
-splits are intentional: a universal APK would carry two native libraries and
-exceed the size budget.
-
-```text
-app/build/outputs/apk/release/app-arm64-v8a-release.apk
-app/build/outputs/apk/release/app-x86_64-release.apk
-```
-
-Set `JAVA_HOME` to a JDK, and make sure
-`examples/m0_surface/android/local.properties` contains `sdk.dir`.
-`ANDROID_NDK_HOME` is optional: the Gradle task falls back to
-`<sdk.dir>/ndk/28.2.13676358`. Release builds are signed with the local debug
-keystore so they are directly installable; production signing is added later.
-
-```powershell
-adb install -r examples/m0_surface/android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
-adb shell monkey -p com.mindpalace.m0 -c android.intent.category.LAUNCHER 1
-```
-
-Use `app-x86_64-release.apk` for an emulator.
-
-## Verify
-
-```powershell
-pwsh scripts/verify-16kb.ps1
-```
-
-The script checks every `LOAD` segment of both shared libraries with
-`llvm-readelf -lW` and fails unless it reports `Align 0x4000`. It also runs
-`zipalign -c -P 16 4` on each release APK and enforces a strict `< 5 MB` ceiling
-per APK.
-
-Lifecycle stress test:
-
-```powershell
-pwsh scripts/stress-lock-unlock.ps1 -Cycles 50 `
-  -Apk examples/m0_surface/android/app/build/outputs/apk/release/app-x86_64-release.apk
-```
-
-The script records the PID, toggles the power key 50 times, wakes the device and
-dismisses the keyguard each cycle, and fails if the process dies or logcat
-contains a fatal exception. Every cycle destroys and recreates the native window
-surface while the process, `wgpu::Device` and `wgpu::Queue` stay alive.
-
-## Tests
-
-```powershell
+# Full workspace test suite (host)
 cargo test --workspace
-cargo clippy --workspace --all-targets
-cargo fmt --all -- --check
-cargo ndk -t arm64-v8a -t x86_64 check -p m0_surface
+
+# Toolchain + GPU check
+cargo run -p mp_cli -- doctor
+
+# Validate the Star Sweeper scene
+cargo run -p mp_cli -- validate examples/m2_arcade
+
+# Deterministic replay with a hash assertion (exit 3 on divergence)
+cargo run -p mp_cli -- sim --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect 1781c3e031c5840f --json examples/m2_arcade
+
+# Interactive desktop preview with live hot reload
+cargo run -p mp_cli -- preview examples/m2_arcade
+
+# Headless hybrid 3D screenshot (writes hybrid-3d.png)
+cargo run -p m4_hybrid_3d --release -- --snapshot hybrid-3d.png
+
+# Build the Android APK through the project-local Gradle shell
+cargo run -p mp_cli --release -- build android --release --apk examples/m2_arcade
 ```
 
-## Measured M1 output
+## Documentation
 
-| Check | Result |
-| :--- | ---: |
-| `mp sim` 600 ticks, seed 42 | `04f1d8d81584f121` |
-| `mp sim` mean tick time | ~0.5 ms |
-| `mp sim --dump-state` (SHA-256) | `3C880Dâ€¦51B9A11`, byte-identical across runs |
-| `mp snap` 1080Ã—2400 PNG | 35,916 B, valid RGB output |
-| `mp doctor --json` | GPU adapter present |
+| Document | Contents |
+|---|---|
+| [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | Toolchain, host setup, zero-alloc suites, Android builds, troubleshooting |
+| [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md) | Every `mp` subcommand, flags, `--json` contract, exit codes, `mindpalace.toml` schema |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Crate map, determinism guarantees, render pipeline composition, lifecycle model |
+| [docs/ANDROID_AND_MONETIZATION.md](docs/ANDROID_AND_MONETIZATION.md) | 16 KB compliance, `< 5 MB` gate, feature-gated SDK matrix, JNI wire protocol |
+| [docs/AI_AGENT_WORKFLOW.md](docs/AI_AGENT_WORKFLOW.md) | Headless verification loop and CI/agent exit-code branching |
+| [CHANGELOG.md](CHANGELOG.md) | Keep-a-Changelog release history (M0–M4) |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Hard invariants and the exact local verification commands |
 
-The M0 Android artifacts remain 3.7 MB (arm64-v8a) and 4.2 MB (x86_64), with all
-`LOAD` segments at `Align 0x4000` and both APKs strictly under 5 MB.
+## Roadmap (planned / not yet implemented)
+
+- `mp mcp` — stdio MCP server exposing `validate`/`sim`/`snap`/`build` to agent hosts.
+- Android Keystore encrypted `StorageService` for sealed save data.
+- Declarative 3D scenes & glTF/OBJ mesh baking (`mp bake mesh`).
+- `mp new` generating a ready-to-build Android Gradle shell per project.
+- Desktop 3D preview window and iOS export target.
 
 ## License
 
-Licensed under either of
-
-- Apache License, Version 2.0 ([`LICENSE-APACHE`](LICENSE-APACHE))
-- MIT License ([`LICENSE-MIT`](LICENSE-MIT))
-
-at your option.
-
-Unless you explicitly state otherwise, any contribution intentionally submitted
-for inclusion in this project shall be dual-licensed as above, without any
-additional terms or conditions.
+Dual-licensed under the [MIT License](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option.

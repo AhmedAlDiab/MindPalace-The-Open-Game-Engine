@@ -1,11 +1,16 @@
 # Android 16 KB page-size support + dead-code elimination for the final .so.
 # Applied to both shipped ABIs so `llvm-readelf -l` reports `Align 0x4000`.
+#
+# Only the static C++ runtime archive is hidden. `--exclude-libs,ALL` also
+# hides the GameActivity/jni exports in non-LTO or debug builds, which makes
+# `System.loadLibrary` fail to find `android_main`. libc++abi is folded into
+# libc++_static on this NDK, so naming it separately breaks the link.
 [target.aarch64-linux-android]
 rustflags = [
     "-C", "link-arg=-Wl,-z,max-page-size=16384",
     "-C", "link-arg=-Wl,-z,common-page-size=16384",
     "-C", "link-arg=-Wl,--gc-sections",
-    "-C", "link-arg=-Wl,--exclude-libs,ALL",
+    "-C", "link-arg=-Wl,--exclude-libs,libc++_static.a",
 ]
 
 [target.x86_64-linux-android]
@@ -13,5 +18,5 @@ rustflags = [
     "-C", "link-arg=-Wl,-z,max-page-size=16384",
     "-C", "link-arg=-Wl,-z,common-page-size=16384",
     "-C", "link-arg=-Wl,--gc-sections",
-    "-C", "link-arg=-Wl,--exclude-libs,ALL",
+    "-C", "link-arg=-Wl,--exclude-libs,libc++_static.a",
 ]

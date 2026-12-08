@@ -15,6 +15,12 @@
 //! * capabilities are re-queried every time the surface is rebuilt, because a
 //!   new native window can report different formats/present modes.
 //!
+//! This crate is deliberately **only** device/surface/lifecycle. The 2D quad
+//! pipeline, atlases, fonts and UI live in `mp_render_2d`, which composes on
+//! top through [`RenderManager::render_frame_with`]. That keeps the Android
+//! dependency graph free of host-only tooling and lets M0 keep using the
+//! clear-only [`RenderManager::render_frame`].
+//!
 //! Frame acquisition uses the `wgpu 31` [`wgpu::CurrentSurfaceTexture`] API:
 //! there is no `SurfaceError` to match any more. `Timeout`/`Occluded` are
 //! expected and mean "skip this frame"; `Outdated` is repaired in place;
@@ -25,16 +31,6 @@ use std::fmt;
 
 use mp_core::Color;
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
-
-pub mod headless;
-pub mod quad;
-pub mod sdf;
-
-pub use headless::HeadlessRenderer;
-pub use quad::{QUAD_FLAG_MSDF_TEXT, QUAD_FLAG_SDF, QUAD_FLAG_SPRITE, QuadInstance};
-pub use sdf::{
-    CameraView, DEFAULT_SDF_SHADER, SdfPipeline, ViewportRect, fit_viewport, phone_viewport,
-};
 
 /// Why the renderer could not be initialised.
 #[derive(Debug)]
@@ -88,18 +84,110 @@ pub struct GpuContext {
     pub queue: wgpu::Queue,
 }
 
+impl GpuContext {
+    /// Request an adapter and device.
+    ///
+    /// `compatible_surface` is `Some` for windowed rendering and `None` for
+    /// offscreen rendering (headless snapshots and tests). The requested
+    /// limits start from the WebGL2 downlevel set so a desktop build cannot
+    /// accidentally depend on features Android GLES3 does not expose.
+    pub fn request(
+        instance: &wgpu::Instance,
+        compatible_surface: Option<&wgpu::Surface<'_>>,
+    ) -> Result<Self, RenderError> {
+        let adapter =
+            match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface,
+                apply_limit_buckets: false,
+            })) {
+                Ok(adapter) => adapter,
+                Err(first) if compatible_surface.is_none() => {
+                    // Headless tools (CI, `mp snap`, `mp doctor`) may run on a
+                    // machine without a discrete adapter. Fall back to a software
+                    // adapter before giving up.
+                    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                        power_preference: wgpu::PowerPreference::LowPower,
+                        force_fallback_adapter: true,
+                        compatible_surface: None,
+                        apply_limit_buckets: false,
+                    }))
+                    .map_err(|second| {
+                        RenderError::AdapterRequest(format!("{first:?}; fallback: {second:?}"))
+                    })?
+                }
+                Err(error) => {
+                    return Err(RenderError::AdapterRequest(format!("{error:?}")));
+                }
+            };
+
+        let required_limits =
+            wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("MindPalace"),
+            required_features: wgpu::Features::empty(),
+            required_limits,
+            ..Default::default()
+        }))
+        .map_err(|error| RenderError::DeviceRequest(format!("{error:?}")))?;
+
+        let info = adapter.get_info();
+        log::info!(
+            "gpu adapter: {} ({:?}, {:?})",
+            info.name,
+            info.backend,
+            info.device_type
+        );
+
+        Ok(Self {
+            adapter,
+            device,
+            queue,
+        })
+    }
+}
+
 /// A configured window surface.
 pub struct SurfaceState {
     pub surface: wgpu::Surface<'static>,
     pub config: wgpu::SurfaceConfiguration,
 }
 
-/// Placeholder cache keyed by the surface's texture format.
+/// The resources a frame recorder may use.
 ///
-/// M1 will store the `QuadInstance` pipeline (vertex instance buffer +
-/// `@builtin(vertex_index)` for GLES3) per format. M0 only needs the clear pass,
-/// but the cache already exists so a format change on surface recreation can
-/// invalidate it deterministically.
+/// `mp_render_2d` records its own render pass into `encoder`; the framework
+/// has already cleared the colour attachment, so the pass must use
+/// [`wgpu::LoadOp::Load`].
+pub struct FrameContext<'a> {
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    pub encoder: &'a mut wgpu::CommandEncoder,
+    pub view: &'a wgpu::TextureView,
+    pub format: wgpu::TextureFormat,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A composable draw stage that records into the framework's single
+/// command encoder.
+pub trait RenderPipeline {
+    fn name(&self) -> &'static str;
+    fn draw(
+        &mut self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+    );
+}
+/// Format-keyed bookkeeping for pipelines owned by higher layers.
+///
+/// `mp_render` no longer owns a 2D pipeline, but it still tracks which surface
+/// formats it has seen so a caller can rebuild its renderer when the swapchain
+/// format changes (foldable displays and HDR panels can do that).
 #[derive(Clone, Debug, Default)]
 pub struct PipelineCache {
     formats: Vec<wgpu::TextureFormat>,
@@ -132,12 +220,6 @@ pub struct RenderManager {
     surface: Option<SurfaceState>,
     pipelines: PipelineCache,
     clear_color: Color,
-    sdf: Option<SdfPipeline>,
-    sdf_format: Option<wgpu::TextureFormat>,
-    sdf_shader: Option<String>,
-    camera: CameraView,
-    canvas_size: (u32, u32),
-    viewport: Option<ViewportRect>,
 }
 
 impl RenderManager {
@@ -151,12 +233,6 @@ impl RenderManager {
             surface: None,
             pipelines: PipelineCache::default(),
             clear_color: Color::new(0.03, 0.03, 0.05, 1.0),
-            sdf: None,
-            sdf_format: None,
-            sdf_shader: None,
-            camera: CameraView::default(),
-            canvas_size: (1, 1),
-            viewport: None,
         }
     }
 
@@ -183,14 +259,13 @@ impl RenderManager {
             .map_err(|error| RenderError::SurfaceCreation(format!("{error:?}")))?;
 
         if self.gpu.is_none() {
-            self.gpu = Some(create_gpu(&self.instance, &surface)?);
+            self.gpu = Some(GpuContext::request(&self.instance, Some(&surface))?);
         }
 
         let gpu = self.gpu.as_ref().expect("gpu initialised above");
         let config = configure_surface(&surface, gpu, width, height)?;
 
         self.pipelines.register(config.format);
-        self.rebuild_sdf(config.format);
         log::info!(
             "surface initialised {}x{} format={:?}",
             config.width,
@@ -199,76 +274,6 @@ impl RenderManager {
         );
         self.surface = Some(SurfaceState { surface, config });
         Ok(())
-    }
-
-    /// (Re)create the SDF pipeline for `format`, or leave it disabled if the
-    /// shader does not validate. Called on every surface creation because a
-    /// foldable or HDR panel can switch the swapchain format.
-    fn rebuild_sdf(&mut self, format: wgpu::TextureFormat) {
-        let Some(gpu) = self.gpu.as_ref() else {
-            self.sdf = None;
-            self.sdf_format = None;
-            return;
-        };
-        let source = self
-            .sdf_shader
-            .clone()
-            .unwrap_or_else(|| DEFAULT_SDF_SHADER.to_owned());
-        match SdfPipeline::new(&gpu.device, format, &source) {
-            Ok(pipeline) => {
-                self.sdf = Some(pipeline);
-                self.sdf_format = Some(format);
-            }
-            Err(error) => {
-                log::error!("SDF pipeline creation failed: {error}");
-                self.sdf = None;
-                self.sdf_format = None;
-            }
-        }
-    }
-
-    /// Replace the SDF shader. Invalid WGSL is rejected and the previous
-    /// pipeline is kept, which is what hot reload needs.
-    pub fn set_sdf_shader(&mut self, source: Option<&str>) -> bool {
-        let previous = self.sdf_shader.clone();
-        self.sdf_shader = source.map(str::to_owned);
-        let Some(format) = self.sdf_format else {
-            return true;
-        };
-        let candidate = self
-            .sdf_shader
-            .clone()
-            .unwrap_or_else(|| DEFAULT_SDF_SHADER.to_owned());
-        let created = match self.gpu.as_ref() {
-            Some(gpu) => SdfPipeline::new(&gpu.device, format, &candidate),
-            None => return true,
-        };
-        match created {
-            Ok(pipeline) => {
-                self.sdf = Some(pipeline);
-                true
-            }
-            Err(error) => {
-                log::error!("SDF shader rejected: {error}");
-                self.sdf_shader = previous;
-                false
-            }
-        }
-    }
-
-    pub fn set_camera(&mut self, camera: CameraView) {
-        self.camera = camera;
-    }
-
-    /// Logical canvas size used by the SDF vertex shader.
-    pub fn set_canvas_size(&mut self, width: u32, height: u32) {
-        self.canvas_size = (width.max(1), height.max(1));
-    }
-
-    /// `None` renders across the whole target. `Some(rect)` is used by
-    /// `mp preview --phone-frame` to letterbox a 9:20 content area.
-    pub fn set_viewport(&mut self, viewport: Option<ViewportRect>) {
-        self.viewport = viewport;
     }
 
     /// Forget the surface but keep the device alive.
@@ -329,21 +334,78 @@ impl RenderManager {
         self.clear_color
     }
 
-    /// Acquire, clear and present one frame with no instances (M0 path).
+    /// Acquire, clear and present one frame with no draw calls (M0 path).
     pub fn render_frame(&mut self) -> FrameStatus {
-        self.render_frame_with(&[])
+        self.render_frame_with(|_| {})
     }
 
-    /// Acquire, clear, draw the SDF instance batch and present one frame.
-    pub fn render_frame_with(&mut self, instances: &[QuadInstance]) -> FrameStatus {
+    /// Acquire, clear, let `record` draw into the frame, then present.
+    ///
+    /// The closure runs inside the frame lifetime and receives the device,
+    /// queue, encoder, colour view, format and physical size. It must record a
+    /// render pass with [`wgpu::LoadOp::Load`]; the framework has already
+    /// cleared the attachment. This is the seam `mp_render_2d` uses, so this
+    /// crate never needs to know about quads, atlases or shaders.
+    pub fn render_frame_with<F>(&mut self, record: F) -> FrameStatus
+    where
+        F: FnOnce(&mut FrameContext<'_>),
+    {
+        let mut record = Some(record);
+        self.render_frame_inner(true, &mut |gpu, encoder, view, format, width, height| {
+            let mut context = FrameContext {
+                device: &gpu.device,
+                queue: &gpu.queue,
+                encoder,
+                view,
+                format,
+                width,
+                height,
+            };
+            if let Some(record) = record.take() {
+                record(&mut context);
+            }
+        })
+    }
+
+    /// Acquire, optionally clear (only if `pipelines` is empty), run every
+    /// pipeline in slice order into the same command encoder, submit, and present.
+    pub fn render_frame_with_pipelines(
+        &mut self,
+        pipelines: &mut [&mut dyn RenderPipeline],
+    ) -> FrameStatus {
+        let clear_first = pipelines.is_empty();
+        self.render_frame_inner(
+            clear_first,
+            &mut |gpu, encoder, view, _format, width, height| {
+                for pipeline in pipelines.iter_mut() {
+                    log::debug!("pipeline {}", pipeline.name());
+                    pipeline.draw(gpu, encoder, view, width, height);
+                }
+            },
+        )
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn render_frame_inner(
+        &mut self,
+        clear_first: bool,
+        record: &mut dyn FnMut(
+            &GpuContext,
+            &mut wgpu::CommandEncoder,
+            &wgpu::TextureView,
+            wgpu::TextureFormat,
+            u32,
+            u32,
+        ),
+    ) -> FrameStatus {
         let acquisition = match self.surface.as_ref() {
             Some(surface_state) => surface_state.surface.get_current_texture(),
             None => return FrameStatus::NoSurface,
         };
 
-        let frame = match acquisition {
-            wgpu::CurrentSurfaceTexture::Success(texture)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
+        let (frame, suboptimal) = match acquisition {
+            wgpu::CurrentSurfaceTexture::Success(texture) => (texture, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => (texture, true),
             wgpu::CurrentSurfaceTexture::Timeout => return FrameStatus::Skipped,
             wgpu::CurrentSurfaceTexture::Occluded => return FrameStatus::Skipped,
             wgpu::CurrentSurfaceTexture::Outdated => {
@@ -360,6 +422,9 @@ impl RenderManager {
         let Some(gpu) = self.gpu.as_ref() else {
             return FrameStatus::NoDevice;
         };
+        let Some(config) = self.surface.as_ref().map(|state| state.config.clone()) else {
+            return FrameStatus::NoSurface;
+        };
 
         let view = frame
             .texture
@@ -369,8 +434,8 @@ impl RenderManager {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("mp-frame-encoder"),
             });
-        {
-            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        if clear_first {
+            let _clear_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("mp-clear-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
@@ -388,18 +453,14 @@ impl RenderManager {
             });
         }
 
-        if let Some(sdf) = self.sdf.as_ref() {
-            sdf.render(
-                &gpu.device,
-                &gpu.queue,
-                &mut encoder,
-                &view,
-                instances,
-                self.canvas_size,
-                self.camera,
-                self.viewport,
-            );
-        }
+        record(
+            gpu,
+            &mut encoder,
+            &view,
+            config.format,
+            config.width,
+            config.height,
+        );
 
         gpu.queue.submit(Some(encoder.finish()));
         // Non-blocking poll: drives callbacks without stalling the frame.
@@ -407,9 +468,13 @@ impl RenderManager {
             log::warn!("device poll failed: {error}");
         }
         gpu.queue.present(frame);
+        if suboptimal {
+            // The swapchain is usable but no longer optimal; reconfigure after
+            // presentation so the next frame matches the new surface state.
+            self.reconfigure();
+        }
         FrameStatus::Presented
     }
-
     pub fn gpu(&self) -> Option<&GpuContext> {
         self.gpu.as_ref()
     }
@@ -437,46 +502,6 @@ impl Default for RenderManager {
     fn default() -> Self {
         Self::new()
     }
-}
-
-fn create_gpu(
-    instance: &wgpu::Instance,
-    surface: &wgpu::Surface<'_>,
-) -> Result<GpuContext, RenderError> {
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        force_fallback_adapter: false,
-        compatible_surface: Some(surface),
-        apply_limit_buckets: false,
-    }))
-    .map_err(|error| RenderError::AdapterRequest(format!("{error:?}")))?;
-
-    // Guard rail: do not ask for desktop-class limits on mobile GLES. Start
-    // from the WebGL2 downlevel set and only adopt the swapchain resolution.
-    let required_limits =
-        wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
-
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("MindPalace"),
-        required_features: wgpu::Features::empty(),
-        required_limits,
-        ..Default::default()
-    }))
-    .map_err(|error| RenderError::DeviceRequest(format!("{error:?}")))?;
-
-    let info = adapter.get_info();
-    log::info!(
-        "gpu adapter: {} ({:?}, {:?})",
-        info.name,
-        info.backend,
-        info.device_type
-    );
-
-    Ok(GpuContext {
-        adapter,
-        device,
-        queue,
-    })
 }
 
 fn configure_surface(
@@ -554,6 +579,10 @@ mod tests {
         assert!(manager.gpu().is_none());
         assert_eq!(manager.size(), None);
         assert_eq!(manager.render_frame(), FrameStatus::NoSurface);
+        assert_eq!(
+            manager.render_frame_with_pipelines(&mut []),
+            FrameStatus::NoSurface
+        );
     }
 
     #[test]

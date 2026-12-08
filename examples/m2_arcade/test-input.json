@@ -1,0 +1,17 @@
+{
+  "events": [
+    { "tick": 8, "target": 2, "x": 540.0, "y": 2070.0, "phase": "down" },
+    { "tick": 30, "target": 2, "x": 300.0, "y": 2040.0, "phase": "move" },
+    { "tick": 75, "target": 2, "x": 760.0, "y": 1980.0, "phase": "move" },
+    { "tick": 105, "target": 2, "x": 760.0, "y": 1980.0, "phase": "up" },
+    { "tick": 150, "target": 1, "x": 540.0, "y": 1100.0, "phase": "down" },
+    { "tick": 151, "target": 1, "x": 540.0, "y": 1100.0, "phase": "up" },
+    { "tick": 220, "target": 2, "x": 420.0, "y": 2110.0, "phase": "down" },
+    { "tick": 270, "target": 2, "x": 620.0, "y": 1900.0, "phase": "move" },
+    { "tick": 310, "target": 2, "x": 620.0, "y": 1900.0, "phase": "up" },
+    { "tick": 390, "target": 1, "x": 540.0, "y": 1100.0, "phase": "down" },
+    { "tick": 391, "target": 1, "x": 540.0, "y": 1100.0, "phase": "up" },
+    { "tick": 450, "target": 1, "x": 540.0, "y": 1100.0, "phase": "down" },
+    { "tick": 451, "target": 1, "x": 540.0, "y": 1100.0, "phase": "up" }
+  ]
+}

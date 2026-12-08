@@ -1,11 +1,167 @@
-//! Platform services: ads, billing, Play Games and OS-level actions.
+//! Platform services: haptics, storage, ads, billing, Play Games and OS-level
+//! actions.
 //!
-//! Guard rail: every command whose implementation
-//! touches a Java/Android SDK object is dispatched through the `GameActivity`
-//! instance with `activity.runOnUiThread { ... }`. The native game thread never
-//! calls the Android SDK directly.
+//! Guard rail: every command whose implementation touches a Java/Android SDK
+//! object is dispatched through the `GameActivity` instance with
+//! `activity.runOnUiThread { ... }`. The native game thread never calls the
+//! Android SDK directly.
+//!
+//! Message IDs are the wire contract shared with the Java `EngineShim` and are
+//! locked to the ranges in the engine design notes §D.3.
 
 use core::fmt;
+use std::path::PathBuf;
+
+/// JNI message IDs. Keep in sync with `EventIds.java` and
+/// the engine design notes §D.3.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MessageId(pub u16);
+
+impl MessageId {
+    // Core: 0x0001-0x000F
+    pub const HAPTIC: Self = Self(0x0001);
+    pub const AUDIO_FOCUS: Self = Self(0x0002);
+    pub const INSETS: Self = Self(0x0003);
+    pub const OPEN_URL: Self = Self(0x0004);
+    pub const TOAST: Self = Self(0x0005);
+
+    // Ads: 0x0010-0x001F
+    pub const AD_LOAD_INTERSTITIAL: Self = Self(0x0010);
+    pub const AD_SHOW_INTERSTITIAL: Self = Self(0x0011);
+    pub const AD_SHOW_REWARDED: Self = Self(0x0012);
+    pub const AD_LOAD_REWARDED: Self = Self(0x0013);
+    pub const AD_EVENT: Self = Self(0x001F);
+
+    // Billing: 0x0020-0x002F
+    pub const BILLING_QUERY_PRODUCTS: Self = Self(0x0020);
+    pub const BILLING_PURCHASE: Self = Self(0x0021);
+    pub const BILLING_RESTORE: Self = Self(0x0022);
+    pub const BILLING_ACKNOWLEDGE: Self = Self(0x0023);
+    pub const BILLING_CONSUME: Self = Self(0x0024);
+    pub const BILLING_RESULT: Self = Self(0x002F);
+
+    // Play Games Services v2: 0x0030-0x003F
+    pub const GPGS_SIGN_IN: Self = Self(0x0030);
+    pub const GPGS_AUTH_RESULT: Self = Self(0x0031);
+    pub const GPGS_UNLOCK_ACHIEVEMENT: Self = Self(0x0032);
+    pub const GPGS_INCREMENT_ACHIEVEMENT: Self = Self(0x0033);
+    pub const GPGS_SHOW_ACHIEVEMENTS: Self = Self(0x0034);
+    pub const GPGS_SUBMIT_SCORE: Self = Self(0x0035);
+    pub const GPGS_SHOW_LEADERBOARD: Self = Self(0x0036);
+    pub const GPGS_SUBMIT_EVENT: Self = Self(0x0037);
+    pub const GPGS_OP_RESULT: Self = Self(0x003F);
+
+    /// Raw JNI `int` value.
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+
+    /// Decode a raw JNI value, returning `None` for unassigned IDs.
+    pub const fn from_raw(raw: u16) -> Option<Self> {
+        match raw {
+            0x0001..=0x003F => Some(Self(raw)),
+            _ => None,
+        }
+    }
+}
+
+/// Haptic feedback strength. Encoded as one byte on the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HapticKind {
+    Light = 0,
+    Medium = 1,
+    Heavy = 2,
+    Selection = 3,
+}
+
+impl HapticKind {
+    pub const fn to_byte(self) -> u8 {
+        self as u8
+    }
+
+    pub const fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Self::Light),
+            1 => Some(Self::Medium),
+            2 => Some(Self::Heavy),
+            3 => Some(Self::Selection),
+            _ => None,
+        }
+    }
+}
+
+/// Android audio focus state. Encoded as one byte on the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioFocus {
+    Gain = 0,
+    Loss = 1,
+    LossTransient = 2,
+    LossTransientCanDuck = 3,
+    LossPermanent = 4,
+}
+
+impl AudioFocus {
+    pub const fn to_byte(self) -> u8 {
+        self as u8
+    }
+
+    pub const fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Self::Gain),
+            1 => Some(Self::Loss),
+            2 => Some(Self::LossTransient),
+            3 => Some(Self::LossTransientCanDuck),
+            4 => Some(Self::LossPermanent),
+            _ => None,
+        }
+    }
+}
+
+/// An event delivered from the JVM into the engine. Core events are typed so
+/// the game loop can consume them without allocation; SDK result events carry
+/// their JSON payload bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlatformEvent {
+    AudioFocus(AudioFocus),
+    Insets([f32; 4]),
+    AdEvent(Vec<u8>),
+    PurchaseResult(Vec<u8>),
+    AuthResult(Vec<u8>),
+    OpResult(Vec<u8>),
+    Unknown { id: u16, payload: Vec<u8> },
+}
+
+impl PlatformEvent {
+    /// Decode a wire `(id, payload)` pair delivered by `nativeOnEvent`.
+    pub fn from_wire(id: u16, payload: &[u8]) -> Self {
+        match MessageId::from_raw(id) {
+            Some(MessageId::AUDIO_FOCUS) => payload
+                .first()
+                .and_then(|byte| AudioFocus::from_byte(*byte))
+                .map(Self::AudioFocus)
+                .unwrap_or_else(|| Self::Unknown {
+                    id,
+                    payload: payload.to_vec(),
+                }),
+            Some(MessageId::INSETS) if payload.len() >= 16 => {
+                let mut floats = [0.0f32; 4];
+                for (dst, chunk) in floats.iter_mut().zip(payload.chunks_exact(4)) {
+                    *dst = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                }
+                Self::Insets(floats)
+            }
+            Some(MessageId::AD_EVENT) => Self::AdEvent(payload.to_vec()),
+            Some(MessageId::BILLING_RESULT) => Self::PurchaseResult(payload.to_vec()),
+            Some(MessageId::GPGS_AUTH_RESULT) => Self::AuthResult(payload.to_vec()),
+            Some(MessageId::GPGS_OP_RESULT) => Self::OpResult(payload.to_vec()),
+            _ => Self::Unknown {
+                id,
+                payload: payload.to_vec(),
+            },
+        }
+    }
+}
 
 /// A command that must run on the Android UI thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,14 +180,70 @@ pub enum UiCommand {
 /// Routes [`UiCommand`]s to the platform's UI thread.
 ///
 /// The Android implementation (`mp_android::AndroidPlatform`) wraps the
-/// `AndroidApp` and uses `run_on_java_main_thread`, which is `runOnUiThread` at
-/// the JNI level. Tests use [`NoopPlatform`].
+/// `AndroidApp` and uses the JNI `EngineShim.dispatch(int, byte[])` hop.
+/// Tests use [`NoopPlatform`].
 pub trait UiDispatcher {
     fn dispatch(&self, command: UiCommand);
 }
 
+/// Haptic feedback service. Always available; no Android SDK object is touched
+/// on the game thread.
+pub trait HapticService: Send + Sync {
+    fn play(&self, kind: HapticKind);
+}
+
+/// Storage service. M3 exposes the app-internal data path; secure/encrypted
+/// string storage is intentionally deferred to M4.
+pub trait StorageService: Send + Sync {
+    fn internal_data_dir(&self) -> Option<PathBuf>;
+}
+
+/// Advertisement service. Only present when an ad feature is enabled.
+pub trait AdService: Send + Sync {
+    fn load_interstitial(&self, placement: &str);
+    fn show_interstitial(&self, placement: &str);
+    fn load_rewarded(&self, placement: &str);
+    fn show_rewarded(&self, placement: &str);
+}
+
+/// Billing product type for Google Play Billing 8+ `ProductDetails` queries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BillingProductType {
+    InApp,
+    Subscription,
+}
+
+impl BillingProductType {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InApp => "inapp",
+            Self::Subscription => "subs",
+        }
+    }
+}
+
+/// Google Play Billing service. Only present when `billing-googleplay` is on.
+pub trait BillingService: Send + Sync {
+    fn query_products(&self, product_type: BillingProductType, product_ids: &[&str]);
+    fn purchase(&self, product_type: BillingProductType, product_id: &str);
+    fn restore(&self);
+    fn acknowledge_purchase(&self, token: &str);
+    fn consume_purchase(&self, token: &str);
+}
+
+/// Play Games Services v2 trait.
+pub trait GameServices: Send + Sync {
+    fn request_sign_in(&self);
+    fn unlock_achievement(&self, id: &str);
+    fn increment_achievement(&self, id: &str, steps: u32);
+    fn show_achievements_ui(&self);
+    fn submit_score(&self, leaderboard_id: &str, score: i64);
+    fn show_leaderboard_ui(&self, leaderboard_id: Option<&str>);
+    fn submit_event(&self, event_id: &str, amount: u64);
+}
+
 /// Options each backend must provide to the engine.
-pub trait PlatformServices: UiDispatcher {
+pub trait PlatformServices: UiDispatcher + Send + Sync {
     /// Human-readable platform name, for diagnostics.
     fn name(&self) -> &'static str;
 
@@ -45,6 +257,32 @@ pub trait PlatformServices: UiDispatcher {
 
     /// Keep the screen awake while true.
     fn set_keep_screen_on(&self, keep_on: bool);
+
+    /// Haptics are a core service and always present.
+    fn haptics(&self) -> &dyn HapticService;
+
+    /// App-internal storage path.
+    fn storage(&self) -> &dyn StorageService;
+
+    /// Ads adapter. `None` when no ad feature is compiled in.
+    fn ads(&self) -> Option<&dyn AdService> {
+        None
+    }
+
+    /// Billing adapter. `None` when `billing-googleplay` is off.
+    fn billing(&self) -> Option<&dyn BillingService> {
+        None
+    }
+
+    /// Play Games adapter. `None` when `play-games` is off.
+    fn game_services(&self) -> Option<&dyn GameServices> {
+        None
+    }
+
+    /// Drain one JVM-delivered event. `None` when empty or unsupported.
+    fn poll_event(&self) -> Option<PlatformEvent> {
+        None
+    }
 }
 
 /// Central entry point used by game code. Keeps the "must be on the UI thread"
@@ -64,9 +302,34 @@ impl<P: PlatformServices> EngineShim<P> {
     }
 
     /// Dispatch a UI-thread command. The concrete platform decides how to hop
-    /// threads; Android uses `activity.runOnUiThread { ... }`.
+    /// threads; Android uses the JNI `EngineShim.dispatch` call.
     pub fn dispatch(&self, command: UiCommand) {
         self.platform.dispatch(command);
+    }
+
+    pub fn haptics(&self) -> &dyn HapticService {
+        self.platform.haptics()
+    }
+
+    pub fn storage(&self) -> &dyn StorageService {
+        self.platform.storage()
+    }
+
+    pub fn ads(&self) -> Option<&dyn AdService> {
+        self.platform.ads()
+    }
+
+    pub fn billing(&self) -> Option<&dyn BillingService> {
+        self.platform.billing()
+    }
+
+    pub fn game_services(&self) -> Option<&dyn GameServices> {
+        self.platform.game_services()
+    }
+
+    /// Drain one platform event. Call at tick start.
+    pub fn poll_event(&self) -> Option<PlatformEvent> {
+        self.platform.poll_event()
     }
 }
 
@@ -81,6 +344,18 @@ impl UiDispatcher for NoopPlatform {
     }
 }
 
+impl HapticService for NoopPlatform {
+    fn play(&self, kind: HapticKind) {
+        log::info!("noop haptic: {kind:?}");
+    }
+}
+
+impl StorageService for NoopPlatform {
+    fn internal_data_dir(&self) -> Option<PathBuf> {
+        None
+    }
+}
+
 impl PlatformServices for NoopPlatform {
     fn name(&self) -> &'static str {
         "noop"
@@ -92,6 +367,14 @@ impl PlatformServices for NoopPlatform {
 
     fn set_keep_screen_on(&self, keep_on: bool) {
         log::debug!("noop keep_screen_on={keep_on}");
+    }
+
+    fn haptics(&self) -> &dyn HapticService {
+        self
+    }
+
+    fn storage(&self) -> &dyn StorageService {
+        self
     }
 }
 
@@ -124,14 +407,134 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
+    fn all_ids() -> [MessageId; 21] {
+        [
+            MessageId::HAPTIC,
+            MessageId::AUDIO_FOCUS,
+            MessageId::INSETS,
+            MessageId::OPEN_URL,
+            MessageId::TOAST,
+            MessageId::AD_LOAD_INTERSTITIAL,
+            MessageId::AD_SHOW_INTERSTITIAL,
+            MessageId::AD_SHOW_REWARDED,
+            MessageId::AD_LOAD_REWARDED,
+            MessageId::AD_EVENT,
+            MessageId::BILLING_QUERY_PRODUCTS,
+            MessageId::BILLING_PURCHASE,
+            MessageId::BILLING_RESTORE,
+            MessageId::BILLING_ACKNOWLEDGE,
+            MessageId::BILLING_CONSUME,
+            MessageId::BILLING_RESULT,
+            MessageId::GPGS_SIGN_IN,
+            MessageId::GPGS_AUTH_RESULT,
+            MessageId::GPGS_UNLOCK_ACHIEVEMENT,
+            MessageId::GPGS_INCREMENT_ACHIEVEMENT,
+            MessageId::GPGS_OP_RESULT,
+        ]
+    }
+
+    #[test]
+    fn message_ids_are_unique_and_in_locked_ranges() {
+        let ids = all_ids();
+        for id in ids {
+            assert!(
+                id.raw() >= 0x0001 && id.raw() <= 0x003F,
+                "out of range: {id:?}"
+            );
+            assert_eq!(MessageId::from_raw(id.raw()), Some(id));
+        }
+        for (i, a) in ids.iter().enumerate() {
+            for b in &ids[i + 1..] {
+                assert_ne!(a, b, "duplicate message id {a:?}");
+            }
+        }
+        assert_eq!(MessageId::from_raw(0x0000), None);
+        assert_eq!(MessageId::from_raw(0x0040), None);
+    }
+
+    #[test]
+    fn core_payloads_decode_without_allocation() {
+        let focus = PlatformEvent::from_wire(MessageId::AUDIO_FOCUS.raw(), &[3]);
+        assert_eq!(
+            focus,
+            PlatformEvent::AudioFocus(AudioFocus::LossTransientCanDuck)
+        );
+
+        let mut flat = Vec::new();
+        for value in [1.0f32, 2.0, 3.0, 4.0] {
+            flat.extend_from_slice(&value.to_le_bytes());
+        }
+        let event = PlatformEvent::from_wire(MessageId::INSETS.raw(), &flat);
+        assert_eq!(event, PlatformEvent::Insets([1.0, 2.0, 3.0, 4.0]));
+    }
+
+    #[test]
+    fn sdk_events_carry_json_bytes() {
+        let json = br#"{"ok":true}"#;
+        assert_eq!(
+            PlatformEvent::from_wire(MessageId::AD_EVENT.raw(), json),
+            PlatformEvent::AdEvent(json.to_vec())
+        );
+        assert_eq!(
+            PlatformEvent::from_wire(MessageId::BILLING_RESULT.raw(), json),
+            PlatformEvent::PurchaseResult(json.to_vec())
+        );
+        assert_eq!(
+            PlatformEvent::from_wire(MessageId::GPGS_AUTH_RESULT.raw(), json),
+            PlatformEvent::AuthResult(json.to_vec())
+        );
+        assert_eq!(
+            PlatformEvent::from_wire(MessageId::GPGS_OP_RESULT.raw(), json),
+            PlatformEvent::OpResult(json.to_vec())
+        );
+    }
+
+    #[test]
+    fn haptic_and_audio_focus_round_trip() {
+        for kind in [
+            HapticKind::Light,
+            HapticKind::Medium,
+            HapticKind::Heavy,
+            HapticKind::Selection,
+        ] {
+            assert_eq!(HapticKind::from_byte(kind.to_byte()), Some(kind));
+        }
+        assert_eq!(HapticKind::from_byte(9), None);
+        for focus in [
+            AudioFocus::Gain,
+            AudioFocus::Loss,
+            AudioFocus::LossTransient,
+            AudioFocus::LossTransientCanDuck,
+            AudioFocus::LossPermanent,
+        ] {
+            assert_eq!(AudioFocus::from_byte(focus.to_byte()), Some(focus));
+        }
+    }
+
     #[derive(Clone, Default)]
     struct RecordingPlatform {
         log: Arc<Mutex<Vec<UiCommand>>>,
+        events: Arc<Mutex<Vec<PlatformEvent>>>,
     }
 
     impl UiDispatcher for RecordingPlatform {
         fn dispatch(&self, command: UiCommand) {
             self.log.lock().unwrap().push(command);
+        }
+    }
+
+    impl HapticService for RecordingPlatform {
+        fn play(&self, kind: HapticKind) {
+            self.events.lock().unwrap().push(PlatformEvent::Unknown {
+                id: MessageId::HAPTIC.raw(),
+                payload: vec![kind.to_byte()],
+            });
+        }
+    }
+
+    impl StorageService for RecordingPlatform {
+        fn internal_data_dir(&self) -> Option<PathBuf> {
+            Some(PathBuf::from("/data/data/test"))
         }
     }
 
@@ -145,10 +548,22 @@ mod tests {
         }
 
         fn set_keep_screen_on(&self, _keep_on: bool) {}
+
+        fn haptics(&self) -> &dyn HapticService {
+            self
+        }
+
+        fn storage(&self) -> &dyn StorageService {
+            self
+        }
+
+        fn poll_event(&self) -> Option<PlatformEvent> {
+            self.events.lock().unwrap().pop()
+        }
     }
 
     #[test]
-    fn shim_forwards_commands() {
+    fn shim_forwards_commands_services_and_events() {
         let platform = RecordingPlatform::default();
         let log = platform.log.clone();
         let shim = EngineShim::new(platform);
@@ -156,5 +571,21 @@ mod tests {
             url: "https://example.com".into(),
         });
         assert_eq!(log.lock().unwrap().len(), 1);
+
+        shim.haptics().play(HapticKind::Heavy);
+        assert_eq!(
+            shim.poll_event(),
+            Some(PlatformEvent::Unknown {
+                id: MessageId::HAPTIC.raw(),
+                payload: vec![HapticKind::Heavy.to_byte()],
+            })
+        );
+        assert_eq!(
+            shim.storage().internal_data_dir(),
+            Some(PathBuf::from("/data/data/test"))
+        );
+        assert!(shim.ads().is_none());
+        assert!(shim.billing().is_none());
+        assert!(shim.game_services().is_none());
     }
 }

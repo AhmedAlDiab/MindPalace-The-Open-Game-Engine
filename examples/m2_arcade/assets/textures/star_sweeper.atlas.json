@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "image": "star_sweeper.atlas.rgba",
+  "width": 384,
+  "height": 240,
+  "frames": {
+    "asteroid": {
+      "x": 128,
+      "y": 0,
+      "w": 128,
+      "h": 128
+    },
+    "bullet": {
+      "x": 256,
+      "y": 0,
+      "w": 32,
+      "h": 64
+    },
+    "panel": {
+      "x": 0,
+      "y": 144,
+      "w": 96,
+      "h": 96
+    },
+    "ship": {
+      "x": 0,
+      "y": 0,
+      "w": 128,
+      "h": 128
+    }
+  }
+}

@@ -1,0 +1,82 @@
+# AI Agent Workflow
+
+MindPalace is built so an AI coding agent can generate, verify and ship a game
+without ever opening a window. Scenes are plain JSON with
+`deny_unknown_fields`, so schema bugs surface as exit code `1` with a
+structured report, not runtime surprises.
+
+## The headless verification loop
+
+```powershell
+# 1. Scaffold or edit scenes (JSON only)
+mp new my-game --name "My Game" --template 2d-arcade
+# ... edit my-game/scenes/main.scene.json ...
+
+# 2. Schema + asset validation (exit 1 on any problem, --json for machines)
+mp validate my-game --json
+
+# 3. Deterministic replay with a hash assertion (exit 3 on divergence)
+mp sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json
+
+# 4. Visual regression: render a frame and compare pixels (exit 4 on GPU issues)
+mp snap --scene my-game/scenes/main.scene.json --tick 600 --seed 42 --out frame.png --json
+
+# 5. Ship: build the Android APK with all gates (exit 4 on size/16 KB breach)
+mp build android --release --apk --json my-game
+```
+
+Every command prints pure JSON on stdout with `--json`, so an agent can
+`json.loads` the result directly. Reference hashes (verified 2026-12-08):
+
+| Project | Command | `state_hash` |
+|---|---|---|
+| fresh `2d-arcade` scaffold | `mp sim --ticks 600 --seed 42` | `04f1d8d81584f121` |
+| Star Sweeper (`examples/m2_arcade`) | `mp sim --ticks 600 --seed 42 --input test-input.json` | `1781c3e031c5840f` |
+
+## Exit-code contract for CI / agents
+
+| Code | Meaning | Agent action |
+|---|---|---|
+| `0` | success | continue |
+| `1` | validation / usage error | fix the scene JSON or flags (report is in `--json` output) |
+| `2` | asset / IO error | create or fix the referenced asset path |
+| `3` | `--expect` hash divergence | determinism regression — inspect the diffed state (`--dump-state`) |
+| `4` | toolchain / GPU / APK size-gate failure | fix environment, or shrink the base APK below 5,000,000 B |
+
+### Pipeline snippet (PowerShell)
+
+```powershell
+mp validate my-game --json | Out-Null
+if ($LASTEXITCODE -eq 1) { throw "schema bug: see validate --json report" }
+
+mp sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json | Out-Null
+switch ($LASTEXITCODE) {
+    0 { Write-Host "determinism OK" }
+    2 { throw "missing asset" }
+    3 { throw "DETERMINISM REGRESSION: state_hash moved" }
+    4 { throw "toolchain failure" }
+}
+
+mp snap --scene my-game/scenes/main.scene.json --tick 600 --out frame.png --json | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "render failed (exit $LASTEXITCODE)" }
+
+mp build android --release --apk --json my-game | Out-Null
+if ($LASTEXITCODE -eq 4) { throw "APK size gate / 16 KB gate breached" }
+```
+
+### Pipeline snippet (POSIX shell)
+
+```sh
+mp validate my-game --json || exit 1
+mp sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json || exit 3
+mp snap --scene my-game/scenes/main.scene.json --tick 600 --out frame.png --json || exit 4
+mp build android --release --apk --json my-game || exit 4
+```
+
+## Scaffolding notes
+
+`mp new` writes `scenes/main.scene.json`, a JSON schema for the scene format,
+an `AGENTS.md` describing this workflow, and an M3-ready `mindpalace.toml`.
+`--template 2d-arcade` additionally writes the playable Star Sweeper scene set
+whose 600-tick/seed-42 hash is the stable scaffold baseline
+`04f1d8d81584f121`.

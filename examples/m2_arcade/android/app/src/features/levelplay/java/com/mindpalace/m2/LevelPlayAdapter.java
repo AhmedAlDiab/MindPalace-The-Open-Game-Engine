@@ -1,0 +1,187 @@
+package com.mindpalace.m2;
+
+import android.app.Activity;
+
+import com.unity3d.mediation.LevelPlay;
+import com.unity3d.mediation.LevelPlayAdError;
+import com.unity3d.mediation.LevelPlayAdInfo;
+import com.unity3d.mediation.LevelPlayConfiguration;
+import com.unity3d.mediation.LevelPlayInitError;
+import com.unity3d.mediation.LevelPlayInitListener;
+import com.unity3d.mediation.LevelPlayInitRequest;
+import com.unity3d.mediation.interstitial.LevelPlayInterstitialAd;
+import com.unity3d.mediation.interstitial.LevelPlayInterstitialAdListener;
+import com.unity3d.mediation.rewarded.LevelPlayReward;
+import com.unity3d.mediation.rewarded.LevelPlayRewardedAd;
+import com.unity3d.mediation.rewarded.LevelPlayRewardedAdListener;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Unity LevelPlay adapter on {@code com.unity3d.ads-mediation:mediation-sdk:9.6.0}
+ * (Maven Central). Compiled only when the {@code monetization-levelplay} Cargo
+ * feature is on. The two ad providers are mutually exclusive: enabling both
+ * fails the Rust build and the CLI.
+ *
+ * <p>In the 9.x API the ad unit id is a constructor argument of
+ * {@link LevelPlayInterstitialAd} / {@link LevelPlayRewardedAd}, so the
+ * placement string sent from Rust is used as the ad unit id and each loaded
+ * ad is cached per placement. The app key comes from the
+ * {@code levelplay_app_key} string resource (Gradle placeholder) and is
+ * passed to {@link LevelPlay#init} — no manifest meta-data is needed.
+ * All SDK callbacks emit {@code EventIds.AD_EVENT} (0x001F) JSON events.
+ */
+public final class LevelPlayAdapter implements AdBridge {
+    private final Activity activity;
+    private final Map<String, LevelPlayInterstitialAd> interstitials = new HashMap<>();
+    private final Map<String, LevelPlayRewardedAd> rewardedAds = new HashMap<>();
+
+    public LevelPlayAdapter(Activity activity) {
+        this.activity = activity;
+        String appKey = activity.getString(R.string.levelplay_app_key);
+        LevelPlay.init(activity, new LevelPlayInitRequest.Builder(appKey).build(),
+                new LevelPlayInitListener() {
+                    @Override
+                    public void onInitSuccess(LevelPlayConfiguration configuration) {
+                        emit("initialized", "init", null, null);
+                    }
+
+                    @Override
+                    public void onInitFailed(LevelPlayInitError error) {
+                        emit("init_error", "init", null, errorMessage(error == null ? null : error.getErrorMessage()));
+                    }
+                });
+    }
+
+    @Override
+    public void loadInterstitial(String placement) {
+        LevelPlayInterstitialAd ad = new LevelPlayInterstitialAd(placement);
+        ad.setListener(new LevelPlayInterstitialAdListener() {
+            @Override
+            public void onAdLoaded(LevelPlayAdInfo adInfo) {
+                emit("loaded", "interstitial", placement, null);
+            }
+
+            @Override
+            public void onAdLoadFailed(LevelPlayAdError error) {
+                interstitials.remove(placement);
+                emit("load_error", "interstitial", placement, errorMessage(error));
+            }
+
+            @Override
+            public void onAdDisplayed(LevelPlayAdInfo adInfo) {
+                emit("shown", "interstitial", placement, null);
+            }
+
+            @Override
+            public void onAdDisplayFailed(LevelPlayAdError error, LevelPlayAdInfo adInfo) {
+                emit("show_error", "interstitial", placement, errorMessage(error));
+            }
+
+            @Override
+            public void onAdClosed(LevelPlayAdInfo adInfo) {
+                interstitials.remove(placement);
+                emit("dismissed", "interstitial", placement, null);
+            }
+
+            @Override
+            public void onAdClicked(LevelPlayAdInfo adInfo) { }
+        });
+        interstitials.put(placement, ad);
+        ad.loadAd();
+    }
+
+    @Override
+    public void showInterstitial(String placement) {
+        LevelPlayInterstitialAd ad = interstitials.get(placement);
+        if (ad != null && ad.isAdReady()) {
+            ad.showAd(activity);
+        } else {
+            emit("show_error", "interstitial", placement, "not loaded");
+        }
+    }
+
+    @Override
+    public void loadRewarded(String placement) {
+        LevelPlayRewardedAd ad = new LevelPlayRewardedAd(placement);
+        ad.setListener(new LevelPlayRewardedAdListener() {
+            @Override
+            public void onAdLoaded(LevelPlayAdInfo adInfo) {
+                emit("loaded", "rewarded", placement, null);
+            }
+
+            @Override
+            public void onAdLoadFailed(LevelPlayAdError error) {
+                rewardedAds.remove(placement);
+                emit("load_error", "rewarded", placement, errorMessage(error));
+            }
+
+            @Override
+            public void onAdDisplayed(LevelPlayAdInfo adInfo) {
+                emit("shown", "rewarded", placement, null);
+            }
+
+            @Override
+            public void onAdRewarded(LevelPlayReward reward, LevelPlayAdInfo adInfo) {
+                String name = reward == null ? "" : reward.getName();
+                int amount = reward == null ? 0 : reward.getAmount();
+                emit("rewarded", "rewarded", placement, name + " x" + amount);
+            }
+
+            @Override
+            public void onAdDisplayFailed(LevelPlayAdError error, LevelPlayAdInfo adInfo) {
+                emit("show_error", "rewarded", placement, errorMessage(error));
+            }
+
+            @Override
+            public void onAdClosed(LevelPlayAdInfo adInfo) {
+                rewardedAds.remove(placement);
+                emit("dismissed", "rewarded", placement, null);
+            }
+
+            @Override
+            public void onAdClicked(LevelPlayAdInfo adInfo) { }
+        });
+        rewardedAds.put(placement, ad);
+        ad.loadAd();
+    }
+
+    @Override
+    public void showRewarded(String placement) {
+        LevelPlayRewardedAd ad = rewardedAds.get(placement);
+        if (ad != null && ad.isAdReady()) {
+            ad.showAd(activity);
+        } else {
+            emit("show_error", "rewarded", placement, "not loaded");
+        }
+    }
+
+    private static String errorMessage(LevelPlayAdError error) {
+        return error == null ? "unknown" : error.getErrorMessage();
+    }
+
+    private static String errorMessage(String message) {
+        return message == null ? "unknown" : message;
+    }
+
+    private static void emit(String event, String kind, String placement, String detail) {
+        try {
+            JSONObject json = new JSONObject()
+                    .put("event", event)
+                    .put("kind", kind);
+            if (placement != null) {
+                json.put("placement", placement);
+            }
+            if (detail != null) {
+                json.put("detail", detail);
+            }
+            EngineShim.emitEvent(EventIds.AD_EVENT, json.toString());
+        } catch (JSONException ignored) {
+            // Never let a logging failure kill the SDK callback thread.
+        }
+    }
+}

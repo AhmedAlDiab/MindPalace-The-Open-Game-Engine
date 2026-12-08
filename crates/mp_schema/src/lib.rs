@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod assets;
 pub mod validate;
 
 pub use validate::{ValidationError, ValidationReport, validate_scene};
@@ -91,6 +92,16 @@ pub struct Components {
     pub camera_2d: Option<Camera2D>,
     #[serde(rename = "ShapeSdf", default, skip_serializing_if = "Option::is_none")]
     pub shape_sdf: Option<ShapeSdf>,
+    #[serde(
+        rename = "SpriteRenderer",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sprite_renderer: Option<SpriteRenderer>,
+    #[serde(rename = "NineSlice", default, skip_serializing_if = "Option::is_none")]
+    pub nine_slice: Option<NineSlice>,
+    #[serde(rename = "TextMsdf", default, skip_serializing_if = "Option::is_none")]
+    pub text_msdf: Option<TextMsdf>,
 }
 
 /// 2D transform in canvas pixels, counter-clockwise rotation in radians.
@@ -173,6 +184,79 @@ pub struct ShapeSdf {
     /// Border thickness in pixels. `0` disables the border.
     #[serde(default)]
     pub border_width: f32,
+}
+
+/// A textured sprite drawn from a baked atlas.
+///
+/// `atlas` is the `.atlas.json` path relative to the scene file (or to the
+/// project's `assets/` directory); `frame` names a rectangle inside it. The
+/// runtime only reads raw `.rgba` bytes, so authoring tools must run
+/// `mp bake atlas` first.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SpriteRenderer {
+    pub atlas: String,
+    pub frame: String,
+    /// sRGB tint multiplied with the sampled texel.
+    #[serde(default = "default_white")]
+    pub color: [f32; 4],
+    /// Draw order; lower layers are drawn first.
+    #[serde(default)]
+    pub z_layer: f32,
+}
+
+/// A nine-slice frame from a baked atlas.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NineSlice {
+    pub atlas: String,
+    pub frame: String,
+    /// Source border sizes `[left, top, right, bottom]` in atlas pixels.
+    pub border: [f32; 4],
+    #[serde(default = "default_white")]
+    pub color: [f32; 4],
+    #[serde(default)]
+    pub z_layer: f32,
+}
+
+fn default_text_size() -> f32 {
+    48.0
+}
+
+/// Horizontal alignment applied to every laid-out line of MSDF text.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+/// MSDF text drawn with a baked font.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct TextMsdf {
+    /// `.msdf.json` path relative to the scene file (or project `assets/`).
+    pub font: String,
+    pub text: String,
+    /// Rendered em size in canvas pixels.
+    #[serde(default = "default_text_size")]
+    pub size: f32,
+    #[serde(default = "default_white")]
+    pub color: [f32; 4],
+    #[serde(default)]
+    pub z_layer: f32,
+    /// Optional wrap width in canvas pixels.
+    #[serde(default)]
+    pub max_width: Option<f32>,
+    /// Horizontal alignment of each line around the entity origin.
+    #[serde(default)]
+    pub align: TextAlign,
 }
 
 #[cfg(test)]

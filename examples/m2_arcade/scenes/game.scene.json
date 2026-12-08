@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "name": "Star Sweeper",
+  "demo_motion": false,
+  "canvas": {
+    "width": 1080,
+    "height": 2400,
+    "background": [0.008, 0.014, 0.04, 1.0]
+  },
+  "root_entities": [
+    { "id": 1, "name": "director", "components": { "Transform": { "x": 0.0, "y": 0.0 } } },
+    { "id": 2, "name": "player", "components": {
+      "Transform": { "x": 540.0, "y": 2070.0 },
+      "SpriteRenderer": { "atlas": "../assets/textures/star_sweeper.atlas.json", "frame": "ship", "z_layer": 5.0 }
+    } },
+    { "id": 3, "name": "asteroid", "components": {
+      "Transform": { "x": 790.0, "y": 590.0, "rot": 0.25 },
+      "SpriteRenderer": { "atlas": "../assets/textures/star_sweeper.atlas.json", "frame": "asteroid", "z_layer": 2.0 }
+    } },
+    { "id": 4, "name": "camera", "components": {
+      "Transform": { "x": 540.0, "y": 1200.0 },
+      "Camera2D": { "x": 540.0, "y": 1200.0, "zoom": 1.0 }
+    } },
+    { "id": 5, "name": "hud_panel", "components": {
+      "Transform": { "x": 540.0, "y": 142.0, "scale_x": 9.4, "scale_y": 1.35 },
+      "NineSlice": { "atlas": "../assets/textures/star_sweeper.atlas.json", "frame": "panel", "border": [16.0, 16.0, 16.0, 16.0], "z_layer": 10.0 }
+    } },
+    { "id": 6, "name": "score_text", "components": {
+      "Transform": { "x": 120.0, "y": 156.0 },
+      "TextMsdf": { "font": "../assets/fonts/silkscreen.msdf.json", "text": "SCORE 000000", "size": 43.0, "color": [0.65, 0.96, 1.0, 1.0], "z_layer": 11.0, "align": "left" }
+    } },
+    { "id": 7, "name": "hp_text", "components": {
+      "Transform": { "x": 960.0, "y": 156.0 },
+      "TextMsdf": { "font": "../assets/fonts/silkscreen.msdf.json", "text": "HP 5", "size": 43.0, "color": [1.0, 0.48, 0.4, 1.0], "z_layer": 11.0, "align": "right" }
+    } },
+    { "id": 8, "name": "title_text", "components": {
+      "Transform": { "x": 540.0, "y": 290.0 },
+      "TextMsdf": { "font": "../assets/fonts/silkscreen.msdf.json", "text": "STAR SWEEPER", "size": 48.0, "color": [0.65, 0.96, 1.0, 0.85], "z_layer": 8.0, "align": "center" }
+    } },
+    { "id": 9, "name": "help_text", "components": {
+      "Transform": { "x": 540.0, "y": 2310.0 },
+      "TextMsdf": { "font": "../assets/fonts/silkscreen.msdf.json", "text": "DRAG TO STEER - TAP FOR PULSE", "size": 25.0, "color": [0.45, 0.7, 0.85, 0.9], "z_layer": 8.0, "align": "center" }
+    } },
+    { "id": 10, "name": "status_text", "components": {
+      "Transform": { "x": 540.0, "y": 1200.0 },
+      "TextMsdf": { "font": "../assets/fonts/silkscreen.msdf.json", "text": "READY", "size": 48.0, "color": [1.0, 0.75, 0.3, 1.0], "z_layer": 12.0, "max_width": 980.0, "align": "center" }
+    } },
+    { "id": 20, "name": "star_01", "components": { "Transform": { "x": 78.0, "y": 420.0 }, "ShapeSdf": { "shape": "circle", "size": [8.0, 8.0], "fill": [0.55, 0.8, 1.0, 0.7], "border_width": 0.0 } } },
+    { "id": 21, "name": "star_02", "components": { "Transform": { "x": 188.0, "y": 790.0 }, "ShapeSdf": { "shape": "circle", "size": [4.0, 4.0], "fill": [0.8, 0.9, 1.0, 0.65], "border_width": 0.0 } } },
+    { "id": 22, "name": "star_03", "components": { "Transform": { "x": 290.0, "y": 510.0 }, "ShapeSdf": { "shape": "circle", "size": [6.0, 6.0], "fill": [0.4, 0.65, 1.0, 0.75], "border_width": 0.0 } } },
+    { "id": 23, "name": "star_04", "components": { "Transform": { "x": 415.0, "y": 940.0 }, "ShapeSdf": { "shape": "circle", "size": [10.0, 10.0], "fill": [0.7, 0.85, 1.0, 0.7], "border_width": 0.0 } } },
+    { "id": 24, "name": "star_05", "components": { "Transform": { "x": 550.0, "y": 470.0 }, "ShapeSdf": { "shape": "circle", "size": [5.0, 5.0], "fill": [0.8, 0.9, 1.0, 0.55], "border_width": 0.0 } } },
+    { "id": 25, "name": "star_06", "components": { "Transform": { "x": 685.0, "y": 860.0 }, "ShapeSdf": { "shape": "circle", "size": [7.0, 7.0], "fill": [0.4, 0.75, 1.0, 0.75], "border_width": 0.0 } } },
+    { "id": 26, "name": "star_07", "components": { "Transform": { "x": 925.0, "y": 420.0 }, "ShapeSdf": { "shape": "circle", "size": [6.0, 6.0], "fill": [0.8, 0.9, 1.0, 0.65], "border_width": 0.0 } } },
+    { "id": 27, "name": "star_08", "components": { "Transform": { "x": 1010.0, "y": 1010.0 }, "ShapeSdf": { "shape": "circle", "size": [9.0, 9.0], "fill": [0.55, 0.8, 1.0, 0.65], "border_width": 0.0 } } },
+    { "id": 28, "name": "star_09", "components": { "Transform": { "x": 120.0, "y": 1230.0 }, "ShapeSdf": { "shape": "circle", "size": [5.0, 5.0], "fill": [0.6, 0.85, 1.0, 0.7], "border_width": 0.0 } } },
+    { "id": 29, "name": "star_10", "components": { "Transform": { "x": 260.0, "y": 1450.0 }, "ShapeSdf": { "shape": "circle", "size": [8.0, 8.0], "fill": [0.4, 0.65, 1.0, 0.6], "border_width": 0.0 } } },
+    { "id": 30, "name": "star_11", "components": { "Transform": { "x": 480.0, "y": 1290.0 }, "ShapeSdf": { "shape": "circle", "size": [4.0, 4.0], "fill": [0.9, 0.95, 1.0, 0.8], "border_width": 0.0 } } },
+    { "id": 31, "name": "star_12", "components": { "Transform": { "x": 620.0, "y": 1530.0 }, "ShapeSdf": { "shape": "circle", "size": [7.0, 7.0], "fill": [0.55, 0.8, 1.0, 0.7], "border_width": 0.0 } } },
+    { "id": 32, "name": "star_13", "components": { "Transform": { "x": 820.0, "y": 1310.0 }, "ShapeSdf": { "shape": "circle", "size": [5.0, 5.0], "fill": [0.7, 0.85, 1.0, 0.6], "border_width": 0.0 } } },
+    { "id": 33, "name": "star_14", "components": { "Transform": { "x": 980.0, "y": 1610.0 }, "ShapeSdf": { "shape": "circle", "size": [8.0, 8.0], "fill": [0.4, 0.75, 1.0, 0.75], "border_width": 0.0 } } },
+    { "id": 34, "name": "star_15", "components": { "Transform": { "x": 65.0, "y": 1800.0 }, "ShapeSdf": { "shape": "circle", "size": [6.0, 6.0], "fill": [0.8, 0.9, 1.0, 0.7], "border_width": 0.0 } } },
+    { "id": 35, "name": "star_16", "components": { "Transform": { "x": 330.0, "y": 1750.0 }, "ShapeSdf": { "shape": "circle", "size": [4.0, 4.0], "fill": [0.65, 0.8, 1.0, 0.65], "border_width": 0.0 } } },
+    { "id": 36, "name": "star_17", "components": { "Transform": { "x": 735.0, "y": 1870.0 }, "ShapeSdf": { "shape": "circle", "size": [8.0, 8.0], "fill": [0.5, 0.75, 1.0, 0.7], "border_width": 0.0 } } },
+    { "id": 37, "name": "star_18", "components": { "Transform": { "x": 930.0, "y": 2040.0 }, "ShapeSdf": { "shape": "circle", "size": [5.0, 5.0], "fill": [0.8, 0.9, 1.0, 0.55], "border_width": 0.0 } } },
+    { "id": 38, "name": "particle_01", "components": { "Transform": { "x": 180.0, "y": 1080.0, "rot": -0.4 }, "ShapeSdf": { "shape": "rounded_rect", "size": [4.0, 54.0], "corner_radius": 2.0, "fill": [0.15, 0.45, 0.8, 0.35], "border_width": 0.0 } } },
+    { "id": 39, "name": "particle_02", "components": { "Transform": { "x": 875.0, "y": 720.0, "rot": -0.4 }, "ShapeSdf": { "shape": "rounded_rect", "size": [4.0, 72.0], "corner_radius": 2.0, "fill": [0.15, 0.45, 0.8, 0.3], "border_width": 0.0 } } }
+  ]
+}

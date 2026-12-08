@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Overridden by the levelplayAppKey Gradle placeholder default. -->
+    <string name="levelplay_app_key">${levelplayAppKey}</string>
+</resources>

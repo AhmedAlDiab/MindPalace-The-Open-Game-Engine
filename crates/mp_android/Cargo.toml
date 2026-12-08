@@ -6,15 +6,29 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = []
+# Exactly one ad provider may be enabled; `mp build android` enforces this.
+admob = []
+levelplay = []
+play-billing = []
+play-games = []
+
 [dependencies]
 log.workspace = true
+mp_audio = { path = "../mp_audio" }
 mp_core = { path = "../mp_core" }
 mp_platform = { path = "../mp_platform" }
 mp_render = { path = "../mp_render" }
+mp_render_2d = { path = "../mp_render_2d" }
+mp_runtime = { path = "../mp_runtime" }
+serde_json.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity.workspace = true
 android_logger.workspace = true
+crossbeam-queue.workspace = true
+jni.workspace = true
 # `rwh_06` must be explicitly enabled: `android-activity` sets
 # `ndk.default-features = false`, which would otherwise strip the
 # `HasWindowHandle` impl that `wgpu` needs.

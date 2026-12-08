@@ -1,12 +1,21 @@
-//! Host-only helpers: PNG encoding and JSON Schema generation.
+//! Host-only helpers: PNG encoding, asset baking, asset validation and JSON
+//! Schema generation.
 //!
-//! Nothing here may be linked into an Android build. `schemars` and `png` are
-//! deliberately kept out of `mp_schema`/`mp_render` so the shipped `.so` stays
-//! small.
+//! Nothing here may be linked into an Android build. `schemars`, `png`,
+//! `image`, `fdsm` and the font parser are deliberately kept out of
+//! `mp_schema`/`mp_render_2d` so the shipped `.so` stays small.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
+
+pub mod assets;
+pub mod bake;
+
+pub use assets::validate_scene_assets;
+pub use bake::{
+    AtlasBakeOptions, BakeReport, FontBakeOptions, ascii_charset, bake_atlas, bake_font,
+};
 
 /// Encode tightly packed RGBA8 pixels as a PNG.
 pub fn write_png(

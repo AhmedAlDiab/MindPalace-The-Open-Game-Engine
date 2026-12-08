@@ -6,28 +6,13 @@
 
 use std::path::{Path, PathBuf};
 
-use mp_runtime::GameApp;
 use mp_schema::{
     Camera2D, Canvas, Components, EntityDef, SCENE_VERSION, SNAPSHOT_SCHEMA_URL, Scene, ShapeKind,
     ShapeSdf, Transform, validate_scene,
 };
-use serde::Deserialize;
 
 use crate::CliError;
-
-const DEFAULT_SCENE: &str = "scenes/main.scene.json";
-
-#[derive(Debug, Deserialize)]
-struct Manifest {
-    #[serde(default)]
-    project: Option<ManifestProject>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ManifestProject {
-    #[serde(default)]
-    main_scene: Option<String>,
-}
+use crate::manifest::{DEFAULT_SCENE, Manifest};
 
 /// Resolve a user-supplied path (project directory or scene file) to a scene
 /// file that exists.
@@ -59,7 +44,7 @@ pub fn resolve_scene(input: &Path) -> Result<PathBuf, CliError> {
         let manifest: Manifest = toml::from_str(&text).map_err(|error| {
             CliError::asset(format!("invalid {}: {error}", manifest_path.display()))
         })?;
-        if let Some(main_scene) = manifest.project.and_then(|project| project.main_scene) {
+        if let Some(main_scene) = manifest.project.main_scene {
             let candidate = input.join(main_scene);
             if candidate.is_file() {
                 return Ok(candidate);
@@ -122,9 +107,47 @@ pub fn load_scene(path: &Path) -> Result<Scene, CliError> {
     })
 }
 
-/// Build the runtime app, mapping build failures to validation errors.
-pub fn build_app(scene: Scene, seed: u64) -> Result<GameApp, CliError> {
-    GameApp::from_scene(scene, seed).map_err(|error| CliError::validation(error.to_string()))
+/// Write a starter project using the requested template.
+pub fn scaffold_with_template(
+    root: &Path,
+    name: &str,
+    template: Option<&str>,
+) -> Result<(), CliError> {
+    scaffold(root, name)?;
+    match template.unwrap_or("empty") {
+        "empty" => Ok(()),
+        "2d-arcade" => scaffold_compiled_arcade(root, name),
+        other => Err(CliError::asset(format!(
+            "unknown template `{other}`; expected `empty` or `2d-arcade`"
+        ))),
+    }
+}
+
+/// Locate a compiled game binary by walking up from a project/scene path.
+/// Returns `(project_root, cargo_package_name)` when `mp_runner` is present.
+pub fn compiled_runner(input: &Path) -> Option<(PathBuf, String)> {
+    let mut directory = if input.is_file() {
+        input.parent()?.to_path_buf()
+    } else {
+        input.to_path_buf()
+    };
+    loop {
+        let manifest = directory.join("Cargo.toml");
+        if let Ok(text) = std::fs::read_to_string(&manifest) {
+            if text.contains("mp_runner") {
+                let package = text.lines().find_map(|line| {
+                    let line = line.trim();
+                    line.strip_prefix("name")
+                        .and_then(|rest| rest.trim_start().strip_prefix('='))
+                        .map(|rest| rest.trim().trim_matches('"').to_owned())
+                })?;
+                return Some((directory, package));
+            }
+        }
+        if !directory.pop() {
+            return None;
+        }
+    }
 }
 
 /// Write a complete starter project into `root`.
@@ -144,7 +167,14 @@ pub fn scaffold(root: &Path, name: &str) -> Result<(), CliError> {
     std::fs::create_dir_all(root.join("scenes")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("schemas")).map_err(io_error)?;
 
-    let manifest = format!("[project]\nname = \"{name}\"\nmain_scene = \"{DEFAULT_SCENE}\"\n");
+    let manifest = format!(
+        "[project]\nname = \"{name}\"\nmain_scene = \"{DEFAULT_SCENE}\"\n\n\
+         [game]\nid = \"com.mindpalace.{package}\"\nversion = \"0.1.0\"\norientation = \"portrait\"\n\n\
+         [features]\nads = false\nad_provider = \"admob\"\nbilling = false\nplay_games = false\n\n\
+         [android]\nmin_sdk = 27\ntarget_sdk = 36\nversion_code = 1\nversion_name = \"0.1.0\"\n\n\
+         [sim]\ndefault_seed = 42\n",
+        package = name.to_ascii_lowercase().replace(' ', "-")
+    );
     std::fs::write(root.join("mindpalace.toml"), manifest).map_err(io_error)?;
 
     let scene = starter_scene(name);
@@ -157,6 +187,42 @@ pub fn scaffold(root: &Path, name: &str) -> Result<(), CliError> {
 
     std::fs::write(root.join("AGENTS.md"), agents_md(name)).map_err(io_error)?;
 
+    Ok(())
+}
+
+fn scaffold_compiled_arcade(root: &Path, name: &str) -> Result<(), CliError> {
+    let source = root.join("src");
+    std::fs::create_dir_all(&source).map_err(io_error)?;
+    let package = name.to_ascii_lowercase().replace(' ', "-");
+    let ident: String = name
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .collect();
+    let ident = if ident.is_empty() {
+        "Game".to_owned()
+    } else {
+        ident
+    };
+    let engine_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or_else(|| Path::new("."))
+        .join("crates")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let cargo = format!(
+        "[package]\nname = \"{package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nmp_runner = {{ path = \"{engine_root}/mp_runner\" }}\nmp_runtime = {{ path = \"{engine_root}/mp_runtime\" }}\n"
+    );
+    std::fs::write(root.join("Cargo.toml"), cargo).map_err(io_error)?;
+    let lib = format!(
+        "use mp_runtime::{{GameApp, GamePlugin}};\n\n#[derive(Default)]\npub struct {ident};\n\nimpl GamePlugin for {ident} {{\n    fn register(&self, _app: &mut GameApp) {{\n        // Register custom components and FixedStage systems here.\n    }}\n}}\n"
+    );
+    std::fs::write(source.join("lib.rs"), lib).map_err(io_error)?;
+    let crate_ident = package.replace('-', "_");
+    let main = format!(
+        "use {crate_ident}::{ident};\n\nfn main() -> std::process::ExitCode {{\n    mp_runner::host::run::<{ident}>()\n}}\n"
+    );
+    std::fs::write(source.join("main.rs"), main).map_err(io_error)?;
     Ok(())
 }
 
@@ -185,6 +251,7 @@ fn starter_scene(name: &str) -> Scene {
                 border: [0.93, 0.95, 1.0, 1.0],
                 border_width: 6.0,
             }),
+            ..Components::default()
         },
     };
 
@@ -206,6 +273,7 @@ fn starter_scene(name: &str) -> Scene {
                 border: [1.0, 1.0, 1.0, 1.0],
                 border_width: 0.0,
             }),
+            ..Components::default()
         },
     };
 
@@ -227,6 +295,7 @@ fn starter_scene(name: &str) -> Scene {
                 border: [1.0, 1.0, 1.0, 1.0],
                 border_width: 0.0,
             }),
+            ..Components::default()
         },
     };
 
@@ -241,6 +310,7 @@ fn starter_scene(name: &str) -> Scene {
             }),
             camera_2d: Some(Camera2D::centered_on(1080, 2400)),
             shape_sdf: None,
+            ..Components::default()
         },
     };
 

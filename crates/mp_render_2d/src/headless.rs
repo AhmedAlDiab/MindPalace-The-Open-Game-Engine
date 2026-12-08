@@ -1,21 +1,25 @@
-//! Offscreen renderer used by `mp snap` and screenshot tests.
+//! Offscreen 2D renderer used by `mp snap` and screenshot tests.
 //!
 //! No window or surface is created. The scene renders into an
 //! `Rgba8UnormSrgb` texture, which is copied into a padded readback buffer and
-//! returned as tightly packed RGBA8 bytes. PNG encoding lives in `mp_tools` so
-//! this crate stays platform-neutral.
+//! returned as tightly packed RGBA8 bytes. PNG encoding lives in `mp_tools`, so
+//! this crate stays platform-neutral and Android never links a PNG decoder.
 
 use mp_core::Color;
+use mp_render::{GpuContext, RenderError};
 
+use crate::batch::QuadBatch;
+use crate::pipeline::{CameraView, ViewportRect};
 use crate::quad::QuadInstance;
-use crate::sdf::{CameraView, DEFAULT_SDF_SHADER, SdfPipeline, ViewportRect};
-use crate::{GpuContext, RenderError};
+use crate::renderer::Renderer2D;
 
+/// Offscreen target plus a [`Renderer2D`].
 pub struct HeadlessRenderer {
     gpu: GpuContext,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    sdf: SdfPipeline,
+    renderer: Renderer2D,
+    batch: QuadBatch,
     width: u32,
     height: u32,
 }
@@ -27,38 +31,9 @@ impl HeadlessRenderer {
 
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let gpu = GpuContext::request(&instance, None)?;
 
-        let adapter =
-            match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                force_fallback_adapter: false,
-                compatible_surface: None,
-                apply_limit_buckets: false,
-            })) {
-                Ok(adapter) => adapter,
-                Err(first) => {
-                    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                        power_preference: wgpu::PowerPreference::LowPower,
-                        force_fallback_adapter: true,
-                        compatible_surface: None,
-                        apply_limit_buckets: false,
-                    }))
-                    .map_err(|second| {
-                        RenderError::AdapterRequest(format!("{first:?}; fallback: {second:?}"))
-                    })?
-                }
-            };
-
-        let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("mp-headless"),
-            required_features: wgpu::Features::empty(),
-            required_limits: limits,
-            ..Default::default()
-        }))
-        .map_err(|error| RenderError::DeviceRequest(format!("{error:?}")))?;
-
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("mp-headless-target"),
             size: wgpu::Extent3d {
                 width,
@@ -76,30 +51,24 @@ impl HeadlessRenderer {
             texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let sdf = SdfPipeline::new(
-            &device,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            DEFAULT_SDF_SHADER,
-        )
-        .map_err(RenderError::Shader)?;
+        let renderer =
+            Renderer2D::new(&gpu.device, &gpu.queue, wgpu::TextureFormat::Rgba8UnormSrgb)
+                .map_err(RenderError::Shader)?;
 
         log::info!(
-            "headless renderer: {} ({:?}) {}x{}",
-            adapter.get_info().name,
-            adapter.get_info().backend,
+            "headless 2d renderer: {} ({:?}) {}x{}",
+            gpu.adapter.get_info().name,
+            gpu.adapter.get_info().backend,
             width,
             height
         );
 
         Ok(Self {
-            gpu: GpuContext {
-                adapter,
-                device,
-                queue,
-            },
+            gpu,
             texture,
             view,
-            sdf,
+            renderer,
+            batch: QuadBatch::new(),
             width,
             height,
         })
@@ -107,6 +76,20 @@ impl HeadlessRenderer {
 
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    /// Device/queue access for baked texture upload during renderer setup or
+    /// hot reload. Simulation code never needs this.
+    pub fn gpu(&self) -> &GpuContext {
+        &self.gpu
+    }
+
+    pub fn renderer(&self) -> &Renderer2D {
+        &self.renderer
+    }
+
+    pub fn renderer_mut(&mut self) -> &mut Renderer2D {
+        &mut self.renderer
     }
 
     /// Render one frame. `clear` is linear RGBA.
@@ -118,6 +101,9 @@ impl HeadlessRenderer {
         camera: CameraView,
         viewport: Option<ViewportRect>,
     ) {
+        self.batch.clear();
+        self.batch.extend(instances.iter().copied());
+
         let mut encoder = self
             .gpu
             .device
@@ -149,15 +135,15 @@ impl HeadlessRenderer {
             });
         }
 
-        self.sdf.render(
+        self.renderer.render(
             &self.gpu.device,
             &self.gpu.queue,
             &mut encoder,
             &self.view,
-            instances,
             canvas,
             camera,
             viewport,
+            &mut self.batch,
         );
 
         self.gpu.queue.submit(Some(encoder.finish()));
@@ -166,6 +152,65 @@ impl HeadlessRenderer {
         }
     }
 
+    /// Register a texture view with the owned 2D renderer (slot 0 is white).
+    pub fn register_texture(&mut self, view: &wgpu::TextureView) -> u32 {
+        self.renderer.register_texture(&self.gpu.device, view)
+    }
+
+    /// Clear the target once, let `record` add passes into the same encoder
+    /// (e.g. a 3D depth pass with `LoadOp::Load` colour, then the 2D
+    /// `LoadOp::Load` HUD), then submit.
+    pub fn render_with<F>(&mut self, clear: Color, record: F)
+    where
+        F: FnOnce(
+            &GpuContext,
+            &mut wgpu::CommandEncoder,
+            &wgpu::TextureView,
+            &mut Renderer2D,
+            &mut QuadBatch,
+        ),
+    {
+        let mut encoder = self
+            .gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("mp-headless-encoder"),
+            });
+        {
+            let _clear_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mp-headless-clear"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: f64::from(clear.r),
+                            g: f64::from(clear.g),
+                            b: f64::from(clear.b),
+                            a: f64::from(clear.a),
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+        }
+        record(
+            &self.gpu,
+            &mut encoder,
+            &self.view,
+            &mut self.renderer,
+            &mut self.batch,
+        );
+        self.gpu.queue.submit(Some(encoder.finish()));
+        if let Err(error) = self.gpu.device.poll(wgpu::PollType::Poll) {
+            log::warn!("headless poll failed: {error}");
+        }
+    }
     /// Copy the last rendered frame into tightly packed RGBA8 bytes.
     pub fn read_rgba(&self) -> Result<Vec<u8>, RenderError> {
         let unpadded_bytes_per_row = self.width * 4;
@@ -232,20 +277,7 @@ impl HeadlessRenderer {
 
     /// Change the WGSL source, keeping the old pipeline if validation fails.
     pub fn set_sdf_shader(&mut self, source: &str) -> bool {
-        match SdfPipeline::new(
-            &self.gpu.device,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            source,
-        ) {
-            Ok(pipeline) => {
-                self.sdf = pipeline;
-                true
-            }
-            Err(error) => {
-                log::error!("shader reload rejected: {error}");
-                false
-            }
-        }
+        self.renderer.set_shader(&self.gpu.device, source)
     }
 
     pub fn adapter_info(&self) -> wgpu::AdapterInfo {

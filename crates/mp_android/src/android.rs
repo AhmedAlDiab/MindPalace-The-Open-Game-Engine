@@ -1,10 +1,17 @@
 //! The `GameActivity` event pump.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use android_activity::{AndroidApp, MainEvent, PollEvent, WindowManagerFlags};
+use android_activity::input::{InputEvent, MotionAction};
+use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent, WindowManagerFlags};
 use mp_platform::lifecycle::ContentRect;
-use mp_platform::{LifecycleEvent, PlatformServices, SafeAreaInsets, UiCommand, UiDispatcher};
+use mp_platform::{
+    BillingProductType, HapticKind, HapticService, LifecycleEvent, MessageId, PlatformEvent,
+    PlatformServices, SafeAreaInsets, StorageService, UiCommand, UiDispatcher,
+};
+use mp_render_2d::fit_viewport;
+use mp_runtime::{TouchEvent, TouchPhase};
 use ndk::native_window::NativeWindow;
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
@@ -12,7 +19,8 @@ use raw_window_handle::{
 
 use mp_render::{FrameStatus, RenderManager};
 
-use crate::Game;
+use crate::game::simulation_active;
+use crate::{Game, services};
 
 /// `ANativeWindow` + the zero-sized Android display handle.
 ///
@@ -48,31 +56,45 @@ const POLL_TIMEOUT: Duration = Duration::from_millis(16);
 /// first frame cannot produce a giant simulation step.
 const MAX_DELTA_SECONDS: f32 = 0.1;
 
-/// Drive `game` until the activity is destroyed.
-pub fn run<G>(app: AndroidApp, mut game: G)
-where
-    G: Game + 'static,
-{
+/// Install the `log` backend exactly once.
+///
+/// `android_main` calls this before constructing the game so asset/audio startup
+/// messages are not dropped, and [`run`] calls it again defensively. The second
+/// call is a no-op.
+pub fn init_logging() {
     android_logger::init_once(
         android_logger::Config::default()
             .with_tag("MindPalace")
             .with_max_level(log::LevelFilter::Info),
     );
+}
+
+/// Drive `game` until the activity is destroyed.
+pub fn run<G>(app: AndroidApp, mut game: G)
+where
+    G: Game + 'static,
+{
+    init_logging();
 
     log::info!("android_main entered (GameActivity backend)");
 
     let mut renderer = RenderManager::new();
     let platform = AndroidPlatform::new(app.clone());
-    let mut paused = true;
+    crate::jni::attach_game_thread();
+    let mut activity_paused = true;
+    let mut window_focused = true;
     let mut destroyed = false;
     let mut last_frame = Instant::now();
+    // Reused across frames so the lifecycle pump never allocates per poll.
+    let mut events: Vec<LifecycleEvent> = Vec::with_capacity(8);
 
     loop {
         let mut init_window = false;
         let mut terminate_window = false;
         let mut resize_pending = false;
         let mut insets_pending = false;
-        let mut events: Vec<LifecycleEvent> = Vec::new();
+        let mut input_available = false;
+        events.clear();
 
         app.poll_events(Some(POLL_TIMEOUT), |event| match event {
             PollEvent::Wake | PollEvent::Timeout => {}
@@ -82,32 +104,48 @@ where
                 MainEvent::WindowResized { .. } => resize_pending = true,
                 MainEvent::RedrawNeeded { .. } => {}
                 MainEvent::ContentRectChanged { .. } => insets_pending = true,
-                MainEvent::GainedFocus => events.push(LifecycleEvent::FocusGained),
-                MainEvent::LostFocus => events.push(LifecycleEvent::FocusLost),
+                MainEvent::GainedFocus => {
+                    window_focused = true;
+                    events.push(LifecycleEvent::FocusGained);
+                }
+                MainEvent::LostFocus => {
+                    window_focused = false;
+                    events.push(LifecycleEvent::FocusLost);
+                }
                 MainEvent::ConfigChanged { .. } => events.push(LifecycleEvent::ConfigChanged),
                 MainEvent::LowMemory => events.push(LifecycleEvent::LowMemory),
                 MainEvent::Start => events.push(LifecycleEvent::Start),
                 MainEvent::Resume { .. } => {
-                    paused = false;
+                    activity_paused = false;
                     last_frame = Instant::now();
                     events.push(LifecycleEvent::Resume);
                 }
                 MainEvent::Pause => {
-                    paused = true;
+                    activity_paused = true;
                     events.push(LifecycleEvent::Pause);
                 }
-                MainEvent::Stop => events.push(LifecycleEvent::Stop),
+                MainEvent::Stop => {
+                    activity_paused = true;
+                    events.push(LifecycleEvent::Stop);
+                }
                 MainEvent::Destroy => {
                     destroyed = true;
                     events.push(LifecycleEvent::Destroy);
                 }
                 MainEvent::InsetsChanged { .. } => insets_pending = true,
+                MainEvent::InputAvailable => input_available = true,
                 _ => {}
             },
             _ => {}
         });
 
         if destroyed {
+            // The loop exits before lifecycle events are dispatched below.
+            if let Some(audio) = game.audio_mut() {
+                if let Err(error) = audio.pause() {
+                    log::warn!("audio pause on destroy failed: {error}");
+                }
+            }
             break;
         }
 
@@ -156,14 +194,86 @@ where
             ));
         }
 
-        for event in events {
+        for event in events.iter().copied() {
             if matches!(event, LifecycleEvent::Resume) {
                 platform.set_keep_screen_on(true);
             }
             game.on_lifecycle(event);
         }
 
-        if !paused && renderer.has_surface() {
+        if input_available {
+            let canvas = game.canvas_size();
+            let surface_size = app
+                .native_window()
+                .map(|window| (window.width().max(1) as u32, window.height().max(1) as u32));
+            if let Ok(mut iter) = app.input_events_iter() {
+                while iter.next(|event| {
+                    if let InputEvent::MotionEvent(motion) = event {
+                        let action = motion.action();
+                        let phase = match action {
+                            MotionAction::Down | MotionAction::PointerDown => TouchPhase::Down,
+                            MotionAction::Move => TouchPhase::Move,
+                            MotionAction::Up | MotionAction::PointerUp => TouchPhase::Up,
+                            MotionAction::Cancel => TouchPhase::Cancel,
+                            // Hover samples have no pressed pointer; forwarding
+                            // them as `Move` would start a drag on some devices.
+                            MotionAction::HoverMove => return InputStatus::Unhandled,
+                            _ => return InputStatus::Unhandled,
+                        };
+                        // `Down`/`Up` name only the pointer that changed. Android
+                        // also lists every other active pointer in the event, so
+                        // iterating all of them would emit duplicate `Down`s and
+                        // clear the wrong drag on a second-finger lift.
+                        let changed = motion.pointer_index();
+                        let all_pointers =
+                            matches!(action, MotionAction::Move | MotionAction::Cancel);
+                        for pointer in motion.pointers() {
+                            if !all_pointers && pointer.pointer_index() != changed {
+                                continue;
+                            }
+                            let (mut x, mut y) = (pointer.x(), pointer.y());
+                            if let (Some((canvas_w, canvas_h)), Some((width, height))) =
+                                (canvas, surface_size)
+                            {
+                                let viewport = fit_viewport(
+                                    width,
+                                    height,
+                                    canvas_w as f32 / canvas_h.max(1) as f32,
+                                );
+                                x = (x - viewport.x) / viewport.width.max(1.0) * canvas_w as f32;
+                                y = (y - viewport.y) / viewport.height.max(1.0) * canvas_h as f32;
+                            }
+                            game.push_touch_event(TouchEvent {
+                                pointer_id: pointer.pointer_id().max(0) as u32,
+                                x,
+                                y,
+                                phase,
+                            });
+                        }
+                        InputStatus::Handled
+                    } else {
+                        InputStatus::Unhandled
+                    }
+                }) {}
+            } else {
+                log::warn!("failed to acquire Android input event iterator");
+            }
+        }
+
+        // Drain JVM-delivered events on the game thread at tick start. The
+        // queue is fixed-capacity and lock-free; there is no polling loop.
+        while let Some(event) = platform.poll_event() {
+            game.on_platform_event(event);
+        }
+
+        // Audio follows the *combined* state: activity resumed, window focused
+        // (the shade steals focus via LostFocus), surface present, and the game
+        // still holding Android audio focus. Resume/GainedFocus never unmute
+        // over YouTube; they only re-enable output when the game may resume.
+        let active = simulation_active(activity_paused, window_focused, renderer.has_surface());
+        sync_audio(&mut game, active);
+
+        if active {
             let now = Instant::now();
             let delta = now
                 .duration_since(last_frame)
@@ -172,9 +282,12 @@ where
             last_frame = now;
 
             game.update(delta);
-            game.render(&mut renderer);
+            let status = match game.present(&mut renderer) {
+                Some(status) => status,
+                None => renderer.render_frame(),
+            };
 
-            match renderer.render_frame() {
+            match status {
                 FrameStatus::Presented
                 | FrameStatus::Skipped
                 | FrameStatus::Reconfigured
@@ -204,6 +317,30 @@ where
     log::info!("android_main exiting");
 }
 
+/// Reconcile AAudio with the combined lifecycle/window-focus/audio-focus state.
+///
+/// AAudio error callbacks only set flags, so a disconnected stream is reopened
+/// here on the game/control thread. Output resumes only when the game is active
+/// *and* [`Game::can_resume_audio`] is true; otherwise a running stream is
+/// paused immediately (notification shade, background, or audio-focus loss).
+fn sync_audio<G: Game>(game: &mut G, active: bool) {
+    let can_resume = game.can_resume_audio();
+    let Some(audio) = game.audio_mut() else {
+        return;
+    };
+    if active && can_resume {
+        if audio.is_disconnected() || !audio.is_running() {
+            if let Err(error) = audio.resume() {
+                log::warn!("audio resume failed: {error}");
+            }
+        }
+    } else if audio.is_running() {
+        if let Err(error) = audio.pause() {
+            log::warn!("audio pause failed: {error}");
+        }
+    }
+}
+
 /// Android implementation of the platform seam.
 ///
 /// Guard rail: `dispatch` never touches an Android SDK object on the game
@@ -224,15 +361,220 @@ impl AndroidPlatform {
     }
 }
 
+impl AndroidPlatform {
+    fn dispatch_wire(&self, id: MessageId, payload: &[u8]) {
+        crate::jni::dispatch(id, payload);
+    }
+
+    fn dispatch_ad(&self, id: MessageId, payload: &[u8]) {
+        #[cfg(any(feature = "admob", feature = "levelplay"))]
+        {
+            self.dispatch_wire(id, payload);
+        }
+        #[cfg(not(any(feature = "admob", feature = "levelplay")))]
+        {
+            let _ = payload;
+            log::warn!("[ui-thread] {:?} dropped: no ad feature compiled in", id);
+        }
+    }
+
+    fn dispatch_billing(&self, id: MessageId, payload: &[u8]) {
+        #[cfg(feature = "play-billing")]
+        {
+            self.dispatch_wire(id, payload);
+        }
+        #[cfg(not(feature = "play-billing"))]
+        {
+            let _ = payload;
+            log::warn!("[ui-thread] {:?} dropped: billing-googleplay disabled", id);
+        }
+    }
+
+    fn dispatch_games(&self, id: MessageId, payload: &[u8]) {
+        #[cfg(feature = "play-games")]
+        {
+            self.dispatch_wire(id, payload);
+        }
+        #[cfg(not(feature = "play-games"))]
+        {
+            let _ = payload;
+            log::warn!("[ui-thread] {:?} dropped: play-games disabled", id);
+        }
+    }
+
+    fn dispatch_feature(&self, command: UiCommand) {
+        match command {
+            UiCommand::ShowInterstitialAd { placement } => self.dispatch_ad(
+                MessageId::AD_SHOW_INTERSTITIAL,
+                &services::ad_placement_payload(&placement),
+            ),
+            UiCommand::ShowRewardedAd { placement } => self.dispatch_ad(
+                MessageId::AD_SHOW_REWARDED,
+                &services::ad_placement_payload(&placement),
+            ),
+            UiCommand::Purchase { sku } => self.dispatch_billing(
+                MessageId::BILLING_PURCHASE,
+                &services::billing_purchase_payload(BillingProductType::InApp, &sku),
+            ),
+            UiCommand::RestorePurchases => self.dispatch_billing(
+                MessageId::BILLING_RESTORE,
+                &services::billing_restore_payload(),
+            ),
+            UiCommand::SignInPlayGames => self.dispatch_games(MessageId::GPGS_SIGN_IN, b"{}"),
+            UiCommand::ShowLeaderboard { board_id } => self.dispatch_games(
+                MessageId::GPGS_SHOW_LEADERBOARD,
+                &services::gpgs_leaderboard_payload(Some(&board_id)),
+            ),
+            UiCommand::SubmitScore { board_id, score } => self.dispatch_games(
+                MessageId::GPGS_SUBMIT_SCORE,
+                &services::gpgs_score_payload(&board_id, score),
+            ),
+            other => log::info!("[ui-thread] {other}"),
+        }
+    }
+}
+
 impl UiDispatcher for AndroidPlatform {
     fn dispatch(&self, command: UiCommand) {
-        let app = self.app.clone();
-        self.app.run_on_java_main_thread(Box::new(move || {
-            // M1 installs the JNI bridge here (Ads / Billing / GPGS). M0 only
-            // proves the hop onto the Java main thread.
-            log::info!("[ui-thread] {command}");
-            let _ = &app;
-        }));
+        // The JNI hop itself never touches an Android SDK object on the game
+        // thread. Java `EngineShim.dispatch` posts SDK work with
+        // `activity.runOnUiThread { ... }`.
+        match command {
+            UiCommand::OpenUrl { url } => {
+                self.dispatch_wire(MessageId::OPEN_URL, &services::string_payload(&url))
+            }
+            UiCommand::Toast { message } => {
+                self.dispatch_wire(MessageId::TOAST, &services::string_payload(&message))
+            }
+            other => self.dispatch_feature(other),
+        }
+    }
+}
+
+impl HapticService for AndroidPlatform {
+    fn play(&self, kind: HapticKind) {
+        self.dispatch_wire(MessageId::HAPTIC, &services::haptic_payload(kind));
+    }
+}
+
+impl StorageService for AndroidPlatform {
+    fn internal_data_dir(&self) -> Option<PathBuf> {
+        self.app.internal_data_path()
+    }
+}
+
+#[cfg(any(feature = "admob", feature = "levelplay"))]
+impl mp_platform::AdService for AndroidPlatform {
+    fn load_interstitial(&self, placement: &str) {
+        self.dispatch_ad(
+            MessageId::AD_LOAD_INTERSTITIAL,
+            &services::ad_placement_payload(placement),
+        );
+    }
+
+    fn show_interstitial(&self, placement: &str) {
+        self.dispatch_ad(
+            MessageId::AD_SHOW_INTERSTITIAL,
+            &services::ad_placement_payload(placement),
+        );
+    }
+
+    fn load_rewarded(&self, placement: &str) {
+        self.dispatch_ad(
+            MessageId::AD_LOAD_REWARDED,
+            &services::ad_placement_payload(placement),
+        );
+    }
+
+    fn show_rewarded(&self, placement: &str) {
+        self.dispatch_ad(
+            MessageId::AD_SHOW_REWARDED,
+            &services::ad_placement_payload(placement),
+        );
+    }
+}
+
+#[cfg(feature = "play-billing")]
+impl mp_platform::BillingService for AndroidPlatform {
+    fn query_products(&self, product_type: BillingProductType, product_ids: &[&str]) {
+        self.dispatch_billing(
+            MessageId::BILLING_QUERY_PRODUCTS,
+            &services::billing_query_payload(product_type, product_ids),
+        );
+    }
+
+    fn purchase(&self, product_type: BillingProductType, product_id: &str) {
+        self.dispatch_billing(
+            MessageId::BILLING_PURCHASE,
+            &services::billing_purchase_payload(product_type, product_id),
+        );
+    }
+
+    fn restore(&self) {
+        self.dispatch_billing(
+            MessageId::BILLING_RESTORE,
+            &services::billing_restore_payload(),
+        );
+    }
+
+    fn acknowledge_purchase(&self, token: &str) {
+        self.dispatch_billing(
+            MessageId::BILLING_ACKNOWLEDGE,
+            &services::billing_token_payload(token),
+        );
+    }
+
+    fn consume_purchase(&self, token: &str) {
+        self.dispatch_billing(
+            MessageId::BILLING_CONSUME,
+            &services::billing_token_payload(token),
+        );
+    }
+}
+
+#[cfg(feature = "play-games")]
+impl mp_platform::GameServices for AndroidPlatform {
+    fn request_sign_in(&self) {
+        self.dispatch_games(MessageId::GPGS_SIGN_IN, b"{}");
+    }
+
+    fn unlock_achievement(&self, id: &str) {
+        self.dispatch_games(
+            MessageId::GPGS_UNLOCK_ACHIEVEMENT,
+            &services::gpgs_achievement_payload(id, None),
+        );
+    }
+
+    fn increment_achievement(&self, id: &str, steps: u32) {
+        self.dispatch_games(
+            MessageId::GPGS_INCREMENT_ACHIEVEMENT,
+            &services::gpgs_achievement_payload(id, Some(steps)),
+        );
+    }
+
+    fn show_achievements_ui(&self) {
+        self.dispatch_games(MessageId::GPGS_SHOW_ACHIEVEMENTS, b"{}");
+    }
+
+    fn submit_score(&self, leaderboard_id: &str, score: i64) {
+        self.dispatch_games(
+            MessageId::GPGS_SUBMIT_SCORE,
+            &services::gpgs_score_payload(leaderboard_id, score),
+        );
+    }
+
+    fn show_leaderboard_ui(&self, leaderboard_id: Option<&str>) {
+        self.dispatch_games(
+            MessageId::GPGS_SHOW_LEADERBOARD,
+            &services::gpgs_leaderboard_payload(leaderboard_id),
+        );
+    }
+
+    fn submit_event(&self, event_id: &str, amount: u64) {
+        self.dispatch_games(
+            MessageId::GPGS_SUBMIT_EVENT,
+            &services::gpgs_event_payload(event_id, amount),
+        );
     }
 }
 
@@ -252,5 +594,32 @@ impl PlatformServices for AndroidPlatform {
         } else {
             self.app.set_window_flags(WindowManagerFlags::empty(), flag);
         }
+    }
+
+    fn haptics(&self) -> &dyn HapticService {
+        self
+    }
+
+    fn storage(&self) -> &dyn StorageService {
+        self
+    }
+
+    #[cfg(any(feature = "admob", feature = "levelplay"))]
+    fn ads(&self) -> Option<&dyn mp_platform::AdService> {
+        Some(self)
+    }
+
+    #[cfg(feature = "play-billing")]
+    fn billing(&self) -> Option<&dyn mp_platform::BillingService> {
+        Some(self)
+    }
+
+    #[cfg(feature = "play-games")]
+    fn game_services(&self) -> Option<&dyn mp_platform::GameServices> {
+        Some(self)
+    }
+
+    fn poll_event(&self) -> Option<PlatformEvent> {
+        crate::jni::poll_event()
     }
 }

@@ -1,0 +1,16 @@
+package com.mindpalace.m2;
+
+/**
+ * Advertisement adapter contract. Implemented only by feature source sets
+ * (`AdMobAdapter` or `LevelPlayAdapter`); the base build has no
+ * implementation and {@link EngineShim} never references an SDK class.
+ */
+public interface AdBridge {
+    void loadInterstitial(String placement);
+
+    void showInterstitial(String placement);
+
+    void loadRewarded(String placement);
+
+    void showRewarded(String placement);
+}

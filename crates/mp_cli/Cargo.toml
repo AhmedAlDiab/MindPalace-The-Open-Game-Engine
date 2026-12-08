@@ -14,7 +14,9 @@ path = "src/main.rs"
 clap.workspace = true
 mp_core = { path = "../mp_core" }
 mp_desktop = { path = "../mp_desktop" }
+mp_platform = { path = "../mp_platform" }
 mp_render = { path = "../mp_render" }
+mp_render_2d = { path = "../mp_render_2d" }
 mp_runtime = { path = "../mp_runtime" }
 mp_schema = { path = "../mp_schema" }
 mp_tools = { path = "../mp_tools" }

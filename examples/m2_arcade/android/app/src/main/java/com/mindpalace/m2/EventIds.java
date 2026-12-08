@@ -1,0 +1,50 @@
+package com.mindpalace.m2;
+
+/**
+ * JNI message IDs shared with the Rust side (`mp_platform::MessageId`) and
+ * locked to the ranges in the engine design notes §D.3. The numeric values are
+ * the wire contract: never renumber them.
+ */
+public final class EventIds {
+    private EventIds() {}
+
+    // Core: 0x0001-0x000F
+    public static final int HAPTIC = 0x0001;
+    public static final int AUDIO_FOCUS = 0x0002;
+    public static final int INSETS = 0x0003;
+    public static final int OPEN_URL = 0x0004;
+    public static final int TOAST = 0x0005;
+
+    // Ads: 0x0010-0x001F
+    public static final int AD_LOAD_INTERSTITIAL = 0x0010;
+    public static final int AD_SHOW_INTERSTITIAL = 0x0011;
+    public static final int AD_SHOW_REWARDED = 0x0012;
+    public static final int AD_LOAD_REWARDED = 0x0013;
+    public static final int AD_EVENT = 0x001F;
+
+    // Billing: 0x0020-0x002F
+    public static final int BILLING_QUERY_PRODUCTS = 0x0020;
+    public static final int BILLING_PURCHASE = 0x0021;
+    public static final int BILLING_RESTORE = 0x0022;
+    public static final int BILLING_ACKNOWLEDGE = 0x0023;
+    public static final int BILLING_CONSUME = 0x0024;
+    public static final int BILLING_RESULT = 0x002F;
+
+    // Play Games Services v2: 0x0030-0x003F
+    public static final int GPGS_SIGN_IN = 0x0030;
+    public static final int GPGS_AUTH_RESULT = 0x0031;
+    public static final int GPGS_UNLOCK_ACHIEVEMENT = 0x0032;
+    public static final int GPGS_INCREMENT_ACHIEVEMENT = 0x0033;
+    public static final int GPGS_SHOW_ACHIEVEMENTS = 0x0034;
+    public static final int GPGS_SUBMIT_SCORE = 0x0035;
+    public static final int GPGS_SHOW_LEADERBOARD = 0x0036;
+    public static final int GPGS_SUBMIT_EVENT = 0x0037;
+    public static final int GPGS_OP_RESULT = 0x003F;
+
+    // AudioFocus payload codes (one byte), mirroring mp_platform::AudioFocus.
+    public static final int FOCUS_GAIN = 0;
+    public static final int FOCUS_LOSS = 1;
+    public static final int FOCUS_LOSS_TRANSIENT = 2;
+    public static final int FOCUS_LOSS_TRANSIENT_CAN_DUCK = 3;
+    public static final int FOCUS_LOSS_PERMANENT = 4;
+}

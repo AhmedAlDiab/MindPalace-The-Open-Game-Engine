@@ -1,0 +1,68 @@
+# Contributing
+
+MindPalace is Android-first with hard, machine-checked invariants. Please run
+the verification commands below before opening a PR; CI/agent pipelines run
+the same ones.
+
+## Hard invariants
+
+1. **Zero host bloat on Android.**
+   `cargo tree -p m2_arcade --target aarch64-linux-android` (and likewise for
+   `m4_hybrid_3d`) must never pull `fdsm`, `image`, `cpal`, `schemars`,
+   `winit`, `clap`, `png`, `notify`, or `mp_tools`. Host-only code stays behind
+   `[target.'cfg(not(target_os = "android"))'.dependencies]`.
+2. **Zero hot-loop heap allocations.** The fixed simulation tick, warmed
+   `QuadBatch::build`/`draw_ranges`, `GameApp::quads_into`, touch ingestion, the
+   audio mixer/AAudio callback and the 3D uniform path must allocate **0 heap
+   bytes**, proven by the 5 `#[global_allocator]` integration suites.
+3. **Packaging ceiling.** Base `arm64-v8a` release APK strictly
+   `< 5,000,000 B` (< 5.0 MiB), `4/4` ELF `LOAD` segments at `0x4000`
+   (16 KB), `zipalign -c -P 16 4` clean, `cdylib`-only Android library with
+   `android_main` / `GameActivity_onCreate` / JNI entry symbols exported
+   (`GLOBAL DEFAULT`).
+4. **Determinism.** Fixed `1/60 s` step, Xoshiro256++ RNG, ascending
+   `StableId` iteration; the canonical hashes must not move:
+   Star Sweeper 600/42/test-input = `1781c3e031c5840f`, fresh 2d-arcade
+   scaffold 600/42 = `04f1d8d81584f121`.
+5. **Lifecycle safety.** `GpuContext` retained across surface
+   terminate/init; audio callbacks set atomics only and never close the
+   AAudio stream from inside a callback.
+
+## Local verification
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+# The five zero-allocation suites:
+cargo test -p mp_render_3d --test zero_allocation
+cargo test -p mp_audio -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
+
+# Determinism:
+cargo run -p mp_cli -- sim --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect 1781c3e031c5840f --json examples/m2_arcade
+
+# Android packaging gates (after `mp build android --release --apk <example>`):
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-16kb.ps1 -Example m2_arcade
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-16kb.ps1 -Example m4_hybrid_3d
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-feature-gating.ps1 -Apk examples/m2_arcade/android/app/build/outputs/apk/release/app-arm64-v8a-release.apk -Expect none
+
+# Android tree bloat check:
+cargo tree -p m4_hybrid_3d --target aarch64-linux-android
+```
+
+## Style
+
+- Rust 2024 edition; `cargo fmt` clean; no clippy warnings (`-D warnings`).
+- Public API additions are additive; keep `mp_render_2d`'s surface backward
+  compatible (M4's pipeline work is the model: additive trait + adapter).
+- Scenes are strict JSON (`deny_unknown_fields`); bump `SCENE_VERSION` and the
+  schema only with a migration note in `CHANGELOG.md`.
+- Keep the public docs (`README.md`, `docs/`, `CHANGELOG.md`,
+  `CONTRIBUTING.md`) free of internal planning references and local absolute
+  paths — the public-mirror scanner enforces this.
+
+## License
+
+By contributing you agree that your contributions are dual-licensed under the
+[MIT License](LICENSE-MIT) and the [Apache License 2.0](LICENSE-APACHE).

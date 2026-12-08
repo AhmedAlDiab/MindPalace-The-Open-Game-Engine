@@ -1,0 +1,382 @@
+//! Allocation-free, fixed-capacity stereo clip mixing.
+
+use crate::{CHANNELS, ClipBank, ClipId, DEFAULT_SAMPLE_RATE, StereoFrame};
+use std::sync::Arc;
+
+/// The maximum number of simultaneously sounding clips.
+pub const MAX_VOICES: usize = 32;
+/// The duration of gain transitions used to avoid discontinuities.
+pub const GAIN_RAMP_FRAMES: usize = 64;
+
+#[derive(Clone, Copy, Debug)]
+struct Voice {
+    clip: ClipId,
+    position: f64,
+    step: f64,
+    current_gain: f32,
+    target_gain: f32,
+    gain_step: f32,
+    looping: bool,
+    active: bool,
+}
+
+impl Default for Voice {
+    fn default() -> Self {
+        Self {
+            clip: ClipId(0),
+            position: 0.0,
+            step: 1.0,
+            current_gain: 0.0,
+            target_gain: 0.0,
+            gain_step: 0.0,
+            looping: false,
+            active: false,
+        }
+    }
+}
+
+impl Voice {
+    fn start(&mut self, clip: ClipId, output_rate: u32, gain: f32, looping: bool) {
+        self.clip = clip;
+        self.position = 0.0;
+        self.step = f64::from(DEFAULT_SAMPLE_RATE) / f64::from(output_rate);
+        self.current_gain = 0.0;
+        self.target_gain = gain.clamp(0.0, 1.0);
+        self.gain_step = self.target_gain / GAIN_RAMP_FRAMES as f32;
+        self.looping = looping;
+        self.active = true;
+    }
+
+    fn set_gain(&mut self, gain: f32) {
+        self.target_gain = gain.clamp(0.0, 1.0);
+        self.gain_step = (self.target_gain - self.current_gain) / GAIN_RAMP_FRAMES as f32;
+        if self.current_gain == 0.0 && self.target_gain == 0.0 {
+            // A voice stopped before its attack produced sound is already
+            // silent and needs no artificial 64-frame lifetime.
+            self.active = false;
+        }
+    }
+
+    fn next(&mut self, bank: &ClipBank) -> StereoFrame {
+        if !self.active {
+            return StereoFrame::SILENCE;
+        }
+        let Some(clip) = bank.get(self.clip) else {
+            self.active = false;
+            return StereoFrame::SILENCE;
+        };
+        let samples = clip.samples();
+        let frames = clip.frames();
+        let index = self.position as usize;
+        if index >= frames {
+            self.active = false;
+            return StereoFrame::SILENCE;
+        }
+
+        let fraction = (self.position - index as f64) as f32;
+        let next = if self.looping {
+            (index + 1) % frames
+        } else {
+            (index + 1).min(frames - 1)
+        };
+        let offset = index * CHANNELS;
+        let next_offset = next * CHANNELS;
+        let left = samples[offset] + (samples[next_offset] - samples[offset]) * fraction;
+        let right =
+            samples[offset + 1] + (samples[next_offset + 1] - samples[offset + 1]) * fraction;
+
+        self.position += self.step;
+        if self.position >= frames as f64 {
+            if self.looping {
+                self.position %= frames as f64;
+            } else {
+                self.active = false;
+            }
+        }
+
+        let gain = self.current_gain;
+        if (self.current_gain - self.target_gain).abs() > f32::EPSILON {
+            self.current_gain += self.gain_step;
+            if (self.gain_step >= 0.0 && self.current_gain >= self.target_gain)
+                || (self.gain_step < 0.0 && self.current_gain <= self.target_gain)
+            {
+                self.current_gain = self.target_gain;
+                self.gain_step = 0.0;
+                if self.target_gain == 0.0 {
+                    self.active = false;
+                }
+            }
+        }
+        StereoFrame::new(left * gain, right * gain)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct GainRamp {
+    current: f32,
+    target: f32,
+    step: f32,
+}
+
+impl GainRamp {
+    fn new(gain: f32) -> Self {
+        Self {
+            current: gain,
+            target: gain,
+            step: 0.0,
+        }
+    }
+
+    fn set(&mut self, gain: f32) {
+        self.target = gain.clamp(0.0, 1.0);
+        self.step = (self.target - self.current) / GAIN_RAMP_FRAMES as f32;
+    }
+
+    fn next(&mut self) -> f32 {
+        let value = self.current;
+        self.current += self.step;
+        if (self.step >= 0.0 && self.current >= self.target)
+            || (self.step < 0.0 && self.current <= self.target)
+        {
+            self.current = self.target;
+            self.step = 0.0;
+        }
+        value
+    }
+}
+
+/// A fixed 32-voice mixer over an immutable [`ClipBank`].
+///
+/// All source clips are 48 kHz interleaved stereo. Playback uses linear
+/// interpolation to the output rate. No method that starts or renders playback
+/// allocates, locks, or grows storage.
+pub struct Mixer {
+    voices: [Voice; MAX_VOICES],
+    bank: Arc<ClipBank>,
+    sample_rate: u32,
+    master: GainRamp,
+}
+
+impl Mixer {
+    /// Creates a mixer at the device's actual output sample rate.
+    pub fn new(sample_rate: u32, bank: Arc<ClipBank>) -> Self {
+        assert!(sample_rate > 0, "sample rate must be positive");
+        Self {
+            voices: [Voice::default(); MAX_VOICES],
+            bank,
+            sample_rate,
+            master: GainRamp::new(0.8),
+        }
+    }
+
+    /// Returns the output sample rate.
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Changes the output rate and updates resampling steps for active voices.
+    pub fn set_sample_rate(&mut self, sample_rate: u32) {
+        assert!(sample_rate > 0, "sample rate must be positive");
+        self.sample_rate = sample_rate;
+        let step = f64::from(DEFAULT_SAMPLE_RATE) / f64::from(sample_rate);
+        for voice in &mut self.voices {
+            voice.step = step;
+        }
+    }
+
+    /// Returns the shared clip bank.
+    pub fn clip_bank(&self) -> &Arc<ClipBank> {
+        &self.bank
+    }
+
+    /// Starts a click-free gain transition to `gain`, clamped to `0.0..=1.0`.
+    pub fn set_master_gain(&mut self, gain: f32) {
+        self.master.set(gain);
+    }
+
+    /// Returns the target master gain, not the instantaneous ramp value.
+    pub fn master_gain(&self) -> f32 {
+        self.master.target
+    }
+
+    /// Returns the number of active voices, including voices fading out.
+    pub fn active_voices(&self) -> usize {
+        self.voices.iter().filter(|voice| voice.active).count()
+    }
+
+    /// Starts a clip, using a free voice or replacing the first active slot.
+    ///
+    /// The initial gain is zero and ramps up over [`GAIN_RAMP_FRAMES`]. An empty
+    /// or out-of-range clip is ignored. `looping` controls end-of-clip wrapping.
+    pub fn play(&mut self, clip: ClipId, gain: f32, looping: bool) {
+        let Some(clip_data) = self.bank.get(clip) else {
+            return;
+        };
+        if clip_data.frames() == 0 {
+            return;
+        }
+        let slot = self
+            .voices
+            .iter()
+            .position(|voice| !voice.active)
+            .unwrap_or(0);
+        self.voices[slot].start(clip, self.sample_rate, gain, looping);
+    }
+
+    /// Ramps every occurrence of a clip to a new gain.
+    pub fn set_clip_gain(&mut self, clip: ClipId, gain: f32) {
+        for voice in &mut self.voices {
+            if voice.active && voice.clip == clip {
+                voice.set_gain(gain);
+            }
+        }
+    }
+
+    /// Click-free stop for every occurrence of a clip.
+    pub fn stop_clip(&mut self, clip: ClipId) {
+        self.set_clip_gain(clip, 0.0);
+    }
+
+    /// Click-free stop for all voices.
+    pub fn stop_all(&mut self) {
+        for voice in &mut self.voices {
+            if voice.active {
+                voice.set_gain(0.0);
+            }
+        }
+    }
+
+    /// Produces one frame without allocating.
+    pub fn next_frame(&mut self) -> StereoFrame {
+        let mut mixed = StereoFrame::SILENCE;
+        for voice in &mut self.voices {
+            let sample = voice.next(&self.bank);
+            mixed.left += sample.left;
+            mixed.right += sample.right;
+        }
+        let gain = self.master.next();
+        StereoFrame::new(mixed.left * gain, mixed.right * gain).clamped()
+    }
+
+    /// Overwrites a stereo frame slice with mixed output.
+    pub fn mix(&mut self, out: &mut [StereoFrame]) {
+        for frame in out {
+            *frame = self.next_frame();
+        }
+    }
+
+    /// Overwrites interleaved stereo `f32` output.
+    ///
+    /// A trailing unpaired sample, if supplied, is set to zero.
+    pub fn mix_interleaved(&mut self, out: &mut [f32]) {
+        let mut chunks = out.chunks_exact_mut(CHANNELS);
+        for chunk in &mut chunks {
+            let frame = self.next_frame();
+            chunk[0] = frame.left;
+            chunk[1] = frame.right;
+        }
+        chunks.into_remainder().fill(0.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bank_with(samples: &[f32]) -> (Arc<ClipBank>, ClipId) {
+        let mut bank = ClipBank::new();
+        let id = bank
+            .add_samples(samples.to_vec().into_boxed_slice())
+            .unwrap();
+        (bank.into_shared(), id)
+    }
+
+    #[test]
+    fn silence_overwrites_output_and_odd_sample() {
+        let (bank, _) = bank_with(&[1.0, 1.0]);
+        let mut mixer = Mixer::new(48_000, bank);
+        let mut output = [1.0; 5];
+        mixer.mix_interleaved(&mut output);
+        assert_eq!(output, [0.0; 5]);
+        assert_eq!(mixer.active_voices(), 0);
+    }
+
+    #[test]
+    fn gain_ramps_from_zero_without_an_initial_click() {
+        let (bank, clip) = bank_with(&[1.0, 1.0, 1.0, 1.0]);
+        let mut mixer = Mixer::new(48_000, bank);
+        mixer.set_master_gain(1.0);
+        mixer.play(clip, 1.0, true);
+        let first = mixer.next_frame();
+        assert_eq!(first, StereoFrame::SILENCE);
+        let second = mixer.next_frame();
+        assert!(second.left > 0.0 && second.left < 0.1);
+    }
+
+    #[test]
+    fn linear_interpolation_matches_half_rate_positions() {
+        let (bank, clip) = bank_with(&[0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0]);
+        let mut mixer = Mixer::new(96_000, bank);
+        mixer.set_master_gain(1.0);
+        mixer.play(clip, 1.0, true);
+        let mut output = [StereoFrame::SILENCE; 5];
+        mixer.mix(&mut output);
+        let voice_gain = 1.0 / GAIN_RAMP_FRAMES as f32;
+        let master_gain = 0.8 + 0.2 * voice_gain;
+        assert!((output[1].left - 0.5 * voice_gain * master_gain).abs() < 1.0e-6);
+        assert!(output[2].left > output[1].left);
+    }
+
+    #[test]
+    fn one_shot_ends_and_music_wraps() {
+        let (bank, clip) = bank_with(&[1.0, 1.0, 1.0, 1.0]);
+        let mut once = Mixer::new(48_000, Arc::clone(&bank));
+        once.play(clip, 1.0, false);
+        once.mix(&mut [StereoFrame::SILENCE; 2]);
+        assert_eq!(once.active_voices(), 0);
+
+        let mut music = Mixer::new(48_000, bank);
+        music.play(clip, 1.0, true);
+        music.mix(&mut [StereoFrame::SILENCE; 100]);
+        assert_eq!(music.active_voices(), 1);
+    }
+
+    #[test]
+    fn stopping_is_a_ramp_and_eventually_frees_voice() {
+        let (bank, clip) = bank_with(&[1.0, 1.0]);
+        let mut mixer = Mixer::new(48_000, bank);
+        mixer.set_master_gain(1.0);
+        mixer.play(clip, 1.0, true);
+        mixer.mix(&mut [StereoFrame::SILENCE; GAIN_RAMP_FRAMES]);
+        mixer.stop_clip(clip);
+        let before = mixer.next_frame().left;
+        let after = mixer.next_frame().left;
+        assert!(after < before && after > 0.0);
+        mixer.mix(&mut [StereoFrame::SILENCE; GAIN_RAMP_FRAMES]);
+        assert_eq!(mixer.active_voices(), 0);
+    }
+
+    #[test]
+    fn voice_capacity_is_fixed_and_output_is_clamped() {
+        let (bank, clip) = bank_with(&[1.0, 1.0]);
+        let mut mixer = Mixer::new(48_000, bank);
+        mixer.set_master_gain(1.0);
+        for _ in 0..MAX_VOICES + 10 {
+            mixer.play(clip, 1.0, true);
+        }
+        assert_eq!(mixer.active_voices(), MAX_VOICES);
+        let frame = mixer.next_frame();
+        assert!((-1.0..=1.0).contains(&frame.left));
+    }
+
+    #[test]
+    fn sample_rate_changes_active_voice_steps() {
+        let (bank, clip) = bank_with(&[0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0]);
+        let mut mixer = Mixer::new(48_000, bank);
+        mixer.play(clip, 1.0, true);
+        mixer.set_sample_rate(24_000);
+        mixer.mix(&mut [StereoFrame::SILENCE; 3]);
+        assert_eq!(mixer.sample_rate(), 24_000);
+        assert_eq!(mixer.active_voices(), 1);
+    }
+}
