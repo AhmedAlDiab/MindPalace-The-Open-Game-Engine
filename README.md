@@ -23,7 +23,7 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 2. **Structural 60 Hz determinism** — `FixedClock`, Xoshiro256++ RNG, `BTreeMap`-ordered ECS iteration, and a canonical `state_hash` that is byte-identical across host and Android.
 3. **Hard-enforced packaging limits** — base `arm64-v8a` APK strictly `< 5,000,000 B` and 16 KB ELF page-size alignment (`4/4` `LOAD` segments at `0x4000`, `zipalign -c -P 16 4` clean), both gated in CI scripts.
 4. **Zero-overhead compile-out monetization** — `mindpalace.toml` switches for AdMob `25.5.0`, Unity LevelPlay `9.6.0`, Play Billing `9.1.0`, Play Games v2 `22.1.0`; the base APK contains no SDK classes (verified by DEX bytecode + manifest scans).
-5. **Proven zero-allocation hot loops** — 5 automated `#[global_allocator]` integration test suites prove the simulation tick, quad batching, touch ingestion, audio mixer callback and 3D uniform path allocate 0 heap bytes.
+5. **Proven zero-allocation hot loops** — 6 automated `#[global_allocator]` integration test suites prove the simulation tick, quad batching, touch ingestion, audio mixer callback, 3D uniform path and warmed HUD layout allocate 0 heap bytes.
 6. **Opt-in modular GLES3 3D** — `mp_render_3d` adds `0 KB` to 2D-only games and composites cleanly with `mp_render_2d` in a single `wgpu::CommandEncoder` (one clear, depth-tested 3D pass, `LoadOp::Load` 2D HUD overlay).
 
 ## Verified benchmarks & metrics
@@ -32,7 +32,7 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 |---|---|---|
 | Workspace quality | `cargo test --workspace` | **139 passed, 0 failed** |
 | Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` | both clean |
-| Workspace quality | zero-allocation suites | **5/5 ok, 0 allocations** (`mp_audio`, `mp_render_2d`, `mp_render_3d`, `mp_runtime`, `m2_arcade`) |
+| Workspace quality | zero-allocation suites | **6/6 ok, 0 allocations** (`mp_audio`, `mp_render_2d`, `mp_render_3d`, `mp_runtime`, `mp_runtime/zero_allocation_ui`, `m2_arcade`) |
 | `m2_arcade` (2D Star Sweeper) | `arm64-v8a` release APK | **4,253,590 B (4.06 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
 | `m2_arcade` | release AAB | **8,339,038 B** |
 | `m2_arcade` | determinism `state_hash` | **`1781c3e031c5840f`** (600 ticks, seed 42, `test-input.json`, 174 entities) |

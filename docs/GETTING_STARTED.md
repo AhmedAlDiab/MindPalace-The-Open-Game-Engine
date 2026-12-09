@@ -30,7 +30,7 @@ cargo test --workspace                                        # 139 passed, 0 fa
 cargo run -p mp_cli -- doctor                                 # toolchain + GPU adapter
 cargo run -p mp_cli -- doctor --json                          # machine-readable
 
-# The five zero-allocation hot-loop suites (each proves 0 heap allocs):
+# The zero-allocation hot-loop suites (each proves 0 heap allocs):
 cargo test -p mp_render_3d --test zero_allocation
 cargo test -p mp_audio -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
 cargo test -p mp_runtime --test zero_allocation_ui
