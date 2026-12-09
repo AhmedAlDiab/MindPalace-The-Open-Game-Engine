@@ -1,0 +1,324 @@
+//! Encrypted storage wire protocol and key validation.
+//!
+//! The JVM owns the ciphertext (`StorageCrypto.java`: AES-256-GCM,
+//! `AndroidKeyStore`, `AtomicFile`). Rust only sends commands and decodes the
+//! results, which arrive as [`crate::PlatformEvent::StorageEvent`]:
+//!
+//! ```json
+//! {"key":"slot1","hex":"00ff"}        // read: value present
+//! {"key":"slot1","missing":true}      // read: no such key
+//! {"key":"slot1","ok":true}           // write
+//! {"key":"slot1","ok":true,"deleted":true}
+//! {"keys":["a","b"]}                  // list
+//! {"key":"slot1","error":"corrupted"} // decrypt/parse failure
+//! ```
+//!
+//! Values cross the bridge as lower-case hex, so no base64 dependency is
+//! needed on either side.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+/// Longest accepted key.
+pub const MAX_KEY_LEN: usize = 64;
+
+/// Why a storage key was rejected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageKeyError {
+    /// Zero-length key.
+    Empty,
+    /// Longer than [`MAX_KEY_LEN`].
+    TooLong,
+    /// Starts with `.` (hidden/traversal-ish names are rejected).
+    LeadingDot,
+    /// Contains `..` (path traversal).
+    Traversal,
+    /// Contains a character outside `[A-Za-z0-9._-]`.
+    InvalidChar(char),
+}
+
+impl fmt::Display for StorageKeyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("storage key is empty"),
+            Self::TooLong => write!(f, "storage key is longer than {MAX_KEY_LEN}"),
+            Self::LeadingDot => f.write_str("storage key starts with '.'"),
+            Self::Traversal => f.write_str("storage key contains '..'"),
+            Self::InvalidChar(ch) => write!(f, "storage key contains {ch:?}"),
+        }
+    }
+}
+
+/// Validate a key: 1..=64 bytes of `[A-Za-z0-9._-]`, no `..`, no leading `.`.
+pub fn validate_key(key: &str) -> Result<(), StorageKeyError> {
+    if key.is_empty() {
+        return Err(StorageKeyError::Empty);
+    }
+    if key.len() > MAX_KEY_LEN {
+        return Err(StorageKeyError::TooLong);
+    }
+    if key.starts_with('.') {
+        return Err(StorageKeyError::LeadingDot);
+    }
+    if key.contains("..") {
+        return Err(StorageKeyError::Traversal);
+    }
+    for ch in key.chars() {
+        if !(ch.is_ascii_alphanumeric() || ch == '.' || ch == '_' || ch == '-') {
+            return Err(StorageKeyError::InvalidChar(ch));
+        }
+    }
+    Ok(())
+}
+
+/// Lower-case hex encoding.
+pub fn to_hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(DIGITS[(byte >> 4) as usize] as char);
+        out.push(DIGITS[(byte & 0x0F) as usize] as char);
+    }
+    out
+}
+
+/// Hex decoding. Returns `None` for odd length or non-hex characters.
+pub fn from_hex(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() % 2 != 0 {
+        return None;
+    }
+    let bytes = hex.as_bytes();
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        let high = (pair[0] as char).to_digit(16)?;
+        let low = (pair[1] as char).to_digit(16)?;
+        out.push(((high << 4) | low) as u8);
+    }
+    Some(out)
+}
+
+/// A decoded storage result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StorageReply {
+    /// A value read back from the encrypted store.
+    Value { key: String, value: Vec<u8> },
+    /// The key does not exist.
+    Missing { key: String },
+    /// A write succeeded.
+    Written { key: String },
+    /// A delete succeeded.
+    Deleted { key: String },
+    /// Every stored key.
+    Keys(Vec<String>),
+    /// The value exists but cannot be decrypted.
+    Corrupted { key: String },
+    /// The payload is not a storage reply.
+    Invalid,
+}
+
+impl StorageReply {
+    /// Key this reply refers to, when it names exactly one.
+    pub fn key(&self) -> Option<&str> {
+        match self {
+            Self::Value { key, .. }
+            | Self::Missing { key }
+            | Self::Written { key }
+            | Self::Deleted { key }
+            | Self::Corrupted { key } => Some(key),
+            Self::Keys(_) | Self::Invalid => None,
+        }
+    }
+}
+
+/// Decode the UTF-8 JSON payload of a `STORAGE_EVENT`.
+pub fn decode_reply(payload: &[u8]) -> StorageReply {
+    let Ok(text) = std::str::from_utf8(payload) else {
+        return StorageReply::Invalid;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return StorageReply::Invalid;
+    };
+    if let Some(keys) = value.get("keys").and_then(|keys| keys.as_array()) {
+        let keys = keys
+            .iter()
+            .filter_map(|key| key.as_str().map(str::to_owned))
+            .collect();
+        return StorageReply::Keys(keys);
+    }
+    let Some(key) = value.get("key").and_then(|key| key.as_str()) else {
+        return StorageReply::Invalid;
+    };
+    if value.get("error").and_then(|error| error.as_str()) == Some("corrupted") {
+        return StorageReply::Corrupted {
+            key: key.to_owned(),
+        };
+    }
+    if let Some(hex) = value.get("hex").and_then(|hex| hex.as_str()) {
+        return match from_hex(hex) {
+            Some(bytes) => StorageReply::Value {
+                key: key.to_owned(),
+                value: bytes,
+            },
+            None => StorageReply::Corrupted {
+                key: key.to_owned(),
+            },
+        };
+    }
+    if value
+        .get("missing")
+        .and_then(|missing| missing.as_bool())
+        .unwrap_or(false)
+    {
+        return StorageReply::Missing {
+            key: key.to_owned(),
+        };
+    }
+    if value
+        .get("deleted")
+        .and_then(|deleted| deleted.as_bool())
+        .unwrap_or(false)
+    {
+        return StorageReply::Deleted {
+            key: key.to_owned(),
+        };
+    }
+    if value.get("ok").and_then(|ok| ok.as_bool()).unwrap_or(false) {
+        return StorageReply::Written {
+            key: key.to_owned(),
+        };
+    }
+    StorageReply::Invalid
+}
+
+/// Tracks keys whose ciphertext cannot be decrypted.
+///
+/// A later `save` or `delete` for the same key clears the flag, so the game
+/// recovers by writing a fresh value instead of retrying the broken one.
+#[derive(Clone, Debug, Default)]
+pub struct StorageState {
+    corrupted: BTreeSet<String>,
+}
+
+impl StorageState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record that `key` failed to decrypt.
+    pub fn mark_corrupted(&mut self, key: &str) {
+        self.corrupted.insert(key.to_owned());
+    }
+
+    /// Clear the flag after a successful write or delete.
+    pub fn clear(&mut self, key: &str) {
+        self.corrupted.remove(key);
+    }
+
+    pub fn is_corrupted(&self, key: &str) -> bool {
+        self.corrupted.contains(key)
+    }
+
+    pub fn corrupted_keys(&self) -> impl Iterator<Item = &str> {
+        self.corrupted.iter().map(String::as_str)
+    }
+
+    /// Fold one reply into the state. Returns the reply unchanged so callers
+    /// can act on it.
+    pub fn apply(&mut self, reply: StorageReply) -> StorageReply {
+        match &reply {
+            StorageReply::Corrupted { key } => self.mark_corrupted(key),
+            StorageReply::Written { key } | StorageReply::Deleted { key } => self.clear(key),
+            _ => {}
+        }
+        reply
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_strictly_validated() {
+        for key in ["slot1", "save.1", "a_b-c", &"a".repeat(MAX_KEY_LEN)] {
+            assert_eq!(validate_key(key), Ok(()), "{key}");
+        }
+        assert_eq!(validate_key(""), Err(StorageKeyError::Empty));
+        assert_eq!(
+            validate_key(&"a".repeat(MAX_KEY_LEN + 1)),
+            Err(StorageKeyError::TooLong)
+        );
+        assert_eq!(validate_key(".hidden"), Err(StorageKeyError::LeadingDot));
+        assert_eq!(validate_key("a..b"), Err(StorageKeyError::Traversal));
+        assert_eq!(validate_key("a/b"), Err(StorageKeyError::InvalidChar('/')));
+        assert_eq!(
+            validate_key("a\\b"),
+            Err(StorageKeyError::InvalidChar('\\'))
+        );
+        assert_eq!(validate_key("a b"), Err(StorageKeyError::InvalidChar(' ')));
+    }
+
+    #[test]
+    fn hex_round_trips() {
+        assert_eq!(to_hex(&[0x00, 0x0f, 0xff]), "000fff");
+        assert_eq!(from_hex("000fff"), Some(vec![0x00, 0x0f, 0xff]));
+        assert_eq!(from_hex("abc"), None);
+        assert_eq!(from_hex("zz"), None);
+    }
+
+    #[test]
+    fn replies_decode() {
+        assert_eq!(
+            decode_reply(br#"{"key":"a","hex":"01ff"}"#),
+            StorageReply::Value {
+                key: "a".into(),
+                value: vec![1, 255]
+            }
+        );
+        assert_eq!(
+            decode_reply(br#"{"key":"a","missing":true}"#),
+            StorageReply::Missing { key: "a".into() }
+        );
+        assert_eq!(
+            decode_reply(br#"{"key":"a","ok":true}"#),
+            StorageReply::Written { key: "a".into() }
+        );
+        assert_eq!(
+            decode_reply(br#"{"key":"a","ok":true,"deleted":true}"#),
+            StorageReply::Deleted { key: "a".into() }
+        );
+        assert_eq!(
+            decode_reply(br#"{"keys":["a","b"]}"#),
+            StorageReply::Keys(vec!["a".into(), "b".into()])
+        );
+        assert_eq!(
+            decode_reply(br#"{"key":"a","error":"corrupted"}"#),
+            StorageReply::Corrupted { key: "a".into() }
+        );
+        assert_eq!(decode_reply(b"not json"), StorageReply::Invalid);
+        assert_eq!(decode_reply(b"\xff"), StorageReply::Invalid);
+    }
+
+    #[test]
+    fn corrupted_flag_clears_on_recovery() {
+        let mut state = StorageState::new();
+        state.apply(StorageReply::Corrupted {
+            key: "slot1".into(),
+        });
+        assert!(state.is_corrupted("slot1"));
+
+        state.apply(StorageReply::Written {
+            key: "slot1".into(),
+        });
+        assert!(!state.is_corrupted("slot1"));
+
+        state.apply(StorageReply::Corrupted {
+            key: "slot2".into(),
+        });
+        state.apply(StorageReply::Deleted {
+            key: "slot2".into(),
+        });
+        assert!(!state.is_corrupted("slot2"));
+        assert_eq!(state.corrupted_keys().count(), 0);
+    }
+}

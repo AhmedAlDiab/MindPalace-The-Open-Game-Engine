@@ -18,6 +18,8 @@
 mod build;
 mod manifest;
 mod project;
+mod scaffold;
+mod templates;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -64,7 +66,8 @@ enum Command {
         /// Project name. Defaults to the directory name.
         #[arg(long)]
         name: Option<String>,
-        /// Project template: `empty` (default) or `2d-arcade`.
+        /// Project template: `empty` (default), `2d-arcade` (arcade starter
+        /// scene) or `rust` (standalone Cargo project).
         #[arg(long)]
         template: Option<String>,
     },

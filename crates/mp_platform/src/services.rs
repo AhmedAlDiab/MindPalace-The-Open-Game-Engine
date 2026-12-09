@@ -25,6 +25,17 @@ impl MessageId {
     pub const INSETS: Self = Self(0x0003);
     pub const OPEN_URL: Self = Self(0x0004);
     pub const TOAST: Self = Self(0x0005);
+    /// System back gesture/button, JVM → engine.
+    pub const BACK_PRESS: Self = Self(0x0006);
+    /// Encrypted storage result, JVM → engine.
+    pub const STORAGE_EVENT: Self = Self(0x0007);
+    /// Engine → JVM: move the activity to the background.
+    pub const EXIT_TO_HOME: Self = Self(0x0008);
+    /// Encrypted storage commands, engine → JVM.
+    pub const STORAGE_READ: Self = Self(0x0009);
+    pub const STORAGE_WRITE: Self = Self(0x000A);
+    pub const STORAGE_DELETE: Self = Self(0x000B);
+    pub const STORAGE_LIST: Self = Self(0x000C);
 
     // Ads: 0x0010-0x001F
     pub const AD_LOAD_INTERSTITIAL: Self = Self(0x0010);
@@ -129,7 +140,16 @@ pub enum PlatformEvent {
     PurchaseResult(Vec<u8>),
     AuthResult(Vec<u8>),
     OpResult(Vec<u8>),
-    Unknown { id: u16, payload: Vec<u8> },
+    /// The user pressed back. The game decides what to do.
+    BackPress,
+    /// A storage command finished. Payload is UTF-8 JSON:
+    /// `{"key":"<key>","error":"corrupted"}` on failure, `{"key":"<key>"}`
+    /// on success.
+    StorageEvent(Vec<u8>),
+    Unknown {
+        id: u16,
+        payload: Vec<u8>,
+    },
 }
 
 impl PlatformEvent {
@@ -151,6 +171,8 @@ impl PlatformEvent {
                 }
                 Self::Insets(floats)
             }
+            Some(MessageId::BACK_PRESS) => Self::BackPress,
+            Some(MessageId::STORAGE_EVENT) => Self::StorageEvent(payload.to_vec()),
             Some(MessageId::AD_EVENT) => Self::AdEvent(payload.to_vec()),
             Some(MessageId::BILLING_RESULT) => Self::PurchaseResult(payload.to_vec()),
             Some(MessageId::GPGS_AUTH_RESULT) => Self::AuthResult(payload.to_vec()),
@@ -166,15 +188,32 @@ impl PlatformEvent {
 /// A command that must run on the Android UI thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiCommand {
-    OpenUrl { url: String },
-    Toast { message: String },
-    ShowInterstitialAd { placement: String },
-    ShowRewardedAd { placement: String },
-    Purchase { sku: String },
+    OpenUrl {
+        url: String,
+    },
+    Toast {
+        message: String,
+    },
+    /// Move the activity to the background (default back-press action).
+    ExitToHome,
+    ShowInterstitialAd {
+        placement: String,
+    },
+    ShowRewardedAd {
+        placement: String,
+    },
+    Purchase {
+        sku: String,
+    },
     RestorePurchases,
     SignInPlayGames,
-    ShowLeaderboard { board_id: String },
-    SubmitScore { board_id: String, score: i64 },
+    ShowLeaderboard {
+        board_id: String,
+    },
+    SubmitScore {
+        board_id: String,
+        score: i64,
+    },
 }
 
 /// Routes [`UiCommand`]s to the platform's UI thread.
@@ -192,10 +231,37 @@ pub trait HapticService: Send + Sync {
     fn play(&self, kind: HapticKind);
 }
 
-/// Storage service. M3 exposes the app-internal data path; secure/encrypted
-/// string storage is intentionally deferred to M4.
+/// Storage service.
+///
+/// `internal_data_dir` exposes the app-internal path. The key/value methods
+/// use the encrypted store (`StorageCrypto.java`: AES-256-GCM with an
+/// `AndroidKeyStore` key) and are asynchronous: each command's result arrives
+/// once as [`PlatformEvent::StorageEvent`]. Decode it with
+/// [`crate::decode_reply`].
+///
+/// A key whose ciphertext cannot be decrypted produces a `corrupted` reply. A
+/// later [`StorageService::save`] or [`StorageService::delete`] for the same
+/// key clears the flag, so the game recovers by writing the value again.
 pub trait StorageService: Send + Sync {
     fn internal_data_dir(&self) -> Option<PathBuf>;
+
+    /// Read the encrypted value for `key`.
+    fn read(&self, key: &str) {
+        let _ = key;
+    }
+
+    /// Write `value` under `key`, replacing any existing value.
+    fn save(&self, key: &str, value: &[u8]) {
+        let _ = (key, value);
+    }
+
+    /// Delete `key`. Missing keys are not an error.
+    fn delete(&self, key: &str) {
+        let _ = key;
+    }
+
+    /// List every stored key.
+    fn list(&self) {}
 }
 
 /// Advertisement service. Only present when an ad feature is enabled.
@@ -315,6 +381,26 @@ impl<P: PlatformServices> EngineShim<P> {
         self.platform.storage()
     }
 
+    /// Read an encrypted value. The reply arrives as a `StorageEvent`.
+    pub fn storage_read(&self, key: &str) {
+        self.platform.storage().read(key);
+    }
+
+    /// Save an encrypted value. Clears a `corrupted` flag for the same key.
+    pub fn storage_save(&self, key: &str, value: &[u8]) {
+        self.platform.storage().save(key, value);
+    }
+
+    /// Delete an encrypted value. Clears a `corrupted` flag for the same key.
+    pub fn storage_delete(&self, key: &str) {
+        self.platform.storage().delete(key);
+    }
+
+    /// List every encrypted storage key.
+    pub fn storage_list(&self) {
+        self.platform.storage().list();
+    }
+
     pub fn ads(&self) -> Option<&dyn AdService> {
         self.platform.ads()
     }
@@ -383,6 +469,7 @@ impl fmt::Display for UiCommand {
         match self {
             UiCommand::OpenUrl { url } => write!(f, "OpenUrl({url})"),
             UiCommand::Toast { message } => write!(f, "Toast({message})"),
+            UiCommand::ExitToHome => f.write_str("ExitToHome"),
             UiCommand::ShowInterstitialAd { placement } => {
                 write!(f, "ShowInterstitialAd({placement})")
             }

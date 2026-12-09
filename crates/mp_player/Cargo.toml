@@ -1,0 +1,29 @@
+[package]
+name = "mp_player"
+description = "Android cdylib entry points for data-only MindPalace projects (reads mp_host.json)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+# cdylib only, exactly like the examples: an rlib sibling would disable the
+# workspace Fat LTO profile for the Android library.
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "mp_player"
+path = "src/main.rs"
+
+[dependencies]
+mp_platform = { path = "../mp_platform" }
+mp_runtime = { path = "../mp_runtime" }
+mp_schema = { path = "../mp_schema" }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+log.workspace = true
+mp_android = { path = "../mp_android" }
+mp_player_host = { path = "../mp_player_host" }

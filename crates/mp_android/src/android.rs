@@ -1,6 +1,7 @@
 //! The `GameActivity` event pump.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use android_activity::input::{InputEvent, MotionAction};
@@ -8,7 +9,8 @@ use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent, WindowMana
 use mp_platform::lifecycle::ContentRect;
 use mp_platform::{
     BillingProductType, HapticKind, HapticService, LifecycleEvent, MessageId, PlatformEvent,
-    PlatformServices, SafeAreaInsets, StorageService, UiCommand, UiDispatcher,
+    PlatformServices, SafeAreaInsets, StorageService, StorageState, UiCommand, UiDispatcher,
+    validate_key,
 };
 use mp_render_2d::fit_viewport;
 use mp_runtime::{TouchEvent, TouchPhase};
@@ -349,15 +351,27 @@ fn sync_audio<G: Game>(game: &mut G, active: bool) {
 #[derive(Clone)]
 pub struct AndroidPlatform {
     app: AndroidApp,
+    storage: Arc<Mutex<StorageState>>,
 }
 
 impl AndroidPlatform {
     pub fn new(app: AndroidApp) -> Self {
-        Self { app }
+        Self {
+            app,
+            storage: Arc::new(Mutex::new(StorageState::new())),
+        }
     }
 
     pub fn app(&self) -> &AndroidApp {
         &self.app
+    }
+
+    /// Lock the corrupted-key tracker. Recovers a poisoned lock so a panic on
+    /// another thread cannot disable storage recovery.
+    fn storage_state(&self) -> std::sync::MutexGuard<'_, StorageState> {
+        self.storage
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
     }
 }
 
@@ -446,6 +460,7 @@ impl UiDispatcher for AndroidPlatform {
             UiCommand::Toast { message } => {
                 self.dispatch_wire(MessageId::TOAST, &services::string_payload(&message))
             }
+            UiCommand::ExitToHome => self.dispatch_wire(MessageId::EXIT_TO_HOME, &[]),
             other => self.dispatch_feature(other),
         }
     }
@@ -460,6 +475,44 @@ impl HapticService for AndroidPlatform {
 impl StorageService for AndroidPlatform {
     fn internal_data_dir(&self) -> Option<PathBuf> {
         self.app.internal_data_path()
+    }
+
+    fn read(&self, key: &str) {
+        if validate_key(key).is_err() {
+            log::warn!("storage read rejected: invalid key {key:?}");
+            return;
+        }
+        self.dispatch_wire(MessageId::STORAGE_READ, &services::storage_key_payload(key));
+    }
+
+    fn save(&self, key: &str, value: &[u8]) {
+        if validate_key(key).is_err() {
+            log::warn!("storage save rejected: invalid key {key:?}");
+            return;
+        }
+        // A successful write replaces the ciphertext, so a key that failed to
+        // decrypt is no longer corrupted.
+        self.storage_state().clear(key);
+        self.dispatch_wire(
+            MessageId::STORAGE_WRITE,
+            &services::storage_value_payload(key, value),
+        );
+    }
+
+    fn delete(&self, key: &str) {
+        if validate_key(key).is_err() {
+            log::warn!("storage delete rejected: invalid key {key:?}");
+            return;
+        }
+        self.storage_state().clear(key);
+        self.dispatch_wire(
+            MessageId::STORAGE_DELETE,
+            &services::storage_key_payload(key),
+        );
+    }
+
+    fn list(&self) {
+        self.dispatch_wire(MessageId::STORAGE_LIST, b"{}");
     }
 }
 

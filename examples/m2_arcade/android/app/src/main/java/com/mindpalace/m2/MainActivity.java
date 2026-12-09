@@ -45,6 +45,17 @@ public final class MainActivity extends GameActivity {
     }
 
     @Override
+    public void onBackPressed() {
+        // Report the press to Rust; the game decides whether to handle it or
+        // the player host moves the task to the background.
+        if (engineShim != null) {
+            engineShim.onBackPressed();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
     protected void onDestroy() {
         if (engineShim != null) {
             engineShim.releaseAudioFocus();

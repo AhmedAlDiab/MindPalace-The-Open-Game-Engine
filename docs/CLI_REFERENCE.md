@@ -8,7 +8,7 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 
 | Command | Flags | Description |
 |---|---|---|
-| `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade` | Scaffold a project: scene JSON, JSON schema, `AGENTS.md`, `mindpalace.toml` |
+| `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade\|rust` | Scaffold a project: scene JSON, JSON schema, `AGENTS.md`, `mindpalace.toml`, `mp_host.json` and a buildable `android/` Gradle shell (wrapper included) |
 | `mp validate [path]` | `--json` | Validate a project manifest + main scene (strict `deny_unknown_fields`) and referenced assets; `path` may be a project dir or a scene file |
 | `mp sim [path]` | `--ticks <N=600>`, `--seed <N=42>`, `--input <replay.json>`, `--dump-state <file>`, `--expect <hash>`, `--json` | Run the deterministic 60 Hz simulation; `--expect` exits `3` on hash divergence |
 | `mp snap` | `--scene <file>` (required), `--tick <N=0>`, `--seed <N=1>`, `--out <png=snap.png>`, `--width`, `--height`, `--json` | Render one frame offscreen to PNG at the scene canvas size (or explicit size) |
@@ -19,10 +19,25 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 | `mp bake atlas <png>` | `--out <prefix>`, `--frames <map.json>` | Bake a PNG atlas to raw `.rgba` + `.atlas.json` |
 | `mp build android [path]` | `--release`, `--apk` (default), `--aab` (implies `--release`), `--features <csv>`, `--json` | Build APK/AAB through the project-local `android/` Gradle shell; release runs the 16 KB + size gates |
 
+### Templates
+
+| Template | Contents | Android build |
+|---|---|---|
+| `empty` (default) | Starter scene with a card, a draggable orb and a `player` circle | Data-only: `mp build android` compiles the workspace `mp_player` crate and packages `scenes/`, `assets/` and `mp_host.json` |
+| `2d-arcade` | Same project layout; the starter scene is the `04f1d8d81584f121` baseline | Data-only, as above |
+| `rust` | Standalone Cargo project (`cdylib` + host binary) with the engine as absolute path dependencies, an empty `[workspace]` and a copied 16 KB `.cargo/config.toml` | Compiled: its own directory is the Gradle `mpRepoRoot` and the project package is built |
+
+`mp_host.json` selects the scene and seed the player runs:
+
+```json
+{ "scene": "scenes/main.scene.json", "seed": 42 }
+```
+
 ### Examples
 
 ```powershell
 mp new my-game --name "My Game" --template 2d-arcade
+mp new my-game-rs --name "My Game" --template rust
 mp validate examples/m2_arcade --json
 mp sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect 1781c3e031c5840f --json
 mp sim my-game --ticks 600 --seed 42 --dump-state state.json

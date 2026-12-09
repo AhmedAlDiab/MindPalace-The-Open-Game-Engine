@@ -66,6 +66,18 @@ pub fn gpgs_event_payload(event_id: &str, amount: u64) -> Vec<u8> {
         .into_bytes()
 }
 
+/// `{"key":"<key>"}` for read/delete.
+pub fn storage_key_payload(key: &str) -> Vec<u8> {
+    json!({ "key": key }).to_string().into_bytes()
+}
+
+/// `{"key":"<key>","hex":"<hex>"}` for write.
+pub fn storage_value_payload(key: &str, value: &[u8]) -> Vec<u8> {
+    json!({ "key": key, "hex": mp_platform::to_hex(value) })
+        .to_string()
+        .into_bytes()
+}
+
 /// Message ID paired with an encoded payload, for tests and dispatch logs.
 pub fn command(id: MessageId, payload: &[u8]) -> (MessageId, Vec<u8>) {
     (id, payload.to_vec())
@@ -122,6 +134,14 @@ mod tests {
         assert_eq!(
             as_json(&gpgs_event_payload("evt", 7)),
             json!({ "eventId": "evt", "amount": 7 })
+        );
+        assert_eq!(
+            as_json(&storage_key_payload("slot1")),
+            json!({ "key": "slot1" })
+        );
+        assert_eq!(
+            as_json(&storage_value_payload("slot1", &[0x00, 0xff])),
+            json!({ "key": "slot1", "hex": "00ff" })
         );
         let (id, payload) = command(MessageId::HAPTIC, &haptic_payload(HapticKind::Light));
         assert_eq!(id, MessageId::HAPTIC);

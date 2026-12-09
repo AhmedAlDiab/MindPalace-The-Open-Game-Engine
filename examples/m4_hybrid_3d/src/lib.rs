@@ -21,3 +21,12 @@ fn android_main(app: mp_android::AndroidApp) {
     let game = android_host::Hybrid3DHost::new(&app);
     mp_android::run(app, game);
 }
+
+#[cfg(target_os = "android")]
+// SAFETY: `android-activity` resolves `android_on_create` from the cdylib root
+// with `dlsym`; it must live here so `--gc-sections` + Fat LTO keep it.
+#[unsafe(no_mangle)]
+pub fn android_on_create(state: &mp_android::OnCreateState) {
+    mp_android::init_logging();
+    mp_android::on_create(state);
+}

@@ -14,6 +14,18 @@ public final class EventIds {
     public static final int INSETS = 0x0003;
     public static final int OPEN_URL = 0x0004;
     public static final int TOAST = 0x0005;
+    /** System back gesture/button, JVM to engine. */
+    public static final int BACK_PRESS = 0x0006;
+    /** Encrypted storage result, JVM to engine. */
+    public static final int STORAGE_EVENT = 0x0007;
+    /** Engine to JVM: move the activity to the background. */
+    public static final int EXIT_TO_HOME = 0x0008;
+
+    // Encrypted storage commands: 0x0009-0x000F
+    public static final int STORAGE_READ = 0x0009;
+    public static final int STORAGE_WRITE = 0x000A;
+    public static final int STORAGE_DELETE = 0x000B;
+    public static final int STORAGE_LIST = 0x000C;
 
     // Ads: 0x0010-0x001F
     public static final int AD_LOAD_INTERSTITIAL = 0x0010;
