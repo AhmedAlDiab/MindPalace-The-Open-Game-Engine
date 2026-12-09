@@ -113,6 +113,7 @@ impl Game for Hybrid3DHost {
     fn on_lifecycle(&mut self, event: LifecycleEvent) {
         if matches!(event, LifecycleEvent::Resume) && !self.storage_probed {
             self.storage_probed = true;
+            log::info!("storage probe: dispatching save+read on first resume");
             self.shim.storage_save("mp.launch.probe", b"1");
             self.shim.storage_read("mp.launch.probe");
         }
@@ -125,12 +126,24 @@ impl Game for Hybrid3DHost {
                 self.shim.dispatch(UiCommand::ExitToHome);
             }
             PlatformEvent::StorageEvent(payload) => {
-                if matches!(
-                    mp_platform::decode_reply(&payload),
+                match mp_platform::decode_reply(&payload) {
                     mp_platform::StorageReply::Value { ref key, ref value }
-                        if key == "mp.launch.probe" && value == b"1"
-                ) {
-                    log::info!("storage probe ok");
+                        if key == "mp.launch.probe" && value == b"1" =>
+                    {
+                        log::info!("storage probe ok");
+                    }
+                    reply if reply.key() == Some("mp.launch.probe") => {
+                        // Never swallow a probe failure silently.
+                        if matches!(reply, mp_platform::StorageReply::Written { .. }) {
+                            log::info!("storage probe: write acknowledged ({reply:?})");
+                        } else {
+                            log::error!(
+                                "storage probe FAILED: unexpected reply {reply:?} raw={}",
+                                String::from_utf8_lossy(&payload)
+                            );
+                        }
+                    }
+                    _ => {}
                 }
             }
             _ => {}

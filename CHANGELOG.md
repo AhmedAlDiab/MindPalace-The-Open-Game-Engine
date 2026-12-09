@@ -82,6 +82,31 @@ template/feature parity (on top of M5 scaffolding, storage and UI layout).
   review-cursor file; the engine agent rules now state the navigation,
   review-file and git rules. None of these are mirrored to the public repo.
 
+### Fixed
+
+- **Encrypted storage round-trip on device** (`StorageCrypto.java` in both
+  examples and the `mp new` template): `write()` passed a caller-generated IV
+  to `Cipher.init(ENCRYPT)`, which KeyMint/Keystore2 rejects for keys created
+  with `setRandomizedEncryptionRequired(true)` ("Caller-provided IV not
+  permitted"). The write failed, the `corrupted` reply was swallowed silently
+  on both sides, and the launch gate's storage probe never fired. The cipher
+  now generates the IV and `cipher.getIV()` is persisted (decryption still
+  passes the stored IV). Storage errors are now logged with the throwable in
+  `EngineShim`, and the example/player hosts log every probe reply outcome.
+- **Template ProGuard kept the JNI entry point away**: the template rule
+  `-keepclassmembers class *MainActivity` did not match the scaffolded
+  fully-qualified `MainActivity`, so R8 removed `getEngineShim()` and the
+  bridge failed to install (`MethodNotFound`) in fresh `mp new` projects.
+  The template now uses `-keep class **.MainActivity { *; }` (like the
+  examples), and `StorageCrypto` is kept whole in all shells.
+- **On-device verification is no longer skipped when no phone is plugged
+  in**: `verify-android-launch.ps1` wakes the device and, when `adb devices`
+  is empty, boots the first AVD (`emulator -list-avds`); `AGENTS.md` requires
+  the same resolution instead of skipping on-device gates. Verified
+  2026-12-10 on a USB Galaxy A24: `m2_arcade`, `m4_hybrid_3d` and a fresh
+  `mp new` probe all `RESULT: PASS` including `storage probe ok`, back-press
+  survival and the `4/4` `0x4000` + `< 5,000,000 B` gates.
+
 ## [0.1.0] - 2026-12-08
 
 Initial public release. MindPalace M0–M4 engine, reference examples and

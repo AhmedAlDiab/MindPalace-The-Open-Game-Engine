@@ -13,7 +13,11 @@
     static native void nativeOnEvent(int, byte[]);
     public void onNativeReady();
     public void releaseAudioFocus();
+    public void onBackPressed();
 }
+# Encrypted storage runs on the EngineShim executor; keep the crypto helper
+# whole so R8 cannot merge/strip parts of the JNI-initiated storage path.
+-keep class com.mindpalace.m2.StorageCrypto { *; }
 
 # Feature adapters are only referenced from the generated FeatureRegistry;
 # keep their bridge interfaces so R8 cannot strip the injected instances.

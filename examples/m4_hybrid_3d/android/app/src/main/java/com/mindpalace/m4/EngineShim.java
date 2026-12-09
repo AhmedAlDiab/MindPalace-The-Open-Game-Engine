@@ -140,19 +140,23 @@ public final class EngineShim {
 
     private void storageRead(byte[] payload) {
         String key = optString(payload, "key");
+        android.util.Log.i("MindPalace", "storage read key=" + key);
         JSONObject result = new JSONObject();
         try {
             byte[] value = storage.read(key);
             result.put("key", key);
             if (value == null) {
                 result.put("missing", true);
+                android.util.Log.i("MindPalace", "storage read key=" + key + " -> missing");
             } else {
                 result.put("hex", toHex(value));
+                android.util.Log.i("MindPalace",
+                        "storage read key=" + key + " -> " + value.length + " bytes");
             }
-        } catch (GeneralSecurityException error) {
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
-            return;
-        } catch (JSONException error) {
+        } catch (Exception error) {
+            // Never fail silently: a caught crypto/JSON error must be visible
+            // in logcat and still reported to Rust as a corrupted reply.
+            android.util.Log.e("MindPalace", "storage read failed key=" + key, error);
             emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
             return;
         }
@@ -161,15 +165,16 @@ public final class EngineShim {
 
     private void storageWrite(byte[] payload) {
         String key = optString(payload, "key");
+        String hex = optString(payload, "hex");
+        android.util.Log.i("MindPalace", "storage write key=" + key + " hexLen=" + hex.length());
         JSONObject result = new JSONObject();
         try {
-            storage.write(key, fromHex(optString(payload, "hex")));
+            storage.write(key, fromHex(hex));
             result.put("key", key);
             result.put("ok", true);
-        } catch (GeneralSecurityException | IllegalArgumentException error) {
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
-            return;
-        } catch (JSONException error) {
+            android.util.Log.i("MindPalace", "storage write key=" + key + " -> ok");
+        } catch (Exception error) {
+            android.util.Log.e("MindPalace", "storage write failed key=" + key, error);
             emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
             return;
         }
@@ -178,30 +183,34 @@ public final class EngineShim {
 
     private void storageDelete(byte[] payload) {
         String key = optString(payload, "key");
-        storage.delete(key);
-        JSONObject result = new JSONObject();
+        android.util.Log.i("MindPalace", "storage delete key=" + key);
         try {
+            storage.delete(key);
+            JSONObject result = new JSONObject();
             result.put("key", key);
             result.put("ok", true);
             result.put("deleted", true);
-        } catch (JSONException ignored) {
-            // A new object cannot fail for string/bool values.
+            emitEvent(EventIds.STORAGE_EVENT, result.toString());
+        } catch (Exception error) {
+            android.util.Log.e("MindPalace", "storage delete failed key=" + key, error);
+            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
         }
-        emitEvent(EventIds.STORAGE_EVENT, result.toString());
     }
 
     private void storageList() {
-        JSONObject result = new JSONObject();
+        android.util.Log.i("MindPalace", "storage list");
         try {
             org.json.JSONArray keys = new org.json.JSONArray();
             for (String key : storage.list()) {
                 keys.put(key);
             }
+            JSONObject result = new JSONObject();
             result.put("keys", keys);
-        } catch (JSONException ignored) {
-            // JSONArray.put(JSONArray) cannot fail.
+            emitEvent(EventIds.STORAGE_EVENT, result.toString());
+        } catch (Exception error) {
+            android.util.Log.e("MindPalace", "storage list failed", error);
+            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(""));
         }
-        emitEvent(EventIds.STORAGE_EVENT, result.toString());
     }
 
     private static String toHex(byte[] bytes) {

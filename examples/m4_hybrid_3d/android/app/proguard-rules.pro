@@ -14,6 +14,9 @@
     public void releaseAudioFocus();
     public void onBackPressed();
 }
+# Encrypted storage runs on the EngineShim executor; keep the crypto helper
+# whole so R8 cannot merge/strip parts of the JNI-initiated storage path.
+-keep class com.mindpalace.m4.StorageCrypto { *; }
 
 -keepclasseswithmembernames class * {
     native <methods>;

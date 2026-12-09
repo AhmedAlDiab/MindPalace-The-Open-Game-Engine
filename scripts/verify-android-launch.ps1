@@ -49,9 +49,44 @@ if (-not (Test-Path $Apk)) {
 }
 
 if (-not $Serial) {
-    $serials = @(& $adb devices | Where-Object { $_ -match "^\S+\s+device$" } | ForEach-Object { ($_ -split "\s+")[0] })
+    $previousEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $serials = @(& $adb devices 2>$null | Where-Object { $_ -match "^\S+\s+device$" } | ForEach-Object { ($_ -split "\s+")[0] })
+    if ($serials.Count -eq 0) {
+        # No USB device: boot the first AVD instead of skipping on-device
+        # verification (see AGENTS.md). Resolve emulator.exe next to adb's SDK.
+        $emulator = Join-Path $sdk "emulator/emulator.exe"
+        if (-not (Test-Path $emulator)) {
+            $command = Get-Command emulator -ErrorAction SilentlyContinue
+            if ($command) { $emulator = $command.Source }
+        }
+        $avds = @()
+        if ($emulator -and (Test-Path $emulator)) {
+            $avds = @(& $emulator -list-avds 2>$null | Where-Object { $_ -match "\S" } | ForEach-Object { $_.Trim() })
+        }
+        if ($avds.Count -gt 0) {
+            $avdName = $avds[0]
+            Write-Host "No device attached; booting AVD '$avdName' ..."
+            Start-Process -FilePath $emulator -ArgumentList @("-avd", $avdName, "-no-window", "-no-audio") | Out-Null
+            & $adb wait-for-device 2>$null | Out-Null
+            $booted = $false
+            for ($attempt = 0; $attempt -lt 60; $attempt++) {
+                Start-Sleep -Seconds 3
+                $bootState = (& $adb shell getprop sys.boot_completed 2>$null | Out-String).Trim()
+                if ($bootState -eq "1") { $booted = $true; break }
+            }
+            if (-not $booted) {
+                $ErrorActionPreference = $previousEap
+                throw "AVD '$avdName' did not finish booting within 180s."
+            }
+            Write-Host "AVD '$avdName' booted."
+            Start-Sleep -Seconds 2
+            $serials = @(& $adb devices 2>$null | Where-Object { $_ -match "^\S+\s+device$" } | ForEach-Object { ($_ -split "\s+")[0] })
+        }
+    }
+    $ErrorActionPreference = $previousEap
     if ($serials.Count -ne 1) {
-        throw "Expected exactly one attached device, found $($serials.Count). Pass -Serial explicitly."
+        throw "Expected exactly one attached device, found $($serials.Count). Pass -Serial explicitly (no device attached and no bootable AVD found)."
     }
     $Serial = $serials[0]
 }
@@ -159,6 +194,9 @@ $failed = $false
 Write-Host "== Android launch gate ==" 
 Write-Host "serial  $Serial"
 Write-Host "apk     $Apk"
+# A sleeping/locked phone stops the window and swallows input; wake it first.
+Invoke-Adb shell input keyevent 224 | Out-Null
+Invoke-Adb shell wm dismiss-keyguard | Out-Null
 Invoke-Adb install -r -d $Apk | Out-Null
 # A headless SwiftShader AVD can raise a "System UI isn't responding" dialog
 # that dims the app and hides ship colours. Suppress those system dialogs so
@@ -312,7 +350,7 @@ if ($StorageProbe) {
     } else {
         $probeLog = (Invoke-Adb logcat -d -v brief "--pid=$gamePid" | Out-String)
         if ($probeLog -match "storage probe ok") {
-            Write-Host "PASS: encrypted storage probe round-tripped" -ForegroundColor Green
+            Write-Host "PASS: storage probe ok (encrypted storage round-tripped)" -ForegroundColor Green
         } else {
             Write-Host "FAIL: no 'storage probe ok' in the app log" -ForegroundColor Red
             $failed = $true
