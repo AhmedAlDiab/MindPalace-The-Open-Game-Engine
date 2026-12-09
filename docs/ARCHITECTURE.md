@@ -22,7 +22,7 @@ of the Android target.
 | Runner | `crates/mp_runner` | Static host binary runner for compiled games (`sim`/`snap`/`preview`), enforcing the `0..4` exit-code contract |
 | CLI | `crates/mp_cli` | The `mp` binary: `new`, `validate`, `sim`, `snap`, `preview`, `bench`, `doctor`, `bake`, `build android` + `mindpalace.toml` parsing + the embedded `android/` shell templates |
 | Player host | `crates/mp_player` | Runs a data-only project from `mp_host.json` (`PlayerHost` on Android, headless binary on the host); `mp build android` compiles it for JSON-only projects |
-| Desktop | `crates/mp_desktop` | `winit` preview window (phone-frame viewport, pointer→touch mapping, `notify` hot reload) |
+| Desktop | `crates/mp_desktop` | `winit` preview window (phone-frame viewport, pointer→touch mapping, `notify` hot reload, debug overlays) |
 | Tools (host-only) | `crates/mp_tools` | PNG encoder/readback, pixel stats, JSON-schema export, MSDF font & atlas bakers — never linked on Android |
 | Android Host | `crates/mp_android` | `GameActivity` event pump, `AAssetManager` asset source, multi-touch/safe-area bridge, AAudio lifecycle, event-driven JNI bridge, feature-gated service adapters, desktop stub |
 | Examples | `examples/m0_surface`, `examples/m2_arcade`, `examples/m4_hybrid_3d` | Lifecycle proof, 2D Star Sweeper flagship, hybrid 3D + 2D HUD |
@@ -65,7 +65,7 @@ buffers or compute, `Features::empty()` under `downlevel_webgl2_defaults()`,
 
 ## Zero-allocation hot loops
 
-Five integration suites install a counting `#[global_allocator]` and prove **0
+Six integration suites install a counting `#[global_allocator]` and prove **0
 heap bytes** for: 100 audio mixer callbacks, 2,000-quad warmed
 `QuadBatch::build` ×100, 2,000 fixed runtime ticks + `quads_into`, 600 Star
 Sweeper ticks + `quads_into`, 1,000 per-frame 3D uniform constructions, and
@@ -90,3 +90,6 @@ callback never calls `AAudioStream_close`.
 - The event-driven JNI bridge (`android_on_create` + `RegisterNatives` into a
   process-static `ArrayQueue<PlatformEvent, 256>`) delivers JVM events to the
   game thread at tick start — no polling, no game-thread `FindClass`.
+- Preview debug overlays (`safe-area`, `collisions`, `fps`, `ui`) draw as
+  zero-allocation quads from `mp_desktop::overlay`; `F1`–`F4` toggle them,
+  `Space` pauses and `Period` steps one tick.

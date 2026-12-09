@@ -12,6 +12,10 @@
 //! { "scene": "scenes/main.scene.json", "seed": 42 }
 //! ```
 
+pub mod back;
+
+pub use back::{BackAction, back_action};
+
 use std::path::Path;
 
 use mp_platform::AssetSource;

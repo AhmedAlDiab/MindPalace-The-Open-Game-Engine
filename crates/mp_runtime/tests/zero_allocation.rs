@@ -42,6 +42,10 @@ fn two_thousand_ticks_and_systems_do_not_allocate() {
         version: 1,
         name: "allocation-gate".to_owned(),
         demo_motion: false,
+        ui: None,
+        tweens: Vec::new(),
+        transitions: Vec::new(),
+        particle_emitters: Vec::new(),
         canvas: Canvas {
             width: 1080,
             height: 2400,

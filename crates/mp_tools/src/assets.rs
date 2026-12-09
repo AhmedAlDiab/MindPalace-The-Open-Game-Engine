@@ -296,6 +296,10 @@ mod tests {
             version: SCENE_VERSION,
             name: "assets".to_owned(),
             demo_motion: false,
+            ui: None,
+            tweens: Vec::new(),
+            transitions: Vec::new(),
+            particle_emitters: Vec::new(),
             canvas: Canvas {
                 width: 100,
                 height: 100,

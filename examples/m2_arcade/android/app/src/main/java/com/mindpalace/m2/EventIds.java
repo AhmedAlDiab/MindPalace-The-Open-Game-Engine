@@ -26,12 +26,21 @@ public final class EventIds {
     public static final int STORAGE_WRITE = 0x000A;
     public static final int STORAGE_DELETE = 0x000B;
     public static final int STORAGE_LIST = 0x000C;
+    /** Engine to JVM: close the activity. */
+    public static final int FINISH_ACTIVITY = 0x000D;
+    /** Engine to JVM: flush every pending storage write. */
+    public static final int STORAGE_FLUSH = 0x000E;
 
     // Ads: 0x0010-0x001F
     public static final int AD_LOAD_INTERSTITIAL = 0x0010;
     public static final int AD_SHOW_INTERSTITIAL = 0x0011;
     public static final int AD_SHOW_REWARDED = 0x0012;
     public static final int AD_LOAD_REWARDED = 0x0013;
+    // UMP consent commands and their single result event.
+    public static final int CONSENT_REQUEST = 0x0014;
+    public static final int CONSENT_STATUS = 0x0015;
+    public static final int CONSENT_PRIVACY_OPTIONS = 0x0016;
+    public static final int CONSENT_EVENT = 0x0017;
     public static final int AD_EVENT = 0x001F;
 
     // Billing: 0x0020-0x002F
@@ -51,6 +60,10 @@ public final class EventIds {
     public static final int GPGS_SUBMIT_SCORE = 0x0035;
     public static final int GPGS_SHOW_LEADERBOARD = 0x0036;
     public static final int GPGS_SUBMIT_EVENT = 0x0037;
+    // Saved-game snapshots. Every result returns on GPGS_OP_RESULT.
+    public static final int GPGS_SNAPSHOT_OPEN = 0x0038;
+    public static final int GPGS_SNAPSHOT_READ = 0x0039;
+    public static final int GPGS_SNAPSHOT_COMMIT = 0x003A;
     public static final int GPGS_OP_RESULT = 0x003F;
 
     // AudioFocus payload codes (one byte), mirroring mp_platform::AudioFocus.

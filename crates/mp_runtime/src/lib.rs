@@ -29,9 +29,16 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod particles;
+pub mod storage;
+pub mod transition;
+pub mod tween;
 pub mod ui;
 
-pub use ui::UiTree;
+pub use storage::MemoryStorage;
+pub use ui::{
+    HitMap, HitTarget, UiTree, WidgetEvent, WidgetEventSink, WidgetKind, WidgetSet, WidgetSlot,
+};
 
 /// Ordered phases of one fixed 60 Hz tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -253,6 +260,7 @@ pub struct GameApp {
     asset_source: Option<Arc<dyn AssetSource>>,
     audio: Option<AudioHandle>,
     id_scratch: Vec<StableId>,
+    storage: storage::MemoryStorage,
 }
 
 impl GameApp {
@@ -329,6 +337,7 @@ impl GameApp {
             asset_source: source,
             audio: None,
             id_scratch: Vec::with_capacity(256),
+            storage: storage::MemoryStorage::new(),
         };
         DeclarativePlugin.register(&mut app);
         if let Some(plugin) = plugin {
@@ -436,6 +445,17 @@ impl GameApp {
     /// mixing remains exclusively in the backend callback.
     pub fn audio_mut(&mut self) -> Option<&mut AudioHandle> {
         self.audio.as_mut()
+    }
+
+    /// In-memory key/value store for save data. Deterministic: it never reads
+    /// the disk, so `mp sim` stays reproducible.
+    pub fn storage(&self) -> &storage::MemoryStorage {
+        &self.storage
+    }
+
+    /// Mutable store handle for `save`/`delete`.
+    pub fn storage_mut(&mut self) -> &mut storage::MemoryStorage {
+        &mut self.storage
     }
 
     pub fn safe_area(&self) -> SafeAreaInsets {
@@ -1076,6 +1096,10 @@ mod tests {
             version: 1,
             name: "test".into(),
             demo_motion: true,
+            ui: None,
+            tweens: Vec::new(),
+            transitions: Vec::new(),
+            particle_emitters: Vec::new(),
             canvas: Canvas {
                 width: 1080,
                 height: 2400,
@@ -1285,6 +1309,10 @@ mod tests {
             version: 1,
             name: "cull".into(),
             demo_motion: false,
+            ui: None,
+            tweens: Vec::new(),
+            transitions: Vec::new(),
+            particle_emitters: Vec::new(),
             canvas: Canvas {
                 width: 1080,
                 height: 2400,

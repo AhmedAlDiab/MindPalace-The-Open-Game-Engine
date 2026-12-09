@@ -19,4 +19,18 @@ public interface GamesBridge {
     void showLeaderboard(String leaderboardId);
 
     void submitEvent(String eventId, long amount);
+
+    /** Open (and with {@code create}, create) a saved-game snapshot. */
+    void snapshotOpen(String name, boolean create);
+
+    /** Read a snapshot's bytes as hex. */
+    void snapshotRead(String name);
+
+    /**
+     * Write and commit a snapshot.
+     *
+     * @param policy {@code most_recently_modified}, {@code longest_playtime} or
+     *     {@code manual}
+     */
+    void snapshotCommit(String name, byte[] value, String policy);
 }

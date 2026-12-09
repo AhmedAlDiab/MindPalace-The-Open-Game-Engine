@@ -23,7 +23,11 @@ param(
     [switch]$ExpectBridge,
     # M4: 3D-only app without gameplay input. Keeps the screenshot non-blank and
     # logcat fatal/JNI checks; skips only the ship-pixel and swipe assertions.
-    [switch]$NoInput
+    [switch]$NoInput,
+    # M6: press Back and prove the app reported it without dying.
+    [switch]$TestBack,
+    # M6: require the encrypted-storage probe line from the app log.
+    [switch]$StorageProbe
 )
 
 $ErrorActionPreference = "Stop"
@@ -176,7 +180,12 @@ if (-not $gamePid) {
     Write-Host "PASS: process alive (pid $gamePid)" -ForegroundColor Green
 }
 
-$log = (Invoke-Adb logcat -d -v brief | Out-String)
+# Only this app's records matter: system/OS noise must never fail the gate.
+if (-not $gamePid) {
+    $log = (Invoke-Adb logcat -d -v brief | Out-String)
+} else {
+    $log = (Invoke-Adb logcat -d -v brief "--pid=$gamePid" | Out-String)
+}
 $fatalPatterns = @(
     "FATAL EXCEPTION",
     "AndroidRuntime",
@@ -194,8 +203,22 @@ if ($fatalHits.Count -gt 0) {
     Write-Host "PASS: no fatal logcat signatures" -ForegroundColor Green
 }
 
+# Android 14+/One UI name the record differently depending on the build:
+# topResumedActivity=, mResumedActivity:, ResumedActivity:, or only mCurrentFocus.
 $activities = (Invoke-Adb shell dumpsys activity activities | Out-String)
-if ($activities -match "ResumedActivity.*$([regex]::Escape($Package))") {
+$windowDump = (Invoke-Adb shell dumpsys window | Out-String)
+$escaped = [regex]::Escape($Package)
+$resumedPatterns = @(
+    "topResumedActivity=.*$escaped",
+    "mResumedActivity:.*$escaped",
+    "ResumedActivity:.*$escaped",
+    "ResumedActivity.*$escaped"
+)
+$isResumed = @($resumedPatterns | Where-Object { $activities -match $_ }).Count -gt 0
+if (-not $isResumed -and $windowDump -match "mCurrentFocus=.*$escaped") {
+    $isResumed = $true
+}
+if ($isResumed) {
     Write-Host "PASS: $Package is resumed" -ForegroundColor Green
 } else {
     Write-Host "FAIL: $Package is not the resumed activity." -ForegroundColor Red
@@ -255,7 +278,11 @@ if ($ExpectBridge) {
     # The swipe above already generated touch-down events; give the haptic
     # dispatch a moment, then inspect the full log since launch.
     Start-Sleep -Seconds 1
-    $bridgeLog = (Invoke-Adb logcat -d -v brief | Out-String)
+    if (-not $gamePid) {
+        $bridgeLog = (Invoke-Adb logcat -d -v brief | Out-String)
+    } else {
+        $bridgeLog = (Invoke-Adb logcat -d -v brief "--pid=$gamePid" | Out-String)
+    }
     if ($bridgeLog -match "EngineShim bridge installed") {
         Write-Host "PASS: JNI bridge installed (dispatch + nativeOnEvent cached)" -ForegroundColor Green
     } else {
@@ -275,6 +302,50 @@ if ($ExpectBridge) {
         $failed = $true
     } else {
         Write-Host "PASS: no UnsatisfiedLinkError / JNI DETECTED ERROR signatures" -ForegroundColor Green
+    }
+}
+
+if ($StorageProbe) {
+    if (-not $gamePid) {
+        Write-Host "FAIL: storage probe needs a live process." -ForegroundColor Red
+        $failed = $true
+    } else {
+        $probeLog = (Invoke-Adb logcat -d -v brief "--pid=$gamePid" | Out-String)
+        if ($probeLog -match "storage probe ok") {
+            Write-Host "PASS: encrypted storage probe round-tripped" -ForegroundColor Green
+        } else {
+            Write-Host "FAIL: no 'storage probe ok' in the app log" -ForegroundColor Red
+            $failed = $true
+        }
+    }
+}
+
+if ($TestBack) {
+    # Back must reach Rust, the process must survive, and the task must leave
+    # the foreground. The app is relaunched afterwards so the device is usable.
+    if (-not $gamePid) {
+        Write-Host "FAIL: Back test needs a live process." -ForegroundColor Red
+        $failed = $true
+    } else {
+        $backBefore = $gamePid
+        Invoke-Adb shell input keyevent 4 | Out-Null
+        Start-Sleep -Seconds 1
+        $backPid = (Invoke-Adb shell pidof $Package | Out-String).Trim()
+        $backLog = (Invoke-Adb logcat -d -v brief "--pid=$backBefore" | Out-String)
+        if ($backLog -match "back press") {
+            Write-Host "PASS: back press reached the engine" -ForegroundColor Green
+        } else {
+            Write-Host "FAIL: engine never logged 'back press'" -ForegroundColor Red
+            $failed = $true
+        }
+        if ($backPid -eq $backBefore) {
+            Write-Host "PASS: process survived Back (backgrounded, not killed)" -ForegroundColor Green
+        } else {
+            Write-Host "FAIL: process died or restarted on Back (pid '$backBefore' -> '$backPid')" -ForegroundColor Red
+            $failed = $true
+        }
+        Invoke-Adb shell am start -W -n "$Package/$Activity" | Out-Null
+        Start-Sleep -Seconds 2
     }
 }
 

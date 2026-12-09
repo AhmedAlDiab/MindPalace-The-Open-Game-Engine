@@ -6,8 +6,11 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.view.HapticFeedbackConstants;
 import android.widget.Toast;
 
@@ -46,9 +49,14 @@ public final class EngineShim {
     private volatile boolean nativeReady = false;
     private volatile boolean hasAudioFocus = false;
 
+    /** Held as Object so API < 33 never links against the platform class. */
+    private Object backCallback;
+
     private AdBridge adBridge;
     private BillingBridge billingBridge;
     private GamesBridge gamesBridge;
+    /** Null in base builds: the interface keeps the UMP SDK out of the APK. */
+    private ConsentBridge consentBridge;
 
     public EngineShim(Activity activity) {
         this.activity = activity;
@@ -70,6 +78,7 @@ public final class EngineShim {
     /** Called by Rust once the dispatch/nativeOnEvent handles are cached. */
     public void onNativeReady() {
         nativeReady = true;
+        ui.post(this::installBackHandler);
         FeatureRegistry.create(activity, this);
         installAudioFocusListener();
         requestAudioFocusIfIdle();
@@ -88,9 +97,34 @@ public final class EngineShim {
         this.gamesBridge = bridge;
     }
 
+    void setConsentBridge(ConsentBridge bridge) {
+        this.consentBridge = bridge;
+    }
+
     // ------------------------------------------------------------------
     // Command dispatch (game thread -> UI thread)
     // ------------------------------------------------------------------
+
+    /** SDK 33+: the only Back path that runs on Android 16. */
+    private void installBackHandler() {
+        if (Build.VERSION.SDK_INT < 33 || backCallback != null) {
+            return;
+        }
+        OnBackInvokedCallback callback = this::onBackPressed;
+        backCallback = callback;
+        activity.getOnBackInvokedDispatcher()
+                .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+    }
+
+    /** Releases the Back callback and the audio focus request. */
+    public void onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+            activity.getOnBackInvokedDispatcher()
+                    .unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCallback);
+            backCallback = null;
+        }
+        releaseAudioFocus();
+    }
 
     /** Wire entry point invoked from Rust: {@code EngineShim.dispatch(I[B)V}. */
     public void dispatch(int id, byte[] payload) {
@@ -99,14 +133,20 @@ public final class EngineShim {
             case EventIds.OPEN_URL -> ui.post(() -> openUrl(payload));
             case EventIds.TOAST -> ui.post(() -> toast(payload));
             case EventIds.EXIT_TO_HOME -> ui.post(() -> activity.moveTaskToBack(true));
+            case EventIds.FINISH_ACTIVITY -> ui.post(activity::finish);
             case EventIds.STORAGE_READ -> storageExecutor.execute(() -> storageRead(payload));
             case EventIds.STORAGE_WRITE -> storageExecutor.execute(() -> storageWrite(payload));
             case EventIds.STORAGE_DELETE -> storageExecutor.execute(() -> storageDelete(payload));
             case EventIds.STORAGE_LIST -> storageExecutor.execute(this::storageList);
+            case EventIds.STORAGE_FLUSH -> storageExecutor.execute(() ->
+                    emitEvent(EventIds.STORAGE_EVENT, "{\"flushed\":true}"));
             case EventIds.AD_LOAD_INTERSTITIAL -> postAd(() -> adBridge.loadInterstitial(placement(payload)));
             case EventIds.AD_SHOW_INTERSTITIAL -> postAd(() -> adBridge.showInterstitial(placement(payload)));
             case EventIds.AD_LOAD_REWARDED -> postAd(() -> adBridge.loadRewarded(placement(payload)));
             case EventIds.AD_SHOW_REWARDED -> postAd(() -> adBridge.showRewarded(placement(payload)));
+            case EventIds.CONSENT_REQUEST -> postConsent(bridge -> bridge.request(this::emitConsent));
+            case EventIds.CONSENT_STATUS -> postConsent(bridge -> bridge.status(this::emitConsent));
+            case EventIds.CONSENT_PRIVACY_OPTIONS -> postConsent(bridge -> bridge.privacyOptions(this::emitConsent));
             case EventIds.BILLING_QUERY_PRODUCTS -> postBilling(() -> billingBridge.queryProducts(
                     optString(payload, "type"), optStringArray(payload, "ids")));
             case EventIds.BILLING_PURCHASE -> postBilling(() -> billingBridge.purchase(
@@ -124,6 +164,12 @@ public final class EngineShim {
             case EventIds.GPGS_SHOW_LEADERBOARD -> postGames(() -> gamesBridge.showLeaderboard(optString(payload, "leaderboardId")));
             case EventIds.GPGS_SUBMIT_EVENT -> postGames(() -> gamesBridge.submitEvent(
                     optString(payload, "eventId"), optLong(payload, "amount")));
+            case EventIds.GPGS_SNAPSHOT_OPEN -> postGames(() -> gamesBridge.snapshotOpen(
+                    optString(payload, "name"), optBool(payload, "create")));
+            case EventIds.GPGS_SNAPSHOT_READ -> postGames(() -> gamesBridge.snapshotRead(optString(payload, "name")));
+            case EventIds.GPGS_SNAPSHOT_COMMIT -> postGames(() -> gamesBridge.snapshotCommit(
+                    optString(payload, "name"), fromHex(optString(payload, "hex")),
+                    optString(payload, "policy")));
             default -> android.util.Log.w("MindPalace", "dispatch: unknown id 0x" + Integer.toHexString(id));
         }
     }
@@ -135,6 +181,20 @@ public final class EngineShim {
             return;
         }
         ui.post(() -> action.run());
+    }
+
+    /** One consent command; a base build logs and drops it. */
+    private void postConsent(java.util.function.Consumer<ConsentBridge> command) {
+        ConsentBridge bridge = consentBridge;
+        if (bridge == null) {
+            android.util.Log.w("MindPalace", "consent command dropped: no ad feature compiled in");
+            return;
+        }
+        command.accept(bridge);
+    }
+
+    private void emitConsent(String json) {
+        emitEvent(EventIds.CONSENT_EVENT, json);
     }
 
     private void postBilling(Runnable action) {
@@ -438,6 +498,14 @@ public final class EngineShim {
             return new JSONObject(new String(payload, StandardCharsets.UTF_8)).optInt(key, 0);
         } catch (JSONException | NullPointerException error) {
             return 0;
+        }
+    }
+
+    private static boolean optBool(byte[] payload, String key) {
+        try {
+            return new JSONObject(new String(payload, StandardCharsets.UTF_8)).optBoolean(key, false);
+        } catch (JSONException | NullPointerException error) {
+            return false;
         }
     }
 

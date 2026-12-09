@@ -12,7 +12,7 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 | `mp validate [path]` | `--json` | Validate a project manifest + main scene (strict `deny_unknown_fields`) and referenced assets; `path` may be a project dir or a scene file |
 | `mp sim [path]` | `--ticks <N=600>`, `--seed <N=42>`, `--input <replay.json>`, `--dump-state <file>`, `--expect <hash>`, `--json` | Run the deterministic 60 Hz simulation; `--expect` exits `3` on hash divergence |
 | `mp snap` | `--scene <file>` (required), `--tick <N=0>`, `--seed <N=1>`, `--out <png=snap.png>`, `--width`, `--height`, `--json` | Render one frame offscreen to PNG at the scene canvas size (or explicit size) |
-| `mp preview [path]` | `--phone-frame`, `--shader <file.wgsl>` | Interactive `winit` desktop preview at fixed 60 Hz with live scene/shader hot reload |
+| `mp preview [path]` | `--overlays <safe-area,collisions,fps,ui>`, `--phone-frame`, `--shader <file.wgsl>` | Interactive `winit` desktop preview at fixed 60 Hz with live scene/shader hot reload; `F1`–`F4` toggle overlays, `Space` pauses, `Period` steps one tick |
 | `mp bench` | `--quads <N=2000>`, `--frames <N=600>`, `--json` | Measure reusable quad-batch build + headless frame times |
 | `mp doctor` | `--json` | Check the Rust toolchain and the GPU adapter |
 | `mp bake font <ttf\|otf>` | `--out <prefix>`, `--size <px=48>`, `--px-range <px=4>`, `--charset <ascii\|literal>` | Bake a font to `.msdf.rgba` + `.msdf.json` (+ host-only `.msdf.png`) |
@@ -43,6 +43,7 @@ mp sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-
 mp sim my-game --ticks 600 --seed 42 --dump-state state.json
 mp snap --scene examples/m2_arcade/scenes/game.scene.json --tick 600 --seed 42 --out frame.png --width 1080 --height 2400 --json
 mp preview examples/m2_arcade --phone-frame
+mp preview examples/m2_arcade --overlays safe-area,collisions,fps,ui
 mp bench --quads 2000 --frames 600 --json
 mp bake font Silkscreen-Regular.ttf --out assets/fonts/silkscreen --size 48 --px-range 4
 mp bake atlas art.png --out assets/textures/ui --frames frames.json

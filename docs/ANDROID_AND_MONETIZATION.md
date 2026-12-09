@@ -13,8 +13,8 @@ APKs store them uncompressed and page-aligned:
 - Gate: `scripts/verify-16kb.ps1 -Example m0_surface|m2_arcade|m4_hybrid_3d`
   (exit non-zero on any violation).
 
-Verified `arm64-v8a` artifacts (2026-12-08): `m2_arcade` APK **4,253,590 B**,
-`m4_hybrid_3d` APK **3,973,382 B**, `m0_surface` APK ~3.9 MB — all with `4/4`
+Verified `arm64-v8a` artifacts (2026-12-09): `m2_arcade` base APK **4,171,878 B**,
+`m4_hybrid_3d` base APK **3,841,110 B**, `m0_surface` APK ~3.9 MB — all with `4/4`
 `0x4000` + zipalign PASS.
 
 ## Base APK size gate
@@ -37,10 +37,10 @@ base build compiles **all** SDK code out (`default = []`):
 
 | Manifest switch | Cargo feature | SDK dependency | Verified APK size |
 |---|---|---|---|
-| `ads = true, ad_provider = "admob"` | `monetization-admob` | `com.google.android.gms:play-services-ads:25.5.0` | 6,209,969 B |
+| `ads = true, ad_provider = "admob"` | `monetization-admob` (+ UMP consent) | `com.google.android.gms:play-services-ads:25.5.0` | 6,191,073 B |
 | `ads = true, ad_provider = "levelplay"` | `monetization-levelplay` | `com.unity3d.ads-mediation:mediation-sdk:9.6.0` (Maven Central) | 5,860,929 B |
 | `billing = true` | `billing-googleplay` | `com.android.billingclient:billing:9.1.0` | 4,461,471 B |
-| `play_games = true` | `play-games` | `com.google.android.gms:play-services-games-v2:22.1.0` | 4,377,383 B |
+| `play_games = true` | `play-games` (sign-in, achievements, leaderboards, events, snapshots) | `com.google.android.gms:play-services-games-v2:22.1.0` | 4,309,359 B |
 
 - `admob` and `levelplay` are **mutually exclusive** (XOR): the manifest
   validator and a `compile_error!` both reject enabling both (exit `1` /
@@ -51,7 +51,9 @@ base build compiles **all** SDK code out (`default = []`):
   each feature APK contains exactly its own markers.
 - Feature Java sources, manifest overlays and ProGuard keeps live under
   `examples/m2_arcade/android/app/src/features/<flag>/` and are wired in only
-  when the matching `-PmpFeatures` flag is set by `mp build android`.
+  when the matching `-PmpFeatures` flag is set by `mp build android`. The base build installs a no-op `ConsentBridge`; the real
+  Google UMP adapter is compiled in only with an ad provider, so consent calls
+  are safe in every build.
 
 ## Event-driven JNI bridge (`EngineShim`)
 
@@ -77,9 +79,9 @@ Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
 | Range | IDs |
 |---|---|
 | Core `0x0001–0x000F` | `0x0001` HAPTIC · `0x0002` AUDIO_FOCUS · `0x0003` INSETS · `0x0004` OPEN_URL · `0x0005` TOAST · `0x0006` BACK_PRESS · `0x0007` STORAGE_EVENT · `0x0008` EXIT_TO_HOME · `0x0009` STORAGE_READ · `0x000A` STORAGE_WRITE · `0x000B` STORAGE_DELETE · `0x000C` STORAGE_LIST |
-| Ads `0x0010–0x001F` | `0x0010` AD_LOAD_INTERSTITIAL · `0x0011` AD_SHOW_INTERSTITIAL · `0x0012` AD_SHOW_REWARDED · `0x0013` AD_LOAD_REWARDED · `0x001F` AD_EVENT |
+| Ads `0x0010–0x001F` | `0x0010` AD_LOAD_INTERSTITIAL · `0x0011` AD_SHOW_INTERSTITIAL · `0x0012` AD_SHOW_REWARDED · `0x0013` AD_LOAD_REWARDED · `0x0014` CONSENT_REQUEST · `0x0015` CONSENT_STATUS · `0x0016` CONSENT_PRIVACY_OPTIONS · `0x0017` CONSENT_EVENT · `0x001F` AD_EVENT |
 | Billing `0x0020–0x002F` | `0x0020` BILLING_QUERY_PRODUCTS · `0x0021` BILLING_PURCHASE · `0x0022` BILLING_RESTORE · `0x0023` BILLING_ACKNOWLEDGE · `0x0024` BILLING_CONSUME · `0x002F` BILLING_RESULT |
-| Play Games v2 `0x0030–0x003F` | `0x0030` GPGS_SIGN_IN · `0x0031` GPGS_AUTH_RESULT · `0x0032` GPGS_UNLOCK_ACHIEVEMENT · `0x0033` GPGS_INCREMENT_ACHIEVEMENT · `0x0034` GPGS_SHOW_ACHIEVEMENTS · `0x0035` GPGS_SUBMIT_SCORE · `0x0036` GPGS_SHOW_LEADERBOARD · `0x0037` GPGS_SUBMIT_EVENT · `0x003F` GPGS_OP_RESULT |
+| Play Games v2 `0x0030–0x003F` | `0x0030` GPGS_SIGN_IN · `0x0031` GPGS_AUTH_RESULT · `0x0032` GPGS_UNLOCK_ACHIEVEMENT · `0x0033` GPGS_INCREMENT_ACHIEVEMENT · `0x0034` GPGS_SHOW_ACHIEVEMENTS · `0x0035` GPGS_SUBMIT_SCORE · `0x0036` GPGS_SHOW_LEADERBOARD · `0x0037` GPGS_SUBMIT_EVENT · `0x0038` GPGS_SNAPSHOT_OPEN · `0x0039` GPGS_SNAPSHOT_READ · `0x003A` GPGS_SNAPSHOT_COMMIT · `0x003F` GPGS_OP_RESULT (all snapshot results) |
 
 ## Back press and encrypted storage
 

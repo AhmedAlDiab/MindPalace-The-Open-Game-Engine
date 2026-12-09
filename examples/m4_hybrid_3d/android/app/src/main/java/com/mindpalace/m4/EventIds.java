@@ -3,6 +3,9 @@ package com.mindpalace.m4;
 /**
  * JNI message IDs shared with the Rust side (`mp_platform::MessageId`). The
  * numeric values are the wire contract: never renumber them.
+ *
+ * <p>{@code m4_hybrid_3d} is base-only: the ad, billing and Play Games IDs are
+ * listed so the table matches the engine, but no adapter is compiled in.
  */
 public final class EventIds {
     private EventIds() {}
@@ -25,6 +28,45 @@ public final class EventIds {
     public static final int STORAGE_WRITE = 0x000A;
     public static final int STORAGE_DELETE = 0x000B;
     public static final int STORAGE_LIST = 0x000C;
+    /** Engine to JVM: close the activity. */
+    public static final int FINISH_ACTIVITY = 0x000D;
+    /** Engine to JVM: flush every pending storage write. */
+    public static final int STORAGE_FLUSH = 0x000E;
+
+    // Ads: 0x0010-0x001F
+    public static final int AD_LOAD_INTERSTITIAL = 0x0010;
+    public static final int AD_SHOW_INTERSTITIAL = 0x0011;
+    public static final int AD_SHOW_REWARDED = 0x0012;
+    public static final int AD_LOAD_REWARDED = 0x0013;
+    // UMP consent commands and their single result event.
+    public static final int CONSENT_REQUEST = 0x0014;
+    public static final int CONSENT_STATUS = 0x0015;
+    public static final int CONSENT_PRIVACY_OPTIONS = 0x0016;
+    public static final int CONSENT_EVENT = 0x0017;
+    public static final int AD_EVENT = 0x001F;
+
+    // Billing: 0x0020-0x002F
+    public static final int BILLING_QUERY_PRODUCTS = 0x0020;
+    public static final int BILLING_PURCHASE = 0x0021;
+    public static final int BILLING_RESTORE = 0x0022;
+    public static final int BILLING_ACKNOWLEDGE = 0x0023;
+    public static final int BILLING_CONSUME = 0x0024;
+    public static final int BILLING_RESULT = 0x002F;
+
+    // Play Games Services v2: 0x0030-0x003F
+    public static final int GPGS_SIGN_IN = 0x0030;
+    public static final int GPGS_AUTH_RESULT = 0x0031;
+    public static final int GPGS_UNLOCK_ACHIEVEMENT = 0x0032;
+    public static final int GPGS_INCREMENT_ACHIEVEMENT = 0x0033;
+    public static final int GPGS_SHOW_ACHIEVEMENTS = 0x0034;
+    public static final int GPGS_SUBMIT_SCORE = 0x0035;
+    public static final int GPGS_SHOW_LEADERBOARD = 0x0036;
+    public static final int GPGS_SUBMIT_EVENT = 0x0037;
+    // Saved-game snapshots. Every result returns on GPGS_OP_RESULT.
+    public static final int GPGS_SNAPSHOT_OPEN = 0x0038;
+    public static final int GPGS_SNAPSHOT_READ = 0x0039;
+    public static final int GPGS_SNAPSHOT_COMMIT = 0x003A;
+    public static final int GPGS_OP_RESULT = 0x003F;
 
     // AudioFocus payload codes (one byte), mirroring mp_platform::AudioFocus.
     public static final int FOCUS_GAIN = 0;

@@ -58,7 +58,7 @@ public final class MainActivity extends GameActivity {
     @Override
     protected void onDestroy() {
         if (engineShim != null) {
-            engineShim.releaseAudioFocus();
+            engineShim.onDestroy();
         }
         super.onDestroy();
     }

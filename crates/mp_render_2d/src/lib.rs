@@ -22,6 +22,7 @@ pub mod pipeline;
 pub mod pipeline_trait;
 pub mod quad;
 pub mod renderer;
+pub mod scissor;
 pub mod shader;
 pub mod ui;
 
@@ -40,6 +41,7 @@ pub use quad::{
     QUAD_MODE_SDF, QUAD_MODE_SPRITE, QuadInstance,
 };
 pub use renderer::{Renderer2D, batch_from_slice};
+pub use scissor::ScissorRect;
 pub use shader::DEFAULT_QUAD_SHADER;
 pub use ui::{Align, FlexAxis, Justify, UILayout, UINode, UIRect, UIStyle, compute_layout};
 

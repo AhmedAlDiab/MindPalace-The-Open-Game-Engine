@@ -36,12 +36,22 @@ impl MessageId {
     pub const STORAGE_WRITE: Self = Self(0x000A);
     pub const STORAGE_DELETE: Self = Self(0x000B);
     pub const STORAGE_LIST: Self = Self(0x000C);
+    /// Engine → JVM: close the activity. Only sent on an explicit game request.
+    pub const FINISH_ACTIVITY: Self = Self(0x000D);
+    /// Flush every pending storage write, engine → JVM.
+    pub const STORAGE_FLUSH: Self = Self(0x000E);
 
     // Ads: 0x0010-0x001F
     pub const AD_LOAD_INTERSTITIAL: Self = Self(0x0010);
     pub const AD_SHOW_INTERSTITIAL: Self = Self(0x0011);
     pub const AD_SHOW_REWARDED: Self = Self(0x0012);
     pub const AD_LOAD_REWARDED: Self = Self(0x0013);
+    /// User Messaging Platform consent commands, engine → JVM, and their
+    /// single result event.
+    pub const CONSENT_REQUEST: Self = Self(0x0014);
+    pub const CONSENT_STATUS: Self = Self(0x0015);
+    pub const CONSENT_PRIVACY_OPTIONS: Self = Self(0x0016);
+    pub const CONSENT_EVENT: Self = Self(0x0017);
     pub const AD_EVENT: Self = Self(0x001F);
 
     // Billing: 0x0020-0x002F
@@ -61,6 +71,11 @@ impl MessageId {
     pub const GPGS_SUBMIT_SCORE: Self = Self(0x0035);
     pub const GPGS_SHOW_LEADERBOARD: Self = Self(0x0036);
     pub const GPGS_SUBMIT_EVENT: Self = Self(0x0037);
+    /// Saved-game snapshot commands. Every result returns on
+    /// [`MessageId::GPGS_OP_RESULT`]; there is no per-command result id.
+    pub const GPGS_SNAPSHOT_OPEN: Self = Self(0x0038);
+    pub const GPGS_SNAPSHOT_READ: Self = Self(0x0039);
+    pub const GPGS_SNAPSHOT_COMMIT: Self = Self(0x003A);
     pub const GPGS_OP_RESULT: Self = Self(0x003F);
 
     /// Raw JNI `int` value.
@@ -140,6 +155,10 @@ pub enum PlatformEvent {
     PurchaseResult(Vec<u8>),
     AuthResult(Vec<u8>),
     OpResult(Vec<u8>),
+    /// UMP consent result. Payload is UTF-8 JSON:
+    /// `{"canRequestAds":true,"privacyOptionsRequired":false}` or
+    /// `{"error":"...","code":3}`.
+    ConsentEvent(Vec<u8>),
     /// The user pressed back. The game decides what to do.
     BackPress,
     /// A storage command finished. Payload is UTF-8 JSON:
@@ -177,6 +196,7 @@ impl PlatformEvent {
             Some(MessageId::BILLING_RESULT) => Self::PurchaseResult(payload.to_vec()),
             Some(MessageId::GPGS_AUTH_RESULT) => Self::AuthResult(payload.to_vec()),
             Some(MessageId::GPGS_OP_RESULT) => Self::OpResult(payload.to_vec()),
+            Some(MessageId::CONSENT_EVENT) => Self::ConsentEvent(payload.to_vec()),
             _ => Self::Unknown {
                 id,
                 payload: payload.to_vec(),
@@ -196,6 +216,9 @@ pub enum UiCommand {
     },
     /// Move the activity to the background (default back-press action).
     ExitToHome,
+    /// Close the activity. The game must ask for this explicitly; Back alone
+    /// never finishes the task.
+    FinishActivity,
     ShowInterstitialAd {
         placement: String,
     },
@@ -262,6 +285,10 @@ pub trait StorageService: Send + Sync {
 
     /// List every stored key.
     fn list(&self) {}
+
+    /// Wait until every earlier write and delete has reached the disk. The
+    /// reply arrives as a `StorageEvent` with `{"flushed":true}`.
+    fn flush(&self) {}
 }
 
 /// Advertisement service. Only present when an ad feature is enabled.
@@ -270,6 +297,16 @@ pub trait AdService: Send + Sync {
     fn show_interstitial(&self, placement: &str);
     fn load_rewarded(&self, placement: &str);
     fn show_rewarded(&self, placement: &str);
+
+    /// Ask UMP for fresh consent. The result arrives as
+    /// [`PlatformEvent::ConsentEvent`].
+    fn request_consent(&self) {}
+
+    /// Read the current consent state without showing a form.
+    fn consent_status(&self) {}
+
+    /// Show the privacy options form so the player can change consent.
+    fn show_privacy_options(&self) {}
 }
 
 /// Billing product type for Google Play Billing 8+ `ProductDetails` queries.
@@ -297,6 +334,24 @@ pub trait BillingService: Send + Sync {
     fn consume_purchase(&self, token: &str);
 }
 
+/// What to do when a cloud save conflicts with a newer snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotConflictPolicy {
+    MostRecentlyModified,
+    LongestPlaytime,
+    Manual,
+}
+
+impl SnapshotConflictPolicy {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::MostRecentlyModified => "most_recently_modified",
+            Self::LongestPlaytime => "longest_playtime",
+            Self::Manual => "manual",
+        }
+    }
+}
+
 /// Play Games Services v2 trait.
 pub trait GameServices: Send + Sync {
     fn request_sign_in(&self);
@@ -306,6 +361,22 @@ pub trait GameServices: Send + Sync {
     fn submit_score(&self, leaderboard_id: &str, score: i64);
     fn show_leaderboard_ui(&self, leaderboard_id: Option<&str>);
     fn submit_event(&self, event_id: &str, amount: u64);
+
+    /// Open (and optionally create) a saved-game snapshot. The result arrives
+    /// on `GPGS_OP_RESULT` with `{"op":"snapshot_open",...}`.
+    fn snapshot_open(&self, name: &str, create: bool) {
+        let _ = (name, create);
+    }
+
+    /// Read the bytes of a snapshot.
+    fn snapshot_read(&self, name: &str) {
+        let _ = name;
+    }
+
+    /// Write bytes to a snapshot and commit it with a conflict policy.
+    fn snapshot_commit(&self, name: &str, value: &[u8], policy: SnapshotConflictPolicy) {
+        let _ = (name, value, policy);
+    }
 }
 
 /// Options each backend must provide to the engine.
@@ -470,6 +541,7 @@ impl fmt::Display for UiCommand {
             UiCommand::OpenUrl { url } => write!(f, "OpenUrl({url})"),
             UiCommand::Toast { message } => write!(f, "Toast({message})"),
             UiCommand::ExitToHome => f.write_str("ExitToHome"),
+            UiCommand::FinishActivity => f.write_str("FinishActivity"),
             UiCommand::ShowInterstitialAd { placement } => {
                 write!(f, "ShowInterstitialAd({placement})")
             }
@@ -494,18 +566,24 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
-    fn all_ids() -> [MessageId; 21] {
+    fn all_ids() -> [MessageId; 30] {
         [
             MessageId::HAPTIC,
             MessageId::AUDIO_FOCUS,
             MessageId::INSETS,
             MessageId::OPEN_URL,
             MessageId::TOAST,
+            MessageId::FINISH_ACTIVITY,
+            MessageId::STORAGE_FLUSH,
             MessageId::AD_LOAD_INTERSTITIAL,
             MessageId::AD_SHOW_INTERSTITIAL,
             MessageId::AD_SHOW_REWARDED,
             MessageId::AD_LOAD_REWARDED,
             MessageId::AD_EVENT,
+            MessageId::CONSENT_REQUEST,
+            MessageId::CONSENT_STATUS,
+            MessageId::CONSENT_PRIVACY_OPTIONS,
+            MessageId::CONSENT_EVENT,
             MessageId::BILLING_QUERY_PRODUCTS,
             MessageId::BILLING_PURCHASE,
             MessageId::BILLING_RESTORE,
@@ -516,6 +594,9 @@ mod tests {
             MessageId::GPGS_AUTH_RESULT,
             MessageId::GPGS_UNLOCK_ACHIEVEMENT,
             MessageId::GPGS_INCREMENT_ACHIEVEMENT,
+            MessageId::GPGS_SNAPSHOT_OPEN,
+            MessageId::GPGS_SNAPSHOT_READ,
+            MessageId::GPGS_SNAPSHOT_COMMIT,
             MessageId::GPGS_OP_RESULT,
         ]
     }

@@ -3,7 +3,7 @@
 //! These helpers are platform-neutral so they can be unit-tested on the host.
 //! The Android dispatcher lives in `crate::jni` and is only linked on Android.
 
-use mp_platform::{BillingProductType, HapticKind, MessageId};
+use mp_platform::{BillingProductType, HapticKind, MessageId, SnapshotConflictPolicy};
 use serde_json::json;
 
 /// Encode a haptic command payload: exactly one byte.
@@ -64,6 +64,39 @@ pub fn gpgs_event_payload(event_id: &str, amount: u64) -> Vec<u8> {
     json!({ "eventId": event_id, "amount": amount })
         .to_string()
         .into_bytes()
+}
+
+/// `{}` for the UMP consent commands: the JVM owns the activity.
+pub fn consent_payload() -> Vec<u8> {
+    b"{}".to_vec()
+}
+
+/// `{"name":"<name>","create":<bool>}` for snapshot open.
+pub fn gpgs_snapshot_open_payload(name: &str, create: bool) -> Vec<u8> {
+    json!({ "name": name, "create": create })
+        .to_string()
+        .into_bytes()
+}
+
+/// `{"name":"<name>"}` for snapshot read.
+pub fn gpgs_snapshot_read_payload(name: &str) -> Vec<u8> {
+    json!({ "name": name }).to_string().into_bytes()
+}
+
+/// `{"name":"<name>","hex":"<hex>","policy":"<policy>"}` for commit.
+pub fn gpgs_snapshot_commit_payload(
+    name: &str,
+    value: &[u8],
+    policy: SnapshotConflictPolicy,
+) -> Vec<u8> {
+    json!({ "name": name, "hex": mp_platform::to_hex(value), "policy": policy.as_str() })
+        .to_string()
+        .into_bytes()
+}
+
+/// `{}` for a flush: the single-thread executor preserves write order.
+pub fn storage_flush_payload() -> Vec<u8> {
+    b"{}".to_vec()
 }
 
 /// `{"key":"<key>"}` for read/delete.
@@ -139,12 +172,43 @@ mod tests {
             as_json(&storage_key_payload("slot1")),
             json!({ "key": "slot1" })
         );
+        assert_eq!(as_json(&storage_flush_payload()), json!({}));
         assert_eq!(
             as_json(&storage_value_payload("slot1", &[0x00, 0xff])),
             json!({ "key": "slot1", "hex": "00ff" })
         );
+        assert_eq!(as_json(&consent_payload()), json!({}));
+        assert_eq!(
+            as_json(&gpgs_snapshot_open_payload("slot1", true)),
+            json!({ "name": "slot1", "create": true })
+        );
+        assert_eq!(
+            as_json(&gpgs_snapshot_read_payload("slot1")),
+            json!({ "name": "slot1" })
+        );
+        assert_eq!(
+            as_json(&gpgs_snapshot_commit_payload(
+                "slot1",
+                &[0x01, 0xab],
+                SnapshotConflictPolicy::LongestPlaytime
+            )),
+            json!({ "name": "slot1", "hex": "01ab", "policy": "longest_playtime" })
+        );
         let (id, payload) = command(MessageId::HAPTIC, &haptic_payload(HapticKind::Light));
         assert_eq!(id, MessageId::HAPTIC);
         assert_eq!(payload, vec![0]);
+    }
+
+    #[test]
+    fn consent_and_snapshot_ids_are_locked() {
+        assert_eq!(MessageId::CONSENT_REQUEST.raw(), 0x0014);
+        assert_eq!(MessageId::CONSENT_STATUS.raw(), 0x0015);
+        assert_eq!(MessageId::CONSENT_PRIVACY_OPTIONS.raw(), 0x0016);
+        assert_eq!(MessageId::CONSENT_EVENT.raw(), 0x0017);
+        assert_eq!(MessageId::GPGS_SNAPSHOT_OPEN.raw(), 0x0038);
+        assert_eq!(MessageId::GPGS_SNAPSHOT_READ.raw(), 0x0039);
+        assert_eq!(MessageId::GPGS_SNAPSHOT_COMMIT.raw(), 0x003A);
+        assert_eq!(MessageId::GPGS_OP_RESULT.raw(), 0x003F);
+        assert_eq!(SnapshotConflictPolicy::Manual.as_str(), "manual");
     }
 }

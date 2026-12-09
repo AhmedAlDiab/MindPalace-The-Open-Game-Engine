@@ -52,6 +52,7 @@ pub fn cmd_build_android(
             .collect(),
     };
     let is_base = feature_list.is_empty();
+    let signing = crate::signing::detect(&root);
 
     let android_dir = root.join("android");
     if !android_dir.is_dir() || !android_dir.join("settings.gradle.kts").is_file() {
@@ -186,6 +187,7 @@ pub fn cmd_build_android(
                         "error": message,
                         "features": feature_list,
                         "release": release,
+                        "release_signing": signing.as_str(),
                         "artifacts": artifacts_json(&artifacts),
                         "16kb": sixteen_kb,
                         "size_gate": size_gate,
@@ -198,6 +200,12 @@ pub fn cmd_build_android(
         }
     }
 
+    if release && signing == crate::signing::SigningSource::DebugFallback {
+        eprintln!(
+            "mp: release build uses the debug keystore (set android/keystore.properties \
+             or MP_KEYSTORE_PATH)"
+        );
+    }
     if json_output {
         print_json(&json!({
             "ok": true,
@@ -206,6 +214,7 @@ pub fn cmd_build_android(
             "features": feature_list,
             "base": is_base,
             "release": release,
+            "release_signing": signing.as_str(),
             "apk": apk,
             "aab": aab,
             "artifacts": artifacts_json(&artifacts),

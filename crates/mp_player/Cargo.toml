@@ -6,6 +6,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = []
+monetization-admob = ["mp_android/admob"]
+monetization-levelplay = ["mp_android/levelplay"]
+billing-googleplay = ["mp_android/play-billing"]
+play-games = ["mp_android/play-games"]
+
 [lib]
 # cdylib only, exactly like the examples: an rlib sibling would disable the
 # workspace Fat LTO profile for the Android library.

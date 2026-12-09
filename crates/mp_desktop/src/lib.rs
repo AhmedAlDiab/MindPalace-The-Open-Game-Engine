@@ -13,6 +13,11 @@
 
 mod hot_reload;
 mod input;
+pub mod overlay;
+pub mod storage;
+
+use overlay::push_overlay_quads;
+pub use overlay::{FrameTimeline, OverlayFlags};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,7 +26,7 @@ use std::time::Instant;
 use std::collections::BTreeMap;
 
 use mp_audio::{AudioHandle, ClipBank};
-use mp_core::{Color, FixedClock};
+use mp_core::{Aabb2d, Color, FixedClock};
 use mp_platform::AssetSource;
 use mp_render::{FrameStatus, RenderManager};
 use mp_render_2d::{
@@ -77,6 +82,8 @@ pub struct PreviewOptions {
     pub asset_dirs: Vec<PathBuf>,
     /// Directories containing hot-reloadable WGSL files.
     pub shader_dirs: Vec<PathBuf>,
+    /// Debug overlays enabled at start. F1–F4 toggle them at runtime.
+    pub overlays: OverlayFlags,
 }
 
 /// Open the preview window and block until it is closed.
@@ -116,6 +123,16 @@ struct PreviewState {
     /// Declarative M1 scenes still use `apply_pointer` for drag previews.
     /// Compiled plugins own steering through typed touch events only.
     declarative_pointer: bool,
+    /// Enabled debug overlays.
+    overlays: OverlayFlags,
+    /// Pauses the fixed-step loop; rendering and input keep running.
+    paused: bool,
+    /// Advance exactly one tick on the next frame.
+    step_once: bool,
+    /// Recent frame times in milliseconds.
+    timeline: FrameTimeline,
+    /// Collision boxes rebuilt from the scene on load and reload.
+    collisions: Vec<Aabb2d>,
 }
 
 struct PreviewApp {
@@ -298,6 +315,11 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             hot_reload,
             textures,
             declarative_pointer: self.options.plugin.is_none(),
+            overlays: self.options.overlays,
+            paused: false,
+            step_once: false,
+            timeline: FrameTimeline::new(),
+            collisions: Vec::new(),
         });
     }
 
@@ -337,13 +359,33 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                 if event.state == ElementState::Pressed {
                     if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
                         event_loop.exit();
-                    } else if event.physical_key == PhysicalKey::Code(KeyCode::Space)
-                        && !event.repeat
-                    {
+                    } else if !event.repeat {
                         if let Some(state) = self.state.as_mut() {
-                            if let Some([down, up]) = state.pointer.secondary_tap() {
-                                apply_touch(state, down);
-                                apply_touch(state, up);
+                            match event.physical_key {
+                                PhysicalKey::Code(KeyCode::F1) => {
+                                    state.overlays.safe_area = !state.overlays.safe_area;
+                                }
+                                PhysicalKey::Code(KeyCode::F2) => {
+                                    state.overlays.collisions = !state.overlays.collisions;
+                                }
+                                PhysicalKey::Code(KeyCode::F3) => {
+                                    state.overlays.frame_time = !state.overlays.frame_time;
+                                }
+                                PhysicalKey::Code(KeyCode::F4) => {
+                                    state.overlays.ui_rects = !state.overlays.ui_rects;
+                                }
+                                PhysicalKey::Code(KeyCode::Space) => {
+                                    state.paused = !state.paused;
+                                    log::info!(
+                                        "preview {}",
+                                        if state.paused { "paused" } else { "running" }
+                                    );
+                                }
+                                PhysicalKey::Code(KeyCode::Period) => {
+                                    state.paused = true;
+                                    state.step_once = true;
+                                }
+                                _ => {}
                             }
                             state.window.request_redraw();
                         }
@@ -423,9 +465,17 @@ impl PreviewApp {
 
         let delta = now.duration_since(state.last_frame).as_secs_f64();
         state.last_frame = now;
-        let steps = state.clock.advance(delta);
-        for _ in 0..steps {
-            state.app.step();
+        state.timeline.push((delta * 1000.0) as f32);
+        if state.paused {
+            if state.step_once {
+                state.app.step();
+                state.step_once = false;
+            }
+        } else {
+            let steps = state.clock.advance(delta);
+            for _ in 0..steps {
+                state.app.step();
+            }
         }
 
         // Keep the swapchain in sync with the real window even if a resize event
@@ -446,6 +496,19 @@ impl PreviewApp {
         state.app.quads_into(&mut state.quads);
         state.batch.clear();
         state.batch.extend(state.quads.iter().copied());
+        if state.overlays.any() {
+            if state.collisions.is_empty() {
+                collect_collisions(&state.app.scene().clone(), &mut state.collisions);
+            }
+            push_overlay_quads(
+                state.overlays,
+                state.app.safe_area(),
+                None,
+                &state.collisions,
+                &state.timeline,
+                &mut state.batch,
+            );
+        }
         state.renderer.set_clear_color(state.clear);
 
         let PreviewState {
@@ -490,6 +553,27 @@ impl PreviewApp {
                 event_loop.exit();
             }
         }
+    }
+}
+
+/// Debug collision boxes: shape size scaled by the entity transform.
+fn collect_collisions(scene: &Scene, out: &mut Vec<Aabb2d>) {
+    out.clear();
+    for def in &scene.root_entities {
+        let (Some(transform), Some(shape)) = (
+            def.components.transform.as_ref(),
+            def.components.shape_sdf.as_ref(),
+        ) else {
+            continue;
+        };
+        let half = [
+            shape.size[0] * 0.5 * transform.scale_x.abs(),
+            shape.size[1] * 0.5 * transform.scale_y.abs(),
+        ];
+        if half[0] <= 0.0 || half[1] <= 0.0 {
+            continue;
+        }
+        out.push(Aabb2d::from_center_half([transform.x, transform.y], half));
     }
 }
 

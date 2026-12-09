@@ -40,6 +40,8 @@ pub struct AndroidStarSweeper {
     audio_focus_held: bool,
     /// Focus is held but another app asked us to duck.
     ducked: bool,
+    /// The launch gate writes one storage key on the first resume.
+    storage_probed: bool,
 }
 
 impl AndroidStarSweeper {
@@ -79,6 +81,7 @@ impl AndroidStarSweeper {
             paused: true,
             audio_focus_held: true,
             ducked: false,
+            storage_probed: false,
         }
     }
 
@@ -260,6 +263,11 @@ impl Game for AndroidStarSweeper {
                 self.hud_dirty = true;
             }
             LifecycleEvent::Resume | LifecycleEvent::FocusGained => {
+                if matches!(event, LifecycleEvent::Resume) && !self.storage_probed {
+                    self.storage_probed = true;
+                    self.shim.storage_save("mp.launch.probe", b"1");
+                    self.shim.storage_read("mp.launch.probe");
+                }
                 self.paused = false;
                 // A duck survives a pause/resume; restore the quiet gain so a
                 // later focus gain does not accidentally un-duck.
@@ -368,6 +376,21 @@ impl Game for AndroidStarSweeper {
                         }
                     }
                 }
+            }
+            PlatformEvent::StorageEvent(payload) => {
+                if matches!(
+                    mp_platform::decode_reply(&payload),
+                    mp_platform::StorageReply::Value { ref key, ref value }
+                        if key == "mp.launch.probe" && value == b"1"
+                ) {
+                    log::info!("storage probe ok");
+                }
+            }
+            PlatformEvent::BackPress => {
+                // Deterministic: Back leaves the game in the background and
+                // never finishes the activity.
+                log::info!("back press: exiting to home");
+                self.shim.dispatch(mp_platform::UiCommand::ExitToHome);
             }
             other => log::info!("[platform-event] {other:?}"),
         }

@@ -8,9 +8,18 @@
 use serde::{Deserialize, Serialize};
 
 pub mod assets;
+pub mod effects;
 pub mod validate;
+pub mod widgets;
 
+pub use effects::{
+    EasingName, EmitterDef, TransitionDef, TransitionKindName, TweenDef, TweenPropertyName,
+};
 pub use validate::{ValidationError, ValidationReport, validate_scene};
+pub use widgets::{
+    ButtonDef, ModalDef, ScrollDef, SliderDef, StackDef, StackDirection, TextDef, ToggleDef, UiDoc,
+    WidgetDef,
+};
 
 /// URL embedded in every scene and snapshot for editor/agent tooling.
 pub const SCENE_SCHEMA_URL: &str = "https://mindpalace.dev/schemas/v1/scene.json";
@@ -44,6 +53,18 @@ pub struct Scene {
     pub canvas: Canvas,
     #[serde(default)]
     pub root_entities: Vec<EntityDef>,
+    /// Authored screen tree, drawn and driven by the runtime.
+    #[serde(default)]
+    pub ui: Option<UiDoc>,
+    /// Tweens started when the scene loads.
+    #[serde(default)]
+    pub tweens: Vec<TweenDef>,
+    /// Scene fade or slide transitions.
+    #[serde(default)]
+    pub transitions: Vec<TransitionDef>,
+    /// Particle emitters attached to entities.
+    #[serde(default)]
+    pub particle_emitters: Vec<EmitterDef>,
 }
 
 impl Scene {

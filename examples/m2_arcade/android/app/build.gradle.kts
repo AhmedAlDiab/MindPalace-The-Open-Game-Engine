@@ -144,6 +144,9 @@ abstract class GenerateFeatureRegistryTask : DefaultTask() {
         if ("play-games" in enabled) {
             body += "        shim.setGamesBridge(new PlayGamesAdapter(activity));"
         }
+        if ("monetization-admob" in enabled || "monetization-levelplay" in enabled) {
+            body += "        shim.setConsentBridge(new ConsentAdapter(activity));"
+        }
         if (body.isEmpty()) {
             body += "        // base build: no feature adapters compiled in"
         }
@@ -199,10 +202,47 @@ android {
         )
     }
 
+    // Release signing: android/keystore.properties (rootProject is the android/
+    // directory, never android/app/) or MP_KEYSTORE_* environment variables.
+    val keystorePropertiesFile = rootProject.file("keystore.properties")
+    val keystoreProperties = Properties()
+    val hasKeystoreFile = keystorePropertiesFile.isFile
+    if (hasKeystoreFile) {
+        keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+    }
+    fun keystoreValue(key: String): String? =
+        keystoreProperties.getProperty(key)?.takeIf { it.isNotBlank() }
+
+    val envStore = System.getenv("MP_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val envStorePassword = System.getenv("MP_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val envKeyAlias = System.getenv("MP_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val envKeyPassword = System.getenv("MP_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+
+    val fileSigning = hasKeystoreFile &&
+        listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+            .all { !keystoreValue(it).isNullOrBlank() }
+    val envSigning = listOf(envStore, envStorePassword, envKeyAlias, envKeyPassword)
+        .all { it != null }
+    val hasReleaseSigning = fileSigning || envSigning
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(
+                    if (fileSigning) keystoreValue("storeFile")!! else envStore!!
+                )
+                storePassword = if (fileSigning) keystoreValue("storePassword")!! else envStorePassword!!
+                keyAlias = if (fileSigning) keystoreValue("keyAlias")!! else envKeyAlias!!
+                keyPassword = if (fileSigning) keystoreValue("keyPassword")!! else envKeyPassword!!
+            }
+        }
+    }
+
     buildTypes {
         release {
             // Local-only example builds remain directly installable.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release")
+                            else signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -272,6 +312,9 @@ dependencies {
     if ("monetization-admob" in mpFeatures) {
         implementation("com.google.android.gms:play-services-ads:25.5.0")
     }
+    if ("monetization-admob" in mpFeatures || "monetization-levelplay" in mpFeatures) {
+        implementation("com.google.android.ump:user-messaging-platform:4.0.0")
+    }
     if ("monetization-levelplay" in mpFeatures) {
         // Unity LevelPlay on Maven Central (com.unity3d.ads-mediation group).
         implementation("com.unity3d.ads-mediation:mediation-sdk:9.6.0")
@@ -315,6 +358,9 @@ androidComponents {
         if ("play-games" in mpFeatures) {
             variant.sources.java?.addStaticSourceDirectory("src/features/playgames/java")
             variant.sources.manifests?.addStaticManifestFile("src/features/playgames/AndroidManifest.xml")
+        }
+        if ("monetization-admob" in mpFeatures || "monetization-levelplay" in mpFeatures) {
+            variant.sources.java?.addStaticSourceDirectory("src/features/ads-common/java")
         }
     }
 }

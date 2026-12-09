@@ -98,6 +98,21 @@ fn collect_scenes(directory: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Files a generated project must never commit.
+pub const GITIGNORE: &str = "\
+# Build output
+target/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# Signing material: keep the key and its passwords out of git
+android/keystore.properties
+*.jks
+*.keystore
+";
+
 /// Read and validate a scene file.
 pub fn load_scene(path: &Path) -> Result<Scene, CliError> {
     let text = std::fs::read_to_string(path)
@@ -107,51 +122,7 @@ pub fn load_scene(path: &Path) -> Result<Scene, CliError> {
     })
 }
 
-/// Write a starter project using the requested template.
-pub fn scaffold_with_template(
-    root: &Path,
-    name: &str,
-    template: Option<&str>,
-) -> Result<(), CliError> {
-    scaffold(root, name)?;
-    match template.unwrap_or("empty") {
-        // Data-only projects: the scene runs in `mp_player`, so no Cargo
-        // project is written. `2d-arcade` only changes the starter scene and
-        // the fixed systems the player runs.
-        "empty" | "2d-arcade" => crate::scaffold::write_data_project(root, name),
-        "rust" => crate::scaffold::write_rust_project(root, name),
-        other => Err(CliError::asset(format!(
-            "unknown template `{other}`; expected `empty`, `2d-arcade` or `rust`"
-        ))),
-    }
-}
-
-/// Locate a compiled game binary by walking up from a project/scene path.
-/// Returns `(project_root, cargo_package_name)` when `mp_runner` is present.
-pub fn compiled_runner(input: &Path) -> Option<(PathBuf, String)> {
-    let mut directory = if input.is_file() {
-        input.parent()?.to_path_buf()
-    } else {
-        input.to_path_buf()
-    };
-    loop {
-        let manifest = directory.join("Cargo.toml");
-        if let Ok(text) = std::fs::read_to_string(&manifest) {
-            if text.contains("mp_runner") {
-                let package = text.lines().find_map(|line| {
-                    let line = line.trim();
-                    line.strip_prefix("name")
-                        .and_then(|rest| rest.trim_start().strip_prefix('='))
-                        .map(|rest| rest.trim().trim_matches('"').to_owned())
-                })?;
-                return Some((directory, package));
-            }
-        }
-        if !directory.pop() {
-            return None;
-        }
-    }
-}
+pub use crate::runner::compiled_runner;
 
 /// Write a complete starter project into `root`.
 pub fn scaffold(root: &Path, name: &str) -> Result<(), CliError> {
@@ -189,6 +160,7 @@ pub fn scaffold(root: &Path, name: &str) -> Result<(), CliError> {
         .map_err(|error| CliError::asset(format!("could not write schema: {error}")))?;
 
     std::fs::write(root.join("AGENTS.md"), agents_md(name)).map_err(io_error)?;
+    std::fs::write(root.join(".gitignore"), GITIGNORE).map_err(io_error)?;
 
     Ok(())
 }
@@ -285,6 +257,10 @@ fn starter_scene(name: &str) -> Scene {
         version: SCENE_VERSION,
         name: name.to_owned(),
         demo_motion: false,
+        ui: None,
+        tweens: Vec::new(),
+        transitions: Vec::new(),
+        particle_emitters: Vec::new(),
         canvas: Canvas {
             width: 1080,
             height: 2400,

@@ -1,0 +1,132 @@
+//! Interactive widget state, events and a fixed-capacity widget set.
+//!
+//! Nothing here allocates: states live in one array, and events are written to
+//! a caller-owned sink with a fixed size.
+
+use mp_ui::UIRect;
+
+/// Maximum widgets per tree.
+pub const MAX_WIDGETS: usize = 64;
+/// Maximum events buffered per frame.
+pub const MAX_WIDGET_EVENTS: usize = 64;
+
+/// Behaviour of a widget slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WidgetKind {
+    Button,
+    Toggle,
+    Slider,
+    ScrollContainer,
+    Modal,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ButtonState {
+    pub pressed: bool,
+    pub disabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ToggleState {
+    pub on: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SliderState {
+    pub value: f32,
+    pub min: f32,
+    pub max: f32,
+}
+
+impl Default for SliderState {
+    fn default() -> Self {
+        Self {
+            value: 0.0,
+            min: 0.0,
+            max: 1.0,
+        }
+    }
+}
+
+impl SliderState {
+    /// Map a horizontal position inside `rect` to the slider range.
+    pub fn value_at(&self, rect: UIRect, x: f32) -> f32 {
+        let width = rect.width.max(1.0);
+        let t = ((x - rect.x) / width).clamp(0.0, 1.0);
+        self.min + (self.max - self.min) * t
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollState {
+    pub offset: f32,
+    pub velocity: f32,
+    pub max_offset: f32,
+    pub dragging: bool,
+    pub last_y: f32,
+}
+
+/// One event produced by a widget.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WidgetEvent {
+    Click { widget: u16 },
+    ToggleChanged { widget: u16, on: bool },
+    SliderChanged { widget: u16, value: f32 },
+    ScrollChanged { widget: u16, offset: f32 },
+    ModalDismissed { widget: u16 },
+}
+
+/// Fixed-capacity event buffer.
+#[derive(Clone, Debug)]
+pub struct WidgetEventSink {
+    events: [Option<WidgetEvent>; MAX_WIDGET_EVENTS],
+    len: usize,
+}
+
+impl Default for WidgetEventSink {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WidgetEventSink {
+    pub fn new() -> Self {
+        Self {
+            events: [None; MAX_WIDGET_EVENTS],
+            len: 0,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        for slot in &mut self.events {
+            *slot = None;
+        }
+        self.len = 0;
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Add an event. Returns `false` when the buffer is full.
+    pub fn push(&mut self, event: WidgetEvent) -> bool {
+        if self.len >= MAX_WIDGET_EVENTS {
+            return false;
+        }
+        self.events[self.len] = Some(event);
+        self.len += 1;
+        true
+    }
+
+    pub fn get(&self, index: usize) -> Option<WidgetEvent> {
+        self.events.get(index).copied().flatten()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = WidgetEvent> + '_ {
+        self.events[..self.len].iter().filter_map(|event| *event)
+    }
+}

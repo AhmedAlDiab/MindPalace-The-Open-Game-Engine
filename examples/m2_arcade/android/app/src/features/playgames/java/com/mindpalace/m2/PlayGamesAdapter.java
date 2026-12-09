@@ -8,6 +8,10 @@ import com.google.android.gms.games.AuthenticationResult;
 import com.google.android.gms.games.EventsClient;
 import com.google.android.gms.games.LeaderboardsClient;
 import com.google.android.gms.games.PlayGames;
+import com.google.android.gms.games.snapshot.Snapshot;
+import com.google.android.gms.games.snapshot.SnapshotMetadataChange;
+import com.google.android.gms.games.snapshot.SnapshotContents;
+import com.google.android.gms.games.SnapshotsClient;
 import com.google.android.gms.tasks.Task;
 
 import org.json.JSONException;
@@ -101,6 +105,143 @@ public final class PlayGamesAdapter implements GamesBridge {
         } catch (JSONException ignored) {
             // Never let a logging failure kill the callback thread.
         }
+    }
+
+    @Override
+    public void snapshotOpen(String name, boolean create) {
+        PlayGames.getSnapshotsClient(activity).open(name, create, SnapshotsClient.RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED)
+                .addOnCompleteListener(task -> {
+                    JSONObject json = snapshotJson("snapshot_open", name, task);
+                    if (json == null) {
+                        return;
+                    }
+                    try {
+                        if (task.isSuccessful() && task.getResult() != null) {
+                            if (task.getResult().isConflict()) {
+                                json.put("ok", false).put("conflict", true);
+                            } else {
+                                Snapshot snapshot = task.getResult().getData();
+                                if (snapshot != null) {
+                                    json.put("ok", true).put("snapshot", name);
+                                } else {
+                                    json.put("ok", false).put("error", "no snapshot");
+                                }
+                            }
+                        }
+                    } catch (JSONException ignored) {
+                        // JSONObject only holds strings and booleans here.
+                    }
+                    emitSnapshot(json);
+                });
+    }
+
+    @Override
+    public void snapshotRead(String name) {
+        PlayGames.getSnapshotsClient(activity).open(name, false, SnapshotsClient.RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED)
+                .addOnCompleteListener(task -> {
+                    JSONObject json = snapshotJson("snapshot_read", name, task);
+                    if (json == null) {
+                        return;
+                    }
+                    try {
+                        Snapshot snapshot = snapshotOf(task);
+                        SnapshotContents contents = snapshot == null ? null : snapshot.getSnapshotContents();
+                        if (contents == null) {
+                            json.put("ok", false).put("error", task.isSuccessful()
+                                    ? "no snapshot" : "open failed");
+                        } else {
+                            json.put("ok", true).put("hex", toHex(contents.readFully()));
+                        }
+                    } catch (Exception error) {
+                        try {
+                            json.put("ok", false).put("error", String.valueOf(error.getMessage()));
+                        } catch (JSONException ignored) {
+                            // Nothing else can fail on this path.
+                        }
+                    }
+                    emitSnapshot(json);
+                });
+    }
+
+    @Override
+    public void snapshotCommit(String name, byte[] value, String policy) {
+        PlayGames.getSnapshotsClient(activity).open(name, true, resolutionPolicy(policy))
+                .addOnCompleteListener(task -> {
+                    JSONObject json = snapshotJson("snapshot_commit", name, task);
+                    if (json == null) {
+                        return;
+                    }
+                    try {
+                        Snapshot snapshot = snapshotOf(task);
+                        SnapshotContents contents = snapshot == null ? null : snapshot.getSnapshotContents();
+                        if (contents == null) {
+                            json.put("ok", false).put("error", "no snapshot");
+                            emitSnapshot(json);
+                            return;
+                        }
+                        contents.writeBytes(value);
+                        SnapshotMetadataChange metadata = new SnapshotMetadataChange.Builder()
+                                .setDescription(name)
+                                .build();
+                        PlayGames.getSnapshotsClient(activity)
+                                .commitAndClose(snapshot, metadata)
+                                .addOnCompleteListener(commit -> emitOp("snapshot_commit", name, commit));
+                    } catch (Exception error) {
+                        try {
+                            json.put("ok", false).put("error", String.valueOf(error.getMessage()));
+                        } catch (JSONException ignored) {
+                            // Nothing else can fail on this path.
+                        }
+                        emitSnapshot(json);
+                    }
+                });
+    }
+
+    /** Null when the task failed; the error is already in the JSON. */
+    private static JSONObject snapshotJson(String op, String name, Task<?> task) {
+        try {
+            JSONObject json = new JSONObject().put("op", op).put("name", name);
+            if (!task.isSuccessful()) {
+                json.put("ok", false).put("error", task.getException() == null
+                        ? "failed" : String.valueOf(task.getException().getMessage()));
+            }
+            return json;
+        } catch (JSONException ignored) {
+            return null;
+        }
+    }
+
+    /** Conflict and null safe: a conflicted task has no data snapshot. */
+    private static Snapshot snapshotOf(Task<SnapshotsClient.DataOrConflict<Snapshot>> task) {
+        if (!task.isSuccessful() || task.getResult() == null || task.getResult().isConflict()) {
+            return null;
+        }
+        return task.getResult().getData();
+    }
+
+    private static int resolutionPolicy(String policy) {
+        if ("longest_playtime".equals(policy)) {
+            return SnapshotsClient.RESOLUTION_POLICY_LONGEST_PLAYTIME;
+        }
+        if ("manual".equals(policy)) {
+            return SnapshotsClient.RESOLUTION_POLICY_MANUAL;
+        }
+        return SnapshotsClient.RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED;
+    }
+
+    private static void emitSnapshot(JSONObject json) {
+        if (json != null) {
+            EngineShim.emitEvent(EventIds.GPGS_OP_RESULT, json.toString());
+        }
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder out = new StringBuilder(bytes.length * 2);
+        for (byte value : bytes) {
+            out.append(Character.forDigit((value >> 4) & 0xF, 16));
+            out.append(Character.forDigit(value & 0xF, 16));
+        }
+        return out.toString();
     }
 
     private AchievementsClient achievementsClient() {

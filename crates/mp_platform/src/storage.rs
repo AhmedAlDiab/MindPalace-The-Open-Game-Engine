@@ -97,6 +97,66 @@ pub fn from_hex(hex: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Why a blocking storage call failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StorageError {
+    /// The backend cannot store data (no app-internal directory).
+    Unsupported,
+    /// The key does not exist.
+    NotFound,
+    /// The value exists but cannot be decoded or decrypted.
+    CorruptedOrInvalidated,
+    /// The key was rejected by [`validate_key`].
+    InvalidKey(String),
+    /// Any other I/O failure, with the message.
+    Io(String),
+}
+
+impl fmt::Display for StorageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported => f.write_str("storage is not available"),
+            Self::NotFound => f.write_str("storage key not found"),
+            Self::CorruptedOrInvalidated => f.write_str("storage value is corrupted"),
+            Self::InvalidKey(reason) => write!(f, "invalid storage key: {reason}"),
+            Self::Io(message) => write!(f, "storage I/O failed: {message}"),
+        }
+    }
+}
+
+/// Blocking storage backend for desktop tools, `mp sim` and tests.
+///
+/// Android stays asynchronous (`StorageService`) because each call hops to the
+/// JVM; this trait is for backends that can answer immediately, so callers get
+/// values and errors instead of events.
+pub trait SyncStorage {
+    fn read(&self, key: &str) -> Result<Vec<u8>, StorageError>;
+    fn save(&self, key: &str, value: &[u8]) -> Result<(), StorageError>;
+    fn delete(&self, key: &str) -> Result<(), StorageError>;
+    fn list(&self) -> Result<Vec<String>, StorageError>;
+
+    /// Force pending writes to disk. In-memory backends do nothing.
+    fn flush(&self) -> Result<(), StorageError>;
+
+    /// Serialize `value` as JSON and save it.
+    fn save_json<T: serde::Serialize + ?Sized>(
+        &self,
+        key: &str,
+        value: &T,
+    ) -> Result<(), StorageError> {
+        let bytes =
+            serde_json::to_vec(value).map_err(|error| StorageError::Io(error.to_string()))?;
+        self.save(key, &bytes)
+    }
+
+    /// Read a JSON value. Invalid JSON is reported as
+    /// [`StorageError::CorruptedOrInvalidated`].
+    fn load_json<T: serde::de::DeserializeOwned>(&self, key: &str) -> Result<T, StorageError> {
+        let bytes = self.read(key)?;
+        serde_json::from_slice(&bytes).map_err(|_| StorageError::CorruptedOrInvalidated)
+    }
+}
+
 /// A decoded storage result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StorageReply {
@@ -112,6 +172,8 @@ pub enum StorageReply {
     Keys(Vec<String>),
     /// The value exists but cannot be decrypted.
     Corrupted { key: String },
+    /// Every earlier write reached the disk.
+    Flushed,
     /// The payload is not a storage reply.
     Invalid,
 }
@@ -125,7 +187,7 @@ impl StorageReply {
             | Self::Written { key }
             | Self::Deleted { key }
             | Self::Corrupted { key } => Some(key),
-            Self::Keys(_) | Self::Invalid => None,
+            Self::Keys(_) | Self::Flushed | Self::Invalid => None,
         }
     }
 }
@@ -144,6 +206,13 @@ pub fn decode_reply(payload: &[u8]) -> StorageReply {
             .filter_map(|key| key.as_str().map(str::to_owned))
             .collect();
         return StorageReply::Keys(keys);
+    }
+    if value
+        .get("flushed")
+        .and_then(|flushed| flushed.as_bool())
+        .unwrap_or(false)
+    {
+        return StorageReply::Flushed;
     }
     let Some(key) = value.get("key").and_then(|key| key.as_str()) else {
         return StorageReply::Invalid;
@@ -295,6 +364,7 @@ mod tests {
             decode_reply(br#"{"key":"a","error":"corrupted"}"#),
             StorageReply::Corrupted { key: "a".into() }
         );
+        assert_eq!(decode_reply(br#"{"flushed":true}"#), StorageReply::Flushed);
         assert_eq!(decode_reply(b"not json"), StorageReply::Invalid);
         assert_eq!(decode_reply(b"\xff"), StorageReply::Invalid);
     }
