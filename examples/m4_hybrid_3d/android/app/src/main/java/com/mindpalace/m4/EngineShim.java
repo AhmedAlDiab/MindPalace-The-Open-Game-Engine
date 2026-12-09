@@ -6,8 +6,11 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.view.HapticFeedbackConstants;
 import android.widget.Toast;
 
@@ -40,6 +43,9 @@ public final class EngineShim {
     private volatile boolean nativeReady = false;
     private volatile boolean hasAudioFocus = false;
 
+    /** Held as Object so API < 33 never links against the platform class. */
+    private Object backCallback;
+
     public EngineShim(Activity activity) {
         this.activity = activity;
         this.storage = new StorageCrypto(activity);
@@ -56,8 +62,30 @@ public final class EngineShim {
     /** Called by Rust once the dispatch/nativeOnEvent handles are cached. */
     public void onNativeReady() {
         nativeReady = true;
+        ui.post(this::installBackHandler);
         installAudioFocusListener();
         requestAudioFocusIfIdle();
+    }
+
+    /** SDK 33+: the only Back path that runs on Android 16. */
+    private void installBackHandler() {
+        if (Build.VERSION.SDK_INT < 33 || backCallback != null) {
+            return;
+        }
+        OnBackInvokedCallback callback = this::onBackPressed;
+        backCallback = callback;
+        activity.getOnBackInvokedDispatcher()
+                .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+    }
+
+    /** Releases the Back callback and the audio focus request. */
+    public void onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+            activity.getOnBackInvokedDispatcher()
+                    .unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCallback);
+            backCallback = null;
+        }
+        releaseAudioFocus();
     }
 
     /** Wire entry point invoked from Rust: {@code EngineShim.dispatch(I[B)V}. */
@@ -67,10 +95,13 @@ public final class EngineShim {
             case EventIds.OPEN_URL -> ui.post(() -> openUrl(payload));
             case EventIds.TOAST -> ui.post(() -> toast(payload));
             case EventIds.EXIT_TO_HOME -> ui.post(() -> activity.moveTaskToBack(true));
+            case EventIds.FINISH_ACTIVITY -> ui.post(activity::finish);
             case EventIds.STORAGE_READ -> storageExecutor.execute(() -> storageRead(payload));
             case EventIds.STORAGE_WRITE -> storageExecutor.execute(() -> storageWrite(payload));
             case EventIds.STORAGE_DELETE -> storageExecutor.execute(() -> storageDelete(payload));
             case EventIds.STORAGE_LIST -> storageExecutor.execute(this::storageList);
+            case EventIds.STORAGE_FLUSH -> storageExecutor.execute(() ->
+                    emitEvent(EventIds.STORAGE_EVENT, "{\"flushed\":true}"));
             default -> android.util.Log.w("MindPalace", "dispatch: unknown id 0x" + Integer.toHexString(id));
         }
     }

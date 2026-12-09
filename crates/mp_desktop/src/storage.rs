@@ -1,0 +1,196 @@
+//! Plain-file storage for the desktop preview and host tools.
+//!
+//! Saves are atomic: the value goes to `.<key>.tmp`, that file is synced, and
+//! only then renamed over the target. A crash therefore leaves either the old
+//! value or the new one, never a half-written file.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use mp_platform::storage::{StorageError, SyncStorage, validate_key};
+
+/// One directory, one file per key.
+#[derive(Clone, Debug)]
+pub struct FileStorage {
+    root: PathBuf,
+}
+
+impl FileStorage {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Create the storage directory if it does not exist yet.
+    pub fn ensure_dir(&self) -> Result<(), StorageError> {
+        fs::create_dir_all(&self.root).map_err(io)
+    }
+
+    fn path_for(&self, key: &str) -> Result<PathBuf, StorageError> {
+        check_key(key)?;
+        Ok(self.root.join(key))
+    }
+
+    fn tmp_for(&self, key: &str) -> PathBuf {
+        self.root.join(format!(".{key}.tmp"))
+    }
+}
+
+fn check_key(key: &str) -> Result<(), StorageError> {
+    validate_key(key).map_err(|error| StorageError::InvalidKey(error.to_string()))
+}
+
+fn io(error: std::io::Error) -> StorageError {
+    StorageError::Io(error.to_string())
+}
+
+impl SyncStorage for FileStorage {
+    fn read(&self, key: &str) -> Result<Vec<u8>, StorageError> {
+        let path = self.path_for(key)?;
+        match fs::read(&path) {
+            Ok(bytes) => Ok(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Err(StorageError::NotFound)
+            }
+            Err(error) => Err(io(error)),
+        }
+    }
+
+    fn save(&self, key: &str, value: &[u8]) -> Result<(), StorageError> {
+        let path = self.path_for(key)?;
+        self.ensure_dir()?;
+        let tmp = self.tmp_for(key);
+        let result = (|| -> std::io::Result<()> {
+            let mut file = fs::File::create(&tmp)?;
+            file.write_all(value)?;
+            file.sync_all()?;
+            fs::rename(&tmp, &path)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        result.map_err(io)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), StorageError> {
+        let path = self.path_for(key)?;
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(io(error)),
+        }
+    }
+
+    fn list(&self) -> Result<Vec<String>, StorageError> {
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(io(error)),
+        };
+        let mut keys = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || validate_key(&name).is_err() {
+                continue;
+            }
+            keys.push(name);
+        }
+        keys.sort();
+        Ok(keys)
+    }
+
+    fn flush(&self) -> Result<(), StorageError> {
+        // Every save already called `File::sync_all`; directory fsync is not
+        // available on Windows, so there is nothing left to force.
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> (FileStorage, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("mp-filestorage-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        (FileStorage::new(&dir), dir)
+    }
+
+    #[test]
+    fn round_trip_overwrite_and_delete() {
+        let (storage, dir) = scratch("roundtrip");
+        storage.save("slot1", b"one").unwrap();
+        assert_eq!(storage.read("slot1").unwrap(), b"one");
+        storage.save("slot1", b"two").unwrap();
+        assert_eq!(storage.read("slot1").unwrap(), b"two");
+        storage.delete("slot1").unwrap();
+        assert_eq!(storage.read("slot1"), Err(StorageError::NotFound));
+        storage.delete("slot1").unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_keys_are_rejected() {
+        let (storage, dir) = scratch("keys");
+        for key in ["../escape", "a/b", ".hidden", "a..b", ""] {
+            assert!(
+                matches!(storage.read(key), Err(StorageError::InvalidKey(_))),
+                "read {key:?}"
+            );
+            assert!(
+                matches!(storage.save(key, b"x"), Err(StorageError::InvalidKey(_))),
+                "save {key:?}"
+            );
+            assert!(
+                matches!(storage.delete(key), Err(StorageError::InvalidKey(_))),
+                "delete {key:?}"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn json_round_trips_and_reports_corruption() {
+        let (storage, dir) = scratch("json");
+        storage.save_json("cfg", &vec![1u32, 2, 3]).unwrap();
+        assert_eq!(storage.load_json::<Vec<u32>>("cfg").unwrap(), vec![1, 2, 3]);
+        storage.save("bad", b"{not json").unwrap();
+        assert_eq!(
+            storage.load_json::<Vec<u32>>("bad"),
+            Err(StorageError::CorruptedOrInvalidated)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_is_sorted_and_skips_temporaries() {
+        let (storage, dir) = scratch("list");
+        storage.save("b", b"2").unwrap();
+        storage.save("a", b"1").unwrap();
+        assert_eq!(
+            storage.list().unwrap(),
+            vec!["a".to_owned(), "b".to_owned()]
+        );
+        assert!(storage.flush().is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_temporary_file_survives_a_save() {
+        let (storage, dir) = scratch("tmp");
+        storage.save("slot", b"value").unwrap();
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with('.'))
+            .collect();
+        assert!(leftovers.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

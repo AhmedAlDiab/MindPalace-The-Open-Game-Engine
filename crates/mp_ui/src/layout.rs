@@ -67,6 +67,12 @@ impl LayoutEngine {
         }
     }
 
+    /// Drop the cached result so the next call recomputes even when the
+    /// inputs look unchanged, for example after mutating a rect by hand.
+    pub fn invalidate(&mut self) {
+        self.cached = None;
+    }
+
     /// Lay out `root` and return a new [`UILayout`].
     pub fn compute(
         &mut self,

@@ -1,0 +1,174 @@
+//! Touch hit testing for the widget tree.
+//!
+//! The map is rebuilt from the current layout, so it always matches what the
+//! player sees. Capacity is fixed: a frame with more widgets simply stops
+//! accepting targets instead of allocating.
+
+use mp_render_2d::ScissorRect;
+use mp_ui::UIRect;
+
+/// Maximum hittable widgets per frame.
+pub const MAX_HIT_TARGETS: usize = 128;
+
+/// One touchable rectangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HitTarget {
+    /// Index into [`crate::ui::WidgetSet`].
+    pub widget: u16,
+    /// Node index in the layout, kept for scrolling and drawing.
+    pub node: u16,
+    pub rect: UIRect,
+    /// Clip rectangle of the enclosing scroll container, if any.
+    pub clip: Option<ScissorRect>,
+    /// Higher layers win; modals use `1`.
+    pub layer: u8,
+}
+
+impl HitTarget {
+    pub fn contains(&self, point: [f32; 2]) -> bool {
+        if !self.rect.contains(point) {
+            return false;
+        }
+        match self.clip {
+            Some(clip) => {
+                point[0] >= clip.x as f32
+                    && point[0] <= (clip.x + clip.width) as f32
+                    && point[1] >= clip.y as f32
+                    && point[1] <= (clip.y + clip.height) as f32
+            }
+            None => true,
+        }
+    }
+}
+
+/// Fixed-capacity set of hit targets.
+#[derive(Clone, Debug)]
+pub struct HitMap {
+    targets: [HitTarget; MAX_HIT_TARGETS],
+    len: usize,
+}
+
+impl Default for HitMap {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HitMap {
+    pub fn new() -> Self {
+        Self {
+            targets: [HitTarget {
+                widget: 0,
+                node: 0,
+                rect: UIRect::default(),
+                clip: None,
+                layer: 0,
+            }; MAX_HIT_TARGETS],
+            len: 0,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Add a target. Returns `false` when the map is full.
+    pub fn push(&mut self, target: HitTarget) -> bool {
+        if self.len >= MAX_HIT_TARGETS {
+            return false;
+        }
+        self.targets[self.len] = target;
+        self.len += 1;
+        true
+    }
+
+    /// Widget under `point`: highest layer first, then last pushed on top.
+    pub fn hit(&self, point: [f32; 2]) -> Option<u16> {
+        let mut best: Option<HitTarget> = None;
+        for target in &self.targets[..self.len] {
+            if !target.contains(point) {
+                continue;
+            }
+            best = match best {
+                Some(current) if current.layer > target.layer => Some(current),
+                _ => Some(*target),
+            };
+        }
+        best.map(|target| target.widget)
+    }
+
+    /// Node index of the widget under `point`.
+    pub fn hit_node(&self, point: [f32; 2]) -> Option<u16> {
+        let widget = self.hit(point)?;
+        self.targets[..self.len]
+            .iter()
+            .rev()
+            .find(|target| target.widget == widget)
+            .map(|target| target.node)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: f32, y: f32, width: f32, height: f32) -> UIRect {
+        UIRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    fn target(widget: u16, rect: UIRect, layer: u8) -> HitTarget {
+        HitTarget {
+            widget,
+            node: widget,
+            rect,
+            clip: None,
+            layer,
+        }
+    }
+
+    #[test]
+    fn topmost_push_wins_within_a_layer() {
+        let mut map = HitMap::new();
+        map.push(target(1, rect(0.0, 0.0, 100.0, 100.0), 0));
+        map.push(target(2, rect(0.0, 0.0, 100.0, 100.0), 0));
+        assert_eq!(map.hit([10.0, 10.0]), Some(2));
+    }
+
+    #[test]
+    fn a_modal_layer_wins_over_widgets() {
+        let mut map = HitMap::new();
+        map.push(target(1, rect(0.0, 0.0, 100.0, 100.0), 0));
+        map.push(target(9, rect(0.0, 0.0, 100.0, 100.0), 1));
+        assert_eq!(map.hit([50.0, 50.0]), Some(9));
+    }
+
+    #[test]
+    fn misses_and_empty_maps_return_none() {
+        let mut map = HitMap::new();
+        assert_eq!(map.hit([1.0, 1.0]), None);
+        map.push(target(1, rect(0.0, 0.0, 10.0, 10.0), 0));
+        assert_eq!(map.hit([50.0, 50.0]), None);
+    }
+
+    #[test]
+    fn capacity_is_fixed() {
+        let mut map = HitMap::new();
+        for widget in 0..MAX_HIT_TARGETS {
+            assert!(map.push(target(widget as u16, rect(0.0, 0.0, 1.0, 1.0), 0)));
+        }
+        assert!(!map.push(target(0, rect(0.0, 0.0, 1.0, 1.0), 0)));
+    }
+}

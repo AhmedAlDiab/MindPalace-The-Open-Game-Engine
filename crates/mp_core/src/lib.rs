@@ -5,12 +5,18 @@
 //! operating system clock. Game simulation is driven by explicit tick counts so
 //! `mp sim` can replay a session exactly.
 
+pub mod aabb;
+pub mod circle;
 pub mod color;
+pub mod easing;
 pub mod id;
 pub mod rng;
 pub mod time;
 
+pub use aabb::Aabb2d;
+pub use circle::Circle2d;
 pub use color::Color;
+pub use easing::Easing;
 pub use id::StableId;
 pub use rng::DeterministicRng;
 pub use time::{FIXED_TIMESTEP_SECS, FixedClock, MAX_ACCUMULATED_FRAMES};

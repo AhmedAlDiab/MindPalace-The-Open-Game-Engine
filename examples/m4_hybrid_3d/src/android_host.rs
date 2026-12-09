@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use mp_android::{AndroidApp, AndroidAssetSource, Game};
-use mp_platform::AssetSource;
+use mp_android::{AndroidApp, AndroidAssetSource, AndroidPlatform, Game};
+use mp_platform::{AssetSource, EngineShim, LifecycleEvent, PlatformEvent, UiCommand};
 use mp_render::{FrameStatus, RenderManager, RenderPipeline};
 use mp_render_2d::{CameraView, Font, QuadBatch, QuadInstance, RenderPipeline2D, Renderer2D};
 use mp_render_3d::Renderer3D;
@@ -20,6 +20,9 @@ pub struct Hybrid3DHost {
     quads: Vec<QuadInstance>,
     angle: f32,
     hud_size: (u32, u32),
+    /// Platform seam; only Back handling needs it in this base-only demo.
+    shim: EngineShim<AndroidPlatform>,
+    storage_probed: bool,
 }
 
 impl Hybrid3DHost {
@@ -34,6 +37,8 @@ impl Hybrid3DHost {
             quads: Vec::with_capacity(64),
             angle: 0.0,
             hud_size: (0, 0),
+            shim: EngineShim::new(AndroidPlatform::new(app.clone())),
+            storage_probed: false,
         }
     }
 
@@ -103,6 +108,33 @@ impl Hybrid3DHost {
 impl Game for Hybrid3DHost {
     fn update(&mut self, delta_seconds: f32) {
         self.angle += delta_seconds * 0.9;
+    }
+
+    fn on_lifecycle(&mut self, event: LifecycleEvent) {
+        if matches!(event, LifecycleEvent::Resume) && !self.storage_probed {
+            self.storage_probed = true;
+            self.shim.storage_save("mp.launch.probe", b"1");
+            self.shim.storage_read("mp.launch.probe");
+        }
+    }
+
+    fn on_platform_event(&mut self, event: PlatformEvent) {
+        match event {
+            PlatformEvent::BackPress => {
+                log::info!("back press: exiting to home");
+                self.shim.dispatch(UiCommand::ExitToHome);
+            }
+            PlatformEvent::StorageEvent(payload) => {
+                if matches!(
+                    mp_platform::decode_reply(&payload),
+                    mp_platform::StorageReply::Value { ref key, ref value }
+                        if key == "mp.launch.probe" && value == b"1"
+                ) {
+                    log::info!("storage probe ok");
+                }
+            }
+            _ => {}
+        }
     }
 
     fn render(&mut self, _renderer: &mut RenderManager) {}

@@ -18,7 +18,7 @@ pub use lifecycle::{LifecycleEvent, SafeAreaInsets};
 pub use services::{
     AdService, AudioFocus, BillingProductType, BillingService, EngineShim, GameServices,
     HapticKind, HapticService, MessageId, NoopPlatform, PlatformEvent, PlatformServices,
-    StorageService, UiCommand, UiDispatcher,
+    SnapshotConflictPolicy, StorageService, UiCommand, UiDispatcher,
 };
 pub use storage::{
     StorageKeyError, StorageReply, StorageState, decode_reply, from_hex, to_hex, validate_key,

@@ -9,14 +9,16 @@ use std::sync::Arc;
 
 use mp_android::{AndroidApp, AndroidAssetSource, AndroidPlatform, Game};
 use mp_core::{Color, FixedClock};
+use mp_platform::SafeAreaInsets;
 use mp_platform::{AssetSource, EngineShim, HapticKind, LifecycleEvent, PlatformEvent, UiCommand};
 use mp_render::{FrameStatus, RenderManager};
 use mp_render_2d::{
     Atlas, CameraView, Font, QuadBatch, QuadInstance, Renderer2D, Texture2D, ViewportRect,
     fit_viewport,
 };
-use mp_runtime::{GameApp, TouchEvent, TouchPhase};
+use mp_runtime::{GameApp, TouchEvent, TouchPhase, UiTree, WidgetEventSink};
 
+use crate::back::{BackAction, back_action};
 use crate::{HOST_FILE, HostSettings, build_app};
 
 /// Generic player host: renders whatever the scene declares.
@@ -28,6 +30,12 @@ pub struct PlayerHost {
     batch: QuadBatch,
     quads: Vec<QuadInstance>,
     clock: FixedClock,
+    /// Authored screen tree, when the scene declares one.
+    ui: Option<UiTree>,
+    /// Widget events produced since the last frame.
+    ui_events: WidgetEventSink,
+    /// The launch gate writes one key on the first resume.
+    storage_probed: bool,
 }
 
 impl PlayerHost {
@@ -46,6 +54,7 @@ impl PlayerHost {
         };
         let app = build_app(&settings, source, &settings.scene)
             .unwrap_or_else(|error| panic!("packaged project failed to load: {error}"));
+        let ui = app.scene().ui.as_ref().map(UiTree::from_doc);
         Self {
             app,
             shim: EngineShim::new(AndroidPlatform::new(android.clone())),
@@ -54,6 +63,9 @@ impl PlayerHost {
             batch: QuadBatch::with_capacity(4096),
             quads: Vec::with_capacity(4096),
             clock: FixedClock::new(),
+            ui,
+            ui_events: WidgetEventSink::new(),
+            storage_probed: false,
         }
     }
 
@@ -134,12 +146,20 @@ impl Game for PlayerHost {
         if let LifecycleEvent::InsetsChanged(insets) = event {
             self.app.set_safe_area(insets);
         }
+        if matches!(event, LifecycleEvent::Resume) && !self.storage_probed {
+            self.storage_probed = true;
+            self.shim.storage_save("mp.launch.probe", b"1");
+            self.shim.storage_read("mp.launch.probe");
+        }
     }
 
     fn update(&mut self, delta_seconds: f32) {
         let steps = self.clock.advance(f64::from(delta_seconds));
         for _ in 0..steps {
             self.app.step();
+        }
+        if let Some(ui) = &mut self.ui {
+            ui.step_scroll(delta_seconds);
         }
     }
 
@@ -150,6 +170,10 @@ impl Game for PlayerHost {
             return None;
         }
         let canvas = self.app.canvas_size();
+        if let Some(ui) = &mut self.ui {
+            ui.update([canvas.0 as f32, canvas.1 as f32], SafeAreaInsets::ZERO);
+        }
+        self.ui_events.clear();
         let camera: CameraView = self.app.camera_view();
         let viewport: Option<ViewportRect> = renderer.size().map(|(width, height)| {
             fit_viewport(width, height, canvas.0 as f32 / canvas.1.max(1) as f32)
@@ -180,6 +204,11 @@ impl Game for PlayerHost {
     }
 
     fn push_touch_event(&mut self, event: TouchEvent) {
+        if let Some(ui) = &mut self.ui {
+            if ui.apply_touch(event, &mut self.ui_events) {
+                return;
+            }
+        }
         if event.phase == TouchPhase::Down {
             self.shim.haptics().play(HapticKind::Light);
         }
@@ -188,11 +217,40 @@ impl Game for PlayerHost {
 
     fn on_platform_event(&mut self, event: PlatformEvent) {
         match event {
+            PlatformEvent::StorageEvent(payload) => {
+                if is_probe_reply(&payload) {
+                    log::info!("storage probe ok");
+                }
+            }
             PlatformEvent::BackPress => {
-                log::info!("back press: moving task to background");
-                self.shim.dispatch(UiCommand::ExitToHome);
+                match back_action(self.ui.as_ref().is_some_and(UiTree::has_open_modal), false) {
+                    BackAction::DismissModal => {
+                        if let Some(ui) = &mut self.ui {
+                            ui.handle_back(&mut self.ui_events);
+                            self.ui_events.clear();
+                        }
+                        log::info!("back press: modal dismissed");
+                    }
+                    BackAction::ExitToHome => {
+                        log::info!("back press: moving task to background");
+                        self.shim.dispatch(UiCommand::ExitToHome);
+                    }
+                    BackAction::Finish => {
+                        log::info!("back press: finishing activity");
+                        self.shim.dispatch(UiCommand::FinishActivity);
+                    }
+                }
             }
             other => log::info!("[platform-event] {other:?}"),
         }
     }
+}
+
+/// True when the reply is the value the launch gate wrote.
+fn is_probe_reply(payload: &[u8]) -> bool {
+    matches!(
+        mp_platform::decode_reply(payload),
+        mp_platform::StorageReply::Value { ref key, ref value }
+            if key == "mp.launch.probe" && value == b"1"
+    )
 }

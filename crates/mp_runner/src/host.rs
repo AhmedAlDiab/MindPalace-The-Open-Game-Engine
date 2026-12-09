@@ -310,6 +310,12 @@ fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         audio_bank,
         asset_dirs,
         shader_dirs,
+        overlays: mp_desktop::OverlayFlags::from_names(
+            args.value("--overlays")
+                .unwrap_or_default()
+                .split(',')
+                .filter(|name| !name.is_empty()),
+        ),
     })
     .map_err(|error| RunnerError::toolchain(error.to_string()))
 }

@@ -98,9 +98,14 @@ pub fn write_rust_project(root: &Path, name: &str) -> Result<(), CliError> {
         engine_root().to_string_lossy().replace('\\', "/")
     );
     let crate_ident = package.replace('-', "_");
+    let core_package = format!("{package}-core");
+    let core_ident = format!("{crate_ident}_core");
+    let host_package = format!("{package}-host");
 
     std::fs::create_dir_all(root.join("src")).map_err(io_error)?;
     std::fs::create_dir_all(root.join(".cargo")).map_err(io_error)?;
+    std::fs::create_dir_all(root.join("core/src")).map_err(io_error)?;
+    std::fs::create_dir_all(root.join("host/src")).map_err(io_error)?;
 
     let cargo = format!(
         r#"[package]
@@ -108,26 +113,32 @@ name = "{package}"
 version = "0.1.0"
 edition = "2024"
 
-# Standalone project: the empty table stops Cargo from walking up to
-# another workspace, so this directory is the Gradle `mpRepoRoot`.
+# Standalone workspace: stops Cargo from walking up to another workspace, so
+# this directory is the Gradle `mpRepoRoot`.
 [workspace]
+members = ["core", "host"]
 
-# cdylib for Android, rlib so the host binary can run the same plugin.
+# Feature names match `mindpalace.toml` and `mp_cli::manifest::cargo_features`.
+# They forward to `mp_android`, so an SDK is linked only when asked for.
+[features]
+default = []
+monetization-admob = ["mp_android/admob"]
+monetization-levelplay = ["mp_android/levelplay"]
+billing-googleplay = ["mp_android/play-billing"]
+play-games = ["mp_android/play-games"]
+
+# cdylib ONLY: an `rlib` sibling disables the workspace `lto = "fat"` profile
+# for the Android library and costs about 750 KB in the release APK. The host
+# binary lives in `host/` and links the `core/` rlib instead.
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib"]
 path = "src/lib.rs"
 
-[[bin]]
-name = "{package}"
-path = "src/main.rs"
-
 [dependencies]
+{core_package} = {{ path = "core" }}
 mp_player_host = {{ path = "{engine}/mp_player_host" }}
 mp_runtime = {{ path = "{engine}/mp_runtime" }}
 mp_schema = {{ path = "{engine}/mp_schema" }}
-
-[target.'cfg(not(target_os = "android"))'.dependencies]
-mp_runner = {{ path = "{engine}/mp_runner" }}
 
 [target.'cfg(target_os = "android")'.dependencies]
 log = "0.4"
@@ -152,6 +163,59 @@ opt-level = 3
     );
     std::fs::write(root.join("Cargo.toml"), cargo).map_err(io_error)?;
 
+    let core_cargo = format!(
+        r#"[package]
+name = "{core_package}"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+mp_runtime = {{ path = "{engine}/mp_runtime" }}
+"#
+    );
+    std::fs::write(root.join("core/Cargo.toml"), core_cargo).map_err(io_error)?;
+
+    let core_lib = format!(
+        "//! Game logic: components, fixed systems and plugin registration.\n\
+         //!\n\
+         //! This crate is an `rlib` so both the Android `cdylib` and the host\n\
+         //! binary link the same code without disabling Fat LTO.\n\n\
+         use mp_runtime::{{GameApp, GamePlugin}};\n\n\
+         #[derive(Default)]\n\
+         pub struct {ident};\n\n\
+         impl GamePlugin for {ident} {{\n\
+         \x20   fn register(&self, _app: &mut GameApp) {{\n\
+         \x20       // Register custom components and FixedStage systems here.\n\
+         \x20   }}\n\
+         }}\n"
+    );
+    std::fs::write(root.join("core/src/lib.rs"), core_lib).map_err(io_error)?;
+
+    let host_cargo = format!(
+        r#"[package]
+name = "{host_package}"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "{package}"
+path = "src/main.rs"
+
+[dependencies]
+{core_package} = {{ path = "../core" }}
+mp_runner = {{ path = "{engine}/mp_runner" }}
+"#
+    );
+    std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;
+
+    let host_main = format!(
+        "use {core_ident}::{ident};\n\n\
+         fn main() -> std::process::ExitCode {{\n\
+         \x20   mp_runner::host::run::<{ident}>()\n\
+         }}\n"
+    );
+    std::fs::write(root.join("host/src/main.rs"), host_main).map_err(io_error)?;
+
     // 16 KB page-size link flags for both shipped ABIs.
     let config =
         std::fs::read_to_string(engine_root().join(".cargo/config.toml")).map_err(|error| {
@@ -160,18 +224,11 @@ opt-level = 3
     std::fs::write(root.join(".cargo/config.toml"), config).map_err(io_error)?;
 
     let lib = format!(
-        "//! Game library: the deterministic simulation plus the Android entry points.\n\
+        "//! Android entry points. Game logic lives in the `{core_package}` crate.\n\
          //!\n\
          //! `mp_player_host::PlayerHost` provides presentation; register custom\n\
          //! systems and components in [`{ident}`].\n\n\
-         use mp_runtime::{{GameApp, GamePlugin}};\n\n\
-         #[derive(Default)]\n\
-         pub struct {ident};\n\n\
-         impl GamePlugin for {ident} {{\n\
-         \x20   fn register(&self, _app: &mut GameApp) {{\n\
-         \x20       // Register custom components and FixedStage systems here.\n\
-         \x20   }}\n\
-         }}\n\n\
+         pub use {core_ident}::{ident};\n\n\
          #[cfg(target_os = \"android\")]\n\
          // SAFETY: GameActivity looks up the unmangled `android_main` symbol.\n\
          #[unsafe(no_mangle)]\n\
@@ -189,14 +246,6 @@ opt-level = 3
          }}\n"
     );
     std::fs::write(root.join("src/lib.rs"), lib).map_err(io_error)?;
-
-    let main = format!(
-        "use {crate_ident}::{ident};\n\n\
-         fn main() -> std::process::ExitCode {{\n\
-         \x20   mp_runner::host::run::<{ident}>()\n\
-         }}\n"
-    );
-    std::fs::write(root.join("src/main.rs"), main).map_err(io_error)?;
 
     std::fs::write(
         root.join("mp_host.json"),

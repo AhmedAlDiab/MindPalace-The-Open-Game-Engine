@@ -17,8 +17,11 @@
 
 mod build;
 mod manifest;
+mod new_project;
 mod project;
+mod runner;
 mod scaffold;
+mod signing;
 mod templates;
 
 use std::collections::BTreeMap;
@@ -70,6 +73,9 @@ enum Command {
         /// scene) or `rust` (standalone Cargo project).
         #[arg(long)]
         template: Option<String>,
+        /// Emit machine-readable JSON on stdout.
+        #[arg(long)]
+        json: bool,
     },
     /// Validate the main scene of a project (or a scene file).
     Validate {
@@ -133,6 +139,9 @@ enum Command {
         /// Draw a 9:20 phone frame around the content.
         #[arg(long)]
         phone_frame: bool,
+        /// Debug overlays: safe-area, collisions, fps, ui (comma-separated).
+        #[arg(long, value_delimiter = ',')]
+        overlays: Vec<String>,
         /// WGSL file to load and hot reload.
         #[arg(long)]
         shader: Option<PathBuf>,
@@ -326,7 +335,8 @@ fn main() -> ExitCode {
             path,
             name,
             template,
-        } => cmd_new(&path, name, template.as_deref()),
+            json,
+        } => cmd_new(&path, name, template.as_deref(), json),
         Command::Validate { json, path } => cmd_validate(&path, json),
         Command::Sim {
             ticks,
@@ -356,9 +366,10 @@ fn main() -> ExitCode {
         } => cmd_snap(&scene, tick, seed, &out, width, height, json),
         Command::Preview {
             phone_frame,
+            overlays,
             shader,
             path,
-        } => cmd_preview(&path, phone_frame, shader.as_deref()),
+        } => cmd_preview(&path, phone_frame, &overlays, shader.as_deref()),
         Command::Bench {
             quads,
             frames,
@@ -390,7 +401,12 @@ fn main() -> ExitCode {
     }
 }
 
-fn cmd_new(path: &Path, name: Option<String>, template: Option<&str>) -> Result<u8, CliError> {
+fn cmd_new(
+    path: &Path,
+    name: Option<String>,
+    template: Option<&str>,
+    json_output: bool,
+) -> Result<u8, CliError> {
     let project_name = name.unwrap_or_else(|| {
         path.file_name()
             .and_then(|name| name.to_str())
@@ -398,9 +414,13 @@ fn cmd_new(path: &Path, name: Option<String>, template: Option<&str>) -> Result<
             .unwrap_or("game")
             .to_owned()
     });
-    project::scaffold_with_template(path, &project_name, template)?;
-    println!("created {} (project `{}`)", path.display(), project_name);
-    println!("next: mp validate {}", path.display());
+    let report = new_project::scaffold_with_template(path, &project_name, template)?;
+    if json_output {
+        print_json(&report.to_json(path));
+    } else {
+        println!("created {} (project `{}`)", path.display(), report.project);
+        println!("next: mp validate {}", path.display());
+    }
     Ok(0)
 }
 
@@ -761,7 +781,12 @@ fn upload_headless_assets(
     Ok(textures)
 }
 
-fn cmd_preview(path: &Path, phone_frame: bool, shader: Option<&Path>) -> Result<u8, CliError> {
+fn cmd_preview(
+    path: &Path,
+    phone_frame: bool,
+    overlays: &[String],
+    shader: Option<&Path>,
+) -> Result<u8, CliError> {
     if let Some((root, package)) = project::compiled_runner(path) {
         let mut args = Vec::new();
         if path.is_file() {
@@ -774,6 +799,9 @@ fn cmd_preview(path: &Path, phone_frame: bool, shader: Option<&Path>) -> Result<
         }
         if phone_frame {
             args.push("--phone-frame".to_owned());
+        }
+        if !overlays.is_empty() {
+            args.extend(["--overlays".to_owned(), overlays.join(",")]);
         }
         if let Some(shader) = shader {
             args.extend([
@@ -797,6 +825,7 @@ fn cmd_preview(path: &Path, phone_frame: bool, shader: Option<&Path>) -> Result<
         audio_bank: None,
         asset_dirs: Vec::new(),
         shader_dirs: Vec::new(),
+        overlays: mp_desktop::OverlayFlags::from_names(overlays.iter().map(String::as_str)),
     })
     .map_err(|error| CliError::toolchain(error.to_string()))?;
     Ok(0)

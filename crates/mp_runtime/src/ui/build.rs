@@ -1,0 +1,93 @@
+//! Authored widget tree -> layout nodes.
+
+use mp_schema::{StackDirection, WidgetDef};
+use mp_ui::{UINode, UIStyle};
+
+use super::set::WidgetSet;
+use super::widgets::{SliderState, WidgetKind};
+
+pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) -> UINode {
+    let index = *cursor;
+    *cursor = cursor.saturating_add(1);
+    match def {
+        WidgetDef::Stack(stack) => {
+            let mut style = match stack.direction {
+                StackDirection::Column => UIStyle::column(),
+                StackDirection::Row => UIStyle::row(),
+            };
+            style.width = stack.width;
+            style.height = stack.height;
+            style.padding = stack.padding;
+            style.gap = stack.gap;
+            style.flex_grow = stack.grow;
+            let children = stack
+                .children
+                .iter()
+                .map(|child| build(child, cursor, widgets))
+                .collect();
+            UINode::with_children(style, children)
+        }
+        WidgetDef::Text(text) => UINode::new(UIStyle::sized(
+            text.width.unwrap_or(0.0),
+            text.height.unwrap_or(text.size),
+        )),
+        WidgetDef::Button(button) => {
+            widgets.push(WidgetKind::Button, index);
+            UINode::new(UIStyle::sized(
+                button.width.unwrap_or(0.0),
+                button.height.unwrap_or(96.0),
+            ))
+        }
+        WidgetDef::Toggle(toggle) => {
+            if let Some(widget) = widgets.push(WidgetKind::Toggle, index) {
+                if let Some(slot) = widgets.slot_mut(widget) {
+                    slot.toggle.on = toggle.on;
+                }
+            }
+            UINode::new(UIStyle::sized(
+                toggle.width.unwrap_or(0.0),
+                toggle.height.unwrap_or(96.0),
+            ))
+        }
+        WidgetDef::Slider(slider) => {
+            if let Some(widget) = widgets.push(WidgetKind::Slider, index) {
+                if let Some(slot) = widgets.slot_mut(widget) {
+                    slot.slider = SliderState {
+                        value: slider.value,
+                        min: slider.min,
+                        max: slider.max,
+                    };
+                }
+            }
+            UINode::new(UIStyle::sized(
+                slider.width.unwrap_or(0.0),
+                slider.height.unwrap_or(64.0),
+            ))
+        }
+        WidgetDef::Scroll(scroll) => {
+            if let Some(widget) = widgets.push(WidgetKind::ScrollContainer, index) {
+                if let Some(slot) = widgets.slot_mut(widget) {
+                    slot.scroll.max_offset = scroll.max_offset;
+                }
+            }
+            let style = UIStyle::sized(scroll.width.unwrap_or(0.0), scroll.height.unwrap_or(0.0));
+            let children = scroll
+                .children
+                .iter()
+                .map(|child| build(child, cursor, widgets))
+                .collect();
+            UINode::with_children(style, children)
+        }
+        WidgetDef::Modal(modal) => {
+            if modal.open {
+                widgets.push(WidgetKind::Modal, index);
+            }
+            let children = modal
+                .children
+                .iter()
+                .map(|child| build(child, cursor, widgets))
+                .collect();
+            UINode::with_children(UIStyle::column(), children)
+        }
+    }
+}

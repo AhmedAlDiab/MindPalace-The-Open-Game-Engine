@@ -6,8 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-M5: one-command Android scaffolding, encrypted storage and the GPU-free UI
-layout engine.
+M6: UMP consent, Play Games snapshot saves, desktop preview overlays and
+template/feature parity (on top of M5 scaffolding, storage and UI layout).
 
 ### Added
 
@@ -36,23 +36,38 @@ layout engine.
 - **`crates/mp_ui`**: GPU-free `taffy` layout with a reusable `LayoutEngine`
   that caches its solution, plus `mp_runtime::UiTree`. `mp_render_2d::ui`
   re-exports the same API, so existing render code is unchanged.
+- **UMP consent** (`0x0014..=0x0017`): `AdService::{request_consent,
+  consent_status, show_privacy_options}` with `PlatformEvent::ConsentEvent`.
+  The base build installs a no-op `ConsentBridge`; Google UMP is compiled in
+  only with an ad provider.
+- **Play Games snapshots** (`0x0038..=0x003A`, results on `0x003F`):
+  `GameServices::{snapshot_open, snapshot_read, snapshot_commit}` with
+  `SnapshotConflictPolicy` (most-recently-modified / longest-played /
+  latest-value), on the real GPGS v2 `SnapshotsClient` API.
+- **Desktop preview overlays**: `--overlays safe-area,collisions,fps,ui` with
+  `F1`–`F4` toggles, `Space` pause and `Period` single-step.
+- **Template parity**: `mp_player` forwards `monetization-admob`,
+  `monetization-levelplay`, `billing-googleplay` and `play-games`; fresh
+  projects now declare every manifest placeholder the feature manifests need.
 - **Sixth hot-loop suite** `zero_allocation_ui`: 1,000 warmed
   `UiTree::update` layouts allocate 0 heap bytes.
 
 ### Verified (2026-12-09)
 
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
-  -- -D warnings`: clean; `cargo test --workspace`: all tests pass.
-- Release base APKs (arm64-v8a, `4/4` `LOAD` at `0x4000`, `zipalign -c -P 16 4`
-  PASS, size gate PASS): fresh `mp new` project (data-only) **4,106,914 B**,
-  fresh `mp new --template rust` **4,864,508 B**, `m2_arcade` **4,257,814 B**,
-  `m4_hybrid_3d` **3,985,410 B** — all under 5,000,000 B.
+  -- -D warnings`: clean; `cargo test --workspace`: **229 passed, 0 failed**.
+- Release APKs (arm64-v8a, `4/4` `LOAD` at `0x4000`, `zipalign -c -P 16 4`
+  PASS, size + feature gates PASS): `m2_arcade` base **4,171,878 B**,
+  `m2_arcade` play-games **4,309,359 B**, `m2_arcade` admob **6,191,073 B**,
+  `m4_hybrid_3d` base **3,841,110 B**; fresh `mp new` (2d-arcade) base
+  **4,250,106 B** / play-games **4,387,587 B**, fresh `mp new --template rust`
+  base **4,248,958 B** / play-games **4,386,431 B**.
 - Determinism: Star Sweeper `1781c3e031c5840f` and fresh-scaffold
   `04f1d8d81584f121` unchanged.
 - 6 zero-allocation suites PASS (`mp_audio`, `mp_render_2d`, `mp_render_3d`,
   `mp_runtime`, `mp_runtime/zero_allocation_ui`, `m2_arcade`).
 - The on-device launch gate (`verify-android-launch.ps1`) was not run: no ADB
-  device was attached at verification time.
+  device was attached at verification time (`adb devices` empty).
 
 ### Changed
 

@@ -1,0 +1,114 @@
+//! `mp new`: template dispatch and the machine-readable report.
+//!
+//! `mp new --json` prints one line of JSON so agents and CI can read the
+//! result without parsing prose.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use crate::CliError;
+
+/// Summary of one scaffold run.
+#[derive(Clone, Debug)]
+pub struct ScaffoldReport {
+    pub project: String,
+    pub template: String,
+    pub android: bool,
+    pub files_written: usize,
+}
+
+impl ScaffoldReport {
+    /// `{"ok":true,"path":…,"project":…,"template":…,"android":…,"files_written":…}`.
+    pub fn to_json(&self, path: &Path) -> Value {
+        json!({
+            "ok": true,
+            "path": path.display().to_string(),
+            "project": self.project,
+            "template": self.template,
+            "android": self.android,
+            "files_written": self.files_written,
+        })
+    }
+}
+
+/// Write a starter project using the requested template.
+pub fn scaffold_with_template(
+    root: &Path,
+    name: &str,
+    template: Option<&str>,
+) -> Result<ScaffoldReport, CliError> {
+    let template = template.unwrap_or("empty");
+    crate::project::scaffold(root, name)?;
+    match template {
+        // Data-only projects: the scene runs in `mp_player`, so no Cargo
+        // project is written. `2d-arcade` only changes the starter scene and
+        // the fixed systems the player runs.
+        "empty" | "2d-arcade" => crate::scaffold::write_data_project(root, name)?,
+        "rust" => crate::scaffold::write_rust_project(root, name)?,
+        other => {
+            return Err(CliError::asset(format!(
+                "unknown template `{other}`; expected `empty`, `2d-arcade` or `rust`"
+            )));
+        }
+    }
+    Ok(ScaffoldReport {
+        project: name.to_owned(),
+        template: template.to_owned(),
+        android: root.join("android").is_dir(),
+        files_written: count_files(root),
+    })
+}
+
+/// Number of files and directories under `root`.
+fn count_files(root: &Path) -> usize {
+    let mut total = 0;
+    let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                total += 1;
+            }
+        }
+    }
+    total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_files_recursively() {
+        let root = std::env::temp_dir().join(format!("mp-new-count-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::write(root.join("a/one.txt"), "1").unwrap();
+        std::fs::write(root.join("a/b/two.txt"), "2").unwrap();
+        assert_eq!(count_files(&root), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn report_serializes_the_contract() {
+        let report = ScaffoldReport {
+            project: "game".into(),
+            template: "rust".into(),
+            android: true,
+            files_written: 7,
+        };
+        let value = report.to_json(Path::new("out"));
+        assert_eq!(value["ok"], json!(true));
+        assert_eq!(value["project"], json!("game"));
+        assert_eq!(value["template"], json!("rust"));
+        assert_eq!(value["android"], json!(true));
+        assert_eq!(value["files_written"], json!(7));
+        assert!(value["path"].as_str().unwrap().contains("out"));
+    }
+}

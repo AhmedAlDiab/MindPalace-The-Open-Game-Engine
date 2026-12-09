@@ -12,6 +12,7 @@ use crate::atlas::Texture2D;
 use crate::batch::QuadBatch;
 use crate::pipeline::{CameraView, QuadPipeline, ViewportRect, ViewportUniform};
 use crate::quad::QuadInstance;
+use crate::scissor::ScissorRect;
 use crate::shader::DEFAULT_QUAD_SHADER;
 
 /// One uploaded texture slot.
@@ -137,6 +138,28 @@ impl Renderer2D {
         viewport: Option<ViewportRect>,
         batch: &mut QuadBatch,
     ) {
+        self.render_scissored(
+            device, queue, encoder, target, canvas, camera, viewport, batch, None,
+        );
+    }
+
+    /// Record one quad pass clipped to `scissor`.
+    ///
+    /// A render pass has a single scissor state, so a caller that needs two
+    /// different clip rectangles submits two batches.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_scissored(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        canvas: (u32, u32),
+        camera: CameraView,
+        viewport: Option<ViewportRect>,
+        batch: &mut QuadBatch,
+        scissor: Option<ScissorRect>,
+    ) {
         if batch.is_empty() {
             return;
         }
@@ -173,6 +196,11 @@ impl Renderer2D {
 
         if let Some(rect) = viewport {
             pass.set_viewport(rect.x, rect.y, rect.width, rect.height, 0.0, 1.0);
+        }
+        if let Some(rect) = scissor {
+            if rect.width > 0 && rect.height > 0 {
+                pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
+            }
         }
         pass.set_pipeline(self.pipeline.pipeline());
         pass.set_vertex_buffer(0, self.instance_buffer.slice(..));

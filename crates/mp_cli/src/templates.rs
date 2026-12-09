@@ -35,6 +35,7 @@ pub const ANDROID_FILES: &[(&str, &str)] = &[
         "app/src/main/res/xml/data_extraction_rules.xml",
         "app/src/main/res/xml/data_extraction_rules.xml",
     ),
+    ("keystore.properties.example", "keystore.properties.example"),
 ];
 
 /// Java sources: `(template name, class file name)`.
@@ -43,6 +44,55 @@ pub const JAVA_FILES: &[(&str, &str)] = &[
     ("EngineShim.java", "EngineShim.java"),
     ("EventIds.java", "EventIds.java"),
     ("StorageCrypto.java", "StorageCrypto.java"),
+    ("AdBridge.java", "AdBridge.java"),
+    ("BillingBridge.java", "BillingBridge.java"),
+    ("GamesBridge.java", "GamesBridge.java"),
+    ("ConsentBridge.java", "ConsentBridge.java"),
+];
+
+/// Feature-gated sources. The path starts with the feature directory, so the
+/// Gradle shell can add `src/features/<flag>/java` only when its flag is on.
+pub const FEATURE_FILES: &[(&str, &str)] = &[
+    (
+        "admob/AndroidManifest.xml",
+        "app/src/features/admob/AndroidManifest.xml",
+    ),
+    (
+        "admob/java/AdMobAdapter.java",
+        "app/src/features/admob/java/__PACKAGE_PATH__/AdMobAdapter.java",
+    ),
+    (
+        "ads-common/java/ConsentAdapter.java",
+        "app/src/features/ads-common/java/__PACKAGE_PATH__/ConsentAdapter.java",
+    ),
+    (
+        "billing/AndroidManifest.xml",
+        "app/src/features/billing/AndroidManifest.xml",
+    ),
+    (
+        "billing/java/BillingAdapter.java",
+        "app/src/features/billing/java/__PACKAGE_PATH__/BillingAdapter.java",
+    ),
+    (
+        "levelplay/AndroidManifest.xml",
+        "app/src/features/levelplay/AndroidManifest.xml",
+    ),
+    (
+        "levelplay/java/LevelPlayAdapter.java",
+        "app/src/features/levelplay/java/__PACKAGE_PATH__/LevelPlayAdapter.java",
+    ),
+    (
+        "levelplay/res/values/strings.xml",
+        "app/src/features/levelplay/res/values/strings.xml",
+    ),
+    (
+        "playgames/AndroidManifest.xml",
+        "app/src/features/playgames/AndroidManifest.xml",
+    ),
+    (
+        "playgames/java/PlayGamesAdapter.java",
+        "app/src/features/playgames/java/__PACKAGE_PATH__/PlayGamesAdapter.java",
+    ),
 ];
 
 fn settings() -> &'static str {
@@ -69,6 +119,9 @@ fn backup_rules() -> &'static str {
 fn extraction_rules() -> &'static str {
     include_str!("../templates/android/app/src/main/res/xml/data_extraction_rules.xml")
 }
+fn keystore_example() -> &'static str {
+    include_str!("../templates/android/keystore.properties.example")
+}
 fn main_activity() -> &'static str {
     include_str!("../templates/android/app/src/main/java/MainActivity.java")
 }
@@ -81,6 +134,59 @@ fn event_ids() -> &'static str {
 fn storage_crypto() -> &'static str {
     include_str!("../templates/android/app/src/main/java/StorageCrypto.java")
 }
+fn ad_bridge() -> &'static str {
+    include_str!("../templates/android/app/src/main/java/AdBridge.java")
+}
+fn billing_bridge() -> &'static str {
+    include_str!("../templates/android/app/src/main/java/BillingBridge.java")
+}
+fn games_bridge() -> &'static str {
+    include_str!("../templates/android/app/src/main/java/GamesBridge.java")
+}
+fn consent_bridge() -> &'static str {
+    include_str!("../templates/android/app/src/main/java/ConsentBridge.java")
+}
+fn feature_template(relative: &str) -> &'static str {
+    match relative {
+        "admob/AndroidManifest.xml" => {
+            include_str!("../templates/android/app/src/features/admob/AndroidManifest.xml")
+        }
+        "admob/java/AdMobAdapter.java" => {
+            include_str!("../templates/android/app/src/features/admob/java/AdMobAdapter.java")
+        }
+        "ads-common/java/ConsentAdapter.java" => {
+            include_str!(
+                "../templates/android/app/src/features/ads-common/java/ConsentAdapter.java"
+            )
+        }
+        "billing/AndroidManifest.xml" => {
+            include_str!("../templates/android/app/src/features/billing/AndroidManifest.xml")
+        }
+        "billing/java/BillingAdapter.java" => {
+            include_str!("../templates/android/app/src/features/billing/java/BillingAdapter.java")
+        }
+        "levelplay/AndroidManifest.xml" => {
+            include_str!("../templates/android/app/src/features/levelplay/AndroidManifest.xml")
+        }
+        "levelplay/java/LevelPlayAdapter.java" => {
+            include_str!(
+                "../templates/android/app/src/features/levelplay/java/LevelPlayAdapter.java"
+            )
+        }
+        "levelplay/res/values/strings.xml" => {
+            include_str!("../templates/android/app/src/features/levelplay/res/values/strings.xml")
+        }
+        "playgames/AndroidManifest.xml" => {
+            include_str!("../templates/android/app/src/features/playgames/AndroidManifest.xml")
+        }
+        "playgames/java/PlayGamesAdapter.java" => {
+            include_str!(
+                "../templates/android/app/src/features/playgames/java/PlayGamesAdapter.java"
+            )
+        }
+        other => unreachable!("no feature template for {other}"),
+    }
+}
 
 fn template_for(relative: &str) -> &'static str {
     match relative {
@@ -92,6 +198,7 @@ fn template_for(relative: &str) -> &'static str {
         "app/src/main/res/values/themes.xml" => themes(),
         "app/src/main/res/xml/backup_rules.xml" => backup_rules(),
         "app/src/main/res/xml/data_extraction_rules.xml" => extraction_rules(),
+        "keystore.properties.example" => keystore_example(),
         other => unreachable!("no template for {other}"),
     }
 }
@@ -102,6 +209,10 @@ fn java_for(name: &str) -> &'static str {
         "EngineShim.java" => engine_shim(),
         "EventIds.java" => event_ids(),
         "StorageCrypto.java" => storage_crypto(),
+        "AdBridge.java" => ad_bridge(),
+        "BillingBridge.java" => billing_bridge(),
+        "GamesBridge.java" => games_bridge(),
+        "ConsentBridge.java" => consent_bridge(),
         other => unreachable!("no Java template for {other}"),
     }
 }
@@ -109,6 +220,7 @@ fn java_for(name: &str) -> &'static str {
 /// Replace the scaffold tokens.
 pub fn render(text: &str, package: &str, app_id: &str, label: &str, project: &str) -> String {
     text.replace("__PACKAGE__", package)
+        .replace("__PACKAGE_PATH__", &package.replace('.', "/"))
         .replace("__APP_ID__", app_id)
         .replace("__APP_LABEL__", label)
         .replace("__PROJECT_NAME__", project)
@@ -182,6 +294,18 @@ pub fn write_android_shell(
         write_rendered(
             &java_dir.join(file),
             java_for(name),
+            package,
+            app_id,
+            label,
+            project,
+        )?;
+    }
+    for (relative, destination) in FEATURE_FILES {
+        let path =
+            android.join(destination.replace("__PACKAGE_PATH__", &package.replace('.', "/")));
+        write_rendered(
+            &path,
+            feature_template(relative),
             package,
             app_id,
             label,

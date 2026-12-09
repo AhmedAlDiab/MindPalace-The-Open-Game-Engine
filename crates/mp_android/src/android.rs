@@ -461,6 +461,7 @@ impl UiDispatcher for AndroidPlatform {
                 self.dispatch_wire(MessageId::TOAST, &services::string_payload(&message))
             }
             UiCommand::ExitToHome => self.dispatch_wire(MessageId::EXIT_TO_HOME, &[]),
+            UiCommand::FinishActivity => self.dispatch_wire(MessageId::FINISH_ACTIVITY, &[]),
             other => self.dispatch_feature(other),
         }
     }
@@ -514,6 +515,10 @@ impl StorageService for AndroidPlatform {
     fn list(&self) {
         self.dispatch_wire(MessageId::STORAGE_LIST, b"{}");
     }
+
+    fn flush(&self) {
+        self.dispatch_wire(MessageId::STORAGE_FLUSH, &services::storage_flush_payload());
+    }
 }
 
 #[cfg(any(feature = "admob", feature = "levelplay"))]
@@ -543,6 +548,21 @@ impl mp_platform::AdService for AndroidPlatform {
         self.dispatch_ad(
             MessageId::AD_SHOW_REWARDED,
             &services::ad_placement_payload(placement),
+        );
+    }
+
+    fn request_consent(&self) {
+        self.dispatch_ad(MessageId::CONSENT_REQUEST, &services::consent_payload());
+    }
+
+    fn consent_status(&self) {
+        self.dispatch_ad(MessageId::CONSENT_STATUS, &services::consent_payload());
+    }
+
+    fn show_privacy_options(&self) {
+        self.dispatch_ad(
+            MessageId::CONSENT_PRIVACY_OPTIONS,
+            &services::consent_payload(),
         );
     }
 }
@@ -627,6 +647,32 @@ impl mp_platform::GameServices for AndroidPlatform {
         self.dispatch_games(
             MessageId::GPGS_SUBMIT_EVENT,
             &services::gpgs_event_payload(event_id, amount),
+        );
+    }
+
+    fn snapshot_open(&self, name: &str, create: bool) {
+        self.dispatch_games(
+            MessageId::GPGS_SNAPSHOT_OPEN,
+            &services::gpgs_snapshot_open_payload(name, create),
+        );
+    }
+
+    fn snapshot_read(&self, name: &str) {
+        self.dispatch_games(
+            MessageId::GPGS_SNAPSHOT_READ,
+            &services::gpgs_snapshot_read_payload(name),
+        );
+    }
+
+    fn snapshot_commit(
+        &self,
+        name: &str,
+        value: &[u8],
+        policy: mp_platform::SnapshotConflictPolicy,
+    ) {
+        self.dispatch_games(
+            MessageId::GPGS_SNAPSHOT_COMMIT,
+            &services::gpgs_snapshot_commit_payload(name, value, policy),
         );
     }
 }

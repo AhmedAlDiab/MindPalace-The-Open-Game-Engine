@@ -26,7 +26,7 @@ cargo install cargo-ndk
 ## First checks
 
 ```powershell
-cargo test --workspace                                        # 139 passed, 0 failed
+cargo test --workspace                                        # 229 passed, 0 failed
 cargo run -p mp_cli -- doctor                                 # toolchain + GPU adapter
 cargo run -p mp_cli -- doctor --json                          # machine-readable
 

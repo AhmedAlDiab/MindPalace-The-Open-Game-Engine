@@ -100,3 +100,9 @@ host binary) with the engine as absolute path dependencies, an empty
   `PlatformEvent::StorageEvent`. Decode it with `mp_platform::decode_reply`.
 - A `{"error":"corrupted"}` reply marks the key; a later `save` or `delete`
   for that key clears the mark, so rewriting the value is the recovery path.
+- Consent: `AdService::{request_consent, consent_status, show_privacy_options}`;
+  results arrive as `PlatformEvent::ConsentEvent` (decode with `mp_platform::decode_reply`).
+- Play Games snapshots: `GameServices::{snapshot_open, snapshot_read, snapshot_commit}`
+  with a `SnapshotConflictPolicy`; every result arrives on `GPGS_OP_RESULT`.
+- Preview overlays: `mp preview --overlays safe-area,collisions,fps,ui`;
+  `F1`–`F4` toggle, `Space` pauses, `Period` steps one tick.
