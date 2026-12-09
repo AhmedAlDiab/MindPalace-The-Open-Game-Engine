@@ -148,6 +148,7 @@ impl Game for PlayerHost {
         }
         if matches!(event, LifecycleEvent::Resume) && !self.storage_probed {
             self.storage_probed = true;
+            log::info!("storage probe: dispatching save+read on first resume");
             self.shim.storage_save("mp.launch.probe", b"1");
             self.shim.storage_read("mp.launch.probe");
         }
@@ -218,8 +219,24 @@ impl Game for PlayerHost {
     fn on_platform_event(&mut self, event: PlatformEvent) {
         match event {
             PlatformEvent::StorageEvent(payload) => {
-                if is_probe_reply(&payload) {
-                    log::info!("storage probe ok");
+                match mp_platform::decode_reply(&payload) {
+                    mp_platform::StorageReply::Value { ref key, ref value }
+                        if key == "mp.launch.probe" && value == b"1" =>
+                    {
+                        log::info!("storage probe ok");
+                    }
+                    reply if reply.key() == Some("mp.launch.probe") => {
+                        // Never swallow a probe failure silently.
+                        if matches!(reply, mp_platform::StorageReply::Written { .. }) {
+                            log::info!("storage probe: write acknowledged ({reply:?})");
+                        } else {
+                            log::error!(
+                                "storage probe FAILED: unexpected reply {reply:?} raw={}",
+                                String::from_utf8_lossy(&payload)
+                            );
+                        }
+                    }
+                    _ => {}
                 }
             }
             PlatformEvent::BackPress => {
@@ -244,13 +261,4 @@ impl Game for PlayerHost {
             other => log::info!("[platform-event] {other:?}"),
         }
     }
-}
-
-/// True when the reply is the value the launch gate wrote.
-fn is_probe_reply(payload: &[u8]) -> bool {
-    matches!(
-        mp_platform::decode_reply(payload),
-        mp_platform::StorageReply::Value { ref key, ref value }
-            if key == "mp.launch.probe" && value == b"1"
-    )
 }

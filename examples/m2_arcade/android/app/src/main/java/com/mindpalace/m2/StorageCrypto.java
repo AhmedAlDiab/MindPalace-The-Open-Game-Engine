@@ -15,7 +15,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
-import java.security.SecureRandom;
 import java.util.Arrays;
 
 import javax.crypto.Cipher;
@@ -44,7 +43,6 @@ final class StorageCrypto {
     private static final byte FORMAT_VERSION = 0x01;
 
     private final File directory;
-    private final SecureRandom random = new SecureRandom();
 
     StorageCrypto(Context context) {
         this.directory = new File(context.getFilesDir(), "secure");
@@ -81,10 +79,17 @@ final class StorageCrypto {
 
     /** Encrypts and replaces the value for {@code key}. */
     synchronized void write(String key, byte[] value) throws GeneralSecurityException {
-        byte[] iv = new byte[IV_BYTES];
-        random.nextBytes(iv);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey(), new GCMParameterSpec(TAG_BITS, iv));
+        // The key is generated with randomized encryption required, so KeyMint
+        // rejects a caller-provided IV ("Caller-provided IV not permitted").
+        // Let the cipher/HAL generate the IV and persist cipher.getIV() below;
+        // decryption still passes the stored IV explicitly, which is allowed.
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey());
+        byte[] iv = cipher.getIV();
+        if (iv == null || iv.length != IV_BYTES) {
+            throw new GeneralSecurityException(
+                    "cipher did not provide a " + IV_BYTES + "-byte IV");
+        }
         byte[] ciphertext = cipher.doFinal(value);
         byte[] out = new byte[1 + IV_BYTES + ciphertext.length];
         out[0] = FORMAT_VERSION;
