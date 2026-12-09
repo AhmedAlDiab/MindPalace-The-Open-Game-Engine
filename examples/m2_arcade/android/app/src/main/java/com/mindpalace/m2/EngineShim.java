@@ -15,6 +15,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * The single JNI endpoint between {@code libm2_arcade.so} and the JVM.
@@ -35,6 +38,9 @@ public final class EngineShim {
     private final Activity activity;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
+    private final ExecutorService storageExecutor = Executors.newSingleThreadExecutor();
+    private final StorageCrypto storage;
+
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
     private volatile boolean nativeReady = false;
@@ -46,6 +52,7 @@ public final class EngineShim {
 
     public EngineShim(Activity activity) {
         this.activity = activity;
+        this.storage = new StorageCrypto(activity);
     }
 
     // ------------------------------------------------------------------
@@ -91,6 +98,11 @@ public final class EngineShim {
             case EventIds.HAPTIC -> ui.post(() -> performHaptic(payload));
             case EventIds.OPEN_URL -> ui.post(() -> openUrl(payload));
             case EventIds.TOAST -> ui.post(() -> toast(payload));
+            case EventIds.EXIT_TO_HOME -> ui.post(() -> activity.moveTaskToBack(true));
+            case EventIds.STORAGE_READ -> storageExecutor.execute(() -> storageRead(payload));
+            case EventIds.STORAGE_WRITE -> storageExecutor.execute(() -> storageWrite(payload));
+            case EventIds.STORAGE_DELETE -> storageExecutor.execute(() -> storageDelete(payload));
+            case EventIds.STORAGE_LIST -> storageExecutor.execute(this::storageList);
             case EventIds.AD_LOAD_INTERSTITIAL -> postAd(() -> adBridge.loadInterstitial(placement(payload)));
             case EventIds.AD_SHOW_INTERSTITIAL -> postAd(() -> adBridge.showInterstitial(placement(payload)));
             case EventIds.AD_LOAD_REWARDED -> postAd(() -> adBridge.loadRewarded(placement(payload)));
@@ -143,6 +155,11 @@ public final class EngineShim {
         ui.post(() -> action.run());
     }
 
+    /** Called from {@code MainActivity.onBackPressed()}. */
+    public void onBackPressed() {
+        emitEvent(EventIds.BACK_PRESS, "");
+    }
+
     // ------------------------------------------------------------------
     // Core commands
     // ------------------------------------------------------------------
@@ -169,6 +186,101 @@ public final class EngineShim {
 
     private void toast(byte[] payload) {
         Toast.makeText(activity, new String(payload, StandardCharsets.UTF_8), Toast.LENGTH_SHORT).show();
+    }
+
+    // ------------------------------------------------------------------
+    // Encrypted storage
+    // ------------------------------------------------------------------
+
+    private void storageRead(byte[] payload) {
+        String key = optString(payload, "key");
+        JSONObject result = new JSONObject();
+        try {
+            byte[] value = storage.read(key);
+            result.put("key", key);
+            if (value == null) {
+                result.put("missing", true);
+            } else {
+                result.put("hex", toHex(value));
+            }
+        } catch (GeneralSecurityException error) {
+            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
+            return;
+        } catch (JSONException error) {
+            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
+            return;
+        }
+        emitEvent(EventIds.STORAGE_EVENT, result.toString());
+    }
+
+    private void storageWrite(byte[] payload) {
+        String key = optString(payload, "key");
+        JSONObject result = new JSONObject();
+        try {
+            storage.write(key, fromHex(optString(payload, "hex")));
+            result.put("key", key);
+            result.put("ok", true);
+        } catch (GeneralSecurityException | IllegalArgumentException error) {
+            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
+            return;
+        } catch (JSONException error) {
+            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
+            return;
+        }
+        emitEvent(EventIds.STORAGE_EVENT, result.toString());
+    }
+
+    private void storageDelete(byte[] payload) {
+        String key = optString(payload, "key");
+        storage.delete(key);
+        JSONObject result = new JSONObject();
+        try {
+            result.put("key", key);
+            result.put("ok", true);
+            result.put("deleted", true);
+        } catch (JSONException ignored) {
+            // A new object cannot fail for string/bool values.
+        }
+        emitEvent(EventIds.STORAGE_EVENT, result.toString());
+    }
+
+    private void storageList() {
+        JSONObject result = new JSONObject();
+        try {
+            org.json.JSONArray keys = new org.json.JSONArray();
+            for (String key : storage.list()) {
+                keys.put(key);
+            }
+            result.put("keys", keys);
+        } catch (JSONException ignored) {
+            // JSONArray.put(JSONArray) cannot fail.
+        }
+        emitEvent(EventIds.STORAGE_EVENT, result.toString());
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder out = new StringBuilder(bytes.length * 2);
+        for (byte value : bytes) {
+            out.append(Character.forDigit((value >> 4) & 0xF, 16));
+            out.append(Character.forDigit(value & 0xF, 16));
+        }
+        return out.toString();
+    }
+
+    private static byte[] fromHex(String hex) {
+        if (hex.length() % 2 != 0) {
+            throw new IllegalArgumentException("odd hex length");
+        }
+        byte[] out = new byte[hex.length() / 2];
+        for (int i = 0; i < out.length; i++) {
+            int high = Character.digit(hex.charAt(i * 2), 16);
+            int low = Character.digit(hex.charAt(i * 2 + 1), 16);
+            if (high < 0 || low < 0) {
+                throw new IllegalArgumentException("bad hex");
+            }
+            out[i] = (byte) ((high << 4) | low);
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------

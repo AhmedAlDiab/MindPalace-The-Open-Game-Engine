@@ -1,0 +1,21 @@
+[package]
+name = "mp_player_host"
+description = "Reusable player host (settings, scene loading, Android presentation) for data-only projects"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+mp_platform = { path = "../mp_platform" }
+mp_runtime = { path = "../mp_runtime" }
+mp_schema = { path = "../mp_schema" }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+log.workspace = true
+mp_android = { path = "../mp_android" }
+mp_core = { path = "../mp_core" }
+mp_render = { path = "../mp_render" }
+mp_render_2d = { path = "../mp_render_2d" }

@@ -115,10 +115,13 @@ pub fn scaffold_with_template(
 ) -> Result<(), CliError> {
     scaffold(root, name)?;
     match template.unwrap_or("empty") {
-        "empty" => Ok(()),
-        "2d-arcade" => scaffold_compiled_arcade(root, name),
+        // Data-only projects: the scene runs in `mp_player`, so no Cargo
+        // project is written. `2d-arcade` only changes the starter scene and
+        // the fixed systems the player runs.
+        "empty" | "2d-arcade" => crate::scaffold::write_data_project(root, name),
+        "rust" => crate::scaffold::write_rust_project(root, name),
         other => Err(CliError::asset(format!(
-            "unknown template `{other}`; expected `empty` or `2d-arcade`"
+            "unknown template `{other}`; expected `empty`, `2d-arcade` or `rust`"
         ))),
     }
 }
@@ -169,11 +172,11 @@ pub fn scaffold(root: &Path, name: &str) -> Result<(), CliError> {
 
     let manifest = format!(
         "[project]\nname = \"{name}\"\nmain_scene = \"{DEFAULT_SCENE}\"\n\n\
-         [game]\nid = \"com.mindpalace.{package}\"\nversion = \"0.1.0\"\norientation = \"portrait\"\n\n\
+         [game]\nid = \"{app_id}\"\nversion = \"0.1.0\"\norientation = \"portrait\"\n\n\
          [features]\nads = false\nad_provider = \"admob\"\nbilling = false\nplay_games = false\n\n\
          [android]\nmin_sdk = 27\ntarget_sdk = 36\nversion_code = 1\nversion_name = \"0.1.0\"\n\n\
          [sim]\ndefault_seed = 42\n",
-        package = name.to_ascii_lowercase().replace(' ', "-")
+        app_id = crate::scaffold::app_id(name),
     );
     std::fs::write(root.join("mindpalace.toml"), manifest).map_err(io_error)?;
 
@@ -187,42 +190,6 @@ pub fn scaffold(root: &Path, name: &str) -> Result<(), CliError> {
 
     std::fs::write(root.join("AGENTS.md"), agents_md(name)).map_err(io_error)?;
 
-    Ok(())
-}
-
-fn scaffold_compiled_arcade(root: &Path, name: &str) -> Result<(), CliError> {
-    let source = root.join("src");
-    std::fs::create_dir_all(&source).map_err(io_error)?;
-    let package = name.to_ascii_lowercase().replace(' ', "-");
-    let ident: String = name
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric())
-        .collect();
-    let ident = if ident.is_empty() {
-        "Game".to_owned()
-    } else {
-        ident
-    };
-    let engine_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .unwrap_or_else(|| Path::new("."))
-        .join("crates")
-        .to_string_lossy()
-        .replace('\\', "/");
-    let cargo = format!(
-        "[package]\nname = \"{package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nmp_runner = {{ path = \"{engine_root}/mp_runner\" }}\nmp_runtime = {{ path = \"{engine_root}/mp_runtime\" }}\n"
-    );
-    std::fs::write(root.join("Cargo.toml"), cargo).map_err(io_error)?;
-    let lib = format!(
-        "use mp_runtime::{{GameApp, GamePlugin}};\n\n#[derive(Default)]\npub struct {ident};\n\nimpl GamePlugin for {ident} {{\n    fn register(&self, _app: &mut GameApp) {{\n        // Register custom components and FixedStage systems here.\n    }}\n}}\n"
-    );
-    std::fs::write(source.join("lib.rs"), lib).map_err(io_error)?;
-    let crate_ident = package.replace('-', "_");
-    let main = format!(
-        "use {crate_ident}::{ident};\n\nfn main() -> std::process::ExitCode {{\n    mp_runner::host::run::<{ident}>()\n}}\n"
-    );
-    std::fs::write(source.join("main.rs"), main).map_err(io_error)?;
     Ok(())
 }
 

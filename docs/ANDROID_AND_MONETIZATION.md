@@ -19,11 +19,16 @@ Verified `arm64-v8a` artifacts (2026-12-08): `m2_arcade` APK **4,253,590 B**,
 
 ## Base APK size gate
 
-`mp build android --release` on a **base** (feature-disabled) project hard-fails
-with exit code `4` when the `arm64-v8a` APK reaches `5,000,000 B` (decimal) or
-`5.0 MiB` (5,242,880 B). Feature builds report their sizes informationally
-(`applied: false`) so monetization SDKs can exceed the ceiling deliberately.
-The gate result is included in the `--json` report (`size_gate` object).
+`mp build android --release` on a **base** project hard-fails with exit code `4`
+when the `arm64-v8a` APK reaches `5,000,000 B` (decimal) or `5.0 MiB`
+(5,242,880 B).
+
+The gate applies to the **base engine APK only**: a build with the default
+(minimal) asset set and every optional SDK off (`[features]` all `false`, so
+AdMob, LevelPlay, Play Billing and Play Games are compiled out). Feature builds
+report their sizes informationally (`applied: false`) so monetization SDKs can
+exceed the ceiling deliberately. The gate result is included in the `--json`
+report (`size_gate` object).
 
 ## Feature-gated SDK matrix
 
@@ -71,10 +76,43 @@ Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
 
 | Range | IDs |
 |---|---|
-| Core `0x0001–0x000F` | `0x0001` HAPTIC · `0x0002` AUDIO_FOCUS · `0x0003` INSETS · `0x0004` OPEN_URL · `0x0005` TOAST |
+| Core `0x0001–0x000F` | `0x0001` HAPTIC · `0x0002` AUDIO_FOCUS · `0x0003` INSETS · `0x0004` OPEN_URL · `0x0005` TOAST · `0x0006` BACK_PRESS · `0x0007` STORAGE_EVENT · `0x0008` EXIT_TO_HOME · `0x0009` STORAGE_READ · `0x000A` STORAGE_WRITE · `0x000B` STORAGE_DELETE · `0x000C` STORAGE_LIST |
 | Ads `0x0010–0x001F` | `0x0010` AD_LOAD_INTERSTITIAL · `0x0011` AD_SHOW_INTERSTITIAL · `0x0012` AD_SHOW_REWARDED · `0x0013` AD_LOAD_REWARDED · `0x001F` AD_EVENT |
 | Billing `0x0020–0x002F` | `0x0020` BILLING_QUERY_PRODUCTS · `0x0021` BILLING_PURCHASE · `0x0022` BILLING_RESTORE · `0x0023` BILLING_ACKNOWLEDGE · `0x0024` BILLING_CONSUME · `0x002F` BILLING_RESULT |
 | Play Games v2 `0x0030–0x003F` | `0x0030` GPGS_SIGN_IN · `0x0031` GPGS_AUTH_RESULT · `0x0032` GPGS_UNLOCK_ACHIEVEMENT · `0x0033` GPGS_INCREMENT_ACHIEVEMENT · `0x0034` GPGS_SHOW_ACHIEVEMENTS · `0x0035` GPGS_SUBMIT_SCORE · `0x0036` GPGS_SHOW_LEADERBOARD · `0x0037` GPGS_SUBMIT_EVENT · `0x003F` GPGS_OP_RESULT |
+
+## Back press and encrypted storage
+
+- `MainActivity.onBackPressed()` calls `EngineShim.onBackPressed()`, which
+  emits `BACK_PRESS (0x0006)`. The game decides what happens; the player host
+  answers with `EXIT_TO_HOME (0x0008)` and Java calls
+  `Activity.moveTaskToBack(true)`. A game that owns its own back stack handles
+  the event instead.
+- `StorageService::{read, save, delete, list}` send `0x0009–0x000C` and the
+  result arrives as one `STORAGE_EVENT (0x0007)` per command. Payloads are
+  UTF-8 JSON; values cross the bridge as lower-case hex:
+
+  ```json
+  {"key":"slot1","hex":"00ff"}
+  {"key":"slot1","missing":true}
+  {"key":"slot1","ok":true}
+  {"keys":["slot1","slot2"]}
+  {"key":"slot1","error":"corrupted"}
+  ```
+
+- `StorageCrypto.java` is the cipher: AES-256-GCM with a key in the
+  `AndroidKeyStore` (`PURPOSE_ENCRYPT|PURPOSE_DECRYPT`,
+  `setRandomizedEncryptionRequired(true)`, `GCMParameterSpec(128, iv)`,
+  `AES/GCM/NoPadding`). Each value is one `AtomicFile` in `files/secure/`:
+  `[0x01][12-byte IV][ciphertext + 16-byte tag]`. No
+  `androidx.security:security-crypto` dependency is used.
+- A value that cannot be decrypted answers `{"key":...,"error":"corrupted"}`
+  and the key is marked corrupted. A later `save` or `delete` for that key
+  clears the mark (`StorageState` in `mp_platform::storage`), so a game
+  recovers by writing the value again.
+- Keys are validated on the Rust side: 1–64 bytes of `[A-Za-z0-9._-]`, no
+  leading `.`, no `..`. Backup rules exclude `files/secure/` because the
+  keystore key never leaves the device.
 
 ## Lifecycle & stress gates
 

@@ -33,12 +33,14 @@ cargo run -p mp_cli -- doctor --json                          # machine-readable
 # The five zero-allocation hot-loop suites (each proves 0 heap allocs):
 cargo test -p mp_render_3d --test zero_allocation
 cargo test -p mp_audio -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
+cargo test -p mp_runtime --test zero_allocation_ui
 ```
 
 ## Scaffold, simulate, preview
 
 ```powershell
 cargo run -p mp_cli -- new my-game --name "My Game" --template 2d-arcade
+cargo run -p mp_cli -- new my-game-rs --name "My Game" --template rust   # custom Rust systems
 cargo run -p mp_cli -- validate my-game
 cargo run -p mp_cli -- sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json
 cargo run -p mp_cli -- snap --scene my-game/scenes/main.scene.json --tick 0 --out frame.png
@@ -54,7 +56,14 @@ on screen.
 
 ## Building Android APKs / AABs
 
-Each example ships a project-local Gradle shell (`examples/<name>/android/`):
+`mp new` writes a complete `android/` Gradle shell (Gradle wrapper included),
+so a fresh project builds with one command:
+
+```powershell
+cargo run -p mp_cli --release -- build android --release --json my-game
+```
+
+Each example also ships a project-local Gradle shell (`examples/<name>/android/`):
 
 ```powershell
 cargo run -p mp_cli --release -- build android --release --apk examples/m2_arcade

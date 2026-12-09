@@ -4,6 +4,69 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+M5: one-command Android scaffolding, encrypted storage and the GPU-free UI
+layout engine.
+
+### Added
+
+- **`mp new` scaffolds a buildable Android app.** A fresh project now contains
+  `mp_host.json` and a complete `android/` Gradle shell (settings, app build
+  script, manifest, theme, ProGuard rules, backup rules, Gradle wrapper and
+  Java bridge), so `mp build android --release` works without hand-written
+  build files.
+- **Data-only player host** (`crates/mp_player`): projects without a
+  `Cargo.toml` build through this `cdylib`, which reads `mp_host.json`
+  (`{"scene": ..., "seed": ...}`), loads the packaged scene and renders it.
+  The same crate provides a headless binary for CI.
+- **`--template rust`**: a standalone Cargo project (`cdylib` + host binary)
+  with the engine as absolute path dependencies, an empty `[workspace]` and the
+  16 KB `.cargo/config.toml`, so custom Rust systems build in place.
+- **Back press**: `MessageId::BACK_PRESS (0x0006)` from
+  `MainActivity.onBackPressed()`; the player answers with
+  `EXIT_TO_HOME (0x0008)` → `Activity.moveTaskToBack(true)`.
+- **Encrypted storage** (`StorageCrypto.java` + `mp_platform::storage`):
+  AES-256-GCM with an `AndroidKeyStore` key (256-bit, `GCMParameterSpec(128,
+  iv)`, `setRandomizedEncryptionRequired(true)`), one `AtomicFile` per value in
+  `files/secure/`, no `androidx.security:security-crypto`. Commands
+  `0x0009–0x000C` and the `STORAGE_EVENT (0x0007)` reply carry UTF-8 JSON with
+  hex values; a `corrupted` reply marks the key and a later `save`/`delete`
+  clears the mark. Keys are validated (1–64 bytes of `[A-Za-z0-9._-]`).
+- **`crates/mp_ui`**: GPU-free `taffy` layout with a reusable `LayoutEngine`
+  that caches its solution, plus `mp_runtime::UiTree`. `mp_render_2d::ui`
+  re-exports the same API, so existing render code is unchanged.
+- **Sixth hot-loop suite** `zero_allocation_ui`: 1,000 warmed
+  `UiTree::update` layouts allocate 0 heap bytes.
+
+### Verified (2026-12-09)
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
+  -- -D warnings`: clean; `cargo test --workspace`: all tests pass.
+- Release base APKs (arm64-v8a, `4/4` `LOAD` at `0x4000`, `zipalign -c -P 16 4`
+  PASS, size gate PASS): fresh `mp new` project (data-only) **4,106,914 B**,
+  fresh `mp new --template rust` **4,864,508 B**, `m2_arcade` **4,257,814 B**,
+  `m4_hybrid_3d` **3,985,410 B** — all under 5,000,000 B.
+- Determinism: Star Sweeper `1781c3e031c5840f` and fresh-scaffold
+  `04f1d8d81584f121` unchanged.
+- 6 zero-allocation suites PASS (`mp_audio`, `mp_render_2d`, `mp_render_3d`,
+  `mp_runtime`, `mp_runtime/zero_allocation_ui`, `m2_arcade`).
+- The on-device launch gate (`verify-android-launch.ps1`) was not run: no ADB
+  device was attached at verification time.
+
+### Changed
+
+- `MessageId` core range now covers `0x0006–0x000C` (back press, storage
+  event, exit-to-home, storage commands).
+- `StorageService` gained `read`/`save`/`delete`/`list` (default no-ops), so
+  existing backends keep compiling.
+- Both example Android shells (`m2_arcade`, `m4_hybrid_3d`) gained
+  `EngineShim`/`EventIds`/`StorageCrypto`, back-press handling and storage
+  backup rules; `m4_hybrid_3d` now exports `android_on_create`.
+- Internal workflow docs moved to a line-free internal code index and a
+  review-cursor file; the engine agent rules now state the navigation,
+  review-file and git rules. None of these are mirrored to the public repo.
+
 ## [0.1.0] - 2026-12-08
 
 Initial public release. MindPalace M0–M4 engine, reference examples and

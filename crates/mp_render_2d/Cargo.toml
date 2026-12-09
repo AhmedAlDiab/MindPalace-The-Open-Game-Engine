@@ -13,6 +13,7 @@ mp_core = { path = "../mp_core" }
 mp_platform = { path = "../mp_platform" }
 mp_render = { path = "../mp_render" }
 mp_schema = { path = "../mp_schema" }
+mp_ui = { path = "../mp_ui" }
 pollster.workspace = true
 serde_json.workspace = true
 taffy.workspace = true

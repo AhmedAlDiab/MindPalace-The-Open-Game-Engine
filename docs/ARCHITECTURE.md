@@ -12,14 +12,16 @@ of the Android target.
 | Core & Math | `crates/mp_core` | `FixedClock` (`FIXED_TIMESTEP_SECS = 1/60`), Xoshiro256++ `DeterministicRng`, `StableId`, color conversion |
 | Platform & Assets | `crates/mp_platform` | Lifecycle vocabulary, `SafeAreaInsets`, `AssetSource`, platform service traits + locked JNI `MessageId` wire IDs (`0x0001–0x003F`) |
 | Render | `crates/mp_render` | Lazy `wgpu` adapter/device/queue (`GpuContext`), lifecycle-safe swapchain (`RenderManager`), `RenderPipeline` composition seam |
-| Render / 2D | `crates/mp_render_2d` | 4-mode instanced quad pipeline (sprite / SDF / 9-slice / MSDF), atlases, MSDF fonts, zero-alloc `QuadBatch`, `taffy` safe-area UI, headless renderer |
+| Render / 2D | `crates/mp_render_2d` | 4-mode instanced quad pipeline (sprite / SDF / 9-slice / MSDF), atlases, MSDF fonts, zero-alloc `QuadBatch`, headless renderer; re-exports the `mp_ui` layout API |
+| UI layout | `crates/mp_ui` | GPU-free `taffy` flexbox: `UINode`/`UIStyle` in physical pixels and the reusable `LayoutEngine` (cached, warmed layout allocates nothing) |
 | Render / 3D | `crates/mp_render_3d` | Opt-in GLES3-safe 3D: camera/`Mat4`, lit meshes (procedural cube), `Depth24Plus` pipeline, `Renderer3D`, zero-alloc uniforms |
 | Audio | `crates/mp_audio` | 32-voice (`MAX_VOICES = 32`) lock-free mixer over an `rtrb` command ring; AAudio (Android) / `cpal` / null backends |
 | ECS | `crates/mp_ecs` | `hecs`-backed `MpWorld` with ascending `BTreeMap<StableId, Entity>` iteration |
 | Schema | `crates/mp_schema` | Strict `deny_unknown_fields` scene JSON types, baked asset metadata, semantic validator, versioned schema URLs |
-| Runtime | `crates/mp_runtime` | GPU-free deterministic `GameApp`: fixed stages, touch ingestion, `SceneDiff` hot reload, canonical `state_hash`, `quads_into` |
+| Runtime | `crates/mp_runtime` | GPU-free deterministic `GameApp`: fixed stages, touch ingestion, `SceneDiff` hot reload, canonical `state_hash`, `quads_into`, `UiTree` HUD layout |
 | Runner | `crates/mp_runner` | Static host binary runner for compiled games (`sim`/`snap`/`preview`), enforcing the `0..4` exit-code contract |
-| CLI | `crates/mp_cli` | The `mp` binary: `new`, `validate`, `sim`, `snap`, `preview`, `bench`, `doctor`, `bake`, `build android` + `mindpalace.toml` parsing |
+| CLI | `crates/mp_cli` | The `mp` binary: `new`, `validate`, `sim`, `snap`, `preview`, `bench`, `doctor`, `bake`, `build android` + `mindpalace.toml` parsing + the embedded `android/` shell templates |
+| Player host | `crates/mp_player` | Runs a data-only project from `mp_host.json` (`PlayerHost` on Android, headless binary on the host); `mp build android` compiles it for JSON-only projects |
 | Desktop | `crates/mp_desktop` | `winit` preview window (phone-frame viewport, pointer→touch mapping, `notify` hot reload) |
 | Tools (host-only) | `crates/mp_tools` | PNG encoder/readback, pixel stats, JSON-schema export, MSDF font & atlas bakers — never linked on Android |
 | Android Host | `crates/mp_android` | `GameActivity` event pump, `AAssetManager` asset source, multi-touch/safe-area bridge, AAudio lifecycle, event-driven JNI bridge, feature-gated service adapters, desktop stub |
@@ -66,7 +68,13 @@ buffers or compute, `Features::empty()` under `downlevel_webgl2_defaults()`,
 Five integration suites install a counting `#[global_allocator]` and prove **0
 heap bytes** for: 100 audio mixer callbacks, 2,000-quad warmed
 `QuadBatch::build` ×100, 2,000 fixed runtime ticks + `quads_into`, 600 Star
-Sweeper ticks + `quads_into`, and 1,000 per-frame 3D uniform constructions.
+Sweeper ticks + `quads_into`, 1,000 per-frame 3D uniform constructions, and
+1,000 warmed `UiTree::update` layouts (`zero_allocation_ui`).
+
+`mp_ui::LayoutEngine` owns one `TaffyTree`. A frame whose styles, viewport and
+insets did not change returns the cached rectangles; `taffy` allocates a few
+small vectors per flex container when the solver does run, so the cache is what
+keeps the HUD hot path at zero allocations.
 Audio callbacks only set atomics / push into the `rtrb` ring; the AAudio
 callback never calls `AAudioStream_close`.
 

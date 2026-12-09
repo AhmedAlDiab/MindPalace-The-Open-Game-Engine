@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Encrypted storage never leaves the device: its key lives in the
+     AndroidKeyStore, so a restored ciphertext would be unreadable. -->
+<full-backup-content>
+    <exclude domain="file" path="secure/." />
+</full-backup-content>

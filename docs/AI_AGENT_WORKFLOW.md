@@ -76,7 +76,27 @@ mp build android --release --apk --json my-game || exit 4
 ## Scaffolding notes
 
 `mp new` writes `scenes/main.scene.json`, a JSON schema for the scene format,
-an `AGENTS.md` describing this workflow, and an M3-ready `mindpalace.toml`.
-`--template 2d-arcade` additionally writes the playable Star Sweeper scene set
-whose 600-tick/seed-42 hash is the stable scaffold baseline
-`04f1d8d81584f121`.
+an `AGENTS.md` describing this workflow, `mindpalace.toml`, `mp_host.json` and
+a complete `android/` Gradle shell (wrapper included). The project is
+**data-only**: `mp build android` compiles the workspace `mp_player` crate,
+which loads `mp_host.json` and renders the packaged scene, so no Rust build is
+required in the project itself.
+
+`--template 2d-arcade` writes the same layout with the starter scene; its
+600-tick/seed-42 hash is the stable scaffold baseline `04f1d8d81584f121`.
+
+`--template rust` instead writes a standalone Cargo project (`cdylib` plus a
+host binary) with the engine as absolute path dependencies, an empty
+`[workspace]`, and the 16 KB `.cargo/config.toml`. That directory is the Gradle
+`mpRepoRoot`, so custom Rust systems build in place.
+
+## Back press and saves
+
+- Back press arrives as `PlatformEvent::BackPress`. The player host answers
+  with `UiCommand::ExitToHome` (Java: `moveTaskToBack`); a game with its own
+  screens handles the event instead.
+- `StorageService` is encrypted (AES-256-GCM, AndroidKeyStore) and
+  asynchronous: `read`/`save`/`delete`/`list` each produce one
+  `PlatformEvent::StorageEvent`. Decode it with `mp_platform::decode_reply`.
+- A `{"error":"corrupted"}` reply marks the key; a later `save` or `delete`
+  for that key clears the mark, so rewriting the value is the recovery path.

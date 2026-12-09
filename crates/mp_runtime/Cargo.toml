@@ -14,5 +14,6 @@ mp_platform = { path = "../mp_platform" }
 mp_render = { path = "../mp_render" }
 mp_render_2d = { path = "../mp_render_2d" }
 mp_schema = { path = "../mp_schema" }
+mp_ui = { path = "../mp_ui" }
 serde.workspace = true
 serde_json.workspace = true

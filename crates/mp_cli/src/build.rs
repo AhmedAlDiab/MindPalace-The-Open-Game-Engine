@@ -62,34 +62,49 @@ pub fn cmd_build_android(
         )));
     }
 
+    // Two project shapes:
+    //  * compiled  - the project has its own Cargo.toml with `cdylib`.
+    //  * data-only - no Cargo.toml; the workspace `mp_player` crate runs the
+    //                packaged scene and reads `mp_host.json`.
     let cargo_toml_path = root.join("Cargo.toml");
-    let cargo_toml = std::fs::read_to_string(&cargo_toml_path).map_err(|error| {
-        CliError::asset(format!(
-            "could not read {}: {error}",
-            cargo_toml_path.display()
-        ))
-    })?;
-    if !cargo_toml.contains("cdylib") {
-        return Err(CliError::validation(format!(
-            "{} must declare crate-type = [\"cdylib\"] for the Android host",
-            cargo_toml_path.display()
-        )));
-    }
-    let package = cargo_toml
-        .lines()
-        .find_map(|line| {
-            let line = line.trim();
-            line.strip_prefix("name")
-                .and_then(|rest| rest.trim_start().strip_prefix('='))
-                .map(|rest| rest.trim().trim_matches('"').to_owned())
-        })
-        .ok_or_else(|| {
-            CliError::validation(format!("no package name in {}", cargo_toml_path.display()))
+    let (cargo_package, repo_root) = if cargo_toml_path.is_file() {
+        let cargo_toml = std::fs::read_to_string(&cargo_toml_path).map_err(|error| {
+            CliError::asset(format!(
+                "could not read {}: {error}",
+                cargo_toml_path.display()
+            ))
         })?;
-
-    let repo_root = find_workspace_root(&root).ok_or_else(|| {
-        CliError::toolchain(format!("no Cargo workspace found above {}", root.display()))
-    })?;
+        if !cargo_toml.contains("cdylib") {
+            return Err(CliError::validation(format!(
+                "{} must declare crate-type = [\"cdylib\"] for the Android host",
+                cargo_toml_path.display()
+            )));
+        }
+        let package = cargo_toml
+            .lines()
+            .find_map(|line| {
+                let line = line.trim();
+                line.strip_prefix("name")
+                    .and_then(|rest| rest.trim_start().strip_prefix('='))
+                    .map(|rest| rest.trim().trim_matches('"').to_owned())
+            })
+            .ok_or_else(|| {
+                CliError::validation(format!("no package name in {}", cargo_toml_path.display()))
+            })?;
+        let repo_root = find_workspace_root(&root).ok_or_else(|| {
+            CliError::toolchain(format!("no Cargo workspace found above {}", root.display()))
+        })?;
+        (package, repo_root)
+    } else {
+        let repo_root = engine_workspace_root().ok_or_else(|| {
+            CliError::toolchain("could not locate the MindPalace engine workspace for mp_player")
+        })?;
+        ("mp_player".to_owned(), repo_root)
+    };
+    let package = cargo_package.clone();
+    // Cargo turns `-` into `_` in the artifact name (`m5-rust` →
+    // `libm5_rust.so`); Android reads the library name from the manifest.
+    let library = package.replace('-', "_");
 
     let gradle = locate_gradle(&android_dir)?;
     let game = manifest.clone_id();
@@ -97,7 +112,8 @@ pub fn cmd_build_android(
     let args: Vec<String> = vec![
         "-PmpProjectRoot=".to_owned() + &root.display().to_string(),
         "-PmpRepoRoot=".to_owned() + &repo_root.display().to_string(),
-        "-PmpLibraryName=".to_owned() + &package,
+        "-PmpLibraryName=".to_owned() + &library,
+        "-PmpCargoPackage=".to_owned() + &cargo_package,
         "-PmpAppId=".to_owned() + &game.app_id,
         "-PmpAppLabel=".to_owned() + &game.label,
         "-PmpVersionCode=".to_owned() + &manifest.android.version_code.to_string(),
@@ -154,7 +170,7 @@ pub fn cmd_build_android(
     let mut sixteen_kb = json!({ "applied": false, "passed": true });
     let mut size_gate = json!({ "applied": false, "passed": true });
     if release {
-        sixteen_kb = verify_16kb(&android_dir, &package, &artifacts, json_output)?;
+        sixteen_kb = verify_16kb(&android_dir, &library, &artifacts, json_output)?;
         if let Some(gate) = size_gate_report(&artifacts, is_base) {
             size_gate = gate.0;
             if gate.1 {
@@ -267,6 +283,16 @@ impl Manifest {
                 .unwrap_or_else(|| "MindPalace Game".to_owned()),
         }
     }
+}
+
+/// Engine workspace root, derived from this crate's location. Used to build
+/// `mp_player` for data-only projects.
+fn engine_workspace_root() -> Option<PathBuf> {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .filter(|root| root.join("crates/mp_player/Cargo.toml").is_file())
 }
 
 fn find_workspace_root(start: &Path) -> Option<PathBuf> {

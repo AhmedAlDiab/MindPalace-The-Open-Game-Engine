@@ -1,0 +1,322 @@
+//! The reusable layout engine.
+//!
+//! [`LayoutEngine`] keeps a `TaffyTree` alive across frames. A tree whose shape
+//! did not change only gets its styles updated, so a warmed HUD layout performs
+//! no heap allocation. A shape change rebuilds the tree (that path allocates).
+
+use mp_platform::SafeAreaInsets;
+use taffy::prelude::*;
+use taffy::{FlexDirection, NodeId, Style, TaffyTree};
+
+use crate::tree::{Align, FlexAxis, Justify, UILayout, UINode, UIRect, UIStyle};
+
+/// One-shot layout for tests, tools and cold paths.
+pub fn compute_layout(root: &UINode, viewport: [f32; 2], insets: SafeAreaInsets) -> UILayout {
+    let mut engine = LayoutEngine::new();
+    engine.compute(root, viewport, insets)
+}
+
+/// Inputs that decide the layout. `taffy` allocates a few small vectors per
+/// flex container on every computation, so a frame with unchanged geometry
+/// returns the cached rectangles instead of re-running the solver.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CacheKey {
+    viewport: [f32; 2],
+    insets: [u32; 4],
+    styles: u64,
+}
+
+/// Reusable `taffy` tree.
+pub struct LayoutEngine {
+    tree: TaffyTree<()>,
+    /// Node IDs in the order they were created (post-order: children first).
+    nodes: Vec<NodeId>,
+    /// Fingerprint of the tree shape the IDs belong to.
+    shape: u64,
+    /// Scratch rectangles, reused between frames.
+    rects: Vec<UIRect>,
+    /// Inputs of the last successful computation.
+    cached: Option<CacheKey>,
+}
+
+impl Default for LayoutEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LayoutEngine {
+    pub fn new() -> Self {
+        Self {
+            tree: TaffyTree::new(),
+            nodes: Vec::new(),
+            shape: 0,
+            rects: Vec::new(),
+            cached: None,
+        }
+    }
+
+    /// Pre-reserve room for `nodes` layout nodes.
+    pub fn with_capacity(nodes: usize) -> Self {
+        Self {
+            tree: TaffyTree::with_capacity(nodes),
+            nodes: Vec::with_capacity(nodes),
+            shape: 0,
+            rects: Vec::with_capacity(nodes),
+            cached: None,
+        }
+    }
+
+    /// Lay out `root` and return a new [`UILayout`].
+    pub fn compute(
+        &mut self,
+        root: &UINode,
+        viewport: [f32; 2],
+        insets: SafeAreaInsets,
+    ) -> UILayout {
+        let mut layout = UILayout::default();
+        self.compute_into(root, viewport, insets, &mut layout);
+        layout
+    }
+
+    /// Lay out `root` into a caller-owned [`UILayout`]. Reusing `out` keeps the
+    /// hot path allocation-free.
+    pub fn compute_into(
+        &mut self,
+        root: &UINode,
+        viewport: [f32; 2],
+        insets: SafeAreaInsets,
+        out: &mut UILayout,
+    ) {
+        let key = CacheKey {
+            viewport,
+            insets: [insets.left, insets.top, insets.right, insets.bottom],
+            styles: style_hash(root),
+        };
+        if self.cached == Some(key) {
+            out.rects.clear();
+            out.rects.extend_from_slice(&self.rects);
+            return;
+        }
+
+        let shape = root.shape_hash();
+        if shape != self.shape {
+            self.rebuild(root, viewport, insets);
+            self.shape = shape;
+        } else {
+            let mut index = 0;
+            self.update_styles(root, viewport, insets, true, &mut index);
+        }
+
+        let Some(&root_id) = self.nodes.last() else {
+            out.rects.clear();
+            return;
+        };
+        let available = Size {
+            width: AvailableSpace::Definite(viewport[0].max(0.0)),
+            height: AvailableSpace::Definite(viewport[1].max(0.0)),
+        };
+        if let Err(error) = self.tree.compute_layout(root_id, available) {
+            log::error!("UI layout computation failed: {error}");
+            out.rects.clear();
+            return;
+        }
+
+        self.rects.clear();
+        self.collect(root_id, 0.0, 0.0);
+        self.cached = Some(key);
+        out.rects.clear();
+        out.rects.extend_from_slice(&self.rects);
+    }
+
+    fn rebuild(&mut self, root: &UINode, viewport: [f32; 2], insets: SafeAreaInsets) {
+        self.tree = TaffyTree::with_capacity(root.node_count());
+        self.nodes.clear();
+        self.nodes.reserve(root.node_count());
+        self.build(root, viewport, insets, true);
+    }
+
+    fn build(
+        &mut self,
+        node: &UINode,
+        viewport: [f32; 2],
+        insets: SafeAreaInsets,
+        is_root: bool,
+    ) -> Option<NodeId> {
+        let mut children = Vec::with_capacity(node.children.len());
+        for child in &node.children {
+            children.push(self.build(child, viewport, insets, false)?);
+        }
+        let style = to_taffy_style(&node.style, viewport, insets, is_root);
+        let id = match self.tree.new_with_children(style, &children) {
+            Ok(id) => id,
+            Err(error) => {
+                log::error!("UI layout tree build failed: {error}");
+                return None;
+            }
+        };
+        self.nodes.push(id);
+        Some(id)
+    }
+
+    /// Post-order walk that matches the creation order in `nodes`.
+    fn update_styles(
+        &mut self,
+        node: &UINode,
+        viewport: [f32; 2],
+        insets: SafeAreaInsets,
+        is_root: bool,
+        index: &mut usize,
+    ) {
+        for child in &node.children {
+            self.update_styles(child, viewport, insets, false, index);
+        }
+        let Some(&id) = self.nodes.get(*index) else {
+            return;
+        };
+        *index += 1;
+        let style = to_taffy_style(&node.style, viewport, insets, is_root);
+        if let Err(error) = self.tree.set_style(id, style) {
+            log::error!("UI layout style update failed: {error}");
+        }
+    }
+
+    fn collect(&mut self, node: NodeId, parent_x: f32, parent_y: f32) {
+        let Ok(layout) = self.tree.layout(node) else {
+            return;
+        };
+        let x = parent_x + layout.location.x;
+        let y = parent_y + layout.location.y;
+        self.rects.push(UIRect {
+            x,
+            y,
+            width: layout.size.width,
+            height: layout.size.height,
+        });
+        let Ok(children) = self.tree.children(node) else {
+            return;
+        };
+        for child in children {
+            self.collect(child, x, y);
+        }
+    }
+}
+
+fn to_taffy_style(
+    style: &UIStyle,
+    viewport: [f32; 2],
+    insets: SafeAreaInsets,
+    is_root: bool,
+) -> Style {
+    let (width, height) = if is_root {
+        (
+            style.width.unwrap_or(viewport[0].max(0.0)),
+            style.height.unwrap_or(viewport[1].max(0.0)),
+        )
+    } else {
+        (
+            style.width.unwrap_or(f32::NAN),
+            style.height.unwrap_or(f32::NAN),
+        )
+    };
+
+    // Safe-area insets only affect the root; child padding is authored.
+    let extra = if is_root {
+        [
+            insets.left as f32,
+            insets.top as f32,
+            insets.right as f32,
+            insets.bottom as f32,
+        ]
+    } else {
+        [0.0; 4]
+    };
+
+    Style {
+        size: Size {
+            width: dimension(width),
+            height: dimension(height),
+        },
+        padding: Rect {
+            left: length(style.padding[0] + extra[0]),
+            right: length(style.padding[2] + extra[2]),
+            top: length(style.padding[1] + extra[1]),
+            bottom: length(style.padding[3] + extra[3]),
+        },
+        margin: Rect {
+            left: length_auto(style.margin[0]),
+            right: length_auto(style.margin[2]),
+            top: length_auto(style.margin[1]),
+            bottom: length_auto(style.margin[3]),
+        },
+        gap: Size {
+            width: length(style.gap),
+            height: length(style.gap),
+        },
+        flex_direction: match style.flex_direction {
+            FlexAxis::Row => FlexDirection::Row,
+            FlexAxis::Column => FlexDirection::Column,
+        },
+        align_items: match style.align_items {
+            Align::Start => AlignItems::START,
+            Align::Center => AlignItems::CENTER,
+            Align::End => AlignItems::END,
+            Align::Stretch => AlignItems::STRETCH,
+        },
+        justify_content: match style.justify_content {
+            Justify::Start => JustifyContent::START,
+            Justify::Center => JustifyContent::CENTER,
+            Justify::End => JustifyContent::END,
+            Justify::SpaceBetween => JustifyContent::SPACE_BETWEEN,
+        },
+        flex_grow: style.flex_grow.max(0.0),
+        ..Default::default()
+    }
+}
+
+/// Hash of every style value that can change the result. Geometry-only text
+/// updates keep the hash stable, so the cached layout stays valid.
+fn style_hash(root: &UINode) -> u64 {
+    fn mix(hash: &mut u64, value: u64) {
+        *hash ^= value.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        *hash = hash.rotate_left(27).wrapping_mul(0x85EB_CA6B);
+    }
+    fn float(hash: &mut u64, value: f32) {
+        mix(hash, value.to_bits() as u64);
+    }
+    fn walk(node: &UINode, hash: &mut u64) {
+        let style = &node.style;
+        float(hash, style.width.unwrap_or(-1.0));
+        float(hash, style.height.unwrap_or(-1.0));
+        for value in style.padding.iter().chain(style.margin.iter()) {
+            float(hash, *value);
+        }
+        float(hash, style.gap);
+        float(hash, style.flex_grow);
+        mix(hash, style.flex_direction as u64);
+        mix(hash, style.align_items as u64);
+        mix(hash, style.justify_content as u64);
+        for child in &node.children {
+            walk(child, hash);
+        }
+    }
+    let mut hash = 0x9E37_79B9_7F4A_7C15u64;
+    walk(root, &mut hash);
+    hash
+}
+
+fn dimension(value: f32) -> Dimension {
+    if value.is_finite() {
+        Dimension::length(value.max(0.0))
+    } else {
+        Dimension::auto()
+    }
+}
+
+fn length(value: f32) -> LengthPercentage {
+    LengthPercentage::length(value.max(0.0))
+}
+
+fn length_auto(value: f32) -> LengthPercentageAuto {
+    LengthPercentageAuto::length(value.max(0.0))
+}
