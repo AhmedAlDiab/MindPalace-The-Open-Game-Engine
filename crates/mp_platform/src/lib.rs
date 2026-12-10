@@ -10,11 +10,21 @@
 
 pub mod assets;
 pub mod lifecycle;
+pub mod replies;
+pub mod replies_billing;
 pub mod services;
 pub mod storage;
 
 pub use assets::{AssetSource, FsAssetSource, normalize_asset_path};
 pub use lifecycle::{LifecycleEvent, SafeAreaInsets};
+pub use replies::{
+    AdReply, BannerEventKind, BannerReply, ConsentReply, decode_ad_reply, decode_banner_reply,
+    decode_consent_reply,
+};
+pub use replies_billing::{
+    AuthReply, BillingReply, GpgsOpReply, ProductInfo, PurchaseInfo, PurchaseState,
+    decode_auth_reply, decode_billing_reply, decode_gpgs_op_reply,
+};
 pub use services::{
     AdService, AudioFocus, BillingProductType, BillingService, EngineShim, GameServices,
     HapticKind, HapticService, MessageId, NoopPlatform, PlatformEvent, PlatformServices,

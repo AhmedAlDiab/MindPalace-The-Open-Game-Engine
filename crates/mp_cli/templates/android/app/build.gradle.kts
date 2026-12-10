@@ -39,6 +39,7 @@ val mpCargoPackage = (findProperty("mpCargoPackage") as String?)
 val mpLibraryName = (findProperty("mpLibraryName") as String?) ?: mpCargoPackage
 val mpAppId = (findProperty("mpAppId") as String?) ?: "__APP_ID__"
 val mpAppLabel = (findProperty("mpAppLabel") as String?) ?: "__APP_LABEL__"
+val mpAppName = (findProperty("mpAppName") as String?) ?: mpAppLabel
 val mpVersionCode = ((findProperty("mpVersionCode") as String?) ?: "1").toInt()
 val mpVersionName = (findProperty("mpVersionName") as String?) ?: "0.1.0"
 val mpMinSdk = ((findProperty("mpMinSdk") as String?) ?: "27").toInt()
@@ -213,6 +214,7 @@ android {
         manifestPlaceholders.putAll(
             mapOf(
                 "mpAppLabel" to mpAppLabel,
+                "mpAppName" to mpAppName,
                 "mpOrientation" to mpOrientation,
                 "mpLibraryName" to mpLibraryName,
                 "admobAppId" to admobAppId,
@@ -266,6 +268,10 @@ android {
             signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release")
                             else signingConfigs.getByName("debug")
             isMinifyEnabled = true
+            ndk {
+                // Play Console native crash symbolication (release only).
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

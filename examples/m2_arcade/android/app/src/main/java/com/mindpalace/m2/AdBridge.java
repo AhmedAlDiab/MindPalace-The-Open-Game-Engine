@@ -13,4 +13,13 @@ public interface AdBridge {
     void loadRewarded(String placement);
 
     void showRewarded(String placement);
+
+    /** Banner lifecycle (default no-ops; adapters override in C3). */
+    default void loadBanner(String placement) { }
+
+    default void showBanner(String placement) { }
+
+    default void hideBanner() { }
+
+    default void destroyBanner() { }
 }

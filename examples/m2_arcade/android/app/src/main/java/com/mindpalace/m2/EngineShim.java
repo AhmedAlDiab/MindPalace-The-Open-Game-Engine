@@ -144,6 +144,10 @@ public final class EngineShim {
             case EventIds.AD_SHOW_INTERSTITIAL -> postAd(() -> adBridge.showInterstitial(placement(payload)));
             case EventIds.AD_LOAD_REWARDED -> postAd(() -> adBridge.loadRewarded(placement(payload)));
             case EventIds.AD_SHOW_REWARDED -> postAd(() -> adBridge.showRewarded(placement(payload)));
+            case EventIds.AD_LOAD_BANNER -> postAd(() -> adBridge.loadBanner(placement(payload)));
+            case EventIds.AD_SHOW_BANNER -> postAd(() -> adBridge.showBanner(placement(payload)));
+            case EventIds.AD_HIDE_BANNER -> postAd(() -> adBridge.hideBanner());
+            case EventIds.AD_DESTROY_BANNER -> postAd(() -> adBridge.destroyBanner());
             case EventIds.CONSENT_REQUEST -> postConsent(bridge -> bridge.request(this::emitConsent));
             case EventIds.CONSENT_STATUS -> postConsent(bridge -> bridge.status(this::emitConsent));
             case EventIds.CONSENT_PRIVACY_OPTIONS -> postConsent(bridge -> bridge.privacyOptions(this::emitConsent));

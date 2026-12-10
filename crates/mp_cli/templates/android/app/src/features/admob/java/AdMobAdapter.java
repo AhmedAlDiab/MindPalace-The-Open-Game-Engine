@@ -2,7 +2,15 @@ package __PACKAGE__;
 
 import android.app.Activity;
 
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+
+import com.google.android.gms.ads.AdListener;
 import com.google.android.gms.ads.AdRequest;
+import com.google.android.gms.ads.AdSize;
+import com.google.android.gms.ads.AdView;
 import com.google.android.gms.ads.FullScreenContentCallback;
 import com.google.android.gms.ads.LoadAdError;
 import com.google.android.gms.ads.MobileAds;
@@ -25,6 +33,9 @@ public final class AdMobAdapter implements AdBridge {
     private final Activity activity;
     private InterstitialAd interstitial;
     private RewardedAd rewarded;
+    private FrameLayout bannerContainer;
+    private AdView bannerView;
+    private String bannerPlacement;
 
     public AdMobAdapter(Activity activity) {
         this.activity = activity;
@@ -85,6 +96,119 @@ public final class AdMobAdapter implements AdBridge {
             return;
         }
         ad.show(activity, rewardItem -> emit("rewarded", "rewarded", placement, rewardItem.getType()));
+    }
+
+    // ------------------------------------------------------------------
+    // Banner (bottom overlay; height reported in physical px on load)
+    // ------------------------------------------------------------------
+
+    @Override
+    public void loadBanner(String placement) {
+        destroyBannerInternal();
+        bannerPlacement = placement;
+        bannerContainer = new FrameLayout(activity);
+        bannerContainer.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bannerContainer.setClickable(false);
+        activity.getWindow().getDecorView().post(() -> {
+            ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
+            decor.addView(bannerContainer);
+        });
+
+        bannerView = new AdView(activity);
+        int widthDp = Math.round(activity.getResources().getDisplayMetrics().widthPixels
+                / activity.getResources().getDisplayMetrics().density);
+        bannerView.setAdSize(AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(activity, widthDp));
+        bannerView.setAdUnitId(placement);
+        bannerView.setAdListener(new AdListener() {
+            @Override
+            public void onAdLoaded() {
+                bannerView.post(() -> emitBanner("loaded", placement,
+                        Math.max(bannerView.getHeight(), bannerView.getMeasuredHeight()), null));
+            }
+
+            @Override
+            public void onAdFailedToLoad(LoadAdError error) {
+                emitBanner("load_error", placement, 0, error.getMessage());
+            }
+
+            @Override
+            public void onAdClicked() {
+                emitBanner("clicked", placement, bannerView.getHeight(), null);
+            }
+
+            @Override
+            public void onAdOpened() {
+                emitBanner("opened", placement, bannerView.getHeight(), null);
+            }
+
+            @Override
+            public void onAdClosed() {
+                emitBanner("closed", placement, bannerView.getHeight(), null);
+            }
+        });
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        bannerView.setLayoutParams(params);
+        bannerView.setVisibility(View.GONE);
+        bannerContainer.addView(bannerView);
+        bannerView.loadAd(new AdRequest.Builder().build());
+    }
+
+    @Override
+    public void showBanner(String placement) {
+        // Placement is bound at load time; show is a no-op for other units.
+        if (bannerView != null && placement.equals(bannerPlacement)) {
+            bannerView.setVisibility(View.VISIBLE);
+            bannerView.resume();
+            emitBanner("shown", placement, bannerView.getHeight(), null);
+        }
+    }
+
+    @Override
+    public void hideBanner() {
+        if (bannerView != null) {
+            bannerView.setVisibility(View.GONE);
+            emitBanner("hidden", bannerPlacement, 0, null);
+        }
+    }
+
+    @Override
+    public void destroyBanner() {
+        String placement = bannerPlacement;
+        destroyBannerInternal();
+        if (placement != null) {
+            emitBanner("destroyed", placement, 0, null);
+        }
+    }
+
+    private void destroyBannerInternal() {
+        if (bannerView != null) {
+            bannerView.destroy();
+            bannerView = null;
+        }
+        if (bannerContainer != null) {
+            ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
+            decor.removeView(bannerContainer);
+            bannerContainer = null;
+        }
+        bannerPlacement = null;
+    }
+
+    private static void emitBanner(String event, String placement, int heightPx, String detail) {
+        try {
+            JSONObject json = new JSONObject()
+                    .put("event", event)
+                    .put("placement", placement == null ? "" : placement)
+                    .put("height_px", heightPx);
+            if (detail != null) {
+                json.put("detail", detail);
+            }
+            EngineShim.emitEvent(EventIds.BANNER_EVENT, json.toString());
+        } catch (JSONException ignored) {
+            // Never let a logging failure kill the SDK callback thread.
+        }
     }
 
     private FullScreenContentCallback contentCallback(String kind, String placement) {

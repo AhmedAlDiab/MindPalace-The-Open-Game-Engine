@@ -161,6 +161,70 @@ token-efficiency foundations (engine only; no example game).
   the identical frozen-frame behaviour, confirming it is pre-existing
   environment behaviour, not an M7 regression.
 
+### Added (M8)
+
+Google Play shipping parity and token-lean external-user onboarding
+(engine foundations only; no example game).
+
+### Added
+
+- **Banner ads** (AdMob adaptive + LevelPlay, feature-gated): load/show/
+  hide/destroy on wire IDs `0x0018–0x001C`; `BANNER_EVENT` reports the
+  rendered banner height in physical pixels for HUD clearance. Base
+  builds contain no banner code.
+- **Typed service decoders** (`mp_platform::replies`): `decode_ad_reply`,
+  `decode_banner_reply`, `decode_consent_reply`, `decode_billing_reply`,
+  `decode_auth_reply`, `decode_gpgs_op_reply` — golden-payload tested,
+  re-exported in `mp_runtime::prelude`. `EngineShim::flush_storage()`
+  documents the Pause auto-save path.
+- **Store metadata & adaptive icons**: `[android]` gained `app_name`,
+  `orientation` (`Option`, falls back to `[game]`), `icon_foreground`,
+  `icon_background` (`#RRGGBB` or PNG) with validation; `mp build android`
+  syncs adaptive-icon resources (cleaning up the opposite background
+  flavour) and pre-seeded defaults keep standalone `gradlew` builds working.
+- **Play Console artifacts**: release builds emit
+  `native-debug-symbols.zip` (`SYMBOL_TABLE`); `mp build android --json`
+  reports `apk_path`/`aab_path`/`symbols_path` (+bytes) and version fields.
+- **Quiet bounded CLI**: build failures return `{ok:false, log_path,
+  error_excerpt}` (≤20 lines) with nothing forwarded on success;
+  `mp validate --json` errors carry self-explaining `hint`s (valid fields
+  and enum values) and cap at 50 errors.
+- **Release audit gates**: `verify-16kb.ps1 -Aab` (extracted `.so` readelf
+  + protobuf manifest presence), `verify-feature-gating.ps1 -Aab`
+  (`base/dex` + protobuf manifest), new `verify-release-artifacts.ps1`
+  (aapt2 `targetSdkVersion 36` + orientation, apksigner, jarsigner,
+  symbols zip at the real AGP path).
+- **Onboarding**: token-lean `mp new` pack (≤40-line root `AGENTS.md` +
+  `.agents/skills/mindpalace/` routing SKILL + 5 references), standalone
+  engine resolution (`--engine-path` → `MINDPALACE_HOME` → compiled-in →
+  recorded; `mp doctor --record-engine-path`), and `docs/GAME_DEV_GUIDE.md`.
+
+### Changed (measured)
+
+- **ProGuard size recovery**: apportioned by rebuild — `42d97ba` APK
+  4,337,538 B (DEX 632,200) → `5b6dd4e` 4,338,562 B (DEX 633,380; the
+  storage-fix keeps cost ~1.2 KB, not ~166 KB) → M7 `9911637` 4,363,318 B
+  (DEX flat, native growth). Member-specific keeps now recover DEX
+  633,380 → 633,168 B with bridge + storage probe verified on AVD.
+
+### Verified (2026-12-10, M8)
+
+- fmt/clippy/workspace tests clean (**283 passed**); 6/6 `--release`
+  zero-allocation suites at 0 heap bytes; determinism hashes
+  `1781c3e031c5840f` (m2), `04f1d8d81584f121` (fresh 2d-arcade scaffold
+  and m8ext ×2) unchanged; Android `cargo tree` clean.
+- Base release artifacts (arm64): `m2_arcade` APK **4,366,302 B**;
+  `m8ext` APK **4,295,706 B**, AAB **8,465,215 B**, symbols
+  **3,760,236 B** — `verify-16kb` (APK + `-Aab`), feature-gating
+  `-Expect none` (APK+AAB) and `-Expect admob` (APK+AAB), and
+  `verify-release-artifacts` all PASS. Feature builds admob/levelplay/
+  play-games verified with their gating expectations.
+- Launch gates on the auto-booted AVD (`-NoInput -TestBack
+  -StorageProbe`): `m2_arcade` and `m8ext` `RESULT: PASS` including
+  `PASS: storage probe ok` (the USB phone was unplugged this session;
+  it passed `RESULT: PASS` once unlocked after M7, the earlier black
+  capture being the lock screen).
+
 ## [0.1.0] - 2026-12-08
 
 Initial public release. MindPalace M0–M4 engine, reference examples and

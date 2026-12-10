@@ -6,7 +6,6 @@
 //! verification in-process, and a **base** (feature-disabled) release arm64
 //! APK hard-fails with exit code 4 at `>= 5,000,000 B` or `>= 5.0 MiB`.
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, Stdio};
 
@@ -36,6 +35,7 @@ pub fn cmd_build_android(
     aab: bool,
     features: Option<&str>,
     json_output: bool,
+    engine_flag: Option<&Path>,
 ) -> Result<u8, CliError> {
     // `--aab` only exists as a release bundle.
     let release = release || aab;
@@ -56,11 +56,21 @@ pub fn cmd_build_android(
 
     let android_dir = root.join("android");
     if !android_dir.is_dir() || !android_dir.join("settings.gradle.kts").is_file() {
-        return Err(CliError::toolchain(format!(
+        let message = format!(
             "{} has no android/ Gradle shell (expected android/settings.gradle.kts); \
              `mp build android` drives an existing project-local android/ directory",
             root.display()
-        )));
+        );
+        if json_output {
+            crate::print_json(&build_failure_json(
+                &message,
+                &feature_list,
+                release,
+                signing.as_str(),
+                &manifest,
+            ));
+        }
+        return Err(CliError::toolchain(message));
     }
 
     // Two project shapes:
@@ -97,9 +107,7 @@ pub fn cmd_build_android(
         })?;
         (package, repo_root)
     } else {
-        let repo_root = engine_workspace_root().ok_or_else(|| {
-            CliError::toolchain("could not locate the MindPalace engine workspace for mp_player")
-        })?;
+        let repo_root = engine_workspace_root(engine_flag)?;
         ("mp_player".to_owned(), repo_root)
     };
     let package = cargo_package.clone();
@@ -107,8 +115,25 @@ pub fn cmd_build_android(
     // `libm5_rust.so`); Android reads the library name from the manifest.
     let library = package.replace('-', "_");
 
+    manifest.android.validate()?;
+    crate::icons::validate_icons(
+        &root,
+        manifest.android.icon_foreground.as_deref(),
+        manifest.android.icon_background.as_deref(),
+    )?;
+    crate::icons::sync_icons(
+        &android_dir.join("app/src/main/res"),
+        &root,
+        manifest.android.icon_foreground.as_deref(),
+        manifest.android.icon_background.as_deref(),
+    )?;
     let gradle = locate_gradle(&android_dir)?;
     let game = manifest.clone_id();
+    let orientation = manifest
+        .android
+        .orientation
+        .clone()
+        .unwrap_or_else(|| manifest.game.orientation.clone());
 
     let args: Vec<String> = vec![
         "-PmpProjectRoot=".to_owned() + &root.display().to_string(),
@@ -117,11 +142,12 @@ pub fn cmd_build_android(
         "-PmpCargoPackage=".to_owned() + &cargo_package,
         "-PmpAppId=".to_owned() + &game.app_id,
         "-PmpAppLabel=".to_owned() + &game.label,
+        "-PmpAppName=".to_owned() + &game.app_name,
         "-PmpVersionCode=".to_owned() + &manifest.android.version_code.to_string(),
         "-PmpVersionName=".to_owned() + &manifest.android.version_name,
         "-PmpMinSdk=".to_owned() + &manifest.android.min_sdk.to_string(),
         "-PmpTargetSdk=".to_owned() + &manifest.android.target_sdk.to_string(),
-        "-PmpOrientation=".to_owned() + &manifest.game.orientation,
+        "-PmpOrientation=".to_owned() + &orientation,
         "-PmpRelease=".to_owned() + &release.to_string(),
         "-PmpFeatures=".to_owned() + &feature_list.join(","),
     ];
@@ -144,11 +170,21 @@ pub fn cmd_build_android(
         );
         let status = run_gradle(&gradle, &android_dir, &apk_args, json_output)?;
         if !status.success() {
-            return Err(CliError::toolchain(format!(
+            let message = format!(
                 "Gradle {} failed with exit code {:?}",
                 apk_args.last().cloned().unwrap_or_default(),
                 status.code()
-            )));
+            );
+            if json_output {
+                crate::print_json(&build_failure_json(
+                    &message,
+                    &feature_list,
+                    release,
+                    signing.as_str(),
+                    &manifest,
+                ));
+            }
+            return Err(CliError::toolchain(message));
         }
     }
     if aab {
@@ -157,11 +193,21 @@ pub fn cmd_build_android(
         bundle_args.push("bundleRelease".to_owned());
         let status = run_gradle(&gradle, &android_dir, &bundle_args, json_output)?;
         if !status.success() {
-            return Err(CliError::toolchain(format!(
+            let message = format!(
                 "Gradle {} failed with exit code {:?}",
                 bundle_args.last().cloned().unwrap_or_default(),
                 status.code()
-            )));
+            );
+            if json_output {
+                crate::print_json(&build_failure_json(
+                    &message,
+                    &feature_list,
+                    release,
+                    signing.as_str(),
+                    &manifest,
+                ));
+            }
+            return Err(CliError::toolchain(message));
         }
     }
 
@@ -207,6 +253,14 @@ pub fn cmd_build_android(
         );
     }
     if json_output {
+        let primary = |kind: &str, abi: Option<&str>| {
+            artifacts
+                .iter()
+                .find(|a| a.kind == kind && abi.is_none_or(|want| a.abi.as_deref() == Some(want)))
+        };
+        let apk_artifact = primary("apk", Some("arm64-v8a")).or_else(|| primary("apk", None));
+        let aab_artifact = primary("aab", None);
+        let symbols_artifact = primary("symbols", None);
         print_json(&json!({
             "ok": true,
             "exit_code": 0,
@@ -217,6 +271,14 @@ pub fn cmd_build_android(
             "release_signing": signing.as_str(),
             "apk": apk,
             "aab": aab,
+            "apk_path": apk_artifact.map(|a| a.path.display().to_string()),
+            "apk_bytes": apk_artifact.map(|a| a.bytes),
+            "aab_path": aab_artifact.map(|a| a.path.display().to_string()),
+            "aab_bytes": aab_artifact.map(|a| a.bytes),
+            "symbols_path": symbols_artifact.map(|a| a.path.display().to_string()),
+            "symbols_bytes": symbols_artifact.map(|a| a.bytes),
+            "version_code": manifest.android.version_code,
+            "version_name": manifest.android.version_name,
             "artifacts": artifacts_json(&artifacts),
             "16kb": sixteen_kb,
             "size_gate": size_gate,
@@ -274,34 +336,39 @@ pub fn cmd_build_android(
 struct GameIdentity {
     app_id: String,
     label: String,
+    app_name: String,
 }
 
 impl Manifest {
     fn clone_id(&self) -> GameIdentity {
+        let label = self
+            .game
+            .name
+            .clone()
+            .or_else(|| self.project.name.clone())
+            .unwrap_or_else(|| "MindPalace Game".to_owned());
         GameIdentity {
             app_id: self
                 .game
                 .id
                 .clone()
                 .unwrap_or_else(|| "com.mindpalace.game".to_owned()),
-            label: self
-                .game
-                .name
+            app_name: self
+                .android
+                .app_name
                 .clone()
-                .or_else(|| self.project.name.clone())
-                .unwrap_or_else(|| "MindPalace Game".to_owned()),
+                .unwrap_or_else(|| label.clone()),
+            label,
         }
     }
 }
 
-/// Engine workspace root, derived from this crate's location. Used to build
-/// `mp_player` for data-only projects.
-fn engine_workspace_root() -> Option<PathBuf> {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .map(Path::to_path_buf)
-        .filter(|root| root.join("crates/mp_player/Cargo.toml").is_file())
+/// Engine workspace root for data-only projects: flag → env → compiled-in
+/// (marker-validated) → recorded (see `engine_path`).
+fn engine_workspace_root(engine_flag: Option<&Path>) -> Result<PathBuf, CliError> {
+    crate::engine_path::resolve_engine_root(engine_flag)
+        .map(|root| root.path)
+        .map_err(CliError::toolchain)
 }
 
 fn find_workspace_root(start: &Path) -> Option<PathBuf> {
@@ -352,8 +419,67 @@ fn locate_gradle(android_dir: &Path) -> Result<PathBuf, CliError> {
     }
 }
 
-/// Run Gradle. With `--json`, stdout is streamed to stderr so stdout carries
-/// only the structured JSON report.
+thread_local! {
+    /// Temp log of the most recent quiet Gradle run (json mode only).
+    static BUILD_LOG: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Take the captured log path of the last quiet Gradle run, if any.
+fn take_build_log() -> Option<PathBuf> {
+    BUILD_LOG.with(|cell| cell.borrow_mut().take())
+}
+
+/// Bounded root-cause excerpt lines from a build log (≤20 lines, ≤300 chars).
+pub fn error_excerpt(log_text: &str) -> Vec<String> {
+    let markers = [
+        "error:",
+        "FAILURE:",
+        "What went wrong",
+        "Caused by",
+        "> Task",
+        "Execution failed",
+        "BUILD FAILED",
+    ];
+    let mut picked: Vec<String> = log_text
+        .lines()
+        .filter(|line| markers.iter().any(|m| line.contains(m)))
+        .map(|line| line.chars().take(300).collect())
+        .collect();
+    picked.dedup();
+    picked.truncate(20);
+    picked
+}
+
+fn build_failure_json(
+    message: &str,
+    feature_list: &[String],
+    release: bool,
+    signing: &str,
+    manifest: &Manifest,
+) -> Value {
+    let log_path = take_build_log();
+    let excerpt = log_path.as_ref().and_then(|path| {
+        std::fs::read_to_string(path)
+            .ok()
+            .map(|text| error_excerpt(&text))
+    });
+    json!({
+        "ok": false,
+        "exit_code": 4,
+        "command": "build android",
+        "error": message,
+        "log_path": log_path.map(|p| p.display().to_string()),
+        "error_excerpt": excerpt.unwrap_or_default(),
+        "features": feature_list,
+        "release": release,
+        "release_signing": signing,
+        "version_code": manifest.android.version_code,
+        "version_name": manifest.android.version_name,
+    })
+}
+
+/// Run Gradle. With `--json`, output is captured quietly to a temp log so
+/// stdout carries only the structured JSON report.
 fn run_gradle(
     gradle: &Path,
     android_dir: &Path,
@@ -399,28 +525,25 @@ fn run_gradle(
         }
     }
     if json_output {
-        command.stdout(Stdio::piped());
-        let mut child = command.spawn().map_err(|error| {
-            CliError::toolchain(format!("could not launch {}: {error}", gradle.display()))
+        // Quiet mode: capture both streams to a temp log; nothing is
+        // forwarded on success. Failures surface via `log_path` +
+        // `error_excerpt` in the JSON report (see `build_failure_json`).
+        let log_path = std::env::temp_dir().join(format!("mp-build-{}.log", std::process::id()));
+        let log_file = std::fs::File::create(&log_path).map_err(|error| {
+            CliError::toolchain(format!(
+                "could not create build log {}: {error}",
+                log_path.display()
+            ))
         })?;
-        let mut stdout = child.stdout.take().expect("stdout piped");
-        let pump = std::thread::spawn(move || {
-            let mut buffer = [0u8; 8192];
-            let mut stderr = std::io::stderr().lock();
-            loop {
-                match stdout.read(&mut buffer) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        let _ = stderr.write_all(&buffer[..n]);
-                        let _ = stderr.flush();
-                    }
-                }
-            }
-        });
-        let status = child.wait().map_err(|error| {
-            CliError::toolchain(format!("could not wait on {}: {error}", gradle.display()))
+        let log_file_err = log_file.try_clone().map_err(|error| {
+            CliError::toolchain(format!("could not clone build log handle: {error}"))
         })?;
-        let _ = pump.join();
+        command.stdout(Stdio::from(log_file));
+        command.stderr(Stdio::from(log_file_err));
+        let status = command.status().map_err(|error| {
+            CliError::toolchain(format!("could not run {}: {error}", gradle.display()))
+        })?;
+        BUILD_LOG.with(|cell| *cell.borrow_mut() = Some(log_path));
         Ok(status)
     } else {
         command.stdout(Stdio::inherit());
@@ -473,7 +596,33 @@ fn collect_artifacts(android_dir: &Path, build_type: &str) -> Result<Vec<Artifac
             }
         }
     }
+    // AGP native-debug-symbols output (release only, debugSymbolLevel set).
+    let symbols_dir = android_dir.join("app/build/outputs/native-debug-symbols");
+    if symbols_dir.is_dir() {
+        collect_symbols(&symbols_dir, &mut artifacts)?;
+    }
     Ok(artifacts)
+}
+
+fn collect_symbols(dir: &Path, artifacts: &mut Vec<Artifact>) -> Result<(), CliError> {
+    for entry in std::fs::read_dir(dir)
+        .map_err(|error| CliError::asset(format!("could not read {}: {error}", dir.display())))?
+    {
+        let entry = entry.map_err(|error| CliError::asset(format!("I/O failed: {error}")))?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_symbols(&path, artifacts)?;
+        } else if path.file_name().and_then(|n| n.to_str()) == Some("native-debug-symbols.zip") {
+            let bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            artifacts.push(Artifact {
+                path,
+                bytes,
+                abi: None,
+                kind: "symbols",
+            });
+        }
+    }
+    Ok(())
 }
 
 fn artifacts_json(artifacts: &[Artifact]) -> Value {

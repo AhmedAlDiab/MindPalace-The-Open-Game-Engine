@@ -1,0 +1,15 @@
+# MindPalace skill pack — routing table
+
+Read exactly one reference per task. All APIs below are verified against
+the engine; nothing here is invented.
+
+| Task intent | Read |
+|---|---|
+| Rust gameplay code, ECS, plugins, storage | `references/rust-api.md` |
+| Scenes, UI trees, themes, overlays, snap diagnostics | `references/scene-and-ui.md` |
+| Audio buses/pitch/WAV, tweens, particles, flipbooks | `references/audio-and-fx.md` |
+| Ads, banners, consent, billing, Play Games, cloud saves | `references/play-services.md` |
+| Store metadata, icons, release builds, audit scripts | `references/android-release.md` |
+
+Loop: `mp validate --json` → `mp sim --json` → `mp snap --json` → fix →
+`mp build android --release --apk --aab --json`. Never edit `android/`.

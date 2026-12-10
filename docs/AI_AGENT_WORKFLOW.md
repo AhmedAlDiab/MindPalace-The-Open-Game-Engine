@@ -26,7 +26,15 @@ mp build android --release --apk --json my-game
 ```
 
 Every command prints pure JSON on stdout with `--json`, so an agent can
-`json.loads` the result directly.
+`json.loads` the result directly. Build failures stay compact:
+`{ok:false, log_path, error_excerpt}` (≤20 root-cause lines) instead of a
+wall of Gradle output; validation errors carry a `hint` with valid fields /
+enum values, capped at 50.
+
+Standalone installs (outside the engine checkout) resolve the engine via
+`--engine-path` → `MINDPALACE_HOME` → compiled-in → recorded root; run
+`mp doctor --record-engine-path <checkout>` once and never patch
+`Cargo.toml` paths by hand:
 
 For `--template rust` games, one import brings in everything (math, ECS,
 runtime, UI, audio, storage, platform types):

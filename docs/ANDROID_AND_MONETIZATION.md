@@ -55,6 +55,38 @@ base build compiles **all** SDK code out (`default = []`):
   Google UMP adapter is compiled in only with an ad provider, so consent calls
   are safe in every build.
 
+## Banners & typed service replies (M8)
+
+- **Banner ads** (feature builds only): `load_banner/show_banner/hide_banner/destroy_banner`
+  with placement = ad unit id. AdMob uses an anchored adaptive banner
+  (width converted to dp); LevelPlay uses `LevelPlayBannerAdView`. The
+  `BANNER_EVENT` payload reports `height_px` (physical pixels) on load —
+  raise your bottom HUD by that amount and release it on destroy.
+- **Typed decoders** (`mp_platform::replies`, in `mp_runtime::prelude`):
+  `decode_ad_reply`, `decode_banner_reply`, `decode_consent_reply`,
+  `decode_billing_reply`, `decode_auth_reply`, `decode_gpgs_op_reply`
+  return small enums/structs — never parse wire JSON by hand.
+  Cloud-save replies decode snapshot bytes into `GpgsOpReply.data`;
+  conflicts arrive as `ok:false, conflict:true`.
+- **Auto-save flush**: `EngineShim::flush_storage()` (call from `Pause`
+  handlers) orders behind all queued writes via the single-thread executor.
+
+## Play Console artifacts (M8)
+
+Release builds emit `native-debug-symbols.zip` at
+`app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip`
+(`ndk.debugSymbolLevel = "SYMBOL_TABLE"`); upload it alongside the `.aab`.
+`mp build android --release --apk --aab --json` reports `apk_path`,
+`aab_path`, `symbols_path` (+bytes) and `version_code`/`version_name`.
+Audit with `scripts/verify-release-artifacts.ps1` (aapt2 badging,
+`targetSdkVersion 36`, apksigner/jarsigner) plus `verify-16kb.ps1 -Aab`
+and `verify-feature-gating.ps1 -Aab` for bundle-side gates.
+
+Verified base `arm64-v8a` sizes (2026-12-10): `m2_arcade` **4,366,302 B**,
+`m8ext` (fresh rust template) APK **4,295,706 B**, AAB **8,465,215 B**,
+symbols **3,760,236 B**; feature gating `-Expect none` (APK+AAB) and
+`-Expect admob` (APK+AAB) PASS.
+
 ## Event-driven JNI bridge (`EngineShim`)
 
 Pure-Java `EngineShim` is the single JNI endpoint:

@@ -54,10 +54,23 @@ mp build android --release --aab --json examples/m2_arcade
 ## `--json` contract
 
 With `--json`, stdout is **pure JSON** (single object, no log lines). For
-`mp build android --json`, Gradle output is streamed to **stderr** so stdout
-stays parseable, and Gradle is always invoked with `--no-daemon` (on Windows
-the daemon otherwise inherits the caller's stdout/stderr handles and the
-pipe never closes).
+`mp build android --json`, Gradle output is captured quietly to a temp log
+file (nothing forwarded on success); Gradle is always invoked with
+`--no-daemon` (on Windows the daemon otherwise inherits the caller's
+stdout/stderr handles and the pipe never closes). On failure the report is
+`{ok:false, exit_code:4, log_path, error_excerpt:[…≤20 lines], features,
+release, release_signing, version_code, version_name}` — read the excerpt
+first, the full log only if needed. Success reports add `apk_path` /
+`aab_bytes` / `symbols_path` (+bytes) and `version_code` / `version_name`.
+
+`mp validate --json` errors carry a `hint` (valid fields, enum values,
+ranges) so scenes fix in one turn without the schema file; the error list
+is capped at 50 with `"truncated": true` when capped.
+
+Engine resolution for standalone installs (`mp doctor`, `mp build android`,
+rust scaffolds): `--engine-path <dir>` → `MINDPALACE_HOME` → compiled-in
+checkout (marker-validated) → recorded root. Record one with
+`mp doctor --record-engine-path <dir>`.
 
 ### `mp snap` UI diagnostics (text-first)
 
@@ -126,7 +139,15 @@ min_sdk = 27
 target_sdk = 36
 version_code = 1
 version_name = "0.1.0"
+app_name = "My Game"                    # optional launcher label override
+orientation = "portrait"                # optional override of [game].orientation
+icon_foreground = "assets/icon_fg.png"  # optional adaptive-icon foreground PNG
+icon_background = "#1B1E28"             # optional #RRGGBB or background PNG path
 ```
+
+`[android].orientation` (when set) wins over `[game].orientation`.
+Icon fields are synced by `mp build android`; unconfigured projects ship a
+default adaptive icon from the template.
 
 `[features]` maps to the fixed Cargo feature list (`monetization-admob`,
 `monetization-levelplay`, `billing-googleplay`, `play-games`); the two ad
