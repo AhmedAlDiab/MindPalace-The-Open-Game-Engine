@@ -118,13 +118,29 @@ final class StorageCrypto {
         atomic.delete();
     }
 
-    /** Lists every stored key name. */
+    /** Lists every stored key name, decoded from its base64 filename. */
     synchronized String[] list() {
         String[] names = directory.list();
         if (names == null) {
             return new String[0];
         }
-        return names;
+        String[] keys = new String[names.length];
+        int count = 0;
+        for (String name : names) {
+            if (!name.endsWith(".bin")) {
+                android.util.Log.w("MindPalace", "storage list: skipping " + name);
+                continue;
+            }
+            String stem = name.substring(0, name.length() - 4);
+            try {
+                byte[] decoded = Base64.decode(stem,
+                        Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+                keys[count++] = new String(decoded, StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException error) {
+                android.util.Log.w("MindPalace", "storage list: undecodable " + name);
+            }
+        }
+        return Arrays.copyOf(keys, count);
     }
 
     private File fileFor(String key) {

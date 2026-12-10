@@ -225,6 +225,50 @@ Google Play shipping parity and token-lean external-user onboarding
   it passed `RESULT: PASS` once unlocked after M7, the earlier black
   capture being the lock screen).
 
+### Hardened (2026-12-10, M8.5)
+
+- **Packaging gate fails closed**: `mp build android` parses the `Align` column
+  of every ELF `LOAD` segment (never substring matches), checks every `.so`
+  under each `jniLibs/<abi>/`, and requires `zipalign` on release APKs. A
+  missing tool or unparsable segment fails with exit 4 and names the paths it
+  searched. The same checks apply to `verify-16kb.ps1`, including the AAB path.
+- **CLI contracts**: `--help`/`--version` exit 0, argument errors exit 1, and
+  `--expect` divergence is reported before any success JSON (exit 3) with
+  `expected`/`actual`/`state_hash`. `mp sim --timings` is the only way to get
+  `elapsed_ms`; default `--json` output is byte-identical between runs.
+- **Storage bridge**: `list` decodes the `<base64>.bin` stems back to the
+  original keys, missing/malformed payloads reply `{"error":"bad_payload"}`,
+  invalid keys reply instead of disappearing, and the storage executor is shut
+  down in `onDestroy` with `RejectedExecutionException` handled.
+- **Audio/JNI teardown**: AAudio waits for the stream to leave `STOPPING`
+  before `AAudioStream_close`; critical events (Back, audio-focus loss) are
+  latched even when the ring buffer is full and drained by `poll_event`.
+- **Determinism hardening**: `next_range` spans are computed in `i64` (full
+  `i32` ranges no longer overflow); `FixedClock::time_seconds` derives from the
+  tick instead of accumulating rounding drift; NaN/infinity in registered
+  components stay distinct from `null` in the canonical snapshot hash;
+  duplicate component registrations warn; replay scripts carry `pointer_id`;
+  UI emission no longer expects on a slot it already matched.
+- **Scaffold icons**: `mp new` now seeds the default adaptive launcher icons
+  (`mipmap-*`, foreground PNG, background colour) so a generated Android shell
+  links with aapt2 out of the box.
+- `sync-public.ps1` mirrors `verify-feature-gating.ps1` and
+  `verify-release-artifacts.ps1` into the public mirror.
+
+### Verified (2026-12-10, M8.5)
+
+- fmt/clippy clean; `cargo test --workspace` **299 passed, 0 failed**; 6/6
+  `--release` zero-allocation suites at 0 heap bytes; locked determinism hashes
+  `1781c3e031c5840f` and `04f1d8d81584f121` unchanged; Android `cargo tree`
+  has no host-only crates for `m2_arcade`, `m4_hybrid_3d` or `mp_player`.
+- Base release APKs (arm64-v8a, 16 KB + zipalign PASS): `m2_arcade`
+  **4,385,118 B**, `m4_hybrid_3d` **4,013,762 B**, fresh
+  `mp new --template rust` **4,297,981 B**; feature-gating `-Expect none`
+  PASS (no SDK classes in the base APK).
+- On-device launch gate on the attached phone (`-TestBack -StorageProbe`):
+  `RESULT: PASS`, including `storage probe ok` and `back press reached the
+  engine`.
+
 ## [0.1.0] - 2026-12-08
 
 Initial public release. MindPalace M0–M4 engine, reference examples and

@@ -11,6 +11,23 @@
 )
 
 $ErrorActionPreference = "Stop"
+
+# Parse the LOAD segment's final whitespace-delimited field (the Align column).
+# Substring matching is wrong: a segment can carry FileSiz 0x4000 yet have
+# Align 0x1000.
+function Test-16KbAligned([string]$line) {
+    $fields = @($line.Trim() -split '\s+' | Where-Object { $_ -ne "" })
+    if ($fields.Count -eq 0) { return $false }
+    $align = $fields[$fields.Count - 1]
+    if ($align -match '^0[xX]([0-9a-fA-F]+)$') {
+        return ([Convert]::ToInt64($matches[1], 16) -eq 0x4000)
+    }
+    if ($align -match '^\d+$') {
+        return ([Int64]$align -eq 16384)
+    }
+    return $false
+}
+
 $repo = Split-Path -Parent $PSScriptRoot
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA "Android/Sdk" }
 $ndk = if ($env:ANDROID_NDK_HOME) { $env:ANDROID_NDK_HOME } else { Join-Path $sdk "ndk/28.2.13676358" }
@@ -56,7 +73,7 @@ foreach ($target in $targets) {
 
     foreach ($line in $loadLines) {
         Write-Host $line.Trim()
-        if ($line -notmatch "0x4000") {
+        if (-not (Test-16KbAligned $line)) {
             Write-Host "FAIL: LOAD segment is not 16 KB aligned: $($line.Trim())" -ForegroundColor Red
             $failed = $true
         }
@@ -154,7 +171,7 @@ if ($Aab) {
             $file.Close(); $stream.Dispose()
             $lines = & $readelf -lW $out
             $loadLines = @($lines | Where-Object { $_ -match "^\s*LOAD" })
-            $bad = @($loadLines | Where-Object { $_ -notmatch "0x4000" })
+            $bad = @($loadLines | Where-Object { -not (Test-16KbAligned $_) })
             Write-Host ("{0}: {1} LOAD segments, {2} misaligned" -f $entry.Name, $loadLines.Count, $bad.Count)
             if ($bad.Count -gt 0 -or $loadLines.Count -eq 0) {
                 $failed = $true

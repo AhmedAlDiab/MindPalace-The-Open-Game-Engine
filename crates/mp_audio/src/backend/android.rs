@@ -12,6 +12,10 @@ const AAUDIO_SHARING_MODE_SHARED: i32 = 1;
 const AAUDIO_FORMAT_PCM_FLOAT: i32 = 2;
 const AAUDIO_PERFORMANCE_MODE_LOW_LATENCY: i32 = 12;
 const AAUDIO_CALLBACK_RESULT_CONTINUE: i32 = 0;
+const AAUDIO_STREAM_STATE_UNINITIALIZED: i32 = 0;
+const AAUDIO_STREAM_STATE_STOPPING: i32 = 7;
+/// Upper bound spent waiting for a stopped stream to settle before closing it.
+const STOP_TIMEOUT_NANOS: i64 = 200_000_000;
 
 #[repr(C)]
 struct AAudioStreamBuilder {
@@ -55,6 +59,13 @@ unsafe extern "C" {
     fn AAudioStream_getSampleRate(stream: *mut AAudioStream) -> i32;
     fn AAudioStream_requestStart(stream: *mut AAudioStream) -> i32;
     fn AAudioStream_requestStop(stream: *mut AAudioStream) -> i32;
+    fn AAudioStream_getState(stream: *mut AAudioStream) -> i32;
+    fn AAudioStream_waitForStateChange(
+        stream: *mut AAudioStream,
+        current_state: i32,
+        next_state: *mut i32,
+        timeout_nanos: i64,
+    ) -> i32;
     fn AAudioStream_close(stream: *mut AAudioStream) -> i32;
 }
 
@@ -194,6 +205,19 @@ impl AndroidStream {
         // second close during Drop.
         unsafe {
             AAudioStream_requestStop(self.stream);
+            // Stop is asynchronous: `close()` frees the stream and may let the
+            // audio callback touch `MixState` one last time. Wait (bounded) for
+            // the stream to leave STOPPING so `resume()` can safely take
+            // `&mut MixState` after close returns.
+            let mut next_state = AAUDIO_STREAM_STATE_UNINITIALIZED;
+            if AAudioStream_getState(self.stream) == AAUDIO_STREAM_STATE_STOPPING {
+                let _ = AAudioStream_waitForStateChange(
+                    self.stream,
+                    AAUDIO_STREAM_STATE_STOPPING,
+                    &mut next_state,
+                    STOP_TIMEOUT_NANOS,
+                );
+            }
             AAudioStream_close(self.stream);
         }
         self.stream = ptr::null_mut();

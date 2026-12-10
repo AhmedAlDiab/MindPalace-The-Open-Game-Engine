@@ -190,9 +190,14 @@ fn emit_node(
     out: &mut QuadBatch,
 ) {
     let theme = ctx.theme;
-    match slot.map(|s| s.kind) {
-        Some(WidgetKind::Button) => {
-            let slot = slot.expect("button slot");
+    let Some(slot) = slot else {
+        if let Some(text) = ctx.tree.widgets().text_for_node(node_index as u16) {
+            draw_label(ctx, rect, text, theme.text, out);
+        }
+        return;
+    };
+    match slot.kind {
+        WidgetKind::Button => {
             let fill = if slot.button.disabled {
                 theme.surface_disabled
             } else if slot.button.pressed {
@@ -209,8 +214,7 @@ fn emit_node(
             };
             draw_label(ctx, rect, slot.label.as_str(), color, out);
         }
-        Some(WidgetKind::Toggle) => {
-            let slot = slot.expect("toggle slot");
+        WidgetKind::Toggle => {
             let fill = if slot.toggle.on {
                 theme.accent
             } else {
@@ -240,8 +244,7 @@ fn emit_node(
             };
             draw_label(ctx, rect, slot.label.as_str(), label_color, out);
         }
-        Some(WidgetKind::Slider) => {
-            let slot = slot.expect("slider slot");
+        WidgetKind::Slider => {
             let r = rect.height * 0.5;
             out.push(
                 QuadInstance::sdf(
@@ -281,15 +284,10 @@ fn emit_node(
                 .with_z_layer(ctx.pass.z()),
             );
         }
-        Some(WidgetKind::ScrollContainer) => {
+        WidgetKind::ScrollContainer => {
             let radius = theme.corner_radius.min(rect.width.min(rect.height) * 0.5);
             plate(ctx, rect, theme.surface, radius, out);
         }
-        Some(WidgetKind::Modal) => {}
-        None => {
-            if let Some(text) = ctx.tree.widgets().text_for_node(node_index as u16) {
-                draw_label(ctx, rect, text, theme.text, out);
-            }
-        }
+        WidgetKind::Modal => {}
     }
 }

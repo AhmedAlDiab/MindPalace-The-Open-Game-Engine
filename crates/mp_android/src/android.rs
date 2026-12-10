@@ -376,6 +376,16 @@ impl AndroidPlatform {
 }
 
 impl AndroidPlatform {
+    /// A key rejected before dispatch must still get a `StorageEvent` reply:
+    /// returning silently leaves the caller waiting forever.
+    fn reject_storage_key(&self, operation: &str, key: &str) {
+        log::warn!("storage {operation} rejected: invalid key {key:?}");
+        let reply = serde_json::json!({ "key": key, "error": "invalid_key" }).to_string();
+        if !crate::jni::push_event(PlatformEvent::StorageEvent(reply.into_bytes())) {
+            log::warn!("storage {operation} rejection dropped: event queue full");
+        }
+    }
+
     fn dispatch_wire(&self, id: MessageId, payload: &[u8]) {
         crate::jni::dispatch(id, payload);
     }
@@ -480,7 +490,7 @@ impl StorageService for AndroidPlatform {
 
     fn read(&self, key: &str) {
         if validate_key(key).is_err() {
-            log::warn!("storage read rejected: invalid key {key:?}");
+            self.reject_storage_key("read", key);
             return;
         }
         self.dispatch_wire(MessageId::STORAGE_READ, &services::storage_key_payload(key));
@@ -488,7 +498,7 @@ impl StorageService for AndroidPlatform {
 
     fn save(&self, key: &str, value: &[u8]) {
         if validate_key(key).is_err() {
-            log::warn!("storage save rejected: invalid key {key:?}");
+            self.reject_storage_key("save", key);
             return;
         }
         // A successful write replaces the ciphertext, so a key that failed to
@@ -502,7 +512,7 @@ impl StorageService for AndroidPlatform {
 
     fn delete(&self, key: &str) {
         if validate_key(key).is_err() {
-            log::warn!("storage delete rejected: invalid key {key:?}");
+            self.reject_storage_key("delete", key);
             return;
         }
         self.storage_state().clear(key);

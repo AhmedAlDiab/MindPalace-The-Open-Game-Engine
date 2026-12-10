@@ -243,23 +243,61 @@ const WRAPPER_FILES: &[(&str, &[u8])] = &[
     ),
 ];
 
+/// Default adaptive launcher icons. The manifest references
+/// `@mipmap/ic_launcher`, so a generated shell without these cannot be linked
+/// by aapt2.
+const DEFAULT_ICON_FILES: &[(&str, &[u8])] = &[
+    (
+        "app/src/main/res/drawable/ic_launcher_foreground.png",
+        include_bytes!("../templates/android/app/src/main/res/drawable/ic_launcher_foreground.png"),
+    ),
+    (
+        "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
+        include_bytes!("../templates/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml"),
+    ),
+    (
+        "app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml",
+        include_bytes!(
+            "../templates/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml"
+        ),
+    ),
+    (
+        "app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
+        include_bytes!("../templates/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png"),
+    ),
+    (
+        "app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png",
+        include_bytes!("../templates/android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png"),
+    ),
+    (
+        "app/src/main/res/values/ic_launcher_background.xml",
+        include_bytes!("../templates/android/app/src/main/res/values/ic_launcher_background.xml"),
+    ),
+];
+
+fn write_bytes(android: &Path, relative: &str, bytes: &[u8]) -> Result<(), CliError> {
+    let path = android.join(relative);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            CliError::asset(format!("could not create {}: {error}", parent.display()))
+        })?;
+    }
+    std::fs::write(&path, bytes)
+        .map_err(|error| CliError::asset(format!("could not write {}: {error}", path.display())))
+}
+
 /// Write the Gradle wrapper so the generated shell builds without a system
 /// Gradle install.
 fn write_wrapper(android: &Path) -> Result<(), CliError> {
     for (relative, bytes) in WRAPPER_FILES {
-        let path = android.join(relative);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                CliError::asset(format!("could not create {}: {error}", parent.display()))
-            })?;
-        }
-        std::fs::write(&path, bytes).map_err(|error| {
-            CliError::asset(format!("could not write {}: {error}", path.display()))
-        })?;
+        write_bytes(android, relative, bytes)?;
         #[cfg(unix)]
         if relative.ends_with("gradlew") {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+            let _ = std::fs::set_permissions(
+                android.join(relative),
+                std::fs::Permissions::from_mode(0o755),
+            );
         }
     }
     Ok(())
@@ -275,6 +313,9 @@ pub fn write_android_shell(
 ) -> Result<(), CliError> {
     let android = root.join("android");
     write_wrapper(&android)?;
+    for (relative, bytes) in DEFAULT_ICON_FILES {
+        write_bytes(&android, relative, bytes)?;
+    }
     for (relative, destination) in ANDROID_FILES {
         let path = android.join(destination);
         write_rendered(
@@ -336,4 +377,36 @@ fn write_rendered(
 /// `mp_host.json` contents for a data-only project.
 pub fn host_json(scene: &str, seed: u64) -> String {
     format!("{{\n  \"scene\": \"{scene}\",\n  \"seed\": {seed}\n}}\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_shell_seeds_launcher_icons() {
+        let root = std::env::temp_dir().join(format!("mp-templates-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        match write_android_shell(
+            &root,
+            "com.example.game",
+            "com.example.game",
+            "Game",
+            "game",
+        ) {
+            Ok(()) => {}
+            Err(error) => panic!("shell failed: {}", error.message),
+        }
+        let res = root.join("android/app/src/main/res");
+        assert!(res.join("mipmap-anydpi-v26/ic_launcher.xml").is_file());
+        assert!(
+            res.join("mipmap-anydpi-v26/ic_launcher_round.xml")
+                .is_file()
+        );
+        assert!(res.join("values/ic_launcher_background.xml").is_file());
+        assert!(res.join("drawable/ic_launcher_foreground.png").is_file());
+        let png = std::fs::read(res.join("mipmap-xxhdpi/ic_launcher.png")).unwrap();
+        assert_eq!(&png[1..4], b"PNG");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -47,6 +47,7 @@ public final class MainActivity extends GameActivity {
 
     @Override
     public void onBackPressed() {
+        // API 27-32 fallback for OnBackInvokedCallback (API 33+ registers it).
         if (engineShim != null) {
             engineShim.onBackPressed();
             return;

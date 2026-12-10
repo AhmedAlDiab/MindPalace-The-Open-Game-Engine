@@ -110,7 +110,7 @@ impl Args {
         let mut index = 0;
         while index < args.len() {
             let key = &args[index];
-            if matches!(key.as_str(), "--json" | "--phone-frame") {
+            if matches!(key.as_str(), "--json" | "--phone-frame" | "--timings") {
                 parsed.flags.push(key.clone());
                 index += 1;
                 continue;
@@ -179,8 +179,36 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             .map_err(|error| RunnerError::asset(format!("could not write {path}: {error}")))?;
     }
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    if !args.flag("--json") {
+        println!("tick        {}", snapshot.tick);
+        println!("entities    {}", snapshot.entities.len());
+        println!("state_hash  {}", snapshot.state_hash);
+        println!("elapsed     {elapsed_ms:.3} ms");
+    }
+    // Divergence wins over success output: exit 3 never says `"ok": true`.
+    if let Some(expected) = args.value("--expect") {
+        if !expected.eq_ignore_ascii_case(&snapshot.state_hash) {
+            let message = format!(
+                "state_hash {} does not match expected {expected}",
+                snapshot.state_hash
+            );
+            if args.flag("--json") {
+                print_json(&json!({
+                    "ok": false,
+                    "exit_code": EXIT_DIVERGENCE,
+                    "file": scene_path.display().to_string(),
+                    "tick": snapshot.tick,
+                    "expected": expected,
+                    "actual": snapshot.state_hash.clone(),
+                    "state_hash": snapshot.state_hash,
+                    "error": message,
+                }));
+            }
+            return Err(RunnerError::divergence(message));
+        }
+    }
     if args.flag("--json") {
-        print_json(&json!({
+        let mut value = json!({
             "ok": true,
             "file": scene_path.display().to_string(),
             "tick": snapshot.tick,
@@ -188,21 +216,12 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             "state_hash": snapshot.state_hash,
             "entities": snapshot.entities.len(),
             "seed": seed,
-            "elapsed_ms": (elapsed_ms * 1000.0).round() / 1000.0,
-        }));
-    } else {
-        println!("tick        {}", snapshot.tick);
-        println!("entities    {}", snapshot.entities.len());
-        println!("state_hash  {}", snapshot.state_hash);
-        println!("elapsed     {elapsed_ms:.3} ms");
-    }
-    if let Some(expected) = args.value("--expect") {
-        if !expected.eq_ignore_ascii_case(&snapshot.state_hash) {
-            return Err(RunnerError::divergence(format!(
-                "state_hash {} does not match expected {expected}",
-                snapshot.state_hash
-            )));
+        });
+        // Opt-in wall clock keeps two `sim --json` runs byte-identical.
+        if args.flag("--timings") {
+            value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
         }
+        print_json(&value);
     }
     Ok(())
 }
