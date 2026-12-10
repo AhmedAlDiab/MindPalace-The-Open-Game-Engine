@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * The single JNI endpoint between {@code libm4_hybrid_3d.so} and the JVM.
@@ -78,7 +79,7 @@ public final class EngineShim {
                 .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
     }
 
-    /** Releases the Back callback and the audio focus request. */
+    /** Releases the Back callback, the audio focus request and the executor. */
     public void onDestroy() {
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             activity.getOnBackInvokedDispatcher()
@@ -86,23 +87,35 @@ public final class EngineShim {
             backCallback = null;
         }
         releaseAudioFocus();
+        storageExecutor.shutdown();
     }
 
     /** Wire entry point invoked from Rust: {@code EngineShim.dispatch(I[B)V}. */
     public void dispatch(int id, byte[] payload) {
+        // Parse the command payload once; the storage handlers read this object.
+        JSONObject json = payloadObject(payload);
         switch (id) {
             case EventIds.HAPTIC -> ui.post(() -> performHaptic(payload));
             case EventIds.OPEN_URL -> ui.post(() -> openUrl(payload));
             case EventIds.TOAST -> ui.post(() -> toast(payload));
             case EventIds.EXIT_TO_HOME -> ui.post(() -> activity.moveTaskToBack(true));
             case EventIds.FINISH_ACTIVITY -> ui.post(activity::finish);
-            case EventIds.STORAGE_READ -> storageExecutor.execute(() -> storageRead(payload));
-            case EventIds.STORAGE_WRITE -> storageExecutor.execute(() -> storageWrite(payload));
-            case EventIds.STORAGE_DELETE -> storageExecutor.execute(() -> storageDelete(payload));
-            case EventIds.STORAGE_LIST -> storageExecutor.execute(this::storageList);
-            case EventIds.STORAGE_FLUSH -> storageExecutor.execute(() ->
+            case EventIds.STORAGE_READ -> postStorage(() -> storageRead(json));
+            case EventIds.STORAGE_WRITE -> postStorage(() -> storageWrite(json));
+            case EventIds.STORAGE_DELETE -> postStorage(() -> storageDelete(json));
+            case EventIds.STORAGE_LIST -> postStorage(this::storageList);
+            case EventIds.STORAGE_FLUSH -> postStorage(() ->
                     emitEvent(EventIds.STORAGE_EVENT, "{\"flushed\":true}"));
             default -> android.util.Log.w("MindPalace", "dispatch: unknown id 0x" + Integer.toHexString(id));
+        }
+    }
+
+    /** Storage work is serialized here; a shut-down executor drops cleanly. */
+    private void postStorage(Runnable action) {
+        try {
+            storageExecutor.execute(action);
+        } catch (RejectedExecutionException stopped) {
+            android.util.Log.w("MindPalace", "storage command dropped: executor shut down");
         }
     }
 
@@ -138,8 +151,12 @@ public final class EngineShim {
     // Encrypted storage
     // ------------------------------------------------------------------
 
-    private void storageRead(byte[] payload) {
-        String key = optString(payload, "key");
+    private void storageRead(JSONObject json) {
+        String key = requiredString(json, "key");
+        if (key == null) {
+            emitBadPayload("read");
+            return;
+        }
         android.util.Log.i("MindPalace", "storage read key=" + key);
         JSONObject result = new JSONObject();
         try {
@@ -163,13 +180,25 @@ public final class EngineShim {
         emitEvent(EventIds.STORAGE_EVENT, result.toString());
     }
 
-    private void storageWrite(byte[] payload) {
-        String key = optString(payload, "key");
-        String hex = optString(payload, "hex");
+    private void storageWrite(JSONObject json) {
+        String key = requiredString(json, "key");
+        if (key == null || json == null || !json.has("hex")) {
+            emitBadPayload("write");
+            return;
+        }
+        String hex = optString(json, "hex");
+        byte[] value;
+        try {
+            value = fromHex(hex);
+        } catch (IllegalArgumentException error) {
+            android.util.Log.e("MindPalace", "storage write: malformed hex for key=" + key, error);
+            emitBadPayload("write");
+            return;
+        }
         android.util.Log.i("MindPalace", "storage write key=" + key + " hexLen=" + hex.length());
         JSONObject result = new JSONObject();
         try {
-            storage.write(key, fromHex(hex));
+            storage.write(key, value);
             result.put("key", key);
             result.put("ok", true);
             android.util.Log.i("MindPalace", "storage write key=" + key + " -> ok");
@@ -181,8 +210,12 @@ public final class EngineShim {
         emitEvent(EventIds.STORAGE_EVENT, result.toString());
     }
 
-    private void storageDelete(byte[] payload) {
-        String key = optString(payload, "key");
+    private void storageDelete(JSONObject json) {
+        String key = requiredString(json, "key");
+        if (key == null) {
+            emitBadPayload("delete");
+            return;
+        }
         android.util.Log.i("MindPalace", "storage delete key=" + key);
         try {
             storage.delete(key);
@@ -195,6 +228,12 @@ public final class EngineShim {
             android.util.Log.e("MindPalace", "storage delete failed key=" + key, error);
             emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
         }
+    }
+
+    /** A rejected storage command must never look like a successful write. */
+    private void emitBadPayload(String operation) {
+        android.util.Log.e("MindPalace", "storage " + operation + ": bad payload");
+        emitEvent(EventIds.STORAGE_EVENT, "{\"error\":\"bad_payload\"}");
     }
 
     private void storageList() {
@@ -322,13 +361,29 @@ public final class EngineShim {
         nativeOnEvent(EventIds.AUDIO_FOCUS, new byte[]{(byte) code});
     }
 
-    private static String optString(byte[] payload, String key) {
-        try {
-            JSONObject json = new JSONObject(new String(payload, StandardCharsets.UTF_8));
-            return json.optString(key, "");
-        } catch (JSONException | NullPointerException error) {
-            return "";
+    /** Parse the payload once per dispatch; null when it is not valid JSON. */
+    private static JSONObject payloadObject(byte[] payload) {
+        if (payload == null || payload.length == 0) {
+            return new JSONObject();
         }
+        try {
+            return new JSONObject(new String(payload, StandardCharsets.UTF_8));
+        } catch (JSONException | NullPointerException error) {
+            android.util.Log.w("MindPalace", "dispatch: malformed JSON payload");
+            return null;
+        }
+    }
+
+    private static String requiredString(JSONObject json, String key) {
+        if (json == null) {
+            return null;
+        }
+        String value = json.optString(key, "");
+        return value.isEmpty() ? null : value;
+    }
+
+    private static String optString(JSONObject json, String key) {
+        return json == null ? "" : json.optString(key, "");
     }
 
     public void releaseAudioFocus() {

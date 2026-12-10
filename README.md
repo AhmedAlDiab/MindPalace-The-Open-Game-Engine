@@ -21,22 +21,23 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 
 1. **AI-native headless CLI** — `validate`, `sim`, `snap`, `bench`, `build android`, all with pure `--json` stdout and strict `0–4` exit codes, so agents can branch on results mechanically.
 2. **Structural 60 Hz determinism** — `FixedClock`, Xoshiro256++ RNG, `BTreeMap`-ordered ECS iteration, and a canonical `state_hash` that is byte-identical across host and Android.
-3. **Hard-enforced packaging limits** — base `arm64-v8a` APK strictly `< 5,000,000 B` and 16 KB ELF page-size alignment (`4/4` `LOAD` segments at `0x4000`, `zipalign -c -P 16 4` clean), both gated in CI scripts.
+3. **Hard-enforced packaging limits** — base `arm64-v8a` APK strictly `< 5,000,000 B` and 16 KB ELF page-size alignment (`4/4` `LOAD` segments at `0x4000`, `zipalign -c -P 16 4` clean), both enforced by `scripts/verify-16kb.ps1` and `scripts/verify-release-artifacts.ps1`.
 4. **Zero-overhead compile-out monetization** — `mindpalace.toml` switches for AdMob `25.5.0`, Unity LevelPlay `9.6.0`, Play Billing `9.1.0`, Play Games v2 `22.1.0`; the base APK contains no SDK classes (verified by DEX bytecode + manifest scans).
-5. **Proven zero-allocation hot loops** — 6 automated `#[global_allocator]` integration test suites prove the simulation tick, quad batching, touch ingestion, audio mixer callback, 3D uniform path and warmed HUD layout allocate 0 heap bytes.
+5. **Proven zero-allocation hot loops** — 6 automated `#[global_allocator]` integration test suites prove the simulation tick, quad batching, touch ingestion, audio mixer callback, warmed 3D uniform math and warmed HUD layout allocate 0 heap bytes.
 6. **Opt-in modular GLES3 3D** — `mp_render_3d` adds `0 KB` to 2D-only games and composites cleanly with `mp_render_2d` in a single `wgpu::CommandEncoder` (one clear, depth-tested 3D pass, `LoadOp::Load` 2D HUD overlay).
 
 ## Verified benchmarks & metrics
 
 | Area | Metric | Verified value |
 |---|---|---|
-| Workspace quality | `cargo test --workspace` | **139 passed, 0 failed** |
+| Workspace quality | `cargo test --workspace` | **299 passed, 0 failed** |
 | Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` | both clean |
-| Workspace quality | zero-allocation suites | **6/6 ok, 0 allocations** (`mp_audio`, `mp_render_2d`, `mp_render_3d`, `mp_runtime`, `mp_runtime/zero_allocation_ui`, `m2_arcade`) |
-| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` release APK | **4,253,590 B (4.06 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
-| `m2_arcade` | release AAB | **8,339,038 B** |
+| Workspace quality | zero-allocation suites | **6/6 ok, 0 allocations** (`mp_audio`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_ui`, `m2_arcade`) |
+| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` release APK | **4,385,118 B (4.18 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
+| `m2_arcade` | release AAB | **8,566,311 B** |
 | `m2_arcade` | determinism `state_hash` | **`1781c3e031c5840f`** (600 ticks, seed 42, `test-input.json`, 174 entities) |
-| `m4_hybrid_3d` (3D + 2D HUD) | `arm64-v8a` release APK | **3,973,382 B (3.79 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
+| `m4_hybrid_3d` (3D + 2D HUD) | `arm64-v8a` release APK | **4,013,762 B (3.83 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
+| fresh `mp new --template rust` | `arm64-v8a` release APK | **4,297,981 B (4.10 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
 | `m4_hybrid_3d` | lock/unlock stress | **50/50 cycles PASS**, constant PID, crash-free surface recreation |
 | `mp bench --quads 2000 --frames 600` | batch build avg / max | **0.3118 ms / 0.9183 ms** |
 | `mp bench --quads 2000 --frames 600` | p95 frame | **0.7935 ms** |
@@ -82,9 +83,7 @@ cargo run -p mp_cli --release -- build android --release --apk examples/m2_arcad
 ## Roadmap (planned / not yet implemented)
 
 - `mp mcp` — stdio MCP server exposing `validate`/`sim`/`snap`/`build` to agent hosts.
-- Android Keystore encrypted `StorageService` for sealed save data.
 - Declarative 3D scenes & glTF/OBJ mesh baking (`mp bake mesh`).
-- `mp new` generating a ready-to-build Android Gradle shell per project.
 - Desktop 3D preview window and iOS export target.
 
 ## License

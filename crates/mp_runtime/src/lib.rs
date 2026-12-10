@@ -29,6 +29,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod canonical_json;
 pub mod flipbook;
 mod font_access;
 pub mod fx;
@@ -107,6 +108,9 @@ pub struct InputEvent {
     pub y: f32,
     #[serde(default)]
     pub phase: TouchPhase,
+    /// Multi-touch pointer id. Single-pointer scripts omit it and keep `0`.
+    #[serde(default)]
+    pub pointer_id: u32,
 }
 
 /// One live multi-touch sample, ingested at the next tick boundary.
@@ -191,6 +195,9 @@ impl ComponentRegistry {
         T: Serialize + DeserializeOwned + Send + Sync + 'static,
     {
         if self.entries.iter().any(|entry| entry.name == name) {
+            if cfg!(debug_assertions) {
+                eprintln!("mp_runtime: component `{name}` registered twice, keeping the first");
+            }
             return;
         }
         self.entries.push(ComponentEntry {
@@ -223,7 +230,16 @@ where
     T: Serialize + Send + Sync + 'static,
 {
     let component = world.get::<&T>(entity).ok()?;
-    serde_json::to_value(&*component).ok()
+    // `serde_json` collapses NaN and infinity to `null`, which would hide a
+    // diverging component from the state hash. Keep them tagged instead.
+    Some(canonical_json::to_value(&*component).unwrap_or_else(|_| {
+        let mut marker = serde_json::Map::new();
+        marker.insert(
+            "$non_finite".to_owned(),
+            Value::String(std::any::type_name::<T>().to_owned()),
+        );
+        Value::Object(marker)
+    }))
 }
 
 /// Canonical snapshot of the whole simulation.
@@ -677,7 +693,7 @@ impl GameApp {
         };
         for event in events.drain(..) {
             self.tick_touches.push(TouchEvent {
-                pointer_id: 0,
+                pointer_id: event.pointer_id,
                 x: event.x,
                 y: event.y,
                 phase: event.phase,
@@ -1291,6 +1307,52 @@ mod tests {
         app.step();
         assert_eq!(app.touch_events().len(), 1);
         assert_eq!(app.touch_events()[0].pointer_id, 7);
+    }
+
+    #[test]
+    fn replay_script_carries_pointer_id() {
+        let script: InputScript =
+            serde_json::from_str(r#"{"events":[{"tick":1,"x":1.0,"y":2.0,"pointer_id":5}]}"#)
+                .unwrap();
+        let mut app = GameApp::from_scene(scene(), 1).unwrap();
+        app.set_input_script(script);
+        app.step();
+        assert_eq!(app.touch_events().len(), 1);
+        assert_eq!(app.touch_events()[0].pointer_id, 5);
+    }
+
+    #[test]
+    fn non_finite_component_keeps_a_distinct_hash() {
+        #[derive(Clone, Debug, Serialize, Deserialize)]
+        struct Broken {
+            value: f32,
+        }
+
+        fn app_with(value: f32) -> GameApp {
+            let mut app = GameApp::from_scene(scene(), 1).unwrap();
+            app.register_component::<Broken>("Broken");
+            let id = app.world().ids().next().unwrap();
+            let entity = app.entity(id).unwrap();
+            app.world_mut()
+                .world_mut()
+                .insert_one(entity, Broken { value })
+                .unwrap();
+            app
+        }
+
+        let zero = app_with(0.0);
+        let nan = app_with(f32::NAN);
+        let plain = GameApp::from_scene(scene(), 1).unwrap();
+
+        let nan_snapshot = nan.snapshot();
+        let broken = nan_snapshot.entities[0]
+            .components
+            .get("Broken")
+            .expect("non-finite component stays in the snapshot");
+        assert_eq!(broken["value"], Value::String("NaN".to_owned()));
+
+        assert_ne!(nan_snapshot.state_hash, zero.snapshot().state_hash);
+        assert_ne!(nan_snapshot.state_hash, plain.snapshot().state_hash);
     }
 
     #[test]

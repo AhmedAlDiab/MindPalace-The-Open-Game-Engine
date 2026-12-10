@@ -35,9 +35,10 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# The five zero-allocation suites:
+# The six zero-allocation suites:
 cargo test -p mp_render_3d --test zero_allocation
 cargo test -p mp_audio -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
+cargo test -p mp_runtime --test zero_allocation_ui
 
 # Determinism:
 cargo run -p mp_cli -- sim --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect 1781c3e031c5840f --json examples/m2_arcade

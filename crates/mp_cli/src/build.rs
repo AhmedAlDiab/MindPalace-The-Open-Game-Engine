@@ -217,7 +217,30 @@ pub fn cmd_build_android(
     let mut sixteen_kb = json!({ "applied": false, "passed": true });
     let mut size_gate = json!({ "applied": false, "passed": true });
     if release {
-        sixteen_kb = verify_16kb(&android_dir, &library, &artifacts, json_output)?;
+        sixteen_kb = verify_16kb(&android_dir, &library, &artifacts, json_output, apk)?;
+        if sixteen_kb["passed"].as_bool() != Some(true) {
+            let message =
+                "16 KB page-size verification failed: a packaged .so has a LOAD segment not \
+                 aligned to 0x4000, or an APK failed `zipalign -c -P 16 4`"
+                    .to_owned();
+            if json_output {
+                eprintln!("mp: {message}");
+                print_json(&json!({
+                    "ok": false,
+                    "exit_code": 4,
+                    "error": message,
+                    "features": feature_list,
+                    "release": release,
+                    "release_signing": signing.as_str(),
+                    "artifacts": artifacts_json(&artifacts),
+                    "16kb": sixteen_kb,
+                    "size_gate": size_gate,
+                }));
+            } else {
+                eprintln!("mp: {message}");
+            }
+            return Err(CliError::toolchain(message));
+        }
         if let Some(gate) = size_gate_report(&artifacts, is_base) {
             size_gate = gate.0;
             if gate.1 {
@@ -641,15 +664,17 @@ fn artifacts_json(artifacts: &[Artifact]) -> Value {
 
 /// 16 KB verification on release builds: every packaged `.so` must have all
 /// LOAD segments at `Align 0x4000`, and every APK must pass
-/// `zipalign -c -P 16 4`.
+/// `zipalign -c -P 16 4`. Release APK builds fail closed when `zipalign` is
+/// missing instead of skipping the check.
 fn verify_16kb(
     android_dir: &Path,
     package: &str,
     artifacts: &[Artifact],
     json_output: bool,
+    require_zipalign: bool,
 ) -> Result<Value, CliError> {
     let jni_libs = android_dir.join("app/src/main/jniLibs");
-    let lib_name = format!("lib{package}.so");
+    let expected = format!("lib{package}.so");
     let mut sos = Vec::new();
     if jni_libs.is_dir() {
         for abi_entry in std::fs::read_dir(&jni_libs).map_err(|error| {
@@ -657,21 +682,30 @@ fn verify_16kb(
         })? {
             let abi_entry =
                 abi_entry.map_err(|error| CliError::asset(format!("I/O failed: {error}")))?;
-            let candidate = abi_entry.path().join(&lib_name);
-            if candidate.is_file() {
-                sos.push((
-                    abi_entry.file_name().to_string_lossy().into_owned(),
-                    candidate,
-                ));
+            let abi_path = abi_entry.path();
+            if !abi_path.is_dir() {
+                continue;
+            }
+            let abi = abi_entry.file_name().to_string_lossy().into_owned();
+            for so_entry in std::fs::read_dir(&abi_path).map_err(|error| {
+                CliError::asset(format!("could not read {}: {error}", abi_path.display()))
+            })? {
+                let so_entry =
+                    so_entry.map_err(|error| CliError::asset(format!("I/O failed: {error}")))?;
+                let so_path = so_entry.path();
+                if so_path.extension().and_then(|ext| ext.to_str()) == Some("so") {
+                    sos.push((abi.clone(), so_path));
+                }
             }
         }
     }
     if sos.is_empty() {
         return Err(CliError::toolchain(format!(
-            "no {lib_name} under {}; the cargo-ndk build did not run",
+            "no .so files under {} (expected {expected}); the cargo-ndk build did not run",
             jni_libs.display()
         )));
     }
+    sos.sort_by(|a, b| a.1.cmp(&b.1));
 
     let readelf = locate_llvm_readelf()?;
     let mut passed = true;
@@ -685,21 +719,18 @@ fn verify_16kb(
                 CliError::toolchain(format!("could not run {}: {error}", readelf.display()))
             })?;
         let text = String::from_utf8_lossy(&output.stdout);
-        let load_lines: Vec<&str> = text
-            .lines()
-            .filter(|line| line.trim_start().starts_with("LOAD"))
-            .collect();
-        if load_lines.is_empty() {
+        let alignments = crate::elf_align::load_segment_alignments(&text);
+        if alignments.is_empty() {
             return Err(CliError::toolchain(format!(
                 "no LOAD segments in {}",
                 so.display()
             )));
         }
-        let abi_ok = load_lines.iter().all(|line| line.contains(PAGE_16K));
+        let abi_ok = crate::elf_align::all_load_segments_aligned(&text);
         if !json_output {
             println!(
                 "16 KB     {abi}: {} LOAD segments, align {} ({})",
-                load_lines.len(),
+                alignments.len(),
                 if abi_ok { PAGE_16K } else { "BAD" },
                 if abi_ok { "PASS" } else { "FAIL" }
             );
@@ -710,14 +741,29 @@ fn verify_16kb(
         details.push(json!({
             "abi": abi,
             "so": so.display().to_string(),
-            "load_segments": load_lines.len(),
+            "load_segments": alignments.len(),
+            "load_aligns": alignments.iter().map(|align| align.map(|v| format!("0x{v:x}"))).collect::<Vec<_>>(),
             "aligned_0x4000": abi_ok,
         }));
     }
 
     let mut zipalign_ok = true;
     let mut zipalign_details = Vec::new();
-    if let Some(zipalign) = locate_zipalign() {
+    let zipalign = match locate_zipalign() {
+        Some(path) => Some(path),
+        None if require_zipalign => {
+            let searched: Vec<String> = zipalign_candidates()
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect();
+            return Err(CliError::toolchain(format!(
+                "zipalign not found; a release APK 16 KB check cannot be skipped. Searched: {}",
+                searched.join(", ")
+            )));
+        }
+        None => None,
+    };
+    if let Some(zipalign) = zipalign {
         for artifact in artifacts.iter().filter(|a| a.kind == "apk") {
             let output = ProcessCommand::new(&zipalign)
                 .args(["-c", "-P", "16", "4"])
@@ -808,6 +854,18 @@ fn locate_llvm_readelf() -> Result<PathBuf, CliError> {
 }
 
 fn locate_zipalign() -> Option<PathBuf> {
+    zipalign_candidates()
+        .into_iter()
+        .find(|path| path.is_file())
+}
+
+/// Every location the 16 KB gate probes for `zipalign`, most specific first.
+fn zipalign_candidates() -> Vec<PathBuf> {
+    let exe = if cfg!(windows) {
+        "zipalign.exe"
+    } else {
+        "zipalign"
+    };
     let sdk = std::env::var("ANDROID_HOME")
         .ok()
         .or_else(|| std::env::var("ANDROID_SDK_ROOT").ok())
@@ -817,27 +875,23 @@ fn locate_zipalign() -> Option<PathBuf> {
                 .ok()
                 .map(|local| PathBuf::from(local).join("Android").join("Sdk"))
         });
-    let sdk = sdk?;
-    let build_tools = sdk.join("build-tools");
-    let mut versions: Vec<PathBuf> = std::fs::read_dir(&build_tools)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .collect();
-    versions.sort();
-    versions.into_iter().rev().find_map(|version| {
-        let candidate = version.join(if cfg!(windows) {
-            "zipalign.exe"
-        } else {
-            "zipalign"
-        });
-        if candidate.is_file() {
-            Some(candidate)
-        } else {
-            None
+    let mut candidates = Vec::new();
+    if let Some(sdk) = sdk {
+        let build_tools = sdk.join("build-tools");
+        if let Ok(entries) = std::fs::read_dir(&build_tools) {
+            let mut versions: Vec<PathBuf> = entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir())
+                .collect();
+            versions.sort();
+            versions.reverse();
+            candidates.extend(versions.into_iter().map(|version| version.join(exe)));
         }
-    })
+        candidates.push(build_tools.join(exe));
+    }
+    candidates.push(PathBuf::from(exe));
+    candidates
 }
 
 /// Base release arm64 size gate. Returns `(report, hard_fail, arm64_bytes)`

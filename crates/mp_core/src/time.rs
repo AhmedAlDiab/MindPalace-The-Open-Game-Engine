@@ -11,7 +11,6 @@ pub const MAX_ACCUMULATED_FRAMES: u32 = 4;
 pub struct FixedClock {
     accumulator: f64,
     tick: u64,
-    time_seconds: f64,
 }
 
 impl FixedClock {
@@ -35,7 +34,6 @@ impl FixedClock {
         while self.accumulator >= FIXED_TIMESTEP_SECS && steps < MAX_ACCUMULATED_FRAMES {
             self.accumulator -= FIXED_TIMESTEP_SECS;
             self.tick += 1;
-            self.time_seconds += FIXED_TIMESTEP_SECS;
             steps += 1;
         }
         steps
@@ -50,14 +48,15 @@ impl FixedClock {
         self.tick
     }
 
+    /// Simulated seconds. Derived from the tick count so repeated additions
+    /// cannot accumulate floating-point drift over a long session.
     pub fn time_seconds(&self) -> f64 {
-        self.time_seconds
+        self.tick as f64 * FIXED_TIMESTEP_SECS
     }
 
     pub fn reset(&mut self) {
         self.accumulator = 0.0;
         self.tick = 0;
-        self.time_seconds = 0.0;
     }
 }
 
@@ -89,5 +88,23 @@ mod tests {
         clock.advance(FIXED_TIMESTEP_SECS * 1.5);
         assert_eq!(clock.tick(), 1);
         assert!((clock.alpha() - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn time_seconds_is_derived_from_tick() {
+        let mut clock = FixedClock::new();
+        for _ in 0..600 {
+            clock.advance(FIXED_TIMESTEP_SECS);
+        }
+        assert_eq!(clock.tick(), 600);
+        assert_eq!(
+            clock.tick() as f64 * FIXED_TIMESTEP_SECS,
+            clock.time_seconds()
+        );
+        let before_reset = clock.time_seconds();
+        assert!(before_reset > 9.99 && before_reset < 10.01);
+        clock.reset();
+        assert_eq!(clock.time_seconds(), 0.0);
+        assert_eq!(clock.tick(), 0);
     }
 }

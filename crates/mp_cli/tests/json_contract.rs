@@ -130,10 +130,56 @@ fn sim_json_is_single_object_and_expect_divergence_exits_3() {
     assert_eq!(divergent.status.code(), Some(3));
     let value = stdout_json(&divergent);
     assert_eq!(
-        value["ok"], true,
-        "divergence still reports the actual hash: {value}"
+        value["ok"], false,
+        "divergence must not report success: {value}"
     );
+    assert_eq!(value["expected"], "0000000000000000");
+    assert_eq!(value["actual"], value["state_hash"]);
     assert_ne!(value["state_hash"], "0000000000000000");
+}
+
+#[test]
+fn sim_json_is_byte_identical_across_runs() {
+    let dir = fixture_dir("sim-deterministic");
+    let scene = dir.join("main.scene.json");
+    write(&scene, MINIMAL_SCENE);
+    let args = [
+        "sim",
+        scene.to_str().unwrap(),
+        "--ticks",
+        "10",
+        "--seed",
+        "42",
+        "--json",
+    ];
+    let first = run(&args);
+    let second = run(&args);
+    assert_eq!(first.status.code(), Some(0));
+    assert_eq!(second.status.code(), Some(0));
+    assert_eq!(
+        first.stdout, second.stdout,
+        "`mp sim --json` must not include wall-clock noise"
+    );
+    assert!(
+        stdout_json(&first).get("elapsed_ms").is_none(),
+        "elapsed_ms is opt-in via --timings"
+    );
+}
+
+#[test]
+fn invalid_cli_flags_exit_1_but_help_exits_0() {
+    let invalid = run(&["sim", "--definitely-not-a-flag"]);
+    assert_eq!(
+        invalid.status.code(),
+        Some(1),
+        "clap usage errors use the validation exit code, stderr: {}",
+        String::from_utf8_lossy(&invalid.stderr)
+    );
+    assert!(invalid.stdout.is_empty(), "no JSON on a usage error");
+
+    let help = run(&["--help"]);
+    assert_eq!(help.status.code(), Some(0));
+    assert!(!help.stdout.is_empty());
 }
 
 #[test]

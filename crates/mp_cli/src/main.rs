@@ -17,6 +17,7 @@
 
 mod agent_pack;
 mod build;
+mod elf_align;
 mod engine_path;
 mod icons;
 mod manifest;
@@ -112,6 +113,10 @@ enum Command {
         /// Fail with exit code 3 when `state_hash` differs from this value.
         #[arg(long)]
         expect: Option<String>,
+        /// Include wall-clock `elapsed_ms` in `--json` (breaks byte-identical
+        /// output between runs; omitted by default).
+        #[arg(long)]
+        timings: bool,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -341,7 +346,19 @@ fn run_compiled(
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            // Usage/parse errors are validation failures (exit 1), not clap's
+            // default 2 which this CLI reserves for asset/IO failures.
+            let code = match error.kind() {
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion => 0,
+                _ => EXIT_VALIDATION,
+            };
+            let _ = error.print();
+            return ExitCode::from(code);
+        }
+    };
 
     let result = match cli.command {
         Command::New {
@@ -357,6 +374,7 @@ fn main() -> ExitCode {
             input,
             dump_state,
             expect,
+            timings,
             json,
             path,
         } => cmd_sim(
@@ -366,7 +384,7 @@ fn main() -> ExitCode {
             input.as_deref(),
             dump_state.as_deref(),
             expect.as_deref(),
-            json,
+            SimOutput { json, timings },
         ),
         Command::Snap {
             scene,
@@ -522,6 +540,12 @@ fn cmd_validate(path: &Path, json_output: bool) -> Result<u8, CliError> {
     }
 }
 
+/// How `mp sim` renders its report.
+struct SimOutput {
+    json: bool,
+    timings: bool,
+}
+
 fn cmd_sim(
     path: &Path,
     ticks: u64,
@@ -529,8 +553,10 @@ fn cmd_sim(
     input: Option<&Path>,
     dump_state: Option<&Path>,
     expect: Option<&str>,
-    json_output: bool,
+    output: SimOutput,
 ) -> Result<u8, CliError> {
+    let json_output = output.json;
+    let timings = output.timings;
     if let Some((root, package)) = project::compiled_runner(path) {
         let mut args = Vec::new();
         if path.is_file() {
@@ -561,6 +587,9 @@ fn cmd_sim(
         }
         if let Some(expect) = expect {
             args.extend(["--expect".to_owned(), expect.to_owned()]);
+        }
+        if timings {
+            args.push("--timings".to_owned());
         }
         if json_output {
             args.push("--json".to_owned());
@@ -635,8 +664,40 @@ fn cmd_sim(
     }
 
     let elapsed_ms = elapsed.as_secs_f64() * 1000.0;
+    // Human output first: it always shows the measured wall clock.
+    if !json_output {
+        println!("tick        {}", snapshot.tick);
+        println!("entities    {}", snapshot.entities.len());
+        println!("state_hash  {}", snapshot.state_hash);
+        println!("elapsed     {elapsed_ms:.3} ms");
+    }
+
+    // `--expect` is evaluated *before* any success JSON is emitted, so exit 3
+    // never reports `"ok": true`.
+    if let Some(expected) = expect {
+        if !expected.eq_ignore_ascii_case(&snapshot.state_hash) {
+            let message = format!(
+                "state_hash {} does not match expected {}",
+                snapshot.state_hash, expected
+            );
+            if json_output {
+                print_json(&json!({
+                    "ok": false,
+                    "exit_code": EXIT_DIVERGENCE,
+                    "file": scene_path.display().to_string(),
+                    "tick": snapshot.tick,
+                    "expected": expected,
+                    "actual": snapshot.state_hash.clone(),
+                    "state_hash": snapshot.state_hash,
+                    "error": message,
+                }));
+            }
+            return Err(CliError::divergence(message));
+        }
+    }
+
     if json_output {
-        print_json(&json!({
+        let mut value = json!({
             "ok": true,
             "file": scene_path.display().to_string(),
             "tick": snapshot.tick,
@@ -644,22 +705,13 @@ fn cmd_sim(
             "state_hash": snapshot.state_hash,
             "entities": snapshot.entities.len(),
             "seed": seed,
-            "elapsed_ms": (elapsed_ms * 1000.0).round() / 1000.0,
-        }));
-    } else {
-        println!("tick        {}", snapshot.tick);
-        println!("entities    {}", snapshot.entities.len());
-        println!("state_hash  {}", snapshot.state_hash);
-        println!("elapsed     {elapsed_ms:.3} ms");
-    }
-
-    if let Some(expected) = expect {
-        if !expected.eq_ignore_ascii_case(&snapshot.state_hash) {
-            return Err(CliError::divergence(format!(
-                "state_hash {} does not match expected {}",
-                snapshot.state_hash, expected
-            )));
+        });
+        // Wall-clock timing is opt-in so two identical `mp sim --json` runs
+        // produce byte-identical stdout.
+        if timings {
+            value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
         }
+        print_json(&value);
     }
     Ok(0)
 }
@@ -765,10 +817,12 @@ fn cmd_snap(
     // colour round-trips through sRGB encoding and may differ by one unit.
     let background = [rgba[0], rgba[1], rgba[2], rgba[3]];
     let stats = mp_tools::pixel_stats(&rgba, background);
+    // One snapshot per invocation: `snapshot()` canonicalises the whole world.
+    let snapshot = app.snapshot();
     if stats.non_background == 0 || stats.distinct_colours <= 1 {
         return Err(CliError::toolchain(format!(
             "rendered frame is blank ({width}x{height}, hash side: {} entities)",
-            app.snapshot().entities.len()
+            snapshot.entities.len()
         )));
     }
 
@@ -784,10 +838,10 @@ fn cmd_snap(
             "width": width,
             "height": height,
             "tick": app.tick(),
-            "entities": app.snapshot().entities.len(),
+            "entities": snapshot.entities.len(),
             "non_background_pixels": stats.non_background,
             "distinct_colours": stats.distinct_colours,
-            "state_hash": app.snapshot().state_hash,
+            "state_hash": snapshot.state_hash,
             "adapter": info.name,
             "backend": format!("{:?}", info.backend),
         });

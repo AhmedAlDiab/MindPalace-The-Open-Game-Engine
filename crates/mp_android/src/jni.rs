@@ -19,13 +19,39 @@ use jni::objects::{Global, JByteArray, JClass, JMethodID, JObject};
 use jni::signature::{JavaType, Primitive};
 use jni::sys::{jint, jobject};
 use jni::{Env, JValue, JavaVM, NativeMethod, native_method};
-use mp_platform::{MessageId, PlatformEvent};
+use mp_platform::{AudioFocus, MessageId, PlatformEvent};
 
 /// Maximum events buffered from JVM/SDK callback threads.
 pub const EVENT_QUEUE_CAPACITY: usize = 256;
 
 static EVENT_QUEUE: OnceLock<ArrayQueue<PlatformEvent>> = OnceLock::new();
 static DROPPED_EVENTS: AtomicU32 = AtomicU32::new(0);
+
+/// Non-droppable signals that arrive on the JNI ring. A full 256-slot queue
+/// may drop ordinary SDK results, but never these: each kind is latched in a
+/// dedicated bitmask (`AtomicU32`) and drained alongside the queue.
+///
+/// `Pause`, `Resume` and `TerminateWindow` are delivered by
+/// `android_activity`'s unbounded `poll_events` (see `android::run`) and never
+/// enter this bounded ring, so the lifecycle pump cannot lose them either.
+static CRITICAL_EVENTS: AtomicU32 = AtomicU32::new(0);
+const CRITICAL_BACK_PRESS: u32 = 1 << 0;
+const CRITICAL_FOCUS_LOSS: u32 = 1 << 1;
+const CRITICAL_FOCUS_LOSS_TRANSIENT: u32 = 1 << 2;
+const CRITICAL_FOCUS_LOSS_PERMANENT: u32 = 1 << 3;
+
+fn critical_bit(event: &PlatformEvent) -> Option<u32> {
+    match event {
+        PlatformEvent::BackPress => Some(CRITICAL_BACK_PRESS),
+        PlatformEvent::AudioFocus(AudioFocus::Loss) => Some(CRITICAL_FOCUS_LOSS),
+        PlatformEvent::AudioFocus(AudioFocus::LossTransient) => Some(CRITICAL_FOCUS_LOSS_TRANSIENT),
+        PlatformEvent::AudioFocus(AudioFocus::LossTransientCanDuck) => {
+            Some(CRITICAL_FOCUS_LOSS_TRANSIENT)
+        }
+        PlatformEvent::AudioFocus(AudioFocus::LossPermanent) => Some(CRITICAL_FOCUS_LOSS_PERMANENT),
+        _ => None,
+    }
+}
 
 fn event_queue() -> &'static ArrayQueue<PlatformEvent> {
     EVENT_QUEUE.get_or_init(|| ArrayQueue::new(EVENT_QUEUE_CAPACITY))
@@ -52,10 +78,14 @@ fn native_on_event<'local>(
 ) -> jni::errors::Result<()> {
     let bytes = env.convert_byte_array(&payload)?;
     let event = PlatformEvent::from_wire(event_type as u16, &bytes);
-    if event_queue().push(event).is_err() {
-        let dropped = DROPPED_EVENTS.fetch_add(1, Ordering::Relaxed) + 1;
-        if dropped == 1 || dropped % 64 == 0 {
-            log::warn!("[jni] event queue full; dropped {dropped} event(s)");
+    if let Err(event) = event_queue().push(event) {
+        if let Some(bit) = critical_bit(&event) {
+            CRITICAL_EVENTS.fetch_or(bit, Ordering::Release);
+        } else {
+            let dropped = DROPPED_EVENTS.fetch_add(1, Ordering::Relaxed) + 1;
+            if dropped == 1 || dropped % 64 == 0 {
+                log::warn!("[jni] event queue full; dropped {dropped} event(s)");
+            }
         }
     }
     Ok(())
@@ -126,6 +156,11 @@ fn install(env: &mut Env<'_>, state: &OnCreateState, vm: &JavaVM) -> jni::errors
 /// Request a permanent attachment for the current native thread. Safe to call
 /// once per `android_main` thread; later `attach_current_thread` calls are
 /// cheap because the thread stays attached.
+///
+/// The pinned `jni` 0.22.4 crate has no `attach_current_thread_permanently`
+/// method: its `attach_current_thread` already requests a permanent attachment
+/// (only a pre-existing scoped attachment takes precedence), so this remains
+/// the correct call.
 pub fn attach_game_thread() {
     let Some(bridge) = BRIDGE.read().unwrap().clone() else {
         return;
@@ -167,7 +202,36 @@ pub fn dispatch(id: MessageId, payload: &[u8]) {
     }
 }
 
-/// Drain one JVM-delivered event. Called on the game thread at tick start.
+/// Drain one JVM-delivered event. Critical signals latched while the queue was
+/// full are returned first so `Pause`/`BackPress`-class events are never lost.
 pub fn poll_event() -> Option<PlatformEvent> {
-    event_queue().pop()
+    if let Some(event) = event_queue().pop() {
+        return Some(event);
+    }
+    for (bit, event) in [
+        (CRITICAL_BACK_PRESS, PlatformEvent::BackPress),
+        (
+            CRITICAL_FOCUS_LOSS,
+            PlatformEvent::AudioFocus(AudioFocus::Loss),
+        ),
+        (
+            CRITICAL_FOCUS_LOSS_TRANSIENT,
+            PlatformEvent::AudioFocus(AudioFocus::LossTransient),
+        ),
+        (
+            CRITICAL_FOCUS_LOSS_PERMANENT,
+            PlatformEvent::AudioFocus(AudioFocus::LossPermanent),
+        ),
+    ] {
+        if CRITICAL_EVENTS.fetch_and(!bit, Ordering::AcqRel) & bit != 0 {
+            return Some(event);
+        }
+    }
+    None
+}
+
+/// Push a native-originated event into the same queue the JVM fills, so a
+/// command rejected locally still produces the reply its caller awaits.
+pub fn push_event(event: PlatformEvent) -> bool {
+    event_queue().push(event).is_ok()
 }

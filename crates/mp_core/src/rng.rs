@@ -66,10 +66,20 @@ impl DeterministicRng {
     }
 
     /// Uniform integer in `[low, high]`.
+    ///
+    /// The span is computed in `i64` so ranges such as
+    /// `i32::MIN..=i32::MAX` cannot overflow before the draw.
     pub fn next_range(&mut self, low: i32, high: i32) -> i32 {
-        assert!(low <= high);
-        let span = (high - low + 1) as u32;
-        low + self.next_below(span) as i32
+        assert!(low <= high, "low must be <= high");
+        let span = i64::from(high) - i64::from(low) + 1;
+        let offset = if span == (1i64 << 32) {
+            // Full i32 range: the high 32 bits of a 64-bit draw are uniform
+            // over `0..2^32` with no modulo bias.
+            self.next_u64() >> 32
+        } else {
+            u64::from(self.next_below(span as u32))
+        };
+        (i64::from(low) + offset as i64) as i32
     }
 }
 
@@ -119,5 +129,36 @@ mod tests {
         let saved = rng.state();
         let mut restored = DeterministicRng::from_state(saved);
         assert_eq!(rng.next_u64(), restored.next_u64());
+    }
+
+    #[test]
+    fn next_range_stays_within_bounds() {
+        let mut rng = DeterministicRng::new(9);
+        let mut seen = [false; 5];
+        for _ in 0..1_000 {
+            let value = rng.next_range(-2, 2);
+            assert!((-2..=2).contains(&value), "out of range: {value}");
+            seen[(value + 2) as usize] = true;
+        }
+        assert!(seen.iter().all(|hit| *hit), "not every value was drawn");
+    }
+
+    #[test]
+    fn next_range_handles_full_i32_span() {
+        let mut rng = DeterministicRng::new(11);
+        // `high - low + 1` overflows i32 here; the draw must not.
+        for _ in 0..1_000 {
+            let _ = rng.next_range(i32::MIN, i32::MAX);
+        }
+        let low_half = rng.next_range(i32::MIN, 0);
+        assert!(low_half <= 0);
+        let high_half = rng.next_range(0, i32::MAX);
+        assert!(high_half >= 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "low must be <= high")]
+    fn next_range_rejects_inverted_bounds() {
+        DeterministicRng::new(3).next_range(5, 4);
     }
 }

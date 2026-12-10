@@ -46,6 +46,7 @@ public final class MainActivity extends GameActivity {
 
     @Override
     public void onBackPressed() {
+        // API 27-32 fallback for OnBackInvokedCallback (API 33+ registers it).
         // Report the press to Rust; the game decides whether to handle it or
         // the player host moves the task to the background.
         if (engineShim != null) {
