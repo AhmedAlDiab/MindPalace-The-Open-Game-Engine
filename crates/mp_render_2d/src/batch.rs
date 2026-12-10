@@ -75,6 +75,12 @@ impl QuadBatch {
         &mut self.instances
     }
 
+    /// Mutable access to the backing vector (text emission appends to it).
+    pub fn instances_vec_mut(&mut self) -> &mut Vec<QuadInstance> {
+        self.dirty = true;
+        &mut self.instances
+    }
+
     /// Stable sort by `(z_layer, atlas_id, mode)` using reusable scratch.
     pub fn sort(&mut self) {
         stable_sort(&mut self.instances, &mut self.scratch);

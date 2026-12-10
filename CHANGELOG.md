@@ -107,6 +107,60 @@ template/feature parity (on top of M5 scaffolding, storage and UI layout).
   `mp new` probe all `RESULT: PASS` including `storage probe ok`, back-press
   survival and the `4/4` `0x4000` + `< 5,000,000 B` gates.
 
+### Added (M7)
+
+Visual polish, styled UI, auto-wired effects, production audio and agent
+token-efficiency foundations (engine only; no example game).
+
+- **Single-import prelude** (`mp_runtime::prelude`): one
+  `use mp_runtime::prelude::*;` for math, ECS, runtime, UI, audio, storage
+  and platform types; `--template rust` scaffolds use it from the start.
+- **SDF visual extensions**: ring and circular-arc shapes plus same-pass
+  soft drop shadows (`QuadInstance::ring/arc/sdf_shadowed`) inside the
+  existing 160-byte instance layout — legacy quads are pixel-identical.
+  `ShapeSdf` gained omit-when-default `shadow_feather`/`shadow_offset`/
+  `shadow_strength` fields.
+- **MSDF text layout** (`layout_text_opts_into`): word wrap with a
+  character-break fallback for over-long words, `...` ellipsis truncation
+  and shrink-to-fit auto-sizing, returning compact metrics.
+- **Styled UI renderer**: `UiTheme` (dark/light + sparse JSON overrides)
+  with zero-allocation Base/Scroll/Overlay emission for buttons, toggles,
+  sliders, scroll containers and text; stacked modals (depth 6), a
+  non-blocking toast queue, and a tutorial spotlight cutout. Identical
+  rendering on Android, desktop preview and headless `mp snap`.
+- **Text-first UI diagnostics**: `mp snap --json` (CLI and compiled-game
+  runner) reports per-widget rects with `truncated` / `overflowed` /
+  `out_of_bounds` flags and warnings when the scene declares a `ui` tree.
+- **Auto-wired effects**: scene `tweens`, `particle_emitters`,
+  `transitions` and new `flipbooks` definitions are stepped in the 60 Hz
+  tick and emitted from `GameApp::quads_into` (empty = inert, hashes
+  unchanged).
+- **Audio buses, pitch and WAV**: `AudioBus::{Sfx, Music}` with ramped
+  gain/mute (stored gain survives muting; `PlayMusic` routes to Music),
+  per-voice pitch variation, and a dependency-free PCM16/float32 WAV
+  decoder (`ClipBank::add_wav`).
+
+### Verified (2026-12-10, M7)
+
+- `cargo fmt --all -- --check`, clippy `-D warnings` and
+  `cargo test --workspace` (**267 passed, 0 failed**) clean.
+- 6/6 release zero-allocation suites at 0 heap bytes; determinism hashes
+  `1781c3e031c5840f` (m2_arcade) and `04f1d8d81584f121` (fresh 2d-arcade
+  and m7rust templates) unchanged; Android `cargo tree` clean on
+  `m2_arcade` and `mp_player`.
+- Base release APKs (arm64-v8a, `< 5,000,000 B`, `4/4` `0x4000` +
+  zipalign PASS, feature-gating `-Expect none` PASS): `m2_arcade`
+  **4,363,318 B**, `m4_hybrid_3d` **4,010,534 B**, fresh data template
+  **4,293,602 B**, fresh rust template **4,292,943 B**.
+- On-device gates on the auto-booted AVD (`-NoInput -TestBack
+  -StorageProbe`): all four APKs `RESULT: PASS` including
+  `PASS: storage probe ok`. The USB phone's panel captured black for
+  every app (including Settings) during this session, and the headless
+  AVD never grants window focus, so the focus-gated swipe assert was
+  skipped via `-NoInput`; a pre-M7 bisect build (`a92408a`) reproduced
+  the identical frozen-frame behaviour, confirming it is pre-existing
+  environment behaviour, not an M7 regression.
+
 ## [0.1.0] - 2026-12-08
 
 Initial public release. MindPalace M0–M4 engine, reference examples and

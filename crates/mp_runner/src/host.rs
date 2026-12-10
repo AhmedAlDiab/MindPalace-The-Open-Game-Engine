@@ -235,17 +235,39 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let mut quads = Vec::with_capacity(4096);
     app.quads_into(&mut quads);
     let linear = app.clear_color_linear();
+    let viewport = Some(fit_viewport(
+        width,
+        height,
+        canvas.0 as f32 / canvas.1 as f32,
+    ));
     renderer.render(
         Color::new(linear[0], linear[1], linear[2], linear[3]),
         &quads,
         canvas,
         app.camera_view(),
-        Some(fit_viewport(
-            width,
-            height,
-            canvas.0 as f32 / canvas.1 as f32,
-        )),
+        viewport,
     );
+    // Styled UI passes (parity with `mp snap` in the CLI).
+    let mut ui_diag = None;
+    if let Some((mut tree, theme, font)) = mp_runtime::ui::styled_ui_for(&app) {
+        mp_runtime::ui::prepare_ui(&mut tree, &app, canvas);
+        ui_diag = Some(mp_runtime::ui::ui_diagnostics_for(
+            &tree,
+            &theme,
+            font,
+            [canvas.0 as f32, canvas.1 as f32],
+        ));
+        mp_runtime::ui::render_headless_ui(
+            &mut renderer,
+            &tree,
+            &theme,
+            font,
+            canvas,
+            app.camera_view(),
+            viewport,
+            app.safe_area(),
+        );
+    }
     let rgba = renderer
         .read_rgba()
         .map_err(|error| RunnerError::toolchain(error.to_string()))?;
@@ -259,7 +281,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let snapshot = app.snapshot();
     if args.flag("--json") {
         let info = renderer.adapter_info();
-        print_json(&json!({
+        let mut value = json!({
             "ok": true,
             "scene": scene_path.display().to_string(),
             "out": out,
@@ -272,7 +294,11 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             "state_hash": snapshot.state_hash,
             "adapter": info.name,
             "backend": format!("{:?}", info.backend),
-        }));
+        });
+        if let Some(diag) = &ui_diag {
+            value["ui"] = serde_json::to_value(diag).expect("ui diagnostics serialise");
+        }
+        print_json(&value);
     } else {
         println!(
             "wrote {out} ({width}x{height}, {} shaped pixels, {} colours)",

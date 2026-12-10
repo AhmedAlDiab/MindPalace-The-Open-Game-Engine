@@ -1,11 +1,13 @@
 //! The runtime HUD tree: layout, hit testing and widget routing.
 
 use mp_platform::SafeAreaInsets;
+use mp_render_2d::ScissorRect;
 use mp_schema::UiDoc;
 use mp_ui::{LayoutEngine, UILayout, UINode, UIRect};
 
 use super::build::build;
 use super::hit::{HitMap, HitTarget};
+use super::overlays::{Spotlight, ToastQueue};
 use super::set::WidgetSet;
 use super::widgets::{WidgetEventSink, WidgetKind};
 use crate::TouchEvent;
@@ -17,6 +19,8 @@ pub struct UiTree {
     layout: UILayout,
     widgets: WidgetSet,
     hit: HitMap,
+    toasts: ToastQueue,
+    spotlight: Spotlight,
 }
 
 impl UiTree {
@@ -29,6 +33,8 @@ impl UiTree {
             layout: UILayout::default(),
             widgets: WidgetSet::new(),
             hit: HitMap::new(),
+            toasts: ToastQueue::new(),
+            spotlight: Spotlight::new(),
         }
     }
 
@@ -40,6 +46,8 @@ impl UiTree {
             layout: UILayout::default(),
             widgets: WidgetSet::new(),
             hit: HitMap::new(),
+            toasts: ToastQueue::new(),
+            spotlight: Spotlight::new(),
         }
     }
 
@@ -104,52 +112,54 @@ impl UiTree {
         self.rebuild_hit();
     }
 
-    /// Rebuild hit targets from the current layout.
+    /// Rebuild hit targets from the current layout. Widgets inside a
+    /// `ScrollContainer` get offset-applied rects and the container rect as
+    /// their clip — the same transform the renderer applies — so drags and
+    /// inertia stay touch-accurate without a viewport resize.
     pub fn rebuild_hit(&mut self) {
         self.hit.clear();
-        for widget in 0..self.widgets.len() as u16 {
-            let Some(slot) = self.widgets.slot(widget) else {
-                continue;
-            };
-            let Some(rect) = self.layout.get(slot.node as usize) else {
-                continue;
-            };
-            let layer = u8::from(slot.kind == WidgetKind::Modal);
-            self.hit.push(HitTarget {
-                widget,
-                node: slot.node,
-                rect,
-                clip: None,
-                layer,
-            });
-        }
+        let mut index = 0usize;
+        walk_hit(
+            &self.root,
+            &self.layout,
+            &mut self.widgets,
+            &mut self.hit,
+            &mut index,
+            None,
+        );
     }
 
     /// Route one touch sample. Returns `true` when a widget consumed it.
     ///
-    /// While a modal is open, touches outside it are eaten so the scene behind
-    /// cannot react.
+    /// Spotlight first (outside the target is eaten, inside passes through),
+    /// then modal stack (only the top modal's subtree is hittable; anything
+    /// else is eaten so the scene behind cannot react).
     pub fn apply_touch(&mut self, event: TouchEvent, sink: &mut WidgetEventSink) -> bool {
         let point = [event.x, event.y];
-        if let Some(modal) = self.widgets.modal() {
-            let inside = self
-                .widgets
-                .slot(modal)
-                .and_then(|slot| self.layout.get(slot.node as usize))
-                .map(|rect| rect.contains(point))
-                .unwrap_or(false);
-            if !inside {
-                return true;
-            }
+        if let Some(target) = self.spotlight.target()
+            && !target.contains(point)
+        {
+            return true;
         }
         let Some(widget) = self.hit.hit(point) else {
-            return false;
+            return self.widgets.modal().is_some();
         };
         let Some(node) = self.widgets.slot(widget).map(|slot| slot.node) else {
             return false;
         };
+        if let Some(entry) = self.widgets.modal_entry()
+            && !(entry.node_start..entry.node_end).contains(&node)
+        {
+            return true;
+        }
         let rect = self.layout.get(node as usize).unwrap_or_default();
-        self.widgets.touch(widget, point, rect, event.phase, sink)
+        let handled = self.widgets.touch(widget, point, rect, event.phase, sink);
+        // A drag may have moved a scroll offset: refresh hit rects/clips now
+        // so the next sample lands on the scrolled child, not the stale one.
+        if self.widgets.take_scroll_dirty() {
+            self.rebuild_hit();
+        }
+        handled
     }
 
     /// Close the open modal. Returns `true` when the back press was consumed.
@@ -162,9 +172,34 @@ impl UiTree {
         self.widgets.modal().is_some()
     }
 
-    /// Advance scroll inertia.
+    /// Advance scroll inertia. Applies the same dirty-rebuild as touches.
     pub fn step_scroll(&mut self, dt: f32) {
         self.widgets.step_scroll(dt);
+        if self.widgets.take_scroll_dirty() {
+            self.rebuild_hit();
+        }
+    }
+
+    /// One frame of overlay time: scroll inertia + toast expiry.
+    pub fn step(&mut self, dt: f32) {
+        self.step_scroll(dt);
+        self.toasts.update(dt);
+    }
+
+    pub fn toasts(&self) -> &ToastQueue {
+        &self.toasts
+    }
+
+    pub fn toasts_mut(&mut self) -> &mut ToastQueue {
+        &mut self.toasts
+    }
+
+    pub fn spotlight(&self) -> &Spotlight {
+        &self.spotlight
+    }
+
+    pub fn spotlight_mut(&mut self) -> &mut Spotlight {
+        &mut self.spotlight
     }
 
     /// Current scroll offset of a widget, found by its node index.
@@ -182,90 +217,64 @@ impl Default for UiTree {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{TouchPhase, WidgetEvent};
-    use mp_ui::UIStyle;
+/// Canvas-space scissor for a scroll container rect (hit-testing happens in
+/// canvas coordinates; the GPU pass maps through its viewport separately).
+fn canvas_scissor(rect: UIRect) -> ScissorRect {
+    ScissorRect::new(
+        rect.x.max(0.0) as u32,
+        rect.y.max(0.0) as u32,
+        rect.width.max(0.0) as u32,
+        rect.height.max(0.0) as u32,
+    )
+}
 
-    fn doc(json: &str) -> UiDoc {
-        serde_json::from_str(json).unwrap()
-    }
-
-    fn touch(x: f32, y: f32, phase: TouchPhase) -> TouchEvent {
-        TouchEvent {
-            pointer_id: 0,
-            x,
-            y,
-            phase,
+/// Pre-order walk building hit targets with scroll offsets/clips applied.
+/// `scroll` carries the enclosing container's (effective rect, offset).
+fn walk_hit(
+    node: &UINode,
+    layout: &UILayout,
+    widgets: &mut WidgetSet,
+    hit: &mut HitMap,
+    index: &mut usize,
+    scroll: Option<(UIRect, f32)>,
+) {
+    let node_index = *index;
+    *index += 1;
+    let raw = layout.get(node_index).unwrap_or_default();
+    let rect = match scroll {
+        Some((_, offset)) => UIRect {
+            y: raw.y - offset,
+            ..raw
+        },
+        None => raw,
+    };
+    let widget = widgets.widget_for_node(node_index as u16);
+    let kind = widget.and_then(|w| widgets.slot(w)).map(|slot| slot.kind);
+    let mut child_scroll = scroll;
+    if let Some(widget) = widget {
+        let slot = widgets.slot(widget);
+        let layer = u8::from(kind == Some(WidgetKind::Modal));
+        hit.push(HitTarget {
+            widget,
+            node: node_index as u16,
+            rect,
+            clip: scroll.map(|(container, _)| canvas_scissor(container)),
+            layer,
+        });
+        if kind == Some(WidgetKind::ScrollContainer) {
+            let offset = slot.map_or(0.0, |slot| slot.scroll.offset);
+            child_scroll = Some((rect, offset));
         }
     }
-
-    #[test]
-    fn update_fills_the_cached_layout() {
-        let mut tree = UiTree::new(UINode::with_children(
-            UIStyle::row().with_padding([10.0, 20.0, 10.0, 20.0]),
-            vec![UINode::leaf(30.0, 30.0)],
-        ));
-        tree.update([200.0, 100.0], SafeAreaInsets::ZERO);
-        assert_eq!(tree.layout().len(), 2);
-        assert_eq!(tree.rect(1).map(|rect| rect.x), Some(10.0));
+    for child in &node.children {
+        walk_hit(child, layout, widgets, hit, index, child_scroll);
     }
-
-    #[test]
-    fn set_root_changes_the_result() {
-        let mut tree = UiTree::empty();
-        tree.set_root(UINode::leaf(20.0, 20.0));
-        tree.update([50.0, 50.0], SafeAreaInsets::ZERO);
-        assert_eq!(tree.layout().len(), 1);
-        tree.set_root(UINode::with_children(
-            UIStyle::column(),
-            vec![UINode::leaf(10.0, 10.0)],
-        ));
-        tree.update([50.0, 50.0], SafeAreaInsets::ZERO);
-        assert_eq!(tree.layout().len(), 2);
-    }
-
-    #[test]
-    fn a_button_tap_emits_one_click() {
-        let mut tree = UiTree::from_doc(&doc(r#"{"root":{"type":"stack","width":200,"height":200,
-                "children":[{"type":"button","label":"Play","width":100,"height":100}]}}"#));
-        tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
-        assert_eq!(tree.widgets().len(), 1);
-        let mut sink = WidgetEventSink::new();
-        assert!(tree.apply_touch(touch(50.0, 50.0, TouchPhase::Down), &mut sink));
-        assert!(tree.apply_touch(touch(50.0, 50.0, TouchPhase::Up), &mut sink));
-        assert!(matches!(sink.get(0), Some(WidgetEvent::Click { .. })));
-    }
-
-    #[test]
-    fn taps_outside_widgets_are_not_consumed() {
-        let mut tree = UiTree::from_doc(&doc(r#"{"root":{"type":"stack","width":200,"height":200,
-                "children":[{"type":"button","label":"Play","width":100,"height":100}]}}"#));
-        tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
-        let mut sink = WidgetEventSink::new();
-        assert!(!tree.apply_touch(touch(150.0, 150.0, TouchPhase::Down), &mut sink));
-    }
-
-    #[test]
-    fn modal_blocks_the_scene_and_back_closes_it() {
-        let mut tree = UiTree::from_doc(&doc(r#"{"root":{"type":"stack","children":[
-                {"type":"button","label":"Play","width":200,"height":100},
-                {"type":"modal","open":true,"children":[
-                    {"type":"button","label":"Close","width":400,"height":400}
-                ]}
-            ]}}"#));
-        tree.update([400.0, 400.0], SafeAreaInsets::ZERO);
-        assert!(tree.has_open_modal());
-        let mut sink = WidgetEventSink::new();
-        assert!(tree.apply_touch(touch(10.0, 10.0, TouchPhase::Down), &mut sink));
-        assert!(sink.is_empty());
-        assert!(tree.handle_back(&mut sink));
-        assert!(!tree.has_open_modal());
-        assert!(matches!(
-            sink.get(0),
-            Some(WidgetEvent::ModalDismissed { .. })
-        ));
-        assert!(!tree.handle_back(&mut sink));
+    if kind == Some(WidgetKind::Modal) {
+        // Subtree range complete: record the exclusive end on the stack top.
+        widgets.modal_stack_mut().set_top_end(*index as u16);
     }
 }
+
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod tests;

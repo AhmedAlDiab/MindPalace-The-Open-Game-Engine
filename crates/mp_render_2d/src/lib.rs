@@ -17,12 +17,16 @@ pub mod atlas;
 pub mod batch;
 pub mod error;
 pub mod font;
+mod font_emit;
+pub mod font_layout;
 pub mod headless;
+mod headless_layered;
 pub mod pipeline;
 pub mod pipeline_trait;
 pub mod quad;
 pub mod renderer;
 pub mod scissor;
+mod sdf_ext;
 pub mod shader;
 pub mod ui;
 
@@ -30,6 +34,8 @@ pub use atlas::{Atlas, Texture2D, frame_uv, nine_slice_insets};
 pub use batch::{DrawRange, QuadBatch};
 pub use error::AssetError;
 pub use font::{Font, glyph_for, glyph_uv, layout_text, layout_text_into, measure_text};
+pub use font_emit::layout_text_opts_into;
+pub use font_layout::{TextLayoutMetrics, TextLayoutOptions};
 pub use headless::HeadlessRenderer;
 pub use pipeline::{
     CameraView, DEFAULT_SHADER, QuadPipeline, ViewportRect, ViewportUniform, fit_viewport,
@@ -38,7 +44,8 @@ pub use pipeline::{
 pub use pipeline_trait::RenderPipeline2D;
 pub use quad::{
     QUAD_FLAG_MSDF_TEXT, QUAD_FLAG_SDF, QUAD_FLAG_SPRITE, QUAD_MODE_MSDF, QUAD_MODE_NINE_SLICE,
-    QUAD_MODE_SDF, QUAD_MODE_SPRITE, QuadInstance,
+    QUAD_MODE_SDF, QUAD_MODE_SPRITE, QUAD_SDF_SHAPE_ARC, QUAD_SDF_SHAPE_BOX, QUAD_SDF_SHAPE_RING,
+    QuadInstance,
 };
 pub use renderer::{Renderer2D, batch_from_slice};
 pub use scissor::ScissorRect;

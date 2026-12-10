@@ -59,6 +59,37 @@ stays parseable, and Gradle is always invoked with `--no-daemon` (on Windows
 the daemon otherwise inherits the caller's stdout/stderr handles and the
 pipe never closes).
 
+### `mp snap` UI diagnostics (text-first)
+
+When the scene declares an authored `ui` tree, `mp snap --json` additionally
+renders the styled-UI layers into the PNG and includes a compact `ui` block:
+
+- `ui.widgets[]` — one row per widget: `widget` id, `kind`, laid-out `rect`
+  (`[x, y, width, height]`, scroll offset applied), and the boolean flags
+  `truncated` (label ellipsized or height-capped), `overflowed` (label still
+  wider than its box at minimum scale) and `out_of_bounds` (rect outside the
+  canvas).
+- `ui.warnings[]` — human-readable strings for the same problems (capped).
+
+Agents can therefore detect clipped labels and off-screen widgets from one
+cheap text call instead of inspecting screenshots. Scenes without `ui` omit
+the key entirely, so existing consumers are unaffected.
+
+Example (abridged):
+
+```json
+{
+  "ok": true,
+  "ui": {
+    "widgets": [
+      { "widget": 0, "kind": "button", "rect": [24, 92, 220, 72],
+        "truncated": true, "overflowed": true, "out_of_bounds": false }
+    ],
+    "warnings": ["widget 0 (button) label truncated"]
+  }
+}
+```
+
 ## Exit codes
 
 | Code | Meaning |

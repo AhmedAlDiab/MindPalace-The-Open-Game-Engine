@@ -189,6 +189,9 @@ fn starter_scene(name: &str) -> Scene {
                 fill: [0.16, 0.42, 0.86, 1.0],
                 border: [0.93, 0.95, 1.0, 1.0],
                 border_width: 6.0,
+                shadow_feather: 0.0,
+                shadow_offset: [0.0, 0.0],
+                shadow_strength: 0.0,
             }),
             ..Components::default()
         },
@@ -211,6 +214,9 @@ fn starter_scene(name: &str) -> Scene {
                 fill: [0.99, 0.74, 0.23, 1.0],
                 border: [1.0, 1.0, 1.0, 1.0],
                 border_width: 0.0,
+                shadow_feather: 0.0,
+                shadow_offset: [0.0, 0.0],
+                shadow_strength: 0.0,
             }),
             ..Components::default()
         },
@@ -233,6 +239,9 @@ fn starter_scene(name: &str) -> Scene {
                 fill: [0.98, 0.35, 0.42, 1.0],
                 border: [1.0, 1.0, 1.0, 1.0],
                 border_width: 0.0,
+                shadow_feather: 0.0,
+                shadow_offset: [0.0, 0.0],
+                shadow_strength: 0.0,
             }),
             ..Components::default()
         },
@@ -261,6 +270,7 @@ fn starter_scene(name: &str) -> Scene {
         tweens: Vec::new(),
         transitions: Vec::new(),
         particle_emitters: Vec::new(),
+        flipbooks: Vec::new(),
         canvas: Canvas {
             width: 1080,
             height: 2400,

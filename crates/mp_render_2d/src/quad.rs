@@ -27,6 +27,14 @@ pub const QUAD_MODE_NINE_SLICE: u32 = 2;
 /// Instance mode: MSDF text.
 pub const QUAD_MODE_MSDF: u32 = 3;
 
+/// SDF sub-shape selectors carried in `flags[2]` for mode [`QUAD_MODE_SDF`].
+/// `0` rounded box (legacy), `1` ring, `2` arc. Legacy ctors write `0`.
+pub const QUAD_SDF_SHAPE_BOX: u32 = 0;
+/// Ring (annulus) SDF shape; inner radius rides in `uv_min_max.z`.
+pub const QUAD_SDF_SHAPE_RING: u32 = 1;
+/// Circular-arc SDF shape; start rides in `uv_min_max.w`, sweep in `params.y`.
+pub const QUAD_SDF_SHAPE_ARC: u32 = 2;
+
 /// Backwards-compatible alias used by the M1 scene path.
 pub const QUAD_FLAG_SDF: u32 = QUAD_MODE_SDF;
 /// Backwards-compatible alias.

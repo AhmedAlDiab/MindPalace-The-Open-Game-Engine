@@ -1,0 +1,283 @@
+//! Auto-wired scene effects: tweens, particle emitters, transitions and
+//! flipbooks stepped inside the deterministic 60 Hz tick.
+//!
+//! [`FxState`] is built once from the scene's declarative definitions
+//! (cold allocation) and then stepped/emitted allocation-free, so wrapping
+//! it into `GameApp` costs nothing per frame. Scenes without effect
+//! definitions keep an idle state and therefore identical hashes.
+
+use std::collections::BTreeMap;
+
+use mp_core::Easing;
+use mp_ecs::MpWorld;
+use mp_render_2d::{QUAD_MODE_SDF, QuadInstance};
+use mp_schema::{EasingName, EmitterDef, Scene, Transform, TransitionKindName, TweenPropertyName};
+
+use crate::flipbook::FlipbookPool;
+use crate::particles::{EmitterSpec, ParticlePool};
+use crate::transition::{SceneTransition, TransitionKind, TransitionState};
+use crate::tween::{MAX_TWEENS, TweenPool, TweenProperty, TweenWrite};
+use crate::{AtlasAsset, StableId};
+
+#[derive(Clone, Debug)]
+struct EmitterState {
+    spec: EmitterSpec,
+    entity: StableId,
+    acc: f32,
+    burst: u16,
+}
+
+/// All declarative scene effects for one loaded scene.
+pub struct FxState {
+    tweens: TweenPool,
+    tween_writes: [TweenWrite; MAX_TWEENS],
+    particles: ParticlePool,
+    emitters: Vec<EmitterState>,
+    transition: SceneTransition,
+    flipbooks: FlipbookPool,
+}
+
+impl FxState {
+    pub fn from_scene(scene: &Scene, seed: u64) -> Self {
+        let mut tweens = TweenPool::new();
+        for def in &scene.tweens {
+            tweens.tween(
+                StableId(def.entity),
+                map_property(def.property),
+                def.from,
+                def.to,
+                def.seconds,
+                map_easing(def.easing),
+            );
+        }
+        let emitters = scene
+            .particle_emitters
+            .iter()
+            .map(|def| EmitterState {
+                spec: spec_from_def(def),
+                entity: StableId(def.entity),
+                acc: 0.0,
+                burst: def.burst,
+            })
+            .collect();
+        let (transition, flipbooks) = (
+            match scene.transitions.first() {
+                Some(def) => {
+                    let mut transition = SceneTransition::new(
+                        map_transition(def.kind),
+                        def.out_seconds,
+                        def.in_seconds,
+                    );
+                    transition.begin();
+                    transition
+                }
+                None => SceneTransition::default(),
+            },
+            FlipbookPool::from_defs(&scene.flipbooks),
+        );
+        Self {
+            tweens,
+            tween_writes: [TweenWrite {
+                id: StableId(0),
+                property: TweenProperty::Position,
+                value: [0.0; 4],
+            }; MAX_TWEENS],
+            particles: ParticlePool::new(seed),
+            emitters,
+            transition,
+            flipbooks,
+        }
+    }
+
+    /// Advance every effect by one fixed step (`dt` seconds).
+    pub fn step(&mut self, world: &mut MpWorld, dt: f32) {
+        self.tweens.update(dt);
+        self.tweens.apply_into(world, &mut self.tween_writes);
+        for emitter in &mut self.emitters {
+            let Some(origin) = entity_position(world, emitter.entity) else {
+                continue;
+            };
+            if emitter.burst > 0 {
+                let burst = emitter.burst;
+                emitter.burst = 0;
+                self.particles.emit(&emitter.spec, origin, burst);
+            }
+            if emitter.spec.rate > 0.0 {
+                emitter.acc += emitter.spec.rate * dt.max(0.0);
+                let whole = emitter.acc.floor();
+                if whole >= 1.0 {
+                    emitter.acc -= whole;
+                    self.particles.emit(
+                        &emitter.spec,
+                        origin,
+                        whole.min(f32::from(u16::MAX)) as u16,
+                    );
+                }
+            }
+        }
+        self.particles.update(dt);
+        self.transition.update(dt);
+        self.flipbooks.update(dt);
+    }
+
+    /// Append particle, flipbook and transition-cover quads to `out`.
+    pub fn emit_quads_into(
+        &self,
+        world: &MpWorld,
+        atlases: &BTreeMap<String, AtlasAsset>,
+        canvas: [f32; 2],
+        out: &mut Vec<QuadInstance>,
+    ) {
+        self.particles.emit_into(out);
+        self.flipbooks.emit_into(world, atlases, out);
+        if self.transition.state() != TransitionState::Idle {
+            let is_fade = self.transition.kind() == TransitionKind::Fade;
+            let alpha = if is_fade {
+                self.transition.alpha()
+            } else {
+                1.0
+            };
+            let amount = canvas[0].max(canvas[1]);
+            let offset = self.transition.offset(canvas, amount);
+            let center = [canvas[0] * 0.5 + offset[0], canvas[1] * 0.5 + offset[1]];
+            let mut quad = QuadInstance::sdf(
+                center,
+                [canvas[0] * 0.5, canvas[1] * 0.5],
+                0.0,
+                0.0,
+                [0.0, 0.0, 0.0, alpha],
+                [0.0, 0.0, 0.0, alpha],
+                0.0,
+            );
+            quad.flags[0] = QUAD_MODE_SDF;
+            quad.params[2] = 500.0;
+            out.push(quad);
+        }
+    }
+}
+
+fn entity_position(world: &MpWorld, id: StableId) -> Option<[f32; 2]> {
+    let entity = world.entity(id)?;
+    let transform = world.world().get::<&Transform>(entity).ok()?;
+    Some([transform.x, transform.y])
+}
+
+fn spec_from_def(def: &EmitterDef) -> EmitterSpec {
+    EmitterSpec {
+        lifetime: def.lifetime,
+        speed: def.speed,
+        gravity: def.gravity,
+        start_size: def.start_size,
+        end_size: def.end_size,
+        start_color: def.start_color,
+        end_color: def.end_color,
+        rate: def.rate,
+    }
+}
+
+fn map_property(name: TweenPropertyName) -> TweenProperty {
+    match name {
+        TweenPropertyName::Position => TweenProperty::Position,
+        TweenPropertyName::Scale => TweenProperty::Scale,
+        TweenPropertyName::Rotation => TweenProperty::Rotation,
+        TweenPropertyName::Color => TweenProperty::Color,
+        TweenPropertyName::Alpha => TweenProperty::Alpha,
+    }
+}
+
+fn map_easing(name: EasingName) -> Easing {
+    match name {
+        EasingName::Linear => Easing::Linear,
+        EasingName::EaseInQuad => Easing::EaseInQuad,
+        EasingName::EaseOutQuad => Easing::EaseOutQuad,
+        EasingName::EaseInOutQuad => Easing::EaseInOutQuad,
+        EasingName::EaseOutCubic => Easing::EaseOutCubic,
+        EasingName::EaseOutBack => Easing::EaseOutBack,
+    }
+}
+
+fn map_transition(name: TransitionKindName) -> TransitionKind {
+    match name {
+        TransitionKindName::Fade => TransitionKind::Fade,
+        TransitionKindName::SlideLeft => TransitionKind::SlideLeft,
+        TransitionKindName::SlideRight => TransitionKind::SlideRight,
+        TransitionKindName::SlideUp => TransitionKind::SlideUp,
+        TransitionKindName::SlideDown => TransitionKind::SlideDown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mp_schema::{Canvas, Components, EasingName, EntityDef, TweenDef, TweenPropertyName};
+
+    fn scene_with_tween() -> Scene {
+        Scene {
+            version: 1,
+            name: "fx".into(),
+            demo_motion: false,
+            canvas: Canvas {
+                width: 200,
+                height: 200,
+                background: [0.0; 4],
+            },
+            root_entities: vec![EntityDef {
+                id: Some(1),
+                name: Some("mover".into()),
+                components: Components {
+                    transform: Some(Transform {
+                        x: 10.0,
+                        y: 20.0,
+                        ..Transform::default()
+                    }),
+                    ..Components::default()
+                },
+            }],
+            ui: None,
+            tweens: vec![TweenDef {
+                entity: 1,
+                property: TweenPropertyName::Position,
+                from: [10.0, 20.0, 0.0, 0.0],
+                to: [110.0, 20.0, 0.0, 0.0],
+                seconds: 1.0,
+                easing: EasingName::Linear,
+            }],
+            transitions: Vec::new(),
+            particle_emitters: Vec::new(),
+            flipbooks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn authored_tween_moves_entity_over_ticks() {
+        let mut world = MpWorld::new();
+        let entity = world.spawn_with_id(StableId(1)).unwrap();
+        world
+            .world_mut()
+            .insert_one(
+                entity,
+                Transform {
+                    x: 10.0,
+                    y: 20.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let mut fx = FxState::from_scene(&scene_with_tween(), 42);
+        fx.step(&mut world, 0.5);
+        let transform = world.world().get::<&Transform>(entity).unwrap();
+        assert_eq!((transform.x, transform.y), (60.0, 20.0));
+    }
+
+    #[test]
+    fn empty_scene_fx_is_inert() {
+        let mut scene = scene_with_tween();
+        scene.tweens.clear();
+        let mut fx = FxState::from_scene(&scene, 42);
+        let mut world = MpWorld::new();
+        fx.step(&mut world, 1.0);
+        let mut out = Vec::new();
+        fx.emit_quads_into(&world, &BTreeMap::new(), [200.0, 200.0], &mut out);
+        assert!(out.is_empty());
+    }
+}

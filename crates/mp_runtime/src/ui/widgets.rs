@@ -9,6 +9,53 @@ use mp_ui::UIRect;
 pub const MAX_WIDGETS: usize = 64;
 /// Maximum events buffered per frame.
 pub const MAX_WIDGET_EVENTS: usize = 64;
+/// Maximum label bytes kept per widget/text (build-time truncation).
+pub const MAX_LABEL_BYTES: usize = 48;
+/// Maximum text nodes remembered for rendering.
+pub const MAX_TEXTS: usize = 32;
+
+/// Fixed-capacity label stored at build time (never allocates per frame).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LabelBuf {
+    bytes: [u8; MAX_LABEL_BYTES],
+    len: u8,
+}
+
+impl Default for LabelBuf {
+    fn default() -> Self {
+        Self {
+            bytes: [0; MAX_LABEL_BYTES],
+            len: 0,
+        }
+    }
+}
+
+impl LabelBuf {
+    /// Store `text`, truncating at a UTF-8 char boundary.
+    pub fn set(&mut self, text: &str) {
+        let mut end = text.len().min(MAX_LABEL_BYTES);
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        self.bytes[..end].copy_from_slice(&text.as_bytes()[..end]);
+        self.len = end as u8;
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+/// One remembered `Text` node (render-only; not hittable).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextSlot {
+    pub node: u16,
+    pub text: LabelBuf,
+}
 
 /// Behaviour of a widget slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

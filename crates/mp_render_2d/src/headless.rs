@@ -15,13 +15,13 @@ use crate::renderer::Renderer2D;
 
 /// Offscreen target plus a [`Renderer2D`].
 pub struct HeadlessRenderer {
-    gpu: GpuContext,
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
-    renderer: Renderer2D,
-    batch: QuadBatch,
-    width: u32,
-    height: u32,
+    pub(crate) gpu: GpuContext,
+    pub(crate) texture: wgpu::Texture,
+    pub(crate) view: wgpu::TextureView,
+    pub(crate) renderer: Renderer2D,
+    pub(crate) batch: QuadBatch,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
 }
 
 impl HeadlessRenderer {
@@ -101,55 +101,7 @@ impl HeadlessRenderer {
         camera: CameraView,
         viewport: Option<ViewportRect>,
     ) {
-        self.batch.clear();
-        self.batch.extend(instances.iter().copied());
-
-        let mut encoder = self
-            .gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("mp-headless-encoder"),
-            });
-
-        {
-            let _clear_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("mp-headless-clear"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: f64::from(clear.r),
-                            g: f64::from(clear.g),
-                            b: f64::from(clear.b),
-                            a: f64::from(clear.a),
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-        }
-
-        self.renderer.render(
-            &self.gpu.device,
-            &self.gpu.queue,
-            &mut encoder,
-            &self.view,
-            canvas,
-            camera,
-            viewport,
-            &mut self.batch,
-        );
-
-        self.gpu.queue.submit(Some(encoder.finish()));
-        if let Err(error) = self.gpu.device.poll(wgpu::PollType::Poll) {
-            log::warn!("headless poll failed: {error}");
-        }
+        self.render_pass(Some(clear), instances, canvas, camera, viewport, None);
     }
 
     /// Register a texture view with the owned 2D renderer (slot 0 is white).

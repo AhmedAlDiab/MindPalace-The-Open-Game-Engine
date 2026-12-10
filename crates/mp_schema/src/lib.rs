@@ -13,12 +13,13 @@ pub mod validate;
 pub mod widgets;
 
 pub use effects::{
-    EasingName, EmitterDef, TransitionDef, TransitionKindName, TweenDef, TweenPropertyName,
+    EasingName, EmitterDef, FlipbookDef, TransitionDef, TransitionKindName, TweenDef,
+    TweenPropertyName,
 };
 pub use validate::{ValidationError, ValidationReport, validate_scene};
 pub use widgets::{
     ButtonDef, ModalDef, ScrollDef, SliderDef, StackDef, StackDirection, TextDef, ToggleDef, UiDoc,
-    WidgetDef,
+    UiThemeDef, WidgetDef,
 };
 
 /// URL embedded in every scene and snapshot for editor/agent tooling.
@@ -28,6 +29,14 @@ pub const SCENE_VERSION: u32 = 1;
 
 fn default_one() -> f32 {
     1.0
+}
+
+fn is_f32_zero(value: &f32) -> bool {
+    *value == 0.0
+}
+
+fn is_zero_pair(value: &[f32; 2]) -> bool {
+    value[0] == 0.0 && value[1] == 0.0
 }
 
 fn default_white() -> [f32; 4] {
@@ -65,6 +74,10 @@ pub struct Scene {
     /// Particle emitters attached to entities.
     #[serde(default)]
     pub particle_emitters: Vec<EmitterDef>,
+    /// Atlas flipbook animations attached to entities. Omitted from
+    /// serialised scenes when empty (Invariant #6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flipbooks: Vec<FlipbookDef>,
 }
 
 impl Scene {
@@ -205,6 +218,15 @@ pub struct ShapeSdf {
     /// Border thickness in pixels. `0` disables the border.
     #[serde(default)]
     pub border_width: f32,
+    /// Soft-shadow feather in pixels. `0` (with `shadow_strength`) disables.
+    #[serde(default, skip_serializing_if = "is_f32_zero")]
+    pub shadow_feather: f32,
+    /// Shadow offset in canvas pixels; tinted by `border` colour.
+    #[serde(default, skip_serializing_if = "is_zero_pair")]
+    pub shadow_offset: [f32; 2],
+    /// Shadow strength `0..=1` (alpha multiplier). `0` disables the shadow.
+    #[serde(default, skip_serializing_if = "is_f32_zero")]
+    pub shadow_strength: f32,
 }
 
 /// A textured sprite drawn from a baked atlas.

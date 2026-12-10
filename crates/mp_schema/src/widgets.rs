@@ -14,6 +14,48 @@ use serde::{Deserialize, Serialize};
 pub struct UiDoc {
     #[serde(default)]
     pub root: WidgetDef,
+    /// Optional theme overrides; absent fields keep the dark defaults, so
+    /// `{}` (or omitting `theme`) renders the polished stock look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<UiThemeDef>,
+}
+
+/// Sparse theme overrides for an authored screen. Every field is optional
+/// and omitted when unset (Invariant #6: minimal JSON, smart defaults).
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct UiThemeDef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg: Option<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_pressed: Option<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_disabled: Option<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_disabled: Option<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border: Option<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrim: Option<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_radius: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_scale: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_feather: Option<f32>,
 }
 
 /// One widget.
@@ -196,6 +238,23 @@ mod tests {
             panic!("root is text");
         };
         assert_eq!(text.size, 24.0);
+    }
+
+    #[test]
+    fn theme_is_sparse_and_omitted_when_unset() {
+        assert!(
+            !serde_json::to_string(&UiDoc::default())
+                .unwrap()
+                .contains("theme")
+        );
+        let doc: UiDoc = serde_json::from_str(
+            r#"{"root":{"type":"stack"},"theme":{"accent":[1,0,0,1],"corner_radius":12}}"#,
+        )
+        .unwrap();
+        let theme = doc.theme.expect("theme present");
+        assert_eq!(theme.accent, Some([1.0, 0.0, 0.0, 1.0]));
+        assert_eq!(theme.corner_radius, Some(12.0));
+        assert_eq!(theme.bg, None);
     }
 
     #[test]

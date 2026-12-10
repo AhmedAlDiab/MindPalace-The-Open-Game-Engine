@@ -1,6 +1,6 @@
 //! Integration guard for the callback's no-heap-allocation contract.
 
-use mp_audio::{AudioCommand, COMMAND_CAPACITY, ClipBank, DEFAULT_SAMPLE_RATE, MixState};
+use mp_audio::{AudioBus, AudioCommand, COMMAND_CAPACITY, ClipBank, DEFAULT_SAMPLE_RATE, MixState};
 use rtrb::RingBuffer;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Arc;
@@ -71,6 +71,40 @@ fn one_hundred_callbacks_do_not_allocate() {
                     gain: 0.25 + callback as f32 * 0.005,
                 })
                 .unwrap();
+            // M7: pitched bus voices + bus gain/mute ramps in the same loop.
+            producer
+                .push(AudioCommand::PlayOnBus {
+                    clip,
+                    bus: AudioBus::Sfx,
+                    gain: 0.5,
+                    pitch: 1.0 + (callback % 5) as f32 * 0.1,
+                    looping: false,
+                })
+                .unwrap();
+            if callback % 20 == 0 {
+                producer
+                    .push(AudioCommand::SetBusGain {
+                        bus: AudioBus::Music,
+                        gain: 0.9,
+                    })
+                    .unwrap();
+            }
+            if callback == 50 {
+                producer
+                    .push(AudioCommand::SetBusMuted {
+                        bus: AudioBus::Music,
+                        muted: true,
+                    })
+                    .unwrap();
+            }
+            if callback == 70 {
+                producer
+                    .push(AudioCommand::SetBusMuted {
+                        bus: AudioBus::Music,
+                        muted: false,
+                    })
+                    .unwrap();
+            }
         }
         state.process_interleaved(&mut output);
     }

@@ -8,8 +8,27 @@ pub const MAX_VOICES: usize = 32;
 /// The duration of gain transitions used to avoid discontinuities.
 pub const GAIN_RAMP_FRAMES: usize = 64;
 
+/// Mix bus. `Sfx` for effects/UI, `Music` for looping beds; each bus has its
+/// own ramped gain and mute so music can duck under a sting without
+/// touching effect levels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AudioBus {
+    #[default]
+    Sfx,
+    Music,
+}
+
+impl AudioBus {
+    pub const fn index(self) -> usize {
+        match self {
+            AudioBus::Sfx => 0,
+            AudioBus::Music => 1,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
-struct Voice {
+pub(crate) struct Voice {
     clip: ClipId,
     position: f64,
     step: f64,
@@ -17,7 +36,9 @@ struct Voice {
     target_gain: f32,
     gain_step: f32,
     looping: bool,
-    active: bool,
+    pub(crate) active: bool,
+    bus: AudioBus,
+    pitch: f32,
 }
 
 impl Default for Voice {
@@ -31,20 +52,32 @@ impl Default for Voice {
             gain_step: 0.0,
             looping: false,
             active: false,
+            bus: AudioBus::Sfx,
+            pitch: 1.0,
         }
     }
 }
 
 impl Voice {
-    fn start(&mut self, clip: ClipId, output_rate: u32, gain: f32, looping: bool) {
+    pub(crate) fn start(
+        &mut self,
+        clip: ClipId,
+        output_rate: u32,
+        gain: f32,
+        looping: bool,
+        bus: AudioBus,
+        pitch: f32,
+    ) {
         self.clip = clip;
         self.position = 0.0;
-        self.step = f64::from(DEFAULT_SAMPLE_RATE) / f64::from(output_rate);
+        self.pitch = pitch.clamp(0.25, 4.0);
+        self.step = f64::from(DEFAULT_SAMPLE_RATE) / f64::from(output_rate) * f64::from(self.pitch);
         self.current_gain = 0.0;
         self.target_gain = gain.clamp(0.0, 1.0);
         self.gain_step = self.target_gain / GAIN_RAMP_FRAMES as f32;
         self.looping = looping;
         self.active = true;
+        self.bus = bus;
     }
 
     fn set_gain(&mut self, gain: f32) {
@@ -112,7 +145,7 @@ impl Voice {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct GainRamp {
+pub(crate) struct GainRamp {
     current: f32,
     target: f32,
     step: f32,
@@ -127,7 +160,7 @@ impl GainRamp {
         }
     }
 
-    fn set(&mut self, gain: f32) {
+    pub(crate) fn set(&mut self, gain: f32) {
         self.target = gain.clamp(0.0, 1.0);
         self.step = (self.target - self.current) / GAIN_RAMP_FRAMES as f32;
     }
@@ -151,10 +184,13 @@ impl GainRamp {
 /// interpolation to the output rate. No method that starts or renders playback
 /// allocates, locks, or grows storage.
 pub struct Mixer {
-    voices: [Voice; MAX_VOICES],
-    bank: Arc<ClipBank>,
-    sample_rate: u32,
+    pub(crate) voices: [Voice; MAX_VOICES],
+    pub(crate) bank: Arc<ClipBank>,
+    pub(crate) sample_rate: u32,
     master: GainRamp,
+    pub(crate) bus_ramps: [GainRamp; 2],
+    pub(crate) bus_gain: [f32; 2],
+    pub(crate) bus_muted: [bool; 2],
 }
 
 impl Mixer {
@@ -166,6 +202,9 @@ impl Mixer {
             bank,
             sample_rate,
             master: GainRamp::new(0.8),
+            bus_ramps: [GainRamp::new(1.0); 2],
+            bus_gain: [1.0; 2],
+            bus_muted: [false; 2],
         }
     }
 
@@ -178,9 +217,9 @@ impl Mixer {
     pub fn set_sample_rate(&mut self, sample_rate: u32) {
         assert!(sample_rate > 0, "sample rate must be positive");
         self.sample_rate = sample_rate;
-        let step = f64::from(DEFAULT_SAMPLE_RATE) / f64::from(sample_rate);
+        let base = f64::from(DEFAULT_SAMPLE_RATE) / f64::from(sample_rate);
         for voice in &mut self.voices {
-            voice.step = step;
+            voice.step = base * f64::from(voice.pitch);
         }
     }
 
@@ -209,18 +248,7 @@ impl Mixer {
     /// The initial gain is zero and ramps up over [`GAIN_RAMP_FRAMES`]. An empty
     /// or out-of-range clip is ignored. `looping` controls end-of-clip wrapping.
     pub fn play(&mut self, clip: ClipId, gain: f32, looping: bool) {
-        let Some(clip_data) = self.bank.get(clip) else {
-            return;
-        };
-        if clip_data.frames() == 0 {
-            return;
-        }
-        let slot = self
-            .voices
-            .iter()
-            .position(|voice| !voice.active)
-            .unwrap_or(0);
-        self.voices[slot].start(clip, self.sample_rate, gain, looping);
+        self.play_on_bus(clip, AudioBus::Sfx, gain, 1.0, looping);
     }
 
     /// Ramps every occurrence of a clip to a new gain.
@@ -248,11 +276,13 @@ impl Mixer {
 
     /// Produces one frame without allocating.
     pub fn next_frame(&mut self) -> StereoFrame {
+        let bus_gains = [self.bus_ramps[0].next(), self.bus_ramps[1].next()];
         let mut mixed = StereoFrame::SILENCE;
         for voice in &mut self.voices {
             let sample = voice.next(&self.bank);
-            mixed.left += sample.left;
-            mixed.right += sample.right;
+            let bus_gain = bus_gains[voice.bus.index()];
+            mixed.left += sample.left * bus_gain;
+            mixed.right += sample.right * bus_gain;
         }
         let gain = self.master.next();
         StereoFrame::new(mixed.left * gain, mixed.right * gain).clamped()

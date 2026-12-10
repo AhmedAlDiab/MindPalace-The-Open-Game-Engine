@@ -1,14 +1,22 @@
-//! Allocation guard for the reusable UI layout engine.
+//! Allocation guard for the styled UI renderer (M7 upgrade).
 //!
-//! Proves that a warmed [`UiTree`] recomputes its layout with no heap
-//! allocation, so the HUD can be laid out every frame on the game thread.
+//! Proves a warmed frame — layout, touches, scroll drag/inertia, stacked
+//! modals + Back, toasts, spotlight routing, Base/Scroll/Overlay emission
+//! and MSDF wrap/auto-fit — allocates zero heap bytes.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mp_platform::SafeAreaInsets;
-use mp_runtime::UiTree;
-use mp_ui::{Align, Justify, UINode, UIStyle};
+use mp_render_2d::{QuadBatch, TextLayoutOptions, layout_text_opts_into};
+use mp_runtime::ui::{
+    FontRef, UiPass, UiTheme, UiTree, WidgetEventSink, emit_ui_pass, scroll_widgets,
+};
+use mp_runtime::{TouchEvent, TouchPhase};
+use mp_schema::UiDoc;
+use mp_schema::assets::{MsdfFontMeta, MsdfGlyph};
+use mp_ui::UIRect;
 
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 struct CountingAllocator;
@@ -34,46 +42,201 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
-fn hud() -> UINode {
-    UINode::with_children(
-        UIStyle::row()
-            .with_padding([28.0, 20.0, 28.0, 20.0])
-            .with_align(Align::Start)
-            .with_justify(Justify::Start),
-        vec![UINode::with_children(
-            UIStyle::row()
-                .with_padding([36.0, 24.0, 36.0, 24.0])
-                .with_gap(12.0)
-                .with_align(Align::Center)
-                .with_justify(Justify::SpaceBetween)
-                .with_grow(1.0),
-            vec![
-                UINode::leaf(560.0, 88.0),
-                UINode::leaf(300.0, 88.0),
-                UINode::leaf(120.0, 88.0),
-            ],
-        )],
+fn font_meta() -> MsdfFontMeta {
+    let glyph = |advance: f32, w: u32, h: u32| MsdfGlyph {
+        x: 0,
+        y: 0,
+        w,
+        h,
+        advance,
+        offset_x: 0.0,
+        offset_y: 0.0,
+    };
+    MsdfFontMeta {
+        version: 1,
+        image: "font.rgba".into(),
+        width: 128,
+        height: 128,
+        size: 48.0,
+        px_range: 2.0,
+        line_height: 48.0,
+        glyphs: BTreeMap::from([
+            ("A".to_string(), glyph(30.0, 20, 30)),
+            ("B".to_string(), glyph(30.0, 20, 30)),
+            (" ".to_string(), glyph(12.0, 0, 0)),
+            (".".to_string(), glyph(10.0, 6, 6)),
+        ]),
+    }
+}
+
+fn doc() -> UiDoc {
+    serde_json::from_str(
+        r#"{"root":{"type":"stack","width":400,"height":800,"children":[
+            {"type":"button","label":"Play Now Please","width":200,"height":80},
+            {"type":"toggle","label":"Sound","on":true,"width":160,"height":64},
+            {"type":"slider","value":0.4,"min":0,"max":1,"width":240,"height":48},
+            {"type":"text","text":"Hello traveler AAAAAAAA","width":180,"height":96},
+            {"type":"scroll","width":200,"height":160,"max_offset":120,"children":[
+                {"type":"button","label":"Row One","width":180,"height":60}
+            ]},
+            {"type":"modal","open":true,"children":[
+                {"type":"button","label":"Dismiss Me","width":200,"height":80}
+            ]}
+        ]}}"#,
     )
+    .unwrap()
+}
+
+fn touch(x: f32, y: f32, phase: TouchPhase) -> TouchEvent {
+    TouchEvent {
+        pointer_id: 0,
+        x,
+        y,
+        phase,
+    }
 }
 
 #[test]
-fn warmed_ui_layout_does_not_allocate() {
-    let mut tree = UiTree::new(hud());
-    // Warm the tree, its taffy nodes and the layout rectangle vector.
-    tree.update([1080.0, 2400.0], SafeAreaInsets::ZERO);
-    tree.update([1080.0, 2400.0], SafeAreaInsets::new(0, 60, 0, 40));
-    assert_eq!(tree.layout().len(), 5);
+fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
+    let meta = font_meta();
+    let font = FontRef {
+        meta: &meta,
+        slot: 1,
+    };
+    let theme = UiTheme::DARK;
+    let mut tree = UiTree::from_doc(&doc());
+    let mut sink = WidgetEventSink::new();
+    let mut base = QuadBatch::with_capacity(1024);
+    let mut scroll = QuadBatch::with_capacity(1024);
+    let mut overlay = QuadBatch::with_capacity(1024);
+    let mut text_quads = Vec::new();
+    let insets = SafeAreaInsets::new(0, 40, 0, 20);
+    let canvas = [400.0f32, 800.0];
+    tree.update(canvas, insets);
+    tree.spotlight_mut().set(UIRect {
+        x: 10.0,
+        y: 10.0,
+        width: 200.0,
+        height: 80.0,
+    });
+    tree.toasts_mut().push("Saved to cloud", 30.0);
 
-    // A HUD frame changes text, not geometry: the layout engine reuses its
-    // cached rectangles, and a changed viewport or inset set re-runs the
-    // solver (tested for correctness in `mp_ui`).
+    // Warm every path before measuring.
+    for _ in 0..4 {
+        tree.step(1.0);
+        base.clear();
+        emit_ui_pass(
+            &tree,
+            &theme,
+            Some(font),
+            canvas,
+            insets,
+            UiPass::Base,
+            &mut base,
+        );
+        overlay.clear();
+        emit_ui_pass(
+            &tree,
+            &theme,
+            Some(font),
+            canvas,
+            insets,
+            UiPass::Overlay,
+            &mut overlay,
+        );
+        text_quads.clear();
+        let _ = layout_text_opts_into(
+            &meta,
+            1,
+            "Hello traveler AAAAAAAA wrapping nicely now",
+            [10.0, 10.0],
+            28.0,
+            [1.0; 4],
+            0.0,
+            &TextLayoutOptions {
+                max_width: Some(180.0),
+                max_height: Some(96.0),
+                ..TextLayoutOptions::default()
+            },
+            &mut text_quads,
+        );
+    }
+
     let before = ALLOCATIONS.load(Ordering::Relaxed);
-    for _ in 0..1_000u32 {
-        tree.update([1080.0, 2400.0], SafeAreaInsets::new(0, 60, 0, 40));
+    for frame in 0..120u32 {
+        tree.step(1.0 / 60.0);
+        // Touch inside the spotlight target: button press/release.
+        tree.apply_touch(touch(60.0, 40.0, TouchPhase::Down), &mut sink);
+        tree.apply_touch(touch(60.0, 40.0, TouchPhase::Up), &mut sink);
+        // Scroll drag (inside the scroll container rect) drives inertia.
+        if frame == 10 {
+            tree.apply_touch(touch(100.0, 350.0, TouchPhase::Down), &mut sink);
+        }
+        if frame == 11 {
+            tree.apply_touch(touch(100.0, 320.0, TouchPhase::Move), &mut sink);
+        }
+        if frame == 12 {
+            tree.apply_touch(touch(100.0, 310.0, TouchPhase::Up), &mut sink);
+        }
+        // One Back dismissal mid-run (pops the modal, LIFO).
+        if frame == 60 {
+            assert!(tree.handle_back(&mut sink));
+        }
+        base.clear();
+        emit_ui_pass(
+            &tree,
+            &theme,
+            Some(font),
+            canvas,
+            insets,
+            UiPass::Base,
+            &mut base,
+        );
+        let mut ids = [0u16; 8];
+        let n = scroll_widgets(&tree, &mut ids);
+        for id in &ids[..n] {
+            scroll.clear();
+            emit_ui_pass(
+                &tree,
+                &theme,
+                Some(font),
+                canvas,
+                insets,
+                UiPass::Scroll(*id),
+                &mut scroll,
+            );
+        }
+        overlay.clear();
+        emit_ui_pass(
+            &tree,
+            &theme,
+            Some(font),
+            canvas,
+            insets,
+            UiPass::Overlay,
+            &mut overlay,
+        );
+        text_quads.clear();
+        let _ = layout_text_opts_into(
+            &meta,
+            1,
+            "Hello traveler AAAAAAAA wrapping nicely now",
+            [10.0, 10.0],
+            28.0,
+            [1.0; 4],
+            0.0,
+            &TextLayoutOptions {
+                max_width: Some(180.0),
+                max_height: Some(96.0),
+                ..TextLayoutOptions::default()
+            },
+            &mut text_quads,
+        );
+        sink.clear();
     }
     let after = ALLOCATIONS.load(Ordering::Relaxed);
     assert_eq!(
         before, after,
-        "warmed UI layout allocated on the heap (before={before}, after={after})"
+        "styled UI frame allocated on the heap (before={before}, after={after})"
     );
 }

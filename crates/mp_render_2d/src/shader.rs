@@ -102,6 +102,33 @@ fn sd_round_box(p: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
 }
 
+/// Distance to the M7 SDF sub-shape (`kind` = flags.z): 0 rounded box,
+/// 1 ring (annulus, `inner_r` px), 2 arc (round-capped sector, start/sweep).
+fn sdf_shape_distance(p: vec2<f32>, half_size: vec2<f32>, radius: f32, kind: u32,
+                      inner_r: f32, start_rad: f32, sweep_rad: f32) -> f32 {
+    if (kind == 1u || kind == 2u) {
+        let outer_r = half_size.x;
+        let inner = clamp(inner_r, 0.0, outer_r);
+        let mid = (outer_r + inner) * 0.5;
+        let half_t = (outer_r - inner) * 0.5;
+        let r = length(p);
+        var d = abs(r - mid) - half_t;
+        if (kind == 2u) {
+            let sweep = clamp(sweep_rad, 0.0, 6.2831853);
+            var rel = atan2(p.y, p.x) - start_rad;
+            rel = rel - 6.2831853 * floor(rel / 6.2831853);
+            if (rel > sweep) {
+                let start_pt = vec2<f32>(cos(start_rad), sin(start_rad)) * mid;
+                let end_pt = vec2<f32>(cos(start_rad + sweep), sin(start_rad + sweep)) * mid;
+                let d_cap = min(length(p - start_pt), length(p - end_pt)) - half_t;
+                d = max(d, d_cap);
+            }
+        }
+        return d;
+    }
+    return sd_round_box(p, half_size, radius);
+}
+
 fn nine_slice_uv(input: VsOut) -> vec2<f32> {
     let half_size = max(input.half_size, vec2<f32>(0.0001));
     let border = vec4<f32>(
@@ -173,12 +200,26 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(input.color_rgba.rgb, input.color_rgba.a * alpha);
     }
 
-    // Mode 1: procedural SDF shape. Unknown modes fall through to SDF so a
-    // malformed instance still renders something visible instead of nothing.
+    // Mode 1: procedural SDF shape (unknown modes fall through to SDF).
+    // flags.z selects box (0) / ring (1) / arc (2). Shadow strength rides in
+    // params.w (0.0 in legacy ctors); when strength > 0, params.y is the
+    // shadow pad so offsets/feathers are not clipped at the quad edge, while
+    // legacy quads (params.w == 0, params.y == 1) stay pixel-identical (for
+    // arcs params.y is the sweep and strength is forced 0).
     let half_size = max(input.uv_rect.xy, vec2<f32>(0.0001));
     let radius = clamp(input.corner_radii.x, 0.0, min(half_size.x, half_size.y));
-    let p = input.local * half_size;
-    let distance = sd_round_box(p, half_size, radius);
+    let shape_kind = input.flags.z;
+    let feather = max(input.corner_radii.y, 0.0);
+    let strength = clamp(input.params.w, 0.0, 1.0);
+    var padded_half = half_size;
+    if (strength > 0.0) {
+        padded_half = half_size + vec2<f32>(max(input.params.y, 0.0));
+    }
+    let p = input.local * padded_half;
+    let inner_r = input.uv_rect.z;
+    let start_rad = input.uv_rect.w;
+    let sweep_rad = input.params.y;
+    let distance = sdf_shape_distance(p, half_size, radius, shape_kind, inner_r, start_rad, sweep_rad);
     let aa = max(fwidth(distance), 0.0001);
     let outer = 1.0 - smoothstep(-aa, aa, distance);
 
@@ -191,6 +232,19 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
         let inner_alpha = 1.0 - smoothstep(-aa, aa, inner);
         colour = mix(input.border_color, input.color_rgba, inner_alpha);
         alpha = outer * mix(input.border_color.a, input.color_rgba.a, inner_alpha);
+    }
+
+    if (strength > 0.0) {
+        // Soft drop shadow, same pass: shape distance at the offset point,
+        // border-tinted falloff composited under the shape (feather 0 = hard).
+        let sd = sdf_shape_distance(p - input.corner_radii.zw, half_size, radius, shape_kind, inner_r, start_rad, sweep_rad);
+        let shadow_a = clamp(1.0 - smoothstep(-aa, max(feather, aa), sd), 0.0, 1.0) * strength * input.border_color.a;
+        let out_a = alpha + shadow_a * (1.0 - alpha);
+        if (out_a > 0.0001) {
+            let mixed_rgb = (colour.rgb * alpha + input.border_color.rgb * shadow_a * (1.0 - alpha)) / out_a;
+            colour = vec4<f32>(mixed_rgb, out_a);
+        }
+        alpha = out_a;
     }
 
     return vec4<f32>(colour.rgb, alpha);
@@ -210,6 +264,8 @@ mod tests {
         assert!(DEFAULT_QUAD_SHADER.contains("mode == 2u"));
         assert!(DEFAULT_QUAD_SHADER.contains("mode == 3u"));
         assert!(DEFAULT_QUAD_SHADER.contains("sd_round_box"));
+        assert!(DEFAULT_QUAD_SHADER.contains("sdf_shape_distance"));
+        assert!(DEFAULT_QUAD_SHADER.contains("params.w"));
         assert!(DEFAULT_QUAD_SHADER.contains("nine_slice_uv"));
         assert!(DEFAULT_QUAD_SHADER.contains("median3"));
     }

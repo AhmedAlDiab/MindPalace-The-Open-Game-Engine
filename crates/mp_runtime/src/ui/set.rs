@@ -2,8 +2,10 @@
 
 use mp_ui::UIRect;
 
+use super::overlays::{ModalEntry, ModalStack};
 use super::widgets::{
-    ButtonState, ScrollState, SliderState, ToggleState, WidgetEvent, WidgetEventSink, WidgetKind,
+    ButtonState, LabelBuf, MAX_TEXTS, ScrollState, SliderState, TextSlot, ToggleState, WidgetEvent,
+    WidgetEventSink, WidgetKind,
 };
 use crate::TouchPhase;
 
@@ -19,6 +21,8 @@ pub struct WidgetSlot {
     pub toggle: ToggleState,
     pub slider: SliderState,
     pub scroll: ScrollState,
+    /// Authored label (button/toggle), truncated to `MAX_LABEL_BYTES`.
+    pub label: LabelBuf,
 }
 
 impl WidgetSlot {
@@ -30,6 +34,7 @@ impl WidgetSlot {
             toggle: ToggleState::default(),
             slider: SliderState::default(),
             scroll: ScrollState::default(),
+            label: LabelBuf::default(),
         }
     }
 }
@@ -40,7 +45,11 @@ pub struct WidgetSet {
     slots: [WidgetSlot; MAX_WIDGETS],
     len: usize,
     drag: Option<u16>,
-    modal: Option<u16>,
+    modal_stack: ModalStack,
+    texts: [TextSlot; MAX_TEXTS],
+    texts_len: usize,
+    /// Set when a scroll offset changed; the tree rebuilds hit targets.
+    scroll_dirty: bool,
 }
 
 impl Default for WidgetSet {
@@ -55,14 +64,45 @@ impl WidgetSet {
             slots: [WidgetSlot::new(WidgetKind::Button, 0); MAX_WIDGETS],
             len: 0,
             drag: None,
-            modal: None,
+            modal_stack: ModalStack::new(),
+            texts: [TextSlot::default(); MAX_TEXTS],
+            texts_len: 0,
+            scroll_dirty: false,
         }
     }
 
     pub fn clear(&mut self) {
         self.len = 0;
         self.drag = None;
-        self.modal = None;
+        self.modal_stack.clear();
+        self.texts_len = 0;
+        self.scroll_dirty = false;
+    }
+
+    /// Remember a `Text` node's string for rendering. Build-time only.
+    pub fn push_text(&mut self, node: u16, text: &str) {
+        if self.texts_len < MAX_TEXTS {
+            let mut label = LabelBuf::default();
+            label.set(text);
+            self.texts[self.texts_len] = TextSlot { node, text: label };
+            self.texts_len += 1;
+        }
+    }
+
+    /// Authored string for a `Text` node, if remembered.
+    pub fn text_for_node(&self, node: u16) -> Option<&str> {
+        self.texts[..self.texts_len]
+            .iter()
+            .find(|slot| slot.node == node)
+            .map(|slot| slot.text.as_str())
+            .filter(|text| !text.is_empty())
+    }
+
+    /// Take the scroll-dirty flag (offset moved this frame).
+    pub fn take_scroll_dirty(&mut self) -> bool {
+        let dirty = self.scroll_dirty;
+        self.scroll_dirty = false;
+        dirty
     }
 
     pub fn len(&self) -> usize {
@@ -82,7 +122,8 @@ impl WidgetSet {
         let index = self.len as u16;
         self.len += 1;
         if kind == WidgetKind::Modal {
-            self.modal = Some(index);
+            // Subtree end is filled in by the hit rebuild walk.
+            self.modal_stack.push(index, node, node);
         }
         Some(index)
     }
@@ -103,20 +144,33 @@ impl WidgetSet {
             .map(|index| index as u16)
     }
 
+    /// Open (push) a modal widget onto the stack.
     pub fn open_modal(&mut self, widget: u16) {
-        self.modal = Some(widget);
+        let start = self.slot(widget).map_or(0, |slot| slot.node);
+        self.modal_stack.push(widget, start, start);
     }
 
     pub fn modal(&self) -> Option<u16> {
-        self.modal
+        self.modal_stack.top().map(|entry| entry.widget)
     }
 
-    /// Close the open modal and report it. Returns `false` when none was open.
+    /// Top modal stack entry (widget + subtree node range), if any.
+    pub fn modal_entry(&self) -> Option<ModalEntry> {
+        self.modal_stack.top()
+    }
+
+    pub fn modal_stack_mut(&mut self) -> &mut ModalStack {
+        &mut self.modal_stack
+    }
+
+    /// Close the top modal and report it. Returns `false` when none open.
     pub fn dismiss_modal(&mut self, sink: &mut WidgetEventSink) -> bool {
-        let Some(widget) = self.modal.take() else {
+        let Some(entry) = self.modal_stack.pop() else {
             return false;
         };
-        sink.push(WidgetEvent::ModalDismissed { widget });
+        sink.push(WidgetEvent::ModalDismissed {
+            widget: entry.widget,
+        });
         true
     }
 
@@ -132,7 +186,8 @@ impl WidgetSet {
         let Some(slot) = self.slot_mut(widget) else {
             return false;
         };
-        match (slot.kind, phase) {
+        let mut scroll_moved = false;
+        let handled = match (slot.kind, phase) {
             (WidgetKind::Button, TouchPhase::Down) => {
                 slot.button.pressed = true;
                 true
@@ -188,6 +243,7 @@ impl WidgetSet {
                 slot.scroll.velocity = delta;
                 if (offset - slot.scroll.offset).abs() > f32::EPSILON {
                     slot.scroll.offset = offset;
+                    scroll_moved = true;
                     sink.push(WidgetEvent::ScrollChanged { widget, offset });
                 }
                 true
@@ -199,11 +255,16 @@ impl WidgetSet {
             }
             (WidgetKind::Modal, _) => true,
             _ => false,
+        };
+        if scroll_moved {
+            self.scroll_dirty = true;
         }
+        handled
     }
 
     /// Inertia and clamping for scroll containers.
     pub fn step_scroll(&mut self, dt: f32) {
+        let mut moved = false;
         for slot in &mut self.slots[..self.len] {
             if slot.kind != WidgetKind::ScrollContainer || slot.scroll.dragging {
                 continue;
@@ -212,9 +273,16 @@ impl WidgetSet {
                 slot.scroll.velocity = 0.0;
                 continue;
             }
-            slot.scroll.offset =
+            let next =
                 (slot.scroll.offset + slot.scroll.velocity * dt).clamp(0.0, slot.scroll.max_offset);
+            if (next - slot.scroll.offset).abs() > f32::EPSILON {
+                slot.scroll.offset = next;
+                moved = true;
+            }
             slot.scroll.velocity *= 0.92;
+        }
+        if moved {
+            self.scroll_dirty = true;
         }
     }
 
