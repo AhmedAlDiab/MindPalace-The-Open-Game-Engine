@@ -6,8 +6,10 @@
 //! 3. Checkout this binary was compiled in (`CARGO_MANIFEST_DIR`,
 //!    marker-validated so a stale baked path falls through instead of
 //!    silently pointing at a deleted/wrong tree)
-//! 4. Recorded checkout at `%LOCALAPPDATA%\MindPalace\engine-root.txt`
-//!    (written by `mp doctor --record-engine-path <dir>`)
+//! 4. Recorded checkout in the per-user config dir (written by
+//!    `mp doctor --record-engine-path <dir>`): `%LOCALAPPDATA%\MindPalace`
+//!    on Windows, `~/Library/Application Support/MindPalace` on macOS,
+//!    `$XDG_CONFIG_HOME/mindpalace` (or `~/.config/mindpalace`) on Linux.
 //!
 //! A directory counts as an engine root when it contains
 //! `crates/mp_player/Cargo.toml`.
@@ -45,13 +47,38 @@ fn is_engine_root(path: &Path) -> bool {
     path.join("crates/mp_player/Cargo.toml").is_file()
 }
 
-/// `%LOCALAPPDATA%\MindPalace\engine-root.txt` (created by doctor).
+/// Per-user config directory that holds `engine-root.txt`.
+///
+/// Split from `recorded_root_path` so every desktop branch is unit-testable on
+/// one host. `var` is an env lookup so tests can inject a fake environment.
+fn config_dir_for(os: &str, var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let non_empty = |name: &str| var(name).filter(|value| !value.is_empty());
+    match os {
+        "windows" => non_empty("LOCALAPPDATA").map(|base| PathBuf::from(base).join("MindPalace")),
+        "macos" => non_empty("HOME").map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("MindPalace")
+        }),
+        // Linux and the BSDs follow the XDG base-directory spec.
+        _ => match non_empty("XDG_CONFIG_HOME") {
+            Some(base) => Some(PathBuf::from(base).join("mindpalace")),
+            None => {
+                non_empty("HOME").map(|home| PathBuf::from(home).join(".config").join("mindpalace"))
+            }
+        },
+    }
+}
+
+/// Where `mp doctor --record-engine-path` stores the checkout path.
+///
+/// `…/MindPalace/engine-root.txt` on Windows,
+/// `~/Library/Application Support/MindPalace/engine-root.txt` on macOS and
+/// `$XDG_CONFIG_HOME/mindpalace/engine-root.txt` on Linux.
 pub fn recorded_root_path() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|base| {
-        PathBuf::from(base)
-            .join("MindPalace")
-            .join("engine-root.txt")
-    })
+    config_dir_for(std::env::consts::OS, |name| std::env::var_os(name))
+        .map(|base| base.join("engine-root.txt"))
 }
 
 fn read_recorded() -> Option<PathBuf> {
@@ -120,8 +147,9 @@ pub fn record_engine_root(dir: &Path) -> Result<PathBuf, String> {
             dir.display()
         ));
     }
-    let file = recorded_root_path()
-        .ok_or_else(|| "LOCALAPPDATA is not set; cannot record engine root".to_owned())?;
+    let file = recorded_root_path().ok_or_else(|| {
+        "no per-user config directory is available; cannot record engine root".to_owned()
+    })?;
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
@@ -157,5 +185,65 @@ mod tests {
         let bad = resolve_engine_root(Some(Path::new("Z:/no/such/place")));
         assert!(bad.is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<std::ffi::OsString> {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| std::ffi::OsString::from(value))
+        }
+    }
+
+    #[test]
+    fn recorded_root_follows_each_desktop_platform() {
+        // Built from parts so the shipped source never contains a real
+        // user-profile path (the public-mirror hygiene gate rejects those).
+        let windows_base = PathBuf::from("C:")
+            .join("Users")
+            .join("me")
+            .join("AppData")
+            .join("Local");
+        let pairs = [("LOCALAPPDATA", windows_base.to_str().unwrap())];
+        let windows = lookup(&pairs);
+        assert_eq!(
+            config_dir_for("windows", windows),
+            Some(windows_base.join("MindPalace"))
+        );
+
+        let macos = lookup(&[("HOME", "/Users/me")]);
+        assert_eq!(
+            config_dir_for("macos", macos),
+            Some(PathBuf::from(
+                "/Users/me/Library/Application Support/MindPalace"
+            ))
+        );
+
+        // Linux: XDG wins when set, `~/.config` is the documented fallback.
+        let xdg = lookup(&[("HOME", "/home/me"), ("XDG_CONFIG_HOME", "/cfg")]);
+        assert_eq!(
+            config_dir_for("linux", xdg),
+            Some(PathBuf::from("/cfg/mindpalace"))
+        );
+        let home_only = lookup(&[("HOME", "/home/me")]);
+        assert_eq!(
+            config_dir_for("linux", home_only),
+            Some(PathBuf::from("/home/me/.config/mindpalace"))
+        );
+    }
+
+    #[test]
+    fn recorded_root_is_none_without_a_config_base() {
+        let empty: &[(&str, &str)] = &[];
+        assert_eq!(config_dir_for("windows", lookup(empty)), None);
+        assert_eq!(config_dir_for("macos", lookup(empty)), None);
+        assert_eq!(config_dir_for("linux", lookup(empty)), None);
+        // An empty `XDG_CONFIG_HOME` must not produce a relative path.
+        let blank = lookup(&[("HOME", "/home/me"), ("XDG_CONFIG_HOME", "")]);
+        assert_eq!(
+            config_dir_for("linux", blank),
+            Some(PathBuf::from("/home/me/.config/mindpalace"))
+        );
     }
 }

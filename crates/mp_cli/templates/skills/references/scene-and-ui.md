@@ -77,6 +77,10 @@ without them are byte-identical to before.
 
 ```powershell
 mp snap --scene scenes/main.scene.json --json --out frame.png
-# -> .ui.widgets[]: rect, truncated, overflowed, out_of_bounds
+# -> .ui.widgets[]: widget, rect, truncated, overflowed, out_of_bounds
 # -> .ui.warnings[]: "widget 0 (button) label truncated"
 ```
+
+`widget` is the widget's positional index in layout order, not a stable id:
+inserting a widget renumbers every row after it, so diff rows by `kind` +
+`rect` across structural edits.

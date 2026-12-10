@@ -8,9 +8,9 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 
 | Command | Flags | Description |
 |---|---|---|
-| `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade\|rust` | Scaffold a project: scene JSON, JSON schema, `AGENTS.md`, `mindpalace.toml`, `mp_host.json` and a buildable `android/` Gradle shell (wrapper included) |
+| `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade\|rust`, `--json` | Scaffold a project: scene JSON, JSON schema, `AGENTS.md`, `mindpalace.toml`, `mp_host.json` and a buildable `android/` Gradle shell (wrapper included); `--json` prints `{ok, path, project, template, android, files_written}` |
 | `mp validate [path]` | `--json` | Validate a project manifest + main scene (strict `deny_unknown_fields`) and referenced assets; `path` may be a project dir or a scene file |
-| `mp sim [path]` | `--ticks <N=600>`, `--seed <N=42>`, `--input <replay.json>`, `--dump-state <file>`, `--expect <hash>`, `--json` | Run the deterministic 60 Hz simulation; `--expect` exits `3` on hash divergence |
+| `mp sim [path]` | `--ticks <N=600>`, `--seed <N=42>`, `--input <replay.json>`, `--dump-state <file>`, `--expect <hash>`, `--timings`, `--json` | Run the deterministic 60 Hz simulation; `--expect` exits `3` on hash divergence; `--timings` adds wall-clock `elapsed_ms` (breaks byte-identical output between runs, so it is off by default) |
 | `mp snap` | `--scene <file>` (required), `--tick <N=0>`, `--seed <N=1>`, `--out <png=snap.png>`, `--width`, `--height`, `--json` | Render one frame offscreen to PNG at the scene canvas size (or explicit size) |
 | `mp preview [path]` | `--overlays <safe-area,collisions,fps,ui>`, `--phone-frame`, `--shader <file.wgsl>` | Interactive `winit` desktop preview at fixed 60 Hz with live scene/shader hot reload; `F1`–`F4` toggle overlays, `Space` pauses, `Period` steps one tick |
 | `mp bench` | `--quads <N=2000>`, `--frames <N=600>`, `--json` | Measure reusable quad-batch build + headless frame times |
@@ -60,8 +60,10 @@ file (nothing forwarded on success); Gradle is always invoked with
 stdout/stderr handles and the pipe never closes). On failure the report is
 `{ok:false, exit_code:4, log_path, error_excerpt:[…≤20 lines], features,
 release, release_signing, version_code, version_name}` — read the excerpt
-first, the full log only if needed. Success reports add `apk_path` /
-`aab_bytes` / `symbols_path` (+bytes) and `version_code` / `version_name`.
+first, the full log only if needed. Success reports add `apk_path`,
+`aab_path` / `aab_bytes`, `symbols_path` / `symbols_bytes` and
+`version_code` / `version_name`; `release_signing` says whether the release
+keystore or the debug fallback signed the build.
 
 `mp validate --json` errors carry a `hint` (valid fields, enum values,
 ranges) so scenes fix in one turn without the schema file; the error list
@@ -77,7 +79,9 @@ checkout (marker-validated) → recorded root. Record one with
 When the scene declares an authored `ui` tree, `mp snap --json` additionally
 renders the styled-UI layers into the PNG and includes a compact `ui` block:
 
-- `ui.widgets[]` — one row per widget: `widget` id, `kind`, laid-out `rect`
+- `ui.widgets[]` - one row per widget: `widget` (positional layout index,
+  `0..n` in tree order — **not** a stable id, so inserting a widget renumbers
+  every later row), `kind`, laid-out `rect`
   (`[x, y, width, height]`, scroll offset applied), and the boolean flags
   `truncated` (label ellipsized or height-capped), `overflowed` (label still
   wider than its box at minimum scale) and `out_of_bounds` (rect outside the
@@ -124,7 +128,7 @@ main_scene = "scenes/main.scene.json"   # optional
 id = "com.example.mygame"   # Android applicationId
 name = "My Game"
 version = "0.1.0"
-orientation = "portrait"    # or "landscape"
+orientation = "portrait"    # portrait | landscape | sensor
 
 [features]
 ads = false                 # requires ad_provider when true
@@ -140,7 +144,7 @@ target_sdk = 36
 version_code = 1
 version_name = "0.1.0"
 app_name = "My Game"                    # optional launcher label override
-orientation = "portrait"                # optional override of [game].orientation
+orientation = "portrait"                # optional override: portrait | landscape | sensor
 icon_foreground = "assets/icon_fg.png"  # optional adaptive-icon foreground PNG
 icon_background = "#1B1E28"             # optional #RRGGBB or background PNG path
 ```

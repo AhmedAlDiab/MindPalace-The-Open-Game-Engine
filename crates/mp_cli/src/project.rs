@@ -171,8 +171,9 @@ fn io_error(error: std::io::Error) -> CliError {
 }
 
 /// A deterministic starter scene with a camera, a card and a draggable
-/// `player` circle.
-fn starter_scene(name: &str) -> Scene {
+/// `player` circle. Shared by every data-only template (`empty`, `2d-arcade`)
+/// and asserted against the locked 600-tick hash in `scaffold_baseline`.
+pub(crate) fn starter_scene(name: &str) -> Scene {
     let card = EntityDef {
         id: Some(1),
         name: Some("card".into()),

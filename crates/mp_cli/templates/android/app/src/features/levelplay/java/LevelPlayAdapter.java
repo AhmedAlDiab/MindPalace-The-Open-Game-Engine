@@ -25,8 +25,8 @@ import com.unity3d.mediation.rewarded.LevelPlayRewardedAdListener;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Unity LevelPlay adapter on {@code com.unity3d.ads-mediation:mediation-sdk:9.6.0}
@@ -44,8 +44,10 @@ import java.util.Map;
  */
 public final class LevelPlayAdapter implements AdBridge {
     private final Activity activity;
-    private final Map<String, LevelPlayInterstitialAd> interstitials = new HashMap<>();
-    private final Map<String, LevelPlayRewardedAd> rewardedAds = new HashMap<>();
+    // SDK callbacks and Rust dispatches race on these caches, so they must be
+    // concurrent maps (a HashMap can corrupt under concurrent put/remove).
+    private final Map<String, LevelPlayInterstitialAd> interstitials = new ConcurrentHashMap<>();
+    private final Map<String, LevelPlayRewardedAd> rewardedAds = new ConcurrentHashMap<>();
     private FrameLayout bannerContainer;
     private LevelPlayBannerAdView bannerView;
     private String bannerPlacement;
@@ -139,7 +141,7 @@ public final class LevelPlayAdapter implements AdBridge {
             public void onAdRewarded(LevelPlayReward reward, LevelPlayAdInfo adInfo) {
                 String name = reward == null ? "" : reward.getName();
                 int amount = reward == null ? 0 : reward.getAmount();
-                emit("rewarded", "rewarded", placement, name + " x" + amount);
+                emitReward(placement, name, amount);
             }
 
             @Override
@@ -212,7 +214,9 @@ public final class LevelPlayAdapter implements AdBridge {
 
             @Override
             public void onAdDisplayFailed(LevelPlayAdInfo adInfo, LevelPlayAdError error) {
-                emitBanner("load_error", placement, 0, errorMessage(error));
+                // The banner loaded but could not be displayed: `show_error`,
+                // matching the interstitial/rewarded failure vocabulary.
+                emitBanner("show_error", placement, 0, errorMessage(error));
             }
         });
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
@@ -296,6 +300,25 @@ public final class LevelPlayAdapter implements AdBridge {
             if (detail != null) {
                 json.put("detail", detail);
             }
+            EngineShim.emitEvent(EventIds.AD_EVENT, json.toString());
+        } catch (JSONException ignored) {
+            // Never let a logging failure kill the SDK callback thread.
+        }
+    }
+
+    /**
+     * Rewarded callbacks carry explicit {@code reward_type}/{@code amount}
+     * fields; {@code detail} stays for readers of the pre-M8.6 wire shape.
+     */
+    private static void emitReward(String placement, String rewardType, int amount) {
+        try {
+            JSONObject json = new JSONObject()
+                    .put("event", "rewarded")
+                    .put("kind", "rewarded")
+                    .put("placement", placement)
+                    .put("reward_type", rewardType == null ? "" : rewardType)
+                    .put("amount", amount);
+            json.put("detail", (rewardType == null ? "" : rewardType) + " x" + amount);
             EngineShim.emitEvent(EventIds.AD_EVENT, json.toString());
         } catch (JSONException ignored) {
             // Never let a logging failure kill the SDK callback thread.

@@ -25,6 +25,8 @@ mod new_project;
 mod project;
 mod runner;
 mod scaffold;
+#[cfg(test)]
+mod scaffold_baseline;
 mod signing;
 mod templates;
 mod validate_hints;

@@ -2,14 +2,19 @@
 # compiled out of the base APK and present only in their feature APK.
 #
 # DEX class descriptors are MUTF-8 (ASCII-compatible) strings inside
-# classes*.dex; the binary AndroidManifest.xml string pool is UTF-16LE.
-# Both encodings are scanned so the check needs no apkanalyzer.
+# classes*.dex; the binary AndroidManifest.xml string pool is UTF-16LE. Both
+# encodings are scanned so the check needs no apkanalyzer.
+#
+# Fail-closed: an archive with no DEX or no manifest bytes is an error, never a
+# vacuous pass for -Expect none. Scanning uses whole-buffer .NET string search
+# (latin1 byte-preserving + UTF-16), so multi-MB DEX files finish in
+# milliseconds instead of byte-by-byte loops.
 
 param(
     [string]$Apk = "",
-    # M8: scan an .aab instead of an .apk. Inside an .aab the DEX entries live
-    # at base/dex/*.dex and the manifest is base/manifest/AndroidManifest.xml
-    # in protobuf form (UTF-8 strings, not AXML/UTF-16LE).
+    # Scan an .aab instead of an .apk. Inside an .aab the DEX entries live at
+    # base/dex/*.dex and the manifest is base/manifest/AndroidManifest.xml in
+    # protobuf form (UTF-8 strings, not AXML/UTF-16LE).
     [string]$Aab = "",
     [ValidateSet("none", "admob", "levelplay", "billing", "playgames")]
     [string]$Expect = "none"
@@ -42,8 +47,8 @@ $dexMarkers = @{
     # User Messaging Platform ships with both ad features and is absent from
     # every build with ads off. The dotted form is used because R8 rewrites
     # the UMP classes to short obfuscated names (no `com/google/android/ump`
-    # descriptor survives in the release dex); the dotted dotted name
-    # survives inside an enum-error message string.
+    # descriptor survives in the release dex); the dotted name survives inside
+    # an enum-error message string.
     ump       = "com.google.android.ump.ConsentInformation"
 }
 # Manifest string-pool markers (permissions + meta-data/provider names).
@@ -51,72 +56,95 @@ $dexMarkers = @{
 # providers are the manifest-side marker.
 $manifestMarkers = @{
     admob     = @("com.google.android.gms.ads.APPLICATION_ID")
-    levelplay = @("com.ironsource.lifecycle.LevelPlayActivityLifecycleProvider", "com.ironsource.sdk.ApplicationKey")
+    levelplay = @("com.ironsource.lifecycle.LevelPlayActivityProvider", "com.ironsource.lifecycle.LevelPlayActivityLifecycleProvider", "com.ironsource.sdk.ApplicationKey")
     billing   = @("com.android.vending.BILLING")
     playgames = @("com.google.android.gms.games.APP_ID")
 }
 
-function Get-EntryBytes {
-    param([System.IO.Compression.ZipArchive]$Archive, [string]$NamePattern)
-    $bytes = [System.Collections.Generic.List[byte]]::new()
-    foreach ($entry in $Archive.Entries) {
-        if ($entry.FullName -match $NamePattern) {
-            $stream = $entry.Open()
-            try {
-                $buffer = New-Object byte[] 65536
-                while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
-                    for ($i = 0; $i -lt $read; $i++) { $bytes.Add($buffer[$i]) }
-                }
-            } finally {
-                $stream.Dispose()
+# Read every matching entry into one buffer and expose it as latin1 (bytes are
+# preserved 1:1, so UTF-8/ASCII markers match) plus an optional UTF-16 view.
+function Get-EntryHaystack {
+    param(
+        [System.IO.Compression.ZipArchive]$Archive,
+        [string]$NamePattern,
+        [switch]$NeedUtf16
+    )
+
+    $ms = [System.IO.MemoryStream]::new()
+    try {
+        foreach ($entry in $Archive.Entries) {
+            if ($entry.FullName -match $NamePattern) {
+                $stream = $entry.Open()
+                try { $stream.CopyTo($ms) } finally { $stream.Dispose() }
             }
         }
+        $bytes = $ms.ToArray()
+    } finally {
+        $ms.Dispose()
     }
-    return $bytes.ToArray()
+
+    $latin1 = if ($bytes.Length -gt 0) {
+        [System.Text.Encoding]::GetEncoding(28591).GetString($bytes)
+    } else { "" }
+
+    $utf16 = ""
+    if ($NeedUtf16 -and $bytes.Length -ge 2) {
+        $even = if ($bytes.Length % 2 -eq 0) { $bytes } else { $bytes[0..($bytes.Length - 2)] }
+        $utf16 = [System.Text.Encoding]::Unicode.GetString($even)
+    }
+
+    return [pscustomobject]@{
+        Length = $bytes.Length
+        Latin1 = $latin1
+        Utf16  = $utf16
+    }
 }
 
 function Test-Marker {
-    param([byte[]]$Haystack, [string]$Marker)
-    $utf8 = [System.Text.Encoding]::UTF8.GetBytes($Marker)
-    $utf16 = [System.Text.Encoding]::Unicode.GetBytes($Marker)
-    foreach ($needle in @($utf8, $utf16)) {
-        if ($needle.Length -gt $Haystack.Length) { continue }
-        for ($i = 0; $i -le $Haystack.Length - $needle.Length; $i++) {
-            $match = $true
-            for ($j = 0; $j -lt $needle.Length; $j++) {
-                if ($Haystack[$i + $j] -ne $needle[$j]) { $match = $false; break }
-            }
-            if ($match) { return $true }
-        }
-    }
+    param([pscustomobject]$Haystack, [string]$Marker)
+    if ($Haystack.Latin1 -and $Haystack.Latin1.Contains($Marker)) { return $true }
+    if ($Haystack.Utf16 -and $Haystack.Utf16.Contains($Marker)) { return $true }
     return $false
 }
 
 $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $Artifact).Path)
 try {
     if ($Aab) {
-        $dexBytes = Get-EntryBytes -Archive $archive -NamePattern "^base/dex/.*\.dex$"
-        $manifestBytes = Get-EntryBytes -Archive $archive -NamePattern "^base/manifest/AndroidManifest\.xml$"
+        $dex = Get-EntryHaystack -Archive $archive -NamePattern "^base/dex/.*\.dex$"
+        $manifest = Get-EntryHaystack -Archive $archive -NamePattern "^base/manifest/AndroidManifest\.xml$" -NeedUtf16
     } else {
-        $dexBytes = Get-EntryBytes -Archive $archive -NamePattern "^classes.*\.dex$"
-        $manifestBytes = Get-EntryBytes -Archive $archive -NamePattern "^AndroidManifest\.xml$"
+        $dex = Get-EntryHaystack -Archive $archive -NamePattern "^classes.*\.dex$"
+        $manifest = Get-EntryHaystack -Archive $archive -NamePattern "^AndroidManifest\.xml$" -NeedUtf16
     }
 } finally {
     $archive.Dispose()
 }
 
 Write-Host "== feature gating: $Artifact (expect $Expect) =="
-$failed = $false
+Write-Host ("scanned dex {0:N0} B, manifest {1:N0} B" -f $dex.Length, $manifest.Length)
 
+# Fail closed: scanning nothing must never look like "no SDK classes present".
+if ($dex.Length -eq 0) {
+    Write-Host "FAIL: no classes*.dex entries found in $Artifact (is this an APK/AAB?)" -ForegroundColor Red
+    Write-Host "RESULT: FAIL" -ForegroundColor Red
+    exit 1
+}
+if ($manifest.Length -eq 0) {
+    Write-Host "FAIL: no AndroidManifest.xml found in $Artifact (is this an APK/AAB?)" -ForegroundColor Red
+    Write-Host "RESULT: FAIL" -ForegroundColor Red
+    exit 1
+}
+
+$failed = $false
 $present = @{}
 foreach ($key in $dexMarkers.Keys) {
-    $present[$key] = (Test-Marker -Haystack $dexBytes -Marker $dexMarkers[$key])
-    Write-Host ("dex     {0,-10} {1}" -f $key, $(if ($present[$key]) { "PRESENT" } else { "absent" }))
+    $present[$key] = (Test-Marker -Haystack $dex -Marker $dexMarkers[$key])
+    Write-Host ("dex      {0,-9} {1}" -f $key, $(if ($present[$key]) { "PRESENT" } else { "absent" }))
 }
 foreach ($key in $manifestMarkers.Keys) {
     $hit = $false
     foreach ($marker in $manifestMarkers[$key]) {
-        if (Test-Marker -Haystack $manifestBytes -Marker $marker) { $hit = $true; break }
+        if (Test-Marker -Haystack $manifest -Marker $marker) { $hit = $true; break }
     }
     Write-Host ("manifest {0,-9} {1}" -f $key, $(if ($hit) { "PRESENT" } else { "absent" }))
     if ($hit) { $present[$key] = $true }
