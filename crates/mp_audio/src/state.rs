@@ -1,12 +1,16 @@
 //! Real-time callback state and lock-free command consumption.
 
+use crate::clock::AudioClock;
 use crate::mixer::AudioBus;
+use crate::stream::StreamSink;
 use crate::{ClipBank, ClipId, Mixer, StereoFrame};
 use rtrb::Consumer;
 use std::sync::Arc;
 
 /// The number of command slots allocated in the game/audio ring buffer.
 pub const COMMAND_CAPACITY: usize = 256;
+/// Scheduled plays that can wait for their start frame at once.
+pub const MAX_PENDING_PLAYS: usize = 32;
 
 /// A fixed-size command sent from the game thread to the audio thread.
 ///
@@ -61,6 +65,29 @@ pub enum AudioCommand {
     SetBusGain { bus: AudioBus, gain: f32 },
     /// Ramped bus mute/unmute.
     SetBusMuted { bus: AudioBus, muted: bool },
+    /// Starts a clip once the device has rendered `at_frame` frames.
+    ///
+    /// Scheduling resolution is one callback buffer: the play starts at the
+    /// first callback boundary at or after `at_frame`.
+    PlayAt {
+        clip: ClipId,
+        bus: AudioBus,
+        gain: f32,
+        pitch: f32,
+        looping: bool,
+        at_frame: u64,
+    },
+}
+
+/// One play waiting for its start frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PendingPlay {
+    at_frame: u64,
+    clip: ClipId,
+    bus: AudioBus,
+    gain: f32,
+    pitch: f32,
+    looping: bool,
 }
 
 /// State owned exclusively by the audio callback.
@@ -71,15 +98,54 @@ pub enum AudioCommand {
 pub struct MixState {
     commands: Consumer<AudioCommand>,
     mixer: Mixer,
+    clock: Arc<AudioClock>,
+    pending: [Option<PendingPlay>; MAX_PENDING_PLAYS],
+    sink: Option<StreamSink>,
 }
 
 impl MixState {
     /// Creates callback state from the receiving half of a command ring.
     pub fn new(commands: Consumer<AudioCommand>, bank: Arc<ClipBank>, sample_rate: u32) -> Self {
+        Self::with_clock(
+            commands,
+            bank,
+            sample_rate,
+            Arc::new(AudioClock::new(sample_rate)),
+        )
+    }
+
+    /// Creates callback state that reports into a shared clock.
+    ///
+    /// The handle keeps its own `Arc` to the same clock so the game thread can
+    /// read [`AudioClock::audible_time_us`] while the callback counts frames.
+    pub fn with_clock(
+        commands: Consumer<AudioCommand>,
+        bank: Arc<ClipBank>,
+        sample_rate: u32,
+        clock: Arc<AudioClock>,
+    ) -> Self {
         Self {
             commands,
             mixer: Mixer::new(sample_rate, bank),
+            clock,
+            pending: [None; MAX_PENDING_PLAYS],
+            sink: None,
         }
+    }
+
+    /// Attaches the receiving half of the music stream ring.
+    pub fn attach_stream(&mut self, sink: StreamSink) {
+        self.sink = Some(sink);
+    }
+
+    /// The shared playback clock.
+    pub fn clock(&self) -> &Arc<AudioClock> {
+        &self.clock
+    }
+
+    /// The attached stream sink, if any.
+    pub fn stream_sink(&self) -> Option<&StreamSink> {
+        self.sink.as_ref()
     }
 
     /// Returns the underlying mixer for inspection or direct headless control.
@@ -119,6 +185,51 @@ impl MixState {
                 } => self.mixer.play_on_bus(clip, bus, gain, pitch, looping),
                 AudioCommand::SetBusGain { bus, gain } => self.mixer.set_bus_gain(bus, gain),
                 AudioCommand::SetBusMuted { bus, muted } => self.mixer.set_bus_muted(bus, muted),
+                AudioCommand::PlayAt {
+                    clip,
+                    bus,
+                    gain,
+                    pitch,
+                    looping,
+                    at_frame,
+                } => self.schedule(PendingPlay {
+                    at_frame,
+                    clip,
+                    bus,
+                    gain,
+                    pitch,
+                    looping,
+                }),
+            }
+        }
+        self.start_due();
+    }
+
+    /// Queues a scheduled play, dropping it when all slots are taken.
+    fn schedule(&mut self, play: PendingPlay) {
+        if let Some(slot) = self.pending.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some(play);
+        }
+    }
+
+    /// Starts every pending play whose frame has been rendered.
+    ///
+    /// Runs once per callback, so `at_frame` is honoured to within one device
+    /// buffer. Slots are compacted so the array never leaks a hole.
+    fn start_due(&mut self) {
+        let rendered = self.clock.frames_rendered();
+        for slot in &mut self.pending {
+            if let Some(play) = *slot {
+                if rendered >= play.at_frame {
+                    self.mixer.play_on_bus(
+                        play.clip,
+                        play.bus,
+                        play.gain,
+                        play.pitch,
+                        play.looping,
+                    );
+                    *slot = None;
+                }
             }
         }
     }
@@ -126,22 +237,40 @@ impl MixState {
     /// Drains commands and overwrites interleaved stereo output.
     pub fn process_interleaved(&mut self, out: &mut [f32]) {
         self.process_commands();
-        self.mixer.mix_interleaved(out);
+        let mut chunks = out.chunks_exact_mut(2);
+        for chunk in &mut chunks {
+            let frame = self.next_frame();
+            chunk[0] = frame.left;
+            chunk[1] = frame.right;
+        }
+        chunks.into_remainder().fill(0.0);
     }
 
     /// Drains commands and overwrites stereo frame output.
     pub fn process(&mut self, out: &mut [StereoFrame]) {
         self.process_commands();
-        self.mixer.mix(out);
+        for frame in out {
+            *frame = self.next_frame();
+        }
     }
 
     /// Produces the next frame after commands have been drained.
     ///
     /// Backends with non-stereo or non-`f32` buffers call
     /// [`process_commands`](Self::process_commands) once per callback and this
-    /// method once per frame, converting directly into the device buffer.
+    /// method once per frame, converting directly into the device buffer. The
+    /// clock counts every frame here, and an attached music stream is summed on
+    /// top of the mixer output.
     pub fn next_frame(&mut self) -> StereoFrame {
-        self.mixer.next_frame()
+        let frame = self.mixer.next_frame();
+        self.clock.on_frames_rendered(1);
+        match &mut self.sink {
+            Some(sink) => {
+                let extra = sink.next_frame();
+                StereoFrame::new(frame.left + extra.left, frame.right + extra.right).clamped()
+            }
+            None => frame,
+        }
     }
 }
 

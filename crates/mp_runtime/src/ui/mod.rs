@@ -9,6 +9,7 @@ mod build;
 pub mod diagnostics;
 pub mod headless_ui;
 pub mod hit;
+pub mod image;
 pub mod overlays;
 pub mod render;
 pub mod render_overlays;
@@ -17,9 +18,12 @@ pub mod theme;
 pub mod tree;
 pub mod widgets;
 
-pub use diagnostics::{UiDiagnostics, UiWidgetDiag, diagnose_ui};
+pub use diagnostics::{
+    MAX_PROBLEMS, MAX_SUMMARY_WARNINGS, UiDiagnostics, UiSummary, UiWidgetDiag, diagnose_ui,
+};
 pub use headless_ui::{prepare_ui, render_headless_ui, styled_ui_for, ui_diagnostics_for};
 pub use hit::{HitMap, HitTarget, MAX_HIT_TARGETS};
+pub use image::ui_tree_for;
 pub use overlays::{
     MAX_MODAL_DEPTH, MAX_TOASTS, ModalEntry, ModalStack, Spotlight, Toast, ToastQueue,
 };
@@ -28,6 +32,6 @@ pub use set::{WidgetSet, WidgetSlot};
 pub use theme::UiTheme;
 pub use tree::UiTree;
 pub use widgets::{
-    ButtonState, LabelBuf, MAX_LABEL_BYTES, MAX_TEXTS, MAX_WIDGET_EVENTS, MAX_WIDGETS, ScrollState,
-    SliderState, TextSlot, ToggleState, WidgetEvent, WidgetEventSink, WidgetKind,
+    ButtonState, ImageState, LabelBuf, MAX_LABEL_BYTES, MAX_TEXTS, MAX_WIDGET_EVENTS, MAX_WIDGETS,
+    ScrollState, SliderState, TextSlot, ToggleState, WidgetEvent, WidgetEventSink, WidgetKind,
 };

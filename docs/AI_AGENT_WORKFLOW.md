@@ -17,12 +17,19 @@ mp validate my-game --json
 
 # 3. Deterministic replay with a hash assertion (exit 3 on divergence)
 mp sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json
+#    --date YYYY-MM-DD pins the observed UTC date; headless sims default to
+#    2026-01-01 while devices use live UTC, so daily-seed logic stays testable.
+mp sim my-game --ticks 600 --seed 42 --date 2026-03-15 --json
 
 # 4. Frame capture: render one headless PNG (exit 4 on GPU issues), with
 #    text-first UI diagnostics in the same --json report
 mp snap --scene my-game/scenes/main.scene.json --tick 600 --seed 42 --out frame.png --json
 
-# 5. Ship: build the Android APK with all gates (exit 4 on size/16 KB breach)
+# 5. Compare two dumped states (exit 3 when they differ)
+mp sim my-game --ticks 600 --dump-state before.json
+mp diff before.json after.json --json
+
+# 6. Ship: build the Android APK with all gates (exit 4 on size/16 KB breach)
 mp build android --release --apk --json my-game
 ```
 
@@ -31,6 +38,13 @@ Every command prints pure JSON on stdout with `--json`, so an agent can
 `{ok:false, log_path, error_excerpt}` (≤20 root-cause lines) instead of a
 wall of Gradle output; validation errors carry a `hint` with valid fields /
 enum values, capped at 50.
+
+Agent reports are summary-first to save context: `mp snap --json` reports a
+`ui` summary (`widget_count`, `problem_count`, the first few problems and
+warnings) unless `--verbose` is passed, which also lifts the 32 KB stdout cap;
+`mp diff` reports the first diverging fields (`--limit`); and `mp schema digest`
+prints a few hundred bytes of component/field names instead of the whole JSON
+schema.
 
 Standalone installs (outside the engine checkout) resolve the engine via
 `--engine-path` → `MINDPALACE_HOME` → compiled-in → recorded root; run
@@ -63,7 +77,7 @@ Reference hashes (verified 2026-12-08):
 | `0` | success | continue |
 | `1` | validation / usage error | fix the scene JSON or flags (report is in `--json` output) |
 | `2` | asset / IO error | create or fix the referenced asset path |
-| `3` | `--expect` hash divergence | determinism regression — inspect the diffed state (`--dump-state`) |
+| `3` | `--expect` hash divergence or `mp diff` mismatch | determinism regression — inspect the diffed state (`--dump-state`, then `mp diff`) |
 | `4` | toolchain / GPU / APK size-gate failure | fix environment, or shrink the base APK below 5,000,000 B |
 
 ### Pipeline snippet (PowerShell)
@@ -127,5 +141,10 @@ host binary) with the engine as absolute path dependencies, an empty
   results arrive as `PlatformEvent::ConsentEvent` (decode with `mp_platform::decode_reply`).
 - Play Games snapshots: `GameServices::{snapshot_open, snapshot_read, snapshot_commit}`
   with a `SnapshotConflictPolicy`; every result arrives on `GPGS_OP_RESULT`.
+- Versioned saves: wrap a `Serialize`/`Deserialize` payload in
+  `VersionedSave::new(1, data)` and store it with
+  `MemoryStorage::save_versioned`; `load_versioned(key, 1)` returns
+  `SaveError::VersionMismatch` when the slot was written by another format
+  version, so a migration is explicit rather than a silent misread.
 - Preview overlays: `mp preview --overlays safe-area,collisions,fps,ui`;
   `F1`–`F4` toggle, `Space` pauses, `Period` steps one tick.

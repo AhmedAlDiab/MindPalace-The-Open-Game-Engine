@@ -64,7 +64,42 @@ pub enum WidgetKind {
     Toggle,
     Slider,
     ScrollContainer,
+    Image,
     Modal,
+}
+
+/// Resolved sprite state for an [`WidgetKind::Image`] widget.
+///
+/// The authored sprite/atlas names are kept until [`crate::ui::ui_tree_for`]
+/// resolves them against the app's baked atlases, which fills `uv`, `slot` and
+/// `size`. Unresolved images draw nothing, so a typo degrades to an empty box
+/// instead of a crash.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageState {
+    pub sprite: LabelBuf,
+    pub atlas: LabelBuf,
+    /// Normalized `[u0, v0, u1, v1]`; all zero until resolved.
+    pub uv: [f32; 4],
+    /// Renderer texture slot (0 = white texture).
+    pub slot: u32,
+    /// Source frame size in pixels.
+    pub size: [f32; 2],
+    pub tint: [f32; 4],
+    pub resolved: bool,
+}
+
+impl Default for ImageState {
+    fn default() -> Self {
+        Self {
+            sprite: LabelBuf::default(),
+            atlas: LabelBuf::default(),
+            uv: [0.0; 4],
+            slot: 0,
+            size: [0.0; 2],
+            tint: [1.0; 4],
+            resolved: false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

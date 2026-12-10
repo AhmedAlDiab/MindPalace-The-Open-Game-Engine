@@ -15,13 +15,13 @@ APKs store them uncompressed and page-aligned:
   still works for the in-repo examples, and `-SkipSizeGate` / `-SoOnly` cover
   feature APKs and single-library checks (exit non-zero on any violation).
 
-### Measured artifacts (2026-12-10)
+### Measured artifacts (2026-12-11)
 
 | Artifact | `arm64-v8a` APK | AAB | symbols |
 |---|---|---|---|
-| `m2_arcade` (base) | **4,385,246 B** | **8,572,980 B** | 3,791,509 B |
-| `m4_hybrid_3d` (base) | **4,014,018 B** | — | — |
-| fresh `mp new --template rust` (base) | **4,298,110 B** | **8,472,383 B** | 3,763,250 B |
+| `m2_arcade` (base) | **4,396,162 B** | **8,595,520 B** | 3,802,326 B |
+| `m4_hybrid_3d` (base) | **4,031,850 B** | — | — |
+| fresh `mp new --template rust` (base) | **4,325,190 B** | — | 3,775,238 B |
 
 Every row above reports `4/4` `LOAD` segments at `Align 0x4000` and passes
 `zipalign -c -P 16 4`; none of them approaches the 5,000,000 B ceiling.
@@ -128,13 +128,20 @@ Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
 
 | Range | IDs |
 |---|---|
-| Core `0x0001–0x000F` | `0x0001` HAPTIC · `0x0002` AUDIO_FOCUS · `0x0003` INSETS · `0x0004` OPEN_URL · `0x0005` TOAST · `0x0006` BACK_PRESS · `0x0007` STORAGE_EVENT · `0x0008` EXIT_TO_HOME · `0x0009` STORAGE_READ · `0x000A` STORAGE_WRITE · `0x000B` STORAGE_DELETE · `0x000C` STORAGE_LIST · `0x000D` FINISH_ACTIVITY · `0x000E` STORAGE_FLUSH |
+| Core `0x0001–0x000F` | `0x0001` HAPTIC · `0x0002` AUDIO_FOCUS · `0x0003` INSETS · `0x0004` OPEN_URL · `0x0005` TOAST · `0x0006` BACK_PRESS · `0x0007` STORAGE_EVENT · `0x0008` EXIT_TO_HOME · `0x0009` STORAGE_READ · `0x000A` STORAGE_WRITE · `0x000B` STORAGE_DELETE · `0x000C` STORAGE_LIST · `0x000D` FINISH_ACTIVITY · `0x000E` STORAGE_FLUSH · `0x000F` HAPTIC_PRIMITIVE |
 | Ads `0x0010–0x001F` | `0x0010` AD_LOAD_INTERSTITIAL · `0x0011` AD_SHOW_INTERSTITIAL · `0x0012` AD_SHOW_REWARDED · `0x0013` AD_LOAD_REWARDED · `0x0014` CONSENT_REQUEST · `0x0015` CONSENT_STATUS · `0x0016` CONSENT_PRIVACY_OPTIONS · `0x0017` CONSENT_EVENT · `0x0018` AD_LOAD_BANNER · `0x0019` AD_SHOW_BANNER · `0x001A` AD_HIDE_BANNER · `0x001B` AD_DESTROY_BANNER · `0x001C` BANNER_EVENT · `0x001F` AD_EVENT |
 | Billing `0x0020–0x002F` | `0x0020` BILLING_QUERY_PRODUCTS · `0x0021` BILLING_PURCHASE · `0x0022` BILLING_RESTORE · `0x0023` BILLING_ACKNOWLEDGE · `0x0024` BILLING_CONSUME · `0x002F` BILLING_RESULT |
 | Play Games v2 `0x0030–0x003F` | `0x0030` GPGS_SIGN_IN · `0x0031` GPGS_AUTH_RESULT · `0x0032` GPGS_UNLOCK_ACHIEVEMENT · `0x0033` GPGS_INCREMENT_ACHIEVEMENT · `0x0034` GPGS_SHOW_ACHIEVEMENTS · `0x0035` GPGS_SUBMIT_SCORE · `0x0036` GPGS_SHOW_LEADERBOARD · `0x0037` GPGS_SUBMIT_EVENT · `0x0038` GPGS_SNAPSHOT_OPEN · `0x0039` GPGS_SNAPSHOT_READ · `0x003A` GPGS_SNAPSHOT_COMMIT · `0x003F` GPGS_OP_RESULT (all snapshot results) |
 
 ## Back press and encrypted storage
 
+- **Tactile haptics:** `HapticService::play_primitive(HapticPrimitive, intensity)`
+  sends `HAPTIC_PRIMITIVE (0x000F)` with a two-byte payload
+  `[primitive, round(intensity * 255)]`. `EngineShim.performHapticPrimitive`
+  builds an API 30+ `VibrationEffect.Composition` (with per-primitive scale)
+  and falls back to `VibrationEffect.createOneShot` on older devices; the
+  `PRIMITIVE_CLICK` scale on the heavy-impact id is clamped with
+  `Math.max(scale, 0.05f)`. The shell manifest declares `android.permission.VIBRATE`.
 - `MainActivity.onBackPressed()` calls `EngineShim.onBackPressed()`, which
   emits `BACK_PRESS (0x0006)`. The game decides what happens; the player host
   answers with `EXIT_TO_HOME (0x0008)` and Java calls

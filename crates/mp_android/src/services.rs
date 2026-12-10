@@ -3,12 +3,23 @@
 //! These helpers are platform-neutral so they can be unit-tested on the host.
 //! The Android dispatcher lives in `crate::jni` and is only linked on Android.
 
-use mp_platform::{BillingProductType, HapticKind, MessageId, SnapshotConflictPolicy};
+use mp_platform::{
+    BillingProductType, HapticKind, HapticPrimitive, MessageId, SnapshotConflictPolicy,
+};
 use serde_json::json;
 
 /// Encode a haptic command payload: exactly one byte.
 pub fn haptic_payload(kind: HapticKind) -> [u8; 1] {
     [kind.to_byte()]
+}
+
+/// Encode a haptic primitive payload: `[primitive, intensity]`.
+///
+/// Intensity is quantised to one byte so the wire stays fixed-size. Java maps
+/// the byte back to `0.0..=1.0` by dividing by 255.
+pub fn haptic_primitive_payload(primitive: HapticPrimitive, intensity: f32) -> [u8; 2] {
+    let scaled = (intensity.clamp(0.0, 1.0) * 255.0).round() as u8;
+    [primitive.to_byte(), scaled]
 }
 
 /// Encode a UTF-8 core string payload (OpenUrl/Toast).
@@ -127,6 +138,16 @@ mod tests {
     #[test]
     fn payloads_match_wire_contract() {
         assert_eq!(haptic_payload(HapticKind::Heavy), [2]);
+        assert_eq!(
+            haptic_primitive_payload(HapticPrimitive::HeavyImpact, 1.0),
+            [4, 255]
+        );
+        assert_eq!(haptic_primitive_payload(HapticPrimitive::Tick, 0.0), [0, 0]);
+        // Out-of-range intensity clamps instead of wrapping the byte.
+        assert_eq!(
+            haptic_primitive_payload(HapticPrimitive::Thud, 2.0),
+            [3, 255]
+        );
         assert_eq!(string_payload("https://x"), b"https://x".to_vec());
         assert_eq!(
             as_json(&ad_placement_payload("home")),

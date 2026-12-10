@@ -15,12 +15,12 @@ of the Android target.
 | Render / 2D | `crates/mp_render_2d` | 4-mode instanced quad pipeline (sprite / SDF / 9-slice / MSDF), atlases, MSDF fonts, zero-alloc `QuadBatch`, headless renderer; keeps `mp_render_2d::{UINode, UIStyle, LayoutEngine, compute_layout}` as thin re-exports of `mp_ui`, which stays the owner |
 | UI layout | `crates/mp_ui` | GPU-free `taffy` flexbox: `UINode`/`UIStyle` in physical pixels and the reusable `LayoutEngine` (cached, warmed layout allocates nothing) |
 | Render / 3D | `crates/mp_render_3d` | Opt-in GLES3-safe 3D: camera/`Mat4`, lit meshes (procedural cube), `Depth24Plus` pipeline, `Renderer3D`, zero-alloc uniforms |
-| Audio | `crates/mp_audio` | 32-voice (`MAX_VOICES = 32`) lock-free mixer over an `rtrb` command ring; AAudio (Android) / `cpal` / null backends |
+| Audio | `crates/mp_audio` | 32-voice (`MAX_VOICES = 32`) lock-free mixer over an `rtrb` command ring; AAudio (Android) / `cpal` / null backends; latency clock, 44.1→48 kHz resampler and game-thread OGG streaming via `lewton` |
 | ECS | `crates/mp_ecs` | `hecs`-backed `MpWorld` with ascending `BTreeMap<StableId, Entity>` iteration |
 | Schema | `crates/mp_schema` | Strict `deny_unknown_fields` scene JSON types, baked asset metadata, semantic validator, versioned schema URLs |
-| Runtime | `crates/mp_runtime` | GPU-free deterministic `GameApp`: fixed stages, touch ingestion, `SceneDiff` hot reload, canonical `state_hash`, `quads_into`, `UiTree` HUD layout |
+| Runtime | `crates/mp_runtime` | GPU-free deterministic `GameApp`: fixed stages, touch ingestion, `SceneDiff` hot reload, canonical `state_hash`, `quads_into`, `UiTree` HUD layout, canonical `state_diff`, `--json` budgets, versioned saves and the UTC calendar |
 | Runner | `crates/mp_runner` | Static host binary runner for compiled games (`sim`/`snap`/`preview`), enforcing the `0..4` exit-code contract |
-| CLI | `crates/mp_cli` | The `mp` binary: `new`, `validate`, `sim`, `snap`, `preview`, `bench`, `doctor`, `bake`, `build android` + `mindpalace.toml` parsing + the embedded `android/` shell templates |
+| CLI | `crates/mp_cli` | The `mp` binary: `new`, `validate`, `sim`, `snap`, `diff`, `schema digest`, `preview`, `bench`, `doctor`, `bake`, `build android` + `mindpalace.toml` parsing + the embedded `android/` shell templates |
 | Player host | `crates/mp_player` | Runs a data-only project from `mp_host.json` (`PlayerHost` on Android, headless binary on the host); `mp build android` compiles it for JSON-only projects |
 | Desktop | `crates/mp_desktop` | `winit` preview window (phone-frame viewport, pointer→touch mapping, `notify` hot reload, debug overlays) |
 | Tools (host-only) | `crates/mp_tools` | PNG encoder/readback, pixel stats, JSON-schema export, MSDF font & atlas bakers — never linked on Android |
@@ -92,15 +92,52 @@ buffers or compute, `Features::empty()` under `downlevel_webgl2_defaults()`,
   gain/mute (stored gain survives muting), per-voice pitch, and a
   dependency-free PCM16/float32 WAV decoder producing 48 kHz stereo clips.
 
+## Agent reports, audio streaming and saves (M9)
+
+- **Summary-first machine output** (`mp_runtime::{json_budget, state_diff}`):
+  `json_budget::enforce(value, verbose)` caps stdout at 32 KB, and `mp snap`
+  reports its `ui` block as a summary (`widget_count`, `problem_count`, first
+  few problems) unless `--verbose` is passed. `state_diff` compares two
+  canonical snapshots field by field, reporting the first `limit` divergences so
+  `mp diff` exits `3` with a few hundred bytes instead of two full state dumps.
+  `mp schema digest` prints a compact, name-sorted component/field digest
+  (`schema_digest`) with stable type tokens.
+- **Latency-aware audio and OGG streaming** (`mp_audio::{clock, resample, ogg,
+  stream}`): `AudioClock` tracks rendered frames, device buffer latency
+  (`AAudioStream_getBufferSizeInFrames`, falling back to two bursts) and a
+  calibration offset, so `audible_time_us()` follows what the player hears; a
+  positive offset means the device is late and moves audible time earlier. The
+  mixer pulls from a lock-free `rtrb` ring (`StreamSink::pull`, 0 allocations).
+  `MusicStream::pump(budget)` runs on the game thread with `lewton`, retaining
+  its source buffer and a mid-packet cursor so a partial pump never drops
+  samples; `MusicStage` drives it from the 60 Hz tick.
+- **Tactile primitives**: `HapticPrimitive` rides the two-byte
+  `MessageId::HAPTIC_PRIMITIVE (0x000F)` wire so a game asks for a *feel*
+  (`Tick`, `Click`, `Thud`, `HeavyImpact`, …) instead of a duration; the Android
+  shim maps it onto `VibrationEffect.Composition` (API 30+) with a one-shot
+  fallback.
+- **Capsule / line primitives** (`mp_render_2d::capsule`): a stadium SDF
+  (`QUAD_SDF_SHAPE_CAPSULE`) that resolves from `uv_min_max.x` (outer half
+  length) and `corner_radii.x` (cap radius). `capsule_glow` pre-pads the model
+  matrix so the halo lives inside the quad, and the shader composites that halo
+  from `corner_radii.y` on the capsule branch; `QuadInstance` is still 160 B.
+- **UI images and versioned saves** (`mp_runtime::ui::image`, `mp_runtime::save`):
+  `WidgetDef::Image` draws one baked atlas frame, resolved by the single shared
+  `ui_tree_for(app)` builder used by every host; `VersionedSave<T>` stamps a
+  format version beside its payload so an old slot is rejected rather than
+  misread. `Snapshot`/`SnapshotEntity` deserialize, so a dumped state can be
+  loaded, diffed and replayed.
+
 ## Zero-allocation hot loops
 
-Six integration suites install a counting `#[global_allocator]` and prove **0
+Seven integration suites install a counting `#[global_allocator]` and prove **0
 heap bytes** for: 100 audio mixer callbacks (incl. pitched bus voices and
-bus gain/mute ramps), 2,000-quad warmed
-`QuadBatch::build` ×100 (incl. ring/arc/shadow constructors), 2,000 fixed runtime ticks + `quads_into`, 600 Star
+bus gain/mute ramps), a warmed `StreamSink::pull` while `MusicStream` refills
+the ring (`zero_allocation_stream`), 2,000-quad warmed
+`QuadBatch::build` ×100 (incl. ring/arc/shadow and capsule constructors), 2,000 fixed runtime ticks + `quads_into`, 600 Star
 Sweeper ticks + `quads_into`, 1,000 per-frame 3D uniform constructions, and
 120 warmed styled-UI frames (layout + touch + scroll + modal stack +
-toasts + spotlight + 3-pass emission + MSDF wrap/auto-fit in
+toasts + spotlight + 3-pass emission + MSDF wrap/auto-fit + image quads in
 `zero_allocation_ui`), plus auto-wired FX over 120 ticks.
 
 `mp_ui::LayoutEngine` owns one `TaffyTree`. A frame whose styles, viewport and

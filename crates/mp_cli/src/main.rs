@@ -17,6 +17,7 @@
 
 mod agent_pack;
 mod build;
+mod diff;
 mod elf_align;
 mod engine_path;
 mod icons;
@@ -27,6 +28,7 @@ mod runner;
 mod scaffold;
 #[cfg(test)]
 mod scaffold_baseline;
+mod schema_digest;
 mod signing;
 mod templates;
 mod validate_hints;
@@ -115,10 +117,18 @@ enum Command {
         /// Fail with exit code 3 when `state_hash` differs from this value.
         #[arg(long)]
         expect: Option<String>,
+        /// Fail with exit code 3 and the first differing path when the canonical
+        /// state differs from this JSON dump.
+        #[arg(long = "expect-state")]
+        expect_state: Option<PathBuf>,
         /// Include wall-clock `elapsed_ms` in `--json` (breaks byte-identical
         /// output between runs; omitted by default).
         #[arg(long)]
         timings: bool,
+        /// UTC date the run observes, `YYYY-MM-DD`. Defaults to 2026-01-01 so
+        /// a daily seed replays identically.
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        date: Option<String>,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -146,6 +156,9 @@ enum Command {
         /// Output height in pixels. Defaults to the scene canvas height.
         #[arg(long)]
         height: Option<u32>,
+        /// Emit the full per-widget diagnostics instead of the summary.
+        #[arg(long)]
+        verbose: bool,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -177,6 +190,24 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Compare two canonical state dumps and report the first differences.
+    Diff {
+        /// Left-hand canonical state JSON.
+        a: PathBuf,
+        /// Right-hand canonical state JSON.
+        b: PathBuf,
+        /// Maximum differing paths to report.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect the scene schema without opening the full JSON Schema file.
+    Schema {
+        #[command(subcommand)]
+        command: SchemaCommand,
+    },
     /// Check the Rust toolchain and the GPU.
     Doctor {
         /// Emit machine-readable JSON.
@@ -196,6 +227,17 @@ enum Command {
     Build {
         #[command(subcommand)]
         command: BuildCommand,
+    },
+}
+
+/// Scene-schema inspection subcommands.
+#[derive(Subcommand)]
+enum SchemaCommand {
+    /// Print a compact field reference for Scene v1.
+    Digest {
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -270,6 +312,15 @@ pub struct CliError {
     pub code: u8,
     pub message: String,
     pub report: Option<ValidationReport>,
+}
+
+impl std::fmt::Debug for CliError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CliError")
+            .field("code", &self.code)
+            .field("message", &self.message)
+            .finish_non_exhaustive()
+    }
 }
 
 impl CliError {
@@ -376,7 +427,9 @@ fn main() -> ExitCode {
             input,
             dump_state,
             expect,
+            expect_state,
             timings,
+            date,
             json,
             path,
         } => cmd_sim(
@@ -386,7 +439,12 @@ fn main() -> ExitCode {
             input.as_deref(),
             dump_state.as_deref(),
             expect.as_deref(),
-            SimOutput { json, timings },
+            expect_state.as_deref(),
+            SimOutput {
+                json,
+                timings,
+                date,
+            },
         ),
         Command::Snap {
             scene,
@@ -395,8 +453,13 @@ fn main() -> ExitCode {
             out,
             width,
             height,
+            verbose,
             json,
-        } => cmd_snap(&scene, tick, seed, &out, width, height, json),
+        } => cmd_snap(&scene, tick, seed, &out, width, height, verbose, json),
+        Command::Diff { a, b, limit, json } => diff::cmd_diff(&a, &b, json, limit),
+        Command::Schema { command } => match command {
+            SchemaCommand::Digest { json } => cmd_schema_digest(json),
+        },
         Command::Preview {
             phone_frame,
             overlays,
@@ -546,8 +609,29 @@ fn cmd_validate(path: &Path, json_output: bool) -> Result<u8, CliError> {
 struct SimOutput {
     json: bool,
     timings: bool,
+    /// Raw `--date`; `None` means the reproducible 2026-01-01 default.
+    date: Option<String>,
 }
 
+/// The date `mp sim` pins when `--date` is absent.
+///
+/// A daily puzzle must replay identically, so simulation never reads the wall
+/// clock. Android and desktop builds still use the real UTC date.
+const SIM_DEFAULT_DATE: (i32, u32, u32) = (2026, 1, 1);
+
+/// Resolve `--date` into the date the simulation observes.
+fn sim_date(raw: Option<&str>) -> Result<(i32, u32, u32), CliError> {
+    match raw {
+        None => Ok(SIM_DEFAULT_DATE),
+        Some(text) => mp_runtime::calendar::parse_utc_date(text).ok_or_else(|| {
+            CliError::validation(format!(
+                "invalid --date {text}: expected YYYY-MM-DD (for example 2026-01-01)"
+            ))
+        }),
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // one parameter per flag keeps the CLI 1:1
 fn cmd_sim(
     path: &Path,
     ticks: u64,
@@ -555,10 +639,12 @@ fn cmd_sim(
     input: Option<&Path>,
     dump_state: Option<&Path>,
     expect: Option<&str>,
+    expect_state: Option<&Path>,
     output: SimOutput,
 ) -> Result<u8, CliError> {
     let json_output = output.json;
     let timings = output.timings;
+    let date = sim_date(output.date.as_deref())?;
     if let Some((root, package)) = project::compiled_runner(path) {
         let mut args = Vec::new();
         if path.is_file() {
@@ -574,6 +660,8 @@ fn cmd_sim(
             ticks.to_string(),
             "--seed".to_owned(),
             seed.to_string(),
+            "--date".to_owned(),
+            mp_runtime::calendar::format_utc_date(date),
         ]);
         if let Some(input) = input {
             args.extend([
@@ -589,6 +677,12 @@ fn cmd_sim(
         }
         if let Some(expect) = expect {
             args.extend(["--expect".to_owned(), expect.to_owned()]);
+        }
+        if let Some(state) = expect_state {
+            args.extend([
+                "--expect-state".to_owned(),
+                absolute_path(state)?.display().to_string(),
+            ]);
         }
         if timings {
             args.push("--timings".to_owned());
@@ -647,6 +741,8 @@ fn cmd_sim(
     if let Some(script) = script {
         app.set_input_script(script);
     }
+    // Simulation never reads the wall clock: a daily seed must replay.
+    app.set_utc_date_override(Some(date));
     app.run_ticks(ticks);
     let snapshot = app.snapshot();
     let canonical = app.canonical_state_string();
@@ -698,6 +794,61 @@ fn cmd_sim(
         }
     }
 
+    // `--expect-state` compares the canonical dump itself and reports only the
+    // first differing path, so the agent never reads two 26–70 KB dumps.
+    if let Some(state_path) = expect_state {
+        let expected_text = std::fs::read_to_string(state_path).map_err(|error| {
+            CliError::asset(format!(
+                "could not read expected state {}: {error}",
+                state_path.display()
+            ))
+        })?;
+        let diff = mp_runtime::state_diff::diff_state_json(
+            &expected_text,
+            &canonical,
+            mp_runtime::state_diff::DEFAULT_DIFF_LIMIT,
+        )
+        .map_err(|error| {
+            CliError::validation(format!(
+                "could not parse expected state {}: {error}",
+                state_path.display()
+            ))
+        })?;
+        if !diff.is_empty() {
+            let first = diff.first.first();
+            let path_text = first.map(|entry| entry.path.clone()).unwrap_or_default();
+            let message = format!(
+                "state differs from {} at {} ({} differences)",
+                state_path.display(),
+                if path_text.is_empty() {
+                    "<root>"
+                } else {
+                    &path_text
+                },
+                diff.total
+            );
+            if json_output {
+                let mut value = json!({
+                    "ok": false,
+                    "exit_code": EXIT_DIVERGENCE,
+                    "file": scene_path.display().to_string(),
+                    "tick": snapshot.tick,
+                    "state_hash": snapshot.state_hash,
+                    "total_diffs": diff.total,
+                    "first_diff_path": path_text,
+                    "truncated": diff.truncated,
+                    "error": message,
+                });
+                if let Some(entry) = first {
+                    value["expected"] = entry.expected.clone();
+                    value["actual"] = entry.actual.clone();
+                }
+                print_json(&value);
+            }
+            return Err(CliError::divergence(message));
+        }
+    }
+
     if json_output {
         let mut value = json!({
             "ok": true,
@@ -707,6 +858,8 @@ fn cmd_sim(
             "state_hash": snapshot.state_hash,
             "entities": snapshot.entities.len(),
             "seed": seed,
+            "utc_date": mp_runtime::calendar::format_utc_date(date),
+            "day_index": app.utc_day_index(),
         });
         // Wall-clock timing is opt-in so two identical `mp sim --json` runs
         // produce byte-identical stdout.
@@ -718,6 +871,7 @@ fn cmd_sim(
     Ok(0)
 }
 
+#[allow(clippy::too_many_arguments)] // one parameter per flag keeps the CLI 1:1
 fn cmd_snap(
     scene_path: &Path,
     tick: u64,
@@ -725,6 +879,7 @@ fn cmd_snap(
     out: &Path,
     width: Option<u32>,
     height: Option<u32>,
+    verbose: bool,
     json_output: bool,
 ) -> Result<u8, CliError> {
     if let Some((root, package)) = project::compiled_runner(scene_path) {
@@ -746,6 +901,9 @@ fn cmd_snap(
         }
         if json_output {
             args.push("--json".to_owned());
+        }
+        if verbose {
+            args.push("--verbose".to_owned());
         }
         return run_compiled(&root, &package, "snap", args);
     }
@@ -822,10 +980,27 @@ fn cmd_snap(
     // One snapshot per invocation: `snapshot()` canonicalises the whole world.
     let snapshot = app.snapshot();
     if stats.non_background == 0 || stats.distinct_colours <= 1 {
-        return Err(CliError::toolchain(format!(
-            "rendered frame is blank ({width}x{height}, hash side: {} entities)",
-            snapshot.entities.len()
-        )));
+        // A blank frame means the scene rendered nothing: a scene/asset
+        // problem (exit 1), never a toolchain failure.
+        let message = format!(
+            "rendered frame is blank ({width}x{height}, {} non-background px, {} colours)",
+            stats.non_background, stats.distinct_colours
+        );
+        if json_output {
+            print_json(&json!({
+                "ok": false,
+                "exit_code": EXIT_VALIDATION,
+                "scene": scene_path.display().to_string(),
+                "out": out.display().to_string(),
+                "width": width,
+                "height": height,
+                "non_background_pixels": stats.non_background,
+                "distinct_colours": stats.distinct_colours,
+                "error": message,
+            }));
+            return Ok(EXIT_VALIDATION);
+        }
+        return Err(CliError::validation(message));
     }
 
     mp_tools::write_png(out, width, height, &rgba)
@@ -848,9 +1023,18 @@ fn cmd_snap(
             "backend": format!("{:?}", info.backend),
         });
         if let Some(diag) = &ui_diag {
-            value["ui"] = serde_json::to_value(diag).expect("ui diagnostics serialise");
+            // Agents read the summary by default; `--verbose` keeps full detail.
+            value["ui"] = if verbose {
+                serde_json::to_value(diag).expect("ui diagnostics serialise")
+            } else {
+                serde_json::to_value(diag.summary()).expect("ui summary serialises")
+            };
         }
-        print_json(&value);
+        if verbose {
+            print_json_verbose(&value);
+        } else {
+            print_json(&value);
+        }
     } else {
         println!(
             "wrote {} ({width}x{height}, {} shaped pixels, {} colours)",
@@ -1087,6 +1271,8 @@ fn cmd_doctor(
     let report = json!({
         "ok": ok,
         "mp_version": env!("CARGO_PKG_VERSION"),
+        "skill_pack_version": crate::agent_pack::SKILL_PACK_VERSION,
+        "api_digest": crate::agent_pack::api_digest(),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         "rustc": rustc,
@@ -1104,6 +1290,11 @@ fn cmd_doctor(
         print_json(&report);
     } else {
         println!("mp          {}", env!("CARGO_PKG_VERSION"));
+        println!(
+            "skill pack  v{} ({})",
+            crate::agent_pack::SKILL_PACK_VERSION,
+            crate::agent_pack::api_digest()
+        );
         println!(
             "platform    {} / {}",
             std::env::consts::OS,
@@ -1235,8 +1426,27 @@ fn print_validation_text(report: &ValidationReport) {
 }
 
 fn print_json(value: &Value) {
+    // Every `--json` payload is capped unless the command opted into
+    // `--verbose`, so a runaway array can never blow an agent's context.
+    let budget = mp_runtime::json_budget::enforce(value.clone(), false);
+    print_json_verbose(&budget.value);
+}
+
+/// Print `value` verbatim, bypassing the 32 KB stdout cap.
+fn print_json_verbose(value: &Value) {
     println!(
         "{}",
         serde_json::to_string_pretty(value).expect("JSON values are serialisable")
     );
+}
+
+fn cmd_schema_digest(json_output: bool) -> Result<u8, CliError> {
+    let schema = mp_tools::scene_schema_value();
+    let digest = schema_digest::digest(&schema);
+    if json_output {
+        print_json(&schema_digest::render_json(&digest));
+    } else {
+        print!("{}", schema_digest::render_text(&digest));
+    }
+    Ok(0)
 }

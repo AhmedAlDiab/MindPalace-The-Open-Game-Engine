@@ -34,7 +34,7 @@ impl GamePlugin for MyGame {
 
 fn my_system(app: &mut GameApp) {
     for ev in app.touch_events() {
-        let _ = ev; // TouchEvent { pointer_id, x, y, phase }
+        let _ = ev; // TouchEvent { pointer_id, x, y, phase, timestamp_us }
     }
     let _ = app.rng_mut().next_f32(); // DeterministicRng
 }

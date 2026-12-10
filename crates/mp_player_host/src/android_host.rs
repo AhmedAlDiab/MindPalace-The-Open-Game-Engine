@@ -58,7 +58,7 @@ impl PlayerHost {
         };
         let app = build_app(&settings, source, &settings.scene)
             .unwrap_or_else(|error| panic!("packaged project failed to load: {error}"));
-        let ui = app.scene().ui.as_ref().map(UiTree::from_doc);
+        let ui = mp_runtime::ui::ui_tree_for(&app);
         let ui_theme = app
             .scene()
             .ui

@@ -8,9 +8,9 @@ use android_activity::input::{InputEvent, MotionAction};
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent, WindowManagerFlags};
 use mp_platform::lifecycle::ContentRect;
 use mp_platform::{
-    BillingProductType, HapticKind, HapticService, LifecycleEvent, MessageId, PlatformEvent,
-    PlatformServices, SafeAreaInsets, StorageService, StorageState, UiCommand, UiDispatcher,
-    validate_key,
+    BillingProductType, HapticKind, HapticPrimitive, HapticService, LifecycleEvent, MessageId,
+    PlatformEvent, PlatformServices, SafeAreaInsets, StorageService, StorageState, UiCommand,
+    UiDispatcher, validate_key,
 };
 use mp_render_2d::fit_viewport;
 use mp_runtime::{TouchEvent, TouchPhase};
@@ -250,6 +250,9 @@ where
                                 x,
                                 y,
                                 phase,
+                                // Android's event time is nanoseconds since
+                                // boot; the engine speaks microseconds.
+                                timestamp_us: (motion.event_time() / 1_000).max(0) as u64,
                             });
                         }
                         InputStatus::Handled
@@ -480,6 +483,13 @@ impl UiDispatcher for AndroidPlatform {
 impl HapticService for AndroidPlatform {
     fn play(&self, kind: HapticKind) {
         self.dispatch_wire(MessageId::HAPTIC, &services::haptic_payload(kind));
+    }
+
+    fn play_primitive(&self, primitive: HapticPrimitive, intensity: f32) {
+        self.dispatch_wire(
+            MessageId::HAPTIC_PRIMITIVE,
+            &services::haptic_primitive_payload(primitive, intensity),
+        );
     }
 }
 

@@ -46,12 +46,18 @@ Rust games start from one import: `use mp_runtime::prelude::*;`
 mp validate my-game --json                                            # schema + assets (exit 1)
 mp sim my-game --ticks 600 --seed 42 --json                           # deterministic hash (exit 3 on divergence)
 mp snap --scene my-game/scenes/main.scene.json --json --out frame.png # PNG + ui diagnostics
+mp diff before.json after.json --json                                 # field-level state diff (exit 3 if they differ)
 ```
+
+`mp sim --date YYYY-MM-DD` pins the observed UTC date for daily-seed logic;
+headless sims default to `2026-01-01` while devices use live UTC.
 
 Validation errors carry a `hint` (valid fields, enum values, ranges), so
 scene mistakes are fixable from the JSON alone. `snap --json` includes a
 `ui` block with per-widget rects and `truncated` / `overflowed` /
-`out_of_bounds` flags — check the text before opening the PNG.
+`out_of_bounds` flags — check the text before opening the PNG. Reports are
+summary-first: pass `--verbose` to `mp snap` for the full per-widget list, and
+use `mp schema digest` when you only need the component/field shapes.
 
 ## 4. Ship to Google Play
 

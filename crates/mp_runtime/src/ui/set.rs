@@ -4,8 +4,8 @@ use mp_ui::UIRect;
 
 use super::overlays::{ModalEntry, ModalStack};
 use super::widgets::{
-    ButtonState, LabelBuf, MAX_TEXTS, ScrollState, SliderState, TextSlot, ToggleState, WidgetEvent,
-    WidgetEventSink, WidgetKind,
+    ButtonState, ImageState, LabelBuf, MAX_TEXTS, ScrollState, SliderState, TextSlot, ToggleState,
+    WidgetEvent, WidgetEventSink, WidgetKind,
 };
 use crate::TouchPhase;
 
@@ -23,6 +23,8 @@ pub struct WidgetSlot {
     pub scroll: ScrollState,
     /// Authored label (button/toggle), truncated to `MAX_LABEL_BYTES`.
     pub label: LabelBuf,
+    /// Resolved sprite for an `Image` widget.
+    pub image: ImageState,
 }
 
 impl WidgetSlot {
@@ -35,6 +37,7 @@ impl WidgetSlot {
             slider: SliderState::default(),
             scroll: ScrollState::default(),
             label: LabelBuf::default(),
+            image: ImageState::default(),
         }
     }
 }

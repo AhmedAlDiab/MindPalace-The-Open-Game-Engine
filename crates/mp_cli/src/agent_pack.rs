@@ -38,6 +38,54 @@ const PACK: [(&str, &str); 6] = [
 /// Root agent-instructions template (`{name}` + snapshot schema URL substituted).
 pub const ROOT_AGENTS_TEMPLATE: &str = include_str!("../templates/skills/agents-root.md");
 
+/// Version of the shipped skill pack.
+///
+/// Bump whenever a reference or `SKILL.md` gains, loses or renames guidance.
+/// `mp doctor --json` reports it, so an agent can tell a stale project-local
+/// pack from the pack the current binary would write.
+pub const SKILL_PACK_VERSION: u32 = 9;
+
+/// FNV-1a 64-bit digest of every pack file, hex encoded.
+///
+/// FNV keeps `mp_cli` dependency-free while still giving a stable token: the
+/// same bytes always hash the same, on every host, with no ordering concerns
+/// because [`PACK`] order is fixed at compile time.
+pub fn api_digest() -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for (relative, body) in PACK {
+        for byte in relative.as_bytes().iter().chain(body.as_bytes()) {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    format!("{hash:016x}")
+}
+
+/// Total bytes of every pack file, used by the context-budget tests.
+#[cfg(test)]
+pub fn pack_bytes() -> usize {
+    PACK.iter()
+        .map(|(relative, body)| relative.len() + body.len())
+        .sum()
+}
+
+/// Bytes of the `references/*.md` files only.
+#[cfg(test)]
+pub fn references_bytes() -> usize {
+    PACK.iter()
+        .filter(|(relative, _)| relative.contains("/references/"))
+        .map(|(_, body)| body.len())
+        .sum()
+}
+
+/// Every pack entry as `(relative path, byte length)`.
+#[cfg(test)]
+pub fn pack_sizes() -> Vec<(&'static str, usize)> {
+    PACK.iter()
+        .map(|(relative, body)| (*relative, body.len()))
+        .collect()
+}
+
 /// Write the skill pack (not the root file — that stays in `project`).
 pub fn write_skill_pack(root: &Path) -> Result<(), CliError> {
     for (relative, body) in PACK {
@@ -84,5 +132,27 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn api_digest_is_stable_and_versioned() {
+        let digest = api_digest();
+        assert_eq!(digest.len(), 16, "{digest}");
+        assert!(digest.chars().all(|c| c.is_ascii_hexdigit()), "{digest}");
+        assert_eq!(digest, api_digest(), "same bytes must hash the same");
+        let version = std::hint::black_box(SKILL_PACK_VERSION);
+        assert!(version >= 9, "pack version must not regress");
+    }
+
+    #[test]
+    fn pack_sizes_cover_every_entry() {
+        let sizes = pack_sizes();
+        assert_eq!(sizes.len(), PACK.len());
+        assert_eq!(
+            pack_bytes(),
+            PACK.iter().map(|(r, b)| r.len() + b.len()).sum::<usize>()
+        );
+        assert!(references_bytes() > 0);
+        assert!(references_bytes() < pack_bytes());
     }
 }

@@ -15,6 +15,7 @@
 
 pub mod atlas;
 pub mod batch;
+mod capsule;
 pub mod error;
 pub mod font;
 mod font_emit;
@@ -44,8 +45,8 @@ pub use pipeline::{
 pub use pipeline_trait::RenderPipeline2D;
 pub use quad::{
     QUAD_FLAG_MSDF_TEXT, QUAD_FLAG_SDF, QUAD_FLAG_SPRITE, QUAD_MODE_MSDF, QUAD_MODE_NINE_SLICE,
-    QUAD_MODE_SDF, QUAD_MODE_SPRITE, QUAD_SDF_SHAPE_ARC, QUAD_SDF_SHAPE_BOX, QUAD_SDF_SHAPE_RING,
-    QuadInstance,
+    QUAD_MODE_SDF, QUAD_MODE_SPRITE, QUAD_SDF_SHAPE_ARC, QUAD_SDF_SHAPE_BOX,
+    QUAD_SDF_SHAPE_CAPSULE, QUAD_SDF_SHAPE_RING, QuadInstance,
 };
 pub use renderer::{Renderer2D, batch_from_slice};
 pub use scissor::ScissorRect;

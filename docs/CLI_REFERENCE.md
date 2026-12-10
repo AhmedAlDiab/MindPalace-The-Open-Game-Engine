@@ -10,8 +10,10 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 |---|---|---|
 | `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade\|rust`, `--json` | Scaffold a project: scene JSON, JSON schema, `AGENTS.md`, `mindpalace.toml`, `mp_host.json` and a buildable `android/` Gradle shell (wrapper included); `--json` prints `{ok, path, project, template, android, files_written}` |
 | `mp validate [path]` | `--json` | Validate a project manifest + main scene (strict `deny_unknown_fields`) and referenced assets; `path` may be a project dir or a scene file |
-| `mp sim [path]` | `--ticks <N=600>`, `--seed <N=42>`, `--input <replay.json>`, `--dump-state <file>`, `--expect <hash>`, `--timings`, `--json` | Run the deterministic 60 Hz simulation; `--expect` exits `3` on hash divergence; `--timings` adds wall-clock `elapsed_ms` (breaks byte-identical output between runs, so it is off by default) |
-| `mp snap` | `--scene <file>` (required), `--tick <N=0>`, `--seed <N=1>`, `--out <png=snap.png>`, `--width`, `--height`, `--json` | Render one frame offscreen to PNG at the scene canvas size (or explicit size) |
+| `mp sim [path]` | `--ticks <N=600>`, `--seed <N=42>`, `--input <replay.json>`, `--dump-state <file>`, `--expect <hash>`, `--date <YYYY-MM-DD>`, `--timings`, `--json` | Run the deterministic 60 Hz simulation; `--expect` exits `3` on hash divergence; `--date` pins the observed UTC date (default `2026-01-01`, while Android and the desktop preview use live UTC); `--timings` adds wall-clock `elapsed_ms` (breaks byte-identical output between runs, so it is off by default) |
+| `mp snap` | `--scene <file>` (required), `--tick <N=0>`, `--seed <N=1>`, `--out <png=snap.png>`, `--width`, `--height`, `--verbose`, `--json` | Render one frame offscreen to PNG at the scene canvas size (or explicit size); `--verbose` keeps the full per-widget `ui` diagnostics instead of the summary |
+| `mp diff <a> <b>` | `--limit <N=16>`, `--json` | Compare two snapshot JSON files field by field; exits `3` when they differ |
+| `mp schema digest` | `--json` | Print a compact, name-sorted component/field digest (sizes and type tokens) of the scene schema |
 | `mp preview [path]` | `--overlays <safe-area,collisions,fps,ui>`, `--phone-frame`, `--shader <file.wgsl>` | Interactive `winit` desktop preview at fixed 60 Hz with live scene/shader hot reload; `F1`–`F4` toggle overlays, `Space` pauses, `Period` steps one tick |
 | `mp bench` | `--quads <N=2000>`, `--frames <N=600>`, `--json` | Measure reusable quad-batch build + headless frame times |
 | `mp doctor` | `--json` | Check the Rust toolchain and the GPU adapter |
@@ -41,6 +43,9 @@ mp new my-game-rs --name "My Game" --template rust
 mp validate examples/m2_arcade --json
 mp sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect 1781c3e031c5840f --json
 mp sim my-game --ticks 600 --seed 42 --dump-state state.json
+mp sim my-game --ticks 600 --seed 42 --date 2026-03-15
+mp diff before.json after.json --json
+mp schema digest --json
 mp snap --scene examples/m2_arcade/scenes/game.scene.json --tick 600 --seed 42 --out frame.png --width 1080 --height 2400 --json
 mp preview examples/m2_arcade --phone-frame
 mp preview examples/m2_arcade --overlays safe-area,collisions,fps,ui
@@ -69,6 +74,13 @@ keystore or the debug fallback signed the build.
 ranges) so scenes fix in one turn without the schema file; the error list
 is capped at 50 with `"truncated": true` when capped.
 
+Agent reports stay small by default. `mp snap --json` summarises its `ui` block
+(`widget_count`, `problem_count`, the first few problems and warnings) unless
+`--verbose` is passed, and the 32 KB stdout budget only lifts in verbose mode.
+`mp diff` reports the first `--limit` divergent fields (`"truncated": true` when
+capped) rather than both whole files, and `mp schema digest` renders a few
+hundred bytes of component/field names instead of the full JSON schema.
+
 Engine resolution for standalone installs (`mp doctor`, `mp build android`,
 rust scaffolds): `--engine-path <dir>` → `MINDPALACE_HOME` → compiled-in
 checkout (marker-validated) → recorded root. Record one with
@@ -81,7 +93,8 @@ renders the styled-UI layers into the PNG and includes a compact `ui` block:
 
 - `ui.widgets[]` - one row per widget: `widget` (positional layout index,
   `0..n` in tree order — **not** a stable id, so inserting a widget renumbers
-  every later row), `kind`, laid-out `rect`
+  every later row), `kind` (`stack`, `text`, `button`, `toggle`, `slider`,
+  `scroll`, `image`, `modal`), laid-out `rect`
   (`[x, y, width, height]`, scroll offset applied), and the boolean flags
   `truncated` (label ellipsized or height-capped), `overflowed` (label still
   wider than its box at minimum scale) and `out_of_bounds` (rect outside the
@@ -114,7 +127,7 @@ Example (abridged):
 | `0` | Success |
 | `1` | Validation / usage error (bad schema, unknown flags, manifest conflict) |
 | `2` | Asset / IO error (missing scene, texture, font) |
-| `3` | Simulation divergence (`--expect` hash mismatch) |
+| `3` | Divergence (`mp sim --expect` hash mismatch, or `mp diff` found differing snapshots) |
 | `4` | Toolchain / GPU failure, or the base-release APK size gate (`>= 5,000,000 B` / `>= 5.0 MiB`) |
 
 ## `mindpalace.toml` schema

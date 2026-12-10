@@ -2,6 +2,7 @@ package com.mindpalace.m2;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
@@ -10,6 +11,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import android.view.HapticFeedbackConstants;
@@ -146,6 +149,7 @@ public final class EngineShim {
         JSONObject json = payloadObject(payload);
         switch (id) {
             case EventIds.HAPTIC -> ui.post(() -> performHaptic(payload));
+            case EventIds.HAPTIC_PRIMITIVE -> ui.post(() -> performHapticPrimitive(payload));
             case EventIds.OPEN_URL -> ui.post(() -> openUrl(payload));
             case EventIds.TOAST -> ui.post(() -> toast(payload));
             case EventIds.EXIT_TO_HOME -> ui.post(() -> activity.moveTaskToBack(true));
@@ -266,6 +270,62 @@ public final class EngineShim {
         }
         activity.getWindow().getDecorView().performHapticFeedback(constant);
         android.util.Log.i("MindPalace", "haptic kind=" + payload[0]);
+    }
+
+    /**
+     * Plays a tactile hardware primitive: {@code [primitive, intensity]}.
+     *
+     * <p>Android 11+ composes a real {@code VibrationEffect.Composition}
+     * primitive. Android 8.1-10 falls back to {@code createOneShot}, and a
+     * device without a vibrator is a silent no-op, so a primitive never
+     * throws on an older phone.
+     */
+    private void performHapticPrimitive(byte[] payload) {
+        if (payload == null || payload.length < 2) {
+            return;
+        }
+        int primitive = payload[0] & 0xFF;
+        float scale = (payload[1] & 0xFF) / 255f;
+        Vibrator vibrator = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
+        if (vibrator == null || !vibrator.hasVibrator()) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                VibrationEffect.Composition composition = VibrationEffect.startComposition();
+                switch (primitive) {
+                    case 0 -> composition.addPrimitive(
+                            VibrationEffect.Composition.PRIMITIVE_TICK, scale);
+                    case 1 -> composition.addPrimitive(
+                            VibrationEffect.Composition.PRIMITIVE_CLICK, scale);
+                    case 2 -> composition.addPrimitive(
+                            VibrationEffect.Composition.PRIMITIVE_LOW_TICK, scale);
+                    case 3 -> composition.addPrimitive(
+                            VibrationEffect.Composition.PRIMITIVE_THUD, scale);
+                    // HeavyImpact is id 4. Composition rejects a zero scale,
+                    // so a silent request still yields the shortest legal
+                    // click instead of throwing.
+                    default -> composition.addPrimitive(
+                            VibrationEffect.Composition.PRIMITIVE_CLICK, Math.max(scale, 0.05f));
+                }
+                vibrator.vibrate(composition.compose());
+                return;
+            } catch (RuntimeException error) {
+                // The device may reject this primitive or the whole effect.
+                android.util.Log.w("MindPalace", "primitive haptic unavailable", error);
+            }
+        }
+        // Android 8.1-10, or a rejected primitive: one short burst with the
+        // same intensity. Amplitude 0 would mean "device default".
+        long millis = switch (primitive) {
+            case 0 -> 8L;
+            case 1 -> 14L;
+            case 2 -> 12L;
+            case 3 -> 30L;
+            default -> 45L;
+        };
+        int amplitude = Math.max(1, Math.round(scale * 255f));
+        vibrator.vibrate(VibrationEffect.createOneShot(millis, amplitude));
     }
 
     private void openUrl(byte[] payload) {

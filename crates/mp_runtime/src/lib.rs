@@ -23,18 +23,23 @@ use mp_render_2d::{
 use mp_schema::assets::{AtlasMeta, MsdfFontMeta};
 use mp_schema::{
     Camera2D, EntityDef, NineSlice, SNAPSHOT_SCHEMA_URL, Scene, ShapeKind, ShapeSdf,
-    SpriteRenderer, TextMsdf, Transform,
+    SpriteRenderer, TextMsdf, Transform, WidgetDef,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod calendar;
 mod canonical_json;
 pub mod flipbook;
 mod font_access;
 pub mod fx;
+pub mod json_budget;
+pub mod music;
 pub mod particles;
 pub mod prelude;
+pub mod save;
+pub mod state_diff;
 pub mod storage;
 pub mod transition;
 pub mod tween;
@@ -111,6 +116,13 @@ pub struct InputEvent {
     /// Multi-touch pointer id. Single-pointer scripts omit it and keep `0`.
     #[serde(default)]
     pub pointer_id: u32,
+    /// Optional explicit event time in microseconds.
+    ///
+    /// Omit it for a deterministic stamp derived from `tick`, which keeps
+    /// locked hashes stable and replays byte-identical. Set it only when the
+    /// script must model a real sub-tick delay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp_us: Option<u64>,
 }
 
 /// One live multi-touch sample, ingested at the next tick boundary.
@@ -120,6 +132,13 @@ pub struct TouchEvent {
     pub x: f32,
     pub y: f32,
     pub phase: TouchPhase,
+    /// Event time in microseconds, monotonic within one run.
+    ///
+    /// Android reports `MotionEvent.getEventTime()` (nanoseconds since boot)
+    /// divided by 1,000; the desktop backend counts from the first sample; a
+    /// replay script derives it from the tick. Compare two events from the same
+    /// run to measure input latency, never across runs.
+    pub timestamp_us: u64,
 }
 
 /// JSON input script. Events are grouped by tick when installed.
@@ -243,9 +262,13 @@ where
 }
 
 /// Canonical snapshot of the whole simulation.
-#[derive(Clone, Debug, Serialize)]
+///
+/// Snapshots are readable as well as writable so a test harness or an agent
+/// can load a dumped state, diff it, and feed it to [`crate::state_diff`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
-    #[serde(rename = "$schema")]
+    /// Always [`SNAPSHOT_SCHEMA_URL`]; ignored when reading.
+    #[serde(rename = "$schema", skip_deserializing, default = "snapshot_schema")]
     pub schema: &'static str,
     pub tick: u64,
     pub time_seconds: f64,
@@ -253,9 +276,14 @@ pub struct Snapshot {
     pub entities: Vec<SnapshotEntity>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+fn snapshot_schema() -> &'static str {
+    SNAPSHOT_SCHEMA_URL
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SnapshotEntity {
     pub id: u64,
+    #[serde(default)]
     pub name: Option<String>,
     pub components: BTreeMap<String, Value>,
 }
@@ -279,9 +307,12 @@ pub struct GameApp {
     fonts: BTreeMap<String, FontAsset>,
     asset_source: Option<Arc<dyn AssetSource>>,
     audio: Option<AudioHandle>,
+    music: Option<music::MusicStage>,
     id_scratch: Vec<StableId>,
     storage: storage::MemoryStorage,
     fx: fx::FxState,
+    /// `Some` only under `mp sim`; keeps `utc_date()` reproducible.
+    utc_date_override: Option<calendar::UtcDate>,
 }
 
 impl GameApp {
@@ -358,9 +389,11 @@ impl GameApp {
             fonts: BTreeMap::new(),
             asset_source: source,
             audio: None,
+            music: None,
             id_scratch: Vec::with_capacity(256),
             storage: storage::MemoryStorage::new(),
             fx: fx_state,
+            utc_date_override: None,
         };
         DeclarativePlugin.register(&mut app);
         if let Some(plugin) = plugin {
@@ -470,6 +503,43 @@ impl GameApp {
         self.audio.as_mut()
     }
 
+    /// Opens an OGG/Vorbis track and streams it through the installed audio
+    /// handle.
+    ///
+    /// Decoding stays on the game thread: call [`GameApp::pump_music`] once per
+    /// tick (or every few milliseconds) to keep the ring ahead of the device.
+    /// Fails when no handle is installed or a stream is already open.
+    pub fn open_music_stream(&mut self, bytes: Vec<u8>) -> Result<(), music::MusicError> {
+        if self.music.is_some() {
+            return Err(music::MusicError::AlreadyStreaming);
+        }
+        let audio = self
+            .audio
+            .as_mut()
+            .ok_or(music::MusicError::NoAudioHandle)?;
+        let feed = audio
+            .take_stream_feed()
+            .ok_or(music::MusicError::AlreadyStreaming)?;
+        self.music = Some(music::MusicStage::new(mp_audio::MusicStream::open_ogg(
+            bytes, feed,
+        )?));
+        Ok(())
+    }
+
+    /// The active music stream, if one is open.
+    pub fn music_mut(&mut self) -> Option<&mut music::MusicStage> {
+        self.music.as_mut()
+    }
+
+    /// Decodes up to the stream budget into the music ring; returns frames
+    /// pushed. A no-op when no stream is open.
+    pub fn pump_music(&mut self) -> Result<usize, music::MusicError> {
+        match self.music.as_mut() {
+            Some(stage) => stage.pump(),
+            None => Ok(0),
+        }
+    }
+
     /// In-memory key/value store for save data. Deterministic: it never reads
     /// the disk, so `mp sim` stays reproducible.
     pub fn storage(&self) -> &storage::MemoryStorage {
@@ -479,6 +549,34 @@ impl GameApp {
     /// Mutable store handle for `save`/`delete`.
     pub fn storage_mut(&mut self) -> &mut storage::MemoryStorage {
         &mut self.storage
+    }
+
+    /// UTC date this run observes.
+    ///
+    /// Android and desktop builds read the real clock. `mp sim` sets an
+    /// override (2026-01-01 unless `--date` says otherwise) so a daily puzzle
+    /// or seeded challenge replays identically.
+    pub fn utc_date(&self) -> calendar::UtcDate {
+        self.utc_date_override
+            .unwrap_or_else(calendar::live_utc_date)
+    }
+
+    /// Replaces the observed date; `None` restores the live clock.
+    pub fn set_utc_date_override(&mut self, date: Option<calendar::UtcDate>) {
+        self.utc_date_override = date;
+    }
+
+    /// Days since 1970-01-01 for [`GameApp::utc_date`].
+    pub fn utc_day_index(&self) -> i64 {
+        calendar::days_from_civil(self.utc_date())
+    }
+
+    /// Deterministic seed for the current UTC day.
+    ///
+    /// Same date and salt means the same seed on every device, which is what
+    /// makes a "daily challenge" fair and a replay exact.
+    pub fn daily_seed(&self, salt: u64) -> u64 {
+        calendar::daily_seed(self.utc_date(), salt)
     }
 
     pub fn safe_area(&self) -> SafeAreaInsets {
@@ -697,6 +795,11 @@ impl GameApp {
                 x: event.x,
                 y: event.y,
                 phase: event.phase,
+                // A replay script has no wall clock: the tick *is* the time
+                // unless the script names an explicit sub-tick offset.
+                timestamp_us: event
+                    .timestamp_us
+                    .unwrap_or(event.tick.saturating_mul(1_000_000) / 60),
             });
             // A compiled plugin drives transforms from the typed event above.
             // Teleporting the named entity too would bypass smoothing/clamps.
@@ -937,6 +1040,36 @@ where
 
 type AssetMaps = (BTreeMap<String, AtlasAsset>, BTreeMap<String, FontAsset>);
 
+/// Collect the atlas references named by `Image` widgets so a UI-only atlas
+/// still loads. Sprites without an explicit `atlas` are skipped: they resolve
+/// against whatever atlas another consumer already loaded.
+fn collect_ui_atlas_refs(def: &WidgetDef, out: &mut BTreeSet<String>) {
+    match def {
+        WidgetDef::Image(image) => {
+            if let Some(atlas) = &image.atlas {
+                out.insert(atlas.clone());
+            }
+        }
+        WidgetDef::Stack(stack) => {
+            for child in &stack.children {
+                collect_ui_atlas_refs(child, out);
+            }
+        }
+        WidgetDef::Scroll(scroll) => {
+            for child in &scroll.children {
+                collect_ui_atlas_refs(child, out);
+            }
+        }
+        WidgetDef::Modal(modal) => {
+            for child in &modal.children {
+                collect_ui_atlas_refs(child, out);
+            }
+        }
+        WidgetDef::Text(_) | WidgetDef::Button(_) | WidgetDef::Toggle(_) | WidgetDef::Slider(_) => {
+        }
+    }
+}
+
 fn load_asset_metadata(
     scene: &Scene,
     base: &Path,
@@ -954,6 +1087,10 @@ fn load_asset_metadata(
         if let Some(text) = &entity.components.text_msdf {
             font_refs.insert(text.font.clone());
         }
+    }
+    // A UI `Image` may be the only consumer of an atlas, so load those too.
+    if let Some(ui) = &scene.ui {
+        collect_ui_atlas_refs(&ui.root, &mut atlas_refs);
     }
 
     let mut next_slot = 1u32;
@@ -1230,6 +1367,24 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_reads_back_from_its_own_json() {
+        let app = GameApp::from_scene(scene(), 1).unwrap();
+        let snapshot = app.snapshot();
+        let text = serde_json::to_string(&snapshot).unwrap();
+        let round_trip: Snapshot = serde_json::from_str(&text).unwrap();
+        assert_eq!(round_trip.tick, snapshot.tick);
+        assert_eq!(round_trip.state_hash, snapshot.state_hash);
+        assert_eq!(round_trip.entities.len(), snapshot.entities.len());
+        assert_eq!(round_trip.schema, SNAPSHOT_SCHEMA_URL);
+
+        // `$schema` is advisory: a hand-written state without it still reads.
+        let bare = r#"{"tick":5,"time_seconds":0.5,"state_hash":"x","entities":[]}"#;
+        let parsed: Snapshot = serde_json::from_str(bare).unwrap();
+        assert_eq!(parsed.schema, SNAPSHOT_SCHEMA_URL);
+        assert_eq!(parsed.tick, 5);
+    }
+
+    #[test]
     fn quads_match_shapes() {
         let app = GameApp::from_scene(scene(), 1).unwrap();
         let quads = app.quads();
@@ -1302,6 +1457,7 @@ mod tests {
             x: 10.0,
             y: 20.0,
             phase: TouchPhase::Down,
+            timestamp_us: 1_000,
         });
         assert!(app.touch_events().is_empty());
         app.step();
@@ -1319,6 +1475,48 @@ mod tests {
         app.step();
         assert_eq!(app.touch_events().len(), 1);
         assert_eq!(app.touch_events()[0].pointer_id, 5);
+    }
+
+    #[test]
+    fn replay_timestamps_default_to_the_tick_and_accept_an_override() {
+        let script: InputScript = serde_json::from_str(
+            r#"{"events":[
+                {"tick":3,"x":0.0,"y":0.0,"pointer_id":0},
+                {"tick":4,"x":0.0,"y":0.0,"pointer_id":1,"timestamp_us":123}
+            ]}"#,
+        )
+        .unwrap();
+        let mut app = GameApp::from_scene(scene(), 1).unwrap();
+        app.set_input_script(script);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            app.step();
+            seen.extend(app.touch_events().iter().map(|event| event.timestamp_us));
+        }
+        // Omitted stamps stay deterministic (the tick IS the time); an explicit
+        // one wins so a script can model a sub-tick delay.
+        assert_eq!(seen, vec![3 * 1_000_000 / 60, 123]);
+    }
+
+    #[test]
+    fn utc_date_override_drives_the_daily_seed() {
+        let mut app = GameApp::from_scene(scene(), 1).unwrap();
+        app.set_utc_date_override(Some((2026, 1, 1)));
+        assert_eq!(app.utc_date(), (2026, 1, 1));
+        assert_eq!(
+            app.utc_day_index(),
+            crate::calendar::days_from_civil((2026, 1, 1))
+        );
+        let first = app.daily_seed(7);
+        app.set_utc_date_override(Some((2026, 1, 2)));
+        assert_ne!(app.daily_seed(7), first, "the next day is a new seed");
+
+        // Clearing the override returns to the live clock, never a panic.
+        app.set_utc_date_override(None);
+        let (year, month, day) = app.utc_date();
+        assert!(year >= 1970);
+        assert!((1..=12).contains(&month));
+        assert!((1..=31).contains(&day));
     }
 
     #[test]

@@ -32,6 +32,8 @@ public final class EventIds {
     public static final int FINISH_ACTIVITY = 0x000D;
     /** Engine to JVM: flush every pending storage write. */
     public static final int STORAGE_FLUSH = 0x000E;
+    /** Engine to JVM: tactile primitive, payload [primitive, intensity]. */
+    public static final int HAPTIC_PRIMITIVE = 0x000F;
 
     // Ads: 0x0010-0x001F
     public static final int AD_LOAD_INTERSTITIAL = 0x0010;

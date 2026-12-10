@@ -16,7 +16,7 @@ use crate::GameApp;
 /// Build `(tree, theme, font)` for `app`'s authored UI, if it has one.
 pub fn styled_ui_for(app: &GameApp) -> Option<(UiTree, UiTheme, Option<FontRef<'_>>)> {
     let doc = app.scene().ui.as_ref()?;
-    let tree = UiTree::from_doc(doc);
+    let tree = super::image::ui_tree_for(app)?;
     let theme = doc
         .theme
         .as_ref()

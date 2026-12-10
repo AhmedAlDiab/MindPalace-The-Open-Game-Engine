@@ -12,14 +12,21 @@
 mod backend;
 mod bus;
 pub mod clip;
+pub mod clock;
 pub mod mixer;
+pub mod ogg;
+pub mod resample;
 pub mod state;
+pub mod stream;
 pub mod wav;
 
 pub use backend::BackendKind;
 pub use clip::{Clip, ClipBank, ClipError, ClipId};
+pub use clock::AudioClock;
 pub use mixer::{AudioBus, GAIN_RAMP_FRAMES, MAX_VOICES, Mixer};
-pub use state::{AudioCommand, COMMAND_CAPACITY, MixState};
+pub use ogg::{OggError, VorbisReader, decode_ogg, decode_ogg_clip};
+pub use state::{AudioCommand, COMMAND_CAPACITY, MAX_PENDING_PLAYS, MixState};
+pub use stream::{MusicStream, STREAM_RING_FRAMES, StreamSink};
 pub use wav::{WavError, decode_wav};
 
 use backend::{Backend, StreamFlags};
@@ -28,7 +35,6 @@ use rtrb::{Producer, PushError, RingBuffer};
 use std::cell::UnsafeCell;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-
 /// The source sample rate required for every clip.
 pub const DEFAULT_SAMPLE_RATE: u32 = 48_000;
 /// The number of interleaved channels in every clip.
@@ -118,6 +124,9 @@ pub struct AudioHandle {
     state: Option<Box<MixState>>,
     flags: Arc<StreamFlags>,
     commands: Producer<AudioCommand>,
+    /// Writing half of the music stream ring; taken by the one active stream.
+    stream_feed: Option<Producer<StereoFrame>>,
+    clock: Arc<AudioClock>,
     sample_rate: u32,
 }
 
@@ -128,33 +137,45 @@ impl AudioHandle {
     /// `cpal` output at its actual sample rate and sample format.
     pub fn new(bank: Arc<ClipBank>) -> Result<Self, AudioError> {
         let (producer, consumer) = RingBuffer::new(COMMAND_CAPACITY);
+        let (stream_feed, stream_sink) = RingBuffer::new(STREAM_RING_FRAMES);
         let flags = Arc::new(StreamFlags::new());
+        let clock = Arc::new(AudioClock::new(DEFAULT_SAMPLE_RATE));
 
         #[cfg(not(target_os = "android"))]
-        let (backend, state, sample_rate) = {
-            let state = MixState::new(consumer, bank, DEFAULT_SAMPLE_RATE);
-            let (backend, sample_rate) = Backend::open(state, Arc::clone(&flags))?;
-            (backend, None, sample_rate)
+        let (backend, state, sample_rate, latency_frames) = {
+            let mut state =
+                MixState::with_clock(consumer, bank, DEFAULT_SAMPLE_RATE, Arc::clone(&clock));
+            state.attach_stream(StreamSink::new(stream_sink, 1.0));
+            let (backend, sample_rate, latency_frames) = Backend::open(state, Arc::clone(&flags))?;
+            (backend, None, sample_rate, latency_frames)
         };
         #[cfg(target_os = "android")]
-        let (backend, state, sample_rate) = {
-            let state = Box::new(UnsafeCell::new(MixState::new(
+        let (backend, state, sample_rate, latency_frames) = {
+            let state = Box::new(UnsafeCell::new(MixState::with_clock(
                 consumer,
                 bank,
                 DEFAULT_SAMPLE_RATE,
+                Arc::clone(&clock),
             )));
-            let (backend, sample_rate) = Backend::open(state.get(), &flags)?;
+            // SAFETY: the stream does not exist yet, so this thread uniquely
+            // owns the callback state.
+            unsafe { (*state.get()).attach_stream(StreamSink::new(stream_sink, 1.0)) };
+            let (backend, sample_rate, latency_frames) = Backend::open(state.get(), &flags)?;
             // SAFETY: the stream exists but has not been started, so no AAudio
             // callback can read the mixer yet.
             unsafe { (*state.get()).mixer_mut().set_sample_rate(sample_rate) };
-            (backend, Some(state), sample_rate)
+            (backend, Some(state), sample_rate, latency_frames)
         };
+        clock.set_sample_rate(sample_rate);
+        clock.set_latency_frames(latency_frames);
 
         let mut handle = Self {
             backend,
             state,
             flags,
             commands: producer,
+            stream_feed: Some(stream_feed),
+            clock,
             sample_rate,
         };
         #[cfg(target_os = "android")]
@@ -178,14 +199,15 @@ impl AudioHandle {
     /// deterministic headless rendering is required.
     pub fn null(bank: Arc<ClipBank>) -> Self {
         let (producer, consumer) = RingBuffer::new(COMMAND_CAPACITY);
+        let (stream_feed, stream_sink) = RingBuffer::new(STREAM_RING_FRAMES);
+        let clock = Arc::new(AudioClock::new(DEFAULT_SAMPLE_RATE));
+        let mut state_value =
+            MixState::with_clock(consumer, bank, DEFAULT_SAMPLE_RATE, Arc::clone(&clock));
+        state_value.attach_stream(StreamSink::new(stream_sink, 1.0));
         #[cfg(target_os = "android")]
-        let state = Some(Box::new(UnsafeCell::new(MixState::new(
-            consumer,
-            bank,
-            DEFAULT_SAMPLE_RATE,
-        ))));
+        let state = Some(Box::new(UnsafeCell::new(state_value)));
         #[cfg(not(target_os = "android"))]
-        let state = Some(Box::new(MixState::new(consumer, bank, DEFAULT_SAMPLE_RATE)));
+        let state = Some(Box::new(state_value));
         let flags = Arc::new(StreamFlags::new());
         flags.running.store(true, Ordering::Release);
         Self {
@@ -193,6 +215,8 @@ impl AudioHandle {
             state,
             flags,
             commands: producer,
+            stream_feed: Some(stream_feed),
+            clock,
             sample_rate: DEFAULT_SAMPLE_RATE,
         }
     }
@@ -239,6 +263,73 @@ impl AudioHandle {
         self.send(AudioCommand::StopAll)
     }
 
+    /// Takes the writing half of the music stream ring.
+    ///
+    /// Only one stream can feed the mixer at a time; a second call returns
+    /// `None` until the producer is dropped. Pass it to
+    /// [`MusicStream::open_ogg`](crate::MusicStream::open_ogg).
+    pub fn take_stream_feed(&mut self) -> Option<Producer<StereoFrame>> {
+        self.stream_feed.take()
+    }
+
+    /// The shared clock the audio callback counts frames into.
+    pub fn clock(&self) -> &Arc<AudioClock> {
+        &self.clock
+    }
+
+    /// Audible playback position in microseconds (device latency removed).
+    pub fn audible_time_us(&self) -> i64 {
+        self.clock.audible_time_us()
+    }
+
+    /// Calibrates the clock for a device that reports frames late.
+    pub fn set_calibration_offset_ms(&self, millis: i32) {
+        self.clock.set_calibration_offset_ms(millis);
+    }
+
+    /// Device buffer depth in frames, as reported when the stream opened.
+    pub fn latency_frames(&self) -> u32 {
+        self.clock.latency_frames()
+    }
+
+    /// Queues a clip to start once the device has rendered `at_frame` frames.
+    ///
+    /// Use [`AudioHandle::clock`]`().frames_rendered()` plus a look-ahead to
+    /// schedule a sound that will line up with a visual event.
+    pub fn play_at_frame(
+        &mut self,
+        clip: ClipId,
+        gain: f32,
+        at_frame: u64,
+    ) -> Result<(), AudioError> {
+        self.send(AudioCommand::PlayAt {
+            clip,
+            bus: AudioBus::Sfx,
+            gain,
+            pitch: 1.0,
+            looping: false,
+            at_frame,
+        })
+    }
+
+    /// Queues music to start once the device has rendered `at_frame` frames.
+    pub fn play_music_at_frame(
+        &mut self,
+        clip: ClipId,
+        gain: f32,
+        looping: bool,
+        at_frame: u64,
+    ) -> Result<(), AudioError> {
+        self.send(AudioCommand::PlayAt {
+            clip,
+            bus: AudioBus::Music,
+            gain,
+            pitch: 1.0,
+            looping,
+            at_frame,
+        })
+    }
+
     /// Pauses output without clearing voices or queued commands.
     pub fn pause(&mut self) -> Result<(), AudioError> {
         self.backend.pause()?;
@@ -255,6 +346,12 @@ impl AudioHandle {
         )?;
         #[cfg(not(target_os = "android"))]
         self.backend.resume()?;
+        // A reopened stream can come back at a different rate and buffer depth.
+        let (rate, latency) = self.backend.stream_timing();
+        if rate > 0 {
+            self.clock.set_sample_rate(rate);
+        }
+        self.clock.set_latency_frames(latency);
         self.flags.running.store(true, Ordering::Release);
         Ok(())
     }

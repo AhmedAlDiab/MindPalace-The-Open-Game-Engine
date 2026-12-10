@@ -1,13 +1,15 @@
-//! M7 SDF extensions: rings, circular arcs and soft drop shadows.
+//! M7 SDF extensions: rings, circular arcs and soft drop shadows, plus the M9
+//! capsule/line primitive in `capsule.rs`.
 //!
 //! These constructors reuse the free slots of the 160-byte [`QuadInstance`]
 //! (see the slot map in `shader.rs`): the struct never grows. `flags[2]`
-//! selects box/ring/arc; shadow strength rides in `params.w` (`0.0` in every
-//! legacy ctor, so shadow is opt-in with zero visual diff); shadow padding
-//! rides in `params.y` and the model matrix is padded by the same amount so
-//! feather/offset shadows are not clipped at the quad edge. Arcs keep
+//! selects box/ring/arc/capsule; shadow strength rides in `params.w` (`0.0` in
+//! every legacy ctor, so shadow is opt-in with zero visual diff); shadow
+//! padding rides in `params.y` and the model matrix is padded by the same
+//! amount so feather/offset shadows are not clipped at the quad edge. Arcs keep
 //! `params.y` as their sweep instead and never cast shadows (mutually
-//! exclusive by construction).
+//! exclusive by construction); capsules pad the model matrix directly and keep
+//! `params.y` at `0`.
 
 use crate::QuadInstance;
 use crate::quad::{QUAD_MODE_SDF, QUAD_SDF_SHAPE_ARC, QUAD_SDF_SHAPE_BOX, QUAD_SDF_SHAPE_RING};
@@ -24,8 +26,10 @@ fn shadow_pad(feather: f32, offset: [f32; 2]) -> f32 {
     feather.max(0.0) + offset[0].abs().max(offset[1].abs()) + 2.0
 }
 
+/// Build one extended SDF quad. Shared by every shape constructor so the slot
+/// map stays in a single place.
 #[allow(clippy::too_many_arguments)]
-fn sdf_ext(
+pub(crate) fn sdf_ext(
     center: [f32; 2],
     half: [f32; 2],
     padded_half: [f32; 2],

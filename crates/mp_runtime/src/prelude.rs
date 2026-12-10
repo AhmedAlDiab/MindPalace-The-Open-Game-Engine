@@ -18,14 +18,15 @@ pub use mp_platform::replies_billing::{
     decode_auth_reply, decode_billing_reply, decode_gpgs_op_reply,
 };
 pub use mp_platform::storage::{StorageError, SyncStorage};
-pub use mp_platform::{HapticKind, PlatformEvent, SafeAreaInsets, UiCommand};
+pub use mp_platform::{HapticKind, HapticPrimitive, PlatformEvent, SafeAreaInsets, UiCommand};
 
 pub use crate::flipbook::FlipbookPool;
 pub use crate::particles::{EmitterSpec, ParticlePool};
+pub use crate::storage::{SaveError, VersionedSave};
 pub use crate::transition::{SceneTransition, TransitionKind};
 pub use crate::tween::{TweenPool, TweenProperty};
 pub use crate::ui::{
-    ModalStack, Spotlight, ToastQueue, UiTheme, UiTree, WidgetEvent, WidgetEventSink,
+    ModalStack, Spotlight, ToastQueue, UiTheme, UiTree, WidgetEvent, WidgetEventSink, ui_tree_for,
 };
 pub use crate::{FixedStage, GameApp, GamePlugin, TouchEvent, TouchPhase};
 

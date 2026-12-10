@@ -56,6 +56,7 @@ unsafe extern "C" {
     ) -> i32;
     fn AAudioStream_getFramesPerBurst(stream: *mut AAudioStream) -> i32;
     fn AAudioStream_setBufferSizeInFrames(stream: *mut AAudioStream, frames: i32) -> i32;
+    fn AAudioStream_getBufferSizeInFrames(stream: *mut AAudioStream) -> i32;
     fn AAudioStream_getSampleRate(stream: *mut AAudioStream) -> i32;
     fn AAudioStream_requestStart(stream: *mut AAudioStream) -> i32;
     fn AAudioStream_requestStop(stream: *mut AAudioStream) -> i32;
@@ -71,6 +72,8 @@ unsafe extern "C" {
 
 pub(crate) struct AndroidStream {
     stream: *mut AAudioStream,
+    sample_rate: u32,
+    latency_frames: u32,
 }
 
 // SAFETY: AAudio permits stream control from a non-callback thread. The pointer
@@ -81,7 +84,7 @@ impl AndroidStream {
     pub(crate) fn open(
         state: *mut MixState,
         flags: &StreamFlags,
-    ) -> Result<(Self, u32), AudioError> {
+    ) -> Result<(Self, u32, u32), AudioError> {
         let mut builder = ptr::null_mut();
         // SAFETY: builder is a valid out-pointer and remains valid until the
         // matching builder delete below.
@@ -152,9 +155,37 @@ impl AndroidStream {
         } else {
             DEFAULT_SAMPLE_RATE
         };
+        // SAFETY: `stream` is open and valid; the getter is a plain property
+        // read and may be called before start. This is the buffer the device
+        // actually uses, which is what "heard later" means — not burst times
+        // capacity.
+        let latency = unsafe { AAudioStream_getBufferSizeInFrames(stream) };
+        let latency_frames = if latency > 0 {
+            latency as u32
+        } else {
+            burst.max(0) as u32 * 2
+        };
         // The mixer sample rate is applied by `resume` after `close`, never
         // while a callback may be running.
-        Ok((Self { stream }, sample_rate))
+        Ok((
+            Self {
+                stream,
+                sample_rate,
+                latency_frames,
+            },
+            sample_rate,
+            latency_frames,
+        ))
+    }
+
+    /// Output sample rate this stream was opened at.
+    pub(crate) fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Device buffer depth reported by AAudio.
+    pub(crate) fn latency_frames(&self) -> u32 {
+        self.latency_frames
     }
 
     pub(crate) fn pause(&mut self) -> Result<(), AudioError> {
@@ -175,7 +206,7 @@ impl AndroidStream {
             // Stop, close, and reopen happen here on the game/control thread,
             // never in error_callback. The existing command ring and voices
             // remain in the same stable `UnsafeCell<MixState>` allocation.
-            let (replacement, sample_rate) = Self::open(state, flags)?;
+            let (replacement, sample_rate, _latency) = Self::open(state, flags)?;
             // SAFETY: `close()` above stopped and closed the previous stream, and
             // the replacement has not been started, so no AAudio callback can be
             // reading the state. This is the only `&mut MixState` on the control

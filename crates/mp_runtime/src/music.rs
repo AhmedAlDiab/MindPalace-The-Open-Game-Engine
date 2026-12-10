@@ -1,0 +1,145 @@
+//! Game-thread music streaming for [`GameApp`](crate::GameApp).
+//!
+//! [`MusicStream`] decodes OGG/Vorbis packets and pushes 48 kHz stereo frames
+//! into a lock-free ring the audio callback drains. All decoding happens here,
+//! on the game thread, so the callback never allocates and the engine's
+//! allocation-free hot path is unaffected: nothing pumps unless a game asks.
+
+use mp_audio::{MusicStream, OggError};
+
+/// Frames pushed into the ring per [`MusicStage::pump`] call.
+///
+/// 1,024 frames is ~21 ms at 48 kHz, four callbacks' worth on a 256-frame
+/// buffer, which keeps the ring ahead of the device without decoding the whole
+/// track at once.
+pub const DEFAULT_PUMP_BUDGET: usize = 1_024;
+
+/// A music streaming failure.
+#[derive(Debug)]
+pub enum MusicError {
+    /// No [`AudioHandle`](mp_audio::AudioHandle) is installed on this app.
+    NoAudioHandle,
+    /// The music ring already has an owner.
+    AlreadyStreaming,
+    /// The track could not be decoded.
+    Decode(OggError),
+}
+
+impl std::fmt::Display for MusicError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoAudioHandle => f.write_str("no audio handle is installed"),
+            Self::AlreadyStreaming => f.write_str("a music stream is already open"),
+            Self::Decode(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for MusicError {}
+
+impl From<OggError> for MusicError {
+    fn from(error: OggError) -> Self {
+        Self::Decode(error)
+    }
+}
+
+/// The active stream plus its per-call budget.
+pub struct MusicStage {
+    stream: MusicStream,
+    budget: usize,
+}
+
+impl std::fmt::Debug for MusicStage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MusicStage")
+            .field("stream", &self.stream)
+            .field("budget", &self.budget)
+            .finish()
+    }
+}
+
+impl MusicStage {
+    /// Wraps an open stream with the default budget.
+    pub fn new(stream: MusicStream) -> Self {
+        Self {
+            stream,
+            budget: DEFAULT_PUMP_BUDGET,
+        }
+    }
+
+    /// Changes how many frames one [`pump`](Self::pump) may decode.
+    pub fn set_budget(&mut self, frames: usize) {
+        self.budget = frames.max(64);
+    }
+
+    /// Decodes up to the budget into the ring; returns frames pushed.
+    pub fn pump(&mut self) -> Result<usize, MusicError> {
+        Ok(self.stream.pump(self.budget)?)
+    }
+
+    /// Whether the decoder reached end of stream and the ring is drained.
+    pub fn is_finished(&self) -> bool {
+        self.stream.is_finished()
+    }
+
+    /// Total frames handed to the ring since the track opened.
+    pub fn pushed_frames(&self) -> u64 {
+        self.stream.pushed_frames()
+    }
+
+    /// The underlying stream, for advanced use.
+    pub fn stream(&self) -> &MusicStream {
+        &self.stream
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The committed 0.5 s 440 Hz stereo fixture.
+    const TONE: &[u8] = include_bytes!("../../mp_audio/tests/fixtures/tone.ogg");
+
+    #[test]
+    fn errors_are_descriptive() {
+        assert_eq!(
+            MusicError::NoAudioHandle.to_string(),
+            "no audio handle is installed"
+        );
+        assert!(!MusicError::AlreadyStreaming.to_string().is_empty());
+    }
+
+    #[test]
+    fn stage_reports_progress_and_finishes() {
+        // The tone is 23,552 frames, so the ring must be bigger than the track
+        // for a test that never drains it — otherwise `pump` correctly stalls
+        // on a full ring and the loop would never finish.
+        let (feed, _consumer) = rtrb::RingBuffer::new(32_768);
+        let mut stage = MusicStage::new(MusicStream::open_ogg(TONE.to_vec(), feed).unwrap());
+        stage.set_budget(4_096);
+        let mut pumped = 0;
+        for _ in 0..64 {
+            if stage.is_finished() {
+                break;
+            }
+            pumped += stage.pump().unwrap();
+        }
+        assert!(stage.is_finished(), "stream should reach end of track");
+        assert_eq!(pumped, 23_552, "every frame is pushed exactly once");
+        assert_eq!(stage.pushed_frames(), pumped as u64);
+        assert_eq!(stage.stream().source_rate(), 48_000);
+    }
+
+    #[test]
+    fn a_full_ring_makes_pump_stall_without_losing_frames() {
+        // Ring smaller than the track: `pump` must report 0, never drop.
+        let (feed, mut consumer) = rtrb::RingBuffer::new(64);
+        let mut stage = MusicStage::new(MusicStream::open_ogg(TONE.to_vec(), feed).unwrap());
+        assert_eq!(stage.pump().unwrap(), 64);
+        assert_eq!(stage.pump().unwrap(), 0, "ring is full");
+        assert!(!stage.is_finished());
+        let first = consumer.pop().unwrap();
+        assert_ne!(first.left, 0.0);
+        assert_eq!(stage.pump().unwrap(), 1, "one slot frees one frame");
+    }
+}
