@@ -12,6 +12,7 @@ fn touch(x: f32, y: f32, phase: TouchPhase) -> TouchEvent {
         x,
         y,
         phase,
+        timestamp_us: 0,
     }
 }
 

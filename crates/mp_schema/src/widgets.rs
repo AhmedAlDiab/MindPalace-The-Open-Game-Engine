@@ -69,6 +69,7 @@ pub enum WidgetDef {
     Toggle(ToggleDef),
     Slider(SliderDef),
     Scroll(ScrollDef),
+    Image(ImageDef),
     Modal(ModalDef),
 }
 
@@ -190,6 +191,28 @@ pub struct ScrollDef {
     pub children: Vec<WidgetDef>,
 }
 
+/// A sprite drawn from a baked atlas frame.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ImageDef {
+    /// Frame name inside the atlas.
+    pub sprite: String,
+    /// Atlas reference (the scene `atlas` component value). Omit to use the
+    /// first atlas that contains `sprite`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atlas: Option<String>,
+    /// Destination width; omitted uses the frame's source width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f32>,
+    /// Destination height; omitted uses the frame's source height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f32>,
+    /// Straight-alpha tint multiplied with the sprite (defaults to white).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<[f32; 4]>,
+}
+
 /// Full-screen modal group. The back button closes it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
@@ -255,6 +278,27 @@ mod tests {
         assert_eq!(theme.accent, Some([1.0, 0.0, 0.0, 1.0]));
         assert_eq!(theme.corner_radius, Some(12.0));
         assert_eq!(theme.bg, None);
+    }
+
+    #[test]
+    fn image_widget_round_trips_and_rejects_unknown_fields() {
+        let doc: UiDoc =
+            serde_json::from_str(r#"{"root":{"type":"image","sprite":"icon","width":32}}"#)
+                .expect("image parses");
+        let WidgetDef::Image(image) = &doc.root else {
+            panic!("root is an image");
+        };
+        assert_eq!(image.sprite, "icon");
+        assert_eq!(image.width, Some(32.0));
+        assert_eq!(image.atlas, None);
+        assert_eq!(image.tint, None);
+        // Omitted optional fields stay out of the serialised form.
+        let text = serde_json::to_string(&doc).unwrap();
+        assert!(!text.contains("atlas") && !text.contains("tint"));
+        assert!(
+            serde_json::from_str::<UiDoc>(r#"{"root":{"type":"image","sprite":"x","nope":1}}"#)
+                .is_err()
+        );
     }
 
     #[test]

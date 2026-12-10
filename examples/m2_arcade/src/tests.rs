@@ -45,12 +45,14 @@ fn pulse_has_a_cooldown_and_awards_points_once() {
         x: 540.0,
         y: 1100.0,
         phase: TouchPhase::Down,
+        timestamp_us: 0,
     });
     app.push_touch_event(TouchEvent {
         pointer_id: 0,
         x: 540.0,
         y: 1100.0,
         phase: TouchPhase::Up,
+        timestamp_us: 0,
     });
     app.step();
     assert_eq!(director(&app).score, 25);
@@ -70,12 +72,14 @@ fn pulse_has_a_cooldown_and_awards_points_once() {
         x: 540.0,
         y: 1100.0,
         phase: TouchPhase::Down,
+        timestamp_us: 0,
     });
     app.push_touch_event(TouchEvent {
         pointer_id: 0,
         x: 540.0,
         y: 1100.0,
         phase: TouchPhase::Up,
+        timestamp_us: 0,
     });
     app.step();
     assert_eq!(director(&app).score, 25);
@@ -100,12 +104,14 @@ fn tap_in_steering_zone_pulses_without_teleporting() {
         x: 900.0,
         y: 2000.0,
         phase: TouchPhase::Down,
+        timestamp_us: 0,
     });
     app.push_touch_event(TouchEvent {
         pointer_id: 0,
         x: 900.0,
         y: 2000.0,
         phase: TouchPhase::Up,
+        timestamp_us: 0,
     });
     app.step();
     assert_eq!(director(&app).score, 25);
@@ -125,12 +131,14 @@ fn drag_does_not_pulse() {
         x: 540.0,
         y: 2000.0,
         phase: TouchPhase::Down,
+        timestamp_us: 0,
     });
     app.push_touch_event(TouchEvent {
         pointer_id: 0,
         x: 800.0,
         y: 1980.0,
         phase: TouchPhase::Move,
+        timestamp_us: 0,
     });
     app.step();
     assert_eq!(director(&app).score, 0);
@@ -150,6 +158,7 @@ fn held_tap_does_not_pulse() {
         x: 540.0,
         y: 2000.0,
         phase: TouchPhase::Down,
+        timestamp_us: 0,
     });
     app.run_ticks(16);
     app.push_touch_event(TouchEvent {
@@ -157,6 +166,7 @@ fn held_tap_does_not_pulse() {
         x: 540.0,
         y: 2000.0,
         phase: TouchPhase::Up,
+        timestamp_us: 0,
     });
     app.step();
     assert_eq!(director(&app).score, 0);
@@ -193,12 +203,14 @@ fn pulse_stays_inside_canvas() {
         x: 540.0,
         y: 600.0,
         phase: TouchPhase::Down,
+        timestamp_us: 0,
     });
     app.push_touch_event(TouchEvent {
         pointer_id: 0,
         x: 540.0,
         y: 600.0,
         phase: TouchPhase::Up,
+        timestamp_us: 0,
     });
     app.step();
 
@@ -280,6 +292,7 @@ fn game_over_tap_restarts_run_and_rng() {
         x: 500.0,
         y: 1200.0,
         phase: TouchPhase::Down,
+        timestamp_us: 0,
     });
     app.step();
     let state = director(&app);

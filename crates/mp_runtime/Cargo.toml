@@ -17,3 +17,7 @@ mp_schema = { path = "../mp_schema" }
 mp_ui = { path = "../mp_ui" }
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+# Test-only: `music.rs` builds its own ring so it can measure a stalled pump.
+rtrb = "0.4.1"

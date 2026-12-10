@@ -57,16 +57,17 @@ impl Backend {
     pub(crate) fn open(
         state: MixState,
         flags: Arc<StreamFlags>,
-    ) -> Result<(Self, u32), AudioError> {
-        CpalStream::open(state, flags).map(|(stream, rate)| (Self::Cpal(stream), rate))
+    ) -> Result<(Self, u32, u32), AudioError> {
+        CpalStream::open(state, flags).map(|(stream, rate)| (Self::Cpal(stream), rate, 0))
     }
 
     #[cfg(target_os = "android")]
     pub(crate) fn open(
         state: *mut MixState,
         flags: &StreamFlags,
-    ) -> Result<(Self, u32), AudioError> {
-        AndroidStream::open(state, flags).map(|(stream, rate)| (Self::Android(stream), rate))
+    ) -> Result<(Self, u32, u32), AudioError> {
+        AndroidStream::open(state, flags)
+            .map(|(stream, rate, latency)| (Self::Android(stream), rate, latency))
     }
 
     pub(crate) fn kind(&self) -> BackendKind {
@@ -76,6 +77,19 @@ impl Backend {
             #[cfg(not(target_os = "android"))]
             Self::Cpal(_) => BackendKind::Cpal,
             Self::Null => BackendKind::Null,
+        }
+    }
+
+    /// `(sample_rate, latency_frames)` after the stream last opened.
+    ///
+    /// Host and null backends report `(0, 0)`; the handle keeps its own rate.
+    pub(crate) fn stream_timing(&self) -> (u32, u32) {
+        match self {
+            #[cfg(target_os = "android")]
+            Self::Android(stream) => (stream.sample_rate(), stream.latency_frames()),
+            #[cfg(not(target_os = "android"))]
+            Self::Cpal(_) => (0, 0),
+            Self::Null => (0, 0),
         }
     }
 

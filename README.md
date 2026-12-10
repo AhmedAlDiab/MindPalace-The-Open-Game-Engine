@@ -12,8 +12,8 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 
 <table>
 <tr>
-<td align="center"><img src="docs/images/star-sweeper.png" width="260" alt="Star Sweeper 2D Arcade" /><br/><b>Star Sweeper (m2_arcade)</b> — 4.18 MiB arm64-v8a APK · 0 hot-loop heap allocs</td>
-<td align="center"><img src="docs/images/hybrid-3d.png" width="260" alt="M4 Hybrid 3D + 2D HUD" /><br/><b>Hybrid 3D (m4_hybrid_3d)</b> — 3.83 MiB arm64-v8a APK · GLES3 depth + 2D MSDF HUD</td>
+<td align="center"><img src="docs/images/star-sweeper.png" width="260" alt="Star Sweeper 2D Arcade" /><br/><b>Star Sweeper (m2_arcade)</b> — 4.19 MiB arm64-v8a APK · 0 hot-loop heap allocs</td>
+<td align="center"><img src="docs/images/hybrid-3d.png" width="260" alt="M4 Hybrid 3D + 2D HUD" /><br/><b>Hybrid 3D (m4_hybrid_3d)</b> — 3.84 MiB arm64-v8a APK · GLES3 depth + 2D MSDF HUD</td>
 </tr>
 </table>
 
@@ -23,24 +23,24 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 2. **Structural 60 Hz determinism** — `FixedClock`, Xoshiro256++ RNG, `BTreeMap`-ordered ECS iteration, and a canonical `state_hash` that is byte-identical across host and Android.
 3. **Hard-enforced packaging limits** — base `arm64-v8a` APK strictly `< 5,000,000 B` and 16 KB ELF page-size alignment (`4/4` `LOAD` segments at `0x4000`, `zipalign -c -P 16 4` clean), enforced by `mp build android --release` and re-checkable on any artifact with `scripts/verify-16kb.ps1`; `scripts/verify-release-artifacts.ps1` audits badging, signing and debug symbols.
 4. **Zero-overhead compile-out monetization** — `mindpalace.toml` switches for AdMob `25.5.0`, Unity LevelPlay `9.6.0`, Play Billing `9.1.0`, Play Games v2 `22.1.0`; the base APK contains no SDK classes (verified by DEX bytecode + manifest scans).
-5. **Proven zero-allocation hot loops** — 6 automated `#[global_allocator]` integration test suites prove the simulation tick, quad batching, touch ingestion, audio mixer callback, warmed 3D uniform math and warmed HUD layout allocate 0 heap bytes.
+5. **Proven zero-allocation hot loops** — 7 automated `#[global_allocator]` integration test suites prove the simulation tick, quad batching, touch ingestion, audio mixer callback and OGG stream pull, warmed 3D uniform math and warmed HUD layout allocate 0 heap bytes.
 6. **Opt-in modular GLES3 3D** — `mp_render_3d` adds `0 KB` to 2D-only games and composites cleanly with `mp_render_2d` in a single `wgpu::CommandEncoder` (one clear, depth-tested 3D pass, `LoadOp::Load` 2D HUD overlay).
 
 ## Verified benchmarks & metrics
 
 | Area | Metric | Verified value |
 |---|---|---|
-| Workspace quality | `cargo test --workspace` | **304 passed, 0 failed** (48 binaries) |
+| Workspace quality | `cargo test --workspace` | **382 passed, 0 failed** (50 binaries) |
 | Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` | both clean |
-| Workspace quality | zero-allocation suites | **6/6 ok, 0 allocations** (`mp_audio`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_ui`, `m2_arcade`) |
-| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` release APK | **4,385,246 B (4.18 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
-| `m2_arcade` | release AAB | **8,572,980 B** |
+| Workspace quality | zero-allocation suites | **7/7 ok, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_ui`, `m2_arcade`) |
+| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` release APK | **4,396,162 B (4.19 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
+| `m2_arcade` | release AAB | **8,595,520 B** |
 | `m2_arcade` | determinism `state_hash` | **`1781c3e031c5840f`** (600 ticks, seed 42, `test-input.json`, 174 entities) |
-| `m4_hybrid_3d` (3D + 2D HUD) | `arm64-v8a` release APK | **4,014,018 B (3.83 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
-| fresh `mp new --template rust` | `arm64-v8a` release APK | **4,298,110 B (4.10 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
+| `m4_hybrid_3d` (3D + 2D HUD) | `arm64-v8a` release APK | **4,031,850 B (3.84 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
+| fresh `mp new --template rust` | `arm64-v8a` release APK | **4,325,190 B (4.13 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
 | `m4_hybrid_3d` | lock/unlock stress | **50/50 cycles PASS**, constant PID, crash-free surface recreation |
-| `mp bench --quads 2000 --frames 600` | batch build avg / max | **0.3118 ms / 0.9183 ms** |
-| `mp bench --quads 2000 --frames 600` | p95 frame | **0.7935 ms** |
+| `mp bench --quads 2000 --frames 600` (release) | batch build avg / max | **0.2918 ms / 0.5343 ms** |
+| `mp bench --quads 2000 --frames 600` (release) | p95 frame | **0.7599 ms** |
 | Android lifecycle | lock/unlock + notification shade | 50/50 surface recreations without PID change; `LostFocus` pauses sim + audio; `AudioFocus` re-acquired safely |
 
 ## 5-minute quickstart

@@ -201,11 +201,12 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     }
 
     // Mode 1: procedural SDF shape (unknown modes fall through to SDF).
-    // flags.z selects box (0) / ring (1) / arc (2). Shadow strength rides in
-    // params.w (0.0 in legacy ctors); when strength > 0, params.y is the
-    // shadow pad so offsets/feathers are not clipped at the quad edge, while
-    // legacy quads (params.w == 0, params.y == 1) stay pixel-identical (for
-    // arcs params.y is the sweep and strength is forced 0).
+    // flags.z selects box (0) / ring (1) / arc (2) / capsule (3). Shadow
+    // strength rides in params.w (0.0 in legacy ctors); when strength > 0,
+    // params.y is the shadow pad so offsets/feathers are not clipped at the
+    // quad edge, while legacy quads (params.w == 0) stay pixel-identical (for
+    // arcs params.y is the sweep; a capsule pre-pads its model matrix and uses
+    // params.w as the glow strength instead).
     let half_size = max(input.uv_rect.xy, vec2<f32>(0.0001));
     let radius = clamp(input.corner_radii.x, 0.0, min(half_size.x, half_size.y));
     let shape_kind = input.flags.z;
@@ -215,11 +216,23 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     if (strength > 0.0) {
         padded_half = half_size + vec2<f32>(max(input.params.y, 0.0));
     }
-    let p = input.local * padded_half;
     let inner_r = input.uv_rect.z;
     let start_rad = input.uv_rect.w;
     let sweep_rad = input.params.y;
-    let distance = sdf_shape_distance(p, half_size, radius, shape_kind, inner_r, start_rad, sweep_rad);
+    var distance = 0.0;
+    let p = input.local * padded_half;
+    if (shape_kind == 3u) {
+        // Capsule: the model matrix already carries the glow pad, so local
+        // space is the padded box. uv_min_max.x is the outer half length
+        // (segment + cap); corner_radii.x is the cap radius.
+        let lp = input.local * input.half_size;
+        let cap_r = max(input.corner_radii.x, 0.0001);
+        let seg = max(input.uv_rect.x - cap_r, 0.0);
+        let to_axis = lp - vec2<f32>(clamp(lp.x, -seg, seg), 0.0);
+        distance = length(to_axis) - cap_r;
+    } else {
+        distance = sdf_shape_distance(p, half_size, radius, shape_kind, inner_r, start_rad, sweep_rad);
+    }
     let aa = max(fwidth(distance), 0.0001);
     let outer = 1.0 - smoothstep(-aa, aa, distance);
 
@@ -235,16 +248,30 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     }
 
     if (strength > 0.0) {
-        // Soft drop shadow, same pass: shape distance at the offset point,
-        // border-tinted falloff composited under the shape (feather 0 = hard).
-        let sd = sdf_shape_distance(p - input.corner_radii.zw, half_size, radius, shape_kind, inner_r, start_rad, sweep_rad);
-        let shadow_a = clamp(1.0 - smoothstep(-aa, max(feather, aa), sd), 0.0, 1.0) * strength * input.border_color.a;
-        let out_a = alpha + shadow_a * (1.0 - alpha);
-        if (out_a > 0.0001) {
-            let mixed_rgb = (colour.rgb * alpha + input.border_color.rgb * shadow_a * (1.0 - alpha)) / out_a;
-            colour = vec4<f32>(mixed_rgb, out_a);
+        if (shape_kind == 3u) {
+            // Capsule glow: a halo that is strongest at the outline and fades
+            // out over `feather` (corner_radii.y) to nothing at the padded
+            // edge. `border_color` tints it and its alpha scales it.
+            let halo = clamp(1.0 - distance / max(feather, 0.0001), 0.0, 1.0)
+                * strength * input.border_color.a;
+            let out_a = alpha + halo * (1.0 - alpha);
+            if (out_a > 0.0001) {
+                let mixed_rgb = (colour.rgb * alpha + input.border_color.rgb * halo * (1.0 - alpha)) / out_a;
+                colour = vec4<f32>(mixed_rgb, out_a);
+            }
+            alpha = out_a;
+        } else {
+            // Soft drop shadow, same pass: shape distance at the offset point,
+            // border-tinted falloff composited under the shape (feather 0 = hard).
+            let sd = sdf_shape_distance(p - input.corner_radii.zw, half_size, radius, shape_kind, inner_r, start_rad, sweep_rad);
+            let shadow_a = clamp(1.0 - smoothstep(-aa, max(feather, aa), sd), 0.0, 1.0) * strength * input.border_color.a;
+            let out_a = alpha + shadow_a * (1.0 - alpha);
+            if (out_a > 0.0001) {
+                let mixed_rgb = (colour.rgb * alpha + input.border_color.rgb * shadow_a * (1.0 - alpha)) / out_a;
+                colour = vec4<f32>(mixed_rgb, out_a);
+            }
+            alpha = out_a;
         }
-        alpha = out_a;
     }
 
     return vec4<f32>(colour.rgb, alpha);
@@ -265,6 +292,8 @@ mod tests {
         assert!(DEFAULT_QUAD_SHADER.contains("mode == 3u"));
         assert!(DEFAULT_QUAD_SHADER.contains("sd_round_box"));
         assert!(DEFAULT_QUAD_SHADER.contains("sdf_shape_distance"));
+        assert!(DEFAULT_QUAD_SHADER.contains("shape_kind == 3u"));
+        assert!(DEFAULT_QUAD_SHADER.contains("capsule"));
         assert!(DEFAULT_QUAD_SHADER.contains("params.w"));
         assert!(DEFAULT_QUAD_SHADER.contains("nine_slice_uv"));
         assert!(DEFAULT_QUAD_SHADER.contains("median3"));

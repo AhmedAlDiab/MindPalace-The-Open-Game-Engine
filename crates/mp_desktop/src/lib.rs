@@ -633,6 +633,21 @@ fn collect_collisions(scene: &Scene, out: &mut Vec<Aabb2d>) {
     }
 }
 
+/// Microseconds since the first pointer sample of this process.
+///
+/// Desktop input has no boot-relative clock, so a process-local origin is the
+/// closest equivalent to Android's `MotionEvent.getEventTime()`. Only
+/// differences within one run are meaningful.
+fn input_timestamp_us() -> u64 {
+    static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    ORIGIN
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_micros()
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
+
 fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
     let (width, height) = state.renderer.size().unwrap_or((1, 1));
     let canvas = state.app.canvas_size();
@@ -654,6 +669,7 @@ fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
         x,
         y,
         phase,
+        timestamp_us: input_timestamp_us(),
     };
     if state
         .ui_preview

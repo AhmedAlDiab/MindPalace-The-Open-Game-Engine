@@ -6,6 +6,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+M9: agent-first CLI reports, latency-aware audio with OGG streaming, sub-frame
+input timestamps and tactile haptics, capsule/line primitives, UI images and
+versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
+
+### Added
+
+- **Agent-first CLI reports.** `mp snap --json` is summary-first: the `ui`
+  block reports `widget_count` / `problem_count` plus only the first few
+  problems and warnings unless `--verbose` is passed, and the 32 KB stdout
+  budget (`json_budget`) is bypassed only in verbose mode. New
+  `mp diff <a> <b>` compares two snapshots field by field (`--limit`, `--json`)
+  and exits `3` on divergence, and `mp schema digest` prints a compact,
+  name-sorted component/field digest as text or `--json`.
+- **Reproducible UTC dates.** `mp sim --date YYYY-MM-DD` pins the observed date;
+  headless sims default to `2026-01-01`, while Android and the desktop preview
+  use live UTC. `GameApp::{utc_date, set_utc_date_override, utc_day_index,
+  daily_seed}` and `mp_runtime::calendar` back daily seeds.
+- **Sub-frame input timestamps.** `TouchEvent::timestamp_us` carries the
+  Android `MotionEvent` time (microseconds) and a desktop monotonic clock; a
+  replay script that omits it derives `tick * 1_000_000 / 60`, so existing
+  locked hashes are unchanged.
+- **Tactile haptics.** `HapticPrimitive` (`Tick`, `Click`, `LowTick`, `Thud`,
+  `HeavyImpact`) plus `MessageId::HAPTIC_PRIMITIVE` (`0x000F`, two bytes
+  `[primitive, round(intensity*255)]`). `EngineShim.performHapticPrimitive` uses
+  API 30+ `VibrationEffect.Composition` with a `createOneShot` fallback, and the
+  `VIBRATE` permission ships in the manifest.
+- **Latency-aware audio clock and OGG streaming.** `mp_audio::clock::AudioClock`
+  tracks rendered frames, device latency and a calibration offset so
+  `audible_time_us()` reflects what the player hears. `LinearResampler` streams
+  44.1 kHz sources into the 48 kHz mixer. `VorbisReader`/`decode_ogg` decode
+  with `lewton` on the game thread only, and `MusicStream`/`StreamSink` stream a
+  whole track through a lock-free `rtrb` ring: `MusicStream::pump(budget)`
+  resumes mid-packet from a retained source buffer, so the audio callback's
+  `pull` never allocates. `MusicStage` drives the pump from the 60 Hz tick, and
+  `AudioHandle::play_at_frame` schedules a clip on a future sample frame.
+- **Capsule and line primitives.** `QUAD_SDF_SHAPE_CAPSULE` adds a stadium SDF
+  to the 2D pipeline with `QuadInstance::{capsule, capsule_glow, line}`. The
+  glow halo is composited from `corner_radii.y` and the model matrix carries the
+  pad, so `params.y` stays free; `QuadInstance` remains 160 B.
+- **UI images.** `WidgetDef::Image` (`sprite`, optional `atlas`, `width`,
+  `height`, `tint`) draws one baked atlas frame. A shared `ui::ui_tree_for(app)`
+  resolves the frame and auto-sizes from it for `mp snap`, the desktop preview
+  and the Android player alike; an atlas referenced only by a UI image is now
+  loaded with the scene.
+- **Versioned saves.** `VersionedSave<T>` / `SaveError` stamp a `version` beside
+  the payload and reject a mismatch instead of misreading an old slot;
+  `MemoryStorage::{save_versioned, load_versioned}` wire it to the
+  deterministic store. `Snapshot`/`SnapshotEntity` now read back from JSON (the
+  `$schema` field is advisory), so a dumped state can be loaded and diffed.
+- **Seventh hot-loop suite** `zero_allocation_stream`: warmed `StreamSink::pull`
+  allocates 0 heap bytes while `MusicStream` refills the ring.
+
+### Verified (2026-12-11)
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
+  -- -D warnings`: clean; `cargo test --workspace`: **382 passed, 0 failed**
+  across 50 binaries; **7/7** zero-allocation suites report 0 heap bytes.
+- Determinism: Star Sweeper `1781c3e031c5840f` (600 ticks, seed 42,
+  `test-input.json`, 174 entities) and the fresh `2d-arcade` scaffold
+  `04f1d8d81584f121` unchanged; `cargo ndk check` green for the base, AdMob,
+  LevelPlay, Billing and Play Games feature sets.
+- Release artifacts (arm64-v8a, `4/4` `LOAD` at `0x4000`,
+  `zipalign -c -P 16 4` PASS, size + DEX/manifest feature gates PASS,
+  apksigner/jarsigner PASS): `m2_arcade` APK **4,396,162 B** and AAB
+  **8,595,520 B**; `m4_hybrid_3d` APK **4,031,850 B**; fresh `--template rust`
+  APK **4,325,190 B** — all under the 5,000,000 B ceiling.
+- Android runtime: launch gate PASS on a Galaxy A24 (process alive, resumed,
+  non-blank screenshot, Vulkan adapter, AAudio stream opened, no fatal logcat).
+- `tests/fixtures/tone.ogg` is absent from both the APK and the AAB.
+- `mp bench` (release, 2,000 quads × 600 frames): 0.2918 ms average batch
+  build, 0.7599 ms p95 frame.
+
+---
+
 M6: UMP consent, Play Games snapshot saves, desktop preview overlays and
 template/feature parity (on top of M5 scaffolding, storage and UI layout).
 

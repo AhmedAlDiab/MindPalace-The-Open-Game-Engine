@@ -27,8 +27,8 @@ pub use replies_billing::{
 };
 pub use services::{
     AdService, AudioFocus, BillingProductType, BillingService, EngineShim, GameServices,
-    HapticKind, HapticService, MessageId, NoopPlatform, PlatformEvent, PlatformServices,
-    SnapshotConflictPolicy, StorageService, UiCommand, UiDispatcher,
+    HapticKind, HapticPrimitive, HapticService, MessageId, NoopPlatform, PlatformEvent,
+    PlatformServices, SnapshotConflictPolicy, StorageService, UiCommand, UiDispatcher,
 };
 pub use storage::{
     StorageKeyError, StorageReply, StorageState, decode_reply, from_hex, to_hex, validate_key,

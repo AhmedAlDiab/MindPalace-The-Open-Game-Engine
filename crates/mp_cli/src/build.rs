@@ -21,6 +21,58 @@ pub const SIZE_CEILING_MIB: u64 = 5 * 1024 * 1024;
 /// Required LOAD segment alignment for 16 KB page sizes.
 const PAGE_16K: &str = "0x4000";
 
+/// Which kind of failure an exit-4 build report describes.
+///
+/// Agents triage a failed build from one token instead of parsing the whole
+/// log: a `toolchain` failure means the SDK/NDK is missing, a `size_gate`
+/// failure means the APK is simply too large (drop an optional SDK), and so on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorClass {
+    /// Missing SDK, NDK, `cargo ndk`, Gradle wrapper or Rust target.
+    Toolchain,
+    /// The base release APK exceeded the `< 5,000,000 B` / `< 5.0 MiB` gate.
+    SizeGate,
+    /// A `.so` LOAD segment or APK zipalign is not 16 KB aligned.
+    AlignmentGate,
+    /// Gradle itself failed (compile error, manifest merge, dependency).
+    Gradle,
+    /// Release signing could not be resolved.
+    // Reserved for the signing gate: a release build currently warns instead of
+    // failing when it falls back to the debug keystore.
+    #[allow(dead_code)]
+    Signing,
+}
+
+impl ErrorClass {
+    /// Stable lowercase token used in JSON reports.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Toolchain => "toolchain",
+            Self::SizeGate => "size_gate",
+            Self::AlignmentGate => "alignment_gate",
+            Self::Gradle => "gradle",
+            Self::Signing => "signing",
+        }
+    }
+
+    /// One sentence telling the reader what to do next.
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Toolchain => {
+                "install the Android SDK/NDK and the aarch64-linux-android target, or run `mp doctor --json`"
+            }
+            Self::SizeGate => {
+                "disable an optional SDK in mp.toml, or rebuild with `--features none`"
+            }
+            Self::AlignmentGate => "rebuild with NDK 27+ and re-run `mp build android --release`",
+            Self::Gradle => "read error_excerpt, then rerun with the log file for full output",
+            Self::Signing => {
+                "set android/keystore.properties or MP_KEYSTORE_PATH to a release keystore"
+            }
+        }
+    }
+}
+
 struct Artifact {
     path: PathBuf,
     bytes: u64,
@@ -229,6 +281,8 @@ pub fn cmd_build_android(
                     "ok": false,
                     "exit_code": 4,
                     "error": message,
+                    "error_class": ErrorClass::AlignmentGate.as_str(),
+                    "hint": ErrorClass::AlignmentGate.hint(),
                     "features": feature_list,
                     "release": release,
                     "release_signing": signing.as_str(),
@@ -254,6 +308,8 @@ pub fn cmd_build_android(
                         "ok": false,
                         "exit_code": 4,
                         "error": message,
+                        "error_class": ErrorClass::SizeGate.as_str(),
+                        "hint": ErrorClass::SizeGate.hint(),
                         "features": feature_list,
                         "release": release,
                         "release_signing": signing.as_str(),
@@ -480,6 +536,17 @@ fn build_failure_json(
     signing: &str,
     manifest: &Manifest,
 ) -> Value {
+    // A Gradle failure may still be a toolchain problem; classify on the text
+    // so the token matches what the user has to fix.
+    let class = if message.contains("Android SDK")
+        || message.contains("cargo ndk")
+        || message.contains("NDK")
+        || message.contains("Gradle wrapper")
+    {
+        ErrorClass::Toolchain
+    } else {
+        ErrorClass::Gradle
+    };
     let log_path = take_build_log();
     let excerpt = log_path.as_ref().and_then(|path| {
         std::fs::read_to_string(path)
@@ -491,6 +558,8 @@ fn build_failure_json(
         "exit_code": 4,
         "command": "build android",
         "error": message,
+        "error_class": class.as_str(),
+        "hint": class.hint(),
         "log_path": log_path.map(|p| p.display().to_string()),
         "error_excerpt": excerpt.unwrap_or_default(),
         "features": feature_list,

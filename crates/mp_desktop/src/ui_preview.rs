@@ -41,7 +41,11 @@ impl UiPreview {
             return;
         }
         self.last_doc = doc.cloned();
-        self.tree = doc.map(UiTree::from_doc);
+        self.tree = if doc.is_some() {
+            mp_runtime::ui::ui_tree_for(app)
+        } else {
+            None
+        };
         self.theme = doc
             .and_then(|doc| doc.theme.as_ref())
             .map(UiTheme::from_def)

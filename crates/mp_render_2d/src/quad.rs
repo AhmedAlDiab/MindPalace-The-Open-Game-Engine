@@ -28,12 +28,17 @@ pub const QUAD_MODE_NINE_SLICE: u32 = 2;
 pub const QUAD_MODE_MSDF: u32 = 3;
 
 /// SDF sub-shape selectors carried in `flags[2]` for mode [`QUAD_MODE_SDF`].
-/// `0` rounded box (legacy), `1` ring, `2` arc. Legacy ctors write `0`.
+/// `0` rounded box (legacy), `1` ring, `2` arc, `3` capsule. Legacy ctors
+/// write `0`.
 pub const QUAD_SDF_SHAPE_BOX: u32 = 0;
 /// Ring (annulus) SDF shape; inner radius rides in `uv_min_max.z`.
 pub const QUAD_SDF_SHAPE_RING: u32 = 1;
 /// Circular-arc SDF shape; start rides in `uv_min_max.w`, sweep in `params.y`.
 pub const QUAD_SDF_SHAPE_ARC: u32 = 2;
+/// Capsule (line with round caps) SDF shape. `uv_min_max.xy` hold the true
+/// half length and cap radius; the model matrix is padded by any glow feather,
+/// so `params.y` stays `0` and the halo fits inside the quad.
+pub const QUAD_SDF_SHAPE_CAPSULE: u32 = 3;
 
 /// Backwards-compatible alias used by the M1 scene path.
 pub const QUAD_FLAG_SDF: u32 = QUAD_MODE_SDF;

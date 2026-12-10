@@ -52,6 +52,7 @@ without them are byte-identical to before.
         { "type": "button", "label": "Play", "width": 220, "height": 72 },
         { "type": "toggle", "label": "Sound", "on": true, "width": 180, "height": 64 },
         { "type": "slider", "value": 0.6, "min": 0, "max": 1, "width": 300, "height": 48 },
+        { "type": "image", "sprite": "icon", "atlas": "ui.atlas.json", "width": 64, "height": 64 },
         { "type": "scroll", "width": 300, "height": 180, "max_offset": 120, "children": [
           { "type": "button", "label": "Row", "width": 260, "height": 64 }
         ]},
@@ -66,6 +67,9 @@ without them are byte-identical to before.
 
 - Labels auto-fit (shrink to 50%, then `...`); text wraps by word with a
   character-break fallback for over-long words.
+- `image` draws one atlas frame (`sprite` + optional `atlas`); omit `width`/
+  `height` to use the frame's source size. Build hosts through
+  `ui::ui_tree_for(app)` so the frame resolves.
 - `ModalStack` (depth 6): Back pops one level; only the top subtree is
   hittable. Rust: `tree.handle_back(&mut sink)` → `WidgetEvent::ModalDismissed`.
 - Toasts: `tree.toasts_mut().push("Saved", 3.0)` — render-only, never block touches.

@@ -8,6 +8,10 @@
 use std::collections::BTreeMap;
 
 use mp_platform::storage::{StorageError, SyncStorage, validate_key};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+pub use crate::save::{SaveError, VersionedSave};
 
 /// Ordered key/value store held in RAM.
 #[derive(Clone, Debug, Default)]
@@ -95,6 +99,28 @@ impl MemoryStorage {
     pub fn keys(&self) -> Vec<String> {
         self.entries.keys().cloned().collect()
     }
+
+    /// Save a JSON payload stamped with `version`.
+    pub fn save_versioned<T: Serialize>(
+        &mut self,
+        key: &str,
+        version: u32,
+        data: &T,
+    ) -> Result<(), SaveError> {
+        let bytes = VersionedSave::new(version, data).to_bytes()?;
+        self.set(key, &bytes)?;
+        Ok(())
+    }
+
+    /// Load a versioned payload, rejecting a different `expected` version.
+    pub fn load_versioned<T: DeserializeOwned>(
+        &self,
+        key: &str,
+        expected: u32,
+    ) -> Result<T, SaveError> {
+        let bytes = self.read(key)?;
+        VersionedSave::from_bytes(&bytes)?.into_checked(expected)
+    }
 }
 
 #[cfg(test)]
@@ -136,5 +162,50 @@ mod tests {
             storage.load_json::<Vec<u8>>("missing"),
             Err(StorageError::NotFound)
         );
+    }
+
+    #[test]
+    fn versioned_saves_round_trip_and_reject_other_versions() {
+        #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct Settings {
+            coins: u32,
+            level: u8,
+        }
+        let settings = Settings {
+            coins: 42,
+            level: 3,
+        };
+        let encoded = VersionedSave::new(2, &settings).to_json().unwrap();
+        assert!(encoded.contains("\"version\":2"));
+        assert!(encoded.contains("\"coins\":42"));
+
+        let decoded: VersionedSave<Settings> = VersionedSave::from_json(&encoded).unwrap();
+        assert_eq!(decoded.version, 2);
+        assert_eq!(decoded.data, settings);
+
+        let payload = VersionedSave::<Settings>::from_json_expecting(&encoded, 2).unwrap();
+        assert_eq!(payload, settings);
+        assert!(matches!(
+            VersionedSave::<Settings>::from_json_expecting(&encoded, 3),
+            Err(SaveError::VersionMismatch {
+                found: 2,
+                expected: 3
+            })
+        ));
+
+        let mut storage = MemoryStorage::new();
+        storage.save_versioned("slot", 2, &settings).unwrap();
+        assert_eq!(
+            storage.load_versioned::<Settings>("slot", 2).unwrap(),
+            settings
+        );
+        assert!(matches!(
+            storage.load_versioned::<Settings>("slot", 1),
+            Err(SaveError::VersionMismatch { .. })
+        ));
+        assert!(matches!(
+            storage.load_versioned::<Settings>("missing", 2),
+            Err(SaveError::Storage(StorageError::NotFound))
+        ));
     }
 }

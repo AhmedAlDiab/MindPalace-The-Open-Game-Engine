@@ -40,6 +40,9 @@ impl MessageId {
     pub const FINISH_ACTIVITY: Self = Self(0x000D);
     /// Flush every pending storage write, engine → JVM.
     pub const STORAGE_FLUSH: Self = Self(0x000E);
+    /// Tactile hardware primitive, engine → JVM. Payload is
+    /// `[HapticPrimitive, intensity]`, two bytes.
+    pub const HAPTIC_PRIMITIVE: Self = Self(0x000F);
 
     // Ads: 0x0010-0x001F
     pub const AD_LOAD_INTERSTITIAL: Self = Self(0x0010);
@@ -121,6 +124,38 @@ impl HapticKind {
             1 => Some(Self::Medium),
             2 => Some(Self::Heavy),
             3 => Some(Self::Selection),
+            _ => None,
+        }
+    }
+}
+
+/// Crisp tactile hardware primitive. Encoded as one byte on the wire.
+///
+/// [`HapticKind`] is a coarse strength hint that Android renders with the
+/// legacy `performHapticFeedback` constants. A primitive names the shape of
+/// the pulse instead, so a game can put a tick on a radial dial snap and a thud
+/// on a landing. Intensity is separate (`0.0..=1.0`) and travels beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HapticPrimitive {
+    Tick = 0,
+    Click = 1,
+    LowTick = 2,
+    Thud = 3,
+    HeavyImpact = 4,
+}
+
+impl HapticPrimitive {
+    pub const fn to_byte(self) -> u8 {
+        self as u8
+    }
+
+    pub const fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Self::Tick),
+            1 => Some(Self::Click),
+            2 => Some(Self::LowTick),
+            3 => Some(Self::Thud),
+            4 => Some(Self::HeavyImpact),
             _ => None,
         }
     }
@@ -265,6 +300,22 @@ pub trait UiDispatcher {
 /// on the game thread.
 pub trait HapticService: Send + Sync {
     fn play(&self, kind: HapticKind);
+
+    /// Plays a hardware primitive at `intensity`, clamped to `0.0..=1.0`.
+    ///
+    /// The default maps the primitive onto the closest [`HapticKind`], so a
+    /// platform that only knows the legacy constants keeps working. Android
+    /// overrides this to compose the real `VibrationEffect` primitive.
+    fn play_primitive(&self, primitive: HapticPrimitive, intensity: f32) {
+        let _ = intensity;
+        self.play(match primitive {
+            HapticPrimitive::Tick => HapticKind::Light,
+            HapticPrimitive::Click => HapticKind::Medium,
+            HapticPrimitive::LowTick => HapticKind::Selection,
+            HapticPrimitive::Thud => HapticKind::Medium,
+            HapticPrimitive::HeavyImpact => HapticKind::Heavy,
+        });
+    }
 }
 
 /// Storage service.
@@ -701,6 +752,21 @@ mod tests {
             assert_eq!(HapticKind::from_byte(kind.to_byte()), Some(kind));
         }
         assert_eq!(HapticKind::from_byte(9), None);
+        for primitive in [
+            HapticPrimitive::Tick,
+            HapticPrimitive::Click,
+            HapticPrimitive::LowTick,
+            HapticPrimitive::Thud,
+            HapticPrimitive::HeavyImpact,
+        ] {
+            assert_eq!(
+                HapticPrimitive::from_byte(primitive.to_byte()),
+                Some(primitive)
+            );
+        }
+        assert_eq!(HapticPrimitive::from_byte(5), None);
+        // HeavyImpact must stay id 4: the Android shim keys its scale clamp on it.
+        assert_eq!(HapticPrimitive::HeavyImpact.to_byte(), 4);
         for focus in [
             AudioFocus::Gain,
             AudioFocus::Loss,
@@ -788,5 +854,28 @@ mod tests {
         assert!(shim.ads().is_none());
         assert!(shim.billing().is_none());
         assert!(shim.game_services().is_none());
+    }
+
+    #[test]
+    fn primitive_falls_back_to_the_closest_kind() {
+        let platform = RecordingPlatform::default();
+        let shim = EngineShim::new(platform);
+        shim.haptics()
+            .play_primitive(HapticPrimitive::HeavyImpact, 0.0);
+        assert_eq!(
+            shim.poll_event(),
+            Some(PlatformEvent::Unknown {
+                id: MessageId::HAPTIC.raw(),
+                payload: vec![HapticKind::Heavy.to_byte()],
+            })
+        );
+        shim.haptics().play_primitive(HapticPrimitive::Tick, 1.0);
+        assert_eq!(
+            shim.poll_event(),
+            Some(PlatformEvent::Unknown {
+                id: MessageId::HAPTIC.raw(),
+                payload: vec![HapticKind::Light.to_byte()],
+            })
+        );
     }
 }

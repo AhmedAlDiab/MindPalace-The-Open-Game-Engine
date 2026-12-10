@@ -87,6 +87,25 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
                 .collect();
             UINode::with_children(style, children)
         }
+        WidgetDef::Image(image) => {
+            if let Some(widget) = widgets.push(WidgetKind::Image, index) {
+                if let Some(slot) = widgets.slot_mut(widget) {
+                    slot.image.sprite.set(&image.sprite);
+                    if let Some(atlas) = &image.atlas {
+                        slot.image.atlas.set(atlas);
+                    }
+                    if let Some(tint) = image.tint {
+                        slot.image.tint = tint;
+                    }
+                }
+            }
+            // Size 0 means "use the frame size", applied when the tree is
+            // resolved against the app's atlases (`ui_tree_for`).
+            UINode::new(UIStyle::sized(
+                image.width.unwrap_or(0.0),
+                image.height.unwrap_or(0.0),
+            ))
+        }
         WidgetDef::Modal(modal) => {
             if modal.open {
                 widgets.push(WidgetKind::Modal, index);

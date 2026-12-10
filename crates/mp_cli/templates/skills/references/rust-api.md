@@ -58,6 +58,7 @@ app.storage_mut().flush()?; // SyncStorage trait (mp_platform::storage)
 ```rust
 let shim = EngineShim::new(AndroidPlatform::new(app.clone()));
 shim.haptics().play(HapticKind::Light);
+shim.haptics().play_primitive(HapticPrimitive::Tick, 0.8); // intensity 0.0..=1.0
 shim.storage().save("k", b"v"); // async: reply arrives as StorageEvent
 shim.storage().flush();        // call from Pause handlers (auto-save)
 shim.dispatch(UiCommand::Toast { message: "hi".into() });
@@ -66,6 +67,22 @@ for ev in shim.poll_event() { /* PlatformEvent variants */ }
 
 Back press: `PlatformEvent::BackPress` — dismiss UI modals first, else
 dispatch `UiCommand::ExitToHome` (player host) — never finish directly.
+
+## Vector primitives
+
+`QuadInstance::line(from, to, thickness, color, z)` draws a crisp stroke;
+`capsule(center, half_len, radius, rotation, fill, border, border_width, z)`
+and `capsule_glow(.., glow, feather, strength, z)` cover needles, dial ticks
+and underlines with no texture.
+
+## Dates, daily seeds and input timestamps
+
+`app.utc_date()` → `(year, month, day)`, plus `app.utc_day_index()` and
+`app.daily_seed(salt)` for "daily challenge" runs that match on every device.
+Android and desktop read the live UTC clock; `mp sim` pins `utc_date()` to
+`2026-01-01` so a run replays identically (`--date YYYY-MM-DD` overrides it).
+`TouchEvent.timestamp_us` is a monotonic microsecond stamp within one run:
+subtract two samples to measure tap latency, never compare across runs.
 
 ## Lifecycle auto-save pattern
 

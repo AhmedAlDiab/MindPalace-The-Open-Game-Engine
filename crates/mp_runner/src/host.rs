@@ -23,6 +23,12 @@ const EXIT_ASSET: u8 = 2;
 const EXIT_DIVERGENCE: u8 = 3;
 const EXIT_TOOLCHAIN: u8 = 4;
 
+/// The date standalone simulation pins when `--date` is absent.
+///
+/// `mp sim` always forwards `--date`, so this only affects a bare
+/// `cargo run -- sim`; both paths must be reproducible.
+const SIM_DEFAULT_DATE: (i32, u32, u32) = (2026, 1, 1);
+
 #[derive(Debug, PartialEq, Eq)]
 struct RunnerError {
     code: u8,
@@ -110,7 +116,10 @@ impl Args {
         let mut index = 0;
         while index < args.len() {
             let key = &args[index];
-            if matches!(key.as_str(), "--json" | "--phone-frame" | "--timings") {
+            if matches!(
+                key.as_str(),
+                "--json" | "--phone-frame" | "--timings" | "--verbose"
+            ) {
                 parsed.flags.push(key.clone());
                 index += 1;
                 continue;
@@ -171,11 +180,22 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         })?;
         app.set_input_script(script);
     }
+    // The CLI always forwards `--date`; standalone runs default to the same
+    // reproducible day so a daily seed replays under `cargo run` too.
+    let date = match args.value("--date") {
+        Some(text) => mp_runtime::calendar::parse_utc_date(text).ok_or_else(|| {
+            RunnerError::validation(format!(
+                "invalid --date {text}: expected YYYY-MM-DD (for example 2026-01-01)"
+            ))
+        })?,
+        None => SIM_DEFAULT_DATE,
+    };
+    app.set_utc_date_override(Some(date));
     app.run_ticks(ticks);
     let snapshot = app.snapshot();
     let canonical = app.canonical_state_string();
     if let Some(path) = args.value("--dump-state") {
-        std::fs::write(path, canonical)
+        std::fs::write(path, &canonical)
             .map_err(|error| RunnerError::asset(format!("could not write {path}: {error}")))?;
     }
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -207,6 +227,50 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             return Err(RunnerError::divergence(message));
         }
     }
+    // `--expect-state` reports only the first differing path, never two dumps.
+    if let Some(path) = args.value("--expect-state") {
+        let expected = std::fs::read_to_string(path).map_err(|error| {
+            RunnerError::asset(format!("could not read expected state {path}: {error}"))
+        })?;
+        let diff = mp_runtime::state_diff::diff_state_json(
+            &expected,
+            &canonical,
+            mp_runtime::state_diff::DEFAULT_DIFF_LIMIT,
+        )
+        .map_err(|error| RunnerError::asset(format!("invalid expected state {path}: {error}")))?;
+        if !diff.is_empty() {
+            let first = diff.first.first();
+            let path_text = first.map(|entry| entry.path.clone()).unwrap_or_default();
+            let message = format!(
+                "state differs from {path} at {} ({} differences)",
+                if path_text.is_empty() {
+                    "<root>"
+                } else {
+                    &path_text
+                },
+                diff.total
+            );
+            if args.flag("--json") {
+                let mut value = json!({
+                    "ok": false,
+                    "exit_code": EXIT_DIVERGENCE,
+                    "file": scene_path.display().to_string(),
+                    "tick": snapshot.tick,
+                    "state_hash": snapshot.state_hash,
+                    "total_diffs": diff.total,
+                    "first_diff_path": path_text,
+                    "truncated": diff.truncated,
+                    "error": message,
+                });
+                if let Some(entry) = first {
+                    value["expected"] = entry.expected.clone();
+                    value["actual"] = entry.actual.clone();
+                }
+                print_json(&value);
+            }
+            return Err(RunnerError::divergence(message));
+        }
+    }
     if args.flag("--json") {
         let mut value = json!({
             "ok": true,
@@ -216,6 +280,8 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             "state_hash": snapshot.state_hash,
             "entities": snapshot.entities.len(),
             "seed": seed,
+            "utc_date": mp_runtime::calendar::format_utc_date(date),
+            "day_index": app.utc_day_index(),
         });
         // Opt-in wall clock keeps two `sim --json` runs byte-identical.
         if args.flag("--timings") {
@@ -292,8 +358,28 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         .map_err(|error| RunnerError::toolchain(error.to_string()))?;
     let background = [rgba[0], rgba[1], rgba[2], rgba[3]];
     let stats = mp_tools::pixel_stats(&rgba, background);
+    // A blank frame means the scene rendered nothing: a scene/asset problem
+    // (exit 1), never a toolchain failure.
     if stats.non_background == 0 || stats.distinct_colours <= 1 {
-        return Err(RunnerError::toolchain("rendered frame is blank"));
+        let message = format!(
+            "rendered frame is blank ({width}x{height}, {} non-background px, {} colours)",
+            stats.non_background, stats.distinct_colours
+        );
+        if args.flag("--json") {
+            print_json(&json!({
+                "ok": false,
+                "exit_code": EXIT_VALIDATION,
+                "scene": scene_path.display().to_string(),
+                "out": out,
+                "width": width,
+                "height": height,
+                "non_background_pixels": stats.non_background,
+                "distinct_colours": stats.distinct_colours,
+                "error": message,
+            }));
+            return Err(RunnerError::validation(message));
+        }
+        return Err(RunnerError::validation(message));
     }
     mp_tools::write_png(out, width, height, &rgba)
         .map_err(|error| RunnerError::asset(format!("could not write {out}: {error}")))?;
@@ -315,9 +401,14 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             "backend": format!("{:?}", info.backend),
         });
         if let Some(diag) = &ui_diag {
-            value["ui"] = serde_json::to_value(diag).expect("ui diagnostics serialise");
+            // Summary by default; `--verbose` keeps the full widget array.
+            value["ui"] = if args.flag("--verbose") {
+                serde_json::to_value(diag).expect("ui diagnostics serialise")
+            } else {
+                serde_json::to_value(diag.summary()).expect("ui summary serialises")
+            };
         }
-        print_json(&value);
+        print_json_capped(&value, args.flag("--verbose"));
     } else {
         println!(
             "wrote {out} ({width}x{height}, {} shaped pixels, {} colours)",
@@ -486,6 +577,12 @@ fn upload_assets(
         textures.push(font.texture);
     }
     Ok(textures)
+}
+
+/// Print a payload, capped at 32 KB unless the caller asked for `--verbose`.
+fn print_json_capped(value: &Value, verbose: bool) {
+    let budget = mp_runtime::json_budget::enforce(value.clone(), verbose);
+    print_json(&budget.value);
 }
 
 fn print_json(value: &Value) {

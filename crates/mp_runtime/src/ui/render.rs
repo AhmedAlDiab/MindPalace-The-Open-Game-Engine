@@ -288,6 +288,7 @@ fn emit_node(
             let radius = theme.corner_radius.min(rect.width.min(rect.height) * 0.5);
             plate(ctx, rect, theme.surface, radius, out);
         }
+        WidgetKind::Image => super::image::emit_image(rect, &slot.image, ctx.pass.z(), out),
         WidgetKind::Modal => {}
     }
 }

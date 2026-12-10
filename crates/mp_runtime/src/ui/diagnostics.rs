@@ -35,12 +35,57 @@ pub struct UiDiagnostics {
     pub warnings: Vec<String>,
 }
 
+/// Default number of failing widgets a summary reports.
+pub const MAX_PROBLEMS: usize = 8;
+/// Default number of warnings a summary reports.
+pub const MAX_SUMMARY_WARNINGS: usize = 4;
+
+/// Token-lean view of a screen: counts plus the first few offenders.
+///
+/// `mp snap --json` prints this by default and reserves the full
+/// [`UiDiagnostics::widgets`] array for `--verbose`. A 50-widget screen shrinks
+/// from ~26 KB to a few hundred bytes without hiding *how many* widgets failed.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct UiSummary {
+    /// Total widgets laid out.
+    pub widget_count: usize,
+    /// Widgets that are truncated, overflowed, or out of bounds.
+    pub problem_count: usize,
+    /// First [`MAX_PROBLEMS`] problems, in layout order.
+    pub problems: Vec<UiWidgetDiag>,
+    /// First [`MAX_SUMMARY_WARNINGS`] warnings.
+    pub warnings: Vec<String>,
+}
+
+impl UiDiagnostics {
+    /// Build the default summary envelope.
+    pub fn summary(&self) -> UiSummary {
+        self.summary_with(MAX_PROBLEMS, MAX_SUMMARY_WARNINGS)
+    }
+
+    /// Build a summary capped at `problems` and `warnings` entries.
+    pub fn summary_with(&self, problems: usize, warnings: usize) -> UiSummary {
+        let failing = self
+            .widgets
+            .iter()
+            .filter(|widget| widget.truncated || widget.overflowed || widget.out_of_bounds);
+        let problem_count = failing.clone().count();
+        UiSummary {
+            widget_count: self.widgets.len(),
+            problem_count,
+            problems: failing.take(problems).cloned().collect(),
+            warnings: self.warnings.iter().take(warnings).cloned().collect(),
+        }
+    }
+}
+
 fn kind_name(kind: WidgetKind) -> &'static str {
     match kind {
         WidgetKind::Button => "button",
         WidgetKind::Toggle => "toggle",
         WidgetKind::Slider => "slider",
         WidgetKind::ScrollContainer => "scroll",
+        WidgetKind::Image => "image",
         WidgetKind::Modal => "modal",
     }
 }
@@ -195,5 +240,40 @@ mod tests {
         tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
         let diag = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0, 200.0]);
         assert!(diag.widgets[0].out_of_bounds, "diag: {:?}", diag.widgets[0]);
+    }
+
+    #[test]
+    fn summary_caps_problems_but_counts_every_widget() {
+        let children = (0..12)
+            .map(|i| format!(r#"{{"type":"button","label":"B{i}","width":400,"height":48}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let doc: UiDoc = serde_json::from_str(&format!(
+            r#"{{"root":{{"type":"stack","children":[{children}]}}}}"#
+        ))
+        .unwrap();
+        let mut tree = UiTree::from_doc(&doc);
+        tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
+        let diag = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0, 200.0]);
+        let summary = diag.summary();
+        assert_eq!(summary.widget_count, 12);
+        assert_eq!(summary.problem_count, 12);
+        assert_eq!(summary.problems.len(), MAX_PROBLEMS);
+        assert_eq!(summary.warnings.len(), MAX_SUMMARY_WARNINGS);
+    }
+
+    #[test]
+    fn clean_screen_summary_is_empty() {
+        let doc: UiDoc = serde_json::from_str(
+            r#"{"root":{"type":"stack","children":[
+                {"type":"button","label":"Hi","width":100,"height":48}]}}"#,
+        )
+        .unwrap();
+        let mut tree = UiTree::from_doc(&doc);
+        tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
+        let summary = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0, 200.0]).summary();
+        assert_eq!(summary.widget_count, 1);
+        assert_eq!(summary.problem_count, 0);
+        assert!(summary.problems.is_empty());
     }
 }
