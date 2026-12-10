@@ -10,12 +10,21 @@ APKs store them uncompressed and page-aligned:
 - `useLegacyPackaging = false` in the example Gradle shells.
 - Release profile: `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`,
   `strip = "symbols"`, `opt-level = "z"`; the Android library is `cdylib`-only.
-- Gate: `scripts/verify-16kb.ps1 -Example m0_surface|m2_arcade|m4_hybrid_3d`
-  (exit non-zero on any violation).
+- Gate: `scripts/verify-16kb.ps1 -Apk <apk> -Aab <aab>` audits any project
+  (including a fresh `mp new` scaffold). `-Example m0_surface|m2_arcade|m4_hybrid_3d`
+  still works for the in-repo examples, and `-SkipSizeGate` / `-SoOnly` cover
+  feature APKs and single-library checks (exit non-zero on any violation).
 
-Verified `arm64-v8a` artifacts (2026-12-09): `m2_arcade` base APK **4,171,878 B**,
-`m4_hybrid_3d` base APK **3,841,110 B**, `m0_surface` APK ~3.9 MB — all with `4/4`
-`0x4000` + zipalign PASS.
+### Measured artifacts (2026-12-10)
+
+| Artifact | `arm64-v8a` APK | AAB | symbols |
+|---|---|---|---|
+| `m2_arcade` (base) | **4,385,246 B** | **8,572,980 B** | 3,791,509 B |
+| `m4_hybrid_3d` (base) | **4,014,018 B** | — | — |
+| fresh `mp new --template rust` (base) | **4,298,110 B** | **8,472,383 B** | 3,763,250 B |
+
+Every row above reports `4/4` `LOAD` segments at `Align 0x4000` and passes
+`zipalign -c -P 16 4`; none of them approaches the 5,000,000 B ceiling.
 
 ## Base APK size gate
 
@@ -35,12 +44,16 @@ report (`size_gate` object).
 Switches live in `mindpalace.toml [features]` and map to Cargo features; the
 base build compiles **all** SDK code out (`default = []`):
 
-| Manifest switch | Cargo feature | SDK dependency | Verified APK size |
-|---|---|---|---|
-| `ads = true, ad_provider = "admob"` | `monetization-admob` (+ UMP consent) | `com.google.android.gms:play-services-ads:25.5.0` | 6,191,073 B |
-| `ads = true, ad_provider = "levelplay"` | `monetization-levelplay` | `com.unity3d.ads-mediation:mediation-sdk:9.6.0` (Maven Central) | 5,860,929 B |
-| `billing = true` | `billing-googleplay` | `com.android.billingclient:billing:9.1.0` | 4,461,471 B |
-| `play_games = true` | `play-games` (sign-in, achievements, leaderboards, events, snapshots) | `com.google.android.gms:play-services-games-v2:22.1.0` | 4,309,359 B |
+| Manifest switch | Cargo feature | SDK dependency |
+|---|---|---|
+| `ads = true, ad_provider = "admob"` | `monetization-admob` (+ UMP consent) | `com.google.android.gms:play-services-ads:25.5.0` |
+| `ads = true, ad_provider = "levelplay"` | `monetization-levelplay` | `com.unity3d.ads-mediation:mediation-sdk:9.6.0` (Maven Central) |
+| `billing = true` | `billing-googleplay` | `com.android.billingclient:billing:9.1.0` |
+| `play_games = true` | `play-games` (sign-in, achievements, leaderboards, events, snapshots) | `com.google.android.gms:play-services-games-v2:22.1.0` |
+
+Feature builds are exempt from the size gate and report their measured size in
+the `--json` report (`size_gate.applied: false`), so no size is recorded here:
+only the table above is a current, dated measurement.
 
 - `admob` and `levelplay` are **mutually exclusive** (XOR): the manifest
   validator and a `compile_error!` both reject enabling both (exit `1` /
@@ -62,6 +75,14 @@ base build compiles **all** SDK code out (`default = []`):
   (width converted to dp); LevelPlay uses `LevelPlayBannerAdView`. The
   `BANNER_EVENT` payload reports `height_px` (physical pixels) on load —
   raise your bottom HUD by that amount and release it on destroy.
+- **One banner vocabulary** across both providers: `loaded`, `load_error`,
+  `shown`, `show_error`, `hidden`, `destroyed`, `clicked`. LevelPlay's
+  display failure maps to `show_error` (it loaded but could not be presented);
+  AdMob's `onAdOpened` maps to `shown`. `shown` is the SDK rendering the
+  banner/ad overlay, not the `show_banner` command.
+- **Rewarded payloads** carry explicit `reward_type` + numeric `amount`
+  fields from both adapters; the legacy `detail` string (`"coins x25"`) is
+  still emitted and still parsed as a fallback.
 - **Typed decoders** (`mp_platform::replies`, in `mp_runtime::prelude`):
   `decode_ad_reply`, `decode_banner_reply`, `decode_consent_reply`,
   `decode_billing_reply`, `decode_auth_reply`, `decode_gpgs_op_reply`
@@ -78,14 +99,11 @@ Release builds emit `native-debug-symbols.zip` at
 (`ndk.debugSymbolLevel = "SYMBOL_TABLE"`); upload it alongside the `.aab`.
 `mp build android --release --apk --aab --json` reports `apk_path`,
 `aab_path`, `symbols_path` (+bytes) and `version_code`/`version_name`.
-Audit with `scripts/verify-release-artifacts.ps1` (aapt2 badging,
-`targetSdkVersion 36`, apksigner/jarsigner) plus `verify-16kb.ps1 -Aab`
-and `verify-feature-gating.ps1 -Aab` for bundle-side gates.
-
-Verified base `arm64-v8a` sizes (2026-12-10): `m2_arcade` **4,366,302 B**,
-`m8ext` (fresh rust template) APK **4,295,706 B**, AAB **8,465,215 B**,
-symbols **3,760,236 B**; feature gating `-Expect none` (APK+AAB) and
-`-Expect admob` (APK+AAB) PASS.
+Audit with `scripts/verify-release-artifacts.ps1 -Apk <apk> -Aab <aab>`
+(aapt2 badging, `targetSdkVersion 36`, `arm64-v8a` native code, apksigner /
+jarsigner, symbol entries) plus `verify-16kb.ps1 -Aab` and
+`verify-feature-gating.ps1 -Aab` for bundle-side gates. Pass `-Strict` to
+turn any skipped check into a failure.
 
 ## Event-driven JNI bridge (`EngineShim`)
 
@@ -110,8 +128,8 @@ Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
 
 | Range | IDs |
 |---|---|
-| Core `0x0001–0x000F` | `0x0001` HAPTIC · `0x0002` AUDIO_FOCUS · `0x0003` INSETS · `0x0004` OPEN_URL · `0x0005` TOAST · `0x0006` BACK_PRESS · `0x0007` STORAGE_EVENT · `0x0008` EXIT_TO_HOME · `0x0009` STORAGE_READ · `0x000A` STORAGE_WRITE · `0x000B` STORAGE_DELETE · `0x000C` STORAGE_LIST |
-| Ads `0x0010–0x001F` | `0x0010` AD_LOAD_INTERSTITIAL · `0x0011` AD_SHOW_INTERSTITIAL · `0x0012` AD_SHOW_REWARDED · `0x0013` AD_LOAD_REWARDED · `0x0014` CONSENT_REQUEST · `0x0015` CONSENT_STATUS · `0x0016` CONSENT_PRIVACY_OPTIONS · `0x0017` CONSENT_EVENT · `0x001F` AD_EVENT |
+| Core `0x0001–0x000F` | `0x0001` HAPTIC · `0x0002` AUDIO_FOCUS · `0x0003` INSETS · `0x0004` OPEN_URL · `0x0005` TOAST · `0x0006` BACK_PRESS · `0x0007` STORAGE_EVENT · `0x0008` EXIT_TO_HOME · `0x0009` STORAGE_READ · `0x000A` STORAGE_WRITE · `0x000B` STORAGE_DELETE · `0x000C` STORAGE_LIST · `0x000D` FINISH_ACTIVITY · `0x000E` STORAGE_FLUSH |
+| Ads `0x0010–0x001F` | `0x0010` AD_LOAD_INTERSTITIAL · `0x0011` AD_SHOW_INTERSTITIAL · `0x0012` AD_SHOW_REWARDED · `0x0013` AD_LOAD_REWARDED · `0x0014` CONSENT_REQUEST · `0x0015` CONSENT_STATUS · `0x0016` CONSENT_PRIVACY_OPTIONS · `0x0017` CONSENT_EVENT · `0x0018` AD_LOAD_BANNER · `0x0019` AD_SHOW_BANNER · `0x001A` AD_HIDE_BANNER · `0x001B` AD_DESTROY_BANNER · `0x001C` BANNER_EVENT · `0x001F` AD_EVENT |
 | Billing `0x0020–0x002F` | `0x0020` BILLING_QUERY_PRODUCTS · `0x0021` BILLING_PURCHASE · `0x0022` BILLING_RESTORE · `0x0023` BILLING_ACKNOWLEDGE · `0x0024` BILLING_CONSUME · `0x002F` BILLING_RESULT |
 | Play Games v2 `0x0030–0x003F` | `0x0030` GPGS_SIGN_IN · `0x0031` GPGS_AUTH_RESULT · `0x0032` GPGS_UNLOCK_ACHIEVEMENT · `0x0033` GPGS_INCREMENT_ACHIEVEMENT · `0x0034` GPGS_SHOW_ACHIEVEMENTS · `0x0035` GPGS_SUBMIT_SCORE · `0x0036` GPGS_SHOW_LEADERBOARD · `0x0037` GPGS_SUBMIT_EVENT · `0x0038` GPGS_SNAPSHOT_OPEN · `0x0039` GPGS_SNAPSHOT_READ · `0x003A` GPGS_SNAPSHOT_COMMIT · `0x003F` GPGS_OP_RESULT (all snapshot results) |
 
@@ -130,9 +148,19 @@ Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
   {"key":"slot1","hex":"00ff"}
   {"key":"slot1","missing":true}
   {"key":"slot1","ok":true}
+  {"key":"slot1","ok":true,"deleted":true}
   {"keys":["slot1","slot2"]}
   {"key":"slot1","error":"corrupted"}
+  {"key":"slot1","error":"bad_payload"}
+  {"error":"bad_payload"}
   ```
+
+  The eight shapes above plus `flushed` are decoded by
+  `mp_platform::storage::decode_reply` into `StorageReply::{Value, Missing,
+  Written, Deleted, Keys, Corrupted, BadPayload, Flushed}`. `bad_payload`
+  means the command was rejected before it reached the store (missing key,
+  missing or odd-length `hex`); the `key` field is present when the command
+  named one.
 
 - `StorageCrypto.java` is the cipher: AES-256-GCM with a key in the
   `AndroidKeyStore` (`PURPOSE_ENCRYPT|PURPOSE_DECRYPT`,

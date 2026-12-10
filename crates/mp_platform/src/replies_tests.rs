@@ -19,6 +19,17 @@ fn ad_replies_decode_adapter_shapes() {
             amount: 25
         }
     );
+    // Since M8.6 both adapters send explicit fields; `detail` is legacy-only.
+    assert_eq!(
+        decode_ad_reply(
+            br#"{"event":"rewarded","kind":"rewarded","placement":"r1","reward_type":"gems","amount":3}"#
+        ),
+        AdReply::Rewarded {
+            placement: "r1".into(),
+            reward_type: "gems".into(),
+            amount: 3
+        }
+    );
     assert_eq!(
         decode_ad_reply(
             br#"{"event":"load_error","kind":"rewarded","placement":"r1","detail":"no fill"}"#
@@ -43,6 +54,12 @@ fn banner_reply_carries_height_px() {
     assert_eq!(reply.event, BannerEventKind::Loaded);
     assert_eq!(reply.height_px, 132);
     assert_eq!(reply.placement, "home_banner");
+
+    let failed = decode_banner_reply(
+        br#"{"event":"show_error","placement":"home_banner","height_px":0,"detail":"no fill"}"#,
+    );
+    assert_eq!(failed.event, BannerEventKind::ShowError);
+    assert_eq!(failed.detail.as_deref(), Some("no fill"));
 }
 
 #[test]

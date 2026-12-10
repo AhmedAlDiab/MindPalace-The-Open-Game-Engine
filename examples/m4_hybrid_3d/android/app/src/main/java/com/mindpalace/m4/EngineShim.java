@@ -1,6 +1,7 @@
 package com.mindpalace.m4;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
@@ -140,7 +141,13 @@ public final class EngineShim {
 
     private void openUrl(byte[] payload) {
         String url = new String(payload, StandardCharsets.UTF_8);
-        activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException | SecurityException error) {
+            // No browser/handler installed, or the intent was blocked: log the
+            // failure instead of crashing the UI thread.
+            android.util.Log.w("MindPalace", "openUrl failed: " + url, error);
+        }
     }
 
     private void toast(byte[] payload) {
@@ -154,7 +161,7 @@ public final class EngineShim {
     private void storageRead(JSONObject json) {
         String key = requiredString(json, "key");
         if (key == null) {
-            emitBadPayload("read");
+            emitBadPayload("read", key);
             return;
         }
         android.util.Log.i("MindPalace", "storage read key=" + key);
@@ -183,7 +190,7 @@ public final class EngineShim {
     private void storageWrite(JSONObject json) {
         String key = requiredString(json, "key");
         if (key == null || json == null || !json.has("hex")) {
-            emitBadPayload("write");
+            emitBadPayload("write", key);
             return;
         }
         String hex = optString(json, "hex");
@@ -192,7 +199,7 @@ public final class EngineShim {
             value = fromHex(hex);
         } catch (IllegalArgumentException error) {
             android.util.Log.e("MindPalace", "storage write: malformed hex for key=" + key, error);
-            emitBadPayload("write");
+            emitBadPayload("write", key);
             return;
         }
         android.util.Log.i("MindPalace", "storage write key=" + key + " hexLen=" + hex.length());
@@ -213,7 +220,7 @@ public final class EngineShim {
     private void storageDelete(JSONObject json) {
         String key = requiredString(json, "key");
         if (key == null) {
-            emitBadPayload("delete");
+            emitBadPayload("delete", key);
             return;
         }
         android.util.Log.i("MindPalace", "storage delete key=" + key);
@@ -231,9 +238,18 @@ public final class EngineShim {
     }
 
     /** A rejected storage command must never look like a successful write. */
-    private void emitBadPayload(String operation) {
-        android.util.Log.e("MindPalace", "storage " + operation + ": bad payload");
-        emitEvent(EventIds.STORAGE_EVENT, "{\"error\":\"bad_payload\"}");
+    private void emitBadPayload(String operation, String key) {
+        android.util.Log.e("MindPalace", "storage " + operation + ": bad payload"
+                + (key == null ? "" : " (key=" + key + ")"));
+        try {
+            JSONObject json = new JSONObject().put("error", "bad_payload");
+            if (key != null) {
+                json.put("key", key);
+            }
+            emitEvent(EventIds.STORAGE_EVENT, json.toString());
+        } catch (JSONException ignored) {
+            emitEvent(EventIds.STORAGE_EVENT, "{\"error\":\"bad_payload\"}");
+        }
     }
 
     private void storageList() {

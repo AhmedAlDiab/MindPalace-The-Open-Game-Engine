@@ -31,8 +31,10 @@ import org.json.JSONObject;
  */
 public final class AdMobAdapter implements AdBridge {
     private final Activity activity;
-    private InterstitialAd interstitial;
-    private RewardedAd rewarded;
+    // SDK callbacks arrive on the UI thread, but Rust may dispatch a show on
+    // the game thread before it hops; volatile keeps the read/write visible.
+    private volatile InterstitialAd interstitial;
+    private volatile RewardedAd rewarded;
     private FrameLayout bannerContainer;
     private AdView bannerView;
     private String bannerPlacement;
@@ -95,7 +97,10 @@ public final class AdMobAdapter implements AdBridge {
             emit("show_error", "rewarded", placement, "not loaded");
             return;
         }
-        ad.show(activity, rewardItem -> emit("rewarded", "rewarded", placement, rewardItem.getType()));
+        ad.show(activity, rewardItem -> emitReward(
+                placement,
+                rewardItem == null ? "" : rewardItem.getType(),
+                rewardItem == null ? 0 : rewardItem.getAmount()));
     }
 
     // ------------------------------------------------------------------
@@ -139,12 +144,11 @@ public final class AdMobAdapter implements AdBridge {
 
             @Override
             public void onAdOpened() {
-                emitBanner("opened", placement, bannerView.getHeight(), null);
-            }
-
-            @Override
-            public void onAdClosed() {
-                emitBanner("closed", placement, bannerView.getHeight(), null);
+                // Unified vocabulary: opening the overlay is the banner being
+                // "shown". `onAdClosed` intentionally emits nothing - LevelPlay
+                // has no matching callback, so a `closed` event would be
+                // provider-specific.
+                emitBanner("shown", placement, bannerView.getHeight(), null);
             }
         });
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
@@ -244,6 +248,25 @@ public final class AdMobAdapter implements AdBridge {
             if (detail != null) {
                 json.put("detail", detail);
             }
+            EngineShim.emitEvent(EventIds.AD_EVENT, json.toString());
+        } catch (JSONException ignored) {
+            // Never let a logging failure kill the SDK callback thread.
+        }
+    }
+
+    /**
+     * Rewarded callbacks carry explicit {@code reward_type}/{@code amount}
+     * fields; {@code detail} stays for readers of the pre-M8.6 wire shape.
+     */
+    private static void emitReward(String placement, String rewardType, int amount) {
+        try {
+            JSONObject json = new JSONObject()
+                    .put("event", "rewarded")
+                    .put("kind", "rewarded")
+                    .put("placement", placement)
+                    .put("reward_type", rewardType == null ? "" : rewardType)
+                    .put("amount", amount);
+            json.put("detail", (rewardType == null ? "" : rewardType) + " x" + amount);
             EngineShim.emitEvent(EventIds.AD_EVENT, json.toString());
         } catch (JSONException ignored) {
             // Never let a logging failure kill the SDK callback thread.

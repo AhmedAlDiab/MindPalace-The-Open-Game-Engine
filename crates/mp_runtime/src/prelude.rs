@@ -6,7 +6,7 @@
 //! type lives in. Grows staged per milestone; only items that already exist
 //! are re-exported.
 
-pub use mp_audio::{AudioBus, AudioHandle, ClipId};
+pub use mp_audio::{AudioBus, AudioHandle, ClipBank, ClipId};
 pub use mp_core::{Aabb2d, Circle2d, Color, DeterministicRng, Easing, StableId, Vec2};
 pub use mp_ecs::MpWorld;
 pub use mp_platform::replies::{
@@ -28,3 +28,7 @@ pub use crate::ui::{
     ModalStack, Spotlight, ToastQueue, UiTheme, UiTree, WidgetEvent, WidgetEventSink,
 };
 pub use crate::{FixedStage, GameApp, GamePlugin, TouchEvent, TouchPhase};
+
+// `Arc` is part of the copy-paste `GamePlugin::audio_bank` signature, so the
+// prelude re-exports it: the skill pack's snippet must compile with one import.
+pub use std::sync::Arc;

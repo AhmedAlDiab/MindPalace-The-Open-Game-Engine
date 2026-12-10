@@ -11,6 +11,7 @@
 //! {"key":"slot1","ok":true,"deleted":true}
 //! {"keys":["a","b"]}                  // list
 //! {"key":"slot1","error":"corrupted"} // decrypt/parse failure
+//! {"error":"bad_payload","key":"slot1"} // rejected command (key only if known)
 //! ```
 //!
 //! Values cross the bridge as lower-case hex, so no base64 dependency is
@@ -174,6 +175,9 @@ pub enum StorageReply {
     Corrupted { key: String },
     /// Every earlier write reached the disk.
     Flushed,
+    /// The command was rejected before it reached the store (missing key,
+    /// missing/odd `hex`, …). Carries the key when the command named one.
+    BadPayload { key: Option<String> },
     /// The payload is not a storage reply.
     Invalid,
 }
@@ -187,6 +191,7 @@ impl StorageReply {
             | Self::Written { key }
             | Self::Deleted { key }
             | Self::Corrupted { key } => Some(key),
+            Self::BadPayload { key } => key.as_deref(),
             Self::Keys(_) | Self::Flushed | Self::Invalid => None,
         }
     }
@@ -214,14 +219,23 @@ pub fn decode_reply(payload: &[u8]) -> StorageReply {
     {
         return StorageReply::Flushed;
     }
-    let Some(key) = value.get("key").and_then(|key| key.as_str()) else {
-        return StorageReply::Invalid;
-    };
-    if value.get("error").and_then(|error| error.as_str()) == Some("corrupted") {
-        return StorageReply::Corrupted {
-            key: key.to_owned(),
+    // Errors are decoded before the key requirement: `bad_payload` may not
+    // name a key at all (the command itself was unparseable).
+    let key = value.get("key").and_then(|key| key.as_str());
+    if let Some(error) = value.get("error").and_then(|error| error.as_str()) {
+        return match (error, key) {
+            ("corrupted", Some(key)) => StorageReply::Corrupted {
+                key: key.to_owned(),
+            },
+            ("bad_payload", _) => StorageReply::BadPayload {
+                key: key.map(str::to_owned),
+            },
+            _ => StorageReply::Invalid,
         };
     }
+    let Some(key) = key else {
+        return StorageReply::Invalid;
+    };
     if let Some(hex) = value.get("hex").and_then(|hex| hex.as_str()) {
         return match from_hex(hex) {
             Some(bytes) => StorageReply::Value {
@@ -363,6 +377,20 @@ mod tests {
         assert_eq!(
             decode_reply(br#"{"key":"a","error":"corrupted"}"#),
             StorageReply::Corrupted { key: "a".into() }
+        );
+        assert_eq!(
+            decode_reply(br#"{"error":"bad_payload","key":"a"}"#),
+            StorageReply::BadPayload {
+                key: Some("a".into())
+            }
+        );
+        assert_eq!(
+            decode_reply(br#"{"error":"bad_payload"}"#),
+            StorageReply::BadPayload { key: None }
+        );
+        assert_eq!(
+            decode_reply(br#"{"key":"a","error":"other"}"#),
+            StorageReply::Invalid
         );
         assert_eq!(decode_reply(br#"{"flushed":true}"#), StorageReply::Flushed);
         assert_eq!(decode_reply(b"not json"), StorageReply::Invalid);

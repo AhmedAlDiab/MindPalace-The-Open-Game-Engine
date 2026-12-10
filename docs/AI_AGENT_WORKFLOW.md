@@ -18,7 +18,8 @@ mp validate my-game --json
 # 3. Deterministic replay with a hash assertion (exit 3 on divergence)
 mp sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json
 
-# 4. Visual regression: render a frame and compare pixels (exit 4 on GPU issues)
+# 4. Frame capture: render one headless PNG (exit 4 on GPU issues), with
+#    text-first UI diagnostics in the same --json report
 mp snap --scene my-game/scenes/main.scene.json --tick 600 --seed 42 --out frame.png --json
 
 # 5. Ship: build the Android APK with all gates (exit 4 on size/16 KB breach)

@@ -24,6 +24,11 @@ match event {
         BannerReply { event: BannerEventKind::Loaded, height_px, .. } => {
             bottom_clearance_px = height_px; // reserve HUD space above banner
         }
+        // Unified vocabulary from both providers: loaded, load_error,
+        // shown, show_error, hidden, destroyed, clicked.
+        BannerReply { event: BannerEventKind::ShowError, detail, .. } => {
+            let _ = detail; // loaded but the SDK refused to display it
+        }
         _ => {}
     },
     PlatformEvent::AdEvent(p) => match decode_ad_reply(&p) {

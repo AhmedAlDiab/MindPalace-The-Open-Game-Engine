@@ -16,6 +16,9 @@ use super::widgets::WidgetKind;
 /// One widget's diagnostic row.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct UiWidgetDiag {
+    /// Positional index in `UiTree::widgets()` (layout order), **not** a
+    /// stable string id: inserting or reordering widgets shifts it. Diff rows
+    /// across edits by `kind` + `rect`, or by walking the scene `ui` tree.
     pub widget: u16,
     pub kind: &'static str,
     /// `[x, y, width, height]` in canvas px (scroll offset applied).

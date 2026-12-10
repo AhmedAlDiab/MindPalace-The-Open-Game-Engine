@@ -12,7 +12,7 @@ of the Android target.
 | Core & Math | `crates/mp_core` | `FixedClock` (`FIXED_TIMESTEP_SECS = 1/60`), Xoshiro256++ `DeterministicRng`, `StableId`, color conversion |
 | Platform & Assets | `crates/mp_platform` | Lifecycle vocabulary, `SafeAreaInsets`, `AssetSource`, platform service traits + locked JNI `MessageId` wire IDs (`0x0001–0x003F`) |
 | Render | `crates/mp_render` | Lazy `wgpu` adapter/device/queue (`GpuContext`), lifecycle-safe swapchain (`RenderManager`), `RenderPipeline` composition seam |
-| Render / 2D | `crates/mp_render_2d` | 4-mode instanced quad pipeline (sprite / SDF / 9-slice / MSDF), atlases, MSDF fonts, zero-alloc `QuadBatch`, headless renderer; re-exports the `mp_ui` layout API |
+| Render / 2D | `crates/mp_render_2d` | 4-mode instanced quad pipeline (sprite / SDF / 9-slice / MSDF), atlases, MSDF fonts, zero-alloc `QuadBatch`, headless renderer; keeps `mp_render_2d::{UINode, UIStyle, LayoutEngine, compute_layout}` as thin re-exports of `mp_ui`, which stays the owner |
 | UI layout | `crates/mp_ui` | GPU-free `taffy` flexbox: `UINode`/`UIStyle` in physical pixels and the reusable `LayoutEngine` (cached, warmed layout allocates nothing) |
 | Render / 3D | `crates/mp_render_3d` | Opt-in GLES3-safe 3D: camera/`Mat4`, lit meshes (procedural cube), `Depth24Plus` pipeline, `Renderer3D`, zero-alloc uniforms |
 | Audio | `crates/mp_audio` | 32-voice (`MAX_VOICES = 32`) lock-free mixer over an `rtrb` command ring; AAudio (Android) / `cpal` / null backends |
@@ -33,7 +33,10 @@ of the Android target.
   time after stalls (`MAX_ACCUMULATED_FRAMES`).
 - Xoshiro256++ seeded RNG (`DeterministicRng`); no wall-clock or hash-map
   iteration order leaks into the simulation.
-- `MpWorld` iterates entities in ascending `StableId` order (`BTreeMap`).
+- `MpWorld` iterates entities in ascending `StableId` order (`BTreeMap`), so
+  `ids()`, `iter()` and snapshots are deterministic. A raw
+  `hecs::World::query()` still walks archetypes in storage order — game code
+  that needs stable order goes through `MpWorld`.
 - Physics and gameplay never depend on `SafeAreaInsets`; insets only affect UI
   layout and touch mapping.
 - Canonical asset paths: the Android Gradle shell syncs the exact same asset

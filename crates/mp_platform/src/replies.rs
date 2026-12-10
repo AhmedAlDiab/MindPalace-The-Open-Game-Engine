@@ -58,6 +58,12 @@ struct AdWire {
     placement: String,
     #[serde(default)]
     detail: String,
+    /// Explicit reward fields emitted by both adapters since M8.6. Older
+    /// payloads carry only `detail`, which stays supported below.
+    #[serde(default)]
+    reward_type: String,
+    #[serde(default)]
+    amount: Option<i64>,
 }
 
 /// Decode an `AD_EVENT` payload:
@@ -85,7 +91,13 @@ pub fn decode_ad_reply(payload: &[u8]) -> AdReply {
             placement: wire.placement,
         },
         "rewarded" => {
-            let (reward_type, amount) = parse_reward_detail(&wire.detail);
+            // Prefer the explicit `reward_type`/`amount` fields; fall back to
+            // the legacy `"<name> x<amount>"` / bare-type `detail` strings.
+            let (reward_type, amount) = if !wire.reward_type.is_empty() || wire.amount.is_some() {
+                (wire.reward_type, wire.amount.unwrap_or(0))
+            } else {
+                parse_reward_detail(&wire.detail)
+            };
             AdReply::Rewarded {
                 placement: wire.placement,
                 reward_type,
@@ -119,12 +131,17 @@ fn parse_reward_detail(detail: &str) -> (String, i64) {
 // Banners (BANNER_EVENT)
 // ---------------------------------------------------------------------------
 
-/// Banner lifecycle stage.
+/// Banner lifecycle stage. `ShowError` is distinct from `LoadError`: the ad
+/// loaded but the SDK refused to display it. `Opened`/`Closed` remain for
+/// payloads recorded before M8.6; current adapters emit only the unified set
+/// (`loaded`, `load_error`, `shown`, `show_error`, `hidden`, `destroyed`,
+/// `clicked`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BannerEventKind {
     Loaded,
     LoadError,
     Shown,
+    ShowError,
     Hidden,
     Destroyed,
     Clicked,
@@ -165,6 +182,7 @@ pub fn decode_banner_reply(payload: &[u8]) -> BannerReply {
         "loaded" => BannerEventKind::Loaded,
         "load_error" => BannerEventKind::LoadError,
         "shown" => BannerEventKind::Shown,
+        "show_error" => BannerEventKind::ShowError,
         "hidden" => BannerEventKind::Hidden,
         "destroyed" => BannerEventKind::Destroyed,
         "clicked" => BannerEventKind::Clicked,

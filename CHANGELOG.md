@@ -255,6 +255,74 @@ Google Play shipping parity and token-lean external-user onboarding
 - `sync-public.ps1` mirrors `verify-feature-gating.ps1` and
   `verify-release-artifacts.ps1` into the public mirror.
 
+### Hardened (2026-12-10, M8.6)
+
+- **Certification scripts fail closed.** `verify-release-artifacts.ps1` now
+  requires at least one of `-Apk`/`-Aab`, asserts every badging field
+  (package, versionCode/versionName, targetSdkVersion 36, `arm64-v8a` native
+  code), prints `SKIPPED:` for omitted checks and turns them into failures
+  under `-Strict`, and finds `jarsigner` via `JAVA_HOME`, `PATH`, the `java.exe`
+  directory or the usual JDK/Android Studio roots. `verify-16kb.ps1` no longer
+  defaults to `m0_surface`: `-Apk`/`-Aab`/`-So` audit any project, the APK's
+  `lib/arm64-v8a/*.so` are extracted and aligned-checked straight from the
+  archive, and a missing APK or `zipalign` is a failure. `-SoOnly` and
+  `-SkipSizeGate` cover single-library and feature builds.
+  `verify-feature-gating.ps1` fails closed on empty DEX/manifest buffers and
+  scans whole buffers with `Encoding.GetEncoding(28591)`/UTF-16 string search
+  instead of per-byte loops (multi-MB DEX in ~270 ms).
+- **Skill pack can no longer rot.** `mp_runtime::prelude` re-exports `ClipBank`
+  and `std::sync::Arc`, and `crates/mp_runtime/tests/prelude_skill_pack.rs`
+  compiles the `rust-api.md` `MyGame` skeleton with only
+  `use mp_runtime::prelude::*;`.
+- **Self-asserting scaffold baseline.** A new `mp_cli` test builds the starter
+  scene, steps 600 ticks at seed 42 and asserts `04f1d8d81584f121`, so a scene
+  or system-registration edit fails `cargo test` instead of silently
+  invalidating the documented hash.
+- **Cross-platform engine root.** `recorded_root_path()` resolves
+  `%LOCALAPPDATA%\MindPalace`, `~/Library/Application Support/MindPalace` and
+  `$XDG_CONFIG_HOME/mindpalace` (falling back to `~/.config/mindpalace`), with
+  unit tests for every branch.
+- **Ad adapters are thread-safe and speak one vocabulary.** LevelPlay caches
+  are `ConcurrentHashMap`, AdMob's ad fields are `volatile`, and
+  `EngineShim.onDestroy()` destroys the banner through the bridge instead of
+  leaking the view. Both providers emit `loaded`, `load_error`, `shown`,
+  `show_error`, `hidden`, `destroyed` and `clicked` (LevelPlay's
+  `onAdDisplayFailed` is now `show_error`, AdMob's `onAdOpened` is `shown`), and
+  rewarded callbacks carry explicit `reward_type` + numeric `amount`.
+  `decode_ad_reply` reads those fields directly and still parses the legacy
+  `detail` string.
+- **`openUrl` cannot crash the UI thread.** `ActivityNotFoundException` and
+  `SecurityException` are caught and logged in all three Java shells.
+- **`bad_payload` is attributed.** The storage reply carries `key` when the
+  rejected command named one and decodes to
+  `StorageReply::BadPayload { key: Option<String> }`.
+- **Docs and skill pack reconciled**: the `ui.widgets[].widget` index is
+  documented as positional layout order (not a stable id), `ARCHITECTURE.md`
+  states that `mp_ui` owns layout and `mp_render_2d` only re-exports it, and
+  `MpWorld::ids()` ordering is distinguished from raw `hecs` archetype
+  iteration. `CLI_REFERENCE.md` gains `--timings`, `mp new --json`,
+  `sensor` orientation and `aab_path`/`symbols_bytes`; `ANDROID_AND_MONETIZATION.md`
+  now has one dated artifact table, the full `MessageId` table and the
+  `bad_payload` storage shape.
+
+### Verified (2026-12-10, M8.6)
+
+- fmt/clippy clean; `cargo test --workspace` **304 passed, 0 failed** (48
+  binaries); 6/6 `--release` zero-allocation suites at 0 heap bytes; locked
+  determinism hashes `1781c3e031c5840f` (m2_arcade + `test-input.json`) and
+  `04f1d8d81584f121` (fresh `2d-arcade`) unchanged.
+- Gate negative tests: `verify-release-artifacts.ps1` with no arguments exits
+  1; `verify-feature-gating.ps1 -Apk <aab>` exits 1 on the empty-DEX
+  fail-closed path; `verify-16kb.ps1 -Apk <apk> -Aab <aab>` passes on a fresh
+  `mp new --template rust` project without `-Example`; APK and AAB
+  `-Expect none` scans plus the full artifact audit all PASS.
+- Base release APKs (arm64-v8a, 16 KB + zipalign PASS): `m2_arcade`
+  **4,385,246 B**, `m4_hybrid_3d` **4,014,018 B**, fresh
+  `mp new --template rust` **4,298,110 B**.
+- On-device launch gate on the attached phone (`-ExpectBridge -TestBack
+  -StorageProbe`): `RESULT: PASS`, including `storage probe ok`, `back press
+  reached the engine` and `JNI bridge installed`.
+
 ### Verified (2026-12-10, M8.5)
 
 - fmt/clippy clean; `cargo test --workspace` **299 passed, 0 failed**; 6/6
