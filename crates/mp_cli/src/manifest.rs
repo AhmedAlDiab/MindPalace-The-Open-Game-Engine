@@ -111,6 +111,14 @@ pub struct AndroidSection {
     pub target_sdk: u32,
     pub version_code: u32,
     pub version_name: String,
+    /// Launcher label override; `None` falls back to `[game]`/project name.
+    pub app_name: Option<String>,
+    /// Screen orientation override; `None` falls back to `[game].orientation`.
+    pub orientation: Option<String>,
+    /// Foreground PNG (project-relative) for the adaptive launcher icon.
+    pub icon_foreground: Option<String>,
+    /// `#RRGGBB` colour or project-relative background PNG.
+    pub icon_background: Option<String>,
 }
 
 impl Default for AndroidSection {
@@ -120,7 +128,32 @@ impl Default for AndroidSection {
             target_sdk: 36,
             version_code: 1,
             version_name: "0.1.0".to_owned(),
+            app_name: None,
+            orientation: None,
+            icon_foreground: None,
+            icon_background: None,
         }
+    }
+}
+
+impl AndroidSection {
+    /// Validate store-metadata fields (orientation enum, version floor,
+    /// icon-background shape). File existence is checked at build time.
+    pub fn validate(&self) -> Result<(), CliError> {
+        if self.version_code == 0 {
+            return Err(CliError::validation("android.version_code must be >= 1"));
+        }
+        if let Some(orientation) = self.orientation.as_deref()
+            && !matches!(orientation, "portrait" | "landscape" | "sensor")
+        {
+            return Err(CliError::validation(format!(
+                "android.orientation `{orientation}` is invalid; expected one of: portrait, landscape, sensor"
+            )));
+        }
+        if let Some(background) = self.icon_background.as_deref() {
+            crate::icons::parse_icon_background(background)?;
+        }
+        Ok(())
     }
 }
 

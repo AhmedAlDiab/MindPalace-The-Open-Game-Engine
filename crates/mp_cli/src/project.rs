@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use mp_schema::{
-    Camera2D, Canvas, Components, EntityDef, SCENE_VERSION, SNAPSHOT_SCHEMA_URL, Scene, ShapeKind,
-    ShapeSdf, Transform, validate_scene,
+    Camera2D, Canvas, Components, EntityDef, SCENE_VERSION, Scene, ShapeKind, ShapeSdf, Transform,
+    validate_scene,
 };
 
 use crate::CliError;
@@ -160,6 +160,7 @@ pub fn scaffold(root: &Path, name: &str) -> Result<(), CliError> {
         .map_err(|error| CliError::asset(format!("could not write schema: {error}")))?;
 
     std::fs::write(root.join("AGENTS.md"), agents_md(name)).map_err(io_error)?;
+    crate::agent_pack::write_skill_pack(root)?;
     std::fs::write(root.join(".gitignore"), GITIGNORE).map_err(io_error)?;
 
     Ok(())
@@ -281,33 +282,7 @@ fn starter_scene(name: &str) -> Scene {
 }
 
 fn agents_md(name: &str) -> String {
-    format!(
-        r#"# {name}
-
-A MindPalace game project. The simulation is deterministic: every tick is
-60 Hz and a seed fully determines a run.
-
-## Commands
-
-- `mp validate` — strict schema + semantic validation of the main scene.
-- `mp sim --ticks 600 --seed 42 --json` — run the headless simulation and print
-  the canonical `state_hash`.
-- `mp snap --scene scenes/main.scene.json --tick 0 --out snap.png` — render a
-  still frame.
-- `mp preview` — open the desktop preview. Drag the red circle to move the
-  `player` entity.
-
-## Rules for agents
-
-1. Scenes are strict JSON. Unknown fields are errors on purpose; never "fix" a
-   typo by deleting validation.
-2. Keep gameplay changes deterministic. Do not read the OS clock or entropy in
-   simulation code.
-3. Run `mp validate` and `mp sim` before declaring a change done.
-4. The generated `schemas/scene.schema.json` is the editor contract; regenerate
-   it with `mp new` if the schema changes.
-
-Snapshot schema: {SNAPSHOT_SCHEMA_URL}
-"#
-    )
+    crate::agent_pack::ROOT_AGENTS_TEMPLATE
+        .replace("{name}", name)
+        .replace("{SNAPSHOT_SCHEMA_URL}", mp_schema::SNAPSHOT_SCHEMA_URL)
 }

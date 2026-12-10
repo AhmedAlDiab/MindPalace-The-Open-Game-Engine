@@ -2,9 +2,16 @@ package com.mindpalace.m2;
 
 import android.app.Activity;
 
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+
 import com.unity3d.mediation.LevelPlay;
 import com.unity3d.mediation.LevelPlayAdError;
 import com.unity3d.mediation.LevelPlayAdInfo;
+import com.unity3d.mediation.banner.LevelPlayBannerAdView;
+import com.unity3d.mediation.banner.LevelPlayBannerAdViewListener;
 import com.unity3d.mediation.LevelPlayConfiguration;
 import com.unity3d.mediation.LevelPlayInitError;
 import com.unity3d.mediation.LevelPlayInitListener;
@@ -39,6 +46,9 @@ public final class LevelPlayAdapter implements AdBridge {
     private final Activity activity;
     private final Map<String, LevelPlayInterstitialAd> interstitials = new HashMap<>();
     private final Map<String, LevelPlayRewardedAd> rewardedAds = new HashMap<>();
+    private FrameLayout bannerContainer;
+    private LevelPlayBannerAdView bannerView;
+    private String bannerPlacement;
 
     public LevelPlayAdapter(Activity activity) {
         this.activity = activity;
@@ -157,6 +167,113 @@ public final class LevelPlayAdapter implements AdBridge {
             ad.showAd(activity);
         } else {
             emit("show_error", "rewarded", placement, "not loaded");
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Banner (bottom overlay; height reported in physical px on load)
+    // ------------------------------------------------------------------
+
+    @Override
+    public void loadBanner(String placement) {
+        destroyBannerInternal();
+        bannerPlacement = placement;
+        bannerContainer = new FrameLayout(activity);
+        bannerContainer.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bannerContainer.setClickable(false);
+        activity.getWindow().getDecorView().post(() -> {
+            ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
+            decor.addView(bannerContainer);
+        });
+
+        bannerView = new LevelPlayBannerAdView(activity, placement);
+        bannerView.setBannerListener(new LevelPlayBannerAdViewListener() {
+            @Override
+            public void onAdLoaded(LevelPlayAdInfo adInfo) {
+                bannerView.post(() -> emitBanner("loaded", placement,
+                        Math.max(bannerView.getHeight(), bannerView.getMeasuredHeight()), null));
+            }
+
+            @Override
+            public void onAdLoadFailed(LevelPlayAdError error) {
+                emitBanner("load_error", placement, 0, errorMessage(error));
+            }
+
+            @Override
+            public void onAdClicked(LevelPlayAdInfo adInfo) {
+                emitBanner("clicked", placement, bannerView.getHeight(), null);
+            }
+
+            @Override
+            public void onAdDisplayed(LevelPlayAdInfo adInfo) {
+                emitBanner("shown", placement, bannerView.getHeight(), null);
+            }
+
+            @Override
+            public void onAdDisplayFailed(LevelPlayAdInfo adInfo, LevelPlayAdError error) {
+                emitBanner("load_error", placement, 0, errorMessage(error));
+            }
+        });
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        bannerView.setLayoutParams(params);
+        bannerView.setVisibility(View.GONE);
+        bannerContainer.addView(bannerView);
+        bannerView.loadAd();
+    }
+
+    @Override
+    public void showBanner(String placement) {
+        if (bannerView != null && placement.equals(bannerPlacement)) {
+            bannerView.setVisibility(View.VISIBLE);
+            emitBanner("shown", placement, bannerView.getHeight(), null);
+        }
+    }
+
+    @Override
+    public void hideBanner() {
+        if (bannerView != null) {
+            bannerView.setVisibility(View.GONE);
+            emitBanner("hidden", bannerPlacement, 0, null);
+        }
+    }
+
+    @Override
+    public void destroyBanner() {
+        String placement = bannerPlacement;
+        destroyBannerInternal();
+        if (placement != null) {
+            emitBanner("destroyed", placement, 0, null);
+        }
+    }
+
+    private void destroyBannerInternal() {
+        if (bannerView != null) {
+            bannerView.destroy();
+            bannerView = null;
+        }
+        if (bannerContainer != null) {
+            ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
+            decor.removeView(bannerContainer);
+            bannerContainer = null;
+        }
+        bannerPlacement = null;
+    }
+
+    private static void emitBanner(String event, String placement, int heightPx, String detail) {
+        try {
+            JSONObject json = new JSONObject()
+                    .put("event", event)
+                    .put("placement", placement == null ? "" : placement)
+                    .put("height_px", heightPx);
+            if (detail != null) {
+                json.put("detail", detail);
+            }
+            EngineShim.emitEvent(EventIds.BANNER_EVENT, json.toString());
+        } catch (JSONException ignored) {
+            // Never let a logging failure kill the SDK callback thread.
         }
     }
 

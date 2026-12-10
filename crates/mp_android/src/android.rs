@@ -565,6 +565,28 @@ impl mp_platform::AdService for AndroidPlatform {
             &services::consent_payload(),
         );
     }
+
+    fn load_banner(&self, placement: &str) {
+        self.dispatch_ad(
+            MessageId::AD_LOAD_BANNER,
+            &services::ad_placement_payload(placement),
+        );
+    }
+
+    fn show_banner(&self, placement: &str) {
+        self.dispatch_ad(
+            MessageId::AD_SHOW_BANNER,
+            &services::ad_placement_payload(placement),
+        );
+    }
+
+    fn hide_banner(&self) {
+        self.dispatch_ad(MessageId::AD_HIDE_BANNER, &services::consent_payload());
+    }
+
+    fn destroy_banner(&self) {
+        self.dispatch_ad(MessageId::AD_DESTROY_BANNER, &services::consent_payload());
+    }
 }
 
 #[cfg(feature = "play-billing")]

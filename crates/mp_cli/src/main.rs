@@ -15,7 +15,10 @@
 //! | 3 | simulation divergence |
 //! | 4 | toolchain, GPU or render failure |
 
+mod agent_pack;
 mod build;
+mod engine_path;
+mod icons;
 mod manifest;
 mod new_project;
 mod project;
@@ -23,6 +26,7 @@ mod runner;
 mod scaffold;
 mod signing;
 mod templates;
+mod validate_hints;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -56,6 +60,11 @@ const EXIT_TOOLCHAIN: u8 = 4;
     long_about = None
 )]
 struct Cli {
+    /// MindPalace engine checkout (overrides MINDPALACE_HOME and the
+    /// compiled-in/recorded roots; see `mp doctor`).
+    #[arg(long, global = true)]
+    engine_path: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -166,6 +175,10 @@ enum Command {
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
+        /// Validate and record an engine checkout as the fallback root
+        /// (%LOCALAPPDATA%\MindPalace\engine-root.txt).
+        #[arg(long = "record-engine-path")]
+        record_engine_path: Option<PathBuf>,
     },
     /// Bake host assets into raw formats the Android runtime can load.
     Bake {
@@ -375,7 +388,14 @@ fn main() -> ExitCode {
             frames,
             json,
         } => cmd_bench(quads, frames, json),
-        Command::Doctor { json } => cmd_doctor(json),
+        Command::Doctor {
+            json,
+            record_engine_path,
+        } => cmd_doctor(
+            json,
+            record_engine_path.as_deref(),
+            cli.engine_path.as_deref(),
+        ),
         Command::Bake { command } => cmd_bake(command),
         Command::Build { command } => match command {
             BuildCommand::Android {
@@ -385,7 +405,15 @@ fn main() -> ExitCode {
                 features,
                 json,
                 path,
-            } => build::cmd_build_android(&path, release, apk, aab, features.as_deref(), json),
+            } => build::cmd_build_android(
+                &path,
+                release,
+                apk,
+                aab,
+                features.as_deref(),
+                json,
+                cli.engine_path.as_deref(),
+            ),
         },
     };
 
@@ -434,14 +462,17 @@ fn cmd_validate(path: &Path, json_output: bool) -> Result<u8, CliError> {
     match validate_scene(&file, &text) {
         Ok(scene) => {
             // Schema is valid; now verify every referenced atlas/font asset.
-            let asset_report = mp_tools::validate_scene_assets(&scene, &scene_path);
+            let mut asset_report = mp_tools::validate_scene_assets(&scene, &scene_path);
             if !asset_report.errors.is_empty() {
                 if json_output {
+                    validate_hints::enrich(&mut asset_report);
+                    let truncated = validate_hints::cap_for_json(&mut asset_report);
                     print_json(&json!({
                         "ok": false,
                         "file": file,
                         "errors": asset_report.errors,
                         "warnings": asset_report.warnings,
+                        "truncated": truncated,
                     }));
                 } else {
                     print_validation_text(&asset_report);
@@ -471,13 +502,16 @@ fn cmd_validate(path: &Path, json_output: bool) -> Result<u8, CliError> {
             }
             Ok(0)
         }
-        Err(report) => {
+        Err(mut report) => {
             if json_output {
+                validate_hints::enrich(&mut report);
+                let truncated = validate_hints::cap_for_json(&mut report);
                 print_json(&json!({
                     "ok": false,
                     "file": file,
                     "errors": report.errors,
                     "warnings": report.warnings,
+                    "truncated": truncated,
                 }));
             } else {
                 print_validation_text(&report);
@@ -926,7 +960,39 @@ fn cmd_bench(quads: usize, frames: u64, json_output: bool) -> Result<u8, CliErro
     Ok(if pass { 0 } else { EXIT_TOOLCHAIN })
 }
 
-fn cmd_doctor(json_output: bool) -> Result<u8, CliError> {
+fn cmd_doctor(
+    json_output: bool,
+    record_engine_path: Option<&Path>,
+    engine_flag: Option<&Path>,
+) -> Result<u8, CliError> {
+    if let Some(dir) = record_engine_path {
+        match crate::engine_path::record_engine_root(dir) {
+            Ok(file) => {
+                if json_output {
+                    print_json(&json!({
+                        "ok": true,
+                        "recorded_engine_root": dir.display().to_string(),
+                        "record_file": file.display().to_string(),
+                    }));
+                } else {
+                    println!(
+                        "recorded engine root {} ({})",
+                        dir.display(),
+                        file.display()
+                    );
+                }
+                return Ok(0);
+            }
+            Err(message) => {
+                if json_output {
+                    print_json(&json!({ "ok": false, "error": message }));
+                } else {
+                    eprintln!("mp: {message}");
+                }
+                return Ok(EXIT_TOOLCHAIN);
+            }
+        }
+    }
     let rustc = command_version("rustc");
     let cargo = command_version("cargo");
     let android_home = std::env::var("ANDROID_HOME")
@@ -951,6 +1017,16 @@ fn cmd_doctor(json_output: bool) -> Result<u8, CliError> {
     };
 
     let ok = gpu.get("error").is_none() && rustc.is_some();
+    let engine = crate::engine_path::resolve_engine_root(engine_flag);
+    let (engine_root, engine_source, engine_ok, engine_error) = match &engine {
+        Ok(root) => (
+            Some(root.path.display().to_string()),
+            Some(root.source.as_str()),
+            true,
+            None,
+        ),
+        Err(message) => (None, None, false, Some(message.clone())),
+    };
 
     let report = json!({
         "ok": ok,
@@ -961,6 +1037,10 @@ fn cmd_doctor(json_output: bool) -> Result<u8, CliError> {
         "cargo": cargo,
         "android_home": android_home,
         "android_ndk_home": android_ndk,
+        "engine_root": engine_root,
+        "engine_source": engine_source,
+        "engine_ok": engine_ok,
+        "engine_error": engine_error,
         "gpu": gpu,
     });
 
@@ -983,6 +1063,14 @@ fn cmd_doctor(json_output: bool) -> Result<u8, CliError> {
             "android ndk {}",
             android_ndk.as_deref().unwrap_or("not configured")
         );
+        match &engine {
+            Ok(root) => println!(
+                "engine      {} ({})",
+                root.path.display(),
+                root.source.as_str()
+            ),
+            Err(message) => println!("engine      ERROR: {message}"),
+        }
         match report["gpu"].get("error").and_then(Value::as_str) {
             Some(error) => println!("gpu         ERROR: {error}"),
             None => println!(

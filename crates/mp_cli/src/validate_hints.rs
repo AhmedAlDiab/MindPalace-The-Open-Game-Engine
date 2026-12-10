@@ -1,0 +1,288 @@
+//! Self-explaining validation hints, generated in `mp_cli` so
+//! `mp_schema::validate` stays modular (guardrail: hints live here, not in
+//! the schema crate).
+//!
+//! `enrich` fills `ValidationError.hint` for the common agent-fixable
+//! classes — unknown fields (with the valid field list for that context),
+//! invalid enum values (with the allowed values), missing fields and
+//! semantic range errors — so `--json` consumers fix scenes in one turn
+//! without reading the generated schema.
+
+use mp_schema::ValidationReport;
+
+/// Maximum errors kept in `validate --json` output.
+pub const MAX_JSON_ERRORS: usize = 50;
+
+/// Fill hints on every error/warning in `report`.
+pub fn enrich(report: &mut ValidationReport) {
+    for error in report.errors.iter_mut().chain(report.warnings.iter_mut()) {
+        if error.hint.is_empty() {
+            error.hint = hint_for(&error.path, &error.code, &error.message);
+        }
+    }
+}
+
+/// Cap a report's errors for machine output. Returns true when truncated.
+pub fn cap_for_json(report: &mut ValidationReport) -> bool {
+    if report.errors.len() > MAX_JSON_ERRORS {
+        report.errors.truncate(MAX_JSON_ERRORS);
+        true
+    } else {
+        false
+    }
+}
+
+fn hint_for(path: &str, code: &str, message: &str) -> String {
+    // "unknown variant" enum failures classify as SCHEMA upstream; route
+    // them to the enum hint regardless of code.
+    if message.contains("unknown variant") {
+        let hint = enum_hint(path, message);
+        return if hint.chars().count() > 120 {
+            hint.chars().take(120).collect()
+        } else {
+            hint
+        };
+    }
+    let hint = match code {
+        "UNKNOWN_FIELD" => unknown_field_hint(path, message),
+        "MISSING_FIELD" => missing_field_hint(message),
+        "INVALID_VALUE" => enum_hint(path, message),
+        "INVALID_TYPE" => type_hint(message),
+        "INVALID_SIZE" | "INVALID_CANVAS" => "expected a finite number in 0..=16384".to_owned(),
+        "INVALID_COLOR" => "each channel must be finite and in 0..=1".to_owned(),
+        "INVALID_CORNER_RADIUS" | "INVALID_BORDER_WIDTH" => {
+            "must be within 0..=min(width, height) / 2".to_owned()
+        }
+        "DUPLICATE_ID" => "entity ids must be unique; remove or renumber the duplicate".to_owned(),
+        "EMPTY_NAME" => "give the scene/entity a non-empty name".to_owned(),
+        "EMPTY_TEXT" => "provide non-empty text, or remove the component".to_owned(),
+        "EMPTY_ASSET_PATH" => "point this at a baked asset (see `mp bake`)".to_owned(),
+        "ZERO_SCALE" => "scale must be non-zero; use a small positive value".to_owned(),
+        "INVALID_ZOOM" => "zoom must be positive (1.0 = canvas-native)".to_owned(),
+        "INVALID_TEXT_SIZE" => "text size must be in (0, 4096]".to_owned(),
+        "INVALID_MAX_WIDTH" => "max_width must be positive, or omit it".to_owned(),
+        "CIRCLE_NOT_SQUARE" => "circle shapes need equal width and height".to_owned(),
+        "TOO_MANY_ENTITIES" => "split the scene; hard limit is 100000 entities".to_owned(),
+        "UNSUPPORTED_VERSION" => "regenerate the scene with `mp new` (format v1)".to_owned(),
+        "NON_FINITE" => "replace NaN/Infinity with a finite number".to_owned(),
+        "INVALID_BORDER" => "border sizes must be non-negative".to_owned(),
+        "EMPTY_FRAME" => "name an existing frame in the atlas meta".to_owned(),
+        "INVALID_JSON" => "fix the JSON syntax at the reported position".to_owned(),
+        _ => String::new(),
+    };
+    if hint.chars().count() > 120 {
+        hint.chars().take(120).collect()
+    } else {
+        hint
+    }
+}
+
+fn unknown_field_hint(path: &str, message: &str) -> String {
+    let field = message
+        .split('`')
+        .nth(1)
+        .map(str::to_owned)
+        .unwrap_or_else(|| "field".to_owned());
+    let valid = valid_fields_for(path);
+    if valid.is_empty() {
+        format!("remove unknown field `{field}`")
+    } else {
+        format!(
+            "remove unknown field `{field}`; valid here: {}",
+            valid.join(", ")
+        )
+    }
+}
+
+fn missing_field_hint(message: &str) -> String {
+    match message.split('`').nth(1) {
+        Some(field) => format!("add the required field `{field}`"),
+        None => "add the missing required field".to_owned(),
+    }
+}
+
+fn enum_hint(path: &str, message: &str) -> String {
+    // serde phrasings: "expected one of `a`, `b`" / "expected `a` or `b`".
+    let variants: Vec<String> = message
+        .split("expected ")
+        .nth(1)
+        .map(|rest| {
+            let rest = rest.strip_prefix("one of ").unwrap_or(rest);
+            let rest = rest.split(" at line").next().unwrap_or(rest);
+            rest.replace(" or ", ", ")
+                .split(", ")
+                .map(|v| v.trim().trim_matches('`').to_owned())
+                .filter(|v| !v.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let variants: Vec<&str> = variants.iter().map(String::as_str).collect();
+    if !variants.is_empty() {
+        return format!("expected one of: {}", variants.join(", "));
+    }
+    let fallback: &[&str] = if path.ends_with(".shape") {
+        &["rounded_rect", "circle"]
+    } else if path.ends_with(".align") {
+        &["left", "center", "right"]
+    } else if path.contains("WidgetDef") || path.contains(".type") {
+        &[
+            "stack", "text", "button", "toggle", "slider", "scroll", "modal",
+        ]
+    } else {
+        &[]
+    };
+    if fallback.is_empty() {
+        String::new()
+    } else {
+        format!("expected one of: {}", fallback.join(", "))
+    }
+}
+
+fn type_hint(message: &str) -> String {
+    // e.g. "invalid type: string \"x\", expected struct Canvas"
+    match message.split("expected ").nth(1) {
+        Some(expected) => format!("expected {}", expected.trim().trim_matches('"')),
+        None => "value has the wrong JSON type".to_owned(),
+    }
+}
+
+/// Valid field names by path context (matches the serde structs).
+fn valid_fields_for(path: &str) -> Vec<&'static str> {
+    let p = path.to_lowercase();
+    if p.contains("components.transform") {
+        vec!["x", "y", "rot", "scale_x", "scale_y"]
+    } else if p.contains("components.camera2d") {
+        vec!["x", "y", "zoom"]
+    } else if p.contains("components.shapesdf") {
+        vec![
+            "shape",
+            "size",
+            "corner_radius",
+            "fill",
+            "border",
+            "border_width",
+            "shadow_feather",
+            "shadow_offset",
+            "shadow_strength",
+        ]
+    } else if p.contains("components.spriterenderer") {
+        vec!["atlas", "frame", "color", "z_layer"]
+    } else if p.contains("components.nineslice") {
+        vec!["atlas", "frame", "border", "color", "z_layer"]
+    } else if p.contains("components.textmsdf") {
+        vec![
+            "font",
+            "text",
+            "size",
+            "color",
+            "z_layer",
+            "max_width",
+            "align",
+        ]
+    } else if p.contains("components") {
+        vec![
+            "Transform",
+            "Camera2D",
+            "ShapeSdf",
+            "SpriteRenderer",
+            "NineSlice",
+            "TextMsdf",
+        ]
+    } else if p.contains("canvas") {
+        vec!["width", "height", "background"]
+    } else if p.contains("root_entities") {
+        vec!["id", "name", "components"]
+    } else if p.contains(".tweens") {
+        vec!["entity", "property", "from", "to", "seconds", "easing"]
+    } else if p.contains(".transitions") {
+        vec!["kind", "out_seconds", "in_seconds"]
+    } else if p.contains(".particle_emitters") {
+        vec![
+            "entity",
+            "lifetime",
+            "speed",
+            "gravity",
+            "start_size",
+            "end_size",
+            "start_color",
+            "end_color",
+            "rate",
+            "burst",
+        ]
+    } else if p.contains(".flipbooks") {
+        vec!["entity", "atlas", "frames", "fps", "looping", "z_layer"]
+    } else if p == "$" || p.is_empty() {
+        vec![
+            "version",
+            "name",
+            "demo_motion",
+            "canvas",
+            "root_entities",
+            "ui",
+            "tweens",
+            "transitions",
+            "particle_emitters",
+            "flipbooks",
+        ]
+    } else {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mp_schema::ValidationError;
+
+    fn err(path: &str, code: &str, message: &str) -> ValidationError {
+        ValidationError {
+            file: "scene.json".into(),
+            path: path.into(),
+            code: code.into(),
+            message: message.into(),
+            hint: String::new(),
+        }
+    }
+
+    #[test]
+    fn hints_cover_unknown_enum_and_missing() {
+        let mut report = mp_schema::ValidationReport::default();
+        report.errors.push(err(
+            "$.root_entities[0].components.ShapeSdf",
+            "UNKNOWN_FIELD",
+            "unknown field `typo`, expected one of `shape`",
+        ));
+        report.errors.push(err(
+            "$.root_entities[0].components.ShapeSdf.shape",
+            "INVALID_VALUE",
+            "unknown variant `triangle`, expected one of `rounded_rect`, `circle`",
+        ));
+        report
+            .errors
+            .push(err("$.canvas", "MISSING_FIELD", "missing field `width`"));
+        enrich(&mut report);
+        assert!(
+            report.errors[0].hint.contains("valid here"),
+            "{}",
+            report.errors[0].hint
+        );
+        assert!(report.errors[0].hint.contains("border_width"));
+        assert_eq!(
+            report.errors[1].hint,
+            "expected one of: rounded_rect, circle"
+        );
+        assert_eq!(report.errors[2].hint, "add the required field `width`");
+    }
+
+    #[test]
+    fn cap_truncates_to_fifty() {
+        let mut report = mp_schema::ValidationReport::default();
+        for _ in 0..80 {
+            report
+                .errors
+                .push(err("$", "UNKNOWN_FIELD", "unknown field `x`"));
+        }
+        assert!(cap_for_json(&mut report));
+        assert_eq!(report.errors.len(), 50);
+    }
+}

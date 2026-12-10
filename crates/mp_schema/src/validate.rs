@@ -9,12 +9,16 @@ use crate::{
 };
 
 /// One machine-readable validation problem.
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 pub struct ValidationError {
     pub file: String,
     pub path: String,
     pub code: String,
     pub message: String,
+    /// Self-explaining fix hint (filled by tooling, omitted when empty so
+    /// existing consumers are unaffected).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hint: String,
 }
 
 /// Aggregated result of validating a file.
@@ -41,6 +45,7 @@ impl ValidationReport {
             path: path.into(),
             code: code.to_owned(),
             message: message.into(),
+            hint: String::new(),
         });
     }
 }

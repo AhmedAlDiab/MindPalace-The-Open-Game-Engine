@@ -2,7 +2,12 @@
     [ValidateSet("m0_surface", "m2_arcade", "m4_hybrid_3d")]
     [string]$Example = "m0_surface",
     [string]$So = "",
-    [string]$Apk = ""
+    [string]$Apk = "",
+    # M8: verify an .aab's base/lib/arm64-v8a/*.so LOAD alignment by
+    # extracting them and running readelf, plus the protobuf manifest entry.
+    # (AGP compresses .aab entries; bundletool aligns the generated APK, so
+    # no compression/offset assertions are made on the bundle itself.)
+    [string]$Aab = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -119,6 +124,50 @@ if ($apks.Count -gt 0) {
     }
 } else {
     Write-Host "No APK found; skipping APK size and zip alignment."
+}
+
+if ($Aab) {
+    if (-not (Test-Path $Aab)) { throw "AAB not found: $Aab" }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Write-Host "== AAB: $Aab =="
+    $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $Aab).Path)
+    try {
+        $manifest = $archive.GetEntry("base/manifest/AndroidManifest.xml")
+        if (-not $manifest) {
+            Write-Host "FAIL: base/manifest/AndroidManifest.xml missing from AAB" -ForegroundColor Red
+            $failed = $true
+        } else {
+            Write-Host "PASS: base/manifest/AndroidManifest.xml present ($($manifest.Length) B)"
+        }
+        $tmpDir = Join-Path $env:TEMP "mp-aab-16kb"
+        New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+        $soEntries = @($archive.Entries | Where-Object { $_.FullName -match "^base/lib/arm64-v8a/.*\.so$" })
+        if ($soEntries.Count -eq 0) {
+            Write-Host "FAIL: no base/lib/arm64-v8a/*.so entries in AAB" -ForegroundColor Red
+            $failed = $true
+        }
+        foreach ($entry in $soEntries) {
+            $out = Join-Path $tmpDir ([IO.Path]::GetFileName($entry.FullName))
+            $stream = $entry.Open()
+            $file = [IO.File]::Create($out)
+            $stream.CopyTo($file)
+            $file.Close(); $stream.Dispose()
+            $lines = & $readelf -lW $out
+            $loadLines = @($lines | Where-Object { $_ -match "^\s*LOAD" })
+            $bad = @($loadLines | Where-Object { $_ -notmatch "0x4000" })
+            Write-Host ("{0}: {1} LOAD segments, {2} misaligned" -f $entry.Name, $loadLines.Count, $bad.Count)
+            if ($bad.Count -gt 0 -or $loadLines.Count -eq 0) {
+                $failed = $true
+                Write-Host "FAIL: AAB $($entry.FullName) has misaligned LOAD segments" -ForegroundColor Red
+            }
+        }
+        if (-not $failed) {
+            Write-Host "PASS: AAB arm64-v8a LOAD segments are 16 KB aligned (0x4000)" -ForegroundColor Green
+        }
+    } finally {
+        $archive.Dispose()
+    }
+    Write-Host ""
 }
 
 if ($failed) {

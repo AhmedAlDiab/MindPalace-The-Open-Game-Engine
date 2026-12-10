@@ -8,6 +8,7 @@ import com.google.android.gms.games.AuthenticationResult;
 import com.google.android.gms.games.EventsClient;
 import com.google.android.gms.games.LeaderboardsClient;
 import com.google.android.gms.games.PlayGames;
+import com.google.android.gms.games.Player;
 import com.google.android.gms.games.snapshot.Snapshot;
 import com.google.android.gms.games.snapshot.SnapshotMetadataChange;
 import com.google.android.gms.games.snapshot.SnapshotContents;
@@ -45,7 +46,26 @@ public final class PlayGamesAdapter implements GamesBridge {
                         if (task.getException() != null) {
                             json.put("error", String.valueOf(task.getException().getMessage()));
                         }
-                        EngineShim.emitEvent(EventIds.GPGS_AUTH_RESULT, json.toString());
+                        if (!signedIn) {
+                            EngineShim.emitEvent(EventIds.GPGS_AUTH_RESULT, json.toString());
+                            return;
+                        }
+                        // Additive player info when available (M8); older
+                        // Rust decoders ignore the extra fields.
+                        PlayGames.getPlayersClient(activity).getCurrentPlayer()
+                                .addOnCompleteListener(playerTask -> {
+                                    try {
+                                        Player player = playerTask.isSuccessful()
+                                                ? playerTask.getResult() : null;
+                                        if (player != null) {
+                                            json.put("playerId", player.getPlayerId());
+                                            json.put("displayName", player.getDisplayName());
+                                        }
+                                    } catch (Exception ignored) {
+                                        // Player info is best-effort only.
+                                    }
+                                    EngineShim.emitEvent(EventIds.GPGS_AUTH_RESULT, json.toString());
+                                });
                     } catch (Exception ignored) {
                         // Never let a logging failure kill the callback thread.
                     }

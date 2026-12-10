@@ -52,6 +52,15 @@ impl MessageId {
     pub const CONSENT_STATUS: Self = Self(0x0015);
     pub const CONSENT_PRIVACY_OPTIONS: Self = Self(0x0016);
     pub const CONSENT_EVENT: Self = Self(0x0017);
+    /// Banner commands (engine → JVM) and their result event (JVM → engine).
+    pub const AD_LOAD_BANNER: Self = Self(0x0018);
+    pub const AD_SHOW_BANNER: Self = Self(0x0019);
+    pub const AD_HIDE_BANNER: Self = Self(0x001A);
+    pub const AD_DESTROY_BANNER: Self = Self(0x001B);
+    /// Banner result. Payload is UTF-8 JSON:
+    /// `{"event":"loaded","placement":"<id>","height_px":<int>}` or
+    /// `{"event":"load_error","placement":"<id>","detail":"..."}`.
+    pub const BANNER_EVENT: Self = Self(0x001C);
     pub const AD_EVENT: Self = Self(0x001F);
 
     // Billing: 0x0020-0x002F
@@ -159,6 +168,9 @@ pub enum PlatformEvent {
     /// `{"canRequestAds":true,"privacyOptionsRequired":false}` or
     /// `{"error":"...","code":3}`.
     ConsentEvent(Vec<u8>),
+    /// Banner lifecycle result. Decode with `crate::decode_banner_reply`:
+    /// carries the rendered banner height in physical px on load.
+    BannerEvent(Vec<u8>),
     /// The user pressed back. The game decides what to do.
     BackPress,
     /// A storage command finished. Payload is UTF-8 JSON:
@@ -197,6 +209,7 @@ impl PlatformEvent {
             Some(MessageId::GPGS_AUTH_RESULT) => Self::AuthResult(payload.to_vec()),
             Some(MessageId::GPGS_OP_RESULT) => Self::OpResult(payload.to_vec()),
             Some(MessageId::CONSENT_EVENT) => Self::ConsentEvent(payload.to_vec()),
+            Some(MessageId::BANNER_EVENT) => Self::BannerEvent(payload.to_vec()),
             _ => Self::Unknown {
                 id,
                 payload: payload.to_vec(),
@@ -307,6 +320,19 @@ pub trait AdService: Send + Sync {
 
     /// Show the privacy options form so the player can change consent.
     fn show_privacy_options(&self) {}
+
+    /// Load a banner for `placement` (bottom overlay). The load result and
+    /// rendered height (physical px) arrive as `PlatformEvent::BannerEvent`.
+    fn load_banner(&self, _placement: &str) {}
+
+    /// Show the loaded banner at the bottom of the screen.
+    fn show_banner(&self, _placement: &str) {}
+
+    /// Hide the banner without destroying it (frees its screen space).
+    fn hide_banner(&self) {}
+
+    /// Destroy the banner, releasing its view and SDK resources.
+    fn destroy_banner(&self) {}
 }
 
 /// Billing product type for Google Play Billing 8+ `ProductDetails` queries.
@@ -470,6 +496,13 @@ impl<P: PlatformServices> EngineShim<P> {
     /// List every encrypted storage key.
     pub fn storage_list(&self) {
         self.platform.storage().list();
+    }
+
+    /// Flush every pending storage write to disk. The reply arrives as a
+    /// `StorageEvent` with `{"flushed":true}`; call from `Pause` handlers
+    /// so backgrounding never races in-flight writes.
+    pub fn flush_storage(&self) {
+        self.platform.storage().flush();
     }
 
     pub fn ads(&self) -> Option<&dyn AdService> {

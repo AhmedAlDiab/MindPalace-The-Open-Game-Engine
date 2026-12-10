@@ -15,9 +15,17 @@
     public void releaseAudioFocus();
     public void onBackPressed();
 }
-# Encrypted storage runs on the EngineShim executor; keep the crypto helper
-# whole so R8 cannot merge/strip parts of the JNI-initiated storage path.
--keep class com.mindpalace.m2.StorageCrypto { *; }
+# Encrypted storage runs on the EngineShim executor. Member keeps preserve
+# the exact surface EngineShim calls while letting R8 inline/merge private
+# helpers (measured 2026-12-10: whole-class keep cost ~1.2 KB DEX).
+-keep class com.mindpalace.m2.StorageCrypto {
+    public <init>(android.content.Context);
+    byte[] read(java.lang.String);
+    void write(java.lang.String, byte[]);
+    void delete(java.lang.String);
+    java.lang.String[] list();
+    static java.lang.String jsonError(java.lang.String);
+}
 
 # Feature adapters are only referenced from the generated FeatureRegistry;
 # keep their bridge interfaces so R8 cannot strip the injected instances.

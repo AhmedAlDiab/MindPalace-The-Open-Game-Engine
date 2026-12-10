@@ -137,6 +137,85 @@ fn sim_json_is_single_object_and_expect_divergence_exits_3() {
 }
 
 #[test]
+fn validate_json_carries_hints_and_caps_errors() {
+    let dir = fixture_dir("validate-hints");
+    let scene = dir.join("bad.scene.json");
+    // Unknown field + invalid enum: both must carry self-explaining hints.
+    write(
+        &scene,
+        r#"{"version":1,"name":"bad","canvas":{"width":10,"height":10},
+            "root_entities":[{"components":{"ShapeSdf":{"shape":"triangle","size":[10,10],"bogus":1}}}]}"#,
+    );
+    let output = run(&["validate", "--json", scene.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    let value = stdout_json(&output);
+    assert_eq!(value["ok"], false);
+    let errors = value["errors"].as_array().expect("errors array");
+    assert!(!errors.is_empty());
+    let with_hint = errors
+        .iter()
+        .filter(|e| e["hint"].as_str().is_some_and(|h| !h.is_empty()))
+        .count();
+    assert!(with_hint >= 1, "expected a hint on the enum error: {value}");
+    assert_eq!(errors[0]["hint"], "expected one of: rounded_rect, circle");
+    assert_eq!(value["truncated"], false);
+}
+
+#[test]
+fn validate_json_caps_error_count_at_fifty() {
+    let dir = fixture_dir("validate-cap");
+    let scene = dir.join("many.scene.json");
+    let entities: Vec<String> = (0..60)
+        .map(|i| format!(r#"{{"id":{i},"components":{{"Transform":{{"x":"bad"}}}}}}"#))
+        .collect();
+    let text = format!(
+        r#"{{"version":1,"name":"many","canvas":{{"width":10,"height":10}},"root_entities":[{}]}}"#,
+        entities.join(",")
+    );
+    write(&scene, &text);
+    let output = run(&["validate", "--json", scene.to_str().unwrap()]);
+    let value = stdout_json(&output);
+    assert_eq!(value["ok"], false);
+    assert!(
+        value["errors"].as_array().is_some_and(|a| a.len() <= 50),
+        "errors capped: {value}"
+    );
+}
+
+#[test]
+fn build_android_missing_shell_failure_is_quiet_json() {
+    // A project dir without android/settings.gradle.kts must fail with the
+    // structured failure shape (log_path may be null before any Gradle run,
+    // but the key exists and stdout stays a single JSON object).
+    let dir = fixture_dir("build-noshell");
+    write(
+        &dir.join("mindpalace.toml"),
+        "[project]\nname = \"noshell\"\n\n[game]\nid = \"com.mindpalace.noshell\"\n\n[android]\nversion_code = 1\n",
+    );
+    let output = run(&[
+        "build",
+        "android",
+        "--release",
+        "--apk",
+        "--json",
+        dir.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(4),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value = stdout_json(&output);
+    assert_eq!(value["ok"], false);
+    assert!(
+        value.get("log_path").is_some(),
+        "log_path key present: {value}"
+    );
+    assert!(value["error_excerpt"].is_array());
+}
+
+#[test]
 fn snap_json_is_single_object() {
     let dir = fixture_dir("snap");
     let scene = dir.join("main.scene.json");

@@ -41,6 +41,12 @@ public final class EventIds {
     public static final int CONSENT_STATUS = 0x0015;
     public static final int CONSENT_PRIVACY_OPTIONS = 0x0016;
     public static final int CONSENT_EVENT = 0x0017;
+    // Banner commands (engine to JVM) and their result event.
+    public static final int AD_LOAD_BANNER = 0x0018;
+    public static final int AD_SHOW_BANNER = 0x0019;
+    public static final int AD_HIDE_BANNER = 0x001A;
+    public static final int AD_DESTROY_BANNER = 0x001B;
+    public static final int BANNER_EVENT = 0x001C;
     public static final int AD_EVENT = 0x001F;
 
     // Billing: 0x0020-0x002F

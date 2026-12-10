@@ -34,6 +34,7 @@ val mpRepoRoot = (findProperty("mpRepoRoot") as String?)?.let { File(it).canonic
 val mpLibraryName = (findProperty("mpLibraryName") as String?) ?: "m4_hybrid_3d"
 val mpAppId = (findProperty("mpAppId") as String?) ?: "com.mindpalace.m4"
 val mpAppLabel = (findProperty("mpAppLabel") as String?) ?: "Hybrid 3D"
+val mpAppName = (findProperty("mpAppName") as String?) ?: mpAppLabel
 val mpVersionCode = ((findProperty("mpVersionCode") as String?) ?: "1").toInt()
 val mpVersionName = (findProperty("mpVersionName") as String?) ?: "0.1.0"
 val mpMinSdk = ((findProperty("mpMinSdk") as String?) ?: "27").toInt()
@@ -96,6 +97,7 @@ android {
         manifestPlaceholders.putAll(
             mapOf(
                 "mpAppLabel" to mpAppLabel,
+                "mpAppName" to mpAppName,
                 "mpOrientation" to mpOrientation,
             )
         )
@@ -143,6 +145,10 @@ android {
             signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release")
                             else signingConfigs.getByName("debug")
             isMinifyEnabled = true
+            ndk {
+                // Play Console native crash symbolication (release only).
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
