@@ -10,14 +10,17 @@
 //! consumption, and sample-format conversion perform no heap allocation.
 
 mod backend;
+mod bus;
 pub mod clip;
 pub mod mixer;
 pub mod state;
+pub mod wav;
 
 pub use backend::BackendKind;
 pub use clip::{Clip, ClipBank, ClipError, ClipId};
-pub use mixer::{GAIN_RAMP_FRAMES, MAX_VOICES, Mixer};
+pub use mixer::{AudioBus, GAIN_RAMP_FRAMES, MAX_VOICES, Mixer};
 pub use state::{AudioCommand, COMMAND_CAPACITY, MixState};
+pub use wav::{WavError, decode_wav};
 
 use backend::{Backend, StreamFlags};
 use rtrb::{Producer, PushError, RingBuffer};

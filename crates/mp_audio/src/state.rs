@@ -1,5 +1,6 @@
 //! Real-time callback state and lock-free command consumption.
 
+use crate::mixer::AudioBus;
 use crate::{ClipBank, ClipId, Mixer, StereoFrame};
 use rtrb::Consumer;
 use std::sync::Arc;
@@ -48,6 +49,18 @@ pub enum AudioCommand {
         /// New target master gain.
         gain: f32,
     },
+    /// Plays a clip on a bus with pitch variation.
+    PlayOnBus {
+        clip: ClipId,
+        bus: AudioBus,
+        gain: f32,
+        pitch: f32,
+        looping: bool,
+    },
+    /// Ramped bus gain change (keeps mute state).
+    SetBusGain { bus: AudioBus, gain: f32 },
+    /// Ramped bus mute/unmute.
+    SetBusMuted { bus: AudioBus, muted: bool },
 }
 
 /// State owned exclusively by the audio callback.
@@ -88,13 +101,24 @@ impl MixState {
                     clip,
                     gain,
                     looping,
-                } => self.mixer.play(clip, gain, looping),
+                } => self
+                    .mixer
+                    .play_on_bus(clip, AudioBus::Music, gain, 1.0, looping),
                 AudioCommand::SetClipGain { clip, gain } => {
                     self.mixer.set_clip_gain(clip, gain);
                 }
                 AudioCommand::StopClip { clip } => self.mixer.stop_clip(clip),
                 AudioCommand::StopAll => self.mixer.stop_all(),
                 AudioCommand::SetMasterGain { gain } => self.mixer.set_master_gain(gain),
+                AudioCommand::PlayOnBus {
+                    clip,
+                    bus,
+                    gain,
+                    pitch,
+                    looping,
+                } => self.mixer.play_on_bus(clip, bus, gain, pitch, looping),
+                AudioCommand::SetBusGain { bus, gain } => self.mixer.set_bus_gain(bus, gain),
+                AudioCommand::SetBusMuted { bus, muted } => self.mixer.set_bus_muted(bus, muted),
             }
         }
     }

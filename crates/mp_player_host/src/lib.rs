@@ -85,6 +85,8 @@ pub fn build_app(
 
 #[cfg(target_os = "android")]
 mod android_host;
+#[cfg(target_os = "android")]
+mod ui_present;
 
 #[cfg(target_os = "android")]
 pub use android_host::PlayerHost;

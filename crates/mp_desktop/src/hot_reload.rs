@@ -30,7 +30,7 @@ const RETRY_DELAY: Duration = Duration::from_millis(25);
 #[derive(Debug)]
 pub enum ReloadEvent {
     /// A scene parsed and validated successfully.
-    Scene { path: PathBuf, scene: Scene },
+    Scene { path: PathBuf, scene: Box<Scene> },
     /// A shader file was read successfully.
     Shader { path: PathBuf, source: String },
     /// A baked raw texture or JSON metadata file changed.
@@ -208,7 +208,7 @@ fn scene_event(path: &Path) -> ReloadEvent {
         Ok(text) => match validate_scene(&path.display().to_string(), &text) {
             Ok(scene) => ReloadEvent::Scene {
                 path: path.to_path_buf(),
-                scene,
+                scene: Box::new(scene),
             },
             Err(report) => ReloadEvent::Error {
                 path: path.to_path_buf(),
@@ -408,7 +408,7 @@ mod tests {
         while Instant::now() < deadline {
             for event in hot_reload.poll(Instant::now()) {
                 if let ReloadEvent::Scene { scene, .. } = event {
-                    app.reload_scene(scene).unwrap();
+                    app.reload_scene(*scene).unwrap();
                 }
             }
             if app.quads().iter().any(|quad| quad.color_rgba == expected) {

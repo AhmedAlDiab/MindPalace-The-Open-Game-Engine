@@ -233,6 +233,9 @@ pub fn initialize(app: &mut GameApp) {
                     fill: [0.12, 0.75, 1.0, 0.0],
                     border: [0.45, 0.95, 1.0, 0.0],
                     border_width: 14.0,
+                    shadow_feather: 0.0,
+                    shadow_offset: [0.0, 0.0],
+                    shadow_strength: 0.0,
                 },
                 Pulse {
                     remaining_ticks: 0,

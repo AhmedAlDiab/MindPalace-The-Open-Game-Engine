@@ -15,6 +15,7 @@ mod hot_reload;
 mod input;
 pub mod overlay;
 pub mod storage;
+mod ui_preview;
 
 use overlay::push_overlay_quads;
 pub use overlay::{FrameTimeline, OverlayFlags};
@@ -33,7 +34,9 @@ use mp_render_2d::{
     Atlas, CameraView, DEFAULT_QUAD_SHADER, Font, QuadBatch, QuadInstance, Renderer2D, Texture2D,
     ViewportRect, fit_viewport, phone_viewport,
 };
-use mp_runtime::{GameApp, GamePlugin};
+use mp_runtime::{GameApp, GamePlugin, WidgetEventSink};
+
+use crate::ui_preview::UiPreview;
 use mp_schema::Scene;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
@@ -133,6 +136,9 @@ struct PreviewState {
     timeline: FrameTimeline,
     /// Collision boxes rebuilt from the scene on load and reload.
     collisions: Vec<Aabb2d>,
+    /// Styled authored UI (tree, theme, font, pass batches).
+    ui_preview: UiPreview,
+    widget_events: WidgetEventSink,
 }
 
 struct PreviewApp {
@@ -320,6 +326,8 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             step_once: false,
             timeline: FrameTimeline::new(),
             collisions: Vec::new(),
+            ui_preview: UiPreview::new(),
+            widget_events: WidgetEventSink::new(),
         });
     }
 
@@ -358,7 +366,16 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed {
                     if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
-                        event_loop.exit();
+                        // Back semantics: dismiss the top modal first.
+                        let dismissed = match self.state.as_mut() {
+                            Some(state) => {
+                                state.ui_preview.back(&state.app, &mut state.widget_events)
+                            }
+                            None => false,
+                        };
+                        if !dismissed {
+                            event_loop.exit();
+                        }
                     } else if !event.repeat {
                         if let Some(state) = self.state.as_mut() {
                             match event.physical_key {
@@ -469,6 +486,7 @@ impl PreviewApp {
         if state.paused {
             if state.step_once {
                 state.app.step();
+                state.ui_preview.step(mp_core::FIXED_TIMESTEP_SECS as f32);
                 state.step_once = false;
             }
         } else {
@@ -476,6 +494,7 @@ impl PreviewApp {
             for _ in 0..steps {
                 state.app.step();
             }
+            state.ui_preview.step(delta as f32);
         }
 
         // Keep the swapchain in sync with the real window even if a resize event
@@ -509,7 +528,17 @@ impl PreviewApp {
                 &mut state.batch,
             );
         }
+        state.ui_preview.prepare(
+            &state.app,
+            canvas,
+            (width, height),
+            state.viewport,
+            state.app.safe_area(),
+            &mut state.batch,
+        );
         state.renderer.set_clear_color(state.clear);
+        let insets = state.app.safe_area();
+        let canvas_f = [canvas.0 as f32, canvas.1 as f32];
 
         let PreviewState {
             renderer,
@@ -518,6 +547,8 @@ impl PreviewApp {
             canvas,
             camera,
             viewport,
+            app,
+            ui_preview,
             ..
         } = state;
         let (canvas, camera, viewport) = (*canvas, *camera, *viewport);
@@ -531,6 +562,31 @@ impl PreviewApp {
                 camera,
                 viewport,
                 batch,
+            );
+            for i in 0..ui_preview.scroll_count() {
+                let (id, scissor) = ui_preview.scroll_pass(i);
+                ui_preview.emit_scroll(app, id, canvas_f, insets);
+                renderer2d.render_scissored(
+                    ctx.device,
+                    ctx.queue,
+                    ctx.encoder,
+                    ctx.view,
+                    canvas,
+                    camera,
+                    viewport,
+                    ui_preview.scroll_batch_mut(),
+                    scissor,
+                );
+            }
+            renderer2d.render(
+                ctx.device,
+                ctx.queue,
+                ctx.encoder,
+                ctx.view,
+                canvas,
+                camera,
+                viewport,
+                ui_preview.overlay_batch_mut(),
             );
         }) {
             FrameStatus::Presented
@@ -593,12 +649,19 @@ fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
         TouchPhase::Up => mp_runtime::TouchPhase::Up,
         TouchPhase::Cancel => mp_runtime::TouchPhase::Cancel,
     };
-    state.app.push_touch_event(mp_runtime::TouchEvent {
+    let touch = mp_runtime::TouchEvent {
         pointer_id: event.pointer_id,
         x,
         y,
         phase,
-    });
+    };
+    if state
+        .ui_preview
+        .touch(&state.app, touch, &mut state.widget_events)
+    {
+        return;
+    }
+    state.app.push_touch_event(touch);
     if state.declarative_pointer && matches!(event.phase, TouchPhase::Down | TouchPhase::Move) {
         // Preserve M1 declarative preview dragging. Compiled games own steering
         // through the typed event above instead of a `player` name teleport.
@@ -608,7 +671,7 @@ fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
 
 fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
     match event {
-        ReloadEvent::Scene { path, scene } => match state.app.reload_scene(scene) {
+        ReloadEvent::Scene { path, scene } => match state.app.reload_scene(*scene) {
             Ok(()) => {
                 state.canvas = state.app.canvas_size();
                 state.clear = color_from_linear(state.app.clear_color_linear());

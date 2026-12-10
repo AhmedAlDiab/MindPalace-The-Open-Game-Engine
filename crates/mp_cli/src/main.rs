@@ -701,6 +701,28 @@ fn cmd_snap(
         app.camera_view(),
         viewport,
     );
+    // Styled UI passes on top of the entity frame (text-first diagnostics
+    // land in --json below; the PNG shows the same layered result).
+    let mut ui_diag = None;
+    if let Some((mut tree, theme, font)) = mp_runtime::ui::styled_ui_for(&app) {
+        mp_runtime::ui::prepare_ui(&mut tree, &app, (canvas_width, canvas_height));
+        ui_diag = Some(mp_runtime::ui::ui_diagnostics_for(
+            &tree,
+            &theme,
+            font,
+            [canvas_width as f32, canvas_height as f32],
+        ));
+        mp_runtime::ui::render_headless_ui(
+            &mut renderer,
+            &tree,
+            &theme,
+            font,
+            (canvas_width, canvas_height),
+            app.camera_view(),
+            viewport,
+            app.safe_area(),
+        );
+    }
     let rgba = renderer
         .read_rgba()
         .map_err(|error| CliError::toolchain(error.to_string()))?;
@@ -721,7 +743,7 @@ fn cmd_snap(
 
     let info = renderer.adapter_info();
     if json_output {
-        print_json(&json!({
+        let mut value = json!({
             "ok": true,
             "scene": scene_path.display().to_string(),
             "out": out.display().to_string(),
@@ -734,7 +756,11 @@ fn cmd_snap(
             "state_hash": app.snapshot().state_hash,
             "adapter": info.name,
             "backend": format!("{:?}", info.backend),
-        }));
+        });
+        if let Some(diag) = &ui_diag {
+            value["ui"] = serde_json::to_value(diag).expect("ui diagnostics serialise");
+        }
+        print_json(&value);
     } else {
         println!(
             "wrote {} ({width}x{height}, {} shaped pixels, {} colours)",

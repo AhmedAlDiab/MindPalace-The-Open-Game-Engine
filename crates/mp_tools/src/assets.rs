@@ -300,6 +300,7 @@ mod tests {
             tweens: Vec::new(),
             transitions: Vec::new(),
             particle_emitters: Vec::new(),
+            flipbooks: Vec::new(),
             canvas: Canvas {
                 width: 100,
                 height: 100,

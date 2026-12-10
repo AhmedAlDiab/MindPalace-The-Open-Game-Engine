@@ -6,15 +6,28 @@
 //! tree is warm (proven by `tests/zero_allocation_ui.rs`).
 
 mod build;
+pub mod diagnostics;
+pub mod headless_ui;
 pub mod hit;
+pub mod overlays;
+pub mod render;
+pub mod render_overlays;
 pub mod set;
+pub mod theme;
 pub mod tree;
 pub mod widgets;
 
+pub use diagnostics::{UiDiagnostics, UiWidgetDiag, diagnose_ui};
+pub use headless_ui::{prepare_ui, render_headless_ui, styled_ui_for, ui_diagnostics_for};
 pub use hit::{HitMap, HitTarget, MAX_HIT_TARGETS};
+pub use overlays::{
+    MAX_MODAL_DEPTH, MAX_TOASTS, ModalEntry, ModalStack, Spotlight, Toast, ToastQueue,
+};
+pub use render::{FontRef, UiPass, emit_ui_pass, scroll_widgets};
 pub use set::{WidgetSet, WidgetSlot};
+pub use theme::UiTheme;
 pub use tree::UiTree;
 pub use widgets::{
-    ButtonState, MAX_WIDGET_EVENTS, MAX_WIDGETS, ScrollState, SliderState, ToggleState,
-    WidgetEvent, WidgetEventSink, WidgetKind,
+    ButtonState, LabelBuf, MAX_LABEL_BYTES, MAX_TEXTS, MAX_WIDGET_EVENTS, MAX_WIDGETS, ScrollState,
+    SliderState, TextSlot, ToggleState, WidgetEvent, WidgetEventSink, WidgetKind,
 };

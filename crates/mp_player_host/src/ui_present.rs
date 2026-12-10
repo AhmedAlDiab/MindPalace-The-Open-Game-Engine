@@ -1,0 +1,156 @@
+//! Styled-UI presentation pass for the player host (extracted from
+//! `android_host` to keep that file modular): entity quads, then Base,
+//! scissored Scroll and Overlay UI passes in one encoder submission.
+
+use mp_core::Color;
+use mp_render::{FrameStatus, RenderManager};
+use mp_render_2d::{CameraView, ScissorRect, ViewportRect, fit_viewport};
+use mp_runtime::ui::{FontRef, UiPass, emit_ui_pass, scroll_widgets};
+
+use crate::android_host::PlayerHost;
+pub(crate) fn present_player(
+    host: &mut PlayerHost,
+    renderer: &mut RenderManager,
+) -> Option<FrameStatus> {
+    if !host.ensure_renderer(renderer) {
+        return None;
+    }
+    let canvas = host.app.canvas_size();
+    let canvas_f = [canvas.0 as f32, canvas.1 as f32];
+    let insets = host.app.safe_area();
+    if let Some(ui) = &mut host.ui {
+        ui.update(canvas_f, insets);
+    }
+    host.ui_events.clear();
+    let camera: CameraView = host.app.camera_view();
+    let target = renderer.size();
+    let viewport: Option<ViewportRect> = target.map(|(width, height)| {
+        fit_viewport(width, height, canvas.0 as f32 / canvas.1.max(1) as f32)
+    });
+    let clear = host.app.clear_color_linear();
+    renderer.set_clear_color(Color::new(clear[0], clear[1], clear[2], clear[3]));
+    host.app.quads_into(&mut host.quads);
+    host.batch.clear();
+    host.batch.extend(host.quads.iter().copied());
+
+    // Resolve the UI font slot live (textures may have been re-uploaded).
+    let font_slot = host
+        .ui_font
+        .as_ref()
+        .and_then(|(_, reference)| host.app.font_asset(reference))
+        .map(|asset| asset.texture_slot_id);
+
+    let PlayerHost {
+        ui,
+        ui_theme,
+        ui_font,
+        ui_base,
+        ui_scroll,
+        ui_overlay,
+        batch,
+        renderer: renderer2d,
+        ..
+    } = host;
+    let renderer2d = renderer2d.as_mut().expect("renderer initialized");
+    let font = match (ui_font.as_ref(), font_slot) {
+        (Some((meta, _)), Some(slot)) => Some(FontRef { meta, slot }),
+        _ => None,
+    };
+    let mut scroll_ids = [0u16; 8];
+    let scroll_count = match ui.as_ref() {
+        Some(tree) => scroll_widgets(tree, &mut scroll_ids),
+        None => 0,
+    };
+    let mut scroll_scissors: [Option<ScissorRect>; 8] = [None; 8];
+    if let Some(tree) = ui.as_ref() {
+        for (slot_i, id) in scroll_ids[..scroll_count].iter().enumerate() {
+            let rect = tree
+                .widgets()
+                .slot(*id)
+                .and_then(|slot| tree.rect(slot.node as usize));
+            scroll_scissors[slot_i] = rect.and_then(|rect| {
+                target.and_then(|t| ScissorRect::from_rect(rect, viewport, canvas, t))
+            });
+        }
+    }
+    if let Some(tree) = ui.as_ref() {
+        ui_base.clear();
+        emit_ui_pass(
+            tree,
+            ui_theme,
+            font,
+            canvas_f,
+            insets,
+            UiPass::Base,
+            ui_base,
+        );
+        ui_overlay.clear();
+        emit_ui_pass(
+            tree,
+            ui_theme,
+            font,
+            canvas_f,
+            insets,
+            UiPass::Overlay,
+            ui_overlay,
+        );
+    }
+    let ui_ref = ui.as_ref();
+    Some(renderer.render_frame_with(|ctx| {
+        renderer2d.render(
+            ctx.device,
+            ctx.queue,
+            ctx.encoder,
+            ctx.view,
+            canvas,
+            camera,
+            viewport,
+            batch,
+        );
+        renderer2d.render(
+            ctx.device,
+            ctx.queue,
+            ctx.encoder,
+            ctx.view,
+            canvas,
+            camera,
+            viewport,
+            ui_base,
+        );
+        if let Some(tree) = ui_ref {
+            for (i, id) in scroll_ids[..scroll_count].iter().enumerate() {
+                ui_scroll.clear();
+                emit_ui_pass(
+                    tree,
+                    ui_theme,
+                    font,
+                    canvas_f,
+                    insets,
+                    UiPass::Scroll(*id),
+                    ui_scroll,
+                );
+                renderer2d.render_scissored(
+                    ctx.device,
+                    ctx.queue,
+                    ctx.encoder,
+                    ctx.view,
+                    canvas,
+                    camera,
+                    viewport,
+                    ui_scroll,
+                    scroll_scissors[i],
+                );
+            }
+        }
+        renderer2d.render(
+            ctx.device,
+            ctx.queue,
+            ctx.encoder,
+            ctx.view,
+            canvas,
+            camera,
+            viewport,
+            ui_overlay,
+        );
+    }))
+}

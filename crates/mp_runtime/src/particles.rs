@@ -75,10 +75,11 @@ impl Particle {
     }
 }
 
-/// Array-backed particle pool.
+/// Array-backed particle pool. Heap-boxed array: a by-value pool is
+/// ~200 KB and overflows main-thread stacks when nested inside `FxState`.
 #[derive(Clone, Debug)]
 pub struct ParticlePool {
-    particles: [Particle; MAX_PARTICLES],
+    particles: Box<[Particle; MAX_PARTICLES]>,
     rng: DeterministicRng,
     carry: f32,
 }
@@ -87,7 +88,7 @@ impl ParticlePool {
     /// Create a pool with a seeded generator, so runs stay reproducible.
     pub fn new(seed: u64) -> Self {
         Self {
-            particles: [Particle::EMPTY; MAX_PARTICLES],
+            particles: Box::new([Particle::EMPTY; MAX_PARTICLES]),
             rng: DeterministicRng::new(seed),
             carry: 0.0,
         }
@@ -104,7 +105,7 @@ impl ParticlePool {
     /// Advance every particle and the automatic emitter.
     pub fn update(&mut self, dt: f32) {
         let dt = dt.max(0.0);
-        for particle in &mut self.particles {
+        for particle in self.particles.iter_mut() {
             if !particle.active {
                 continue;
             }
@@ -160,9 +161,14 @@ impl ParticlePool {
         }
     }
 
-    /// Append one quad per live particle. Dead particles add nothing.
+    /// Append one quad per live particle into a batch (legacy shim).
     pub fn quads_into(&mut self, batch: &mut QuadBatch) {
-        for particle in &self.particles {
+        self.emit_into(batch.instances_vec_mut());
+    }
+
+    /// Append one quad per live particle. Dead particles add nothing.
+    pub fn emit_into(&self, out: &mut Vec<QuadInstance>) {
+        for particle in self.particles.iter() {
             if !particle.active {
                 continue;
             }
@@ -180,7 +186,7 @@ impl ParticlePool {
                 *out = start + (end - start) * t;
             }
             color[3] *= particle.alpha();
-            batch.push(QuadInstance::sdf(
+            out.push(QuadInstance::sdf(
                 particle.position,
                 [size * 0.5, size * 0.5],
                 0.0,

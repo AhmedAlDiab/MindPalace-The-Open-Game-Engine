@@ -9,6 +9,10 @@ fn default_seconds() -> f32 {
     0.5
 }
 
+fn default_fps() -> f32 {
+    12.0
+}
+
 fn default_lifetime() -> f32 {
     1.0
 }
@@ -119,6 +123,25 @@ pub struct EmitterDef {
     pub burst: u16,
 }
 
+/// One atlas flipbook animation attached to an entity.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FlipbookDef {
+    /// Stable id of the animated entity.
+    pub entity: u64,
+    /// `.atlas.json` reference (same form as `SpriteRenderer.atlas`).
+    pub atlas: String,
+    /// Atlas frame names in playback order.
+    pub frames: Vec<String>,
+    #[serde(default = "default_fps")]
+    pub fps: f32,
+    #[serde(default)]
+    pub looping: bool,
+    #[serde(default)]
+    pub z_layer: f32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,6 +160,21 @@ mod tests {
         assert_eq!(emitter.lifetime, 1.0);
         assert_eq!(emitter.start_size, 24.0);
         assert_eq!(emitter.burst, 0);
+    }
+
+    #[test]
+    fn flipbook_defaults_are_filled_and_unknown_fields_rejected() {
+        let def: FlipbookDef =
+            serde_json::from_str(r#"{"entity":3,"atlas":"fx.atlas.json","frames":["a","b"]}"#)
+                .unwrap();
+        assert_eq!(def.fps, 12.0);
+        assert!(!def.looping);
+        assert!(
+            serde_json::from_str::<FlipbookDef>(
+                r#"{"entity":3,"atlas":"a","frames":[],"bogus":1}"#
+            )
+            .is_err()
+        );
     }
 
     #[test]

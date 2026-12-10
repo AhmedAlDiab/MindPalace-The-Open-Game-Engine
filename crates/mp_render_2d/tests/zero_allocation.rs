@@ -46,6 +46,31 @@ fn quad_batch_build_does_not_allocate_after_warmup() {
     }
     batch.build();
     let _ = batch.draw_ranges();
+    // Warm the M7 SDF-extension capacity too (ring/arc/shadow per frame).
+    batch.push(QuadInstance::ring([0.0, 0.0], 40.0, 28.0, [1.0; 4], 3.0));
+    batch.push(QuadInstance::arc(
+        [0.0, 0.0],
+        40.0,
+        28.0,
+        0.0,
+        1.5,
+        [1.0; 4],
+        3.0,
+    ));
+    batch.push(QuadInstance::sdf_shadowed(
+        [0.0, 0.0],
+        [30.0, 20.0],
+        0.0,
+        8.0,
+        [1.0; 4],
+        [0.0, 0.0, 0.0, 0.5],
+        2.0,
+        6.0,
+        [3.0, 4.0],
+        0.6,
+        3.0,
+    ));
+    batch.build();
     let before = ALLOCATIONS.load(Ordering::Relaxed);
 
     for frame in 0..100 {
@@ -61,6 +86,30 @@ fn quad_batch_build_does_not_allocate_after_warmup() {
                 (index % 17) as f32,
             ));
         }
+        // M7 SDF extensions share the same zero-alloc batch path.
+        batch.push(QuadInstance::ring([0.0, 0.0], 40.0, 28.0, [1.0; 4], 3.0));
+        batch.push(QuadInstance::arc(
+            [0.0, 0.0],
+            40.0,
+            28.0,
+            0.0,
+            1.5,
+            [1.0; 4],
+            3.0,
+        ));
+        batch.push(QuadInstance::sdf_shadowed(
+            [0.0, 0.0],
+            [30.0, 20.0],
+            0.0,
+            8.0,
+            [1.0; 4],
+            [0.0, 0.0, 0.0, 0.5],
+            2.0,
+            6.0,
+            [3.0, 4.0],
+            0.6,
+            3.0,
+        ));
         batch.build();
         assert!(!batch.draw_ranges().is_empty());
     }

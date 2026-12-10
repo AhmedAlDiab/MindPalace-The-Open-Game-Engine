@@ -63,13 +63,42 @@ The headless path (`HeadlessRenderer::render_with`) mirrors this offscreen for
 buffers or compute, `Features::empty()` under `downlevel_webgl2_defaults()`,
 `Depth24Plus` depth format. 2D-only games never link `mp_render_3d` (adds `0 KB`).
 
+## Visual polish, styled UI and audio ergonomics (M7)
+
+- **SDF extensions** (`mp_render_2d`): the 160-byte `QuadInstance` gained
+  ring/arc shapes (`flags.z` sub-shape selector) and same-pass soft drop
+  shadows (strength in `params.w`, feather/offset in `corner_radii.yzw`,
+  tinted by the border colour) with zero visual change for legacy quads.
+  MSDF layout (`layout_text_opts_into`) adds word wrap with a
+  character-break fallback, `...` truncation and shrink-to-fit down to a
+  minimum scale, returning compact metrics for diagnostics.
+- **Styled UI renderer** (`mp_runtime::ui`): `UiTheme` (dark/light defaults,
+  sparse JSON overrides) drives a zero-allocation renderer emitting ordered
+  Base / per-`ScrollContainer` scissored / Overlay passes — buttons,
+  toggles, sliders, scroll containers and MSDF text with auto-fit labels.
+  Stacked modals (depth 6, LIFO Back), non-blocking toasts and a tutorial
+  spotlight complete the overlay layer. Scroll offsets are applied
+  identically to rendering and hit-testing. The same passes render on
+  Android (`mp_player_host`), desktop preview (`mp_desktop`) and headless
+  `mp snap`, which also reports text-first diagnostics in `--json`.
+- **Auto-wired effects**: scene `tweens`, `particle_emitters`,
+  `transitions` and `flipbooks` are stepped inside the 60 Hz tick and
+  emitted from `GameApp::quads_into`; empty definitions are inert, so
+  locked determinism hashes are unchanged.
+- **Audio buses & WAV**: `AudioBus::{Sfx, Music}` with per-bus ramped
+  gain/mute (stored gain survives muting), per-voice pitch, and a
+  dependency-free PCM16/float32 WAV decoder producing 48 kHz stereo clips.
+
 ## Zero-allocation hot loops
 
 Six integration suites install a counting `#[global_allocator]` and prove **0
-heap bytes** for: 100 audio mixer callbacks, 2,000-quad warmed
-`QuadBatch::build` ×100, 2,000 fixed runtime ticks + `quads_into`, 600 Star
+heap bytes** for: 100 audio mixer callbacks (incl. pitched bus voices and
+bus gain/mute ramps), 2,000-quad warmed
+`QuadBatch::build` ×100 (incl. ring/arc/shadow constructors), 2,000 fixed runtime ticks + `quads_into`, 600 Star
 Sweeper ticks + `quads_into`, 1,000 per-frame 3D uniform constructions, and
-1,000 warmed `UiTree::update` layouts (`zero_allocation_ui`).
+120 warmed styled-UI frames (layout + touch + scroll + modal stack +
+toasts + spotlight + 3-pass emission + MSDF wrap/auto-fit in
+`zero_allocation_ui`), plus auto-wired FX over 120 ticks.
 
 `mp_ui::LayoutEngine` owns one `TaffyTree`. A frame whose styles, viewport and
 insets did not change returns the cached rectangles; `taffy` allocates a few

@@ -180,7 +180,7 @@ mp_runtime = {{ path = "{engine}/mp_runtime" }}
          //!\n\
          //! This crate is an `rlib` so both the Android `cdylib` and the host\n\
          //! binary link the same code without disabling Fat LTO.\n\n\
-         use mp_runtime::{{GameApp, GamePlugin}};\n\n\
+         use mp_runtime::prelude::*;\n\n\
          #[derive(Default)]\n\
          pub struct {ident};\n\n\
          impl GamePlugin for {ident} {{\n\

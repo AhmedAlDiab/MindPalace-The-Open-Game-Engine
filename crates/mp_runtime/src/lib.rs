@@ -29,7 +29,11 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod flipbook;
+mod font_access;
+pub mod fx;
 pub mod particles;
+pub mod prelude;
 pub mod storage;
 pub mod transition;
 pub mod tween;
@@ -261,6 +265,7 @@ pub struct GameApp {
     audio: Option<AudioHandle>,
     id_scratch: Vec<StableId>,
     storage: storage::MemoryStorage,
+    fx: fx::FxState,
 }
 
 impl GameApp {
@@ -318,6 +323,7 @@ impl GameApp {
         scene_path: PathBuf,
         plugin: Option<&dyn GamePlugin>,
     ) -> Result<Self, BuildError> {
+        let fx_state = fx::FxState::from_scene(&scene, seed);
         let mut app = Self {
             camera: Camera2D::centered_on(scene.canvas.width, scene.canvas.height),
             scene,
@@ -338,6 +344,7 @@ impl GameApp {
             audio: None,
             id_scratch: Vec::with_capacity(256),
             storage: storage::MemoryStorage::new(),
+            fx: fx_state,
         };
         DeclarativePlugin.register(&mut app);
         if let Some(plugin) = plugin {
@@ -523,6 +530,10 @@ impl GameApp {
             self.demo_motion_tick();
         }
         self.run_fixed_systems(FixedStage::PostUpdate);
+        // Auto-wired declarative effects (presentation-only; inert when the
+        // scene declares none, so locked hashes are untouched).
+        self.fx
+            .step(&mut self.world, mp_core::FIXED_TIMESTEP_SECS as f32);
     }
 
     pub fn run_ticks(&mut self, count: u64) {
@@ -617,6 +628,7 @@ impl GameApp {
                 self.spawn_scene_entity(*id, def)?;
             }
         }
+        self.fx = fx::FxState::from_scene(&scene, self.tick);
         self.scene = scene;
         self.reload_assets()
     }
@@ -837,6 +849,12 @@ impl GameApp {
                 }
             }
         }
+        let canvas = [
+            self.scene.canvas.width.max(1) as f32,
+            self.scene.canvas.height.max(1) as f32,
+        ];
+        self.fx
+            .emit_quads_into(&self.world, &self.atlases, canvas, out);
     }
 
     pub fn camera_view(&self) -> CameraView {
@@ -993,6 +1011,21 @@ fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
         ShapeKind::Circle => half_w.min(half_h),
         ShapeKind::RoundedRect => shape.corner_radius.min(half_w.min(half_h)),
     };
+    if shape.shadow_strength > 0.0 {
+        return QuadInstance::sdf_shadowed(
+            [transform.x, transform.y],
+            [half_w, half_h],
+            transform.rot,
+            radius,
+            linear_rgba(shape.fill),
+            linear_rgba(shape.border),
+            shape.border_width.max(0.0),
+            shape.shadow_feather.max(0.0),
+            shape.shadow_offset,
+            shape.shadow_strength,
+            0.0,
+        );
+    }
     QuadInstance {
         model_matrix: model.to_cols_array(),
         uv_min_max: [half_w, half_h, 0.0, 0.0],
@@ -1100,6 +1133,7 @@ mod tests {
             tweens: Vec::new(),
             transitions: Vec::new(),
             particle_emitters: Vec::new(),
+            flipbooks: Vec::new(),
             canvas: Canvas {
                 width: 1080,
                 height: 2400,
@@ -1122,6 +1156,9 @@ mod tests {
                         fill: [0.2, 0.6, 0.9, 1.0],
                         border: [1.0, 1.0, 1.0, 1.0],
                         border_width: 8.0,
+                        shadow_feather: 0.0,
+                        shadow_offset: [0.0, 0.0],
+                        shadow_strength: 0.0,
                     }),
                     ..Components::default()
                 },
@@ -1313,6 +1350,7 @@ mod tests {
             tweens: Vec::new(),
             transitions: Vec::new(),
             particle_emitters: Vec::new(),
+            flipbooks: Vec::new(),
             canvas: Canvas {
                 width: 1080,
                 height: 2400,
@@ -1336,6 +1374,9 @@ mod tests {
                             fill: [1.0, 1.0, 1.0, 1.0],
                             border: [1.0, 1.0, 1.0, 1.0],
                             border_width: 0.0,
+                            shadow_feather: 0.0,
+                            shadow_offset: [0.0, 0.0],
+                            shadow_strength: 0.0,
                         }),
                         ..Components::default()
                     },
@@ -1353,6 +1394,9 @@ mod tests {
                             fill: [1.0, 1.0, 1.0, 0.0],
                             border: [1.0, 1.0, 1.0, 1.0],
                             border_width: 0.0,
+                            shadow_feather: 0.0,
+                            shadow_offset: [0.0, 0.0],
+                            shadow_strength: 0.0,
                         }),
                         ..Components::default()
                     },
@@ -1370,6 +1414,9 @@ mod tests {
                             fill: [1.0, 1.0, 1.0, 0.0],
                             border: [0.0, 1.0, 1.0, 1.0],
                             border_width: 4.0,
+                            shadow_feather: 0.0,
+                            shadow_offset: [0.0, 0.0],
+                            shadow_strength: 0.0,
                         }),
                         ..Components::default()
                     },

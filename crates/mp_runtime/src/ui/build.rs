@@ -27,12 +27,20 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
                 .collect();
             UINode::with_children(style, children)
         }
-        WidgetDef::Text(text) => UINode::new(UIStyle::sized(
-            text.width.unwrap_or(0.0),
-            text.height.unwrap_or(text.size),
-        )),
+        WidgetDef::Text(text) => {
+            widgets.push_text(index, &text.text);
+            UINode::new(UIStyle::sized(
+                text.width.unwrap_or(0.0),
+                text.height.unwrap_or(text.size),
+            ))
+        }
         WidgetDef::Button(button) => {
-            widgets.push(WidgetKind::Button, index);
+            if let Some(widget) = widgets.push(WidgetKind::Button, index) {
+                if let Some(slot) = widgets.slot_mut(widget) {
+                    slot.button.disabled = button.disabled;
+                    slot.label.set(&button.label);
+                }
+            }
             UINode::new(UIStyle::sized(
                 button.width.unwrap_or(0.0),
                 button.height.unwrap_or(96.0),
@@ -42,6 +50,7 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             if let Some(widget) = widgets.push(WidgetKind::Toggle, index) {
                 if let Some(slot) = widgets.slot_mut(widget) {
                     slot.toggle.on = toggle.on;
+                    slot.label.set(&toggle.label);
                 }
             }
             UINode::new(UIStyle::sized(

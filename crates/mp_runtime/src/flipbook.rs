@@ -1,0 +1,218 @@
+//! Atlas flipbook animations: fixed-capacity frame cycling for entities.
+//!
+//! Slots are built once from `FlipbookDef`s (cold allocation at scene load);
+//! per-tick updates and quad emission are allocation-free.
+
+use std::collections::BTreeMap;
+
+use mp_ecs::MpWorld;
+use mp_render_2d::{QuadInstance, frame_uv};
+use mp_schema::{FlipbookDef, Transform};
+
+use crate::{AtlasAsset, StableId};
+
+/// Maximum flipbooks alive at once.
+pub const MAX_FLIPBOOKS: usize = 32;
+
+#[derive(Clone, Debug)]
+struct FlipbookSlot {
+    entity: StableId,
+    atlas: String,
+    frames: Vec<String>,
+    fps: f32,
+    t: f32,
+    looping: bool,
+    z_layer: f32,
+}
+
+/// Array-backed flipbook pool.
+#[derive(Clone, Debug, Default)]
+pub struct FlipbookPool {
+    slots: Vec<FlipbookSlot>,
+}
+
+impl FlipbookPool {
+    /// Build from scene definitions (at most [`MAX_FLIPBOOKS`] are kept).
+    pub fn from_defs(defs: &[FlipbookDef]) -> Self {
+        let slots = defs
+            .iter()
+            .take(MAX_FLIPBOOKS)
+            .map(|def| FlipbookSlot {
+                entity: StableId(def.entity),
+                atlas: def.atlas.clone(),
+                frames: def.frames.clone(),
+                fps: def.fps.max(f32::EPSILON),
+                t: 0.0,
+                looping: def.looping,
+                z_layer: def.z_layer,
+            })
+            .collect();
+        Self { slots }
+    }
+
+    pub fn active(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Advance every flipbook clock by `dt` seconds.
+    pub fn update(&mut self, dt: f32) {
+        for slot in &mut self.slots {
+            slot.t += dt.max(0.0);
+        }
+    }
+
+    fn frame_index(&self, slot: &FlipbookSlot) -> usize {
+        if slot.frames.is_empty() {
+            return 0;
+        }
+        let idx = (slot.t * slot.fps) as usize;
+        if slot.looping {
+            idx % slot.frames.len()
+        } else {
+            idx.min(slot.frames.len() - 1)
+        }
+    }
+
+    /// Append one sprite quad per flipbook whose entity/atlas/frame resolve.
+    pub fn emit_into(
+        &self,
+        world: &MpWorld,
+        atlases: &BTreeMap<String, AtlasAsset>,
+        out: &mut Vec<QuadInstance>,
+    ) {
+        for slot in &self.slots {
+            if slot.frames.is_empty() {
+                continue;
+            }
+            let Some(entity) = world.entity(slot.entity) else {
+                continue;
+            };
+            let Ok(transform) = world.world().get::<&Transform>(entity) else {
+                continue;
+            };
+            if transform.scale_x == 0.0 || transform.scale_y == 0.0 {
+                continue;
+            }
+            let Some(atlas) = atlases.get(&slot.atlas) else {
+                continue;
+            };
+            let frame_name = &slot.frames[self.frame_index(slot)];
+            let Some(frame) = atlas.meta.frames.get(frame_name) else {
+                continue;
+            };
+            let Some(uv) = frame_uv(&atlas.meta, frame_name) else {
+                continue;
+            };
+            out.push(QuadInstance::sprite(
+                [transform.x, transform.y],
+                [
+                    frame.w as f32 * transform.scale_x.abs(),
+                    frame.h as f32 * transform.scale_y.abs(),
+                ],
+                transform.rot,
+                uv,
+                [1.0, 1.0, 1.0, 1.0],
+                atlas.texture_slot_id,
+                slot.z_layer,
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mp_schema::Transform;
+    use mp_schema::assets::{AtlasFrame, AtlasMeta};
+    use std::collections::BTreeMap as Map;
+
+    fn pool() -> FlipbookPool {
+        FlipbookPool::from_defs(&[FlipbookDef {
+            entity: 7,
+            atlas: "fx.atlas.json".into(),
+            frames: vec!["a".into(), "b".into(), "c".into()],
+            fps: 10.0,
+            looping: true,
+            z_layer: 1.0,
+        }])
+    }
+
+    #[test]
+    fn frame_index_advances_and_wraps_when_looping() {
+        let mut pool = pool();
+        assert_eq!(pool.frame_index(&pool.slots[0]), 0);
+        pool.update(0.15);
+        assert_eq!(pool.frame_index(&pool.slots[0]), 1);
+        pool.update(0.2);
+        assert_eq!(
+            pool.frame_index(&pool.slots[0]),
+            0,
+            "wraps after last frame"
+        );
+    }
+
+    #[test]
+    fn non_looping_holds_last_frame() {
+        let mut pool = FlipbookPool::from_defs(&[FlipbookDef {
+            entity: 7,
+            atlas: "fx.atlas.json".into(),
+            frames: vec!["a".into(), "b".into()],
+            fps: 10.0,
+            looping: false,
+            z_layer: 0.0,
+        }]);
+        pool.update(10.0);
+        assert_eq!(pool.frame_index(&pool.slots[0]), 1);
+    }
+
+    #[test]
+    fn emit_produces_sprite_quad() {
+        let mut world = MpWorld::new();
+        let id = StableId(7);
+        let entity = world.spawn_with_id(id).unwrap();
+        world
+            .world_mut()
+            .insert_one(
+                entity,
+                Transform {
+                    x: 10.0,
+                    y: 20.0,
+                    scale_x: 2.0,
+                    scale_y: 1.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let meta = AtlasMeta {
+            version: 1,
+            image: "fx.rgba".into(),
+            width: 64,
+            height: 64,
+            frames: Map::from([(
+                "a".to_string(),
+                AtlasFrame {
+                    x: 0,
+                    y: 0,
+                    w: 16,
+                    h: 8,
+                },
+            )]),
+        };
+        let atlases = Map::from([(
+            "fx.atlas.json".to_string(),
+            AtlasAsset {
+                reference: "fx.atlas.json".into(),
+                meta_path: "fx.atlas.json".into(),
+                image_path: "fx.rgba".into(),
+                meta,
+                texture_slot_id: 3,
+            },
+        )]);
+        let pool = pool();
+        let mut out = Vec::new();
+        pool.emit_into(&world, &atlases, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].atlas_id(), 3);
+        assert_eq!(out[0].z_layer(), 1.0);
+    }
+}

@@ -26,7 +26,21 @@ mp build android --release --apk --json my-game
 ```
 
 Every command prints pure JSON on stdout with `--json`, so an agent can
-`json.loads` the result directly. Reference hashes (verified 2026-12-08):
+`json.loads` the result directly.
+
+For `--template rust` games, one import brings in everything (math, ECS,
+runtime, UI, audio, storage, platform types):
+
+```rust
+use mp_runtime::prelude::*;
+```
+
+UI iteration is text-first: `mp snap --json` reports per-widget rects plus
+`truncated` / `overflowed` / `out_of_bounds` flags and warnings when the
+scene declares a `ui` tree, so clipped labels are caught from the JSON
+alone — only open the PNG when the text says the layout is clean.
+
+Reference hashes (verified 2026-12-08):
 
 | Project | Command | `state_hash` |
 |---|---|---|
