@@ -20,7 +20,7 @@ use mp_platform::{AssetSource, SafeAreaInsets};
 use mp_render_2d::{
     CameraView, QUAD_FLAG_SDF, QuadInstance, frame_uv, layout_text_into, nine_slice_insets,
 };
-use mp_schema::assets::{AtlasMeta, MsdfFontMeta};
+use mp_schema::assets::{AtlasFrame, AtlasMeta, MsdfFontMeta};
 use mp_schema::{
     Camera2D, EntityDef, NineSlice, SNAPSHOT_SCHEMA_URL, Scene, ShapeKind, ShapeSdf,
     SpriteRenderer, TextMsdf, Transform, WidgetDef,
@@ -215,9 +215,10 @@ impl ComponentRegistry {
         T: Serialize + DeserializeOwned + Send + Sync + 'static,
     {
         if self.entries.iter().any(|entry| entry.name == name) {
-            if cfg!(debug_assertions) {
-                eprintln!("mp_runtime: component `{name}` registered twice, keeping the first");
-            }
+            // Unconditional: a duplicate registration means snapshots silently
+            // keep the first extractor while the second type is ignored, which
+            // is exactly the kind of bug a release-only log would hide.
+            log::warn!("mp_runtime: component `{name}` registered twice, keeping the first");
             return;
         }
         self.entries.push(ComponentEntry {
@@ -319,6 +320,8 @@ pub struct GameApp {
     id_scratch: Vec<StableId>,
     storage: storage::MemoryStorage,
     fx: fx::FxState,
+    /// Transition event produced by the most recent [`GameApp::step`].
+    transition_event: transition::TransitionEvent,
     /// `Some` only under `mp sim`; keeps `utc_date()` reproducible.
     utc_date_override: Option<calendar::UtcDate>,
 }
@@ -409,6 +412,7 @@ impl GameApp {
             id_scratch: Vec::with_capacity(256),
             storage: storage::MemoryStorage::new(),
             fx: fx_state,
+            transition_event: transition::TransitionEvent::None,
             utc_date_override: None,
         };
         DeclarativePlugin.register(&mut app);
@@ -742,10 +746,19 @@ impl GameApp {
         self.run_fixed_systems(FixedStage::PostUpdate);
         // Auto-wired declarative effects (presentation-only; inert when the
         // scene declares none, so locked hashes are untouched).
-        self.fx
+        self.transition_event = self
+            .fx
             .step(&mut self.world, mp_core::FIXED_TIMESTEP_SECS as f32);
         // Keep the music ring ahead of the device. Inert without a stream.
         self.auto_pump_music();
+    }
+
+    /// Take the transition event produced by the last step, leaving `None`.
+    ///
+    /// Hosts call this once per frame: `Swapped` asks for the next scene,
+    /// `Finished` closes the transition overlay.
+    pub fn take_transition_event(&mut self) -> transition::TransitionEvent {
+        std::mem::take(&mut self.transition_event)
     }
 
     pub fn run_ticks(&mut self, count: u64) {
@@ -858,8 +871,13 @@ impl GameApp {
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
-        let (atlases, fonts) =
-            load_asset_metadata(&self.scene, &self.asset_root, &base, source.as_ref())?;
+        let (atlases, fonts) = load_asset_metadata(
+            &self.scene,
+            &self.asset_root,
+            &base,
+            source.as_ref(),
+            (&self.atlases, &self.fonts),
+        )?;
         self.atlases = atlases;
         self.fonts = fonts;
         Ok(())
@@ -1008,18 +1026,15 @@ impl GameApp {
                 && let Some(uv) = frame_uv(&atlas.meta, &sprite.frame)
                 && let Some(frame) = atlas.meta.frames.get(&sprite.frame)
             {
-                out.push(QuadInstance::sprite(
-                    [transform.x, transform.y],
-                    [
-                        frame.w as f32 * transform.scale_x.abs(),
-                        frame.h as f32 * transform.scale_y.abs(),
-                    ],
-                    transform.rot,
+                push_sprite_quad(
+                    out,
+                    frame,
+                    &transform,
                     uv,
                     linear_rgba(sprite.color),
                     atlas.texture_slot_id,
                     sprite.z_layer,
-                ));
+                );
             }
             if let Ok(nine) = self.world.world().get::<&NineSlice>(entity)
                 && nine.color[3] > 0.0
@@ -1171,7 +1186,9 @@ fn load_asset_metadata(
     root: &Path,
     base: &Path,
     source: &dyn AssetSource,
+    previous: (&BTreeMap<String, AtlasAsset>, &BTreeMap<String, FontAsset>),
 ) -> Result<AssetMaps, BuildError> {
+    let (previous_atlases, previous_fonts) = previous;
     let mut atlas_refs = BTreeSet::new();
     let mut font_refs = BTreeSet::new();
     for entity in &scene.root_entities {
@@ -1190,9 +1207,36 @@ fn load_asset_metadata(
         collect_ui_atlas_refs(&ui.root, &mut atlas_refs);
     }
 
-    let mut next_slot = 1u32;
+    // Slots already uploaded to the GPU must keep their ids: the desktop hot
+    // reload replaces textures *by slot*, and an id shift would paint an atlas
+    // with another asset's pixels. Reserve every surviving id before handing
+    // fresh ones out, so an alphabetically earlier addition still lands after
+    // the existing slots.
+    let mut used = BTreeSet::new();
+    for reference in &atlas_refs {
+        if let Some(asset) = previous_atlases.get(reference) {
+            used.insert(asset.texture_slot_id);
+        }
+    }
+    for reference in &font_refs {
+        if let Some(asset) = previous_fonts.get(reference) {
+            used.insert(asset.texture_slot_id);
+        }
+    }
+    let mut allocate_slot = || {
+        let mut slot = 1u32;
+        while used.contains(&slot) {
+            slot += 1;
+        }
+        used.insert(slot);
+        slot
+    };
+
     let mut atlases = BTreeMap::new();
     for reference in atlas_refs {
+        let texture_slot_id = previous_atlases
+            .get(&reference)
+            .map_or_else(&mut allocate_slot, |asset| asset.texture_slot_id);
         let meta_path = resolve_reference(root, base, &reference)?;
         let meta: AtlasMeta = read_json(source, &meta_path)?;
         let image_path = resolve_reference(
@@ -1207,13 +1251,15 @@ fn load_asset_metadata(
                 meta_path,
                 image_path,
                 meta,
-                texture_slot_id: next_slot,
+                texture_slot_id,
             },
         );
-        next_slot += 1;
     }
     let mut fonts = BTreeMap::new();
     for reference in font_refs {
+        let texture_slot_id = previous_fonts
+            .get(&reference)
+            .map_or_else(&mut allocate_slot, |asset| asset.texture_slot_id);
         let meta_path = resolve_reference(root, base, &reference)?;
         let meta: MsdfFontMeta = read_json(source, &meta_path)?;
         let image_path = resolve_reference(
@@ -1228,10 +1274,9 @@ fn load_asset_metadata(
                 meta_path,
                 image_path,
                 meta,
-                texture_slot_id: next_slot,
+                texture_slot_id,
             },
         );
-        next_slot += 1;
     }
     Ok((atlases, fonts))
 }
@@ -1253,6 +1298,64 @@ fn read_json<T: DeserializeOwned>(source: &dyn AssetSource, path: &Path) -> Resu
     })?;
     serde_json::from_str(&text)
         .map_err(|error| BuildError::Asset(format!("{}: {error}", path.display())))
+}
+
+/// Centre and full destination size for an atlas frame.
+///
+/// A trimmed frame keeps its **trimmed** size: the UV rect addresses only the
+/// kept pixels, so stretching it to `source_w × source_h` would squash the
+/// sprite. Instead the quad is shifted to where the untrimmed sprite would have
+/// drawn that rectangle, because the baker packs the trimmed pixels and records
+/// the removed columns/rows (`trim_x`, `trim_y`).
+///
+/// Canvas `+y` points down (the vertex shader flips NDC), so a row removed from
+/// the top shifts the centre up by that row count. Frames without the full trim
+/// quartet return the transform origin unchanged, keeping every existing scene
+/// and its locked determinism hash byte-identical.
+pub fn frame_placement(frame: &AtlasFrame, transform: &Transform) -> ([f32; 2], [f32; 2]) {
+    let size = [
+        frame.w as f32 * transform.scale_x.abs(),
+        frame.h as f32 * transform.scale_y.abs(),
+    ];
+    let (Some(source_w), Some(source_h), Some(trim_x), Some(trim_y)) =
+        (frame.source_w, frame.source_h, frame.trim_x, frame.trim_y)
+    else {
+        return ([transform.x, transform.y], size);
+    };
+    let dx =
+        (trim_x as f32 + frame.w as f32 * 0.5 - source_w as f32 * 0.5) * transform.scale_x.abs();
+    let dy =
+        (trim_y as f32 + frame.h as f32 * 0.5 - source_h as f32 * 0.5) * transform.scale_y.abs();
+    let (sin, cos) = transform.rot.sin_cos();
+    (
+        [
+            transform.x + dx * cos - dy * sin,
+            transform.y + dx * sin + dy * cos,
+        ],
+        size,
+    )
+}
+
+/// Append the sprite quad for `frame`, honouring trim placement.
+fn push_sprite_quad(
+    out: &mut Vec<QuadInstance>,
+    frame: &AtlasFrame,
+    transform: &Transform,
+    uv: [f32; 4],
+    color: [f32; 4],
+    texture_slot_id: u32,
+    z_layer: f32,
+) {
+    let (center, size) = frame_placement(frame, transform);
+    out.push(QuadInstance::sprite(
+        center,
+        size,
+        transform.rot,
+        uv,
+        color,
+        texture_slot_id,
+        z_layer,
+    ));
 }
 
 fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
@@ -1375,7 +1478,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mp_schema::{Canvas, Components, ShapeKind};
+    use mp_schema::{Canvas, Components, ShapeKind, TransitionDef, TransitionKindName};
 
     fn scene() -> Scene {
         Scene {
@@ -1916,5 +2019,256 @@ mod tests {
         let quads = app.quads();
         assert_eq!(quads.len(), 1, "only the border-only SDF quad should emit");
         assert_eq!(quads[0].flags[0], QUAD_FLAG_SDF);
+    }
+
+    fn trimmed_frame() -> AtlasFrame {
+        AtlasFrame {
+            x: 0,
+            y: 0,
+            w: 20,
+            h: 10,
+            source_w: Some(40),
+            source_h: Some(30),
+            trim_x: Some(6),
+            trim_y: Some(4),
+        }
+    }
+
+    #[test]
+    fn untrimmed_frames_keep_the_transform_origin() {
+        let frame = AtlasFrame::new(0, 0, 16, 8);
+        let transform = Transform {
+            x: 100.0,
+            y: 50.0,
+            rot: 0.7,
+            scale_x: 2.0,
+            scale_y: 3.0,
+        };
+        let (center, size) = frame_placement(&frame, &transform);
+        assert_eq!(center, [transform.x, transform.y]);
+        assert_eq!(size, [32.0, 24.0]);
+    }
+
+    #[test]
+    fn trimmed_frames_keep_their_trimmed_size_and_shift_to_the_source_centre() {
+        let frame = trimmed_frame();
+        let transform = Transform {
+            x: 100.0,
+            y: 50.0,
+            ..Transform::default()
+        };
+        let (center, size) = frame_placement(&frame, &transform);
+        assert_eq!(
+            size,
+            [20.0, 10.0],
+            "the quad must stay frame.w x frame.h, never stretched to the source size"
+        );
+        // Trimmed rect centre (6 + 10, 4 + 5) = (16, 9) in a 40x30 source whose
+        // centre is (20, 15): the kept pixels sit up-left of the sprite centre.
+        assert_eq!(center, [96.0, 44.0]);
+    }
+
+    #[test]
+    fn trimmed_offsets_scale_with_the_transform() {
+        let frame = trimmed_frame();
+        let transform = Transform {
+            x: 0.0,
+            y: 0.0,
+            scale_x: -2.0,
+            scale_y: 4.0,
+            ..Transform::default()
+        };
+        let (center, size) = frame_placement(&frame, &transform);
+        assert_eq!(size, [40.0, 40.0]);
+        // A mirrored x scale still shifts left by |dx| * 2; y is 4x.
+        assert_eq!(center, [-8.0, -24.0]);
+    }
+
+    #[test]
+    fn trimmed_sprite_emits_the_trimmed_quad() {
+        let mut frames = std::collections::BTreeMap::new();
+        frames.insert("sprite".to_owned(), trimmed_frame());
+        let mut app = GameApp::from_scene(
+            Scene {
+                version: 1,
+                name: "trim".into(),
+                demo_motion: false,
+                ui: None,
+                tweens: Vec::new(),
+                transitions: Vec::new(),
+                particle_emitters: Vec::new(),
+                flipbooks: Vec::new(),
+                canvas: Canvas {
+                    width: 128,
+                    height: 128,
+                    background: [0.0, 0.0, 0.0, 1.0],
+                },
+                root_entities: vec![EntityDef {
+                    id: None,
+                    name: None,
+                    components: Components {
+                        transform: Some(Transform {
+                            x: 64.0,
+                            y: 64.0,
+                            ..Transform::default()
+                        }),
+                        sprite_renderer: Some(SpriteRenderer {
+                            atlas: "trim.atlas.json".into(),
+                            frame: "sprite".into(),
+                            color: [1.0, 1.0, 1.0, 1.0],
+                            z_layer: 0.0,
+                        }),
+                        ..Components::default()
+                    },
+                }],
+            },
+            1,
+        )
+        .unwrap();
+        app.atlases.insert(
+            "trim.atlas.json".to_owned(),
+            AtlasAsset {
+                reference: "trim.atlas.json".into(),
+                meta_path: "trim.atlas.json".into(),
+                image_path: "trim.rgba".into(),
+                meta: AtlasMeta {
+                    version: 1,
+                    image: "trim.rgba".into(),
+                    width: 64,
+                    height: 64,
+                    frames,
+                },
+                texture_slot_id: 1,
+            },
+        );
+        let quads = app.quads();
+        assert_eq!(quads.len(), 1);
+        assert_eq!(quads[0].flags[0], 0, "sprite mode");
+        // model_matrix translation is cols 12..14.
+        assert_eq!(quads[0].model_matrix[12], 60.0);
+        assert_eq!(quads[0].model_matrix[13], 58.0);
+        // Half extents are the trimmed half size (20x10 -> 10x5).
+        assert_eq!(quads[0].model_matrix[0], 10.0);
+        assert_eq!(quads[0].model_matrix[5], 5.0);
+    }
+
+    #[test]
+    fn scene_load_transition_fades_in_and_reports_finished_once() {
+        let mut scene = scene();
+        scene.transitions = vec![TransitionDef {
+            kind: TransitionKindName::Fade,
+            out_seconds: 0.1,
+            in_seconds: 0.1,
+        }];
+        let mut app = GameApp::from_scene(scene, 1).unwrap();
+        let mut finished = 0;
+        for _ in 0..20 {
+            app.step();
+            match app.take_transition_event() {
+                transition::TransitionEvent::Finished => finished += 1,
+                transition::TransitionEvent::Swapped => {
+                    panic!("a load-in transition must not report Swapped")
+                }
+                transition::TransitionEvent::None => {}
+            }
+        }
+        assert_eq!(finished, 1, "Finished must fire exactly once");
+        assert_eq!(
+            app.take_transition_event(),
+            transition::TransitionEvent::None,
+            "taking the event must clear it"
+        );
+    }
+
+    #[test]
+    fn reload_keeps_the_slot_of_an_atlas_that_stays_loaded() {
+        struct AtlasSource;
+        impl AssetSource for AtlasSource {
+            fn read_bytes(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+                let text = path.to_string_lossy();
+                let image = if text.ends_with("a.atlas.json") {
+                    "a.rgba"
+                } else if text.ends_with("b.atlas.json") {
+                    "b.rgba"
+                } else {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        text.into_owned(),
+                    ));
+                };
+                Ok(format!(
+                    r#"{{"version":1,"image":"{image}","width":8,"height":8,"frames":{{}}}}"#
+                )
+                .into_bytes())
+            }
+        }
+
+        fn sprite_scene(second: bool) -> Scene {
+            let mut entities = vec![EntityDef {
+                id: Some(1),
+                name: None,
+                components: Components {
+                    transform: Some(Transform::default()),
+                    sprite_renderer: Some(SpriteRenderer {
+                        atlas: "b.atlas.json".into(),
+                        frame: "f".into(),
+                        color: [1.0; 4],
+                        z_layer: 0.0,
+                    }),
+                    ..Components::default()
+                },
+            }];
+            if second {
+                entities.push(EntityDef {
+                    id: Some(2),
+                    name: None,
+                    components: Components {
+                        transform: Some(Transform::default()),
+                        sprite_renderer: Some(SpriteRenderer {
+                            atlas: "a.atlas.json".into(),
+                            frame: "f".into(),
+                            color: [1.0; 4],
+                            z_layer: 0.0,
+                        }),
+                        ..Components::default()
+                    },
+                });
+            }
+            Scene {
+                version: 1,
+                name: "slots".into(),
+                demo_motion: false,
+                ui: None,
+                tweens: Vec::new(),
+                transitions: Vec::new(),
+                particle_emitters: Vec::new(),
+                flipbooks: Vec::new(),
+                canvas: Canvas {
+                    width: 100,
+                    height: 100,
+                    background: [0.0; 4],
+                },
+                root_entities: entities,
+            }
+        }
+
+        let source: Arc<dyn AssetSource> = Arc::new(AtlasSource);
+        let mut app = GameApp::from_scene_with_source(
+            sprite_scene(false),
+            1,
+            source,
+            "scenes/slots.scene.json",
+        )
+        .unwrap();
+        assert_eq!(app.atlases["b.atlas.json"].texture_slot_id, 1);
+
+        // The added atlas sorts before `b`, so a naive alphabetical allocator
+        // would move `b` to slot 2 and desynchronise the GPU binding.
+        app.reload_scene(sprite_scene(true)).unwrap();
+        assert_eq!(
+            app.atlases["b.atlas.json"].texture_slot_id, 1,
+            "a still-loaded atlas must keep its GPU slot id"
+        );
+        assert_eq!(app.atlases["a.atlas.json"].texture_slot_id, 2);
     }
 }

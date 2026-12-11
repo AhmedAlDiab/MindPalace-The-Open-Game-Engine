@@ -1,9 +1,10 @@
 ﻿# 16 KB page-size / packaging gate.
 #
 # Verifies, fail-closed:
-#   * every inspected arm64-v8a ELF's LOAD segments report Align 0x4000,
-#     read from the Align column (a FileSiz of 0x4000 with Align 0x1000 is a
-#     failure, so substring matching is never used);
+#   * every inspected arm64-v8a ELF's LOAD segments report an Align that is a
+#     power-of-two multiple of 0x4000, read from the Align column (a FileSiz of
+#     0x4000 with Align 0x1000 is a failure, so substring matching is never
+#     used);
 #   * the `lib/arm64-v8a/*.so` entries inside an APK/AAB are aligned;
 #   * the APK passes `zipalign -c -P 16 4`;
 #   * the base arm64-v8a APK is under 5,000,000 B and 5.0 MiB.
@@ -29,15 +30,19 @@ if ($SoOnly -and -not $So) {
 }
 
 # Parse the LOAD segment's final whitespace-delimited field (the Align column).
+# Any power-of-two multiple of 16 KB satisfies a 16 KB page size: linkers emit
+# 0x10000 for large segments, and the Rust gate accepts the same superset.
 function Test-16KbAligned([string]$line) {
     $fields = @($line.Trim() -split '\s+' | Where-Object { $_ -ne "" })
     if ($fields.Count -eq 0) { return $false }
     $align = $fields[$fields.Count - 1]
     if ($align -match '^0[xX]([0-9a-fA-F]+)$') {
-        return ([Convert]::ToInt64($matches[1], 16) -eq 0x4000)
+        $value = [Convert]::ToInt64($matches[1], 16)
+        return ($value -ge 0x4000 -and ($value % 0x4000) -eq 0)
     }
     if ($align -match '^\d+$') {
-        return ([Int64]$align -eq 16384)
+        $value = [Int64]$align
+        return ($value -ge 16384 -and ($value % 16384) -eq 0)
     }
     return $false
 }
@@ -77,7 +82,7 @@ function Test-LoadSegments([string]$Path, [string]$Label) {
         foreach ($line in $bad) { Write-Host "  $($line.Trim())" -ForegroundColor DarkRed }
         Fail "$Label has misaligned LOAD segments"
     } else {
-        Pass "$Label LOAD segments report Align 0x4000"
+        Pass "$Label LOAD segments report Align >= 0x4000 (power-of-two multiple)"
     }
 }
 

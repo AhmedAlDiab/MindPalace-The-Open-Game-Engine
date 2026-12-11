@@ -1,0 +1,112 @@
+//! Android-shell regressions for `mp new`.
+//!
+//! The Gradle shell is the only thing that turns a scaffold into an installable
+//! app, so these assertions run against a real `mp new` output tree instead of
+//! the `include_str!` template: a file that is written but never packaged, or a
+//! flag the build script forgets to forward, fails here.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static DIRS: AtomicUsize = AtomicUsize::new(0);
+
+fn mp() -> &'static str {
+    env!("CARGO_BIN_EXE_mp")
+}
+
+fn project_dir(template: &str) -> PathBuf {
+    let n = DIRS.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "mp-scaffold-android-{}-{template}-{n}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let output = Command::new(mp())
+        .args([
+            "new",
+            dir.to_str().unwrap(),
+            "--template",
+            template,
+            "--json",
+        ])
+        .output()
+        .expect("mp binary runs");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "mp new --template {template} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    dir
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("could not read {}: {error}", path.display()))
+}
+
+/// The `cargoNdkBuild` task block, so a `--features` flag anywhere else on the
+/// page cannot satisfy the assertion.
+fn cargo_ndk_block(build: &str) -> &str {
+    let start = build
+        .find("val cargoNdkBuild")
+        .expect("the shell must register cargoNdkBuild");
+    let tail = &build[start..];
+    let end = tail
+        .find("tasks.named(\"preBuild\")")
+        .expect("cargoNdkBuild must be wired into preBuild");
+    &tail[..end]
+}
+
+fn assert_shell_contract(root: &Path) {
+    let gradle_properties = root.join("android/gradle.properties");
+    let properties = read(&gradle_properties);
+    assert!(
+        properties.contains("android.useAndroidX=true"),
+        "a shell without AndroidX cannot configure appcompat/games-activity"
+    );
+    assert!(
+        properties.contains("-Xmx3g"),
+        "the JVM heap must be pinned for a cold CI daemon"
+    );
+    assert!(properties.contains("org.gradle.caching=true"));
+
+    let build = read(&root.join("android/app/build.gradle.kts"));
+    let cargo = cargo_ndk_block(&build);
+    assert!(
+        cargo.contains("\"--features\"") && cargo.contains("joinToString(\",\")"),
+        "cargo-ndk must receive the enabled features:\n{cargo}"
+    );
+    assert!(
+        build.contains("include(\"**/*.json\")"),
+        "scene sync must recurse into sub-directories"
+    );
+    assert!(
+        build.contains("exclude(\"**/*.png\", \"**/*.ttf\", \"**/*.otf\", \"**/*.frames.json\")"),
+        "asset sync must exclude raw sources recursively"
+    );
+    assert!(
+        build.contains("contains(\"[workspace]\")"),
+        "the repo-root probe must look for the workspace manifest"
+    );
+}
+
+#[test]
+fn rust_scaffold_ships_the_android_shell_contract() {
+    let dir = project_dir("rust");
+    assert_shell_contract(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn arcade_scaffold_ships_a_gradle_properties() {
+    let dir = project_dir("2d-arcade");
+    let properties = dir.join("android/gradle.properties");
+    assert!(
+        properties.is_file(),
+        "every scaffold must ship android/gradle.properties"
+    );
+    assert!(read(&properties).contains("android.useAndroidX=true"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

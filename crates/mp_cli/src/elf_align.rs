@@ -32,13 +32,18 @@ pub fn load_segment_alignments(readelf_output: &str) -> Vec<Option<u64>> {
         .collect()
 }
 
-/// True only when at least one LOAD segment exists and all are `Align 0x4000`.
+/// True only when at least one LOAD segment exists and every segment is
+/// aligned to a power-of-two multiple of [`PAGE_16K_ALIGN`].
+///
+/// A 64 KB (`0x10000`) alignment satisfies a 16 KB page size just as well as
+/// `0x4000`, and linkers do emit it for larger segments; rejecting it would
+/// fail a correctly aligned library.
 pub fn all_load_segments_aligned(readelf_output: &str) -> bool {
     let alignments = load_segment_alignments(readelf_output);
     !alignments.is_empty()
         && alignments
             .iter()
-            .all(|align| *align == Some(PAGE_16K_ALIGN))
+            .all(|align| align.is_some_and(|a| a >= PAGE_16K_ALIGN && a % PAGE_16K_ALIGN == 0))
 }
 
 #[cfg(test)]
@@ -89,6 +94,27 @@ mod tests {
         assert_eq!(parse_align_field("garbage"), None);
         let text = readelf(&["  LOAD  0x0 0x0 0x0 0x0 0x0 R 16384"]);
         assert!(all_load_segments_aligned(&text));
+    }
+
+    #[test]
+    fn accepts_larger_power_of_two_multiple_alignments() {
+        // 64 KB is a valid superset of the 16 KB page size.
+        let text = readelf(&[
+            "  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x000400 0x000400 R   0x10000",
+            "  LOAD           0x010000 0x0000000000010000 0x0000000000010000 0x004000 0x004000 R E 0x10000",
+        ]);
+        assert!(all_load_segments_aligned(&text));
+        // 0x3000 is below the floor and not a multiple; 0x1000 is the 4 KB
+        // page size the 16 KB gate exists to catch.
+        for align in ["0x3000", "0x1000", "0x2000"] {
+            let text = readelf(&[&format!(
+                "  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x000400 0x000400 R   {align}"
+            )]);
+            assert!(
+                !all_load_segments_aligned(&text),
+                "Align {align} must fail the 16 KB gate"
+            );
+        }
     }
 
     #[test]

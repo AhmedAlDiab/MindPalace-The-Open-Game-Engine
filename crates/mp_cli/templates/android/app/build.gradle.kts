@@ -23,8 +23,13 @@ val mpProjectRoot = File((findProperty("mpProjectRoot") as String?)
     ?: rootProject.projectDir.resolve("..").canonicalPath).canonicalFile
 
 val mpRepoRoot = (findProperty("mpRepoRoot") as String?)?.let { File(it).canonicalFile } ?: run {
+    // Walk up to the Cargo *workspace* manifest, not merely the nearest
+    // Cargo.toml: a `--template rust` project keeps its own manifest at the
+    // project root, and building from there would ignore the workspace
+    // `.cargo/config.toml` (and its 16 KB link flags).
     var dir: File? = mpProjectRoot
-    while (dir != null && !File(dir, "Cargo.toml").isFile) {
+    while (dir != null && !(File(dir, "Cargo.toml").isFile &&
+            File(dir, "Cargo.toml").readText().contains("[workspace]"))) {
         dir = dir.parentFile
     }
     dir ?: mpProjectRoot
@@ -167,12 +172,18 @@ abstract class SyncGameAssetsTask : DefaultTask() {
         fs.sync {
             into(out)
             from(scenesDir) {
-                include("*.json")
+                // Recursive: a scaffold may keep scenes in sub-directories
+                // (`scenes/ui/…`), and a single-segment glob silently dropped
+                // them from the APK.
+                include("**/*.json")
                 into("scenes")
             }
             if (assetsDir.isPresent) {
                 from(assetsDir) {
-                    exclude("*.png", "*.ttf", "*.otf")
+                    // Raw image/font sources are baked into atlases and MSDF
+                    // data; the baked companions must still ship, so the
+                    // recursive exclude never swallows `*.atlas.rgba`.
+                    exclude("**/*.png", "**/*.ttf", "**/*.otf", "**/*.frames.json")
                 }
             }
             if (hostFile.isPresent) {
@@ -413,6 +424,12 @@ val cargoNdkBuild by tasks.registering(Exec::class) {
         command += "--release"
     }
     command += listOf("--lib", "-p", mpCargoPackage)
+    // An enabled SDK is linked only when its Cargo feature reaches the
+    // cdylib. Without this the APK compiles the base engine and every adapter
+    // class falls back to the "no feature adapters" registry.
+    if (mpFeatures.isNotEmpty()) {
+        command += listOf("--features", mpFeatures.joinToString(","))
+    }
     // cargo-ndk copies a `.so` only for a crate it actually compiled; a cached
     // build leaves the previous profile's library in place, so a debug build
     // followed by a release build would package (and 16 KB-check) the debug

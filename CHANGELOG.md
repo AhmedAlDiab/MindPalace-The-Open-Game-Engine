@@ -6,6 +6,104 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+M10.3 CI green and scaffold/runtime seam fixes: both failing CI jobs are fixed,
+`mp new` emits a buildable Android shell with recursive asset globs, and the
+runtime honours atlas trim, colour/alpha tweens and scene transitions.
+
+### Fixed (M10.3)
+
+- **Linux CLI tests.** The GPU-less Ubuntu runner had no Vulkan ICD, so the
+  headless `mp bench` / `mp snap` adapter request failed and exited `4`. The
+  workflow installs `mesa-vulkan-drivers` (Lavapipe) next to `libasound2-dev`
+  and `pkg-config` and reports the ICD it found.
+- **Windows release-signing gate.** The runner exported `MP_KEYSTORE_*`, so
+  `signing::detect` returned `Env`, the gate passed, and Gradle failed later
+  with `error_class: "gradle"` — the wrong failure. The step now clears
+  `MP_KEYSTORE_PATH`, `MP_KEYSTORE_PASSWORD`, `MP_KEY_ALIAS` and
+  `MP_KEY_PASSWORD` and asserts exit `4` with `error_class: "signing"` and
+  `release_signing: "debug-fallback"`.
+- **MSRV job.** It installs `components: clippy, rustfmt` and runs clippy with
+  `-D warnings`, so the `rust-version = "1.96"` claim covers lints, not just
+  compilation.
+- **`mp new` Android shell.** The Gradle `cargoNdkBuild` task forwards
+  `--features`; the `mpRepoRoot` probe checks `[workspace]` instead of a bare
+  `Cargo.toml`, so a `--template rust` project roots itself; and every scaffold
+  now ships `android/gradle.properties` (with `android.useAndroidX`), which
+  AGP read as missing on a fresh clone.
+- **Template asset globs.** Android packaging uses `**/*.json` recursively and
+  excludes `**/*.png`, `**/*.ttf`, `**/*.otf` and `**/*.frames.json`, so nested
+  scenes reach the APK without pulling in host-only bake artifacts.
+- **16 KB alignment check.** `elf_align` accepts `a >= 0x4000 && a % 0x4000 ==
+  0`, matching the linker's power-of-two multiple rule; `scripts/verify-16kb.ps1`
+  and the `build.rs` message were updated with it.
+- **JNI back press and audio focus.** Critical signals are drained before the
+  event ring, so a latched `BackPress` or audio-focus loss is not delayed behind
+  up to 256 queued events (a dropped loss keeps audio playing over a phone
+  call).
+- **Android player host.** A packaged scene that fails to load now logs the
+  error and draws a built-in asset-free fallback instead of panicking, which
+  under `panic = "abort"` killed the process with no on-screen trace.
+- **Atlas trim.** A trimmed atlas frame keeps its trimmed quad size and shifts
+  to where the untrimmed sprite would have drawn those pixels
+  (`frame_placement`), so sprites are no longer squashed back to
+  `source_w × source_h`. Nine-slice panels stay on `frame.w`/`frame.h`.
+- **Colour and alpha tweens.** Both properties were authored but never applied.
+  `Color` writes all four channels, `Alpha` drives only channel 3 (clamped
+  `0..=1`) so a fade never clobbers an authored tint, and `ShapeSdf` updates its
+  fill and border.
+- **Scene transitions.** A declarative scene-load transition runs
+  `begin_enter()` (fade in, no `Swapped`) and `GameApp::take_transition_event()`
+  reports `Swapped`/`Finished` exactly once so a host can swap scenes.
+- **Texture slots across hot reload.** Surviving atlases and fonts keep their
+  previous slot ids before new ones are allocated, so adding an alphabetically
+  earlier atlas no longer rebinds an existing texture to the wrong pixels.
+- **Audio after a stream reopen.** `AudioHandle::resume()` stores the rate the
+  reopened Android stream selected, keeping `sample_rate()` in step with the
+  mixer clock.
+- **3D camera inputs.** `look_at` returns the identity for `eye == target` and
+  picks a fallback axis when `up` is parallel to the view direction;
+  `perspective` clamps non-finite or degenerate field of view, aspect and depth
+  range. A `NaN` there used to cull the whole scene with no error.
+- **Reserved entity ids.** `u64::MAX` is rejected with `ID_RESERVED` (it is the
+  allocator's sentinel) and `MpWorld::reserve_through` saturates instead of
+  wrapping back to `0`.
+- **Shadow and collider validation.** `shadow_feather` must be `0..=256`,
+  `shadow_strength` `0..=1` and `shadow_offset` within `±4096` (`INVALID_SHADOW`);
+  collider errors name the enum path actually used in JSON
+  (`shape.Circle.radius`, `shape.Aabb.half_extents[1]`).
+- **Bounded casts and arithmetic.** UI hit-testing converts node indices with
+  `u16::try_from`, nine-slice insets clamp each opposite pair to their frame
+  (so the middle band cannot go negative), atlas packing indexes pixels in
+  `usize`, and the collision grid subtracts from `MAX_CELL_ENTRIES` with
+  `saturating_sub`. Registering a component name twice now logs a warning in
+  every profile instead of `eprintln!` in debug only.
+
+### Changed (M10.3)
+
+- **Docs drift.** `mp sim --expect-state` and the `--aab`-only size-gate
+  behaviour are documented, `--verbose` lists every budgeted command (including
+  `new` and `bench`), and the scaffold `AGENTS.md` size matches the shipped
+  22-line template.
+
+### Verified (2026-12-11, M10.3)
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
+  -- -D warnings`: clean, 0 warnings; `cargo test --workspace`: **538 passed,
+  0 failed** across 46 test binaries + 15 doc-test blocks (61 test targets,
+  0 doc tests executed).
+- **8/8** `--release` zero-allocation suites at 0 heap bytes
+  (`mp_audio/{zero_allocation,zero_allocation_stream}`, `mp_render_2d`,
+  `mp_render_3d`, `mp_runtime/{zero_allocation,zero_allocation_collision,
+  zero_allocation_ui}`, `m2_arcade`).
+- Locked hashes hold: `mp sim` 600/42/`test-input.json` `ed1947465865795a`,
+  `mp snap` 600/42 `f55156021c8928ca`, fresh `2d-arcade` scaffold 600/42
+  `04f1d8d81584f121`.
+- `cargo ndk -t arm64-v8a check -P 27 -p m0_surface -p mp_android -p mp_audio
+  -p mp_player_host -p m2_arcade`: green, 0 host crates in the Android tree.
+- The Windows release-signing snippet exits `4` with
+  `{"ok":false,"error_class":"signing"}` on a clean environment, and the Linux
+  job reports the Lavapipe ICD.
+
 M10.1 production hardening: asset references are contained to the project,
 release builds fail closed without a release key, `--json` is exactly one
 object on every exit code, and Play Billing survives a Play Store update.

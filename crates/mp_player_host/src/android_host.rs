@@ -17,7 +17,7 @@ use mp_runtime::{GameApp, TouchEvent, TouchPhase, UiTree, WidgetEventSink};
 use mp_schema::assets::MsdfFontMeta;
 
 use crate::back::{BackAction, back_action};
-use crate::{HOST_FILE, HostSettings, build_app};
+use crate::{DEFAULT_SCENE, HOST_FILE, HostSettings, build_app, fallback_scene};
 
 /// Generic player host: renders whatever the scene declares.
 pub struct PlayerHost {
@@ -42,6 +42,24 @@ pub struct PlayerHost {
     pub(crate) storage_probed: bool,
 }
 
+/// Build the app from the packaged scene, falling back to a built-in scene
+/// when the APK ships something the runtime cannot load.
+///
+/// A shipped player runs with `panic = "abort"`, so an unwrap here would kill
+/// the process with no on-screen trace; painting the fallback keeps the device
+/// alive and leaves a log line for the reporter.
+fn load_app(settings: &HostSettings, source: Arc<dyn AssetSource>) -> GameApp {
+    let error = match build_app(settings, source.clone(), &settings.scene) {
+        Ok(app) => return app,
+        Err(error) => error,
+    };
+    log::error!("packaged project failed to load: {error}; drawing the built-in fallback scene");
+    // `fallback_scene` is static and asset-free, so this build has no I/O that
+    // can fail; the `expect` documents an engine bug, not an asset path.
+    GameApp::from_scene_with_source(fallback_scene(), settings.seed, source, DEFAULT_SCENE)
+        .expect("the built-in fallback scene has no asset references and must build")
+}
+
 impl PlayerHost {
     /// Load `mp_host.json` and the packaged scene from the APK.
     pub fn new(android: &AndroidApp) -> Self {
@@ -56,8 +74,7 @@ impl PlayerHost {
                 HostSettings::default()
             }
         };
-        let app = build_app(&settings, source, &settings.scene)
-            .unwrap_or_else(|error| panic!("packaged project failed to load: {error}"));
+        let app = load_app(&settings, source);
         let ui = mp_runtime::ui::ui_tree_for(&app);
         let ui_theme = app
             .scene()

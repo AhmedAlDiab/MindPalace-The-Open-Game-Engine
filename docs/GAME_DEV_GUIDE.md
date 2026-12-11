@@ -27,7 +27,7 @@ mp new my-game --name "My Game"                 # data-only (JSON scenes)
 mp new my-game --name "My Game" --template rust # compiled Rust game
 ```
 
-Every project gets a lean root `AGENTS.md` (~35 lines) plus an on-demand
+Every project gets a lean root `AGENTS.md` (22 lines) plus an on-demand
 skill pack under `.agents/skills/mindpalace/`:
 
 | Need | Read |

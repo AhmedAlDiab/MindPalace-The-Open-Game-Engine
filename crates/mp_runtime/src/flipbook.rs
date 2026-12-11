@@ -103,18 +103,15 @@ impl FlipbookPool {
             let Some(uv) = frame_uv(&atlas.meta, frame_name) else {
                 continue;
             };
-            out.push(QuadInstance::sprite(
-                [transform.x, transform.y],
-                [
-                    frame.w as f32 * transform.scale_x.abs(),
-                    frame.h as f32 * transform.scale_y.abs(),
-                ],
-                transform.rot,
+            crate::push_sprite_quad(
+                out,
+                frame,
+                &transform,
                 uv,
                 [1.0, 1.0, 1.0, 1.0],
                 atlas.texture_slot_id,
                 slot.z_layer,
-            ));
+            );
         }
     }
 }
@@ -206,5 +203,64 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].atlas_id(), 3);
         assert_eq!(out[0].z_layer(), 1.0);
+    }
+
+    #[test]
+    fn trimmed_frames_place_by_the_source_rectangle() {
+        let mut world = MpWorld::new();
+        let id = StableId(7);
+        let entity = world.spawn_with_id(id).unwrap();
+        world
+            .world_mut()
+            .insert_one(
+                entity,
+                Transform {
+                    x: 10.0,
+                    y: 20.0,
+                    scale_x: 2.0,
+                    scale_y: 1.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let meta = AtlasMeta {
+            version: 1,
+            image: "fx.rgba".into(),
+            width: 64,
+            height: 64,
+            frames: Map::from([(
+                "a".to_string(),
+                AtlasFrame {
+                    x: 0,
+                    y: 0,
+                    w: 20,
+                    h: 10,
+                    source_w: Some(40),
+                    source_h: Some(30),
+                    trim_x: Some(6),
+                    trim_y: Some(4),
+                },
+            )]),
+        };
+        let atlases = Map::from([(
+            "fx.atlas.json".to_string(),
+            AtlasAsset {
+                reference: "fx.atlas.json".into(),
+                meta_path: "fx.atlas.json".into(),
+                image_path: "fx.rgba".into(),
+                meta,
+                texture_slot_id: 3,
+            },
+        )]);
+        let pool = pool();
+        let mut out = Vec::new();
+        pool.emit_into(&world, &atlases, &mut out);
+        assert_eq!(out.len(), 1);
+        // dx = (6 + 10 - 20) * 2 = -8, dy = (4 + 5 - 15) * 1 = -6.
+        assert_eq!(out[0].model_matrix[12], 2.0);
+        assert_eq!(out[0].model_matrix[13], 14.0);
+        // Half extents stay the trimmed frame (20x10) at scale (2,1).
+        assert_eq!(out[0].model_matrix[0], 20.0);
+        assert_eq!(out[0].model_matrix[5], 5.0);
     }
 }

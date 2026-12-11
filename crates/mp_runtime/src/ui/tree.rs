@@ -250,6 +250,20 @@ fn walk_hit(
 ) {
     let node_index = *index;
     *index += 1;
+    // The widget set addresses nodes with `u16`. A tree past 65,535 nodes cannot
+    // be addressed, so stop registering hit targets instead of wrapping the cast
+    // and aliasing an unrelated node. The walk keeps counting indices so the
+    // following siblings still line up with `UILayout`.
+    let Some(node_id) = u16::try_from(node_index).ok() else {
+        log::warn!(
+            "ui tree has more than {} nodes; hit-testing is truncated at index {node_index}",
+            u16::MAX
+        );
+        for child in &node.children {
+            walk_hit(child, layout, widgets, hit, index, scroll, layer);
+        }
+        return;
+    };
     let raw = layout.get(node_index).unwrap_or_default();
     let rect = match scroll {
         Some((_, offset)) => UIRect {
@@ -258,7 +272,7 @@ fn walk_hit(
         },
         None => raw,
     };
-    let widget = widgets.widget_for_node(node_index as u16);
+    let widget = widgets.widget_for_node(node_id);
     let kind = widget.and_then(|w| widgets.slot(w)).map(|slot| slot.kind);
     let layer = if kind == Some(WidgetKind::Modal) {
         1
@@ -270,7 +284,7 @@ fn walk_hit(
         let slot = widgets.slot(widget);
         hit.push(HitTarget {
             widget,
-            node: node_index as u16,
+            node: node_id,
             rect,
             clip: scroll.map(|(container, _)| canvas_scissor(container)),
             layer,
@@ -285,7 +299,10 @@ fn walk_hit(
     }
     if kind == Some(WidgetKind::Modal) {
         // Subtree range complete: record the exclusive end on the stack top.
-        widgets.modal_stack_mut().set_top_end(*index as u16);
+        // The end can legitimately be one past the last addressable node, so it
+        // saturates instead of wrapping.
+        let end = u16::try_from(*index).unwrap_or(u16::MAX);
+        widgets.modal_stack_mut().set_top_end(end);
     }
 }
 

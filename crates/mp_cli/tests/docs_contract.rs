@@ -331,9 +331,12 @@ fn ci_workflow_runs_the_documented_gates() {
         "taiki-e/install-action@v2",
         "tool: cargo-ndk",
         "libasound2-dev",
+        // Headless `mp bench`/`mp snap` need a Vulkan ICD on a GPU-less runner.
+        "mesa-vulkan-drivers",
         "windows-latest",
         "ubuntu-latest",
         "1.96.0",
+        "components: clippy, rustfmt",
         "ed1947465865795a",
         "04f1d8d81584f121",
     ] {
@@ -345,6 +348,10 @@ fn ci_workflow_runs_the_documented_gates() {
     assert!(
         workflow.contains("error_class"),
         "ci.yml must assert the signing gate"
+    );
+    assert!(
+        workflow.contains("release_signing"),
+        "the signing step must prove the gate was not bypassed by ambient keystore env"
     );
 }
 

@@ -62,8 +62,35 @@ impl Default for Camera3D {
 
 /// Right-handed perspective projection mapping view-space `z` in
 /// `[-near, -far]` to clip depth `[0, 1]`.
+///
+/// Non-finite or degenerate arguments fall back to a 60° field of view, square
+/// aspect and `0.1..near + 100` depth range. A `NaN` here would otherwise turn
+/// every vertex into `NaN`, and WebGPU culls the whole scene with no error.
 pub fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
-    let f = 1.0 / (fov_y * 0.5).tan();
+    let fov_y = if fov_y.is_finite() && fov_y > 0.0 {
+        fov_y
+    } else {
+        core::f32::consts::FRAC_PI_3
+    };
+    let mut f = 1.0 / (fov_y * 0.5).tan();
+    if !f.is_finite() || f.abs() < 1e-6 {
+        f = 1.0 / (core::f32::consts::FRAC_PI_3 * 0.5).tan();
+    }
+    let aspect = if aspect.is_finite() && aspect > 1e-6 {
+        aspect
+    } else {
+        1.0
+    };
+    let near = if near.is_finite() && near > 0.0 {
+        near
+    } else {
+        0.1
+    };
+    let far = if far.is_finite() && far > near {
+        far
+    } else {
+        near + 100.0
+    };
     let range = near - far;
     [
         [f / aspect, 0.0, 0.0, 0.0],
@@ -98,9 +125,33 @@ fn normalize(a: [f32; 3]) -> [f32; 3] {
 }
 
 /// Right-handed view matrix.
+///
+/// Returns [`IDENTITY`] when `eye == target` (there is no direction to look
+/// along). When `up` is parallel to the view direction — a top-down camera with
+/// `up = +Y` looking straight down, for example — a fallback axis is chosen so
+/// the basis never collapses to zero and produces `NaN` rows.
 pub fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> Mat4 {
     let f = normalize(sub(target, eye));
-    let s = normalize(cross(f, up));
+    if dot(f, f) <= f32::EPSILON {
+        return IDENTITY;
+    }
+    let mut up = if dot(up, up) <= f32::EPSILON {
+        [0.0, 1.0, 0.0]
+    } else {
+        up
+    };
+    let mut s = cross(f, up);
+    if dot(s, s) <= 1e-8 {
+        // `up` is (anti)parallel to the view direction: any axis with a
+        // meaningful component perpendicular to `f` works.
+        up = if f[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        s = cross(f, up);
+    }
+    let s = normalize(s);
     let u = cross(s, f);
     [
         [s[0], u[0], -f[0], 0.0],
@@ -178,5 +229,53 @@ mod tests {
         let m = look_at([0.0, 0.0, 5.0], [0.0; 3], [0.0, 1.0, 0.0]);
         let p = transform(&m, [0.0; 3]);
         assert!((p[2] + 5.0).abs() < 1e-5);
+    }
+
+    fn assert_finite_basis(m: &Mat4) {
+        assert!(m.iter().flatten().all(|value| value.is_finite()), "{m:?}");
+        for (column, values) in m.iter().take(3).enumerate() {
+            let norm = values.iter().map(|value| value * value).sum::<f32>();
+            assert!(norm > 1e-12, "degenerate basis column {column} in {m:?}");
+        }
+    }
+
+    #[test]
+    fn look_at_survives_eye_equals_target_and_parallel_up() {
+        assert_eq!(
+            look_at([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [0.0, 1.0, 0.0]),
+            IDENTITY,
+            "a zero view direction has no orientation to derive"
+        );
+        for (eye, target, up) in [
+            // Straight down with `up = +Y` (parallel to the view direction).
+            ([0.0, 5.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            // `up` parallel to the view direction.
+            ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 2.0]),
+            // Zero `up`.
+            ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 0.0]),
+        ] {
+            assert_finite_basis(&look_at(eye, target, up));
+        }
+    }
+
+    #[test]
+    fn perspective_survives_non_finite_and_degenerate_arguments() {
+        for (fov, aspect, near, far) in [
+            (f32::NAN, 0.0, f32::INFINITY, f32::NAN),
+            (0.0, -1.0, -2.0, -3.0),
+            (core::f32::consts::PI, 1.0, 1.0, 1.0),
+        ] {
+            assert_finite_basis(&perspective(fov, aspect, near, far));
+        }
+        let camera = Camera3D::new(
+            [1.0; 3],
+            [1.0; 3],
+            [0.0, 1.0, 0.0],
+            f32::NAN,
+            f32::NAN,
+            f32::NAN,
+        );
+        let matrix = camera.view_projection(f32::NAN);
+        assert!(matrix.iter().flatten().all(|value| value.is_finite()));
     }
 }

@@ -26,8 +26,9 @@ pub enum TransitionState {
 }
 
 /// What happened during one step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TransitionEvent {
+    #[default]
     None,
     /// `Out` finished; swap the scene now.
     Swapped,
@@ -69,6 +70,17 @@ impl SceneTransition {
         self.state = TransitionState::Out;
         self.elapsed = 0.0;
         self.progress = 0.0;
+    }
+
+    /// Start in the `In` phase, already fully covered (`progress = 1.0`).
+    ///
+    /// A declarative scene-load transition fades the freshly loaded scene *in*:
+    /// there is no previous scene to fade out, and the caller never receives
+    /// [`TransitionEvent::Swapped`].
+    pub fn begin_enter(&mut self) {
+        self.state = TransitionState::In;
+        self.elapsed = 0.0;
+        self.progress = 1.0;
     }
 
     pub fn state(&self) -> TransitionState {
@@ -181,5 +193,24 @@ mod tests {
         let offset = transition.offset([1080.0, 2400.0], 200.0);
         assert!(offset[0] < 0.0);
         assert_eq!(offset[1], 0.0);
+    }
+
+    #[test]
+    fn begin_enter_fades_in_without_swapping() {
+        let mut transition = SceneTransition::new(TransitionKind::Fade, 0.2, 0.4);
+        transition.begin_enter();
+        assert_eq!(transition.state(), TransitionState::In);
+        assert_eq!(transition.alpha(), 1.0, "a load starts fully covered");
+        let mut events = Vec::new();
+        for _ in 0..4 {
+            events.push(transition.update(0.1));
+        }
+        assert!(
+            !events.contains(&TransitionEvent::Swapped),
+            "a load has no outgoing scene to swap away from"
+        );
+        assert_eq!(events.last(), Some(&TransitionEvent::Finished));
+        assert_eq!(transition.state(), TransitionState::Idle);
+        assert_eq!(transition.alpha(), 0.0);
     }
 }

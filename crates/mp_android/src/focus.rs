@@ -100,6 +100,19 @@ pub fn drain(bits: &AtomicU32) -> Option<PlatformEvent> {
     None
 }
 
+/// Drain one JVM-delivered event, latched signals first.
+///
+/// A latched `BackPress` or focus transition always wins over a queued event:
+/// with a busy 256-slot ring, popping the queue first would delay the signal by
+/// up to 256 polls and keep audio audible over a phone call. The queue is only
+/// touched when nothing is latched, so the steady state costs one atomic loop.
+pub fn poll_priority(
+    bits: &AtomicU32,
+    pop_queued: impl FnOnce() -> Option<PlatformEvent>,
+) -> Option<PlatformEvent> {
+    drain(bits).or_else(pop_queued)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,5 +217,31 @@ mod tests {
         latch(&bits, &PlatformEvent::Insets([0.0; 4]));
         assert_eq!(bits.load(Ordering::Acquire), 0);
         assert_eq!(drain(&bits), None);
+    }
+
+    #[test]
+    fn latched_signal_jumps_a_busy_queue() {
+        let bits = AtomicU32::new(0);
+        latch(&bits, &focus(AudioFocus::Loss));
+        // The queue is non-empty, so priority (not emptiness) decides the order.
+        let mut queued = 0;
+        let first = poll_priority(&bits, || {
+            queued += 1;
+            Some(PlatformEvent::Insets([1.0; 4]))
+        });
+        assert_eq!(
+            first,
+            Some(focus(AudioFocus::Loss)),
+            "a latched audio-focus loss must precede queued events"
+        );
+        assert_eq!(queued, 0, "the queue must not be touched while latched");
+        // Nothing latched now, so the queue is consumed.
+        let second = poll_priority(&bits, || {
+            queued += 1;
+            Some(PlatformEvent::Insets([1.0; 4]))
+        });
+        assert_eq!(second, Some(PlatformEvent::Insets([1.0; 4])));
+        assert_eq!(queued, 1);
+        assert_eq!(poll_priority(&bits, || None), None);
     }
 }

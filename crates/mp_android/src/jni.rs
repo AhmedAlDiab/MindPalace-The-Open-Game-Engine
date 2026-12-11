@@ -190,11 +190,12 @@ pub fn dispatch(id: MessageId, payload: &[u8]) {
 
 /// Drain one JVM-delivered event. Critical signals latched while the queue was
 /// full are returned first so `Pause`/`BackPress`-class events are never lost.
+///
+/// Draining before the pop matters even when the queue is *not* full: a busy
+/// ring would otherwise delay a latched `BackPress` or audio-focus loss by up
+/// to [`EVENT_QUEUE_CAPACITY`] polls, keeping audio audible over a phone call.
 pub fn poll_event() -> Option<PlatformEvent> {
-    if let Some(event) = event_queue().pop() {
-        return Some(event);
-    }
-    crate::focus::drain(&CRITICAL_EVENTS)
+    crate::focus::poll_priority(&CRITICAL_EVENTS, || event_queue().pop())
 }
 
 /// Push a native-originated event into the same queue the JVM fills, so a

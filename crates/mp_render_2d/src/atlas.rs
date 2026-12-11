@@ -250,16 +250,35 @@ pub fn frame_uv(meta: &AtlasMeta, name: &str) -> Option<[f32; 4]> {
 }
 
 /// Normalized nine-slice insets for a frame in `meta`.
+///
+/// Each side is divided by the frame extent and clamped to `0..=1`. Opposite
+/// sides are then clamped **as a pair**: independent clamping lets
+/// `left + right` reach `2.0`, and the shader would then draw a middle band with
+/// negative width (inverted, flickering edges). Scaling the pair keeps their
+/// ratio and guarantees the centre band stays non-negative.
 pub fn nine_slice_insets(meta: &AtlasMeta, name: &str, border: [f32; 4]) -> Option<[f32; 4]> {
     let frame = meta.frames.get(name)?;
     let width = frame.w.max(1) as f32;
     let height = frame.h.max(1) as f32;
-    Some([
+    let horizontal = clamp_pair(
         (border[0] / width).clamp(0.0, 1.0),
-        (border[1] / height).clamp(0.0, 1.0),
         (border[2] / width).clamp(0.0, 1.0),
+    );
+    let vertical = clamp_pair(
+        (border[1] / height).clamp(0.0, 1.0),
         (border[3] / height).clamp(0.0, 1.0),
-    ])
+    );
+    Some([horizontal.0, vertical.0, horizontal.1, vertical.1])
+}
+
+/// Shrink a near/far pair so their sum never exceeds `1.0`.
+fn clamp_pair(near: f32, far: f32) -> (f32, f32) {
+    let sum = near + far;
+    if sum > 1.0 {
+        (near / sum, far / sum)
+    } else {
+        (near, far)
+    }
 }
 
 #[cfg(test)]
@@ -298,5 +317,24 @@ mod tests {
         assert!((insets[1] - 0.1).abs() < 1e-6);
         assert!((insets[2] - 0.2).abs() < 1e-6);
         assert!((insets[3] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn nine_slice_insets_never_leave_a_negative_middle_band() {
+        let meta = meta();
+        // 100x50 frame: 80 + 80 px of horizontal border is 1.6 after independent
+        // clamping, which would invert the centre band.
+        let insets = nine_slice_insets(&meta, "button", [80.0, 5.0, 80.0, 45.0]).unwrap();
+        assert!(
+            (insets[0] + insets[2] - 1.0).abs() < 1e-6,
+            "horizontal pair must fill exactly 1.0, got {insets:?}"
+        );
+        assert!(
+            (insets[1] + insets[3] - 1.0).abs() < 1e-6,
+            "vertical pair must fill exactly 1.0, got {insets:?}"
+        );
+        // The pair keeps its authored ratio (80:80 horizontal, 5:45 vertical).
+        assert!((insets[0] - 0.5).abs() < 1e-6);
+        assert!((insets[1] - 0.1).abs() < 1e-6);
     }
 }

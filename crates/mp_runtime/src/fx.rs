@@ -15,7 +15,7 @@ use mp_schema::{EasingName, EmitterDef, Scene, Transform, TransitionKindName, Tw
 
 use crate::flipbook::FlipbookPool;
 use crate::particles::{EmitterSpec, ParticlePool};
-use crate::transition::{SceneTransition, TransitionKind, TransitionState};
+use crate::transition::{SceneTransition, TransitionEvent, TransitionKind, TransitionState};
 use crate::tween::{MAX_TWEENS, TweenPool, TweenProperty, TweenWrite};
 use crate::{AtlasAsset, StableId};
 
@@ -68,7 +68,7 @@ impl FxState {
                         def.out_seconds,
                         def.in_seconds,
                     );
-                    transition.begin();
+                    transition.begin_enter();
                     transition
                 }
                 None => SceneTransition::default(),
@@ -90,7 +90,11 @@ impl FxState {
     }
 
     /// Advance every effect by one fixed step (`dt` seconds).
-    pub fn step(&mut self, world: &mut MpWorld, dt: f32) {
+    ///
+    /// Returns the transition event produced by this step so the host can
+    /// swap scenes exactly once (on [`TransitionEvent::Swapped`]) or react to
+    /// [`TransitionEvent::Finished`]; every other effect is presentation-only.
+    pub fn step(&mut self, world: &mut MpWorld, dt: f32) -> TransitionEvent {
         self.tweens.update(dt);
         self.tweens.apply_into(world, &mut self.tween_writes);
         for emitter in &mut self.emitters {
@@ -116,8 +120,8 @@ impl FxState {
             }
         }
         self.particles.update(dt);
-        self.transition.update(dt);
         self.flipbooks.update(dt);
+        self.transition.update(dt)
     }
 
     /// Append particle, flipbook and transition-cover quads to `out`.
@@ -209,7 +213,9 @@ fn map_transition(name: TransitionKindName) -> TransitionKind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mp_schema::{Canvas, Components, EasingName, EntityDef, TweenDef, TweenPropertyName};
+    use mp_schema::{
+        Canvas, Components, EasingName, EntityDef, ShapeKind, ShapeSdf, TweenDef, TweenPropertyName,
+    };
 
     fn scene_with_tween() -> Scene {
         Scene {
@@ -279,5 +285,57 @@ mod tests {
         let mut out = Vec::new();
         fx.emit_quads_into(&world, &BTreeMap::new(), [200.0, 200.0], &mut out);
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn authored_color_tween_ticks_the_shape_colour() {
+        let mut scene = scene_with_tween();
+        scene.tweens = vec![TweenDef {
+            entity: 1,
+            property: TweenPropertyName::Color,
+            from: [1.0, 1.0, 1.0, 1.0],
+            to: [0.0, 0.0, 1.0, 0.5],
+            seconds: 1.0,
+            easing: EasingName::Linear,
+        }];
+        let mut world = MpWorld::new();
+        let entity = world.spawn_with_id(StableId(1)).unwrap();
+        world
+            .world_mut()
+            .insert_one(entity, Transform::default())
+            .unwrap();
+        world
+            .world_mut()
+            .insert_one(
+                entity,
+                ShapeSdf {
+                    shape: ShapeKind::RoundedRect,
+                    size: [10.0, 10.0],
+                    corner_radius: 0.0,
+                    fill: [1.0, 1.0, 1.0, 1.0],
+                    border: [1.0, 1.0, 1.0, 1.0],
+                    border_width: 0.0,
+                    shadow_feather: 0.0,
+                    shadow_offset: [0.0, 0.0],
+                    shadow_strength: 0.0,
+                },
+            )
+            .unwrap();
+        let mut fx = FxState::from_scene(&scene, 42);
+        for _ in 0..30 {
+            fx.step(&mut world, 1.0 / 60.0);
+        }
+        let mid = world.world().get::<&ShapeSdf>(entity).unwrap().fill;
+        assert!(mid[2] > 0.4 && mid[3] < 0.9, "half-way colour was {mid:?}");
+        for _ in 0..30 {
+            fx.step(&mut world, 1.0 / 60.0);
+        }
+        let final_fill = world.world().get::<&ShapeSdf>(entity).unwrap().fill;
+        for (axis, expected) in [0.0, 0.0, 1.0, 0.5].iter().enumerate() {
+            assert!(
+                (final_fill[axis] - expected).abs() < 1e-3,
+                "the tween must land on the authored target, got {final_fill:?}"
+            );
+        }
     }
 }
