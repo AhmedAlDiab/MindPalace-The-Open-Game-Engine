@@ -4,7 +4,7 @@
 
 | Component | Version / config (verified 2026-12-11) |
 |---|---|
-| Rust | `1.96+` (workspace `rust-version = 1.85`; verified with `rustc 1.96.0`) |
+| Rust | `1.96+` (workspace `rust-version = 1.96`; verified with `rustc 1.96.0`) |
 | `cargo-ndk` | `4.1.2` |
 | Android SDK | `compileSdk 36`, `targetSdk 36`, `minSdk 27` |
 | Android NDK | `28.2.13676358` (used via `cargo ndk --platform 27`) |
@@ -29,7 +29,7 @@ On a Linux host, install `libasound2-dev` and `pkg-config` first: `alsa-sys`
 ## First checks
 
 ```powershell
-cargo test --workspace                                        # 400 passed, 0 failed (50 binaries)
+cargo test --workspace                                        # 401 passed, 0 failed (50 binaries)
 cargo run -p mp_cli -- doctor                                 # toolchain + GPU adapter
 cargo run -p mp_cli -- doctor --json                          # machine-readable
 

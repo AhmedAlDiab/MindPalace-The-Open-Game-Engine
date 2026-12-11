@@ -232,8 +232,10 @@ impl PlatformEvent {
                 }),
             Some(MessageId::INSETS) if payload.len() >= 16 => {
                 let mut floats = [0.0f32; 4];
-                for (dst, chunk) in floats.iter_mut().zip(payload.chunks_exact(4)) {
-                    *dst = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                // `as_chunks` also compiles on MSRV 1.96 and satisfies the
+                // `chunks_exact_to_as_chunks` lint on newer toolchains.
+                for (dst, chunk) in floats.iter_mut().zip(payload.as_chunks::<4>().0) {
+                    *dst = f32::from_le_bytes(*chunk);
                 }
                 Self::Insets(floats)
             }

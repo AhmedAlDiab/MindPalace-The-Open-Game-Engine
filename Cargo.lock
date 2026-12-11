@@ -1456,7 +1456,6 @@ name = "mp_platform"
 version = "0.1.0"
 dependencies = [
  "log",
- "mp_core",
  "serde",
  "serde_json",
 ]

@@ -299,13 +299,13 @@ impl Mixer {
     ///
     /// A trailing unpaired sample, if supplied, is set to zero.
     pub fn mix_interleaved(&mut self, out: &mut [f32]) {
-        let mut chunks = out.chunks_exact_mut(CHANNELS);
-        for chunk in &mut chunks {
+        let (chunks, remainder) = out.as_chunks_mut::<CHANNELS>();
+        for chunk in chunks {
             let frame = self.next_frame();
             chunk[0] = frame.left;
             chunk[1] = frame.right;
         }
-        chunks.into_remainder().fill(0.0);
+        remainder.fill(0.0);
     }
 }
 

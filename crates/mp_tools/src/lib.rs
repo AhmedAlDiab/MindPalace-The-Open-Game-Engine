@@ -74,8 +74,8 @@ pub fn pixel_stats(rgba: &[u8], background: [u8; 4]) -> PixelStats {
         ..PixelStats::default()
     };
     let mut seen = std::collections::HashSet::new();
-    for pixel in rgba.chunks_exact(4) {
-        if pixel != background {
+    for pixel in rgba.as_chunks::<4>().0 {
+        if *pixel != background {
             stats.non_background += 1;
         }
         let key = ((pixel[0] as u32) << 16) | ((pixel[1] as u32) << 8) | pixel[2] as u32;
