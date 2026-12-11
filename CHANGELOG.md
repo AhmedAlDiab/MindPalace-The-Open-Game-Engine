@@ -60,10 +60,16 @@ versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
 - `crates/mp_cli/src/runner.rs` factory tests moved to `runner_tests.rs`, so
   the runner file shrinks instead of growing past the review threshold.
 
+### Fixed (M10)
+
+- A UI `Image` with no `atlas` now scans every loaded atlas in `BTreeMap` order
+  instead of giving up on the first miss, so a sprite defined in a later atlas
+  resolves.
+
 ### Verified (2026-12-11, M10)
 
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
-  -- -D warnings`: clean, 0 warnings; `cargo test --workspace`: **434 passed,
+  -- -D warnings`: clean, 0 warnings; `cargo test --workspace`: **435 passed,
   0 failed** across 52 result lines (15 doc-test blocks, 0 doc tests
   executed).
 - **8/8** `--release` zero-allocation suites at 0 heap bytes

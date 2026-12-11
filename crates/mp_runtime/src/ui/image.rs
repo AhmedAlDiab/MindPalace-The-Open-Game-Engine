@@ -77,13 +77,18 @@ fn resolve_images(tree: &mut UiTree, app: &GameApp) {
     *tree.root_mut() = root;
 }
 
-/// Find `sprite` in `atlas_name` (or the first atlas that has it).
+/// Find `sprite` in `atlas_name`, or in every loaded atlas in `BTreeMap` order
+/// when `atlas_name` is empty.
 fn find_frame(app: &GameApp, atlas_name: &str, sprite: &str) -> Option<([f32; 4], u32, [f32; 2])> {
     for asset in app.atlas_assets() {
         if !atlas_name.is_empty() && asset.reference != atlas_name {
             continue;
         }
-        let frame = asset.meta.frames.get(sprite)?;
+        // A miss in one atlas must keep scanning: omitting `atlas` means "any
+        // atlas", not "the first atlas only".
+        let Some(frame) = asset.meta.frames.get(sprite) else {
+            continue;
+        };
         let uv = mp_render_2d::frame_uv(&asset.meta, sprite)?;
         return Some((uv, asset.texture_slot_id, [frame.w as f32, frame.h as f32]));
     }
@@ -141,6 +146,11 @@ mod tests {
                 Ok(br#"{"version":1,"image":"ui.rgba","width":64,"height":64,
                        "frames":{"icon":{"x":0,"y":0,"w":48,"h":32}}}"#
                     .to_vec())
+            } else if text.ends_with("zz.atlas.json") {
+                // Loads after `ui.atlas.json`, so it takes the second slot.
+                Ok(br#"{"version":1,"image":"zz.rgba","width":64,"height":64,
+                       "frames":{"badge":{"x":32,"y":32,"w":16,"h":16}}}"#
+                    .to_vec())
             } else {
                 Err(std::io::Error::new(
                     std::io::ErrorKind::NotFound,
@@ -151,6 +161,30 @@ mod tests {
     }
 
     fn app_with_ui(ui: &str) -> GameApp {
+        app_with_sprites(ui, &[("ui.atlas.json", "icon")])
+    }
+
+    /// Build an app whose scene loads one atlas per `(atlas, frame)` pair, in
+    /// the order given; atlases load in `BTreeSet` order, so slot ids follow
+    /// the alphabetically sorted references.
+    fn app_with_sprites(ui: &str, sprites: &[(&str, &str)]) -> GameApp {
+        let root_entities = sprites
+            .iter()
+            .enumerate()
+            .map(|(index, (atlas, frame))| EntityDef {
+                id: Some(index as u64 + 1),
+                name: None,
+                components: Components {
+                    sprite_renderer: Some(SpriteRenderer {
+                        atlas: (*atlas).into(),
+                        frame: (*frame).into(),
+                        color: [1.0; 4],
+                        z_layer: 0.0,
+                    }),
+                    ..Components::default()
+                },
+            })
+            .collect();
         let scene = Scene {
             version: 1,
             name: "img".into(),
@@ -160,19 +194,7 @@ mod tests {
                 height: 200,
                 background: [0.0; 4],
             },
-            root_entities: vec![EntityDef {
-                id: Some(1),
-                name: None,
-                components: Components {
-                    sprite_renderer: Some(SpriteRenderer {
-                        atlas: "ui.atlas.json".into(),
-                        frame: "icon".into(),
-                        color: [1.0; 4],
-                        z_layer: 0.0,
-                    }),
-                    ..Components::default()
-                },
-            }],
+            root_entities,
             ui: Some(serde_json::from_str::<UiDoc>(ui).expect("ui parses")),
             tweens: Vec::new(),
             transitions: Vec::new(),
@@ -218,6 +240,28 @@ mod tests {
         assert!(!slot.image.resolved);
         let rect = tree.rect(1).expect("image node rect");
         assert!((rect.width - 24.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn an_image_without_an_atlas_scans_every_atlas_in_order() {
+        // `badge` lives only in the alphabetically later atlas, so an omitted
+        // `atlas` must keep scanning past the first miss.
+        let app = app_with_sprites(
+            r#"{"root":{"type":"stack","width":200,"height":200,"children":[
+                {"type":"image","sprite":"badge"},
+                {"type":"image","sprite":"nowhere"}]}}"#,
+            &[("ui.atlas.json", "icon"), ("zz.atlas.json", "badge")],
+        );
+        let mut tree = ui_tree_for(&app).expect("tree");
+        tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
+
+        let badge = tree.widgets().slot(0).expect("badge widget");
+        assert!(badge.image.resolved, "the second atlas must be searched");
+        assert_eq!(badge.image.slot, 2, "zz.atlas.json loads second");
+        assert_eq!(badge.image.size, [16.0, 16.0]);
+
+        let missing = tree.widgets().slot(1).expect("missing widget");
+        assert!(!missing.image.resolved, "absent from every atlas");
     }
 
     #[test]
