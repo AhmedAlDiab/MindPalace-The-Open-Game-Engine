@@ -10,10 +10,36 @@ M9: agent-first CLI reports, latency-aware audio with OGG streaming, sub-frame
 input timestamps and tactile haptics, capsule/line primitives, UI images and
 versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
 
+### Verified (2026-12-11, M9.6)
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
+  -- -D warnings`: clean; `cargo test --workspace`: **404 passed, 0 failed**
+  across 35 test binaries + 15 doc-test blocks (50 test targets).
+- `cargo ndk -t arm64-v8a check -p m0_surface -p mp_android -p mp_audio`:
+  green, so the target-gated dependencies still reach the Android build of
+  `m0_surface`.
+
+### Fixed (2026-12-11, M9.6)
+
+- **`m0_surface` host dependencies are target-gated.** `mp_core`,
+  `mp_platform`, `mp_render` and `log` join `mp_android` under
+  `[target.'cfg(target_os = "android")'.dependencies]`, so the host build has
+  an empty `[dependencies]` table and no unused dependencies.
+- **Workspace scene-subdir dispatch is covered.** A new `compiled_runner` test
+  passes a scene at `scenes/x.scene.json` in a `rust`-template workspace
+  (`members = ["core", "host"]`) and asserts it resolves the `host` package.
+  Doc comments now state that `workspace_members` matches literal paths (no
+  globs) and that `is_engine_checkout` detects the engine root by
+  `crates/mp_player/Cargo.toml`.
+- **Docs.** `docs/CLI_REFERENCE.md` notes that a scene inside the engine
+  checkout or a data-only project renders locally instead of dispatching, and
+  the unmeasured "no Cargo manifest warnings" claim is gone from the M9.4 and
+  M9.5 entries (the host dependencies were target-gated here, in M9.6).
+
 ### Verified (2026-12-11, M9.5)
 
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
-  -- -D warnings`: clean, with no Cargo manifest warnings; `cargo test
+  -- -D warnings`: clean; `cargo test
   --workspace`: **403 passed, 0 failed** across 35 test binaries + 15 doc-test
   blocks (50 test targets).
 - `cargo ndk -t arm64-v8a check -p m0_surface -p mp_android -p mp_audio`:
@@ -41,7 +67,7 @@ versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
 ### Verified (2026-12-11, M9.4)
 
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
-  -- -D warnings`: clean, with no Cargo manifest warnings;
+  -- -D warnings`: clean;
   `cargo test --workspace`: **401 passed, 0 failed** across 35 test binaries +
   15 doc-test blocks (50 test targets).
 - `cargo ndk -t arm64-v8a check -p mp_android -p mp_audio`: green after
