@@ -139,30 +139,30 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
     let mut seen_ids = std::collections::BTreeSet::new();
     for (index, entity) in scene.root_entities.iter().enumerate() {
         let base = format!("$.root_entities[{index}]");
-        if let Some(id) = entity.id {
-            if !seen_ids.insert(id) {
-                report.error(
-                    file,
-                    format!("{base}.id"),
-                    "DUPLICATE_ID",
-                    format!("entity id {id} is used more than once"),
-                );
-            }
+        if let Some(id) = entity.id
+            && !seen_ids.insert(id)
+        {
+            report.error(
+                file,
+                format!("{base}.id"),
+                "DUPLICATE_ID",
+                format!("entity id {id} is used more than once"),
+            );
         }
         validate_entity(file, &base, entity, report);
     }
 }
 
 fn validate_entity(file: &str, base: &str, entity: &EntityDef, report: &mut ValidationReport) {
-    if let Some(name) = &entity.name {
-        if name.trim().is_empty() {
-            report.error(
-                file,
-                format!("{base}.name"),
-                "EMPTY_NAME",
-                "entity name must not be empty when present",
-            );
-        }
+    if let Some(name) = &entity.name
+        && name.trim().is_empty()
+    {
+        report.error(
+            file,
+            format!("{base}.name"),
+            "EMPTY_NAME",
+            "entity name must not be empty when present",
+        );
     }
 
     let Components {

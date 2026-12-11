@@ -119,10 +119,10 @@ pub fn decode_ad_reply(payload: &[u8]) -> AdReply {
 
 /// LevelPlay rewards arrive as `"<name> x<amount>"`; AdMob as the item type.
 fn parse_reward_detail(detail: &str) -> (String, i64) {
-    if let Some((name, amount)) = detail.rsplit_once(" x") {
-        if let Ok(amount) = amount.parse::<i64>() {
-            return (name.to_owned(), amount);
-        }
+    if let Some((name, amount)) = detail.rsplit_once(" x")
+        && let Ok(amount) = amount.parse::<i64>()
+    {
+        return (name.to_owned(), amount);
     }
     (detail.to_owned(), 0)
 }

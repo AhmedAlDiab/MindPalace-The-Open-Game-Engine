@@ -8,14 +8,14 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 
 | Command | Flags | Description |
 |---|---|---|
-| `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade\|rust`, `--json` | Scaffold a project: scene JSON, JSON schema, `AGENTS.md`, `mindpalace.toml`, `mp_host.json` and a buildable `android/` Gradle shell (wrapper included); `--json` prints `{ok, path, project, template, android, files_written}` |
+| `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade\|rust`, `--json`, `--verbose` | Scaffold a project: scene JSON, JSON schema, `AGENTS.md`, `mindpalace.toml`, `mp_host.json` and a buildable `android/` Gradle shell (wrapper included); `--json` prints `{ok, path, project, template, android, files_written}` |
 | `mp validate [path]` | `--json`, `--verbose` | Validate a project manifest + main scene (strict `deny_unknown_fields`) and referenced assets; `path` may be a project dir or a scene file; `--verbose` lifts the 32 KB stdout cap |
 | `mp sim [path]` | `--ticks <N=600>`, `--seed <N=42>`, `--input <replay.json>`, `--dump-state <file>`, `--expect <hash>`, `--date <YYYY-MM-DD>`, `--timings`, `--json`, `--verbose` | Run the deterministic 60 Hz simulation; `--expect` exits `3` on hash divergence; `--date` pins the observed UTC date (default `2026-01-01`, while Android and the desktop preview use live UTC); `--timings` adds wall-clock `elapsed_ms` (breaks byte-identical output between runs, so it is off by default); `--verbose` lifts the 32 KB stdout cap |
-| `mp snap` | `--scene <file>` (required), `--tick <N=0>`, `--seed <N=1>`, `--out <png=snap.png>`, `--width`, `--height`, `--verbose`, `--json` | Render one frame offscreen to PNG at the scene canvas size (or explicit size); `--scene <file>` renders that scene directly, while a project directory whose game defines a custom `GamePlugin` is dispatched to the game binary (`mp snap --scene <project>/scenes/main.scene.json` for the packaged player); `--verbose` keeps the full per-widget `ui` diagnostics instead of the summary and lifts the 32 KB stdout cap |
+| `mp snap` | `--scene <file|dir>` (required), `--tick <N=0>`, `--seed <N=1>`, `--out <png=snap.png>`, `--width`, `--height`, `--verbose`, `--json` | Render one frame offscreen to PNG at the scene canvas size (or explicit size); `--scene <file>` walks up to the project `Cargo.toml`, so a scene file under a compiled game is dispatched to the game binary (174 entities for `examples/m2_arcade/scenes/game.scene.json` at tick 600); `--scene <dir>` resolves the project scene first (`main_scene`, then `scene.json`) and does the same; `--verbose` keeps the full per-widget `ui` diagnostics instead of the summary and lifts the 32 KB stdout cap |
 | `mp diff <a> <b>` | `--limit <N=16>`, `--json`, `--verbose` | Compare two snapshot JSON files field by field; exits `3` when they differ, and the `--json` envelope then reports `"ok": false` (`ok` is `total == 0`) |
 | `mp schema digest` | `--json`, `--verbose` | Print a compact, name-sorted component/field digest (sizes and type tokens) of the scene schema; `--verbose` lifts the 32 KB stdout cap |
 | `mp preview [path]` | `--overlays <safe-area,collisions,fps,ui>`, `--phone-frame`, `--shader <file.wgsl>` | Interactive `winit` desktop preview at fixed 60 Hz with live scene/shader hot reload; `F1`–`F4` toggle overlays, `Space` pauses, `Period` steps one tick |
-| `mp bench` | `--quads <N=2000>`, `--frames <N=600>`, `--json` | Measure reusable quad-batch build + headless frame times; `--json` reports `profile` (`debug` / `release`). Timing gates (`1 ms` batch, `16.6 ms` p95 frame) target `--release` builds, so a debug run reports `timing_gate_applies: false` and a note instead of exit `4` |
+| `mp bench` | `--quads <N=2000>`, `--frames <N=600>`, `--json`, `--verbose` | Measure reusable quad-batch build + headless frame times; `--json` reports `profile` (`debug` / `release`). Timing gates (`1 ms` batch, `16.6 ms` p95 frame) target `--release` builds, so a debug run reports `timing_gate_applies: false` and a note instead of exit `4` |
 | `mp doctor` | `--json`, `--verbose` | Check the Rust toolchain and the GPU adapter; `--verbose` lifts the 32 KB stdout cap |
 | `mp bake font <ttf\|otf>` | `--out <prefix>`, `--size <px=48>`, `--px-range <px=4>`, `--charset <ascii\|literal>` | Bake a font to `.msdf.rgba` + `.msdf.json` (+ host-only `.msdf.png`) |
 | `mp bake atlas <png>` | `--out <prefix>`, `--frames <map.json>` | Bake a PNG atlas to raw `.rgba` + `.atlas.json` |
@@ -77,11 +77,14 @@ is capped at 50 with `"truncated": true` when capped.
 Agent reports stay small by default. `mp snap --json` summarises its `ui` block
 (`widget_count`, `problem_count`, the first few problems and warnings) unless
 `--verbose` is passed, and the 32 KB stdout budget only lifts in verbose mode.
-That flag exists on every budgeted command: `mp snap`, `mp validate`, `mp sim`,
-`mp diff`, `mp doctor` and `mp schema digest`. When a payload is over the cap,
-the `payload_truncated` envelope names the escape hatch.
+That flag exists on every budgeted command: `mp new`, `mp snap`, `mp validate`,
+`mp sim`, `mp diff`, `mp bench`, `mp doctor` and `mp schema digest`. When a
+payload is over the cap, the `payload_truncated` envelope names the escape
+hatch.
 The budget is measured on the pretty-printed bytes `mp` prints. An over-cap
-payload keeps every scalar and as many containers as fit, then adds
+payload keeps or drops each top-level container whole (measured, never
+estimated) before it caps scalars, so a kept array is never half-written; it
+then adds
 `"payload_truncated": true`, `"omitted_bytes"` and a `hint`; an oversized
 scalar string is shortened until it fits. Re-run with `--verbose` for the whole
 payload. `mp snap` writes `--out` even when the frame is blank, then exits `1`.
@@ -112,6 +115,9 @@ renders the styled-UI layers into the PNG and includes a compact `ui` block:
   widgets but no font is available, and `widget cap (64) exceeded: N widget(s)
   dropped` when the authored tree declares more than `MAX_WIDGETS = 64`
   widgets (the fixed table drops the extras instead of allocating).
+- `ui.widget_count`, `ui.problem_count` and `ui.unmeasured_labels` are numbers
+  an agent can branch on: `unmeasured_labels` counts labelled widgets with no
+  font, so a non-zero value means `problem_count` is a lower bound.
 
 
 Agents can therefore detect clipped labels and off-screen widgets from one
@@ -124,6 +130,9 @@ Example (abridged):
 {
   "ok": true,
   "ui": {
+    "widget_count": 1,
+    "problem_count": 1,
+    "unmeasured_labels": 0,
     "widgets": [
       { "widget": 0, "kind": "button", "rect": [24, 92, 220, 72],
         "truncated": true, "overflowed": true, "out_of_bounds": false }

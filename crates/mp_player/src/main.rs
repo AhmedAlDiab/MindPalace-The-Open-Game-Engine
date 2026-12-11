@@ -108,11 +108,11 @@ fn main() -> ExitCode {
     };
     app.run_ticks(ticks);
     let snapshot = app.snapshot();
-    if let Some(path) = dump {
-        if let Err(error) = std::fs::write(&path, app.canonical_state_string()) {
-            eprintln!("mp_player: could not write {}: {error}", path.display());
-            return ExitCode::from(2);
-        }
+    if let Some(path) = dump
+        && let Err(error) = std::fs::write(&path, app.canonical_state_string())
+    {
+        eprintln!("mp_player: could not write {}: {error}", path.display());
+        return ExitCode::from(2);
     }
     println!(
         "{{\"ok\":true,\"tick\":{},\"seed\":{seed},\"state_hash\":\"{}\"}}",

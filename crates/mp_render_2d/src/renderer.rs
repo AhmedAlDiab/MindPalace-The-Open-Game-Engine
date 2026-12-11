@@ -197,10 +197,11 @@ impl Renderer2D {
         if let Some(rect) = viewport {
             pass.set_viewport(rect.x, rect.y, rect.width, rect.height, 0.0, 1.0);
         }
-        if let Some(rect) = scissor {
-            if rect.width > 0 && rect.height > 0 {
-                pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
-            }
+        if let Some(rect) = scissor
+            && rect.width > 0
+            && rect.height > 0
+        {
+            pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
         }
         pass.set_pipeline(self.pipeline.pipeline());
         pass.set_vertex_buffer(0, self.instance_buffer.slice(..));

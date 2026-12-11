@@ -30,7 +30,7 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 
 | Area | Metric | Verified value |
 |---|---|---|
-| Workspace quality | `cargo test --workspace` (verified 2026-12-11) | **396 passed, 0 failed** (50 binaries) |
+| Workspace quality | `cargo test --workspace` (verified 2026-12-11) | **400 passed, 0 failed** (50 binaries) |
 | Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` | both clean |
 | Workspace quality | zero-allocation suites | **7/7 ok, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_ui`, `m2_arcade`) |
 | `m2_arcade` (2D Star Sweeper) | `arm64-v8a` release APK | **4,484,226 B (4.28 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |

@@ -80,27 +80,27 @@ pub fn initialize(app: &mut GameApp) {
             reserve_text_capacity(app, name, 32);
         }
     }
-    if let Some(player) = player_entity(app) {
-        if app.world().world().get::<&Player>(player).is_err() {
-            let _ = app
-                .world_mut()
-                .world_mut()
-                .insert_one(player, Player::default());
-        }
+    if let Some(player) = player_entity(app)
+        && app.world().world().get::<&Player>(player).is_err()
+    {
+        let _ = app
+            .world_mut()
+            .world_mut()
+            .insert_one(player, Player::default());
     }
-    if let Some(entity) = app.find_named("asteroid").and_then(|id| app.entity(id)) {
-        if app.world().world().get::<&Asteroid>(entity).is_err() {
-            let _ = app.world_mut().world_mut().insert_one(
-                entity,
-                Asteroid {
-                    velocity_x: 0.8,
-                    velocity_y: 3.2,
-                    radius: 58.0,
-                    hp: 3,
-                    active: true,
-                },
-            );
-        }
+    if let Some(entity) = app.find_named("asteroid").and_then(|id| app.entity(id))
+        && app.world().world().get::<&Asteroid>(entity).is_err()
+    {
+        let _ = app.world_mut().world_mut().insert_one(
+            entity,
+            Asteroid {
+                velocity_x: 0.8,
+                velocity_y: 3.2,
+                radius: 58.0,
+                hp: 3,
+                active: true,
+            },
+        );
     }
 
     let (mut bullet_pool, mut bullet_len, mut asteroid_pool, mut asteroid_len, mut pulse_id) = {
@@ -178,13 +178,12 @@ pub fn initialize(app: &mut GameApp) {
             }
         }
         asteroid_len = kept;
-        if let Some(scene_asteroid_id) = app.find_named("asteroid") {
-            if !asteroid_pool[..asteroid_len].contains(&scene_asteroid_id)
-                && asteroid_len < MAX_ASTEROIDS
-            {
-                asteroid_pool[asteroid_len] = scene_asteroid_id;
-                asteroid_len += 1;
-            }
+        if let Some(scene_asteroid_id) = app.find_named("asteroid")
+            && !asteroid_pool[..asteroid_len].contains(&scene_asteroid_id)
+            && asteroid_len < MAX_ASTEROIDS
+        {
+            asteroid_pool[asteroid_len] = scene_asteroid_id;
+            asteroid_len += 1;
         }
         while asteroid_len < MAX_ASTEROIDS {
             let (id, entity) = app.spawn();
@@ -428,14 +427,13 @@ pub fn input_and_restart(app: &mut GameApp) {
             .map(|director| director.game_over)
             .unwrap_or(true);
         if game_over {
-            if event.phase == TouchPhase::Down {
-                if let Ok(mut director) = app
+            if event.phase == TouchPhase::Down
+                && let Ok(mut director) = app
                     .world_mut()
                     .world_mut()
                     .get::<&mut GameDirector>(director_entity)
-                {
-                    director.restart_requested = true;
-                }
+            {
+                director.restart_requested = true;
             }
             continue;
         }
@@ -501,14 +499,13 @@ pub fn input_and_restart(app: &mut GameApp) {
                 }
             }
         }
-        if pulse {
-            if let Ok(mut director) = app
+        if pulse
+            && let Ok(mut director) = app
                 .world_mut()
                 .world_mut()
                 .get::<&mut GameDirector>(director_entity)
-            {
-                director.pulse_requested = true;
-            }
+        {
+            director.pulse_requested = true;
         }
     }
 
@@ -516,15 +513,14 @@ pub fn input_and_restart(app: &mut GameApp) {
         .world_mut()
         .world_mut()
         .get::<&mut Player>(player_entity)
+        && player.tap_pointer.is_some()
     {
-        if player.tap_pointer.is_some() {
-            // Saturate one past the limit so a held pointer stops looking like
-            // a tap without overflowing on a very long press.
-            player.tap_ticks = player
-                .tap_ticks
-                .saturating_add(1)
-                .min(TAP_MAX_TICKS.saturating_add(1));
-        }
+        // Saturate one past the limit so a held pointer stops looking like
+        // a tap without overflowing on a very long press.
+        player.tap_ticks = player
+            .tap_ticks
+            .saturating_add(1)
+            .min(TAP_MAX_TICKS.saturating_add(1));
     }
 
     let should_restart = app
@@ -730,10 +726,9 @@ pub fn move_entities(app: &mut GameApp) {
         if let (Ok(bullet), Ok(mut transform)) = (
             world.get::<&Bullet>(entity),
             world.get::<&mut Transform>(entity),
-        ) {
-            if bullet.active {
-                transform.y += bullet.velocity_y;
-            }
+        ) && bullet.active
+        {
+            transform.y += bullet.velocity_y;
         }
     }
 
@@ -762,25 +757,24 @@ pub fn move_entities(app: &mut GameApp) {
         }
     }
 
-    if let Some(id) = pulse_id {
-        if let Some(entity) = app.entity(id) {
-            let world = app.world_mut().world_mut();
-            if let (Ok(pulse), Ok(mut transform), Ok(mut shape)) = (
-                world.get::<&Pulse>(entity),
-                world.get::<&mut Transform>(entity),
-                world.get::<&mut ShapeSdf>(entity),
-            ) {
-                if pulse.active {
-                    let elapsed = PULSE_DURATION_TICKS.saturating_sub(pulse.remaining_ticks);
-                    let t = (elapsed as f32 / PULSE_DURATION_TICKS as f32).clamp(0.0, 1.0);
-                    let scale = PULSE_MIN_SCALE + (1.0 - PULSE_MIN_SCALE) * t;
-                    let fade = (1.0 - t).clamp(0.0, 1.0);
-                    transform.scale_x = scale;
-                    transform.scale_y = scale;
-                    shape.fill[3] = 0.16 * fade;
-                    shape.border[3] = 0.95 * fade;
-                }
-            }
+    if let Some(id) = pulse_id
+        && let Some(entity) = app.entity(id)
+    {
+        let world = app.world_mut().world_mut();
+        if let (Ok(pulse), Ok(mut transform), Ok(mut shape)) = (
+            world.get::<&Pulse>(entity),
+            world.get::<&mut Transform>(entity),
+            world.get::<&mut ShapeSdf>(entity),
+        ) && pulse.active
+        {
+            let elapsed = PULSE_DURATION_TICKS.saturating_sub(pulse.remaining_ticks);
+            let t = (elapsed as f32 / PULSE_DURATION_TICKS as f32).clamp(0.0, 1.0);
+            let scale = PULSE_MIN_SCALE + (1.0 - PULSE_MIN_SCALE) * t;
+            let fade = (1.0 - t).clamp(0.0, 1.0);
+            transform.scale_x = scale;
+            transform.scale_y = scale;
+            shape.fill[3] = 0.16 * fade;
+            shape.border[3] = 0.95 * fade;
         }
     }
 }
@@ -978,14 +972,13 @@ pub fn collide(app: &mut GameApp) {
         &asteroid_pool[..asteroid_len],
     );
 
-    if score_gain > 0 {
-        if let Ok(mut director) = app
+    if score_gain > 0
+        && let Ok(mut director) = app
             .world_mut()
             .world_mut()
             .get::<&mut GameDirector>(director_entity)
-        {
-            director.score = director.score.saturating_add(score_gain);
-        }
+    {
+        director.score = director.score.saturating_add(score_gain);
     }
 
     if asteroid_kills > 0 {

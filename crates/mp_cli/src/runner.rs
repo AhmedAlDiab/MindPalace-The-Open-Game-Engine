@@ -18,50 +18,62 @@ use std::path::{Path, PathBuf};
 /// The check requires `[[bin]]`, so the engine workspace (which lists
 /// `crates/mp_runner` as a member) is never mistaken for a game project.
 pub fn compiled_runner(input: &Path) -> Option<(PathBuf, String)> {
-    let mut directory = if input.is_file() {
+    // Start at the input itself (a directory) or its parent (a scene file),
+    // then walk upward to the **nearest** `Cargo.toml`. A scene file lives
+    // below its project root (`examples/m2_arcade/scenes/game.scene.json`), so
+    // the walk must not stop at `input.parent()` on the first step.
+    let start = if input.is_file() {
         input.parent()?.to_path_buf()
     } else {
         input.to_path_buf()
     };
-    // Walk up from the target. Relative paths are made absolute first so that
-    // popping a relative path never reaches "" (which would read the caller's
-    // `Cargo.toml` by accident). The walk stops at `stop`: once we have read
-    // the target's own `Cargo.toml` without a match we do not go above it,
-    // otherwise a data-only project that lives inside the engine checkout
-    // (e.g. `<engine>/../tmp/game`) would resolve to the engine workspace.
-    if directory.is_relative() {
-        directory = std::env::current_dir().ok()?.join(directory);
-    }
-    let stop = directory.clone();
+    // Relative paths are made absolute first so that popping never reaches ""
+    // (which would read the caller's `Cargo.toml` by accident).
+    let mut directory = if start.is_relative() {
+        std::env::current_dir().ok()?.join(start)
+    } else {
+        start
+    };
     loop {
-        let manifest_path = directory.join("Cargo.toml");
-        if let Ok(text) = std::fs::read_to_string(&manifest_path) {
-            if has_runner_dependency(&text) && text.contains("[[bin]]") {
-                if let Some(package) = first_package_name(&text) {
-                    return Some((directory.clone(), package));
-                }
-            }
-            if text.contains("[workspace]") {
-                for member in workspace_members(&text) {
-                    let manifest = directory.join(&member).join("Cargo.toml");
-                    let Ok(member_text) = std::fs::read_to_string(&manifest) else {
-                        continue;
-                    };
-                    if has_runner_dependency(&member_text) && member_text.contains("[[bin]]") {
-                        if let Some(package) = first_package_name(&member_text) {
-                            return Some((directory.clone(), package));
-                        }
-                    }
-                }
-            }
+        if let Some(found) = runner_in_directory(&directory) {
+            return Some(found);
         }
-        if manifest_path.is_file() || directory == stop {
+        // The nearest manifest is the project boundary: a data-only project
+        // that lives inside the engine checkout must not resolve to a member
+        // of the engine workspace above it.
+        if directory.join("Cargo.toml").is_file() {
             return None;
         }
-        if !directory.pop() || directory.as_os_str().is_empty() {
+        if !directory.pop() {
             return None;
         }
     }
+}
+
+/// Match one package (`[[bin]]` + `mp_runner`) or a workspace member in `directory`.
+fn runner_in_directory(directory: &Path) -> Option<(PathBuf, String)> {
+    let text = std::fs::read_to_string(directory.join("Cargo.toml")).ok()?;
+    if has_runner_dependency(&text)
+        && text.contains("[[bin]]")
+        && let Some(package) = first_package_name(&text)
+    {
+        return Some((directory.to_path_buf(), package));
+    }
+    if text.contains("[workspace]") {
+        for member in workspace_members(&text) {
+            let manifest = directory.join(&member).join("Cargo.toml");
+            let Ok(member_text) = std::fs::read_to_string(&manifest) else {
+                continue;
+            };
+            if has_runner_dependency(&member_text)
+                && member_text.contains("[[bin]]")
+                && let Some(package) = first_package_name(&member_text)
+            {
+                return Some((directory.to_path_buf(), package));
+            }
+        }
+    }
+    None
 }
 
 /// A manifest belongs to a compiled game only when it depends on
@@ -206,6 +218,26 @@ mod runner_tests {
         let nested = dir.join("plain/scenes");
         std::fs::create_dir_all(&nested).unwrap();
         assert!(compiled_runner(&nested).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_scene_file_resolves_to_its_project_binary() {
+        let dir = scratch("scene-file");
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"m2_arcade\"\n\n[[bin]]\nname = \"m2_arcade\"\n\n[dependencies]\nmp_runner = { path = \"x\" }\n",
+        )
+        .unwrap();
+        let scenes = dir.join("scenes");
+        std::fs::create_dir_all(&scenes).unwrap();
+        let scene = scenes.join("game.scene.json");
+        std::fs::write(&scene, "{}").unwrap();
+        assert_eq!(
+            compiled_runner(&scene),
+            Some((dir.clone(), "m2_arcade".to_owned())),
+            "a scene file must walk up to its project root"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

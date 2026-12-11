@@ -206,29 +206,29 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         println!("elapsed     {elapsed_ms:.3} ms");
     }
     // Divergence wins over success output: exit 3 never says `"ok": true`.
-    if let Some(expected) = args.value("--expect") {
-        if !expected.eq_ignore_ascii_case(&snapshot.state_hash) {
-            let message = format!(
-                "state_hash {} does not match expected {expected}",
-                snapshot.state_hash
+    if let Some(expected) = args.value("--expect")
+        && !expected.eq_ignore_ascii_case(&snapshot.state_hash)
+    {
+        let message = format!(
+            "state_hash {} does not match expected {expected}",
+            snapshot.state_hash
+        );
+        if args.flag("--json") {
+            print_json_capped(
+                &json!({
+                    "ok": false,
+                    "exit_code": EXIT_DIVERGENCE,
+                "file": scene_path.display().to_string(),
+                "tick": snapshot.tick,
+                    "expected": expected,
+                    "actual": snapshot.state_hash.clone(),
+                    "state_hash": snapshot.state_hash,
+                    "error": message,
+                }),
+                args.flag("--verbose"),
             );
-            if args.flag("--json") {
-                print_json_capped(
-                    &json!({
-                        "ok": false,
-                        "exit_code": EXIT_DIVERGENCE,
-                    "file": scene_path.display().to_string(),
-                    "tick": snapshot.tick,
-                        "expected": expected,
-                        "actual": snapshot.state_hash.clone(),
-                        "state_hash": snapshot.state_hash,
-                        "error": message,
-                    }),
-                    args.flag("--verbose"),
-                );
-            }
-            return Err(RunnerError::divergence(message));
         }
+        return Err(RunnerError::divergence(message));
     }
     // `--expect-state` reports only the first differing path, never two dumps.
     if let Some(path) = args.value("--expect-state") {

@@ -229,17 +229,12 @@ impl MixState {
     fn start_due(&mut self) {
         let rendered = self.clock.frames_rendered();
         for slot in &mut self.pending {
-            if let Some(play) = *slot {
-                if rendered >= play.at_frame {
-                    self.mixer.play_on_bus(
-                        play.clip,
-                        play.bus,
-                        play.gain,
-                        play.pitch,
-                        play.looping,
-                    );
-                    *slot = None;
-                }
+            if let Some(play) = *slot
+                && rendered >= play.at_frame
+            {
+                self.mixer
+                    .play_on_bus(play.clip, play.bus, play.gain, play.pitch, play.looping);
+                *slot = None;
             }
         }
     }

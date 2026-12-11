@@ -29,7 +29,7 @@ On a Linux host, install `libasound2-dev` and `pkg-config` first: `alsa-sys`
 ## First checks
 
 ```powershell
-cargo test --workspace                                        # 396 passed, 0 failed (50 binaries)
+cargo test --workspace                                        # 400 passed, 0 failed (50 binaries)
 cargo run -p mp_cli -- doctor                                 # toolchain + GPU adapter
 cargo run -p mp_cli -- doctor --json                          # machine-readable
 

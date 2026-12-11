@@ -278,6 +278,44 @@ fn validate_json_verbose_parses_cleanly() {
 }
 
 #[test]
+fn new_json_verbose_parses_cleanly() {
+    let dir = fixture_dir("new-verbose");
+    let project = dir.join("game");
+    let output = run(&["new", project.to_str().unwrap(), "--json", "--verbose"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value = stdout_json(&output);
+    assert_eq!(value["ok"], true);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bench_json_verbose_parses_cleanly() {
+    let output = run(&[
+        "bench",
+        "--quads",
+        "16",
+        "--frames",
+        "2",
+        "--json",
+        "--verbose",
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value = stdout_json(&output);
+    assert_eq!(value["ok"], true);
+    assert!(value["profile"].is_string());
+}
+
+#[test]
 fn diff_json_reports_ok_false_on_exit_3() {
     let dir = fixture_dir("diff-divergent");
     let left = dir.join("left.json");

@@ -106,6 +106,33 @@ fn a_labelled_screen_without_a_font_warns() {
         "warnings: {:?}",
         diag.warnings
     );
+    let summary = diag.summary();
+    assert_eq!(summary.unmeasured_labels, 1);
+    assert!(
+        serde_json::to_value(&summary)
+            .unwrap()
+            .get("unmeasured_labels")
+            .is_some(),
+        "the count must be a number agents can branch on"
+    );
+}
+
+#[test]
+fn a_measured_screen_reports_no_unmeasured_labels() {
+    let doc: UiDoc = serde_json::from_str(
+        r#"{"root":{"type":"stack","children":[
+            {"type":"button","label":"Play","width":100,"height":48}]}}"#,
+    )
+    .unwrap();
+    let mut tree = UiTree::from_doc(&doc);
+    tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
+    let meta = test_font();
+    let font = FontRef {
+        meta: &meta,
+        slot: 1,
+    };
+    let summary = diagnose_ui(&tree, &UiTheme::DARK, Some(font), [200.0, 200.0]).summary();
+    assert_eq!(summary.unmeasured_labels, 0);
 }
 
 #[test]
