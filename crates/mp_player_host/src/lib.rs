@@ -20,7 +20,9 @@ use std::path::Path;
 
 use mp_platform::AssetSource;
 use mp_runtime::GameApp;
-use mp_schema::validate_scene;
+use mp_schema::{
+    Canvas, Components, EntityDef, Scene, ShapeKind, ShapeSdf, Transform, validate_scene,
+};
 use serde::Deserialize;
 
 /// Host descriptor file read from the project root (and packaged in the APK).
@@ -83,6 +85,53 @@ pub fn build_app(
         .map_err(|error| format!("could not build {scene_path}: {error}"))
 }
 
+/// Last-resort scene drawn when the packaged project cannot be loaded.
+///
+/// One dark-red square on the default canvas: no atlas, font or audio
+/// references, so nothing in it can fail to resolve. A shipped player must
+/// never abort because the APK carries a bad scene (`panic = "abort"` turns any
+/// panic into a silent process death), so the Android host paints this instead.
+pub fn fallback_scene() -> Scene {
+    Scene {
+        version: mp_schema::SCENE_VERSION,
+        name: "fallback".to_owned(),
+        demo_motion: false,
+        canvas: Canvas {
+            width: 320,
+            height: 240,
+            background: [0.08, 0.02, 0.03, 1.0],
+        },
+        root_entities: vec![EntityDef {
+            id: None,
+            name: Some("fallback".to_owned()),
+            components: Components {
+                transform: Some(Transform {
+                    x: 160.0,
+                    y: 120.0,
+                    ..Transform::default()
+                }),
+                shape_sdf: Some(ShapeSdf {
+                    shape: ShapeKind::RoundedRect,
+                    size: [120.0, 120.0],
+                    corner_radius: 0.0,
+                    fill: [0.55, 0.08, 0.12, 1.0],
+                    border: [0.55, 0.08, 0.12, 1.0],
+                    border_width: 0.0,
+                    shadow_feather: 0.0,
+                    shadow_offset: [0.0, 0.0],
+                    shadow_strength: 0.0,
+                }),
+                ..Components::default()
+            },
+        }],
+        ui: None,
+        tweens: Vec::new(),
+        transitions: Vec::new(),
+        particle_emitters: Vec::new(),
+        flipbooks: Vec::new(),
+    }
+}
+
 #[cfg(target_os = "android")]
 mod android_host;
 #[cfg(target_os = "android")]
@@ -116,5 +165,17 @@ mod tests {
         let parsed = HostSettings::from_json(r#"{"seed":3}"#).unwrap();
         assert_eq!(parsed.scene, DEFAULT_SCENE);
         assert_eq!(parsed.seed, 3);
+    }
+
+    #[test]
+    fn fallback_scene_is_valid_and_builds_without_assets() {
+        let scene = fallback_scene();
+        let report = validate_scene("fallback", &serde_json::to_string(&scene).unwrap());
+        assert!(
+            report.is_ok(),
+            "the built-in fallback must always validate: {report:?}"
+        );
+        let app = GameApp::from_scene(scene, DEFAULT_SEED).expect("fallback scene builds");
+        assert_eq!(app.world().len(), 1);
     }
 }

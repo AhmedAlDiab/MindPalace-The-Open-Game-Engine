@@ -181,9 +181,12 @@ impl MpWorld {
     }
 
     /// Move the automatic allocator past `id` (used after loading a scene).
+    ///
+    /// Saturates at `u64::MAX`: `id.raw() + 1` would wrap to `0` and hand the
+    /// reserved id back out on the next [`spawn`](Self::spawn).
     pub fn reserve_through(&mut self, id: StableId) {
         if id.raw() >= self.next_id {
-            self.next_id = id.raw() + 1;
+            self.next_id = id.raw().saturating_add(1);
         }
     }
 }

@@ -17,6 +17,9 @@ use crate::CliError;
 pub const ANDROID_FILES: &[(&str, &str)] = &[
     ("settings.gradle.kts", "settings.gradle.kts"),
     ("build.gradle.kts", "build.gradle.kts"),
+    // `android.useAndroidX=true` (and the JVM heap) live here; a scaffold
+    // without it cannot configure an AndroidX dependency.
+    ("gradle.properties", "gradle.properties"),
     ("app/build.gradle.kts", "app/build.gradle.kts"),
     ("app/proguard-rules.pro", "app/proguard-rules.pro"),
     (
@@ -100,6 +103,9 @@ fn settings() -> &'static str {
 }
 fn root_build() -> &'static str {
     include_str!("../templates/android/build.gradle.kts")
+}
+fn gradle_properties() -> &'static str {
+    include_str!("../templates/android/gradle.properties")
 }
 fn app_build() -> &'static str {
     include_str!("../templates/android/app/build.gradle.kts")
@@ -192,6 +198,7 @@ fn template_for(relative: &str) -> &'static str {
     match relative {
         "settings.gradle.kts" => settings(),
         "build.gradle.kts" => root_build(),
+        "gradle.properties" => gradle_properties(),
         "app/build.gradle.kts" => app_build(),
         "app/proguard-rules.pro" => proguard(),
         "app/src/main/AndroidManifest.xml" => manifest(),

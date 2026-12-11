@@ -47,7 +47,7 @@ impl CollisionWorld {
         let span_y = (cy1 as i64 - cy0 as i64 + 1).max(1) as u64;
         let cells = span_x * span_y;
         if cells > u64::from(MAX_CELLS_PER_COLLIDER)
-            || cells > (MAX_CELL_ENTRIES - self.nodes_used) as u64
+            || cells > MAX_CELL_ENTRIES.saturating_sub(self.nodes_used) as u64
         {
             return self.push_overflow(index);
         }

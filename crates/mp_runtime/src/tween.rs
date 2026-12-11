@@ -6,7 +6,7 @@
 
 use mp_core::Easing;
 use mp_ecs::MpWorld;
-use mp_schema::Transform;
+use mp_schema::{NineSlice, ShapeSdf, SpriteRenderer, Transform};
 
 use crate::StableId;
 
@@ -163,7 +163,13 @@ impl TweenPool {
                 };
                 written += 1;
             }
-            apply_transform(slot, world);
+            match slot.property {
+                // Colour and alpha drive components, not the transform; keeping
+                // the two paths in separate calls means neither holds a world
+                // borrow while the other mutates the same entity.
+                TweenProperty::Color | TweenProperty::Alpha => apply_visual(slot, world),
+                _ => apply_transform(slot, world),
+            }
             slot.dirty = false;
         }
         written
@@ -188,6 +194,33 @@ fn apply_transform(slot: &TweenSlot, world: &mut MpWorld) {
         }
         TweenProperty::Rotation => transform.rot = slot.value[0],
         TweenProperty::Color | TweenProperty::Alpha => {}
+    }
+}
+
+/// Write a colour/alpha tween into every visual component on the entity.
+///
+/// `Color` replaces RGBA with the tween's four channels; `Alpha` drives only
+/// the alpha channel from `value[0]` (the scalar slot, like `Rotation`), so a
+/// fade never clobbers an authored tint. `ShapeSdf` updates both its fill and
+/// its border, because a border-only shape draws through `border`.
+fn apply_visual(slot: &TweenSlot, world: &mut MpWorld) {
+    let Some(entity) = world.entity(slot.id) else {
+        return;
+    };
+    let world = world.world_mut();
+    let write = |color: &mut [f32; 4]| match slot.property {
+        TweenProperty::Alpha => color[3] = slot.value[0].clamp(0.0, 1.0),
+        _ => *color = slot.value,
+    };
+    if let Ok(mut shape) = world.get::<&mut ShapeSdf>(entity) {
+        write(&mut shape.fill);
+        write(&mut shape.border);
+    }
+    if let Ok(mut sprite) = world.get::<&mut SpriteRenderer>(entity) {
+        write(&mut sprite.color);
+    }
+    if let Ok(mut nine) = world.get::<&mut NineSlice>(entity) {
+        write(&mut nine.color);
     }
 }
 
@@ -278,5 +311,147 @@ mod tests {
         assert_eq!(pool.apply_into(&mut world, &mut out), 1);
         let transform = world.world_mut().get::<&Transform>(entity).unwrap();
         assert_eq!((transform.x, transform.y), (50.0, 50.0));
+    }
+
+    fn visual_world() -> (MpWorld, mp_ecs::Entity, StableId) {
+        let mut world = MpWorld::new();
+        let id = StableId(9);
+        let entity = world.spawn_with_id(id).unwrap();
+        world
+            .world_mut()
+            .insert_one(entity, Transform::default())
+            .unwrap();
+        world
+            .world_mut()
+            .insert_one(
+                entity,
+                ShapeSdf {
+                    shape: mp_schema::ShapeKind::RoundedRect,
+                    size: [32.0, 32.0],
+                    corner_radius: 0.0,
+                    fill: [1.0, 1.0, 1.0, 1.0],
+                    border: [1.0, 0.0, 0.0, 1.0],
+                    border_width: 2.0,
+                    shadow_feather: 0.0,
+                    shadow_offset: [0.0, 0.0],
+                    shadow_strength: 0.0,
+                },
+            )
+            .unwrap();
+        world
+            .world_mut()
+            .insert_one(
+                entity,
+                SpriteRenderer {
+                    atlas: "a.atlas.json".into(),
+                    frame: "f".into(),
+                    color: [1.0, 1.0, 1.0, 1.0],
+                    z_layer: 0.0,
+                },
+            )
+            .unwrap();
+        world
+            .world_mut()
+            .insert_one(
+                entity,
+                NineSlice {
+                    atlas: "a.atlas.json".into(),
+                    frame: "f".into(),
+                    border: [2.0; 4],
+                    color: [1.0, 1.0, 1.0, 1.0],
+                    z_layer: 0.0,
+                },
+            )
+            .unwrap();
+        (world, entity, id)
+    }
+
+    fn empty_writes() -> [TweenWrite; MAX_TWEENS] {
+        [TweenWrite {
+            id: StableId(0),
+            property: TweenProperty::Color,
+            value: [0.0; 4],
+        }; MAX_TWEENS]
+    }
+
+    fn assert_color(actual: [f32; 4], expected: [f32; 4]) {
+        for axis in 0..4 {
+            assert!(
+                (actual[axis] - expected[axis]).abs() < 1e-5,
+                "channel {axis}: {actual:?} != {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn color_tween_writes_shape_sprite_and_nine_slice() {
+        let (mut world, _entity, id) = visual_world();
+        let mut pool = TweenPool::new();
+        pool.tween(
+            id,
+            TweenProperty::Color,
+            [1.0; 4],
+            [0.2, 0.4, 0.6, 0.8],
+            1.0,
+            Easing::Linear,
+        )
+        .unwrap();
+        pool.update(1.0);
+        let mut out = empty_writes();
+        assert_eq!(pool.apply_into(&mut world, &mut out), 1);
+
+        let entity_ref = world.entity(id).unwrap();
+        let shape = world.world().get::<&ShapeSdf>(entity_ref).unwrap();
+        assert_color(shape.fill, [0.2, 0.4, 0.6, 0.8]);
+        assert_color(shape.border, [0.2, 0.4, 0.6, 0.8]);
+        assert_color(
+            world
+                .world()
+                .get::<&SpriteRenderer>(entity_ref)
+                .unwrap()
+                .color,
+            [0.2, 0.4, 0.6, 0.8],
+        );
+        assert_color(
+            world.world().get::<&NineSlice>(entity_ref).unwrap().color,
+            [0.2, 0.4, 0.6, 0.8],
+        );
+        // The transform is untouched by a colour tween.
+        assert_eq!(world.world().get::<&Transform>(entity_ref).unwrap().x, 0.0);
+    }
+
+    #[test]
+    fn alpha_tween_only_changes_the_alpha_channel() {
+        let (mut world, _entity, id) = visual_world();
+        let mut pool = TweenPool::new();
+        pool.tween(
+            id,
+            TweenProperty::Alpha,
+            [1.0, 0.0, 0.0, 0.0],
+            [0.25, 0.0, 0.0, 0.0],
+            1.0,
+            Easing::Linear,
+        )
+        .unwrap();
+        pool.update(1.0);
+        let mut out = empty_writes();
+        pool.apply_into(&mut world, &mut out);
+
+        let entity_ref = world.entity(id).unwrap();
+        let shape = world.world().get::<&ShapeSdf>(entity_ref).unwrap();
+        assert_color(shape.fill, [1.0, 1.0, 1.0, 0.25]);
+        assert_color(shape.border, [1.0, 0.0, 0.0, 0.25]);
+        assert_color(
+            world
+                .world()
+                .get::<&SpriteRenderer>(entity_ref)
+                .unwrap()
+                .color,
+            [1.0, 1.0, 1.0, 0.25],
+        );
+        assert_color(
+            world.world().get::<&NineSlice>(entity_ref).unwrap().color,
+            [1.0, 1.0, 1.0, 0.25],
+        );
     }
 }

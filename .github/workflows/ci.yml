@@ -23,9 +23,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Linux audio dependencies
+      # `libasound2-dev`/`pkg-config` build `cpal` (alsa-sys); `mesa-vulkan-drivers`
+      # provides the Lavapipe software Vulkan ICD so the headless `mp bench` and
+      # `mp snap` contract tests find an adapter on a GPU-less runner instead of
+      # exiting 4 with an adapter-request error.
+      - name: Install Linux audio and software-Vulkan dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config mesa-vulkan-drivers
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -40,18 +46,34 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --message-format=short -- -D warnings
 
+      - name: Report the software Vulkan ICD
+        if: runner.os == 'Linux'
+        run: ls /usr/share/vulkan/icd.d/ && cat /usr/share/vulkan/icd.d/lvp_icd.*.json
+
       - name: Test
         run: cargo test --workspace
 
+      # Exit 4 is shared by the toolchain, Gradle, alignment, size and signing
+      # gates, so this step pins the *signing* gate: a runner that exports
+      # `MP_KEYSTORE_*` (or keeps a keystore.properties) would make the gate
+      # pass and fail later for a different reason.
       - name: Release signing fails closed without a keystore
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item Env:\MP_KEYSTORE_PATH, Env:\MP_KEYSTORE_PASSWORD, Env:\MP_KEY_ALIAS, Env:\MP_KEY_PASSWORD -ErrorAction SilentlyContinue
+          Remove-Item signing.json -ErrorAction SilentlyContinue
           cargo run -q -p mp_cli -- build android --release --apk examples/m2_arcade --json > signing.json
-          if ($LASTEXITCODE -ne 4) { throw "expected exit 4, got $LASTEXITCODE" }
+          $code = $LASTEXITCODE
+          if ($code -ne 4) { Get-Content signing.json -Raw; throw "expected exit 4, got $code" }
           $report = Get-Content signing.json -Raw | ConvertFrom-Json
+          if ($report.exit_code -ne 4) { throw "report exit_code is $($report.exit_code), expected 4" }
           if ($report.error_class -ne "signing") {
-            throw "expected error_class 'signing', got '$($report.error_class)'"
+            throw "expected error_class 'signing', got '$($report.error_class)': $($report.error)"
+          }
+          if ($report.release_signing -ne "debug-fallback") {
+            throw "the gate was bypassed: release_signing is '$($report.release_signing)'"
           }
           if ($report.ok -ne $false) { throw "expected ok=false" }
 
@@ -77,16 +99,28 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Linux audio dependencies
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config
 
+      # `clippy` + `rustfmt` here make the README's "clean on MSRV 1.96 and
+      # current stable" claim a CI fact instead of a local anecdote.
       - name: Install MSRV toolchain
         uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
+
+      - name: Format on the MSRV
+        run: cargo fmt --all -- --check
 
       # The `rust-version = "1.96"` claim is only real if CI compiles with it.
       - name: Check every target on the MSRV
         run: cargo check --workspace --all-targets
+
+      - name: Clippy on the MSRV
+        run: cargo clippy --workspace --all-targets --message-format=short -- -D warnings
 
   determinism:
     name: locked determinism hashes (${{ matrix.os }})
@@ -100,7 +134,9 @@ jobs:
 
       - name: Install Linux audio dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable

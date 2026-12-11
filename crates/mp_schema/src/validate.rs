@@ -139,6 +139,17 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
     let mut seen_ids = std::collections::BTreeSet::new();
     for (index, entity) in scene.root_entities.iter().enumerate() {
         let base = format!("$.root_entities[{index}]");
+        if entity.id == Some(u64::MAX) {
+            report.error(
+                file,
+                format!("{base}.id"),
+                "ID_RESERVED",
+                format!(
+                    "entity id {} is reserved by the automatic id allocator",
+                    u64::MAX
+                ),
+            );
+        }
         if let Some(id) = entity.id
             && !seen_ids.insert(id)
         {
@@ -222,13 +233,14 @@ fn validate_collider(file: &str, base: &str, collider: &Collider2d, report: &mut
         check_finite(file, &format!("{base}.{field}"), value, report);
     }
     let (path, extents) = match &collider.shape {
-        ColliderShape2d::Aabb { half_extents } => ("half_extents", *half_extents),
+        ColliderShape2d::Aabb { half_extents } => ("shape.Aabb.half_extents", *half_extents),
         ColliderShape2d::Circle { radius } => {
-            check_finite(file, &format!("{base}.radius"), *radius, report);
+            let radius_path = format!("{base}.shape.Circle.radius");
+            check_finite(file, &radius_path, *radius, report);
             if radius.is_finite() && *radius <= 0.0 {
                 report.error(
                     file,
-                    format!("{base}.radius"),
+                    radius_path,
                     "NON_POSITIVE_RADIUS",
                     "collider radius must be greater than zero",
                 );
@@ -385,6 +397,33 @@ fn validate_shape(file: &str, base: &str, shape: &ShapeSdf, report: &mut Validat
 
     check_color(file, &format!("{base}.fill"), &shape.fill, report);
     check_color(file, &format!("{base}.border"), &shape.border, report);
+
+    if !(shape.shadow_feather.is_finite() && (0.0..=256.0).contains(&shape.shadow_feather)) {
+        report.error(
+            file,
+            format!("{base}.shadow_feather"),
+            "INVALID_SHADOW",
+            "shadow_feather must be finite and in 0..=256",
+        );
+    }
+    if !(shape.shadow_strength.is_finite() && (0.0..=1.0).contains(&shape.shadow_strength)) {
+        report.error(
+            file,
+            format!("{base}.shadow_strength"),
+            "INVALID_SHADOW",
+            "shadow_strength must be finite and in 0..=1",
+        );
+    }
+    for (axis, offset) in shape.shadow_offset.iter().enumerate() {
+        if !(offset.is_finite() && offset.abs() <= 4096.0) {
+            report.error(
+                file,
+                format!("{base}.shadow_offset[{axis}]"),
+                "INVALID_SHADOW",
+                "shadow_offset must be finite and within +/-4096",
+            );
+        }
+    }
 }
 
 fn validate_sprite(file: &str, base: &str, sprite: &SpriteRenderer, report: &mut ValidationReport) {
@@ -595,6 +634,97 @@ mod tests {
                 .errors
                 .iter()
                 .any(|error| error.code == "DUPLICATE_ID")
+        );
+    }
+
+    #[test]
+    fn u64_max_id_is_reserved() {
+        let json = format!(
+            r#"{{
+                "version": 1,
+                "name": "demo",
+                "canvas": {{ "width": 10, "height": 10 }},
+                "root_entities": [ {{ "id": {} }} ]
+            }}"#,
+            u64::MAX
+        );
+        let report = validate_scene("scene.json", &json).unwrap_err();
+        assert!(
+            report.errors.iter().any(|error| {
+                error.code == "ID_RESERVED" && error.path.ends_with("root_entities[0].id")
+            }),
+            "{:?}",
+            report.errors
+        );
+    }
+
+    #[test]
+    fn shadow_fields_are_range_checked() {
+        for shape in [
+            r#"{ "shape": "circle", "size": [100.0, 100.0], "shadow_feather": 300.0 }"#,
+            r#"{ "shape": "circle", "size": [100.0, 100.0], "shadow_strength": 2.0 }"#,
+            r#"{ "shape": "circle", "size": [100.0, 100.0], "shadow_offset": [5000.0, 0.0] }"#,
+        ] {
+            let report = validate_scene("scene.json", &base_scene(shape)).unwrap_err();
+            assert!(
+                report
+                    .errors
+                    .iter()
+                    .any(|error| error.code == "INVALID_SHADOW"),
+                "{shape}: {:?}",
+                report.errors
+            );
+        }
+        let ok = base_scene(
+            r#"{ "shape": "circle", "size": [100.0, 100.0], "shadow_feather": 12.0, "shadow_strength": 0.5, "shadow_offset": [4.0, -4.0] }"#,
+        );
+        assert!(validate_scene("scene.json", &ok).is_ok());
+    }
+
+    #[test]
+    fn collider_errors_name_the_enum_shape_path() {
+        let circle = r#"{
+            "version": 1,
+            "name": "demo",
+            "canvas": { "width": 10, "height": 10 },
+            "root_entities": [ {
+                "components": {
+                    "Collider2d": { "shape": { "Circle": { "radius": 0.0 } } }
+                }
+            } ]
+        }"#;
+        let report = validate_scene("scene.json", circle).unwrap_err();
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|error| error.code == "NON_POSITIVE_RADIUS"
+                    && error.path
+                        == "$.root_entities[0].components.Collider2d.shape.Circle.radius"),
+            "{:?}",
+            report.errors
+        );
+
+        let aabb = r#"{
+            "version": 1,
+            "name": "demo",
+            "canvas": { "width": 10, "height": 10 },
+            "root_entities": [ {
+                "components": {
+                    "Collider2d": { "shape": { "Aabb": { "half_extents": [4.0, 0.0] } } }
+                }
+            } ]
+        }"#;
+        let report = validate_scene("scene.json", aabb).unwrap_err();
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|error| error.code == "NON_POSITIVE_EXTENT"
+                    && error.path
+                        == "$.root_entities[0].components.Collider2d.shape.Aabb.half_extents.1"),
+            "{:?}",
+            report.errors
         );
     }
 }

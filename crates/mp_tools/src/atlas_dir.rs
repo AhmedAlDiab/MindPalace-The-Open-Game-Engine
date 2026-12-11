@@ -117,8 +117,12 @@ pub fn bake_atlas_directory(
             for dx in 0..span_w {
                 let sx = (i64::from(dx) - i64::from(options.extrude))
                     .clamp(0, i64::from(sprite.w) - 1) as u32;
-                let dest = (((origin_y + dy) * atlas_w + origin_x + dx) * 4) as usize;
-                let src = ((sy * sprite.w + sx) * 4) as usize;
+                // Pixel indices are computed in `usize`: a 4096x4096 atlas is
+                // 67,108,864 bytes and larger sheets overflow `u32` arithmetic
+                // before they overflow the allocation.
+                let dest =
+                    ((origin_y + dy) as usize * atlas_w as usize + (origin_x + dx) as usize) * 4;
+                let src = (sy as usize * sprite.w as usize + sx as usize) * 4;
                 rgba[dest..dest + 4].copy_from_slice(&sprite.pixels[src..src + 4]);
             }
         }

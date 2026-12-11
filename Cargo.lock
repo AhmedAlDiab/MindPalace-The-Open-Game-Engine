@@ -1550,6 +1550,7 @@ dependencies = [
 name = "mp_runtime"
 version = "0.1.0"
 dependencies = [
+ "log",
  "mp_audio",
  "mp_core",
  "mp_ecs",

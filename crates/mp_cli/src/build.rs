@@ -328,7 +328,8 @@ pub fn cmd_build_android(
         if sixteen_kb["passed"].as_bool() != Some(true) {
             let message =
                 "16 KB page-size verification failed: a packaged .so has a LOAD segment not \
-                 aligned to 0x4000, or an APK failed `zipalign -c -P 16 4`"
+                 aligned to a power-of-two multiple of 0x4000, or an APK failed \
+                 `zipalign -c -P 16 4`"
                     .to_owned();
             if json_output {
                 eprintln!("mp: {message}");
@@ -760,9 +761,9 @@ fn artifacts_json(artifacts: &[Artifact]) -> Value {
 }
 
 /// 16 KB verification on release builds: every packaged `.so` must have all
-/// LOAD segments at `Align 0x4000`, and every APK must pass
-/// `zipalign -c -P 16 4`. Release APK builds fail closed when `zipalign` is
-/// missing instead of skipping the check.
+/// LOAD segments aligned to a power-of-two multiple of `0x4000`, and every APK
+/// must pass `zipalign -c -P 16 4`. Release APK builds fail closed when
+/// `zipalign` is missing instead of skipping the check.
 fn verify_16kb(
     android_dir: &Path,
     package: &str,

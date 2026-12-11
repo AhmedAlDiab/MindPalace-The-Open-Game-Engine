@@ -384,6 +384,10 @@ impl AudioHandle {
         // A reopened stream can come back at a different rate and buffer depth.
         let (rate, latency) = self.backend.stream_timing();
         if rate > 0 {
+            // Keep the public accessor in step with the clock: callers size
+            // buffers from `sample_rate()`, and a stale value after an Android
+            // disconnect reopens at 48 kHz instead of 44.1 kHz.
+            self.sample_rate = rate;
             self.clock.set_sample_rate(rate);
         }
         self.clock.set_latency_frames(latency);
