@@ -85,8 +85,9 @@ fn runner_in_directory(directory: &Path) -> Option<(PathBuf, String)> {
     None
 }
 
-/// True for the MindPalace engine checkout root, recognised by the player
-/// host crate that only the engine workspace contains.
+/// True for the MindPalace engine checkout root, recognised by
+/// `crates/mp_player/Cargo.toml`, a crate that only the engine workspace
+/// contains. Such a root never answers a scene with its own members.
 fn is_engine_checkout(directory: &Path) -> bool {
     directory
         .join("crates")
@@ -135,6 +136,8 @@ fn first_package_name(manifest: &str) -> Option<String> {
 }
 
 /// Parse `members = ["a", "b"]`, including the multi-line form.
+///
+/// Members are matched as literal paths, never as globs.
 fn workspace_members(manifest: &str) -> Vec<String> {
     let mut members = Vec::new();
     let mut in_list = false;
@@ -227,6 +230,40 @@ mod runner_tests {
         assert_eq!(
             compiled_runner(&dir),
             Some((dir.clone(), "game-host".to_owned()))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_scene_in_a_rust_template_workspace_resolves_the_host_package() {
+        // Shape of `mp new --template rust`: the root is a package workspace
+        // and the scene lives in `scenes/` beside `core/` and `host/`.
+        let dir = scratch("workspace-scene");
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"game\"\n\n[workspace]\nmembers = [\"core\", \"host\"]\n\n[lib]\ncrate-type = [\"cdylib\"]\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.join("core")).unwrap();
+        std::fs::write(
+            dir.join("core/Cargo.toml"),
+            "[package]\nname = \"game-core\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.join("host")).unwrap();
+        std::fs::write(
+            dir.join("host/Cargo.toml"),
+            "[package]\nname = \"game-host\"\n\n[[bin]]\nname = \"game\"\n\n[dependencies]\nmp_runner = { path = \"x\" }\n",
+        )
+        .unwrap();
+        let scenes = dir.join("scenes");
+        std::fs::create_dir_all(&scenes).unwrap();
+        let scene = scenes.join("x.scene.json");
+        std::fs::write(&scene, "{}").unwrap();
+        assert_eq!(
+            compiled_runner(&scene),
+            Some((dir.clone(), "game-host".to_owned())),
+            "a scene below a rust-template workspace must resolve its host member"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
