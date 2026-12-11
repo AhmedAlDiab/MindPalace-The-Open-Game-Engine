@@ -12,7 +12,11 @@ path = "src/lib.rs"
 
 [dependencies]
 log.workspace = true
-mp_android = { path = "../../crates/mp_android" }
 mp_core = { path = "../../crates/mp_core" }
 mp_platform = { path = "../../crates/mp_platform" }
 mp_render = { path = "../../crates/mp_render" }
+
+# `mp_android` is used only by the `android_main` host entry point, so a host
+# build would report it as an unused dependency.
+[target.'cfg(target_os = "android")'.dependencies]
+mp_android = { path = "../../crates/mp_android" }

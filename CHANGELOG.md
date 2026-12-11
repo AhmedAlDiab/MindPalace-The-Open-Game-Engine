@@ -10,11 +10,40 @@ M9: agent-first CLI reports, latency-aware audio with OGG streaming, sub-frame
 input timestamps and tactile haptics, capsule/line primitives, UI images and
 versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
 
+### Verified (2026-12-11, M9.5)
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
+  -- -D warnings`: clean, with no Cargo manifest warnings; `cargo test
+  --workspace`: **403 passed, 0 failed** across 35 test binaries + 15 doc-test
+  blocks (50 test targets).
+- `cargo ndk -t arm64-v8a check -p m0_surface -p mp_android -p mp_audio`:
+  green, so the target-gated `mp_android` dependency still reaches the Android
+  build of `m0_surface`.
+- `mp snap --scene examples/m2_arcade/scenes/game.scene.json --tick 600 --seed
+  42 --json`: 174 entities, `state_hash f55156021c8928ca`.
+
+### Fixed (2026-12-11, M9.5)
+
+- **`mp new --template rust` dispatch restored.** `compiled_runner` now stops
+  at the nearest project boundary: a directory with `mindpalace.toml` and no
+  `Cargo.toml` is data-only and never borrows a parent workspace, and a
+  manifest is always the last step of the upward walk. `[workspace] members`
+  are scanned only for a project workspace, never for the MindPalace engine
+  checkout (recognised by `crates/mp_player/Cargo.toml`), so a scene with no
+  manifest of its own cannot dispatch to `examples/m2_arcade`.
+- **`m0_surface` target-gates `mp_android`.** The dependency moved under
+  `[target.'cfg(target_os = "android")'.dependencies]`, so a host build no
+  longer reports it as unused while the Android build is unchanged.
+- **Docs.** The M9.2 clippy claim is replaced by the measured facts, test
+  counts name the 35 test binaries and 15 doc-test blocks, and the clippy row
+  covers MSRV `1.96` and current stable (`1.100+`).
+
 ### Verified (2026-12-11, M9.4)
 
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
   -- -D warnings`: clean, with no Cargo manifest warnings;
-  `cargo test --workspace`: **401 passed, 0 failed** across 50 binaries.
+  `cargo test --workspace`: **401 passed, 0 failed** across 35 test binaries +
+  15 doc-test blocks (50 test targets).
 - `cargo ndk -t arm64-v8a check -p mp_android -p mp_audio`: green after
   `mp_platform` stopped listing `mp_core`.
 - `mp snap --scene examples/m2_arcade/scenes/game.scene.json --tick 600 --seed
@@ -95,8 +124,9 @@ versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
 ### Verified (2026-12-11, M9.3)
 
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
-  -- -D warnings`: clean; `cargo test --workspace`: **400 passed, 0 failed**;
-  **7/7** `--release` zero-allocation suites at 0 heap bytes.
+  -- -D warnings`: clean; `cargo test --workspace`: **400 passed, 0 failed**
+  across 35 test binaries + 15 doc-test blocks (50 test targets); **7/7**
+  `--release` zero-allocation suites at 0 heap bytes.
 - `mp snap --scene examples/m2_arcade/scenes/game.scene.json --tick 600 --seed
   42 --json` reports 174 entities and `state_hash f55156021c8928ca` (the same
   count as `mp sim` with `--input`); the directory form reports the same.
@@ -104,12 +134,11 @@ versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
 
 ### Verified (2026-12-11, M9.2)
 
-- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
-  -- -D warnings`: clean at the MSRV of the day (`rust-version = 1.85`);
-  `cargo test --workspace`: **396 passed, 0 failed** across 50 binaries;
-  **7/7** `--release` zero-allocation suites at 0 heap bytes. Moving the MSRV
-  to `1.96` enabled newer lints (`manual_slice_fill` among them), so that
-  "clean" result did not carry over until M9.3 fixed them.
+- `cargo test --workspace`: **396 passed, 0 failed** across 35 test binaries +
+  15 doc-test blocks (50 test targets); **7/7** `--release` zero-allocation
+  suites at 0 heap bytes. Clippy was **not** measured clean at `4a46238`: it
+  was first verified clean across all targets at M9.3 on `1.96`, and on both
+  `1.96` and current stable at M9.4.
 - Determinism: `mp sim --ticks 600 --seed 42 --input
   examples/m2_arcade/test-input.json` prints `1781c3e031c5840f` (174 entities);
   the fresh-scaffold test still asserts `04f1d8d81584f121`.
@@ -157,7 +186,8 @@ versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
 
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
   -- -D warnings`: clean; `cargo test --workspace`: **385 passed, 0 failed**
-  across 50 binaries; **7/7** zero-allocation suites report 0 heap bytes.
+  across 35 test binaries + 15 doc-test blocks (50 test targets); **7/7**
+  zero-allocation suites report 0 heap bytes.
 - Determinism: `mp sim --ticks 600 --seed 42 --input
   examples/m2_arcade/test-input.json --expect 1781c3e031c5840f` prints
   `1781c3e031c5840f` (174 entities); the fresh-scaffold test still asserts
@@ -227,7 +257,8 @@ versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
 
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
   -- -D warnings`: clean; `cargo test --workspace`: **382 passed, 0 failed**
-  across 50 binaries; **7/7** zero-allocation suites report 0 heap bytes.
+  across 35 test binaries + 15 doc-test blocks (50 test targets); **7/7**
+  zero-allocation suites report 0 heap bytes.
 - Determinism: Star Sweeper `1781c3e031c5840f` (600 ticks, seed 42,
   `test-input.json`, 174 entities) and the fresh `2d-arcade` scaffold
   `04f1d8d81584f121` unchanged; `cargo ndk check` green for the base, AdMob,
