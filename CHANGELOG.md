@@ -6,6 +6,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M10.5)
+
+- WAV decoding rejects clips longer than 30 seconds before allocating the
+  resampled samples. Longer music tracks can use Ogg Vorbis streaming.
+- Android and desktop hosts recover a lost GPU device by rebuilding the surface
+  and device-owned renderers. Surface setup falls back to the first supported
+  present mode when FIFO is unavailable, and 2D draws skip missing atlas slots.
+- Single-line MSDF ellipsis works beyond 512 glyphs, nonpositive `min_scale`
+  uses the documented 0.5 floor, and all 64 widget slots can hold scroll containers.
+- Gradle release builds require signing or an explicit local debug-signing
+  opt-in, plus non-sample credentials for enabled SDKs that need them.
+  `mp build android` clears old outputs for the requested variant and reports
+  a missing Gradle shell as `toolchain`. Release DEX keeps Java warnings and errors.
+
+### Verified locally (2026-12-12, M10.5)
+
+- Windows PowerShell 5.1: format and locked workspace clippy passed with
+  no warnings. `cargo test --workspace --locked`: **547 passed, 0 failed**
+  — 441 unit tests in 23 binaries, 106 integration tests in 23 binaries,
+  and 15 doc-test blocks (0 doc tests). Includes `context_budget` and `docs_contract`.
+- All **8/8** locked `--release` allocation suites passed at 0 heap bytes.
+- The locked replay and snapshot state hashes are `ed1947465865795a`,
+  `f55156021c8928ca` and `04f1d8d81584f121`. The GPU loss path compiles for
+  desktop and Android arm64; NDK checks passed for the base crates and each
+  service feature individually.
+- The base `m2_arcade` arm64 release APK measured **4,491,522 B**. It passed
+  the size, ELF alignment, ZIP alignment and no-SDK checks. Disassembly
+  confirmed both `Log.w` and `Log.e` calls in release DEX.
+
 ### Fixed (M10.4)
 
 - **Base APK size gate.** A requested base release APK fails with exit `4`

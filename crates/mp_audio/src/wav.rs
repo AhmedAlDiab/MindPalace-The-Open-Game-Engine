@@ -5,7 +5,7 @@
 //! `AssetSource`, so desktop and Android load identical files with no
 //! host-crate footprint.
 
-use crate::{CHANNELS, Clip, ClipBank, ClipError, ClipId, DEFAULT_SAMPLE_RATE};
+use crate::{CHANNELS, Clip, ClipBank, ClipError, ClipId, DEFAULT_SAMPLE_RATE, MAX_CLIP_FRAMES};
 
 /// Why a WAV file could not be decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,31 +65,34 @@ pub fn decode_wav(bytes: &[u8]) -> Result<Clip, WavError> {
         return Err(WavError::NotRiff);
     }
     let (mut format, mut channels, mut rate, mut bits) = (0u16, 0u16, 0u32, 0u16);
-    let mut data: Option<&[u8]> = None;
+    let mut data = None;
     let mut pos = 12usize;
     while pos + 8 <= bytes.len() {
         let id = &bytes[pos..pos + 4];
         let size = u32le(bytes, pos + 4) as usize;
         let body_start = pos + 8;
-        let body_end = body_start.checked_add(size).ok_or(WavError::Truncated)?;
-        if body_end > bytes.len() {
-            return Err(WavError::Truncated);
-        }
-        let body = &bytes[body_start..body_end];
-        if id == b"fmt " {
-            if body.len() < 16 {
-                return Err(WavError::Truncated);
+        let body = bytes[body_start..].get(..size);
+        if id == b"data" {
+            // Check the declared duration even if only the header is available.
+            data = Some((body, size));
+            if body.is_none() {
+                break;
             }
-            format = u16le(body, 0);
-            channels = u16le(body, 2);
-            rate = u32le(body, 4);
-            bits = u16le(body, 14);
-        } else if id == b"data" {
-            data = Some(body);
+        } else {
+            let body = body.ok_or(WavError::Truncated)?;
+            if id == b"fmt " {
+                if body.len() < 16 {
+                    return Err(WavError::Truncated);
+                }
+                format = u16le(body, 0);
+                channels = u16le(body, 2);
+                rate = u32le(body, 4);
+                bits = u16le(body, 14);
+            }
         }
-        pos = body_end + (size % 2); // chunks are word-aligned
+        pos = body_start + size + (size % 2); // chunks are word-aligned
     }
-    let data = data.ok_or(WavError::Empty)?;
+    let (data, data_len) = data.ok_or(WavError::Empty)?;
     if rate == 0 {
         return Err(WavError::InvalidRate);
     }
@@ -102,10 +105,18 @@ pub fn decode_wav(bytes: &[u8]) -> Result<Clip, WavError> {
         1 | 3 => return Err(WavError::UnsupportedBits(bits)),
         other => return Err(WavError::UnsupportedFormat(other)),
     };
-    let src_frames = data.len() / (frame_bytes * channels as usize);
+    let src_frames = data_len / (frame_bytes * channels as usize);
     if src_frames == 0 {
         return Err(WavError::Empty);
     }
+    // A RIFF chunk length fits in u32, but its resampled frame count need not
+    // fit in usize on a 32-bit host. Check the cap before narrowing or allocating.
+    let out_frames = src_frames as u64 * u64::from(DEFAULT_SAMPLE_RATE) / u64::from(rate);
+    if out_frames > MAX_CLIP_FRAMES as u64 {
+        return Err(WavError::Clip(ClipError::TooLong));
+    }
+    let out_frames = (out_frames as usize).max(1);
+    let data = data.ok_or(WavError::Truncated)?;
     let sample = |frame: usize, channel: usize| -> f32 {
         let at = (frame * channels as usize + channel) * frame_bytes;
         if format == 1 {
@@ -114,10 +125,8 @@ pub fn decode_wav(bytes: &[u8]) -> Result<Clip, WavError> {
             f32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
         }
     };
-    let out_frames =
-        (src_frames as u64 * u64::from(DEFAULT_SAMPLE_RATE) / u64::from(rate)) as usize;
-    let mut samples = Vec::with_capacity(out_frames.max(1) * CHANNELS);
-    for out in 0..out_frames.max(1) {
+    let mut samples = Vec::with_capacity(out_frames * CHANNELS);
+    for out in 0..out_frames {
         let src_pos = out as f64 * rate as f64 / DEFAULT_SAMPLE_RATE as f64;
         let lo = (src_pos as usize).min(src_frames - 1);
         let hi = (lo + 1).min(src_frames - 1);
@@ -143,6 +152,33 @@ impl ClipBank {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local! {
+        static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    struct CountingAllocator;
+
+    // SAFETY: forwards the original pointer and layout contracts to System.
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let _ = ALLOCATIONS.try_with(|count| {
+                if let Some(n) = count.get() {
+                    count.set(Some(n + 1));
+                }
+            });
+            unsafe { System.alloc(layout) }
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: CountingAllocator = CountingAllocator;
 
     fn wav_header(format: u16, channels: u16, rate: u32, bits: u16, data: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
@@ -200,6 +236,19 @@ mod tests {
         let mut truncated = wav_header(1, 1, 48_000, 16, &[0u8; 16]);
         truncated.truncate(20);
         assert!(matches!(decode_wav(&truncated), Err(WavError::Truncated)));
+    }
+
+    #[test]
+    fn rejects_sixty_second_wav_before_allocating() {
+        // Sixty mono PCM16 frames at 1 Hz would expand to 60 s of 48 kHz stereo.
+        let bytes = wav_header(1, 1, 1, 16, &[0; 120]);
+        for input in [&bytes[..44], &bytes] {
+            ALLOCATIONS.set(Some(0));
+            let result = decode_wav(input);
+            let allocations = ALLOCATIONS.replace(None);
+            assert!(matches!(result, Err(WavError::Clip(ClipError::TooLong))));
+            assert_eq!(allocations, Some(0));
+        }
     }
 
     #[test]

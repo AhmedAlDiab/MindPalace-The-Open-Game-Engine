@@ -29,6 +29,10 @@ pub trait Game {
         None
     }
 
+    /// Release device-owned resources before the host replaces a lost GPU.
+    /// Recreate them on the new device the next time `present` is called.
+    fn on_device_lost(&mut self) {}
+
     /// Logical canvas used to scale physical touch coordinates. `None` keeps
     /// platform-specific handling inside the game and preserves M0 behavior.
     fn canvas_size(&self) -> Option<(u32, u32)> {

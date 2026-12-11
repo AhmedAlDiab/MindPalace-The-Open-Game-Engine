@@ -48,10 +48,9 @@ Agent reports are summary-first to save context: `mp snap --json` reports a
 warnings) unless `--verbose` is passed, which also lifts the 32 KB stdout cap;
 `mp diff` reports the first diverging fields (`--limit`); and `mp schema digest`
 prints a few hundred bytes of component/field names instead of the whole JSON
-schema. `--verbose` works on every budgeted command (`new`, `snap`, `validate`,
-`sim`, `diff`, `bench`, `doctor`, `schema digest`), and only that flag lifts the
-cap. When the
-cap does apply, the envelope says `"payload_truncated": true` with
+schema. Use `--verbose` to lift the cap on `mp new`, `mp validate`, `mp sim`,
+`mp snap`, `mp diff`, `mp bench`, `mp doctor`, and `mp schema digest`.
+When the cap does apply, the envelope says `"payload_truncated": true` with
 `"omitted_bytes"` greater than zero; the empty-truncation case is never emitted.
 
 The authored UI is fixed-capacity: a screen may declare at most

@@ -207,10 +207,13 @@ impl Renderer2D {
         pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
 
         for range in ranges {
-            let slot = self
-                .bind_groups
-                .get(range.atlas_id as usize)
-                .unwrap_or(&self.bind_groups[0]);
+            let Some(slot) = self.bind_groups.get(range.atlas_id as usize) else {
+                log::warn!(
+                    "skipping draw: texture slot {} is not registered",
+                    range.atlas_id
+                );
+                continue;
+            };
             pass.set_bind_group(0, slot, &[]);
             pass.draw(0..6, range.start..range.start + range.count);
         }

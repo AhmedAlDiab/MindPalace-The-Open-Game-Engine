@@ -336,6 +336,12 @@ impl Game for AndroidStarSweeper {
         }))
     }
 
+    fn on_device_lost(&mut self) {
+        self.renderer = None;
+        self.textures.clear();
+        self.hud_dirty = true;
+    }
+
     fn canvas_size(&self) -> Option<(u32, u32)> {
         Some(self.app.canvas_size())
     }

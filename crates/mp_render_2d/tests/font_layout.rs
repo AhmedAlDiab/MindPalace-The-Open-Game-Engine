@@ -123,6 +123,34 @@ fn nowrap_overflow_is_flagged() {
 }
 
 #[test]
+fn nowrap_ellipsis_tracks_the_prefix_past_512_glyphs() {
+    let opts = TextLayoutOptions {
+        max_width: Some(200.0),
+        wrap: false,
+        min_scale: 1.0,
+        ..Default::default()
+    };
+    let (out, metrics) = layout(&"A".repeat(600), &opts);
+    assert!(metrics.truncated);
+    assert!(metrics.bounds[2] <= 200.0 + 1e-4, "{:?}", metrics.bounds);
+    assert_eq!(metrics.bounds[0], 0.0);
+    assert_eq!(out.len(), 8, "five letters and three dots");
+}
+
+#[test]
+fn nonpositive_min_scale_uses_the_default_floor() {
+    for min_scale in [0.0, -1.0] {
+        let opts = TextLayoutOptions {
+            max_width: Some(30.0),
+            min_scale,
+            ..Default::default()
+        };
+        let (_, metrics) = layout("AAAA", &opts);
+        assert_eq!(metrics.applied_scale, 0.5);
+    }
+}
+
+#[test]
 fn bounds_cover_single_glyph() {
     let (out, m) = layout("A", &TextLayoutOptions::default());
     assert_eq!(out.len(), 1);

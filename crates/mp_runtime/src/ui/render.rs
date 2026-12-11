@@ -10,7 +10,7 @@ use mp_ui::{UINode, UIRect};
 use super::render_overlays;
 use super::theme::UiTheme;
 use super::tree::UiTree;
-use super::widgets::WidgetKind;
+use super::widgets::{MAX_WIDGETS, WidgetKind};
 
 /// Font metadata + texture slot a text label is drawn with.
 #[derive(Clone, Copy, Debug)]
@@ -39,12 +39,11 @@ impl UiPass {
 }
 
 /// Collect scroll-container widget ids (fixed buffer, no allocation).
-pub fn scroll_widgets(tree: &UiTree, out: &mut [u16; 8]) -> usize {
+pub fn scroll_widgets(tree: &UiTree, out: &mut [u16; MAX_WIDGETS]) -> usize {
     let mut n = 0usize;
     for i in 0..tree.widgets().len() as u16 {
         if let Some(slot) = tree.widgets().slot(i)
             && slot.kind == WidgetKind::ScrollContainer
-            && n < out.len()
         {
             out[n] = i;
             n += 1;

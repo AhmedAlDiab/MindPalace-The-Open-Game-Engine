@@ -254,10 +254,12 @@ fn build_android_missing_shell_failure_is_quiet_json() {
     );
     let value = stdout_json(&output);
     assert_eq!(value["ok"], false);
+    assert_eq!(value["error_class"], "toolchain");
     assert!(
-        value.get("log_path").is_some(),
-        "log_path key present: {value}"
+        value["hint"].as_str().unwrap().contains("restore"),
+        "{value}"
     );
+    assert_eq!(value.get("log_path"), Some(&serde_json::Value::Null));
     assert!(value["error_excerpt"].is_array());
 }
 

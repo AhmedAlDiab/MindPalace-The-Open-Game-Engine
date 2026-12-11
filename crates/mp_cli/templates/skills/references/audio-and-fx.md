@@ -7,19 +7,18 @@ use mp_runtime::prelude::*;
 
 let mut bank = ClipBank::new();
 let hit: ClipId = bank.add_wav(include_bytes!("hit.wav"))?;   // PCM16/float32 → 48 kHz stereo
-let music: ClipId = bank.add_wav(include_bytes!("theme.wav"))?;
 let mut audio = AudioHandle::null(bank.into_shared());        // or AudioHandle::new(..) for a device
 
 audio.play_on_bus(hit, AudioBus::Sfx, 0.9, 1.15, false)?;    // gain, pitch (0.25..=4.0), looping
-audio.play_music(music, 0.7, true)?;                          // routes to AudioBus::Music
 audio.set_bus_gain(AudioBus::Music, 0.4)?;                    // ramped; works while muted (retargets)
 audio.set_bus_muted(AudioBus::Music, true)?;                  // ramps to silence, gain preserved
 audio.set_master_gain(0.8)?;
 audio.set_clip_gain(hit, 0.0)?;                               // click-free fade-out
 ```
 
-Notes: voices interpolate linearly; bus gain/mute ramps over 64 frames.
-`PlayMusic` always lands on `AudioBus::Music`.
+Use `add_wav` for short SFX (≤ 30 s). For longer music, use
+`GameApp::open_music_stream(ogg_bytes)` to stream Ogg Vorbis via `AudioBus::Music`.
+Voices interpolate linearly; bus gain/mute ramps over 64 frames.
 
 ## Tweens (Rust API)
 

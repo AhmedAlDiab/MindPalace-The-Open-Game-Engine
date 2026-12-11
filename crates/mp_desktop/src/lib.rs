@@ -108,7 +108,7 @@ pub fn run(options: PreviewOptions) -> Result<(), DesktopError> {
 struct PreviewState {
     window: Arc<Window>,
     renderer: RenderManager,
-    renderer2d: Renderer2D,
+    graphics: Option<PreviewGraphics>,
     batch: QuadBatch,
     quads: Vec<QuadInstance>,
     app: GameApp,
@@ -121,8 +121,6 @@ struct PreviewState {
     viewport: Option<ViewportRect>,
     clear: Color,
     hot_reload: Option<HotReload>,
-    /// Owning texture handles; slot ids match `GameApp` metadata.
-    textures: BTreeMap<u32, Texture2D>,
     /// Declarative M1 scenes still use `apply_pointer` for drag previews.
     /// Compiled plugins own steering through typed touch events only.
     declarative_pointer: bool,
@@ -139,6 +137,31 @@ struct PreviewState {
     /// Styled authored UI (tree, theme, font, pass batches).
     ui_preview: UiPreview,
     widget_events: WidgetEventSink,
+}
+
+struct PreviewGraphics {
+    renderer2d: Renderer2D,
+    /// Owning texture handles; slot ids match `GameApp` metadata.
+    textures: BTreeMap<u32, Texture2D>,
+}
+
+impl PreviewGraphics {
+    fn new(app: &GameApp, renderer: &RenderManager, shader: Option<&str>) -> Result<Self, String> {
+        let format = renderer
+            .surface_format()
+            .ok_or("surface format unavailable")?;
+        let gpu = renderer.gpu().ok_or("GPU context unavailable")?;
+        let mut renderer2d = Renderer2D::new(&gpu.device, &gpu.queue, format)
+            .map_err(|error| format!("2D pipeline creation failed: {error}"))?;
+        if let Some(source) = shader.filter(|source| *source != DEFAULT_QUAD_SHADER) {
+            renderer2d.set_shader(&gpu.device, source);
+        }
+        let textures = upload_preview_textures(app, &mut renderer2d, gpu, false)?;
+        Ok(Self {
+            renderer2d,
+            textures,
+        })
+    }
 }
 
 struct PreviewApp {
@@ -236,41 +259,15 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
         }
 
         let (canvas_w, canvas_h) = app.canvas_size();
-        let format = match renderer.surface_format() {
-            Some(format) => format,
-            None => {
-                log::error!("surface format unavailable after initialisation");
-                event_loop.exit();
-                return;
-            }
-        };
-        let Some(gpu) = renderer.gpu() else {
-            log::error!("GPU context unavailable after initialisation");
-            event_loop.exit();
-            return;
-        };
-        let mut renderer2d = match Renderer2D::new(&gpu.device, &gpu.queue, format) {
-            Ok(renderer) => renderer,
+        let shader = self.options.shader_path.as_deref().and_then(|path| {
+            load_shader(path)
+                .inspect_err(|error| eprintln!("[hot-reload] shader load failed: {error}"))
+                .ok()
+        });
+        let graphics = match PreviewGraphics::new(&app, &renderer, shader.as_deref()) {
+            Ok(graphics) => graphics,
             Err(error) => {
-                log::error!("2D pipeline creation failed: {error}");
-                event_loop.exit();
-                return;
-            }
-        };
-
-        if let Some(path) = self.options.shader_path.as_deref() {
-            match load_shader(path) {
-                Ok(source) => {
-                    renderer2d.set_shader(&gpu.device, &source);
-                }
-                Err(error) => eprintln!("[hot-reload] shader load failed: {error}"),
-            }
-        }
-
-        let textures = match upload_preview_textures(&app, &mut renderer2d, gpu, false) {
-            Ok(textures) => textures,
-            Err(error) => {
-                log::error!("asset upload failed: {error}");
+                log::error!("preview rendering setup failed: {error}");
                 event_loop.exit();
                 return;
             }
@@ -306,7 +303,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
         self.state = Some(PreviewState {
             window,
             renderer,
-            renderer2d,
+            graphics: Some(graphics),
             batch: QuadBatch::new(),
             quads: Vec::with_capacity(4096),
             app,
@@ -319,7 +316,6 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             viewport,
             clear,
             hot_reload,
-            textures,
             declarative_pointer: self.options.plugin.is_none(),
             overlays: self.options.overlays,
             paused: false,
@@ -470,6 +466,10 @@ impl PreviewApp {
         let Some(state) = self.state.as_mut() else {
             return;
         };
+        if state.renderer.device_lost() {
+            recover_preview_device(state, event_loop);
+            return;
+        }
 
         let now = Instant::now();
         let reload_events = match state.hot_reload.as_mut() {
@@ -542,7 +542,7 @@ impl PreviewApp {
 
         let PreviewState {
             renderer,
-            renderer2d,
+            graphics,
             batch,
             canvas,
             camera,
@@ -551,6 +551,10 @@ impl PreviewApp {
             ui_preview,
             ..
         } = state;
+        let Some(graphics) = graphics.as_mut() else {
+            return;
+        };
+        let renderer2d = &mut graphics.renderer2d;
         let (canvas, camera, viewport) = (*canvas, *camera, *viewport);
         match renderer.render_frame_with(|ctx| {
             renderer2d.render(
@@ -593,6 +597,7 @@ impl PreviewApp {
             | FrameStatus::Skipped
             | FrameStatus::Reconfigured
             | FrameStatus::NoSurface => {}
+            FrameStatus::DeviceLost => recover_preview_device(state, event_loop),
             FrameStatus::Lost => {
                 let size = state.window.inner_size();
                 if let Err(error) =
@@ -608,6 +613,32 @@ impl PreviewApp {
                 log::error!("no GPU device");
                 event_loop.exit();
             }
+        }
+    }
+}
+
+fn recover_preview_device(state: &mut PreviewState, event_loop: &ActiveEventLoop) {
+    // Keep the last successfully loaded shader while dropping all GPU handles.
+    let shader = state
+        .graphics
+        .take()
+        .map(|graphics| graphics.renderer2d.shader_source().to_owned());
+    state.renderer.reset_device();
+    let size = state.window.inner_size();
+    let rebuilt = state
+        .renderer
+        .init_surface(state.window.clone(), size.width, size.height)
+        .map_err(|error| error.to_string())
+        .and_then(|()| PreviewGraphics::new(&state.app, &state.renderer, shader.as_deref()));
+    match rebuilt {
+        Ok(graphics) => {
+            state.graphics = Some(graphics);
+            state.last_frame = Instant::now();
+            state.window.request_redraw();
+        }
+        Err(error) => {
+            log::error!("GPU device recreation failed: {error}");
+            event_loop.exit();
         }
     }
 }
@@ -693,18 +724,22 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
                 state.clear = color_from_linear(state.app.clear_color_linear());
                 state.camera = state.app.camera_view();
                 state.renderer.set_clear_color(state.clear);
-                match state.renderer.gpu() {
-                    Some(gpu) => {
-                        match upload_preview_textures(&state.app, &mut state.renderer2d, gpu, true)
-                        {
+                match (state.renderer.gpu(), state.graphics.as_mut()) {
+                    (Some(gpu), Some(graphics)) => {
+                        match upload_preview_textures(
+                            &state.app,
+                            &mut graphics.renderer2d,
+                            gpu,
+                            true,
+                        ) {
                             Ok(textures) => {
-                                state.renderer2d.truncate_textures(textures.len() + 1);
-                                state.textures = textures;
+                                graphics.renderer2d.truncate_textures(textures.len() + 1);
+                                graphics.textures = textures;
                             }
                             Err(error) => eprintln!("[hot-reload] texture upload failed: {error}"),
                         }
                     }
-                    None => eprintln!("[hot-reload] GPU unavailable for texture upload"),
+                    _ => eprintln!("[hot-reload] GPU unavailable for texture upload"),
                 }
                 state.window.request_redraw();
                 println!("[hot-reload] reloaded {}", path.display());
@@ -712,9 +747,9 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
             Err(error) => eprintln!("[hot-reload] {}: {error}", path.display()),
         },
         ReloadEvent::Shader { path, source } => {
-            let accepted = match state.renderer.gpu() {
-                Some(gpu) => state.renderer2d.set_shader(&gpu.device, &source),
-                None => false,
+            let accepted = match (state.renderer.gpu(), state.graphics.as_mut()) {
+                (Some(gpu), Some(graphics)) => graphics.renderer2d.set_shader(&gpu.device, &source),
+                _ => false,
             };
             if accepted {
                 state.window.request_redraw();
@@ -731,19 +766,19 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
                 eprintln!("[hot-reload] {}: {error}", path.display());
                 return;
             }
-            match state.renderer.gpu() {
-                Some(gpu) => {
-                    match upload_preview_textures(&state.app, &mut state.renderer2d, gpu, true) {
+            match (state.renderer.gpu(), state.graphics.as_mut()) {
+                (Some(gpu), Some(graphics)) => {
+                    match upload_preview_textures(&state.app, &mut graphics.renderer2d, gpu, true) {
                         Ok(textures) => {
-                            state.renderer2d.truncate_textures(textures.len() + 1);
-                            state.textures = textures;
+                            graphics.renderer2d.truncate_textures(textures.len() + 1);
+                            graphics.textures = textures;
                             state.window.request_redraw();
                             println!("[hot-reload] re-uploaded textures after {}", path.display());
                         }
                         Err(error) => eprintln!("[hot-reload] {}: {error}", path.display()),
                     }
                 }
-                None => eprintln!("[hot-reload] GPU unavailable"),
+                _ => eprintln!("[hot-reload] GPU unavailable"),
             }
         }
         ReloadEvent::Error { path, message } => {

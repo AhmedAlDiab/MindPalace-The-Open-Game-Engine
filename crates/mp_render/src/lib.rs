@@ -25,9 +25,12 @@
 //! there is no `SurfaceError` to match any more. `Timeout`/`Occluded` are
 //! expected and mean "skip this frame"; `Outdated` is repaired in place;
 //! `Lost` is reported to the caller, which owns the native window and can
-//! rebuild the surface.
+//! rebuild the surface. `DeviceLost` also requires rebuilding the device and
+//! all resources created on it.
 
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use mp_core::Color;
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
@@ -71,6 +74,8 @@ pub enum FrameStatus {
     Reconfigured,
     /// The native surface is gone. The caller must rebuild it from the window.
     Lost,
+    /// The GPU device is lost. Rebuild it, the surface, and device resources.
+    DeviceLost,
     /// No surface is currently attached (e.g. paused).
     NoSurface,
     /// No device exists yet (no `InitWindow` has succeeded).
@@ -82,6 +87,7 @@ pub struct GpuContext {
     pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    device_lost: Arc<AtomicBool>,
 }
 
 impl GpuContext {
@@ -132,6 +138,14 @@ impl GpuContext {
             ..Default::default()
         }))
         .map_err(|error| RenderError::DeviceRequest(format!("{error:?}")))?;
+        let device_lost = Arc::new(AtomicBool::new(false));
+        let lost = Arc::clone(&device_lost);
+        device.set_device_lost_callback(move |reason, message| {
+            lost.store(true, Ordering::Release);
+            if !matches!(reason, wgpu::DeviceLostReason::Destroyed) {
+                log::error!("GPU device lost ({reason:?}): {message}");
+            }
+        });
 
         let info = adapter.get_info();
         log::info!(
@@ -145,7 +159,12 @@ impl GpuContext {
             adapter,
             device,
             queue,
+            device_lost,
         })
+    }
+
+    fn is_lost(&self) -> bool {
+        self.device_lost.load(Ordering::Acquire)
     }
 }
 
@@ -283,8 +302,24 @@ impl RenderManager {
         }
     }
 
+    /// Whether wgpu reported that the current device is no longer usable.
+    pub fn device_lost(&self) -> bool {
+        self.gpu.as_ref().is_some_and(GpuContext::is_lost)
+    }
+
+    /// Drop the swapchain and device after callers release their GPU resources.
+    /// The next `init_surface` requests a fresh adapter and device.
+    pub fn reset_device(&mut self) {
+        self.surface = None;
+        self.gpu = None;
+        self.pipelines.clear();
+    }
+
     /// Re-query capabilities and reconfigure the existing surface.
     pub fn reconfigure(&mut self) {
+        if self.device_lost() {
+            return;
+        }
         let Some(surface_state) = self.surface.as_mut() else {
             return;
         };
@@ -306,6 +341,9 @@ impl RenderManager {
     /// Resize the swapchain. No-op when the size is unchanged or no surface is
     /// attached.
     pub fn resize(&mut self, width: u32, height: u32) {
+        if self.device_lost() {
+            return;
+        }
         let width = width.max(1);
         let height = height.max(1);
         let Some(surface_state) = self.surface.as_mut() else {
@@ -398,10 +436,19 @@ impl RenderManager {
             u32,
         ),
     ) -> FrameStatus {
-        let acquisition = match self.surface.as_ref() {
-            Some(surface_state) => surface_state.surface.get_current_texture(),
-            None => return FrameStatus::NoSurface,
+        if self.device_lost() {
+            return FrameStatus::DeviceLost;
+        }
+        let Some(surface_state) = self.surface.as_ref() else {
+            return FrameStatus::NoSurface;
         };
+        let Some(gpu) = self.gpu.as_ref() else {
+            return FrameStatus::NoDevice;
+        };
+        let acquisition = surface_state.surface.get_current_texture();
+        if gpu.is_lost() {
+            return FrameStatus::DeviceLost;
+        }
 
         let (frame, suboptimal) = match acquisition {
             wgpu::CurrentSurfaceTexture::Success(texture) => (texture, false),
@@ -419,13 +466,7 @@ impl RenderManager {
             }
         };
 
-        let Some(gpu) = self.gpu.as_ref() else {
-            return FrameStatus::NoDevice;
-        };
-        let Some(config) = self.surface.as_ref().map(|state| state.config.clone()) else {
-            return FrameStatus::NoSurface;
-        };
-
+        let config = &surface_state.config;
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -462,12 +503,25 @@ impl RenderManager {
             config.height,
         );
 
-        gpu.queue.submit(Some(encoder.finish()));
+        if gpu.is_lost() {
+            return FrameStatus::DeviceLost;
+        }
+        let commands = encoder.finish();
+        if gpu.is_lost() {
+            return FrameStatus::DeviceLost;
+        }
+        gpu.queue.submit(Some(commands));
         // Non-blocking poll: drives callbacks without stalling the frame.
         if let Err(error) = gpu.device.poll(wgpu::PollType::Poll) {
             log::warn!("device poll failed: {error}");
         }
+        if gpu.is_lost() {
+            return FrameStatus::DeviceLost;
+        }
         gpu.queue.present(frame);
+        if gpu.is_lost() {
+            return FrameStatus::DeviceLost;
+        }
         if suboptimal {
             // The swapchain is usable but no longer optimal; reconfigure after
             // presentation so the next frame matches the new surface state.
@@ -519,6 +573,7 @@ fn configure_surface(
         .iter()
         .copied()
         .find(|mode| *mode == wgpu::PresentMode::Fifo)
+        .or_else(|| capabilities.present_modes.first().copied())
         .unwrap_or(wgpu::PresentMode::Fifo);
     let alpha_mode = capabilities
         .alpha_modes
@@ -538,6 +593,11 @@ fn configure_surface(
         desired_maximum_frame_latency: 2,
     };
     surface.configure(&gpu.device, &config);
+    if gpu.is_lost() {
+        return Err(RenderError::DeviceRequest(
+            "GPU device lost while configuring the surface".into(),
+        ));
+    }
     Ok(config)
 }
 

@@ -11,6 +11,7 @@ use super::diagnostics::UiDiagnostics;
 use super::render::{FontRef, UiPass, emit_ui_pass, scroll_widgets};
 use super::theme::UiTheme;
 use super::tree::UiTree;
+use super::widgets::MAX_WIDGETS;
 use crate::GameApp;
 
 /// Build `(tree, theme, font)` for `app`'s authored UI, if it has one.
@@ -70,7 +71,7 @@ pub fn render_headless_ui(
     );
     renderer.render_pass(None, batch.instances(), canvas, camera, viewport, None);
 
-    let mut ids = [0u16; 8];
+    let mut ids = [0u16; MAX_WIDGETS];
     let n = scroll_widgets(tree, &mut ids);
     for id in &ids[..n] {
         let scissor = tree

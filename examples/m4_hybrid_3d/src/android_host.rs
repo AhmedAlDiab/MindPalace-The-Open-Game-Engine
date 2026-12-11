@@ -106,6 +106,12 @@ impl Hybrid3DHost {
 }
 
 impl Game for Hybrid3DHost {
+    fn on_device_lost(&mut self) {
+        self.renderer3d = None;
+        self.renderer2d = None;
+        self.font = None;
+    }
+
     fn update(&mut self, delta_seconds: f32) {
         self.angle += delta_seconds * 0.9;
     }

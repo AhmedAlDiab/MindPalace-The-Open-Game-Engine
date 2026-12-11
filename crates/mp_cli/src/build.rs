@@ -6,6 +6,8 @@
 //! verification in-process, and a **base** (feature-disabled) release arm64
 //! APK hard-fails with exit code 4 at `>= 5,000,000 B` or `>= 5.0 MiB`.
 
+use std::fs::{self, File};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, Stdio};
 
@@ -56,10 +58,10 @@ impl ErrorClass {
     pub fn hint(self) -> &'static str {
         match self {
             Self::Toolchain => {
-                "install the Android SDK/NDK and the aarch64-linux-android target, or run `mp doctor --json`"
+                "restore the project's android/ Gradle shell if missing, or run `mp doctor --json` to check the Android SDK, NDK and Rust target"
             }
             Self::SizeGate => {
-                "disable an optional SDK in mp.toml, or rebuild with `--features none`"
+                "reduce the APK's code or assets and remove or disable any optional features in mindpalace.toml"
             }
             Self::AlignmentGate => "rebuild with NDK 27+ and re-run `mp build android --release`",
             Self::Gradle => "read error_excerpt, then rerun with the log file for full output",
@@ -120,6 +122,19 @@ pub fn cmd_build_android(
     };
     let is_base = feature_list.is_empty();
     let signing = crate::signing::detect(&root);
+    let report_failure = |class, message: String| {
+        if json_output {
+            crate::print_json(&build_failure_json(
+                class,
+                &message,
+                &feature_list,
+                release,
+                signing.as_str(),
+                &manifest,
+            ));
+        }
+        CliError::toolchain(message).reported_if(json_output)
+    };
 
     let android_dir = root.join("android");
     if !android_dir.is_dir() || !android_dir.join("settings.gradle.kts").is_file() {
@@ -128,33 +143,13 @@ pub fn cmd_build_android(
              `mp build android` drives an existing project-local android/ directory",
             root.display()
         );
-        if json_output {
-            crate::print_json(&build_failure_json(
-                &message,
-                &feature_list,
-                release,
-                signing.as_str(),
-                &manifest,
-            ));
-        }
-        return Err(CliError::toolchain(message).reported_if(json_output));
+        return Err(report_failure(ErrorClass::Toolchain, message));
     }
 
     // A release artifact must be signed with a real key: fail before Gradle
     // spends minutes producing something that cannot be published.
     if let Err(message) = signing.check_release(release, allow_debug_signing) {
-        if json_output {
-            crate::print_json(&build_failure_json(
-                &message,
-                &feature_list,
-                release,
-                signing.as_str(),
-                &manifest,
-            ));
-        } else {
-            eprintln!("mp: {message}");
-        }
-        return Err(CliError::toolchain(message).reported_if(json_output));
+        return Err(report_failure(ErrorClass::Signing, message));
     }
 
     // Every optional SDK needs its own id; a fallback to Google's sample ids
@@ -191,11 +186,15 @@ pub fn cmd_build_android(
                 CliError::validation(format!("no package name in {}", cargo_toml_path.display()))
             })?;
         let repo_root = find_workspace_root(&root).ok_or_else(|| {
-            CliError::toolchain(format!("no Cargo workspace found above {}", root.display()))
+            report_failure(
+                ErrorClass::Toolchain,
+                format!("no Cargo workspace found above {}", root.display()),
+            )
         })?;
         (package, repo_root)
     } else {
-        let repo_root = engine_workspace_root(engine_flag)?;
+        let repo_root = engine_workspace_root(engine_flag)
+            .map_err(|error| report_failure(ErrorClass::Toolchain, error.message))?;
         ("mp_player".to_owned(), repo_root)
     };
     let package = cargo_package.clone();
@@ -209,13 +208,15 @@ pub fn cmd_build_android(
         manifest.android.icon_foreground.as_deref(),
         manifest.android.icon_background.as_deref(),
     )?;
+    let gradle = locate_gradle(&android_dir)
+        .map_err(|error| report_failure(ErrorClass::Toolchain, error.message))?;
+    let _output_lock = lock_build_outputs(&android_dir)?;
     crate::icons::sync_icons(
         &android_dir.join("app/src/main/res"),
         &root,
         manifest.android.icon_foreground.as_deref(),
         manifest.android.icon_background.as_deref(),
     )?;
-    let gradle = locate_gradle(&android_dir)?;
     let game = manifest.clone_id();
     let orientation = manifest
         .android
@@ -223,7 +224,7 @@ pub fn cmd_build_android(
         .clone()
         .unwrap_or_else(|| manifest.game.orientation.clone());
 
-    let args: Vec<String> = vec![
+    let mut args = vec![
         "-PmpProjectRoot=".to_owned() + &root.display().to_string(),
         "-PmpRepoRoot=".to_owned() + &repo_root.display().to_string(),
         "-PmpLibraryName=".to_owned() + &library,
@@ -240,9 +241,11 @@ pub fn cmd_build_android(
         "-PmpRelease=".to_owned() + &release.to_string(),
         "-PmpFeatures=".to_owned() + &feature_list.join(","),
     ];
+    if allow_debug_signing {
+        args.push("-PmpAllowDebugSigning=true".to_owned());
+    }
     // Only forward an id the manifest actually declares; the Gradle shell keeps
-    // its sample default for a standalone Android Studio build.
-    let mut args = args;
+    // its sample default for standalone debug builds.
     for (property, value) in [
         ("admobAppId", manifest.android.admob_app_id.as_deref()),
         (
@@ -262,6 +265,27 @@ pub fn cmd_build_android(
     if !json_output {
         println!("mp build android: {} {}", gradle.display(), args.join(" "));
     }
+
+    let outputs = android_dir.join("app/build/outputs");
+    let apk_dir = apk.then(|| outputs.join("apk").join(build_type));
+    let bundle_dir = aab.then(|| outputs.join("bundle/release"));
+    let symbols_dir = release.then(|| outputs.join("native-debug-symbols/release"));
+    // A previous Gradle run may have produced different ABIs or enabled SDKs.
+    // Remove the requested outputs rather than trusting file timestamps or
+    // letting an old APK pass the size gate after a successful no-op build.
+    for dir in [&apk_dir, &bundle_dir, &symbols_dir].into_iter().flatten() {
+        clear_output_dir(dir)?;
+    }
+    let invoke_gradle = |args: &[String]| -> Result<(), CliError> {
+        let status = run_gradle(&gradle, &android_dir, args, json_output)
+            .map_err(|error| report_failure(ErrorClass::Toolchain, error.message))?;
+        if status.success() {
+            return Ok(());
+        }
+        let task = args.last().map(String::as_str).unwrap_or_default();
+        let message = format!("Gradle {task} failed with exit code {:?}", status.code());
+        Err(report_failure(ErrorClass::Gradle, message))
+    };
     // APKs are built with ABI splits enabled (one APK per ABI). AGP forbids
     // split APKs when building an app bundle, so bundleRelease runs in its own
     // Gradle invocation with -PmpSplits=false.
@@ -275,50 +299,20 @@ pub fn cmd_build_android(
             }
             .to_owned(),
         );
-        let status = run_gradle(&gradle, &android_dir, &apk_args, json_output)?;
-        if !status.success() {
-            let message = format!(
-                "Gradle {} failed with exit code {:?}",
-                apk_args.last().cloned().unwrap_or_default(),
-                status.code()
-            );
-            if json_output {
-                crate::print_json(&build_failure_json(
-                    &message,
-                    &feature_list,
-                    release,
-                    signing.as_str(),
-                    &manifest,
-                ));
-            }
-            return Err(CliError::toolchain(message).reported_if(json_output));
-        }
+        invoke_gradle(&apk_args)?;
     }
     if aab {
         let mut bundle_args = args.clone();
         bundle_args.push("-PmpSplits=false".to_owned());
         bundle_args.push("bundleRelease".to_owned());
-        let status = run_gradle(&gradle, &android_dir, &bundle_args, json_output)?;
-        if !status.success() {
-            let message = format!(
-                "Gradle {} failed with exit code {:?}",
-                bundle_args.last().cloned().unwrap_or_default(),
-                status.code()
-            );
-            if json_output {
-                crate::print_json(&build_failure_json(
-                    &message,
-                    &feature_list,
-                    release,
-                    signing.as_str(),
-                    &manifest,
-                ));
-            }
-            return Err(CliError::toolchain(message).reported_if(json_output));
-        }
+        invoke_gradle(&bundle_args)?;
     }
 
-    let mut artifacts = collect_artifacts(&android_dir, build_type)?;
+    let mut artifacts = collect_artifacts(
+        apk_dir.as_deref(),
+        bundle_dir.as_deref(),
+        symbols_dir.as_deref(),
+    )?;
     artifacts.sort_by(|a, b| a.path.cmp(&b.path));
 
     let (size_gate, size_failure) = if release {
@@ -563,25 +557,13 @@ fn locate_gradle(android_dir: &Path) -> Result<PathBuf, CliError> {
 }
 
 fn build_failure_json(
+    class: ErrorClass,
     message: &str,
     feature_list: &[String],
     release: bool,
     signing: &str,
     manifest: &Manifest,
 ) -> Value {
-    // A Gradle failure may still be a toolchain problem; classify on the text
-    // so the token matches what the user has to fix.
-    let class = if message.contains("Android SDK")
-        || message.contains("cargo ndk")
-        || message.contains("NDK")
-        || message.contains("Gradle wrapper")
-    {
-        ErrorClass::Toolchain
-    } else if message.contains("keystore") {
-        ErrorClass::Signing
-    } else {
-        ErrorClass::Gradle
-    };
     let log_path = crate::build_log::take();
     let excerpt = log_path.as_ref().and_then(|path| {
         std::fs::read_to_string(path)
@@ -613,6 +595,9 @@ fn run_gradle(
     args: &[String],
     json_output: bool,
 ) -> Result<std::process::ExitStatus, CliError> {
+    // The APK and AAB run separately; a launch failure must not show a log
+    // from the preceding invocation.
+    let _ = crate::build_log::take();
     let mut command = ProcessCommand::new(gradle);
     // `--no-daemon` is required: on Windows the Gradle daemon inherits the
     // client's stdout/stderr handles, so redirection pipes stay open after the
@@ -683,53 +668,79 @@ fn run_gradle(
     }
 }
 
-fn collect_artifacts(android_dir: &Path, build_type: &str) -> Result<Vec<Artifact>, CliError> {
+fn lock_build_outputs(android_dir: &Path) -> Result<File, CliError> {
+    // Keep the lock file in Gradle's local state, outside the output trees.
+    // Closing the handle releases the lock; removing the file could race
+    // another builder that has already opened it.
+    let dir = android_dir.join(".gradle");
+    let path = dir.join("mp-build.lock");
+    let lock = || -> std::io::Result<File> {
+        fs::create_dir_all(dir)?;
+        let file = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)?;
+        file.lock()?;
+        Ok(file)
+    };
+    lock().map_err(|error| CliError::asset(format!("could not lock {}: {error}", path.display())))
+}
+
+fn clear_output_dir(dir: &Path) -> Result<(), CliError> {
+    match fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(CliError::asset(format!(
+            "could not clear old build outputs at {}: {error}",
+            dir.display()
+        ))),
+    }
+}
+
+fn collect_artifacts(
+    apk_dir: Option<&Path>,
+    bundle_dir: Option<&Path>,
+    symbols_dir: Option<&Path>,
+) -> Result<Vec<Artifact>, CliError> {
     let mut artifacts = Vec::new();
-    let apk_dir = android_dir.join(format!("app/build/outputs/apk/{build_type}"));
-    if apk_dir.is_dir() {
-        for entry in std::fs::read_dir(&apk_dir).map_err(|error| {
-            CliError::asset(format!("could not read {}: {error}", apk_dir.display()))
+    for (dir, kind) in [(apk_dir, "apk"), (bundle_dir, "aab")] {
+        let Some(dir) = dir.filter(|path| path.is_dir()) else {
+            continue;
+        };
+        for entry in fs::read_dir(dir).map_err(|error| {
+            CliError::asset(format!("could not read {}: {error}", dir.display()))
         })? {
             let entry = entry.map_err(|error| CliError::asset(format!("I/O failed: {error}")))?;
             let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) == Some("apk") {
+            if path.extension().and_then(|ext| ext.to_str()) != Some(kind) {
+                continue;
+            }
+            let metadata = entry.metadata().map_err(|error| {
+                CliError::asset(format!("could not inspect {}: {error}", path.display()))
+            })?;
+            if !metadata.is_file() {
+                continue;
+            }
+            let abi = if kind == "apk" {
                 let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                let abi = ["arm64-v8a", "x86_64", "armeabi-v7a", "x86"]
+                ["arm64-v8a", "x86_64", "armeabi-v7a", "x86"]
                     .iter()
                     .find(|abi| name.contains(**abi))
-                    .map(|abi| abi.to_string());
-                let bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                artifacts.push(Artifact {
-                    path,
-                    bytes,
-                    abi,
-                    kind: "apk",
-                });
-            }
+                    .map(|abi| abi.to_string())
+            } else {
+                None
+            };
+            artifacts.push(Artifact {
+                path,
+                bytes: metadata.len(),
+                abi,
+                kind,
+            });
         }
     }
-    let bundle_dir = android_dir.join("app/build/outputs/bundle/release");
-    if bundle_dir.is_dir() {
-        for entry in std::fs::read_dir(&bundle_dir).map_err(|error| {
-            CliError::asset(format!("could not read {}: {error}", bundle_dir.display()))
-        })? {
-            let entry = entry.map_err(|error| CliError::asset(format!("I/O failed: {error}")))?;
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) == Some("aab") {
-                let bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                artifacts.push(Artifact {
-                    path,
-                    bytes,
-                    abi: None,
-                    kind: "aab",
-                });
-            }
-        }
-    }
-    // AGP native-debug-symbols output (release only, debugSymbolLevel set).
-    let symbols_dir = android_dir.join("app/build/outputs/native-debug-symbols");
-    if symbols_dir.is_dir() {
-        collect_symbols(&symbols_dir, &mut artifacts)?;
+    if let Some(dir) = symbols_dir.filter(|path| path.is_dir()) {
+        collect_symbols(dir, &mut artifacts)?;
     }
     Ok(artifacts)
 }
@@ -1054,6 +1065,43 @@ fn print_json(value: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn size_gate_hint_names_the_manifest_and_valid_options() {
+        let hint = ErrorClass::SizeGate.hint();
+        assert!(hint.contains("mindpalace.toml"));
+        assert!(!hint.contains("--features none"));
+    }
+
+    #[test]
+    fn stale_release_outputs_cannot_satisfy_the_size_gate() {
+        let root = std::env::temp_dir().join(format!("mp-stale-output-{}", std::process::id()));
+        let apk_dir = root.join("apk/release");
+        let bundle_dir = root.join("bundle/release");
+        let arm64 = apk_dir.join("app-arm64-v8a-release.apk");
+        fs::create_dir_all(&apk_dir).unwrap();
+        fs::create_dir_all(&bundle_dir).unwrap();
+        fs::write(&arm64, b"stale APK").unwrap();
+        fs::write(bundle_dir.join("app-release.aab"), b"stale bundle").unwrap();
+
+        let before = collect_artifacts(Some(&apk_dir), Some(&bundle_dir), None).unwrap();
+        assert_eq!(before.len(), 2);
+        assert_eq!(size_gate_report(&before, true).1, None);
+
+        clear_output_dir(&apk_dir).unwrap();
+        clear_output_dir(&bundle_dir).unwrap();
+        fs::create_dir_all(&apk_dir).unwrap();
+        fs::write(apk_dir.join("app-x86_64-release.apk"), b"fresh APK").unwrap();
+        let after = collect_artifacts(Some(&apk_dir), Some(&bundle_dir), None).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].abi.as_deref(), Some("x86_64"));
+        assert_eq!(
+            size_gate_report(&after, true).1,
+            Some(SizeGateFailure::MissingArm64)
+        );
+    }
 
     #[test]
     fn base_release_apk_size_gate_fails_when_arm64_is_missing() {
