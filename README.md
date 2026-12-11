@@ -12,7 +12,7 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 
 <table>
 <tr>
-<td align="center"><img src="docs/images/star-sweeper.png" width="260" alt="Star Sweeper 2D Arcade" /><br/><b>Star Sweeper (m2_arcade)</b> — 4.19 MiB arm64-v8a APK · 0 hot-loop heap allocs</td>
+<td align="center"><img src="docs/images/star-sweeper.png" width="260" alt="Star Sweeper 2D Arcade" /><br/><b>Star Sweeper (m2_arcade)</b> — 4.28 MiB arm64-v8a APK · 0 hot-loop heap allocs</td>
 <td align="center"><img src="docs/images/hybrid-3d.png" width="260" alt="M4 Hybrid 3D + 2D HUD" /><br/><b>Hybrid 3D (m4_hybrid_3d)</b> — 3.84 MiB arm64-v8a APK · GLES3 depth + 2D MSDF HUD</td>
 </tr>
 </table>
@@ -30,8 +30,8 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 
 | Area | Metric | Verified value |
 |---|---|---|
-| Workspace quality | `cargo test --workspace` (verified 2026-12-11) | **400 passed, 0 failed** (50 binaries) |
-| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` | both clean |
+| Workspace quality | `cargo test --workspace` (verified 2026-12-11) | **401 passed, 0 failed** (50 binaries) |
+| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` | both clean at MSRV `1.96` |
 | Workspace quality | zero-allocation suites | **7/7 ok, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_ui`, `m2_arcade`) |
 | `m2_arcade` (2D Star Sweeper) | `arm64-v8a` release APK | **4,484,226 B (4.28 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
 | `m2_arcade` | release AAB | **8,595,520 B** |

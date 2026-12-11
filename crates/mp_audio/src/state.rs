@@ -242,13 +242,13 @@ impl MixState {
     /// Drains commands and overwrites interleaved stereo output.
     pub fn process_interleaved(&mut self, out: &mut [f32]) {
         self.process_commands();
-        let mut chunks = out.chunks_exact_mut(2);
-        for chunk in &mut chunks {
+        let (chunks, remainder) = out.as_chunks_mut::<2>();
+        for chunk in chunks {
             let frame = self.next_frame();
             chunk[0] = frame.left;
             chunk[1] = frame.right;
         }
-        chunks.into_remainder().fill(0.0);
+        remainder.fill(0.0);
     }
 
     /// Drains commands and overwrites stereo frame output.

@@ -8,6 +8,5 @@ license.workspace = true
 
 [dependencies]
 log.workspace = true
-mp_core = { path = "../mp_core" }
 serde.workspace = true
 serde_json.workspace = true

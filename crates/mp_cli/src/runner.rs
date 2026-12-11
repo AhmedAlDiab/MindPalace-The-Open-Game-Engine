@@ -34,8 +34,13 @@ pub fn compiled_runner(input: &Path) -> Option<(PathBuf, String)> {
     } else {
         start
     };
+    // Only the directory the search started in may expand `[workspace]
+    // members`. An ancestor workspace root belongs to a different project: a
+    // scene with no manifest of its own that sits anywhere inside the engine
+    // checkout must not resolve to `examples/m2_arcade`.
+    let origin = directory.clone();
     loop {
-        if let Some(found) = runner_in_directory(&directory) {
+        if let Some(found) = runner_in_directory(&directory, directory == origin) {
             return Some(found);
         }
         // The nearest manifest is the project boundary: a data-only project
@@ -50,8 +55,11 @@ pub fn compiled_runner(input: &Path) -> Option<(PathBuf, String)> {
     }
 }
 
-/// Match one package (`[[bin]]` + `mp_runner`) or a workspace member in `directory`.
-fn runner_in_directory(directory: &Path) -> Option<(PathBuf, String)> {
+/// Match one package (`[[bin]]` + `mp_runner`) in `directory`.
+///
+/// The workspace-member scan runs only when `scan_members` is set, which the
+/// caller passes for the directory the search started in.
+fn runner_in_directory(directory: &Path, scan_members: bool) -> Option<(PathBuf, String)> {
     let text = std::fs::read_to_string(directory.join("Cargo.toml")).ok()?;
     if has_runner_dependency(&text)
         && text.contains("[[bin]]")
@@ -59,7 +67,7 @@ fn runner_in_directory(directory: &Path) -> Option<(PathBuf, String)> {
     {
         return Some((directory.to_path_buf(), package));
     }
-    if text.contains("[workspace]") {
+    if scan_members && text.contains("[workspace]") {
         for member in workspace_members(&text) {
             let manifest = directory.join(&member).join("Cargo.toml");
             let Ok(member_text) = std::fs::read_to_string(&manifest) else {
@@ -250,6 +258,40 @@ mod runner_tests {
         )
         .unwrap();
         assert!(compiled_runner(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_manifest_less_scene_never_resolves_into_an_ancestor_workspace() {
+        // Shape of the engine checkout: a workspace root with no `[package]`
+        // that lists a game example as a member.
+        let dir = scratch("engine-checkout");
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[workspace]\nmembers = [\n    \"crates/mp_runner\",\n    \"examples/m2_arcade\",\n]\n",
+        )
+        .unwrap();
+        let example = dir.join("examples/m2_arcade");
+        std::fs::create_dir_all(example.join("scenes")).unwrap();
+        std::fs::write(
+            example.join("Cargo.toml"),
+            "[package]\nname = \"m2_arcade\"\n\n[[bin]]\nname = \"m2_arcade\"\n\n[dependencies]\nmp_runner = { path = \"x\" }\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.join("docs/scenes")).unwrap();
+        let stray = dir.join("docs/scenes/stray.scene.json");
+        std::fs::write(&stray, "{}").unwrap();
+        assert!(
+            compiled_runner(&stray).is_none(),
+            "a manifest-less scene must not dispatch to a workspace member"
+        );
+        // The example's own scene still finds the game binary.
+        let scene = example.join("scenes/game.scene.json");
+        std::fs::write(&scene, "{}").unwrap();
+        assert_eq!(
+            compiled_runner(&scene),
+            Some((example.clone(), "m2_arcade".to_owned()))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

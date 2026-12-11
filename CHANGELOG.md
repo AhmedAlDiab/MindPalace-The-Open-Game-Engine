@@ -10,6 +10,35 @@ M9: agent-first CLI reports, latency-aware audio with OGG streaming, sub-frame
 input timestamps and tactile haptics, capsule/line primitives, UI images and
 versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
 
+### Verified (2026-12-11, M9.4)
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
+  -- -D warnings`: clean, with no Cargo manifest warnings;
+  `cargo test --workspace`: **401 passed, 0 failed** across 50 binaries.
+- `cargo ndk -t arm64-v8a check -p mp_android -p mp_audio`: green after
+  `mp_platform` stopped listing `mp_core`.
+- `mp snap --scene examples/m2_arcade/scenes/game.scene.json --tick 600 --seed
+  42 --json` still dispatches to the game binary: 174 entities,
+  `state_hash f55156021c8928ca`.
+
+### Fixed (2026-12-11, M9.4)
+
+- **Forward-compatible chunk splitting.** The six `chunks_exact` /
+  `chunks_exact_mut` sites in `mp_platform`, `mp_audio` and `mp_tools` use
+  slice `as_chunks` / `as_chunks_mut` (stable since Rust 1.88), so the tree is
+  free of `chunks_exact_to_as_chunks` warnings on newer toolchains while it
+  still builds at MSRV `1.96`.
+- **A manifest-less scene never borrows an ancestor workspace.**
+  `compiled_runner` expands `[workspace] members` only for the directory the
+  search started in. A scene under the engine checkout no longer dispatches to
+  `examples/m2_arcade`; `examples/m2_arcade/scenes/game.scene.json` still
+  resolves through that example's own `[package]`.
+- **Manifest warnings removed.** The unused `anyhow` and `ndk`
+  `[workspace.dependencies]` entries and the unused
+  `[workspace.package] repository` key are gone, and `mp_platform` no longer
+  lists `mp_core`, which nothing in it uses. `ndk` stays pinned in
+  `mp_android`, which needs the `rwh_06` feature.
+
 ### Fixed (2026-12-11, M9.3)
 
 - **`mp snap` dispatches scene files.** `compiled_runner` now walks up from a
@@ -76,9 +105,11 @@ versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
 ### Verified (2026-12-11, M9.2)
 
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
-  -- -D warnings`: clean; `cargo test --workspace`: **396 passed, 0 failed**
-  across 50 binaries; **7/7** `--release` zero-allocation suites at 0 heap
-  bytes.
+  -- -D warnings`: clean at the MSRV of the day (`rust-version = 1.85`);
+  `cargo test --workspace`: **396 passed, 0 failed** across 50 binaries;
+  **7/7** `--release` zero-allocation suites at 0 heap bytes. Moving the MSRV
+  to `1.96` enabled newer lints (`manual_slice_fill` among them), so that
+  "clean" result did not carry over until M9.3 fixed them.
 - Determinism: `mp sim --ticks 600 --seed 42 --input
   examples/m2_arcade/test-input.json` prints `1781c3e031c5840f` (174 entities);
   the fresh-scaffold test still asserts `04f1d8d81584f121`.

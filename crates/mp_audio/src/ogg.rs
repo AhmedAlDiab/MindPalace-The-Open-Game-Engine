@@ -215,7 +215,7 @@ mod tests {
         let peak = samples.iter().fold(0.0_f32, |acc, s| acc.max(s.abs()));
         assert!(peak > 0.4, "tone should be loud, peak {peak}");
         // A mono source is duplicated, so both channels must match exactly.
-        for pair in samples.chunks_exact(2) {
+        for pair in samples.as_chunks::<2>().0 {
             assert_eq!(pair[0], pair[1]);
         }
     }
