@@ -126,7 +126,14 @@ impl UiTree {
             &mut self.hit,
             &mut index,
             None,
+            0,
         );
+        // A modal owns the touch surface: everything below its layer is
+        // unreachable, so backdrop taps are reported as handled by
+        // `apply_touch` instead of clicking a button behind the scrim.
+        if self.widgets.modal().is_some() {
+            self.hit.retain_layer(1);
+        }
     }
 
     /// Route one touch sample. Returns `true` when a widget consumed it.
@@ -229,7 +236,9 @@ fn canvas_scissor(rect: UIRect) -> ScissorRect {
 }
 
 /// Pre-order walk building hit targets with scroll offsets/clips applied.
-/// `scroll` carries the enclosing container's (effective rect, offset).
+/// `scroll` carries the enclosing container's (effective rect, offset) and
+/// `layer` the inherited modal layer: a modal subtree stays on layer 1 so its
+/// own children outrank the container that was pushed first.
 fn walk_hit(
     node: &UINode,
     layout: &UILayout,
@@ -237,6 +246,7 @@ fn walk_hit(
     hit: &mut HitMap,
     index: &mut usize,
     scroll: Option<(UIRect, f32)>,
+    layer: u8,
 ) {
     let node_index = *index;
     *index += 1;
@@ -250,10 +260,14 @@ fn walk_hit(
     };
     let widget = widgets.widget_for_node(node_index as u16);
     let kind = widget.and_then(|w| widgets.slot(w)).map(|slot| slot.kind);
+    let layer = if kind == Some(WidgetKind::Modal) {
+        1
+    } else {
+        layer
+    };
     let mut child_scroll = scroll;
     if let Some(widget) = widget {
         let slot = widgets.slot(widget);
-        let layer = u8::from(kind == Some(WidgetKind::Modal));
         hit.push(HitTarget {
             widget,
             node: node_index as u16,
@@ -267,7 +281,7 @@ fn walk_hit(
         }
     }
     for child in &node.children {
-        walk_hit(child, layout, widgets, hit, index, child_scroll);
+        walk_hit(child, layout, widgets, hit, index, child_scroll, layer);
     }
     if kind == Some(WidgetKind::Modal) {
         // Subtree range complete: record the exclusive end on the stack top.

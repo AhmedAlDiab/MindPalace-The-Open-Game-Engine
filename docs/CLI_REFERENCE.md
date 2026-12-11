@@ -41,7 +41,7 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 mp new my-game --name "My Game" --template 2d-arcade
 mp new my-game-rs --name "My Game" --template rust
 mp validate examples/m2_arcade --json
-mp sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect 1781c3e031c5840f --json
+mp sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json
 mp sim my-game --ticks 600 --seed 42 --dump-state state.json
 mp sim my-game --ticks 600 --seed 42 --date 2026-03-15
 mp diff before.json after.json --json

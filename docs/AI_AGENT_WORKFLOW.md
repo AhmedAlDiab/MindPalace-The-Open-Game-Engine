@@ -88,7 +88,7 @@ Reference hashes (verified 2026-12-11):
 | Project | Command | `state_hash` |
 |---|---|---|
 | fresh `2d-arcade` scaffold | `mp sim --ticks 600 --seed 42` | `04f1d8d81584f121` |
-| Star Sweeper (`examples/m2_arcade`) | `mp sim --ticks 600 --seed 42 --input test-input.json` | `1781c3e031c5840f` |
+| Star Sweeper (`examples/m2_arcade`) | `mp sim --ticks 600 --seed 42 --input test-input.json` | `ed1947465865795a` |
 
 ## Exit-code contract for CI / agents
 

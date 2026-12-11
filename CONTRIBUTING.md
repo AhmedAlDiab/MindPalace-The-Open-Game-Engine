@@ -26,7 +26,7 @@ the same ones.
    (`GLOBAL DEFAULT`).
 4. **Determinism.** Fixed `1/60 s` step, Xoshiro256++ RNG, ascending
    `StableId` iteration; the canonical hashes must not move:
-   Star Sweeper 600/42/test-input = `1781c3e031c5840f`, fresh 2d-arcade
+   Star Sweeper 600/42/test-input = `ed1947465865795a`, fresh 2d-arcade
    scaffold 600/42 = `04f1d8d81584f121`.
 5. **Lifecycle safety.** `GpuContext` retained across surface
    terminate/init; audio callbacks set atomics only and never close the
@@ -46,7 +46,7 @@ cargo test -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
 cargo test -p mp_runtime --test zero_allocation_ui
 
 # Determinism:
-cargo run -p mp_cli -- sim --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect 1781c3e031c5840f --json examples/m2_arcade
+cargo run -p mp_cli -- sim --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json examples/m2_arcade
 
 # Android packaging gates (after `mp build android --release --apk <example>`):
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-16kb.ps1 -Example m2_arcade

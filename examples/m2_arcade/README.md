@@ -107,7 +107,7 @@ cargo run -p mp_cli -- validate examples/m2_arcade
 
 cargo run -p mp_cli -- sim --ticks 600 --seed 42 `
   --input examples/m2_arcade/test-input.json --json examples/m2_arcade
-# Repeat: state_hash must be 1781c3e031c5840f (174 entities) both times.
+# Repeat: state_hash must be ed1947465865795a (174 entities) both times.
 
 cargo run -p mp_cli -- snap `
   --scene examples/m2_arcade/scenes/game.scene.json `

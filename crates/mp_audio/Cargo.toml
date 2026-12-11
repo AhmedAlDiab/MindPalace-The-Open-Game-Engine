@@ -10,6 +10,7 @@ homepage.workspace = true
 
 [dependencies]
 lewton = "0.10"
+log.workspace = true
 rtrb = "0.4.1"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]

@@ -41,6 +41,22 @@ pub fn critical_bit(event: &PlatformEvent) -> Option<u32> {
     }
 }
 
+/// Atomically replace `bits` with `update(current)`, retrying on contention.
+///
+/// Equivalent to the once-deprecated `fetch_update`, spelled with
+/// `compare_exchange_weak` so it stays warning-free on the MSRV and on newer
+/// toolchains without an `allow(deprecated)` escape hatch.
+fn set_bits(bits: &AtomicU32, update: impl Fn(u32) -> u32) {
+    let mut current = bits.load(Ordering::Acquire);
+    loop {
+        let next = update(current);
+        match bits.compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return,
+            Err(observed) => current = observed,
+        }
+    }
+}
+
 /// Latch `event` into `bits`, applying the focus last-write-wins rule.
 ///
 /// A non-critical event is ignored: the caller only reaches this path after the
@@ -50,13 +66,9 @@ pub fn latch(bits: &AtomicU32, event: &PlatformEvent) {
         return;
     };
     if bit == FOCUS_GAIN {
-        let _ = bits.fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-            Some((current & !FOCUS_LOSS_MASK) | FOCUS_GAIN)
-        });
+        set_bits(bits, |current| (current & !FOCUS_LOSS_MASK) | FOCUS_GAIN);
     } else if bit & FOCUS_LOSS_MASK != 0 {
-        let _ = bits.fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-            Some((current & !FOCUS_GAIN) | bit)
-        });
+        set_bits(bits, |current| (current & !FOCUS_GAIN) | bit);
     } else {
         bits.fetch_or(bit, Ordering::Release);
     }

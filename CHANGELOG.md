@@ -19,6 +19,57 @@ M9: agent-first CLI reports, latency-aware audio with OGG streaming, sub-frame
 input timestamps and tactile haptics, capsule/line primitives, UI images and
 versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
 
+M10.2 CI and seam-bug polish: the quality, determinism and MSRV gates run on
+Linux and Windows, hot reload keeps the construction seed, and Star Sweeper's
+bomb and touch seams no longer drift.
+
+### Added (M10.2)
+
+- **Linux and MSRV CI.** The quality and locked-determinism matrices run on
+  `ubuntu-latest` (installing `libasound2-dev` and `pkg-config`) and
+  `windows-latest`, and a dedicated `dtolnay/rust-toolchain@1.96.0` job runs
+  `cargo check --workspace --all-targets`, so the `rust-version = "1.96"` claim
+  is enforced. `cargo-ndk` installs through `taiki-e/install-action@v2`.
+- **Scheduled-drop visibility.** `MixState` counts `PlayAt` requests rejected
+  by a full pending table in an `AtomicU64`; `AudioHandle::dropped_scheduled()`
+  exposes it without locking or allocating.
+
+### Changed (M10.2)
+
+- **Bomb blast radius.** Star Sweeper's pulse now deactivates only asteroids
+  within `PULSE_RADIUS` of the ship instead of the whole field, so the locked
+  600/42/`test-input.json` `state_hash` moves to `ed1947465865795a` (still 174
+  entities). The `mp snap` snapshot hash `f55156021c8928ca` is unchanged
+  because it runs no input script.
+- **Test totals.** `cargo test --workspace` is **516 passed, 0 failed** across
+  45 test binaries + 15 doc-test blocks (60 test targets).
+- **Docs drift.** `fx.step()` is documented as running after `PostUpdate`,
+  `Snapshot`/`SnapshotEntity` are described as an inspection/`mp diff` format
+  rather than automatic `GameApp` replay, `clear_first` explains which pass
+  owns the clear, the zero-allocation section counts eight suites, and the
+  stale dev-only `verify-m3.ps1` reference is gone from the Android guide
+  (which is published in the mirror).
+
+### Fixed (M10.2)
+
+- **Hot-reload determinism.** `GameApp` keeps its construction `seed`, so a
+  reloaded scene rebuilds `FxState` with the same RNG sequence as a clean run;
+  `run_fixed_systems` borrows the stage slice instead of panicking on an index.
+- **Modal backdrop taps.** Layer-0 hit targets are pruned while a modal is
+  open and modal children inherit its layer, so a tap outside the panel cannot
+  click the button behind it while the panel's own controls still work.
+- **Preview watcher root.** The scene directory is captured from
+  `scene_path.parent()` before the parent set is built, so a failed watch on
+  `scenes/` returns an error even when `assets/` sorts first.
+- **Android/audio seams.** The deprecated `fetch_update` calls are replaced
+  with `compare_exchange_weak`, poisoned `BRIDGE` locks recover instead of
+  aborting under `panic = "abort"`, a device-reported `0` Hz sample rate falls
+  back to 48 kHz, and a full voice pool steals the most advanced non-looping
+  voice.
+- **Stuck touch pointers.** Star Sweeper clears `drag_pointer`/`tap_pointer` on
+  `TouchPhase::Cancel` and on pause/focus-loss lifecycle events, so a lost `Up`
+  cannot wedge the ship into bomb-only mode.
+
 ### Added (M10.1)
 
 - **Asset containment.** `resolve_within` returns a root-relative path and

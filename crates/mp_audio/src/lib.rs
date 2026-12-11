@@ -34,7 +34,7 @@ use rtrb::{Producer, PushError, RingBuffer};
 #[cfg(target_os = "android")]
 use std::cell::UnsafeCell;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 /// The source sample rate required for every clip.
 pub const DEFAULT_SAMPLE_RATE: u32 = 48_000;
 /// The number of interleaved channels in every clip.
@@ -128,6 +128,9 @@ pub struct AudioHandle {
     stream_feed: Option<Producer<StereoFrame>>,
     clock: Arc<AudioClock>,
     sample_rate: u32,
+    /// Count of scheduled plays the callback rejected because every pending
+    /// slot was full. Written by the audio thread, read by the game thread.
+    dropped: Arc<AtomicU64>,
 }
 
 impl AudioHandle {
@@ -140,22 +143,29 @@ impl AudioHandle {
         let (stream_feed, stream_sink) = RingBuffer::new(STREAM_RING_FRAMES);
         let flags = Arc::new(StreamFlags::new());
         let clock = Arc::new(AudioClock::new(DEFAULT_SAMPLE_RATE));
+        let dropped = Arc::new(AtomicU64::new(0));
 
         #[cfg(not(target_os = "android"))]
         let (backend, state, sample_rate, latency_frames) = {
-            let mut state =
-                MixState::with_clock(consumer, bank, DEFAULT_SAMPLE_RATE, Arc::clone(&clock));
+            let mut state = MixState::with_clock_and_drops(
+                consumer,
+                bank,
+                DEFAULT_SAMPLE_RATE,
+                Arc::clone(&clock),
+                Arc::clone(&dropped),
+            );
             state.attach_stream(StreamSink::new(stream_sink, 1.0));
             let (backend, sample_rate, latency_frames) = Backend::open(state, Arc::clone(&flags))?;
             (backend, None, sample_rate, latency_frames)
         };
         #[cfg(target_os = "android")]
         let (backend, state, sample_rate, latency_frames) = {
-            let state = Box::new(UnsafeCell::new(MixState::with_clock(
+            let state = Box::new(UnsafeCell::new(MixState::with_clock_and_drops(
                 consumer,
                 bank,
                 DEFAULT_SAMPLE_RATE,
                 Arc::clone(&clock),
+                Arc::clone(&dropped),
             )));
             // SAFETY: the stream does not exist yet, so this thread uniquely
             // owns the callback state.
@@ -177,6 +187,7 @@ impl AudioHandle {
             stream_feed: Some(stream_feed),
             clock,
             sample_rate,
+            dropped,
         };
         #[cfg(target_os = "android")]
         handle.backend.resume(
@@ -201,8 +212,14 @@ impl AudioHandle {
         let (producer, consumer) = RingBuffer::new(COMMAND_CAPACITY);
         let (stream_feed, stream_sink) = RingBuffer::new(STREAM_RING_FRAMES);
         let clock = Arc::new(AudioClock::new(DEFAULT_SAMPLE_RATE));
-        let mut state_value =
-            MixState::with_clock(consumer, bank, DEFAULT_SAMPLE_RATE, Arc::clone(&clock));
+        let dropped = Arc::new(AtomicU64::new(0));
+        let mut state_value = MixState::with_clock_and_drops(
+            consumer,
+            bank,
+            DEFAULT_SAMPLE_RATE,
+            Arc::clone(&clock),
+            Arc::clone(&dropped),
+        );
         state_value.attach_stream(StreamSink::new(stream_sink, 1.0));
         #[cfg(target_os = "android")]
         let state = Some(Box::new(UnsafeCell::new(state_value)));
@@ -218,7 +235,17 @@ impl AudioHandle {
             stream_feed: Some(stream_feed),
             clock,
             sample_rate: DEFAULT_SAMPLE_RATE,
+            dropped,
         }
+    }
+
+    /// Scheduled `play_at_frame` requests rejected because
+    /// [`MAX_PENDING_PLAYS`] were already waiting.
+    ///
+    /// Always `0` on a healthy device; a rising count means the game schedules
+    /// more future sounds than the engine can hold.
+    pub fn dropped_scheduled(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
     }
 
     /// Sends one command, returning [`AudioError::CommandQueueFull`] if full.

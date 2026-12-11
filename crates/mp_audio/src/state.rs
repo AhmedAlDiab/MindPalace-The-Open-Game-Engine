@@ -6,6 +6,7 @@ use crate::stream::StreamSink;
 use crate::{ClipBank, ClipId, Mixer, StereoFrame};
 use rtrb::Consumer;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The number of command slots allocated in the game/audio ring buffer.
 pub const COMMAND_CAPACITY: usize = 256;
@@ -106,6 +107,9 @@ pub struct MixState {
     clock: Arc<AudioClock>,
     pending: [Option<PendingPlay>; MAX_PENDING_PLAYS],
     sink: Option<StreamSink>,
+    /// Scheduled plays rejected because every pending slot was taken. Shared
+    /// with [`crate::AudioHandle`] so the game thread can read it without a lock.
+    dropped: Arc<AtomicU64>,
 }
 
 impl MixState {
@@ -129,12 +133,31 @@ impl MixState {
         sample_rate: u32,
         clock: Arc<AudioClock>,
     ) -> Self {
+        Self::with_clock_and_drops(
+            commands,
+            bank,
+            sample_rate,
+            clock,
+            Arc::new(AtomicU64::new(0)),
+        )
+    }
+
+    /// Like [`MixState::with_clock`], but shares a drop counter with the
+    /// owning [`crate::AudioHandle`].
+    pub fn with_clock_and_drops(
+        commands: Consumer<AudioCommand>,
+        bank: Arc<ClipBank>,
+        sample_rate: u32,
+        clock: Arc<AudioClock>,
+        dropped: Arc<AtomicU64>,
+    ) -> Self {
         Self {
             commands,
             mixer: Mixer::new(sample_rate, bank),
             clock,
             pending: [None; MAX_PENDING_PLAYS],
             sink: None,
+            dropped,
         }
     }
 
@@ -146,6 +169,11 @@ impl MixState {
     /// The shared playback clock.
     pub fn clock(&self) -> &Arc<AudioClock> {
         &self.clock
+    }
+
+    /// Scheduled plays rejected because the pending table was full.
+    pub fn dropped_scheduled(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
     }
 
     /// The attached stream sink, if any.
@@ -215,10 +243,13 @@ impl MixState {
         self.start_due();
     }
 
-    /// Queues a scheduled play, dropping it when all slots are taken.
+    /// Queues a scheduled play. A full table counts the drop instead of
+    /// silently discarding the request.
     fn schedule(&mut self, play: PendingPlay) {
         if let Some(slot) = self.pending.iter_mut().find(|slot| slot.is_none()) {
             *slot = Some(play);
+        } else {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -318,6 +349,26 @@ mod tests {
         producer.push(AudioCommand::StopAll).unwrap();
         state.process(&mut [StereoFrame::SILENCE; GAIN_RAMP_FRAMES + 1]);
         assert_eq!(state.mixer().active_voices(), 0);
+    }
+
+    #[test]
+    fn a_full_pending_table_counts_scheduled_drops() {
+        let (mut producer, mut state, clip) = fixture();
+        for index in 0..(MAX_PENDING_PLAYS + 3) {
+            producer
+                .push(AudioCommand::PlayAt {
+                    clip,
+                    bus: AudioBus::Sfx,
+                    gain: 1.0,
+                    pitch: 1.0,
+                    looping: false,
+                    at_frame: u64::MAX - index as u64,
+                })
+                .unwrap();
+        }
+        state.process_commands();
+        assert_eq!(state.dropped_scheduled(), 3);
+        assert_eq!(state.pending.iter().flatten().count(), MAX_PENDING_PLAYS);
     }
 
     #[test]

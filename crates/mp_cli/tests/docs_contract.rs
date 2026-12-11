@@ -3,7 +3,9 @@
 //! `scripts/sync-public.ps1` and `scripts/sync-wiki.ps1` copy `docs/` and the
 //! root documents verbatim, so a link that points nowhere, an internal file
 //! that leaks into a public page, or a page the wiki map forgot ships broken.
-//! These checks run with `cargo test --workspace`.
+//! These checks run with `cargo test --workspace` in the engine **and** in the
+//! published mirror: the dev-only sync scripts are skipped when `scripts/` is
+//! absent there, while the link, leak and CI-gate checks still run.
 
 use std::path::{Path, PathBuf};
 
@@ -326,8 +328,13 @@ fn ci_workflow_runs_the_documented_gates() {
         // The public mirror has no `scripts/`, so the docs contract has to be a
         // first-class CI step that also runs there.
         "cargo test -p mp_cli --test docs_contract",
-        "taiki-e/install-action@cargo-ndk",
-        "1781c3e031c5840f",
+        "taiki-e/install-action@v2",
+        "tool: cargo-ndk",
+        "libasound2-dev",
+        "windows-latest",
+        "ubuntu-latest",
+        "1.96.0",
+        "ed1947465865795a",
         "04f1d8d81584f121",
     ] {
         assert!(

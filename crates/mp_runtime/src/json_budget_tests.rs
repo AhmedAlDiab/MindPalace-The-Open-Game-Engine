@@ -27,7 +27,7 @@ fn oversized_payload_keeps_scalars_and_reports_omitted_bytes() {
     let big = serde_json::json!({
         "ok": true,
         "tick": 600,
-        "state_hash": "1781c3e031c5840f",
+        "state_hash": "ed1947465865795a",
         "widgets": (0..2_000).map(|i| serde_json::json!({ "rect": [i, i, i, i] })).collect::<Vec<_>>(),
     });
     let budget = enforce(big, false);
@@ -35,7 +35,7 @@ fn oversized_payload_keeps_scalars_and_reports_omitted_bytes() {
     assert!(budget.omitted_bytes > 0);
     let value = &budget.value;
     assert_eq!(value["ok"], true);
-    assert_eq!(value["state_hash"], "1781c3e031c5840f");
+    assert_eq!(value["state_hash"], "ed1947465865795a");
     assert_eq!(value["payload_truncated"], true);
     assert!(value.get("truncated").is_none(), "no key collision");
     assert!(value.get("widgets").is_none(), "the big array is shed");
@@ -92,7 +92,7 @@ fn a_700_object_array_is_shed_and_the_envelope_fits_the_cap() {
     let full = serde_json::json!({
         "ok": true,
         "tick": 600,
-        "state_hash": "1781c3e031c5840f",
+        "state_hash": "ed1947465865795a",
         "items": items,
     });
     assert!(measure(&full) > STDOUT_JSON_CAP_BYTES);
@@ -105,7 +105,7 @@ fn a_700_object_array_is_shed_and_the_envelope_fits_the_cap() {
         Some(budget.omitted_bytes > 0)
     );
     assert_eq!(budget.value["ok"], true);
-    assert_eq!(budget.value["state_hash"], "1781c3e031c5840f");
+    assert_eq!(budget.value["state_hash"], "ed1947465865795a");
     assert!(budget.value.get("items").is_none(), "the array goes whole");
     assert!(measure(&budget.value) <= STDOUT_JSON_CAP_BYTES);
 }

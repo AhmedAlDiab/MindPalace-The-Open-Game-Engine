@@ -403,6 +403,26 @@ fn restart(app: &mut GameApp) {
     }
 }
 
+/// Forget every tracked pointer after a lifecycle pause or focus loss.
+///
+/// The platform suppresses the matching `Up` when it pauses or covers the
+/// activity, so without this the next `Down` would look like a second finger
+/// and fire a bomb instead of arming steering.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn release_touch_pointers(app: &mut GameApp) {
+    let Some(player_entity) = player_entity(app) else {
+        return;
+    };
+    if let Ok(mut player) = app
+        .world_mut()
+        .world_mut()
+        .get::<&mut Player>(player_entity)
+    {
+        player.drag_pointer = None;
+        player.tap_pointer = None;
+    }
+}
+
 /// Read multi-touch, drive the ship, and request bombs or restart.
 ///
 /// Pulse input is a state machine rather than an instant `Down` reaction:
@@ -484,16 +504,24 @@ pub fn input_and_restart(app: &mut GameApp) {
                     }
                 }
                 TouchPhase::Up | TouchPhase::Cancel => {
-                    if player.tap_pointer == Some(event.pointer_id) {
+                    if event.phase == TouchPhase::Cancel {
+                        // The platform cancelled the touch stream (gesture
+                        // takeover, call overlay). No `Up` follows, so forget
+                        // every pointer instead of wedging the ship into
+                        // bomb-only mode.
+                        player.tap_pointer = None;
+                        player.drag_pointer = None;
+                    } else if player.tap_pointer == Some(event.pointer_id) {
                         let dx = event.x - player.tap_start_x;
                         let dy = event.y - player.tap_start_y;
-                        let quick = event.phase == TouchPhase::Up
-                            && player.tap_ticks <= TAP_MAX_TICKS
+                        let quick = player.tap_ticks <= TAP_MAX_TICKS
                             && dx * dx + dy * dy <= TAP_SLOP_PX * TAP_SLOP_PX;
                         player.tap_pointer = None;
                         pulse = quick;
                     }
-                    if player.drag_pointer == Some(event.pointer_id) {
+                    if event.phase == TouchPhase::Up
+                        && player.drag_pointer == Some(event.pointer_id)
+                    {
                         player.drag_pointer = None;
                     }
                 }
@@ -863,15 +891,34 @@ pub fn collide(app: &mut GameApp) {
     }
 
     if pulse_triggered {
+        let pulse_pos = app
+            .world()
+            .world()
+            .get::<&Transform>(player_entity)
+            .map(|transform| (transform.x, transform.y))
+            .ok();
+        let Some((x, y)) = pulse_pos else {
+            return;
+        };
+        let radius_sq = PULSE_RADIUS * PULSE_RADIUS;
         let mut kills = 0_u32;
         for id in asteroid_pool.iter().take(asteroid_len).copied() {
-            let active = app.entity(id).is_some_and(|entity| {
-                app.world()
-                    .world()
-                    .get::<&Asteroid>(entity)
-                    .is_ok_and(|asteroid| asteroid.active && asteroid.hp > 0)
+            let in_range = app.entity(id).is_some_and(|entity| {
+                let world = app.world().world();
+                let Ok(asteroid) = world.get::<&Asteroid>(entity) else {
+                    return false;
+                };
+                if !asteroid.active || asteroid.hp == 0 {
+                    return false;
+                }
+                let Ok(transform) = world.get::<&Transform>(entity) else {
+                    return false;
+                };
+                let dx = transform.x - x;
+                let dy = transform.y - y;
+                dx * dx + dy * dy <= radius_sq
             });
-            if active {
+            if in_range {
                 deactivate_asteroid(app, id);
                 kills = kills.saturating_add(1);
             }
@@ -883,16 +930,8 @@ pub fn collide(app: &mut GameApp) {
         {
             director.score = director.score.saturating_add(kills.saturating_mul(25));
         }
-        let pulse_pos = app
-            .world()
-            .world()
-            .get::<&Transform>(player_entity)
-            .map(|transform| (transform.x, transform.y))
-            .ok();
-        if let Some((x, y)) = pulse_pos {
-            activate_pulse(app, pulse_id, x, y);
-            sfx(app, crate::audio::Clip::Pulse, 0.65);
-        }
+        activate_pulse(app, pulse_id, x, y);
+        sfx(app, crate::audio::Clip::Pulse, 0.65);
         return;
     }
 

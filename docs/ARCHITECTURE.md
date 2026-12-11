@@ -43,7 +43,7 @@ of the Android target.
   tree into the APK, so host `mp sim`/`mp snap` and the device agree.
 - The canonical `state_hash` is computed over a sorted, normalized state
   snapshot — identical on host and Android (verified:
-  `1781c3e031c5840f` for Star Sweeper, 600 ticks / seed 42 / `test-input.json`).
+  `ed1947465865795a` for Star Sweeper, 600 ticks / seed 42 / `test-input.json`).
 
 ## Render pipeline composition (M4)
 
@@ -51,10 +51,11 @@ of the Android target.
 acquires the swapchain texture once, creates **one** `wgpu::CommandEncoder`,
 and runs every pipeline in slice order:
 
-1. The first pipeline owns the colour clear (`clear_first = pipelines.is_empty()`
-   is `false` when a slice is given). `Renderer3D` (mp_render_3d) clears the
-   colour attachment, clears the `Depth24Plus` target, and draws the lit,
-   back-face-culled mesh (`cull_mode: Back`, `FrontFace::Ccw`).
+1. `RenderManager` derives `clear_first` from `pipelines.is_empty()`: with a
+   non-empty slice it is `false`, so the **first pipeline** performs the colour
+   clear. `Renderer3D` (mp_render_3d) clears the colour attachment, clears the
+   `Depth24Plus` target, and draws the lit, back-face-culled mesh
+   (`cull_mode: Back`, `FrontFace::Ccw`).
 2. `RenderPipeline2D` (mp_render_2d adapter over `Renderer2D`) records its
    instanced quad pass with `LoadOp::Load` — the 2D HUD composites over the 3D
    frame without touching depth.
@@ -87,7 +88,9 @@ buffers or compute, `Features::empty()` under `downlevel_webgl2_defaults()`,
 - **Auto-wired effects**: scene `tweens`, `particle_emitters`,
   `transitions` and `flipbooks` are stepped inside the 60 Hz tick and
   emitted from `GameApp::quads_into`; empty definitions are inert, so
-  locked determinism hashes are unchanged.
+  scenes without effects keep identical hashes. `GameApp::step` runs
+  `fx.step()` after the `PostUpdate` fixed systems, so presentation
+  changes requested there are visible in the same tick.
 - **Audio buses & WAV**: `AudioBus::{Sfx, Music}` with per-bus ramped
   gain/mute (stored gain survives muting), per-voice pitch, and a
   dependency-free PCM16/float32 WAV decoder producing 48 kHz stereo clips.
@@ -125,12 +128,13 @@ buffers or compute, `Features::empty()` under `downlevel_webgl2_defaults()`,
   `WidgetDef::Image` draws one baked atlas frame, resolved by the single shared
   `ui_tree_for(app)` builder used by every host; `VersionedSave<T>` stamps a
   format version beside its payload so an old slot is rejected rather than
-  misread. `Snapshot`/`SnapshotEntity` deserialize, so a dumped state can be
-  loaded, diffed and replayed.
+  misread. `Snapshot`/`SnapshotEntity` deserialize so a dumped state can be
+  inspected and compared with `mp diff`; they are an inspection format, not an
+  automatic `GameApp` replay.
 
 ## Zero-allocation hot loops
 
-Seven integration suites install a counting `#[global_allocator]` and prove **0
+Eight integration suites install a counting `#[global_allocator]` and prove **0
 heap bytes** for: 100 audio mixer callbacks (incl. pitched bus voices and
 bus gain/mute ramps), a warmed `StreamSink::pull` while `MusicStream` refills
 the ring (`zero_allocation_stream`), 2,000-quad warmed

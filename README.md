@@ -30,12 +30,12 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 
 | Area | Metric | Verified value |
 |---|---|---|
-| Workspace quality | `cargo test --workspace` (verified 2026-12-11) | **509 passed, 0 failed** (45 test binaries + 15 doc-test blocks = 60 test targets) |
+| Workspace quality | `cargo test --workspace` (verified 2026-12-11) | **516 passed, 0 failed** (45 test binaries + 15 doc-test blocks = 60 test targets) |
 | Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` | both clean at MSRV `1.96` and current stable (`1.100+`) |
 | Workspace quality | zero-allocation suites | **8/8 ok, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_collision`, `mp_runtime/zero_allocation_ui`, `m2_arcade`) |
 | `m2_arcade` (2D Star Sweeper) | `arm64-v8a` release APK | **4,484,226 B (4.28 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
 | `m2_arcade` | release AAB | **8,595,520 B** |
-| `m2_arcade` | determinism `state_hash` | **`1781c3e031c5840f`** (600 ticks, seed 42, `test-input.json`, 174 entities) |
+| `m2_arcade` | determinism `state_hash` | **`ed1947465865795a`** (600 ticks, seed 42, `test-input.json`, 174 entities) |
 | `m4_hybrid_3d` (3D + 2D HUD) | `arm64-v8a` release APK | **4,031,850 B (3.84 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
 | fresh `mp new --template rust` | `arm64-v8a` release APK | **4,325,190 B (4.13 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
 | `m4_hybrid_3d` | lock/unlock stress | **50/50 cycles PASS**, constant PID, crash-free surface recreation |
@@ -56,7 +56,7 @@ cargo run -p mp_cli -- doctor
 cargo run -p mp_cli -- validate examples/m2_arcade
 
 # Deterministic replay with a hash assertion (exit 3 on divergence)
-cargo run -p mp_cli -- sim --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect 1781c3e031c5840f --json examples/m2_arcade
+cargo run -p mp_cli -- sim --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json examples/m2_arcade
 
 # Interactive desktop preview with live hot reload
 cargo run -p mp_cli -- preview examples/m2_arcade

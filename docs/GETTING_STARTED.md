@@ -29,7 +29,7 @@ On a Linux host, install `libasound2-dev` and `pkg-config` first: `alsa-sys`
 ## First checks
 
 ```powershell
-cargo test --workspace        # 509 passed, 0 failed (45 test binaries + 15 doc-test blocks)
+cargo test --workspace        # 516 passed, 0 failed (45 test binaries + 15 doc-test blocks)
 cargo run -p mp_cli -- doctor                                 # toolchain + GPU adapter
 cargo run -p mp_cli -- doctor --json                          # machine-readable
 
@@ -38,6 +38,7 @@ cargo test -p mp_render_3d --test zero_allocation
 cargo test -p mp_audio --test zero_allocation --test zero_allocation_stream
 cargo test -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
 cargo test -p mp_runtime --test zero_allocation_ui
+cargo test -p mp_runtime --test zero_allocation_collision
 ```
 
 ## Scaffold, simulate, preview

@@ -92,11 +92,15 @@ impl HotReload {
                 wake();
             })?;
 
+        // Capture the mandatory root straight from the scene path before the
+        // set exists. Deriving it from `parents.iter().next()` is wrong:
+        // `assets/` sorts before `scenes/`, so a failed watch on the scene
+        // directory would be ignored.
+        let scene_parent = scene_path.parent().map(Path::to_path_buf);
         let mut parents = BTreeSet::new();
-        if let Some(parent) = scene_path.parent() {
-            parents.insert(parent.to_path_buf());
+        if let Some(parent) = &scene_parent {
+            parents.insert(parent.clone());
         }
-        let scene_parent = parents.iter().next().cloned();
         if let Some(parent) = shader_path.as_ref().and_then(|path| path.parent()) {
             parents.insert(parent.to_path_buf());
         }
@@ -383,6 +387,20 @@ mod tests {
             }
             other => panic!("expected an error, got {other:?}"),
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn scene_directory_stays_mandatory_even_when_assets_sort_first() {
+        let dir = temp_dir("scene-root");
+        let assets = dir.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        let scenes = dir.join("scenes-missing");
+        let path = scenes.join("main.scene.json");
+        assert!(assets < scenes, "assets must sort before the scene dir");
+        // The scene directory is mandatory: a failed watch there returns an
+        // error even though a valid `assets/` is in the same parent set.
+        assert!(HotReload::new(&path, None, &[assets], &[], || {}).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 

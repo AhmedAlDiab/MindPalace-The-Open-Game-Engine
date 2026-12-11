@@ -54,8 +54,8 @@ before Gradle runs:
   never read by `mp`, only by Gradle.
 - `--allow-debug-signing` is the explicit opt-in for a local size / 16 KB
   check. The build then prints a warning and the JSON report keeps
-  `release_signing: "debug-fallback"`; `scripts/verify-m3.ps1` passes the flag
-  for exactly that reason.
+  `release_signing: "debug-fallback"`; use it only for the local release-smoke
+  checks, never for a store upload.
 
 ## Build failures
 

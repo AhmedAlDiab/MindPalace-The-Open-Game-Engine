@@ -59,6 +59,12 @@ impl Default for Voice {
 }
 
 impl Voice {
+    /// Steal priority: non-looping first, then the largest position (the
+    /// voice closest to finishing, so the audible cut is shortest).
+    pub(crate) fn steal_key(&self) -> (bool, f64) {
+        (self.looping, -self.position)
+    }
+
     pub(crate) fn start(
         &mut self,
         clip: ClipId,
@@ -183,6 +189,16 @@ impl GainRamp {
 /// All source clips are 48 kHz interleaved stereo. Playback uses linear
 /// interpolation to the output rate. No method that starts or renders playback
 /// allocates, locks, or grows storage.
+/// Fall back to [`DEFAULT_SAMPLE_RATE`] when a device reports `0` Hz.
+fn sanitize_sample_rate(sample_rate: u32) -> u32 {
+    if sample_rate == 0 {
+        log::error!("[audio] device reported a 0 Hz sample rate; using {DEFAULT_SAMPLE_RATE}");
+        DEFAULT_SAMPLE_RATE
+    } else {
+        sample_rate
+    }
+}
+
 pub struct Mixer {
     pub(crate) voices: [Voice; MAX_VOICES],
     pub(crate) bank: Arc<ClipBank>,
@@ -195,8 +211,12 @@ pub struct Mixer {
 
 impl Mixer {
     /// Creates a mixer at the device's actual output sample rate.
+    ///
+    /// A device that reports `0` Hz is a driver bug, not a programming error:
+    /// the mixer falls back to [`DEFAULT_SAMPLE_RATE`] instead of aborting the
+    /// audio thread on Android.
     pub fn new(sample_rate: u32, bank: Arc<ClipBank>) -> Self {
-        assert!(sample_rate > 0, "sample rate must be positive");
+        let sample_rate = sanitize_sample_rate(sample_rate);
         Self {
             voices: [Voice::default(); MAX_VOICES],
             bank,
@@ -215,7 +235,7 @@ impl Mixer {
 
     /// Changes the output rate and updates resampling steps for active voices.
     pub fn set_sample_rate(&mut self, sample_rate: u32) {
-        assert!(sample_rate > 0, "sample rate must be positive");
+        let sample_rate = sanitize_sample_rate(sample_rate);
         self.sample_rate = sample_rate;
         let base = f64::from(DEFAULT_SAMPLE_RATE) / f64::from(sample_rate);
         for voice in &mut self.voices {
@@ -241,6 +261,14 @@ impl Mixer {
     /// Returns the number of active voices, including voices fading out.
     pub fn active_voices(&self) -> usize {
         self.voices.iter().filter(|voice| voice.active).count()
+    }
+
+    /// Test-only snapshot of one voice: `(clip, position, looping, active)`.
+    #[cfg(test)]
+    pub(crate) fn voice_state(&self, index: usize) -> Option<(ClipId, f64, bool, bool)> {
+        self.voices
+            .get(index)
+            .map(|voice| (voice.clip, voice.position, voice.looping, voice.active))
     }
 
     /// Starts a clip, using a free voice or replacing the first active slot.
@@ -329,6 +357,15 @@ mod tests {
         mixer.mix_interleaved(&mut output);
         assert_eq!(output, [0.0; 5]);
         assert_eq!(mixer.active_voices(), 0);
+    }
+
+    #[test]
+    fn a_zero_sample_rate_falls_back_to_the_default() {
+        let (bank, _) = bank_with(&[1.0, 1.0]);
+        let mut mixer = Mixer::new(0, bank);
+        assert_eq!(mixer.sample_rate(), DEFAULT_SAMPLE_RATE);
+        mixer.set_sample_rate(0);
+        assert_eq!(mixer.sample_rate(), DEFAULT_SAMPLE_RATE);
     }
 
     #[test]
