@@ -66,7 +66,8 @@ pub enum BillingReply {
 struct BillingWire {
     #[serde(default)]
     event: String,
-    #[serde(default, rename = "responseCode")]
+    // A missing result code must never turn a malformed failure into success.
+    #[serde(default = "missing_response_code", rename = "responseCode")]
     response_code: i32,
     #[serde(default)]
     products: Vec<ProductWire>,
@@ -74,6 +75,10 @@ struct BillingWire {
     purchases: Vec<PurchaseWire>,
     #[serde(default)]
     detail: String,
+}
+
+fn missing_response_code() -> i32 {
+    6 // BillingClient.BillingResponseCode.ERROR
 }
 
 #[derive(Deserialize, Default)]

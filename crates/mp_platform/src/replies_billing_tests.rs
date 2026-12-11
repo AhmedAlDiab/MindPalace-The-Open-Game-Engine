@@ -1,6 +1,44 @@
 use super::*;
 
 #[test]
+fn billing_operation_results_keep_numeric_codes_without_tokens_in_detail() {
+    for event in [
+        "acknowledge",
+        "consume",
+        "billing_setup",
+        "billing_disconnected",
+        "purchase_error",
+        "billing_error",
+    ] {
+        let wire =
+            serde_json::json!({"event": event, "responseCode": 6, "detail": "service unavailable"});
+        assert_eq!(
+            decode_billing_reply(&serde_json::to_vec(&wire).unwrap()),
+            BillingReply::Error {
+                event: event.into(),
+                response_code: 6,
+                detail: "service unavailable".into()
+            }
+        );
+        let success = serde_json::json!({"event": event, "responseCode": 0, "detail": ""});
+        assert!(matches!(
+            decode_billing_reply(&serde_json::to_vec(&success).unwrap()),
+            BillingReply::Error {
+                response_code: 0,
+                ..
+            }
+        ));
+    }
+    assert!(matches!(
+        decode_billing_reply(br#"{"event":"acknowledge","detail":"failed"}"#),
+        BillingReply::Error {
+            response_code: 6,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn billing_replies_decode_products_and_purchases() {
     let products = decode_billing_reply(
         br#"{"event":"product_details","responseCode":0,"products":[{"productId":"coins","type":"inapp","title":"Coins","price":"$1.99"}]}"#,

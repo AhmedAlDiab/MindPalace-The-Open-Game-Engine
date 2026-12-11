@@ -1541,8 +1541,8 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
                 print_json_with(
                     &json!({
                         "ok": true,
-                        "font_path": report.files.get(1).map(|path| path.display().to_string()),
-                        "rgba_path": report.files.first().map(|path| path.display().to_string()),
+                        "font_path": report.json_path.as_ref().map(|path| path.display().to_string()),
+                        "rgba_path": report.rgba_path.as_ref().map(|path| path.display().to_string()),
                         "width": report.width,
                         "height": report.height,
                         "glyphs": report.glyphs,

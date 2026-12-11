@@ -5,7 +5,7 @@
 use mp_platform::SafeAreaInsets;
 use mp_render_2d::{QuadBatch, ScissorRect, ViewportRect};
 use mp_runtime::ui::{FontRef, MAX_WIDGETS, UiPass, UiTheme, emit_ui_pass, scroll_widgets};
-use mp_runtime::{GameApp, TouchEvent, UiTree, WidgetEventSink};
+use mp_runtime::{GameApp, TouchEvent, UiTree};
 use mp_schema::UiDoc;
 use mp_schema::assets::MsdfFontMeta;
 
@@ -56,19 +56,19 @@ impl UiPreview {
     }
 
     /// Route a canvas-space touch. Returns true when a widget consumed it.
-    pub fn touch(&mut self, app: &GameApp, event: TouchEvent, sink: &mut WidgetEventSink) -> bool {
+    pub fn touch(&mut self, app: &mut GameApp, event: TouchEvent) -> bool {
         self.sync(app);
         match &mut self.tree {
-            Some(tree) => tree.apply_touch(event, sink),
+            Some(tree) => tree.apply_touch(event, app.ui_events_mut()),
             None => false,
         }
     }
 
     /// Back (Escape on desktop): dismiss the top modal if one is open.
-    pub fn back(&mut self, app: &GameApp, sink: &mut WidgetEventSink) -> bool {
+    pub fn back(&mut self, app: &mut GameApp) -> bool {
         self.sync(app);
         match &mut self.tree {
-            Some(tree) => tree.handle_back(sink),
+            Some(tree) => tree.handle_back(app.ui_events_mut()),
             None => false,
         }
     }

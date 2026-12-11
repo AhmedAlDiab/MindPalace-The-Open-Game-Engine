@@ -3,6 +3,9 @@
 use serde::Serialize;
 use serde_json::Value;
 
+#[path = "validate_ui.rs"]
+mod ui;
+
 use crate::{
     Camera2D, Collider2d, ColliderShape2d, Components, EntityDef, NineSlice, SCENE_VERSION, Scene,
     ShapeKind, ShapeSdf, SpriteRenderer, TextMsdf, Transform,
@@ -122,6 +125,9 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
         &scene.canvas.background,
         report,
     );
+    if let Some(doc) = &scene.ui {
+        ui::validate_ui(file, doc, report);
+    }
 
     if scene.root_entities.len() > 100_000 {
         report.error(

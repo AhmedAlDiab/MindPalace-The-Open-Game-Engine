@@ -309,6 +309,7 @@ pub struct GameApp {
     fixed_systems: BTreeMap<FixedStage, Vec<FixedSystem>>,
     pending_touches: Vec<TouchEvent>,
     tick_touches: Vec<TouchEvent>,
+    ui_events: ui::WidgetEventSink,
     safe_area: SafeAreaInsets,
     atlases: BTreeMap<String, AtlasAsset>,
     fonts: BTreeMap<String, FontAsset>,
@@ -402,6 +403,7 @@ impl GameApp {
             fixed_systems: BTreeMap::new(),
             pending_touches: Vec::with_capacity(64),
             tick_touches: Vec::with_capacity(64),
+            ui_events: ui::WidgetEventSink::new(),
             safe_area: SafeAreaInsets::ZERO,
             atlases: BTreeMap::new(),
             fonts: BTreeMap::new(),
@@ -680,6 +682,16 @@ impl GameApp {
         &self.tick_touches
     }
 
+    /// Widget events waiting for the next tick; readable by every fixed stage.
+    pub fn ui_events(&self) -> &[ui::WidgetEvent] {
+        self.ui_events.as_slice()
+    }
+
+    /// Route host touch/back events here. Drained only after fixed systems run.
+    pub fn ui_events_mut(&mut self) -> &mut ui::WidgetEventSink {
+        &mut self.ui_events
+    }
+
     /// Register a fixed system. Systems run in insertion order per stage.
     pub fn add_fixed_system(&mut self, stage: FixedStage, system: FixedSystem) {
         self.fixed_systems.entry(stage).or_default().push(system);
@@ -751,6 +763,9 @@ impl GameApp {
             .step(&mut self.world, mp_core::FIXED_TIMESTEP_SECS as f32);
         // Keep the music ring ahead of the device. Inert without a stream.
         self.auto_pump_music();
+        // Input survives render-only frames, but is consumed by exactly one
+        // fixed tick even when the host runs several catch-up ticks.
+        self.ui_events.clear();
     }
 
     /// Take the transition event produced by the last step, leaving `None`.

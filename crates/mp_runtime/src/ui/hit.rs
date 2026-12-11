@@ -105,6 +105,11 @@ impl HitMap {
 
     /// Widget under `point`: highest layer first, then last pushed on top.
     pub fn hit(&self, point: [f32; 2]) -> Option<u16> {
+        self.hit_target(point).map(|target| target.widget)
+    }
+
+    /// Effective rectangle and clip of the topmost widget under the point.
+    pub fn hit_target(&self, point: [f32; 2]) -> Option<HitTarget> {
         let mut best: Option<HitTarget> = None;
         for target in &self.targets[..self.len] {
             if !target.contains(point) {
@@ -115,17 +120,12 @@ impl HitMap {
                 _ => Some(*target),
             };
         }
-        best.map(|target| target.widget)
+        best
     }
 
     /// Node index of the widget under `point`.
     pub fn hit_node(&self, point: [f32; 2]) -> Option<u16> {
-        let widget = self.hit(point)?;
-        self.targets[..self.len]
-            .iter()
-            .rev()
-            .find(|target| target.widget == widget)
-            .map(|target| target.node)
+        self.hit_target(point).map(|target| target.node)
     }
 }
 

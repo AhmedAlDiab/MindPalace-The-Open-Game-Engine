@@ -137,12 +137,19 @@ impl WidgetSet {
 
     /// Open (push) a modal widget onto the stack.
     pub fn open_modal(&mut self, widget: u16) {
+        if self.modal_stack.contains(widget) {
+            return;
+        }
         let start = self.slot(widget).map_or(0, |slot| slot.node);
         self.modal_stack.push(widget, start, start);
     }
 
     pub fn modal(&self) -> Option<u16> {
         self.modal_stack.top().map(|entry| entry.widget)
+    }
+
+    pub fn modal_is_open(&self, widget: u16) -> bool {
+        self.modal_stack.contains(widget)
     }
 
     /// Top modal stack entry (widget + subtree node range), if any.
@@ -212,9 +219,7 @@ impl WidgetSet {
                 let value = slot.slider.value_at(rect, point[0]);
                 if (value - slot.slider.value).abs() > f32::EPSILON {
                     slot.slider.value = value;
-                    if phase == TouchPhase::Move {
-                        sink.push(WidgetEvent::SliderChanged { widget, value });
-                    }
+                    sink.push(WidgetEvent::SliderChanged { widget, value });
                 }
                 self.drag = Some(widget);
                 true
@@ -233,7 +238,8 @@ impl WidgetSet {
             (WidgetKind::ScrollContainer, TouchPhase::Move) => {
                 let delta = slot.scroll.last_y - point[1];
                 slot.scroll.last_y = point[1];
-                let offset = (slot.scroll.offset + delta).clamp(0.0, slot.scroll.max_offset);
+                let offset =
+                    (slot.scroll.offset + delta).clamp(0.0, slot.scroll.max_offset.max(0.0));
                 slot.scroll.velocity = delta;
                 if (offset - slot.scroll.offset).abs() > f32::EPSILON {
                     slot.scroll.offset = offset;
@@ -270,13 +276,14 @@ impl WidgetSet {
                 slot.scroll.velocity = 0.0;
                 continue;
             }
-            let next =
-                (slot.scroll.offset + slot.scroll.velocity * dt).clamp(0.0, slot.scroll.max_offset);
+            let ticks = dt.max(0.0) * 60.0;
+            let next = (slot.scroll.offset + slot.scroll.velocity * ticks)
+                .clamp(0.0, slot.scroll.max_offset.max(0.0));
             if (next - slot.scroll.offset).abs() > f32::EPSILON {
                 slot.scroll.offset = next;
                 moved = true;
             }
-            slot.scroll.velocity *= 0.92;
+            slot.scroll.velocity *= 0.92_f32.powf(ticks);
         }
         if moved {
             self.scroll_dirty = true;

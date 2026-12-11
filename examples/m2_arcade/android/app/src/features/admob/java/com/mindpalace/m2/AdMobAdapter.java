@@ -38,14 +38,22 @@ public final class AdMobAdapter implements AdBridge {
     private FrameLayout bannerContainer;
     private AdView bannerView;
     private String bannerPlacement;
+    private boolean initializationStarted;
 
     public AdMobAdapter(Activity activity) {
         this.activity = activity;
+    }
+
+    /** Called only by an ad load, after the game has had a chance to request consent. */
+    private void ensureInitialized() {
+        if (initializationStarted) return;
+        initializationStarted = true;
         MobileAds.initialize(activity, initializationStatus -> { });
     }
 
     @Override
     public void loadInterstitial(String placement) {
+        ensureInitialized();
         InterstitialAd.load(activity, placement, new AdRequest.Builder().build(),
                 new InterstitialAdLoadCallback() {
                     @Override
@@ -74,6 +82,7 @@ public final class AdMobAdapter implements AdBridge {
 
     @Override
     public void loadRewarded(String placement) {
+        ensureInitialized();
         RewardedAd.load(activity, placement, new AdRequest.Builder().build(),
                 new RewardedAdLoadCallback() {
                     @Override
@@ -109,16 +118,17 @@ public final class AdMobAdapter implements AdBridge {
 
     @Override
     public void loadBanner(String placement) {
+        ensureInitialized();
         destroyBannerInternal();
         bannerPlacement = placement;
         bannerContainer = new FrameLayout(activity);
         bannerContainer.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         bannerContainer.setClickable(false);
-        activity.getWindow().getDecorView().post(() -> {
-            ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
+        ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
+        if (bannerContainer.getParent() == null) {
             decor.addView(bannerContainer);
-        });
+        }
 
         bannerView = new AdView(activity);
         int widthDp = Math.round(activity.getResources().getDisplayMetrics().widthPixels
@@ -128,8 +138,12 @@ public final class AdMobAdapter implements AdBridge {
         bannerView.setAdListener(new AdListener() {
             @Override
             public void onAdLoaded() {
-                bannerView.post(() -> emitBanner("loaded", placement,
-                        Math.max(bannerView.getHeight(), bannerView.getMeasuredHeight()), null));
+                AdView loaded = bannerView;
+                if (loaded == null) return;
+                loaded.post(() -> {
+                    if (bannerView == loaded) emitBanner("loaded", placement,
+                            Math.max(loaded.getHeight(), loaded.getMeasuredHeight()), null);
+                });
             }
 
             @Override
@@ -139,7 +153,7 @@ public final class AdMobAdapter implements AdBridge {
 
             @Override
             public void onAdClicked() {
-                emitBanner("clicked", placement, bannerView.getHeight(), null);
+                if (bannerView != null) emitBanner("clicked", placement, bannerView.getHeight(), null);
             }
 
             @Override
@@ -148,7 +162,7 @@ public final class AdMobAdapter implements AdBridge {
                 // "shown". `onAdClosed` intentionally emits nothing - LevelPlay
                 // has no matching callback, so a `closed` event would be
                 // provider-specific.
-                emitBanner("shown", placement, bannerView.getHeight(), null);
+                if (bannerView != null) emitBanner("shown", placement, bannerView.getHeight(), null);
             }
         });
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
@@ -234,6 +248,11 @@ public final class AdMobAdapter implements AdBridge {
 
             @Override
             public void onAdFailedToShowFullScreenContent(com.google.android.gms.ads.AdError error) {
+                if ("interstitial".equals(kind)) {
+                    interstitial = null;
+                } else {
+                    rewarded = null;
+                }
                 emit("show_error", kind, placement, error.getMessage());
             }
         };

@@ -13,7 +13,7 @@ use mp_platform::{AssetSource, EngineShim, HapticKind, LifecycleEvent, PlatformE
 use mp_render::{FrameStatus, RenderManager};
 use mp_render_2d::{Atlas, Font, QuadBatch, QuadInstance, Renderer2D, Texture2D};
 use mp_runtime::ui::UiTheme;
-use mp_runtime::{GameApp, TouchEvent, TouchPhase, UiTree, WidgetEventSink};
+use mp_runtime::{GameApp, TouchEvent, TouchPhase, UiTree};
 use mp_schema::assets::MsdfFontMeta;
 
 use crate::back::{BackAction, back_action};
@@ -36,8 +36,6 @@ pub struct PlayerHost {
     pub(crate) ui_base: QuadBatch,
     pub(crate) ui_scroll: QuadBatch,
     pub(crate) ui_overlay: QuadBatch,
-    /// Widget events produced since the last frame.
-    pub(crate) ui_events: WidgetEventSink,
     /// The launch gate writes one key on the first resume.
     pub(crate) storage_probed: bool,
 }
@@ -100,7 +98,6 @@ impl PlayerHost {
             ui_base: QuadBatch::with_capacity(1024),
             ui_scroll: QuadBatch::with_capacity(1024),
             ui_overlay: QuadBatch::with_capacity(1024),
-            ui_events: WidgetEventSink::new(),
             storage_probed: false,
         }
     }
@@ -217,7 +214,7 @@ impl Game for PlayerHost {
 
     fn push_touch_event(&mut self, event: TouchEvent) {
         if let Some(ui) = &mut self.ui {
-            if ui.apply_touch(event, &mut self.ui_events) {
+            if ui.apply_touch(event, self.app.ui_events_mut()) {
                 return;
             }
         }
@@ -254,8 +251,7 @@ impl Game for PlayerHost {
                 match back_action(self.ui.as_ref().is_some_and(UiTree::has_open_modal), false) {
                     BackAction::DismissModal => {
                         if let Some(ui) = &mut self.ui {
-                            ui.handle_back(&mut self.ui_events);
-                            self.ui_events.clear();
+                            ui.handle_back(self.app.ui_events_mut());
                         }
                         log::info!("back press: modal dismissed");
                     }

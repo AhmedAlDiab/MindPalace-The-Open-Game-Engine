@@ -79,6 +79,9 @@ impl Default for AtlasBakeOptions {
 #[derive(Clone, Debug, Default)]
 pub struct BakeReport {
     pub files: Vec<PathBuf>,
+    /// Metadata JSON and runtime RGBA outputs, independent of `files` order.
+    pub json_path: Option<PathBuf>,
+    pub rgba_path: Option<PathBuf>,
     pub glyphs: usize,
     pub missing: Vec<char>,
     pub width: u32,
@@ -252,6 +255,8 @@ pub fn bake_font(
     write_json(&json_path, &meta)?;
 
     Ok(BakeReport {
+        json_path: Some(json_path.clone()),
+        rgba_path: Some(raw_path.clone()),
         files: vec![raw_path, json_path, png_path],
         glyphs: drawable,
         missing,
@@ -353,6 +358,8 @@ pub fn bake_atlas(
     write_json(&json_path, &meta)?;
 
     Ok(BakeReport {
+        json_path: Some(json_path.clone()),
+        rgba_path: Some(raw_path.clone()),
         files: vec![raw_path, json_path],
         glyphs: 0,
         missing: Vec::new(),

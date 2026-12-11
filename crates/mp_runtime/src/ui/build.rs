@@ -107,14 +107,18 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             ))
         }
         WidgetDef::Modal(modal) => {
-            if modal.open {
-                widgets.push(WidgetKind::Modal, index);
-            }
+            let depth = widgets.modal_stack_mut().len();
+            widgets.push(WidgetKind::Modal, index);
             let children = modal
                 .children
                 .iter()
                 .map(|child| build(child, cursor, widgets))
                 .collect();
+            if !modal.open {
+                while widgets.modal_stack_mut().len() > depth {
+                    widgets.modal_stack_mut().pop();
+                }
+            }
             UINode::with_children(UIStyle::column(), children)
         }
     }

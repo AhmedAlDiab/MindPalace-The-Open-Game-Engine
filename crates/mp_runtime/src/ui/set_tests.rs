@@ -66,13 +66,62 @@ fn scroll_clamps_and_shows_inertia() {
     let mut set = WidgetSet::new();
     let mut sink = WidgetEventSink::new();
     let scroll = set.push(WidgetKind::ScrollContainer, 1).unwrap();
-    set.slot_mut(scroll).unwrap().scroll.max_offset = 30.0;
+    set.slot_mut(scroll).unwrap().scroll.max_offset = 100.0;
     set.touch(scroll, [10.0, 100.0], rect(), TouchPhase::Down, &mut sink);
     set.touch(scroll, [10.0, 60.0], rect(), TouchPhase::Move, &mut sink);
-    assert_eq!(set.scroll_offset(scroll), 30.0);
+    assert_eq!(set.scroll_offset(scroll), 40.0);
+    set.touch(scroll, [10.0, 60.0], rect(), TouchPhase::Up, &mut sink);
+    let before = set.scroll_offset(scroll);
+    set.step_scroll(1.0 / 60.0);
+    assert!(set.scroll_offset(scroll) > before + 1.0);
+    assert!(set.scroll_offset(scroll) <= 100.0);
+}
+
+#[test]
+fn slider_track_tap_emits_on_down() {
+    let mut set = WidgetSet::new();
+    let mut sink = WidgetEventSink::new();
+    let slider = set.push(WidgetKind::Slider, 1).unwrap();
+    set.touch(slider, [75.0, 20.0], rect(), TouchPhase::Down, &mut sink);
+    assert_eq!(
+        sink.as_slice(),
+        &[WidgetEvent::SliderChanged {
+            widget: slider,
+            value: 0.75
+        }]
+    );
+}
+
+#[test]
+fn unvalidated_negative_scroll_range_never_panics() {
+    let mut set = WidgetSet::new();
+    let mut sink = WidgetEventSink::new();
+    let scroll = set.push(WidgetKind::ScrollContainer, 1).unwrap();
+    set.slot_mut(scroll).unwrap().scroll.max_offset = -10.0;
+    set.touch(scroll, [10.0, 100.0], rect(), TouchPhase::Down, &mut sink);
+    set.touch(scroll, [10.0, 60.0], rect(), TouchPhase::Move, &mut sink);
     set.touch(scroll, [10.0, 60.0], rect(), TouchPhase::Up, &mut sink);
     set.step_scroll(1.0 / 60.0);
-    assert!(set.scroll_offset(scroll) <= 30.0);
+    assert_eq!(set.scroll_offset(scroll), 0.0);
+}
+
+#[test]
+fn inertia_damping_is_independent_of_frame_rate() {
+    let mut set = WidgetSet::new();
+    let scroll = set.push(WidgetKind::ScrollContainer, 1).unwrap();
+    let state = &mut set.slot_mut(scroll).unwrap().scroll;
+    state.max_offset = 1000.0;
+    state.velocity = 10.0;
+    let mut twice = set.clone();
+    set.step_scroll(1.0 / 30.0);
+    twice.step_scroll(1.0 / 60.0);
+    twice.step_scroll(1.0 / 60.0);
+    assert!(
+        (set.slot(scroll).unwrap().scroll.velocity - twice.slot(scroll).unwrap().scroll.velocity)
+            .abs()
+            < 1e-5
+    );
+    assert_eq!(set.scroll_offset(scroll), 20.0);
 }
 
 #[test]

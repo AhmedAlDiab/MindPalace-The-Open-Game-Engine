@@ -161,6 +161,10 @@ host binary) with the engine as absolute path dependencies, an empty
 - Back press arrives as `PlatformEvent::BackPress`. The player host answers
   with `UiCommand::ExitToHome` (Java: `moveTaskToBack`); a game with its own
   screens handles the event instead.
+- Styled widget input is available through `GameApp::ui_events()` in fixed
+  systems. Android and desktop route touch/back events into the app's bounded
+  event sink. Events survive render-only frames and clear after the fixed tick,
+  so a click is consumed once during catch-up ticks.
 - `StorageService` is encrypted (AES-256-GCM, AndroidKeyStore) and
   asynchronous: `read`/`save`/`delete`/`list` each produce one
   `PlatformEvent::StorageEvent`. Decode it with `mp_platform::decode_reply`.
@@ -168,11 +172,18 @@ host binary) with the engine as absolute path dependencies, an empty
   for that key clears the mark, so rewriting the value is the recovery path.
 - Consent: `AdService::{request_consent, consent_status, show_privacy_options}`;
   results arrive as `PlatformEvent::ConsentEvent` (decode with `mp_platform::decode_reply`).
+  Wait for `ConsentReply::Status { can_request_ads: true, .. }` before loading
+  an ad or banner: AdMob and LevelPlay begin SDK initialization on the first load.
 - Play Games snapshots: `GameServices::{snapshot_open, snapshot_read, snapshot_commit}`
   with a `SnapshotConflictPolicy`; every result arrives on `GPGS_OP_RESULT`.
 - Versioned saves: wrap a `Serialize`/`Deserialize` payload in
-  `VersionedSave::new(1, data)` and store it with
-  `MemoryStorage::save_versioned`; `load_versioned(key, 1)` returns
+  `VersionedSave::new(1, data)`. `MemoryStorage::save_versioned` keeps it in RAM
+  only; it does not survive process exit. For Android persistence, serialize
+  with `to_bytes()` and call `EngineShim::storage_save(key, &bytes)`; the Android
+  storage backend writes through AES-256-GCM with AndroidKeyStore keys. Read
+  with `storage_read`, decode the `StorageEvent`, then use
+  `VersionedSave::from_bytes_expecting(&bytes, 1)`. The in-memory
+  `load_versioned(key, 1)` and the version-checked decoding helpers return
   `SaveError::VersionMismatch` when the slot was written by another format
   version, so a migration is explicit rather than a silent misread.
 - Preview overlays: `mp preview --overlays safe-area,collisions,fps,ui`;

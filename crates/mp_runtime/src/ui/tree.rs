@@ -148,19 +148,17 @@ impl UiTree {
         {
             return true;
         }
-        let Some(widget) = self.hit.hit(point) else {
+        let Some(target) = self.hit.hit_target(point) else {
             return self.widgets.modal().is_some();
         };
-        let Some(node) = self.widgets.slot(widget).map(|slot| slot.node) else {
-            return false;
-        };
         if let Some(entry) = self.widgets.modal_entry()
-            && !(entry.node_start..entry.node_end).contains(&node)
+            && !(entry.node_start..entry.node_end).contains(&target.node)
         {
             return true;
         }
-        let rect = self.layout.get(node as usize).unwrap_or_default();
-        let handled = self.widgets.touch(widget, point, rect, event.phase, sink);
+        let handled = self
+            .widgets
+            .touch(target.widget, point, target.rect, event.phase, sink);
         // A drag may have moved a scroll offset: refresh hit rects/clips now
         // so the next sample lands on the scrolled child, not the stale one.
         if self.widgets.take_scroll_dirty() {
@@ -171,7 +169,11 @@ impl UiTree {
 
     /// Close the open modal. Returns `true` when the back press was consumed.
     pub fn handle_back(&mut self, sink: &mut WidgetEventSink) -> bool {
-        self.widgets.dismiss_modal(sink)
+        let dismissed = self.widgets.dismiss_modal(sink);
+        if dismissed {
+            self.rebuild_hit();
+        }
+        dismissed
     }
 
     /// True while a modal covers the scene.
@@ -274,6 +276,10 @@ fn walk_hit(
     };
     let widget = widgets.widget_for_node(node_id);
     let kind = widget.and_then(|w| widgets.slot(w)).map(|slot| slot.kind);
+    if kind == Some(WidgetKind::Modal) && widget.is_some_and(|id| !widgets.modal_is_open(id)) {
+        *index += node.node_count() - 1;
+        return;
+    }
     let layer = if kind == Some(WidgetKind::Modal) {
         1
     } else {
@@ -291,7 +297,17 @@ fn walk_hit(
         });
         if kind == Some(WidgetKind::ScrollContainer) {
             let offset = slot.map_or(0.0, |slot| slot.scroll.offset);
-            child_scroll = Some((rect, offset));
+            let clip = scroll.map_or(rect, |(parent, _)| {
+                let x = rect.x.max(parent.x);
+                let y = rect.y.max(parent.y);
+                UIRect {
+                    x,
+                    y,
+                    width: ((rect.x + rect.width).min(parent.x + parent.width) - x).max(0.0),
+                    height: ((rect.y + rect.height).min(parent.y + parent.height) - y).max(0.0),
+                }
+            });
+            child_scroll = Some((clip, scroll.map_or(0.0, |(_, prev)| prev) + offset));
         }
     }
     for child in &node.children {
@@ -302,7 +318,9 @@ fn walk_hit(
         // The end can legitimately be one past the last addressable node, so it
         // saturates instead of wrapping.
         let end = u16::try_from(*index).unwrap_or(u16::MAX);
-        widgets.modal_stack_mut().set_top_end(end);
+        if let Some(widget) = widget {
+            widgets.modal_stack_mut().set_end(widget, end);
+        }
     }
 }
 

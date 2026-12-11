@@ -1,0 +1,58 @@
+//! Hosts queue widget input before fixed systems; a tick consumes it once.
+use mp_runtime::prelude::*;
+use mp_schema::{Scene, UiDoc};
+
+fn click_counter(app: &mut GameApp) {
+    let clicks = app
+        .ui_events()
+        .iter()
+        .filter(|event| matches!(event, WidgetEvent::Click { .. }))
+        .count();
+    // Register a game-owned component to record observations without global state.
+    let entity = app.entity(StableId(1)).unwrap();
+    app.world().world().get::<&mut Clicks>(entity).unwrap().0 += clicks;
+}
+
+#[derive(Default)]
+struct Clicks(usize);
+
+#[test]
+fn button_events_survive_until_update_and_clear_at_tick_end() {
+    let scene: Scene = serde_json::from_str(
+        r#"{"version":1,"name":"ui-events",
+        "canvas":{"width":200,"height":200},"root_entities":[{"id":1}]}"#,
+    )
+    .unwrap();
+    let mut app = GameApp::from_scene(scene, 42).unwrap();
+    let entity = app.entity(StableId(1)).unwrap();
+    app.world_mut()
+        .world_mut()
+        .insert_one(entity, Clicks::default())
+        .unwrap();
+    app.add_fixed_system(FixedStage::Update, click_counter);
+    let doc: UiDoc =
+        serde_json::from_str(r#"{"root":{"type":"button","label":"OK","width":100,"height":50}}"#)
+            .unwrap();
+    let mut tree = UiTree::from_doc(&doc);
+    tree.update([200.0; 2], SafeAreaInsets::ZERO);
+    for phase in [TouchPhase::Down, TouchPhase::Up] {
+        tree.apply_touch(
+            TouchEvent {
+                pointer_id: 0,
+                x: 20.0,
+                y: 20.0,
+                phase,
+                timestamp_us: 0,
+            },
+            app.ui_events_mut(),
+        );
+    }
+    assert_eq!(app.ui_events(), &[WidgetEvent::Click { widget: 0 }]);
+    // A render/layout without a tick must not consume input.
+    tree.update([200.0; 2], SafeAreaInsets::ZERO);
+    app.step();
+    assert_eq!(app.world().world().get::<&Clicks>(entity).unwrap().0, 1);
+    assert!(app.ui_events().is_empty());
+    app.step();
+    assert_eq!(app.world().world().get::<&Clicks>(entity).unwrap().0, 1);
+}
