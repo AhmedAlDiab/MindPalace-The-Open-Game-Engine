@@ -23,13 +23,15 @@ cargo install cargo-ndk
 # Set $env:JAVA_HOME to a JDK 17+ installation.
 ```
 
-On a Linux host, install `libasound2-dev` and `pkg-config` first: `alsa-sys`
-(used by `cpal`) needs them to build. On macOS the system SDK provides them.
+On a Debian or Ubuntu host, install `libasound2-dev` and `pkg-config` for
+`cpal`'s ALSA backend. On headless Linux, also install `mesa-vulkan-drivers`:
+`mp bench` and `mp snap` need the Lavapipe software Vulkan driver on runners
+without a GPU.
 
 ## First checks
 
 ```powershell
-cargo test --workspace        # 538 passed, 0 failed (46 test binaries + 15 doc-test blocks)
+cargo test --workspace --locked # 541 passed, 0 failed (46 test binaries + 15 doc-test blocks)
 cargo run -p mp_cli -- doctor                                 # toolchain + GPU adapter
 cargo run -p mp_cli -- doctor --json                          # machine-readable
 

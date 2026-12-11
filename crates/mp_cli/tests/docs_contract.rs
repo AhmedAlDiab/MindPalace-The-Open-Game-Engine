@@ -4,8 +4,8 @@
 //! root documents verbatim, so a link that points nowhere, an internal file
 //! that leaks into a public page, or a page the wiki map forgot ships broken.
 //! These checks run with `cargo test --workspace` in the engine **and** in the
-//! published mirror: the dev-only sync scripts are skipped when `scripts/` is
-//! absent there, while the link, leak and CI-gate checks still run.
+//! published mirror: checks of the dev-only sync scripts are skipped there,
+//! while the link, leak and CI-gate checks still run.
 
 use std::path::{Path, PathBuf};
 
@@ -323,20 +323,35 @@ fn ci_workflow_runs_the_documented_gates() {
     let workflow = read(&path);
     for required in [
         "cargo fmt --all -- --check",
-        "cargo clippy --workspace --all-targets",
-        "cargo test --workspace",
-        // The public mirror has no `scripts/`, so the docs contract has to be a
-        // first-class CI step that also runs there.
-        "cargo test -p mp_cli --test docs_contract",
-        "taiki-e/install-action@v2",
+        "cargo clippy --workspace --all-targets --locked",
+        "cargo check --workspace --all-targets --locked",
+        "cargo test --workspace --locked",
+        "cargo test -p mp_cli --test docs_contract --locked",
+        "cargo check -q -p mp_android --features admob,levelplay --locked",
+        "cargo run -q -p mp_cli --release --locked -- new",
+        "cargo run -q -p mp_cli --release --locked -- sim",
+        "taiki-e/install-action@",
         "tool: cargo-ndk",
+        "cargo ndk -t arm64-v8a --platform 27 check --locked",
+        "ndk;28.2.13676358",
+        "rustup target add aarch64-linux-android",
         "libasound2-dev",
         // Headless `mp bench`/`mp snap` need a Vulkan ICD on a GPU-less runner.
         "mesa-vulkan-drivers",
+        "continue-on-error: true",
         "windows-latest",
-        "ubuntu-latest",
-        "1.96.0",
-        "components: clippy, rustfmt",
+        "ubuntu-24.04",
+        "CI_TOOLCHAIN: \"1.100.1\"",
+        "toolchain: \"1.96.0\"",
+        "cancel-in-progress: true",
+        "timeout-minutes:",
+        "contents: read",
+        "android-signing:",
+        "$PSNativeCommandUseErrorActionPreference = $false",
+        "cargo run -q -p mp_cli --locked -- build android --release --apk --json examples/m2_arcade",
+        "error_class",
+        "release_signing",
+        "debug-fallback",
         "ed1947465865795a",
         "04f1d8d81584f121",
     ] {
@@ -345,20 +360,46 @@ fn ci_workflow_runs_the_documented_gates() {
             "ci.yml is missing `{required}`"
         );
     }
-    assert!(
-        workflow.contains("error_class"),
-        "ci.yml must assert the signing gate"
-    );
-    assert!(
-        workflow.contains("release_signing"),
-        "the signing step must prove the gate was not bypassed by ambient keystore env"
-    );
+    for forbidden in ["pull_request_target", "workflow_run", "secrets."] {
+        assert!(
+            !workflow.contains(forbidden),
+            "ci.yml contains `{forbidden}`"
+        );
+    }
+    assert_eq!(workflow.matches("permissions:").count(), 1);
+}
+
+#[test]
+fn every_action_is_pinned_to_a_commit() {
+    let workflow = read(&repo_root().join(".github/workflows/ci.yml"));
+    let mut checked = 0;
+    for line in workflow.lines() {
+        let Some((key, value)) = line.trim_start().trim_start_matches('-').split_once(':') else {
+            continue;
+        };
+        if key.trim() != "uses" {
+            continue;
+        }
+        checked += 1;
+        let action = value
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .trim_matches(['\'', '"']);
+        assert!(
+            action.split_once('@').is_some_and(|(name, sha)| {
+                !name.is_empty() && sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())
+            }),
+            "ci.yml action must use a 40-character commit SHA: {line}"
+        );
+    }
+    assert!(checked > 0, "no actions found in ci.yml");
 }
 
 #[test]
 fn public_mirror_publishes_the_ci_workflow_and_security_policy() {
-    // Both trees must carry the policy and the workflow. The mirror has no
-    // `scripts/`, so the script only fills in the publishing half in the engine.
+    // Both trees must carry the policy and the workflow. Only the engine has
+    // the sync script whose allowlist we check here.
     for published in [".github/workflows/ci.yml", "SECURITY.md"] {
         assert!(
             repo_root().join(published).is_file(),

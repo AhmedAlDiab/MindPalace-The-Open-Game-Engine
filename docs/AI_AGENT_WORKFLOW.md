@@ -130,10 +130,10 @@ add `--allow-debug-signing` only for a local size / 16 KB check.
 ### Pipeline snippet (POSIX shell)
 
 ```sh
-mp validate my-game --json || exit 1
-mp sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json || exit 3
-mp snap --scene my-game/scenes/main.scene.json --tick 600 --out frame.png --json || exit 4
-mp build android --release --apk --json my-game || exit 4
+mp validate my-game --json || exit "$?"
+mp sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json || exit "$?"
+mp snap --scene my-game/scenes/main.scene.json --tick 600 --out frame.png --json || exit "$?"
+mp build android --release --apk --json my-game || exit "$?"
 ```
 
 ## Scaffolding notes

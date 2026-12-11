@@ -30,7 +30,7 @@ const PAGE_16K: &str = "0x4000";
 pub enum ErrorClass {
     /// Missing SDK, NDK, `cargo ndk`, Gradle wrapper or Rust target.
     Toolchain,
-    /// The base release APK exceeded the `< 5,000,000 B` / `< 5.0 MiB` gate.
+    /// The base release arm64 APK was missing or exceeded the size gate.
     SizeGate,
     /// A `.so` LOAD segment or APK zipalign is not 16 KB aligned.
     AlignmentGate,
@@ -321,9 +321,15 @@ pub fn cmd_build_android(
     let mut artifacts = collect_artifacts(&android_dir, build_type)?;
     artifacts.sort_by(|a, b| a.path.cmp(&b.path));
 
+    let (size_gate, size_failure) = if release {
+        size_gate_report(&artifacts, apk && is_base)
+    } else {
+        (json!({ "applied": false, "passed": true }), None)
+    };
     let mut sixteen_kb = json!({ "applied": false, "passed": true });
-    let mut size_gate = json!({ "applied": false, "passed": true });
-    if release {
+    // Report a missing split even when the build produced no native files to
+    // check for alignment. With a split present, keep the alignment gate first.
+    if release && size_failure != Some(SizeGateFailure::MissingArm64) {
         sixteen_kb = verify_16kb(&android_dir, &library, &artifacts, json_output, apk)?;
         if sixteen_kb["passed"].as_bool() != Some(true) {
             let message =
@@ -351,34 +357,37 @@ pub fn cmd_build_android(
             }
             return Err(CliError::toolchain(message).reported_if(json_output));
         }
-        if let Some(gate) = size_gate_report(&artifacts, is_base) {
-            size_gate = gate.0;
-            if gate.1 {
-                let message = format!(
-                    "base release arm64-v8a APK is {} B, at or over the < {} B / < 5.0 MiB ceiling",
-                    gate.2, SIZE_CEILING_BYTES
-                );
-                if json_output {
-                    eprintln!("mp: {message}");
-                    print_json(&json!({
-                        "ok": false,
-                        "exit_code": 4,
-                        "error": message,
-                        "error_class": ErrorClass::SizeGate.as_str(),
-                        "hint": ErrorClass::SizeGate.hint(),
-                        "features": feature_list,
-                        "release": release,
-                        "release_signing": signing.as_str(),
-                        "artifacts": artifacts_json(&artifacts),
-                        "16kb": sixteen_kb,
-                        "size_gate": size_gate,
-                    }));
-                } else {
-                    eprintln!("mp: {message}");
-                }
-                return Err(CliError::toolchain(message).reported_if(json_output));
-            }
+    }
+    if let Some(failure) = size_failure {
+        let (message, hint) = match failure {
+            SizeGateFailure::MissingArm64 => (
+                "base release size gate could not find an arm64-v8a APK in the Gradle outputs"
+                    .to_owned(),
+                "enable the arm64-v8a APK split and rebuild",
+            ),
+            SizeGateFailure::TooLarge(bytes) => (
+                format!(
+                    "base release arm64-v8a APK is {bytes} B, at or over the < {SIZE_CEILING_BYTES} B / < 5.0 MiB ceiling"
+                ),
+                ErrorClass::SizeGate.hint(),
+            ),
+        };
+        if json_output {
+            print_json(&json!({
+                "ok": false,
+                "exit_code": 4,
+                "error": message,
+                "error_class": ErrorClass::SizeGate.as_str(),
+                "hint": hint,
+                "features": feature_list,
+                "release": release,
+                "release_signing": signing.as_str(),
+                "artifacts": artifacts_json(&artifacts),
+                "16kb": sixteen_kb,
+                "size_gate": size_gate,
+            }));
         }
+        return Err(CliError::toolchain(message).reported_if(json_output));
     }
 
     if release && signing == crate::signing::SigningSource::DebugFallback {
@@ -453,7 +462,7 @@ pub fn cmd_build_android(
                     SIZE_CEILING_BYTES
                 );
             } else {
-                println!("size gate not applied (feature build: sizes reported only)");
+                println!("size gate not applied (no base release APK requested)");
             }
         }
         println!(
@@ -992,30 +1001,47 @@ fn zipalign_candidates() -> Vec<PathBuf> {
     candidates
 }
 
-/// Base release arm64 size gate. Returns `(report, hard_fail, arm64_bytes)`
-/// where `hard_fail` is true only when the gate **applies** (base build) and
-/// the APK is at or over a ceiling. Feature builds report sizes only.
-fn size_gate_report(artifacts: &[Artifact], is_base: bool) -> Option<(Value, bool, u64)> {
-    let arm64 = artifacts
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SizeGateFailure {
+    MissingArm64,
+    TooLarge(u64),
+}
+
+/// A base release APK request must produce an arm64 split below both ceilings.
+/// Other release requests report the size if a split is available.
+fn size_gate_report(
+    artifacts: &[Artifact],
+    requires_arm64_apk: bool,
+) -> (Value, Option<SizeGateFailure>) {
+    let arm64_bytes = artifacts
         .iter()
-        .find(|a| a.kind == "apk" && a.abi.as_deref() == Some("arm64-v8a"))?;
+        .find(|a| a.kind == "apk" && a.abi.as_deref() == Some("arm64-v8a"))
+        .map(|a| a.bytes);
+    if arm64_bytes.is_none() && !requires_arm64_apk {
+        return (json!({ "applied": false, "passed": true }), None);
+    }
     // Both ceilings are enforced explicitly: 5,000,000 B (decimal) is the
     // stricter one, 5.0 MiB (5,242,880 B) is the traditional check.
-    let under_decimal = arm64.bytes < SIZE_CEILING_BYTES;
-    let under_mib = arm64.bytes < SIZE_CEILING_MIB;
-    let passed = under_decimal && under_mib;
-    let applied = is_base;
-    Some((
+    let passed = arm64_bytes.is_some_and(|bytes| {
+        [SIZE_CEILING_BYTES, SIZE_CEILING_MIB]
+            .into_iter()
+            .all(|ceiling| bytes < ceiling)
+    });
+    let failure = match (requires_arm64_apk, arm64_bytes) {
+        (true, None) => Some(SizeGateFailure::MissingArm64),
+        (true, Some(bytes)) if !passed => Some(SizeGateFailure::TooLarge(bytes)),
+        _ => None,
+    };
+    (
         json!({
-            "applied": applied,
+            "applied": requires_arm64_apk,
             "passed": passed,
-            "arm64_bytes": arm64.bytes,
+            "arm64_bytes": arm64_bytes,
             "decimal_ceiling_bytes": SIZE_CEILING_BYTES,
             "mib_ceiling_bytes": SIZE_CEILING_MIB,
         }),
-        applied && !passed,
-        arm64.bytes,
-    ))
+        failure,
+    )
 }
 
 fn print_json(value: &Value) {
@@ -1023,4 +1049,48 @@ fn print_json(value: &Value) {
         "{}",
         serde_json::to_string_pretty(value).expect("JSON values are serialisable")
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_release_apk_size_gate_fails_when_arm64_is_missing() {
+        let x86_apk = Artifact {
+            path: "app-x86_64-release.apk".into(),
+            bytes: 4_000_000,
+            abi: Some("x86_64".to_owned()),
+            kind: "apk",
+        };
+        for artifacts in [&[][..], &[x86_apk][..]] {
+            let (report, failure) = size_gate_report(artifacts, true);
+            assert_eq!(failure, Some(SizeGateFailure::MissingArm64));
+            assert_eq!(report["applied"], true);
+            assert_eq!(report["passed"], false);
+            assert!(report["arm64_bytes"].is_null());
+
+            let (report, failure) = size_gate_report(artifacts, false);
+            assert_eq!(failure, None);
+            assert_eq!(report, json!({ "applied": false, "passed": true }));
+        }
+    }
+
+    #[test]
+    fn base_release_apk_size_gate_enforces_strict_ceiling() {
+        let mut artifacts = [Artifact {
+            path: "app-arm64-v8a-release.apk".into(),
+            bytes: SIZE_CEILING_BYTES - 1,
+            abi: Some("arm64-v8a".to_owned()),
+            kind: "apk",
+        }];
+        let (report, failure) = size_gate_report(&artifacts, true);
+        assert_eq!(failure, None);
+        assert_eq!(report["passed"], true);
+
+        artifacts[0].bytes = SIZE_CEILING_BYTES;
+        let (report, failure) = size_gate_report(&artifacts, true);
+        assert_eq!(failure, Some(SizeGateFailure::TooLarge(SIZE_CEILING_BYTES)));
+        assert_eq!(report["passed"], false);
+    }
 }

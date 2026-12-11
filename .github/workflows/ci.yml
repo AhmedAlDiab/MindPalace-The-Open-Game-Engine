@@ -9,8 +9,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
+  CI_TOOLCHAIN: "1.100.1"
 
 jobs:
   quality:
@@ -18,10 +23,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # `libasound2-dev`/`pkg-config` build `cpal` (alsa-sys); `mesa-vulkan-drivers`
       # provides the Lavapipe software Vulkan ICD so the headless `mp bench` and
@@ -34,40 +40,80 @@ jobs:
           sudo apt-get install -y libasound2-dev pkg-config mesa-vulkan-drivers
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: ${{ env.CI_TOOLCHAIN }}
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Format
+        if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --message-format=short -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --message-format=short -- -D warnings
+
+      - name: Public docs, wiki map and CI gates
+        if: runner.os == 'Linux'
+        run: cargo test -p mp_cli --test docs_contract --locked
+
+      - name: Reject simultaneous AdMob and LevelPlay
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if output=$(cargo check -q -p mp_android --features admob,levelplay --locked 2>&1); then
+            echo 'Expected the mutually exclusive ad features to fail compilation'
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          if [[ "$output" != *'enable only one ad provider: `admob` XOR `levelplay`'* ]]; then
+            echo 'Compilation failed for a reason other than the ad-provider guard'
+            exit 1
+          fi
 
       - name: Report the software Vulkan ICD
         if: runner.os == 'Linux'
-        run: ls /usr/share/vulkan/icd.d/ && cat /usr/share/vulkan/icd.d/lvp_icd.*.json
+        continue-on-error: true
+        run: |
+          ls -la /usr/share/vulkan/icd.d/ || true
+          find /usr/share/vulkan -name '*.json' 2>/dev/null || true
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
+
+  android-signing:
+    name: Windows release signing gate
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.CI_TOOLCHAIN }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # Exit 4 is shared by the toolchain, Gradle, alignment, size and signing
       # gates, so this step pins the *signing* gate: a runner that exports
       # `MP_KEYSTORE_*` (or keeps a keystore.properties) would make the gate
       # pass and fail later for a different reason.
       - name: Release signing fails closed without a keystore
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Remove-Item Env:\MP_KEYSTORE_PATH, Env:\MP_KEYSTORE_PASSWORD, Env:\MP_KEY_ALIAS, Env:\MP_KEY_PASSWORD -ErrorAction SilentlyContinue
-          Remove-Item signing.json -ErrorAction SilentlyContinue
-          cargo run -q -p mp_cli -- build android --release --apk examples/m2_arcade --json > signing.json
+          $PSNativeCommandUseErrorActionPreference = $false
+          Remove-Item Env:\MP_KEYSTORE_*, Env:\MP_KEY_ALIAS, Env:\MP_KEY_PASSWORD -ErrorAction SilentlyContinue
+          $output = Join-Path $env:RUNNER_TEMP 'signing.json'
+          cargo run -q -p mp_cli --locked -- build android --release --apk --json examples/m2_arcade > $output
           $code = $LASTEXITCODE
-          if ($code -ne 4) { Get-Content signing.json -Raw; throw "expected exit 4, got $code" }
-          $report = Get-Content signing.json -Raw | ConvertFrom-Json
+          $raw = Get-Content -LiteralPath $output -Raw -ErrorAction SilentlyContinue
+          Write-Host $raw
+          Write-Host "mp build android exit code: $code"
+          if ($code -ne 4) { throw "expected exit 4, got $code" }
+          $report = $raw | ConvertFrom-Json
           if ($report.exit_code -ne 4) { throw "report exit_code is $($report.exit_code), expected 4" }
           if ($report.error_class -ne "signing") {
             throw "expected error_class 'signing', got '$($report.error_class)': $($report.error)"
@@ -76,61 +122,46 @@ jobs:
             throw "the gate was bypassed: release_signing is '$($report.release_signing)'"
           }
           if ($report.ok -ne $false) { throw "expected ok=false" }
-
-  docs-contract:
-    name: docs contract
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      # Runs in the engine and in the published mirror, which has no scripts/.
-      - name: Public docs, wiki map and CI gates
-        run: cargo test -p mp_cli --test docs_contract
+          # The Actions shell otherwise exits with Cargo's expected status 4.
+          exit 0
 
   msrv:
     name: MSRV 1.96.0
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Linux audio dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev pkg-config
 
-      # `clippy` + `rustfmt` here make the README's "clean on MSRV 1.96 and
-      # current stable" claim a CI fact instead of a local anecdote.
       - name: Install MSRV toolchain
-        uses: dtolnay/rust-toolchain@1.96.0
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          components: clippy, rustfmt
+          toolchain: "1.96.0"
+          components: clippy
 
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Format on the MSRV
-        run: cargo fmt --all -- --check
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # The `rust-version = "1.96"` claim is only real if CI compiles with it.
       - name: Check every target on the MSRV
-        run: cargo check --workspace --all-targets
+        run: cargo check --workspace --all-targets --locked
 
       - name: Clippy on the MSRV
-        run: cargo clippy --workspace --all-targets --message-format=short -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --message-format=short -- -D warnings
 
   determinism:
     name: locked determinism hashes (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Linux audio dependencies
         if: runner.os == 'Linux'
@@ -139,14 +170,16 @@ jobs:
           sudo apt-get install -y libasound2-dev pkg-config
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.CI_TOOLCHAIN }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: m2_arcade hash is unchanged
         shell: pwsh
         run: |
-          cargo run -q -p mp_cli --release -- sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json | Out-Null
+          cargo run -q -p mp_cli --release --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "m2_arcade determinism diverged (exit $LASTEXITCODE)" }
 
       - name: fresh 2d-arcade scaffold hash is unchanged
@@ -154,24 +187,41 @@ jobs:
         run: |
           $project = Join-Path $env:RUNNER_TEMP "mp-ci-scaffold"
           Remove-Item $project -Recurse -Force -ErrorAction SilentlyContinue
-          cargo run -q -p mp_cli --release -- new $project --template 2d-arcade --json | Out-Null
+          cargo run -q -p mp_cli --release --locked -- new $project --template 2d-arcade --json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "mp new failed (exit $LASTEXITCODE)" }
-          cargo run -q -p mp_cli --release -- sim $project --ticks 600 --seed 42 --date 2026-01-01 --expect 04f1d8d81584f121 --json | Out-Null
+          cargo run -q -p mp_cli --release --locked -- sim $project --ticks 600 --seed 42 --date 2026-01-01 --expect 04f1d8d81584f121 --json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "scaffold determinism diverged (exit $LASTEXITCODE)" }
 
-  android-toolchain:
-    name: cargo-ndk resolves
-    runs-on: ubuntu-latest
+  android-ndk-check:
+    name: Android Rust cross-check (arm64-v8a)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.CI_TOOLCHAIN }}
 
       - name: Install cargo-ndk
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
         with:
-          tool: cargo-ndk
+          tool: cargo-ndk@4.1.2
 
-      - name: Report cargo-ndk version
-        run: cargo ndk --version
+      - name: Install Android NDK and Rust target
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          rustup target add aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Check Android base crates
+        run: cargo ndk -t arm64-v8a --platform 27 check --locked -p mp_android -p m0_surface -p mp_audio -p mp_player_host
+
+      - name: Check each Android service feature
+        run: |
+          for feature in play-billing play-games admob levelplay; do
+            cargo ndk -t arm64-v8a --platform 27 check --locked -p mp_android --features "$feature"
+          done

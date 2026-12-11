@@ -6,9 +6,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-M10.3 CI green and scaffold/runtime seam fixes: both failing CI jobs are fixed,
-`mp new` emits a buildable Android shell with recursive asset globs, and the
-runtime honours atlas trim, colour/alpha tweens and scene transitions.
+### Fixed (M10.4)
+
+- **Base APK size gate.** A requested base release APK fails with exit `4`
+  and `error_class: "size_gate"` if Gradle produces no `arm64-v8a` split. The
+  strict size ceiling still applies when the split exists; bundle-only and
+  feature builds do not require it.
+- **Windows signing check.** The workflow logs the JSON and Cargo exit
+  code before asserting `ok: false`, `exit_code: 4`, `error_class: "signing"`
+  and `release_signing: "debug-fallback"`. After the assertions it exits the
+  step with `0`; previously the Actions PowerShell wrapper propagated the
+  expected Cargo exit `4` and failed the step.
+- **Linux ICD probe.** Listing software Vulkan drivers is diagnostic only
+  and cannot stop the workspace tests if the ICD filename or directory moves.
+
+### Changed (M10.4)
+
+- CI uses Ubuntu 24.04 and Windows with SHA-pinned actions and Rust 1.100.1,
+  retains clippy on the Rust 1.96.0 MSRV, locks dependency resolution, and
+  sets job timeouts and cancellation for superseded runs. The Linux quality
+  job runs the docs contract and checks the AdMob/LevelPlay exclusivity guard.
+- Android CI cross-checks the core crates and each service feature separately
+  with NDK 28.2.13676358 for `arm64-v8a` at API 27. Packaging and device
+  scripts remain Windows-only local or release gates.
+
+### Verified locally (2026-12-11, M10.4)
+
+- On Windows, format and clippy passed with Rust 1.96.0 and 1.100.1;
+  `cargo test --workspace --locked` reported **541 passed, 0 failed** across
+  46 test binaries and 15 doc-test blocks (0 doc tests executed) on both.
+- The signing step passed in Windows PowerShell 5.1 and PowerShell 7. The
+  AdMob/LevelPlay combination failed with the expected compiler diagnostic;
+  NDK checks passed for the base crates and each of the four service features.
+
+M10.3 scaffold/runtime seam fixes and CI adjustments: `mp new` emits a buildable
+Android shell with recursive asset globs, and the runtime honours atlas trim,
+colour/alpha tweens and scene transitions.
 
 ### Fixed (M10.3)
 
@@ -16,11 +49,9 @@ runtime honours atlas trim, colour/alpha tweens and scene transitions.
   headless `mp bench` / `mp snap` adapter request failed and exited `4`. The
   workflow installs `mesa-vulkan-drivers` (Lavapipe) next to `libasound2-dev`
   and `pkg-config` and reports the ICD it found.
-- **Windows release-signing gate.** The runner exported `MP_KEYSTORE_*`, so
-  `signing::detect` returned `Env`, the gate passed, and Gradle failed later
-  with `error_class: "gradle"` — the wrong failure. The step now clears
-  `MP_KEYSTORE_PATH`, `MP_KEYSTORE_PASSWORD`, `MP_KEY_ALIAS` and
-  `MP_KEY_PASSWORD` and asserts exit `4` with `error_class: "signing"` and
+- **Windows release-signing gate.** The check clears `MP_KEYSTORE_PATH`,
+  `MP_KEYSTORE_PASSWORD`, `MP_KEY_ALIAS` and `MP_KEY_PASSWORD` so it exercises
+  the missing-key path. It asserts exit `4` with `error_class: "signing"` and
   `release_signing: "debug-fallback"`.
 - **MSRV job.** It installs `components: clippy, rustfmt` and runs clippy with
   `-D warnings`, so the `rust-version = "1.96"` claim covers lints, not just
@@ -100,9 +131,8 @@ runtime honours atlas trim, colour/alpha tweens and scene transitions.
   `04f1d8d81584f121`.
 - `cargo ndk -t arm64-v8a check -P 27 -p m0_surface -p mp_android -p mp_audio
   -p mp_player_host -p m2_arcade`: green, 0 host crates in the Android tree.
-- The Windows release-signing snippet exits `4` with
-  `{"ok":false,"error_class":"signing"}` on a clean environment, and the Linux
-  job reports the Lavapipe ICD.
+- The release-signing command returned exit `4` with
+  `{"ok":false,"error_class":"signing"}` in local Windows verification.
 
 M10.1 production hardening: asset references are contained to the project,
 release builds fail closed without a release key, `--json` is exactly one
