@@ -1,8 +1,8 @@
 # Contributing
 
-MindPalace is Android-first with hard, machine-checked invariants. Please run
-the verification commands below before opening a PR; CI/agent pipelines run
-the same ones.
+MindPalace is Android-first with hard, machine-checked invariants. Run the
+workspace checks below before opening a PR. CI also checks the two locked
+replays and runs the Android Rust cross-checks.
 
 ## Hard invariants
 
@@ -17,7 +17,7 @@ the same ones.
 2. **Zero hot-loop heap allocations.** The fixed simulation tick, warmed
    `QuadBatch::build`/`draw_ranges`, `GameApp::quads_into`, touch ingestion, the
    audio mixer/AAudio callback (including `StreamSink::pull`) and the 3D uniform
-   path must allocate **0 heap bytes**, proven by the 7 `#[global_allocator]`
+   path must allocate **0 heap bytes**, proven by the 8 `#[global_allocator]`
    integration suites.
 3. **Packaging ceiling.** Base `arm64-v8a` release APK strictly
    `< 5,000,000 B` (< 5.0 MiB), `4/4` ELF `LOAD` segments at `0x4000`
@@ -36,14 +36,14 @@ the same ones.
 
 ```powershell
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 
-# The seven zero-allocation suites:
-cargo test -p mp_render_3d --test zero_allocation
-cargo test -p mp_audio --test zero_allocation --test zero_allocation_stream
-cargo test -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
-cargo test -p mp_runtime --test zero_allocation_ui
+# The eight zero-allocation suites:
+cargo test --release --locked -p mp_render_3d --test zero_allocation
+cargo test --release --locked -p mp_audio --test zero_allocation --test zero_allocation_stream
+cargo test --release --locked -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
+cargo test --release --locked -p mp_runtime --test zero_allocation_ui --test zero_allocation_collision
 
 # Determinism:
 cargo run -p mp_cli -- sim --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json examples/m2_arcade
@@ -56,6 +56,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-feature-gatin
 # Android tree bloat check:
 cargo tree -p m4_hybrid_3d --target aarch64-linux-android
 ```
+
+The five PowerShell packaging and device scripts are Windows-only local or
+release gates. CI does not run them on every PR: `verify-16kb.ps1`,
+`verify-feature-gating.ps1`, `verify-release-artifacts.ps1`,
+`verify-android-launch.ps1`, and `stress-lock-unlock.ps1`.
 
 `tests/fixtures/tone.ogg` (the OGG decode/stream fixture) lives only under a
 crate's `tests/` directory and must never be packaged into an APK or AAB.
