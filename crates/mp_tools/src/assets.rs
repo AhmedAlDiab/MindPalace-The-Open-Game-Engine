@@ -316,15 +316,7 @@ mod tests {
 
     fn write_atlas(dir: &Path, frame: &str) {
         let mut frames = BTreeMap::new();
-        frames.insert(
-            frame.to_owned(),
-            AtlasFrame {
-                x: 0,
-                y: 0,
-                w: 2,
-                h: 2,
-            },
-        );
+        frames.insert(frame.to_owned(), AtlasFrame::new(0, 0, 2, 2));
         let meta = AtlasMeta {
             version: 1,
             image: "ui.rgba".to_owned(),

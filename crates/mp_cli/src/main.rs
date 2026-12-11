@@ -317,7 +317,7 @@ enum BakeCommand {
     },
     /// Bake a PNG atlas into raw `.rgba` plus `.atlas.json`.
     Atlas {
-        /// Input PNG file.
+        /// Input PNG file, or a directory of PNGs to pack.
         input: PathBuf,
         /// Output prefix without extension, e.g. `assets/ui`.
         #[arg(long)]
@@ -325,6 +325,27 @@ enum BakeCommand {
         /// Optional JSON map of frame name -> `{ "x", "y", "w", "h" }`.
         #[arg(long)]
         frames: Option<PathBuf>,
+        /// Transparent ring outside the bleed, in pixels.
+        #[arg(long, default_value_t = 2)]
+        padding: u32,
+        /// Edge-pixel bleed, in pixels.
+        #[arg(long, default_value_t = 1)]
+        extrude: u32,
+        /// Largest atlas side, in pixels.
+        #[arg(long = "max-size", default_value_t = 2048)]
+        max_size: u32,
+        /// Keep the atlas dimensions powers of two.
+        #[arg(long)]
+        pot: bool,
+        /// Do not trim transparent sprite borders.
+        #[arg(long = "no-trim")]
+        no_trim: bool,
+        /// Emit machine-readable JSON on stdout.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap and list every frame.
+        #[arg(long)]
+        verbose: bool,
     },
 }
 
@@ -1450,8 +1471,26 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             }
             Ok(0)
         }
-        BakeCommand::Atlas { input, out, frames } => {
-            let mut options = mp_tools::AtlasBakeOptions::default();
+        BakeCommand::Atlas {
+            input,
+            out,
+            frames,
+            padding,
+            extrude,
+            max_size,
+            pot,
+            no_trim,
+            json,
+            verbose,
+        } => {
+            let mut options = mp_tools::AtlasBakeOptions {
+                padding,
+                extrude,
+                max_size,
+                pot,
+                trim: !no_trim,
+                ..mp_tools::AtlasBakeOptions::default()
+            };
             if let Some(frames_path) = frames {
                 let text = std::fs::read_to_string(&frames_path).map_err(|error| {
                     CliError::asset(format!("could not read {}: {error}", frames_path.display()))
@@ -1465,12 +1504,61 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
                     })?;
                 options.frames = parsed;
             }
-            let report = mp_tools::bake_atlas(&input, &out, &options).map_err(CliError::asset)?;
+
+            let directory = input.is_dir();
+            let baked = if directory {
+                mp_tools::bake_atlas_directory(&input, &out, &options)
+            } else {
+                mp_tools::bake_atlas(&input, &out, &options)
+            };
+            let report = match baked {
+                Ok(report) => report,
+                Err(message) => {
+                    if json {
+                        print_json_with(
+                            &json!({
+                                "ok": false,
+                                "exit_code": EXIT_VALIDATION,
+                                "error": message,
+                            }),
+                            verbose,
+                        );
+                    }
+                    return Err(CliError::validation(message));
+                }
+            };
+
+            let frame_count = if directory {
+                report.frame_count
+            } else {
+                options.frames.len().max(1)
+            };
+            if json {
+                let atlas_path = report.files.get(1).or(report.files.first());
+                let mut value = json!({
+                    "ok": true,
+                    "atlas_path": atlas_path.map(|path| path.display().to_string()),
+                    "rgba_path": report.files.first().map(|path| path.display().to_string()),
+                    "width": report.width,
+                    "height": report.height,
+                    "frame_count": frame_count,
+                    "occupancy": report.occupancy,
+                    "trimmed": report.trimmed,
+                    "padding": report.padding,
+                });
+                if verbose
+                    && let Some(path) = atlas_path
+                    && let Ok(text) = std::fs::read_to_string(path)
+                    && let Ok(meta) = serde_json::from_str::<mp_schema::assets::AtlasMeta>(&text)
+                {
+                    value["frames"] = json!(meta.frames);
+                }
+                print_json_with(&value, verbose);
+                return Ok(0);
+            }
             println!(
-                "baked a {}x{} atlas with {} frame(s)",
-                report.width,
-                report.height,
-                report.files.len().saturating_sub(1)
+                "baked a {}x{} atlas with {frame_count} frame(s)",
+                report.width, report.height
             );
             for file in &report.files {
                 println!("  {}", file.display());

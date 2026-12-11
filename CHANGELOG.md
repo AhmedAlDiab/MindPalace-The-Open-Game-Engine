@@ -6,9 +6,93 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+M10: deterministic atlas-directory baking with trim/extrude packing and a
+fixed-capacity 2D collision world with allocation-free queries (on top of M9
+agent-first CLI reports, latency-aware OGG audio, sub-frame input timestamps
+and versioned saves).
+
 M9: agent-first CLI reports, latency-aware audio with OGG streaming, sub-frame
 input timestamps and tactile haptics, capsule/line primitives, UI images and
 versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
+
+### Added (M10)
+
+- **Atlas directory bake.** `mp bake atlas <dir>` packs every PNG under a
+  directory into one sheet: transparent borders are trimmed, edge texels are
+  extruded so bilinear filtering cannot bleed neighbours, and the packer is
+  deterministic (MaxRects BSSF, `h DESC, w DESC, name ASC`; candidate bins grow
+  in power-of-two steps from `ceil(sqrt(area))` to `--max-size`, alternating
+  width and height). Flags: `--padding <px=2>`, `--extrude <px=1>`,
+  `--max-size <px=2048>`, `--pot`, `--no-trim`, `--json`, `--verbose`.
+- **Trim metadata.** `AtlasFrame` gains optional `source_w`/`source_h`/`trim_x`/
+  `trim_y` (skipped when absent, so existing atlases stay byte-identical) plus
+  `AtlasFrame::new(x, y, w, h)`. A frame rect holds the inner trimmed sprite
+  and `occupancy` counts trimmed area over the sheet area.
+- **Bounded bake errors.** A sprite that cannot fit exits `1` through
+  `print_json_with`: `{"ok": false, "exit_code": 1, "error": "sprite 'icon'
+  (438x438) does not fit in --max-size 64"}`; the failure maps to
+  `CliError::validation`, not `asset`.
+- **Collision world.** `mp_runtime::collision::CollisionWorld` is a
+  fixed-capacity, direct-indexed hash grid (`GRID_TABLE_SIZE`,
+  `MAX_CELL_ENTRIES`, `MAX_OVERFLOW`) with `Box<[T]>` buffers built once in
+  `new()`, a stack bitset for dedup, and `rebuild`, `query_point`, `query_aabb`,
+  `query_circle`, `overlap_pairs` and `raycast`. `overlap_pairs` covers
+  grid-vs-overflow, overflow-vs-grid and overflow-vs-overflow and reports `mtv`
+  as the push applied to `a` (the lower `StableId`); the DDA `raycast` tests
+  every overflow entry too. `Send + Sync`, no allocation after warmup.
+- **Ray helpers.** `mp_core::ray2d::{Ray2d, RayHit2d, raycast_aabb,
+  raycast_circle}`: slab AABB and quadratic circle casts, `Ray2d::unit_dir()`
+  for normalization, and `t`/`max_distance` in world-distance units.
+- **Schema.** `mp_schema::collision::{Collider2d, ColliderShape2d}`
+  (`Aabb { half_extents }` / `Circle { radius }`) with `offset`, `layer`, `mask`
+  and `is_trigger`; the validator rejects non-positive extents/radius and an
+  empty layer. It is not a snapshot built-in, so the locked hashes stay inert.
+- **Prelude and skill pack v10.** The runtime prelude re-exports the collision
+  types, `SKILL_PACK_VERSION` is `10` (references 14,438 B / 14,500, pack
+  16,200 B / 16,384) and the pack is digest-checked.
+- **Eighth hot-loop suite** `mp_runtime/zero_allocation_collision`: 500
+  warmed cycles over 256 colliders (one oversize box forcing the overflow path)
+  running `rebuild`, point/AABB/circle queries, `overlap_pairs` and `raycast`
+  at 0 heap bytes.
+
+### Changed (M10)
+
+- `crates/mp_cli/src/runner.rs` factory tests moved to `runner_tests.rs`, so
+  the runner file shrinks instead of growing past the review threshold.
+
+### Verified (2026-12-11, M10)
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
+  -- -D warnings`: clean, 0 warnings; `cargo test --workspace`: **434 passed,
+  0 failed** across 52 result lines (15 doc-test blocks, 0 doc tests
+  executed).
+- **8/8** `--release` zero-allocation suites at 0 heap bytes
+  (`mp_audio/{zero_allocation,zero_allocation_stream}`, `mp_render_2d`,
+  `mp_render_3d`, `mp_runtime/{zero_allocation,zero_allocation_collision,
+  zero_allocation_ui}`, `m2_arcade`).
+- Locked hashes hold: `mp sim` 600/42/test-input `1781c3e031c5840f`, `mp snap`
+  600/42 `f55156021c8928ca`, fresh `2d-arcade` probe 600/42
+  `04f1d8d81584f121`.
+- `cargo ndk -t arm64-v8a check -p m0_surface -p mp_android -p mp_audio`:
+  green. Android `cargo tree --target aarch64-linux-android` clean (no host
+  crates) for `mp_player`, `m2_arcade` and `m4_hybrid_3d`.
+- Live bake on launcher PNGs: directory bake 3 frames 1024×1024, occupancy
+  `0.4207`, `trimmed 1`, padding 2; `--pot` also 1024×1024; `--max-size 64`
+  exits 1 with the JSON envelope; a single PNG reports `frame_count 1`; `--verbose`
+  lists frames with `source_w`.
+- Release artifacts (16 KB PASS, feature-gating `-Expect none` PASS for APK and
+  AAB, `verify-release-artifacts` PASS, no `tone.ogg`): `m2_arcade` APK
+  **4,496,898 B** / AAB 8,789,470 / symbols 3,915,331; `m4_hybrid_3d` APK
+  **4,032,746 B** / AAB 7,791,555 / symbols 3,406,722; fresh `rust` template
+  **4,425,398 B** / AAB 8,720,689 / symbols 3,886,851. All base APKs are under
+  5,000,000 B.
+- On-device gate on the API 36.1 AVD with the x86_64 split
+  (`-ExpectBridge -TestBack -StorageProbe -MinShipShift 0`):
+  **`RESULT: PASS`**, including the JNI bridge, haptic dispatch and encrypted
+  storage round-trip. The AVD repaints a frozen frame, so the swipe centroid
+  assert measures `0.0` px shift; that environment behaviour was already
+  documented in M7 (a pre-M7 bisect build reproduces it), hence the explicit
+  `-MinShipShift 0`.
 
 ### Verified (2026-12-11, M9.6)
 
@@ -31,8 +115,9 @@ versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
   Doc comments now state that `workspace_members` matches literal paths (no
   globs) and that `is_engine_checkout` detects the engine root by
   `crates/mp_player/Cargo.toml`.
-- **Docs.** `docs/CLI_REFERENCE.md` notes that a scene inside the engine
-  checkout or a data-only project renders locally instead of dispatching, and
+- **Docs.** `docs/CLI_REFERENCE.md` notes that a scene with no manifest of its
+  own inside the engine checkout, or a data-only project, renders locally
+  instead of dispatching, and
   the unmeasured "no Cargo manifest warnings" claim is gone from the M9.4 and
   M9.5 entries (the host dependencies were target-gated here, in M9.6).
 

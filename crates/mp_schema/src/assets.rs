@@ -24,6 +24,34 @@ pub struct AtlasFrame {
     pub y: u32,
     pub w: u32,
     pub h: u32,
+    /// Untrimmed source width, omitted when the sprite was not trimmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_w: Option<u32>,
+    /// Untrimmed source height, omitted when the sprite was not trimmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_h: Option<u32>,
+    /// Columns removed from the left of the source sprite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim_x: Option<u32>,
+    /// Rows removed from the top of the source sprite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim_y: Option<u32>,
+}
+
+impl AtlasFrame {
+    /// A frame with no trim metadata, so old atlas files stay byte-identical.
+    pub fn new(x: u32, y: u32, w: u32, h: u32) -> Self {
+        Self {
+            x,
+            y,
+            w,
+            h,
+            source_w: None,
+            source_h: None,
+            trim_x: None,
+            trim_y: None,
+        }
+    }
 }
 
 /// Metadata for an `.atlas.json` file.
@@ -118,15 +146,7 @@ mod tests {
     #[test]
     fn atlas_meta_round_trips() {
         let mut frames = BTreeMap::new();
-        frames.insert(
-            "card".to_owned(),
-            AtlasFrame {
-                x: 1,
-                y: 2,
-                w: 3,
-                h: 4,
-            },
-        );
+        frames.insert("card".to_owned(), AtlasFrame::new(1, 2, 3, 4));
         let meta = AtlasMeta {
             version: 1,
             image: "ui.rgba".to_owned(),

@@ -34,14 +34,13 @@ fn my_system(app: &mut GameApp) {
 
 ## ECS + world
 
-- `app.spawn() -> (StableId, Entity)`, `app.spawn_with_id(id)`,
-  `app.entity(id)`, `app.find_named("player")`, `app.despawn(id)`.
-- `app.world().world().get::<&Transform>(entity)` reads;
-  `app.world_mut().world_mut().get::<&mut Transform>(entity)` writes.
+- `app.spawn() -> (StableId, Entity)`, `app.spawn_with_id(id)`, `app.entity(id)`,
+  `app.find_named("player")`, `app.despawn(id)`.
+- `app.world().world().get::<&Transform>(entity)` reads; `world_mut()` writes.
 - `app.snapshot()` → `{tick, time_seconds, state_hash, entities}`;
   `app.canonical_state_string()` for byte-stable dumps.
-- Touch: `app.push_touch_event(TouchEvent{..})` (live),
-  `app.touch_events()` (current tick), `TouchPhase::{Down,Move,Up,Cancel}`.
+- Touch: `app.push_touch_event(TouchEvent{..})`, `app.touch_events()`,
+  `TouchPhase::{Down,Move,Up,Cancel}`.
 
 ## Storage (deterministic, in-memory)
 
@@ -58,9 +57,9 @@ app.storage_mut().flush()?; // SyncStorage trait (mp_platform::storage)
 ```rust
 let shim = EngineShim::new(AndroidPlatform::new(app.clone()));
 shim.haptics().play(HapticKind::Light);
-shim.haptics().play_primitive(HapticPrimitive::Tick, 0.8); // intensity 0.0..=1.0
+shim.haptics().play_primitive(HapticPrimitive::Tick, 0.8); // 0.0..=1.0
 shim.storage().save("k", b"v"); // async: reply arrives as StorageEvent
-shim.storage().flush();        // call from Pause handlers (auto-save)
+shim.storage().flush();        // on Pause
 shim.dispatch(UiCommand::Toast { message: "hi".into() });
 for ev in shim.poll_event() { /* PlatformEvent variants */ }
 ```
@@ -72,24 +71,28 @@ dispatch `UiCommand::ExitToHome` (player host) — never finish directly.
 
 `QuadInstance::line(from, to, thickness, color, z)` draws a crisp stroke;
 `capsule(center, half_len, radius, rotation, fill, border, border_width, z)`
-and `capsule_glow(.., glow, feather, strength, z)` cover needles, dial ticks
-and underlines with no texture.
+and `capsule_glow(.., glow, feather, strength, z)` cover needles and ticks.
+
+## Collision
+
+`Collider2d::new(ColliderShape2d::Circle { radius: 16.0 })` beside a `Transform`.
+`CollisionWorld::new()` allocates once; `rebuild(app.world())`, `query_*`,
+`raycast` and `overlap_pairs` allocate nothing and sort by `StableId`.
 
 ## Dates, daily seeds and input timestamps
 
-`app.utc_date()` → `(year, month, day)`, plus `app.utc_day_index()` and
-`app.daily_seed(salt)` for "daily challenge" runs that match on every device.
-Android and desktop read the live UTC clock; `mp sim` pins `utc_date()` to
-`2026-01-01` so a run replays identically (`--date YYYY-MM-DD` overrides it).
-`TouchEvent.timestamp_us` is a monotonic microsecond stamp within one run:
-subtract two samples to measure tap latency, never compare across runs.
+`app.utc_date()` → `(year, month, day)`, `app.utc_day_index()`,
+`app.daily_seed(salt)` for "daily" runs that match on every device. `mp sim`
+pins `utc_date()` to `2026-01-01` so runs replay (`--date` overrides).
+`TouchEvent.timestamp_us` is monotonic within a run: subtract two samples for
+tap latency, never compare across runs.
 
 ## Lifecycle auto-save pattern
 
 ```rust
 fn on_lifecycle(&mut self, event: LifecycleEvent) {
     if matches!(event, LifecycleEvent::Pause) {
-        self.shim.flush_storage(); // single-thread executor: ordered after writes
+        self.shim.flush_storage(); // ordered after writes
     }
 }
 ```

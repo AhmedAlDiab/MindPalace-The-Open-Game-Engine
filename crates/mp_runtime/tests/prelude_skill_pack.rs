@@ -10,6 +10,7 @@
 //! the engine crate carries no binary fixture.
 
 use mp_runtime::prelude::*;
+use mp_schema::{Canvas, Scene};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize)]
@@ -37,6 +38,43 @@ fn my_system(app: &mut GameApp) {
         let _ = ev; // TouchEvent { pointer_id, x, y, phase, timestamp_us }
     }
     let _ = app.rng_mut().next_f32(); // DeterministicRng
+}
+
+/// The `rust-api.md` collision snippet, compiled from the prelude alone.
+fn collision_snippet(app: &mut GameApp) {
+    let collider = Collider2d::new(ColliderShape2d::Circle { radius: 16.0 });
+    let (_id, player) = app.spawn();
+    let _ = app.world_mut().world_mut().insert_one(player, collider);
+
+    let mut world = CollisionWorld::new();
+    world.rebuild(app.world());
+    let mut hits: Vec<StableId> = Vec::new();
+    world.query_aabb(
+        &Aabb2d::from_center_half([0.0, 0.0], [32.0, 32.0]),
+        u32::MAX,
+        &mut hits,
+    );
+    world.query_circle(&Circle2d::new([0.0, 0.0], 64.0), u32::MAX, &mut hits);
+    world.query_point([0.0, 0.0], u32::MAX, &mut hits);
+    let ray = Ray2d::new([0.0, 0.0], [1.0, 0.0], 512.0);
+    if let Some(EntityRayHit { entity, hit }) = world.raycast(&ray, u32::MAX) {
+        let _ = (entity, hit.t, hit.point, hit.normal);
+    }
+    let mut pairs: Vec<OverlapPair> = Vec::new();
+    world.overlap_pairs(&mut pairs);
+    for OverlapPair {
+        a,
+        b,
+        mtv,
+        is_trigger,
+    } in pairs
+    {
+        let _ = (a, b, mtv, is_trigger);
+    }
+    let _: Option<RayHit2d> = None;
+    let _ = raycast_aabb(&ray, &Aabb2d::from_center_half([0.0, 0.0], [8.0, 8.0]));
+    let _ = raycast_circle(&ray, &Circle2d::new([4.0, 0.0], 2.0));
+    assert!(world.dropped() <= 1, "only a capacity overflow would drop");
 }
 
 /// One 48 kHz PCM16 mono frame: the smallest WAV `ClipBank::add_wav` accepts.
@@ -74,4 +112,26 @@ fn state_component_round_trips_through_the_registry_types() {
     let json = serde_json::to_string(&state).unwrap();
     let back: MyState = serde_json::from_str(&json).unwrap();
     assert_eq!(back.score, 7);
+}
+
+#[test]
+fn the_collision_snippet_compiles_and_runs_from_the_prelude() {
+    let scene = Scene {
+        version: 1,
+        name: "prelude-collision".to_owned(),
+        demo_motion: false,
+        ui: None,
+        tweens: Vec::new(),
+        transitions: Vec::new(),
+        particle_emitters: Vec::new(),
+        flipbooks: Vec::new(),
+        canvas: Canvas {
+            width: 1080,
+            height: 2400,
+            background: [0.0, 0.0, 0.0, 1.0],
+        },
+        root_entities: Vec::new(),
+    };
+    let mut app = GameApp::from_scene(scene, 42).expect("empty scene loads");
+    collision_snippet(&mut app);
 }
