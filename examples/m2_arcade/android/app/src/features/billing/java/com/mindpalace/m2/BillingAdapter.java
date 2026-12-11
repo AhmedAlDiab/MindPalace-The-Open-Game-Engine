@@ -38,11 +38,12 @@ import java.util.Map;
 public final class BillingAdapter implements BillingBridge {
     /** Cap on the reconnect backoff: a long-lived app still retries at most this often. */
     private static final long MAX_BACKOFF_MS = 30_000L;
+    private static final int MAX_PENDING = 32;
 
     private final Activity activity;
     private final BillingClient client;
     private final Map<String, ProductDetails> productCache = new HashMap<>();
-    /** Commands issued while the service was down, replayed once it is back. */
+    /** Non-purchase commands replayed when the service reconnects. */
     private final ArrayDeque<Runnable> pending = new ArrayDeque<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable reconnect = this::connect;
@@ -154,12 +155,16 @@ public final class BillingAdapter implements BillingBridge {
 
     /**
      * Run {@code action} now when the service is connected, else queue it in
-     * order and start a connection. Nothing is dropped, and a queued purchase
-     * is not launched twice.
+     * order and start a connection. A full queue reports an error; purchase
+     * intents never enter this queue.
      */
     private void whenReady(Runnable action) {
         if (connected) {
             action.run();
+            return;
+        }
+        if (pending.size() >= MAX_PENDING) {
+            emitSimple("billing_error", "billing_queue_full");
             return;
         }
         pending.add(action);
@@ -168,7 +173,7 @@ public final class BillingAdapter implements BillingBridge {
 
     private void drain() {
         Runnable next;
-        while ((next = pending.poll()) != null) {
+        while (connected && (next = pending.poll()) != null) {
             next.run();
         }
     }
@@ -224,10 +229,15 @@ public final class BillingAdapter implements BillingBridge {
     @Override
     public void purchase(String productType, String productId) {
         // The billing flow is an Activity UI action; `onMain` guarantees that.
-        onMain(() -> whenReady(() -> launchPurchase(productId)));
+        onMain(() -> launchPurchase(productId));
     }
 
     private void launchPurchase(String productId) {
+        if (!connected || !client.isReady()) {
+            emitSimple("purchase_error", "billing_disconnected_retry");
+            connect();
+            return;
+        }
         ProductDetails details = productCache.get(productId);
         if (details == null) {
             emitSimple("purchase_error", productId + " not queried");
@@ -240,7 +250,10 @@ public final class BillingAdapter implements BillingBridge {
         BillingFlowParams flowParams = BillingFlowParams.newBuilder()
                 .setProductDetailsParamsList(paramsList)
                 .build();
-        client.launchBillingFlow(activity, flowParams);
+        BillingResult launch = client.launchBillingFlow(activity, flowParams);
+        if (launch.getResponseCode() != BillingClient.BillingResponseCode.OK) {
+            emitSimple("purchase_error", launch.getResponseCode() + " " + launch.getDebugMessage());
+        }
     }
 
     @Override

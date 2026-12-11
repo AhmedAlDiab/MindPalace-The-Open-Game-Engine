@@ -321,6 +321,12 @@ enum BakeCommand {
         /// `ascii` for printable ASCII, or a literal string of characters.
         #[arg(long, default_value = "ascii")]
         charset: String,
+        /// Emit machine-readable JSON on stdout, including missing glyphs.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
     },
     /// Bake a PNG atlas into raw `.rgba` plus `.atlas.json`.
     Atlas {
@@ -1522,6 +1528,8 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             size,
             px_range,
             charset,
+            json,
+            verbose,
         } => {
             let options = mp_tools::FontBakeOptions {
                 size,
@@ -1529,6 +1537,21 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
                 charset: parse_charset(&charset),
             };
             let report = mp_tools::bake_font(&input, &out, &options).map_err(CliError::asset)?;
+            if json {
+                print_json_with(
+                    &json!({
+                        "ok": true,
+                        "font_path": report.files.get(1).map(|path| path.display().to_string()),
+                        "rgba_path": report.files.first().map(|path| path.display().to_string()),
+                        "width": report.width,
+                        "height": report.height,
+                        "glyphs": report.glyphs,
+                        "missing": report.missing,
+                    }),
+                    verbose,
+                );
+                return Ok(0);
+            }
             if !report.missing.is_empty() {
                 let missing: String = report.missing.iter().collect();
                 eprintln!("mp: font has no glyphs for: {missing:?}");

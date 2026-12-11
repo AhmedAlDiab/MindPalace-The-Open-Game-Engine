@@ -11,7 +11,7 @@ use serde::Serialize;
 use super::FontRef;
 use super::theme::UiTheme;
 use super::tree::UiTree;
-use super::widgets::{MAX_WIDGETS, WidgetKind};
+use super::widgets::{MAX_WIDGET_EVENTS, MAX_WIDGETS, WidgetKind};
 
 /// One widget's diagnostic row.
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -131,6 +131,15 @@ pub fn diagnose_ui(
         warn(
             &mut diag,
             format!("widget cap ({MAX_WIDGETS}) exceeded: {dropped} widget(s) dropped"),
+        );
+    }
+    let dropped_events = tree.widgets().dropped_events();
+    if dropped_events > 0 {
+        warn(
+            &mut diag,
+            format!(
+                "widget event cap ({MAX_WIDGET_EVENTS}) exceeded: {dropped_events} event(s) dropped"
+            ),
         );
     }
     for widget in 0..tree.widgets().len() as u16 {

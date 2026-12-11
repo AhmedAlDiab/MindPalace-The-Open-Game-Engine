@@ -17,7 +17,7 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 | `mp preview [path]` | `--overlays <safe-area,collisions,fps,ui>`, `--phone-frame`, `--shader <file.wgsl>` | Interactive `winit` desktop preview at fixed 60 Hz with live scene/shader hot reload; `F1`–`F4` toggle overlays, `Space` pauses, `Period` steps one tick |
 | `mp bench` | `--quads <N=2000>`, `--frames <N=600>`, `--json`, `--verbose` | Measure reusable quad-batch build + headless frame times; `--json` reports `profile` (`debug` / `release`). Timing gates (`1 ms` batch, `16.6 ms` p95 frame) target `--release` builds, so a debug run reports `timing_gate_applies: false` and a note instead of exit `4` |
 | `mp doctor` | `--json`, `--verbose` | Check the Rust toolchain and the GPU adapter; `--verbose` lifts the 32 KB stdout cap |
-| `mp bake font <ttf\|otf>` | `--out <prefix>`, `--size <px=48>`, `--px-range <px=4>`, `--charset <ascii\|literal>` | Bake a font to `.msdf.rgba` + `.msdf.json` (+ host-only `.msdf.png`) |
+| `mp bake font <ttf\|otf>` | `--out <prefix>`, `--size <px=48>`, `--px-range <px=4>`, `--charset <ascii\|literal>`, `--json`, `--verbose` | Bake a font to `.msdf.rgba` + `.msdf.json` (+ host-only `.msdf.png`); JSON reports `ok`, `font_path`, `rgba_path`, `width`, `height`, `glyphs` and `missing` glyphs |
 | `mp bake atlas <png\|dir>` | `--out <prefix>`, `--frames <map.json>`, `--padding <px=2>`, `--extrude <px=1>`, `--max-size <px=2048>`, `--pot`, `--no-trim`, `--json`, `--verbose` | Bake one PNG (raw `.rgba` + `.atlas.json`) or pack every PNG under a directory into one trimmed sheet; a directory bake trims transparent borders, extrudes edge texels, packs deterministically and reports `frame_count`, `occupancy`, `trimmed` and `padding` in `--json` |
 | `mp build android [path]` | `--release`, `--apk` (default), `--aab` (implies `--release`), `--allow-debug-signing`, `--features <csv>`, `--json` | Build APK/AAB through the project-local `android/` Gradle shell; release runs the 16 KB gate, and a requested base APK must include an `arm64-v8a` split below the size ceiling. Bundle-only builds have `size_gate.applied: false`. A release with no configured keystore fails with exit `4` and `error_class: "signing"`; `--allow-debug-signing` passes `-PmpAllowDebugSigning=true` to Gradle for local, non-published artifacts |
 
@@ -89,6 +89,12 @@ size and alignment failures carry gate diagnostics. Success reports include `apk
 `version_code` / `version_name`; `release_signing` says whether the release
 keystore or the debug fallback signed the build.
 
+Once a build reaches packaging, the CLI clears previous outputs for the
+requested variant before invoking Gradle. A failed build therefore removes
+the previous artifacts for that variant; inspect the failure report before
+using any outputs. A build waiting for another CLI build prints one notice on
+stderr; JSON stdout stays parseable.
+
 `mp validate --json` errors carry a `hint` (valid fields, enum values,
 ranges) so scenes fix in one turn without the schema file; the error list
 is capped at 50 with `"truncated": true` when capped.
@@ -97,7 +103,8 @@ Agent reports stay small by default. `mp snap --json` summarises its `ui` block
 (`widget_count`, `problem_count`, the first few problems and warnings) unless
 `--verbose` is passed, and the 32 KB stdout budget only lifts in verbose mode.
 That flag exists on every budgeted command: `mp new`, `mp snap`, `mp validate`,
-`mp sim`, `mp diff`, `mp bench`, `mp doctor` and `mp schema digest`. When a
+`mp sim`, `mp diff`, `mp bench`, `mp doctor`, `mp schema digest`, `mp bake atlas`
+and `mp bake font`. Both bakers support `--json`, including failure reports. When a
 payload is over the cap, the `payload_truncated` envelope names the escape
 hatch.
 The budget is measured on the pretty-printed bytes `mp` prints. An over-cap
@@ -167,7 +174,7 @@ Example (abridged):
 |---|---|
 | `0` | Success |
 | `1` | Validation / usage error (bad schema, unknown flags, manifest conflict) |
-| `2` | Asset / IO error (missing scene, texture, font) |
+| `2` | Asset / IO error (missing scene file or unreadable IO; a missing referenced atlas/font is a validation error, exit `1`) |
 | `3` | Divergence (`mp sim --expect` hash mismatch, or `mp diff` found differing snapshots) |
 | `4` | Toolchain / GPU failure, the base-release APK size gate (`>= 5,000,000 B` / `>= 5.0 MiB`), a release build without a release keystore, or a forwarded child process that failed outside `0`-`4` |
 

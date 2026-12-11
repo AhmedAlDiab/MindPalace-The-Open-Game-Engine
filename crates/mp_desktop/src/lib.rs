@@ -134,6 +134,7 @@ struct PreviewState {
     timeline: FrameTimeline,
     /// Collision boxes rebuilt from the scene on load and reload.
     collisions: Vec<Aabb2d>,
+    collisions_dirty: bool,
     /// Styled authored UI (tree, theme, font, pass batches).
     ui_preview: UiPreview,
     widget_events: WidgetEventSink,
@@ -322,6 +323,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             step_once: false,
             timeline: FrameTimeline::new(),
             collisions: Vec::new(),
+            collisions_dirty: true,
             ui_preview: UiPreview::new(),
             widget_events: WidgetEventSink::new(),
         });
@@ -516,8 +518,9 @@ impl PreviewApp {
         state.batch.clear();
         state.batch.extend(state.quads.iter().copied());
         if state.overlays.any() {
-            if state.collisions.is_empty() {
-                collect_collisions(&state.app.scene().clone(), &mut state.collisions);
+            if state.collisions_dirty {
+                collect_collisions(state.app.scene(), &mut state.collisions);
+                state.collisions_dirty = false;
             }
             push_overlay_quads(
                 state.overlays,
@@ -720,6 +723,7 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
     match event {
         ReloadEvent::Scene { path, scene } => match state.app.reload_scene(*scene) {
             Ok(()) => {
+                state.collisions_dirty = true;
                 state.canvas = state.app.canvas_size();
                 state.clear = color_from_linear(state.app.clear_color_linear());
                 state.camera = state.app.camera_view();

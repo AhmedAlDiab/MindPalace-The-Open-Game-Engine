@@ -6,6 +6,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M10.6)
+
+- Billing reports a non-OK `launchBillingFlow` result immediately as
+  `purchase_error`. Disconnected purchase taps return `billing_disconnected_retry`
+  instead of opening a stale purchase sheet after reconnect. The reconnect
+  queue holds at most 32 non-purchase commands and reports overflow.
+- Compiled-game runners reject unknown or misplaced flags with exit `1`
+  and create missing parent directories for state dumps and snapshots.
+- Desktop collision overlays cache empty results and rebuild after scene
+  reload without cloning the scene each frame. Atlas frame validation rejects
+  coordinate overflow, and UI diagnostics warn about dropped widget events.
+
+### Added (M10.6)
+
+- `mp bake font --json` reports output paths, atlas dimensions, glyph counts
+  and missing glyphs. `--verbose` lifts the JSON budget; errors use the
+  standard single-object envelope.
+- A CLI build waiting on another build's output lock prints one stderr notice.
+  The CLI reference now distinguishes missing scene files and IO errors
+  (exit `2`) from missing referenced atlases/fonts (validation exit `1`).
+
+### Verified locally (2026-12-12, M10.6)
+
+- Windows PowerShell 5.1: format and locked workspace clippy passed with
+  zero warnings, including manifest warnings. `cargo test --workspace --locked`
+  reported **554 passed, 0 failed**: 446 unit tests in 23 binaries,
+  108 integration tests in 23 binaries, and 15 doc-test blocks (0 doc tests).
+  Includes `context_budget`, `docs_contract`, font JSON, runner flags and IO,
+  atlas overflow and widget-event overflow regressions.
+- The billing adapter compiled against Play Billing 9.1.0. Base Android
+  arm64 checks passed with NDK 28.2.13676358 at API 27. All three locked
+  replay/snapshot hashes remained unchanged. Build-lock contention produced
+  one stderr notice, waited for release, and preserved pure JSON stdout.
+
 ### Fixed (M10.5)
 
 - WAV decoding rejects clips longer than 30 seconds before allocating the

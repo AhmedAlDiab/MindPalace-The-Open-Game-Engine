@@ -21,6 +21,7 @@ pub struct WidgetSet {
     texts_len: usize,
     /// Widgets the build could not register because the table was full.
     dropped: usize,
+    dropped_events: u32,
     /// Set when a scroll offset changed; the tree rebuilds hit targets.
     scroll_dirty: bool,
 }
@@ -41,6 +42,7 @@ impl WidgetSet {
             texts: [TextSlot::default(); MAX_TEXTS],
             texts_len: 0,
             dropped: 0,
+            dropped_events: 0,
             scroll_dirty: false,
         }
     }
@@ -51,12 +53,18 @@ impl WidgetSet {
         self.modal_stack.clear();
         self.texts_len = 0;
         self.dropped = 0;
+        self.dropped_events = 0;
         self.scroll_dirty = false;
     }
 
     /// Widgets dropped because the fixed table was full (`MAX_WIDGETS`).
     pub fn dropped_widgets(&self) -> usize {
         self.dropped
+    }
+
+    /// Events this table could not deliver since construction or `clear`.
+    pub fn dropped_events(&self) -> u32 {
+        self.dropped_events
     }
 
     /// Remember a `Text` node's string for rendering. Build-time only.
@@ -151,9 +159,11 @@ impl WidgetSet {
         let Some(entry) = self.modal_stack.pop() else {
             return false;
         };
-        sink.push(WidgetEvent::ModalDismissed {
+        if !sink.push(WidgetEvent::ModalDismissed {
             widget: entry.widget,
-        });
+        }) {
+            self.dropped_events = self.dropped_events.saturating_add(1);
+        }
         true
     }
 
@@ -166,6 +176,7 @@ impl WidgetSet {
         phase: TouchPhase,
         sink: &mut WidgetEventSink,
     ) -> bool {
+        let dropped_before = sink.dropped_events();
         let Some(slot) = self.slot_mut(widget) else {
             return false;
         };
@@ -242,6 +253,9 @@ impl WidgetSet {
         if scroll_moved {
             self.scroll_dirty = true;
         }
+        self.dropped_events = self
+            .dropped_events
+            .saturating_add(sink.dropped_events().saturating_sub(dropped_before));
         handled
     }
 
