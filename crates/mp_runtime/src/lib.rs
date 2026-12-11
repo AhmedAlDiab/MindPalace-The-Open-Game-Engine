@@ -376,10 +376,11 @@ impl GameApp {
         plugin: Option<&dyn GamePlugin>,
     ) -> Result<Self, BuildError> {
         let fx_state = fx::FxState::from_scene(&scene, seed);
-        // Store an absolute scene path so the asset base below is absolute too:
-        // `resolve_within` reads a relative base as already root-relative.
-        let scene_path = mp_platform::assets::absolute(&scene_path);
-        let asset_root = asset_root_for(&scene_path);
+        // Anchor containment on the source's namespace, not on the host working
+        // directory: the APK asset table is virtual, so its scene paths stay
+        // namespace-relative and `../assets/...` resolves inside the namespace.
+        let (scene_path, asset_root) =
+            mp_platform::assets::anchor_scene(source.as_deref(), &scene_path);
         let mut app = Self {
             camera: Camera2D::centered_on(scene.canvas.width, scene.canvas.height),
             scene,
@@ -1221,11 +1222,6 @@ fn load_asset_metadata(
         next_slot += 1;
     }
     Ok((atlases, fonts))
-}
-
-/// The directory that anchors scene asset references.
-fn asset_root_for(scene_path: &Path) -> PathBuf {
-    mp_platform::assets::project_root(scene_path)
 }
 
 /// Resolve a scene reference strictly inside the project root.

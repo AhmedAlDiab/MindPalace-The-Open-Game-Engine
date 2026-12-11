@@ -34,6 +34,13 @@ impl AndroidAssetSource {
 }
 
 impl AssetSource for AndroidAssetSource {
+    /// The APK asset table is a virtual namespace, not a filesystem tree, so
+    /// scene paths stay namespace-relative (`scenes/game.scene.json`) and may
+    /// reference `../assets/...` without touching the device filesystem.
+    fn root(&self) -> Option<&Path> {
+        None
+    }
+
     fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
         // Normalize before opening: scenes use `../` references and Windows
         // separators must never reach the Zip asset index.

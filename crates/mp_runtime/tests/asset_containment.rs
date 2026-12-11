@@ -4,8 +4,9 @@
 //! → `resolve_within` → `AssetSource::read_bytes`) on a real temp project, so a
 //! regression in either half is caught here.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use mp_platform::{AssetSource, FsAssetSource};
 use mp_runtime::GameApp;
@@ -99,6 +100,62 @@ fn an_absolute_atlas_reference_is_refused() {
     );
     let _ = std::fs::remove_file(&outside);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_virtual_namespace_lets_a_scene_reference_its_own_assets() {
+    // The Android asset table has no filesystem root: `scenes/game.scene.json`
+    // must resolve `../assets/...` inside the namespace, not against the device
+    // working directory (that made the packaged app abort at startup).
+    struct VirtualAssets {
+        files: BTreeMap<String, Vec<u8>>,
+        reads: Mutex<Vec<String>>,
+    }
+
+    impl AssetSource for VirtualAssets {
+        fn read_bytes(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+            let key = path.to_string_lossy().replace('\\', "/");
+            self.reads.lock().unwrap().push(key.clone());
+            self.files.get(&key).cloned().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, format!("missing {key}"))
+            })
+        }
+    }
+
+    let mut files = BTreeMap::new();
+    files.insert(
+        "assets/tex/a.atlas.json".to_owned(),
+        br#"{"version":1,"image":"a.rgba","width":2,"height":2,
+             "frames":{"a":{"x":0,"y":0,"w":2,"h":2}}}"#
+            .to_vec(),
+    );
+    files.insert("assets/tex/a.rgba".to_owned(), vec![0u8; 2 * 2 * 4]);
+    let source = Arc::new(VirtualAssets {
+        files,
+        reads: Mutex::new(Vec::new()),
+    });
+
+    let text = scene_json("../assets/tex/a.atlas.json");
+    let scene = mp_schema::validate_scene("game.scene.json", &text).expect("valid scene");
+    let app = GameApp::from_scene_with_source(
+        scene,
+        42,
+        source.clone(),
+        Path::new("scenes/game.scene.json"),
+    )
+    .expect("a virtual namespace resolves its own assets");
+
+    let atlas = app.atlas_assets().next().expect("one atlas");
+    assert_eq!(atlas.image_path, PathBuf::from("assets/tex/a.rgba"));
+    let reads = source.reads.lock().unwrap().clone();
+    assert!(
+        reads.iter().any(|path| path == "assets/tex/a.atlas.json"),
+        "the namespace-relative path was read: {reads:?}"
+    );
+    assert!(
+        reads.iter().all(|path| !path.starts_with("..")),
+        "no read escapes the namespace: {reads:?}"
+    );
 }
 
 #[test]
