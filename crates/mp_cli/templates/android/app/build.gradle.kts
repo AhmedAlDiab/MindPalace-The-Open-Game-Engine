@@ -413,6 +413,12 @@ val cargoNdkBuild by tasks.registering(Exec::class) {
         command += "--release"
     }
     command += listOf("--lib", "-p", mpCargoPackage)
+    // cargo-ndk copies a `.so` only for a crate it actually compiled; a cached
+    // build leaves the previous profile's library in place, so a debug build
+    // followed by a release build would package (and 16 KB-check) the debug
+    // library. Clear the output directory so every variant writes its own.
+    val jniLibsDir = rootProject.projectDir.resolve("app/src/main/jniLibs")
+    doFirst { delete(jniLibsDir) }
     commandLine(command)
 }
 
