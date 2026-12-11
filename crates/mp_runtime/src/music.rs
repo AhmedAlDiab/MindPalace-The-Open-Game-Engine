@@ -14,6 +14,13 @@ use mp_audio::{MusicStream, OggError};
 /// track at once.
 pub const DEFAULT_PUMP_BUDGET: usize = 1_024;
 
+/// Ceiling for one automatic [`MusicStage::pump`] call.
+///
+/// A long frame (30 fps, or a hitch) may need more than the default budget;
+/// 4,096 frames is ~85 ms, enough to refill a starved ring without decoding a
+/// whole track in one tick.
+pub const MAX_PUMP_BUDGET: usize = 4_096;
+
 /// A music streaming failure.
 #[derive(Debug)]
 pub enum MusicError {
@@ -91,14 +98,65 @@ impl MusicStage {
     pub fn stream(&self) -> &MusicStream {
         &self.stream
     }
+
+    /// Consumes the stage and hands back the decoder.
+    pub fn into_stream(self) -> MusicStream {
+        self.stream
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::GameApp;
+    use std::sync::Arc;
 
     /// The committed 0.5 s 440 Hz stereo fixture.
     const TONE: &[u8] = include_bytes!("../../mp_audio/tests/fixtures/tone.ogg");
+
+    fn app_with_audio() -> GameApp {
+        let scene = mp_schema::Scene {
+            version: 1,
+            name: "music".into(),
+            demo_motion: false,
+            canvas: mp_schema::Canvas {
+                width: 200,
+                height: 200,
+                background: [0.0; 4],
+            },
+            root_entities: Vec::new(),
+            ui: None,
+            tweens: Vec::new(),
+            transitions: Vec::new(),
+            particle_emitters: Vec::new(),
+            flipbooks: Vec::new(),
+        };
+        let mut app = GameApp::from_scene(scene, 7).expect("app builds");
+        app.set_audio(mp_audio::AudioHandle::null(Arc::new(
+            mp_audio::ClipBank::new(),
+        )));
+        app
+    }
+
+    #[test]
+    fn open_pump_stop_reopen_pump_restarts_cleanly() {
+        let mut app = app_with_audio();
+        app.open_music_stream(TONE.to_vec()).expect("first open");
+        assert!(app.pump_music().unwrap() > 0, "first track decodes");
+
+        app.stop_music();
+        assert_eq!(
+            app.pump_music().unwrap(),
+            0,
+            "a stopped stream pumps nothing"
+        );
+
+        app.open_music_stream(TONE.to_vec())
+            .expect("re-open after stop must not return AlreadyStreaming");
+        assert!(app.pump_music().unwrap() > 0, "second track decodes");
+        app.stop_music();
+        app.stop_music();
+    }
 
     #[test]
     fn errors_are_descriptive() {

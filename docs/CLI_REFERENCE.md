@@ -77,6 +77,11 @@ is capped at 50 with `"truncated": true` when capped.
 Agent reports stay small by default. `mp snap --json` summarises its `ui` block
 (`widget_count`, `problem_count`, the first few problems and warnings) unless
 `--verbose` is passed, and the 32 KB stdout budget only lifts in verbose mode.
+The budget is measured on the pretty-printed bytes `mp` prints. An over-cap
+payload keeps every scalar and as many containers as fit, then adds
+`"payload_truncated": true`, `"omitted_bytes"` and a `hint`; an oversized
+scalar string is shortened until it fits. Re-run with `--verbose` for the whole
+payload. `mp snap` writes `--out` even when the frame is blank, then exits `1`.
 `mp diff` reports the first `--limit` divergent fields (`"truncated": true` when
 capped) rather than both whole files, and `mp schema digest` renders a few
 hundred bytes of component/field names instead of the full JSON schema.

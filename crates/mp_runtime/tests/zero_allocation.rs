@@ -10,12 +10,36 @@ use mp_schema::{
 };
 
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    /// Set only by the thread that is measuring, so allocations from the
+    /// libtest output thread can never enter a measurement window.
+    static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread is inside a measurement window.
+fn counting() -> bool {
+    COUNTING.try_with(|flag| flag.get()).unwrap_or(false)
+}
+
+fn begin() -> usize {
+    COUNTING.with(|flag| flag.set(true));
+    ALLOCATIONS.load(Ordering::Relaxed)
+}
+
+fn end() -> usize {
+    COUNTING.with(|flag| flag.set(false));
+    ALLOCATIONS.load(Ordering::Relaxed)
+}
+
 struct CountingAllocator;
 
 // SAFETY: all operations delegate to System with unchanged layouts/pointers.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        if counting() {
+            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        }
         // SAFETY: forwarded under the original allocation contract.
         unsafe { System.alloc(layout) }
     }
@@ -24,7 +48,9 @@ unsafe impl GlobalAlloc for CountingAllocator {
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        if counting() {
+            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        }
         // SAFETY: forwarded under the original reallocation contract.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
@@ -32,10 +58,6 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
-
-/// Both tests in this binary share the global counter; serialize them so
-/// parallel test threads cannot pollute each other's measurements.
-static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn move_system(app: &mut GameApp) {
     for transform in app.world_mut().world_mut().query::<&mut Transform>().iter() {
@@ -45,7 +67,6 @@ fn move_system(app: &mut GameApp) {
 
 #[test]
 fn two_thousand_ticks_and_systems_do_not_allocate() {
-    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let scene = Scene {
         version: 1,
         name: "allocation-gate".to_owned(),
@@ -72,15 +93,14 @@ fn two_thousand_ticks_and_systems_do_not_allocate() {
     let mut app = GameApp::from_scene(scene, 42).unwrap();
     app.add_fixed_system(FixedStage::Update, move_system);
     app.step(); // warm lazy/library paths before measuring
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let before = begin();
     app.run_ticks(2_000);
-    let after = ALLOCATIONS.load(Ordering::Relaxed);
+    let after = end();
     assert_eq!(before, after, "fixed tick hot loop allocated on the heap");
 }
 
 #[test]
 fn auto_wired_fx_does_not_allocate_over_warm_frames() {
-    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     // Active tween + emitter(burst+rate) + transition + flipbook defs: the
     // pools are built at load (cold), stepped and emitted per tick (hot).
     let scene = Scene {
@@ -146,11 +166,11 @@ fn auto_wired_fx_does_not_allocate_over_warm_frames() {
         app.quads_into(&mut quads);
     }
     app.reserve_quad_capacity(&mut quads, 512);
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let before = begin();
     for _ in 0..120 {
         app.step();
         app.quads_into(&mut quads);
     }
-    let after = ALLOCATIONS.load(Ordering::Relaxed);
+    let after = end();
     assert_eq!(before, after, "auto-wired FX allocated on the heap");
 }

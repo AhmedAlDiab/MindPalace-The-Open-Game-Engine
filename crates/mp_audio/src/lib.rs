@@ -272,6 +272,14 @@ impl AudioHandle {
         self.stream_feed.take()
     }
 
+    /// Gives the writing half back after a stream stopped.
+    ///
+    /// Call [`AudioHandle::send`] with [`AudioCommand::StopStream`] first so
+    /// the mixer drops the old tail before the next track starts.
+    pub fn return_stream_feed(&mut self, feed: Producer<StereoFrame>) {
+        self.stream_feed = Some(feed);
+    }
+
     /// The shared clock the audio callback counts frames into.
     pub fn clock(&self) -> &Arc<AudioClock> {
         &self.clock

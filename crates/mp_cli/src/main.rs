@@ -979,6 +979,10 @@ fn cmd_snap(
     let stats = mp_tools::pixel_stats(&rgba, background);
     // One snapshot per invocation: `snapshot()` canonicalises the whole world.
     let snapshot = app.snapshot();
+    // Write the frame before any blank verdict: a blank snapshot is still
+    // evidence the caller can open and inspect.
+    mp_tools::write_png(out, width, height, &rgba)
+        .map_err(|error| CliError::asset(format!("could not write {}: {error}", out.display())))?;
     if stats.non_background == 0 || stats.distinct_colours <= 1 {
         // A blank frame means the scene rendered nothing: a scene/asset
         // problem (exit 1), never a toolchain failure.
@@ -1002,9 +1006,6 @@ fn cmd_snap(
         }
         return Err(CliError::validation(message));
     }
-
-    mp_tools::write_png(out, width, height, &rgba)
-        .map_err(|error| CliError::asset(format!("could not write {}: {error}", out.display())))?;
 
     let info = renderer.adapter_info();
     if json_output {

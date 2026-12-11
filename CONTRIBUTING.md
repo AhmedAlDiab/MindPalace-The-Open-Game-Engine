@@ -10,7 +10,10 @@ the same ones.
    `cargo tree -p m2_arcade --target aarch64-linux-android` (and likewise for
    `m4_hybrid_3d`) must never pull `fdsm`, `image`, `cpal`, `schemars`,
    `winit`, `clap`, `png`, `notify`, or `mp_tools`. Host-only code stays behind
-   `[target.'cfg(not(target_os = "android"))'.dependencies]`.
+   `[target.'cfg(not(target_os = "android"))'.dependencies]`. `lewton` is the
+   one third-party crate in the Android `mp_audio` graph (it decodes OGG, and
+   decoding is game-thread work by design); Fat LTO drops it from a game that
+   never decodes OGG.
 2. **Zero hot-loop heap allocations.** The fixed simulation tick, warmed
    `QuadBatch::build`/`draw_ranges`, `GameApp::quads_into`, touch ingestion, the
    audio mixer/AAudio callback (including `StreamSink::pull`) and the 3D uniform
