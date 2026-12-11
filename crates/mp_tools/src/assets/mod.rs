@@ -1,0 +1,79 @@
+//! Structured validation of scene asset references.
+//!
+//! `mp validate` runs the schema checks first, then this module walks the
+//! sprite, nine-slice and MSDF-text components and verifies that every
+//! referenced atlas, frame, raw texture and glyph exists. Errors use the same
+//! path-addressed [ValidationReport] shape as schema errors, so `--json`
+//! output stays uniform.
+
+use std::path::Path;
+
+use mp_platform::assets::project_root;
+use mp_schema::{Scene, ValidationReport};
+
+mod checks;
+
+use checks::{check_atlas, check_font};
+
+/// The project root plus the directory a reference is relative to.
+#[derive(Clone, Copy)]
+struct Scope<'a> {
+    root: &'a Path,
+    base: &'a Path,
+}
+
+/// Validate every asset referenced by `scene`.
+///
+/// `scene_path` locates the project root (the nearest `mindipalace.toml` /
+/// `Cargo.toml`, else the scene's own directory) and the scene's directory is
+/// the base for relative references. References that escape the root are
+/// reported as `ASSET_OUTSIDE_PROJECT` rather than being read.
+pub fn validate_scene_assets(scene: &Scene, scene_path: &Path) -> ValidationReport {
+    let mut report = ValidationReport::default();
+    let root = project_root(scene_path);
+    // `resolve_within` reads a relative base as already root-relative, so the
+    // base must be absolute when it comes from a caller-supplied scene path.
+    let base = mp_platform::assets::absolute(scene_path.parent().unwrap_or_else(|| Path::new(".")));
+    let file = scene_path.display().to_string();
+    let scope = Scope {
+        root: &root,
+        base: &base,
+    };
+
+    for (index, entity) in scene.root_entities.iter().enumerate() {
+        let base_path = format!("$.root_entities[{index}].components");
+
+        if let Some(sprite) = &entity.components.sprite_renderer {
+            let path = format!("{base_path}.SpriteRenderer");
+            check_atlas(
+                &file,
+                &path,
+                scope,
+                &sprite.atlas,
+                Some(&sprite.frame),
+                None,
+                &mut report,
+            );
+        }
+
+        if let Some(nine) = &entity.components.nine_slice {
+            let path = format!("{base_path}.NineSlice");
+            check_atlas(
+                &file,
+                &path,
+                scope,
+                &nine.atlas,
+                Some(&nine.frame),
+                Some(nine.border),
+                &mut report,
+            );
+        }
+
+        if let Some(text) = &entity.components.text_msdf {
+            let path = format!("{base_path}.TextMsdf");
+            check_font(&file, &path, scope, &text.font, &text.text, &mut report);
+        }
+    }
+
+    report
+}

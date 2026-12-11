@@ -21,7 +21,7 @@ pub mod stream;
 pub mod wav;
 
 pub use backend::BackendKind;
-pub use clip::{Clip, ClipBank, ClipError, ClipId};
+pub use clip::{Clip, ClipBank, ClipError, ClipId, MAX_CLIP_FRAMES};
 pub use clock::AudioClock;
 pub use mixer::{AudioBus, GAIN_RAMP_FRAMES, MAX_VOICES, Mixer};
 pub use ogg::{OggError, VorbisReader, decode_ogg, decode_ogg_clip};

@@ -37,11 +37,24 @@ match event {
         _ => {}
     },
     PlatformEvent::PurchaseResult(p) => match decode_billing_reply(&p) {
+        // The full set the player owns, re-sent after every reconnect:
+        // grant idempotently, never "add one more unit per event".
         BillingReply::Purchases { purchases, .. } => {
-            for purchase in purchases { /* consume/acknowledge by token */ }
+            for purchase in purchases {
+                if purchase.state == PurchaseState::Purchased {
+                    grant_once(&purchase.product_id);
+                    if !purchase.acknowledged {
+                        // Unacknowledged > 3 days is refunded by Play.
+                        if let Some(billing) = self.shim.billing() {
+                            billing.acknowledge_purchase(&purchase.purchase_token);
+                        }
+                    }
+                }
+            }
         }
-        BillingReply::Products { products, .. } => { /* show store UI */ }
-        _ => {}
+        BillingReply::Products { products, .. } => { /* show the store UI */ }
+        BillingReply::Error { detail, .. } => log::warn!("billing: {detail}"),
+        BillingReply::Unknown => {}
     },
     PlatformEvent::AuthResult(p) => match decode_auth_reply(&p) {
         AuthReply::SignedIn { player_id, display_name, .. } => { /* greet */ }
@@ -61,8 +74,14 @@ Commands (via `EngineShim`/`shim.ads()`):
 - Ads: `load_interstitial/show_interstitial`, `load_rewarded/show_rewarded`,
   `load_banner/show_banner/hide_banner/destroy_banner` (placement = ad unit id).
 - Consent first: `request_consent()`, then gate ad loads on `can_request_ads`.
-- Billing: `query_products(type, ids)`, `purchase(type, id)`, `restore()`,
-  `acknowledge_purchase(token)`, `consume_purchase(token)`.
+- Billing: `query_products(type, ids)`, `purchase(type, id)`, `restore()`.
+  Consume a consumable after granting; acknowledge a one-off or subscription
+  (`acknowledge_purchase(token)`) - Play refunds it after three days otherwise.
+  `UiCommand::Purchase { sku }` is in-app only; subscriptions need
+  `billing.purchase(BillingProductType::Subscription, id)`.
+- Billing reconnects by itself after a Play Store update (backoff, queued
+  commands, owned purchases re-read), so the `Purchases` arm must grant
+  idempotently: the same list arrives again.
 - GPGS: `request_sign_in()`, `unlock_achievement(id)`,
   `increment_achievement(id, steps)`, `submit_score(board, score)`,
   `submit_event(event, amount)`, `show_leaderboard_ui(board)`.

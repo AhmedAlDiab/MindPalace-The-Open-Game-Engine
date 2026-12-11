@@ -44,6 +44,9 @@ val mpVersionCode = ((findProperty("mpVersionCode") as String?) ?: "1").toInt()
 val mpVersionName = (findProperty("mpVersionName") as String?) ?: "0.1.0"
 val mpMinSdk = ((findProperty("mpMinSdk") as String?) ?: "27").toInt()
 val mpTargetSdk = ((findProperty("mpTargetSdk") as String?) ?: "36").toInt()
+// API level passed to cargo-ndk. It is the manifest minSdk (mp enforces the
+// API 27 floor), so the native code is built for the oldest device it runs on.
+val mpNdkPlatform = (findProperty("mpNdkPlatform") as String?) ?: mpMinSdk.toString()
 val mpOrientation = (findProperty("mpOrientation") as String?) ?: "portrait"
 val mpRelease = ((findProperty("mpRelease") as String?) ?: "true").toBoolean()
 
@@ -402,7 +405,7 @@ val cargoNdkBuild by tasks.registering(Exec::class) {
         "ndk",
         "-t", "arm64-v8a",
         "-t", "x86_64",
-        "--platform", "27",
+        "--platform", mpNdkPlatform,
         "-o", rootProject.projectDir.resolve("app/src/main/jniLibs").absolutePath,
         "build",
     )

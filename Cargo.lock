@@ -1579,6 +1579,7 @@ dependencies = [
  "fdsm",
  "fdsm-ttf-parser",
  "image",
+ "mp_platform",
  "mp_schema",
  "nalgebra",
  "png",

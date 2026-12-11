@@ -39,6 +39,32 @@ report their sizes informationally (`applied: false`) so monetization SDKs can
 exceed the ceiling deliberately. The gate result is included in the `--json`
 report (`size_gate` object).
 
+## Release signing gate
+
+A release APK or AAB must carry a real key. A debug-signed release cannot be
+uploaded to Play Console and, on a device, cannot replace an earlier release
+because the certificate differs, so `mp build android --release` fails closed
+before Gradle runs:
+
+- exit `4`, `error_class: "signing"`, `release_signing: "debug-fallback"`, and
+  a hint naming both ways to configure a key: `android/keystore.properties`
+  (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`, see
+  `keystore.properties.example`) or `MP_KEYSTORE_PATH`,
+  `MP_KEYSTORE_PASSWORD`, `MP_KEY_ALIAS` and `MP_KEY_PASSWORD`. Passwords are
+  never read by `mp`, only by Gradle.
+- `--allow-debug-signing` is the explicit opt-in for a local size / 16 KB
+  check. The build then prints a warning and the JSON report keeps
+  `release_signing: "debug-fallback"`; `scripts/verify-m3.ps1` passes the flag
+  for exactly that reason.
+
+## Build failures
+
+With `--json` Gradle writes to a per-build log directory (never shared, so a
+second build cannot append to the first one's log) and the report carries
+`log_path` plus an `error_excerpt` of at most 20 root-cause lines. The excerpt
+is plain text: ANSI colour codes and `\r` progress rewrites are stripped, so it
+can be pasted into a bug report as-is.
+
 ## Feature-gated SDK matrix
 
 Switches live in `mindpalace.toml [features]` and map to Cargo features; the
@@ -58,6 +84,16 @@ only the table above is a current, dated measurement.
 - `admob` and `levelplay` are **mutually exclusive** (XOR): the manifest
   validator and a `compile_error!` both reject enabling both (exit `1` /
   compile failure respectively).
+- Every optional SDK needs its own id in `[android]`: `admob_app_id`
+  (`ca-app-pub-<digits>~<digits>`), `levelplay_app_key`, `play_games_app_id`
+  (6-20 digits). A missing or malformed id fails the build with exit `1` before
+  Gradle runs; the ids are forwarded as `-P` properties. Gradle keeps Google's
+  sample ids only as the fallback for a standalone Android Studio build, which
+  shows test ads and cannot sign in — never ship that.
+- `android.min_sdk` must be at least **27** and `android.target_sdk` at least
+  `min_sdk`; both are rejected with exit `1` otherwise. The same `min_sdk` is
+  the `cargo-ndk` platform (`-PmpNdkPlatform`), so the manifest floor and the
+  native build target can never drift apart.
 - `scripts/verify-feature-gating.ps1 -Apk <apk> -Expect none|admob|levelplay|billing|playgames`
   scans `classes*.dex` (MUTF-8) and the binary `AndroidManifest.xml` (UTF-16)
   and asserts the base APK contains **no** SDK classes or manifest entries and
@@ -91,6 +127,13 @@ only the table above is a current, dated measurement.
   conflicts arrive as `ok:false, conflict:true`.
 - **Auto-save flush**: `EngineShim::flush_storage()` (call from `Pause`
   handlers) orders behind all queued writes via the single-thread executor.
+- **Billing reconnects on its own**: Play Billing is a bound service, and after
+  a Play Store update or a process kill every client call fails until
+  `startConnection` is called again. `BillingAdapter` retries with backoff
+  (0.5 s doubling, 30 s cap), queues commands issued while it is down, and
+  re-reads owned purchases when it is back. Treat `BillingReply::Purchases` as
+  the complete entitlement set and grant idempotently — it is delivered again
+  after each reconnect.
 
 ## Play Console artifacts (M8)
 

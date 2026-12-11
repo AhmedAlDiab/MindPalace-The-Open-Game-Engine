@@ -1,21 +1,22 @@
 //! Byte ceilings for everything that lands in an agent's context.
 //!
-//! These are the M9 budgets. They are deliberately asserted on the *on-disk*
+//! These are the M10.1 budgets. They are deliberately asserted on the *on-disk*
 //! files under `templates/skills/` so that editing a reference is what trips
-//! the gate — not a stale `include_str!` constant. Every ceiling has headroom
-//! of at least 8%, so ordinary prose edits do not fail the build while a
-//! duplicated section does.
+//! the gate — not a stale `include_str!` constant. Every ceiling keeps about
+//! 8% headroom over the current pack (billing reconnect and the acknowledged
+//! purchase rule are the last additions), so an ordinary prose edit passes
+//! while a duplicated section fails.
 
 use std::path::{Path, PathBuf};
 
 /// `SKILL.md` is the always-read entry point.
 const SKILL_MD_MAX: usize = 1_024;
 /// Any single `references/*.md` file.
-const REFERENCE_MAX: usize = 3_600;
+const REFERENCE_MAX: usize = 4_800;
 /// All `references/*.md` files together (the Track 0 context budget).
-const REFERENCES_TOTAL_MAX: usize = 14_500;
+const REFERENCES_TOTAL_MAX: usize = 17_000;
 /// The whole shipped pack, file for file.
-const PACK_TOTAL_MAX: usize = 16_384;
+const PACK_TOTAL_MAX: usize = 19_000;
 /// The root `AGENTS.md` scaffold.
 const ROOT_AGENTS_MAX: usize = 1_024;
 /// `mp schema digest` text form.

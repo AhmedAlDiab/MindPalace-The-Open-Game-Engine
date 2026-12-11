@@ -72,6 +72,12 @@ struct Envelope<T> {
     data: T,
 }
 
+/// Header-only view used to read the version before the payload.
+#[derive(serde::Deserialize)]
+struct EnvelopeHeader {
+    version: u32,
+}
+
 impl<T> VersionedSave<T> {
     pub const fn new(version: u32, data: T) -> Self {
         Self { version, data }
@@ -124,7 +130,96 @@ impl<T: DeserializeOwned> VersionedSave<T> {
     }
 
     /// Decode and require exactly `expected`, returning just the payload.
+    ///
+    /// The `version` header is read **before** the payload, so a save written
+    /// by another format version reports [`SaveError::VersionMismatch`] even
+    /// when the old payload no longer deserializes into `T`.
     pub fn from_json_expecting(text: &str, expected: u32) -> Result<T, SaveError> {
+        let found = peek_version_json(text)?;
+        if found != expected {
+            return Err(SaveError::VersionMismatch { found, expected });
+        }
         Self::from_json(text)?.into_checked(expected)
+    }
+
+    /// Decode from bytes and require exactly `expected` (header first).
+    pub fn from_bytes_expecting(bytes: &[u8], expected: u32) -> Result<T, SaveError> {
+        let found = peek_version_bytes(bytes)?;
+        if found != expected {
+            return Err(SaveError::VersionMismatch { found, expected });
+        }
+        Self::from_bytes(bytes)?.into_checked(expected)
+    }
+}
+
+/// Read only the `version` field of a JSON save envelope.
+///
+/// Use this to triage a slot without deserializing a payload that may belong to
+/// a different format version.
+pub fn peek_version_json(text: &str) -> Result<u32, SaveError> {
+    Ok(serde_json::from_str::<EnvelopeHeader>(text)?.version)
+}
+
+/// Read only the `version` field from envelope bytes.
+pub fn peek_version_bytes(bytes: &[u8]) -> Result<u32, SaveError> {
+    Ok(serde_json::from_slice::<EnvelopeHeader>(bytes)?.version)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+    struct Settings {
+        score: u32,
+    }
+
+    /// The v1 payload deliberately does **not** deserialize into the current
+    /// `Settings`. Checking the header first must still report the version
+    /// mismatch instead of a misleading JSON error.
+    const V1_STALE_PAYLOAD: &str = r#"{"version":1,"data":{"score":"not-a-number"}}"#;
+
+    #[test]
+    fn version_is_reported_before_the_payload_is_decoded() {
+        assert!(matches!(
+            VersionedSave::<Settings>::from_json_expecting(V1_STALE_PAYLOAD, 2),
+            Err(SaveError::VersionMismatch {
+                found: 1,
+                expected: 2
+            })
+        ));
+        assert!(matches!(
+            VersionedSave::<Settings>::from_bytes_expecting(V1_STALE_PAYLOAD.as_bytes(), 2),
+            Err(SaveError::VersionMismatch {
+                found: 1,
+                expected: 2
+            })
+        ));
+    }
+
+    #[test]
+    fn matching_version_still_surfaces_a_bad_payload() {
+        assert!(matches!(
+            VersionedSave::<Settings>::from_json_expecting(V1_STALE_PAYLOAD, 1),
+            Err(SaveError::Json(_))
+        ));
+    }
+
+    #[test]
+    fn peek_reads_only_the_header() {
+        assert_eq!(peek_version_json(V1_STALE_PAYLOAD).unwrap(), 1);
+        assert_eq!(peek_version_bytes(V1_STALE_PAYLOAD.as_bytes()).unwrap(), 1);
+        assert!(peek_version_json("not json").is_err());
+    }
+
+    #[test]
+    fn round_trip_preserves_payload() {
+        let save = VersionedSave::new(4, Settings { score: 7 });
+        let json = save.to_json().unwrap();
+        assert_eq!(json, r#"{"version":4,"data":{"score":7}}"#);
+        assert_eq!(
+            VersionedSave::<Settings>::from_json_expecting(&json, 4).unwrap(),
+            Settings { score: 7 }
+        );
     }
 }

@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  quality:
+    name: format, clippy, tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --message-format=short -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Release signing fails closed without a keystore
+        shell: pwsh
+        run: |
+          cargo run -q -p mp_cli -- build android --release --apk examples/m2_arcade --json > signing.json
+          if ($LASTEXITCODE -ne 4) { throw "expected exit 4, got $LASTEXITCODE" }
+          $report = Get-Content signing.json -Raw | ConvertFrom-Json
+          if ($report.error_class -ne "signing") {
+            throw "expected error_class 'signing', got '$($report.error_class)'"
+          }
+          if ($report.ok -ne $false) { throw "expected ok=false" }
+
+  determinism:
+    name: locked determinism hashes
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: m2_arcade hash is unchanged
+        shell: pwsh
+        run: |
+          cargo run -q -p mp_cli --release -- sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect 1781c3e031c5840f --json | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "m2_arcade determinism diverged (exit $LASTEXITCODE)" }
+
+      - name: fresh 2d-arcade scaffold hash is unchanged
+        shell: pwsh
+        run: |
+          $project = Join-Path $env:RUNNER_TEMP "mp-ci-scaffold"
+          Remove-Item $project -Recurse -Force -ErrorAction SilentlyContinue
+          cargo run -q -p mp_cli --release -- new $project --template 2d-arcade --json | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "mp new failed (exit $LASTEXITCODE)" }
+          cargo run -q -p mp_cli --release -- sim $project --ticks 600 --seed 42 --date 2026-01-01 --expect 04f1d8d81584f121 --json | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "scaffold determinism diverged (exit $LASTEXITCODE)" }
+
+  android-toolchain:
+    name: cargo-ndk resolves
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Report cargo-ndk version
+        run: cargo ndk --version

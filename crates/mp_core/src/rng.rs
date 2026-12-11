@@ -23,7 +23,15 @@ impl DeterministicRng {
     }
 
     /// Restore a generator from a previously saved state (e.g. a save file).
+    ///
+    /// An all-zero state is the one Xoshiro256++ state that can never advance
+    /// (it stays zero forever), so a corrupt or hand-written save would silently
+    /// disable all randomness. That case falls back to `new(0)`, which is a
+    /// valid non-zero SplitMix64-derived state.
     pub fn from_state(state: [u64; 4]) -> Self {
+        if state == [0; 4] {
+            return Self::new(0);
+        }
         Self { state }
     }
 
@@ -58,19 +66,31 @@ impl DeterministicRng {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    /// Uniform integer in `[0, bound)`. `bound` must be non-zero.
+    /// Uniform integer in `[0, bound)`.
+    ///
+    /// A zero bound yields `0` instead of panicking, so a data-driven bound
+    /// (an empty loot table, a zero-width spawn band) degrades to "no draw".
     pub fn next_below(&mut self, bound: u32) -> u32 {
-        assert!(bound > 0, "bound must be non-zero");
+        if bound == 0 {
+            return 0;
+        }
         // Lemire's multiply-shift; tiny modulo bias, irrelevant for gameplay.
         ((self.next_u64() as u128 * bound as u128) >> 64) as u32
     }
 
     /// Uniform integer in `[low, high]`.
     ///
+    /// Inverted bounds are swapped rather than panicking, so a mis-authored
+    /// range still produces a value inside the intended interval.
+    ///
     /// The span is computed in `i64` so ranges such as
     /// `i32::MIN..=i32::MAX` cannot overflow before the draw.
     pub fn next_range(&mut self, low: i32, high: i32) -> i32 {
-        assert!(low <= high, "low must be <= high");
+        let (low, high) = if low <= high {
+            (low, high)
+        } else {
+            (high, low)
+        };
         let span = i64::from(high) - i64::from(low) + 1;
         let offset = if span == (1i64 << 32) {
             // Full i32 range: the high 32 bits of a 64-bit draw are uniform
@@ -157,8 +177,31 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "low must be <= high")]
-    fn next_range_rejects_inverted_bounds() {
-        DeterministicRng::new(3).next_range(5, 4);
+    fn zero_state_falls_back_to_a_live_seed() {
+        let mut stuck = DeterministicRng::from_state([0; 4]);
+        // The all-zero state never advances; the guard must give a real stream.
+        assert_ne!(stuck.next_u64(), 0);
+        assert_ne!(stuck.next_u64(), 0);
+        assert_ne!(stuck.state(), [0; 4]);
+    }
+
+    #[test]
+    fn degenerate_ranges_do_not_panic() {
+        let mut rng = DeterministicRng::new(3);
+        assert_eq!(rng.next_below(0), 0);
+        assert_eq!(rng.next_range(5, 5), 5);
+        // Inverted bounds swap instead of panicking.
+        for _ in 0..200 {
+            let value = rng.next_range(4, 1);
+            assert!((1..=4).contains(&value), "out of range: {value}");
+        }
+    }
+
+    #[test]
+    fn inverted_bounds_swap_instead_of_panicking() {
+        let mut rng = DeterministicRng::new(3);
+        for _ in 0..100 {
+            assert!((4..=5).contains(&rng.next_range(5, 4)));
+        }
     }
 }
