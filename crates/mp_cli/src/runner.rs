@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 /// `crates/mp_runner` as a member) is never mistaken for a game project.
 pub fn compiled_runner(input: &Path) -> Option<(PathBuf, String)> {
     // Start at the input itself (a directory) or its parent (a scene file),
-    // then walk upward to the **nearest** `Cargo.toml`. A scene file lives
+    // then walk upward to the **nearest** project boundary. A scene file lives
     // below its project root (`examples/m2_arcade/scenes/game.scene.json`), so
     // the walk must not stop at `input.parent()` on the first step.
     let start = if input.is_file() {
@@ -34,32 +34,33 @@ pub fn compiled_runner(input: &Path) -> Option<(PathBuf, String)> {
     } else {
         start
     };
-    // Only the directory the search started in may expand `[workspace]
-    // members`. An ancestor workspace root belongs to a different project: a
-    // scene with no manifest of its own that sits anywhere inside the engine
-    // checkout must not resolve to `examples/m2_arcade`.
-    let origin = directory.clone();
     loop {
-        if let Some(found) = runner_in_directory(&directory, directory == origin) {
-            return Some(found);
+        let manifest = directory.join("Cargo.toml");
+        if !manifest.is_file() {
+            // A data-only project (`mindpalace.toml`, no manifest) is a
+            // boundary of its own: it never borrows a parent workspace.
+            if directory.join("mindpalace.toml").is_file() {
+                return None;
+            }
+            if !directory.pop() {
+                return None;
+            }
+            continue;
         }
-        // The nearest manifest is the project boundary: a data-only project
-        // that lives inside the engine checkout must not resolve to a member
-        // of the engine workspace above it.
-        if directory.join("Cargo.toml").is_file() {
-            return None;
-        }
-        if !directory.pop() {
-            return None;
-        }
+        // The nearest manifest is the project boundary: always stop after
+        // checking it, so a game inside another workspace cannot resolve to a
+        // member of that workspace.
+        return runner_in_directory(&directory);
     }
 }
 
-/// Match one package (`[[bin]]` + `mp_runner`) in `directory`.
+/// Match one package (`[[bin]]` + `mp_runner`) in the manifest of `directory`,
+/// or the host package of a project workspace.
 ///
-/// The workspace-member scan runs only when `scan_members` is set, which the
-/// caller passes for the directory the search started in.
-fn runner_in_directory(directory: &Path, scan_members: bool) -> Option<(PathBuf, String)> {
+/// The workspace-member scan runs only for a project workspace: the MindPalace
+/// engine checkout lists game examples as members, and it must never answer
+/// for a scene that has no manifest of its own.
+fn runner_in_directory(directory: &Path) -> Option<(PathBuf, String)> {
     let text = std::fs::read_to_string(directory.join("Cargo.toml")).ok()?;
     if has_runner_dependency(&text)
         && text.contains("[[bin]]")
@@ -67,7 +68,7 @@ fn runner_in_directory(directory: &Path, scan_members: bool) -> Option<(PathBuf,
     {
         return Some((directory.to_path_buf(), package));
     }
-    if scan_members && text.contains("[workspace]") {
+    if text.contains("[workspace]") && !is_engine_checkout(directory) {
         for member in workspace_members(&text) {
             let manifest = directory.join(&member).join("Cargo.toml");
             let Ok(member_text) = std::fs::read_to_string(&manifest) else {
@@ -82,6 +83,16 @@ fn runner_in_directory(directory: &Path, scan_members: bool) -> Option<(PathBuf,
         }
     }
     None
+}
+
+/// True for the MindPalace engine checkout root, recognised by the player
+/// host crate that only the engine workspace contains.
+fn is_engine_checkout(directory: &Path) -> bool {
+    directory
+        .join("crates")
+        .join("mp_player")
+        .join("Cargo.toml")
+        .is_file()
 }
 
 /// A manifest belongs to a compiled game only when it depends on
@@ -194,7 +205,7 @@ mod runner_tests {
     }
 
     #[test]
-    fn workspace_layout_returns_the_host_package() {
+    fn a_rust_template_workspace_resolves_the_host_package() {
         let dir = scratch("workspace");
         std::fs::write(
             dir.join("Cargo.toml"),
@@ -230,7 +241,9 @@ mod runner_tests {
     }
 
     #[test]
-    fn a_scene_file_resolves_to_its_project_binary() {
+    fn a_single_package_example_resolves_its_game_binary() {
+        // Shape of `examples/m2_arcade`: the project root is one package and
+        // the scene sits in `scenes/` below it.
         let dir = scratch("scene-file");
         std::fs::write(
             dir.join("Cargo.toml"),
@@ -261,14 +274,19 @@ mod runner_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn a_manifest_less_scene_never_resolves_into_an_ancestor_workspace() {
-        // Shape of the engine checkout: a workspace root with no `[package]`
-        // that lists a game example as a member.
-        let dir = scratch("engine-checkout");
+    /// Shape of the engine checkout: a workspace root with no `[package]`
+    /// that lists `crates/mp_player` and a game example as members.
+    fn engine_checkout(name: &str) -> (PathBuf, PathBuf) {
+        let dir = scratch(name);
         std::fs::write(
             dir.join("Cargo.toml"),
-            "[workspace]\nmembers = [\n    \"crates/mp_runner\",\n    \"examples/m2_arcade\",\n]\n",
+            "[workspace]\nmembers = [\n    \"crates/mp_player\",\n    \"examples/m2_arcade\",\n]\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.join("crates/mp_player/src")).unwrap();
+        std::fs::write(
+            dir.join("crates/mp_player/Cargo.toml"),
+            "[package]\nname = \"mp_player\"\n",
         )
         .unwrap();
         let example = dir.join("examples/m2_arcade");
@@ -278,8 +296,14 @@ mod runner_tests {
             "[package]\nname = \"m2_arcade\"\n\n[[bin]]\nname = \"m2_arcade\"\n\n[dependencies]\nmp_runner = { path = \"x\" }\n",
         )
         .unwrap();
-        std::fs::create_dir_all(dir.join("docs/scenes")).unwrap();
-        let stray = dir.join("docs/scenes/stray.scene.json");
+        std::fs::create_dir_all(dir.join("dp2/scenes")).unwrap();
+        (dir, example)
+    }
+
+    #[test]
+    fn a_manifest_less_scene_inside_the_engine_checkout_returns_none() {
+        let (dir, example) = engine_checkout("engine-nested");
+        let stray = dir.join("dp2/scenes/main.scene.json");
         std::fs::write(&stray, "{}").unwrap();
         assert!(
             compiled_runner(&stray).is_none(),
@@ -291,6 +315,40 @@ mod runner_tests {
         assert_eq!(
             compiled_runner(&scene),
             Some((example.clone(), "m2_arcade".to_owned()))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_manifest_less_scene_at_the_engine_checkout_root_returns_none() {
+        let (dir, _example) = engine_checkout("engine-root");
+        let probe = dir.join("rootprobe.scene.json");
+        std::fs::write(&probe, "{}").unwrap();
+        assert!(
+            compiled_runner(&probe).is_none(),
+            "the engine workspace must never answer for a scene"
+        );
+        assert!(
+            compiled_runner(&dir).is_none(),
+            "the engine checkout directory must not resolve to a member"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_data_only_project_never_borrows_a_parent_workspace() {
+        let (dir, _example) = engine_checkout("data-only");
+        let project = dir.join("dp2");
+        std::fs::write(
+            project.join("mindpalace.toml"),
+            "[project]\nname = \"dp2\"\n",
+        )
+        .unwrap();
+        let scene = project.join("scenes/main.scene.json");
+        std::fs::write(&scene, "{}").unwrap();
+        assert!(
+            compiled_runner(&scene).is_none(),
+            "a data-only project is a boundary of its own"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
