@@ -324,7 +324,8 @@ public final class EngineShim {
             emitEvent(EventIds.STORAGE_EVENT, result.toString());
         } catch (Exception error) {
             android.util.Log.e("MindPalace", "storage list failed", error);
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(""));
+            // A distinct reply: an unreadable directory is not a corrupted key.
+            emitEvent(EventIds.STORAGE_EVENT, "{\"error\":\"list_failed\"}");
         }
     }
 

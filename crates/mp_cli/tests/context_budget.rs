@@ -144,7 +144,7 @@ fn ui_summary_for_a_busy_screen_stays_small() {
     let widgets: Vec<serde_json::Value> = (0..50)
         .map(|i| {
             serde_json::json!({
-                "widget": format!("btn_{i}"),
+                "widget": i as u16,
                 "kind": "button",
                 "rect": [4.0, f64::from(i) * 12.0, 180.0, 44.0],
                 "truncated": false,

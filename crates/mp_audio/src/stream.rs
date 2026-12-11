@@ -17,6 +17,7 @@
 
 use rtrb::{Consumer, Producer, PushError};
 
+use crate::DEFAULT_SAMPLE_RATE;
 use crate::StereoFrame;
 use crate::ogg::{OggError, VorbisReader};
 
@@ -78,6 +79,11 @@ impl StreamSink {
         }
     }
 
+    /// Drops every frame still queued (stream stopped or restarted).
+    pub fn clear(&mut self) {
+        while self.frames.pop().is_ok() {}
+    }
+
     /// Fills `out` from the ring, trailing frames silent. Returns frames popped.
     ///
     /// Allocation-free: the ring owns its storage and `out` is caller-provided.
@@ -117,7 +123,7 @@ pub struct MusicStream {
 impl std::fmt::Debug for MusicStream {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MusicStream")
-            .field("queued", &self.feed.slots())
+            .field("free_slots", &self.feed.slots())
             .field("pushed", &self.pushed)
             .field("finished", &self.finished)
             .field("resume_at", &self.src_pos)
@@ -129,9 +135,14 @@ impl MusicStream {
     /// Opens an in-memory OGG/Vorbis track writing into `feed`.
     pub fn open_ogg(bytes: Vec<u8>, feed: Producer<StereoFrame>) -> Result<Self, OggError> {
         let reader = VorbisReader::new(bytes)?;
+        // Resampling can expand a packet: a 44.1 kHz packet becomes ~1.09x its
+        // source length at 48 kHz. Reserve that much so packet 1 never grows
+        // the buffer.
+        let scale = (DEFAULT_SAMPLE_RATE as f64 / f64::from(reader.source_rate().max(1))).ceil();
+        let reserve = (scale as usize).max(1) * VorbisReader::max_packet_frames();
         Ok(Self {
             reader,
-            packet: Vec::with_capacity(VorbisReader::max_packet_frames()),
+            packet: Vec::with_capacity(reserve),
             src_pos: 0,
             feed,
             finished: false,
@@ -190,6 +201,11 @@ impl MusicStream {
     /// Source sample rate declared by the track.
     pub fn source_rate(&self) -> u32 {
         self.reader.source_rate()
+    }
+
+    /// Gives the writing half of the ring back so another stream can use it.
+    pub fn into_feed(self) -> Producer<StereoFrame> {
+        self.feed
     }
 }
 

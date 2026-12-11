@@ -72,7 +72,8 @@ fn resolve_images(tree: &mut UiTree, app: &GameApp) {
     // table cannot be borrowed at the same time, so take the root out.
     let mut root = std::mem::take(tree.root_mut());
     let mut index = 0usize;
-    apply_auto_size(&mut root, &mut index, tree.widgets());
+    let mut cursor = 0usize;
+    apply_auto_size(&mut root, &mut index, &mut cursor, tree.widgets());
     *tree.root_mut() = root;
 }
 
@@ -91,11 +92,22 @@ fn find_frame(app: &GameApp, atlas_name: &str, sprite: &str) -> Option<([f32; 4]
 
 /// Pre-order walk: give a resolved `Image` its frame size when the authored
 /// width/height were `0` (the build step's "unspecified" sentinel).
-fn apply_auto_size(node: &mut UINode, index: &mut usize, widgets: &WidgetSet) {
-    let node_index = *index;
+///
+/// `cursor` walks the widget slots, which are pushed in the same pre-order and
+/// therefore ascending by node. That makes the whole pass O(nodes + widgets)
+/// instead of one linear scan per node, and it allocates nothing.
+fn apply_auto_size(node: &mut UINode, index: &mut usize, cursor: &mut usize, widgets: &WidgetSet) {
+    let node_index = *index as u16;
     *index += 1;
-    if let Some(widget) = widgets.widget_for_node(node_index as u16)
-        && let Some(slot) = widgets.slot(widget)
+    while widgets
+        .slot(*cursor as u16)
+        .is_some_and(|slot| slot.node < node_index)
+    {
+        *cursor += 1;
+    }
+    if let Some(slot) = widgets
+        .slot(*cursor as u16)
+        .filter(|slot| slot.node == node_index)
         && slot.kind == WidgetKind::Image
         && slot.image.resolved
     {
@@ -107,7 +119,7 @@ fn apply_auto_size(node: &mut UINode, index: &mut usize, widgets: &WidgetSet) {
         }
     }
     for child in &mut node.children {
-        apply_auto_size(child, index, widgets);
+        apply_auto_size(child, index, cursor, widgets);
     }
 }
 

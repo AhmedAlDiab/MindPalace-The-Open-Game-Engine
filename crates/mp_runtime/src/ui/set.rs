@@ -139,12 +139,11 @@ impl WidgetSet {
         self.slots[..self.len].get_mut(widget as usize)
     }
 
-    /// Widget that owns `node`, if any.
+    /// Widget that owns `node`, if any. Slots are ascending by node, so this
+    /// is a binary search instead of a scan.
     pub fn widget_for_node(&self, node: u16) -> Option<u16> {
-        self.slots[..self.len]
-            .iter()
-            .position(|slot| slot.node == node)
-            .map(|index| index as u16)
+        let index = self.slots[..self.len].partition_point(|slot| slot.node < node);
+        (self.slots[..self.len].get(index)?.node == node).then_some(index as u16)
     }
 
     /// Open (push) a modal widget onto the stack.

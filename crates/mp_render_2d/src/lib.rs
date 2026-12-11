@@ -51,7 +51,9 @@ pub use quad::{
 pub use renderer::{Renderer2D, batch_from_slice};
 pub use scissor::ScissorRect;
 pub use shader::DEFAULT_QUAD_SHADER;
-pub use ui::{Align, FlexAxis, Justify, UILayout, UINode, UIRect, UIStyle, compute_layout};
+pub use ui::{
+    Align, FlexAxis, Justify, LayoutEngine, UILayout, UINode, UIRect, UIStyle, compute_layout,
+};
 
 /// Backwards-compatible alias for the old `mp_render` shader name.
 pub const DEFAULT_SDF_SHADER: &str = DEFAULT_QUAD_SHADER;

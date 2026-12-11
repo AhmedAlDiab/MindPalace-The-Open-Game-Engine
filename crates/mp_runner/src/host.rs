@@ -358,6 +358,10 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         .map_err(|error| RunnerError::toolchain(error.to_string()))?;
     let background = [rgba[0], rgba[1], rgba[2], rgba[3]];
     let stats = mp_tools::pixel_stats(&rgba, background);
+    // Always write the frame first: a blank snapshot is still evidence the
+    // caller can open, so the PNG lands before the exit-1 blank verdict.
+    mp_tools::write_png(out, width, height, &rgba)
+        .map_err(|error| RunnerError::asset(format!("could not write {out}: {error}")))?;
     // A blank frame means the scene rendered nothing: a scene/asset problem
     // (exit 1), never a toolchain failure.
     if stats.non_background == 0 || stats.distinct_colours <= 1 {
@@ -381,8 +385,6 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         }
         return Err(RunnerError::validation(message));
     }
-    mp_tools::write_png(out, width, height, &rgba)
-        .map_err(|error| RunnerError::asset(format!("could not write {out}: {error}")))?;
     let snapshot = app.snapshot();
     if args.flag("--json") {
         let info = renderer.adapter_info();

@@ -11,6 +11,7 @@
 //! {"key":"slot1","ok":true,"deleted":true}
 //! {"keys":["a","b"]}                  // list
 //! {"key":"slot1","error":"corrupted"} // decrypt/parse failure
+//! {"error":"list_failed"}             // the directory could not be listed
 //! {"error":"bad_payload","key":"slot1"} // rejected command (key only if known)
 //! ```
 //!
@@ -178,6 +179,9 @@ pub enum StorageReply {
     /// The command was rejected before it reached the store (missing key,
     /// missing/odd `hex`, …). Carries the key when the command named one.
     BadPayload { key: Option<String> },
+    /// The directory could not be listed. Distinct from [`Self::Corrupted`]:
+    /// no single key failed to decrypt.
+    ListFailed,
     /// The payload is not a storage reply.
     Invalid,
 }
@@ -192,7 +196,7 @@ impl StorageReply {
             | Self::Deleted { key }
             | Self::Corrupted { key } => Some(key),
             Self::BadPayload { key } => key.as_deref(),
-            Self::Keys(_) | Self::Flushed | Self::Invalid => None,
+            Self::Keys(_) | Self::Flushed | Self::ListFailed | Self::Invalid => None,
         }
     }
 }
@@ -227,6 +231,7 @@ pub fn decode_reply(payload: &[u8]) -> StorageReply {
             ("corrupted", Some(key)) => StorageReply::Corrupted {
                 key: key.to_owned(),
             },
+            ("list_failed", _) => StorageReply::ListFailed,
             ("bad_payload", _) => StorageReply::BadPayload {
                 key: key.map(str::to_owned),
             },
@@ -387,6 +392,15 @@ mod tests {
         assert_eq!(
             decode_reply(br#"{"error":"bad_payload"}"#),
             StorageReply::BadPayload { key: None }
+        );
+        assert_eq!(
+            decode_reply(br#"{"error":"list_failed"}"#),
+            StorageReply::ListFailed
+        );
+        assert_eq!(
+            decode_reply(br#"{"key":"a","error":"list_failed"}"#),
+            StorageReply::ListFailed,
+            "list_failed names no key, even when one is echoed"
         );
         assert_eq!(
             decode_reply(br#"{"key":"a","error":"other"}"#),

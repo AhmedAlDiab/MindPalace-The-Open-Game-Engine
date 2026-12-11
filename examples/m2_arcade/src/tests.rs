@@ -19,6 +19,24 @@ fn director(app: &GameApp) -> hecs::Ref<'_, GameDirector> {
 }
 
 #[test]
+fn star_sweeper_600_ticks_at_seed_42_matches_the_locked_hash() {
+    // `AGENTS.md`, `CONTRIBUTING.md` and the docs quote this number, so the
+    // game itself must fail the build when it moves.
+    let script: InputScript = serde_json::from_str(include_str!("../test-input.json")).unwrap();
+    let scene: Scene = serde_json::from_str(include_str!("../scenes/game.scene.json")).unwrap();
+    let mut app = GameApp::from_scene_with_plugin(scene, 42, &StarSweeper).unwrap();
+    app.set_input_script(script);
+    app.run_ticks(600);
+    let snapshot = app.snapshot();
+    assert_eq!(snapshot.tick, 600);
+    assert_eq!(
+        snapshot.state_hash, "1781c3e031c5840f",
+        "Star Sweeper determinism drifted: update AGENTS.md, the docs and the \
+         skill pack together if the new hash is intentional"
+    );
+}
+
+#[test]
 fn replay_is_bit_for_bit_deterministic() {
     let script: InputScript = serde_json::from_str(include_str!("../test-input.json")).unwrap();
     let mut first = app();

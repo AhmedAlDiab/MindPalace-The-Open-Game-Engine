@@ -2,7 +2,7 @@
 
 ## Verified toolchain
 
-| Component | Version / config (verified 2026-12-08) |
+| Component | Version / config (verified 2026-12-10) |
 |---|---|
 | Rust | `1.96+` (workspace `rust-version = 1.85`; verified with `rustc 1.96.0`) |
 | `cargo-ndk` | `4.1.2` |

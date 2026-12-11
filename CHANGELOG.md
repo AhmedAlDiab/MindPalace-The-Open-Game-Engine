@@ -10,6 +10,60 @@ M9: agent-first CLI reports, latency-aware audio with OGG streaming, sub-frame
 input timestamps and tactile haptics, capsule/line primitives, UI images and
 versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
 
+### Hardened (2026-12-10, M9.1)
+
+- **Stdout budget measured on the printed bytes.** `json_budget::enforce`
+  serialises with `to_string_pretty`, so the 32 KB bound holds on the exact
+  bytes `mp` prints; oversized scalar strings are shortened until they fit,
+  and the envelope key is `payload_truncated` so `mp validate` / `mp diff`
+  keep their own `truncated` field.
+- **Blank snaps keep their PNG.** `mp snap` (CLI and the `mp_runner` host)
+  writes `--out` before returning exit `1` on a blank frame, so the frame can
+  be inspected.
+- **`verify-16kb.ps1 -SoOnly`.** It now runs the real `LOAD`-segment check on
+  `-So` and skips only the APK/AAB sections; `-SoOnly` without `-So` exits
+  non-zero.
+- **Automatic music pumping.** `GameApp::step` pumps the stream with a budget
+  sized from `AudioClock::frames_rendered()` (`DEFAULT_PUMP_BUDGET` floor,
+  `MAX_PUMP_BUDGET` ceiling), so a dropped frame never starves playback. The
+  pump is inert when no stream is open, so the locked hashes are unchanged.
+- **Restartable streams.** `AudioHandle::return_stream_feed`,
+  `AudioCommand::StopStream` and `GameApp::stop_music` let one app play several
+  tracks; `MusicStream::into_feed` hands the ring back to the handle.
+- **Storage `list_failed`.** A failed directory listing answers
+  `{"error":"list_failed"}` and decodes to `StorageReply::ListFailed` instead
+  of looking like a corrupted key.
+- **Smaller hot paths.** UI image auto-size and `WidgetSet::widget_for_node` no
+  longer scan per node, `mp_render_2d::LayoutEngine` is re-exported at the
+  crate root, 44.1 kHz packets reserve their resampled size and the
+  `MusicStream` debug field says `free_slots`.
+- **Self-asserting Star Sweeper hash.** `m2_arcade`'s test suite asserts
+  `1781c3e031c5840f` at 600 ticks / seed 42 with `test-input.json`.
+- **Stable allocation gate.** The `mp_runtime` zero-allocation suite counts
+  only the measuring thread, so libtest output can no longer flake the gate.
+
+### Verified (2026-12-10, M9.1)
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
+  -- -D warnings`: clean; `cargo test --workspace`: **385 passed, 0 failed**
+  across 50 binaries; **7/7** zero-allocation suites report 0 heap bytes.
+- Determinism: `mp sim --ticks 600 --seed 42 --input
+  examples/m2_arcade/test-input.json --expect 1781c3e031c5840f` prints
+  `1781c3e031c5840f` (174 entities); the fresh-scaffold test still asserts
+  `04f1d8d81584f121`.
+- `scripts/verify-16kb.ps1 -SoOnly -So <m2 libm2_arcade.so>` prints `4 LOAD
+  segments, 0 misaligned` and PASS; `-SoOnly` alone exits 1.
+- `m2_arcade` base release: APK **4,482,562 B**, AAB **8,789,470 B**,
+  symbols **3,899,269 B**. `verify-16kb.ps1 -Apk -Aab` PASS (517,438 B under
+  the decimal ceiling, 16 KB `LOAD` + zipalign clean), feature gating
+  `-Expect none` PASS on both, `verify-release-artifacts.ps1` PASS.
+- `verify-android-launch.ps1 -ExpectBridge -TestBack -StorageProbe` PASS on a
+  Galaxy A24 (process alive and resumed, non-blank screenshot, Vulkan adapter
+  Mali-G57 MC2, AAudio stream open, storage probe acknowledged).
+- `cargo ndk -t arm64-v8a check -p mp_android -p mp_audio` green; the Android
+  `cargo tree` has 0 host-only crates for `m2_arcade`, `m4_hybrid_3d` and
+  `mp_player`.
+
 ### Added
 
 - **Agent-first CLI reports.** `mp snap --json` is summary-first: the `ui`

@@ -158,16 +158,18 @@ Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
   {"key":"slot1","ok":true,"deleted":true}
   {"keys":["slot1","slot2"]}
   {"key":"slot1","error":"corrupted"}
+  {"error":"list_failed"}
   {"key":"slot1","error":"bad_payload"}
   {"error":"bad_payload"}
   ```
 
-  The eight shapes above plus `flushed` are decoded by
+  The nine shapes above plus `flushed` are decoded by
   `mp_platform::storage::decode_reply` into `StorageReply::{Value, Missing,
-  Written, Deleted, Keys, Corrupted, BadPayload, Flushed}`. `bad_payload`
-  means the command was rejected before it reached the store (missing key,
-  missing or odd-length `hex`); the `key` field is present when the command
-  named one.
+  Written, Deleted, Keys, Corrupted, ListFailed, BadPayload, Flushed}`.
+  `list_failed` means the directory could not be read; it names no key and is
+  never reported as `corrupted`. `bad_payload` means the command was rejected
+  before it reached the store (missing key, missing or odd-length `hex`); the
+  `key` field is present when the command named one.
 
 - `StorageCrypto.java` is the cipher: AES-256-GCM with a key in the
   `AndroidKeyStore` (`PURPOSE_ENCRYPT|PURPOSE_DECRYPT`,

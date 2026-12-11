@@ -308,6 +308,8 @@ pub struct GameApp {
     asset_source: Option<Arc<dyn AssetSource>>,
     audio: Option<AudioHandle>,
     music: Option<music::MusicStage>,
+    /// Device frames rendered at the previous automatic music pump.
+    music_pump_frame: u64,
     id_scratch: Vec<StableId>,
     storage: storage::MemoryStorage,
     fx: fx::FxState,
@@ -390,6 +392,7 @@ impl GameApp {
             asset_source: source,
             audio: None,
             music: None,
+            music_pump_frame: 0,
             id_scratch: Vec::with_capacity(256),
             storage: storage::MemoryStorage::new(),
             fx: fx_state,
@@ -506,9 +509,11 @@ impl GameApp {
     /// Opens an OGG/Vorbis track and streams it through the installed audio
     /// handle.
     ///
-    /// Decoding stays on the game thread: call [`GameApp::pump_music`] once per
-    /// tick (or every few milliseconds) to keep the ring ahead of the device.
-    /// Fails when no handle is installed or a stream is already open.
+    /// Decoding stays on the game thread: [`GameApp::step`] pumps the stream
+    /// automatically once one is open, so a game normally never calls
+    /// [`GameApp::pump_music`] itself.
+    /// Fails when no handle is installed or a stream is already open. Call
+    /// [`GameApp::stop_music`] first to switch tracks.
     pub fn open_music_stream(&mut self, bytes: Vec<u8>) -> Result<(), music::MusicError> {
         if self.music.is_some() {
             return Err(music::MusicError::AlreadyStreaming);
@@ -537,6 +542,43 @@ impl GameApp {
         match self.music.as_mut() {
             Some(stage) => stage.pump(),
             None => Ok(0),
+        }
+    }
+
+    /// Stops the active stream and gives its ring back to the audio handle.
+    ///
+    /// Safe to call when nothing streams. After it returns,
+    /// [`GameApp::open_music_stream`] accepts a new track.
+    pub fn stop_music(&mut self) {
+        let Some(stage) = self.music.take() else {
+            return;
+        };
+        let stream = stage.into_stream();
+        if let Some(audio) = self.audio.as_mut() {
+            // Drop the old tail before the next track starts.
+            let _ = audio.send(mp_audio::AudioCommand::StopStream);
+            audio.return_stream_feed(stream.into_feed());
+        }
+    }
+
+    /// Decodes music for this tick, sizing the budget from device progress.
+    ///
+    /// A complete no-op when no stream is open, so headless simulations and the
+    /// locked determinism hashes never touch audio.
+    fn auto_pump_music(&mut self) {
+        if self.music.is_none() {
+            return;
+        }
+        let played = self
+            .audio
+            .as_ref()
+            .map_or(0, |audio| audio.clock().frames_rendered());
+        let delta = played.saturating_sub(self.music_pump_frame);
+        self.music_pump_frame = played;
+        let budget = (delta as usize).clamp(music::DEFAULT_PUMP_BUDGET, music::MAX_PUMP_BUDGET);
+        if let Some(stage) = self.music.as_mut() {
+            stage.set_budget(budget);
+            let _ = stage.pump();
         }
     }
 
@@ -648,6 +690,8 @@ impl GameApp {
         // scene declares none, so locked hashes are untouched).
         self.fx
             .step(&mut self.world, mp_core::FIXED_TIMESTEP_SECS as f32);
+        // Keep the music ring ahead of the device. Inert without a stream.
+        self.auto_pump_music();
     }
 
     pub fn run_ticks(&mut self, count: u64) {

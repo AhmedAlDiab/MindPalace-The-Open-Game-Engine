@@ -82,7 +82,8 @@ function Test-LoadSegments([string]$Path, [string]$Label) {
 }
 
 # --- 1. Shared objects on disk (Example layout or an explicit -So) -----------
-if (-not $SoOnly) {
+# `-SoOnly` runs this section and nothing else: it is the single-`.so` gate.
+if ($So -or $Example) {
     $soTargets = @()
     if ($So) {
         if (-not (Test-Path $So)) { throw "Shared object not found: $So" }
@@ -119,7 +120,7 @@ if (-not $SoOnly) {
         $apkDir = Join-Path $repo "examples/$Example/android/app/build/outputs/apk/release"
         $apks = @(Get-ChildItem $apkDir -Filter *.apk -ErrorAction SilentlyContinue | Sort-Object Name)
         if ($apks.Count -eq 0) {
-            Fail "No APK under $apkDir. Run the release build first (or use -SoOnly)."
+            Fail "No APK under $apkDir. Run the release build first (assembleRelease); -SoOnly inspects only a shared object and is not a substitute for an APK."
             $apkMode = $false
         }
     }
