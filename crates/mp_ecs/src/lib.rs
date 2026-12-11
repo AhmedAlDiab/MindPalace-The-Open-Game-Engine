@@ -15,6 +15,33 @@ use mp_core::StableId;
 
 pub use hecs::{Entity, World};
 
+/// A failed stable-id component operation.
+///
+/// A plain engine error: no `hecs` type leaks into the public API.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComponentError {
+    /// The stable id is not in this world (never spawned, or already despawned).
+    NoSuchId(StableId),
+    /// The entity exists but carries no component of that type.
+    Missing {
+        id: StableId,
+        component: &'static str,
+    },
+}
+
+impl std::fmt::Display for ComponentError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoSuchId(id) => write!(f, "entity {} does not exist", id.raw()),
+            Self::Missing { id, component } => {
+                write!(f, "entity {} has no `{component}` component", id.raw())
+            }
+        }
+    }
+}
+
+impl std::error::Error for ComponentError {}
+
 /// A world plus a deterministic `StableId` index.
 pub struct MpWorld {
     world: World,
@@ -106,6 +133,53 @@ impl MpWorld {
         &mut self.world
     }
 
+    /// Insert a component on a stable id.
+    ///
+    /// Returns [`ComponentError::NoSuchId`] instead of panicking when the
+    /// entity is gone, so a stale system cannot crash the tick.
+    pub fn insert<T: hecs::Component>(
+        &mut self,
+        id: StableId,
+        component: T,
+    ) -> Result<(), ComponentError> {
+        let entity = self.entity(id).ok_or(ComponentError::NoSuchId(id))?;
+        self.world
+            .insert_one(entity, component)
+            .map_err(|_| ComponentError::NoSuchId(id))
+    }
+
+    /// Borrow a component of a stable id.
+    ///
+    /// `T` is a `hecs` component reference such as `&Health` or `&mut Health`.
+    pub fn get<'a, T: hecs::ComponentRef<'a>>(
+        &'a self,
+        id: StableId,
+    ) -> Result<T::Ref, ComponentError> {
+        let entity = self.entity(id).ok_or(ComponentError::NoSuchId(id))?;
+        self.world
+            .get::<T>(entity)
+            .map_err(|_| ComponentError::Missing {
+                id,
+                component: std::any::type_name::<T::Component>(),
+            })
+    }
+
+    /// Remove and return a component from a stable id.
+    pub fn remove<T: hecs::Component>(&mut self, id: StableId) -> Result<T, ComponentError> {
+        let entity = self.entity(id).ok_or(ComponentError::NoSuchId(id))?;
+        self.world
+            .remove_one::<T>(entity)
+            .map_err(|_| ComponentError::Missing {
+                id,
+                component: std::any::type_name::<T>(),
+            })
+    }
+
+    /// Whether the stable id exists and currently carries `T`.
+    pub fn has<T: hecs::Component>(&self, id: StableId) -> bool {
+        self.get::<&T>(id).is_ok()
+    }
+
     /// Move the automatic allocator past `id` (used after loading a scene).
     pub fn reserve_through(&mut self, id: StableId) {
         if id.raw() >= self.next_id {
@@ -151,5 +225,64 @@ mod tests {
         assert!(world.despawn(id));
         assert!(!world.despawn(id));
         assert!(world.is_empty());
+    }
+
+    #[test]
+    fn stable_index_stays_in_step_with_raw_hecs_world() {
+        let mut world = MpWorld::new();
+        world.spawn();
+        world.spawn_with_id(StableId(9));
+        assert_eq!(world.len(), world.world().len() as usize);
+        let (id, _) = world.spawn();
+        world.despawn(id);
+        assert_eq!(world.len(), world.world().len() as usize);
+    }
+
+    #[test]
+    fn insert_and_get_never_panic_on_a_despawned_id() {
+        let mut world = MpWorld::new();
+        let (id, _) = world.spawn();
+        assert!(world.despawn(id));
+        let err = ComponentError::NoSuchId(id);
+        assert_eq!(world.insert(id, Marker(1)), Err(err));
+        assert_eq!(world.get::<&Marker>(id).err(), Some(err));
+        assert_eq!(world.remove::<Marker>(id), Err(err));
+        assert!(!world.has::<Marker>(id));
+    }
+
+    #[test]
+    fn missing_component_reports_the_type_name() {
+        let mut world = MpWorld::new();
+        let (id, _) = world.spawn();
+        match world.get::<&Marker>(id) {
+            Err(ComponentError::Missing {
+                id: found,
+                component,
+            }) => {
+                assert_eq!(found, id);
+                assert!(
+                    component.contains("Marker"),
+                    "type name must name the component, got {component}"
+                );
+            }
+            other => panic!("expected Missing, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn component_round_trip_through_stable_ids() {
+        let mut world = MpWorld::new();
+        let (id, _) = world.spawn();
+        assert!(!world.has::<Marker>(id));
+
+        world.insert(id, Marker(7)).expect("insert live id");
+        assert!(world.has::<Marker>(id));
+        assert_eq!(world.get::<&Marker>(id).expect("present").0, 7);
+
+        *world.get::<&mut Marker>(id).expect("mutable") = Marker(9);
+        assert_eq!(world.get::<&Marker>(id).expect("updated").0, 9);
+
+        assert_eq!(world.remove::<Marker>(id), Ok(Marker(9)));
+        assert!(!world.has::<Marker>(id));
     }
 }

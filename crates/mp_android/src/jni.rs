@@ -19,7 +19,7 @@ use jni::objects::{Global, JByteArray, JClass, JMethodID, JObject};
 use jni::signature::{JavaType, Primitive};
 use jni::sys::{jint, jobject};
 use jni::{Env, JValue, JavaVM, NativeMethod, native_method};
-use mp_platform::{AudioFocus, MessageId, PlatformEvent};
+use mp_platform::{MessageId, PlatformEvent};
 
 /// Maximum events buffered from JVM/SDK callback threads.
 pub const EVENT_QUEUE_CAPACITY: usize = 256;
@@ -35,23 +35,6 @@ static DROPPED_EVENTS: AtomicU32 = AtomicU32::new(0);
 /// `android_activity`'s unbounded `poll_events` (see `android::run`) and never
 /// enter this bounded ring, so the lifecycle pump cannot lose them either.
 static CRITICAL_EVENTS: AtomicU32 = AtomicU32::new(0);
-const CRITICAL_BACK_PRESS: u32 = 1 << 0;
-const CRITICAL_FOCUS_LOSS: u32 = 1 << 1;
-const CRITICAL_FOCUS_LOSS_TRANSIENT: u32 = 1 << 2;
-const CRITICAL_FOCUS_LOSS_PERMANENT: u32 = 1 << 3;
-
-fn critical_bit(event: &PlatformEvent) -> Option<u32> {
-    match event {
-        PlatformEvent::BackPress => Some(CRITICAL_BACK_PRESS),
-        PlatformEvent::AudioFocus(AudioFocus::Loss) => Some(CRITICAL_FOCUS_LOSS),
-        PlatformEvent::AudioFocus(AudioFocus::LossTransient) => Some(CRITICAL_FOCUS_LOSS_TRANSIENT),
-        PlatformEvent::AudioFocus(AudioFocus::LossTransientCanDuck) => {
-            Some(CRITICAL_FOCUS_LOSS_TRANSIENT)
-        }
-        PlatformEvent::AudioFocus(AudioFocus::LossPermanent) => Some(CRITICAL_FOCUS_LOSS_PERMANENT),
-        _ => None,
-    }
-}
 
 fn event_queue() -> &'static ArrayQueue<PlatformEvent> {
     EVENT_QUEUE.get_or_init(|| ArrayQueue::new(EVENT_QUEUE_CAPACITY))
@@ -79,8 +62,8 @@ fn native_on_event<'local>(
     let bytes = env.convert_byte_array(&payload)?;
     let event = PlatformEvent::from_wire(event_type as u16, &bytes);
     if let Err(event) = event_queue().push(event) {
-        if let Some(bit) = critical_bit(&event) {
-            CRITICAL_EVENTS.fetch_or(bit, Ordering::Release);
+        if crate::focus::critical_bit(&event).is_some() {
+            crate::focus::latch(&CRITICAL_EVENTS, &event);
         } else {
             let dropped = DROPPED_EVENTS.fetch_add(1, Ordering::Relaxed) + 1;
             if dropped == 1 || dropped % 64 == 0 {
@@ -208,26 +191,7 @@ pub fn poll_event() -> Option<PlatformEvent> {
     if let Some(event) = event_queue().pop() {
         return Some(event);
     }
-    for (bit, event) in [
-        (CRITICAL_BACK_PRESS, PlatformEvent::BackPress),
-        (
-            CRITICAL_FOCUS_LOSS,
-            PlatformEvent::AudioFocus(AudioFocus::Loss),
-        ),
-        (
-            CRITICAL_FOCUS_LOSS_TRANSIENT,
-            PlatformEvent::AudioFocus(AudioFocus::LossTransient),
-        ),
-        (
-            CRITICAL_FOCUS_LOSS_PERMANENT,
-            PlatformEvent::AudioFocus(AudioFocus::LossPermanent),
-        ),
-    ] {
-        if CRITICAL_EVENTS.fetch_and(!bit, Ordering::AcqRel) & bit != 0 {
-            return Some(event);
-        }
-    }
-    None
+    crate::focus::drain(&CRITICAL_EVENTS)
 }
 
 /// Push a native-originated event into the same queue the JVM fills, so a

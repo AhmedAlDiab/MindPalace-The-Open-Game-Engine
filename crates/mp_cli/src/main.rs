@@ -17,6 +17,8 @@
 
 mod agent_pack;
 mod build;
+mod build_log;
+mod cargo;
 mod diff;
 mod elf_align;
 mod engine_path;
@@ -271,7 +273,8 @@ enum BuildCommand {
     /// nor `--aab` is given. `--aab` implies `--release`. On a base (feature-
     /// disabled) release build the arm64-v8a APK hard-fails with exit code 4
     /// at >= 5,000,000 B or >= 5.0 MiB; 16 KB ELF + zipalign checks always run
-    /// on release builds.
+    /// on release builds. A release build with no release keystore also fails
+    /// closed (exit 4) unless `--allow-debug-signing` is given.
     Android {
         /// Release build: enables minify, the 16 KB gates and the size gate.
         #[arg(long)]
@@ -282,6 +285,10 @@ enum BuildCommand {
         /// Additionally emit the release AAB (implies --release).
         #[arg(long)]
         aab: bool,
+        /// Sign a release build with the debug keystore when no release key is
+        /// configured. Local checks only: such an artifact cannot be published.
+        #[arg(long)]
+        allow_debug_signing: bool,
         /// Comma-separated Cargo feature override; defaults to the manifest
         /// `[features]` table. Ad providers are mutually exclusive.
         #[arg(long)]
@@ -354,6 +361,12 @@ pub struct CliError {
     pub code: u8,
     pub message: String,
     pub report: Option<ValidationReport>,
+    /// The command already printed the failure object on stdout.
+    ///
+    /// `main` is the single place that emits the *fallback* envelope; a command
+    /// that printed its own richer object (a build report with artifacts, for
+    /// example) marks the error so stdout never carries two JSON objects.
+    pub json_emitted: bool,
 }
 
 impl std::fmt::Debug for CliError {
@@ -361,16 +374,34 @@ impl std::fmt::Debug for CliError {
         f.debug_struct("CliError")
             .field("code", &self.code)
             .field("message", &self.message)
+            .field("json_emitted", &self.json_emitted)
             .finish_non_exhaustive()
     }
 }
 
 impl CliError {
+    /// Mark this error as already reported on stdout.
+    #[must_use]
+    pub fn reported(mut self) -> Self {
+        self.json_emitted = true;
+        self
+    }
+
+    /// Mark this error as already reported only when `reported` is true.
+    ///
+    /// Commands print their own richer failure object under `--json` but still
+    /// need a text-mode `Err`, so the flag follows the same branch as the print.
+    #[must_use]
+    pub fn reported_if(self, reported: bool) -> Self {
+        if reported { self.reported() } else { self }
+    }
+
     pub fn validation(message: impl Into<String>) -> Self {
         Self {
             code: EXIT_VALIDATION,
             message: message.into(),
             report: None,
+            json_emitted: false,
         }
     }
 
@@ -379,6 +410,7 @@ impl CliError {
             code: EXIT_VALIDATION,
             message: message.into(),
             report: Some(report),
+            json_emitted: false,
         }
     }
 
@@ -387,6 +419,7 @@ impl CliError {
             code: EXIT_ASSET,
             message: message.into(),
             report: None,
+            json_emitted: false,
         }
     }
 
@@ -395,6 +428,7 @@ impl CliError {
             code: EXIT_TOOLCHAIN,
             message: message.into(),
             report: None,
+            json_emitted: false,
         }
     }
 
@@ -403,6 +437,7 @@ impl CliError {
             code: EXIT_DIVERGENCE,
             message: message.into(),
             report: None,
+            json_emitted: false,
         }
     }
 }
@@ -426,18 +461,7 @@ fn run_compiled(
     command: &str,
     args: Vec<String>,
 ) -> Result<u8, CliError> {
-    let status = ProcessCommand::new("cargo")
-        .current_dir(root)
-        .arg("run")
-        .arg("--quiet")
-        .arg("--package")
-        .arg(package)
-        .arg("--")
-        .arg(command)
-        .args(args)
-        .status()
-        .map_err(|error| CliError::toolchain(format!("could not launch cargo: {error}")))?;
-    Ok(status.code().unwrap_or(EXIT_TOOLCHAIN as i32) as u8)
+    cargo::run(root, package, command, &args, json_requested())
 }
 
 fn main() -> ExitCode {
@@ -450,7 +474,20 @@ fn main() -> ExitCode {
                 clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion => 0,
                 _ => EXIT_VALIDATION,
             };
-            let _ = error.print();
+            if code != 0 && json_requested() {
+                // Same envelope shape as every other failure, so an agent that
+                // passed `--json` never has to special-case a usage error.
+                print_json_with(
+                    &json!({
+                        "ok": false,
+                        "exit_code": code,
+                        "error": error.to_string().lines().next().unwrap_or("invalid arguments"),
+                    }),
+                    false,
+                );
+            } else {
+                let _ = error.print();
+            }
             return ExitCode::from(code);
         }
     };
@@ -543,16 +580,20 @@ fn main() -> ExitCode {
                 release,
                 apk,
                 aab,
+                allow_debug_signing,
                 features,
                 json,
                 path,
             } => build::cmd_build_android(
                 &path,
-                release,
-                apk,
-                aab,
+                build::AndroidBuildOptions {
+                    release,
+                    apk,
+                    aab,
+                    allow_debug_signing,
+                    json,
+                },
                 features.as_deref(),
-                json,
                 cli.engine_path.as_deref(),
             ),
         },
@@ -561,13 +602,38 @@ fn main() -> ExitCode {
     match result {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
-            if let Some(report) = &error.report {
-                print_validation_text(report);
+            if json_requested() {
+                if !error.json_emitted {
+                    let mut value = json!({
+                        "ok": false,
+                        "exit_code": error.code,
+                        "error": error.message,
+                    });
+                    if let Some(report) = &error.report {
+                        value["report"] = report_to_json(report);
+                    }
+                    print_json_with(&value, false);
+                }
+            } else {
+                if let Some(report) = &error.report {
+                    print_validation_text(report);
+                }
+                eprintln!("mp: {}", error.message);
             }
-            eprintln!("mp: {}", error.message);
             ExitCode::from(error.code)
         }
     }
+}
+
+/// Whether the caller asked for JSON, ignoring anything after `--`.
+///
+/// `--json` is a plain boolean flag on every subcommand, so a literal scan is
+/// exact; args after `--` are positional and never flags.
+fn json_requested() -> bool {
+    std::env::args_os()
+        .skip(1)
+        .take_while(|arg| arg.to_str() != Some("--"))
+        .any(|arg| arg.to_str() == Some("--json"))
 }
 
 fn cmd_new(
@@ -806,7 +872,9 @@ fn cmd_sim(
     let mut app = mp_runtime::GameApp::from_scene_with_source(
         scene,
         seed,
-        Arc::new(FsAssetSource::new("")),
+        Arc::new(FsAssetSource::new(mp_platform::assets::project_root(
+            &scene_path,
+        ))),
         scene_path.clone(),
     )
     .map_err(|error| CliError::validation(error.to_string()))?;
@@ -866,7 +934,7 @@ fn cmd_sim(
                 verbose,
             );
         }
-        return Err(CliError::divergence(message));
+        return Err(CliError::divergence(message).reported_if(json_output));
     }
 
     // `--expect-state` compares the canonical dump itself and reports only the
@@ -920,7 +988,7 @@ fn cmd_sim(
                 }
                 print_json_with(&value, verbose);
             }
-            return Err(CliError::divergence(message));
+            return Err(CliError::divergence(message).reported_if(json_output));
         }
     }
 
@@ -1001,7 +1069,9 @@ fn cmd_snap(
         )));
     }
 
-    let source: Arc<dyn mp_platform::AssetSource> = Arc::new(FsAssetSource::new(""));
+    let source: Arc<dyn mp_platform::AssetSource> = Arc::new(FsAssetSource::new(
+        mp_platform::assets::project_root(scene_path),
+    ));
     let mut app = mp_runtime::GameApp::from_scene_with_source(
         scene,
         seed,
@@ -1199,6 +1269,7 @@ fn cmd_preview(
     let scene_path = project::resolve_scene(path)?;
     let scene = project::load_scene(&scene_path)?;
     let title = format!("MindPalace — {}", scene.name);
+    let asset_root = mp_platform::assets::project_root(&scene_path);
     mp_desktop::run(mp_desktop::PreviewOptions {
         title,
         scene,
@@ -1206,7 +1277,7 @@ fn cmd_preview(
         phone_frame,
         shader_path: shader.map(Path::to_path_buf),
         plugin: None,
-        asset_source: Some(Arc::new(FsAssetSource::new(""))),
+        asset_source: Some(Arc::new(FsAssetSource::new(asset_root))),
         audio_bank: None,
         asset_dirs: Vec::new(),
         shader_dirs: Vec::new(),
@@ -1524,7 +1595,7 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
                             verbose,
                         );
                     }
-                    return Err(CliError::validation(message));
+                    return Err(CliError::validation(message).reported_if(json));
                 }
             };
 
@@ -1586,6 +1657,18 @@ fn command_version(program: &str) -> Option<String> {
     }
     let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     if text.is_empty() { None } else { Some(text) }
+}
+
+/// Render a validation report as the `report` member of the JSON error envelope.
+///
+/// Uses the same `errors`/`warnings` keys as the per-command payloads, so an
+/// agent parses one shape no matter which command failed.
+fn report_to_json(report: &ValidationReport) -> Value {
+    json!({
+        "ok": false,
+        "errors": report.errors,
+        "warnings": report.warnings,
+    })
 }
 
 fn print_validation_text(report: &ValidationReport) {

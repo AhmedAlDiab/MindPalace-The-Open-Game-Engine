@@ -83,7 +83,7 @@ mp build android --release --apk --aab --json my-game
 # -> apk_path, aab_path, symbols_path (+ bytes), version_code, version_name
 ```
 
-On failure you still get one JSON object: `{ok:false, log_path,
+On failure you still get one JSON object: `{ok:false, error_class, log_path,
 error_excerpt}` — read the excerpt, open the log only if needed.
 
 Upload checklist:
@@ -94,8 +94,11 @@ Upload checklist:
 3. (Recommended) Run the audit before uploading:
    `scripts/verify-release-artifacts.ps1 -Apk <apk> -Aab <aab>`
    (aapt2 badging incl. `targetSdkVersion 36`, signature checks, symbols).
-4. Add a real keystore (`android/keystore.properties`) before first upload —
-   debug-signed builds are rejected by Play Console.
+4. Add a real keystore (`android/keystore.properties`) before first upload:
+   debug-signed builds are rejected by Play Console. A release build with no
+   release key now stops early with exit `4` and `error_class: "signing"`
+   instead of producing that artifact; `--allow-debug-signing` is only for a
+   local size / 16 KB check.
 
 ## 5. Monetization (optional, feature-gated)
 
@@ -105,7 +108,18 @@ ads = true
 ad_provider = "admob"   # or "levelplay" (mutually exclusive)
 billing = true
 play_games = true
+
+[android]
+# With ads = true and ad_provider = "admob":
+admob_app_id = "ca-app-pub-1234567890123456~1234567890"
+# With ad_provider = "levelplay" instead:
+levelplay_app_key = "0123456789abcdef"
+# With play_games = true:
+play_games_app_id = "123456789012"
 ```
+
+Each id is required by its feature: a missing one fails the build with exit `1`
+rather than falling back to Google's sample ids (which show test ads only).
 
 Base builds contain **zero** SDK classes. Banners report their rendered
 height (`height_px` via `decode_banner_reply`) so your HUD clears them

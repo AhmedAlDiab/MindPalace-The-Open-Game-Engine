@@ -429,7 +429,9 @@ fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let scene = load_scene(&scene_path)?;
     let plugin = G::default();
     let audio_bank = plugin.audio_bank();
-    let source: Arc<dyn AssetSource> = Arc::new(FsAssetSource::new(""));
+    let source: Arc<dyn AssetSource> = Arc::new(FsAssetSource::new(
+        mp_platform::assets::project_root(&scene_path),
+    ));
     let project_root = scene_path
         .parent()
         .unwrap_or_else(|| Path::new("."))
@@ -515,7 +517,9 @@ fn load_app_from_scene<G: GamePlugin + Default>(
     scene: Scene,
     seed: u64,
 ) -> Result<GameApp, RunnerError> {
-    let source: Arc<dyn AssetSource> = Arc::new(FsAssetSource::new(""));
+    let source: Arc<dyn AssetSource> = Arc::new(FsAssetSource::new(
+        mp_platform::assets::project_root(&scene_path),
+    ));
     let plugin = G::default();
     let bank = plugin.audio_bank();
     let mut app =

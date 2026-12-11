@@ -29,6 +29,30 @@ impl SigningSource {
             Self::DebugFallback => "debug-fallback",
         }
     }
+
+    /// Enforce the release-signing gate.
+    ///
+    /// A release build must carry a real key: an APK signed with the debug
+    /// keystore cannot be uploaded and, if it reaches a device, cannot replace
+    /// an earlier release because the certificate differs. The build therefore
+    /// fails closed instead of quietly shipping a debug-signed artifact. A
+    /// developer who consciously wants that artifact (a local size or 16 KB
+    /// check) passes `--allow-debug-signing`.
+    ///
+    /// Returns the message to report when the gate rejects the build.
+    pub fn check_release(self, release: bool, allow_debug: bool) -> Result<(), String> {
+        if !release || self != Self::DebugFallback || allow_debug {
+            return Ok(());
+        }
+        Err(
+            "release build would be signed with the debug keystore: write \
+             android/keystore.properties (storeFile, storePassword, keyAlias, \
+             keyPassword) or set MP_KEYSTORE_PATH, MP_KEYSTORE_PASSWORD, \
+             MP_KEY_ALIAS and MP_KEY_PASSWORD; pass --allow-debug-signing only for a \
+             local, non-published build"
+                .to_owned(),
+        )
+    }
 }
 
 /// Keys Gradle requires in `keystore.properties`.
@@ -152,5 +176,33 @@ mod tests {
         assert_eq!(SigningSource::Keystore.as_str(), "keystore");
         assert_eq!(SigningSource::Env.as_str(), "env");
         assert_eq!(SigningSource::DebugFallback.as_str(), "debug-fallback");
+    }
+
+    #[test]
+    fn a_release_build_without_a_key_fails_closed() {
+        let message = SigningSource::DebugFallback
+            .check_release(true, false)
+            .expect_err("a debug-signed release must be refused");
+        assert!(message.contains("android/keystore.properties"), "{message}");
+        assert!(message.contains("--allow-debug-signing"), "{message}");
+    }
+
+    #[test]
+    fn real_keys_and_debug_builds_pass_the_gate() {
+        assert_eq!(SigningSource::Keystore.check_release(true, false), Ok(()));
+        assert_eq!(SigningSource::Env.check_release(true, false), Ok(()));
+        // A debug build is expected to use the debug keystore.
+        assert_eq!(
+            SigningSource::DebugFallback.check_release(false, false),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn the_opt_in_flag_allows_a_debug_signed_release() {
+        assert_eq!(
+            SigningSource::DebugFallback.check_release(true, true),
+            Ok(())
+        );
     }
 }

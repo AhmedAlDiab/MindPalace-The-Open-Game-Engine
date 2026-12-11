@@ -33,11 +33,15 @@ mp diff before.json after.json --json
 mp build android --release --apk --json my-game
 ```
 
-Every command prints pure JSON on stdout with `--json`, so an agent can
-`json.loads` the result directly. Build failures stay compact:
-`{ok:false, log_path, error_excerpt}` (≤20 root-cause lines) instead of a
+Every command prints pure JSON on stdout with `--json` — exactly one object for
+every exit code `0`-`4`, so an agent can `json.loads` the result directly. Build
+failures stay compact:
+`{ok:false, error_class, log_path, error_excerpt}` (≤20 root-cause lines, ANSI
+codes stripped) instead of a
 wall of Gradle output; validation errors carry a `hint` with valid fields /
-enum values, capped at 50.
+enum values, capped at 50. When `mp sim`/`mp snap` delegate to a compiled game
+binary, cargo's own `101` and a killed child become exit `4` — the documented
+range never leaks cargo's conventions.
 
 Agent reports are summary-first to save context: `mp snap --json` reports a
 `ui` summary (`widget_count`, `problem_count`, the first few problems and
@@ -116,6 +120,11 @@ if ($LASTEXITCODE -ne 0) { throw "render failed (exit $LASTEXITCODE)" }
 mp build android --release --apk --json my-game | Out-Null
 if ($LASTEXITCODE -eq 4) { throw "APK size gate / 16 KB gate breached" }
 ```
+
+A release build needs a real keystore (`android/keystore.properties` or the
+`MP_KEYSTORE_*` variables). Without one it exits `4` with
+`error_class: "signing"` instead of quietly producing a debug-signed artifact;
+add `--allow-debug-signing` only for a local size / 16 KB check.
 
 ### Pipeline snippet (POSIX shell)
 

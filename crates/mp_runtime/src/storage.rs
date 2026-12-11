@@ -119,7 +119,7 @@ impl MemoryStorage {
         expected: u32,
     ) -> Result<T, SaveError> {
         let bytes = self.read(key)?;
-        VersionedSave::from_bytes(&bytes)?.into_checked(expected)
+        VersionedSave::from_bytes_expecting(&bytes, expected)
     }
 }
 

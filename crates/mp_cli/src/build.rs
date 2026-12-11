@@ -36,10 +36,7 @@ pub enum ErrorClass {
     AlignmentGate,
     /// Gradle itself failed (compile error, manifest merge, dependency).
     Gradle,
-    /// Release signing could not be resolved.
-    // Reserved for the signing gate: a release build currently warns instead of
-    // failing when it falls back to the debug keystore.
-    #[allow(dead_code)]
+    /// Release signing could not be resolved (no release keystore).
     Signing,
 }
 
@@ -80,18 +77,36 @@ struct Artifact {
     kind: &'static str,
 }
 
+/// Options for one `mp build android` invocation.
+///
+/// A struct keeps the flag plumbing out of the command signature: every new
+/// build switch would otherwise add another positional bool.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AndroidBuildOptions {
+    /// `--release`.
+    pub release: bool,
+    /// `--apk`.
+    pub apk: bool,
+    /// `--aab` (implies release).
+    pub aab: bool,
+    /// `--allow-debug-signing`: accept the debug keystore for a release build.
+    pub allow_debug_signing: bool,
+    /// `--json`.
+    pub json: bool,
+}
+
 pub fn cmd_build_android(
     path: &Path,
-    release: bool,
-    apk: bool,
-    aab: bool,
+    options: AndroidBuildOptions,
     features: Option<&str>,
-    json_output: bool,
     engine_flag: Option<&Path>,
 ) -> Result<u8, CliError> {
     // `--aab` only exists as a release bundle.
-    let release = release || aab;
-    let apk = apk || !aab;
+    let release = options.release || options.aab;
+    let apk = options.apk || !options.aab;
+    let aab = options.aab;
+    let allow_debug_signing = options.allow_debug_signing;
+    let json_output = options.json;
 
     let (root, manifest) = Manifest::find(path)?;
     let feature_list: Vec<String> = match features {
@@ -122,8 +137,29 @@ pub fn cmd_build_android(
                 &manifest,
             ));
         }
-        return Err(CliError::toolchain(message));
+        return Err(CliError::toolchain(message).reported_if(json_output));
     }
+
+    // A release artifact must be signed with a real key: fail before Gradle
+    // spends minutes producing something that cannot be published.
+    if let Err(message) = signing.check_release(release, allow_debug_signing) {
+        if json_output {
+            crate::print_json(&build_failure_json(
+                &message,
+                &feature_list,
+                release,
+                signing.as_str(),
+                &manifest,
+            ));
+        } else {
+            eprintln!("mp: {message}");
+        }
+        return Err(CliError::toolchain(message).reported_if(json_output));
+    }
+
+    // Every optional SDK needs its own id; a fallback to Google's sample ids
+    // would build an app that runs but earns nothing and cannot sign in.
+    manifest.android.validate_features(&feature_list)?;
 
     // Two project shapes:
     //  * compiled  - the project has its own Cargo.toml with `cdylib`.
@@ -199,10 +235,29 @@ pub fn cmd_build_android(
         "-PmpVersionName=".to_owned() + &manifest.android.version_name,
         "-PmpMinSdk=".to_owned() + &manifest.android.min_sdk.to_string(),
         "-PmpTargetSdk=".to_owned() + &manifest.android.target_sdk.to_string(),
+        "-PmpNdkPlatform=".to_owned() + &manifest.android.min_sdk.to_string(),
         "-PmpOrientation=".to_owned() + &orientation,
         "-PmpRelease=".to_owned() + &release.to_string(),
         "-PmpFeatures=".to_owned() + &feature_list.join(","),
     ];
+    // Only forward an id the manifest actually declares; the Gradle shell keeps
+    // its sample default for a standalone Android Studio build.
+    let mut args = args;
+    for (property, value) in [
+        ("admobAppId", manifest.android.admob_app_id.as_deref()),
+        (
+            "levelplayAppKey",
+            manifest.android.levelplay_app_key.as_deref(),
+        ),
+        (
+            "playGamesAppId",
+            manifest.android.play_games_app_id.as_deref(),
+        ),
+    ] {
+        if let Some(value) = value.map(str::trim).filter(|text| !text.is_empty()) {
+            args.push(format!("-P{property}={value}"));
+        }
+    }
     let build_type = if release { "release" } else { "debug" };
     if !json_output {
         println!("mp build android: {} {}", gradle.display(), args.join(" "));
@@ -236,7 +291,7 @@ pub fn cmd_build_android(
                     &manifest,
                 ));
             }
-            return Err(CliError::toolchain(message));
+            return Err(CliError::toolchain(message).reported_if(json_output));
         }
     }
     if aab {
@@ -259,7 +314,7 @@ pub fn cmd_build_android(
                     &manifest,
                 ));
             }
-            return Err(CliError::toolchain(message));
+            return Err(CliError::toolchain(message).reported_if(json_output));
         }
     }
 
@@ -293,7 +348,7 @@ pub fn cmd_build_android(
             } else {
                 eprintln!("mp: {message}");
             }
-            return Err(CliError::toolchain(message));
+            return Err(CliError::toolchain(message).reported_if(json_output));
         }
         if let Some(gate) = size_gate_report(&artifacts, is_base) {
             size_gate = gate.0;
@@ -320,15 +375,15 @@ pub fn cmd_build_android(
                 } else {
                     eprintln!("mp: {message}");
                 }
-                return Err(CliError::toolchain(message));
+                return Err(CliError::toolchain(message).reported_if(json_output));
             }
         }
     }
 
     if release && signing == crate::signing::SigningSource::DebugFallback {
         eprintln!(
-            "mp: release build uses the debug keystore (set android/keystore.properties \
-             or MP_KEYSTORE_PATH)"
+            "mp: warning: release build is signed with the debug keystore \
+             (--allow-debug-signing); this artifact cannot be published"
         );
     }
     if json_output {
@@ -497,37 +552,6 @@ fn locate_gradle(android_dir: &Path) -> Result<PathBuf, CliError> {
     }
 }
 
-thread_local! {
-    /// Temp log of the most recent quiet Gradle run (json mode only).
-    static BUILD_LOG: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Take the captured log path of the last quiet Gradle run, if any.
-fn take_build_log() -> Option<PathBuf> {
-    BUILD_LOG.with(|cell| cell.borrow_mut().take())
-}
-
-/// Bounded root-cause excerpt lines from a build log (≤20 lines, ≤300 chars).
-pub fn error_excerpt(log_text: &str) -> Vec<String> {
-    let markers = [
-        "error:",
-        "FAILURE:",
-        "What went wrong",
-        "Caused by",
-        "> Task",
-        "Execution failed",
-        "BUILD FAILED",
-    ];
-    let mut picked: Vec<String> = log_text
-        .lines()
-        .filter(|line| markers.iter().any(|m| line.contains(m)))
-        .map(|line| line.chars().take(300).collect())
-        .collect();
-    picked.dedup();
-    picked.truncate(20);
-    picked
-}
-
 fn build_failure_json(
     message: &str,
     feature_list: &[String],
@@ -543,14 +567,16 @@ fn build_failure_json(
         || message.contains("Gradle wrapper")
     {
         ErrorClass::Toolchain
+    } else if message.contains("keystore") {
+        ErrorClass::Signing
     } else {
         ErrorClass::Gradle
     };
-    let log_path = take_build_log();
+    let log_path = crate::build_log::take();
     let excerpt = log_path.as_ref().and_then(|path| {
         std::fs::read_to_string(path)
             .ok()
-            .map(|text| error_excerpt(&text))
+            .map(|text| crate::build_log::error_excerpt(&text))
     });
     json!({
         "ok": false,
@@ -616,16 +642,19 @@ fn run_gradle(
         }
     }
     if json_output {
-        // Quiet mode: capture both streams to a temp log; nothing is
+        // Quiet mode: capture both streams to an exclusive log; nothing is
         // forwarded on success. Failures surface via `log_path` +
-        // `error_excerpt` in the JSON report (see `build_failure_json`).
-        let log_path = std::env::temp_dir().join(format!("mp-build-{}.log", std::process::id()));
-        let log_file = std::fs::File::create(&log_path).map_err(|error| {
-            CliError::toolchain(format!(
-                "could not create build log {}: {error}",
-                log_path.display()
-            ))
-        })?;
+        // `error_excerpt` in the JSON report (see `build_failure_json`), and
+        // `crate::build_log::create` guarantees a second build cannot share the file.
+        let (log_file, log_path) =
+            crate::build_log::create(if args.iter().any(|a| a == "bundleRelease") {
+                "aab"
+            } else {
+                "apk"
+            })
+            .map_err(|error| {
+                CliError::toolchain(format!("could not create the Gradle build log: {error}"))
+            })?;
         let log_file_err = log_file.try_clone().map_err(|error| {
             CliError::toolchain(format!("could not clone build log handle: {error}"))
         })?;
@@ -634,7 +663,7 @@ fn run_gradle(
         let status = command.status().map_err(|error| {
             CliError::toolchain(format!("could not run {}: {error}", gradle.display()))
         })?;
-        BUILD_LOG.with(|cell| *cell.borrow_mut() = Some(log_path));
+        crate::build_log::remember(log_path);
         Ok(status)
     } else {
         command.stdout(Stdio::inherit());

@@ -16,7 +16,7 @@ use std::sync::Arc;
 use mp_audio::{AudioHandle, ClipBank};
 use mp_core::{Color, DeterministicRng, Mat4, StableId, Vec3};
 use mp_ecs::{Entity, MpWorld};
-use mp_platform::{AssetSource, SafeAreaInsets, normalize_asset_path};
+use mp_platform::{AssetSource, SafeAreaInsets};
 use mp_render_2d::{
     CameraView, QUAD_FLAG_SDF, QuadInstance, frame_uv, layout_text_into, nine_slice_insets,
 };
@@ -293,6 +293,8 @@ pub struct SnapshotEntity {
 pub struct GameApp {
     scene: Scene,
     scene_path: PathBuf,
+    /// Project root that scene asset references may not escape.
+    asset_root: PathBuf,
     world: MpWorld,
     registry: ComponentRegistry,
     rng: DeterministicRng,
@@ -374,10 +376,15 @@ impl GameApp {
         plugin: Option<&dyn GamePlugin>,
     ) -> Result<Self, BuildError> {
         let fx_state = fx::FxState::from_scene(&scene, seed);
+        // Store an absolute scene path so the asset base below is absolute too:
+        // `resolve_within` reads a relative base as already root-relative.
+        let scene_path = mp_platform::assets::absolute(&scene_path);
+        let asset_root = asset_root_for(&scene_path);
         let mut app = Self {
             camera: Camera2D::centered_on(scene.canvas.width, scene.canvas.height),
             scene,
             scene_path,
+            asset_root,
             world: MpWorld::new(),
             registry: ComponentRegistry::new(),
             rng: DeterministicRng::new(seed),
@@ -700,7 +707,16 @@ impl GameApp {
     }
 
     /// Advance exactly one 60 Hz tick.
+    ///
+    /// The opening `debug_assert` catches any path that mutates the raw
+    /// `hecs::World` without going through [`MpWorld`], which would silently
+    /// desynchronize the stable-id index from entity storage.
     pub fn step(&mut self) {
+        debug_assert_eq!(
+            self.world.len(),
+            self.world.world().len() as usize,
+            "MpWorld stable-id index desynchronized from raw hecs::World"
+        );
         self.tick = self.tick.wrapping_add(1);
         self.tick_touches.clear();
         self.run_fixed_systems(FixedStage::PreUpdate);
@@ -829,7 +845,8 @@ impl GameApp {
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
-        let (atlases, fonts) = load_asset_metadata(&self.scene, &base, source.as_ref())?;
+        let (atlases, fonts) =
+            load_asset_metadata(&self.scene, &self.asset_root, &base, source.as_ref())?;
         self.atlases = atlases;
         self.fonts = fonts;
         Ok(())
@@ -1138,6 +1155,7 @@ fn collect_ui_atlas_refs(def: &WidgetDef, out: &mut BTreeSet<String>) {
 
 fn load_asset_metadata(
     scene: &Scene,
+    root: &Path,
     base: &Path,
     source: &dyn AssetSource,
 ) -> Result<AssetMaps, BuildError> {
@@ -1162,12 +1180,13 @@ fn load_asset_metadata(
     let mut next_slot = 1u32;
     let mut atlases = BTreeMap::new();
     for reference in atlas_refs {
-        let meta_path = resolve_reference(base, &reference);
+        let meta_path = resolve_reference(root, base, &reference)?;
         let meta: AtlasMeta = read_json(source, &meta_path)?;
         let image_path = resolve_reference(
+            root,
             meta_path.parent().unwrap_or_else(|| Path::new(".")),
             &meta.image,
-        );
+        )?;
         atlases.insert(
             reference.clone(),
             AtlasAsset {
@@ -1182,12 +1201,13 @@ fn load_asset_metadata(
     }
     let mut fonts = BTreeMap::new();
     for reference in font_refs {
-        let meta_path = resolve_reference(base, &reference);
+        let meta_path = resolve_reference(root, base, &reference)?;
         let meta: MsdfFontMeta = read_json(source, &meta_path)?;
         let image_path = resolve_reference(
+            root,
             meta_path.parent().unwrap_or_else(|| Path::new(".")),
             &meta.image,
-        );
+        )?;
         fonts.insert(
             reference.clone(),
             FontAsset {
@@ -1203,13 +1223,20 @@ fn load_asset_metadata(
     Ok((atlases, fonts))
 }
 
-fn resolve_reference(base: &Path, reference: &str) -> PathBuf {
-    let path = Path::new(reference);
-    if base.is_absolute() || path.is_absolute() {
-        base.join(path)
-    } else {
-        normalize_asset_path(base, reference)
-    }
+/// The directory that anchors scene asset references.
+fn asset_root_for(scene_path: &Path) -> PathBuf {
+    mp_platform::assets::project_root(scene_path)
+}
+
+/// Resolve a scene reference strictly inside the project root.
+///
+/// The result is root-relative, which is exactly what
+/// [`AssetSource::read_bytes`] expects, so a scene can never read a file that
+/// lives outside its project (absolute paths, `..` above the root, or a symlink
+/// pointing out of it are rejected before any I/O happens).
+fn resolve_reference(root: &Path, base: &Path, reference: &str) -> Result<PathBuf, BuildError> {
+    mp_platform::assets::resolve_within(root, base, reference)
+        .map_err(|error| BuildError::Asset(format!("asset reference `{reference}`: {error}")))
 }
 
 fn read_json<T: DeserializeOwned>(source: &dyn AssetSource, path: &Path) -> Result<T, BuildError> {

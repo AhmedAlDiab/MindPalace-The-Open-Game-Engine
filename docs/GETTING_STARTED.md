@@ -70,18 +70,22 @@ cargo run -p mp_cli --release -- build android --release --json my-game
 Each example also ships a project-local Gradle shell (`examples/<name>/android/`):
 
 ```powershell
-cargo run -p mp_cli --release -- build android --release --apk examples/m2_arcade
-cargo run -p mp_cli --release -- build android --release --aab examples/m2_arcade   # also emits app-release.aab
-cargo run -p mp_cli --release -- build android --release --apk --json examples/m2_arcade  # pure JSON on stdout
+cargo run -p mp_cli --release -- build android --release --apk --allow-debug-signing examples/m2_arcade
+cargo run -p mp_cli --release -- build android --release --aab --allow-debug-signing examples/m2_arcade   # also emits app-release.aab
+cargo run -p mp_cli --release -- build android --release --apk --allow-debug-signing --json examples/m2_arcade  # pure JSON on stdout
 ```
 
 Artifacts land in `examples/<name>/android/app/build/outputs/`:
 
 - `apk/release/app-arm64-v8a-release.apk` — install on a physical device:
-  `adb install -r <path>` (release builds are signed with the local debug keystore).
+  `adb install -r <path>` (the example shells have no release keystore, so
+  `--allow-debug-signing` signs with the local debug key — never upload such an
+  artifact).
 - `apk/release/app-x86_64-release.apk` — for emulators (`-gpu host`).
 - `bundle/release/app-release.aab` — Play Store bundle.
 
+A release build without a release keystore fails closed (exit 4,
+`error_class: "signing"`); `--allow-debug-signing` is the local-check opt-in.
 Release builds automatically run the 16 KB ELF alignment + `zipalign` checks
 and hard-fail (exit code 4) if the base `arm64-v8a` APK reaches
 `5,000,000 B` / `5.0 MiB`.

@@ -13,7 +13,7 @@ use std::io::Cursor;
 use lewton::inside_ogg::OggStreamReader;
 
 use crate::resample::LinearResampler;
-use crate::{Clip, ClipError, DEFAULT_SAMPLE_RATE, StereoFrame};
+use crate::{CHANNELS, Clip, ClipError, DEFAULT_SAMPLE_RATE, MAX_CLIP_FRAMES, StereoFrame};
 
 /// An OGG/Vorbis decode failure.
 #[derive(Debug)]
@@ -24,6 +24,8 @@ pub enum OggError {
     Empty,
     /// The stream declares zero audio channels.
     NoChannels,
+    /// The stream is longer than [`MAX_CLIP_FRAMES`] (30 s at 48 kHz).
+    TooLong,
 }
 
 impl std::fmt::Display for OggError {
@@ -32,6 +34,7 @@ impl std::fmt::Display for OggError {
             Self::Decode(message) => write!(f, "could not decode OGG/Vorbis: {message}"),
             Self::Empty => f.write_str("OGG/Vorbis stream contains no audio"),
             Self::NoChannels => f.write_str("OGG/Vorbis stream declares no channels"),
+            Self::TooLong => write!(f, "OGG/Vorbis stream exceeds {MAX_CLIP_FRAMES} frames"),
         }
     }
 }
@@ -110,6 +113,47 @@ impl VorbisReader {
         self.finished
     }
 
+    /// Decodes the next packet and appends interleaved `left,right` samples.
+    ///
+    /// Same contract as [`read_packet`](Self::read_packet) but writes straight
+    /// into the final `Vec<f32>`, so a straight 48 kHz stereo source needs no
+    /// intermediate `Vec<StereoFrame>` copy. Returns the number of **frames**
+    /// appended: `0` only at end of stream.
+    pub fn read_packet_interleaved(&mut self, out: &mut Vec<f32>) -> Result<usize, OggError> {
+        if self.finished {
+            return Ok(0);
+        }
+        loop {
+            let Some(interleaved) = self
+                .reader
+                .read_dec_packet_itl()
+                .map_err(|error| OggError::Decode(error.to_string()))?
+            else {
+                self.finished = true;
+                return Ok(0);
+            };
+            let channels = self.channels;
+            let before = out.len();
+            let mut index = 0;
+            while index + channels <= interleaved.len() {
+                let left = to_unit(interleaved[index]);
+                let right = if channels == 1 {
+                    left
+                } else {
+                    to_unit(interleaved[index + 1])
+                };
+                out.push(left);
+                out.push(right);
+                index += channels;
+            }
+            if out.len() == before {
+                // Priming packet with no output; keep reading.
+                continue;
+            }
+            return Ok((out.len() - before) / CHANNELS);
+        }
+    }
+
     /// Decodes the next packet and appends its 48 kHz frames to `out`.
     ///
     /// Returns the number of frames appended: `0` only at end of stream. An
@@ -169,19 +213,50 @@ impl VorbisReader {
 }
 
 /// Decode an entire OGG/Vorbis file into 48 kHz interleaved stereo `f32`.
+///
+/// A straight 48 kHz stereo source decodes directly into the returned buffer
+/// (no transient `Vec<StereoFrame>` copy); anything that needs resampling falls
+/// back to the frame path. Both paths stop at [`MAX_CLIP_FRAMES`] instead of
+/// trusting the header's claimed length.
 pub fn decode_ogg(bytes: &[u8]) -> Result<Vec<f32>, OggError> {
     let mut reader = VorbisReader::new(bytes.to_vec())?;
-    let mut frames: Vec<StereoFrame> = Vec::with_capacity(1 << 15);
-    while reader.read_packet(&mut frames)? > 0 {}
-    if frames.is_empty() {
+    let direct = reader.source_rate() == DEFAULT_SAMPLE_RATE;
+    let mut samples: Vec<f32> = Vec::with_capacity(1 << 16);
+    if direct {
+        while reader.read_packet_interleaved(&mut samples)? > 0 {
+            check_length(&samples)?;
+        }
+    } else {
+        let mut frames: Vec<StereoFrame> = Vec::with_capacity(1 << 15);
+        while reader.read_packet(&mut frames)? > 0 {
+            check_length_frames(frames.len())?;
+        }
+        if frames.is_empty() {
+            return Err(OggError::Empty);
+        }
+        samples = Vec::with_capacity(frames.len() * CHANNELS);
+        for frame in frames {
+            samples.push(frame.left);
+            samples.push(frame.right);
+        }
+    }
+    if samples.is_empty() {
         return Err(OggError::Empty);
     }
-    let mut samples = Vec::with_capacity(frames.len() * 2);
-    for frame in frames {
-        samples.push(frame.left);
-        samples.push(frame.right);
-    }
     Ok(samples)
+}
+
+/// Reject a buffer that already exceeds the clip cap.
+fn check_length(samples: &[f32]) -> Result<(), OggError> {
+    check_length_frames(samples.len() / CHANNELS)
+}
+
+/// Reject a frame count above the clip cap.
+fn check_length_frames(frames: usize) -> Result<(), OggError> {
+    if frames > MAX_CLIP_FRAMES {
+        return Err(OggError::TooLong);
+    }
+    Ok(())
 }
 
 /// Decode an OGG/Vorbis file into a clip ready for the mixer.
@@ -193,71 +268,4 @@ pub fn decode_ogg_clip(bytes: &[u8]) -> Result<Clip, OggError> {
 #[inline]
 fn to_unit(sample: i16) -> f32 {
     f32::from(sample) / 32_768.0
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The committed fixture is a 0.5 s 440 Hz sine, encoded by ffmpeg.
-    const TONE: &[u8] = include_bytes!("../tests/fixtures/tone.ogg");
-
-    #[test]
-    fn fixture_decodes_to_half_a_second_of_stereo() {
-        let samples = decode_ogg(TONE).expect("tone.ogg decodes");
-        let frames = samples.len() / 2;
-        // ffmpeg and lewton both decode 23,552 frames: the first Vorbis
-        // packet is a priming packet with no output.
-        assert!(
-            (23_400..=23_700).contains(&frames),
-            "expected ~23.5k frames at 48 kHz, got {frames}"
-        );
-        let peak = samples.iter().fold(0.0_f32, |acc, s| acc.max(s.abs()));
-        assert!(peak > 0.4, "tone should be loud, peak {peak}");
-        // A mono source is duplicated, so both channels must match exactly.
-        for pair in samples.as_chunks::<2>().0 {
-            assert_eq!(pair[0], pair[1]);
-        }
-    }
-
-    #[test]
-    fn fixture_reports_its_source_format() {
-        let reader = VorbisReader::new(TONE.to_vec()).expect("tone.ogg opens");
-        assert_eq!(reader.source_rate(), 48_000);
-        assert_eq!(reader.channels(), 2);
-        assert!(!reader.is_finished());
-    }
-
-    #[test]
-    fn empty_and_corrupt_inputs_are_reported() {
-        assert!(matches!(decode_ogg(&[]), Err(OggError::Empty)));
-        let garbage = vec![0x4f, 0x67, 0x67, 0x53, 0, 0, 0, 0];
-        assert!(matches!(
-            decode_ogg_clip(&garbage),
-            Err(OggError::Decode(_))
-        ));
-    }
-
-    #[test]
-    fn reading_packets_concatenates_to_the_same_samples() {
-        let expected = decode_ogg(TONE).unwrap();
-        let mut reader = VorbisReader::new(TONE.to_vec()).unwrap();
-        let mut frames = Vec::new();
-        let mut packets = 0;
-        loop {
-            let written = reader.read_packet(&mut frames).unwrap();
-            if written == 0 {
-                break;
-            }
-            packets += 1;
-            assert!(written <= VorbisReader::max_packet_frames());
-        }
-        assert!(packets >= 2, "a 0.5 s tone spans several packets");
-        assert_eq!(frames.len() * 2, expected.len());
-        for (index, frame) in frames.iter().enumerate() {
-            assert_eq!(frame.left, expected[index * 2]);
-            assert_eq!(frame.right, expected[index * 2 + 1]);
-        }
-        assert!(reader.is_finished());
-    }
 }

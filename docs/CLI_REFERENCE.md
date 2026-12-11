@@ -9,7 +9,7 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 | Command | Flags | Description |
 |---|---|---|
 | `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade\|rust`, `--json`, `--verbose` | Scaffold a project: scene JSON, JSON schema, `AGENTS.md`, `mindpalace.toml`, `mp_host.json` and a buildable `android/` Gradle shell (wrapper included); `--json` prints `{ok, path, project, template, android, files_written}` |
-| `mp validate [path]` | `--json`, `--verbose` | Validate a project manifest + main scene (strict `deny_unknown_fields`) and referenced assets; `path` may be a project dir or a scene file; `--verbose` lifts the 32 KB stdout cap |
+| `mp validate [path]` | `--json`, `--verbose` | Validate a project manifest + main scene (strict `deny_unknown_fields`) and referenced assets; `path` may be a project dir or a scene file; media references that are absolute, climb out of the project root or resolve through an escaping symlink are reported as `ASSET_OUTSIDE_PROJECT` and never read; `--verbose` lifts the 32 KB stdout cap |
 | `mp sim [path]` | `--ticks <N=600>`, `--seed <N=42>`, `--input <replay.json>`, `--dump-state <file>`, `--expect <hash>`, `--date <YYYY-MM-DD>`, `--timings`, `--json`, `--verbose` | Run the deterministic 60 Hz simulation; `--expect` exits `3` on hash divergence; `--date` pins the observed UTC date (default `2026-01-01`, while Android and the desktop preview use live UTC); `--timings` adds wall-clock `elapsed_ms` (breaks byte-identical output between runs, so it is off by default); `--verbose` lifts the 32 KB stdout cap |
 | `mp snap` | `--scene <file|dir>` (required), `--tick <N=0>`, `--seed <N=1>`, `--out <png=snap.png>`, `--width`, `--height`, `--verbose`, `--json` | Render one frame offscreen to PNG at the scene canvas size (or explicit size); `--scene <file>` walks up to the project `Cargo.toml`, so a scene file under a compiled game is dispatched to the game binary (174 entities for `examples/m2_arcade/scenes/game.scene.json` at tick 600); `--scene <dir>` resolves the project scene first (`main_scene`, then `scene.json`) and does the same; `--verbose` keeps the full per-widget `ui` diagnostics instead of the summary and lifts the 32 KB stdout cap. A scene with no manifest of its own inside the engine checkout, or a data-only project, renders locally instead of dispatching |
 | `mp diff <a> <b>` | `--limit <N=16>`, `--json`, `--verbose` | Compare two snapshot JSON files field by field; exits `3` when they differ, and the `--json` envelope then reports `"ok": false` (`ok` is `total == 0`) |
@@ -19,7 +19,7 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 | `mp doctor` | `--json`, `--verbose` | Check the Rust toolchain and the GPU adapter; `--verbose` lifts the 32 KB stdout cap |
 | `mp bake font <ttf\|otf>` | `--out <prefix>`, `--size <px=48>`, `--px-range <px=4>`, `--charset <ascii\|literal>` | Bake a font to `.msdf.rgba` + `.msdf.json` (+ host-only `.msdf.png`) |
 | `mp bake atlas <png\|dir>` | `--out <prefix>`, `--frames <map.json>`, `--padding <px=2>`, `--extrude <px=1>`, `--max-size <px=2048>`, `--pot`, `--no-trim`, `--json`, `--verbose` | Bake one PNG (raw `.rgba` + `.atlas.json`) or pack every PNG under a directory into one trimmed sheet; a directory bake trims transparent borders, extrudes edge texels, packs deterministically and reports `frame_count`, `occupancy`, `trimmed` and `padding` in `--json` |
-| `mp build android [path]` | `--release`, `--apk` (default), `--aab` (implies `--release`), `--features <csv>`, `--json` | Build APK/AAB through the project-local `android/` Gradle shell; release runs the 16 KB + size gates |
+| `mp build android [path]` | `--release`, `--apk` (default), `--aab` (implies `--release`), `--allow-debug-signing`, `--features <csv>`, `--json` | Build APK/AAB through the project-local `android/` Gradle shell; release runs the 16 KB + size gates. A release build with no release keystore fails closed with exit `4` and `error_class: "signing"`; `--allow-debug-signing` accepts the debug keystore for a local size / 16 KB check (such an artifact cannot be published) |
 
 ### Templates
 
@@ -59,17 +59,24 @@ mp build android --release --aab --json examples/m2_arcade
 
 ## `--json` contract
 
-With `--json`, stdout is **pure JSON** (single object, no log lines). For
-`mp build android --json`, Gradle output is captured quietly to a temp log
+With `--json`, stdout is **pure JSON** (single object, no log lines) for every
+exit code `0`-`4`, including argument-parsing errors: a command that already
+printed a richer object marks its error as reported, so `main` never appends a
+second envelope. For
+`mp build android --json`, Gradle output is captured quietly to a per-build log
 file (nothing forwarded on success); Gradle is always invoked with
 `--no-daemon` (on Windows the daemon otherwise inherits the caller's
 stdout/stderr handles and the pipe never closes). On failure the report is
-`{ok:false, exit_code:4, log_path, error_excerpt:[…≤20 lines], features,
-release, release_signing, version_code, version_name}` — read the excerpt
-first, the full log only if needed. Success reports add `apk_path`,
+`{ok:false, exit_code:4, error_class, log_path, error_excerpt:[…≤20 lines],
+features, release, release_signing, version_code, version_name}` — read the
+excerpt first, the full log only if needed. Each build gets its own log
+directory, so a second build can never append to another build's log, and the
+excerpt is plain text: ANSI colour codes, `\r` progress rewrites and control
+characters are stripped. Success reports add `apk_path`,
 `aab_path` / `aab_bytes`, `symbols_path` / `symbols_bytes` and
 `version_code` / `version_name`; `release_signing` says whether the release
-keystore or the debug fallback signed the build.
+keystore or the debug fallback signed the build. `error_class` is one of
+`toolchain`, `signing` or `gradle`.
 
 `mp validate --json` errors carry a `hint` (valid fields, enum values,
 ranges) so scenes fix in one turn without the schema file; the error list
@@ -151,7 +158,13 @@ Example (abridged):
 | `1` | Validation / usage error (bad schema, unknown flags, manifest conflict) |
 | `2` | Asset / IO error (missing scene, texture, font) |
 | `3` | Divergence (`mp sim --expect` hash mismatch, or `mp diff` found differing snapshots) |
-| `4` | Toolchain / GPU failure, or the base-release APK size gate (`>= 5,000,000 B` / `>= 5.0 MiB`) |
+| `4` | Toolchain / GPU failure, the base-release APK size gate (`>= 5,000,000 B` / `>= 5.0 MiB`), a release build without a release keystore, or a forwarded child process that failed outside `0`-`4` |
+
+Commands that run a compiled game binary (`mp sim`, `mp snap` and `mp preview`
+delegate to the project's own `mp_runner` via `cargo run`) fold the child's
+exit status into the table above: cargo reports its own build failures as
+`101` and a signal-terminated child has no code at all, so both become `4`.
+Under `--json` those runs still emit exactly one object.
 
 ## `mindpalace.toml` schema
 
@@ -175,19 +188,32 @@ audio = true
 complex_text = false
 
 [android]
-min_sdk = 27
-target_sdk = 36
+min_sdk = 27                # >= 27 (cargo-ndk builds the native libs for it)
+target_sdk = 36             # >= min_sdk
 version_code = 1
 version_name = "0.1.0"
 app_name = "My Game"                    # optional launcher label override
 orientation = "portrait"                # optional override: portrait | landscape | sensor
 icon_foreground = "assets/icon_fg.png"  # optional adaptive-icon foreground PNG
 icon_background = "#1B1E28"             # optional #RRGGBB or background PNG path
+admob_app_id = "ca-app-pub-1234567890123456~1234567890"  # required by monetization-admob
+levelplay_app_key = "0123456789abcdef"  # required by monetization-levelplay
+play_games_app_id = "123456789012"      # required by play-games (6-20 digits)
 ```
+
+`min_sdk` below `27`, `target_sdk` below `min_sdk`, or `version_code == 0` are
+rejected with exit `1` before Gradle starts. The NDK platform passed to
+`cargo-ndk` is `min_sdk` (`-PmpNdkPlatform`), so one value sets both the
+manifest floor and the native build target.
 
 `[android].orientation` (when set) wins over `[game].orientation`.
 Icon fields are synced by `mp build android`; unconfigured projects ship a
 default adaptive icon from the template.
+
+Each optional SDK id is required by the feature that reads it: a missing or
+malformed `admob_app_id` / `levelplay_app_key` / `play_games_app_id` fails the
+build (exit `1`) instead of falling back to Google's sample ids, which only
+show test ads and cannot sign in.
 
 `[features]` maps to the fixed Cargo feature list (`monetization-admob`,
 `monetization-levelplay`, `billing-googleplay`, `play-games`); the two ad

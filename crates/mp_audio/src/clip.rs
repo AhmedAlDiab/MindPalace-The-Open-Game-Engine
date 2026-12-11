@@ -16,6 +16,13 @@ pub struct Clip {
     samples: Box<[f32]>,
 }
 
+/// Longest clip the engine accepts, in stereo frames (30 s at 48 kHz).
+///
+/// A malformed or hostile Vorbis/RIFF header can claim an hour of audio; the
+/// cap turns that into a clean [`ClipError::TooLong`] instead of a runaway
+/// allocation on the game thread.
+pub const MAX_CLIP_FRAMES: usize = DEFAULT_SAMPLE_RATE as usize * 30;
+
 impl Clip {
     /// Creates a clip from interleaved left/right samples.
     ///
@@ -32,6 +39,9 @@ impl Clip {
         }
         if !samples.len().is_multiple_of(CHANNELS) {
             return Err(ClipError::NotInterleavedStereo);
+        }
+        if samples.len() / CHANNELS > MAX_CLIP_FRAMES {
+            return Err(ClipError::TooLong);
         }
         Ok(Self { samples })
     }
@@ -109,6 +119,8 @@ pub enum ClipError {
     NotInterleavedStereo,
     /// The bank cannot contain more than `u32::MAX + 1` clips.
     TooManyClips,
+    /// A clip is longer than [`MAX_CLIP_FRAMES`] (30 s at 48 kHz).
+    TooLong,
 }
 
 impl std::fmt::Display for ClipError {
@@ -117,6 +129,10 @@ impl std::fmt::Display for ClipError {
             Self::Empty => f.write_str("audio clip is empty"),
             Self::NotInterleavedStereo => f.write_str("audio clip is not interleaved stereo data"),
             Self::TooManyClips => f.write_str("audio clip bank is full"),
+            Self::TooLong => write!(
+                f,
+                "audio clip exceeds {MAX_CLIP_FRAMES} frames (30 s at {DEFAULT_SAMPLE_RATE} Hz)"
+            ),
         }
     }
 }
@@ -141,6 +157,21 @@ mod tests {
         assert_eq!(clip.frames(), 1);
         assert_eq!(clip.sample_rate(), DEFAULT_SAMPLE_RATE);
         assert_eq!(clip.samples(), &[0.25, -0.25]);
+    }
+
+    #[test]
+    fn clips_longer_than_thirty_seconds_are_rejected() {
+        // One frame past the cap, interleaved stereo.
+        let oversized = vec![0.0; (MAX_CLIP_FRAMES + 1) * CHANNELS];
+        assert!(matches!(
+            Clip::from_boxed(oversized.into_boxed_slice()),
+            Err(ClipError::TooLong)
+        ));
+        // Exactly at the cap is still valid.
+        let exact = vec![0.0; MAX_CLIP_FRAMES * CHANNELS];
+        let clip = Clip::from_boxed(exact.into_boxed_slice()).expect("cap is inclusive");
+        assert_eq!(clip.frames(), MAX_CLIP_FRAMES);
+        assert_eq!(MAX_CLIP_FRAMES, 1_440_000, "cap is 30 s at 48 kHz");
     }
 
     #[test]

@@ -1,0 +1,251 @@
+//! Asset-reference validation contract
+//!
+//! Covers the happy path plus every containment failure (ASSET_OUTSIDE_PROJECT)
+//! against real files in a temp directory.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use mp_schema::assets::{AtlasFrame, AtlasMeta, MsdfFontMeta};
+use mp_schema::{
+    Canvas, Components, EntityDef, NineSlice, SCENE_VERSION, Scene, SpriteRenderer, TextMsdf,
+};
+use mp_tools::assets::validate_scene_assets;
+
+fn scene_with(components: Components) -> Scene {
+    Scene {
+        version: SCENE_VERSION,
+        name: "assets".to_owned(),
+        demo_motion: false,
+        ui: None,
+        tweens: Vec::new(),
+        transitions: Vec::new(),
+        particle_emitters: Vec::new(),
+        flipbooks: Vec::new(),
+        canvas: Canvas {
+            width: 100,
+            height: 100,
+            background: [0.0, 0.0, 0.0, 1.0],
+        },
+        root_entities: vec![EntityDef {
+            id: Some(1),
+            name: None,
+            components,
+        }],
+    }
+}
+
+fn write_atlas(dir: &Path, frame: &str) {
+    let mut frames = BTreeMap::new();
+    frames.insert(frame.to_owned(), AtlasFrame::new(0, 0, 2, 2));
+    let meta = AtlasMeta {
+        version: 1,
+        image: "ui.rgba".to_owned(),
+        width: 2,
+        height: 2,
+        frames,
+    };
+    std::fs::write(
+        dir.join("ui.atlas.json"),
+        serde_json::to_string(&meta).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("ui.rgba"), vec![0u8; 16]).unwrap();
+}
+
+#[test]
+fn missing_frame_is_reported() {
+    let dir = std::env::temp_dir().join("mp-assets-frame-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_atlas(&dir, "button");
+
+    let scene = scene_with(Components {
+        sprite_renderer: Some(SpriteRenderer {
+            atlas: "ui.atlas.json".to_owned(),
+            frame: "missing".to_owned(),
+            color: [1.0; 4],
+            z_layer: 0.0,
+        }),
+        ..Components::default()
+    });
+    let report = validate_scene_assets(&scene, &dir.join("main.scene.json"));
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|error| error.code == "MISSING_ATLAS_FRAME")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn missing_glyph_is_reported() {
+    let dir = std::env::temp_dir().join("mp-assets-glyph-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let meta = MsdfFontMeta {
+        version: 1,
+        image: "font.msdf.rgba".to_owned(),
+        width: 2,
+        height: 2,
+        size: 32.0,
+        px_range: 4.0,
+        line_height: 40.0,
+        glyphs: BTreeMap::new(),
+    };
+    std::fs::write(
+        dir.join("font.msdf.json"),
+        serde_json::to_string(&meta).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("font.msdf.rgba"), vec![0u8; 16]).unwrap();
+
+    let scene = scene_with(Components {
+        text_msdf: Some(TextMsdf {
+            font: "font.msdf.json".to_owned(),
+            text: "A".to_owned(),
+            size: 32.0,
+            color: [1.0; 4],
+            z_layer: 0.0,
+            max_width: None,
+            align: mp_schema::TextAlign::Left,
+        }),
+        ..Components::default()
+    });
+    let report = validate_scene_assets(&scene, &dir.join("main.scene.json"));
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|error| error.code == "MISSING_GLYPH")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bad_texture_size_is_reported() {
+    let dir = std::env::temp_dir().join("mp-assets-size-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_atlas(&dir, "button");
+    // Corrupt the raw image so it no longer matches 2x2 RGBA.
+    std::fs::write(dir.join("ui.rgba"), vec![0u8; 8]).unwrap();
+
+    let scene = scene_with(Components {
+        nine_slice: Some(NineSlice {
+            atlas: "ui.atlas.json".to_owned(),
+            frame: "button".to_owned(),
+            border: [1.0, 1.0, 1.0, 1.0],
+            color: [1.0; 4],
+            z_layer: 0.0,
+        }),
+        ..Components::default()
+    });
+    let report = validate_scene_assets(&scene, &dir.join("main.scene.json"));
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|error| error.code == "BAD_TEXTURE_DIMENSIONS")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+fn sprite_scene(atlas: &str) -> Scene {
+    scene_with(Components {
+        sprite_renderer: Some(SpriteRenderer {
+            atlas: atlas.to_owned(),
+            frame: "button".to_owned(),
+            color: [1.0; 4],
+            z_layer: 0.0,
+        }),
+        ..Components::default()
+    })
+}
+
+#[test]
+fn absolute_atlas_reference_is_reported_outside_project() {
+    let dir = std::env::temp_dir().join("mp-assets-contain-absolute");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_atlas(&dir, "button");
+    // JSON needs `/`, and the reference must stay absolute on every host.
+    let absolute = dir
+        .join("ui.atlas.json")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let report = validate_scene_assets(&sprite_scene(&absolute), &dir.join("main.scene.json"));
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|error| error.code == "ASSET_OUTSIDE_PROJECT"),
+        "{:?}",
+        report.errors
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn parent_traversal_is_reported_outside_project() {
+    let dir = std::env::temp_dir().join("mp-assets-contain-escape");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_atlas(&dir, "button");
+    let report = validate_scene_assets(
+        &sprite_scene("../../escape.atlas.json"),
+        &dir.join("main.scene.json"),
+    );
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|error| error.code == "ASSET_OUTSIDE_PROJECT"),
+        "{:?}",
+        report.errors
+    );
+    // Nothing is read from the escaping path: the walk stops there.
+    assert!(
+        !report
+            .errors
+            .iter()
+            .any(|error| error.code == "MISSING_ASSET"),
+        "{:?}",
+        report.errors
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_atlas_image_that_escapes_is_reported() {
+    let dir = std::env::temp_dir().join("mp-assets-contain-image");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_atlas(&dir, "button");
+    // Rewrite the meta so its own `image` climbs out of the project.
+    let mut frames = BTreeMap::new();
+    frames.insert("button".to_owned(), AtlasFrame::new(0, 0, 2, 2));
+    let meta = mp_schema::assets::AtlasMeta {
+        version: 1,
+        image: "../../secret.rgba".to_owned(),
+        width: 2,
+        height: 2,
+        frames,
+    };
+    std::fs::write(
+        dir.join("ui.atlas.json"),
+        serde_json::to_string(&meta).unwrap(),
+    )
+    .unwrap();
+    let report =
+        validate_scene_assets(&sprite_scene("ui.atlas.json"), &dir.join("main.scene.json"));
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|error| error.code == "ASSET_OUTSIDE_PROJECT" && error.path.ends_with(".atlas")),
+        "{:?}",
+        report.errors
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

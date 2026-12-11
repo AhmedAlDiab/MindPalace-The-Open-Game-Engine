@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+M10.1 production hardening: asset references are contained to the project,
+release builds fail closed without a release key, `--json` is exactly one
+object on every exit code, and Play Billing survives a Play Store update.
+
 M10: deterministic atlas-directory baking with trim/extrude packing and a
 fixed-capacity 2D collision world with allocation-free queries (on top of M9
 agent-first CLI reports, latency-aware OGG audio, sub-frame input timestamps
@@ -14,6 +18,68 @@ and versioned saves).
 M9: agent-first CLI reports, latency-aware audio with OGG streaming, sub-frame
 input timestamps and tactile haptics, capsule/line primitives, UI images and
 versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
+
+### Added (M10.1)
+
+- **Asset containment.** `resolve_within` returns a root-relative path and
+  rejects absolute references, `..` above the project root and symlinks that
+  escape it; `FsAssetSource` refuses absolute/`..` reads; `mp validate` reports
+  `ASSET_OUTSIDE_PROJECT` instead of opening the file. `GameApp`, versioned
+  stores and the host tools anchor on an absolute `project_root(scene_path)`.
+- **Release signing gate.** A release APK/AAB with no release key stops before
+  Gradle with exit `4` and `error_class: "signing"`. `--allow-debug-signing` is
+  the explicit opt-in for a local size / 16 KB check.
+- **Per-build Gradle logs.** Each build owns an exclusive log directory, so a
+  second build never appends to the first; `--json` failures carry a plain-text
+  excerpt of at most 20 root-cause lines (ANSI colour and `\r` rewrites
+  stripped).
+- **Required SDK ids.** `android.admob_app_id`, `android.levelplay_app_key` and
+  `android.play_games_app_id` are validated per feature and forwarded as `-P`
+  properties instead of silently falling back to Google's sample ids.
+- **CI, security policy and docs contract.** A GitHub Actions workflow runs
+  `rustfmt`, `clippy -D warnings`, the workspace tests, both locked determinism
+  hashes, the fail-closed signing assertion and installs `cargo-ndk`;
+  `SECURITY.md` documents private disclosure; a docs contract test keeps every
+  public link, wiki page and sidebar entry resolvable.
+- **Save version peeks.** `VersionedSave::peek_version_json` /
+  `peek_version_bytes` and `from_{json,bytes}_expecting` let a loader report the
+  stored version and reject a mismatch without decoding into the wrong type.
+- **Safe ECS helpers.** `MpWorld::{insert, get, remove, has, reserve_through}`
+  resolve a `StableId` first and return `ComponentError` for a stale id.
+- **Host-testable Android focus.** `mp_android::focus` latches Back and the
+  audio-focus classes in one atomic bitset and drains them on the game thread.
+
+### Changed (M10.1)
+
+- `--json` stdout is exactly one object for every exit code `0`-`4`; a command
+  that already printed its own report marks the error so `main` never emits a
+  second envelope, and a forwarded `cargo run` child that exits outside `0..=4`
+  (including `101` or a signal) is folded into `4`.
+- `android.min_sdk` must be at least `27` and `target_sdk` at least `min_sdk`;
+  the same `min_sdk` is passed to `cargo-ndk` as `-PmpNdkPlatform`, so the
+  manifest floor and the native build target cannot drift.
+- The agent skill pack grew with the Billing reconnect and acknowledgement
+  rules; its single-file, total-reference and whole-pack byte ceilings were
+  re-baselined with headroom.
+- Crate manifests inherit `repository` and `homepage` from the workspace.
+
+### Fixed (M10.1)
+
+- **Billing reconnect.** Play Billing is a bound service, and after a Play Store
+  update every call failed for the rest of the session. The adapter now retries
+  with backoff (0.5 s doubling to 30 s), queues commands issued while it is
+  down and replays them after re-reading owned purchases.
+- **Audio focus race.** A queued Loss could override a later Gain and leave the
+  game muted; the latch is last-write-wins and Gain is drained on resume.
+- **`next_range` inverted bounds.** A reversed range is swapped instead of
+  panicking, and the span is computed in `i64` so full `i32` ranges cannot
+  overflow.
+- **OGG decode.** Growth is one pass with no per-packet churn, and both the
+  decoder and the stream path stop at the 30 s (`1,440,000` frame) clip cap
+  with a clean `TooLong` error.
+- **Release DEX logging.** ProGuard declarations drop `android.util.Log` calls
+  and their string constants from release builds in the template and all three
+  example shells.
 
 ### Added (M10)
 
