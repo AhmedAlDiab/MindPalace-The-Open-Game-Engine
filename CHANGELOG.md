@@ -138,6 +138,13 @@ versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
   and every `../assets/...` reference was rejected as escaping. A source with
   no filesystem root (`AndroidAssetSource`, in-memory test assets) now keeps
   namespace-relative scene paths, while filesystem sources stay absolute.
+- `mp build android` no longer packages a stale `.so` when a debug build is
+  followed by a release build. `cargo-ndk` copies a library only for a crate it
+  actually compiled, so a cached release left the debug `.so` in
+  `app/src/main/jniLibs`; the release size gate caught it (19,437,442 B) but the
+  16 KB check had already validated that stale library. The Gradle `cargoNdkBuild`
+  task now clears `jniLibs` before it runs, in the CLI template and in the
+  `m0_surface`, `m2_arcade` and `m4_hybrid_3d` shells.
 
 ### Verified (2026-12-11, M10)
 
