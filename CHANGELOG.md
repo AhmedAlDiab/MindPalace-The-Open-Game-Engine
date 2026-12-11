@@ -131,12 +131,19 @@ versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
 - A UI `Image` with no `atlas` now scans every loaded atlas in `BTreeMap` order
   instead of giving up on the first miss, so a sprite defined in a later atlas
   resolves.
+- Scene asset containment now anchors on the asset source's namespace instead
+  of the host working directory (`mp_platform::assets::anchor_scene`). The
+  packaged Android app aborted at startup because its scene path was
+  absolutized against the device cwd, so `project_root` became `<cwd>/scenes`
+  and every `../assets/...` reference was rejected as escaping. A source with
+  no filesystem root (`AndroidAssetSource`, in-memory test assets) now keeps
+  namespace-relative scene paths, while filesystem sources stay absolute.
 
 ### Verified (2026-12-11, M10)
 
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
-  -- -D warnings`: clean, 0 warnings; `cargo test --workspace`: **506 passed,
-  0 failed** across 44 test binaries + 15 doc-test blocks (59 test targets,
+  -- -D warnings`: clean, 0 warnings; `cargo test --workspace`: **509 passed,
+  0 failed** across 45 test binaries + 15 doc-test blocks (60 test targets,
   0 doc tests executed).
 - **8/8** `--release` zero-allocation suites at 0 heap bytes
   (`mp_audio/{zero_allocation,zero_allocation_stream}`, `mp_render_2d`,

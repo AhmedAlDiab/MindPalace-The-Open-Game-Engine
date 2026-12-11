@@ -17,6 +17,17 @@ pub trait AssetSource: Send + Sync {
     /// Read an entire asset. `path` uses `/` separators on every platform.
     fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>>;
 
+    /// Directory that `path` arguments are resolved against.
+    ///
+    /// `Some` for a source backed by a filesystem tree, so the runtime can
+    /// anchor containment on the real root. `None` means a virtual namespace
+    /// (the APK asset table, an in-memory test set): its root is the namespace
+    /// root and a scene path stays relative to it, so `scenes/x.json` may use
+    /// `../assets/y` without touching the host filesystem.
+    fn root(&self) -> Option<&Path> {
+        None
+    }
+
     /// Read an asset as UTF-8 JSON source.
     fn read_string(&self, path: &Path) -> io::Result<String> {
         let bytes = self.read_bytes(path)?;
@@ -47,6 +58,10 @@ impl FsAssetSource {
 }
 
 impl AssetSource for FsAssetSource {
+    fn root(&self) -> Option<&Path> {
+        Some(&self.root)
+    }
+
     fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
         // Defence in depth: `resolve_within` already rejects these, but a direct
         // `read_bytes` call must never escape the root either.
@@ -246,6 +261,43 @@ pub fn absolute(path: &Path) -> PathBuf {
     std::env::current_dir()
         .map(|cwd| cwd.join(path))
         .unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Scene path and asset root to anchor a scene's references on.
+///
+/// A source that reports a [`root`](AssetSource::root) is filesystem-backed. The
+/// root becomes absolute and the scene path is placed inside it: a scene path
+/// that already resolves under the root is kept, and a relative one that does
+/// not (it is written relative to the root, as `mp_player --path` does) is
+/// joined to it. An absolute scene outside the root is left alone so
+/// containment still rejects it.
+///
+/// A virtual source (the APK asset table, an in-memory test set) has no
+/// filesystem root. Its root is the namespace root and the scene path stays
+/// relative to it, which is what makes `scenes/x.json` + `../assets/y` resolve
+/// inside the namespace instead of being rejected for climbing above
+/// `…/scenes`.
+pub fn anchor_scene(source: Option<&dyn AssetSource>, scene_path: &Path) -> (PathBuf, PathBuf) {
+    match source.and_then(|source| source.root()) {
+        Some(root) => {
+            let root = absolute(root);
+            let scene = absolute(scene_path);
+            if scene.starts_with(&root) || !scene_path.is_relative() {
+                (scene, root)
+            } else {
+                (root.join(scene_path), root)
+            }
+        }
+        None => {
+            let text = slash_text(&scene_path.to_string_lossy());
+            let parts: Vec<String> = text
+                .split('/')
+                .filter(|part| !part.is_empty() && *part != "." && !is_drive_prefix(part))
+                .map(str::to_owned)
+                .collect();
+            (PathBuf::from(parts.join("/")), PathBuf::new())
+        }
+    }
 }
 
 /// `base` split into components already relative to `root`.
