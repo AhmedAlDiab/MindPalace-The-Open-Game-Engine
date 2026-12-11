@@ -10,7 +10,7 @@ use std::path::Path;
 use mp_runtime::state_diff::{DEFAULT_DIFF_LIMIT, diff_state_json};
 use serde_json::json;
 
-use crate::{CliError, EXIT_DIVERGENCE, print_json};
+use crate::{CliError, EXIT_DIVERGENCE, print_json_with};
 
 /// Compare `a` and `b` and report the first `limit` differences.
 pub fn cmd_diff(
@@ -18,6 +18,7 @@ pub fn cmd_diff(
     b: &Path,
     json_output: bool,
     limit: Option<usize>,
+    verbose: bool,
 ) -> Result<u8, CliError> {
     let left = read_state(a)?;
     let right = read_state(b)?;
@@ -27,7 +28,11 @@ pub fn cmd_diff(
     })?;
 
     if json_output {
-        print_json(&diff.to_json(&a.display().to_string(), &b.display().to_string()));
+        // `ok` is `total == 0` inside the envelope, so exit 3 never says true.
+        print_json_with(
+            &diff.to_json(&a.display().to_string(), &b.display().to_string()),
+            verbose,
+        );
     } else {
         println!("total mismatches: {}", diff.total);
         for entry in &diff.first {
@@ -75,7 +80,7 @@ mod tests {
     fn identical_dumps_exit_zero() {
         let a = fixture("same-a", r#"{"tick":1}"#);
         let b = fixture("same-b", r#"{"tick":1}"#);
-        assert_eq!(cmd_diff(&a, &b, false, None).unwrap(), 0);
+        assert_eq!(cmd_diff(&a, &b, false, None, false).unwrap(), 0);
         let _ = std::fs::remove_dir_all(a.parent().unwrap());
         let _ = std::fs::remove_dir_all(b.parent().unwrap());
     }
@@ -84,7 +89,10 @@ mod tests {
     fn divergent_dumps_exit_three() {
         let a = fixture("diff-a", r#"{"tick":1}"#);
         let b = fixture("diff-b", r#"{"tick":2}"#);
-        assert_eq!(cmd_diff(&a, &b, true, Some(4)).unwrap(), EXIT_DIVERGENCE);
+        assert_eq!(
+            cmd_diff(&a, &b, true, Some(4), false).unwrap(),
+            EXIT_DIVERGENCE
+        );
         let _ = std::fs::remove_dir_all(a.parent().unwrap());
         let _ = std::fs::remove_dir_all(b.parent().unwrap());
     }
@@ -96,6 +104,7 @@ mod tests {
             Path::new("does-not-exist-b.json"),
             false,
             None,
+            false,
         )
         .unwrap_err();
         assert_eq!(error.code, crate::EXIT_ASSET);

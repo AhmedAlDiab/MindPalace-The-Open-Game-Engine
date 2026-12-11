@@ -148,6 +148,38 @@ pub struct ScrollState {
     pub last_y: f32,
 }
 
+/// One widget and its state.
+#[derive(Clone, Copy, Debug)]
+pub struct WidgetSlot {
+    pub kind: WidgetKind,
+    /// Node index in the layout (pre-order).
+    pub node: u16,
+    pub button: ButtonState,
+    pub toggle: ToggleState,
+    pub slider: SliderState,
+    pub scroll: ScrollState,
+    /// Authored label (button/toggle), truncated to `MAX_LABEL_BYTES`.
+    pub label: LabelBuf,
+    /// Resolved sprite for an `Image` widget.
+    pub image: ImageState,
+}
+
+impl WidgetSlot {
+    /// An idle slot of `kind` for layout `node`.
+    pub(super) fn new(kind: WidgetKind, node: u16) -> Self {
+        Self {
+            kind,
+            node,
+            button: ButtonState::default(),
+            toggle: ToggleState::default(),
+            slider: SliderState::default(),
+            scroll: ScrollState::default(),
+            label: LabelBuf::default(),
+            image: ImageState::default(),
+        }
+    }
+}
+
 /// One event produced by a widget.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WidgetEvent {

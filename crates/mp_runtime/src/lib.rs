@@ -522,13 +522,32 @@ impl GameApp {
             .audio
             .as_mut()
             .ok_or(music::MusicError::NoAudioHandle)?;
-        let feed = audio
-            .take_stream_feed()
-            .ok_or(music::MusicError::AlreadyStreaming)?;
-        self.music = Some(music::MusicStage::new(mp_audio::MusicStream::open_ogg(
-            bytes, feed,
-        )?));
+        // A failed open must not consume the ring: hand the feed back so the
+        // caller can retry with a different track.
+        let opened = {
+            let feed = audio
+                .take_stream_feed()
+                .ok_or(music::MusicError::AlreadyStreaming)?;
+            match mp_audio::MusicStream::open_ogg_checked(bytes, feed) {
+                Ok(stream) => Ok(stream),
+                Err((error, feed)) => {
+                    audio.return_stream_feed(feed);
+                    Err(error)
+                }
+            }
+        };
+        self.music = Some(music::MusicStage::new(
+            opened.map_err(music::MusicError::from)?,
+        ));
         Ok(())
+    }
+
+    /// The active stream's last failure, if it errored.
+    ///
+    /// [`GameApp::step`] records a pump failure instead of discarding it, so a
+    /// game can surface the problem without watching its own log.
+    pub fn music_error(&self) -> Option<&music::MusicError> {
+        self.music.as_ref().and_then(|stage| stage.last_error())
     }
 
     /// The active music stream, if one is open.
@@ -577,8 +596,13 @@ impl GameApp {
         self.music_pump_frame = played;
         let budget = (delta as usize).clamp(music::DEFAULT_PUMP_BUDGET, music::MAX_PUMP_BUDGET);
         if let Some(stage) = self.music.as_mut() {
+            if stage.has_error() {
+                return;
+            }
             stage.set_budget(budget);
-            let _ = stage.pump();
+            if let Err(error) = stage.pump() {
+                stage.record_error(error);
+            }
         }
     }
 

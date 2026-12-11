@@ -167,15 +167,32 @@ pub fn enforce(value: Value, verbose: bool) -> Budget {
     // still fits.
     fit_scalars(&mut kept, budget);
 
-    let mut kept_bytes = measure(&Value::Object(kept.clone()));
+    // Admission is measured, never estimated: insert the candidate and pretty
+    // print the whole object, then roll back if the bytes no longer fit (the
+    // reserve already covers the truncation metadata keys). Containers are
+    // sorted cheapest-first, so the first miss means no later one fits either.
     for (key, item) in containers {
-        let added = measure(&item) + key.len() + 6;
-        if kept_bytes + added <= budget {
-            kept.insert(key, item);
-            kept_bytes = measure(&Value::Object(kept.clone()));
+        let mut candidate = kept.clone();
+        candidate.insert(key, item);
+        let value = Value::Object(candidate);
+        if measure(&value) > budget {
+            break;
         }
+        kept = match value {
+            Value::Object(map) => map,
+            _ => unreachable!("candidate is always an object"),
+        };
     }
+    let kept_bytes = measure(&Value::Object(kept.clone()));
     let omitted = full.saturating_sub(kept_bytes);
+    if omitted == 0 {
+        // Nothing was withheld, so never claim truncation with zero bytes.
+        return Budget {
+            value: Value::Object(kept),
+            truncated: false,
+            omitted_bytes: 0,
+        };
+    }
     kept.insert(TRUNCATED_KEY.to_owned(), Value::Bool(true));
     kept.insert(OMITTED_KEY.to_owned(), Value::from(omitted));
     kept.insert(HINT_KEY.to_owned(), Value::String(HINT.to_owned()));
@@ -187,88 +204,5 @@ pub fn enforce(value: Value, verbose: bool) -> Budget {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn pretty_len(value: &Value) -> usize {
-        serde_json::to_string_pretty(value).unwrap().len()
-    }
-
-    #[test]
-    fn small_payloads_pass_through_unchanged() {
-        let value = serde_json::json!({ "ok": true, "tick": 600 });
-        let budget = enforce(value.clone(), false);
-        assert!(budget.is_complete());
-        assert_eq!(budget.value, value);
-        assert_eq!(budget.omitted_bytes, 0);
-    }
-
-    #[test]
-    fn verbose_never_truncates() {
-        let big = serde_json::json!({ "widgets": vec![1; 40_000] });
-        let budget = enforce(big, true);
-        assert!(budget.is_complete());
-    }
-
-    #[test]
-    fn oversized_payload_keeps_scalars_and_reports_omitted_bytes() {
-        let big = serde_json::json!({
-            "ok": true,
-            "tick": 600,
-            "state_hash": "1781c3e031c5840f",
-            "widgets": (0..2_000).map(|i| serde_json::json!({ "rect": [i, i, i, i] })).collect::<Vec<_>>(),
-        });
-        let budget = enforce(big, false);
-        assert!(budget.truncated);
-        assert!(budget.omitted_bytes > 0);
-        let value = &budget.value;
-        assert_eq!(value["ok"], true);
-        assert_eq!(value["state_hash"], "1781c3e031c5840f");
-        assert_eq!(value["payload_truncated"], true);
-        assert!(value.get("truncated").is_none(), "no key collision");
-        assert!(value.get("widgets").is_none(), "the big array is shed");
-        assert!(measure(value) <= STDOUT_JSON_CAP_BYTES);
-    }
-
-    #[test]
-    fn truncated_payload_stays_under_the_cap() {
-        let big = serde_json::json!({
-            "ok": true,
-            "rows": (0..20_000).map(|i| serde_json::json!({ "id": i })).collect::<Vec<_>>(),
-        });
-        let budget = enforce(big, false);
-        assert!(budget.truncated);
-        assert!(measure(&budget.value) <= STDOUT_JSON_CAP_BYTES);
-    }
-
-    #[test]
-    fn an_oversized_scalar_is_shortened_until_it_fits() {
-        let big = serde_json::json!({
-            "ok": false,
-            "message": "x".repeat(200_000),
-            "tick": 7,
-        });
-        let budget = enforce(big, false);
-        assert!(budget.truncated);
-        let value = &budget.value;
-        assert!(measure(value) <= STDOUT_JSON_CAP_BYTES);
-        assert!(
-            value["message"].as_str().is_some(),
-            "scalar survives shortened"
-        );
-        assert_eq!(value["tick"], 7);
-        assert_eq!(value["payload_truncated"], true);
-    }
-
-    #[test]
-    fn non_object_payloads_are_left_alone() {
-        let budget = enforce(serde_json::json!([1, 2, 3]), false);
-        assert!(budget.is_complete());
-    }
-
-    #[test]
-    fn measurement_matches_pretty_printed_length() {
-        let value = serde_json::json!({ "a": 1, "b": [1, 2, 3] });
-        assert_eq!(measure(&value), pretty_len(&value));
-    }
-}
+#[path = "json_budget_tests.rs"]
+mod tests;

@@ -1,0 +1,147 @@
+//! UI diagnostic tests, kept in their own file to keep `diagnostics.rs` small.
+
+use super::*;
+
+use mp_platform::SafeAreaInsets;
+use mp_schema::UiDoc;
+use mp_schema::assets::MsdfGlyph;
+use std::collections::BTreeMap;
+
+fn test_font() -> mp_schema::assets::MsdfFontMeta {
+    let glyph = |advance: f32, w: u32, h: u32| MsdfGlyph {
+        x: 0,
+        y: 0,
+        w,
+        h,
+        advance,
+        offset_x: 0.0,
+        offset_y: 0.0,
+    };
+    mp_schema::assets::MsdfFontMeta {
+        version: 1,
+        image: "font.rgba".into(),
+        width: 128,
+        height: 128,
+        size: 48.0,
+        px_range: 2.0,
+        line_height: 48.0,
+        glyphs: BTreeMap::from([
+            ("A".to_string(), glyph(30.0, 20, 30)),
+            (" ".to_string(), glyph(12.0, 0, 0)),
+            (".".to_string(), glyph(10.0, 6, 6)),
+        ]),
+    }
+}
+
+#[test]
+fn long_label_is_flagged_truncated() {
+    let doc: UiDoc = serde_json::from_str(
+        r#"{"root":{"type":"stack","children":[
+            {"type":"button","label":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+             "width":100,"height":48}]}}"#,
+    )
+    .unwrap();
+    let mut tree = UiTree::from_doc(&doc);
+    tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
+    let meta = test_font();
+    let font = FontRef {
+        meta: &meta,
+        slot: 1,
+    };
+    let diag = diagnose_ui(&tree, &UiTheme::DARK, Some(font), [200.0, 200.0]);
+    assert_eq!(diag.widgets.len(), 1);
+    assert_eq!(diag.widgets[0].kind, "button");
+    assert!(diag.widgets[0].truncated, "diag: {:?}", diag.widgets[0]);
+    assert!(!diag.warnings.is_empty());
+}
+
+#[test]
+fn off_canvas_widget_is_flagged() {
+    let doc: UiDoc = serde_json::from_str(
+        r#"{"root":{"type":"stack","children":[
+            {"type":"button","label":"Hi","width":400,"height":48}]}}"#,
+    )
+    .unwrap();
+    let mut tree = UiTree::from_doc(&doc);
+    tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
+    let diag = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0, 200.0]);
+    assert!(diag.widgets[0].out_of_bounds, "diag: {:?}", diag.widgets[0]);
+}
+
+#[test]
+fn summary_caps_problems_but_counts_every_widget() {
+    let children = (0..12)
+        .map(|i| format!(r#"{{"type":"button","label":"B{i}","width":400,"height":48}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let doc: UiDoc = serde_json::from_str(&format!(
+        r#"{{"root":{{"type":"stack","children":[{children}]}}}}"#
+    ))
+    .unwrap();
+    let mut tree = UiTree::from_doc(&doc);
+    tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
+    let diag = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0, 200.0]);
+    let summary = diag.summary();
+    assert_eq!(summary.widget_count, 12);
+    assert_eq!(summary.problem_count, 12);
+    assert_eq!(summary.problems.len(), MAX_PROBLEMS);
+    assert_eq!(summary.warnings.len(), MAX_SUMMARY_WARNINGS);
+}
+
+#[test]
+fn a_labelled_screen_without_a_font_warns() {
+    let doc: UiDoc = serde_json::from_str(
+        r#"{"root":{"type":"stack","children":[
+            {"type":"button","label":"Play","width":100,"height":48}]}}"#,
+    )
+    .unwrap();
+    let mut tree = UiTree::from_doc(&doc);
+    tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
+    let diag = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0, 200.0]);
+    assert_eq!(diag.widgets.len(), 1);
+    assert!(
+        diag.warnings
+            .iter()
+            .any(|warning| warning == "text metrics unavailable: no font resolved"),
+        "warnings: {:?}",
+        diag.warnings
+    );
+}
+
+#[test]
+fn a_screen_over_the_widget_cap_warns_about_dropped_widgets() {
+    let children = (0..70)
+        .map(|i| format!(r#"{{"type":"button","label":"B{i}","width":40,"height":20}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let doc: UiDoc = serde_json::from_str(&format!(
+        r#"{{"root":{{"type":"stack","children":[{children}]}}}}"#
+    ))
+    .unwrap();
+    let mut tree = UiTree::from_doc(&doc);
+    tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
+    let diag = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0, 200.0]);
+    assert_eq!(diag.widgets.len(), MAX_WIDGETS);
+    assert!(
+        diag.warnings
+            .iter()
+            .any(|warning| warning == "widget cap (64) exceeded: 6 widget(s) dropped"),
+        "warnings: {:?}",
+        diag.warnings
+    );
+}
+
+#[test]
+fn clean_screen_summary_is_empty() {
+    let doc: UiDoc = serde_json::from_str(
+        r#"{"root":{"type":"stack","children":[
+            {"type":"button","label":"Hi","width":100,"height":48}]}}"#,
+    )
+    .unwrap();
+    let mut tree = UiTree::from_doc(&doc);
+    tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
+    let summary = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0, 200.0]).summary();
+    assert_eq!(summary.widget_count, 1);
+    assert_eq!(summary.problem_count, 0);
+    assert!(summary.problems.is_empty());
+}

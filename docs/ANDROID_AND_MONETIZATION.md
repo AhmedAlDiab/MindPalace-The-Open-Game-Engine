@@ -19,7 +19,7 @@ APKs store them uncompressed and page-aligned:
 
 | Artifact | `arm64-v8a` APK | AAB | symbols |
 |---|---|---|---|
-| `m2_arcade` (base) | **4,396,162 B** | **8,595,520 B** | 3,802,326 B |
+| `m2_arcade` (base) | **4,484,226 B** | **8,595,520 B** | 3,901,723 B |
 | `m4_hybrid_3d` (base) | **4,031,850 B** | — | — |
 | fresh `mp new --template rust` (base) | **4,325,190 B** | — | 3,775,238 B |
 

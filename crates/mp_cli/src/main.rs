@@ -96,6 +96,9 @@ enum Command {
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
         /// Project directory or scene file.
         #[arg(default_value = ".")]
         path: PathBuf,
@@ -132,6 +135,9 @@ enum Command {
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
         /// Project directory or scene file.
         #[arg(default_value = ".")]
         path: PathBuf,
@@ -202,6 +208,9 @@ enum Command {
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
     },
     /// Inspect the scene schema without opening the full JSON Schema file.
     Schema {
@@ -213,6 +222,9 @@ enum Command {
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
         /// Validate and record an engine checkout as the fallback root
         /// (%LOCALAPPDATA%\MindPalace\engine-root.txt).
         #[arg(long = "record-engine-path")]
@@ -238,6 +250,9 @@ enum SchemaCommand {
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
     },
 }
 
@@ -420,7 +435,11 @@ fn main() -> ExitCode {
             template,
             json,
         } => cmd_new(&path, name, template.as_deref(), json),
-        Command::Validate { json, path } => cmd_validate(&path, json),
+        Command::Validate {
+            json,
+            verbose,
+            path,
+        } => cmd_validate(&path, json, verbose),
         Command::Sim {
             ticks,
             seed,
@@ -431,6 +450,7 @@ fn main() -> ExitCode {
             timings,
             date,
             json,
+            verbose,
             path,
         } => cmd_sim(
             &path,
@@ -444,6 +464,7 @@ fn main() -> ExitCode {
                 json,
                 timings,
                 date,
+                verbose,
             },
         ),
         Command::Snap {
@@ -456,9 +477,15 @@ fn main() -> ExitCode {
             verbose,
             json,
         } => cmd_snap(&scene, tick, seed, &out, width, height, verbose, json),
-        Command::Diff { a, b, limit, json } => diff::cmd_diff(&a, &b, json, limit),
+        Command::Diff {
+            a,
+            b,
+            limit,
+            json,
+            verbose,
+        } => diff::cmd_diff(&a, &b, json, limit, verbose),
         Command::Schema { command } => match command {
-            SchemaCommand::Digest { json } => cmd_schema_digest(json),
+            SchemaCommand::Digest { json, verbose } => cmd_schema_digest(json, verbose),
         },
         Command::Preview {
             phone_frame,
@@ -473,9 +500,11 @@ fn main() -> ExitCode {
         } => cmd_bench(quads, frames, json),
         Command::Doctor {
             json,
+            verbose,
             record_engine_path,
         } => cmd_doctor(
             json,
+            verbose,
             record_engine_path.as_deref(),
             cli.engine_path.as_deref(),
         ),
@@ -535,7 +564,7 @@ fn cmd_new(
     Ok(0)
 }
 
-fn cmd_validate(path: &Path, json_output: bool) -> Result<u8, CliError> {
+fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, CliError> {
     let scene_path = project::resolve_scene(path)?;
     let text = std::fs::read_to_string(&scene_path).map_err(|error| {
         CliError::asset(format!("could not read {}: {error}", scene_path.display()))
@@ -550,13 +579,16 @@ fn cmd_validate(path: &Path, json_output: bool) -> Result<u8, CliError> {
                 if json_output {
                     validate_hints::enrich(&mut asset_report);
                     let truncated = validate_hints::cap_for_json(&mut asset_report);
-                    print_json(&json!({
-                        "ok": false,
-                        "file": file,
-                        "errors": asset_report.errors,
-                        "warnings": asset_report.warnings,
-                        "truncated": truncated,
-                    }));
+                    print_json_with(
+                        &json!({
+                            "ok": false,
+                            "file": file,
+                            "errors": asset_report.errors,
+                            "warnings": asset_report.warnings,
+                            "truncated": truncated,
+                        }),
+                        verbose,
+                    );
                 } else {
                     print_validation_text(&asset_report);
                     eprintln!("{file}: {} asset error(s)", asset_report.errors.len());
@@ -565,16 +597,19 @@ fn cmd_validate(path: &Path, json_output: bool) -> Result<u8, CliError> {
             }
 
             if json_output {
-                print_json(&json!({
-                    "ok": true,
-                    "file": file,
-                    "version": scene.version,
-                    "entities": scene.root_entities.len(),
-                    "canvas": {
-                        "width": scene.canvas.width,
-                        "height": scene.canvas.height,
-                    },
-                }));
+                print_json_with(
+                    &json!({
+                        "ok": true,
+                        "file": file,
+                        "version": scene.version,
+                        "entities": scene.root_entities.len(),
+                        "canvas": {
+                            "width": scene.canvas.width,
+                            "height": scene.canvas.height,
+                        },
+                    }),
+                    verbose,
+                );
             } else {
                 println!(
                     "{file}: ok ({} entities, {}x{})",
@@ -589,13 +624,16 @@ fn cmd_validate(path: &Path, json_output: bool) -> Result<u8, CliError> {
             if json_output {
                 validate_hints::enrich(&mut report);
                 let truncated = validate_hints::cap_for_json(&mut report);
-                print_json(&json!({
-                    "ok": false,
-                    "file": file,
-                    "errors": report.errors,
-                    "warnings": report.warnings,
-                    "truncated": truncated,
-                }));
+                print_json_with(
+                    &json!({
+                        "ok": false,
+                        "file": file,
+                        "errors": report.errors,
+                        "warnings": report.warnings,
+                        "truncated": truncated,
+                    }),
+                    verbose,
+                );
             } else {
                 print_validation_text(&report);
                 eprintln!("{file}: {} error(s)", report.errors.len());
@@ -611,6 +649,8 @@ struct SimOutput {
     timings: bool,
     /// Raw `--date`; `None` means the reproducible 2026-01-01 default.
     date: Option<String>,
+    /// Bypass the 32 KB `--json` stdout cap.
+    verbose: bool,
 }
 
 /// The date `mp sim` pins when `--date` is absent.
@@ -644,6 +684,7 @@ fn cmd_sim(
 ) -> Result<u8, CliError> {
     let json_output = output.json;
     let timings = output.timings;
+    let verbose = output.verbose;
     let date = sim_date(output.date.as_deref())?;
     if let Some((root, package)) = project::compiled_runner(path) {
         let mut args = Vec::new();
@@ -689,6 +730,9 @@ fn cmd_sim(
         }
         if json_output {
             args.push("--json".to_owned());
+        }
+        if verbose {
+            args.push("--verbose".to_owned());
         }
         return run_compiled(&root, &package, "sim", args);
     }
@@ -779,16 +823,19 @@ fn cmd_sim(
                 snapshot.state_hash, expected
             );
             if json_output {
-                print_json(&json!({
-                    "ok": false,
-                    "exit_code": EXIT_DIVERGENCE,
-                    "file": scene_path.display().to_string(),
-                    "tick": snapshot.tick,
-                    "expected": expected,
-                    "actual": snapshot.state_hash.clone(),
-                    "state_hash": snapshot.state_hash,
-                    "error": message,
-                }));
+                print_json_with(
+                    &json!({
+                        "ok": false,
+                        "exit_code": EXIT_DIVERGENCE,
+                        "file": scene_path.display().to_string(),
+                        "tick": snapshot.tick,
+                        "expected": expected,
+                        "actual": snapshot.state_hash.clone(),
+                        "state_hash": snapshot.state_hash,
+                        "error": message,
+                    }),
+                    verbose,
+                );
             }
             return Err(CliError::divergence(message));
         }
@@ -843,7 +890,7 @@ fn cmd_sim(
                     value["expected"] = entry.expected.clone();
                     value["actual"] = entry.actual.clone();
                 }
-                print_json(&value);
+                print_json_with(&value, verbose);
             }
             return Err(CliError::divergence(message));
         }
@@ -866,7 +913,7 @@ fn cmd_sim(
         if timings {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
         }
-        print_json(&value);
+        print_json_with(&value, verbose);
     }
     Ok(0)
 }
@@ -1179,23 +1226,45 @@ fn cmd_bench(quads: usize, frames: u64, json_output: bool) -> Result<u8, CliErro
     let p95_index = ((frames as f64 * 0.95).ceil() as usize).saturating_sub(1);
     let p95_frame_ms = sorted_frames[p95_index.min(sorted_frames.len() - 1)];
     let max_build_ms = build_ms.iter().copied().fold(0.0, f64::max);
-    let pass = avg_build_ms < 1.0 && max_build_ms < 1.0 && p95_frame_ms < 16.6;
+    // Timing gates describe a release build. A debug run is informational:
+    // reporting it as an exit-4 toolchain failure would be a false alarm.
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    let gate_applies = profile == "release";
+    let measured = avg_build_ms < 1.0 && max_build_ms < 1.0 && p95_frame_ms < 16.6;
+    let pass = measured || !gate_applies;
+    let note =
+        (!gate_applies).then_some("timing gates target --release builds; this is a debug run");
     if json_output {
-        print_json(&json!({
+        let mut report = json!({
             "ok": pass,
+            "profile": profile,
+            "timing_gate_applies": gate_applies,
+            "measured_ok": measured,
             "quads": quads,
             "frames": frames,
             "avg_batch_build_ms": avg_build_ms,
             "max_batch_build_ms": max_build_ms,
             "p95_frame_ms": p95_frame_ms,
             "gates": { "batch_build_ms": 1.0, "p95_frame_ms": 16.6 },
-        }));
+        });
+        if let Some(note) = note {
+            report["note"] = json!(note);
+        }
+        print_json(&report);
     } else {
         println!("quads             {quads}");
         println!("frames            {frames}");
+        println!("profile           {profile}");
         println!("avg batch build   {avg_build_ms:.3} ms");
         println!("max batch build   {max_build_ms:.3} ms");
         println!("p95 frame         {p95_frame_ms:.3} ms");
+        if let Some(note) = note {
+            println!("note              {note}");
+        }
         println!("status            {}", if pass { "ok" } else { "FAILED" });
     }
     Ok(if pass { 0 } else { EXIT_TOOLCHAIN })
@@ -1203,6 +1272,7 @@ fn cmd_bench(quads: usize, frames: u64, json_output: bool) -> Result<u8, CliErro
 
 fn cmd_doctor(
     json_output: bool,
+    verbose: bool,
     record_engine_path: Option<&Path>,
     engine_flag: Option<&Path>,
 ) -> Result<u8, CliError> {
@@ -1210,11 +1280,14 @@ fn cmd_doctor(
         match crate::engine_path::record_engine_root(dir) {
             Ok(file) => {
                 if json_output {
-                    print_json(&json!({
-                        "ok": true,
-                        "recorded_engine_root": dir.display().to_string(),
-                        "record_file": file.display().to_string(),
-                    }));
+                    print_json_with(
+                        &json!({
+                            "ok": true,
+                            "recorded_engine_root": dir.display().to_string(),
+                            "record_file": file.display().to_string(),
+                        }),
+                        verbose,
+                    );
                 } else {
                     println!(
                         "recorded engine root {} ({})",
@@ -1226,7 +1299,7 @@ fn cmd_doctor(
             }
             Err(message) => {
                 if json_output {
-                    print_json(&json!({ "ok": false, "error": message }));
+                    print_json_with(&json!({ "ok": false, "error": message }), verbose);
                 } else {
                     eprintln!("mp: {message}");
                 }
@@ -1288,7 +1361,7 @@ fn cmd_doctor(
     });
 
     if json_output {
-        print_json(&report);
+        print_json_with(&report, verbose);
     } else {
         println!("mp          {}", env!("CARGO_PKG_VERSION"));
         println!(
@@ -1427,9 +1500,14 @@ fn print_validation_text(report: &ValidationReport) {
 }
 
 fn print_json(value: &Value) {
+    print_json_with(value, false);
+}
+
+/// Print `value`, capped at 32 KB unless the command opted into `--verbose`.
+pub(crate) fn print_json_with(value: &Value, verbose: bool) {
     // Every `--json` payload is capped unless the command opted into
     // `--verbose`, so a runaway array can never blow an agent's context.
-    let budget = mp_runtime::json_budget::enforce(value.clone(), false);
+    let budget = mp_runtime::json_budget::enforce(value.clone(), verbose);
     print_json_verbose(&budget.value);
 }
 
@@ -1441,11 +1519,11 @@ fn print_json_verbose(value: &Value) {
     );
 }
 
-fn cmd_schema_digest(json_output: bool) -> Result<u8, CliError> {
+fn cmd_schema_digest(json_output: bool, verbose: bool) -> Result<u8, CliError> {
     let schema = mp_tools::scene_schema_value();
     let digest = schema_digest::digest(&schema);
     if json_output {
-        print_json(&schema_digest::render_json(&digest));
+        print_json_with(&schema_digest::render_json(&digest), verbose);
     } else {
         print!("{}", schema_digest::render_text(&digest));
     }

@@ -44,7 +44,23 @@ Agent reports are summary-first to save context: `mp snap --json` reports a
 warnings) unless `--verbose` is passed, which also lifts the 32 KB stdout cap;
 `mp diff` reports the first diverging fields (`--limit`); and `mp schema digest`
 prints a few hundred bytes of component/field names instead of the whole JSON
-schema.
+schema. `--verbose` works on every budgeted command (`snap`, `validate`, `sim`,
+`diff`, `doctor`, `schema digest`), and only that flag lifts the cap. When the
+cap does apply, the envelope says `"payload_truncated": true` with
+`"omitted_bytes"` greater than zero; the empty-truncation case is never emitted.
+
+The authored UI is fixed-capacity: a screen may declare at most
+`MAX_WIDGETS = 64` widgets, and extras are dropped (no heap growth).
+`mp snap --json` warns `widget cap (64) exceeded: N widget(s) dropped` and
+`text metrics unavailable: no font resolved` when a labelled screen has no font,
+so a broken screen never reports a silent all-clear.
+
+`mp snap --scene <file>` renders that scene directly. A project whose game
+defines a custom `GamePlugin` is dispatched to the game binary; point `--scene`
+at that project's scene file (or run the game binary itself) for custom frames.
+`mp bench` timing gates (`1 ms` batch build, `16.6 ms` p95 frame) target a
+`--release` build; `--json` names the `profile` and a debug run says the gate
+does not apply instead of failing with exit `4`.
 
 Standalone installs (outside the engine checkout) resolve the engine via
 `--engine-path` → `MINDPALACE_HOME` → compiled-in → recorded root; run
@@ -63,7 +79,7 @@ UI iteration is text-first: `mp snap --json` reports per-widget rects plus
 scene declares a `ui` tree, so clipped labels are caught from the JSON
 alone — only open the PNG when the text says the layout is clean.
 
-Reference hashes (verified 2026-12-08):
+Reference hashes (verified 2026-12-11):
 
 | Project | Command | `state_hash` |
 |---|---|---|
