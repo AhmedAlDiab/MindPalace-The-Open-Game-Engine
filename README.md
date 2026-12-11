@@ -30,7 +30,7 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 
 | Area | Metric | Verified value |
 |---|---|---|
-| Workspace quality | `cargo test --workspace --locked` (verified 2026-12-12) | **547 passed, 0 failed**: 441 unit tests in 23 binaries, 106 integration tests in 23 binaries, 15 doc-test blocks (0 doc tests) |
+| Workspace quality | `cargo test --workspace --locked` (verified 2026-12-12) | **554 passed, 0 failed**: 446 unit tests in 23 binaries, 108 integration tests in 23 binaries, 15 doc-test blocks (0 doc tests) |
 | Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | Format passed; clippy clean on Rust `1.96.0` and `1.100.1` |
 | Workspace quality | zero-allocation suites | **8/8 ok, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_collision`, `mp_runtime/zero_allocation_ui`, `m2_arcade`) |
 | `m2_arcade` (2D Star Sweeper) | `arm64-v8a` release APK (2026-12-12) | **4,491,522 B (4.28 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS; retains Java warnings and errors |

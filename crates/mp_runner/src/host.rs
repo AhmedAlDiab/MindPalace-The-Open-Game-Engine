@@ -111,15 +111,43 @@ struct Args {
 }
 
 impl Args {
-    fn parse(args: &[String]) -> Result<Self, RunnerError> {
+    fn parse(command: &str, args: &[String]) -> Result<Self, RunnerError> {
+        let (flags, values): (&[&str], &[&str]) = match command {
+            "sim" => (
+                &["--json", "--timings", "--verbose"],
+                &[
+                    "--path",
+                    "--scene",
+                    "--ticks",
+                    "--seed",
+                    "--input",
+                    "--date",
+                    "--expect",
+                    "--expect-state",
+                    "--dump-state",
+                ],
+            ),
+            "snap" => (
+                &["--json", "--verbose"],
+                &[
+                    "--scene", "--tick", "--seed", "--out", "--width", "--height",
+                ],
+            ),
+            "preview" => (
+                &["--phone-frame"],
+                &["--path", "--scene", "--shader", "--overlays"],
+            ),
+            _ => {
+                return Err(RunnerError::validation(format!(
+                    "unknown command: {command}"
+                )));
+            }
+        };
         let mut parsed = Self::default();
         let mut index = 0;
         while index < args.len() {
             let key = &args[index];
-            if matches!(
-                key.as_str(),
-                "--json" | "--phone-frame" | "--timings" | "--verbose"
-            ) {
+            if flags.contains(&key.as_str()) {
                 parsed.flags.push(key.clone());
                 index += 1;
                 continue;
@@ -134,8 +162,14 @@ impl Args {
                 index += 1;
                 continue;
             }
+            if !values.contains(&key.as_str()) {
+                return Err(RunnerError::validation(format!(
+                    "unknown {command} flag: {key}"
+                )));
+            }
             let value = args
                 .get(index + 1)
+                .filter(|value| !value.starts_with("--"))
                 .ok_or_else(|| RunnerError::validation(format!("missing value after {key}")))?;
             parsed.values.push((key.clone(), value.clone()));
             index += 2;
@@ -165,7 +199,7 @@ impl Args {
 }
 
 fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
-    let args = Args::parse(raw)?;
+    let args = Args::parse("sim", raw)?;
     let scene_path = scene_path(&args)?;
     let ticks = args.number("--ticks", 600u64)?;
     let seed = args.number("--seed", 42u64)?;
@@ -195,6 +229,7 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let snapshot = app.snapshot();
     let canonical = app.canonical_state_string();
     if let Some(path) = args.value("--dump-state") {
+        create_output_parent(Path::new(path))?;
         std::fs::write(path, &canonical)
             .map_err(|error| RunnerError::asset(format!("could not write {path}: {error}")))?;
     }
@@ -296,7 +331,7 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
 }
 
 fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
-    let args = Args::parse(raw)?;
+    let args = Args::parse("snap", raw)?;
     let scene_path = args
         .value("--scene")
         .map(PathBuf::from)
@@ -363,6 +398,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let stats = mp_tools::pixel_stats(&rgba, background);
     // Always write the frame first: a blank snapshot is still evidence the
     // caller can open, so the PNG lands before the exit-1 blank verdict.
+    create_output_parent(Path::new(out))?;
     mp_tools::write_png(out, width, height, &rgba)
         .map_err(|error| RunnerError::asset(format!("could not write {out}: {error}")))?;
     // A blank frame means the scene rendered nothing: a scene/asset problem
@@ -424,7 +460,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
 }
 
 fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
-    let args = Args::parse(raw)?;
+    let args = Args::parse("preview", raw)?;
     let scene_path = scene_path(&args)?;
     let scene = load_scene(&scene_path)?;
     let plugin = G::default();
@@ -461,6 +497,18 @@ fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         ),
     })
     .map_err(|error| RunnerError::toolchain(error.to_string()))
+}
+
+fn create_output_parent(path: &Path) -> Result<(), RunnerError> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            RunnerError::asset(format!("could not create {}: {error}", parent.display()))
+        })?;
+    }
+    Ok(())
 }
 
 fn scene_path(args: &Args) -> Result<PathBuf, RunnerError> {
@@ -624,7 +672,7 @@ mod tests {
         .into_iter()
         .map(str::to_owned)
         .collect();
-        let parsed = Args::parse(&raw).unwrap();
+        let parsed = Args::parse("sim", &raw).unwrap();
         assert!(parsed.flag("--json"));
         assert_eq!(parsed.value("--ticks"), Some("120"));
         assert_eq!(parsed.value("--expect"), Some("deadbeef"));
@@ -634,8 +682,123 @@ mod tests {
     #[test]
     fn args_parse_rejects_multiple_positional_arguments() {
         let raw = vec!["one".to_owned(), "two".to_owned()];
-        let err = Args::parse(&raw).unwrap_err();
+        let err = Args::parse("sim", &raw).unwrap_err();
         assert_eq!(err.code, EXIT_VALIDATION);
+    }
+
+    #[test]
+    fn args_reject_unknown_and_other_commands_flags() {
+        for (command, flag) in [
+            ("sim", "--expct"),
+            ("snap", "--expct"),
+            ("preview", "--expct"),
+            ("sim", "--phone-frame"),
+            ("snap", "--ticks"),
+            ("preview", "--expect"),
+        ] {
+            let err = Args::parse(command, &[flag.into(), "value".into()]).unwrap_err();
+            assert_eq!(err.code, EXIT_VALIDATION);
+            assert!(err.message.contains(flag));
+        }
+    }
+
+    #[test]
+    fn args_accept_command_specific_flags() {
+        for (command, args) in [
+            (
+                "sim",
+                vec![
+                    "--path",
+                    ".",
+                    "--ticks",
+                    "1",
+                    "--seed",
+                    "42",
+                    "--input",
+                    "input.json",
+                    "--date",
+                    "2026-01-01",
+                    "--expect",
+                    "hash",
+                    "--expect-state",
+                    "old.json",
+                    "--dump-state",
+                    "state.json",
+                    "--timings",
+                    "--json",
+                    "--verbose",
+                ],
+            ),
+            (
+                "snap",
+                vec![
+                    "--scene",
+                    "scene.json",
+                    "--tick",
+                    "1",
+                    "--seed",
+                    "42",
+                    "--width",
+                    "10",
+                    "--height",
+                    "10",
+                    "--out",
+                    "frame.png",
+                    "--json",
+                    "--verbose",
+                ],
+            ),
+            (
+                "preview",
+                vec![
+                    "--scene",
+                    "scene.json",
+                    "--path",
+                    ".",
+                    "--phone-frame",
+                    "--shader",
+                    "quad.wgsl",
+                    "--overlays",
+                    "collisions",
+                ],
+            ),
+        ] {
+            Args::parse(
+                command,
+                &args.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+            )
+            .unwrap();
+        }
+        assert!(Args::parse("sim", &["--ticks".into(), "--json".into()]).is_err());
+    }
+
+    #[test]
+    fn runner_creates_nested_output_directories() {
+        let dir = std::env::temp_dir().join(format!("mp-runner-output-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let scene = dir.join("scene.json");
+        std::fs::write(
+            &scene,
+            r#"{"version":1,"name":"ok","canvas":{"width":10,"height":10},"root_entities":[]}"#,
+        )
+        .unwrap();
+        let dump = dir.join("state/nested/dump.json");
+        sim::<EmptyPlugin>(&[
+            "--scene".into(),
+            scene.display().to_string(),
+            "--ticks".into(),
+            "0".into(),
+            "--dump-state".into(),
+            dump.display().to_string(),
+        ])
+        .unwrap();
+        assert!(dump.is_file());
+        let png = dir.join("images/nested/frame.png");
+        create_output_parent(&png).unwrap();
+        mp_tools::write_png(&png, 1, 1, &[255; 4]).unwrap();
+        assert!(png.is_file());
+        create_output_parent(Path::new("frame.png")).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

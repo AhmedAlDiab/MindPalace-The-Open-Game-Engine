@@ -172,3 +172,38 @@ fn clean_screen_summary_is_empty() {
     assert_eq!(summary.problem_count, 0);
     assert!(summary.problems.is_empty());
 }
+
+#[test]
+fn event_overflow_is_counted_and_reported_after_the_sink_is_drained() {
+    use crate::TouchPhase;
+    use crate::ui::WidgetEventSink;
+    use mp_ui::UIRect;
+
+    let doc: UiDoc =
+        serde_json::from_str(r#"{"root":{"type":"toggle","label":"","width":100,"height":40}}"#)
+            .unwrap();
+    let mut tree = UiTree::from_doc(&doc);
+    tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
+    let mut sink = WidgetEventSink::new();
+    let rect = UIRect {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 40.0,
+    };
+    for _ in 0..65 {
+        tree.widgets_mut()
+            .touch(0, [5.0, 5.0], rect, TouchPhase::Up, &mut sink);
+    }
+    assert_eq!(sink.len(), 64);
+    assert_eq!(sink.dropped_events(), 1);
+    assert_eq!(tree.widgets().dropped_events(), 1);
+    sink.clear();
+    tree.widgets_mut()
+        .touch(0, [5.0, 5.0], rect, TouchPhase::Up, &mut sink);
+    assert_eq!(tree.widgets().dropped_events(), 1);
+    let diag = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0, 200.0]);
+    let warning = "widget event cap (64) exceeded: 1 event(s) dropped";
+    assert!(diag.warnings.iter().any(|item| item == warning));
+    assert!(diag.summary().warnings.iter().any(|item| item == warning));
+}

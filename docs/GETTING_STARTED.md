@@ -42,8 +42,8 @@ cargo test --release --locked -p mp_render_2d -p mp_runtime -p m2_arcade --test 
 cargo test --release --locked -p mp_runtime --test zero_allocation_ui --test zero_allocation_collision
 ```
 
-M10.5 verification: **547 passed, 0 failed** — 441 unit tests in 23 binaries,
-106 integration tests in 23 binaries, and 15 doc-test blocks (0 doc tests).
+M10.6 verification: **554 passed, 0 failed** — 446 unit tests in 23 binaries,
+108 integration tests in 23 binaries, and 15 doc-test blocks (0 doc tests).
 
 ## Scaffold, simulate, preview
 

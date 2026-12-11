@@ -49,7 +49,9 @@ warnings) unless `--verbose` is passed, which also lifts the 32 KB stdout cap;
 `mp diff` reports the first diverging fields (`--limit`); and `mp schema digest`
 prints a few hundred bytes of component/field names instead of the whole JSON
 schema. Use `--verbose` to lift the cap on `mp new`, `mp validate`, `mp sim`,
-`mp snap`, `mp diff`, `mp bench`, `mp doctor`, and `mp schema digest`.
+`mp snap`, `mp diff`, `mp bench`, `mp doctor`, `mp schema digest`, `mp bake atlas`,
+and `mp bake font`. Both bakers accept `--json`; font reports include missing
+glyphs in the `missing` array.
 When the cap does apply, the envelope says `"payload_truncated": true` with
 `"omitted_bytes"` greater than zero; the empty-truncation case is never emitted.
 
@@ -96,7 +98,7 @@ Reference hashes (verified 2026-12-11):
 |---|---|---|
 | `0` | success | continue |
 | `1` | validation / usage error | fix the scene JSON or flags (report is in `--json` output) |
-| `2` | asset / IO error | create or fix the referenced asset path |
+| `2` | asset / IO error (missing scene file or unreadable IO) | fix the input file or IO permissions; a missing referenced atlas/font is validation exit `1` |
 | `3` | `--expect` hash divergence or `mp diff` mismatch | determinism regression — inspect the diffed state (`--dump-state`, then `mp diff`) |
 | `4` | toolchain / GPU / APK size-gate failure | fix environment, or shrink the base APK below 5,000,000 B |
 
@@ -109,7 +111,7 @@ if ($LASTEXITCODE -eq 1) { throw "schema bug: see validate --json report" }
 mp sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json | Out-Null
 switch ($LASTEXITCODE) {
     0 { Write-Host "determinism OK" }
-    2 { throw "missing asset" }
+    2 { throw "missing scene file or unreadable IO" }
     3 { throw "DETERMINISM REGRESSION: state_hash moved" }
     4 { throw "toolchain failure" }
 }
@@ -125,6 +127,8 @@ A release build needs a real keystore (`android/keystore.properties` or the
 `MP_KEYSTORE_*` variables). Without one it exits `4` with
 `error_class: "signing"` instead of quietly producing a debug-signed artifact;
 add `--allow-debug-signing` only for a local size / 16 KB check.
+Once packaging begins, it clears the requested variant's previous outputs,
+including when the build later fails. A build-lock wait is reported on stderr.
 
 ### Pipeline snippet (POSIX shell)
 

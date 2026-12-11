@@ -41,6 +41,74 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).expect("write fixture");
 }
 
+#[test]
+fn bake_font_json_reports_outputs_and_missing_glyphs() {
+    let font = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/m2_arcade/assets/fonts/Silkscreen-Regular.ttf");
+    let dir = fixture_dir("font-json");
+    let out = dir.join("nested/font");
+    for verbose in [false, true] {
+        let mut args = vec![
+            "bake",
+            "font",
+            font.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--charset",
+            "A\u{10ffff}",
+            "--size",
+            "16",
+            "--json",
+        ];
+        if verbose {
+            args.push("--verbose");
+        }
+        let output = run(&args);
+        let value = stdout_json(&output);
+        assert_eq!(output.status.code(), Some(0), "{value}");
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["glyphs"], 1);
+        assert_eq!(value["missing"], serde_json::json!(["\u{10ffff}"]));
+        assert!(value["width"].as_u64().unwrap() > 0);
+        assert!(value["height"].as_u64().unwrap() > 0);
+        for key in ["font_path", "rgba_path"] {
+            assert!(Path::new(value[key].as_str().unwrap()).is_file());
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn bake_font_json_failure_is_a_single_error_envelope() {
+    let dir = fixture_dir("font-json-error");
+    let input = dir.join("missing.ttf");
+    let out = dir.join("font");
+    for invalid_font in [false, true] {
+        if invalid_font {
+            write(&input, "not a font");
+        }
+        let output = run(&[
+            "bake",
+            "font",
+            input.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--json",
+        ]);
+        let value = stdout_json(&output);
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["exit_code"], 2);
+        assert!(
+            value["error"]
+                .as_str()
+                .is_some_and(|error| !error.is_empty())
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 const MINIMAL_SCENE: &str = r#"{
   "version": 1,
   "name": "json-contract",

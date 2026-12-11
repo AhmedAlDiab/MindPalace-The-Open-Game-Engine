@@ -195,6 +195,7 @@ pub enum WidgetEvent {
 pub struct WidgetEventSink {
     events: [Option<WidgetEvent>; MAX_WIDGET_EVENTS],
     len: usize,
+    dropped_events: u32,
 }
 
 impl Default for WidgetEventSink {
@@ -208,6 +209,7 @@ impl WidgetEventSink {
         Self {
             events: [None; MAX_WIDGET_EVENTS],
             len: 0,
+            dropped_events: 0,
         }
     }
 
@@ -224,9 +226,15 @@ impl WidgetEventSink {
         self.len == 0
     }
 
+    /// Total rejected events over this sink's lifetime; `clear` only drains it.
+    pub fn dropped_events(&self) -> u32 {
+        self.dropped_events
+    }
+
     /// Add an event. Returns `false` when the buffer is full.
     pub fn push(&mut self, event: WidgetEvent) -> bool {
         if self.len >= MAX_WIDGET_EVENTS {
+            self.dropped_events = self.dropped_events.saturating_add(1);
             return false;
         }
         self.events[self.len] = Some(event);

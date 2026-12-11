@@ -372,7 +372,9 @@ fn validate_frames(
         if frame.w == 0 || frame.h == 0 {
             return Err(format!("frame `{name}` has zero size"));
         }
-        if frame.x + frame.w > width || frame.y + frame.h > height {
+        if frame.x.checked_add(frame.w).is_none_or(|end| end > width)
+            || frame.y.checked_add(frame.h).is_none_or(|end| end > height)
+        {
             return Err(format!(
                 "frame `{name}` {}x{} at ({}, {}) exceeds {width}x{height}",
                 frame.w, frame.h, frame.x, frame.y
@@ -425,6 +427,21 @@ mod tests {
         assert_eq!(charset.len(), 95);
         assert_eq!(charset[0], ' ');
         assert_eq!(*charset.last().unwrap(), '~');
+    }
+
+    #[test]
+    fn atlas_frame_coordinates_cannot_wrap() {
+        for frame in [
+            AtlasFrame::new(u32::MAX - 5, 0, 10, 1),
+            AtlasFrame::new(0, u32::MAX - 5, 1, 10),
+        ] {
+            let frames = BTreeMap::from([("overflow".to_owned(), frame)]);
+            assert!(
+                validate_frames(&frames, 16, 16)
+                    .unwrap_err()
+                    .contains("exceeds")
+            );
+        }
     }
 
     #[test]

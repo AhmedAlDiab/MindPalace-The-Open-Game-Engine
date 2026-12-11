@@ -681,7 +681,17 @@ fn lock_build_outputs(android_dir: &Path) -> Result<File, CliError> {
             .create(true)
             .truncate(false)
             .open(&path)?;
-        file.lock()?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                eprintln!(
+                    "mp: waiting for another build to release {}...",
+                    path.display()
+                );
+                file.lock()?;
+            }
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
+        }
         Ok(file)
     };
     lock().map_err(|error| CliError::asset(format!("could not lock {}: {error}", path.display())))
