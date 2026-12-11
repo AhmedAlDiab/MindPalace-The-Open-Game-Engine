@@ -54,6 +54,9 @@ impl HasDisplayHandle for SurfaceWindow {
 /// Poll timeout: ~60 Hz. `poll_events` also returns early on a `Wake`.
 const POLL_TIMEOUT: Duration = Duration::from_millis(16);
 
+/// A driver reset can temporarily prevent opening a replacement swapchain.
+const SURFACE_RETRY_DELAY: Duration = Duration::from_secs(1);
+
 /// Maximum frame delta handed to `Game::update`, so a long pause or a slow
 /// first frame cannot produce a giant simulation step.
 const MAX_DELTA_SECONDS: f32 = 0.1;
@@ -87,6 +90,7 @@ where
     let mut window_focused = true;
     let mut destroyed = false;
     let mut last_frame = Instant::now();
+    let mut retry_surface_at = None;
     // Reused across frames so the lifecycle pump never allocates per poll.
     let mut events: Vec<LifecycleEvent> = Vec::with_capacity(8);
 
@@ -155,19 +159,15 @@ where
         // an `InitWindow` in the same batch configures a new one.
         if terminate_window {
             renderer.terminate_surface();
+            retry_surface_at = None;
         }
 
-        if init_window {
-            if let Some(window) = app.native_window() {
-                let width = window.width().max(1) as u32;
-                let height = window.height().max(1) as u32;
-                if let Err(error) = renderer.init_surface(SurfaceWindow::new(window), width, height)
-                {
-                    log::error!("failed to initialise surface: {error}");
-                }
-            } else {
-                log::warn!("InitWindow delivered without a native window");
-            }
+        if init_window
+            || (!activity_paused
+                && window_focused
+                && retry_surface_at.is_some_and(|at| Instant::now() >= at))
+        {
+            retry_surface_at = init_window_surface(&app, &mut renderer, &mut game, false);
         }
 
         if resize_pending {
@@ -287,9 +287,11 @@ where
             last_frame = now;
 
             game.update(delta);
-            let status = match game.present(&mut renderer) {
-                Some(status) => status,
-                None => renderer.render_frame(),
+            let status = if renderer.device_lost() {
+                FrameStatus::DeviceLost
+            } else {
+                game.present(&mut renderer)
+                    .unwrap_or_else(|| renderer.render_frame())
             };
 
             match status {
@@ -297,18 +299,16 @@ where
                 | FrameStatus::Skipped
                 | FrameStatus::Reconfigured
                 | FrameStatus::NoDevice => {}
-                FrameStatus::Lost => {
-                    log::warn!("surface lost; rebuilding from the current native window");
-                    renderer.terminate_surface();
-                    if let Some(window) = app.native_window() {
-                        let width = window.width().max(1) as u32;
-                        let height = window.height().max(1) as u32;
-                        if let Err(error) =
-                            renderer.init_surface(SurfaceWindow::new(window), width, height)
-                        {
-                            log::error!("surface recreation failed: {error}");
-                        }
+                FrameStatus::Lost | FrameStatus::DeviceLost => {
+                    if status == FrameStatus::Lost {
+                        log::warn!("surface lost; rebuilding from the current native window");
                     }
+                    retry_surface_at = init_window_surface(
+                        &app,
+                        &mut renderer,
+                        &mut game,
+                        status == FrameStatus::DeviceLost,
+                    );
                 }
                 FrameStatus::NoSurface => {}
             }
@@ -320,6 +320,30 @@ where
 
     renderer.terminate_surface();
     log::info!("android_main exiting");
+}
+
+/// Attach the current window, returning when to retry if recreation failed.
+fn init_window_surface<G: Game>(
+    app: &AndroidApp,
+    renderer: &mut RenderManager,
+    game: &mut G,
+    reset_device: bool,
+) -> Option<Instant> {
+    if reset_device || renderer.device_lost() {
+        game.on_device_lost();
+        renderer.reset_device();
+    }
+    if let Some(window) = app.native_window() {
+        let width = window.width().max(1) as u32;
+        let height = window.height().max(1) as u32;
+        match renderer.init_surface(SurfaceWindow::new(window), width, height) {
+            Ok(()) => return None,
+            Err(error) => log::error!("surface initialisation failed: {error}"),
+        }
+    } else {
+        renderer.terminate_surface();
+    }
+    Some(Instant::now() + SURFACE_RETRY_DELAY)
 }
 
 /// Reconcile AAudio with the combined lifecycle/window-focus/audio-focus state.

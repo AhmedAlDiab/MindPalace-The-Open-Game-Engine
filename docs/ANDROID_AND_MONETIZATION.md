@@ -15,22 +15,26 @@ APKs store them uncompressed and page-aligned:
   still works for the in-repo examples, and `-SkipSizeGate` / `-SoOnly` cover
   feature APKs and single-library checks (exit non-zero on any violation).
 
-### Measured artifacts (2026-12-11)
+### Measured artifacts
 
-| Artifact | `arm64-v8a` APK | AAB | symbols |
-|---|---|---|---|
-| `m2_arcade` (base) | **4,484,226 B** | **8,595,520 B** | 3,901,723 B |
-| `m4_hybrid_3d` (base) | **4,031,850 B** | — | — |
-| fresh `mp new --template rust` (base) | **4,325,190 B** | — | 3,775,238 B |
+| Verified | Artifact | `arm64-v8a` APK | AAB | symbols |
+|---|---|---|---|---|
+| 2026-12-12 | `m2_arcade` (base, M10.5) | **4,491,522 B** | — | 3,930,521 B |
+| 2026-12-11 | `m2_arcade` (base) | **4,484,226 B** | **8,595,520 B** | 3,901,723 B |
+| 2026-12-11 | `m4_hybrid_3d` (base) | **4,031,850 B** | — | — |
+| 2026-12-11 | fresh `mp new --template rust` (base) | **4,325,190 B** | — | 3,775,238 B |
 
-Every row above reports `4/4` `LOAD` segments at `Align 0x4000` and passes
-`zipalign -c -P 16 4`; none of them approaches the 5,000,000 B ceiling.
+Every APK above reports `4/4` `LOAD` segments at `Align 0x4000`, passes
+`zipalign -c -P 16 4`, and meets the 5,000,000 B size ceiling. The M10.5 APK
+also passed `verify-feature-gating.ps1 -Expect none` and contains `Log.w` and
+`Log.e` calls in release DEX.
 
 ## Base APK size gate
 
-`mp build android --release` on a **base** project hard-fails with exit code `4`
-when the `arm64-v8a` APK reaches `5,000,000 B` (decimal) or `5.0 MiB`
-(5,242,880 B).
+`mp build android --release` on a **base** project fails with exit `4` when the
+requested `arm64-v8a` APK is missing or reaches `5,000,000 B` (decimal) or
+`5.0 MiB` (5,242,880 B). The CLI clears previous outputs for the requested
+variant before invoking Gradle.
 
 The gate applies to the **base engine APK only**: a build with the default
 (minimal) asset set and every optional SDK off (`[features]` all `false`, so
@@ -55,7 +59,9 @@ before Gradle runs:
 - `--allow-debug-signing` is the explicit opt-in for a local size / 16 KB
   check. The build then prints a warning and the JSON report keeps
   `release_signing: "debug-fallback"`; use it only for the local release-smoke
-  checks, never for a store upload.
+  checks, never for a store upload. The CLI forwards the opt-in to Gradle as
+  `-PmpAllowDebugSigning=true`. Use that property for direct local Gradle
+  release builds without a release keystore.
 
 ## Build failures
 
@@ -87,9 +93,9 @@ only the table above is a current, dated measurement.
 - Every optional SDK needs its own id in `[android]`: `admob_app_id`
   (`ca-app-pub-<digits>~<digits>`), `levelplay_app_key`, `play_games_app_id`
   (6-20 digits). A missing or malformed id fails the build with exit `1` before
-  Gradle runs; the ids are forwarded as `-P` properties. Gradle keeps Google's
-  sample ids only as the fallback for a standalone Android Studio build, which
-  shows test ads and cannot sign in — never ship that.
+  Gradle runs; the ids are forwarded as `-PadmobAppId`, `-PlevelplayAppKey`
+  and `-PplayGamesAppId`. Gradle release builds also reject missing and sample
+  values. Standalone debug builds can still use the vendor samples.
 - `android.min_sdk` must be at least **27** and `android.target_sdk` at least
   `min_sdk`; both are rejected with exit `1` otherwise. The same `min_sdk` is
   the `cargo-ndk` platform (`-PmpNdkPlatform`), so the manifest floor and the

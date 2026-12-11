@@ -90,6 +90,8 @@ fn assert_shell_contract(root: &Path) {
         build.contains("contains(\"[workspace]\")"),
         "the repo-root probe must look for the workspace manifest"
     );
+    assert!(build.contains("findProperty(\"mpAllowDebugSigning\")"));
+    assert!(build.contains("if (mpRelease == true) checkReleaseInputs()"));
 }
 
 #[test]
@@ -109,4 +111,43 @@ fn arcade_scaffold_ships_a_gradle_properties() {
     );
     assert!(read(&properties).contains("android.useAndroidX=true"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn android_build_forwards_the_debug_signing_opt_in() {
+    let dir = project_dir("2d-arcade");
+    let android_dir = dir.join("android");
+    #[cfg(windows)]
+    std::fs::write(
+        android_dir.join("gradlew.bat"),
+        "@echo off\r\necho %*\r\nexit /b 7\r\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let wrapper = android_dir.join("gradlew");
+        std::fs::write(&wrapper, "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 7\n").unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    for allow_debug in [false, true] {
+        let mut command = Command::new(mp());
+        command.args(["build", "android", "--apk", "--json"]);
+        if allow_debug {
+            command.args(["--release", "--allow-debug-signing"]);
+        }
+        let output = command.arg(&dir).output().expect("mp binary runs");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(4), "{report}");
+        assert_eq!(report["error_class"], "gradle");
+        let log = read(Path::new(report["log_path"].as_str().unwrap()));
+        assert_eq!(
+            log.contains("-PmpAllowDebugSigning=true"),
+            allow_debug,
+            "{log}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }

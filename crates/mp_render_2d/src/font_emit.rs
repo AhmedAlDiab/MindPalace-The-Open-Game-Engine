@@ -36,8 +36,8 @@ struct Emitter<'a> {
     line_start: usize,
     line_width: f32,
     pen_x: f32,
-    adv_stack: [f32; 512],
-    adv_len: usize,
+    ellipsis_width: f32,
+    ellipsis_prefix: (usize, f32),
     truncated: bool,
     stopped: bool,
 }
@@ -47,8 +47,9 @@ impl<'a> Emitter<'a> {
         advance_of(self.meta, ch, self.scale, self.size_px)
     }
 
-    fn emit_char(&mut self, out: &mut Vec<QuadInstance>, ch: char) -> f32 {
+    fn emit_char(&mut self, out: &mut Vec<QuadInstance>, ch: char) {
         let adv = self.advance(ch);
+        let next_width = self.line_width + adv;
         if let Some(glyph) = glyph_for(self.meta, ch)
             && glyph.w > 0
             && glyph.h > 0
@@ -61,6 +62,18 @@ impl<'a> Emitter<'a> {
                     + self.line_index as f32 * self.line_height
                     + (glyph.offset_y + glyph.h as f32 * 0.5) * self.scale,
             ];
+            // Remember the last prefix that can fit before the dots, including
+            // spaces and non-drawing glyphs in its advance. With only a height
+            // cap, remember the prefix one drawable glyph shorter instead.
+            if self.opts.ellipsis {
+                match self.opts.max_width {
+                    Some(limit) if next_width + self.ellipsis_width <= limit => {
+                        self.ellipsis_prefix = (out.len() + 1, next_width);
+                    }
+                    None => self.ellipsis_prefix = (out.len(), self.line_width),
+                    _ => {}
+                }
+            }
             out.push(QuadInstance::msdf(
                 center,
                 [w, h],
@@ -71,14 +84,9 @@ impl<'a> Emitter<'a> {
                 self.meta.px_range,
                 self.z_layer,
             ));
-            if self.adv_len < self.adv_stack.len() {
-                self.adv_stack[self.adv_len] = adv;
-                self.adv_len += 1;
-            }
         }
         self.pen_x += adv;
-        self.line_width += adv;
-        adv
+        self.line_width = next_width;
     }
 
     fn grow_bounds(&mut self, out: &[QuadInstance]) {
@@ -105,23 +113,14 @@ impl<'a> Emitter<'a> {
     /// `...` first (only when `opts.ellipsis`).
     fn finish_line(&mut self, out: &mut Vec<QuadInstance>, truncate: bool) {
         if truncate && self.opts.ellipsis {
-            let ellipsis_w = 3.0 * self.advance('.');
-            let limit = self.opts.max_width.unwrap_or(f32::INFINITY);
-            let mut dropped = false;
-            while out.len() > self.line_start {
-                let fits = self.line_width + ellipsis_w <= limit;
-                if fits && (dropped || self.opts.max_width.is_some()) {
-                    break;
-                }
-                out.pop();
-                if self.adv_len > 0 {
-                    self.adv_len -= 1;
-                    self.line_width -= self.adv_stack[self.adv_len];
-                }
-                dropped = true;
-                if self.opts.max_width.is_none() {
-                    break; // height-only truncation drops exactly one glyph
-                }
+            if !self
+                .opts
+                .max_width
+                .is_some_and(|limit| self.line_width + self.ellipsis_width <= limit)
+            {
+                let (len, width) = self.ellipsis_prefix;
+                out.truncate(len);
+                self.line_width = width;
             }
             self.pen_x = self.origin[0] + self.line_width;
             for _ in 0..3 {
@@ -146,7 +145,7 @@ impl<'a> Emitter<'a> {
             self.line_index += 1;
             self.line_start = out.len();
             self.line_width = 0.0;
-            self.adv_len = 0;
+            self.ellipsis_prefix = (self.line_start, 0.0);
             self.pen_x = self.origin[0];
             true
         } else {
@@ -216,8 +215,8 @@ pub fn layout_text_opts_into(
         line_start: out.len(),
         line_width: 0.0,
         pen_x: origin[0],
-        adv_stack: [0.0; 512],
-        adv_len: 0,
+        ellipsis_width: 3.0 * advance_of(meta, '.', scale, size_px),
+        ellipsis_prefix: (out.len(), 0.0),
         truncated: false,
         stopped: false,
     };

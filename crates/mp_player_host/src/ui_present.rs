@@ -5,7 +5,7 @@
 use mp_core::Color;
 use mp_render::{FrameStatus, RenderManager};
 use mp_render_2d::{CameraView, ScissorRect, ViewportRect, fit_viewport};
-use mp_runtime::ui::{FontRef, UiPass, emit_ui_pass, scroll_widgets};
+use mp_runtime::ui::{FontRef, MAX_WIDGETS, UiPass, emit_ui_pass, scroll_widgets};
 
 use crate::android_host::PlayerHost;
 pub(crate) fn present_player(
@@ -56,12 +56,12 @@ pub(crate) fn present_player(
         (Some((meta, _)), Some(slot)) => Some(FontRef { meta, slot }),
         _ => None,
     };
-    let mut scroll_ids = [0u16; 8];
+    let mut scroll_ids = [0u16; MAX_WIDGETS];
     let scroll_count = match ui.as_ref() {
         Some(tree) => scroll_widgets(tree, &mut scroll_ids),
         None => 0,
     };
-    let mut scroll_scissors: [Option<ScissorRect>; 8] = [None; 8];
+    let mut scroll_scissors = [None; MAX_WIDGETS];
     if let Some(tree) = ui.as_ref() {
         for (slot_i, id) in scroll_ids[..scroll_count].iter().enumerate() {
             let rect = tree

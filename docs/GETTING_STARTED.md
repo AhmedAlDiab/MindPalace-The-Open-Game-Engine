@@ -31,17 +31,19 @@ without a GPU.
 ## First checks
 
 ```powershell
-cargo test --workspace --locked # 541 passed, 0 failed (46 test binaries + 15 doc-test blocks)
+cargo test --workspace --locked
 cargo run -p mp_cli -- doctor                                 # toolchain + GPU adapter
 cargo run -p mp_cli -- doctor --json                          # machine-readable
 
-# The zero-allocation hot-loop suites (each proves 0 heap allocs):
-cargo test -p mp_render_3d --test zero_allocation
-cargo test -p mp_audio --test zero_allocation --test zero_allocation_stream
-cargo test -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
-cargo test -p mp_runtime --test zero_allocation_ui
-cargo test -p mp_runtime --test zero_allocation_collision
+# The eight zero-allocation hot-loop suites (each proves 0 heap allocations):
+cargo test --release --locked -p mp_render_3d --test zero_allocation
+cargo test --release --locked -p mp_audio --test zero_allocation --test zero_allocation_stream
+cargo test --release --locked -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
+cargo test --release --locked -p mp_runtime --test zero_allocation_ui --test zero_allocation_collision
 ```
+
+M10.5 verification: **547 passed, 0 failed** — 441 unit tests in 23 binaries,
+106 integration tests in 23 binaries, and 15 doc-test blocks (0 doc tests).
 
 ## Scaffold, simulate, preview
 
@@ -90,8 +92,9 @@ Artifacts land in `examples/<name>/android/app/build/outputs/`:
 A release build without a release keystore fails closed (exit 4,
 `error_class: "signing"`); `--allow-debug-signing` is the local-check opt-in.
 Release builds automatically run the 16 KB ELF alignment + `zipalign` checks
-and hard-fail (exit code 4) if the base `arm64-v8a` APK reaches
-`5,000,000 B` / `5.0 MiB`.
+and fail with exit `4` if the requested base `arm64-v8a` APK is missing or
+reaches `5,000,000 B` / `5.0 MiB`. The CLI clears the requested variant's
+previous artifacts before packaging.
 
 ## Troubleshooting
 

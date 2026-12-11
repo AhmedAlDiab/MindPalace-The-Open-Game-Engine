@@ -31,8 +31,8 @@ of the Android target.
 
 - Fixed `1/60 s` timestep (`FIXED_TIMESTEP_SECS`); the clock clamps accumulated
   time after stalls (`MAX_ACCUMULATED_FRAMES`).
-- Xoshiro256++ seeded RNG (`DeterministicRng`); no wall-clock or hash-map
-  iteration order leaks into the simulation.
+- Xoshiro256++ seeded RNG (`DeterministicRng`); random choices do not depend
+  on the wall clock or hash-map iteration order.
 - `MpWorld` iterates entities in ascending `StableId` order (`BTreeMap`), so
   `ids()`, `iter()` and snapshots are deterministic. A raw
   `hecs::World::query()` still walks archetypes in storage order — game code
@@ -42,8 +42,11 @@ of the Android target.
 - Canonical asset paths: the Android Gradle shell syncs the exact same asset
   tree into the APK, so host `mp sim`/`mp snap` and the device agree.
 - The canonical `state_hash` is computed over a sorted, normalized state
-  snapshot — identical on host and Android (verified:
-  `ed1947465865795a` for Star Sweeper, 600 ticks / seed 42 / `test-input.json`).
+  snapshot. With matching assets, ticks, seed and inputs, host and Android
+  hashes agree for scenes that do not read live UTC (`utc_date()` or
+  `daily_seed()`). For calendar-reading scenes, run `mp sim --date YYYY-MM-DD`
+  with the UTC date observed on the device. The Star Sweeper replay locks
+  `ed1947465865795a` at 600 ticks with seed 42 and `test-input.json`.
 
 ## Render pipeline composition (M4)
 
@@ -62,6 +65,10 @@ and runs every pipeline in slice order:
 
 The headless path (`HeadlessRenderer::render_with`) mirrors this offscreen for
 `mp snap` and the `m4_hybrid_3d --snapshot` PNG.
+
+On `FrameStatus::DeviceLost`, the Android and desktop hosts drop resources
+owned by the old device, rebuild the swapchain and GPU context, and re-upload
+textures and pipelines without restarting the game simulation.
 
 3D is GLES3-safe by construction: vertex/index/uniform buffers only, no storage
 buffers or compute, `Features::empty()` under `downlevel_webgl2_defaults()`,

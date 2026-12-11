@@ -206,6 +206,11 @@ impl Game for PlayerHost {
         crate::ui_present::present_player(self, renderer)
     }
 
+    fn on_device_lost(&mut self) {
+        self.renderer = None;
+        self.textures.clear();
+    }
+
     fn canvas_size(&self) -> Option<(u32, u32)> {
         Some(self.app.canvas_size())
     }

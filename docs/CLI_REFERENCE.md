@@ -19,7 +19,7 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 | `mp doctor` | `--json`, `--verbose` | Check the Rust toolchain and the GPU adapter; `--verbose` lifts the 32 KB stdout cap |
 | `mp bake font <ttf\|otf>` | `--out <prefix>`, `--size <px=48>`, `--px-range <px=4>`, `--charset <ascii\|literal>` | Bake a font to `.msdf.rgba` + `.msdf.json` (+ host-only `.msdf.png`) |
 | `mp bake atlas <png\|dir>` | `--out <prefix>`, `--frames <map.json>`, `--padding <px=2>`, `--extrude <px=1>`, `--max-size <px=2048>`, `--pot`, `--no-trim`, `--json`, `--verbose` | Bake one PNG (raw `.rgba` + `.atlas.json`) or pack every PNG under a directory into one trimmed sheet; a directory bake trims transparent borders, extrudes edge texels, packs deterministically and reports `frame_count`, `occupancy`, `trimmed` and `padding` in `--json` |
-| `mp build android [path]` | `--release`, `--apk` (default), `--aab` (implies `--release`), `--allow-debug-signing`, `--features <csv>`, `--json` | Build APK/AAB through the project-local `android/` Gradle shell; release runs the 16 KB gate plus the APK size gate when an APK is produced (an `--aab`-only build has no split APK, so `size_gate.applied` is `false`). A release build with no release keystore fails closed with exit `4` and `error_class: "signing"`; `--allow-debug-signing` accepts the debug keystore for a local size / 16 KB check (such an artifact cannot be published) |
+| `mp build android [path]` | `--release`, `--apk` (default), `--aab` (implies `--release`), `--allow-debug-signing`, `--features <csv>`, `--json` | Build APK/AAB through the project-local `android/` Gradle shell; release runs the 16 KB gate, and a requested base APK must include an `arm64-v8a` split below the size ceiling. Bundle-only builds have `size_gate.applied: false`. A release with no configured keystore fails with exit `4` and `error_class: "signing"`; `--allow-debug-signing` passes `-PmpAllowDebugSigning=true` to Gradle for local, non-published artifacts |
 
 ### Templates
 
@@ -36,6 +36,10 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 ```
 
 ### Examples
+
+With matching inputs, ticks and seed, host and Android `state_hash` values
+agree for scenes that do not read live UTC. If a scene calls `utc_date()` or
+`daily_seed()`, pass the device run's UTC date with `mp sim --date YYYY-MM-DD`.
 
 ```powershell
 mp new my-game --name "My Game" --template 2d-arcade
@@ -66,17 +70,24 @@ second envelope. For
 `mp build android --json`, Gradle output is captured quietly to a per-build log
 file (nothing forwarded on success); Gradle is always invoked with
 `--no-daemon` (on Windows the daemon otherwise inherits the caller's
-stdout/stderr handles and the pipe never closes). On failure the report is
-`{ok:false, exit_code:4, error_class, log_path, error_excerpt:[…≤20 lines],
-features, release, release_signing, version_code, version_name}` — read the
-excerpt first, the full log only if needed. Each build gets its own log
-directory, so a second build can never append to another build's log, and the
-excerpt is plain text: ANSI colour codes, `\r` progress rewrites and control
-characters are stripped. Success reports add `apk_path`,
+stdout/stderr handles and the pipe never closes). Exit-`4` build reports
+classify the failure with `error_class`:
+
+| Value | Meaning |
+|---|---|
+| `toolchain` | The Gradle shell, build tools or engine workspace are missing or could not be launched. |
+| `signing` | No release signing key was configured. |
+| `gradle` | Gradle ran and returned a failure. |
+| `size_gate` | The required base `arm64-v8a` APK is missing or reaches the size ceiling. |
+| `alignment_gate` | The release ELF or APK failed the 16 KB alignment checks. |
+
+For a Gradle failure, read `error_excerpt` first (at most 20 lines), then
+`log_path` for the full output. The excerpt strips ANSI colour, `\r` progress
+rewrites and control characters. A preflight rejection has no Gradle log;
+size and alignment failures carry gate diagnostics. Success reports include `apk_path`,
 `aab_path` / `aab_bytes`, `symbols_path` / `symbols_bytes` and
 `version_code` / `version_name`; `release_signing` says whether the release
-keystore or the debug fallback signed the build. `error_class` is one of
-`toolchain`, `signing` or `gradle`.
+keystore or the debug fallback signed the build.
 
 `mp validate --json` errors carry a `hint` (valid fields, enum values,
 ranges) so scenes fix in one turn without the schema file; the error list

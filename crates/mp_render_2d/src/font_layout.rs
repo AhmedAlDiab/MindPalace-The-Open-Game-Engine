@@ -133,7 +133,12 @@ pub(crate) fn fit_scale(
     size_px: f32,
     opts: &TextLayoutOptions,
 ) -> f32 {
-    let floor = base_scale * opts.min_scale.clamp(0.01, 1.0);
+    let min_scale = if opts.min_scale <= 0.0 {
+        0.5
+    } else {
+        opts.min_scale.clamp(0.01, 1.0)
+    };
+    let floor = base_scale * min_scale;
     // Single-line text (labels) shrinks to fit unwrapped before wrapping or
     // ellipsizing; multi-line text wraps first and shrinks only for height.
     let single_line = !text.contains('\n');

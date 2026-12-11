@@ -11,11 +11,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use mp_platform::SafeAreaInsets;
 use mp_render_2d::{QuadBatch, TextLayoutOptions, layout_text_opts_into};
 use mp_runtime::ui::{
-    FontRef, UiPass, UiTheme, UiTree, WidgetEventSink, emit_ui_pass, scroll_widgets,
+    FontRef, MAX_WIDGETS, UiPass, UiTheme, UiTree, WidgetEventSink, emit_ui_pass, scroll_widgets,
 };
 use mp_runtime::{TouchEvent, TouchPhase};
-use mp_schema::UiDoc;
 use mp_schema::assets::{MsdfFontMeta, MsdfGlyph};
+use mp_schema::{UiDoc, WidgetDef};
 use mp_ui::UIRect;
 
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
@@ -70,7 +70,7 @@ fn font_meta() -> MsdfFontMeta {
 }
 
 fn doc() -> UiDoc {
-    serde_json::from_str(
+    let mut doc: UiDoc = serde_json::from_str(
         r#"{"root":{"type":"stack","width":400,"height":800,"children":[
             {"type":"button","label":"Play Now Please","width":200,"height":80},
             {"type":"toggle","label":"Sound","on":true,"width":160,"height":64},
@@ -84,7 +84,21 @@ fn doc() -> UiDoc {
             ]}
         ]}}"#,
     )
-    .unwrap()
+    .unwrap();
+    let WidgetDef::Stack(root) = &mut doc.root else {
+        unreachable!("fixture root is a stack");
+    };
+    for _ in 0..8 {
+        root.children.push(
+            serde_json::from_str(
+                r#"{"type":"scroll","width":10,"height":10,"children":[
+                {"type":"button","label":"A","width":10,"height":10}
+            ]}"#,
+            )
+            .unwrap(),
+        );
+    }
+    doc
 }
 
 fn touch(x: f32, y: f32, phase: TouchPhase) -> TouchEvent {
@@ -193,8 +207,9 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
             UiPass::Base,
             &mut base,
         );
-        let mut ids = [0u16; 8];
+        let mut ids = [0u16; MAX_WIDGETS];
         let n = scroll_widgets(&tree, &mut ids);
+        assert_eq!(n, 9);
         for id in &ids[..n] {
             scroll.clear();
             emit_ui_pass(

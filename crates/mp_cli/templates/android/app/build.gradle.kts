@@ -16,7 +16,7 @@ plugins {
 
 // ---------------------------------------------------------------------------
 // `mp build android` properties. Defaults are relative to this project so a
-// direct `gradlew assembleRelease` also works.
+// direct Gradle build uses the same release checks as the CLI.
 // ---------------------------------------------------------------------------
 
 val mpProjectRoot = File((findProperty("mpProjectRoot") as String?)
@@ -53,7 +53,7 @@ val mpTargetSdk = ((findProperty("mpTargetSdk") as String?) ?: "36").toInt()
 // API 27 floor), so the native code is built for the oldest device it runs on.
 val mpNdkPlatform = (findProperty("mpNdkPlatform") as String?) ?: mpMinSdk.toString()
 val mpOrientation = (findProperty("mpOrientation") as String?) ?: "portrait"
-val mpRelease = ((findProperty("mpRelease") as String?) ?: "true").toBoolean()
+val mpRelease = (findProperty("mpRelease") as String?)?.toBoolean()
 
 // Cargo feature list, e.g. "monetization-admob,billing-googleplay".
 // admob and levelplay are mutually exclusive (enforced again by a
@@ -66,9 +66,12 @@ val mpFeatures = (findProperty("mpFeatures") as String?)
     .toSet()
 
 val mpPackage = "__PACKAGE__"
-val admobAppId = (findProperty("admobAppId") as String?) ?: "ca-app-pub-3940256099942544~3347511713"
-val levelplayAppKey = (findProperty("levelplayAppKey") as String?) ?: "85460dcd"
-val playGamesAppId = (findProperty("playGamesAppId") as String?) ?: "123456789012"
+val sampleAdmobAppId = "ca-app-pub-3940256099942544~3347511713"
+val sampleLevelplayAppKey = "85460dcd"
+val samplePlayGamesAppId = "123456789012"
+val admobAppId = (findProperty("admobAppId") as String?) ?: sampleAdmobAppId
+val levelplayAppKey = (findProperty("levelplayAppKey") as String?) ?: sampleLevelplayAppKey
+val playGamesAppId = (findProperty("playGamesAppId") as String?) ?: samplePlayGamesAppId
 
 // ---------------------------------------------------------------------------
 // FeatureRegistry generation: the base build installs no adapters, so no SDK
@@ -240,7 +243,6 @@ android {
 
     // Release signing: android/keystore.properties (rootProject is the android/
     // directory, never android/app/) or MP_KEYSTORE_* environment variables.
-    // One blank key falls back to the debug keystore.
     val keystorePropertiesFile = rootProject.file("keystore.properties")
     val keystoreProperties = Properties()
     val hasKeystoreFile = keystorePropertiesFile.isFile
@@ -261,6 +263,32 @@ android {
     val envSigning = listOf(envStore, envStorePassword, envKeyAlias, envKeyPassword)
         .all { it != null }
     val hasReleaseSigning = fileSigning || envSigning
+    val allowDebugSigning = (findProperty("mpAllowDebugSigning") as String?) == "true"
+
+    fun checkReleaseInputs() {
+        if (!hasReleaseSigning && !allowDebugSigning) {
+            throw GradleException(
+                "Release signing requires android/keystore.properties or the MP_KEYSTORE_* signing variables. " +
+                    "Use -PmpAllowDebugSigning=true only for local, non-published builds.",
+            )
+        }
+        for ((feature, property, value) in listOf(
+            Triple("monetization-admob", "admobAppId", sampleAdmobAppId),
+            Triple("monetization-levelplay", "levelplayAppKey", sampleLevelplayAppKey),
+            Triple("play-games", "playGamesAppId", samplePlayGamesAppId),
+        )) {
+            val id = (findProperty(property) as String?)?.trim()
+            if (feature in mpFeatures && (id.isNullOrEmpty() || id.equals(value, ignoreCase = true))) {
+                throw GradleException("$feature requires a non-sample -P$property value for release builds.")
+            }
+        }
+    }
+
+    if (mpRelease == true) checkReleaseInputs()
+    // Direct Gradle/Android Studio release builds may not pass -PmpRelease.
+    tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+        doFirst { checkReleaseInputs() }
+    }
 
     signingConfigs {
         if (hasReleaseSigning) {
@@ -277,10 +305,11 @@ android {
 
     buildTypes {
         release {
-            // Local builds stay directly installable. Add a real keystore
-            // before publishing; see docs/ANDROID_AND_MONETIZATION.md.
-            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release")
-                            else signingConfigs.getByName("debug")
+            signingConfig = when {
+                hasReleaseSigning -> signingConfigs.getByName("release")
+                allowDebugSigning -> signingConfigs.getByName("debug")
+                else -> null
+            }
             isMinifyEnabled = true
             ndk {
                 // Play Console native crash symbolication (release only).
@@ -420,7 +449,7 @@ val cargoNdkBuild by tasks.registering(Exec::class) {
         "-o", rootProject.projectDir.resolve("app/src/main/jniLibs").absolutePath,
         "build",
     )
-    if (mpRelease) {
+    if (mpRelease != false) {
         command += "--release"
     }
     command += listOf("--lib", "-p", mpCargoPackage)

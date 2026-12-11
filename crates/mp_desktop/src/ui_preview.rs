@@ -4,7 +4,7 @@
 
 use mp_platform::SafeAreaInsets;
 use mp_render_2d::{QuadBatch, ScissorRect, ViewportRect};
-use mp_runtime::ui::{FontRef, UiPass, UiTheme, emit_ui_pass, scroll_widgets};
+use mp_runtime::ui::{FontRef, MAX_WIDGETS, UiPass, UiTheme, emit_ui_pass, scroll_widgets};
 use mp_runtime::{GameApp, TouchEvent, UiTree, WidgetEventSink};
 use mp_schema::UiDoc;
 use mp_schema::assets::MsdfFontMeta;
@@ -16,7 +16,7 @@ pub struct UiPreview {
     last_doc: Option<UiDoc>,
     scroll_batch: QuadBatch,
     overlay_batch: QuadBatch,
-    scroll_passes: [(u16, Option<ScissorRect>); 8],
+    scroll_passes: [(u16, Option<ScissorRect>); MAX_WIDGETS],
     scroll_count: usize,
 }
 
@@ -29,7 +29,7 @@ impl UiPreview {
             last_doc: None,
             scroll_batch: QuadBatch::with_capacity(1024),
             overlay_batch: QuadBatch::with_capacity(1024),
-            scroll_passes: [(0, None); 8],
+            scroll_passes: [(0, None); MAX_WIDGETS],
             scroll_count: 0,
         }
     }
@@ -124,7 +124,7 @@ impl UiPreview {
             UiPass::Overlay,
             &mut self.overlay_batch,
         );
-        let mut ids = [0u16; 8];
+        let mut ids = [0u16; MAX_WIDGETS];
         let n = scroll_widgets(tree, &mut ids);
         for (i, id) in ids[..n].iter().enumerate() {
             let scissor = tree

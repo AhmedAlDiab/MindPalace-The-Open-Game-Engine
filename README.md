@@ -20,7 +20,7 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 ## Why MindPalace?
 
 1. **AI-native headless CLI** — `validate`, `sim`, `snap`, `bench`, `build android`, all with pure `--json` stdout and strict `0–4` exit codes, so agents can branch on results mechanically.
-2. **Structural 60 Hz determinism** — `FixedClock`, Xoshiro256++ RNG, `BTreeMap`-ordered ECS iteration, and a canonical `state_hash` that is byte-identical across host and Android.
+2. **Structural 60 Hz determinism** — `FixedClock`, Xoshiro256++ RNG, `BTreeMap`-ordered ECS iteration, and a canonical `state_hash` that agrees across host and Android with matching inputs. If a scene reads live UTC, pin the device run’s date with `mp sim --date`.
 3. **Hard-enforced packaging limits** — base `arm64-v8a` APK strictly `< 5,000,000 B` and 16 KB ELF page-size alignment (`4/4` `LOAD` segments at `0x4000`, `zipalign -c -P 16 4` clean), enforced by `mp build android --release` and re-checkable on any artifact with `scripts/verify-16kb.ps1`; `scripts/verify-release-artifacts.ps1` audits badging, signing and debug symbols.
 4. **Zero-overhead compile-out monetization** — `mindpalace.toml` switches for AdMob `25.5.0`, Unity LevelPlay `9.6.0`, Play Billing `9.1.0`, Play Games v2 `22.1.0`; the base APK contains no SDK classes (verified by DEX bytecode + manifest scans).
 5. **Proven zero-allocation hot loops** — 8 automated `#[global_allocator]` integration test suites prove the simulation tick, quad batching, touch ingestion, audio mixer callback and OGG stream pull, warmed 3D uniform math, warmed HUD layout and the end-to-end `m2_arcade` tick allocate 0 heap bytes.
@@ -30,11 +30,11 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 
 | Area | Metric | Verified value |
 |---|---|---|
-| Workspace quality | `cargo test --workspace` (verified 2026-12-11) | **538 passed, 0 failed** (46 test binaries + 15 doc-test blocks = 61 test targets) |
-| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` | both clean at MSRV `1.96` and current stable (`1.100+`) |
+| Workspace quality | `cargo test --workspace --locked` (verified 2026-12-12) | **547 passed, 0 failed**: 441 unit tests in 23 binaries, 106 integration tests in 23 binaries, 15 doc-test blocks (0 doc tests) |
+| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | Format passed; clippy clean on Rust `1.96.0` and `1.100.1` |
 | Workspace quality | zero-allocation suites | **8/8 ok, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_collision`, `mp_runtime/zero_allocation_ui`, `m2_arcade`) |
-| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` release APK | **4,484,226 B (4.28 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
-| `m2_arcade` | release AAB | **8,595,520 B** |
+| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` release APK (2026-12-12) | **4,491,522 B (4.28 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS; retains Java warnings and errors |
+| `m2_arcade` | release AAB (2026-12-11) | **8,595,520 B** |
 | `m2_arcade` | determinism `state_hash` | **`ed1947465865795a`** (600 ticks, seed 42, `test-input.json`, 174 entities) |
 | `m4_hybrid_3d` (3D + 2D HUD) | `arm64-v8a` release APK | **4,031,850 B (3.84 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
 | fresh `mp new --template rust` | `arm64-v8a` release APK | **4,325,190 B (4.13 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
@@ -47,7 +47,7 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 
 ```powershell
 # Full workspace test suite (host)
-cargo test --workspace
+cargo test --workspace --locked
 
 # Toolchain + GPU check
 cargo run -p mp_cli -- doctor
