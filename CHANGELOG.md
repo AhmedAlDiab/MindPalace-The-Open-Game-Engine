@@ -135,9 +135,9 @@ versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
 ### Verified (2026-12-11, M10)
 
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
-  -- -D warnings`: clean, 0 warnings; `cargo test --workspace`: **435 passed,
-  0 failed** across 52 result lines (15 doc-test blocks, 0 doc tests
-  executed).
+  -- -D warnings`: clean, 0 warnings; `cargo test --workspace`: **506 passed,
+  0 failed** across 44 test binaries + 15 doc-test blocks (59 test targets,
+  0 doc tests executed).
 - **8/8** `--release` zero-allocation suites at 0 heap bytes
   (`mp_audio/{zero_allocation,zero_allocation_stream}`, `mp_render_2d`,
   `mp_render_3d`, `mp_runtime/{zero_allocation,zero_allocation_collision,

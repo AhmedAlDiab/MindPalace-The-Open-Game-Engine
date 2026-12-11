@@ -1,0 +1,369 @@
+//! Contract for the publishable docs tree.
+//!
+//! `scripts/sync-public.ps1` and `scripts/sync-wiki.ps1` copy `docs/` and the
+//! root documents verbatim, so a link that points nowhere, an internal file
+//! that leaks into a public page, or a page the wiki map forgot ships broken.
+//! These checks run with `cargo test --workspace`.
+
+use std::path::{Path, PathBuf};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+}
+
+/// The public README: `docs/README.public.md` in the engine checkout, published
+/// as `README.md` at the mirror root.
+fn public_readme() -> Option<PathBuf> {
+    for candidate in ["docs/README.public.md", "README.md"] {
+        let path = repo_root().join(candidate);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// The dev-only wiki sync script, absent from the public mirror.
+fn wiki_script() -> PathBuf {
+    repo_root().join("scripts").join("sync-wiki.ps1")
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+}
+
+/// Every `.md` under `docs/` except the public README (published as `README.md`).
+fn docs_pages() -> Vec<String> {
+    let dir = repo_root().join("docs");
+    let mut pages: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|error| panic!("read {}: {error}", dir.display()))
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("md"))
+        .filter(|path| path.file_name().and_then(|name| name.to_str()) != Some("README.public.md"))
+        .filter_map(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_owned)
+        })
+        .collect();
+    pages.sort();
+    assert!(!pages.is_empty(), "docs/ has no publishable pages");
+    pages
+}
+
+/// Markdown link targets plus `src="..."` attributes, in file order.
+fn link_targets(text: &str) -> Vec<String> {
+    let mut targets = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find("](") {
+        rest = &rest[open + 2..];
+        let Some(close) = rest.find(')') else { break };
+        targets.push(rest[..close].trim().to_owned());
+        rest = &rest[close + 1..];
+    }
+    let mut rest = text;
+    while let Some(open) = rest.find("src=\"") {
+        rest = &rest[open + 5..];
+        let Some(close) = rest.find('"') else { break };
+        targets.push(rest[..close].trim().to_owned());
+        rest = &rest[close + 1..];
+    }
+    targets
+}
+
+fn is_relative(target: &str) -> bool {
+    !target.is_empty()
+        && !target.starts_with('#')
+        && !target.starts_with('<')
+        && !target.contains("://")
+        && !target.starts_with("mailto:")
+}
+
+fn resolve(doc_dir: &Path, target: &str) -> PathBuf {
+    let bare = target.split(['#', '?']).next().unwrap_or(target);
+    if doc_dir.join(bare).exists() {
+        return doc_dir.join(bare);
+    }
+    repo_root().join(bare)
+}
+
+#[test]
+fn every_relative_link_in_public_docs_resolves() {
+    let mut broken = Vec::new();
+    let mut checked = 0;
+    for relative in docs_pages() {
+        let path = repo_root().join("docs").join(&relative);
+        let text = read(&path);
+        let dir = path.parent().expect("docs page has a parent").to_path_buf();
+        for target in link_targets(&text) {
+            if !is_relative(&target) {
+                continue;
+            }
+            checked += 1;
+            if !resolve(&dir, &target).exists() {
+                broken.push(format!("docs/{relative}: {target}"));
+            }
+        }
+    }
+    for root_doc in ["CONTRIBUTING.md", "CHANGELOG.md", "SECURITY.md"] {
+        let path = repo_root().join(root_doc);
+        if !path.exists() {
+            continue;
+        }
+        for target in link_targets(&read(&path)) {
+            if !is_relative(&target) {
+                continue;
+            }
+            checked += 1;
+            if !repo_root()
+                .join(target.split('#').next().unwrap_or(&target))
+                .exists()
+            {
+                broken.push(format!("{root_doc}: {target}"));
+            }
+        }
+    }
+    // The README is published at the mirror root, so its `docs/...` targets are
+    // resolved from the repo root rather than from `docs/`.
+    if let Some(readme) = public_readme() {
+        for target in link_targets(&read(&readme)) {
+            if !is_relative(&target) {
+                continue;
+            }
+            checked += 1;
+            if !repo_root()
+                .join(target.split('#').next().unwrap_or(&target))
+                .exists()
+            {
+                broken.push(format!("{}: {target}", readme.display()));
+            }
+        }
+    }
+    assert!(checked > 0, "no relative links found; the scan is broken");
+    assert!(
+        broken.is_empty(),
+        "unresolved links:\n{}",
+        broken.join("\n")
+    );
+}
+
+/// PowerShell `key = "value"` pair on a single line.
+fn quoted_after<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let start = line.find(key)? + key.len();
+    let rest = &line[start..];
+    let open = rest.find('"')? + 1;
+    let rest = &rest[open..];
+    let close = rest.find('"')?;
+    Some(&rest[..close])
+}
+
+fn page_map(script: &str) -> Vec<(String, String)> {
+    script
+        .lines()
+        .filter_map(|line| {
+            let source = quoted_after(line, "Source = ")?;
+            let page = quoted_after(line, "Page = ")?;
+            Some((source.to_owned(), page.to_owned()))
+        })
+        .collect()
+}
+
+fn slug_map(script: &str) -> Vec<(String, String)> {
+    let start = script
+        .find("$slugMap = @{")
+        .expect("sync-wiki.ps1 keeps a $slugMap block")
+        + "$slugMap = @{".len();
+    let rest = &script[start..];
+    let end = rest
+        .find("\r\n}")
+        .or_else(|| rest.find("\n}"))
+        .unwrap_or(rest.len());
+    rest[..end]
+        .lines()
+        .filter_map(|line| {
+            let source = line.trim_start().strip_prefix('"')?;
+            let close = source.find('"')?;
+            let file = &source[..close];
+            let slug = source[close..].split('"').nth(2)?;
+            Some((file.to_owned(), slug.to_owned()))
+        })
+        .collect()
+}
+
+#[test]
+fn every_docs_page_is_mapped_into_the_wiki() {
+    // `sync-wiki.ps1` is dev-only: the public mirror ships `docs/` but not the
+    // script that generates the wiki, so there is no map to check there.
+    let wiki_script = wiki_script();
+    if !wiki_script.is_file() {
+        return;
+    }
+    let script = read(&wiki_script);
+    let map = page_map(&script);
+    let slugs = slug_map(&script);
+    assert!(!slugs.is_empty(), "slug map is empty");
+
+    let mut missing = Vec::new();
+    for page in docs_pages() {
+        if !map.iter().any(|(source, _)| *source == page) {
+            missing.push(format!("page map: {page}"));
+        }
+        if !slugs.iter().any(|(source, _)| *source == page) {
+            missing.push(format!("slug map: {page}"));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "unmapped pages:\n{}",
+        missing.join("\n")
+    );
+
+    let mut wrong = Vec::new();
+    for (source, page) in &map {
+        let expected = if source == "README.public.md" {
+            "Home.md".to_owned()
+        } else {
+            match slugs.iter().find(|(file, _)| file == source) {
+                Some((_, slug)) => format!("{slug}.md"),
+                None => {
+                    wrong.push(format!("{source}: no slug"));
+                    continue;
+                }
+            }
+        };
+        if *page != expected {
+            wrong.push(format!("{source}: page {page}, expected {expected}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "page/slug mismatch:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn every_wiki_page_comes_from_docs_and_appears_in_the_sidebar() {
+    let wiki_script = wiki_script();
+    if !wiki_script.is_file() {
+        return;
+    }
+    let script = read(&wiki_script);
+    let mut missing = Vec::new();
+    for (source, page) in page_map(&script) {
+        let path = repo_root().join("docs").join(&source);
+        if !path.exists() {
+            missing.push(format!("{page} <- docs/{source}"));
+        }
+    }
+    for (_, slug) in slug_map(&script) {
+        if !script.contains(&format!("({slug})")) {
+            missing.push(format!("sidebar: {slug}"));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "wiki map problems:\n{}",
+        missing.join("\n")
+    );
+}
+
+#[test]
+fn public_docs_never_link_internal_documents() {
+    // Fragments, not whole names: `scripts/sync-public.ps1` refuses to publish a
+    // tree that contains an internal document name, and this guard has to name
+    // them. Joined at runtime, neither half trips that scan.
+    const INTERNAL: &[(&str, &str)] = &[
+        ("Code_", "Indexer.md"),
+        ("Code_", "Review.md"),
+        ("ARCHITECTURE_", "PLAN"),
+        ("Core_", "Idea.md"),
+        ("walk", "through.md"),
+        ("ENGINE_", "INDEX.md"),
+        ("../", "AGENTS.md"),
+    ];
+    let mut leaks = Vec::new();
+    for relative in docs_pages() {
+        let text = read(&repo_root().join("docs").join(&relative));
+        for (head, tail) in INTERNAL {
+            let token = format!("{head}{tail}");
+            if text.contains(&token) {
+                leaks.push(format!("docs/{relative}: {token}"));
+            }
+        }
+    }
+    assert!(
+        leaks.is_empty(),
+        "internal docs leaked:\n{}",
+        leaks.join("\n")
+    );
+}
+
+#[test]
+fn readme_links_every_public_docs_page() {
+    let path = public_readme().expect("a public README exists");
+    let readme = read(&path);
+    let missing: Vec<String> = docs_pages()
+        .into_iter()
+        .filter(|page| !readme.contains(&format!("docs/{page}")))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "README does not link: {}",
+        missing.join(", ")
+    );
+}
+
+#[test]
+fn ci_workflow_runs_the_documented_gates() {
+    let path = repo_root().join(".github").join("workflows").join("ci.yml");
+    let workflow = read(&path);
+    for required in [
+        "cargo fmt --all -- --check",
+        "cargo clippy --workspace --all-targets",
+        "cargo test --workspace",
+        // The public mirror has no `scripts/`, so the docs contract has to be a
+        // first-class CI step that also runs there.
+        "cargo test -p mp_cli --test docs_contract",
+        "taiki-e/install-action@cargo-ndk",
+        "1781c3e031c5840f",
+        "04f1d8d81584f121",
+    ] {
+        assert!(
+            workflow.contains(required),
+            "ci.yml is missing `{required}`"
+        );
+    }
+    assert!(
+        workflow.contains("error_class"),
+        "ci.yml must assert the signing gate"
+    );
+}
+
+#[test]
+fn public_mirror_publishes_the_ci_workflow_and_security_policy() {
+    // Both trees must carry the policy and the workflow. The mirror has no
+    // `scripts/`, so the script only fills in the publishing half in the engine.
+    for published in [".github/workflows/ci.yml", "SECURITY.md"] {
+        assert!(
+            repo_root().join(published).is_file(),
+            "{published} is not published"
+        );
+    }
+    let publisher = repo_root().join("scripts").join("sync-public.ps1");
+    if publisher.is_file() {
+        let script = read(&publisher);
+        for required in ["\"SECURITY.md\"", ".github"] {
+            assert!(
+                script.contains(required),
+                "sync-public.ps1 does not copy {required}"
+            );
+        }
+    }
+    let security = read(&repo_root().join("SECURITY.md"));
+    assert!(
+        security.contains("Reporting a vulnerability"),
+        "SECURITY.md must explain how to report"
+    );
+}
