@@ -10,6 +10,7 @@ pub mod circle;
 pub mod color;
 pub mod easing;
 pub mod id;
+pub mod ray2d;
 pub mod rng;
 pub mod time;
 
@@ -18,6 +19,7 @@ pub use circle::Circle2d;
 pub use color::Color;
 pub use easing::Easing;
 pub use id::StableId;
+pub use ray2d::{Ray2d, RayHit2d, raycast_aabb, raycast_circle};
 pub use rng::DeterministicRng;
 pub use time::{FIXED_TIMESTEP_SECS, FixedClock, MAX_ACCUMULATED_FRAMES};
 

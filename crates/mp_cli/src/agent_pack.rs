@@ -43,7 +43,7 @@ pub const ROOT_AGENTS_TEMPLATE: &str = include_str!("../templates/skills/agents-
 /// Bump whenever a reference or `SKILL.md` gains, loses or renames guidance.
 /// `mp doctor --json` reports it, so an agent can tell a stale project-local
 /// pack from the pack the current binary would write.
-pub const SKILL_PACK_VERSION: u32 = 9;
+pub const SKILL_PACK_VERSION: u32 = 10;
 
 /// FNV-1a 64-bit digest of every pack file, hex encoded.
 ///

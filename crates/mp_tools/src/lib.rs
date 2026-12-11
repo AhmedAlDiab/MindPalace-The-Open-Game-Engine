@@ -10,9 +10,12 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 
 pub mod assets;
+pub mod atlas_dir;
+pub mod atlas_pack;
 pub mod bake;
 
 pub use assets::validate_scene_assets;
+pub use atlas_dir::bake_atlas_directory;
 pub use bake::{
     AtlasBakeOptions, BakeReport, FontBakeOptions, ascii_charset, bake_atlas, bake_font,
 };

@@ -7,7 +7,10 @@
 //! are re-exported.
 
 pub use mp_audio::{AudioBus, AudioHandle, ClipBank, ClipId};
-pub use mp_core::{Aabb2d, Circle2d, Color, DeterministicRng, Easing, StableId, Vec2};
+pub use mp_core::{
+    Aabb2d, Circle2d, Color, DeterministicRng, Easing, Ray2d, RayHit2d, StableId, Vec2,
+    raycast_aabb, raycast_circle,
+};
 pub use mp_ecs::MpWorld;
 pub use mp_platform::replies::{
     AdReply, BannerEventKind, BannerReply, ConsentReply, decode_ad_reply, decode_banner_reply,
@@ -19,7 +22,9 @@ pub use mp_platform::replies_billing::{
 };
 pub use mp_platform::storage::{StorageError, SyncStorage};
 pub use mp_platform::{HapticKind, HapticPrimitive, PlatformEvent, SafeAreaInsets, UiCommand};
+pub use mp_schema::{Collider2d, ColliderShape2d};
 
+pub use crate::collision::{CollisionWorld, EntityRayHit, OverlapPair};
 pub use crate::flipbook::FlipbookPool;
 pub use crate::particles::{EmitterSpec, ParticlePool};
 pub use crate::storage::{SaveError, VersionedSave};

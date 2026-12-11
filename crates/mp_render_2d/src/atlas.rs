@@ -269,15 +269,7 @@ mod tests {
 
     fn meta() -> AtlasMeta {
         let mut frames = BTreeMap::new();
-        frames.insert(
-            "button".to_owned(),
-            AtlasFrame {
-                x: 10,
-                y: 20,
-                w: 100,
-                h: 50,
-            },
-        );
+        frames.insert("button".to_owned(), AtlasFrame::new(10, 20, 100, 50));
         AtlasMeta {
             version: 1,
             image: "ui.rgba".to_owned(),

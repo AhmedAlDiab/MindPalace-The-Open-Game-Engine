@@ -25,6 +25,9 @@ All fields are strict (`deny_unknown_fields`); unknown fields fail
 `mp validate` with a `hint` listing the valid ones. Optional fields are
 omitted when default — keep JSON minimal.
 
+`Collider2d`: `{"shape":{"Circle":{"radius":32}}}` (or `Aabb{half_extents}`),
+optional `offset`, `layer` (1), `mask`, `is_trigger`.
+
 ## Effects blocks (top level, all optional)
 
 ```json
@@ -37,7 +40,8 @@ omitted when default — keep JSON minimal.
 ```
 
 Tweens/emitters/transitions/flipbooks auto-run in the 60 Hz tick; scenes
-without them are byte-identical to before.
+without them are byte-identical to before. `mp bake atlas <dir> --out assets/ui`
+packs PNGs (trim + bleed).
 
 ## UI tree
 
@@ -65,8 +69,8 @@ without them are byte-identical to before.
 }
 ```
 
-- Labels auto-fit (shrink to 50%, then `...`); text wraps by word with a
-  character-break fallback for over-long words.
+- Labels auto-fit (shrink then `...`); text wraps by word, breaking
+  over-long words.
 - `image` draws one atlas frame (`sprite` + optional `atlas`); omit `width`/
   `height` to use the frame's source size. Build hosts through
   `ui::ui_tree_for(app)` so the frame resolves.
@@ -85,6 +89,5 @@ mp snap --scene scenes/main.scene.json --json --out frame.png
 # -> .ui.warnings[]: "widget 0 (button) label truncated"
 ```
 
-`widget` is the widget's positional index in layout order, not a stable id:
-inserting a widget renumbers every row after it, so diff rows by `kind` +
-`rect` across structural edits.
+`widget` is a layout index, not a stable id: inserting renumbers later rows,
+so diff by `kind` + `rect`.

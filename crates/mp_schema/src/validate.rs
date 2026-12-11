@@ -4,8 +4,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
-    Camera2D, Components, EntityDef, NineSlice, SCENE_VERSION, Scene, ShapeKind, ShapeSdf,
-    SpriteRenderer, TextMsdf, Transform,
+    Camera2D, Collider2d, ColliderShape2d, Components, EntityDef, NineSlice, SCENE_VERSION, Scene,
+    ShapeKind, ShapeSdf, SpriteRenderer, TextMsdf, Transform,
 };
 
 /// One machine-readable validation problem.
@@ -172,6 +172,7 @@ fn validate_entity(file: &str, base: &str, entity: &EntityDef, report: &mut Vali
         sprite_renderer,
         nine_slice,
         text_msdf,
+        collider,
     } = &entity.components;
 
     if let Some(transform) = transform {
@@ -201,6 +202,68 @@ fn validate_entity(file: &str, base: &str, entity: &EntityDef, report: &mut Vali
     }
     if let Some(text) = text_msdf {
         validate_text(file, &format!("{base}.components.TextMsdf"), text, report);
+    }
+    if let Some(collider) = collider {
+        validate_collider(
+            file,
+            &format!("{base}.components.Collider2d"),
+            collider,
+            report,
+        );
+    }
+}
+
+/// Colliders must have finite, strictly positive extents and a live layer.
+fn validate_collider(file: &str, base: &str, collider: &Collider2d, report: &mut ValidationReport) {
+    for (field, value) in [
+        ("offset.0", collider.offset[0]),
+        ("offset.1", collider.offset[1]),
+    ] {
+        check_finite(file, &format!("{base}.{field}"), value, report);
+    }
+    let (path, extents) = match &collider.shape {
+        ColliderShape2d::Aabb { half_extents } => ("half_extents", *half_extents),
+        ColliderShape2d::Circle { radius } => {
+            check_finite(file, &format!("{base}.radius"), *radius, report);
+            if radius.is_finite() && *radius <= 0.0 {
+                report.error(
+                    file,
+                    format!("{base}.radius"),
+                    "NON_POSITIVE_RADIUS",
+                    "collider radius must be greater than zero",
+                );
+            }
+            return validate_collider_layers(file, base, collider, report);
+        }
+    };
+    for (index, value) in extents.into_iter().enumerate() {
+        let field = format!("{path}.{index}");
+        check_finite(file, &format!("{base}.{field}"), value, report);
+        if value.is_finite() && value <= 0.0 {
+            report.error(
+                file,
+                format!("{base}.{field}"),
+                "NON_POSITIVE_EXTENT",
+                "collider half extents must be greater than zero",
+            );
+        }
+    }
+    validate_collider_layers(file, base, collider, report)
+}
+
+fn validate_collider_layers(
+    file: &str,
+    base: &str,
+    collider: &Collider2d,
+    report: &mut ValidationReport,
+) {
+    if collider.layer == 0 {
+        report.error(
+            file,
+            format!("{base}.layer"),
+            "EMPTY_LAYER",
+            "collider layer must have at least one bit set",
+        );
     }
 }
 

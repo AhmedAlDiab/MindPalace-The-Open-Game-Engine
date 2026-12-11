@@ -31,6 +31,7 @@ use serde_json::Value;
 
 pub mod calendar;
 mod canonical_json;
+pub mod collision;
 pub mod flipbook;
 mod font_access;
 pub mod fx;
@@ -756,6 +757,7 @@ impl GameApp {
         sync_component(&mut self.world, entity, &def.components.sprite_renderer);
         sync_component(&mut self.world, entity, &def.components.nine_slice);
         sync_component(&mut self.world, entity, &def.components.text_msdf);
+        sync_component(&mut self.world, entity, &def.components.collider);
         if let Some(camera) = &def.components.camera_2d {
             self.camera = camera.clone();
         }
@@ -763,6 +765,7 @@ impl GameApp {
             || def.components.sprite_renderer.is_some()
             || def.components.nine_slice.is_some()
             || def.components.text_msdf.is_some()
+            || def.components.collider.is_some()
         {
             self.ensure_transform(entity);
         }

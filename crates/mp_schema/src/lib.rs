@@ -8,10 +8,12 @@
 use serde::{Deserialize, Serialize};
 
 pub mod assets;
+pub mod collision;
 pub mod effects;
 pub mod validate;
 pub mod widgets;
 
+pub use collision::{Collider2d, ColliderShape2d};
 pub use effects::{
     EasingName, EmitterDef, FlipbookDef, TransitionDef, TransitionKindName, TweenDef,
     TweenPropertyName,
@@ -136,6 +138,12 @@ pub struct Components {
     pub nine_slice: Option<NineSlice>,
     #[serde(rename = "TextMsdf", default, skip_serializing_if = "Option::is_none")]
     pub text_msdf: Option<TextMsdf>,
+    #[serde(
+        rename = "Collider2d",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub collider: Option<Collider2d>,
 }
 
 /// 2D transform in canvas pixels, counter-clockwise rotation in radians.

@@ -188,15 +188,7 @@ mod tests {
             image: "fx.rgba".into(),
             width: 64,
             height: 64,
-            frames: Map::from([(
-                "a".to_string(),
-                AtlasFrame {
-                    x: 0,
-                    y: 0,
-                    w: 16,
-                    h: 8,
-                },
-            )]),
+            frames: Map::from([("a".to_string(), AtlasFrame::new(0, 0, 16, 8))]),
         };
         let atlases = Map::from([(
             "fx.atlas.json".to_string(),

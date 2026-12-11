@@ -45,11 +45,34 @@ pub fn ascii_charset() -> Vec<char> {
     (32u8..=126).map(char::from).collect()
 }
 
-/// Options for [`bake_atlas`].
-#[derive(Clone, Debug, Default)]
+/// Options for [`bake_atlas`] and [`bake_atlas_directory`].
+#[derive(Clone, Debug)]
 pub struct AtlasBakeOptions {
     /// Optional explicit frames. Defaults to a single `full` frame.
     pub frames: BTreeMap<String, AtlasFrame>,
+    /// Transparent ring outside the bleed, in pixels.
+    pub padding: u32,
+    /// Edge-pixel bleed, in pixels.
+    pub extrude: u32,
+    /// Largest atlas side, in pixels.
+    pub max_size: u32,
+    /// Keep the atlas dimensions powers of two.
+    pub pot: bool,
+    /// Trim fully transparent borders from each sprite.
+    pub trim: bool,
+}
+
+impl Default for AtlasBakeOptions {
+    fn default() -> Self {
+        Self {
+            frames: BTreeMap::new(),
+            padding: 2,
+            extrude: 1,
+            max_size: 2048,
+            pot: false,
+            trim: true,
+        }
+    }
 }
 
 /// What a bake produced.
@@ -60,6 +83,14 @@ pub struct BakeReport {
     pub missing: Vec<char>,
     pub width: u32,
     pub height: u32,
+    /// Frames written by a directory atlas bake.
+    pub frame_count: usize,
+    /// Packed sprite area divided by atlas area.
+    pub occupancy: f32,
+    /// Sprites whose transparent border was trimmed.
+    pub trimmed: usize,
+    /// Padding ring used for this bake.
+    pub padding: u32,
 }
 
 /// Bake a TTF/OTF into `.msdf.rgba`, `.msdf.json` and a host-only `.msdf.png`.
@@ -226,6 +257,7 @@ pub fn bake_font(
         missing,
         width,
         height,
+        ..BakeReport::default()
     })
 }
 
@@ -298,15 +330,7 @@ pub fn bake_atlas(
 
     let mut frames = options.frames.clone();
     if frames.is_empty() {
-        frames.insert(
-            "full".to_owned(),
-            AtlasFrame {
-                x: 0,
-                y: 0,
-                w: width,
-                h: height,
-            },
-        );
+        frames.insert("full".to_owned(), AtlasFrame::new(0, 0, width, height));
     }
     validate_frames(&frames, width, height)?;
 
@@ -334,9 +358,11 @@ pub fn bake_atlas(
         missing: Vec::new(),
         width,
         height,
+        ..BakeReport::default()
     })
 }
 
+/// Every frame must be non-empty and inside the atlas.
 fn validate_frames(
     frames: &BTreeMap<String, AtlasFrame>,
     width: u32,
@@ -356,14 +382,14 @@ fn validate_frames(
     Ok(())
 }
 
-fn output_paths(prefix: &Path, kind: &str) -> (PathBuf, PathBuf, PathBuf) {
+pub(crate) fn output_paths(prefix: &Path, kind: &str) -> (PathBuf, PathBuf, PathBuf) {
     let json = PathBuf::from(format!("{}.{kind}.json", prefix.display()));
     let raw = PathBuf::from(format!("{}.{kind}.rgba", prefix.display()));
     let png = PathBuf::from(format!("{}.{kind}.png", prefix.display()));
     (json, raw, png)
 }
 
-fn write_parent(path: &Path) -> Result<(), String> {
+pub(crate) fn write_parent(path: &Path) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -373,7 +399,7 @@ fn write_parent(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
+pub(crate) fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
     write_parent(path)?;
     let json = serde_json::to_string_pretty(value)
         .map_err(|error| format!("could not encode {}: {error}", path.display()))?;
