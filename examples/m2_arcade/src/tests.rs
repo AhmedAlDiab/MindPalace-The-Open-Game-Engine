@@ -30,7 +30,7 @@ fn star_sweeper_600_ticks_at_seed_42_matches_the_locked_hash() {
     let snapshot = app.snapshot();
     assert_eq!(snapshot.tick, 600);
     assert_eq!(
-        snapshot.state_hash, "1781c3e031c5840f",
+        snapshot.state_hash, "ed1947465865795a",
         "Star Sweeper determinism drifted: update AGENTS.md, the docs and the \
          skill pack together if the new hash is intentional"
     );
@@ -58,6 +58,7 @@ fn replay_is_bit_for_bit_deterministic() {
 fn pulse_has_a_cooldown_and_awards_points_once() {
     let mut app = app();
     app.step();
+    let target = place_asteroid_in_range(&mut app);
     app.push_touch_event(TouchEvent {
         pointer_id: 0,
         x: 540.0,
@@ -75,14 +76,9 @@ fn pulse_has_a_cooldown_and_awards_points_once() {
     app.step();
     assert_eq!(director(&app).score, 25);
     assert!(director(&app).pulse_cooldown > 200);
-    assert_eq!(
-        app.world()
-            .world()
-            .query::<&Asteroid>()
-            .iter()
-            .filter(|asteroid| asteroid.active)
-            .count(),
-        0
+    assert!(
+        !app.world().world().get::<&Asteroid>(target).unwrap().active,
+        "the in-range asteroid must be cleared"
     );
 
     app.push_touch_event(TouchEvent {
@@ -112,10 +108,107 @@ fn player_transform(app: &GameApp) -> (f32, f32) {
     (transform.x, transform.y)
 }
 
+fn player_pointers(app: &GameApp) -> (Option<u32>, Option<u32>) {
+    let entity = app
+        .find_named("player")
+        .and_then(|id| app.entity(id))
+        .unwrap();
+    let player = app.world().world().get::<&Player>(entity).unwrap();
+    (player.drag_pointer, player.tap_pointer)
+}
+
+/// Activate the first pooled asteroid 100 px above the ship, inside the bomb
+/// radius, so a pulse has a deterministic target.
+fn place_asteroid_in_range(app: &mut GameApp) -> hecs::Entity {
+    let director_entity = app
+        .find_named("director")
+        .and_then(|id| app.entity(id))
+        .unwrap();
+    let (first, len) = {
+        let director = app
+            .world()
+            .world()
+            .get::<&GameDirector>(director_entity)
+            .unwrap();
+        (director.asteroid_pool[0], director.asteroid_pool_len)
+    };
+    assert!(len > 0, "initialize must preallocate the asteroid pool");
+    let entity = app.entity(first).unwrap();
+    let (px, py) = player_transform(app);
+    let world = app.world_mut().world_mut();
+    {
+        let mut transform = world.get::<&mut Transform>(entity).unwrap();
+        transform.x = px;
+        transform.y = py - 100.0;
+    }
+    {
+        let mut asteroid = world.get::<&mut Asteroid>(entity).unwrap();
+        asteroid.active = true;
+        asteroid.hp = 1;
+    }
+    entity
+}
+
+#[test]
+fn cancel_and_lifecycle_release_clear_a_lost_up() {
+    let mut app = app();
+    app.step();
+    // Pointer 7 grabs steering but its Up never arrives.
+    app.push_touch_event(TouchEvent {
+        pointer_id: 7,
+        x: 540.0,
+        y: 2000.0,
+        phase: TouchPhase::Down,
+        timestamp_us: 0,
+    });
+    app.step();
+    assert_eq!(player_pointers(&app), (Some(7), Some(7)));
+
+    // A Cancel for the same gesture releases both trackers without pulsing.
+    app.push_touch_event(TouchEvent {
+        pointer_id: 7,
+        x: 540.0,
+        y: 2000.0,
+        phase: TouchPhase::Cancel,
+        timestamp_us: 0,
+    });
+    app.step();
+    assert_eq!(player_pointers(&app), (None, None));
+    assert_eq!(director(&app).score, 0, "a cancel is not a tap");
+
+    // A fresh touch steers instead of being read as a second finger.
+    app.push_touch_event(TouchEvent {
+        pointer_id: 8,
+        x: 540.0,
+        y: 2000.0,
+        phase: TouchPhase::Down,
+        timestamp_us: 0,
+    });
+    app.push_touch_event(TouchEvent {
+        pointer_id: 8,
+        x: 800.0,
+        y: 1980.0,
+        phase: TouchPhase::Move,
+        timestamp_us: 0,
+    });
+    app.step();
+    assert_eq!(director(&app).score, 0, "steering must not fire a bomb");
+    assert!(
+        player_transform(&app).0 > 600.0,
+        "the ship must steer after a cancel"
+    );
+
+    // A lifecycle pause/focus loss clears the pointer with no Cancel at all.
+    crate::systems::release_touch_pointers(&mut app);
+    app.step();
+    assert_eq!(player_pointers(&app), (None, None));
+}
+
 #[test]
 fn tap_in_steering_zone_pulses_without_teleporting() {
     let mut app = app();
     app.step();
+    place_asteroid_in_range(&mut app);
     let (before_x, _) = player_transform(&app);
     app.push_touch_event(TouchEvent {
         pointer_id: 0,

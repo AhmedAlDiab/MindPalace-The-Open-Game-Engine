@@ -283,7 +283,13 @@ impl Game for AndroidStarSweeper {
             LifecycleEvent::Pause
             | LifecycleEvent::Stop
             | LifecycleEvent::FocusLost
-            | LifecycleEvent::Destroy => self.paused = true,
+            | LifecycleEvent::Destroy => {
+                self.paused = true;
+                // No `Up` arrives after a pause or focus loss, so drop any
+                // tracked pointer instead of leaving the ship stuck steering
+                // or firing bombs on the next touch.
+                crate::systems::release_touch_pointers(&mut self.app);
+            }
             _ => {}
         }
     }

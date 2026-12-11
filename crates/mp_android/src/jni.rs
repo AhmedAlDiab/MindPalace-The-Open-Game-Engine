@@ -131,7 +131,7 @@ fn install(env: &mut Env<'_>, state: &OnCreateState, vm: &JavaVM) -> jni::errors
         shim,
         dispatch,
     });
-    *BRIDGE.write().unwrap() = Some(bridge);
+    *BRIDGE.write().unwrap_or_else(|e| e.into_inner()) = Some(bridge);
     log::info!("[jni] EngineShim bridge installed (dispatch + nativeOnEvent cached)");
     Ok(())
 }
@@ -145,7 +145,10 @@ fn install(env: &mut Env<'_>, state: &OnCreateState, vm: &JavaVM) -> jni::errors
 /// (only a pre-existing scoped attachment takes precedence), so this remains
 /// the correct call.
 pub fn attach_game_thread() {
-    let Some(bridge) = BRIDGE.read().unwrap().clone() else {
+    // Poison-tolerant: a panicking thread elsewhere must not abort the game
+    // (`panic = "abort"` makes a second panic fatal), and the bridge payload
+    // itself is immutable once installed.
+    let Some(bridge) = BRIDGE.read().unwrap_or_else(|e| e.into_inner()).clone() else {
         return;
     };
     let vm = bridge.vm.clone();
@@ -157,7 +160,7 @@ pub fn attach_game_thread() {
 /// Send one command to the Java `EngineShim.dispatch(int, byte[])` method.
 /// Called only when a command is actually queued.
 pub fn dispatch(id: MessageId, payload: &[u8]) {
-    let Some(bridge) = BRIDGE.read().unwrap().clone() else {
+    let Some(bridge) = BRIDGE.read().unwrap_or_else(|e| e.into_inner()).clone() else {
         log::warn!("[jni] dispatch {:?} dropped: bridge not installed", id);
         return;
     };

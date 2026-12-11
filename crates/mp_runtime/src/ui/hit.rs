@@ -90,6 +90,19 @@ impl HitMap {
         true
     }
 
+    /// Drop every target below `min`. Used while a modal is open so taps on
+    /// the dimmed backdrop cannot reach the scene widgets behind it.
+    pub fn retain_layer(&mut self, min: u8) {
+        let mut write = 0;
+        for read in 0..self.len {
+            if self.targets[read].layer >= min {
+                self.targets[write] = self.targets[read];
+                write += 1;
+            }
+        }
+        self.len = write;
+    }
+
     /// Widget under `point`: highest layer first, then last pushed on top.
     pub fn hit(&self, point: [f32; 2]) -> Option<u16> {
         let mut best: Option<HitTarget> = None;

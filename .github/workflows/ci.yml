@@ -14,10 +14,18 @@ env:
 
 jobs:
   quality:
-    name: format, clippy, tests
-    runs-on: windows-latest
+    name: format, clippy, tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install Linux audio dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -36,6 +44,7 @@ jobs:
         run: cargo test --workspace
 
       - name: Release signing fails closed without a keystore
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           cargo run -q -p mp_cli -- build android --release --apk examples/m2_arcade --json > signing.json
@@ -61,11 +70,37 @@ jobs:
       - name: Public docs, wiki map and CI gates
         run: cargo test -p mp_cli --test docs_contract
 
-  determinism:
-    name: locked determinism hashes
-    runs-on: windows-latest
+  msrv:
+    name: MSRV 1.96.0
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install Linux audio dependencies
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+
+      - name: Install MSRV toolchain
+        uses: dtolnay/rust-toolchain@1.96.0
+
+      - uses: Swatinem/rust-cache@v2
+
+      # The `rust-version = "1.96"` claim is only real if CI compiles with it.
+      - name: Check every target on the MSRV
+        run: cargo check --workspace --all-targets
+
+  determinism:
+    name: locked determinism hashes (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux audio dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -75,7 +110,7 @@ jobs:
       - name: m2_arcade hash is unchanged
         shell: pwsh
         run: |
-          cargo run -q -p mp_cli --release -- sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect 1781c3e031c5840f --json | Out-Null
+          cargo run -q -p mp_cli --release -- sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "m2_arcade determinism diverged (exit $LASTEXITCODE)" }
 
       - name: fresh 2d-arcade scaffold hash is unchanged
@@ -98,7 +133,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
 
       - name: Report cargo-ndk version
         run: cargo ndk --version

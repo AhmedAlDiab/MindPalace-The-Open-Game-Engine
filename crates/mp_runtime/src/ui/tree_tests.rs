@@ -63,6 +63,40 @@ fn taps_outside_widgets_are_not_consumed() {
 }
 
 #[test]
+fn modal_backdrop_blocks_the_button_behind_it() {
+    let mut tree = UiTree::from_doc(&doc(
+        r#"{"root":{"type":"stack","width":400,"height":400,"children":[
+                {"type":"button","label":"Behind","width":200,"height":100},
+                {"type":"modal","open":true,"children":[
+                    {"type":"button","label":"Inside","width":100,"height":50}
+                ]}
+            ]}}"#,
+    ));
+    tree.update([400.0, 400.0], SafeAreaInsets::ZERO);
+    assert!(tree.has_open_modal());
+    // Layer-0 targets are pruned while the modal is open, so the backdrop can
+    // never resolve to the button behind it.
+    assert_eq!(tree.hit_map().hit([10.0, 10.0]), None);
+    let mut sink = WidgetEventSink::new();
+    assert!(tree.apply_touch(touch(10.0, 10.0, TouchPhase::Down), &mut sink));
+    assert!(tree.apply_touch(touch(10.0, 10.0, TouchPhase::Up), &mut sink));
+    assert!(
+        sink.is_empty(),
+        "backdrop tap must not click the scene button"
+    );
+    // Inside the panel the modal's own child stays reachable and outranks the
+    // container that was pushed before it.
+    let inside = tree.widgets().widget_for_node(3).unwrap();
+    assert!(tree.apply_touch(touch(50.0, 125.0, TouchPhase::Down), &mut sink));
+    assert!(tree.apply_touch(touch(50.0, 125.0, TouchPhase::Up), &mut sink));
+    assert_eq!(sink.len(), 1);
+    assert!(matches!(
+        sink.get(0),
+        Some(WidgetEvent::Click { widget }) if widget == inside
+    ));
+}
+
+#[test]
 fn modal_blocks_the_scene_and_back_closes_it() {
     let mut tree = UiTree::from_doc(&doc(r#"{"root":{"type":"stack","children":[
                 {"type":"button","label":"Play","width":200,"height":100},

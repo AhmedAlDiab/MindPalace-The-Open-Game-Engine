@@ -298,6 +298,9 @@ pub struct GameApp {
     world: MpWorld,
     registry: ComponentRegistry,
     rng: DeterministicRng,
+    /// Construction seed. Kept so a hot-reloaded scene rebuilds its effect
+    /// RNG from the same sequence a clean run would use.
+    seed: u64,
     tick: u64,
     camera: Camera2D,
     names: BTreeMap<StableId, Option<String>>,
@@ -389,6 +392,7 @@ impl GameApp {
             world: MpWorld::new(),
             registry: ComponentRegistry::new(),
             rng: DeterministicRng::new(seed),
+            seed,
             tick: 0,
             names: BTreeMap::new(),
             input: BTreeMap::new(),
@@ -689,12 +693,20 @@ impl GameApp {
     }
 
     fn run_fixed_systems(&mut self, stage: FixedStage) {
-        let count = self
-            .fixed_systems
-            .get(&stage)
-            .map_or(0, |systems| systems.len());
-        for index in 0..count {
-            let system = self.fixed_systems[&stage][index];
+        let mut index = 0usize;
+        loop {
+            // Copy the next pointer out so the immutable borrow of the table
+            // ends before the system runs with `&mut self`. No panicking index:
+            // a system that unregisters its stage simply stops the walk.
+            let next = if let Some(systems) = self.fixed_systems.get(&stage) {
+                systems.get(index).copied()
+            } else {
+                None
+            };
+            let Some(system) = next else {
+                break;
+            };
+            index += 1;
             system(self);
         }
     }
@@ -830,7 +842,7 @@ impl GameApp {
                 self.spawn_scene_entity(*id, def)?;
             }
         }
-        self.fx = fx::FxState::from_scene(&scene, self.tick);
+        self.fx = fx::FxState::from_scene(&scene, self.seed);
         self.scene = scene;
         self.reload_assets()
     }
@@ -1497,6 +1509,61 @@ mod tests {
         assert_eq!(app.tick(), 37);
         let expected = Color::new(0.9, 0.1, 0.2, 1.0).to_linear();
         assert!(app.quads().iter().any(|quad| quad.color_rgba == expected));
+    }
+
+    #[test]
+    fn reload_scene_keeps_the_effect_seed() {
+        // One emitter-only entity: every quad in this scene comes from the
+        // particle pool, so quad equality is RNG-sequence equality.
+        let scene = Scene {
+            version: 1,
+            name: "fx".into(),
+            demo_motion: false,
+            ui: None,
+            tweens: Vec::new(),
+            transitions: Vec::new(),
+            particle_emitters: vec![mp_schema::EmitterDef {
+                entity: 1,
+                lifetime: 1.0,
+                speed: [20.0, 60.0],
+                gravity: [0.0, 0.0],
+                start_size: 8.0,
+                end_size: 0.0,
+                start_color: [1.0, 1.0, 1.0, 1.0],
+                end_color: [1.0, 1.0, 1.0, 0.0],
+                rate: 0.0,
+                burst: 8,
+            }],
+            flipbooks: Vec::new(),
+            canvas: Canvas {
+                width: 400,
+                height: 400,
+                background: [0.0; 4],
+            },
+            root_entities: vec![mp_schema::EntityDef {
+                id: Some(1),
+                name: None,
+                components: Components {
+                    transform: Some(Transform {
+                        x: 100.0,
+                        y: 200.0,
+                        ..Transform::default()
+                    }),
+                    ..Components::default()
+                },
+            }],
+        };
+        let mut clean = GameApp::from_scene(scene.clone(), 42).unwrap();
+        let mut reloaded = GameApp::from_scene(scene.clone(), 42).unwrap();
+        // Reload after ticking: the old bug rebuilt effects with the tick
+        // number as the RNG seed instead of the construction seed.
+        reloaded.run_ticks(17);
+        reloaded.reload_scene(scene).unwrap();
+        clean.run_ticks(1);
+        reloaded.run_ticks(1);
+        let clean_quads = clean.quads();
+        assert!(!clean_quads.is_empty(), "the burst must emit particles");
+        assert_eq!(clean_quads, reloaded.quads());
     }
 
     #[test]
