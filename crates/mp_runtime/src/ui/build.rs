@@ -35,11 +35,11 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             ))
         }
         WidgetDef::Button(button) => {
-            if let Some(widget) = widgets.push(WidgetKind::Button, index) {
-                if let Some(slot) = widgets.slot_mut(widget) {
-                    slot.button.disabled = button.disabled;
-                    slot.label.set(&button.label);
-                }
+            if let Some(widget) = widgets.push(WidgetKind::Button, index)
+                && let Some(slot) = widgets.slot_mut(widget)
+            {
+                slot.button.disabled = button.disabled;
+                slot.label.set(&button.label);
             }
             UINode::new(UIStyle::sized(
                 button.width.unwrap_or(0.0),
@@ -47,11 +47,11 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             ))
         }
         WidgetDef::Toggle(toggle) => {
-            if let Some(widget) = widgets.push(WidgetKind::Toggle, index) {
-                if let Some(slot) = widgets.slot_mut(widget) {
-                    slot.toggle.on = toggle.on;
-                    slot.label.set(&toggle.label);
-                }
+            if let Some(widget) = widgets.push(WidgetKind::Toggle, index)
+                && let Some(slot) = widgets.slot_mut(widget)
+            {
+                slot.toggle.on = toggle.on;
+                slot.label.set(&toggle.label);
             }
             UINode::new(UIStyle::sized(
                 toggle.width.unwrap_or(0.0),
@@ -59,14 +59,14 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             ))
         }
         WidgetDef::Slider(slider) => {
-            if let Some(widget) = widgets.push(WidgetKind::Slider, index) {
-                if let Some(slot) = widgets.slot_mut(widget) {
-                    slot.slider = SliderState {
-                        value: slider.value,
-                        min: slider.min,
-                        max: slider.max,
-                    };
-                }
+            if let Some(widget) = widgets.push(WidgetKind::Slider, index)
+                && let Some(slot) = widgets.slot_mut(widget)
+            {
+                slot.slider = SliderState {
+                    value: slider.value,
+                    min: slider.min,
+                    max: slider.max,
+                };
             }
             UINode::new(UIStyle::sized(
                 slider.width.unwrap_or(0.0),
@@ -74,10 +74,10 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             ))
         }
         WidgetDef::Scroll(scroll) => {
-            if let Some(widget) = widgets.push(WidgetKind::ScrollContainer, index) {
-                if let Some(slot) = widgets.slot_mut(widget) {
-                    slot.scroll.max_offset = scroll.max_offset;
-                }
+            if let Some(widget) = widgets.push(WidgetKind::ScrollContainer, index)
+                && let Some(slot) = widgets.slot_mut(widget)
+            {
+                slot.scroll.max_offset = scroll.max_offset;
             }
             let style = UIStyle::sized(scroll.width.unwrap_or(0.0), scroll.height.unwrap_or(0.0));
             let children = scroll
@@ -88,15 +88,15 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             UINode::with_children(style, children)
         }
         WidgetDef::Image(image) => {
-            if let Some(widget) = widgets.push(WidgetKind::Image, index) {
-                if let Some(slot) = widgets.slot_mut(widget) {
-                    slot.image.sprite.set(&image.sprite);
-                    if let Some(atlas) = &image.atlas {
-                        slot.image.atlas.set(atlas);
-                    }
-                    if let Some(tint) = image.tint {
-                        slot.image.tint = tint;
-                    }
+            if let Some(widget) = widgets.push(WidgetKind::Image, index)
+                && let Some(slot) = widgets.slot_mut(widget)
+            {
+                slot.image.sprite.set(&image.sprite);
+                if let Some(atlas) = &image.atlas {
+                    slot.image.atlas.set(atlas);
+                }
+                if let Some(tint) = image.tint {
+                    slot.image.tint = tint;
                 }
             }
             // Size 0 means "use the frame size", applied when the tree is

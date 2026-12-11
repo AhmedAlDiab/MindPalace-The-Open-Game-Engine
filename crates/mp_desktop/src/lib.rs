@@ -356,10 +356,10 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
     ) {
         match event {
             WindowEvent::CloseRequested => {
-                if let Some(state) = self.state.as_mut() {
-                    if let Some(audio) = state.app.audio_mut() {
-                        let _ = audio.pause();
-                    }
+                if let Some(state) = self.state.as_mut()
+                    && let Some(audio) = state.app.audio_mut()
+                {
+                    let _ = audio.pause();
                 }
                 event_loop.exit();
             }
@@ -376,36 +376,36 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                         if !dismissed {
                             event_loop.exit();
                         }
-                    } else if !event.repeat {
-                        if let Some(state) = self.state.as_mut() {
-                            match event.physical_key {
-                                PhysicalKey::Code(KeyCode::F1) => {
-                                    state.overlays.safe_area = !state.overlays.safe_area;
-                                }
-                                PhysicalKey::Code(KeyCode::F2) => {
-                                    state.overlays.collisions = !state.overlays.collisions;
-                                }
-                                PhysicalKey::Code(KeyCode::F3) => {
-                                    state.overlays.frame_time = !state.overlays.frame_time;
-                                }
-                                PhysicalKey::Code(KeyCode::F4) => {
-                                    state.overlays.ui_rects = !state.overlays.ui_rects;
-                                }
-                                PhysicalKey::Code(KeyCode::Space) => {
-                                    state.paused = !state.paused;
-                                    log::info!(
-                                        "preview {}",
-                                        if state.paused { "paused" } else { "running" }
-                                    );
-                                }
-                                PhysicalKey::Code(KeyCode::Period) => {
-                                    state.paused = true;
-                                    state.step_once = true;
-                                }
-                                _ => {}
+                    } else if !event.repeat
+                        && let Some(state) = self.state.as_mut()
+                    {
+                        match event.physical_key {
+                            PhysicalKey::Code(KeyCode::F1) => {
+                                state.overlays.safe_area = !state.overlays.safe_area;
                             }
-                            state.window.request_redraw();
+                            PhysicalKey::Code(KeyCode::F2) => {
+                                state.overlays.collisions = !state.overlays.collisions;
+                            }
+                            PhysicalKey::Code(KeyCode::F3) => {
+                                state.overlays.frame_time = !state.overlays.frame_time;
+                            }
+                            PhysicalKey::Code(KeyCode::F4) => {
+                                state.overlays.ui_rects = !state.overlays.ui_rects;
+                            }
+                            PhysicalKey::Code(KeyCode::Space) => {
+                                state.paused = !state.paused;
+                                log::info!(
+                                    "preview {}",
+                                    if state.paused { "paused" } else { "running" }
+                                );
+                            }
+                            PhysicalKey::Code(KeyCode::Period) => {
+                                state.paused = true;
+                                state.step_once = true;
+                            }
+                            _ => {}
                         }
+                        state.window.request_redraw();
                     }
                 }
             }
@@ -443,10 +443,10 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                 }
             }
             WindowEvent::Focused(focused) => {
-                if let Some(state) = self.state.as_mut() {
-                    if let Some(event) = state.pointer.focused(focused) {
-                        apply_touch(state, event);
-                    }
+                if let Some(state) = self.state.as_mut()
+                    && let Some(event) = state.pointer.focused(focused)
+                {
+                    apply_touch(state, event);
                 }
             }
             WindowEvent::RedrawRequested => {

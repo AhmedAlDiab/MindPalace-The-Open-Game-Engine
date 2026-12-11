@@ -30,7 +30,7 @@ impl Clip {
         if samples.is_empty() {
             return Err(ClipError::Empty);
         }
-        if samples.len() % CHANNELS != 0 {
+        if !samples.len().is_multiple_of(CHANNELS) {
             return Err(ClipError::NotInterleavedStereo);
         }
         Ok(Self { samples })

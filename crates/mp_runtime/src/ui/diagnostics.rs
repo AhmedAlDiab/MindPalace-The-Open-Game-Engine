@@ -33,6 +33,8 @@ pub struct UiWidgetDiag {
 pub struct UiDiagnostics {
     pub widgets: Vec<UiWidgetDiag>,
     pub warnings: Vec<String>,
+    /// Labelled widgets whose label could not be measured (no font resolved).
+    pub unmeasured_labels: usize,
 }
 
 /// Default number of failing widgets a summary reports.
@@ -51,6 +53,10 @@ pub struct UiSummary {
     pub widget_count: usize,
     /// Widgets that are truncated, overflowed, or out of bounds.
     pub problem_count: usize,
+    /// Labelled widgets with no font to measure them, so `truncated` and
+    /// `overflowed` are `false` for lack of data rather than because the
+    /// label fits. Non-zero means the problem counts are a lower bound.
+    pub unmeasured_labels: usize,
     /// First [`MAX_PROBLEMS`] problems, in layout order.
     pub problems: Vec<UiWidgetDiag>,
     /// First [`MAX_SUMMARY_WARNINGS`] warnings.
@@ -73,6 +79,7 @@ impl UiDiagnostics {
         UiSummary {
             widget_count: self.widgets.len(),
             problem_count,
+            unmeasured_labels: self.unmeasured_labels,
             problems: failing.take(problems).cloned().collect(),
             warnings: self.warnings.iter().take(warnings).cloned().collect(),
         }
@@ -112,6 +119,7 @@ pub fn diagnose_ui(
             .filter(|slot| !slot.label.is_empty())
             .count();
         if labelled > 0 {
+            diag.unmeasured_labels = labelled;
             warn(
                 &mut diag,
                 "text metrics unavailable: no font resolved".to_owned(),

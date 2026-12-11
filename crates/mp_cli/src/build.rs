@@ -454,12 +454,11 @@ fn find_workspace_root(start: &Path) -> Option<PathBuf> {
     let mut dir = Some(start.to_path_buf());
     while let Some(current) = dir {
         let manifest = current.join("Cargo.toml");
-        if manifest.is_file() {
-            if let Ok(text) = std::fs::read_to_string(&manifest) {
-                if text.contains("[workspace]") {
-                    return Some(current);
-                }
-            }
+        if manifest.is_file()
+            && let Ok(text) = std::fs::read_to_string(&manifest)
+            && text.contains("[workspace]")
+        {
+            return Some(current);
         }
         dir = current.parent().map(Path::to_path_buf);
     }
@@ -590,13 +589,13 @@ fn run_gradle(
         .stderr(Stdio::inherit());
     // Gradle needs the SDK location; derive the conventional per-user path when
     // ANDROID_HOME is not already exported (same fallback as scripts/*.ps1).
-    if std::env::var_os("ANDROID_HOME").is_none() && std::env::var_os("ANDROID_SDK_ROOT").is_none()
+    if std::env::var_os("ANDROID_HOME").is_none()
+        && std::env::var_os("ANDROID_SDK_ROOT").is_none()
+        && let Some(local) = std::env::var_os("LOCALAPPDATA")
     {
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            let sdk = PathBuf::from(local).join("Android").join("Sdk");
-            if sdk.is_dir() {
-                command.env("ANDROID_HOME", &sdk);
-            }
+        let sdk = PathBuf::from(local).join("Android").join("Sdk");
+        if sdk.is_dir() {
+            command.env("ANDROID_HOME", &sdk);
         }
     }
     if std::env::var_os("ANDROID_NDK_HOME").is_none()
@@ -882,21 +881,21 @@ fn locate_llvm_readelf() -> Result<PathBuf, CliError> {
                     .join("28.2.13676358")
             })
         });
-    if let Some(ndk) = ndk_dir {
-        if ndk.is_dir() {
-            for host in ["windows-x86_64", "linux-x86_64", "darwin-x86_64"] {
-                let candidate = Path::new(&ndk)
-                    .join("toolchains/llvm/prebuilt")
-                    .join(host)
-                    .join("bin")
-                    .join(if cfg!(windows) {
-                        "llvm-readelf.exe"
-                    } else {
-                        "llvm-readelf"
-                    });
-                if candidate.is_file() {
-                    return Ok(candidate);
-                }
+    if let Some(ndk) = ndk_dir
+        && ndk.is_dir()
+    {
+        for host in ["windows-x86_64", "linux-x86_64", "darwin-x86_64"] {
+            let candidate = Path::new(&ndk)
+                .join("toolchains/llvm/prebuilt")
+                .join(host)
+                .join("bin")
+                .join(if cfg!(windows) {
+                    "llvm-readelf.exe"
+                } else {
+                    "llvm-readelf"
+                });
+            if candidate.is_file() {
+                return Ok(candidate);
             }
         }
     }

@@ -90,6 +90,9 @@ enum Command {
         /// Emit machine-readable JSON on stdout.
         #[arg(long)]
         json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
     },
     /// Validate the main scene of a project (or a scene file).
     Validate {
@@ -195,6 +198,9 @@ enum Command {
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
     },
     /// Compare two canonical state dumps and report the first differences.
     Diff {
@@ -434,7 +440,8 @@ fn main() -> ExitCode {
             name,
             template,
             json,
-        } => cmd_new(&path, name, template.as_deref(), json),
+            verbose,
+        } => cmd_new(&path, name, template.as_deref(), json, verbose),
         Command::Validate {
             json,
             verbose,
@@ -497,7 +504,8 @@ fn main() -> ExitCode {
             quads,
             frames,
             json,
-        } => cmd_bench(quads, frames, json),
+            verbose,
+        } => cmd_bench(quads, frames, json, verbose),
         Command::Doctor {
             json,
             verbose,
@@ -546,6 +554,7 @@ fn cmd_new(
     name: Option<String>,
     template: Option<&str>,
     json_output: bool,
+    verbose: bool,
 ) -> Result<u8, CliError> {
     let project_name = name.unwrap_or_else(|| {
         path.file_name()
@@ -556,7 +565,7 @@ fn cmd_new(
     });
     let report = new_project::scaffold_with_template(path, &project_name, template)?;
     if json_output {
-        print_json(&report.to_json(path));
+        print_json_with(&report.to_json(path), verbose);
     } else {
         println!("created {} (project `{}`)", path.display(), report.project);
         println!("next: mp validate {}", path.display());
@@ -740,16 +749,14 @@ fn cmd_sim(
     let scene = match project::load_scene(&scene_path) {
         Ok(scene) => scene,
         Err(error) => {
-            if json_output {
-                if let Some(report) = &error.report {
-                    print_json(&json!({
-                        "ok": false,
-                        "file": scene_path.display().to_string(),
-                        "errors": report.errors,
-                        "warnings": report.warnings,
-                    }));
-                    return Ok(EXIT_VALIDATION);
-                }
+            if json_output && let Some(report) = &error.report {
+                print_json(&json!({
+                    "ok": false,
+                    "file": scene_path.display().to_string(),
+                    "errors": report.errors,
+                    "warnings": report.warnings,
+                }));
+                return Ok(EXIT_VALIDATION);
             }
             return Err(error);
         }
@@ -793,12 +800,12 @@ fn cmd_sim(
     let elapsed = started.elapsed();
 
     if let Some(dump_path) = dump_state {
-        if let Some(parent) = dump_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent).map_err(|error| {
-                    CliError::asset(format!("could not create {}: {error}", parent.display()))
-                })?;
-            }
+        if let Some(parent) = dump_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                CliError::asset(format!("could not create {}: {error}", parent.display()))
+            })?;
         }
         std::fs::write(dump_path, canonical.as_bytes()).map_err(|error| {
             CliError::asset(format!("could not write {}: {error}", dump_path.display()))
@@ -816,29 +823,29 @@ fn cmd_sim(
 
     // `--expect` is evaluated *before* any success JSON is emitted, so exit 3
     // never reports `"ok": true`.
-    if let Some(expected) = expect {
-        if !expected.eq_ignore_ascii_case(&snapshot.state_hash) {
-            let message = format!(
-                "state_hash {} does not match expected {}",
-                snapshot.state_hash, expected
+    if let Some(expected) = expect
+        && !expected.eq_ignore_ascii_case(&snapshot.state_hash)
+    {
+        let message = format!(
+            "state_hash {} does not match expected {}",
+            snapshot.state_hash, expected
+        );
+        if json_output {
+            print_json_with(
+                &json!({
+                    "ok": false,
+                    "exit_code": EXIT_DIVERGENCE,
+                    "file": scene_path.display().to_string(),
+                    "tick": snapshot.tick,
+                    "expected": expected,
+                    "actual": snapshot.state_hash.clone(),
+                    "state_hash": snapshot.state_hash,
+                    "error": message,
+                }),
+                verbose,
             );
-            if json_output {
-                print_json_with(
-                    &json!({
-                        "ok": false,
-                        "exit_code": EXIT_DIVERGENCE,
-                        "file": scene_path.display().to_string(),
-                        "tick": snapshot.tick,
-                        "expected": expected,
-                        "actual": snapshot.state_hash.clone(),
-                        "state_hash": snapshot.state_hash,
-                        "error": message,
-                    }),
-                    verbose,
-                );
-            }
-            return Err(CliError::divergence(message));
         }
+        return Err(CliError::divergence(message));
     }
 
     // `--expect-state` compares the canonical dump itself and reports only the
@@ -929,6 +936,15 @@ fn cmd_snap(
     verbose: bool,
     json_output: bool,
 ) -> Result<u8, CliError> {
+    // `--scene` also accepts a project directory: resolve its scene first, so a
+    // dispatched game binary is handed a file and never reports "Is a directory".
+    let resolved;
+    let scene_path = if scene_path.is_dir() {
+        resolved = project::resolve_scene(scene_path)?;
+        resolved.as_path()
+    } else {
+        scene_path
+    };
     if let Some((root, package)) = project::compiled_runner(scene_path) {
         let mut args = vec![
             "--scene".to_owned(),
@@ -1179,7 +1195,7 @@ fn cmd_preview(
     Ok(0)
 }
 
-fn cmd_bench(quads: usize, frames: u64, json_output: bool) -> Result<u8, CliError> {
+fn cmd_bench(quads: usize, frames: u64, json_output: bool, verbose: bool) -> Result<u8, CliError> {
     if quads == 0 || frames == 0 {
         return Err(CliError::validation(
             "--quads and --frames must be positive",
@@ -1254,7 +1270,7 @@ fn cmd_bench(quads: usize, frames: u64, json_output: bool) -> Result<u8, CliErro
         if let Some(note) = note {
             report["note"] = json!(note);
         }
-        print_json(&report);
+        print_json_with(&report, verbose);
     } else {
         println!("quads             {quads}");
         println!("frames            {frames}");

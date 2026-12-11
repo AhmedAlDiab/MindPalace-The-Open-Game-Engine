@@ -33,11 +33,11 @@ pub fn write_png(
     }
 
     let path = path.as_ref();
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
     }
 
     let file = File::create(path)
@@ -96,11 +96,11 @@ pub fn scene_schema_value() -> serde_json::Value {
 /// Write the scene schema as pretty JSON, creating parent directories.
 pub fn write_scene_schema(path: impl AsRef<Path>) -> Result<(), String> {
     let path = path.as_ref();
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
     }
     let json = serde_json::to_string_pretty(&scene_schema_value())
         .map_err(|error| format!("schema serialisation failed: {error}"))?;

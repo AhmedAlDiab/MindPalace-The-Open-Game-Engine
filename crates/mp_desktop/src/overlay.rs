@@ -170,22 +170,22 @@ pub fn push_overlay_quads(
         }
     }
 
-    if flags.ui_rects {
-        if let Some(layout) = layout {
-            for rect in layout.rects.iter().take(128) {
-                if rect.width <= 0.0 || rect.height <= 0.0 {
-                    continue;
-                }
-                batch.push(QuadInstance::sdf(
-                    rect.center(),
-                    [rect.width * 0.5, rect.height * 0.5],
-                    0.0,
-                    0.0,
-                    [0.0; 4],
-                    UI_COLOR,
-                    1.0,
-                ));
+    if flags.ui_rects
+        && let Some(layout) = layout
+    {
+        for rect in layout.rects.iter().take(128) {
+            if rect.width <= 0.0 || rect.height <= 0.0 {
+                continue;
             }
+            batch.push(QuadInstance::sdf(
+                rect.center(),
+                [rect.width * 0.5, rect.height * 0.5],
+                0.0,
+                0.0,
+                [0.0; 4],
+                UI_COLOR,
+                1.0,
+            ));
         }
     }
 

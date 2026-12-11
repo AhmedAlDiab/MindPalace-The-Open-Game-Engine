@@ -49,30 +49,31 @@ impl<'a> Emitter<'a> {
 
     fn emit_char(&mut self, out: &mut Vec<QuadInstance>, ch: char) -> f32 {
         let adv = self.advance(ch);
-        if let Some(glyph) = glyph_for(self.meta, ch) {
-            if glyph.w > 0 && glyph.h > 0 {
-                let w = glyph.w as f32 * self.scale;
-                let h = glyph.h as f32 * self.scale;
-                let center = [
-                    self.pen_x + (glyph.offset_x + glyph.w as f32 * 0.5) * self.scale,
-                    self.origin[1]
-                        + self.line_index as f32 * self.line_height
-                        + (glyph.offset_y + glyph.h as f32 * 0.5) * self.scale,
-                ];
-                out.push(QuadInstance::msdf(
-                    center,
-                    [w, h],
-                    0.0,
-                    glyph_uv(self.meta, glyph),
-                    self.color,
-                    self.atlas_id,
-                    self.meta.px_range,
-                    self.z_layer,
-                ));
-                if self.adv_len < self.adv_stack.len() {
-                    self.adv_stack[self.adv_len] = adv;
-                    self.adv_len += 1;
-                }
+        if let Some(glyph) = glyph_for(self.meta, ch)
+            && glyph.w > 0
+            && glyph.h > 0
+        {
+            let w = glyph.w as f32 * self.scale;
+            let h = glyph.h as f32 * self.scale;
+            let center = [
+                self.pen_x + (glyph.offset_x + glyph.w as f32 * 0.5) * self.scale,
+                self.origin[1]
+                    + self.line_index as f32 * self.line_height
+                    + (glyph.offset_y + glyph.h as f32 * 0.5) * self.scale,
+            ];
+            out.push(QuadInstance::msdf(
+                center,
+                [w, h],
+                0.0,
+                glyph_uv(self.meta, glyph),
+                self.color,
+                self.atlas_id,
+                self.meta.px_range,
+                self.z_layer,
+            ));
+            if self.adv_len < self.adv_stack.len() {
+                self.adv_stack[self.adv_len] = adv;
+                self.adv_len += 1;
             }
         }
         self.pen_x += adv;
@@ -158,13 +159,12 @@ impl<'a> Emitter<'a> {
 
     fn emit_word(&mut self, out: &mut Vec<QuadInstance>, word: &str) {
         for ch in word.chars() {
-            if let Some(mw) = self.opts.max_width.filter(|_| self.opts.wrap) {
-                if self.line_width > 0.0
-                    && self.line_width + self.advance(ch) > mw
-                    && !self.advance_line(out)
-                {
-                    return;
-                }
+            if let Some(mw) = self.opts.max_width.filter(|_| self.opts.wrap)
+                && self.line_width > 0.0
+                && self.line_width + self.advance(ch) > mw
+                && !self.advance_line(out)
+            {
+                return;
             }
             self.emit_char(out, ch);
             if self.stopped {

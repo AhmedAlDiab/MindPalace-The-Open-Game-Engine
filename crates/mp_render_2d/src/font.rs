@@ -223,34 +223,36 @@ pub fn layout_text_into(
             .map(|glyph| glyph.advance * scale)
             .unwrap_or_else(|| size_px * 0.25);
 
-        if let Some(max_width) = max_width {
-            if pen_x > start_x && pen_x - start_x + advance > max_width {
-                align_line(out, line_start, pen_x - start_x, align);
-                pen_x = start_x;
-                pen_y += line_height;
-                line_start = out.len();
-            }
+        if let Some(max_width) = max_width
+            && pen_x > start_x
+            && pen_x - start_x + advance > max_width
+        {
+            align_line(out, line_start, pen_x - start_x, align);
+            pen_x = start_x;
+            pen_y += line_height;
+            line_start = out.len();
         }
 
-        if let Some(glyph) = glyph {
-            if glyph.w > 0 && glyph.h > 0 {
-                let width = glyph.w as f32 * scale;
-                let height = glyph.h as f32 * scale;
-                let center = [
-                    pen_x + (glyph.offset_x + glyph.w as f32 * 0.5) * scale,
-                    pen_y + (glyph.offset_y + glyph.h as f32 * 0.5) * scale,
-                ];
-                out.push(QuadInstance::msdf(
-                    center,
-                    [width, height],
-                    0.0,
-                    glyph_uv(meta, glyph),
-                    color,
-                    atlas_id,
-                    meta.px_range,
-                    z_layer,
-                ));
-            }
+        if let Some(glyph) = glyph
+            && glyph.w > 0
+            && glyph.h > 0
+        {
+            let width = glyph.w as f32 * scale;
+            let height = glyph.h as f32 * scale;
+            let center = [
+                pen_x + (glyph.offset_x + glyph.w as f32 * 0.5) * scale,
+                pen_y + (glyph.offset_y + glyph.h as f32 * 0.5) * scale,
+            ];
+            out.push(QuadInstance::msdf(
+                center,
+                [width, height],
+                0.0,
+                glyph_uv(meta, glyph),
+                color,
+                atlas_id,
+                meta.px_range,
+                z_layer,
+            ));
         }
 
         pen_x += advance;
@@ -282,12 +284,13 @@ pub fn measure_text(
         let advance = glyph_for(meta, ch)
             .map(|glyph| glyph.advance * scale)
             .unwrap_or_else(|| size_px * 0.25);
-        if let Some(max_width) = max_width {
-            if pen_x > 0.0 && pen_x + advance > max_width {
-                max_line = max_line.max(pen_x);
-                pen_x = 0.0;
-                lines += 1.0;
-            }
+        if let Some(max_width) = max_width
+            && pen_x > 0.0
+            && pen_x + advance > max_width
+        {
+            max_line = max_line.max(pen_x);
+            pen_x = 0.0;
+            lines += 1.0;
         }
         pen_x += advance;
     }

@@ -1,577 +1,605 @@
-# Changelog
-
-All notable changes to this project are documented in this file.
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-## [Unreleased]
-
-M9: agent-first CLI reports, latency-aware audio with OGG streaming, sub-frame
-input timestamps and tactile haptics, capsule/line primitives, UI images and
-versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
-
-### Hardened (2026-12-11, M9.2)
-
-- **Exact stdout budget admission.** `json_budget::enforce` now inserts each
-  candidate container, pretty prints the whole object and rolls the insert back
-  when the bytes no longer fit, instead of estimating a size at depth zero.
-  `payload_truncated` is emitted only when something was actually withheld, so
-  `"payload_truncated": true` with `"omitted_bytes": 0` can no longer happen.
-  Regression tests cover a 700-object array and 50 long validation errors.
-- **A failed music open keeps the stream ring.** `MusicStream::open_ogg_checked`
-  returns `(OggError, Producer<StereoFrame>)` on failure, so
-  `GameApp::open_music_stream` hands the feed back and a bad track cannot block
-  the next one.
-- **Music pump errors are kept.** `MusicStage::record_error` logs once, marks
-  the stage errored and stops retrying; `GameApp::music_error()` exposes the
-  failure instead of the tick loop discarding it.
-- **Cross-platform asset separators.** `normalize_asset_path` splits both sides
-  on `/` and `\` before collapsing `.` / `..`, so a Windows-authored
-  `..\..\escape.rgba` clamps on a Unix host exactly as it does on Windows.
-- **`--verbose` on every budgeted command.** `mp validate`, `mp sim`, `mp diff`,
-  `mp doctor` and `mp schema digest` accept `--verbose` and lift the 32 KB
-  stdout cap, matching `mp snap`; the `mp_runner` host honours it for `sim`.
-- **`mp diff` never reports success on divergence.** The `--json` envelope
-  reports `"ok": total == 0`, so exit `3` is never mistaken for a pass.
-- **`mp bench` names its profile.** `--json` adds `profile`, and a debug build
-  reports `timing_gate_applies: false` with a note instead of failing the
-  release timing gate with exit `4`.
-- **Fail-loud UI diagnostics.** A labelled screen with no font warns
-  `text metrics unavailable: no font resolved`, and a tree past
-  `MAX_WIDGETS = 64` warns `widget cap (64) exceeded: N widget(s) dropped`;
-  `WidgetSet` counts the drops without allocating.
-- **Docs, Linux setup and index.** Test counts and dates are reconciled,
-  `libasound2-dev` + `pkg-config` are noted for Linux hosts, and the widget
-  cap, `--verbose`, `mp snap --scene` dispatch and release-only `mp bench`
-  gates are documented.
-
-### Verified (2026-12-11, M9.2)
-
-- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
-  -- -D warnings`: clean; `cargo test --workspace`: **396 passed, 0 failed**
-  across 50 binaries; **7/7** `--release` zero-allocation suites at 0 heap
-  bytes.
-- Determinism: `mp sim --ticks 600 --seed 42 --input
-  examples/m2_arcade/test-input.json` prints `1781c3e031c5840f` (174 entities);
-  the fresh-scaffold test still asserts `04f1d8d81584f121`.
-- `cargo ndk -t arm64-v8a check -p mp_android -p mp_audio` green; the Android
-  `cargo tree` has 0 host-only crates for `m2_arcade`, `m4_hybrid_3d` and
-  `mp_player`.
-- `m2_arcade` base release APK **4,484,226 B** (515,774 B under the decimal
-  ceiling);
-  `scripts/verify-16kb.ps1 -Apk <apk>` PASS and
-  `scripts/verify-feature-gating.ps1 -Apk <apk> -Expect none` PASS.
-
-### Hardened (2026-12-10, M9.1)
-
-- **Stdout budget measured on the printed bytes.** `json_budget::enforce`
-  serialises with `to_string_pretty`, so the 32 KB bound holds on the exact
-  bytes `mp` prints; oversized scalar strings are shortened until they fit,
-  and the envelope key is `payload_truncated` so `mp validate` / `mp diff`
-  keep their own `truncated` field.
-- **Blank snaps keep their PNG.** `mp snap` (CLI and the `mp_runner` host)
-  writes `--out` before returning exit `1` on a blank frame, so the frame can
-  be inspected.
-- **`verify-16kb.ps1 -SoOnly`.** It now runs the real `LOAD`-segment check on
-  `-So` and skips only the APK/AAB sections; `-SoOnly` without `-So` exits
-  non-zero.
-- **Automatic music pumping.** `GameApp::step` pumps the stream with a budget
-  sized from `AudioClock::frames_rendered()` (`DEFAULT_PUMP_BUDGET` floor,
-  `MAX_PUMP_BUDGET` ceiling), so a dropped frame never starves playback. The
-  pump is inert when no stream is open, so the locked hashes are unchanged.
-- **Restartable streams.** `AudioHandle::return_stream_feed`,
-  `AudioCommand::StopStream` and `GameApp::stop_music` let one app play several
-  tracks; `MusicStream::into_feed` hands the ring back to the handle.
-- **Storage `list_failed`.** A failed directory listing answers
-  `{"error":"list_failed"}` and decodes to `StorageReply::ListFailed` instead
-  of looking like a corrupted key.
-- **Smaller hot paths.** UI image auto-size and `WidgetSet::widget_for_node` no
-  longer scan per node, `mp_render_2d::LayoutEngine` is re-exported at the
-  crate root, 44.1 kHz packets reserve their resampled size and the
-  `MusicStream` debug field says `free_slots`.
-- **Self-asserting Star Sweeper hash.** `m2_arcade`'s test suite asserts
-  `1781c3e031c5840f` at 600 ticks / seed 42 with `test-input.json`.
-- **Stable allocation gate.** The `mp_runtime` zero-allocation suite counts
-  only the measuring thread, so libtest output can no longer flake the gate.
-
-### Verified (2026-12-10, M9.1)
-
-- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
-  -- -D warnings`: clean; `cargo test --workspace`: **385 passed, 0 failed**
-  across 50 binaries; **7/7** zero-allocation suites report 0 heap bytes.
-- Determinism: `mp sim --ticks 600 --seed 42 --input
-  examples/m2_arcade/test-input.json --expect 1781c3e031c5840f` prints
-  `1781c3e031c5840f` (174 entities); the fresh-scaffold test still asserts
-  `04f1d8d81584f121`.
-- `scripts/verify-16kb.ps1 -SoOnly -So <m2 libm2_arcade.so>` prints `4 LOAD
-  segments, 0 misaligned` and PASS; `-SoOnly` alone exits 1.
-- `m2_arcade` base release: APK **4,482,562 B**, AAB **8,789,470 B**,
-  symbols **3,899,269 B**. `verify-16kb.ps1 -Apk -Aab` PASS (517,438 B under
-  the decimal ceiling, 16 KB `LOAD` + zipalign clean), feature gating
-  `-Expect none` PASS on both, `verify-release-artifacts.ps1` PASS.
-- `verify-android-launch.ps1 -ExpectBridge -TestBack -StorageProbe` PASS on a
-  Galaxy A24 (process alive and resumed, non-blank screenshot, Vulkan adapter
-  Mali-G57 MC2, AAudio stream open, storage probe acknowledged).
-- `cargo ndk -t arm64-v8a check -p mp_android -p mp_audio` green; the Android
-  `cargo tree` has 0 host-only crates for `m2_arcade`, `m4_hybrid_3d` and
-  `mp_player`.
-
-### Added
-
-- **Agent-first CLI reports.** `mp snap --json` is summary-first: the `ui`
-  block reports `widget_count` / `problem_count` plus only the first few
-  problems and warnings unless `--verbose` is passed, and the 32 KB stdout
-  budget (`json_budget`) is bypassed only in verbose mode. New
-  `mp diff <a> <b>` compares two snapshots field by field (`--limit`, `--json`)
-  and exits `3` on divergence, and `mp schema digest` prints a compact,
-  name-sorted component/field digest as text or `--json`.
-- **Reproducible UTC dates.** `mp sim --date YYYY-MM-DD` pins the observed date;
-  headless sims default to `2026-01-01`, while Android and the desktop preview
-  use live UTC. `GameApp::{utc_date, set_utc_date_override, utc_day_index,
-  daily_seed}` and `mp_runtime::calendar` back daily seeds.
-- **Sub-frame input timestamps.** `TouchEvent::timestamp_us` carries the
-  Android `MotionEvent` time (microseconds) and a desktop monotonic clock; a
-  replay script that omits it derives `tick * 1_000_000 / 60`, so existing
-  locked hashes are unchanged.
-- **Tactile haptics.** `HapticPrimitive` (`Tick`, `Click`, `LowTick`, `Thud`,
-  `HeavyImpact`) plus `MessageId::HAPTIC_PRIMITIVE` (`0x000F`, two bytes
-  `[primitive, round(intensity*255)]`). `EngineShim.performHapticPrimitive` uses
-  API 30+ `VibrationEffect.Composition` with a `createOneShot` fallback, and the
-  `VIBRATE` permission ships in the manifest.
-- **Latency-aware audio clock and OGG streaming.** `mp_audio::clock::AudioClock`
-  tracks rendered frames, device latency and a calibration offset so
-  `audible_time_us()` reflects what the player hears. `LinearResampler` streams
-  44.1 kHz sources into the 48 kHz mixer. `VorbisReader`/`decode_ogg` decode
-  with `lewton` on the game thread only, and `MusicStream`/`StreamSink` stream a
-  whole track through a lock-free `rtrb` ring: `MusicStream::pump(budget)`
-  resumes mid-packet from a retained source buffer, so the audio callback's
-  `pull` never allocates. `MusicStage` drives the pump from the 60 Hz tick, and
-  `AudioHandle::play_at_frame` schedules a clip on a future sample frame.
-- **Capsule and line primitives.** `QUAD_SDF_SHAPE_CAPSULE` adds a stadium SDF
-  to the 2D pipeline with `QuadInstance::{capsule, capsule_glow, line}`. The
-  glow halo is composited from `corner_radii.y` and the model matrix carries the
-  pad, so `params.y` stays free; `QuadInstance` remains 160 B.
-- **UI images.** `WidgetDef::Image` (`sprite`, optional `atlas`, `width`,
-  `height`, `tint`) draws one baked atlas frame. A shared `ui::ui_tree_for(app)`
-  resolves the frame and auto-sizes from it for `mp snap`, the desktop preview
-  and the Android player alike; an atlas referenced only by a UI image is now
-  loaded with the scene.
-- **Versioned saves.** `VersionedSave<T>` / `SaveError` stamp a `version` beside
-  the payload and reject a mismatch instead of misreading an old slot;
-  `MemoryStorage::{save_versioned, load_versioned}` wire it to the
-  deterministic store. `Snapshot`/`SnapshotEntity` now read back from JSON (the
-  `$schema` field is advisory), so a dumped state can be loaded and diffed.
-- **Seventh hot-loop suite** `zero_allocation_stream`: warmed `StreamSink::pull`
-  allocates 0 heap bytes while `MusicStream` refills the ring.
-
-### Verified (2026-12-11)
-
-- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
-  -- -D warnings`: clean; `cargo test --workspace`: **382 passed, 0 failed**
-  across 50 binaries; **7/7** zero-allocation suites report 0 heap bytes.
-- Determinism: Star Sweeper `1781c3e031c5840f` (600 ticks, seed 42,
-  `test-input.json`, 174 entities) and the fresh `2d-arcade` scaffold
-  `04f1d8d81584f121` unchanged; `cargo ndk check` green for the base, AdMob,
-  LevelPlay, Billing and Play Games feature sets.
-- Release artifacts (arm64-v8a, `4/4` `LOAD` at `0x4000`,
-  `zipalign -c -P 16 4` PASS, size + DEX/manifest feature gates PASS,
-  apksigner/jarsigner PASS): `m2_arcade` APK **4,396,162 B** and AAB
-  **8,595,520 B**; `m4_hybrid_3d` APK **4,031,850 B**; fresh `--template rust`
-  APK **4,325,190 B** — all under the 5,000,000 B ceiling.
-- Android runtime: launch gate PASS on a Galaxy A24 (process alive, resumed,
-  non-blank screenshot, Vulkan adapter, AAudio stream opened, no fatal logcat).
-- `tests/fixtures/tone.ogg` is absent from both the APK and the AAB.
-- `mp bench` (release, 2,000 quads × 600 frames): 0.2918 ms average batch
-  build, 0.7599 ms p95 frame.
-
----
-
-M6: UMP consent, Play Games snapshot saves, desktop preview overlays and
-template/feature parity (on top of M5 scaffolding, storage and UI layout).
-
-### Added
-
-- **`mp new` scaffolds a buildable Android app.** A fresh project now contains
-  `mp_host.json` and a complete `android/` Gradle shell (settings, app build
-  script, manifest, theme, ProGuard rules, backup rules, Gradle wrapper and
-  Java bridge), so `mp build android --release` works without hand-written
-  build files.
-- **Data-only player host** (`crates/mp_player`): projects without a
-  `Cargo.toml` build through this `cdylib`, which reads `mp_host.json`
-  (`{"scene": ..., "seed": ...}`), loads the packaged scene and renders it.
-  The same crate provides a headless binary for CI.
-- **`--template rust`**: a standalone Cargo project (`cdylib` + host binary)
-  with the engine as absolute path dependencies, an empty `[workspace]` and the
-  16 KB `.cargo/config.toml`, so custom Rust systems build in place.
-- **Back press**: `MessageId::BACK_PRESS (0x0006)` from
-  `MainActivity.onBackPressed()`; the player answers with
-  `EXIT_TO_HOME (0x0008)` → `Activity.moveTaskToBack(true)`.
-- **Encrypted storage** (`StorageCrypto.java` + `mp_platform::storage`):
-  AES-256-GCM with an `AndroidKeyStore` key (256-bit, `GCMParameterSpec(128,
-  iv)`, `setRandomizedEncryptionRequired(true)`), one `AtomicFile` per value in
-  `files/secure/`, no `androidx.security:security-crypto`. Commands
-  `0x0009–0x000C` and the `STORAGE_EVENT (0x0007)` reply carry UTF-8 JSON with
-  hex values; a `corrupted` reply marks the key and a later `save`/`delete`
-  clears the mark. Keys are validated (1–64 bytes of `[A-Za-z0-9._-]`).
-- **`crates/mp_ui`**: GPU-free `taffy` layout with a reusable `LayoutEngine`
-  that caches its solution, plus `mp_runtime::UiTree`. `mp_render_2d::ui`
-  re-exports the same API, so existing render code is unchanged.
-- **UMP consent** (`0x0014..=0x0017`): `AdService::{request_consent,
-  consent_status, show_privacy_options}` with `PlatformEvent::ConsentEvent`.
-  The base build installs a no-op `ConsentBridge`; Google UMP is compiled in
-  only with an ad provider.
-- **Play Games snapshots** (`0x0038..=0x003A`, results on `0x003F`):
-  `GameServices::{snapshot_open, snapshot_read, snapshot_commit}` with
-  `SnapshotConflictPolicy` (most-recently-modified / longest-played /
-  latest-value), on the real GPGS v2 `SnapshotsClient` API.
-- **Desktop preview overlays**: `--overlays safe-area,collisions,fps,ui` with
-  `F1`–`F4` toggles, `Space` pause and `Period` single-step.
-- **Template parity**: `mp_player` forwards `monetization-admob`,
-  `monetization-levelplay`, `billing-googleplay` and `play-games`; fresh
-  projects now declare every manifest placeholder the feature manifests need.
-- **Sixth hot-loop suite** `zero_allocation_ui`: 1,000 warmed
-  `UiTree::update` layouts allocate 0 heap bytes.
-
-### Verified (2026-12-09)
-
-- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
-  -- -D warnings`: clean; `cargo test --workspace`: **229 passed, 0 failed**.
-- Release APKs (arm64-v8a, `4/4` `LOAD` at `0x4000`, `zipalign -c -P 16 4`
-  PASS, size + feature gates PASS): `m2_arcade` base **4,171,878 B**,
-  `m2_arcade` play-games **4,309,359 B**, `m2_arcade` admob **6,191,073 B**,
-  `m4_hybrid_3d` base **3,841,110 B**; fresh `mp new` (2d-arcade) base
-  **4,250,106 B** / play-games **4,387,587 B**, fresh `mp new --template rust`
-  base **4,248,958 B** / play-games **4,386,431 B**.
-- Determinism: Star Sweeper `1781c3e031c5840f` and fresh-scaffold
-  `04f1d8d81584f121` unchanged.
-- 6 zero-allocation suites PASS (`mp_audio`, `mp_render_2d`, `mp_render_3d`,
-  `mp_runtime`, `mp_runtime/zero_allocation_ui`, `m2_arcade`).
-- The on-device launch gate (`verify-android-launch.ps1`) was not run: no ADB
-  device was attached at verification time (`adb devices` empty).
-
-### Changed
-
-- `MessageId` core range now covers `0x0006–0x000C` (back press, storage
-  event, exit-to-home, storage commands).
-- `StorageService` gained `read`/`save`/`delete`/`list` (default no-ops), so
-  existing backends keep compiling.
-- Both example Android shells (`m2_arcade`, `m4_hybrid_3d`) gained
-  `EngineShim`/`EventIds`/`StorageCrypto`, back-press handling and storage
-  backup rules; `m4_hybrid_3d` now exports `android_on_create`.
-- Internal workflow docs moved to a line-free internal code index and a
-  review-cursor file; the engine agent rules now state the navigation,
-  review-file and git rules. None of these are mirrored to the public repo.
-
-### Fixed
-
-- **Encrypted storage round-trip on device** (`StorageCrypto.java` in both
-  examples and the `mp new` template): `write()` passed a caller-generated IV
-  to `Cipher.init(ENCRYPT)`, which KeyMint/Keystore2 rejects for keys created
-  with `setRandomizedEncryptionRequired(true)` ("Caller-provided IV not
-  permitted"). The write failed, the `corrupted` reply was swallowed silently
-  on both sides, and the launch gate's storage probe never fired. The cipher
-  now generates the IV and `cipher.getIV()` is persisted (decryption still
-  passes the stored IV). Storage errors are now logged with the throwable in
-  `EngineShim`, and the example/player hosts log every probe reply outcome.
-- **Template ProGuard kept the JNI entry point away**: the template rule
-  `-keepclassmembers class *MainActivity` did not match the scaffolded
-  fully-qualified `MainActivity`, so R8 removed `getEngineShim()` and the
-  bridge failed to install (`MethodNotFound`) in fresh `mp new` projects.
-  The template now uses `-keep class **.MainActivity { *; }` (like the
-  examples), and `StorageCrypto` is kept whole in all shells.
-- **On-device verification is no longer skipped when no phone is plugged
-  in**: `verify-android-launch.ps1` wakes the device and, when `adb devices`
-  is empty, boots the first AVD (`emulator -list-avds`); `AGENTS.md` requires
-  the same resolution instead of skipping on-device gates. Verified
-  2026-12-10 on a USB Galaxy A24: `m2_arcade`, `m4_hybrid_3d` and a fresh
-  `mp new` probe all `RESULT: PASS` including `storage probe ok`, back-press
-  survival and the `4/4` `0x4000` + `< 5,000,000 B` gates.
-
-### Added (M7)
-
-Visual polish, styled UI, auto-wired effects, production audio and agent
-token-efficiency foundations (engine only; no example game).
-
-- **Single-import prelude** (`mp_runtime::prelude`): one
-  `use mp_runtime::prelude::*;` for math, ECS, runtime, UI, audio, storage
-  and platform types; `--template rust` scaffolds use it from the start.
-- **SDF visual extensions**: ring and circular-arc shapes plus same-pass
-  soft drop shadows (`QuadInstance::ring/arc/sdf_shadowed`) inside the
-  existing 160-byte instance layout — legacy quads are pixel-identical.
-  `ShapeSdf` gained omit-when-default `shadow_feather`/`shadow_offset`/
-  `shadow_strength` fields.
-- **MSDF text layout** (`layout_text_opts_into`): word wrap with a
-  character-break fallback for over-long words, `...` ellipsis truncation
-  and shrink-to-fit auto-sizing, returning compact metrics.
-- **Styled UI renderer**: `UiTheme` (dark/light + sparse JSON overrides)
-  with zero-allocation Base/Scroll/Overlay emission for buttons, toggles,
-  sliders, scroll containers and text; stacked modals (depth 6), a
-  non-blocking toast queue, and a tutorial spotlight cutout. Identical
-  rendering on Android, desktop preview and headless `mp snap`.
-- **Text-first UI diagnostics**: `mp snap --json` (CLI and compiled-game
-  runner) reports per-widget rects with `truncated` / `overflowed` /
-  `out_of_bounds` flags and warnings when the scene declares a `ui` tree.
-- **Auto-wired effects**: scene `tweens`, `particle_emitters`,
-  `transitions` and new `flipbooks` definitions are stepped in the 60 Hz
-  tick and emitted from `GameApp::quads_into` (empty = inert, hashes
-  unchanged).
-- **Audio buses, pitch and WAV**: `AudioBus::{Sfx, Music}` with ramped
-  gain/mute (stored gain survives muting; `PlayMusic` routes to Music),
-  per-voice pitch variation, and a dependency-free PCM16/float32 WAV
-  decoder (`ClipBank::add_wav`).
-
-### Verified (2026-12-10, M7)
-
-- `cargo fmt --all -- --check`, clippy `-D warnings` and
-  `cargo test --workspace` (**267 passed, 0 failed**) clean.
-- 6/6 release zero-allocation suites at 0 heap bytes; determinism hashes
-  `1781c3e031c5840f` (m2_arcade) and `04f1d8d81584f121` (fresh 2d-arcade
-  and m7rust templates) unchanged; Android `cargo tree` clean on
-  `m2_arcade` and `mp_player`.
-- Base release APKs (arm64-v8a, `< 5,000,000 B`, `4/4` `0x4000` +
-  zipalign PASS, feature-gating `-Expect none` PASS): `m2_arcade`
-  **4,363,318 B**, `m4_hybrid_3d` **4,010,534 B**, fresh data template
-  **4,293,602 B**, fresh rust template **4,292,943 B**.
-- On-device gates on the auto-booted AVD (`-NoInput -TestBack
-  -StorageProbe`): all four APKs `RESULT: PASS` including
-  `PASS: storage probe ok`. The USB phone's panel captured black for
-  every app (including Settings) during this session, and the headless
-  AVD never grants window focus, so the focus-gated swipe assert was
-  skipped via `-NoInput`; a pre-M7 bisect build (`a92408a`) reproduced
-  the identical frozen-frame behaviour, confirming it is pre-existing
-  environment behaviour, not an M7 regression.
-
-### Added (M8)
-
-Google Play shipping parity and token-lean external-user onboarding
-(engine foundations only; no example game).
-
-### Added
-
-- **Banner ads** (AdMob adaptive + LevelPlay, feature-gated): load/show/
-  hide/destroy on wire IDs `0x0018–0x001C`; `BANNER_EVENT` reports the
-  rendered banner height in physical pixels for HUD clearance. Base
-  builds contain no banner code.
-- **Typed service decoders** (`mp_platform::replies`): `decode_ad_reply`,
-  `decode_banner_reply`, `decode_consent_reply`, `decode_billing_reply`,
-  `decode_auth_reply`, `decode_gpgs_op_reply` — golden-payload tested,
-  re-exported in `mp_runtime::prelude`. `EngineShim::flush_storage()`
-  documents the Pause auto-save path.
-- **Store metadata & adaptive icons**: `[android]` gained `app_name`,
-  `orientation` (`Option`, falls back to `[game]`), `icon_foreground`,
-  `icon_background` (`#RRGGBB` or PNG) with validation; `mp build android`
-  syncs adaptive-icon resources (cleaning up the opposite background
-  flavour) and pre-seeded defaults keep standalone `gradlew` builds working.
-- **Play Console artifacts**: release builds emit
-  `native-debug-symbols.zip` (`SYMBOL_TABLE`); `mp build android --json`
-  reports `apk_path`/`aab_path`/`symbols_path` (+bytes) and version fields.
-- **Quiet bounded CLI**: build failures return `{ok:false, log_path,
-  error_excerpt}` (≤20 lines) with nothing forwarded on success;
-  `mp validate --json` errors carry self-explaining `hint`s (valid fields
-  and enum values) and cap at 50 errors.
-- **Release audit gates**: `verify-16kb.ps1 -Aab` (extracted `.so` readelf
-  + protobuf manifest presence), `verify-feature-gating.ps1 -Aab`
-  (`base/dex` + protobuf manifest), new `verify-release-artifacts.ps1`
-  (aapt2 `targetSdkVersion 36` + orientation, apksigner, jarsigner,
-  symbols zip at the real AGP path).
-- **Onboarding**: token-lean `mp new` pack (≤40-line root `AGENTS.md` +
-  `.agents/skills/mindpalace/` routing SKILL + 5 references), standalone
-  engine resolution (`--engine-path` → `MINDPALACE_HOME` → compiled-in →
-  recorded; `mp doctor --record-engine-path`), and `docs/GAME_DEV_GUIDE.md`.
-
-### Changed (measured)
-
-- **ProGuard size recovery**: apportioned by rebuild — `42d97ba` APK
-  4,337,538 B (DEX 632,200) → `5b6dd4e` 4,338,562 B (DEX 633,380; the
-  storage-fix keeps cost ~1.2 KB, not ~166 KB) → M7 `9911637` 4,363,318 B
-  (DEX flat, native growth). Member-specific keeps now recover DEX
-  633,380 → 633,168 B with bridge + storage probe verified on AVD.
-
-### Verified (2026-12-10, M8)
-
-- fmt/clippy/workspace tests clean (**283 passed**); 6/6 `--release`
-  zero-allocation suites at 0 heap bytes; determinism hashes
-  `1781c3e031c5840f` (m2), `04f1d8d81584f121` (fresh 2d-arcade scaffold
-  and m8ext ×2) unchanged; Android `cargo tree` clean.
-- Base release artifacts (arm64): `m2_arcade` APK **4,366,302 B**;
-  `m8ext` APK **4,295,706 B**, AAB **8,465,215 B**, symbols
-  **3,760,236 B** — `verify-16kb` (APK + `-Aab`), feature-gating
-  `-Expect none` (APK+AAB) and `-Expect admob` (APK+AAB), and
-  `verify-release-artifacts` all PASS. Feature builds admob/levelplay/
-  play-games verified with their gating expectations.
-- Launch gates on the auto-booted AVD (`-NoInput -TestBack
-  -StorageProbe`): `m2_arcade` and `m8ext` `RESULT: PASS` including
-  `PASS: storage probe ok` (the USB phone was unplugged this session;
-  it passed `RESULT: PASS` once unlocked after M7, the earlier black
-  capture being the lock screen).
-
-### Hardened (2026-12-10, M8.5)
-
-- **Packaging gate fails closed**: `mp build android` parses the `Align` column
-  of every ELF `LOAD` segment (never substring matches), checks every `.so`
-  under each `jniLibs/<abi>/`, and requires `zipalign` on release APKs. A
-  missing tool or unparsable segment fails with exit 4 and names the paths it
-  searched. The same checks apply to `verify-16kb.ps1`, including the AAB path.
-- **CLI contracts**: `--help`/`--version` exit 0, argument errors exit 1, and
-  `--expect` divergence is reported before any success JSON (exit 3) with
-  `expected`/`actual`/`state_hash`. `mp sim --timings` is the only way to get
-  `elapsed_ms`; default `--json` output is byte-identical between runs.
-- **Storage bridge**: `list` decodes the `<base64>.bin` stems back to the
-  original keys, missing/malformed payloads reply `{"error":"bad_payload"}`,
-  invalid keys reply instead of disappearing, and the storage executor is shut
-  down in `onDestroy` with `RejectedExecutionException` handled.
-- **Audio/JNI teardown**: AAudio waits for the stream to leave `STOPPING`
-  before `AAudioStream_close`; critical events (Back, audio-focus loss) are
-  latched even when the ring buffer is full and drained by `poll_event`.
-- **Determinism hardening**: `next_range` spans are computed in `i64` (full
-  `i32` ranges no longer overflow); `FixedClock::time_seconds` derives from the
-  tick instead of accumulating rounding drift; NaN/infinity in registered
-  components stay distinct from `null` in the canonical snapshot hash;
-  duplicate component registrations warn; replay scripts carry `pointer_id`;
-  UI emission no longer expects on a slot it already matched.
-- **Scaffold icons**: `mp new` now seeds the default adaptive launcher icons
-  (`mipmap-*`, foreground PNG, background colour) so a generated Android shell
-  links with aapt2 out of the box.
-- `sync-public.ps1` mirrors `verify-feature-gating.ps1` and
-  `verify-release-artifacts.ps1` into the public mirror.
-
-### Hardened (2026-12-10, M8.6)
-
-- **Certification scripts fail closed.** `verify-release-artifacts.ps1` now
-  requires at least one of `-Apk`/`-Aab`, asserts every badging field
-  (package, versionCode/versionName, targetSdkVersion 36, `arm64-v8a` native
-  code), prints `SKIPPED:` for omitted checks and turns them into failures
-  under `-Strict`, and finds `jarsigner` via `JAVA_HOME`, `PATH`, the `java.exe`
-  directory or the usual JDK/Android Studio roots. `verify-16kb.ps1` no longer
-  defaults to `m0_surface`: `-Apk`/`-Aab`/`-So` audit any project, the APK's
-  `lib/arm64-v8a/*.so` are extracted and aligned-checked straight from the
-  archive, and a missing APK or `zipalign` is a failure. `-SoOnly` and
-  `-SkipSizeGate` cover single-library and feature builds.
-  `verify-feature-gating.ps1` fails closed on empty DEX/manifest buffers and
-  scans whole buffers with `Encoding.GetEncoding(28591)`/UTF-16 string search
-  instead of per-byte loops (multi-MB DEX in ~270 ms).
-- **Skill pack can no longer rot.** `mp_runtime::prelude` re-exports `ClipBank`
-  and `std::sync::Arc`, and `crates/mp_runtime/tests/prelude_skill_pack.rs`
-  compiles the `rust-api.md` `MyGame` skeleton with only
-  `use mp_runtime::prelude::*;`.
-- **Self-asserting scaffold baseline.** A new `mp_cli` test builds the starter
-  scene, steps 600 ticks at seed 42 and asserts `04f1d8d81584f121`, so a scene
-  or system-registration edit fails `cargo test` instead of silently
-  invalidating the documented hash.
-- **Cross-platform engine root.** `recorded_root_path()` resolves
-  `%LOCALAPPDATA%\MindPalace`, `~/Library/Application Support/MindPalace` and
-  `$XDG_CONFIG_HOME/mindpalace` (falling back to `~/.config/mindpalace`), with
-  unit tests for every branch.
-- **Ad adapters are thread-safe and speak one vocabulary.** LevelPlay caches
-  are `ConcurrentHashMap`, AdMob's ad fields are `volatile`, and
-  `EngineShim.onDestroy()` destroys the banner through the bridge instead of
-  leaking the view. Both providers emit `loaded`, `load_error`, `shown`,
-  `show_error`, `hidden`, `destroyed` and `clicked` (LevelPlay's
-  `onAdDisplayFailed` is now `show_error`, AdMob's `onAdOpened` is `shown`), and
-  rewarded callbacks carry explicit `reward_type` + numeric `amount`.
-  `decode_ad_reply` reads those fields directly and still parses the legacy
-  `detail` string.
-- **`openUrl` cannot crash the UI thread.** `ActivityNotFoundException` and
-  `SecurityException` are caught and logged in all three Java shells.
-- **`bad_payload` is attributed.** The storage reply carries `key` when the
-  rejected command named one and decodes to
-  `StorageReply::BadPayload { key: Option<String> }`.
-- **Docs and skill pack reconciled**: the `ui.widgets[].widget` index is
-  documented as positional layout order (not a stable id), `ARCHITECTURE.md`
-  states that `mp_ui` owns layout and `mp_render_2d` only re-exports it, and
-  `MpWorld::ids()` ordering is distinguished from raw `hecs` archetype
-  iteration. `CLI_REFERENCE.md` gains `--timings`, `mp new --json`,
-  `sensor` orientation and `aab_path`/`symbols_bytes`; `ANDROID_AND_MONETIZATION.md`
-  now has one dated artifact table, the full `MessageId` table and the
-  `bad_payload` storage shape.
-
-### Verified (2026-12-10, M8.6)
-
-- fmt/clippy clean; `cargo test --workspace` **304 passed, 0 failed** (48
-  binaries); 6/6 `--release` zero-allocation suites at 0 heap bytes; locked
-  determinism hashes `1781c3e031c5840f` (m2_arcade + `test-input.json`) and
-  `04f1d8d81584f121` (fresh `2d-arcade`) unchanged.
-- Gate negative tests: `verify-release-artifacts.ps1` with no arguments exits
-  1; `verify-feature-gating.ps1 -Apk <aab>` exits 1 on the empty-DEX
-  fail-closed path; `verify-16kb.ps1 -Apk <apk> -Aab <aab>` passes on a fresh
-  `mp new --template rust` project without `-Example`; APK and AAB
-  `-Expect none` scans plus the full artifact audit all PASS.
-- Base release APKs (arm64-v8a, 16 KB + zipalign PASS): `m2_arcade`
-  **4,385,246 B**, `m4_hybrid_3d` **4,014,018 B**, fresh
-  `mp new --template rust` **4,298,110 B**.
-- On-device launch gate on the attached phone (`-ExpectBridge -TestBack
-  -StorageProbe`): `RESULT: PASS`, including `storage probe ok`, `back press
-  reached the engine` and `JNI bridge installed`.
-
-### Verified (2026-12-10, M8.5)
-
-- fmt/clippy clean; `cargo test --workspace` **299 passed, 0 failed**; 6/6
-  `--release` zero-allocation suites at 0 heap bytes; locked determinism hashes
-  `1781c3e031c5840f` and `04f1d8d81584f121` unchanged; Android `cargo tree`
-  has no host-only crates for `m2_arcade`, `m4_hybrid_3d` or `mp_player`.
-- Base release APKs (arm64-v8a, 16 KB + zipalign PASS): `m2_arcade`
-  **4,385,118 B**, `m4_hybrid_3d` **4,013,762 B**, fresh
-  `mp new --template rust` **4,297,981 B**; feature-gating `-Expect none`
-  PASS (no SDK classes in the base APK).
-- On-device launch gate on the attached phone (`-TestBack -StorageProbe`):
-  `RESULT: PASS`, including `storage probe ok` and `back press reached the
-  engine`.
-
-## [0.1.0] - 2026-12-08
-
-Initial public release. MindPalace M0–M4 engine, reference examples and
-public documentation.
-
-### Added
-
-- **M0 — Android surface lifecycle proof** (`examples/m0_surface`,
-  `com.mindpalace.m0`): `GameActivity` host with a `wgpu` surface that is
-  destroyed and recreated on every lock/unlock while the device/queue survive;
-  16 KB-aligned arm64 APK ~3.9 MB.
-- **M1 — headless CLI & schema** (`mp new`, `mp validate`, `mp sim`, `mp snap`,
-  `mp preview`, `mp doctor`), strict `deny_unknown_fields` scene JSON with a
-  versioned JSON schema, deterministic `state_hash` replay with `--expect`,
-  desktop `winit` preview with live scene/shader hot reload, host asset bakers
-  (`mp bake font|atlas`), and the static compiled-game runner
-  (`mp_runner`) with the `0..4` exit-code contract.
-- **M2 — 2D renderer, audio, UI & Star Sweeper** (`examples/m2_arcade`,
-  `com.mindpalace.m2`): 4-mode instanced quad pipeline (sprite / SDF / 9-slice /
-  MSDF text), texture atlases, MSDF fonts, `taffy` safe-area layout, 32-voice
-  lock-free zero-allocation audio mixer (AAudio / `cpal` / null), pooled-entity
-  gameplay systems, canonical Gradle asset sync, and the playable portrait
-  auto-fire **Star Sweeper** (arm64 APK 4,253,590 B; determinism hash
-  `1781c3e031c5840f` at 600 ticks / seed 42).
-- **M3 — event-driven JNI bridge & feature-gated monetization** (`mp_android`):
-  pure-Java `EngineShim` single JNI endpoint with `RegisterNatives` into a
-  lock-free `ArrayQueue<PlatformEvent, 256>` and the locked `MessageId` wire
-  table (`0x0001–0x003F`); compile-out feature flags for AdMob `25.5.0`, Unity
-  LevelPlay `9.6.0`, Play Billing `9.1.0` and Play Games v2 `22.1.0` (admob XOR
-  levelplay enforced); DEX + manifest feature-gating scanner; AudioFocus-aware
-  notification-shade pause/resume; `mp build android` with `--release --apk
-  --aab --json`, 16 KB + `< 5,000,000 B` base size gate, and `--no-daemon`
-  Gradle invocation.
-- **M4 — opt-in GLES3 3D pipeline** (`crates/mp_render_3d`,
-  `examples/m4_hybrid_3d`, `com.mindpalace.m4`): camera/`Mat4` math, lit
-  procedural-cube mesh with back-face culling, `Depth24Plus` depth-tested
-  pipeline, zero-alloc 128 B/96 B uniforms, the additive `RenderPipeline`
-  composition seam in `mp_render` (`render_frame_with_pipelines` — one
-  `wgpu::CommandEncoder`, 3D clears + draws, 2D HUD overlays with
-  `LoadOp::Load`), and the hybrid example (arm64 APK 3,973,382 B) with a
-  headless `--snapshot` PNG mode.
-- **Verification harness**: `scripts/verify-16kb.ps1`,
-  `scripts/verify-android-launch.ps1` (incl. `-NoInput`),
-  `scripts/verify-feature-gating.ps1`, `scripts/stress-lock-unlock.ps1`, plus
-  5 `#[global_allocator]` zero-allocation integration suites.
-
-### Verified (2026-12-08)
-
-- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`: clean.
-- `cargo test --workspace`: **139 passed, 0 failed**; **5/5** zero-alloc suites with 0 allocations.
-- 16 KB: `4/4` `LOAD` segments at `0x4000` for both ABIs of every example;
-  `zipalign -c -P 16 4` PASS; base arm64 APKs strictly `< 5,000,000 B`.
-- Android runtime: launch gate PASS (process alive, resumed, non-blank
-  screenshot, no fatal logcat) and 50/50 lock/unlock stress PASS with constant PID.
-- Determinism: Star Sweeper `1781c3e031c5840f` and fresh-scaffold
-  `04f1d8d81584f121` unchanged.
-
-[0.1.0]: https://github.com/mindpalace/mindpalace/releases/tag/v0.1.0
+# Changelog
+
+All notable changes to this project are documented in this file.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+M9: agent-first CLI reports, latency-aware audio with OGG streaming, sub-frame
+input timestamps and tactile haptics, capsule/line primitives, UI images and
+versioned saves (on top of M8 ads/billing and M6 consent/snapshots).
+
+### Fixed (2026-12-11, M9.3)
+
+- **`mp snap` dispatches scene files.** `compiled_runner` now walks up from a
+  scene file to the nearest `Cargo.toml`, so
+  `mp snap --scene examples/m2_arcade/scenes/game.scene.json --tick 600`
+  runs Star Sweeper (174 entities, `f55156021c8928ca`) instead of rendering
+  the 30 static entities. A directory argument resolves its project scene
+  first, so `--scene examples/m2_arcade` works too.
+- **Clippy clean at the declared MSRV.** `rust-version` is `1.96`, matching
+  edition-2024 let chains and the verified toolchain; the resulting
+  `collapsible_if` / `manual_slice_fill` / `manual_is_multiple_of` lints are
+  fixed workspace-wide (`WidgetSet::clear` uses `fill(None)`).
+- **`unmeasured_labels` on the UI summary.** `mp snap --json` now reports how
+  many labelled widgets had no font to measure, so a non-zero value marks
+  `problem_count` as a lower bound.
+- **`--verbose` on `mp new` and `mp bench`.** Every budgeted command now
+  accepts the flag.
+
+### Hardened (2026-12-11, M9.2)
+
+- **Exact stdout budget admission.** `json_budget::enforce` now inserts each
+  candidate container, pretty prints the whole object and rolls the insert back
+  when the bytes no longer fit, instead of estimating a size at depth zero.
+  `payload_truncated` is emitted only when something was actually withheld, so
+  `"payload_truncated": true` with `"omitted_bytes": 0` can no longer happen.
+  Regression tests cover a 700-object array and 50 long validation errors.
+- **A failed music open keeps the stream ring.** `MusicStream::open_ogg_checked`
+  returns `(OggError, Producer<StereoFrame>)` on failure, so
+  `GameApp::open_music_stream` hands the feed back and a bad track cannot block
+  the next one.
+- **Music pump errors are kept.** `MusicStage::record_error` logs once, marks
+  the stage errored and stops retrying; `GameApp::music_error()` exposes the
+  failure instead of the tick loop discarding it.
+- **Cross-platform asset separators.** `normalize_asset_path` splits both sides
+  on `/` and `\` before collapsing `.` / `..`, so a Windows-authored
+  `..\..\escape.rgba` clamps on a Unix host exactly as it does on Windows.
+- **`--verbose` on every budgeted command.** `mp validate`, `mp sim`, `mp diff`,
+  `mp doctor` and `mp schema digest` accept `--verbose` and lift the 32 KB
+  stdout cap, matching `mp snap`; the `mp_runner` host honours it for `sim`.
+- **`mp diff` never reports success on divergence.** The `--json` envelope
+  reports `"ok": total == 0`, so exit `3` is never mistaken for a pass.
+- **`mp bench` names its profile.** `--json` adds `profile`, and a debug build
+  reports `timing_gate_applies: false` with a note instead of failing the
+  release timing gate with exit `4`.
+- **Fail-loud UI diagnostics.** A labelled screen with no font warns
+  `text metrics unavailable: no font resolved`, and a tree past
+  `MAX_WIDGETS = 64` warns `widget cap (64) exceeded: N widget(s) dropped`;
+  `WidgetSet` counts the drops without allocating.
+- **Docs, Linux setup and index.** Test counts and dates are reconciled,
+  `libasound2-dev` + `pkg-config` are noted for Linux hosts, and the widget
+  cap, `--verbose`, `mp snap --scene` dispatch and release-only `mp bench`
+  gates are documented.
+
+### Verified (2026-12-11, M9.3)
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
+  -- -D warnings`: clean; `cargo test --workspace`: **400 passed, 0 failed**;
+  **7/7** `--release` zero-allocation suites at 0 heap bytes.
+- `mp snap --scene examples/m2_arcade/scenes/game.scene.json --tick 600 --seed
+  42 --json` reports 174 entities and `state_hash f55156021c8928ca` (the same
+  count as `mp sim` with `--input`); the directory form reports the same.
+- `mp bench --quads 16 --frames 2 --json --verbose` exits `0`.
+
+### Verified (2026-12-11, M9.2)
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
+  -- -D warnings`: clean; `cargo test --workspace`: **396 passed, 0 failed**
+  across 50 binaries; **7/7** `--release` zero-allocation suites at 0 heap
+  bytes.
+- Determinism: `mp sim --ticks 600 --seed 42 --input
+  examples/m2_arcade/test-input.json` prints `1781c3e031c5840f` (174 entities);
+  the fresh-scaffold test still asserts `04f1d8d81584f121`.
+- `cargo ndk -t arm64-v8a check -p mp_android -p mp_audio` green; the Android
+  `cargo tree` has 0 host-only crates for `m2_arcade`, `m4_hybrid_3d` and
+  `mp_player`.
+- `m2_arcade` base release APK **4,484,226 B** (515,774 B under the decimal
+  ceiling);
+  `scripts/verify-16kb.ps1 -Apk <apk>` PASS and
+  `scripts/verify-feature-gating.ps1 -Apk <apk> -Expect none` PASS.
+
+### Hardened (2026-12-10, M9.1)
+
+- **Stdout budget measured on the printed bytes.** `json_budget::enforce`
+  serialises with `to_string_pretty`, so the 32 KB bound holds on the exact
+  bytes `mp` prints; oversized scalar strings are shortened until they fit,
+  and the envelope key is `payload_truncated` so `mp validate` / `mp diff`
+  keep their own `truncated` field.
+- **Blank snaps keep their PNG.** `mp snap` (CLI and the `mp_runner` host)
+  writes `--out` before returning exit `1` on a blank frame, so the frame can
+  be inspected.
+- **`verify-16kb.ps1 -SoOnly`.** It now runs the real `LOAD`-segment check on
+  `-So` and skips only the APK/AAB sections; `-SoOnly` without `-So` exits
+  non-zero.
+- **Automatic music pumping.** `GameApp::step` pumps the stream with a budget
+  sized from `AudioClock::frames_rendered()` (`DEFAULT_PUMP_BUDGET` floor,
+  `MAX_PUMP_BUDGET` ceiling), so a dropped frame never starves playback. The
+  pump is inert when no stream is open, so the locked hashes are unchanged.
+- **Restartable streams.** `AudioHandle::return_stream_feed`,
+  `AudioCommand::StopStream` and `GameApp::stop_music` let one app play several
+  tracks; `MusicStream::into_feed` hands the ring back to the handle.
+- **Storage `list_failed`.** A failed directory listing answers
+  `{"error":"list_failed"}` and decodes to `StorageReply::ListFailed` instead
+  of looking like a corrupted key.
+- **Smaller hot paths.** UI image auto-size and `WidgetSet::widget_for_node` no
+  longer scan per node, `mp_render_2d::LayoutEngine` is re-exported at the
+  crate root, 44.1 kHz packets reserve their resampled size and the
+  `MusicStream` debug field says `free_slots`.
+- **Self-asserting Star Sweeper hash.** `m2_arcade`'s test suite asserts
+  `1781c3e031c5840f` at 600 ticks / seed 42 with `test-input.json`.
+- **Stable allocation gate.** The `mp_runtime` zero-allocation suite counts
+  only the measuring thread, so libtest output can no longer flake the gate.
+
+### Verified (2026-12-10, M9.1)
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
+  -- -D warnings`: clean; `cargo test --workspace`: **385 passed, 0 failed**
+  across 50 binaries; **7/7** zero-allocation suites report 0 heap bytes.
+- Determinism: `mp sim --ticks 600 --seed 42 --input
+  examples/m2_arcade/test-input.json --expect 1781c3e031c5840f` prints
+  `1781c3e031c5840f` (174 entities); the fresh-scaffold test still asserts
+  `04f1d8d81584f121`.
+- `scripts/verify-16kb.ps1 -SoOnly -So <m2 libm2_arcade.so>` prints `4 LOAD
+  segments, 0 misaligned` and PASS; `-SoOnly` alone exits 1.
+- `m2_arcade` base release: APK **4,482,562 B**, AAB **8,789,470 B**,
+  symbols **3,899,269 B**. `verify-16kb.ps1 -Apk -Aab` PASS (517,438 B under
+  the decimal ceiling, 16 KB `LOAD` + zipalign clean), feature gating
+  `-Expect none` PASS on both, `verify-release-artifacts.ps1` PASS.
+- `verify-android-launch.ps1 -ExpectBridge -TestBack -StorageProbe` PASS on a
+  Galaxy A24 (process alive and resumed, non-blank screenshot, Vulkan adapter
+  Mali-G57 MC2, AAudio stream open, storage probe acknowledged).
+- `cargo ndk -t arm64-v8a check -p mp_android -p mp_audio` green; the Android
+  `cargo tree` has 0 host-only crates for `m2_arcade`, `m4_hybrid_3d` and
+  `mp_player`.
+
+### Added
+
+- **Agent-first CLI reports.** `mp snap --json` is summary-first: the `ui`
+  block reports `widget_count` / `problem_count` plus only the first few
+  problems and warnings unless `--verbose` is passed, and the 32 KB stdout
+  budget (`json_budget`) is bypassed only in verbose mode. New
+  `mp diff <a> <b>` compares two snapshots field by field (`--limit`, `--json`)
+  and exits `3` on divergence, and `mp schema digest` prints a compact,
+  name-sorted component/field digest as text or `--json`.
+- **Reproducible UTC dates.** `mp sim --date YYYY-MM-DD` pins the observed date;
+  headless sims default to `2026-01-01`, while Android and the desktop preview
+  use live UTC. `GameApp::{utc_date, set_utc_date_override, utc_day_index,
+  daily_seed}` and `mp_runtime::calendar` back daily seeds.
+- **Sub-frame input timestamps.** `TouchEvent::timestamp_us` carries the
+  Android `MotionEvent` time (microseconds) and a desktop monotonic clock; a
+  replay script that omits it derives `tick * 1_000_000 / 60`, so existing
+  locked hashes are unchanged.
+- **Tactile haptics.** `HapticPrimitive` (`Tick`, `Click`, `LowTick`, `Thud`,
+  `HeavyImpact`) plus `MessageId::HAPTIC_PRIMITIVE` (`0x000F`, two bytes
+  `[primitive, round(intensity*255)]`). `EngineShim.performHapticPrimitive` uses
+  API 30+ `VibrationEffect.Composition` with a `createOneShot` fallback, and the
+  `VIBRATE` permission ships in the manifest.
+- **Latency-aware audio clock and OGG streaming.** `mp_audio::clock::AudioClock`
+  tracks rendered frames, device latency and a calibration offset so
+  `audible_time_us()` reflects what the player hears. `LinearResampler` streams
+  44.1 kHz sources into the 48 kHz mixer. `VorbisReader`/`decode_ogg` decode
+  with `lewton` on the game thread only, and `MusicStream`/`StreamSink` stream a
+  whole track through a lock-free `rtrb` ring: `MusicStream::pump(budget)`
+  resumes mid-packet from a retained source buffer, so the audio callback's
+  `pull` never allocates. `MusicStage` drives the pump from the 60 Hz tick, and
+  `AudioHandle::play_at_frame` schedules a clip on a future sample frame.
+- **Capsule and line primitives.** `QUAD_SDF_SHAPE_CAPSULE` adds a stadium SDF
+  to the 2D pipeline with `QuadInstance::{capsule, capsule_glow, line}`. The
+  glow halo is composited from `corner_radii.y` and the model matrix carries the
+  pad, so `params.y` stays free; `QuadInstance` remains 160 B.
+- **UI images.** `WidgetDef::Image` (`sprite`, optional `atlas`, `width`,
+  `height`, `tint`) draws one baked atlas frame. A shared `ui::ui_tree_for(app)`
+  resolves the frame and auto-sizes from it for `mp snap`, the desktop preview
+  and the Android player alike; an atlas referenced only by a UI image is now
+  loaded with the scene.
+- **Versioned saves.** `VersionedSave<T>` / `SaveError` stamp a `version` beside
+  the payload and reject a mismatch instead of misreading an old slot;
+  `MemoryStorage::{save_versioned, load_versioned}` wire it to the
+  deterministic store. `Snapshot`/`SnapshotEntity` now read back from JSON (the
+  `$schema` field is advisory), so a dumped state can be loaded and diffed.
+- **Seventh hot-loop suite** `zero_allocation_stream`: warmed `StreamSink::pull`
+  allocates 0 heap bytes while `MusicStream` refills the ring.
+
+### Verified (2026-12-11)
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
+  -- -D warnings`: clean; `cargo test --workspace`: **382 passed, 0 failed**
+  across 50 binaries; **7/7** zero-allocation suites report 0 heap bytes.
+- Determinism: Star Sweeper `1781c3e031c5840f` (600 ticks, seed 42,
+  `test-input.json`, 174 entities) and the fresh `2d-arcade` scaffold
+  `04f1d8d81584f121` unchanged; `cargo ndk check` green for the base, AdMob,
+  LevelPlay, Billing and Play Games feature sets.
+- Release artifacts (arm64-v8a, `4/4` `LOAD` at `0x4000`,
+  `zipalign -c -P 16 4` PASS, size + DEX/manifest feature gates PASS,
+  apksigner/jarsigner PASS): `m2_arcade` APK **4,396,162 B** and AAB
+  **8,595,520 B**; `m4_hybrid_3d` APK **4,031,850 B**; fresh `--template rust`
+  APK **4,325,190 B** — all under the 5,000,000 B ceiling.
+- Android runtime: launch gate PASS on a Galaxy A24 (process alive, resumed,
+  non-blank screenshot, Vulkan adapter, AAudio stream opened, no fatal logcat).
+- `tests/fixtures/tone.ogg` is absent from both the APK and the AAB.
+- `mp bench` (release, 2,000 quads × 600 frames): 0.2918 ms average batch
+  build, 0.7599 ms p95 frame.
+
+---
+
+M6: UMP consent, Play Games snapshot saves, desktop preview overlays and
+template/feature parity (on top of M5 scaffolding, storage and UI layout).
+
+### Added
+
+- **`mp new` scaffolds a buildable Android app.** A fresh project now contains
+  `mp_host.json` and a complete `android/` Gradle shell (settings, app build
+  script, manifest, theme, ProGuard rules, backup rules, Gradle wrapper and
+  Java bridge), so `mp build android --release` works without hand-written
+  build files.
+- **Data-only player host** (`crates/mp_player`): projects without a
+  `Cargo.toml` build through this `cdylib`, which reads `mp_host.json`
+  (`{"scene": ..., "seed": ...}`), loads the packaged scene and renders it.
+  The same crate provides a headless binary for CI.
+- **`--template rust`**: a standalone Cargo project (`cdylib` + host binary)
+  with the engine as absolute path dependencies, an empty `[workspace]` and the
+  16 KB `.cargo/config.toml`, so custom Rust systems build in place.
+- **Back press**: `MessageId::BACK_PRESS (0x0006)` from
+  `MainActivity.onBackPressed()`; the player answers with
+  `EXIT_TO_HOME (0x0008)` → `Activity.moveTaskToBack(true)`.
+- **Encrypted storage** (`StorageCrypto.java` + `mp_platform::storage`):
+  AES-256-GCM with an `AndroidKeyStore` key (256-bit, `GCMParameterSpec(128,
+  iv)`, `setRandomizedEncryptionRequired(true)`), one `AtomicFile` per value in
+  `files/secure/`, no `androidx.security:security-crypto`. Commands
+  `0x0009–0x000C` and the `STORAGE_EVENT (0x0007)` reply carry UTF-8 JSON with
+  hex values; a `corrupted` reply marks the key and a later `save`/`delete`
+  clears the mark. Keys are validated (1–64 bytes of `[A-Za-z0-9._-]`).
+- **`crates/mp_ui`**: GPU-free `taffy` layout with a reusable `LayoutEngine`
+  that caches its solution, plus `mp_runtime::UiTree`. `mp_render_2d::ui`
+  re-exports the same API, so existing render code is unchanged.
+- **UMP consent** (`0x0014..=0x0017`): `AdService::{request_consent,
+  consent_status, show_privacy_options}` with `PlatformEvent::ConsentEvent`.
+  The base build installs a no-op `ConsentBridge`; Google UMP is compiled in
+  only with an ad provider.
+- **Play Games snapshots** (`0x0038..=0x003A`, results on `0x003F`):
+  `GameServices::{snapshot_open, snapshot_read, snapshot_commit}` with
+  `SnapshotConflictPolicy` (most-recently-modified / longest-played /
+  latest-value), on the real GPGS v2 `SnapshotsClient` API.
+- **Desktop preview overlays**: `--overlays safe-area,collisions,fps,ui` with
+  `F1`–`F4` toggles, `Space` pause and `Period` single-step.
+- **Template parity**: `mp_player` forwards `monetization-admob`,
+  `monetization-levelplay`, `billing-googleplay` and `play-games`; fresh
+  projects now declare every manifest placeholder the feature manifests need.
+- **Sixth hot-loop suite** `zero_allocation_ui`: 1,000 warmed
+  `UiTree::update` layouts allocate 0 heap bytes.
+
+### Verified (2026-12-09)
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --
+  -- -D warnings`: clean; `cargo test --workspace`: **229 passed, 0 failed**.
+- Release APKs (arm64-v8a, `4/4` `LOAD` at `0x4000`, `zipalign -c -P 16 4`
+  PASS, size + feature gates PASS): `m2_arcade` base **4,171,878 B**,
+  `m2_arcade` play-games **4,309,359 B**, `m2_arcade` admob **6,191,073 B**,
+  `m4_hybrid_3d` base **3,841,110 B**; fresh `mp new` (2d-arcade) base
+  **4,250,106 B** / play-games **4,387,587 B**, fresh `mp new --template rust`
+  base **4,248,958 B** / play-games **4,386,431 B**.
+- Determinism: Star Sweeper `1781c3e031c5840f` and fresh-scaffold
+  `04f1d8d81584f121` unchanged.
+- 6 zero-allocation suites PASS (`mp_audio`, `mp_render_2d`, `mp_render_3d`,
+  `mp_runtime`, `mp_runtime/zero_allocation_ui`, `m2_arcade`).
+- The on-device launch gate (`verify-android-launch.ps1`) was not run: no ADB
+  device was attached at verification time (`adb devices` empty).
+
+### Changed
+
+- `MessageId` core range now covers `0x0006–0x000C` (back press, storage
+  event, exit-to-home, storage commands).
+- `StorageService` gained `read`/`save`/`delete`/`list` (default no-ops), so
+  existing backends keep compiling.
+- Both example Android shells (`m2_arcade`, `m4_hybrid_3d`) gained
+  `EngineShim`/`EventIds`/`StorageCrypto`, back-press handling and storage
+  backup rules; `m4_hybrid_3d` now exports `android_on_create`.
+- Internal workflow docs moved to a line-free internal code index and a
+  review-cursor file; the engine agent rules now state the navigation,
+  review-file and git rules. None of these are mirrored to the public repo.
+
+### Fixed
+
+- **Encrypted storage round-trip on device** (`StorageCrypto.java` in both
+  examples and the `mp new` template): `write()` passed a caller-generated IV
+  to `Cipher.init(ENCRYPT)`, which KeyMint/Keystore2 rejects for keys created
+  with `setRandomizedEncryptionRequired(true)` ("Caller-provided IV not
+  permitted"). The write failed, the `corrupted` reply was swallowed silently
+  on both sides, and the launch gate's storage probe never fired. The cipher
+  now generates the IV and `cipher.getIV()` is persisted (decryption still
+  passes the stored IV). Storage errors are now logged with the throwable in
+  `EngineShim`, and the example/player hosts log every probe reply outcome.
+- **Template ProGuard kept the JNI entry point away**: the template rule
+  `-keepclassmembers class *MainActivity` did not match the scaffolded
+  fully-qualified `MainActivity`, so R8 removed `getEngineShim()` and the
+  bridge failed to install (`MethodNotFound`) in fresh `mp new` projects.
+  The template now uses `-keep class **.MainActivity { *; }` (like the
+  examples), and `StorageCrypto` is kept whole in all shells.
+- **On-device verification is no longer skipped when no phone is plugged
+  in**: `verify-android-launch.ps1` wakes the device and, when `adb devices`
+  is empty, boots the first AVD (`emulator -list-avds`); `AGENTS.md` requires
+  the same resolution instead of skipping on-device gates. Verified
+  2026-12-10 on a USB Galaxy A24: `m2_arcade`, `m4_hybrid_3d` and a fresh
+  `mp new` probe all `RESULT: PASS` including `storage probe ok`, back-press
+  survival and the `4/4` `0x4000` + `< 5,000,000 B` gates.
+
+### Added (M7)
+
+Visual polish, styled UI, auto-wired effects, production audio and agent
+token-efficiency foundations (engine only; no example game).
+
+- **Single-import prelude** (`mp_runtime::prelude`): one
+  `use mp_runtime::prelude::*;` for math, ECS, runtime, UI, audio, storage
+  and platform types; `--template rust` scaffolds use it from the start.
+- **SDF visual extensions**: ring and circular-arc shapes plus same-pass
+  soft drop shadows (`QuadInstance::ring/arc/sdf_shadowed`) inside the
+  existing 160-byte instance layout — legacy quads are pixel-identical.
+  `ShapeSdf` gained omit-when-default `shadow_feather`/`shadow_offset`/
+  `shadow_strength` fields.
+- **MSDF text layout** (`layout_text_opts_into`): word wrap with a
+  character-break fallback for over-long words, `...` ellipsis truncation
+  and shrink-to-fit auto-sizing, returning compact metrics.
+- **Styled UI renderer**: `UiTheme` (dark/light + sparse JSON overrides)
+  with zero-allocation Base/Scroll/Overlay emission for buttons, toggles,
+  sliders, scroll containers and text; stacked modals (depth 6), a
+  non-blocking toast queue, and a tutorial spotlight cutout. Identical
+  rendering on Android, desktop preview and headless `mp snap`.
+- **Text-first UI diagnostics**: `mp snap --json` (CLI and compiled-game
+  runner) reports per-widget rects with `truncated` / `overflowed` /
+  `out_of_bounds` flags and warnings when the scene declares a `ui` tree.
+- **Auto-wired effects**: scene `tweens`, `particle_emitters`,
+  `transitions` and new `flipbooks` definitions are stepped in the 60 Hz
+  tick and emitted from `GameApp::quads_into` (empty = inert, hashes
+  unchanged).
+- **Audio buses, pitch and WAV**: `AudioBus::{Sfx, Music}` with ramped
+  gain/mute (stored gain survives muting; `PlayMusic` routes to Music),
+  per-voice pitch variation, and a dependency-free PCM16/float32 WAV
+  decoder (`ClipBank::add_wav`).
+
+### Verified (2026-12-10, M7)
+
+- `cargo fmt --all -- --check`, clippy `-D warnings` and
+  `cargo test --workspace` (**267 passed, 0 failed**) clean.
+- 6/6 release zero-allocation suites at 0 heap bytes; determinism hashes
+  `1781c3e031c5840f` (m2_arcade) and `04f1d8d81584f121` (fresh 2d-arcade
+  and m7rust templates) unchanged; Android `cargo tree` clean on
+  `m2_arcade` and `mp_player`.
+- Base release APKs (arm64-v8a, `< 5,000,000 B`, `4/4` `0x4000` +
+  zipalign PASS, feature-gating `-Expect none` PASS): `m2_arcade`
+  **4,363,318 B**, `m4_hybrid_3d` **4,010,534 B**, fresh data template
+  **4,293,602 B**, fresh rust template **4,292,943 B**.
+- On-device gates on the auto-booted AVD (`-NoInput -TestBack
+  -StorageProbe`): all four APKs `RESULT: PASS` including
+  `PASS: storage probe ok`. The USB phone's panel captured black for
+  every app (including Settings) during this session, and the headless
+  AVD never grants window focus, so the focus-gated swipe assert was
+  skipped via `-NoInput`; a pre-M7 bisect build (`a92408a`) reproduced
+  the identical frozen-frame behaviour, confirming it is pre-existing
+  environment behaviour, not an M7 regression.
+
+### Added (M8)
+
+Google Play shipping parity and token-lean external-user onboarding
+(engine foundations only; no example game).
+
+### Added
+
+- **Banner ads** (AdMob adaptive + LevelPlay, feature-gated): load/show/
+  hide/destroy on wire IDs `0x0018–0x001C`; `BANNER_EVENT` reports the
+  rendered banner height in physical pixels for HUD clearance. Base
+  builds contain no banner code.
+- **Typed service decoders** (`mp_platform::replies`): `decode_ad_reply`,
+  `decode_banner_reply`, `decode_consent_reply`, `decode_billing_reply`,
+  `decode_auth_reply`, `decode_gpgs_op_reply` — golden-payload tested,
+  re-exported in `mp_runtime::prelude`. `EngineShim::flush_storage()`
+  documents the Pause auto-save path.
+- **Store metadata & adaptive icons**: `[android]` gained `app_name`,
+  `orientation` (`Option`, falls back to `[game]`), `icon_foreground`,
+  `icon_background` (`#RRGGBB` or PNG) with validation; `mp build android`
+  syncs adaptive-icon resources (cleaning up the opposite background
+  flavour) and pre-seeded defaults keep standalone `gradlew` builds working.
+- **Play Console artifacts**: release builds emit
+  `native-debug-symbols.zip` (`SYMBOL_TABLE`); `mp build android --json`
+  reports `apk_path`/`aab_path`/`symbols_path` (+bytes) and version fields.
+- **Quiet bounded CLI**: build failures return `{ok:false, log_path,
+  error_excerpt}` (≤20 lines) with nothing forwarded on success;
+  `mp validate --json` errors carry self-explaining `hint`s (valid fields
+  and enum values) and cap at 50 errors.
+- **Release audit gates**: `verify-16kb.ps1 -Aab` (extracted `.so` readelf
+  + protobuf manifest presence), `verify-feature-gating.ps1 -Aab`
+  (`base/dex` + protobuf manifest), new `verify-release-artifacts.ps1`
+  (aapt2 `targetSdkVersion 36` + orientation, apksigner, jarsigner,
+  symbols zip at the real AGP path).
+- **Onboarding**: token-lean `mp new` pack (≤40-line root `AGENTS.md` +
+  `.agents/skills/mindpalace/` routing SKILL + 5 references), standalone
+  engine resolution (`--engine-path` → `MINDPALACE_HOME` → compiled-in →
+  recorded; `mp doctor --record-engine-path`), and `docs/GAME_DEV_GUIDE.md`.
+
+### Changed (measured)
+
+- **ProGuard size recovery**: apportioned by rebuild — `42d97ba` APK
+  4,337,538 B (DEX 632,200) → `5b6dd4e` 4,338,562 B (DEX 633,380; the
+  storage-fix keeps cost ~1.2 KB, not ~166 KB) → M7 `9911637` 4,363,318 B
+  (DEX flat, native growth). Member-specific keeps now recover DEX
+  633,380 → 633,168 B with bridge + storage probe verified on AVD.
+
+### Verified (2026-12-10, M8)
+
+- fmt/clippy/workspace tests clean (**283 passed**); 6/6 `--release`
+  zero-allocation suites at 0 heap bytes; determinism hashes
+  `1781c3e031c5840f` (m2), `04f1d8d81584f121` (fresh 2d-arcade scaffold
+  and m8ext ×2) unchanged; Android `cargo tree` clean.
+- Base release artifacts (arm64): `m2_arcade` APK **4,366,302 B**;
+  `m8ext` APK **4,295,706 B**, AAB **8,465,215 B**, symbols
+  **3,760,236 B** — `verify-16kb` (APK + `-Aab`), feature-gating
+  `-Expect none` (APK+AAB) and `-Expect admob` (APK+AAB), and
+  `verify-release-artifacts` all PASS. Feature builds admob/levelplay/
+  play-games verified with their gating expectations.
+- Launch gates on the auto-booted AVD (`-NoInput -TestBack
+  -StorageProbe`): `m2_arcade` and `m8ext` `RESULT: PASS` including
+  `PASS: storage probe ok` (the USB phone was unplugged this session;
+  it passed `RESULT: PASS` once unlocked after M7, the earlier black
+  capture being the lock screen).
+
+### Hardened (2026-12-10, M8.5)
+
+- **Packaging gate fails closed**: `mp build android` parses the `Align` column
+  of every ELF `LOAD` segment (never substring matches), checks every `.so`
+  under each `jniLibs/<abi>/`, and requires `zipalign` on release APKs. A
+  missing tool or unparsable segment fails with exit 4 and names the paths it
+  searched. The same checks apply to `verify-16kb.ps1`, including the AAB path.
+- **CLI contracts**: `--help`/`--version` exit 0, argument errors exit 1, and
+  `--expect` divergence is reported before any success JSON (exit 3) with
+  `expected`/`actual`/`state_hash`. `mp sim --timings` is the only way to get
+  `elapsed_ms`; default `--json` output is byte-identical between runs.
+- **Storage bridge**: `list` decodes the `<base64>.bin` stems back to the
+  original keys, missing/malformed payloads reply `{"error":"bad_payload"}`,
+  invalid keys reply instead of disappearing, and the storage executor is shut
+  down in `onDestroy` with `RejectedExecutionException` handled.
+- **Audio/JNI teardown**: AAudio waits for the stream to leave `STOPPING`
+  before `AAudioStream_close`; critical events (Back, audio-focus loss) are
+  latched even when the ring buffer is full and drained by `poll_event`.
+- **Determinism hardening**: `next_range` spans are computed in `i64` (full
+  `i32` ranges no longer overflow); `FixedClock::time_seconds` derives from the
+  tick instead of accumulating rounding drift; NaN/infinity in registered
+  components stay distinct from `null` in the canonical snapshot hash;
+  duplicate component registrations warn; replay scripts carry `pointer_id`;
+  UI emission no longer expects on a slot it already matched.
+- **Scaffold icons**: `mp new` now seeds the default adaptive launcher icons
+  (`mipmap-*`, foreground PNG, background colour) so a generated Android shell
+  links with aapt2 out of the box.
+- `sync-public.ps1` mirrors `verify-feature-gating.ps1` and
+  `verify-release-artifacts.ps1` into the public mirror.
+
+### Hardened (2026-12-10, M8.6)
+
+- **Certification scripts fail closed.** `verify-release-artifacts.ps1` now
+  requires at least one of `-Apk`/`-Aab`, asserts every badging field
+  (package, versionCode/versionName, targetSdkVersion 36, `arm64-v8a` native
+  code), prints `SKIPPED:` for omitted checks and turns them into failures
+  under `-Strict`, and finds `jarsigner` via `JAVA_HOME`, `PATH`, the `java.exe`
+  directory or the usual JDK/Android Studio roots. `verify-16kb.ps1` no longer
+  defaults to `m0_surface`: `-Apk`/`-Aab`/`-So` audit any project, the APK's
+  `lib/arm64-v8a/*.so` are extracted and aligned-checked straight from the
+  archive, and a missing APK or `zipalign` is a failure. `-SoOnly` and
+  `-SkipSizeGate` cover single-library and feature builds.
+  `verify-feature-gating.ps1` fails closed on empty DEX/manifest buffers and
+  scans whole buffers with `Encoding.GetEncoding(28591)`/UTF-16 string search
+  instead of per-byte loops (multi-MB DEX in ~270 ms).
+- **Skill pack can no longer rot.** `mp_runtime::prelude` re-exports `ClipBank`
+  and `std::sync::Arc`, and `crates/mp_runtime/tests/prelude_skill_pack.rs`
+  compiles the `rust-api.md` `MyGame` skeleton with only
+  `use mp_runtime::prelude::*;`.
+- **Self-asserting scaffold baseline.** A new `mp_cli` test builds the starter
+  scene, steps 600 ticks at seed 42 and asserts `04f1d8d81584f121`, so a scene
+  or system-registration edit fails `cargo test` instead of silently
+  invalidating the documented hash.
+- **Cross-platform engine root.** `recorded_root_path()` resolves
+  `%LOCALAPPDATA%\MindPalace`, `~/Library/Application Support/MindPalace` and
+  `$XDG_CONFIG_HOME/mindpalace` (falling back to `~/.config/mindpalace`), with
+  unit tests for every branch.
+- **Ad adapters are thread-safe and speak one vocabulary.** LevelPlay caches
+  are `ConcurrentHashMap`, AdMob's ad fields are `volatile`, and
+  `EngineShim.onDestroy()` destroys the banner through the bridge instead of
+  leaking the view. Both providers emit `loaded`, `load_error`, `shown`,
+  `show_error`, `hidden`, `destroyed` and `clicked` (LevelPlay's
+  `onAdDisplayFailed` is now `show_error`, AdMob's `onAdOpened` is `shown`), and
+  rewarded callbacks carry explicit `reward_type` + numeric `amount`.
+  `decode_ad_reply` reads those fields directly and still parses the legacy
+  `detail` string.
+- **`openUrl` cannot crash the UI thread.** `ActivityNotFoundException` and
+  `SecurityException` are caught and logged in all three Java shells.
+- **`bad_payload` is attributed.** The storage reply carries `key` when the
+  rejected command named one and decodes to
+  `StorageReply::BadPayload { key: Option<String> }`.
+- **Docs and skill pack reconciled**: the `ui.widgets[].widget` index is
+  documented as positional layout order (not a stable id), `ARCHITECTURE.md`
+  states that `mp_ui` owns layout and `mp_render_2d` only re-exports it, and
+  `MpWorld::ids()` ordering is distinguished from raw `hecs` archetype
+  iteration. `CLI_REFERENCE.md` gains `--timings`, `mp new --json`,
+  `sensor` orientation and `aab_path`/`symbols_bytes`; `ANDROID_AND_MONETIZATION.md`
+  now has one dated artifact table, the full `MessageId` table and the
+  `bad_payload` storage shape.
+
+### Verified (2026-12-10, M8.6)
+
+- fmt/clippy clean; `cargo test --workspace` **304 passed, 0 failed** (48
+  binaries); 6/6 `--release` zero-allocation suites at 0 heap bytes; locked
+  determinism hashes `1781c3e031c5840f` (m2_arcade + `test-input.json`) and
+  `04f1d8d81584f121` (fresh `2d-arcade`) unchanged.
+- Gate negative tests: `verify-release-artifacts.ps1` with no arguments exits
+  1; `verify-feature-gating.ps1 -Apk <aab>` exits 1 on the empty-DEX
+  fail-closed path; `verify-16kb.ps1 -Apk <apk> -Aab <aab>` passes on a fresh
+  `mp new --template rust` project without `-Example`; APK and AAB
+  `-Expect none` scans plus the full artifact audit all PASS.
+- Base release APKs (arm64-v8a, 16 KB + zipalign PASS): `m2_arcade`
+  **4,385,246 B**, `m4_hybrid_3d` **4,014,018 B**, fresh
+  `mp new --template rust` **4,298,110 B**.
+- On-device launch gate on the attached phone (`-ExpectBridge -TestBack
+  -StorageProbe`): `RESULT: PASS`, including `storage probe ok`, `back press
+  reached the engine` and `JNI bridge installed`.
+
+### Verified (2026-12-10, M8.5)
+
+- fmt/clippy clean; `cargo test --workspace` **299 passed, 0 failed**; 6/6
+  `--release` zero-allocation suites at 0 heap bytes; locked determinism hashes
+  `1781c3e031c5840f` and `04f1d8d81584f121` unchanged; Android `cargo tree`
+  has no host-only crates for `m2_arcade`, `m4_hybrid_3d` or `mp_player`.
+- Base release APKs (arm64-v8a, 16 KB + zipalign PASS): `m2_arcade`
+  **4,385,118 B**, `m4_hybrid_3d` **4,013,762 B**, fresh
+  `mp new --template rust` **4,297,981 B**; feature-gating `-Expect none`
+  PASS (no SDK classes in the base APK).
+- On-device launch gate on the attached phone (`-TestBack -StorageProbe`):
+  `RESULT: PASS`, including `storage probe ok` and `back press reached the
+  engine`.
+
+## [0.1.0] - 2026-12-08
+
+Initial public release. MindPalace M0–M4 engine, reference examples and
+public documentation.
+
+### Added
+
+- **M0 — Android surface lifecycle proof** (`examples/m0_surface`,
+  `com.mindpalace.m0`): `GameActivity` host with a `wgpu` surface that is
+  destroyed and recreated on every lock/unlock while the device/queue survive;
+  16 KB-aligned arm64 APK ~3.9 MB.
+- **M1 — headless CLI & schema** (`mp new`, `mp validate`, `mp sim`, `mp snap`,
+  `mp preview`, `mp doctor`), strict `deny_unknown_fields` scene JSON with a
+  versioned JSON schema, deterministic `state_hash` replay with `--expect`,
+  desktop `winit` preview with live scene/shader hot reload, host asset bakers
+  (`mp bake font|atlas`), and the static compiled-game runner
+  (`mp_runner`) with the `0..4` exit-code contract.
+- **M2 — 2D renderer, audio, UI & Star Sweeper** (`examples/m2_arcade`,
+  `com.mindpalace.m2`): 4-mode instanced quad pipeline (sprite / SDF / 9-slice /
+  MSDF text), texture atlases, MSDF fonts, `taffy` safe-area layout, 32-voice
+  lock-free zero-allocation audio mixer (AAudio / `cpal` / null), pooled-entity
+  gameplay systems, canonical Gradle asset sync, and the playable portrait
+  auto-fire **Star Sweeper** (arm64 APK 4,253,590 B; determinism hash
+  `1781c3e031c5840f` at 600 ticks / seed 42).
+- **M3 — event-driven JNI bridge & feature-gated monetization** (`mp_android`):
+  pure-Java `EngineShim` single JNI endpoint with `RegisterNatives` into a
+  lock-free `ArrayQueue<PlatformEvent, 256>` and the locked `MessageId` wire
+  table (`0x0001–0x003F`); compile-out feature flags for AdMob `25.5.0`, Unity
+  LevelPlay `9.6.0`, Play Billing `9.1.0` and Play Games v2 `22.1.0` (admob XOR
+  levelplay enforced); DEX + manifest feature-gating scanner; AudioFocus-aware
+  notification-shade pause/resume; `mp build android` with `--release --apk
+  --aab --json`, 16 KB + `< 5,000,000 B` base size gate, and `--no-daemon`
+  Gradle invocation.
+- **M4 — opt-in GLES3 3D pipeline** (`crates/mp_render_3d`,
+  `examples/m4_hybrid_3d`, `com.mindpalace.m4`): camera/`Mat4` math, lit
+  procedural-cube mesh with back-face culling, `Depth24Plus` depth-tested
+  pipeline, zero-alloc 128 B/96 B uniforms, the additive `RenderPipeline`
+  composition seam in `mp_render` (`render_frame_with_pipelines` — one
+  `wgpu::CommandEncoder`, 3D clears + draws, 2D HUD overlays with
+  `LoadOp::Load`), and the hybrid example (arm64 APK 3,973,382 B) with a
+  headless `--snapshot` PNG mode.
+- **Verification harness**: `scripts/verify-16kb.ps1`,
+  `scripts/verify-android-launch.ps1` (incl. `-NoInput`),
+  `scripts/verify-feature-gating.ps1`, `scripts/stress-lock-unlock.ps1`, plus
+  5 `#[global_allocator]` zero-allocation integration suites.
+
+### Verified (2026-12-08)
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo test --workspace`: **139 passed, 0 failed**; **5/5** zero-alloc suites with 0 allocations.
+- 16 KB: `4/4` `LOAD` segments at `0x4000` for both ABIs of every example;
+  `zipalign -c -P 16 4` PASS; base arm64 APKs strictly `< 5,000,000 B`.
+- Android runtime: launch gate PASS (process alive, resumed, non-blank
+  screenshot, no fatal logcat) and 50/50 lock/unlock stress PASS with constant PID.
+- Determinism: Star Sweeper `1781c3e031c5840f` and fresh-scaffold
+  `04f1d8d81584f121` unchanged.
+
+[0.1.0]: https://github.com/mindpalace/mindpalace/releases/tag/v0.1.0

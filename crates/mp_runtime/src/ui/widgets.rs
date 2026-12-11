@@ -212,9 +212,7 @@ impl WidgetEventSink {
     }
 
     pub fn clear(&mut self) {
-        for slot in &mut self.events {
-            *slot = None;
-        }
+        self.events.fill(None);
         self.len = 0;
     }
 

@@ -148,10 +148,11 @@ pub(crate) fn fit_scale(
             facts.widest
         };
         let mut want = scale;
-        if let Some(max_width) = opts.max_width {
-            if basis > max_width && basis > 0.0 {
-                want = want.min(scale * max_width / basis);
-            }
+        if let Some(max_width) = opts.max_width
+            && basis > max_width
+            && basis > 0.0
+        {
+            want = want.min(scale * max_width / basis);
         }
         if let Some(max_height) = opts.max_height {
             let total_h = facts.lines as f32 * meta.line_height.max(0.0) * scale;

@@ -964,76 +964,71 @@ impl GameApp {
             if transform.scale_x == 0.0 || transform.scale_y == 0.0 {
                 continue;
             }
-            if let Ok(shape) = self.world.world().get::<&ShapeSdf>(entity) {
-                if shape.fill[3] > 0.0 || (shape.border_width > 0.0 && shape.border[3] > 0.0) {
-                    out.push(shape_quad(&transform, &shape));
-                }
+            if let Ok(shape) = self.world.world().get::<&ShapeSdf>(entity)
+                && (shape.fill[3] > 0.0 || (shape.border_width > 0.0 && shape.border[3] > 0.0))
+            {
+                out.push(shape_quad(&transform, &shape));
             }
-            if let Ok(sprite) = self.world.world().get::<&SpriteRenderer>(entity) {
-                if sprite.color[3] > 0.0 {
-                    if let Some(atlas) = self.atlases.get(&sprite.atlas) {
-                        if let Some(uv) = frame_uv(&atlas.meta, &sprite.frame) {
-                            if let Some(frame) = atlas.meta.frames.get(&sprite.frame) {
-                                out.push(QuadInstance::sprite(
-                                    [transform.x, transform.y],
-                                    [
-                                        frame.w as f32 * transform.scale_x.abs(),
-                                        frame.h as f32 * transform.scale_y.abs(),
-                                    ],
-                                    transform.rot,
-                                    uv,
-                                    linear_rgba(sprite.color),
-                                    atlas.texture_slot_id,
-                                    sprite.z_layer,
-                                ));
-                            }
-                        }
-                    }
-                }
+            if let Ok(sprite) = self.world.world().get::<&SpriteRenderer>(entity)
+                && sprite.color[3] > 0.0
+                && let Some(atlas) = self.atlases.get(&sprite.atlas)
+                && let Some(uv) = frame_uv(&atlas.meta, &sprite.frame)
+                && let Some(frame) = atlas.meta.frames.get(&sprite.frame)
+            {
+                out.push(QuadInstance::sprite(
+                    [transform.x, transform.y],
+                    [
+                        frame.w as f32 * transform.scale_x.abs(),
+                        frame.h as f32 * transform.scale_y.abs(),
+                    ],
+                    transform.rot,
+                    uv,
+                    linear_rgba(sprite.color),
+                    atlas.texture_slot_id,
+                    sprite.z_layer,
+                ));
             }
-            if let Ok(nine) = self.world.world().get::<&NineSlice>(entity) {
-                if nine.color[3] > 0.0 {
-                    if let Some(atlas) = self.atlases.get(&nine.atlas) {
-                        if let (Some(uv), Some(insets), Some(frame)) = (
-                            frame_uv(&atlas.meta, &nine.frame),
-                            nine_slice_insets(&atlas.meta, &nine.frame, nine.border),
-                            atlas.meta.frames.get(&nine.frame),
-                        ) {
-                            out.push(QuadInstance::nine_slice(
-                                [transform.x, transform.y],
-                                [
-                                    frame.w as f32 * transform.scale_x.abs(),
-                                    frame.h as f32 * transform.scale_y.abs(),
-                                ],
-                                transform.rot,
-                                uv,
-                                insets,
-                                nine.border,
-                                linear_rgba(nine.color),
-                                atlas.texture_slot_id,
-                                nine.z_layer,
-                            ));
-                        }
-                    }
-                }
+            if let Ok(nine) = self.world.world().get::<&NineSlice>(entity)
+                && nine.color[3] > 0.0
+                && let Some(atlas) = self.atlases.get(&nine.atlas)
+                && let (Some(uv), Some(insets), Some(frame)) = (
+                    frame_uv(&atlas.meta, &nine.frame),
+                    nine_slice_insets(&atlas.meta, &nine.frame, nine.border),
+                    atlas.meta.frames.get(&nine.frame),
+                )
+            {
+                out.push(QuadInstance::nine_slice(
+                    [transform.x, transform.y],
+                    [
+                        frame.w as f32 * transform.scale_x.abs(),
+                        frame.h as f32 * transform.scale_y.abs(),
+                    ],
+                    transform.rot,
+                    uv,
+                    insets,
+                    nine.border,
+                    linear_rgba(nine.color),
+                    atlas.texture_slot_id,
+                    nine.z_layer,
+                ));
             }
-            if let Ok(text) = self.world.world().get::<&TextMsdf>(entity) {
-                if text.color[3] > 0.0 && !text.text.is_empty() {
-                    if let Some(font) = self.fonts.get(&text.font) {
-                        layout_text_into(
-                            &font.meta,
-                            font.texture_slot_id,
-                            &text.text,
-                            [transform.x, transform.y],
-                            text.size,
-                            linear_rgba(text.color),
-                            text.z_layer,
-                            text.max_width,
-                            text.align,
-                            out,
-                        );
-                    }
-                }
+            if let Ok(text) = self.world.world().get::<&TextMsdf>(entity)
+                && text.color[3] > 0.0
+                && !text.text.is_empty()
+                && let Some(font) = self.fonts.get(&text.font)
+            {
+                layout_text_into(
+                    &font.meta,
+                    font.texture_slot_id,
+                    &text.text,
+                    [transform.x, transform.y],
+                    text.size,
+                    linear_rgba(text.color),
+                    text.z_layer,
+                    text.max_width,
+                    text.align,
+                    out,
+                );
             }
         }
         let canvas = [
@@ -1309,12 +1304,11 @@ fn canonical_state_hash(tick: u64, time_seconds: f64, entities: &[SnapshotEntity
 fn canonicalize(value: &mut Value) {
     match value {
         Value::Number(number) => {
-            if number.is_f64() {
-                if let Some(float) = number.as_f64() {
-                    if float == 0.0 {
-                        *number = serde_json::Number::from_f64(0.0).expect("zero is finite");
-                    }
-                }
+            if number.is_f64()
+                && let Some(float) = number.as_f64()
+                && float == 0.0
+            {
+                *number = serde_json::Number::from_f64(0.0).expect("zero is finite");
             }
         }
         Value::Array(items) => {
