@@ -262,6 +262,67 @@ fn build_android_missing_shell_failure_is_quiet_json() {
 }
 
 #[test]
+fn validate_json_verbose_parses_cleanly() {
+    let dir = fixture_dir("validate-verbose");
+    let scene = dir.join("main.scene.json");
+    write(&scene, MINIMAL_SCENE);
+    let output = run(&["validate", "--json", "--verbose", scene.to_str().unwrap()]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value = stdout_json(&output);
+    assert_eq!(value["ok"], true);
+}
+
+#[test]
+fn diff_json_reports_ok_false_on_exit_3() {
+    let dir = fixture_dir("diff-divergent");
+    let left = dir.join("left.json");
+    let right = dir.join("right.json");
+    write(&left, r#"{"tick":1,"state":{"hp":3}}"#);
+    write(&right, r#"{"tick":2,"state":{"hp":2}}"#);
+    let output = run(&[
+        "diff",
+        left.to_str().unwrap(),
+        right.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value = stdout_json(&output);
+    assert_eq!(value["ok"], false, "exit 3 must never say ok: {value}");
+    assert!(value["total"].as_u64().unwrap() > 0);
+    assert_eq!(value["diffs"][0]["path"], "/state/hp");
+}
+
+#[test]
+fn bench_json_reports_the_build_profile() {
+    let output = run(&["bench", "--quads", "16", "--frames", "2", "--json"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value = stdout_json(&output);
+    let profile = value["profile"].as_str().expect("profile string");
+    assert!(profile == "debug" || profile == "release", "{value}");
+    assert_eq!(value["ok"], true);
+    assert!(value["timing_gate_applies"].is_boolean());
+    // A debug run must not fail the release timing gate.
+    assert_eq!(profile, "debug", "the test binary is a debug build");
+    assert_eq!(value["timing_gate_applies"], false);
+    assert!(value["note"].as_str().is_some(), "{value}");
+}
+
+#[test]
 fn snap_json_is_single_object() {
     let dir = fixture_dir("snap");
     let scene = dir.join("main.scene.json");

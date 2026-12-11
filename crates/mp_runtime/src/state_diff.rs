@@ -60,7 +60,8 @@ impl StateDiff {
             })
             .collect();
         serde_json::json!({
-            "ok": true,
+            // Exit 3 must never look like success to an agent.
+            "ok": self.total == 0,
             "a": left,
             "b": right,
             "total": self.total,
@@ -253,7 +254,10 @@ mod tests {
         let result = diff(r#"{"tick":1}"#, r#"{"tick":2}"#);
         let json = result.to_json("a.json", "b.json");
         assert_eq!(json["total"], 1);
+        assert_eq!(json["ok"], false, "divergence is never `ok: true`");
         assert_eq!(json["truncated"], false);
+        let same = diff(r#"{"tick":1}"#, r#"{"tick":1}"#);
+        assert_eq!(same.to_json("a.json", "a.json")["ok"], true);
         assert_eq!(json["diffs"][0]["path"], "/tick");
     }
 

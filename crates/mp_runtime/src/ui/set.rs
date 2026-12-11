@@ -3,44 +3,12 @@
 use mp_ui::UIRect;
 
 use super::overlays::{ModalEntry, ModalStack};
-use super::widgets::{
-    ButtonState, ImageState, LabelBuf, MAX_TEXTS, ScrollState, SliderState, TextSlot, ToggleState,
-    WidgetEvent, WidgetEventSink, WidgetKind,
-};
+#[cfg(test)]
+use super::widgets::SliderState;
+use super::widgets::{LabelBuf, MAX_TEXTS, TextSlot, WidgetEvent, WidgetEventSink, WidgetKind};
 use crate::TouchPhase;
 
-pub use super::widgets::MAX_WIDGETS;
-
-/// One widget and its state.
-#[derive(Clone, Copy, Debug)]
-pub struct WidgetSlot {
-    pub kind: WidgetKind,
-    /// Node index in the layout (pre-order).
-    pub node: u16,
-    pub button: ButtonState,
-    pub toggle: ToggleState,
-    pub slider: SliderState,
-    pub scroll: ScrollState,
-    /// Authored label (button/toggle), truncated to `MAX_LABEL_BYTES`.
-    pub label: LabelBuf,
-    /// Resolved sprite for an `Image` widget.
-    pub image: ImageState,
-}
-
-impl WidgetSlot {
-    fn new(kind: WidgetKind, node: u16) -> Self {
-        Self {
-            kind,
-            node,
-            button: ButtonState::default(),
-            toggle: ToggleState::default(),
-            slider: SliderState::default(),
-            scroll: ScrollState::default(),
-            label: LabelBuf::default(),
-            image: ImageState::default(),
-        }
-    }
-}
+pub use super::widgets::{MAX_WIDGETS, WidgetSlot};
 
 /// Fixed-capacity widget table.
 #[derive(Clone, Debug)]
@@ -51,6 +19,8 @@ pub struct WidgetSet {
     modal_stack: ModalStack,
     texts: [TextSlot; MAX_TEXTS],
     texts_len: usize,
+    /// Widgets the build could not register because the table was full.
+    dropped: usize,
     /// Set when a scroll offset changed; the tree rebuilds hit targets.
     scroll_dirty: bool,
 }
@@ -70,6 +40,7 @@ impl WidgetSet {
             modal_stack: ModalStack::new(),
             texts: [TextSlot::default(); MAX_TEXTS],
             texts_len: 0,
+            dropped: 0,
             scroll_dirty: false,
         }
     }
@@ -79,7 +50,13 @@ impl WidgetSet {
         self.drag = None;
         self.modal_stack.clear();
         self.texts_len = 0;
+        self.dropped = 0;
         self.scroll_dirty = false;
+    }
+
+    /// Widgets dropped because the fixed table was full (`MAX_WIDGETS`).
+    pub fn dropped_widgets(&self) -> usize {
+        self.dropped
     }
 
     /// Remember a `Text` node's string for rendering. Build-time only.
@@ -117,8 +94,12 @@ impl WidgetSet {
     }
 
     /// Register a widget. Returns its index, or `None` when the table is full.
+    ///
+    /// A full table counts the drop instead of ignoring it, so diagnostics can
+    /// warn about the widgets an authored screen lost.
     pub fn push(&mut self, kind: WidgetKind, node: u16) -> Option<u16> {
         if self.len >= MAX_WIDGETS {
+            self.dropped += 1;
             return None;
         }
         self.slots[self.len] = WidgetSlot::new(kind, node);

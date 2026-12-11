@@ -2,7 +2,7 @@
 
 ## Verified toolchain
 
-| Component | Version / config (verified 2026-12-10) |
+| Component | Version / config (verified 2026-12-11) |
 |---|---|
 | Rust | `1.96+` (workspace `rust-version = 1.85`; verified with `rustc 1.96.0`) |
 | `cargo-ndk` | `4.1.2` |
@@ -23,10 +23,13 @@ cargo install cargo-ndk
 # Set $env:JAVA_HOME to a JDK 17+ installation.
 ```
 
+On a Linux host, install `libasound2-dev` and `pkg-config` first: `alsa-sys`
+(used by `cpal`) needs them to build. On macOS the system SDK provides them.
+
 ## First checks
 
 ```powershell
-cargo test --workspace                                        # 382 passed, 0 failed (50 binaries)
+cargo test --workspace                                        # 396 passed, 0 failed (50 binaries)
 cargo run -p mp_cli -- doctor                                 # toolchain + GPU adapter
 cargo run -p mp_cli -- doctor --json                          # machine-readable
 

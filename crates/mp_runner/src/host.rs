@@ -213,16 +213,19 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
                 snapshot.state_hash
             );
             if args.flag("--json") {
-                print_json(&json!({
-                    "ok": false,
-                    "exit_code": EXIT_DIVERGENCE,
+                print_json_capped(
+                    &json!({
+                        "ok": false,
+                        "exit_code": EXIT_DIVERGENCE,
                     "file": scene_path.display().to_string(),
                     "tick": snapshot.tick,
-                    "expected": expected,
-                    "actual": snapshot.state_hash.clone(),
-                    "state_hash": snapshot.state_hash,
-                    "error": message,
-                }));
+                        "expected": expected,
+                        "actual": snapshot.state_hash.clone(),
+                        "state_hash": snapshot.state_hash,
+                        "error": message,
+                    }),
+                    args.flag("--verbose"),
+                );
             }
             return Err(RunnerError::divergence(message));
         }
@@ -266,7 +269,7 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
                     value["expected"] = entry.expected.clone();
                     value["actual"] = entry.actual.clone();
                 }
-                print_json(&value);
+                print_json_capped(&value, args.flag("--verbose"));
             }
             return Err(RunnerError::divergence(message));
         }
@@ -287,7 +290,7 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         if args.flag("--timings") {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
         }
-        print_json(&value);
+        print_json_capped(&value, args.flag("--verbose"));
     }
     Ok(())
 }

@@ -50,10 +50,12 @@ impl From<OggError> for MusicError {
     }
 }
 
-/// The active stream plus its per-call budget.
+/// The active stream plus its per-call budget and last failure.
 pub struct MusicStage {
     stream: MusicStream,
     budget: usize,
+    last_error: Option<MusicError>,
+    errored: bool,
 }
 
 impl std::fmt::Debug for MusicStage {
@@ -61,6 +63,8 @@ impl std::fmt::Debug for MusicStage {
         f.debug_struct("MusicStage")
             .field("stream", &self.stream)
             .field("budget", &self.budget)
+            .field("last_error", &self.last_error)
+            .field("errored", &self.errored)
             .finish()
     }
 }
@@ -71,7 +75,31 @@ impl MusicStage {
         Self {
             stream,
             budget: DEFAULT_PUMP_BUDGET,
+            last_error: None,
+            errored: false,
         }
+    }
+
+    /// Records a pump failure once and stops retrying the broken stream.
+    ///
+    /// The error is logged exactly once so a decoding bug cannot spam the log
+    /// every tick, and stays readable through [`MusicStage::last_error`].
+    pub fn record_error(&mut self, error: MusicError) {
+        if self.last_error.is_none() {
+            eprintln!("mp: music stream failed: {error}");
+        }
+        self.last_error = Some(error);
+        self.errored = true;
+    }
+
+    /// The last recorded failure, if this stream errored.
+    pub fn last_error(&self) -> Option<&MusicError> {
+        self.last_error.as_ref()
+    }
+
+    /// Whether a pump failure stopped this stream.
+    pub fn has_error(&self) -> bool {
+        self.errored
     }
 
     /// Changes how many frames one [`pump`](Self::pump) may decode.
@@ -84,9 +112,9 @@ impl MusicStage {
         Ok(self.stream.pump(self.budget)?)
     }
 
-    /// Whether the decoder reached end of stream and the ring is drained.
+    /// Whether the decoder reached end of stream or a failure stopped it.
     pub fn is_finished(&self) -> bool {
-        self.stream.is_finished()
+        self.errored || self.stream.is_finished()
     }
 
     /// Total frames handed to the ring since the track opened.
@@ -156,6 +184,32 @@ mod tests {
         assert!(app.pump_music().unwrap() > 0, "second track decodes");
         app.stop_music();
         app.stop_music();
+    }
+
+    #[test]
+    fn a_failed_open_keeps_the_ring_for_the_next_track() {
+        let mut app = app_with_audio();
+        assert!(app.open_music_stream(b"not-ogg".to_vec()).is_err());
+        app.open_music_stream(TONE.to_vec())
+            .expect("the failed open must not consume the stream feed");
+        assert!(app.pump_music().unwrap() > 0, "the retry decodes frames");
+        assert!(app.music_error().is_none());
+        app.stop_music();
+    }
+
+    #[test]
+    fn a_recorded_error_is_logged_once_and_readable() {
+        let (feed, _consumer) = rtrb::RingBuffer::new(64);
+        let mut stage = MusicStage::new(MusicStream::open_ogg(TONE.to_vec(), feed).unwrap());
+        assert!(stage.last_error().is_none());
+        assert!(!stage.has_error());
+        stage.record_error(MusicError::NoAudioHandle);
+        assert!(stage.has_error());
+        assert!(stage.is_finished(), "a broken stream stops pumping");
+        assert_eq!(
+            stage.last_error().map(ToString::to_string).as_deref(),
+            Some("no audio handle is installed")
+        );
     }
 
     #[test]

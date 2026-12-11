@@ -55,36 +55,53 @@ impl AssetSource for FsAssetSource {
 
 /// Join a scene-relative reference without requiring the target to exist.
 ///
-/// Unlike `Path::canonicalize`, this also works for APK asset paths. `.` and
-/// `..` components are normalized lexically and separators become `/`.
-/// Absolute references (used by host tools during asset bake/snapshot) keep
-/// their drive/root prefix; only the lexical parent traversal is clamped.
+/// Unlike `Path::canonicalize`, this also works for APK asset paths. Both sides
+/// are separated on `/` and `\\` first, so a Windows-authored `..\\..\\escape`
+/// clamps exactly like `../../escape` on a Unix host. `.` and `..` components
+/// are normalized lexically. Absolute references (used by host tools during
+/// asset bake/snapshot) keep their drive/root prefix; only the lexical parent
+/// traversal is clamped.
 pub fn normalize_asset_path(base: &Path, reference: &str) -> PathBuf {
-    let candidate = Path::new(reference);
-    let joined = if candidate.is_absolute() {
-        candidate.to_path_buf()
+    let base_text = base.to_string_lossy().replace('\\', "/");
+    let reference_text = reference.replace('\\', "/");
+    let joined = if Path::new(&reference_text).is_absolute() || base_text.is_empty() {
+        reference_text
     } else {
-        base.join(candidate)
+        format!("{}/{}", base_text.trim_end_matches('/'), reference_text)
     };
-    let mut root = PathBuf::new();
-    let mut parts: Vec<String> = Vec::new();
-    for component in joined.components() {
-        use std::path::Component;
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
+
+    let mut segments = joined.split('/');
+    let mut root = String::new();
+    let mut skip = 0usize;
+    if joined.starts_with('/') {
+        root.push('/');
+        // The leading empty segment is the root marker, not a name.
+        skip = 1;
+    } else if let Some(first) = segments.clone().next()
+        && is_drive_prefix(first)
+    {
+        root.push_str(first);
+        root.push('/');
+        skip = 1;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in segments.by_ref().skip(skip) {
+        match part {
+            "" | "." => {}
+            ".." => {
                 parts.pop();
             }
-            Component::Normal(part) => parts.push(part.to_string_lossy().replace('\\', "/")),
-            Component::RootDir => root.push(std::path::MAIN_SEPARATOR_STR),
-            Component::Prefix(prefix) => root.push(prefix.as_os_str()),
+            name => parts.push(name),
         }
     }
-    let mut normalized = root;
-    for part in parts {
-        normalized.push(part);
-    }
-    normalized
+    root.push_str(&parts.join("/"));
+    PathBuf::from(root)
+}
+
+/// Whether `part` is a Windows drive prefix such as `C:`.
+fn is_drive_prefix(part: &str) -> bool {
+    let bytes = part.as_bytes();
+    bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
 #[cfg(test)]
@@ -105,6 +122,23 @@ mod tests {
         assert_eq!(
             normalize_asset_path(Path::new("scenes"), "../../escape.rgba"),
             PathBuf::from("escape.rgba")
+        );
+    }
+
+    #[test]
+    fn backslash_parent_traversal_clamps_like_a_slash() {
+        // Authored on Windows, loaded on any host: never emit a `..` segment.
+        assert_eq!(
+            normalize_asset_path(Path::new("textures"), "..\\..\\escape.rgba"),
+            PathBuf::from("escape.rgba")
+        );
+        let normalized = normalize_asset_path(Path::new("scenes"), "..\\..\\..\\etc\\passwd.rgba");
+        assert_eq!(normalized, PathBuf::from("etc/passwd.rgba"));
+        assert!(
+            !normalized
+                .components()
+                .any(|component| component.as_os_str() == ".."),
+            "no parent segment may survive: {normalized:?}"
         );
     }
 

@@ -30,10 +30,10 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 
 | Area | Metric | Verified value |
 |---|---|---|
-| Workspace quality | `cargo test --workspace` | **382 passed, 0 failed** (50 binaries) |
+| Workspace quality | `cargo test --workspace` (verified 2026-12-11) | **396 passed, 0 failed** (50 binaries) |
 | Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` | both clean |
 | Workspace quality | zero-allocation suites | **7/7 ok, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_ui`, `m2_arcade`) |
-| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` release APK | **4,396,162 B (4.19 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
+| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` release APK | **4,484,226 B (4.28 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
 | `m2_arcade` | release AAB | **8,595,520 B** |
 | `m2_arcade` | determinism `state_hash` | **`1781c3e031c5840f`** (600 ticks, seed 42, `test-input.json`, 174 entities) |
 | `m4_hybrid_3d` (3D + 2D HUD) | `arm64-v8a` release APK | **4,031,850 B (3.84 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
