@@ -167,6 +167,8 @@ pub fn bake_atlas_directory(
     let frame_count = meta.frames.len();
 
     Ok(BakeReport {
+        json_path: Some(json_path.clone()),
+        rgba_path: Some(raw_path.clone()),
         files: vec![raw_path, json_path],
         width: atlas_w,
         height: atlas_h,

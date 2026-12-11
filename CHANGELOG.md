@@ -6,6 +6,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M10.7)
+
+- Billing results carry numeric `responseCode` separately from diagnostic
+  `detail`; consume results omit purchase tokens from diagnostic text. Missing
+  wire codes decode as BillingClient `ERROR` (`6`).
+- AdMob and LevelPlay defer SDK initialization until the first load so games
+  can obtain consent first. LevelPlay queues loads until asynchronous init
+  succeeds and cancels a pending banner on destroy; banner attachment is guarded.
+- Android and desktop queue widget input in `GameApp`. Fixed systems can read
+  the events, which survive render-only frames and clear at the end of one tick.
+  Closed modals retain their identity for reopening while skipping render and
+  hit-test subtrees. Scrolled hits use visible rectangles and ancestor clips.
+- UI validation rejects invalid dimensions, padding, slider ranges and scroll
+  limits. Slider taps emit a change on press, and scroll inertia scales and
+  damps with elapsed time while guarding negative ranges.
+- Compiled-game runners reject duplicate value flags with exit `1`. Font-bake
+  JSON reads named metadata and RGBA paths from `BakeReport`; the output list
+  remains available. Save docs distinguish RAM-only `MemoryStorage` from
+  Android encrypted persistence through `EngineShim::storage_save`.
+
+### Verified locally (2026-12-12, M10.7)
+
+- Windows PowerShell 5.1: format and locked workspace clippy passed with
+  zero warnings, including manifest warnings. `cargo test --workspace --locked`
+  reported **565 passed, 0 failed**: 456 unit tests in 23 binaries,
+  109 integration tests in 24 binaries, and 15 doc-test blocks (0 doc tests).
+  Includes `context_budget`, `prelude_skill_pack`, `docs_contract` and the
+  fixed-tick widget-event integration regression.
+- AdMob, LevelPlay and Billing Java adapters compiled against their configured
+  SDKs in separate AdMob/Billing and LevelPlay/Billing debug compile runs.
+  Android arm64 base checks and each monetization/billing feature passed with
+  NDK 28.2.13676358 at API 27.
+- All **8/8** locked `--release` allocation suites passed at 0 heap allocations.
+  The replay/snapshot state hashes remain `ed1947465865795a`,
+  `f55156021c8928ca` and `04f1d8d81584f121`.
+- The freshly built base arm64 release APK measured **4,493,954 B** with
+  `size_gate.passed` and `16kb.passed` true, four ELF `LOAD` segments at
+  `0x4000`, clean ZIP alignment and no optional SDK markers. The artifact used
+  the explicit local debug-signing opt-in.
+- The fresh x86_64 base APK passed the API 36.1 AVD launch gate: gameplay,
+  swipe input, encrypted-storage round-trip and Back handling. The temporary
+  verification AVD was removed afterward.
+
 ### Fixed (M10.6)
 
 - Billing reports a non-OK `launchBillingFlow` result immediately as

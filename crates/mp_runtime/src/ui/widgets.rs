@@ -142,6 +142,7 @@ impl SliderState {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScrollState {
     pub offset: f32,
+    /// Pixels per 60 Hz tick; inertia scales by dt * 60 and damps by 0.92^ticks.
     pub velocity: f32,
     pub max_offset: f32,
     pub dragging: bool,
@@ -193,7 +194,7 @@ pub enum WidgetEvent {
 /// Fixed-capacity event buffer.
 #[derive(Clone, Debug)]
 pub struct WidgetEventSink {
-    events: [Option<WidgetEvent>; MAX_WIDGET_EVENTS],
+    events: [WidgetEvent; MAX_WIDGET_EVENTS],
     len: usize,
     dropped_events: u32,
 }
@@ -207,14 +208,13 @@ impl Default for WidgetEventSink {
 impl WidgetEventSink {
     pub fn new() -> Self {
         Self {
-            events: [None; MAX_WIDGET_EVENTS],
+            events: [WidgetEvent::Click { widget: 0 }; MAX_WIDGET_EVENTS],
             len: 0,
             dropped_events: 0,
         }
     }
 
     pub fn clear(&mut self) {
-        self.events.fill(None);
         self.len = 0;
     }
 
@@ -237,16 +237,20 @@ impl WidgetEventSink {
             self.dropped_events = self.dropped_events.saturating_add(1);
             return false;
         }
-        self.events[self.len] = Some(event);
+        self.events[self.len] = event;
         self.len += 1;
         true
     }
 
     pub fn get(&self, index: usize) -> Option<WidgetEvent> {
-        self.events.get(index).copied().flatten()
+        self.as_slice().get(index).copied()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = WidgetEvent> + '_ {
-        self.events[..self.len].iter().filter_map(|event| *event)
+        self.as_slice().iter().copied()
+    }
+
+    pub fn as_slice(&self) -> &[WidgetEvent] {
+        &self.events[..self.len]
     }
 }

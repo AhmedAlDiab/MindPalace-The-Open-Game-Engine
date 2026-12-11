@@ -68,6 +68,23 @@ impl ModalStack {
         }
     }
 
+    pub fn contains(&self, widget: u16) -> bool {
+        self.entries[..self.len]
+            .iter()
+            .flatten()
+            .any(|entry| entry.widget == widget)
+    }
+
+    pub fn set_end(&mut self, widget: u16, node_end: u16) {
+        if let Some(entry) = self.entries[..self.len]
+            .iter_mut()
+            .flatten()
+            .find(|entry| entry.widget == widget)
+        {
+            entry.node_end = node_end;
+        }
+    }
+
     /// Record the subtree end of the top entry (called by the hit rebuild
     /// once the modal subtree has been walked).
     pub fn set_top_end(&mut self, node_end: u16) {

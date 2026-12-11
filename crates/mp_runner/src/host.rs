@@ -167,6 +167,11 @@ impl Args {
                     "unknown {command} flag: {key}"
                 )));
             }
+            if parsed.values.iter().any(|(previous, _)| previous == key) {
+                return Err(RunnerError::validation(format!(
+                    "duplicate {command} flag: {key}"
+                )));
+            }
             let value = args
                 .get(index + 1)
                 .filter(|value| !value.starts_with("--"))
@@ -684,6 +689,20 @@ mod tests {
         let raw = vec!["one".to_owned(), "two".to_owned()];
         let err = Args::parse("sim", &raw).unwrap_err();
         assert_eq!(err.code, EXIT_VALIDATION);
+    }
+
+    #[test]
+    fn args_reject_duplicate_value_flags() {
+        for (command, flag) in [
+            ("sim", "--ticks"),
+            ("snap", "--out"),
+            ("preview", "--shader"),
+        ] {
+            let raw = [flag, "5", flag, "100"].map(str::to_owned);
+            let error = Args::parse(command, &raw).unwrap_err();
+            assert_eq!(error.code, EXIT_VALIDATION);
+            assert!(error.message.contains("duplicate"));
+        }
     }
 
     #[test]

@@ -26,6 +26,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -51,26 +52,60 @@ public final class LevelPlayAdapter implements AdBridge {
     private FrameLayout bannerContainer;
     private LevelPlayBannerAdView bannerView;
     private String bannerPlacement;
+    private boolean initialized;
+    private boolean initializing;
+    private final Map<String, Runnable> pendingLoads = new LinkedHashMap<>();
 
     public LevelPlayAdapter(Activity activity) {
         this.activity = activity;
+    }
+
+    /** Initialization starts only after the first load, never during native startup. */
+    private void ensureInitialized() {
+        if (initialized || initializing) return;
+        initializing = true;
         String appKey = activity.getString(R.string.levelplay_app_key);
         LevelPlay.init(activity, new LevelPlayInitRequest.Builder(appKey).build(),
                 new LevelPlayInitListener() {
                     @Override
                     public void onInitSuccess(LevelPlayConfiguration configuration) {
+                        initializing = false;
+                        initialized = true;
                         emit("initialized", "init", null, null);
+                        Runnable[] loads = pendingLoads.values().toArray(new Runnable[0]);
+                        pendingLoads.clear();
+                        for (Runnable load : loads) load.run();
                     }
 
                     @Override
                     public void onInitFailed(LevelPlayInitError error) {
+                        initializing = false;
+                        pendingLoads.clear();
                         emit("init_error", "init", null, errorMessage(error == null ? null : error.getErrorMessage()));
                     }
                 });
     }
 
+    private void loadWhenInitialized(String key, String kind, String placement, Runnable load) {
+        if (initialized) {
+            load.run();
+            return;
+        }
+        if (!pendingLoads.containsKey(key) && pendingLoads.size() >= 32) {
+            emit("load_error", kind, placement, "initialization_queue_full");
+            return;
+        }
+        pendingLoads.put(key, load);
+        ensureInitialized();
+    }
+
     @Override
     public void loadInterstitial(String placement) {
+        loadWhenInitialized("interstitial:" + placement, "interstitial", placement,
+                () -> loadInterstitialNow(placement));
+    }
+
+    private void loadInterstitialNow(String placement) {
         LevelPlayInterstitialAd ad = new LevelPlayInterstitialAd(placement);
         ad.setListener(new LevelPlayInterstitialAdListener() {
             @Override
@@ -119,6 +154,11 @@ public final class LevelPlayAdapter implements AdBridge {
 
     @Override
     public void loadRewarded(String placement) {
+        loadWhenInitialized("rewarded:" + placement, "rewarded", placement,
+                () -> loadRewardedNow(placement));
+    }
+
+    private void loadRewardedNow(String placement) {
         LevelPlayRewardedAd ad = new LevelPlayRewardedAd(placement);
         ad.setListener(new LevelPlayRewardedAdListener() {
             @Override
@@ -178,23 +218,31 @@ public final class LevelPlayAdapter implements AdBridge {
 
     @Override
     public void loadBanner(String placement) {
+        loadWhenInitialized("banner", "banner", placement, () -> loadBannerNow(placement));
+    }
+
+    private void loadBannerNow(String placement) {
         destroyBannerInternal();
         bannerPlacement = placement;
         bannerContainer = new FrameLayout(activity);
         bannerContainer.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         bannerContainer.setClickable(false);
-        activity.getWindow().getDecorView().post(() -> {
-            ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
+        ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
+        if (bannerContainer.getParent() == null) {
             decor.addView(bannerContainer);
-        });
+        }
 
         bannerView = new LevelPlayBannerAdView(activity, placement);
         bannerView.setBannerListener(new LevelPlayBannerAdViewListener() {
             @Override
             public void onAdLoaded(LevelPlayAdInfo adInfo) {
-                bannerView.post(() -> emitBanner("loaded", placement,
-                        Math.max(bannerView.getHeight(), bannerView.getMeasuredHeight()), null));
+                LevelPlayBannerAdView loaded = bannerView;
+                if (loaded == null) return;
+                loaded.post(() -> {
+                    if (bannerView == loaded) emitBanner("loaded", placement,
+                            Math.max(loaded.getHeight(), loaded.getMeasuredHeight()), null);
+                });
             }
 
             @Override
@@ -204,12 +252,12 @@ public final class LevelPlayAdapter implements AdBridge {
 
             @Override
             public void onAdClicked(LevelPlayAdInfo adInfo) {
-                emitBanner("clicked", placement, bannerView.getHeight(), null);
+                if (bannerView != null) emitBanner("clicked", placement, bannerView.getHeight(), null);
             }
 
             @Override
             public void onAdDisplayed(LevelPlayAdInfo adInfo) {
-                emitBanner("shown", placement, bannerView.getHeight(), null);
+                if (bannerView != null) emitBanner("shown", placement, bannerView.getHeight(), null);
             }
 
             @Override
@@ -246,6 +294,7 @@ public final class LevelPlayAdapter implements AdBridge {
 
     @Override
     public void destroyBanner() {
+        pendingLoads.remove("banner");
         String placement = bannerPlacement;
         destroyBannerInternal();
         if (placement != null) {

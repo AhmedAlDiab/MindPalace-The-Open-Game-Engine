@@ -107,14 +107,14 @@ public final class BillingAdapter implements BillingBridge {
                     // Report the first failure only: a backoff loop must not
                     // flood the game with one event per attempt.
                     if (attempts == 0) {
-                        emitSimple("billing_setup", result.getResponseCode());
+                        emitResult("billing_setup", result.getResponseCode(), result.getDebugMessage());
                     }
                     scheduleReconnect();
                     return;
                 }
                 connected = true;
                 attempts = 0;
-                emitSimple("billing_setup", result.getResponseCode());
+                emitResult("billing_setup", result.getResponseCode(), result.getDebugMessage());
                 // A reconnect can follow a Play Store update or a process that
                 // missed `purchases_updated`: re-read what the player owns
                 // before replaying commands that may depend on it.
@@ -126,7 +126,8 @@ public final class BillingAdapter implements BillingBridge {
             public void onBillingServiceDisconnected() {
                 connecting = false;
                 connected = false;
-                emitSimple("billing_disconnected", -1);
+                emitResult("billing_disconnected", BillingClient.BillingResponseCode.SERVICE_DISCONNECTED,
+                        "billing_disconnected_retry");
                 scheduleReconnect();
             }
         });
@@ -164,7 +165,7 @@ public final class BillingAdapter implements BillingBridge {
             return;
         }
         if (pending.size() >= MAX_PENDING) {
-            emitSimple("billing_error", "billing_queue_full");
+            emitResult("billing_error", BillingClient.BillingResponseCode.ERROR, "billing_queue_full");
             return;
         }
         pending.add(action);
@@ -234,13 +235,15 @@ public final class BillingAdapter implements BillingBridge {
 
     private void launchPurchase(String productId) {
         if (!connected || !client.isReady()) {
-            emitSimple("purchase_error", "billing_disconnected_retry");
+            emitResult("purchase_error", BillingClient.BillingResponseCode.SERVICE_DISCONNECTED,
+                    "billing_disconnected_retry");
             connect();
             return;
         }
         ProductDetails details = productCache.get(productId);
         if (details == null) {
-            emitSimple("purchase_error", productId + " not queried");
+            emitResult("purchase_error", BillingClient.BillingResponseCode.DEVELOPER_ERROR,
+                    productId + " not queried");
             return;
         }
         List<BillingFlowParams.ProductDetailsParams> paramsList = new ArrayList<>();
@@ -252,7 +255,7 @@ public final class BillingAdapter implements BillingBridge {
                 .build();
         BillingResult launch = client.launchBillingFlow(activity, flowParams);
         if (launch.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-            emitSimple("purchase_error", launch.getResponseCode() + " " + launch.getDebugMessage());
+            emitResult("purchase_error", launch.getResponseCode(), launch.getDebugMessage());
         }
     }
 
@@ -275,7 +278,7 @@ public final class BillingAdapter implements BillingBridge {
         onMain(() -> whenReady(() -> client.acknowledgePurchase(AcknowledgePurchaseParams.newBuilder()
                         .setPurchaseToken(purchaseToken)
                         .build(),
-                result -> emitSimple("acknowledge", result.getResponseCode() + " token=" + purchaseToken))));
+                result -> emitResult("acknowledge", result.getResponseCode(), result.getDebugMessage()))));
     }
 
     @Override
@@ -283,7 +286,7 @@ public final class BillingAdapter implements BillingBridge {
         onMain(() -> whenReady(() -> client.consumeAsync(ConsumeParams.newBuilder()
                         .setPurchaseToken(purchaseToken)
                         .build(),
-                (result, outToken) -> emitSimple("consume", result.getResponseCode() + " token=" + outToken))));
+                (result, outToken) -> emitResult("consume", result.getResponseCode(), result.getDebugMessage()))));
     }
 
     private void emitPurchases(String event, BillingResult result, List<Purchase> purchases) {
@@ -308,17 +311,14 @@ public final class BillingAdapter implements BillingBridge {
         }
     }
 
-    private static void emitSimple(String event, String detail) {
+    private static void emitResult(String event, int responseCode, String detail) {
         try {
             EngineShim.emitEvent(EventIds.BILLING_RESULT,
-                    new JSONObject().put("event", event).put("detail", detail).toString());
+                    new JSONObject().put("event", event).put("responseCode", responseCode)
+                            .put("detail", detail == null ? "" : detail).toString());
         } catch (JSONException ignored) {
             // Never let a logging failure kill the binder thread.
         }
-    }
-
-    private static void emitSimple(String event, int code) {
-        emitSimple(event, "responseCode=" + code);
     }
 
     private static String productType(String type) {

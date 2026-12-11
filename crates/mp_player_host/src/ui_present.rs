@@ -21,7 +21,6 @@ pub(crate) fn present_player(
     if let Some(ui) = &mut host.ui {
         ui.update(canvas_f, insets);
     }
-    host.ui_events.clear();
     let camera: CameraView = host.app.camera_view();
     let target = renderer.size();
     let viewport: Option<ViewportRect> = target.map(|(width, height)| {

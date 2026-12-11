@@ -117,3 +117,88 @@ fn modal_blocks_the_scene_and_back_closes_it() {
     ));
     assert!(!tree.handle_back(&mut sink));
 }
+
+#[test]
+fn closed_modal_neither_renders_nor_hits_and_can_be_reopened() {
+    use crate::ui::{UiPass, UiTheme, emit_ui_pass};
+    use mp_render_2d::QuadBatch;
+    let mut tree = UiTree::from_doc(&doc(r#"{"root":{"type":"modal","open":false,
+        "children":[{"type":"button","label":"OK","width":100,"height":50}]}}"#));
+    tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
+    let mut batch = QuadBatch::new();
+    for pass in [UiPass::Base, UiPass::Overlay] {
+        batch.clear();
+        emit_ui_pass(
+            &tree,
+            &UiTheme::DARK,
+            None,
+            [200.0; 2],
+            SafeAreaInsets::ZERO,
+            pass,
+            &mut batch,
+        );
+        assert!(batch.is_empty());
+    }
+    assert_eq!(tree.hit_map().hit([20.0, 20.0]), None);
+    tree.widgets_mut().open_modal(0);
+    tree.rebuild_hit();
+    assert_eq!(tree.hit_map().hit([20.0, 20.0]), Some(1));
+    let mut sink = WidgetEventSink::new();
+    assert!(tree.handle_back(&mut sink));
+    assert_eq!(tree.hit_map().hit([20.0, 20.0]), None);
+    emit_ui_pass(
+        &tree,
+        &UiTheme::DARK,
+        None,
+        [200.0; 2],
+        SafeAreaInsets::ZERO,
+        UiPass::Overlay,
+        &mut batch,
+    );
+    assert!(batch.is_empty());
+}
+
+#[test]
+fn scrolled_button_uses_its_visible_rectangle_for_clicks() {
+    let mut tree = UiTree::from_doc(&doc(
+        r#"{"root":{"type":"scroll","width":200,"height":200,"max_offset":100,
+        "children":[{"type":"stack","width":200,"height":400,"padding":[0,100,0,0],"children":[
+            {"type":"button","label":"OK","width":100,"height":50}]}]}}"#,
+    ));
+    tree.update([400.0; 2], SafeAreaInsets::ZERO);
+    tree.widgets_mut().slot_mut(0).unwrap().scroll.offset = 60.0;
+    tree.rebuild_hit();
+    let rect = tree.rect(2).unwrap();
+    let point = [rect.x + 10.0, rect.y - 60.0 + 10.0];
+    let target = tree.hit_map().hit_target(point).unwrap();
+    assert_eq!(target.widget, 1);
+    assert_eq!(target.rect.y, rect.y - 60.0);
+    let mut sink = WidgetEventSink::new();
+    tree.apply_touch(touch(point[0], point[1], TouchPhase::Down), &mut sink);
+    tree.apply_touch(touch(point[0], point[1], TouchPhase::Up), &mut sink);
+    assert_eq!(sink.as_slice(), &[WidgetEvent::Click { widget: 1 }]);
+}
+
+#[test]
+fn nested_scroll_offsets_accumulate_for_button_hits() {
+    let mut tree = UiTree::from_doc(&doc(
+        r#"{"root":{"type":"scroll","width":200,"height":250,"max_offset":100,
+        "children":[{"type":"stack","width":200,"height":500,"padding":[0,100,0,0],"children":[
+            {"type":"scroll","width":180,"height":200,"max_offset":100,"children":[
+                {"type":"stack","width":180,"height":400,"padding":[0,80,0,0],"children":[
+                    {"type":"button","label":"OK","width":100,"height":50}]}]}]}]}}"#,
+    ));
+    tree.update([500.0; 2], SafeAreaInsets::ZERO);
+    tree.widgets_mut().slot_mut(0).unwrap().scroll.offset = 60.0;
+    tree.widgets_mut().slot_mut(1).unwrap().scroll.offset = 30.0;
+    tree.rebuild_hit();
+    let raw = tree.rect(4).unwrap();
+    let point = [raw.x + 10.0, raw.y - 90.0 + 10.0];
+    let target = tree.hit_map().hit_target(point).unwrap();
+    assert_eq!(target.widget, 2);
+    assert_eq!(target.rect.y, raw.y - 90.0);
+    let mut sink = WidgetEventSink::new();
+    tree.apply_touch(touch(point[0], point[1], TouchPhase::Down), &mut sink);
+    tree.apply_touch(touch(point[0], point[1], TouchPhase::Up), &mut sink);
+    assert_eq!(sink.as_slice(), &[WidgetEvent::Click { widget: 2 }]);
+}

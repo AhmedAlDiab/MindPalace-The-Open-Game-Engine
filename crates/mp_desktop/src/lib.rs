@@ -34,7 +34,7 @@ use mp_render_2d::{
     Atlas, CameraView, DEFAULT_QUAD_SHADER, Font, QuadBatch, QuadInstance, Renderer2D, Texture2D,
     ViewportRect, fit_viewport, phone_viewport,
 };
-use mp_runtime::{GameApp, GamePlugin, WidgetEventSink};
+use mp_runtime::{GameApp, GamePlugin};
 
 use crate::ui_preview::UiPreview;
 use mp_schema::Scene;
@@ -137,7 +137,6 @@ struct PreviewState {
     collisions_dirty: bool,
     /// Styled authored UI (tree, theme, font, pass batches).
     ui_preview: UiPreview,
-    widget_events: WidgetEventSink,
 }
 
 struct PreviewGraphics {
@@ -325,7 +324,6 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             collisions: Vec::new(),
             collisions_dirty: true,
             ui_preview: UiPreview::new(),
-            widget_events: WidgetEventSink::new(),
         });
     }
 
@@ -366,9 +364,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                     if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
                         // Back semantics: dismiss the top modal first.
                         let dismissed = match self.state.as_mut() {
-                            Some(state) => {
-                                state.ui_preview.back(&state.app, &mut state.widget_events)
-                            }
+                            Some(state) => state.ui_preview.back(&mut state.app),
                             None => false,
                         };
                         if !dismissed {
@@ -705,10 +701,7 @@ fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
         phase,
         timestamp_us: input_timestamp_us(),
     };
-    if state
-        .ui_preview
-        .touch(&state.app, touch, &mut state.widget_events)
-    {
+    if state.ui_preview.touch(&mut state.app, touch) {
         return;
     }
     state.app.push_touch_event(touch);

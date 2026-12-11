@@ -107,6 +107,10 @@ fn walk(
     let widget_id = widgets.widget_for_node(node_index as u16);
     let slot = widget_id.and_then(|w| widgets.slot(w));
     let kind = slot.map(|s| s.kind);
+    if kind == Some(WidgetKind::Modal) && widget_id.is_some_and(|id| !widgets.modal_is_open(id)) {
+        *index += node.node_count() - 1;
+        return;
+    }
     let now_modal = in_modal || kind == Some(WidgetKind::Modal);
 
     let emit = match ctx.pass {

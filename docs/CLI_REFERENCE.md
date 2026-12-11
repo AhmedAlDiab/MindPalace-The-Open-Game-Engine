@@ -21,6 +21,9 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 | `mp bake atlas <png\|dir>` | `--out <prefix>`, `--frames <map.json>`, `--padding <px=2>`, `--extrude <px=1>`, `--max-size <px=2048>`, `--pot`, `--no-trim`, `--json`, `--verbose` | Bake one PNG (raw `.rgba` + `.atlas.json`) or pack every PNG under a directory into one trimmed sheet; a directory bake trims transparent borders, extrudes edge texels, packs deterministically and reports `frame_count`, `occupancy`, `trimmed` and `padding` in `--json` |
 | `mp build android [path]` | `--release`, `--apk` (default), `--aab` (implies `--release`), `--allow-debug-signing`, `--features <csv>`, `--json` | Build APK/AAB through the project-local `android/` Gradle shell; release runs the 16 KB gate, and a requested base APK must include an `arm64-v8a` split below the size ceiling. Bundle-only builds have `size_gate.applied: false`. A release with no configured keystore fails with exit `4` and `error_class: "signing"`; `--allow-debug-signing` passes `-PmpAllowDebugSigning=true` to Gradle for local, non-published artifacts |
 
+Compiled-game runners reject repeated value flags with exit `1`, including
+duplicate `--ticks`, `--out` or `--shader` arguments.
+
 ### Templates
 
 | Template | Contents | Android build |

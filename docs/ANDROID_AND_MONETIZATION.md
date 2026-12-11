@@ -19,15 +19,21 @@ APKs store them uncompressed and page-aligned:
 
 | Verified | Artifact | `arm64-v8a` APK | AAB | symbols |
 |---|---|---|---|---|
+| 2026-12-12 | `m2_arcade` (base, M10.7) | **4,493,954 B** | — | 3,933,262 B |
 | 2026-12-12 | `m2_arcade` (base, M10.5) | **4,491,522 B** | — | 3,930,521 B |
 | 2026-12-11 | `m2_arcade` (base) | **4,484,226 B** | **8,595,520 B** | 3,901,723 B |
 | 2026-12-11 | `m4_hybrid_3d` (base) | **4,031,850 B** | — | — |
 | 2026-12-11 | fresh `mp new --template rust` (base) | **4,325,190 B** | — | 3,775,238 B |
 
 Every APK above reports `4/4` `LOAD` segments at `Align 0x4000`, passes
-`zipalign -c -P 16 4`, and meets the 5,000,000 B size ceiling. The M10.5 APK
-also passed `verify-feature-gating.ps1 -Expect none` and contains `Log.w` and
-`Log.e` calls in release DEX.
+`zipalign -c -P 16 4`, and meets the 5,000,000 B size ceiling. The M10.7 and
+M10.5 base APKs also passed `verify-feature-gating.ps1 -Expect none`; the M10.5
+release DEX check confirmed retained `Log.w` and `Log.e` calls.
+
+For the base release launch check, use
+`scripts/verify-android-launch.ps1 -Apk <apk> -TestBack -StorageProbe`.
+The optional `-ExpectBridge` check also requires the info-level haptic trace;
+use it with debug APKs, because release minification removes that trace.
 
 ## Base APK size gate
 
@@ -109,6 +115,12 @@ only the table above is a current, dated measurement.
   when the matching `-PmpFeatures` flag is set by `mp build android`. The base build installs a no-op `ConsentBridge`; the real
   Google UMP adapter is compiled in only with an ad provider, so consent calls
   are safe in every build.
+- AdMob and LevelPlay initialize on the first ad or banner load. Request consent
+  and wait for `ConsentReply::Status { can_request_ads: true, .. }` before
+  issuing that load; constructing an adapter does not initialize its ad SDK.
+  LevelPlay holds loads until its asynchronous initialization succeeds;
+  destroying a banner cancels its pending load. The game controls when consent
+  permits loading ads.
 
 ## Banners & typed service replies (M8)
 
@@ -136,8 +148,15 @@ only the table above is a current, dated measurement.
 - **Billing reconnects on its own**: Play Billing is a bound service, and after
   a Play Store update or a process kill every client call fails until
   `startConnection` is called again. `BillingAdapter` retries with backoff
-  (0.5 s doubling, 30 s cap), queues commands issued while it is down, and
-  re-reads owned purchases when it is back. Treat `BillingReply::Purchases` as
+  (0.5 s doubling, 30 s cap) and re-reads owned purchases when it is back.
+  It queues at most 32 non-purchase commands while disconnected; overflow emits
+  `billing_error` with `detail: "billing_queue_full"`. Purchase taps fail
+  immediately with `purchase_error` and `detail: "billing_disconnected_retry"`;
+  retry after reconnect. A non-OK `launchBillingFlow` result also emits
+  `purchase_error` immediately. Every result carries numeric `responseCode`
+  separately from diagnostic `detail`; a missing code decodes as `ERROR` (`6`).
+  Consume results do not copy purchase tokens into `detail`.
+  Treat a successful `BillingReply::Purchases` as
   the complete entitlement set and grant idempotently — it is delivered again
   after each reconnect.
 
