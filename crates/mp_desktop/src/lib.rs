@@ -34,7 +34,7 @@ use mp_render_2d::{
     Atlas, CameraView, DEFAULT_QUAD_SHADER, Font, QuadBatch, QuadInstance, Renderer2D, Texture2D,
     ViewportRect, fit_viewport, phone_viewport,
 };
-use mp_runtime::{GameApp, GamePlugin};
+use mp_runtime::{GameApp, GamePlugin, InputEvent, InputScript};
 
 use crate::ui_preview::UiPreview;
 use mp_schema::Scene;
@@ -66,6 +66,8 @@ pub enum DesktopError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("could not record input: {0}")]
+    Record(String),
     #[error("renderer failed: {0}")]
     Render(#[from] mp_render::RenderError),
 }
@@ -77,6 +79,12 @@ pub struct PreviewOptions {
     /// Initial logical window size; independent of the scene canvas.
     pub initial_window_size: (u32, u32),
     pub scene: Scene,
+    /// Deterministic seed used to construct the preview world.
+    pub seed: u64,
+    /// Optional pinned UTC date; `None` preserves the live desktop date.
+    pub date: Option<mp_runtime::calendar::UtcDate>,
+    /// Write replayable gameplay input when the preview closes.
+    pub record_out: Option<PathBuf>,
     /// Scene file on disk. Its parent directory is watched for hot reload.
     pub scene_path: PathBuf,
     pub phone_frame: bool,
@@ -98,6 +106,9 @@ pub struct PreviewOptions {
 
 /// Open the preview window and block until it is closed.
 pub fn run(options: PreviewOptions) -> Result<(), DesktopError> {
+    if let Some(path) = options.record_out.as_deref() {
+        validate_record_output(path)?;
+    }
     let initial_shader = options
         .shader_path
         .as_deref()
@@ -113,9 +124,90 @@ pub fn run(options: PreviewOptions) -> Result<(), DesktopError> {
         state: None,
         proxy: event_loop.create_proxy(),
     };
-    event_loop
+    let result = event_loop
         .run_app(&mut app)
-        .map_err(|error| DesktopError::EventLoop(error.to_string()))
+        .map_err(|error| DesktopError::EventLoop(error.to_string()));
+    if result.is_ok()
+        && let Some(path) = app.options.record_out.as_deref()
+    {
+        let events = app
+            .state
+            .as_ref()
+            .map(|state| state.recorded_events.as_slice())
+            .unwrap_or_default();
+        let script = InputScript {
+            events: events.to_vec(),
+        };
+        let text = script
+            .to_json_pretty()
+            .map_err(|error| DesktopError::Record(error.to_string()))?;
+        std::fs::write(path, text)
+            .map_err(|error| DesktopError::Record(format!("{}: {error}", path.display())))?;
+        println!(
+            "recorded {} input events to {}",
+            events.len(),
+            path.display()
+        );
+    }
+    result
+}
+
+/// Check the recording destination before a preview window or GPU is created.
+pub fn validate_record_output(path: &Path) -> Result<(), DesktopError> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let metadata = std::fs::metadata(parent).map_err(|error| {
+        DesktopError::Record(format!(
+            "parent {} is unavailable: {error}",
+            parent.display()
+        ))
+    })?;
+    if !metadata.is_dir() {
+        return Err(DesktopError::Record(format!(
+            "parent {} is not a directory",
+            parent.display()
+        )));
+    }
+    if let Ok(metadata) = std::fs::metadata(path) {
+        if !metadata.is_file() {
+            return Err(DesktopError::Record(format!(
+                "output {} is not a file",
+                path.display()
+            )));
+        }
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .map_err(|error| DesktopError::Record(format!("{}: {error}", path.display())))?;
+        return Ok(());
+    }
+
+    static PROBE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let probe_id = PROBE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let probe = parent.join(format!(
+        ".mp-record-probe-{}-{probe_id}",
+        std::process::id()
+    ));
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+        .map_err(|error| {
+            DesktopError::Record(format!(
+                "parent {} is not writable: {error}",
+                parent.display()
+            ))
+        })?;
+    drop(file);
+    std::fs::remove_file(&probe).map_err(|error| {
+        DesktopError::Record(format!(
+            "could not remove write probe {}: {error}",
+            probe.display()
+        ))
+    })?;
+    Ok(())
 }
 
 struct PreviewState {
@@ -149,6 +241,11 @@ struct PreviewState {
     collisions: Vec<Aabb2d>,
     /// Styled authored UI (tree, theme, font, pass batches).
     ui_preview: UiPreview,
+    /// Replay events waiting to be assigned to the next simulation tick.
+    record_pending: Vec<mp_runtime::TouchEvent>,
+    /// Input events captured at their actual simulation tick.
+    recorded_events: Vec<InputEvent>,
+    recording_enabled: bool,
 }
 
 struct PreviewGraphics {
@@ -246,21 +343,23 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
         ) {
             (Some(source), Some(plugin)) => GameApp::from_scene_with_source_and_plugin(
                 self.options.scene.clone(),
-                42,
+                self.options.seed,
                 source,
                 self.options.scene_path.clone(),
                 plugin,
             ),
             (Some(source), None) => GameApp::from_scene_with_source(
                 self.options.scene.clone(),
-                42,
+                self.options.seed,
                 source,
                 self.options.scene_path.clone(),
             ),
-            (None, Some(plugin)) => {
-                GameApp::from_scene_with_plugin(self.options.scene.clone(), 42, plugin)
-            }
-            (None, None) => GameApp::from_scene(self.options.scene.clone(), 42),
+            (None, Some(plugin)) => GameApp::from_scene_with_plugin(
+                self.options.scene.clone(),
+                self.options.seed,
+                plugin,
+            ),
+            (None, None) => GameApp::from_scene(self.options.scene.clone(), self.options.seed),
         };
         let mut app = match app {
             Ok(app) => app,
@@ -270,6 +369,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                 return;
             }
         };
+        app.set_utc_date_override(self.options.date);
         if let Some(bank) = self.options.audio_bank.clone() {
             match AudioHandle::new(bank) {
                 Ok(audio) => app.set_audio(audio),
@@ -338,6 +438,9 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             timeline: FrameTimeline::new(),
             collisions: Vec::new(),
             ui_preview: UiPreview::new(),
+            record_pending: Vec::with_capacity(64),
+            recorded_events: Vec::new(),
+            recording_enabled: self.options.record_out.is_some(),
         });
     }
 
@@ -498,6 +601,7 @@ impl PreviewApp {
         if state.paused {
             if state.step_once {
                 state.app.step();
+                capture_recorded_input(state);
                 state.ui_preview.step(mp_core::FIXED_TIMESTEP_SECS as f32);
                 state.step_once = false;
             }
@@ -505,6 +609,7 @@ impl PreviewApp {
             let steps = state.clock.advance(delta);
             for _ in 0..steps {
                 state.app.step();
+                capture_recorded_input(state);
             }
             state.ui_preview.step(delta as f32);
         }
@@ -723,11 +828,32 @@ fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
         return;
     }
     state.app.push_touch_event(touch);
+    if state.recording_enabled {
+        state.record_pending.push(touch);
+    }
     if state.declarative_pointer && matches!(event.phase, TouchPhase::Down | TouchPhase::Move) {
         // Preserve M1 declarative preview dragging. Compiled games own steering
         // through the typed event above instead of a `player` name teleport.
         state.app.apply_pointer(x, y);
     }
+}
+
+fn capture_recorded_input(state: &mut PreviewState) {
+    if state.record_pending.is_empty() {
+        return;
+    }
+    let tick = state.app.tick();
+    state
+        .recorded_events
+        .extend(state.record_pending.drain(..).map(|touch| InputEvent {
+            tick,
+            target: None,
+            x: touch.x,
+            y: touch.y,
+            phase: touch.phase,
+            pointer_id: touch.pointer_id,
+            timestamp_us: None,
+        }));
 }
 
 fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {

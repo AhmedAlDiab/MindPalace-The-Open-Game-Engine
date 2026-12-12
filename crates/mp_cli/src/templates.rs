@@ -13,6 +13,9 @@ use std::path::Path;
 
 use crate::CliError;
 
+mod repair;
+pub use repair::repair_android_shell;
+
 /// `(template path, destination relative to the android/ directory)`.
 pub const ANDROID_FILES: &[(&str, &str)] = &[
     ("settings.gradle.kts", "settings.gradle.kts"),
@@ -318,10 +321,23 @@ pub fn write_android_shell(
     label: &str,
     project: &str,
 ) -> Result<(), CliError> {
+    write_shell(root, package, app_id, label, project, false)
+}
+
+fn write_shell(
+    root: &Path,
+    package: &str,
+    app_id: &str,
+    label: &str,
+    project: &str,
+    preserve_icons: bool,
+) -> Result<(), CliError> {
     let android = root.join("android");
     write_wrapper(&android)?;
     for (relative, bytes) in DEFAULT_ICON_FILES {
-        write_bytes(&android, relative, bytes)?;
+        if !preserve_icons || !android.join(relative).exists() {
+            write_bytes(&android, relative, bytes)?;
+        }
     }
     for (relative, destination) in ANDROID_FILES {
         let path = android.join(destination);

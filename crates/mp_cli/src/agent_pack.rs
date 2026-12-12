@@ -48,7 +48,7 @@ pub const ROOT_AGENTS_TEMPLATE: &str = include_str!("../templates/skills/agents-
 /// Bump whenever a reference or `SKILL.md` gains, loses or renames guidance.
 /// `mp doctor --json` reports it, so an agent can tell a stale project-local
 /// pack from the pack the current binary would write.
-pub const SKILL_PACK_VERSION: u32 = 13;
+pub const SKILL_PACK_VERSION: u32 = 14;
 
 fn fnv1a<'a>(bytes: impl Iterator<Item = &'a u8>) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -299,7 +299,7 @@ mod tests {
         assert!(version >= 12, "pack version must not regress");
         let skill = PACK[0].1;
         assert!(
-            skill.contains("pack_version: 13"),
+            skill.contains("pack_version: 14"),
             "SKILL.md header must carry the version"
         );
         assert!(

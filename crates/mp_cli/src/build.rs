@@ -151,6 +151,9 @@ pub fn cmd_build_android(
     if release && let Err(message) = require_generated_jni_layout(&android_dir) {
         return Err(report_failure(ErrorClass::Toolchain, message));
     }
+    if !release && let Err(message) = require_generated_jni_layout(&android_dir) {
+        eprintln!("warning: {message}; run `mp doctor --repair-shell`");
+    }
     if let Err(message) = signing.check_release(release, allow_debug_signing) {
         return Err(report_failure(ErrorClass::Signing, message));
     }
@@ -801,6 +804,16 @@ fn legacy_jni_message() -> String {
     "unsupported legacy Android JNI layout; upgrade android/app/build.gradle.kts to the current generated mpJniLibs/debug and mpJniLibs/release shell (create a temporary project with `mp new` for the template). src/main/jniLibs cannot certify a release build".to_owned()
 }
 
+fn contains_shared_library(directory: &Path) -> bool {
+    fs::read_dir(directory).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            path.extension().is_some_and(|ext| ext == "so")
+                || path.is_dir() && contains_shared_library(&path)
+        })
+    })
+}
+
 /// LOAD segments must align to a power-of-two multiple of `0x4000`, and every
 /// APK must pass `zipalign -c -P 16 4`; missing tools fail closed.
 fn verify_16kb(
@@ -842,7 +855,9 @@ fn verify_16kb(
         }
     }
     if sos.is_empty() {
-        if android_dir.join("app/src/main/jniLibs").exists() {
+        if require_generated_jni_layout(android_dir).is_err()
+            || contains_shared_library(&android_dir.join("app/src/main/jniLibs"))
+        {
             return Err(CliError::toolchain(legacy_jni_message()));
         }
         return Err(CliError::toolchain(format!(
@@ -1051,13 +1066,13 @@ fn size_gate_report(
     artifacts: &[Artifact],
     requires_arm64_apk: bool,
 ) -> (Value, Option<SizeGateFailure>) {
+    if !requires_arm64_apk {
+        return (json!({ "applied": false, "passed": true }), None);
+    }
     let arm64_bytes = artifacts
         .iter()
         .find(|a| a.kind == "apk" && a.abi.as_deref() == Some("arm64-v8a"))
         .map(|a| a.bytes);
-    if arm64_bytes.is_none() && !requires_arm64_apk {
-        return (json!({ "applied": false, "passed": true }), None);
-    }
     // Both ceilings are enforced explicitly: 5,000,000 B (decimal) is the
     // stricter one, 5.0 MiB (5,242,880 B) is the traditional check.
     let passed = arm64_bytes.is_some_and(|bytes| {
@@ -1102,6 +1117,13 @@ mod tests {
         assert!(message.contains("legacy Android JNI layout"));
         assert!(message.contains("upgrade"));
         assert!(!message.contains("the cargo-ndk build did not run"));
+        let error = verify_16kb(&root, "demo", "release", &[], true, true).unwrap_err();
+        assert_eq!(error.message, message);
+        fs::write(root.join("app/build.gradle.kts"), "// generated/mpJniLibs").unwrap();
+        let error = verify_16kb(&root, "demo", "release", &[], true, true).unwrap_err();
+        assert!(error.message.contains("the cargo-ndk build did not run"));
+        fs::create_dir_all(root.join("app/src/main/jniLibs/arm64-v8a")).unwrap();
+        fs::write(root.join("app/src/main/jniLibs/arm64-v8a/libdemo.so"), []).unwrap();
         let error = verify_16kb(&root, "demo", "release", &[], true, true).unwrap_err();
         assert_eq!(error.message, message);
         fs::remove_dir_all(root).unwrap();
@@ -1181,5 +1203,9 @@ mod tests {
         let (report, failure) = size_gate_report(&artifacts, true);
         assert_eq!(failure, Some(SizeGateFailure::TooLarge(SIZE_CEILING_BYTES)));
         assert_eq!(report["passed"], false);
+        assert_eq!(
+            size_gate_report(&artifacts, false),
+            (json!({"applied": false, "passed": true}), None)
+        );
     }
 }

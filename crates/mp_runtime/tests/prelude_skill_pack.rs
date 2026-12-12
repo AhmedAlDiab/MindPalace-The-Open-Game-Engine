@@ -206,3 +206,19 @@ fn camera_time_parent_and_pool_snippets_compile_from_prelude() {
     assert!(pool.release(child));
     pool.clear();
 }
+
+#[test]
+fn gesture_types_compile_from_prelude() {
+    let _ = GestureConfig::default();
+    let _ = GestureKind::Tap;
+    let _ = GestureKind::Swipe {
+        dir4: SwipeDir4::Right,
+        dir8: SwipeDir8::UpRight,
+    };
+    let _ = GestureEvent {
+        pointer_id: 0,
+        kind: GestureKind::Tap,
+        start: [0., 0.],
+        end: [0., 0.],
+    };
+}

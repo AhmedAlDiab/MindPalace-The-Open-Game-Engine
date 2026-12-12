@@ -141,6 +141,9 @@ impl Args {
                     "--overlays",
                     "--window-width",
                     "--window-height",
+                    "--seed",
+                    "--date",
+                    "--record-out",
                 ],
             ),
             _ => {
@@ -481,9 +484,32 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
 
 fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let args = Args::parse("preview", raw)?;
+    let seed_override = args
+        .value("--seed")
+        .map(|text| {
+            text.parse::<u64>()
+                .map_err(|_| RunnerError::validation(format!("invalid --seed value: {text}")))
+        })
+        .transpose()?;
+    let date = args
+        .value("--date")
+        .map(|text| {
+            mp_runtime::calendar::parse_utc_date(text).ok_or_else(|| {
+                RunnerError::validation(format!(
+                    "invalid --date {text}: expected YYYY-MM-DD (for example 2026-01-01)"
+                ))
+            })
+        })
+        .transpose()?;
+    let record_out = args.value("--record-out").map(PathBuf::from);
+    if let Some(path) = record_out.as_deref() {
+        mp_desktop::validate_record_output(path)
+            .map_err(|error| RunnerError::asset(error.to_string()))?;
+    }
     let scene_path = scene_path(&args)?;
     let defaults = mp_tools::launch_defaults::LaunchDefaults::load(&scene_path)
         .map_err(RunnerError::validation)?;
+    let seed = mp_tools::launch_defaults::effective_seed(seed_override, defaults.sim.as_ref());
     let size = mp_tools::launch_defaults::initial_window(defaults.window.as_ref())
         .map_err(RunnerError::validation)?;
     if args.value("--window-width").is_some() != args.value("--window-height").is_some() {
@@ -520,6 +546,9 @@ fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         initial_window_size,
         title: format!("MindPalace — {}", scene.name),
         scene,
+        seed,
+        date,
+        record_out,
         scene_path: scene_path.clone(),
         phone_frame: args.flag("--phone-frame"),
         shader_path: args.value("--shader").map(PathBuf::from),
@@ -537,6 +566,7 @@ fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     })
     .map_err(|error| match error {
         mp_desktop::DesktopError::Shader { .. } => RunnerError::asset(error.to_string()),
+        mp_desktop::DesktopError::Record(_) => RunnerError::asset(error.to_string()),
         _ => RunnerError::toolchain(error.to_string()),
     })
 }

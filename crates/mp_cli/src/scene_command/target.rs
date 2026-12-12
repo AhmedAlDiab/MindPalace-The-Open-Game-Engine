@@ -71,10 +71,10 @@ fn resolve_entity(document: &Value, selector: &str) -> Result<Option<usize>, Str
                 return entity["id"].as_u64();
             }
             while used.contains(&next) {
-                next += 1;
+                next = next.saturating_add(1);
             }
             let id = next;
-            next += 1;
+            next = next.saturating_add(1);
             Some(id)
         })
         .collect();

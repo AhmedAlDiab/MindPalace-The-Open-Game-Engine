@@ -4,9 +4,9 @@
 //! under the current directory and the engine checkout's templates — against
 //! the pack embedded in this binary. No GPU or toolchain probing happens, and
 //! nothing is written. Fingerprints are LF-normalized, so headerless v11
-//! packs match across CRLF checkouts; a checkout whose recorded pack version
-//! still equals the embedded version but whose contents differ is reported
-//! as same-version drift instead of a plain version mismatch.
+//! packs match across CRLF checkouts; complete v13 packs and v12 packs missing
+//! their generated root file remain recognized by recorded version and digest.
+//! Same-version content changes are reported as drift.
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -14,7 +14,16 @@ use serde_json::{Value, json};
 use crate::CliError;
 use crate::agent_pack::{self, PackFile};
 
-const HISTORICAL_PACK_DIGESTS: &[(u32, &str)] = &[(12, "45950ba1ea69508f")];
+const HISTORICAL_PACK_DIGESTS: &[(u32, &str)] =
+    &[(12, "45950ba1ea69508f"), (13, "96ccc21f5e3326a9")];
+
+fn historical_digest_matches(version: Option<u32>, digest: Option<&str>) -> bool {
+    digest.is_some_and(|digest| {
+        HISTORICAL_PACK_DIGESTS
+            .iter()
+            .any(|(known_version, known)| version == Some(*known_version) && *known == digest)
+    })
+}
 
 struct Target {
     status: String,
@@ -194,14 +203,20 @@ fn diff_target(
     } else {
         None
     };
+    let historical_full_match = historical_digest_matches(version, digest.as_deref());
+    // A historical six-file pack is valid only when its seventh generated root
+    // file is absent.  If that file exists and differs, report drift instead of
+    // allowing the legacy digest to hide a current-file edit.
+    let historical_legacy_match = historical_digest_matches(version, legacy_digest.as_deref())
+        && files
+            .iter()
+            .find(|file| file["file"] == "agents-root.md")
+            .is_some_and(|file| file["status"] == "missing");
     let status = if present == 0 || (kind == TargetKind::Project && skill_present == 0) {
         "missing"
     } else if digest.as_deref() == Some(embedded_digest)
-        || legacy_digest.as_deref().is_some_and(|digest| {
-            HISTORICAL_PACK_DIGESTS
-                .iter()
-                .any(|(known_version, known)| version == Some(*known_version) && *known == digest)
-        })
+        || historical_full_match
+        || historical_legacy_match
     {
         "current"
     } else {
@@ -272,6 +287,30 @@ fn parse_pack_version(bytes: &[u8]) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn historical_pack_digests_require_their_recorded_version() {
+        assert!(historical_digest_matches(
+            Some(12),
+            Some("45950ba1ea69508f")
+        ));
+        assert!(historical_digest_matches(
+            Some(13),
+            Some("96ccc21f5e3326a9")
+        ));
+        assert!(!historical_digest_matches(
+            Some(13),
+            Some("45950ba1ea69508f")
+        ));
+        assert!(!historical_digest_matches(
+            Some(12),
+            Some("96ccc21f5e3326a9")
+        ));
+        assert!(!historical_digest_matches(
+            Some(14),
+            Some("96ccc21f5e3326a9")
+        ));
+    }
 
     #[test]
     fn crlf_and_lf_packs_fingerprint_equal() {

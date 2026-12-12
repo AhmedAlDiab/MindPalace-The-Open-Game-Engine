@@ -12,17 +12,14 @@ icon_foreground = "assets/icon_fg.png"   # >= 48x48 PNG (512x512 recommended)
 icon_background = "#1B1E28"              # #RRGGBB or a PNG path
 ```
 
-Icons sync in `mp build android`; unconfigured projects keep the default
-icon, so `gradlew assembleRelease` works standalone.
+`mp build android` syncs icons; unconfigured projects keep the default icon.
 
 ## Signing
 
-Release builds use `android/keystore.properties` when complete
-(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`), else env vars
-`MP_KEYSTORE_PATH` / `MP_KEYSTORE_PASSWORD` / `MP_KEY_ALIAS` /
-`MP_KEY_PASSWORD`. Missing credentials fail the release build (exit `4`,
-`error_class: "signing"`). For a local test only, pass `--allow-debug-signing`
-(`-PmpAllowDebugSigning=true` with Gradle) to opt in to the debug keystore.
+Release signing uses complete `android/keystore.properties` or the
+`MP_KEYSTORE_PATH`, `MP_KEYSTORE_PASSWORD`, `MP_KEY_ALIAS`, `MP_KEY_PASSWORD`
+environment variables. Missing keys fail with exit `4` (`signing`); local tests
+may opt in to the debug key with `--allow-debug-signing`.
 
 ## Build + upload artifacts
 

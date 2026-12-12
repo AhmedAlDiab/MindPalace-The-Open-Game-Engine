@@ -118,6 +118,30 @@ scene mistakes are fixable from the JSON alone. `snap --json` includes a
 summary-first: pass `--verbose` to `mp snap` for the full per-widget list, and
 use `mp schema digest` when you only need the component/field shapes.
 
+### Gestures, replay and diagnosis
+
+Use `app.set_gesture_config(GestureConfig::default())` and inspect
+`app.gesture_events()` after a positive tick. Fixed-capacity events cover taps,
+swipes and drags; `app.ui_events()` reads styled clicks in fixed systems.
+For paused menus, consume touches in an unscaled system.
+
+Record gameplay touches in the desktop preview; close it normally to flush the
+replay file. It uses the same schema consumed by `mp sim` and `mp check`.
+
+```powershell
+mp record my-game --out input.json --seed 42 --date 2026-01-01
+mp sim my-game --input input.json --dump-state state.json
+mp check my-game --input input.json --skip-snap --json
+```
+
+Compare a changed replay with a known-good baseline: `mp bisect` reports the
+first divergent tick, and `mp trace` prints one entity's inclusive timeline.
+
+```powershell
+mp bisect my-game --ticks 600 --input changed.json --baseline-input good.json --json
+mp trace my-game --entity player --ticks 100..140 --json
+```
+
 ## 4. Ship to Google Play
 
 In `mindpalace.toml`:

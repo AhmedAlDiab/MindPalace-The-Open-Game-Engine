@@ -32,7 +32,7 @@ let n = pool.apply_into(&mut world, &mut writes);
 ## Particles (Rust API)
 
 ```rust
-let mut particles = ParticlePool::new(42);
+let mut particles = ParticlePool::new(42); // deterministic seed
 let spec = EmitterSpec { rate: 30.0, lifetime: 1.0, ..EmitterSpec::default() };
 particles.emit(&spec, [270.0, 600.0], 16);      // burst
 particles.emit_timed(&spec, [270.0, 600.0], dt); // rate-driven
@@ -41,6 +41,8 @@ particles.emit_into(&mut out);                   // &self — usable from quads_
 ```
 
 ## Transitions
+
+The game owns the transition controller; swap scenes on `Swapped`.
 
 ```rust
 let mut t = SceneTransition::new(TransitionKind::Fade, 0.3, 0.3);

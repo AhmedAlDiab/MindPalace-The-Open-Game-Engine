@@ -31,10 +31,14 @@ use serde_json::Value;
 
 pub mod calendar;
 pub mod entity_pool;
+pub mod gestures;
 pub mod hierarchy;
 pub mod time_control;
 mod touch_buffer;
 pub use entity_pool::EntityPool;
+pub use gestures::{
+    GestureConfig, GestureEvent, GestureKind, GestureRecognizer, SwipeDir4, SwipeDir8,
+};
 pub use mp_schema::assign_ids;
 pub use time_control::TimeControl;
 pub mod camera;
@@ -158,6 +162,13 @@ pub struct TouchEvent {
 pub struct InputScript {
     #[serde(default)]
     pub events: Vec<InputEvent>,
+}
+
+impl InputScript {
+    /// Serialize the replay using the same serde contract accepted by `mp sim`.
+    pub fn to_json_pretty(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string_pretty(self)
+    }
 }
 
 /// Why a scene could not be turned into a live world.
@@ -329,6 +340,7 @@ pub struct GameApp {
     pending_touches: Vec<TouchEvent>,
     tick_touches: Vec<TouchEvent>,
     buffered_touches: touch_buffer::TouchBuffer,
+    gestures: GestureRecognizer,
     ui_events: ui::WidgetEventSink,
     safe_area: SafeAreaInsets,
     atlases: BTreeMap<String, AtlasAsset>,
@@ -432,6 +444,7 @@ impl GameApp {
             pending_touches: Vec::with_capacity(64),
             tick_touches: Vec::with_capacity(128),
             buffered_touches: touch_buffer::TouchBuffer::new(),
+            gestures: GestureRecognizer::new(GestureConfig::default()),
             ui_events: ui::WidgetEventSink::new(),
             safe_area: SafeAreaInsets::ZERO,
             atlases: BTreeMap::new(),
@@ -743,6 +756,19 @@ impl GameApp {
         &self.tick_touches
     }
 
+    /// Gestures recognized on the last positive simulation tick.
+    pub fn gesture_events(&self) -> &[GestureEvent] {
+        self.gestures.events()
+    }
+
+    pub fn gesture_config(&self) -> GestureConfig {
+        self.gestures.config()
+    }
+
+    pub fn set_gesture_config(&mut self, config: GestureConfig) {
+        self.gestures.set_config(config);
+    }
+
     /// Discard frozen-world input, for example menu taps before resuming.
     /// Frozen input retains the earliest 64 samples; excess samples are dropped.
     pub fn clear_buffered_touches(&mut self) {
@@ -817,6 +843,7 @@ impl GameApp {
         self.time_control.begin_tick();
         let world_dt = self.world_dt();
         self.tick_touches.clear();
+        self.gestures.clear_events();
         self.ingest_live_touches();
         self.apply_input(self.tick);
         for index in 0..self.unscaled_systems.len() {
@@ -830,16 +857,20 @@ impl GameApp {
             }
             let deferred = self.tick_touches.len() - current;
             self.tick_touches.rotate_right(deferred);
+            self.gestures.process(self.tick, &self.tick_touches);
             self.run_fixed_systems(FixedStage::PreUpdate);
             self.run_fixed_systems(FixedStage::Update);
             if self.scene.demo_motion {
                 self.demo_motion_tick();
             }
             self.run_fixed_systems(FixedStage::PostUpdate);
-        } else {
+        } else if self.time_control.buffering_touches() {
             for event in &self.tick_touches {
                 self.buffered_touches.push(*event);
             }
+        } else {
+            self.buffered_touches.clear();
+            self.gestures.clear();
         }
         // Auto-wired declarative effects (presentation-only; inert when the
         // scene declares none, so locked hashes are untouched).
@@ -1152,6 +1183,13 @@ impl GameApp {
             let Some(entity) = self.world.entity(id) else {
                 continue;
             };
+            let drawable = self.world.world().get::<&ShapeSdf>(entity).is_ok()
+                || self.world.world().get::<&SpriteRenderer>(entity).is_ok()
+                || self.world.world().get::<&NineSlice>(entity).is_ok()
+                || self.world.world().get::<&TextMsdf>(entity).is_ok();
+            if !drawable {
+                continue;
+            }
             let Some(transform) = self.world_transform(id) else {
                 continue;
             };

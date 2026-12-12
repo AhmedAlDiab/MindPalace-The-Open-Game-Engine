@@ -78,16 +78,11 @@ without them). `mp bake atlas <dir> --out assets/ui` packs PNGs.
   inside passes through.
 - Rust rendering: `emit_ui_pass(&tree, &theme, font, canvas, insets, UiPass::{Base,Scroll(id),Overlay}, &mut batch)`.
 
-## Text-first diagnostics (do this before PNGs)
+## Text-first diagnostics
 
-```powershell
-mp snap --scene scenes/main.scene.json --json --out frame.png
-# -> .ui.widgets[]: widget, rect, truncated, overflowed, out_of_bounds
-# -> .ui.warnings[]: "widget 0 (button) label truncated"
-```
-
-`widget` is a layout index, not a stable id: inserting renumbers later rows,
-so diff by `kind` + `rect`.
+Before opening PNGs, `mp snap --scene scenes/main.scene.json --json --out frame.png`
+reports widget rects, truncation/overflow flags and warnings.
+`widget` is not stable; diff by `kind` + `rect`.
 
 Seed: `--seed` → manifest `default_seed` → **42** (snap included; never 1).
 Surgical edits: `mp scene set <file> player.Transform.x 42 --dry-run --json`,

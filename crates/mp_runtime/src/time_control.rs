@@ -7,6 +7,7 @@ pub struct TimeControl {
     hitstop_ticks: u32,
     world_dt: f32,
     world_ticks: f64,
+    hitstop_active: bool,
 }
 
 impl Default for TimeControl {
@@ -16,6 +17,7 @@ impl Default for TimeControl {
             hitstop_ticks: 0,
             world_dt: FIXED_TIMESTEP_SECS as f32,
             world_ticks: 0.,
+            hitstop_active: false,
         }
     }
 }
@@ -49,6 +51,7 @@ impl TimeControl {
         self.world_ticks
     }
     pub(crate) fn begin_tick(&mut self) {
+        self.hitstop_active = self.hitstop_ticks > 0;
         let scale = if self.hitstop_ticks > 0 {
             self.hitstop_ticks -= 1;
             0.
@@ -57,5 +60,8 @@ impl TimeControl {
         };
         self.world_dt = (FIXED_TIMESTEP_SECS * f64::from(scale)) as f32;
         self.world_ticks += f64::from(scale);
+    }
+    pub(crate) fn buffering_touches(&self) -> bool {
+        self.hitstop_active && self.scale > 0.
     }
 }

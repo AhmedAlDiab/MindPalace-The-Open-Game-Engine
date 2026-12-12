@@ -13,6 +13,8 @@ static DIRS: AtomicUsize = AtomicUsize::new(0);
 
 #[path = "json_contract/launch_defaults.rs"]
 mod launch_defaults;
+#[path = "json_contract/pass11.rs"]
+mod pass11;
 #[path = "json_contract/scene_spans.rs"]
 mod scene_spans;
 
@@ -327,7 +329,7 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     assert_eq!(current_value["mode"], "api-diff");
     assert_eq!(current_value["project"]["status"], "current");
     assert_eq!(current_value["project"]["present"], 7);
-    assert_eq!(current_value["skill_pack_version"], 13);
+    assert_eq!(current_value["skill_pack_version"], 14);
 
     for selected in [&dir, &dir.join("scenes")] {
         let output = run(&["doctor", selected.to_str().unwrap(), "--api-diff", "--json"]);
@@ -342,13 +344,13 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     let root_text = std::fs::read_to_string(&root).unwrap();
     write(
         &skill,
-        &skill_text.replace("pack_version: 13", "pack_version: 12"),
+        &skill_text.replace("pack_version: 14", "pack_version: 12"),
     );
-    write(&root, "# Historical v12 root\n");
+    std::fs::remove_file(&root).unwrap();
     let legacy = run_in(&dir, &["doctor", "--api-diff", "--json"]);
     let legacy_value = stdout_json(&legacy);
-    assert_eq!(legacy.status.code(), Some(0), "{legacy_value}");
-    assert_eq!(legacy_value["project"]["status"], "current");
+    assert_eq!(legacy.status.code(), Some(4), "{legacy_value}");
+    assert_eq!(legacy_value["project"]["status"], "different");
     assert_eq!(legacy_value["version_drift"], true);
     write(&skill, &skill_text);
     write(&root, &(root_text.clone() + "\nroot drift\n"));
@@ -581,6 +583,97 @@ fn preview_reports_a_missing_explicit_shader_without_creating_it() {
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("missing.wgsl"));
     assert!(!shader.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn record_rejects_missing_output_parent_before_opening_preview() {
+    let dir = fixture_dir("record-output");
+    let scene = dir.join("main.scene.json");
+    write(&scene, MINIMAL_SCENE);
+    let output = run(&[
+        "record",
+        "--out",
+        dir.join("missing").join("input.json").to_str().unwrap(),
+        scene.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("parent"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn bisect_finds_first_divergent_tick_and_trace_emits_entity_range() {
+    let dir = fixture_dir("bisect-trace");
+    let scene = dir.join("main.scene.json");
+    let good = dir.join("good.json");
+    let changed = dir.join("changed.json");
+    write(&scene, MINIMAL_SCENE);
+    write(&good, r#"{"events":[]}"#);
+    write(
+        &changed,
+        r#"{"events":[{"tick":2,"target":1,"x":5.0,"y":6.0}]}"#,
+    );
+    let bisect = run(&[
+        "bisect",
+        "--ticks",
+        "5",
+        "--input",
+        changed.to_str().unwrap(),
+        "--baseline-input",
+        good.to_str().unwrap(),
+        "--json",
+        scene.to_str().unwrap(),
+    ]);
+    assert_eq!(bisect.status.code(), Some(3));
+    let value = stdout_json(&bisect);
+    assert_eq!(value["first_tick"], 2);
+    assert_eq!(value["first_diff"]["entity_id"], 1);
+    assert_eq!(value["first_diff"]["component"], "Transform");
+    assert_eq!(value["first_diff"]["field"], "x");
+    assert_eq!(value["total_diffs_at_tick"], 2);
+    assert!(bisect.stdout.len() < 1024);
+
+    let trace = run(&[
+        "trace",
+        "--entity",
+        "card",
+        "--ticks",
+        "1..3",
+        "--input",
+        changed.to_str().unwrap(),
+        "--json",
+        scene.to_str().unwrap(),
+    ]);
+    assert_eq!(trace.status.code(), Some(0));
+    let value = stdout_json(&trace);
+    assert_eq!(value["entity_id"], 1);
+    assert_eq!(value["ticks"].as_array().unwrap().len(), 3);
+    assert_eq!(value["ticks"][1]["components"]["Transform"]["x"], 5.0);
+    assert!(trace.stdout.len() < 2_000);
+
+    let expected = dir.join("expected-state.json");
+    let sim = run(&[
+        "sim",
+        "--ticks",
+        "3",
+        "--dump-state",
+        expected.to_str().unwrap(),
+        "--json",
+        scene.to_str().unwrap(),
+    ]);
+    assert_eq!(sim.status.code(), Some(0), "{}", stdout_json(&sim));
+    let checked = run(&[
+        "bisect",
+        "--ticks",
+        "3",
+        "--expect-state",
+        expected.to_str().unwrap(),
+        "--json",
+        scene.to_str().unwrap(),
+    ]);
+    assert_eq!(checked.status.code(), Some(0), "{}", stdout_json(&checked));
+    assert_eq!(stdout_json(&checked)["first_tick"], serde_json::Value::Null);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

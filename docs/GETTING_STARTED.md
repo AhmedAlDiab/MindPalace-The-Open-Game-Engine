@@ -42,8 +42,8 @@ cargo test --release --locked -p mp_render_2d -p mp_runtime -p m2_arcade --test 
 cargo test --release --locked -p mp_runtime --test zero_allocation_ui --test zero_allocation_collision
 ```
 
-M11.1 verification: **598 passed, 0 failed** - 463 unit tests in 23 binaries,
-135 integration tests in 32 binaries, and 15 doc-test blocks (0 doc tests).
+M11.3 host verification: **637 passed, 0 failed** across the locked workspace
+(15 empty doc-test blocks).
 This includes `context_budget`, `prelude_skill_pack`, `docs_contract`,
 `sdf_visual` and the GPU readback comparing a clear with an authored shape.
 All eight locked release allocation suites passed, including UI Image drawing

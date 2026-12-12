@@ -23,6 +23,7 @@ pub struct WidgetSet {
     dropped: usize,
     dropped_events: u32,
     truncated_labels: u32,
+    dropped_texts: usize,
     /// Set when a scroll offset changed; the tree rebuilds hit targets.
     scroll_dirty: bool,
 }
@@ -45,6 +46,7 @@ impl WidgetSet {
             dropped: 0,
             dropped_events: 0,
             truncated_labels: 0,
+            dropped_texts: 0,
             scroll_dirty: false,
         }
     }
@@ -57,6 +59,7 @@ impl WidgetSet {
         self.dropped = 0;
         self.dropped_events = 0;
         self.truncated_labels = 0;
+        self.dropped_texts = 0;
         self.scroll_dirty = false;
     }
 
@@ -74,6 +77,10 @@ impl WidgetSet {
         self.truncated_labels
     }
 
+    pub fn dropped_texts(&self) -> usize {
+        self.dropped_texts
+    }
+
     pub(super) fn authored_label(&mut self, text: &str) -> LabelBuf {
         let mut label = LabelBuf::default();
         label.set(text);
@@ -89,6 +96,8 @@ impl WidgetSet {
         if self.texts_len < MAX_TEXTS {
             self.texts[self.texts_len] = TextSlot { node, text: label };
             self.texts_len += 1;
+        } else {
+            self.dropped_texts = self.dropped_texts.saturating_add(1);
         }
     }
 
