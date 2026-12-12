@@ -47,7 +47,7 @@ fn my_system(app: &mut GameApp) {
 ## Storage (deterministic, in-memory)
 
 ```rust
-app.storage_mut().set("slot1", b"data")?;
+app.storage_mut().set("slot1", b"data")?; // deterministic, in-memory
 let bytes: Vec<u8> = app.storage().read("slot1")?; // StorageError::NotFound
 app.storage_mut().save_versioned("cfg", 1, &42u32)?;
 let cfg: u32 = app.storage().load_versioned("cfg", 1)?;
@@ -63,7 +63,7 @@ use mp_platform::EngineShim;
 let shim = EngineShim::new(AndroidPlatform::new(android_app.clone())); // AndroidApp
 shim.haptics().play(HapticKind::Light);
 shim.haptics().play_primitive(HapticPrimitive::Tick, 0.8); // 0.0..=1.0
-shim.storage().save("k", b"v"); // async: reply arrives as StorageEvent
+shim.storage().save("k", b"v"); // async service; reply arrives as StorageEvent
 shim.storage().flush();        // on Pause
 shim.dispatch(UiCommand::Toast { message: "hi".into() });
 while let Some(ev) = shim.poll_event() { /* handle PlatformEvent */ }
@@ -74,8 +74,7 @@ dispatch `UiCommand::ExitToHome` (player host) — never finish directly.
 
 ## Vector primitives
 
-`mp_render_2d::QuadInstance::{line, capsule, capsule_glow}` draw strokes,
-filled round-ended bars and glowing ticks.
+`QuadInstance::{line, capsule, capsule_glow}` draw strokes, round bars and glowing ticks.
 
 ## Collision
 
@@ -83,12 +82,18 @@ filled round-ended bars and glowing ticks.
 `CollisionWorld::new()` allocates once; `rebuild(app.world())`, `query_*`,
 `raycast` and `overlap_pairs` allocate nothing and sort by `StableId`.
 
-## Dates, daily seeds and input timestamps
+GameApp storage is in-memory; `EngineShim::storage()` is the async platform service.
 
-`app.utc_date()`, `app.utc_day_index()`, `app.daily_seed(salt)` give daily
-runs that match on every device. `mp sim` pins the date to `2026-01-01`
-(`--date` overrides). Replay `timestamp_us` defaults to
-`tick * 1_000_000 / 60` unless supplied; compare within a run.
+## Dates, gestures and replay
+
+`app.utc_date()`, `utc_day_index()`, `daily_seed(salt)` are device-stable.
+`mp sim` pins `2026-01-01` (`--date` overrides); replay timestamps default to
+`tick * 1_000_000 / 60`. Configure `GestureConfig`; read `app.gesture_events()`
+after a positive tick: fixed-capacity events include tap, swipe and drag.
+Fixed systems read styled clicks via `app.ui_events()`; pause menus can consume
+touches from an `unscaled_system`. `mp record <path> --out input.json` captures
+desktop gameplay input for `mp sim`/`mp check`; `mp bisect` finds divergence,
+and `mp trace --entity player` prints a tick timeline.
 
 ## Camera, time and reuse
 
@@ -100,17 +105,9 @@ Systems use `app.world_dt()`; `add_unscaled_system(fn)` runs during freeze.
 `app.world_transform(id)` reads world pose. `EntityPool::<32>::new()` uses
 `register/acquire/release/iter_active/clear`; ECS visibility is caller-owned.
 
-## Lifecycle auto-save pattern
+## Lifecycle auto-save
 
-```rust
-use mp_platform::LifecycleEvent;
-
-fn on_lifecycle(&mut self, event: LifecycleEvent) {
-    if matches!(event, LifecycleEvent::Pause) {
-        self.shim.flush_storage(); // ordered after writes
-    }
-}
-```
+On `LifecycleEvent::Pause`, call `self.shim.flush_storage()` after pending writes.
 
 ## Render pipeline & build errors
 

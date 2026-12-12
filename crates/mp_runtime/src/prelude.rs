@@ -39,6 +39,7 @@ pub use crate::ui::{
     ModalStack, Spotlight, ToastQueue, UiTheme, UiTree, WidgetEvent, WidgetEventSink, ui_tree_for,
 };
 pub use crate::{FixedStage, GameApp, GamePlugin, TouchEvent, TouchPhase};
+pub use crate::{GestureConfig, GestureEvent, GestureKind, SwipeDir4, SwipeDir8};
 
 // `Arc` is part of the copy-paste `GamePlugin::audio_bank` signature, so the
 // prelude re-exports it: the skill pack's snippet must compile with one import.

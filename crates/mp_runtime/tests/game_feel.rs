@@ -144,7 +144,7 @@ fn hitstop_delivers_live_and_replay_touches_once_to_fixed_and_unscaled_systems()
 }
 
 #[test]
-fn pause_buffers_touches_and_allows_explicit_discard() {
+fn pause_discards_touches_and_allows_explicit_discard() {
     for discard in [false, true] {
         let mut app = app();
         app.add_fixed_system(FixedStage::Update, count_fixed_touches);
@@ -156,10 +156,7 @@ fn pause_buffers_touches_and_allows_explicit_discard() {
         }
         app.set_time_scale(1.);
         app.run_ticks(2);
-        assert_eq!(
-            app.world_transform(StableId(1)).unwrap().x,
-            if discard { 0. } else { 1. }
-        );
+        assert_eq!(app.world_transform(StableId(1)).unwrap().x, 0.);
     }
 }
 
@@ -171,7 +168,7 @@ fn deferred_fifo_precedes_current_input_and_has_bounded_overflow() {
     }
     let mut app = app();
     app.add_fixed_system(FixedStage::PreUpdate, check_fifo);
-    app.set_time_scale(0.);
+    app.hitstop(70);
     for id in 0..70 {
         app.push_touch_event(touch(id));
         app.step();

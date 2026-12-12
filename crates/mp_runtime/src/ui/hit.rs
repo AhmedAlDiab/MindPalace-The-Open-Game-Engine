@@ -46,6 +46,7 @@ impl HitTarget {
 pub struct HitMap {
     targets: [HitTarget; MAX_HIT_TARGETS],
     len: usize,
+    dropped: usize,
 }
 
 impl Default for HitMap {
@@ -65,11 +66,13 @@ impl HitMap {
                 layer: 0,
             }; MAX_HIT_TARGETS],
             len: 0,
+            dropped: 0,
         }
     }
 
     pub fn clear(&mut self) {
         self.len = 0;
+        self.dropped = 0;
     }
 
     pub fn len(&self) -> usize {
@@ -83,11 +86,16 @@ impl HitMap {
     /// Add a target. Returns `false` when the map is full.
     pub fn push(&mut self, target: HitTarget) -> bool {
         if self.len >= MAX_HIT_TARGETS {
+            self.dropped = self.dropped.saturating_add(1);
             return false;
         }
         self.targets[self.len] = target;
         self.len += 1;
         true
+    }
+
+    pub fn dropped(&self) -> usize {
+        self.dropped
     }
 
     /// Drop every target below `min`. Used while a modal is open so taps on

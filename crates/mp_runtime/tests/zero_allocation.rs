@@ -217,3 +217,38 @@ fn auto_wired_fx_does_not_allocate_over_warm_frames() {
     let after = end();
     assert_eq!(before, after, "auto-wired FX allocated on the heap");
 }
+
+#[test]
+fn gestures_do_not_allocate_over_warm_ticks() {
+    use mp_runtime::{GestureConfig, GestureRecognizer, TouchEvent, TouchPhase};
+    let mut recognizer = GestureRecognizer::new(GestureConfig::default());
+    let down = TouchEvent {
+        pointer_id: 0,
+        x: 0.,
+        y: 0.,
+        phase: TouchPhase::Down,
+        timestamp_us: 0,
+    };
+    let move_event = TouchEvent {
+        pointer_id: 0,
+        x: 20.,
+        y: 0.,
+        phase: TouchPhase::Move,
+        timestamp_us: 1,
+    };
+    let up = TouchEvent {
+        pointer_id: 0,
+        x: 64.,
+        y: 0.,
+        phase: TouchPhase::Up,
+        timestamp_us: 2,
+    };
+    recognizer.process(1, &[down, move_event, up]);
+    let before = begin();
+    for tick in 2..2000 {
+        recognizer.process(tick, &[down, move_event, up]);
+        std::hint::black_box(recognizer.events());
+    }
+    let after = end();
+    assert_eq!(before, after, "gesture recognizer allocated");
+}

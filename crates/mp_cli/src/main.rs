@@ -17,11 +17,14 @@
 
 mod agent_pack;
 mod api_diff;
+mod bisect_command;
 mod build;
 mod build_log;
 mod cargo;
 mod cargo_manifest;
 mod check_command;
+mod diagnostic;
+mod diagnostic_json;
 mod diff;
 mod elf_align;
 mod engine_path;
@@ -40,6 +43,7 @@ mod schema_digest;
 mod signing;
 mod templates;
 mod test_command;
+mod trace_command;
 mod validate_hints;
 
 use std::collections::BTreeMap;
@@ -202,6 +206,66 @@ enum Command {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
+    /// Find the first tick where a simulation diverges from a good baseline.
+    Bisect {
+        /// Last tick to compare, inclusive.
+        #[arg(long, default_value_t = 600)]
+        ticks: u64,
+        /// Seed for the run under investigation.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Input replay for the run under investigation.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// Seed for the good baseline run.
+        #[arg(long)]
+        baseline_seed: Option<u64>,
+        /// Input replay for the good baseline run.
+        #[arg(long)]
+        baseline_input: Option<PathBuf>,
+        /// Canonical good state JSON used as a final-state expectation.
+        #[arg(long = "expect-state")]
+        expect_state: Option<PathBuf>,
+        /// UTC date observed by both runs.
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        date: Option<String>,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the compact JSON budget.
+        #[arg(long)]
+        verbose: bool,
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Trace one entity across an inclusive tick range.
+    Trace {
+        /// Numeric id, `#id`, or unique entity name.
+        #[arg(long, required = true)]
+        entity: String,
+        /// `N` means `0..=N`; ranges are inclusive.
+        #[arg(long, default_value = "600")]
+        ticks: String,
+        /// Deterministic RNG seed.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Input replay JSON.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// UTC date observed by the simulation.
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        date: Option<String>,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Include as much of the timeline as fits in 32 KB.
+        #[arg(long)]
+        verbose: bool,
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
     /// Render one frame of a scene to a PNG file.
     Snap {
         /// Scene file to render.
@@ -240,6 +304,24 @@ enum Command {
         /// WGSL file to load and hot reload.
         #[arg(long)]
         shader: Option<PathBuf>,
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Record deterministic gameplay input from the desktop preview.
+    Record {
+        /// Replay JSON written when the preview closes.
+        #[arg(long, required = true)]
+        out: PathBuf,
+        /// Deterministic RNG seed (manifest default, then 42).
+        #[arg(long)]
+        seed: Option<u64>,
+        /// UTC date observed during recording; defaults to 2026-01-01.
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        date: Option<String>,
+        /// Draw a 9:20 phone frame around the content.
+        #[arg(long)]
+        phone_frame: bool,
         /// Project directory or scene file.
         #[arg(default_value = ".")]
         path: PathBuf,
@@ -288,8 +370,7 @@ enum Command {
     /// Check the Rust toolchain and the GPU.
     Doctor {
         /// Target project for --api-diff (also finds the project from a subdirectory).
-        #[arg(default_value = ".")]
-        path: PathBuf,
+        path: Option<PathBuf>,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -304,6 +385,9 @@ enum Command {
         /// and the engine checkout templates against this binary's pack.
         #[arg(long = "api-diff", conflicts_with = "record_engine_path")]
         api_diff: bool,
+        /// Repair the generated Android shell without replacing keystore or launcher icons.
+        #[arg(long = "repair-shell", conflicts_with_all = ["record_engine_path", "api_diff"])]
+        repair_shell: bool,
     },
     /// Bake host assets into raw formats the Android runtime can load.
     Bake {
@@ -342,6 +426,9 @@ enum SceneCommand {
         /// Bypass the 32 KB `--json` stdout cap.
         #[arg(long)]
         verbose: bool,
+        /// Write a parseable candidate even when schema or asset validation fails.
+        #[arg(long = "allow-invalid")]
+        allow_invalid: bool,
     },
     /// Apply an RFC 6902 patch (`add`/`remove`/`replace`/`test`).
     Patch {
@@ -359,6 +446,9 @@ enum SceneCommand {
         /// Bypass the 32 KB `--json` stdout cap.
         #[arg(long)]
         verbose: bool,
+        /// Write a parseable candidate even when schema or asset validation fails.
+        #[arg(long = "allow-invalid")]
+        allow_invalid: bool,
     },
 }
 
@@ -691,6 +781,48 @@ fn main() -> ExitCode {
                 verbose,
             },
         ),
+        Command::Bisect {
+            ticks,
+            seed,
+            input,
+            baseline_seed,
+            baseline_input,
+            expect_state,
+            date,
+            json,
+            verbose,
+            path,
+        } => bisect_command::run(bisect_command::Options {
+            path,
+            ticks,
+            seed,
+            input,
+            baseline_seed,
+            baseline_input,
+            expect_state,
+            date,
+            json,
+            verbose,
+        }),
+        Command::Trace {
+            entity,
+            ticks,
+            seed,
+            input,
+            date,
+            json,
+            verbose,
+            path,
+        } => trace_command::run(trace_command::Options {
+            path,
+            entity,
+            ticks,
+            seed,
+            input,
+            date,
+            json,
+            verbose,
+        }),
         Command::Snap {
             scene,
             tick,
@@ -716,14 +848,24 @@ fn main() -> ExitCode {
                 dry_run,
                 json,
                 verbose,
-            } => scene_command::run_set(&path, &target, &value, dry_run, json, verbose),
+                allow_invalid,
+            } => scene_command::run_set(
+                &path,
+                &target,
+                &value,
+                dry_run,
+                allow_invalid,
+                json,
+                verbose,
+            ),
             SceneCommand::Patch {
                 path,
                 patch,
                 dry_run,
                 json,
                 verbose,
-            } => scene_command::run_patch(&path, &patch, dry_run, json, verbose),
+                allow_invalid,
+            } => scene_command::run_patch(&path, &patch, dry_run, allow_invalid, json, verbose),
         },
         Command::Schema { command } => match command {
             SchemaCommand::Digest { json, verbose } => cmd_schema_digest(json, verbose),
@@ -734,6 +876,13 @@ fn main() -> ExitCode {
             shader,
             path,
         } => cmd_preview(&path, phone_frame, &overlays, shader.as_deref()),
+        Command::Record {
+            out,
+            seed,
+            date,
+            phone_frame,
+            path,
+        } => cmd_record(&path, &out, seed, date.as_deref(), phone_frame),
         Command::Bench {
             quads,
             frames,
@@ -746,12 +895,14 @@ fn main() -> ExitCode {
             verbose,
             record_engine_path,
             api_diff,
+            repair_shell,
         } => cmd_doctor(
-            &path,
+            path.as_deref(),
             json,
             verbose,
             record_engine_path.as_deref(),
             api_diff,
+            repair_shell,
             cli.engine_path.as_deref(),
         ),
         Command::Bake { command } => cmd_bake(command),
@@ -1424,7 +1575,42 @@ fn cmd_preview(
     overlays: &[String],
     shader: Option<&Path>,
 ) -> Result<u8, CliError> {
+    cmd_preview_with(path, phone_frame, overlays, shader, None, None, None)
+}
+
+fn cmd_record(
+    path: &Path,
+    out: &Path,
+    seed: Option<u64>,
+    date: Option<&str>,
+    phone_frame: bool,
+) -> Result<u8, CliError> {
+    mp_desktop::validate_record_output(out).map_err(|error| CliError::asset(error.to_string()))?;
     let settings = manifest::Manifest::for_input(path)?;
+    let seed = mp_tools::launch_defaults::effective_seed(seed, settings.sim.as_ref());
+    let date = sim_date(date)?;
+    cmd_preview_with(
+        path,
+        phone_frame,
+        &[],
+        None,
+        Some(seed),
+        Some(date),
+        Some(out),
+    )
+}
+
+fn cmd_preview_with(
+    path: &Path,
+    phone_frame: bool,
+    overlays: &[String],
+    shader: Option<&Path>,
+    seed: Option<u64>,
+    date: Option<mp_runtime::calendar::UtcDate>,
+    record_out: Option<&Path>,
+) -> Result<u8, CliError> {
+    let settings = manifest::Manifest::for_input(path)?;
+    let seed = mp_tools::launch_defaults::effective_seed(seed, settings.sim.as_ref());
     let initial_window_size = mp_tools::launch_defaults::initial_window(settings.window.as_ref())
         .map_err(CliError::validation)?;
     if let Some((root, package)) = project::compiled_runner(path) {
@@ -1434,6 +1620,24 @@ fn cmd_preview(
             "--window-height".to_owned(),
             initial_window_size.1.to_string(),
         ];
+        args.extend(["--seed".to_owned(), seed.to_string()]);
+        if let Some(date) = date {
+            args.extend([
+                "--date".to_owned(),
+                mp_runtime::calendar::format_utc_date(date),
+            ]);
+        }
+        if let Some(record_out) = record_out {
+            if date.is_none() {
+                return Err(CliError::validation(
+                    "recording requires a pinned simulation date",
+                ));
+            }
+            args.extend([
+                "--record-out".to_owned(),
+                absolute_path(record_out)?.display().to_string(),
+            ]);
+        }
         if path.is_file() {
             args.extend([
                 "--scene".to_owned(),
@@ -1464,6 +1668,9 @@ fn cmd_preview(
         title,
         initial_window_size,
         scene,
+        seed,
+        date,
+        record_out: record_out.map(Path::to_path_buf),
         scene_path,
         phone_frame,
         shader_path: shader.map(Path::to_path_buf),
@@ -1476,6 +1683,7 @@ fn cmd_preview(
     })
     .map_err(|error| match error {
         mp_desktop::DesktopError::Shader { .. } => CliError::asset(error.to_string()),
+        mp_desktop::DesktopError::Record(_) => CliError::asset(error.to_string()),
         _ => CliError::toolchain(error.to_string()),
     })?;
     Ok(0)
@@ -1573,15 +1781,38 @@ fn cmd_bench(quads: usize, frames: u64, json_output: bool, verbose: bool) -> Res
 }
 
 fn cmd_doctor(
-    path: &Path,
+    path: Option<&Path>,
     json_output: bool,
     verbose: bool,
     record_engine_path: Option<&Path>,
     api_diff: bool,
+    repair_shell: bool,
     engine_flag: Option<&Path>,
 ) -> Result<u8, CliError> {
+    if (api_diff || repair_shell) && record_engine_path.is_some() {
+        return Err(CliError::validation(
+            "--record-engine-path cannot be combined with --api-diff or --repair-shell",
+        ));
+    }
+    if !api_diff && !repair_shell && path.is_some() {
+        return Err(CliError::validation(
+            "doctor PATH requires --api-diff or --repair-shell",
+        ));
+    }
     if api_diff {
-        return api_diff::run(path, json_output, verbose, engine_flag);
+        return api_diff::run(
+            path.unwrap_or(Path::new(".")),
+            json_output,
+            verbose,
+            engine_flag,
+        );
+    }
+    if repair_shell {
+        return crate::templates::repair_android_shell(
+            path.unwrap_or(Path::new(".")),
+            json_output,
+            verbose,
+        );
     }
     if let Some(dir) = record_engine_path {
         match crate::engine_path::record_engine_root(dir) {

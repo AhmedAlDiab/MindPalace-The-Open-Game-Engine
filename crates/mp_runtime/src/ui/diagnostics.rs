@@ -37,6 +37,10 @@ pub struct UiDiagnostics {
     #[serde(skip_serializing_if = "is_zero")]
     pub dropped_events: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_texts: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_hit_targets: usize,
+    #[serde(skip_serializing_if = "is_zero")]
     pub truncated_labels: u32,
     pub warnings: Vec<String>,
     /// Labelled widgets whose label could not be measured (no font resolved).
@@ -61,6 +65,10 @@ pub struct UiSummary {
     pub dropped_widgets: usize,
     #[serde(skip_serializing_if = "is_zero")]
     pub dropped_events: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_texts: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_hit_targets: usize,
     #[serde(skip_serializing_if = "is_zero")]
     pub truncated_labels: u32,
     /// Widgets that are truncated, overflowed, or out of bounds.
@@ -96,6 +104,8 @@ impl UiDiagnostics {
             widget_count: self.widgets.len(),
             dropped_widgets: self.dropped_widgets,
             dropped_events: self.dropped_events,
+            dropped_texts: self.dropped_texts,
+            dropped_hit_targets: self.dropped_hit_targets,
             truncated_labels: self.truncated_labels,
             problem_count,
             unmeasured_labels: self.unmeasured_labels,
@@ -126,6 +136,8 @@ pub fn diagnose_ui(
     let mut diag = UiDiagnostics {
         dropped_widgets: tree.widgets().dropped_widgets(),
         dropped_events: tree.widgets().dropped_events(),
+        dropped_texts: tree.widgets().dropped_texts(),
+        dropped_hit_targets: tree.hit_map().dropped(),
         truncated_labels: tree.widgets().truncated_labels(),
         ..UiDiagnostics::default()
     };
@@ -163,6 +175,23 @@ pub fn diagnose_ui(
             &mut diag,
             format!(
                 "widget event cap ({MAX_WIDGET_EVENTS}) exceeded: {dropped_events} event(s) dropped"
+            ),
+        );
+    }
+    if diag.dropped_texts > 0 {
+        let dropped_texts = diag.dropped_texts;
+        warn(
+            &mut diag,
+            format!("text cap exceeded: {dropped_texts} text(s) dropped"),
+        );
+    }
+    if diag.dropped_hit_targets > 0 {
+        let dropped_hit_targets = diag.dropped_hit_targets;
+        warn(
+            &mut diag,
+            format!(
+                "hit-target cap ({}) exceeded: {dropped_hit_targets} target(s) dropped",
+                super::hit::MAX_HIT_TARGETS
             ),
         );
     }

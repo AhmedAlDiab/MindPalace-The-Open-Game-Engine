@@ -6,6 +6,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M11.3)
+
+- Fixed-capacity deterministic touch gestures are available through `GameApp`;
+  the desktop `mp record` workflow writes replay input accepted directly by
+  `mp sim` and `mp check`.
+- `mp bisect` locates the first divergent tick with monotone prefix probes;
+  `mp trace` emits a bounded entity timeline. Skill pack v14 documents replay,
+  gestures and simulation diagnostics.
+
+### Verified locally (2026-12-12, M11.3)
+
+- Locked workspace: **637 passed, 0 failed**; format, locked all-target Clippy,
+  release JSON/context/docs contracts (**32/32**, **8/8**, **9/9**), prelude
+  compile coverage (**6/6**) and all **8/8** release zero-allocation suites pass.
+- The three locked simulation/scaffold hashes remain
+  `ed1947465865795a`, `f55156021c8928ca`, and `04f1d8d81584f121`. The raw
+  schema is **1,701 B**, SHA-256
+  `60a5833a01ebb74a2e169083c822de0a0ac0e1d5e6eebd7612379093f9f3cc12`.
+- Skill pack v14 digest is `f2b629d552020a8e`; references measure
+  **16,440 B LF / 16,853 B CRLF** and the complete pack **18,372 B LF /
+  18,828 B CRLF**. The root instructions remain **973 B LF / 996 B CRLF**.
+- Android arm64/API 27 `cargo ndk` and host-crate leak scans pass for both
+  Android examples in base and all four optional-feature configurations
+  (**10/10** each). Two Android-device gesture tests pass. The fresh base
+  release APK is **4,515,330 B**; ELF alignment, `zipalign`, 16-KB and no-SDK
+  gates pass.
+- The API 36.1 launch gate passes process, gameplay visibility, encrypted
+  storage and Back checks, but **does not pass the swipe screenshot assertion**:
+  injected touches move the simulation transform while before/after `screencap`
+  images remain byte-identical. Treat the presentation/capture mismatch as an
+  unresolved release gate; it was not weakened. Disposable AVDs were shut down
+  and removed.
+
 ### Added (M11.2.1)
 
 - Skill pack v13 adds normalized generated root-agent instructions to the

@@ -28,6 +28,7 @@ pub(crate) fn run_set(
     target: &str,
     raw_value: &str,
     dry_run: bool,
+    allow_invalid: bool,
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
@@ -45,6 +46,7 @@ pub(crate) fn run_set(
         candidate,
         json!({"command": "scene set", "target": target, "pointer": pointer}),
         dry_run,
+        allow_invalid,
         json_output,
         verbose,
     )
@@ -54,6 +56,7 @@ pub(crate) fn run_patch(
     path: &Path,
     raw_patch: &str,
     dry_run: bool,
+    allow_invalid: bool,
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
@@ -72,6 +75,7 @@ pub(crate) fn run_patch(
         candidate,
         json!({"command": "scene patch", "operations": operations}),
         dry_run,
+        allow_invalid,
         json_output,
         verbose,
     )
@@ -94,12 +98,14 @@ fn load(path: &Path) -> Result<LoadedScene, CliError> {
     })
 }
 
+#[allow(clippy::too_many_arguments)] // internal result envelope mirrors the command flags
 fn finish(
     _input: &Path,
     loaded: &LoadedScene,
     candidate: Value,
     mut meta: Value,
     dry_run: bool,
+    allow_invalid: bool,
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
@@ -108,15 +114,26 @@ fn finish(
     let source = std::str::from_utf8(&loaded.bytes).expect("load checked UTF-8");
     let candidate_text =
         mp_tools::scene_patch::splice_document(source, &candidate).map_err(CliError::validation)?;
-    let typed = mp_schema::validate_scene(&scene_path.display().to_string(), &candidate_text)
-        .map_err(|report| {
-            CliError::validation_with_report("edited scene failed validation", report)
-        })?;
-    let assets = mp_tools::validate_scene_assets(&typed, scene_path);
-    if !assets.errors.is_empty() {
+    let validation_file = scene_path.display().to_string();
+    let mut validation_errors = Vec::new();
+    let typed = match mp_schema::validate_scene(&validation_file, &candidate_text) {
+        Ok(typed) => Some(typed),
+        Err(report) => {
+            validation_errors.extend(report.errors);
+            None
+        }
+    };
+    if let Some(typed) = typed.as_ref() {
+        let assets = mp_tools::validate_scene_assets(typed, scene_path);
+        validation_errors.extend(assets.errors);
+    }
+    if !validation_errors.is_empty() && !allow_invalid {
         return Err(CliError::validation_with_report(
-            "edited scene failed asset validation",
-            assets,
+            "edited scene failed validation",
+            mp_schema::ValidationReport {
+                errors: validation_errors,
+                warnings: Vec::new(),
+            },
         ));
     }
     let status = if !changed {
@@ -135,6 +152,10 @@ fn finish(
     meta["changed"] = json!(changed && !dry_run);
     meta["would_change"] = json!(changed);
     meta["status"] = json!(status);
+    meta["valid"] = json!(validation_errors.is_empty());
+    if !validation_errors.is_empty() {
+        meta["validation_errors"] = json!(validation_errors);
+    }
     if json_output {
         crate::print_json_with(&meta, verbose);
     } else {

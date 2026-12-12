@@ -82,6 +82,7 @@ pub struct ParticlePool {
     particles: Box<[Particle; MAX_PARTICLES]>,
     rng: DeterministicRng,
     carry: f32,
+    cursor: usize,
 }
 
 impl ParticlePool {
@@ -91,6 +92,7 @@ impl ParticlePool {
             particles: Box::new([Particle::EMPTY; MAX_PARTICLES]),
             rng: DeterministicRng::new(seed),
             carry: 0.0,
+            cursor: 0,
         }
     }
 
@@ -124,14 +126,23 @@ impl ParticlePool {
     pub fn emit(&mut self, spec: &EmitterSpec, origin: [f32; 2], count: u16) -> usize {
         let mut created = 0;
         for _ in 0..count {
-            let Some(slot) = self.particles.iter_mut().find(|particle| !particle.active) else {
+            let mut found = None;
+            for offset in 0..MAX_PARTICLES {
+                let index = (self.cursor + offset) % MAX_PARTICLES;
+                if !self.particles[index].active {
+                    found = Some(index);
+                    self.cursor = (index + 1) % MAX_PARTICLES;
+                    break;
+                }
+            }
+            let Some(index) = found else {
                 break;
             };
             let angle = self.rng.next_f32() * core::f32::consts::TAU;
             let low = spec.speed[0].min(spec.speed[1]);
             let high = spec.speed[0].max(spec.speed[1]);
             let speed = low + self.rng.next_f32() * (high - low);
-            *slot = Particle {
+            self.particles[index] = Particle {
                 active: true,
                 position: origin,
                 velocity: [angle.cos() * speed, angle.sin() * speed],

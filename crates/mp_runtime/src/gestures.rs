@@ -1,0 +1,402 @@
+//! Deterministic, fixed-capacity touch gesture recognition.
+
+use crate::{TouchEvent, TouchPhase};
+
+pub const MAX_GESTURE_POINTERS: usize = 4;
+pub const MAX_GESTURE_EVENTS: usize = 32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwipeDir4 {
+    Up,
+    Right,
+    Down,
+    Left,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwipeDir8 {
+    Up,
+    UpRight,
+    Right,
+    DownRight,
+    Down,
+    DownLeft,
+    Left,
+    UpLeft,
+}
+
+impl SwipeDir4 {
+    pub fn from_delta(dx: f32, dy: f32) -> Self {
+        if dx.abs() >= dy.abs() {
+            if dx >= 0.0 { Self::Right } else { Self::Left }
+        } else if dy >= 0.0 {
+            Self::Down
+        } else {
+            Self::Up
+        }
+    }
+}
+
+impl SwipeDir8 {
+    pub fn from_delta(dx: f32, dy: f32) -> Self {
+        let angle = dy.atan2(dx);
+        let octant = ((angle / std::f32::consts::FRAC_PI_4) + 8.5) as i32 % 8;
+        match octant {
+            0 => Self::Right,
+            1 => Self::DownRight,
+            2 => Self::Down,
+            3 => Self::DownLeft,
+            4 => Self::Left,
+            5 => Self::UpLeft,
+            6 => Self::Up,
+            _ => Self::UpRight,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GestureKind {
+    Tap,
+    Swipe { dir4: SwipeDir4, dir8: SwipeDir8 },
+    DragStart,
+    DragMove,
+    DragEnd { cancelled: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GestureEvent {
+    pub pointer_id: u32,
+    pub kind: GestureKind,
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GestureConfig {
+    pub tap_max_ticks: u64,
+    pub tap_max_distance: f32,
+    pub drag_start_distance: f32,
+    pub swipe_min_distance: f32,
+}
+
+impl Default for GestureConfig {
+    fn default() -> Self {
+        Self {
+            tap_max_ticks: 18,
+            tap_max_distance: 16.0,
+            drag_start_distance: 12.0,
+            swipe_min_distance: 48.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PointerTrack {
+    id: u32,
+    start: [f32; 2],
+    last: [f32; 2],
+    down_tick: u64,
+    drag: bool,
+    active: bool,
+}
+
+impl Default for PointerTrack {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            start: [0.0; 2],
+            last: [0.0; 2],
+            down_tick: 0,
+            drag: false,
+            active: false,
+        }
+    }
+}
+
+/// Fixed-capacity recognizer. Events are valid until the next `process` call.
+#[derive(Clone, Debug)]
+pub struct GestureRecognizer {
+    config: GestureConfig,
+    tracks: [PointerTrack; MAX_GESTURE_POINTERS],
+    events: [GestureEvent; MAX_GESTURE_EVENTS],
+    events_len: usize,
+    suppressed: bool,
+    dropped: u32,
+}
+
+impl GestureRecognizer {
+    pub fn new(config: GestureConfig) -> Self {
+        Self {
+            config,
+            tracks: [PointerTrack::default(); MAX_GESTURE_POINTERS],
+            events: [GestureEvent::default(); MAX_GESTURE_EVENTS],
+            events_len: 0,
+            suppressed: false,
+            dropped: 0,
+        }
+    }
+
+    pub fn config(&self) -> GestureConfig {
+        self.config
+    }
+
+    pub fn set_config(&mut self, config: GestureConfig) {
+        self.config = config;
+    }
+
+    pub fn events(&self) -> &[GestureEvent] {
+        &self.events[..self.events_len]
+    }
+
+    pub fn dropped(&self) -> u32 {
+        self.dropped
+    }
+
+    pub fn clear(&mut self) {
+        for track in &mut self.tracks {
+            track.active = false;
+        }
+        self.clear_events();
+        self.suppressed = false;
+    }
+
+    pub(crate) fn clear_events(&mut self) {
+        self.events_len = 0;
+    }
+
+    pub fn process(&mut self, tick: u64, touches: &[TouchEvent]) {
+        self.clear_events();
+        for &touch in touches {
+            self.process_one(tick, touch);
+        }
+    }
+
+    fn process_one(&mut self, tick: u64, touch: TouchEvent) {
+        match touch.phase {
+            TouchPhase::Down => self.down(tick, touch),
+            TouchPhase::Move => self.move_pointer(touch),
+            TouchPhase::Up | TouchPhase::Cancel => self.up(tick, touch),
+        }
+    }
+
+    fn down(&mut self, tick: u64, touch: TouchEvent) {
+        let existing = self.find(touch.pointer_id);
+        let slot = existing.or_else(|| self.tracks.iter().position(|track| !track.active));
+        let Some(index) = slot else {
+            self.suppressed = true;
+            return;
+        };
+        if self
+            .tracks
+            .iter()
+            .any(|track| track.active && track.id != touch.pointer_id)
+        {
+            self.suppressed = true;
+            if let Some(active) = self
+                .tracks
+                .iter()
+                .position(|track| track.active && track.id != touch.pointer_id && track.drag)
+            {
+                let track = self.tracks[active];
+                self.emit(GestureEvent {
+                    pointer_id: track.id,
+                    kind: GestureKind::DragEnd { cancelled: true },
+                    start: track.start,
+                    end: track.last,
+                });
+                self.tracks[active].drag = false;
+            }
+        }
+        self.tracks[index] = PointerTrack {
+            id: touch.pointer_id,
+            start: [touch.x, touch.y],
+            last: [touch.x, touch.y],
+            down_tick: tick,
+            drag: false,
+            active: true,
+        };
+    }
+
+    fn move_pointer(&mut self, touch: TouchEvent) {
+        let Some(index) = self.find(touch.pointer_id) else {
+            return;
+        };
+        let track = self.tracks[index];
+        self.tracks[index].last = [touch.x, touch.y];
+        let dx = touch.x - track.start[0];
+        let dy = touch.y - track.start[1];
+        if !track.drag
+            && dx * dx + dy * dy
+                >= self.config.drag_start_distance * self.config.drag_start_distance
+        {
+            self.tracks[index].drag = true;
+            self.emit(GestureEvent {
+                pointer_id: track.id,
+                kind: GestureKind::DragStart,
+                start: track.start,
+                end: [touch.x, touch.y],
+            });
+        } else if track.drag {
+            self.emit(GestureEvent {
+                pointer_id: track.id,
+                kind: GestureKind::DragMove,
+                start: track.start,
+                end: [touch.x, touch.y],
+            });
+        }
+    }
+
+    fn up(&mut self, tick: u64, touch: TouchEvent) {
+        let Some(index) = self.find(touch.pointer_id) else {
+            return;
+        };
+        let track = self.tracks[index];
+        self.tracks[index].active = false;
+        self.tracks[index].last = [touch.x, touch.y];
+        if touch.phase == TouchPhase::Cancel {
+            if track.drag {
+                self.emit(GestureEvent {
+                    pointer_id: track.id,
+                    kind: GestureKind::DragEnd { cancelled: true },
+                    start: track.start,
+                    end: [touch.x, touch.y],
+                });
+            }
+        } else if track.drag {
+            self.emit(GestureEvent {
+                pointer_id: track.id,
+                kind: GestureKind::DragEnd { cancelled: false },
+                start: track.start,
+                end: [touch.x, touch.y],
+            });
+        } else if !self.suppressed {
+            let dx = touch.x - track.start[0];
+            let dy = touch.y - track.start[1];
+            let distance_sq = dx * dx + dy * dy;
+            if distance_sq >= self.config.swipe_min_distance * self.config.swipe_min_distance {
+                self.emit(GestureEvent {
+                    pointer_id: track.id,
+                    kind: GestureKind::Swipe {
+                        dir4: SwipeDir4::from_delta(dx, dy),
+                        dir8: SwipeDir8::from_delta(dx, dy),
+                    },
+                    start: track.start,
+                    end: [touch.x, touch.y],
+                });
+            } else if tick.saturating_sub(track.down_tick) <= self.config.tap_max_ticks
+                && distance_sq <= self.config.tap_max_distance * self.config.tap_max_distance
+            {
+                self.emit(GestureEvent {
+                    pointer_id: track.id,
+                    kind: GestureKind::Tap,
+                    start: track.start,
+                    end: [touch.x, touch.y],
+                });
+            }
+        }
+        if !self.tracks.iter().any(|track| track.active) {
+            self.suppressed = false;
+        }
+    }
+
+    fn find(&self, id: u32) -> Option<usize> {
+        self.tracks
+            .iter()
+            .position(|track| track.active && track.id == id)
+    }
+
+    fn emit(&mut self, event: GestureEvent) {
+        if self.events_len < MAX_GESTURE_EVENTS {
+            self.events[self.events_len] = event;
+            self.events_len += 1;
+        } else {
+            self.dropped = self.dropped.saturating_add(1);
+        }
+    }
+}
+
+impl Default for GestureEvent {
+    fn default() -> Self {
+        Self {
+            pointer_id: 0,
+            kind: GestureKind::Tap,
+            start: [0.0; 2],
+            end: [0.0; 2],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(id: u32, phase: TouchPhase, x: f32, y: f32) -> TouchEvent {
+        TouchEvent {
+            pointer_id: id,
+            x,
+            y,
+            phase,
+            timestamp_us: 0,
+        }
+    }
+
+    #[test]
+    fn tap_and_swipe_are_deterministic() {
+        let mut recognizer = GestureRecognizer::new(GestureConfig::default());
+        recognizer.process(
+            1,
+            &[
+                event(0, TouchPhase::Down, 0., 0.),
+                event(0, TouchPhase::Up, 0., 0.),
+            ],
+        );
+        assert_eq!(recognizer.events()[0].kind, GestureKind::Tap);
+        recognizer.process(
+            2,
+            &[
+                event(0, TouchPhase::Down, 0., 0.),
+                event(0, TouchPhase::Up, 60., -1.),
+            ],
+        );
+        assert_eq!(
+            recognizer.events()[0].kind,
+            GestureKind::Swipe {
+                dir4: SwipeDir4::Right,
+                dir8: SwipeDir8::Right
+            }
+        );
+    }
+
+    #[test]
+    fn second_pointer_cancels_drag_and_suppresses_until_clear() {
+        let mut recognizer = GestureRecognizer::new(GestureConfig::default());
+        recognizer.process(
+            1,
+            &[
+                event(0, TouchPhase::Down, 0., 0.),
+                event(0, TouchPhase::Move, 20., 0.),
+            ],
+        );
+        recognizer.process(2, &[event(1, TouchPhase::Down, 5., 5.)]);
+        assert_eq!(
+            recognizer.events()[0].kind,
+            GestureKind::DragEnd { cancelled: true }
+        );
+        recognizer.process(
+            3,
+            &[
+                event(0, TouchPhase::Up, 60., 0.),
+                event(1, TouchPhase::Up, 5., 5.),
+            ],
+        );
+        assert!(recognizer.events().is_empty());
+        recognizer.process(
+            4,
+            &[
+                event(0, TouchPhase::Down, 0., 0.),
+                event(0, TouchPhase::Up, 0., 0.),
+            ],
+        );
+        assert_eq!(recognizer.events()[0].kind, GestureKind::Tap);
+    }
+}
