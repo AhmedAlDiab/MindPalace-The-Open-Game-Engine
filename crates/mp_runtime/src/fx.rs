@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use mp_core::Easing;
 use mp_ecs::MpWorld;
 use mp_render_2d::{QUAD_MODE_SDF, QuadInstance};
-use mp_schema::{EasingName, EmitterDef, Scene, Transform, TransitionKindName, TweenPropertyName};
+use mp_schema::{EasingName, EmitterDef, Scene, TransitionKindName, TweenPropertyName};
 
 use crate::flipbook::FlipbookPool;
 use crate::particles::{EmitterSpec, ParticlePool};
@@ -95,6 +95,22 @@ impl FxState {
     /// swap scenes exactly once (on [`TransitionEvent::Swapped`]) or react to
     /// [`TransitionEvent::Finished`]; every other effect is presentation-only.
     pub fn step(&mut self, world: &mut MpWorld, dt: f32) -> TransitionEvent {
+        self.step_scaled(world, dt, dt)
+    }
+
+    pub fn step_scaled(
+        &mut self,
+        world: &mut MpWorld,
+        dt: f32,
+        unscaled_dt: f32,
+    ) -> TransitionEvent {
+        if dt > 0. {
+            self.step_world(world, dt);
+        }
+        self.transition.update(unscaled_dt)
+    }
+
+    fn step_world(&mut self, world: &mut MpWorld, dt: f32) {
         self.tweens.update(dt);
         self.tweens.apply_into(world, &mut self.tween_writes);
         for emitter in &mut self.emitters {
@@ -121,7 +137,6 @@ impl FxState {
         }
         self.particles.update(dt);
         self.flipbooks.update(dt);
-        self.transition.update(dt)
     }
 
     /// Append particle, flipbook and transition-cover quads to `out`.
@@ -155,14 +170,14 @@ impl FxState {
             );
             quad.flags[0] = QUAD_MODE_SDF;
             quad.params[2] = 500.0;
+            quad.set_screen_space(true);
             out.push(quad);
         }
     }
 }
 
 fn entity_position(world: &MpWorld, id: StableId) -> Option<[f32; 2]> {
-    let entity = world.entity(id)?;
-    let transform = world.world().get::<&Transform>(entity).ok()?;
+    let transform = crate::hierarchy::world_transform(world, id)?;
     Some([transform.x, transform.y])
 }
 
@@ -214,7 +229,8 @@ fn map_transition(name: TransitionKindName) -> TransitionKind {
 mod tests {
     use super::*;
     use mp_schema::{
-        Canvas, Components, EasingName, EntityDef, ShapeKind, ShapeSdf, TweenDef, TweenPropertyName,
+        Canvas, Components, EasingName, EntityDef, ShapeKind, ShapeSdf, Transform, TweenDef,
+        TweenPropertyName,
     };
 
     fn scene_with_tween() -> Scene {

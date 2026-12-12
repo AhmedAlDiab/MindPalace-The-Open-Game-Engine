@@ -92,6 +92,16 @@ pins `utc_date()` to `2026-01-01` so runs replay (`--date` overrides).
 Live `TouchEvent.timestamp_us: u64` uses a monotonic clock. Replays default to
 `tick * 1_000_000 / 60` unless the input supplies `timestamp_us`. Compare within a run.
 
+## Camera, time and reuse
+
+`app.camera_rig_mut()` sets follow (`CameraFollow::Entity(id)`), bounds, zoom
+and trauma. `camera_rig().screen_to_world(p, canvas)` maps canvas input.
+`app.hitstop(3)` freezes 3 ticks; `set_time_scale(0.5)` slows world dt.
+Systems use `app.world_dt()`; `add_unscaled_system(fn)` runs during freeze.
+`Parent { entity: id.raw() }` composes local transforms (16 links max);
+`app.world_transform(id)` reads world pose. `EntityPool::<32>::new()` uses
+`register/acquire/release/iter_active/clear`; ECS visibility is caller-owned.
+
 ## Lifecycle auto-save pattern
 
 ```rust

@@ -15,6 +15,7 @@
 
 pub mod atlas;
 pub mod batch;
+mod camera_view;
 mod capsule;
 pub mod error;
 pub mod font;

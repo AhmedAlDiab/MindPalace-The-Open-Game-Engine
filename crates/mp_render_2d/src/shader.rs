@@ -67,8 +67,12 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, instance: InstanceIn) -> Vs
         instance.model_3,
     );
     let world = model * vec4<f32>(corner, 0.0, 1.0);
-    let half_screen = max(viewport.size.xy * 0.5, vec2<f32>(1.0));
-    let centered = (world.xy - viewport.camera.xy) * viewport.camera.z;
+    let half_screen = max(viewport.size.xy, vec2<f32>(1.0)) * 0.5;
+    let delta = world.xy - viewport.camera.xy;
+    var centered = vec2<f32>(
+        viewport.params.x * delta.x + viewport.params.y * delta.y,
+        -viewport.params.y * delta.x + viewport.params.x * delta.y) * viewport.camera.z;
+    if ((instance.flags.w & 1u) != 0u) { centered = world.xy - half_screen; }
     let ndc = centered / half_screen;
 
     var out: VsOut;

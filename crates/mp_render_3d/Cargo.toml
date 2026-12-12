@@ -9,8 +9,12 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+mp_core = { path = "../mp_core" }
 bytemuck.workspace = true
 log.workspace = true
 mp_render = { path = "../mp_render" }
 pollster.workspace = true
 wgpu.workspace = true
+
+[dev-dependencies]
+mp_render_2d = { path = "../mp_render_2d" }

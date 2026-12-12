@@ -269,35 +269,17 @@ fn is_admob_app_id(id: &str) -> bool {
         && app.chars().all(|ch| ch.is_ascii_digit())
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct WindowSection {
-    pub width: u32,
-    pub height: u32,
-}
-
-impl Default for WindowSection {
-    fn default() -> Self {
-        Self {
-            width: 1080,
-            height: 2400,
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct SimSection {
-    pub default_seed: u64,
-}
-
-impl Default for SimSection {
-    fn default() -> Self {
-        Self { default_seed: 42 }
-    }
-}
+pub use mp_tools::launch_defaults::{SimSection, WindowSection};
 
 impl Manifest {
+    /// The nearest project boundary owns launch defaults; never inherit an
+    /// outer project's settings through a nearer Cargo-only boundary.
+    pub fn for_input(input: &Path) -> Result<Self, CliError> {
+        match mp_platform::assets::find_project_root(input) {
+            Some(root) if root.join("mindpalace.toml").is_file() => Self::load(&root),
+            _ => Ok(Self::default()),
+        }
+    }
     /// Read `mindpalace.toml` from a project root.
     pub fn load(root: &Path) -> Result<Self, CliError> {
         let path = root.join("mindpalace.toml");

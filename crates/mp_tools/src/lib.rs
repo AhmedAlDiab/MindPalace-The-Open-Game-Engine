@@ -13,6 +13,7 @@ pub mod assets;
 pub mod atlas_dir;
 pub mod atlas_pack;
 pub mod bake;
+pub mod launch_defaults;
 
 pub use assets::validate_scene_assets;
 pub use atlas_dir::bake_atlas_directory;

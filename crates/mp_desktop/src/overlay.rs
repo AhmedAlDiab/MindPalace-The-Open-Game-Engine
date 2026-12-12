@@ -113,6 +113,7 @@ pub fn push_overlay_quads(
     timeline: &FrameTimeline,
     batch: &mut QuadBatch,
 ) {
+    let first = batch.len();
     let canvas = layout
         .and_then(|layout| layout.root())
         .map(|root| [root.width, root.height])
@@ -145,6 +146,9 @@ pub fn push_overlay_quads(
         );
     }
 
+    for quad in &mut batch.instances_mut()[first..] {
+        quad.set_screen_space(true);
+    }
     if flags.collisions {
         for bounds in collisions {
             let half = [
@@ -170,6 +174,7 @@ pub fn push_overlay_quads(
         }
     }
 
+    let first = batch.len();
     if flags.ui_rects
         && let Some(layout) = layout
     {
@@ -191,6 +196,9 @@ pub fn push_overlay_quads(
 
     if flags.frame_time {
         push_timeline(batch, canvas, timeline);
+    }
+    for quad in &mut batch.instances_mut()[first..] {
+        quad.set_screen_space(true);
     }
 }
 

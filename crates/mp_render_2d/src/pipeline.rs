@@ -8,23 +8,7 @@
 use crate::quad::QuadInstance;
 use crate::shader::DEFAULT_QUAD_SHADER;
 
-/// Camera in canvas space. `x`/`y` is the world point shown at screen centre.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CameraView {
-    pub x: f32,
-    pub y: f32,
-    pub zoom: f32,
-}
-
-impl Default for CameraView {
-    fn default() -> Self {
-        Self {
-            x: 0.0,
-            y: 0.0,
-            zoom: 1.0,
-        }
-    }
-}
+pub use crate::camera_view::CameraView;
 
 /// Sub-rectangle of the render target, in physical pixels. Used by
 /// `mp preview --phone-frame` to letterbox the 9:20 content area.
@@ -46,10 +30,11 @@ pub struct ViewportUniform {
 
 impl ViewportUniform {
     pub fn new(canvas: (u32, u32), camera: CameraView) -> Self {
+        let (sin, cos) = mp_core::sin_cos_rad(camera.rotation_rad);
         Self {
             size: [canvas.0.max(1) as f32, canvas.1.max(1) as f32, 0.0, 0.0],
-            camera: [camera.x, camera.y, camera.zoom.max(0.0001), 0.0],
-            params: [0.0; 4],
+            camera: [camera.x, camera.y, camera.zoom.max(0.01_f32.next_up()), 0.0],
+            params: [cos, sin, 0.0, 0.0],
         }
     }
 }

@@ -1,0 +1,212 @@
+//! Fixed-step camera follow and an independent deterministic trauma stream.
+use mp_core::{DeterministicRng, StableId};
+use mp_render_2d::CameraView;
+use mp_schema::Camera2D;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraBounds {
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_y: f32,
+    pub max_y: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraShakeConfig {
+    pub max_offset_px: [f32; 2],
+    pub max_rotation_rad: f32,
+    pub decay_per_sec: f32,
+}
+impl Default for CameraShakeConfig {
+    fn default() -> Self {
+        Self {
+            max_offset_px: [8.0; 2],
+            max_rotation_rad: 0.04,
+            decay_per_sec: 1.5,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CameraFollow {
+    Entity(StableId),
+    Point([f32; 2]),
+}
+
+#[derive(Clone, Debug)]
+pub struct CameraRig {
+    position: [f32; 2],
+    zoom: f32,
+    follow: Option<CameraFollow>,
+    smoothing: f32,
+    deadzone: [f32; 2],
+    bounds: Option<CameraBounds>,
+    shake: CameraShakeConfig,
+    trauma: f32,
+    offset_px: [f32; 2],
+    rotation: f32,
+    rng: DeterministicRng,
+}
+
+impl CameraRig {
+    pub fn new(camera: &Camera2D, seed: u64) -> Self {
+        let mut rig = Self {
+            position: [camera.x, camera.y],
+            zoom: 1.,
+            follow: None,
+            smoothing: 1.,
+            deadzone: [0.; 2],
+            bounds: None,
+            shake: CameraShakeConfig::default(),
+            trauma: 0.,
+            offset_px: [0.; 2],
+            rotation: 0.,
+            rng: DeterministicRng::new(seed ^ 0x4341_4D45_5241_3244),
+        };
+        rig.set_zoom(camera.zoom);
+        rig
+    }
+    pub fn set_position(&mut self, position: [f32; 2]) {
+        if finite_pair(position) {
+            self.position = position;
+        }
+    }
+    pub fn set_zoom(&mut self, zoom: f32) {
+        if zoom.is_finite() {
+            self.zoom = zoom.max(0.01_f32.next_up());
+        }
+    }
+    pub fn set_follow(&mut self, target: Option<CameraFollow>) {
+        if matches!(target,Some(CameraFollow::Point(p)) if !finite_pair(p)) {
+            return;
+        }
+        self.follow = target;
+    }
+    pub fn set_smoothing(&mut self, factor: f32) {
+        if factor.is_finite() {
+            self.smoothing = factor.clamp(0., 1.);
+        }
+    }
+    pub fn set_deadzone(&mut self, half_extents: Option<[f32; 2]>) {
+        let d = half_extents.unwrap_or([0.; 2]);
+        if finite_pair(d) {
+            self.deadzone = d.map(|v| v.max(0.));
+        }
+    }
+    pub fn set_bounds(&mut self, bounds: Option<CameraBounds>) {
+        if let Some(b) = bounds
+            && (![b.min_x, b.max_x, b.min_y, b.max_y]
+                .iter()
+                .all(|v| v.is_finite())
+                || b.min_x > b.max_x
+                || b.min_y > b.max_y)
+        {
+            return;
+        }
+        self.bounds = bounds;
+    }
+    pub fn set_shake_config(&mut self, config: CameraShakeConfig) {
+        if [
+            config.max_offset_px[0],
+            config.max_offset_px[1],
+            config.max_rotation_rad,
+            config.decay_per_sec,
+        ]
+        .iter()
+        .all(|v| v.is_finite() && *v >= 0.)
+        {
+            self.shake = config;
+        }
+    }
+    pub fn add_trauma(&mut self, amount: f32) {
+        if amount.is_finite() {
+            self.trauma = (self.trauma + amount.max(0.)).min(1.);
+        }
+    }
+    pub fn trauma(&self) -> f32 {
+        self.trauma
+    }
+    pub(crate) fn follow(&self) -> Option<CameraFollow> {
+        self.follow
+    }
+    pub(crate) fn reload(&mut self, camera: &Camera2D, seed: u64) {
+        self.set_position([camera.x, camera.y]);
+        self.set_zoom(camera.zoom);
+        self.trauma = 0.;
+        self.offset_px = [0.; 2];
+        self.rotation = 0.;
+        self.rng = DeterministicRng::new(seed ^ 0x4341_4D45_5241_3244);
+    }
+    pub(crate) fn step(&mut self, target: Option<[f32; 2]>, canvas: [f32; 2]) {
+        if let Some(target) = target.filter(|p| finite_pair(*p)) {
+            for (i, t) in target.into_iter().enumerate() {
+                let delta = t - self.position[i];
+                let excess = delta.signum() * (delta.abs() - self.deadzone[i]).max(0.);
+                self.position[i] += self.smoothing * excess;
+            }
+        }
+        if self.trauma > 0. {
+            let intensity = self.trauma * self.trauma;
+            for (i, max) in self.shake.max_offset_px.into_iter().enumerate() {
+                self.offset_px[i] = (self.rng.next_f32() * 2. - 1.) * intensity * max;
+            }
+            self.rotation =
+                (self.rng.next_f32() * 2. - 1.) * intensity * self.shake.max_rotation_rad;
+            self.trauma = (self.trauma
+                - self.shake.decay_per_sec * (mp_core::FIXED_TIMESTEP_SECS as f32))
+                .max(0.);
+        } else {
+            self.offset_px = [0.; 2];
+            self.rotation = 0.;
+        }
+        self.position = self.clamp(self.position, canvas, 0.);
+    }
+    fn clamp(&self, position: [f32; 2], canvas: [f32; 2], rotation: f32) -> [f32; 2] {
+        let Some(b) = self.bounds else {
+            return position;
+        };
+        let (s, c) = mp_core::sin_cos_rad(rotation);
+        let h = canvas.map(|v| v.max(1.) * 0.5 / self.zoom);
+        let extent = [
+            c.abs() * h[0] + s.abs() * h[1],
+            s.abs() * h[0] + c.abs() * h[1],
+        ];
+        let ranges = [(b.min_x, b.max_x), (b.min_y, b.max_y)];
+        std::array::from_fn(|i| {
+            let (min, max) = ranges[i];
+            if extent[i] >= (max - min) * 0.5 {
+                min * 0.5 + max * 0.5
+            } else {
+                position[i].clamp(min + extent[i], max - extent[i])
+            }
+        })
+    }
+    pub fn view(&self, canvas_size: [f32; 2]) -> CameraView {
+        let (s, c) = mp_core::sin_cos_rad(self.rotation);
+        let [x, y] = self.offset_px.map(|v| v / self.zoom);
+        let p = self.clamp(
+            [
+                self.position[0] + c * x - s * y,
+                self.position[1] + s * x + c * y,
+            ],
+            canvas_size,
+            self.rotation,
+        );
+        CameraView {
+            x: p[0],
+            y: p[1],
+            zoom: self.zoom,
+            rotation_rad: self.rotation,
+        }
+    }
+    pub fn screen_to_world(&self, screen_px: [f32; 2], canvas_size: [f32; 2]) -> [f32; 2] {
+        self.view(canvas_size)
+            .screen_to_world(screen_px, canvas_size)
+    }
+    pub fn world_to_screen(&self, world: [f32; 2], canvas_size: [f32; 2]) -> [f32; 2] {
+        self.view(canvas_size).world_to_screen(world, canvas_size)
+    }
+}
+fn finite_pair(p: [f32; 2]) -> bool {
+    p.iter().all(|v| v.is_finite())
+}

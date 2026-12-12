@@ -134,7 +134,14 @@ impl Args {
             ),
             "preview" => (
                 &["--phone-frame"],
-                &["--path", "--scene", "--shader", "--overlays"],
+                &[
+                    "--path",
+                    "--scene",
+                    "--shader",
+                    "--overlays",
+                    "--window-width",
+                    "--window-height",
+                ],
             ),
             _ => {
                 return Err(RunnerError::validation(format!(
@@ -206,7 +213,12 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let args = Args::parse("sim", raw)?;
     let scene_path = scene_path(&args)?;
     let ticks = args.number("--ticks", 600u64)?;
-    let seed = args.number("--seed", 42u64)?;
+    let defaults = mp_tools::launch_defaults::LaunchDefaults::load(&scene_path)
+        .map_err(RunnerError::validation)?;
+    let seed = args.number(
+        "--seed",
+        mp_tools::launch_defaults::effective_seed(None, defaults.sim.as_ref()),
+    )?;
     let started = Instant::now();
     let mut app = load_app::<G>(&scene_path, seed)?;
     if let Some(input) = args.value("--input") {
@@ -351,7 +363,12 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         )));
     }
     let tick = args.number("--tick", 0u64)?;
-    let seed = args.number("--seed", 1u64)?;
+    let defaults = mp_tools::launch_defaults::LaunchDefaults::load(&scene_path)
+        .map_err(RunnerError::validation)?;
+    let seed = args.number(
+        "--seed",
+        mp_tools::launch_defaults::effective_seed(None, defaults.sim.as_ref()),
+    )?;
     let out = args.value("--out").unwrap_or("snap.png");
 
     let mut app = load_app_from_scene::<G>(scene_path.clone(), scene, seed)?;
@@ -465,6 +482,24 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
 fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let args = Args::parse("preview", raw)?;
     let scene_path = scene_path(&args)?;
+    let defaults = mp_tools::launch_defaults::LaunchDefaults::load(&scene_path)
+        .map_err(RunnerError::validation)?;
+    let size = mp_tools::launch_defaults::initial_window(defaults.window.as_ref())
+        .map_err(RunnerError::validation)?;
+    if args.value("--window-width").is_some() != args.value("--window-height").is_some() {
+        return Err(RunnerError::validation(
+            "--window-width and --window-height must be supplied together",
+        ));
+    }
+    let initial_window_size = (
+        args.number("--window-width", size.0)?,
+        args.number("--window-height", size.1)?,
+    );
+    if initial_window_size.0 == 0 || initial_window_size.1 == 0 {
+        return Err(RunnerError::validation(
+            "window width and height must be positive",
+        ));
+    }
     let scene = load_scene(&scene_path)?;
     let plugin = G::default();
     let audio_bank = plugin.audio_bank();
@@ -482,6 +517,7 @@ fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         .into_iter()
         .collect();
     mp_desktop::run(PreviewOptions {
+        initial_window_size,
         title: format!("MindPalace — {}", scene.name),
         scene,
         scene_path: scene_path.clone(),

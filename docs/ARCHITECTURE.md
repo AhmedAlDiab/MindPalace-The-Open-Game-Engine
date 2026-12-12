@@ -54,10 +54,10 @@ of the Android target.
 acquires the swapchain texture once, creates **one** `wgpu::CommandEncoder`,
 and runs every pipeline in slice order:
 
-1. `RenderManager` derives `clear_first` from `pipelines.is_empty()`: with a
-   non-empty slice it is `false`, so the **first pipeline** performs the colour
-   clear. `Renderer3D` (mp_render_3d) clears the colour attachment, clears the
-   `Depth24Plus` target, and draws the lit, back-face-culled mesh
+1. `record_pipeline_list` gives clear ownership only to a leading pipeline
+   that declares it. Empty lists and a leading 2D pass receive an initial clear.
+   `Renderer3D` clears colour only when `FrameContext::clear_this_pass` is true,
+   always clears its `Depth24Plus` target, and draws the lit, back-face-culled mesh
    (`cull_mode: Back`, `FrontFace::Ccw`).
 2. `RenderPipeline2D` (mp_render_2d adapter over `Renderer2D`) records its
    instanced quad pass with `LoadOp::Load` — the 2D HUD composites over the 3D
@@ -96,8 +96,8 @@ buffers or compute, `Features::empty()` under `downlevel_webgl2_defaults()`,
   `transitions` and `flipbooks` are stepped inside the 60 Hz tick and
   emitted from `GameApp::quads_into`; empty definitions are inert, so
   scenes without effects keep identical hashes. `GameApp::step` runs
-  `fx.step()` after the `PostUpdate` fixed systems, so presentation
-  changes requested there are visible in the same tick.
+  world FX after `PostUpdate` using the latched world dt; transitions use
+  unscaled dt. World FX are skipped entirely during freeze, retaining bursts.
 - **Audio buses & WAV**: `AudioBus::{Sfx, Music}` with per-bus ramped
   gain/mute (stored gain survives muting), per-voice pitch, and a
   dependency-free PCM16/float32 WAV decoder producing 48 kHz stereo clips.

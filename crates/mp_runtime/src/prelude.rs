@@ -6,6 +6,7 @@
 //! type lives in. Grows staged per milestone; only items that already exist
 //! are re-exported.
 
+pub use crate::{EntityPool, TimeControl};
 pub use mp_audio::{AudioBus, AudioHandle, ClipBank, ClipId};
 pub use mp_core::{
     Aabb2d, Circle2d, Color, DeterministicRng, Easing, Ray2d, RayHit2d, StableId, Vec2,
@@ -25,8 +26,9 @@ pub use mp_platform::storage::{StorageError, SyncStorage};
 pub use mp_platform::{
     BillingProductType, HapticKind, HapticPrimitive, PlatformEvent, SafeAreaInsets, UiCommand,
 };
-pub use mp_schema::{Collider2d, ColliderShape2d};
+pub use mp_schema::{Collider2d, ColliderShape2d, Parent, Transform};
 
+pub use crate::camera::{CameraBounds, CameraFollow, CameraRig, CameraShakeConfig};
 pub use crate::collision::{CollisionWorld, EntityRayHit, OverlapPair};
 pub use crate::flipbook::FlipbookPool;
 pub use crate::particles::{EmitterSpec, ParticlePool};

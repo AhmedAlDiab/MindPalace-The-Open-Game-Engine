@@ -74,6 +74,8 @@ pub enum DesktopError {
 #[derive(Clone)]
 pub struct PreviewOptions {
     pub title: String,
+    /// Initial logical window size; independent of the scene canvas.
+    pub initial_window_size: (u32, u32),
     pub scene: Scene,
     /// Scene file on disk. Its parent directory is watched for hot reload.
     pub scene_path: PathBuf,
@@ -214,8 +216,14 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
 
         let attributes = Window::default_attributes()
             .with_title(self.options.title.clone())
-            .with_inner_size(LogicalSize::new(360.0, 800.0))
-            .with_min_inner_size(LogicalSize::new(180.0, 320.0));
+            .with_inner_size(LogicalSize::new(
+                self.options.initial_window_size.0,
+                self.options.initial_window_size.1,
+            ))
+            .with_min_inner_size(LogicalSize::new(
+                self.options.initial_window_size.0.min(180),
+                self.options.initial_window_size.1.min(320),
+            ));
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(error) => {
@@ -522,8 +530,8 @@ impl PreviewApp {
         state.batch.clear();
         state.batch.extend(state.quads.iter().copied());
         if state.overlays.any() {
-            if state.collisions_dirty {
-                collect_collisions(state.app.scene(), &mut state.collisions);
+            if state.overlays.collisions {
+                collect_collisions(&state.app, &mut state.collisions);
                 state.collisions_dirty = false;
             }
             push_overlay_quads(
@@ -574,10 +582,11 @@ impl PreviewApp {
                 viewport,
                 batch,
             );
+            let mut first_instance = batch.len() as u32;
             for i in 0..ui_preview.scroll_count() {
                 let (id, scissor) = ui_preview.scroll_pass(i);
                 ui_preview.emit_scroll(app, id, canvas_f, insets);
-                renderer2d.render_scissored(
+                renderer2d.render_scissored_at(
                     ctx.device,
                     ctx.queue,
                     ctx.encoder,
@@ -587,9 +596,11 @@ impl PreviewApp {
                     viewport,
                     ui_preview.scroll_batch_mut(),
                     scissor,
+                    first_instance,
                 );
+                first_instance += ui_preview.scroll_batch_mut().len() as u32;
             }
-            renderer2d.render(
+            renderer2d.render_scissored_at(
                 ctx.device,
                 ctx.queue,
                 ctx.encoder,
@@ -598,6 +609,8 @@ impl PreviewApp {
                 camera,
                 viewport,
                 ui_preview.overlay_batch_mut(),
+                None,
+                first_instance,
             );
         }) {
             FrameStatus::Presented
@@ -651,12 +664,12 @@ fn recover_preview_device(state: &mut PreviewState, event_loop: &ActiveEventLoop
 }
 
 /// Debug collision boxes: shape size scaled by the entity transform.
-fn collect_collisions(scene: &Scene, out: &mut Vec<Aabb2d>) {
+fn collect_collisions(app: &GameApp, out: &mut Vec<Aabb2d>) {
     out.clear();
-    for def in &scene.root_entities {
-        let (Some(transform), Some(shape)) = (
-            def.components.transform.as_ref(),
-            def.components.shape_sdf.as_ref(),
+    for id in app.world().ids() {
+        let (Some(transform), Ok(shape)) = (
+            app.world_transform(id),
+            app.world().get::<&mp_schema::ShapeSdf>(id),
         ) else {
             continue;
         };

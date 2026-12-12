@@ -1,4 +1,4 @@
-use mp_render::{GpuContext, RenderPipeline};
+use mp_render::{FrameContext, RenderPipeline};
 
 use crate::batch::QuadBatch;
 use crate::pipeline::{CameraView, ViewportRect};
@@ -35,20 +35,13 @@ impl RenderPipeline for RenderPipeline2D<'_> {
         "mp-render-2d"
     }
 
-    fn draw(
-        &mut self,
-        gpu: &GpuContext,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        width: u32,
-        height: u32,
-    ) {
+    fn draw(&mut self, frame: &mut FrameContext<'_>) {
         self.renderer.render(
-            &gpu.device,
-            &gpu.queue,
-            encoder,
-            target,
-            (width, height),
+            frame.device,
+            frame.queue,
+            frame.encoder,
+            frame.view,
+            (frame.width, frame.height),
             self.camera,
             self.viewport,
             self.batch,

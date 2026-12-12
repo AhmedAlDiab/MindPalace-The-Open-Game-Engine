@@ -30,6 +30,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod calendar;
+pub mod entity_pool;
+pub mod hierarchy;
+pub mod time_control;
+pub use entity_pool::EntityPool;
+pub use mp_schema::assign_ids;
+pub use time_control::TimeControl;
+pub mod camera;
+pub use camera::{CameraBounds, CameraFollow, CameraRig, CameraShakeConfig};
 mod canonical_json;
 pub mod collision;
 pub mod flipbook;
@@ -84,6 +92,7 @@ impl GamePlugin for DeclarativePlugin {
     fn register(&self, app: &mut GameApp) {
         app.register_component::<Transform>("Transform");
         app.register_component::<Camera2D>("Camera2D");
+        app.register_component::<mp_schema::Parent>("Parent");
         app.register_component::<ShapeSdf>("ShapeSdf");
         app.register_component::<SpriteRenderer>("SpriteRenderer");
         app.register_component::<NineSlice>("NineSlice");
@@ -153,6 +162,8 @@ pub struct InputScript {
 /// Why a scene could not be turned into a live world.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BuildError {
+    InvalidHierarchy(String),
+    DuplicateCamera,
     DuplicateId(u64),
     Asset(String),
 }
@@ -160,6 +171,10 @@ pub enum BuildError {
 impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            BuildError::InvalidHierarchy(message) => f.write_str(message),
+            BuildError::DuplicateCamera => {
+                f.write_str("DUPLICATE_CAMERA: at most one Camera2D is allowed")
+            }
             BuildError::DuplicateId(id) => write!(f, "duplicate entity id {id}"),
             BuildError::Asset(message) => f.write_str(message),
         }
@@ -304,6 +319,9 @@ pub struct GameApp {
     seed: u64,
     tick: u64,
     camera: Camera2D,
+    camera_rig: CameraRig,
+    time_control: TimeControl,
+    unscaled_systems: Vec<FixedSystem>,
     names: BTreeMap<StableId, Option<String>>,
     input: BTreeMap<u64, Vec<InputEvent>>,
     fixed_systems: BTreeMap<FixedStage, Vec<FixedSystem>>,
@@ -388,7 +406,15 @@ impl GameApp {
         // namespace-relative and `../assets/...` resolves inside the namespace.
         let (scene_path, asset_root) =
             mp_platform::assets::anchor_scene(source.as_deref(), &scene_path);
+        let initial_camera = scene
+            .root_entities
+            .iter()
+            .find_map(|entity| entity.components.camera_2d.clone())
+            .unwrap_or_else(|| Camera2D::centered_on(scene.canvas.width, scene.canvas.height));
         let mut app = Self {
+            time_control: TimeControl::default(),
+            unscaled_systems: Vec::new(),
+            camera_rig: CameraRig::new(&initial_camera, seed),
             camera: Camera2D::centered_on(scene.canvas.width, scene.canvas.height),
             scene,
             scene_path,
@@ -500,8 +526,40 @@ impl GameApp {
         self.tick as f64 * mp_core::FIXED_TIMESTEP_SECS
     }
 
+    pub fn time_control(&self) -> &TimeControl {
+        &self.time_control
+    }
+    pub fn time_control_mut(&mut self) -> &mut TimeControl {
+        &mut self.time_control
+    }
+    pub fn world_dt(&self) -> f32 {
+        self.time_control.world_dt()
+    }
+    pub fn unscaled_dt(&self) -> f32 {
+        self.time_control.unscaled_dt()
+    }
+    pub fn set_time_scale(&mut self, scale: f32) {
+        self.time_control.set_time_scale(scale);
+    }
+    pub fn hitstop(&mut self, ticks: u32) {
+        self.time_control.hitstop(ticks);
+    }
+    pub fn add_unscaled_system(&mut self, system: FixedSystem) {
+        self.unscaled_systems.push(system);
+    }
+    pub fn world_transform(&self, id: StableId) -> Option<Transform> {
+        hierarchy::world_transform(&self.world, id)
+    }
+
     pub fn camera(&self) -> &Camera2D {
         &self.camera
+    }
+
+    pub fn camera_rig(&self) -> &CameraRig {
+        &self.camera_rig
+    }
+    pub fn camera_rig_mut(&mut self) -> &mut CameraRig {
+        &mut self.camera_rig
     }
 
     pub fn rng(&self) -> &DeterministicRng {
@@ -747,22 +805,32 @@ impl GameApp {
             "MpWorld stable-id index desynchronized from raw hecs::World"
         );
         self.tick = self.tick.wrapping_add(1);
+        self.time_control.begin_tick();
+        let world_dt = self.world_dt();
         self.tick_touches.clear();
-        self.run_fixed_systems(FixedStage::PreUpdate);
+        if world_dt > 0. {
+            self.run_fixed_systems(FixedStage::PreUpdate);
+        }
         self.ingest_live_touches();
         self.apply_input(self.tick);
-        self.run_fixed_systems(FixedStage::Update);
-        if self.scene.demo_motion {
-            self.demo_motion_tick();
+        for index in 0..self.unscaled_systems.len() {
+            let system = self.unscaled_systems[index];
+            system(self);
         }
-        self.run_fixed_systems(FixedStage::PostUpdate);
+        if world_dt > 0. {
+            self.run_fixed_systems(FixedStage::Update);
+            if self.scene.demo_motion {
+                self.demo_motion_tick();
+            }
+            self.run_fixed_systems(FixedStage::PostUpdate);
+        }
         // Auto-wired declarative effects (presentation-only; inert when the
         // scene declares none, so locked hashes are untouched).
-        self.transition_event = self
-            .fx
-            .step(&mut self.world, mp_core::FIXED_TIMESTEP_SECS as f32);
+        let unscaled_dt = self.unscaled_dt();
+        self.transition_event = self.fx.step_scaled(&mut self.world, world_dt, unscaled_dt);
         // Keep the music ring ahead of the device. Inert without a stream.
         self.auto_pump_music();
+        self.step_camera();
         // Input survives render-only frames, but is consumed by exactly one
         // fixed tick even when the host runs several catch-up ticks.
         self.ui_events.clear();
@@ -783,6 +851,17 @@ impl GameApp {
     }
 
     fn load_entities(&mut self) -> Result<(), BuildError> {
+        check_hierarchy(&self.scene)?;
+        if self
+            .scene
+            .root_entities
+            .iter()
+            .filter(|e| e.components.camera_2d.is_some())
+            .count()
+            > 1
+        {
+            return Err(BuildError::DuplicateCamera);
+        }
         let assigned = assign_ids(&self.scene.root_entities);
         let mut seen = BTreeSet::new();
         for id in &assigned {
@@ -809,6 +888,7 @@ impl GameApp {
     /// Apply built-in component values while leaving custom components intact.
     fn sync_scene_components(&mut self, entity: Entity, def: &EntityDef) {
         sync_component(&mut self.world, entity, &def.components.transform);
+        sync_component(&mut self.world, entity, &def.components.parent);
         sync_component(&mut self.world, entity, &def.components.camera_2d);
         sync_component(&mut self.world, entity, &def.components.shape_sdf);
         sync_component(&mut self.world, entity, &def.components.sprite_renderer);
@@ -843,14 +923,38 @@ impl GameApp {
     /// components survive. Built-in components are replaced or removed per
     /// entity. Duplicate ids are rejected before any mutation.
     pub fn reload_scene(&mut self, scene: Scene) -> Result<(), BuildError> {
+        check_hierarchy(&scene)?;
+        if scene
+            .root_entities
+            .iter()
+            .filter(|e| e.components.camera_2d.is_some())
+            .count()
+            > 1
+        {
+            return Err(BuildError::DuplicateCamera);
+        }
         let assigned = assign_ids(&scene.root_entities);
         let mut new_entities = BTreeMap::new();
-        for (def, raw_id) in scene.root_entities.iter().zip(assigned) {
+        for (def, raw_id) in scene.root_entities.iter().zip(assigned.iter().copied()) {
             let id = StableId(raw_id);
             if new_entities.insert(id, def).is_some() {
                 return Err(BuildError::DuplicateId(raw_id));
             }
         }
+
+        // Prepare fallible metadata before changing the live world.
+        let assets = if let Some(source) = self.asset_source.as_ref() {
+            let base = self.scene_path.parent().unwrap_or(Path::new("."));
+            Some(load_asset_metadata(
+                &scene,
+                &self.asset_root,
+                base,
+                source.as_ref(),
+                (&self.atlases, &self.fonts),
+            )?)
+        } else {
+            None
+        };
 
         let old_ids: BTreeSet<StableId> = self.world.ids().collect();
         for id in old_ids.iter().copied() {
@@ -862,17 +966,23 @@ impl GameApp {
         // component in the reloaded scene overrides it, while removing
         // `Camera2D` falls back cleanly to centered.
         self.camera = Camera2D::centered_on(scene.canvas.width, scene.canvas.height);
-        for (id, def) in &new_entities {
-            if let Some(entity) = self.world.entity(*id) {
-                self.names.insert(*id, def.name.clone());
+        for (def, raw_id) in scene.root_entities.iter().zip(assigned) {
+            let id = StableId(raw_id);
+            if let Some(entity) = self.world.entity(id) {
+                self.names.insert(id, def.name.clone());
                 self.sync_scene_components(entity, def);
             } else {
-                self.spawn_scene_entity(*id, def)?;
+                self.spawn_scene_entity(id, def)?;
             }
         }
         self.fx = fx::FxState::from_scene(&scene, self.seed);
+        self.camera_rig.reload(&self.camera, self.seed);
         self.scene = scene;
-        self.reload_assets()
+        if let Some((atlases, fonts)) = assets {
+            self.atlases = atlases;
+            self.fonts = fonts;
+        }
+        Ok(())
     }
 
     /// Reload baked metadata after a scene or atlas/font edit. GPU upload is a
@@ -937,7 +1047,7 @@ impl GameApp {
             });
             // A compiled plugin drives transforms from the typed event above.
             // Teleporting the named entity too would bypass smoothing/clamps.
-            if self.has_fixed_systems() {
+            if self.has_fixed_systems() || self.world_dt() == 0. {
                 continue;
             }
             let target = match event.target {
@@ -961,7 +1071,8 @@ impl GameApp {
     fn demo_motion_tick(&mut self) {
         self.id_scratch.clear();
         self.id_scratch.extend(self.world.ids());
-        let time = self.tick as f32 * mp_core::FIXED_TIMESTEP_SECS as f32;
+        let time = self.time_control.world_ticks() as f32 * mp_core::FIXED_TIMESTEP_SECS as f32;
+        let scale = self.world_dt() / mp_core::FIXED_TIMESTEP_SECS as f32;
         for index in 0..self.id_scratch.len() {
             let id = self.id_scratch[index];
             let Some(entity) = self.world.entity(id) else {
@@ -969,8 +1080,8 @@ impl GameApp {
             };
             let jitter = (self.rng.next_f32() - 0.5) * 0.04;
             if let Ok(mut transform) = self.world.world_mut().get::<&mut Transform>(entity) {
-                transform.rot += jitter;
-                transform.y += (time * 0.9 + index as f32 * 0.7).sin() * 0.35;
+                transform.rot += jitter * scale;
+                transform.y += (time * 0.9 + index as f32 * 0.7).sin() * 0.35 * scale;
             }
         }
     }
@@ -1024,7 +1135,7 @@ impl GameApp {
             let Some(entity) = self.world.entity(id) else {
                 continue;
             };
-            let Ok(transform) = self.world.world().get::<&Transform>(entity) else {
+            let Some(transform) = self.world_transform(id) else {
                 continue;
             };
             if transform.scale_x == 0.0 || transform.scale_y == 0.0 {
@@ -1080,6 +1191,7 @@ impl GameApp {
                 && !text.text.is_empty()
                 && let Some(font) = self.fonts.get(&text.font)
             {
+                let first = out.len();
                 layout_text_into(
                     &font.meta,
                     font.texture_slot_id,
@@ -1092,6 +1204,22 @@ impl GameApp {
                     text.align,
                     out,
                 );
+                if transform.rot != 0. || transform.scale_x != 1. || transform.scale_y != 1. {
+                    let (sin, cos) = mp_core::sin_cos_rad(transform.rot);
+                    for quad in &mut out[first..] {
+                        let m = &mut quad.model_matrix;
+                        for column in 0..4 {
+                            let i = column * 4;
+                            let x = (m[i] - if column == 3 { transform.x } else { 0. })
+                                * transform.scale_x;
+                            let y = (m[i + 1] - if column == 3 { transform.y } else { 0. })
+                                * transform.scale_y;
+                            m[i] = cos * x - sin * y + if column == 3 { transform.x } else { 0. };
+                            m[i + 1] =
+                                sin * x + cos * y + if column == 3 { transform.y } else { 0. };
+                        }
+                    }
+                }
             }
         }
         let canvas = [
@@ -1103,11 +1231,18 @@ impl GameApp {
     }
 
     pub fn camera_view(&self) -> CameraView {
-        CameraView {
-            x: self.camera.x,
-            y: self.camera.y,
-            zoom: self.camera.zoom,
-        }
+        let (w, h) = self.canvas_size();
+        self.camera_rig.view([w as f32, h as f32])
+    }
+
+    fn step_camera(&mut self) {
+        let target = match self.camera_rig.follow() {
+            Some(CameraFollow::Point(p)) => Some(p),
+            Some(CameraFollow::Entity(id)) => self.world_transform(id).map(|t| [t.x, t.y]),
+            None => None,
+        };
+        let (w, h) = self.canvas_size();
+        self.camera_rig.step(target, [w as f32, h as f32]);
     }
 
     pub fn canvas_size(&self) -> (u32, u32) {
@@ -1132,6 +1267,10 @@ impl GameApp {
 
     /// Live-preview convenience pointer movement, outside deterministic replay.
     pub fn apply_pointer(&mut self, x: f32, y: f32) {
+        let (w, h) = self.canvas_size();
+        let [x, y] = self
+            .camera_rig
+            .screen_to_world([x, y], [w as f32, h as f32]);
         let target = self.find_named("player").or_else(|| {
             self.world.ids().find(|id| {
                 self.world
@@ -1165,6 +1304,13 @@ where
             let _ = world.world_mut().remove_one::<T>(entity);
         }
     }
+}
+
+fn check_hierarchy(scene: &Scene) -> Result<(), BuildError> {
+    mp_schema::validate_hierarchy(scene).map_err(|report| {
+        let error = &report.errors[0];
+        BuildError::InvalidHierarchy(format!("{}: {}", error.code, error.message))
+    })
 }
 
 type AssetMaps = (BTreeMap<String, AtlasAsset>, BTreeMap<String, FontAsset>);
@@ -1414,31 +1560,6 @@ fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
 
 fn linear_rgba(srgb: [f32; 4]) -> [f32; 4] {
     Color::new(srgb[0], srgb[1], srgb[2], srgb[3]).to_linear()
-}
-
-/// Deterministic id assignment: explicit ids win, missing ids take the
-/// smallest positive integers in array order.
-pub fn assign_ids(entities: &[EntityDef]) -> Vec<u64> {
-    let explicit: BTreeSet<u64> = entities.iter().filter_map(|entity| entity.id).collect();
-    let mut assigned = BTreeSet::new();
-    let mut next = 1u64;
-    entities
-        .iter()
-        .map(|entity| match entity.id {
-            Some(id) => {
-                assigned.insert(id);
-                id
-            }
-            None => {
-                while explicit.contains(&next) || assigned.contains(&next) {
-                    next += 1;
-                }
-                assigned.insert(next);
-                next += 1;
-                next - 1
-            }
-        })
-        .collect()
 }
 
 fn canonical_state_value(tick: u64, time_seconds: f64, entities: &[SnapshotEntity]) -> Value {

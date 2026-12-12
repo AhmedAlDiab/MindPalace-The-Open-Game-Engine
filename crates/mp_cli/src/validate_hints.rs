@@ -54,6 +54,17 @@ fn hint_for(path: &str, code: &str, message: &str) -> String {
             "must be within 0..=min(width, height) / 2".to_owned()
         }
         "DUPLICATE_ID" => "entity ids must be unique; remove or renumber the duplicate".to_owned(),
+        "PARENT_SELF" | "PARENT_CYCLE" => {
+            "remove the parent cycle; Parent.entity must identify an ancestor".to_owned()
+        }
+        "PARENT_MISSING" => {
+            "set Parent.entity to an existing explicit or automatically assigned entity id"
+                .to_owned()
+        }
+        "PARENT_DEPTH" => "flatten the parent hierarchy to at most 16 links".to_owned(),
+        "DUPLICATE_CAMERA" => {
+            "keep exactly one Camera2D, or omit cameras for the centered default".to_owned()
+        }
         "EMPTY_NAME" => "give the scene/entity a non-empty name".to_owned(),
         "EMPTY_TEXT" => "provide non-empty text, or remove the component".to_owned(),
         "EMPTY_ASSET_PATH" => "point this at a baked asset (see `mp bake`)".to_owned(),
@@ -151,6 +162,8 @@ fn valid_fields_for(path: &str) -> Vec<&'static str> {
     let p = path.to_lowercase();
     if p.contains("components.transform") {
         vec!["x", "y", "rot", "scale_x", "scale_y"]
+    } else if p.contains("components.parent") {
+        vec!["entity"]
     } else if p.contains("components.camera2d") {
         vec!["x", "y", "zoom"]
     } else if p.contains("components.shapesdf") {
@@ -184,6 +197,7 @@ fn valid_fields_for(path: &str) -> Vec<&'static str> {
     } else if p.contains("components") {
         vec![
             "Collider2d",
+            "Parent",
             "Transform",
             "Camera2D",
             "ShapeSdf",

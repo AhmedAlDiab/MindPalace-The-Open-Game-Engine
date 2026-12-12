@@ -1425,6 +1425,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "glam 0.34.3",
+ "libm",
 ]
 
 [[package]]
@@ -1524,7 +1525,9 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "log",
+ "mp_core",
  "mp_render",
+ "mp_render_2d",
  "pollster",
  "wgpu",
 ]
@@ -1588,6 +1591,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

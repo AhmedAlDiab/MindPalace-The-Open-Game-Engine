@@ -142,7 +142,7 @@ impl CollisionWorld {
             let Some(entity) = world.entity(id) else {
                 continue;
             };
-            let Ok(transform) = world.world().get::<&Transform>(entity) else {
+            let Some(transform) = crate::hierarchy::world_transform(world, id) else {
                 continue;
             };
             let Ok(collider) = world.world().get::<&Collider2d>(entity) else {
@@ -157,7 +157,7 @@ impl CollisionWorld {
             self.dropped += 1;
             return;
         }
-        let (cos, sin) = (transform.rot.cos(), transform.rot.sin());
+        let (sin, cos) = mp_core::sin_cos_rad(transform.rot);
         let scale = [transform.scale_x, transform.scale_y];
         let offset = [collider.offset[0] * scale[0], collider.offset[1] * scale[1]];
         let center = [

@@ -9,12 +9,7 @@ use mp_schema::TextAlign;
 pub const HUD_TITLE: &str = "MIND PALACE";
 pub const HUD_SUBTITLE: &str = "M4 HYBRID 3D";
 pub const FONT_PATH: &str = "assets/fonts/silkscreen.msdf.json";
-pub const CLEAR: wgpu::Color = wgpu::Color {
-    r: 0.02,
-    g: 0.02,
-    b: 0.05,
-    a: 1.0,
-};
+pub const CLEAR: mp_core::Color = mp_render_3d::Renderer3D::DEFAULT_CLEAR_COLOR;
 
 /// Procedural unit cube (24 vertices / 36 indices).
 pub fn cube_mesh(device: &wgpu::Device) -> Mesh3D {

@@ -20,6 +20,7 @@ fn render(quads: &[QuadInstance]) -> Vec<u8> {
             x: 64.0,
             y: 64.0,
             zoom: 1.0,
+            rotation_rad: 0.0,
         },
         Some(fit_viewport(SIZE, SIZE, 1.0)),
     );

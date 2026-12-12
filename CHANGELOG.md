@@ -6,6 +6,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M11.1)
+
+- Runtime-only `CameraRig` with follow smoothing, deadzone, bounds, zoom,
+  logical-canvas projection and deterministic trauma shake. UI stays in screen
+  space; camera randomness is independent of gameplay. Reload preserves rig
+  configuration and restarts transient shake from the construction seed.
+- Tick-latched hitstop and time scale, unscaled callbacks, live `Parent`
+  transform hierarchies capped at 16 links, and inline `EntityPool` registrations.
+  Collision, camera follow, text, sprites, flipbooks and emitter origins use world
+  transforms; snapshots retain authored local transforms and parent links.
+
+### Fixed (M11.1)
+
+- `sim` and `snap` resolve seed from the explicit flag, owning manifest, then 42.
+  Preview reads logical window dimensions independently of canvas and snapshot
+  size. A nearer Cargo project boundary stops manifest inheritance.
+- Later 3D passes preserve earlier 2D pixels. Layered UI uses separate instance
+  buffer ranges, including clipped scroll passes. Duplicate cameras fail before
+  reload mutation. Mixed Gradle Debug/Release tasks require explicit `mpRelease`.
+- Recorded engine selection is announced once on stderr when it selects a
+  different checkout. Alignment gate size messages use decimal bytes.
+
+### Verified locally (2026-12-12, M11.1)
+
+- Locked workspace: **598 passed, 0 failed** (463 unit tests in 23 binaries,
+  135 integration tests in 32 binaries, 15 empty doc-test blocks). Format and
+  all-target clippy passed. New Rust modules and tests remain below 300 lines.
+- Camera projection, rotated bounds, shake independence/reseed, UI clipping
+  and disjoint uploads, hierarchy reload atomicity, tick latching and deferred
+  bursts pass. The combined camera/hierarchy/time/pool loop allocates nothing.
+- Android arm64/API 27 checks and dependency trees pass for both player and
+  Star Sweeper in base and all four feature configurations. Gradle rejects
+  ambiguous mixed variants and accepts both explicit native profiles in all
+  three shells.
+- The x86_64 API 36.1 AVD passes 16 CPU tests across camera, game feel,
+  hierarchy/pooling, runtime allocation and portable scalar rotation suites.
+- Schema digest: **1,701 B / 2,048 B**. Rust reference: **4,091 B / 4,800 B**;
+  reference total: **16,407 B / <17,000 B**; pack: **18,107 B / 19,000 B**.
+  The dependency lock retains all versions, including libm 0.2.16 and
+  lock_api 0.4.14.
+- All **8/8** release allocation binaries pass (10 tests); the release CLI JSON
+  contract passes **20/20** with one test thread after an intermittent concurrent
+  snapshot-process failure. All three tick-600/seed-42 hashes remain locked:
+  `ed1947465865795a`, `f55156021c8928ca`, `04f1d8d81584f121`. M4 snapshot passes.
+- Fresh base arm64 release APK: **4,511,490 B** (4.30 MiB), with the explicit
+  local debug-signing opt-in. All four ELF `LOAD` alignments are `0x4000`;
+  `zipalign -c -P 16 4`, decimal size and no-SDK gates pass.
+- Fresh x86_64 API 36.1 AVD: launch, resumed activity, visible gameplay, swipe,
+  encrypted-storage round trip and Back pass with no fatal logcat signatures.
+  Both task-started AVDs were shut down with `adb emu kill`; the temporary AVD
+  was deleted. The existing installation was preserved after a signing mismatch.
+
 ### Fixed (M10.8)
 
 - Rendering converts authored sRGB at the GPU boundary. A 2D-only pipeline

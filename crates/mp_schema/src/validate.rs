@@ -143,8 +143,17 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
     }
 
     let mut seen_ids = std::collections::BTreeSet::new();
+    let mut seen_camera = false;
     for (index, entity) in scene.root_entities.iter().enumerate() {
         let base = format!("$.root_entities[{index}]");
+        if entity.components.camera_2d.is_some() && std::mem::replace(&mut seen_camera, true) {
+            report.error(
+                file,
+                format!("{base}.components.Camera2D"),
+                "DUPLICATE_CAMERA",
+                "at most one Camera2D is allowed",
+            );
+        }
         if entity.id == Some(u64::MAX) {
             report.error(
                 file,
@@ -168,6 +177,7 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
         }
         validate_entity(file, &base, entity, report);
     }
+    crate::hierarchy::validate(file, scene, report);
 }
 
 fn validate_entity(file: &str, base: &str, entity: &EntityDef, report: &mut ValidationReport) {
@@ -190,6 +200,7 @@ fn validate_entity(file: &str, base: &str, entity: &EntityDef, report: &mut Vali
         nine_slice,
         text_msdf,
         collider,
+        ..
     } = &entity.components;
 
     if let Some(transform) = transform {

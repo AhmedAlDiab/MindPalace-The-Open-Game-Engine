@@ -1,5 +1,13 @@
 # `mp` CLI Reference
 
+`sim` and `snap` resolve seed from `--seed`, then the owning project's
+`[sim].default_seed`, then 42. The nearest project boundary owns the setting;
+a nearer Cargo-only project stops inheritance. Preview reads `[window].width`
+and `height` as logical window units independently of canvas, snapshot size and
+seed. Without `[window]` it starts at 360x800; omitted members of a present
+table retain 1080x2400 defaults. Compiled-runner preview also accepts paired
+`--window-width` and `--window-height` flags.
+
 The `mp` binary (`crates/mp_cli`) is the single entry point for AI agents and
 humans. Build it with `cargo build -p mp_cli --release` (binary:
 `target/release/mp`).
@@ -11,7 +19,7 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 | `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade\|rust`, `--json`, `--verbose` | Scaffold a project: scene JSON, JSON schema, `AGENTS.md`, `mindpalace.toml`, `mp_host.json` and a buildable `android/` Gradle shell (wrapper included); `--json` prints `{ok, path, project, template, android, files_written}` |
 | `mp validate [path]` | `--json`, `--verbose` | Validate a project manifest + main scene (strict `deny_unknown_fields`) and referenced assets; `path` may be a project dir or a scene file; media references that are absolute, climb out of the project root or resolve through an escaping symlink are reported as `ASSET_OUTSIDE_PROJECT` and never read; `--verbose` lifts the 32 KB stdout cap |
 | `mp sim [path]` | `--ticks <N=600>`, `--seed <N=42>`, `--input <replay.json>`, `--dump-state <file>`, `--expect <hash>`, `--expect-state <file>`, `--date <YYYY-MM-DD>`, `--timings`, `--json`, `--verbose` | Run the deterministic 60 Hz simulation; `--expect` exits `3` on hash divergence; `--expect-state` diffs the canonical dump against a previous `--dump-state` file and exits `3` with the first differing path; `--date` pins the observed UTC date (default `2026-01-01`, while Android and the desktop preview use live UTC); `--timings` adds wall-clock `elapsed_ms` (breaks byte-identical output between runs, so it is off by default); `--verbose` lifts the 32 KB stdout cap |
-| `mp snap` | `--scene <file|dir>` (required), `--tick <N=0>`, `--seed <N=1>`, `--out <png=snap.png>`, `--width`, `--height`, `--verbose`, `--json` | Render one frame offscreen to PNG at the scene canvas size (or explicit size); `--scene <file>` walks up to the project `Cargo.toml`, so a scene file under a compiled game is dispatched to the game binary (174 entities for `examples/m2_arcade/scenes/game.scene.json` at tick 600); `--scene <dir>` resolves the project scene first (`main_scene`, then `scene.json`) and does the same; `--verbose` keeps the full per-widget `ui` diagnostics instead of the summary and lifts the 32 KB stdout cap. A scene with no manifest of its own inside the engine checkout, or a data-only project, renders locally instead of dispatching |
+| `mp snap` | `--scene <file|dir>` (required), `--tick <N=0>`, `--seed <N>` (manifest, then 42), `--out <png=snap.png>`, `--width`, `--height`, `--verbose`, `--json` | Render one frame offscreen to PNG at the scene canvas size (or explicit size); `--scene <file>` walks up to the project `Cargo.toml`, so a scene file under a compiled game is dispatched to the game binary (174 entities for `examples/m2_arcade/scenes/game.scene.json` at tick 600); `--scene <dir>` resolves the project scene first (`main_scene`, then `scene.json`) and does the same; `--verbose` keeps the full per-widget `ui` diagnostics instead of the summary and lifts the 32 KB stdout cap. A scene with no manifest of its own inside the engine checkout, or a data-only project, renders locally instead of dispatching |
 | `mp diff <a> <b>` | `--limit <N=16>`, `--json`, `--verbose` | Compare two snapshot JSON files field by field; exits `3` when they differ, and the `--json` envelope then reports `"ok": false` (`ok` is `total == 0`) |
 | `mp schema digest` | `--json`, `--verbose` | Print a compact, name-sorted component/field digest (sizes and type tokens) of the scene schema; `--verbose` lifts the 32 KB stdout cap |
 | `mp preview [path]` | `--overlays <safe-area,collisions,fps,ui>`, `--phone-frame`, `--shader <file.wgsl>` | Interactive `winit` desktop preview at fixed 60 Hz with live scene/shader hot reload; `F1`–`F4` toggle overlays, `Space` pauses, `Period` steps one tick |
@@ -226,11 +234,11 @@ admob_app_id = "ca-app-pub-1234567890123456~1234567890"  # required by monetizat
 levelplay_app_key = "0123456789abcdef"  # required by monetization-levelplay
 play_games_app_id = "123456789012"      # required by play-games (6-20 digits)
 
-[window]                    # optional window metadata (defaults shown)
+[window]                    # preview logical size (present-table defaults)
 width = 1080
 height = 2400
 
-[sim]                       # optional simulation metadata
+[sim]                       # default seed for sim and snap
 default_seed = 42
 ```
 
@@ -242,6 +250,9 @@ manifest floor and the native build target.
 `[android].orientation` (when set) wins over `[game].orientation`.
 `mp build android` forwards `locales` as `-PmpLocales` (comma-separated).
 Direct Gradle builds default to `en`; `-PmpLocales=` keeps all resource locales.
+Mixed Debug/Release task lists require `-PmpRelease=true` or `false`; otherwise
+run each variant separately. Local release dry-runs still require signing
+configuration or the explicit `-PmpAllowDebugSigning=true` opt-in.
 Icon fields are synced by `mp build android`; unconfigured projects ship a
 default adaptive icon from the template.
 

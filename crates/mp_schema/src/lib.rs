@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 pub mod assets;
 pub mod collision;
 pub mod effects;
+mod hierarchy;
+pub use hierarchy::{MAX_PARENT_DEPTH, Parent, assign_ids, validate_hierarchy};
 pub mod validate;
 pub mod widgets;
 
@@ -122,6 +124,8 @@ pub struct EntityDef {
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Components {
+    #[serde(rename = "Parent", default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Parent>,
     #[serde(rename = "Transform", default, skip_serializing_if = "Option::is_none")]
     pub transform: Option<Transform>,
     #[serde(rename = "Camera2D", default, skip_serializing_if = "Option::is_none")]

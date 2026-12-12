@@ -3,7 +3,6 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use mp_core::color::linear_to_srgb;
 use mp_platform::FsAssetSource;
 use mp_render_2d::{CameraView, Font, HeadlessRenderer};
 use mp_render_3d::Renderer3D;
@@ -49,13 +48,10 @@ pub fn run(path: &Path, width: u32, height: u32) -> ExitCode {
         x: width as f32 * 0.5,
         y: height as f32 * 0.5,
         zoom: 1.0,
+        rotation_rad: 0.0,
     };
 
-    let clear = mp_core::Color::rgb(
-        linear_to_srgb(scene::CLEAR.r as f32),
-        linear_to_srgb(scene::CLEAR.g as f32),
-        linear_to_srgb(scene::CLEAR.b as f32),
-    );
+    let clear = scene::CLEAR;
     headless.render_with(clear, |gpu, encoder, view, renderer2d, batch| {
         renderer3d.draw_frame(gpu, encoder, view, width, height, wgpu::LoadOp::Load);
         batch.clear();

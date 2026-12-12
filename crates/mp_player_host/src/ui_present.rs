@@ -104,7 +104,7 @@ pub(crate) fn present_player(
             viewport,
             batch,
         );
-        renderer2d.render(
+        renderer2d.render_scissored_at(
             ctx.device,
             ctx.queue,
             ctx.encoder,
@@ -113,7 +113,10 @@ pub(crate) fn present_player(
             camera,
             viewport,
             ui_base,
+            None,
+            batch.len() as u32,
         );
+        let mut first_instance = (batch.len() + ui_base.len()) as u32;
         if let Some(tree) = ui_ref {
             for (i, id) in scroll_ids[..scroll_count].iter().enumerate() {
                 ui_scroll.clear();
@@ -126,7 +129,7 @@ pub(crate) fn present_player(
                     UiPass::Scroll(*id),
                     ui_scroll,
                 );
-                renderer2d.render_scissored(
+                renderer2d.render_scissored_at(
                     ctx.device,
                     ctx.queue,
                     ctx.encoder,
@@ -136,10 +139,12 @@ pub(crate) fn present_player(
                     viewport,
                     ui_scroll,
                     scroll_scissors[i],
+                    first_instance,
                 );
+                first_instance += ui_scroll.len() as u32;
             }
         }
-        renderer2d.render(
+        renderer2d.render_scissored_at(
             ctx.device,
             ctx.queue,
             ctx.encoder,
@@ -148,6 +153,8 @@ pub(crate) fn present_player(
             camera,
             viewport,
             ui_overlay,
+            None,
+            first_instance,
         );
     }))
 }
