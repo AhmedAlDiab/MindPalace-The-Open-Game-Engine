@@ -1,0 +1,24 @@
+scene v1
+Camera2D{x:f?,y:f?,zoom:f?}
+Canvas{background:[f]?,height:i,width:i}
+Collider2d{is_trigger:b?,layer:i?,mask:i?,offset:[f]?,shape:ColliderShape2d}
+Components{Camera2D:Camera2D|null?,Collider2d:Collider2d|null?,NineSlice:NineSlice|null?,Parent:Parent|null?,ShapeSdf:ShapeSdf|null?,SpriteRenderer:SpriteRenderer|null?,TextMsdf:TextMsdf|null?,Transform:Transform|null?}
+EasingName=linear|ease_in_quad|ease_out_quad|ease_in_out_quad|ease_out_cubic|ease_out_back
+EmitterDef{burst:i?,end_color:[f]?,end_size:f?,entity:i,gravity:[f]?,lifetime:f?,rate:f?,speed:[f]?,start_color:[f]?,start_size:f?}
+EntityDef{components:??,id:??,name:??}
+FlipbookDef{atlas:s,entity:i,fps:f?,frames:[s],looping:b?,z_layer:f?}
+NineSlice{atlas:s,border:[f],color:[f]?,frame:s,z_layer:f?}
+Parent{entity:i}
+ShapeKind=rounded_rect|circle
+ShapeSdf{border:[f]?,border_width:f?,corner_radius:f?,fill:[f]?,shadow_feather:f?,shadow_offset:[f]?,shadow_strength:f?,shape:ShapeKind,size:[f],z_layer:f?}
+SpriteRenderer{atlas:s,color:[f]?,frame:s,z_layer:f?}
+StackDirection=column|row
+TextAlign=left|center|right
+TextMsdf{align:??,color:[f]?,font:s,max_width:??,size:f?,text:s,z_layer:f?}
+Transform{rot:f?,scale_x:f?,scale_y:f?,x:f?,y:f?}
+TransitionDef{in_seconds:f?,kind:??,out_seconds:f?}
+TransitionKindName=fade|slide_left|slide_right|slide_up|slide_down
+TweenDef{easing:??,entity:i,from:[f]?,property:TweenPropertyName,seconds:f?,to:[f]?}
+TweenPropertyName=position|scale|rotation|color|alpha
+UiDoc{root:??,theme:UiThemeDef|null?}
+UiThemeDef{accent:??,bg:??,border:??,border_width:??,corner_radius:??,font_scale:??,font_size:??,scrim:??,shadow_feather:??,spacing:??,surface:??,surface_disabled:??,surface_pressed:??,text:??,text_disabled:??}

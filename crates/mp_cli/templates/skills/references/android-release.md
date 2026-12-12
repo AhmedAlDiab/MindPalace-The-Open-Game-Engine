@@ -1,6 +1,6 @@
 # Android release reference
 
-## Store metadata (`mindpalace.toml`, all optional)
+## Store metadata (`mindpalace.toml`)
 
 ```toml
 [android]
@@ -12,13 +12,14 @@ icon_foreground = "assets/icon_fg.png"   # >= 48x48 PNG (512x512 recommended)
 icon_background = "#1B1E28"              # #RRGGBB or a PNG path
 ```
 
-`mp build android` syncs icons; unconfigured projects keep the default icon.
-It validates scenes/assets before Gradle. `--abi arm64-v8a|x86_64|all` selects
+`mp build android` syncs icons, retaining defaults if unset; validates all scenes
+before Gradle. `--abi arm64-v8a|x86_64|all` selects
 debug ABIs; release/AAB require `all`. Assets keep their `assets/` prefix.
 
 Bare `mp doctor PATH` is rejected; use `--api-diff` or `--repair-shell`.
-`--repair-shell --dry-run` lists changes; modified managed files require
-`--force`. Namespace, keystore and icons are preserved.
+`--repair-shell --dry-run` lists changes. Fingerprints allow unedited upgrades;
+`upgraded`/`user_modified` list paths; edits need `--force`.
+Namespace, keystore and icons are preserved.
 
 ## Signing
 

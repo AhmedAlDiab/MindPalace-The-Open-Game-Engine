@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use crate::CliError;
 
+mod fingerprints;
 mod repair;
 pub use repair::repair_android_shell;
 
@@ -326,7 +327,10 @@ pub fn write_android_shell(
     .map(|_| ())
 }
 
-pub(crate) fn write_shell(root: &Path, options: ShellOptions<'_>) -> Result<Vec<String>, CliError> {
+pub(crate) fn write_shell(
+    root: &Path,
+    options: ShellOptions<'_>,
+) -> Result<fingerprints::ShellReport, CliError> {
     let ShellOptions {
         package,
         app_id,
@@ -409,7 +413,8 @@ pub(crate) fn write_shell(root: &Path, options: ShellOptions<'_>) -> Result<Vec<
         }
     }
 
-    let mut changed = Vec::new();
+    let previous = fingerprints::read(&android)?;
+    let mut report = fingerprints::ShellReport::default();
     for file in &plan {
         let existing = match std::fs::read(&file.path) {
             Ok(bytes) => Some(bytes),
@@ -421,22 +426,29 @@ pub(crate) fn write_shell(root: &Path, options: ShellOptions<'_>) -> Result<Vec<
                 )));
             }
         };
-        if let Some(existing) = &existing
-            && existing != &file.bytes
-            && !force
-        {
-            return Err(CliError::validation(format!(
-                "managed file {} is modified; use --force",
-                file.label
-            )));
-        }
         if existing.as_deref() != Some(file.bytes.as_slice()) {
-            changed.push(file.label.clone());
+            report.changed_files.push(file.label.clone());
+            if let Some(existing) = existing {
+                if previous.get(&file.label) == Some(&fingerprints::digest(&file.path, &existing)) {
+                    report.upgraded.push(file.label.clone());
+                } else {
+                    report.user_modified.push(file.label.clone());
+                }
+            }
         }
+    }
+    if !force && !report.user_modified.is_empty() {
+        report.blocked = true;
+        return Ok(report);
+    }
+    let metadata = fingerprints::metadata(&plan)?;
+    let metadata_path = android.join(".mp-shell.json");
+    if std::fs::read(&metadata_path).ok().as_deref() != Some(metadata.as_slice()) {
+        report.changed_files.push("android/.mp-shell.json".into());
     }
     if !dry_run {
         for file in &plan {
-            if !changed.contains(&file.label) {
+            if !report.changed_files.contains(&file.label) {
                 continue;
             }
             if let Some(parent) = file.path.parent() {
@@ -454,8 +466,14 @@ pub(crate) fn write_shell(root: &Path, options: ShellOptions<'_>) -> Result<Vec<
                     std::fs::set_permissions(&file.path, std::fs::Permissions::from_mode(0o755));
             }
         }
+        std::fs::write(&metadata_path, metadata).map_err(|error| {
+            CliError::asset(format!(
+                "could not write {}: {error}",
+                metadata_path.display()
+            ))
+        })?;
     }
-    Ok(changed)
+    Ok(report)
 }
 
 fn managed_rendered(
@@ -528,7 +546,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(!changed.is_empty());
+        assert!(!changed.changed_files.is_empty());
         assert!(!root.exists());
     }
 }

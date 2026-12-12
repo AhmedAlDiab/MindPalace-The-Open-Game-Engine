@@ -95,6 +95,7 @@ where
     let mut retry_surface_at = None;
     // Reused across frames so the lifecycle pump never allocates per poll.
     let mut events: Vec<LifecycleEvent> = Vec::with_capacity(8);
+    let mut active_pointers = [None; 32];
 
     loop {
         let mut init_window = false;
@@ -201,6 +202,9 @@ where
         }
 
         for event in events.iter().copied() {
+            if matches!(event, LifecycleEvent::Pause) {
+                active_pointers.fill(None);
+            }
             if matches!(event, LifecycleEvent::Resume) {
                 platform.set_keep_screen_on(true);
             }
@@ -238,6 +242,7 @@ where
                                 continue;
                             }
                             let (mut x, mut y) = (pointer.x(), pointer.y());
+                            let pointer_id = pointer.pointer_id().max(0) as u32;
                             if let (Some((canvas_w, canvas_h)), Some((width, height))) =
                                 (canvas, surface_size)
                             {
@@ -246,13 +251,38 @@ where
                                     height,
                                     canvas_w as f32 / canvas_h.max(1) as f32,
                                 );
-                                x = ((x - viewport.x) / viewport.width.max(1.0) * canvas_w as f32)
-                                    .clamp(0.0, canvas_w as f32);
-                                y = ((y - viewport.y) / viewport.height.max(1.0) * canvas_h as f32)
-                                    .clamp(0.0, canvas_h as f32);
+                                x = (x - viewport.x) / viewport.width.max(1.0) * canvas_w as f32;
+                                y = (y - viewport.y) / viewport.height.max(1.0) * canvas_h as f32;
+                                if phase == TouchPhase::Down
+                                    && (!(0.0..=canvas_w as f32).contains(&x)
+                                        || !(0.0..=canvas_h as f32).contains(&y))
+                                {
+                                    continue;
+                                }
+                                x = x.clamp(0.0, canvas_w as f32);
+                                y = y.clamp(0.0, canvas_h as f32);
+                            }
+                            if phase == TouchPhase::Down {
+                                if let Some(slot) =
+                                    active_pointers.iter_mut().find(|slot| slot.is_none())
+                                {
+                                    *slot = Some(pointer_id);
+                                } else {
+                                    continue;
+                                }
+                            } else {
+                                let Some(slot) = active_pointers
+                                    .iter_mut()
+                                    .find(|slot| **slot == Some(pointer_id))
+                                else {
+                                    continue;
+                                };
+                                if matches!(phase, TouchPhase::Up | TouchPhase::Cancel) {
+                                    *slot = None;
+                                }
                             }
                             game.push_touch_event(TouchEvent {
-                                pointer_id: pointer.pointer_id().max(0) as u32,
+                                pointer_id,
                                 x,
                                 y,
                                 phase,

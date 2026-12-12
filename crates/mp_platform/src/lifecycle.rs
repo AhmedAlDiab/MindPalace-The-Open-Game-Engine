@@ -5,7 +5,8 @@
 /// Values come from `GameActivity`'s content rect on Android. They are stored
 /// in physical pixels because the renderer and touch input both work in
 /// physical pixels; any density conversion happens in the UI layer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SafeAreaInsets {
     pub left: u32,
     pub top: u32,

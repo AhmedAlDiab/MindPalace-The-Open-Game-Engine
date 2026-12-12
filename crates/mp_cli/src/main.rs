@@ -1453,12 +1453,14 @@ fn cmd_snap(
     let mut ui_diag = None;
     if let Some((mut tree, theme, font)) = mp_runtime::ui::styled_ui_for(&app) {
         mp_runtime::ui::prepare_ui(&mut tree, &app, (canvas_width, canvas_height));
-        ui_diag = Some(mp_runtime::ui::ui_diagnostics_for(
+        let mut diagnostics = mp_runtime::ui::ui_diagnostics_for(
             &tree,
             &theme,
             font,
             [canvas_width as f32, canvas_height as f32],
-        ));
+        );
+        diagnostics.dropped_gesture_count = app.dropped_gesture_count();
+        ui_diag = Some(diagnostics);
         mp_runtime::ui::render_headless_ui(
             &mut renderer,
             &tree,

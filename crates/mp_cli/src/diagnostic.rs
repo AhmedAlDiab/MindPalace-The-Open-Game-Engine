@@ -4,12 +4,13 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use mp_platform::FsAssetSource;
-use mp_runtime::{GameApp, InputEvent, InputScript, Snapshot, TouchEvent};
+use mp_runtime::{GameApp, InputScript, Snapshot, replay::Replay};
 use serde_json::{Map, Value, json};
 
 use crate::CliError;
 
 pub use crate::diagnostic_json::print_json;
+pub use mp_runtime::replay::run_replay;
 
 pub const DEFAULT_DATE: (i32, u32, u32) = (2026, 1, 1);
 const MAX_DIAGNOSTIC_TICKS: u64 = 20_000;
@@ -65,38 +66,6 @@ fn load_run(options: &RunOptions) -> Result<(GameApp, Option<InputScript>), CliE
     Ok((app, script))
 }
 
-fn prepare_replay_ui(
-    app: &GameApp,
-    script: Option<&InputScript>,
-) -> Option<mp_runtime::ui::UiTree> {
-    script?;
-    let mut tree = mp_runtime::ui::ui_tree_for(app)?;
-    mp_runtime::ui::prepare_ui(&mut tree, app, app.canvas_size());
-    Some(tree)
-}
-
-fn apply_replay_tick(
-    app: &mut GameApp,
-    script: Option<&InputScript>,
-    tree: &mut Option<mp_runtime::ui::UiTree>,
-    tick: u64,
-) {
-    if let Some(script) = script
-        && let Some(tree) = tree.as_mut()
-    {
-        for event in script.events.iter().filter(|event| event.tick == tick) {
-            let touch = touch_from_input(event);
-            if !tree.apply_touch(touch, app.ui_events_mut()) {
-                app.push_replay_event(event.clone());
-            }
-        }
-    }
-    app.step();
-    if let Some(tree) = tree.as_mut() {
-        tree.step(mp_core::FIXED_TIMESTEP_SECS as f32);
-    }
-}
-
 pub fn history(options: &RunOptions, end: u64) -> Result<Vec<Snapshot>, CliError> {
     if end > MAX_DIAGNOSTIC_TICKS {
         return Err(CliError::validation(format!(
@@ -104,45 +73,14 @@ pub fn history(options: &RunOptions, end: u64) -> Result<Vec<Snapshot>, CliError
         )));
     }
     let (mut app, script) = load_run(options)?;
-    let mut ui_tree = prepare_replay_ui(&app, script.as_ref());
-    if ui_tree.is_none()
-        && let Some(script) = script.as_ref()
-    {
-        app.set_input_script(script.clone());
-    }
+    let mut replay = Replay::new(&mut app, script);
     let mut snapshots = Vec::with_capacity(end.saturating_add(1).min(65_536) as usize);
     snapshots.push(app.snapshot());
-    for tick in 1..=end {
-        apply_replay_tick(&mut app, script.as_ref(), &mut ui_tree, tick);
+    for _ in 1..=end {
+        replay.step(&mut app);
         snapshots.push(app.snapshot());
     }
     Ok(snapshots)
-}
-
-/// Run a simulation replay through authored UI first, matching desktop input
-/// routing. Without authored UI, the runtime's allocation-free replay path is
-/// used directly.
-pub fn run_replay(app: &mut GameApp, script: Option<InputScript>, ticks: u64) {
-    let Some(script) = script else {
-        app.run_ticks(ticks);
-        return;
-    };
-    let Some(mut tree) = mp_runtime::ui::ui_tree_for(app) else {
-        app.set_input_script(script);
-        app.run_ticks(ticks);
-        return;
-    };
-    mp_runtime::ui::prepare_ui(&mut tree, app, app.canvas_size());
-    for tick in 1..=ticks {
-        for event in script.events.iter().filter(|event| event.tick == tick) {
-            let touch = touch_from_input(event);
-            if !tree.apply_touch(touch, app.ui_events_mut()) {
-                app.push_replay_event(event.clone());
-            }
-        }
-        app.step();
-        tree.step(mp_core::FIXED_TIMESTEP_SECS as f32);
-    }
 }
 
 /// Retain only the final snapshot when re-running a bisect prefix.
@@ -166,31 +104,14 @@ pub fn history_hashes(options: &RunOptions, end: u64) -> Result<Vec<String>, Cli
         )));
     }
     let (mut app, script) = load_run(options)?;
-    let mut ui_tree = prepare_replay_ui(&app, script.as_ref());
-    if ui_tree.is_none()
-        && let Some(script) = script.as_ref()
-    {
-        app.set_input_script(script.clone());
-    }
+    let mut replay = Replay::new(&mut app, script);
     let mut hashes = Vec::with_capacity(end.saturating_add(1) as usize);
     hashes.push(app.snapshot().state_hash);
-    for tick in 1..=end {
-        apply_replay_tick(&mut app, script.as_ref(), &mut ui_tree, tick);
+    for _ in 1..=end {
+        replay.step(&mut app);
         hashes.push(app.snapshot().state_hash);
     }
     Ok(hashes)
-}
-
-fn touch_from_input(event: &InputEvent) -> TouchEvent {
-    TouchEvent {
-        pointer_id: event.pointer_id,
-        x: event.x,
-        y: event.y,
-        phase: event.phase,
-        timestamp_us: event
-            .timestamp_us
-            .unwrap_or(event.tick.saturating_mul(1_000_000) / 60),
-    }
 }
 
 pub fn read_input_script(path: &Path) -> Result<InputScript, CliError> {

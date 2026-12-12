@@ -34,6 +34,7 @@ pub mod entity_pool;
 pub mod gestures;
 pub mod hierarchy;
 pub mod host_requests;
+pub mod replay;
 mod runtime_assets;
 pub use host_requests::{HapticRequest, StorageRequest};
 pub mod time_control;
@@ -170,6 +171,8 @@ pub struct InputScript {
     pub seed: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insets: Option<SafeAreaInsets>,
 }
 
 impl InputScript {
@@ -1252,6 +1255,18 @@ impl GameApp {
     pub fn quads_into(&self, out: &mut Vec<QuadInstance>) {
         out.clear();
         self.scene_manager.emit_backgrounds(out);
+        self.entity_quads_into(out);
+        let canvas = [
+            self.scene.canvas.width.max(1) as f32,
+            self.scene.canvas.height.max(1) as f32,
+        ];
+        self.particles.emit_into(out);
+        self.fx
+            .emit_quads_into(&self.world, &self.atlases, canvas, out);
+    }
+
+    /// Append only scene entities, excluding transient particles and FX.
+    fn entity_quads_into(&self, out: &mut Vec<QuadInstance>) {
         for id in self.world.ids() {
             let Some(entity) = self.world.entity(id) else {
                 continue;
@@ -1351,13 +1366,6 @@ impl GameApp {
                 }
             }
         }
-        let canvas = [
-            self.scene.canvas.width.max(1) as f32,
-            self.scene.canvas.height.max(1) as f32,
-        ];
-        self.particles.emit_into(out);
-        self.fx
-            .emit_quads_into(&self.world, &self.atlases, canvas, out);
     }
 
     pub fn camera_view(&self) -> CameraView {

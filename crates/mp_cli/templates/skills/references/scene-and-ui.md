@@ -20,8 +20,7 @@
 }
 ```
 
-All fields are strict; unknown fields fail `mp validate` (with `hint`).
-Optional fields omit when default — keep JSON minimal.
+Unknown fields fail `mp validate` (with `hint`). Omit defaults.
 `ShapeSdf.z_layer` defaults to 0. `TextMsdf` baseline is `y + size * 0.33`.
 
 `Collider2d`: `{"shape":{"Circle":{"radius":32}}}` (or `Aabb{half_extents}`),
@@ -38,8 +37,7 @@ optional `offset`, `layer` (1), `mask`, `is_trigger`.
 }
 ```
 
-Tweens/emitters/transitions/flipbooks auto-run in the 60 Hz tick (byte-identical
-without them). `mp bake atlas <dir> --out assets/ui` packs PNGs.
+Effects run at 60 Hz. `mp bake atlas <dir> --out assets/ui` packs PNGs.
 
 ## UI tree
 
@@ -68,10 +66,10 @@ without them). `mp bake atlas <dir> --out assets/ui` packs PNGs.
 ```
 
 - Labels shrink then `...`; wrap breaks words when needed.
-- `image` draws one atlas frame (`sprite` + optional `atlas`); omit `width`/
-  `height` for source size. Hosts use `ui::ui_tree_for(app)`.
-- `ModalStack` (depth 6): Back pops one level; only the top subtree is
-  hittable. Rust: `tree.handle_back(&mut sink)` → `WidgetEvent::ModalDismissed`.
+- `image`: atlas frame (`sprite`, optional `atlas`); omit dimensions for source
+  size. Hosts use `ui::ui_tree_for(app)`.
+- `ModalStack` (depth 6): Back pops one level before `back_pressed()`;
+  only the top subtree is hittable. `tree.handle_back(&mut sink)` → `ModalDismissed`.
 - Toasts: `tree.toasts_mut().push("Saved", 3.0)`; never block touches.
 - Spotlight: `tree.spotlight_mut().set(UIRect{..})` — outside taps eaten,
   inside passes through.
@@ -79,15 +77,16 @@ without them). `mp bake atlas <dir> --out assets/ui` packs PNGs.
 
 ## Text-first diagnostics
 
-Before opening PNGs, `mp snap --scene scenes/main.scene.json --json --out frame.png`
-reports widget rects, truncation/overflow flags and warnings.
-`widget` is not stable; diff by `kind` + `rect`.
+`mp snap --scene scenes/main.scene.json --json --out frame.png` reports
+widget rects, overflow warnings and non-zero `dropped_gesture_count`.
+Diff by `kind` + `rect`, not `widget`.
 
 Seed: `--seed` → manifest `default_seed` → **42** (snap included; never 1).
 Surgical edits: `mp scene set <file> player.Transform.x 42 --dry-run --json`,
-`mp scene patch <file> '[{...}]' --dry-run --json` — validated and atomic;
-bytes preserved on failure, dry-run and no-op.
+`mp scene patch <file> '[{...}]' --dry-run --json` — atomic validation;
+failure, dry-run and no-op preserve bytes.
 `--allow-invalid` writes with `written_invalid: true` and a stderr warning.
-`mp snap` requires `--scene PATH` (scene file or project directory).
+`mp snap --scene PATH` accepts a scene or project.
 Toggle needs Down inside before Up flips it. Dragging a scroll child hands
 off to its container; captured moves stay in UI until Up/Cancel.
+Android drops letterbox Down outside the canvas; active Move/Up/Cancel clamp.

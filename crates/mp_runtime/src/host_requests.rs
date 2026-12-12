@@ -7,6 +7,7 @@ use crate::GameApp;
 
 pub const MAX_HAPTIC_REQUESTS: usize = 32;
 pub const MAX_STORAGE_REQUESTS: usize = 16;
+pub const MAX_STORAGE_REPLIES: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HapticRequest {
@@ -81,7 +82,7 @@ pub(crate) struct HostRequests {
     haptics: Queue<HapticRequest, MAX_HAPTIC_REQUESTS>,
     storage: Queue<StorageRequest, MAX_STORAGE_REQUESTS>,
     pub(crate) back: bool,
-    reply: Option<StorageReply>,
+    replies: Queue<StorageReply, MAX_STORAGE_REPLIES>,
 }
 
 impl HostRequests {
@@ -90,7 +91,7 @@ impl HostRequests {
             haptics: Queue::new(),
             storage: Queue::new(),
             back: false,
-            reply: None,
+            replies: Queue::new(),
         }
     }
 }
@@ -129,10 +130,14 @@ impl GameApp {
             }
             _ => {}
         }
-        self.host_requests.reply = Some(reply);
+        self.host_requests.replies.push(reply);
     }
-    pub fn storage_reply(&self) -> Option<&StorageReply> {
-        self.host_requests.reply.as_ref()
+    /// Consume each reply once, in host delivery order.
+    pub fn take_storage_reply(&mut self) -> Option<StorageReply> {
+        self.host_requests.replies.pop()
+    }
+    pub fn dropped_storage_reply_count(&self) -> u32 {
+        self.host_requests.replies.dropped
     }
     /// Queue Back for all systems in the next fixed tick; cleared at tick end.
     pub fn push_back_press(&mut self) {
@@ -140,6 +145,39 @@ impl GameApp {
     }
     pub fn back_pressed(&self) -> bool {
         self.host_requests.back
+    }
+}
+
+/// Headless host service phase, outside the allocation-free simulation step.
+pub fn drain_memory_storage(app: &mut GameApp) {
+    loop {
+        let Some(request) = app.take_storage_requests().next() else {
+            break;
+        };
+        let reply = match request {
+            StorageRequest::Read { key } => match app.storage.read(&key) {
+                Ok(value) => StorageReply::Value { key, value },
+                Err(StorageError::NotFound) => StorageReply::Missing { key },
+                Err(_) => StorageReply::Corrupted { key },
+            },
+            StorageRequest::Save { key, value } => {
+                if app.storage.set(&key, &value).is_ok() {
+                    StorageReply::Written { key }
+                } else {
+                    StorageReply::BadPayload { key: Some(key) }
+                }
+            }
+            StorageRequest::Delete { key } => {
+                if app.storage.remove(&key).is_ok() {
+                    StorageReply::Deleted { key }
+                } else {
+                    StorageReply::BadPayload { key: Some(key) }
+                }
+            }
+            StorageRequest::List => StorageReply::Keys(app.storage.keys()),
+            StorageRequest::Flush => StorageReply::Flushed,
+        };
+        app.apply_storage_reply(reply);
     }
 }
 

@@ -37,13 +37,51 @@ pub fn validate(root: &Path, manifest: &Manifest) -> Result<(), CliError> {
             .as_deref()
             .unwrap_or(crate::manifest::DEFAULT_SCENE),
     );
-    let text = std::fs::read_to_string(&path)
+    let mut paths = vec![path];
+    collect_scenes(root, &mut paths)?;
+    paths.sort();
+    paths.dedup();
+    for path in paths {
+        validate_scene(&path)?;
+    }
+    Ok(())
+}
+
+fn collect_scenes(directory: &Path, paths: &mut Vec<std::path::PathBuf>) -> Result<(), CliError> {
+    let entries = std::fs::read_dir(directory)
+        .map_err(|e| CliError::asset(format!("could not scan {}: {e}", directory.display())))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| CliError::asset(e.to_string()))?;
+        let kind = entry
+            .file_type()
+            .map_err(|e| CliError::asset(e.to_string()))?;
+        let path = entry.path();
+        if kind.is_dir() {
+            if !matches!(
+                entry.file_name().to_str(),
+                Some("target" | "android" | ".git")
+            ) {
+                collect_scenes(&path, paths)?;
+            }
+        } else if kind.is_file() && entry.file_name().to_string_lossy().ends_with(".scene.json") {
+            paths.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn validate_scene(path: &Path) -> Result<(), CliError> {
+    let text = std::fs::read_to_string(path)
         .map_err(|e| CliError::asset(format!("could not read {}: {e}", path.display())))?;
     let scene =
         mp_schema::validate_scene(&path.display().to_string(), &text).map_err(|report| {
-            CliError::validation(format!("scene validation failed: {:?}", report.errors))
+            CliError::validation(format!(
+                "scene validation failed in {}: {:?}",
+                path.display(),
+                report.errors
+            ))
         })?;
-    let report = mp_tools::validate_scene_assets(&scene, &path);
+    let report = mp_tools::validate_scene_assets(&scene, path);
     if !report.errors.is_empty() {
         return Err(CliError::asset(format!(
             "asset validation failed: {:?}",

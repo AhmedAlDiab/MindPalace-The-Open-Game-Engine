@@ -41,7 +41,7 @@ pub fn repair_android_shell(
     // default; only Gradle's Android namespace is user-preserved metadata.
     let package = crate::scaffold::namespace(name);
     let project = crate::scaffold::package_name(name);
-    let changed = super::write_shell(
+    let report = super::write_shell(
         &root,
         super::ShellOptions {
             package: &package,
@@ -57,11 +57,13 @@ pub fn repair_android_shell(
     if json {
         crate::print_json_with(
             &serde_json::json!({
-                "ok": true,
+                "ok": !report.blocked,
                 "repaired": "android",
                 "project": root.display().to_string(),
                 "dry_run": dry_run,
-                "changed_files": changed,
+                "changed_files": report.changed_files,
+                "upgraded": report.upgraded,
+                "user_modified": report.user_modified,
             }),
             verbose,
         );
@@ -70,8 +72,16 @@ pub fn repair_android_shell(
             "{} {}/android ({} files)",
             if dry_run { "would repair" } else { "repaired" },
             root.display(),
-            changed.len()
+            report.changed_files.len()
         );
+        println!(
+            "upgraded: {:?}\nuser_modified: {:?}",
+            report.upgraded, report.user_modified
+        );
+    }
+    if report.blocked {
+        eprintln!("shell repair refused user-modified files; use --force to replace them");
+        return Ok(1);
     }
     Ok(0)
 }
@@ -118,7 +128,10 @@ mod tests {
         );
 
         std::fs::write(&managed, "user modification\n").unwrap();
-        assert!(super::repair_android_shell(&root, false, false, false, false).is_err());
+        assert_eq!(
+            super::repair_android_shell(&root, false, false, false, false).unwrap(),
+            1
+        );
         assert_eq!(
             std::fs::read_to_string(&managed).unwrap(),
             "user modification\n"

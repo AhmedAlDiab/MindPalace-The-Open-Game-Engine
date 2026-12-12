@@ -16,7 +16,11 @@ pub fn fit_json(mut value: Value, array_key: Option<&str>, budget: usize) -> Val
                 break;
             }
             if let Some(Value::Array(items)) = value.get_mut(key) {
-                items.pop();
+                if key == "ticks" {
+                    items.remove(0);
+                } else {
+                    items.pop();
+                }
                 dropped = true;
             }
         }
@@ -56,6 +60,20 @@ pub fn print_json(value: Value, verbose: bool, array_key: Option<&str>, budget: 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn trace_trims_oldest_samples_and_preserves_tail() {
+        let value = fit_json(
+            json!({"ticks": (0..100).collect::<Vec<_>>()}),
+            Some("ticks"),
+            100,
+        );
+        let ticks = value["ticks"].as_array().unwrap();
+        assert_eq!(ticks.last().unwrap(), 99);
+        assert_ne!(ticks.first().unwrap(), 0);
+        assert_eq!(value["truncated"], true);
+        assert!(size(&value) <= 100);
+    }
 
     #[test]
     fn bisect_keeps_verdict_and_hashes_when_detail_is_oversized() {

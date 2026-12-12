@@ -67,7 +67,7 @@ impl Renderer2D {
         id
     }
 
-    /// Replace an existing texture slot after an asset hot reload.
+    /// Register or replace a texture at its authored slot, extending as needed.
     pub fn register_texture_at(
         &mut self,
         device: &wgpu::Device,

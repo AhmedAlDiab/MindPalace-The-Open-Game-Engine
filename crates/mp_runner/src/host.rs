@@ -13,7 +13,8 @@ use mp_audio::AudioHandle;
 use mp_desktop::PreviewOptions;
 use mp_platform::{AssetSource, FsAssetSource};
 use mp_render_2d::{Atlas, Font, HeadlessRenderer, Texture2D, fit_viewport};
-use mp_runtime::{GameApp, GamePlugin, InputScript, TouchEvent};
+use mp_runtime::replay::run_replay as run_sim_replay;
+use mp_runtime::{GameApp, GamePlugin, InputScript};
 use mp_schema::{Scene, validate_scene};
 use serde_json::{Value, json};
 
@@ -369,37 +370,6 @@ fn read_input_script(input: &str) -> Result<InputScript, RunnerError> {
         .map_err(|error| RunnerError::asset(format!("invalid input script {input}: {error}")))
 }
 
-fn run_sim_replay(app: &mut GameApp, script: Option<InputScript>, ticks: u64) {
-    let Some(script) = script else {
-        app.run_ticks(ticks);
-        return;
-    };
-    let Some(mut tree) = mp_runtime::ui::ui_tree_for(app) else {
-        app.set_input_script(script);
-        app.run_ticks(ticks);
-        return;
-    };
-    mp_runtime::ui::prepare_ui(&mut tree, app, app.canvas_size());
-    for tick in 1..=ticks {
-        for event in script.events.iter().filter(|event| event.tick == tick) {
-            let touch = TouchEvent {
-                pointer_id: event.pointer_id,
-                x: event.x,
-                y: event.y,
-                phase: event.phase,
-                timestamp_us: event
-                    .timestamp_us
-                    .unwrap_or(event.tick.saturating_mul(1_000_000) / 60),
-            };
-            if !tree.apply_touch(touch, app.ui_events_mut()) {
-                app.push_replay_event(event.clone());
-            }
-        }
-        app.step();
-        tree.step(mp_core::FIXED_TIMESTEP_SECS as f32);
-    }
-}
-
 fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let args = Args::parse("snap", raw)?;
     let scene_path = args
@@ -448,12 +418,14 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let mut ui_diag = None;
     if let Some((mut tree, theme, font)) = mp_runtime::ui::styled_ui_for(&app) {
         mp_runtime::ui::prepare_ui(&mut tree, &app, canvas);
-        ui_diag = Some(mp_runtime::ui::ui_diagnostics_for(
+        let mut diagnostics = mp_runtime::ui::ui_diagnostics_for(
             &tree,
             &theme,
             font,
             [canvas.0 as f32, canvas.1 as f32],
-        ));
+        );
+        diagnostics.dropped_gesture_count = app.dropped_gesture_count();
+        ui_diag = Some(diagnostics);
         mp_runtime::ui::render_headless_ui(
             &mut renderer,
             &tree,

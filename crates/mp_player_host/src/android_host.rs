@@ -198,6 +198,9 @@ impl Game for PlayerHost {
         self.app.audio_mut()
     }
     fn on_lifecycle(&mut self, event: LifecycleEvent) {
+        if matches!(event, LifecycleEvent::Pause) {
+            self.shim.flush_storage();
+        }
         if let LifecycleEvent::InsetsChanged(insets) = event {
             self.app.set_safe_area(insets);
         }
@@ -211,14 +214,13 @@ impl Game for PlayerHost {
 
     fn update(&mut self, delta_seconds: f32) {
         let revision = self.app.scene_revision();
+        let assets = self.app.asset_revision();
         let steps = self.clock.advance(f64::from(delta_seconds));
         for _ in 0..steps {
             self.app.step();
             crate::services::drain_platform(&mut self.app, &self.shim);
         }
         if revision != self.app.scene_revision() {
-            self.renderer = None;
-            self.textures.clear();
             self.ui = mp_runtime::ui::ui_tree_for(&self.app);
             self.ui_theme = self
                 .app
@@ -232,6 +234,10 @@ impl Game for PlayerHost {
                 .app
                 .first_font()
                 .map(|asset| (asset.meta.clone(), asset.reference.clone()));
+        }
+        if revision != self.app.scene_revision() || assets != self.app.asset_revision() {
+            self.renderer = None;
+            self.textures.clear();
         }
         if let Some(error) = self.app.take_scene_error() {
             log::error!("scene request failed: {error}");
@@ -271,10 +277,9 @@ impl Game for PlayerHost {
     fn on_platform_event(&mut self, event: PlatformEvent) {
         match event {
             PlatformEvent::StorageEvent(payload) => {
-                self.app
-                    .apply_storage_reply(mp_platform::decode_reply(&payload));
-                match mp_platform::decode_reply(&payload) {
-                    mp_platform::StorageReply::Value { ref key, ref value }
+                let reply = mp_platform::decode_reply(&payload);
+                match &reply {
+                    mp_platform::StorageReply::Value { key, value }
                         if key == "mp.launch.probe" && value == b"1" =>
                     {
                         log::info!("storage probe ok");
@@ -292,9 +297,9 @@ impl Game for PlayerHost {
                     }
                     _ => {}
                 }
+                self.app.apply_storage_reply(reply);
             }
             PlatformEvent::BackPress => {
-                self.app.push_back_press();
                 match back_action(self.ui.as_ref().is_some_and(UiTree::has_open_modal), false) {
                     BackAction::DismissModal => {
                         if let Some(ui) = &mut self.ui {
@@ -303,10 +308,12 @@ impl Game for PlayerHost {
                         log::info!("back press: modal dismissed");
                     }
                     BackAction::ExitToHome => {
+                        self.app.push_back_press();
                         log::info!("back press: moving task to background");
                         self.shim.dispatch(UiCommand::ExitToHome);
                     }
                     BackAction::Finish => {
+                        self.app.push_back_press();
                         log::info!("back press: finishing activity");
                         self.shim.dispatch(UiCommand::FinishActivity);
                     }

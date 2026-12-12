@@ -18,6 +18,16 @@ mod pass11;
 #[path = "json_contract/scene_spans.rs"]
 mod scene_spans;
 
+#[test]
+fn schema_digest_raw_bytes_are_locked() {
+    let output = run(&["schema", "digest"]);
+    assert!(output.status.success());
+    assert_eq!(output.stdout.len(), 1_712);
+    assert!(output.stdout.len() <= 2_048);
+    // SHA-256: e43863bbe575ae330c1a1f2b41160b0354af31f35f67d6ac13ee554d154ed2c1.
+    assert_eq!(output.stdout, include_bytes!("fixtures/schema-digest.txt"));
+}
+
 fn mp() -> &'static str {
     env!("CARGO_BIN_EXE_mp")
 }
@@ -329,7 +339,7 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     assert_eq!(current_value["mode"], "api-diff");
     assert_eq!(current_value["project"]["status"], "current");
     assert_eq!(current_value["project"]["present"], 7);
-    assert_eq!(current_value["skill_pack_version"], 15);
+    assert_eq!(current_value["skill_pack_version"], 16);
 
     for selected in [&dir, &dir.join("scenes")] {
         let output = run(&["doctor", selected.to_str().unwrap(), "--api-diff", "--json"]);
@@ -344,7 +354,7 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     let root_text = std::fs::read_to_string(&root).unwrap();
     write(
         &skill,
-        &skill_text.replace("pack_version: 15", "pack_version: 12"),
+        &skill_text.replace("pack_version: 16", "pack_version: 12"),
     );
     std::fs::remove_file(&root).unwrap();
     let legacy = run_in(&dir, &["doctor", "--api-diff", "--json"]);
@@ -396,7 +406,6 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
 
 #[test]
 fn doctor_api_diff_rejects_modified_root_on_v12_legacy_digest() {
-    const V12: &str = "8c6484feaccb2c2552de6f91a94ee592f581e3b9";
     const FILES: [&str; 6] = [
         "SKILL.md",
         "references/rust-api.md",
@@ -416,22 +425,12 @@ fn doctor_api_diff_rejects_modified_root_on_v12_legacy_digest() {
     );
     assert_eq!(stdout_json(&created)["ok"], true);
 
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .expect("workspace root");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pack-v12");
     let pack = dir.join(".agents/skills/mindpalace");
     for relative in FILES {
-        let source = format!("{V12}:crates/mp_cli/templates/skills/{relative}");
-        let output = Command::new("git")
-            .current_dir(repo)
-            .args(["show", &source])
-            .output()
-            .expect("git show historical v12 pack file");
-        assert!(output.status.success(), "git show {source}");
         let destination = pack.join(relative);
         std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
-        std::fs::write(destination, output.stdout).unwrap();
+        std::fs::copy(fixture.join(relative), destination).unwrap();
     }
 
     std::fs::remove_file(dir.join("AGENTS.md")).unwrap();
