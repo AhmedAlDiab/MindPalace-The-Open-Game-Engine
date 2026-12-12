@@ -87,10 +87,7 @@ public final class PlayGamesAdapter implements GamesBridge {
     @Override
     public void showAchievements() {
         achievementsClient().getAchievementsIntent()
-                .addOnCompleteListener(task -> {
-                    launchIntent("showAchievements", task);
-                    emitOp("showAchievements", null, task);
-                });
+                .addOnCompleteListener(task -> launchIntent("showAchievements", null, task));
     }
 
     @Override
@@ -104,23 +101,21 @@ public final class PlayGamesAdapter implements GamesBridge {
         Task<Intent> task = leaderboardId == null || leaderboardId.isEmpty()
                 ? leaderboardsClient().getAllLeaderboardsIntent()
                 : leaderboardsClient().getLeaderboardIntent(leaderboardId);
-        task.addOnCompleteListener(t -> {
-            launchIntent("showLeaderboard", t);
-            emitOp("showLeaderboard", leaderboardId, t);
-        });
+        task.addOnCompleteListener(t -> launchIntent("showLeaderboard", leaderboardId, t));
     }
 
     @Override
     public void submitEvent(String eventId, long amount) {
         // EventsClient.increment is fire-and-forget in v2; report it as
         // dispatched so the engine still sees the GPGS_OP_RESULT round trip.
-        eventsClient().increment(eventId, (int) amount);
+        int increment = (int) Math.max(0L, Math.min(amount, Integer.MAX_VALUE));
+        eventsClient().increment(eventId, increment);
         try {
             EngineShim.emitEvent(EventIds.GPGS_OP_RESULT,
                     new JSONObject()
                             .put("op", "submitEvent")
                             .put("ok", true)
-                            .put("target", eventId + ":" + amount)
+                            .put("target", eventId + ":" + increment)
                             .toString());
         } catch (JSONException ignored) {
             // Never let a logging failure kill the callback thread.
@@ -142,7 +137,8 @@ public final class PlayGamesAdapter implements GamesBridge {
                             } else {
                                 Snapshot snapshot = task.getResult().getData();
                                 if (snapshot != null) {
-                                    json.put("ok", true).put("snapshot", name);
+                                    // snapshotJson already set the decoder's `name` field.
+                                    json.put("ok", true);
                                 } else {
                                     json.put("ok", false).put("error", "no snapshot");
                                 }
@@ -276,26 +272,40 @@ public final class PlayGamesAdapter implements GamesBridge {
         return PlayGames.getEventsClient(activity);
     }
 
-    private void launchIntent(String op, Task<Intent> task) {
-        if (task.isSuccessful() && task.getResult() != null) {
-            try {
-                activity.startActivity(task.getResult());
-            } catch (Exception ignored) {
-                // Activity may be finishing; the op result still reports the SDK outcome.
-            }
+    private void launchIntent(String op, String target, Task<Intent> task) {
+        if (!task.isSuccessful()) {
+            emitOp(op, target, task);
+            return;
         }
+        try {
+            Intent intent = task.getResult();
+            if (intent == null) {
+                emitOpResult(op, target, false, "no intent");
+                return;
+            }
+            activity.startActivity(intent);
+        } catch (RuntimeException error) {
+            emitOpResult(op, target, false, String.valueOf(error.getMessage()));
+            return;
+        }
+        emitOpResult(op, target, true, null);
     }
 
     private static void emitOp(String op, String target, Task<?> task) {
+        emitOpResult(op, target, task.isSuccessful(), task.getException() == null
+                ? null : String.valueOf(task.getException().getMessage()));
+    }
+
+    private static void emitOpResult(String op, String target, boolean ok, String error) {
         try {
             JSONObject json = new JSONObject()
                     .put("op", op)
-                    .put("ok", task.isSuccessful());
+                    .put("ok", ok);
             if (target != null) {
                 json.put("target", target);
             }
-            if (task.getException() != null) {
-                json.put("error", String.valueOf(task.getException().getMessage()));
+            if (error != null) {
+                json.put("error", error);
             }
             EngineShim.emitEvent(EventIds.GPGS_OP_RESULT, json.toString());
         } catch (Exception ignored) {

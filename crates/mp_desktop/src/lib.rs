@@ -61,6 +61,11 @@ pub enum DesktopError {
     EventLoop(String),
     #[error("window creation failed: {0}")]
     Window(String),
+    #[error("could not read shader {}: {source}", path.display())]
+    Shader {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     #[error("renderer failed: {0}")]
     Render(#[from] mp_render::RenderError),
 }
@@ -91,12 +96,18 @@ pub struct PreviewOptions {
 
 /// Open the preview window and block until it is closed.
 pub fn run(options: PreviewOptions) -> Result<(), DesktopError> {
+    let initial_shader = options
+        .shader_path
+        .as_deref()
+        .map(load_shader)
+        .transpose()?;
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .map_err(|error| DesktopError::EventLoop(error.to_string()))?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = PreviewApp {
         options,
+        initial_shader,
         state: None,
         proxy: event_loop.create_proxy(),
     };
@@ -166,6 +177,7 @@ impl PreviewGraphics {
 
 struct PreviewApp {
     options: PreviewOptions,
+    initial_shader: Option<String>,
     state: Option<PreviewState>,
     proxy: EventLoopProxy<UserEvent>,
 }
@@ -259,22 +271,18 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
         }
 
         let (canvas_w, canvas_h) = app.canvas_size();
-        let shader = self.options.shader_path.as_deref().and_then(|path| {
-            load_shader(path)
-                .inspect_err(|error| eprintln!("[hot-reload] shader load failed: {error}"))
-                .ok()
-        });
-        let graphics = match PreviewGraphics::new(&app, &renderer, shader.as_deref()) {
-            Ok(graphics) => graphics,
-            Err(error) => {
-                log::error!("preview rendering setup failed: {error}");
-                event_loop.exit();
-                return;
-            }
-        };
+        let graphics =
+            match PreviewGraphics::new(&app, &renderer, self.initial_shader.take().as_deref()) {
+                Ok(graphics) => graphics,
+                Err(error) => {
+                    log::error!("preview rendering setup failed: {error}");
+                    event_loop.exit();
+                    return;
+                }
+            };
 
         let camera = app.camera_view();
-        let clear = color_from_linear(app.clear_color_linear());
+        let clear = app.clear_color();
         let viewport = Some(viewport_for(
             self.options.phone_frame,
             size.width,
@@ -508,7 +516,7 @@ impl PreviewApp {
         let canvas = state.app.canvas_size();
         state.canvas = canvas;
         state.camera = state.app.camera_view();
-        state.clear = color_from_linear(state.app.clear_color_linear());
+        state.clear = state.app.clear_color();
         state.viewport = Some(viewport_for(state.phone_frame, width, height, canvas));
         state.app.quads_into(&mut state.quads);
         state.batch.clear();
@@ -718,7 +726,7 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
             Ok(()) => {
                 state.collisions_dirty = true;
                 state.canvas = state.app.canvas_size();
-                state.clear = color_from_linear(state.app.clear_color_linear());
+                state.clear = state.app.clear_color();
                 state.camera = state.app.camera_view();
                 state.renderer.set_clear_color(state.clear);
                 match (state.renderer.gpu(), state.graphics.as_mut()) {
@@ -836,15 +844,9 @@ fn upload_preview_textures(
     Ok(textures)
 }
 
-fn color_from_linear(linear: [f32; 4]) -> Color {
-    Color::new(linear[0], linear[1], linear[2], linear[3])
-}
-
-fn load_shader(path: &Path) -> std::io::Result<String> {
-    if path.exists() {
-        std::fs::read_to_string(path)
-    } else {
-        std::fs::write(path, DEFAULT_QUAD_SHADER)?;
-        Ok(DEFAULT_QUAD_SHADER.to_owned())
-    }
+fn load_shader(path: &Path) -> Result<String, DesktopError> {
+    std::fs::read_to_string(path).map_err(|source| DesktopError::Shader {
+        path: path.to_owned(),
+        source,
+    })
 }

@@ -35,11 +35,12 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             ))
         }
         WidgetDef::Button(button) => {
+            let label = widgets.authored_label(&button.label);
             if let Some(widget) = widgets.push(WidgetKind::Button, index)
                 && let Some(slot) = widgets.slot_mut(widget)
             {
                 slot.button.disabled = button.disabled;
-                slot.label.set(&button.label);
+                slot.label = label;
             }
             UINode::new(UIStyle::sized(
                 button.width.unwrap_or(0.0),
@@ -47,11 +48,12 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             ))
         }
         WidgetDef::Toggle(toggle) => {
+            let label = widgets.authored_label(&toggle.label);
             if let Some(widget) = widgets.push(WidgetKind::Toggle, index)
                 && let Some(slot) = widgets.slot_mut(widget)
             {
                 slot.toggle.on = toggle.on;
-                slot.label.set(&toggle.label);
+                slot.label = label;
             }
             UINode::new(UIStyle::sized(
                 toggle.width.unwrap_or(0.0),

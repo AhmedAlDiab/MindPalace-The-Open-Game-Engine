@@ -17,11 +17,14 @@ pub use mp_platform::replies::{
     decode_consent_reply,
 };
 pub use mp_platform::replies_billing::{
-    AuthReply, BillingReply, GpgsOpReply, ProductInfo, PurchaseInfo, PurchaseState,
-    decode_auth_reply, decode_billing_reply, decode_gpgs_op_reply,
+    AuthReply, BillingReply, GpgsOpReply, ProductInfo, PurchaseInfo, PurchaseSource, PurchaseState,
+    decode_auth_reply, decode_billing_reply, decode_billing_reply_with_source,
+    decode_gpgs_op_reply,
 };
 pub use mp_platform::storage::{StorageError, SyncStorage};
-pub use mp_platform::{HapticKind, HapticPrimitive, PlatformEvent, SafeAreaInsets, UiCommand};
+pub use mp_platform::{
+    BillingProductType, HapticKind, HapticPrimitive, PlatformEvent, SafeAreaInsets, UiCommand,
+};
 pub use mp_schema::{Collider2d, ColliderShape2d};
 
 pub use crate::collision::{CollisionWorld, EntityRayHit, OverlapPair};

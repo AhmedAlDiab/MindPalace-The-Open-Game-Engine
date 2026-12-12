@@ -1117,14 +1117,17 @@ impl GameApp {
         )
     }
 
+    pub fn clear_color(&self) -> Color {
+        let [r, g, b, a] = self.scene.canvas.background;
+        Color::new(r, g, b, a)
+    }
+
     pub fn clear_color_linear(&self) -> [f32; 4] {
-        let background = self.scene.canvas.background;
-        Color::new(background[0], background[1], background[2], background[3]).to_linear()
+        self.clear_color().to_linear()
     }
 
     pub fn background_srgb8(&self) -> [u8; 4] {
-        let background = self.scene.canvas.background;
-        Color::new(background[0], background[1], background[2], background[3]).to_srgb8()
+        self.clear_color().to_srgb8()
     }
 
     /// Live-preview convenience pointer movement, outside deterministic replay.

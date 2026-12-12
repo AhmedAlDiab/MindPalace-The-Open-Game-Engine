@@ -54,7 +54,21 @@ fn docs_pages() -> Vec<String> {
     pages
 }
 
-/// Markdown link targets plus `src="..."` attributes, in file order.
+/// Markdown reference definitions, including `<destination>` and optional titles.
+fn reference_definitions(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    text.lines().filter_map(|line| {
+        let (label, rest) = line.trim_start().strip_prefix('[')?.split_once("]:")?;
+        let rest = rest.trim_start();
+        let destination = if let Some(angled) = rest.strip_prefix('<') {
+            angled.split_once('>')?.0
+        } else {
+            rest.split_whitespace().next()?
+        };
+        Some((label, destination))
+    })
+}
+
+/// Inline links, reference-style link destinations and HTML image sources.
 fn link_targets(text: &str) -> Vec<String> {
     let mut targets = Vec::new();
     let mut rest = text;
@@ -71,7 +85,28 @@ fn link_targets(text: &str) -> Vec<String> {
         targets.push(rest[..close].trim().to_owned());
         rest = &rest[close + 1..];
     }
+    targets.extend(reference_definitions(text).map(|(_, url)| url.to_owned()));
     targets
+}
+
+#[test]
+fn changelog_release_references_target_the_public_repository() {
+    const RELEASES: &str =
+        "https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/releases/tag";
+    let changelog = read(&repo_root().join("CHANGELOG.md"));
+    let mut checked = Vec::new();
+    for (version, url) in reference_definitions(&changelog) {
+        if version.starts_with(|ch: char| ch.is_ascii_digit()) {
+            assert_eq!(url, format!("{RELEASES}/v{version}"), "[{version}]");
+            checked.push(version);
+        }
+    }
+    assert!(
+        checked.contains(&"0.1.0"),
+        "missing [0.1.0] release reference"
+    );
+    let sample = "[guide][g]\n[g]: <docs/example guide.md> \"guide\"";
+    assert_eq!(link_targets(sample), ["docs/example guide.md"]);
 }
 
 fn is_relative(target: &str) -> bool {

@@ -193,6 +193,10 @@ pub struct FrameContext<'a> {
 /// command encoder.
 pub trait RenderPipeline {
     fn name(&self) -> &'static str;
+    /// Whether this stage initializes the colour attachment itself.
+    fn clears_color(&self) -> bool {
+        false
+    }
     fn draw(
         &mut self,
         gpu: &GpuContext,
@@ -405,13 +409,13 @@ impl RenderManager {
         })
     }
 
-    /// Acquire, optionally clear (only if `pipelines` is empty), run every
+    /// Acquire, clear unless the first pipeline owns the clear, run every
     /// pipeline in slice order into the same command encoder, submit, and present.
     pub fn render_frame_with_pipelines(
         &mut self,
         pipelines: &mut [&mut dyn RenderPipeline],
     ) -> FrameStatus {
-        let clear_first = pipelines.is_empty();
+        let clear_first = needs_initial_clear(pipelines);
         self.render_frame_inner(
             clear_first,
             &mut |gpu, encoder, view, _format, width, height| {
@@ -619,18 +623,52 @@ fn is_srgb(format: wgpu::TextureFormat) -> bool {
     )
 }
 
-fn to_wgpu_color(color: Color) -> wgpu::Color {
+fn needs_initial_clear(pipelines: &[&mut dyn RenderPipeline]) -> bool {
+    pipelines.first().is_none_or(|p| !p.clears_color())
+}
+
+/// Convert an authored sRGB clear colour to wgpu's linear attachment value.
+pub fn to_wgpu_color(color: Color) -> wgpu::Color {
+    let [r, g, b, a] = color.to_linear();
     wgpu::Color {
-        r: f64::from(color.r),
-        g: f64::from(color.g),
-        b: f64::from(color.b),
-        a: f64::from(color.a),
+        r: f64::from(r),
+        g: f64::from(g),
+        b: f64::from(b),
+        a: f64::from(a),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_first_pipeline_decides_clear_ownership() {
+        struct Stage(bool);
+        impl RenderPipeline for Stage {
+            fn name(&self) -> &'static str {
+                "test"
+            }
+            fn clears_color(&self) -> bool {
+                self.0
+            }
+            fn draw(
+                &mut self,
+                _: &GpuContext,
+                _: &mut wgpu::CommandEncoder,
+                _: &wgpu::TextureView,
+                _: u32,
+                _: u32,
+            ) {
+                unreachable!()
+            }
+        }
+        let (mut load, mut clear) = (Stage(false), Stage(true));
+        assert!(needs_initial_clear(&[]));
+        assert!(needs_initial_clear(&[&mut load]));
+        assert!(needs_initial_clear(&[&mut load, &mut clear]));
+        assert!(!needs_initial_clear(&[&mut clear, &mut load]));
+    }
 
     #[test]
     fn render_manager_starts_without_surface_or_device() {

@@ -1,0 +1,98 @@
+//! Cargo fields used to select an Android library or a compiled host runner.
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::Deserialize;
+
+use crate::CliError;
+
+#[derive(Deserialize)]
+pub(crate) struct CargoManifest {
+    pub package: Option<Package>,
+    pub workspace: Option<Workspace>,
+    #[serde(default)]
+    lib: Library,
+    #[serde(default)]
+    bin: Vec<toml::Table>,
+    #[serde(flatten)]
+    deps: Dependencies,
+    #[serde(default)]
+    target: BTreeMap<String, Dependencies>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Package {
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Workspace {
+    #[serde(default)]
+    pub members: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct Library {
+    #[serde(default, rename = "crate-type")]
+    crate_types: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Dependencies {
+    #[serde(default)]
+    dependencies: toml::Table,
+    #[serde(default, rename = "dev-dependencies")]
+    dev_dependencies: toml::Table,
+}
+
+impl Dependencies {
+    fn includes_runner(&self) -> bool {
+        self.dependencies
+            .iter()
+            .chain(&self.dev_dependencies)
+            .any(|(name, spec)| {
+                spec.get("package")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or(name)
+                    == "mp_runner"
+            })
+    }
+}
+
+impl CargoManifest {
+    pub fn read(path: &Path) -> Result<Self, CliError> {
+        let text = std::fs::read_to_string(path).map_err(|error| {
+            CliError::asset(format!("could not read {}: {error}", path.display()))
+        })?;
+        toml::from_str::<Self>(&text)
+            .map_err(|error| CliError::validation(format!("invalid {}: {error}", path.display())))
+    }
+
+    pub fn is_cdylib(&self) -> bool {
+        self.lib.crate_types.iter().any(|kind| kind == "cdylib")
+    }
+
+    pub fn runner_package(&self) -> Option<&str> {
+        let name = &self.package.as_ref()?.name;
+        let has_runner =
+            self.deps.includes_runner() || self.target.values().any(Dependencies::includes_runner);
+        (!self.bin.is_empty() && has_runner).then_some(name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selects_the_real_package_and_targets_despite_decoys() {
+        let text = "[workspace.package]\nname = 'decoy'\n[package]\nname = 'game'\n# cdylib and [[bin]]\n[dependencies]\nmp_runner = '1'\n";
+        let manifest: CargoManifest = toml::from_str(text).unwrap();
+        assert!(!manifest.is_cdylib());
+        assert_eq!(manifest.runner_package(), None);
+        let real = format!("{text}\n[lib]\ncrate-type = ['cdylib']\n[[bin]]\nname = 'host'\n");
+        let manifest: CargoManifest = toml::from_str(&real).unwrap();
+        assert!(manifest.is_cdylib());
+        assert_eq!(manifest.runner_package(), Some("game"));
+    }
+}

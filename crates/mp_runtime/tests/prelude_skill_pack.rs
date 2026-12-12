@@ -114,8 +114,7 @@ fn state_component_round_trips_through_the_registry_types() {
     assert_eq!(back.score, 7);
 }
 
-#[test]
-fn the_collision_snippet_compiles_and_runs_from_the_prelude() {
+fn empty_app() -> GameApp {
     let scene = Scene {
         version: 1,
         name: "prelude-collision".to_owned(),
@@ -132,6 +131,21 @@ fn the_collision_snippet_compiles_and_runs_from_the_prelude() {
         },
         root_entities: Vec::new(),
     };
-    let mut app = GameApp::from_scene(scene, 42).expect("empty scene loads");
-    collision_snippet(&mut app);
+    GameApp::from_scene(scene, 42).expect("empty scene loads")
+}
+
+#[test]
+fn the_collision_snippet_compiles_and_runs_from_the_prelude() {
+    collision_snippet(&mut empty_app());
+}
+
+#[test]
+fn the_storage_snippet_writes_reads_and_removes_from_memory() {
+    let mut app = empty_app();
+    app.storage_mut().set("slot1", b"data").unwrap();
+    assert_eq!(app.storage().read("slot1").unwrap(), b"data");
+    app.storage_mut().save_versioned("cfg", 1, &42u32).unwrap();
+    assert_eq!(app.storage().load_versioned::<u32>("cfg", 1).unwrap(), 42);
+    app.storage_mut().remove("slot1").unwrap();
+    assert_eq!(app.storage().read("slot1"), Err(StorageError::NotFound));
 }

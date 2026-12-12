@@ -42,10 +42,12 @@ cargo test --release --locked -p mp_render_2d -p mp_runtime -p m2_arcade --test 
 cargo test --release --locked -p mp_runtime --test zero_allocation_ui --test zero_allocation_collision
 ```
 
-M10.7 verification: **565 passed, 0 failed** — 456 unit tests in 23 binaries,
-109 integration tests in 24 binaries, and 15 doc-test blocks (0 doc tests).
-This includes `context_budget`, `prelude_skill_pack`, `docs_contract` and the
-fixed-tick widget-event regression.
+M10.8 verification: **576 passed, 0 failed** - 461 unit tests in 23 binaries,
+115 integration tests in 25 binaries, and 15 doc-test blocks (0 doc tests).
+This includes `context_budget`, `prelude_skill_pack`, `docs_contract`,
+`sdf_visual` and the GPU readback comparing a clear with an authored shape.
+All eight locked release allocation suites passed, including UI Image drawing
+in the measured frame loop. The release CLI JSON contract passed 18 tests.
 
 ## Scaffold, simulate, preview
 
@@ -97,6 +99,9 @@ Release builds automatically run the 16 KB ELF alignment + `zipalign` checks
 and fail with exit `4` if the requested base `arm64-v8a` APK is missing or
 reaches `5,000,000 B` / `5.0 MiB`. The CLI clears the requested variant's
 previous artifacts before packaging.
+
+The M10.8 Star Sweeper base arm64 release APK measured **4,495,618 B**
+(4.29 MiB) with `size_gate.passed` and `16kb.passed` both true.
 
 ## Troubleshooting
 

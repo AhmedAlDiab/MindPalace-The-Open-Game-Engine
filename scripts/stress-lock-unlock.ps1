@@ -108,7 +108,14 @@ Write-Host ("elapsed          : {0:n1}s" -f $elapsed.TotalSeconds)
 Write-Host ("pid before/after : {0} / {1}" -f $pidBefore, $pidAfter)
 Write-Host ("pid changed      : {0}" -f ($pidBefore -ne $pidAfter))
 
-$crashes = Invoke-Adb logcat -d -b crash
+try {
+    $crashes = @(Invoke-Adb logcat -d -b crash)
+} catch {
+    # Some devices do not expose a dedicated crash buffer to adb shell.
+    # The regular AndroidRuntime log below is still required.
+    Write-Warning "Crash buffer unavailable: $_. Checking the main log."
+    $crashes = @()
+}
 $fatal = Invoke-Adb logcat -d -s AndroidRuntime:E MindPalace:V
 if ($crashes -match "FATAL EXCEPTION" -or $fatal -match "FATAL EXCEPTION") {
     Write-Host "Crash detected in logcat:" -ForegroundColor Red

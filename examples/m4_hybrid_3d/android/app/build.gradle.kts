@@ -43,11 +43,18 @@ val mpTargetSdk = ((findProperty("mpTargetSdk") as String?) ?: "36").toInt()
 val mpNdkPlatform = (findProperty("mpNdkPlatform") as String?) ?: mpMinSdk.toString()
 val mpOrientation = (findProperty("mpOrientation") as String?) ?: "portrait"
 val mpRelease = (findProperty("mpRelease") as String?)?.toBoolean()
+val nativeRelease = mpRelease ?: gradle.startParameter.taskNames.none { it.contains("Debug", ignoreCase = true) }
+val mpLocales = providers.gradleProperty("mpLocales").getOrElse("en")
+    .split(',').map { it.trim() }.filter { it.isNotEmpty() }
 val mpFeatures = (findProperty("mpFeatures") as String?)
     .orEmpty()
     .split(',')
     .map { it.trim() }
+    .filter { it.isNotEmpty() }
     .toSet()
+if (mpFeatures.isNotEmpty()) {
+    throw GradleException("m4_hybrid_3d does not support optional SDK features: ${mpFeatures.joinToString()}")
+}
 
 // ---------------------------------------------------------------------------
 // Asset sync
@@ -141,16 +148,6 @@ android {
                     "Use -PmpAllowDebugSigning=true only for local, non-published builds.",
             )
         }
-        for ((feature, property, value) in listOf(
-            Triple("monetization-admob", "admobAppId", "ca-app-pub-3940256099942544~3347511713"),
-            Triple("monetization-levelplay", "levelplayAppKey", "85460dcd"),
-            Triple("play-games", "playGamesAppId", "123456789012"),
-        )) {
-            val id = (findProperty(property) as String?)?.trim()
-            if (feature in mpFeatures && (id.isNullOrEmpty() || id.equals(value, ignoreCase = true))) {
-                throw GradleException("$feature requires a non-sample -P$property value for release builds.")
-            }
-        }
     }
 
     if (mpRelease == true) checkReleaseInputs()
@@ -233,7 +230,7 @@ android {
     androidResources {
         // The example ships an English-only UI; localized appcompat strings
         // only inflate resources.arsc.
-        localeFilters += listOf("en")
+        localeFilters += mpLocales
     }
 
     lint {
@@ -297,7 +294,7 @@ val cargoNdkBuild by tasks.registering(Exec::class) {
         "-o", rootProject.projectDir.resolve("app/src/main/jniLibs").absolutePath,
         "build",
     )
-    if (mpRelease != false) {
+    if (nativeRelease) {
         command += "--release"
     }
     command += listOf("--lib", "-p", mpLibraryName)

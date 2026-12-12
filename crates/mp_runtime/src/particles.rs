@@ -191,7 +191,7 @@ impl ParticlePool {
                 [size * 0.5, size * 0.5],
                 0.0,
                 size * 0.5,
-                color,
+                crate::linear_rgba(color),
                 [0.0; 4],
                 0.0,
             ));

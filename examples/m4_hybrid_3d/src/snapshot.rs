@@ -51,7 +51,11 @@ pub fn run(path: &Path, width: u32, height: u32) -> ExitCode {
         zoom: 1.0,
     };
 
-    let clear = mp_core::Color::new(0.02, 0.02, 0.05, 1.0);
+    let clear = mp_core::Color::rgb(
+        linear_to_srgb(scene::CLEAR.r as f32),
+        linear_to_srgb(scene::CLEAR.g as f32),
+        linear_to_srgb(scene::CLEAR.b as f32),
+    );
     headless.render_with(clear, |gpu, encoder, view, renderer2d, batch| {
         renderer3d.draw_frame(gpu, encoder, view, width, height, wgpu::LoadOp::Load);
         batch.clear();
@@ -72,12 +76,7 @@ pub fn run(path: &Path, width: u32, height: u32) -> ExitCode {
         Ok(rgba) => rgba,
         Err(error) => return fail(error, 4),
     };
-    let background = [
-        (linear_to_srgb(0.02) * 255.0).round() as u8,
-        (linear_to_srgb(0.02) * 255.0).round() as u8,
-        (linear_to_srgb(0.05) * 255.0).round() as u8,
-        255,
-    ];
+    let background = clear.to_srgb8();
     let stats = mp_tools::pixel_stats(&rgba, background);
     println!(
         "m4 snapshot {width}x{height}: non_background={} distinct_colours={}",

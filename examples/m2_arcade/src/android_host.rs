@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use mp_android::{AndroidApp, AndroidAssetSource, AndroidPlatform, Game};
 use mp_audio::AudioHandle;
-use mp_core::{Color, FixedClock};
+use mp_core::FixedClock;
 use mp_platform::{
     AssetSource, AudioFocus, EngineShim, HapticKind, LifecycleEvent, PlatformEvent, SafeAreaInsets,
 };
@@ -315,8 +315,7 @@ impl Game for AndroidStarSweeper {
         let viewport: Option<ViewportRect> = renderer.size().map(|(width, height)| {
             fit_viewport(width, height, canvas.0 as f32 / canvas.1.max(1) as f32)
         });
-        let clear = self.app.clear_color_linear();
-        renderer.set_clear_color(Color::new(clear[0], clear[1], clear[2], clear[3]));
+        renderer.set_clear_color(self.app.clear_color());
         self.app.quads_into(&mut self.quads);
         self.batch.clear();
         self.batch.extend(self.quads.iter().copied());

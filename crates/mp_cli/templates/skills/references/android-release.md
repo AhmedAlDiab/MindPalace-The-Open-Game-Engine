@@ -18,10 +18,12 @@ unconfigured projects keep the pre-seeded default icon, so
 
 ## Signing
 
-Release builds use `android/keystore.properties` when present
+Release builds use `android/keystore.properties` when complete
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`), else env vars
 `MP_KEYSTORE_PATH` / `MP_KEYSTORE_PASSWORD` / `MP_KEY_ALIAS` /
-`MP_KEY_PASSWORD`, else the debug keystore (warning printed).
+`MP_KEY_PASSWORD`. Missing credentials fail the release build (exit `4`,
+`error_class: "signing"`). For a local test only, pass `--allow-debug-signing`
+(`-PmpAllowDebugSigning=true` with Gradle) to opt in to the debug keystore.
 
 ## Build + upload artifacts
 

@@ -5,7 +5,8 @@ use crate::pipeline::{CameraView, ViewportRect};
 use crate::renderer::Renderer2D;
 
 /// Borrowing adapter so a [`Renderer2D`] runs inside
-/// [`mp_render::RenderManager::render_frame_with_pipelines`].
+/// [`mp_render::RenderManager::render_frame_with_pipelines`]. The 2D pass
+/// loads the existing colour attachment, including when drawn after a 3D pass.
 pub struct RenderPipeline2D<'a> {
     renderer: &'a mut Renderer2D,
     batch: &'a mut QuadBatch,

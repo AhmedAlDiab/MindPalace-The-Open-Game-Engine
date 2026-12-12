@@ -144,9 +144,6 @@ public final class EngineShim {
 
     /** Wire entry point invoked from Rust: {@code EngineShim.dispatch(I[B)V}. */
     public void dispatch(int id, byte[] payload) {
-        // Parse the command payload once: every opt* helper below reads this
-        // object instead of re-parsing the same bytes per field.
-        JSONObject json = payloadObject(payload);
         switch (id) {
             case EventIds.HAPTIC -> ui.post(() -> performHaptic(payload));
             case EventIds.HAPTIC_PRIMITIVE -> ui.post(() -> performHapticPrimitive(payload));
@@ -154,46 +151,59 @@ public final class EngineShim {
             case EventIds.TOAST -> ui.post(() -> toast(payload));
             case EventIds.EXIT_TO_HOME -> ui.post(() -> activity.moveTaskToBack(true));
             case EventIds.FINISH_ACTIVITY -> ui.post(activity::finish);
-            case EventIds.STORAGE_READ -> postStorage(() -> storageRead(json));
-            case EventIds.STORAGE_WRITE -> postStorage(() -> storageWrite(json));
-            case EventIds.STORAGE_DELETE -> postStorage(() -> storageDelete(json));
+            case EventIds.STORAGE_READ -> postStorage(() -> storageRead(payloadObject(payload)));
+            case EventIds.STORAGE_WRITE -> postStorage(() -> storageWrite(payloadObject(payload)));
+            case EventIds.STORAGE_DELETE -> postStorage(() -> storageDelete(payloadObject(payload)));
             case EventIds.STORAGE_LIST -> postStorage(this::storageList);
             case EventIds.STORAGE_FLUSH -> postStorage(() ->
                     emitEvent(EventIds.STORAGE_EVENT, "{\"flushed\":true}"));
-            case EventIds.AD_LOAD_INTERSTITIAL -> postAd(() -> adBridge.loadInterstitial(placement(json)));
-            case EventIds.AD_SHOW_INTERSTITIAL -> postAd(() -> adBridge.showInterstitial(placement(json)));
-            case EventIds.AD_LOAD_REWARDED -> postAd(() -> adBridge.loadRewarded(placement(json)));
-            case EventIds.AD_SHOW_REWARDED -> postAd(() -> adBridge.showRewarded(placement(json)));
-            case EventIds.AD_LOAD_BANNER -> postAd(() -> adBridge.loadBanner(placement(json)));
-            case EventIds.AD_SHOW_BANNER -> postAd(() -> adBridge.showBanner(placement(json)));
+            case EventIds.AD_LOAD_INTERSTITIAL -> postAd(() -> adBridge.loadInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_INTERSTITIAL -> postAd(() -> adBridge.showInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_REWARDED -> postAd(() -> adBridge.loadRewarded(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_REWARDED -> postAd(() -> adBridge.showRewarded(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_BANNER -> postAd(() -> adBridge.loadBanner(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_BANNER -> postAd(() -> adBridge.showBanner(placement(payloadObject(payload))));
             case EventIds.AD_HIDE_BANNER -> postAd(() -> adBridge.hideBanner());
             case EventIds.AD_DESTROY_BANNER -> postAd(() -> adBridge.destroyBanner());
             case EventIds.CONSENT_REQUEST -> postConsent(bridge -> bridge.request(this::emitConsent));
             case EventIds.CONSENT_STATUS -> postConsent(bridge -> bridge.status(this::emitConsent));
             case EventIds.CONSENT_PRIVACY_OPTIONS -> postConsent(bridge -> bridge.privacyOptions(this::emitConsent));
-            case EventIds.BILLING_QUERY_PRODUCTS -> postBilling(() -> billingBridge.queryProducts(
-                    optString(json, "type"), optStringArray(json, "ids")));
-            case EventIds.BILLING_PURCHASE -> postBilling(() -> billingBridge.purchase(
-                    optString(json, "type"), optString(json, "id")));
+            case EventIds.BILLING_QUERY_PRODUCTS -> postBilling(() -> {
+                JSONObject json = payloadObject(payload);
+                billingBridge.queryProducts(optString(json, "type"), optStringArray(json, "ids"));
+            });
+            case EventIds.BILLING_PURCHASE -> postBilling(() -> {
+                JSONObject json = payloadObject(payload);
+                billingBridge.purchase(optString(json, "type"), optString(json, "id"));
+            });
             case EventIds.BILLING_RESTORE -> postBilling(() -> billingBridge.restore());
-            case EventIds.BILLING_ACKNOWLEDGE -> postBilling(() -> billingBridge.acknowledge(optString(json, "token")));
-            case EventIds.BILLING_CONSUME -> postBilling(() -> billingBridge.consume(optString(json, "token")));
+            case EventIds.BILLING_ACKNOWLEDGE -> postBilling(() -> billingBridge.acknowledge(optString(payloadObject(payload), "token")));
+            case EventIds.BILLING_CONSUME -> postBilling(() -> billingBridge.consume(optString(payloadObject(payload), "token")));
             case EventIds.GPGS_SIGN_IN -> postGames(() -> gamesBridge.signIn());
-            case EventIds.GPGS_UNLOCK_ACHIEVEMENT -> postGames(() -> gamesBridge.unlockAchievement(optString(json, "id")));
-            case EventIds.GPGS_INCREMENT_ACHIEVEMENT -> postGames(() -> gamesBridge.incrementAchievement(
-                    optString(json, "id"), optInt(json, "steps")));
+            case EventIds.GPGS_UNLOCK_ACHIEVEMENT -> postGames(() -> gamesBridge.unlockAchievement(optString(payloadObject(payload), "id")));
+            case EventIds.GPGS_INCREMENT_ACHIEVEMENT -> postGames(() -> {
+                JSONObject json = payloadObject(payload);
+                gamesBridge.incrementAchievement(optString(json, "id"), optInt(json, "steps"));
+            });
             case EventIds.GPGS_SHOW_ACHIEVEMENTS -> postGames(() -> gamesBridge.showAchievements());
-            case EventIds.GPGS_SUBMIT_SCORE -> postGames(() -> gamesBridge.submitScore(
-                    optString(json, "leaderboardId"), optLong(json, "score")));
-            case EventIds.GPGS_SHOW_LEADERBOARD -> postGames(() -> gamesBridge.showLeaderboard(optString(json, "leaderboardId")));
-            case EventIds.GPGS_SUBMIT_EVENT -> postGames(() -> gamesBridge.submitEvent(
-                    optString(json, "eventId"), optLong(json, "amount")));
-            case EventIds.GPGS_SNAPSHOT_OPEN -> postGames(() -> gamesBridge.snapshotOpen(
-                    optString(json, "name"), optBool(json, "create")));
-            case EventIds.GPGS_SNAPSHOT_READ -> postGames(() -> gamesBridge.snapshotRead(optString(json, "name")));
-            case EventIds.GPGS_SNAPSHOT_COMMIT -> postGames(() -> gamesBridge.snapshotCommit(
-                    optString(json, "name"), fromHex(optString(json, "hex")),
-                    optString(json, "policy")));
+            case EventIds.GPGS_SUBMIT_SCORE -> postGames(() -> {
+                JSONObject json = payloadObject(payload);
+                gamesBridge.submitScore(optString(json, "leaderboardId"), optLong(json, "score"));
+            });
+            case EventIds.GPGS_SHOW_LEADERBOARD -> postGames(() -> gamesBridge.showLeaderboard(optString(payloadObject(payload), "leaderboardId")));
+            case EventIds.GPGS_SUBMIT_EVENT -> postGames(() -> {
+                JSONObject json = payloadObject(payload);
+                gamesBridge.submitEvent(optString(json, "eventId"), optLong(json, "amount"));
+            });
+            case EventIds.GPGS_SNAPSHOT_OPEN -> postGames(() -> {
+                JSONObject json = payloadObject(payload);
+                gamesBridge.snapshotOpen(optString(json, "name"), optBool(json, "create"));
+            });
+            case EventIds.GPGS_SNAPSHOT_READ -> postGames(() -> gamesBridge.snapshotRead(optString(payloadObject(payload), "name")));
+            case EventIds.GPGS_SNAPSHOT_COMMIT -> postGames(() -> {
+                JSONObject json = payloadObject(payload);
+                gamesBridge.snapshotCommit(optString(json, "name"), fromHex(optString(json, "hex")), optString(json, "policy"));
+            });
             default -> android.util.Log.w("MindPalace", "dispatch: unknown id 0x" + Integer.toHexString(id));
         }
     }
@@ -223,7 +233,7 @@ public final class EngineShim {
             android.util.Log.w("MindPalace", "consent command dropped: no ad feature compiled in");
             return;
         }
-        command.accept(bridge);
+        ui.post(() -> command.accept(bridge));
     }
 
     private void emitConsent(String json) {

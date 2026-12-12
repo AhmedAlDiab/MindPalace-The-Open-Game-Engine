@@ -22,8 +22,9 @@ pub use replies::{
     decode_consent_reply,
 };
 pub use replies_billing::{
-    AuthReply, BillingReply, GpgsOpReply, ProductInfo, PurchaseInfo, PurchaseState,
-    decode_auth_reply, decode_billing_reply, decode_gpgs_op_reply,
+    AuthReply, BillingReply, GpgsOpReply, ProductInfo, PurchaseInfo, PurchaseSource, PurchaseState,
+    decode_auth_reply, decode_billing_reply, decode_billing_reply_with_source,
+    decode_gpgs_op_reply,
 };
 pub use services::{
     AdService, AudioFocus, BillingProductType, BillingService, EngineShim, GameServices,

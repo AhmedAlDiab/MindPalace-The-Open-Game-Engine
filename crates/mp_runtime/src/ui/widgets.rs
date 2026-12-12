@@ -10,7 +10,7 @@ pub const MAX_WIDGETS: usize = 64;
 /// Maximum events buffered per frame.
 pub const MAX_WIDGET_EVENTS: usize = 64;
 /// Maximum label bytes kept per widget/text (build-time truncation).
-pub const MAX_LABEL_BYTES: usize = 48;
+pub const MAX_LABEL_BYTES: usize = 96;
 /// Maximum text nodes remembered for rendering.
 pub const MAX_TEXTS: usize = 32;
 

@@ -3,13 +3,11 @@
 //! Precedence (highest first):
 //! 1. `--engine-path <dir>` CLI flag
 //! 2. `MINDPALACE_HOME` environment variable
-//! 3. Checkout this binary was compiled in (`CARGO_MANIFEST_DIR`,
-//!    marker-validated so a stale baked path falls through instead of
-//!    silently pointing at a deleted/wrong tree)
-//! 4. Recorded checkout in the per-user config dir (written by
+//! 3. Recorded checkout in the per-user config dir (written by
 //!    `mp doctor --record-engine-path <dir>`): `%LOCALAPPDATA%\MindPalace`
 //!    on Windows, `~/Library/Application Support/MindPalace` on macOS,
 //!    `$XDG_CONFIG_HOME/mindpalace` (or `~/.config/mindpalace`) on Linux.
+//! 4. Validated checkout this binary was compiled in (`CARGO_MANIFEST_DIR`).
 //!
 //! A directory counts as an engine root when it contains
 //! `crates/mp_player/Cargo.toml`.
@@ -114,6 +112,12 @@ pub fn resolve_engine_root(flag: Option<&Path>) -> Result<EngineRoot, String> {
             "MINDPALACE_HOME={env_root} is not a MindPalace engine checkout (expected crates/mp_player/Cargo.toml under it)"
         ));
     }
+    if let Some(path) = read_recorded() {
+        return Ok(EngineRoot {
+            path,
+            source: EngineSource::Recorded,
+        });
+    }
     let compiled = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
@@ -123,12 +127,6 @@ pub fn resolve_engine_root(flag: Option<&Path>) -> Result<EngineRoot, String> {
         return Ok(EngineRoot {
             path,
             source: EngineSource::Compiled,
-        });
-    }
-    if let Some(path) = read_recorded() {
-        return Ok(EngineRoot {
-            path,
-            source: EngineSource::Recorded,
         });
     }
     Err(
@@ -154,7 +152,9 @@ pub fn record_engine_root(dir: &Path) -> Result<PathBuf, String> {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
     }
-    std::fs::write(&file, format!("{}\n", dir.display()))
+    let absolute =
+        std::path::absolute(dir).map_err(|error| format!("invalid engine root: {error}"))?;
+    std::fs::write(&file, format!("{}\n", absolute.display()))
         .map_err(|error| format!("could not write {}: {error}", file.display()))?;
     Ok(file)
 }

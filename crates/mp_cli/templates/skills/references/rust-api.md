@@ -9,6 +9,8 @@ use mp_runtime::prelude::*;
 ## Plugin skeleton
 
 ```rust
+type MyState = u32;
+
 #[derive(Default)]
 pub struct MyGame;
 
@@ -26,7 +28,7 @@ impl GamePlugin for MyGame {
 
 fn my_system(app: &mut GameApp) {
     for ev in app.touch_events() {
-        let _ = ev; // TouchEvent { pointer_id, x, y, phase }
+        let _ = ev.timestamp_us; // monotonic microseconds within this run
     }
     let _ = app.rng_mut().next_f32(); // DeterministicRng
 }
@@ -36,32 +38,35 @@ fn my_system(app: &mut GameApp) {
 
 - `app.spawn() -> (StableId, Entity)`, `app.spawn_with_id(id)`, `app.entity(id)`,
   `app.find_named("player")`, `app.despawn(id)`.
-- `app.world().world().get::<&Transform>(entity)` reads; `world_mut()` writes.
+- `use mp_schema::Transform;` for `app.world().world().get::<&Transform>(entity)`.
 - `app.snapshot()` → `{tick, time_seconds, state_hash, entities}`;
   `app.canonical_state_string()` for byte-stable dumps.
-- Touch: `app.push_touch_event(TouchEvent{..})`, `app.touch_events()`,
-  `TouchPhase::{Down,Move,Up,Cancel}`.
+- Touch: `app.push_touch_event(TouchEvent { pointer_id: 0, x: 8.0, y: 4.0,
+  phase: TouchPhase::Down, timestamp_us: 1000 })`; read `app.touch_events()`.
 
 ## Storage (deterministic, in-memory)
 
 ```rust
-app.storage_mut().save("slot1", b"data")?;
+app.storage_mut().set("slot1", b"data")?;
 let bytes: Vec<u8> = app.storage().read("slot1")?; // StorageError::NotFound
-app.storage().save_json("cfg", &serde_json::json!({"v":1}))?;
-let cfg: serde_json::Value = app.storage().load_json("cfg")?;
-app.storage_mut().flush()?; // SyncStorage trait (mp_platform::storage)
+app.storage_mut().save_versioned("cfg", 1, &42u32)?;
+let cfg: u32 = app.storage().load_versioned("cfg", 1)?;
+app.storage_mut().remove("slot1")?;
 ```
 
 ## Platform services (Android)
 
 ```rust
-let shim = EngineShim::new(AndroidPlatform::new(app.clone()));
+use mp_android::AndroidPlatform;
+use mp_platform::EngineShim;
+
+let shim = EngineShim::new(AndroidPlatform::new(android_app.clone())); // AndroidApp
 shim.haptics().play(HapticKind::Light);
 shim.haptics().play_primitive(HapticPrimitive::Tick, 0.8); // 0.0..=1.0
 shim.storage().save("k", b"v"); // async: reply arrives as StorageEvent
 shim.storage().flush();        // on Pause
 shim.dispatch(UiCommand::Toast { message: "hi".into() });
-for ev in shim.poll_event() { /* PlatformEvent variants */ }
+while let Some(ev) = shim.poll_event() { /* handle PlatformEvent */ }
 ```
 
 Back press: `PlatformEvent::BackPress` — dismiss UI modals first, else
@@ -69,7 +74,7 @@ dispatch `UiCommand::ExitToHome` (player host) — never finish directly.
 
 ## Vector primitives
 
-`QuadInstance::line(from, to, thickness, color, z)` draws a crisp stroke;
+`use mp_render_2d::QuadInstance;` then `QuadInstance::line(from, to, thickness, color, z)` draws a stroke;
 `capsule(center, half_len, radius, rotation, fill, border, border_width, z)`
 and `capsule_glow(.., glow, feather, strength, z)` cover needles and ticks.
 
@@ -84,12 +89,14 @@ and `capsule_glow(.., glow, feather, strength, z)` cover needles and ticks.
 `app.utc_date()` → `(year, month, day)`, `app.utc_day_index()`,
 `app.daily_seed(salt)` for "daily" runs that match on every device. `mp sim`
 pins `utc_date()` to `2026-01-01` so runs replay (`--date` overrides).
-`TouchEvent.timestamp_us` is monotonic within a run: subtract two samples for
-tap latency, never compare across runs.
+Live `TouchEvent.timestamp_us: u64` uses a monotonic clock. Replays default to
+`tick * 1_000_000 / 60` unless the input supplies `timestamp_us`. Compare within a run.
 
 ## Lifecycle auto-save pattern
 
 ```rust
+use mp_platform::LifecycleEvent;
+
 fn on_lifecycle(&mut self, event: LifecycleEvent) {
     if matches!(event, LifecycleEvent::Pause) {
         self.shim.flush_storage(); // ordered after writes

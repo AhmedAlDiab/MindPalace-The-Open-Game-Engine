@@ -16,7 +16,7 @@ typed decoders (`mp_runtime::prelude::*`) — never hand-parse JSON:
 ```rust
 match event {
     PlatformEvent::ConsentEvent(p) => match decode_consent_reply(&p) {
-        ConsentReply::Status { can_request_ads, .. } if can_request_ads => { /* load ads */ }
+        ConsentReply::Status { can_request_ads, .. } => { if can_request_ads { /* load ads */ } }
         ConsentReply::Error { message, code } => { /* log, continue */ }
         ConsentReply::Unknown => {}
     },
@@ -37,8 +37,7 @@ match event {
         _ => {}
     },
     PlatformEvent::PurchaseResult(p) => match decode_billing_reply(&p) {
-        // The full set the player owns, re-sent after every reconnect:
-        // grant idempotently, never "add one more unit per event".
+        // Live updates and restored lists: grant idempotently.
         BillingReply::Purchases { purchases, .. } => {
             for purchase in purchases {
                 if purchase.state == PurchaseState::Purchased {
@@ -77,8 +76,8 @@ Commands (via `EngineShim`/`shim.ads()`):
 - Billing: `query_products(type, ids)`, `purchase(type, id)`, `restore()`.
   Consume a consumable after granting; acknowledge a one-off or subscription
   (`acknowledge_purchase(token)`) - Play refunds it after three days otherwise.
-  `UiCommand::Purchase { sku }` is in-app only; subscriptions need
-  `billing.purchase(BillingProductType::Subscription, id)`.
+  `UiCommand::Purchase { product_type, sku }` accepts `BillingProductType::InApp`
+  or `Subs`. `decode_billing_reply_with_source` distinguishes updates from restores.
 - Billing reconnects by itself after a Play Store update (backoff, queued
   commands, owned purchases re-read), so the `Purchases` arm must grant
   idempotently: the same list arrives again.

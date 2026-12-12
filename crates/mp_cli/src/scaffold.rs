@@ -1,20 +1,11 @@
 //! Scaffolding helpers: the data-only player layout and the `--template rust`
 //! compiled layout, plus the shared Android shell.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::CliError;
 use crate::manifest::DEFAULT_SCENE;
 use crate::templates;
-
-/// Engine workspace root, derived from this crate's location.
-pub fn engine_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."))
-}
 
 /// `com.mindpalace.my_game` style application id.
 ///
@@ -90,12 +81,12 @@ pub fn write_data_project(root: &Path, name: &str) -> Result<(), CliError> {
 /// `--template rust`: a standalone Cargo project with the engine as path
 /// dependencies, its own empty `[workspace]`, the 16 KB cargo config, and the
 /// Android shell. Its directory is the Gradle `mpRepoRoot`.
-pub fn write_rust_project(root: &Path, name: &str) -> Result<(), CliError> {
+pub fn write_rust_project(root: &Path, name: &str, engine_root: &Path) -> Result<(), CliError> {
     let package = package_name(name);
     let ident = ident_for(name);
     let engine = format!(
         "{}/crates",
-        engine_root().to_string_lossy().replace('\\', "/")
+        engine_root.to_string_lossy().replace('\\', "/")
     );
     let crate_ident = package.replace('-', "_");
     let core_package = format!("{package}-core");
@@ -218,7 +209,7 @@ mp_runner = {{ path = "{engine}/mp_runner" }}
 
     // 16 KB page-size link flags for both shipped ABIs.
     let config =
-        std::fs::read_to_string(engine_root().join(".cargo/config.toml")).map_err(|error| {
+        std::fs::read_to_string(engine_root.join(".cargo/config.toml")).map_err(|error| {
             CliError::asset(format!("could not read engine .cargo/config.toml: {error}"))
         })?;
     std::fs::write(root.join(".cargo/config.toml"), config).map_err(io_error)?;

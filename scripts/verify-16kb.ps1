@@ -86,6 +86,18 @@ function Test-LoadSegments([string]$Path, [string]$Label) {
     }
 }
 
+function Test-ArchivedLibrary($entry, [string]$kind) {
+    $dir = Join-Path $env:TEMP ("mp-$kind-16kb-" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    try {
+        $out = Join-Path $dir ([IO.Path]::GetFileName($entry.FullName))
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $out)
+        Test-LoadSegments $out "${kind}:$($entry.FullName)"
+    } finally {
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
+}
+
 # --- 1. Shared objects on disk (Example layout or an explicit -So) -----------
 # `-SoOnly` runs this section and nothing else: it is the single-`.so` gate.
 if ($So -or $Example) {
@@ -114,23 +126,19 @@ if ($So -or $Example) {
 
 # --- 2. APK checks -----------------------------------------------------------
 if (-not $SoOnly) {
-    $apkMode = $false
     $apks = @()
     if ($Apk) {
-        $apkMode = $true
         if (-not (Test-Path $Apk)) { throw "APK not found: $Apk" }
         $apks = @(Get-Item $Apk)
     } elseif ($Example) {
-        $apkMode = $true
         $apkDir = Join-Path $repo "examples/$Example/android/app/build/outputs/apk/release"
         $apks = @(Get-ChildItem $apkDir -Filter *.apk -ErrorAction SilentlyContinue | Sort-Object Name)
         if ($apks.Count -eq 0) {
             Fail "No APK under $apkDir. Run the release build first (assembleRelease); -SoOnly inspects only a shared object and is not a substitute for an APK."
-            $apkMode = $false
         }
     }
 
-    if ($apkMode -and $apks.Count -gt 0) {
+    if ($apks.Count -gt 0) {
         $buildTools = Get-ChildItem (Join-Path $sdk "build-tools") -Directory -ErrorAction SilentlyContinue |
             Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
         $zipalign = if ($buildTools) { Join-Path $buildTools.FullName "zipalign.exe" } else { "" }
@@ -140,8 +148,6 @@ if (-not $SoOnly) {
         }
 
         Add-Type -AssemblyName System.IO.Compression.FileSystem
-        $extractDir = Join-Path $env:TEMP ("mp-apk-16kb-" + [Guid]::NewGuid().ToString("N"))
-        New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
 
         foreach ($apkFile in $apks) {
             Write-Host "== APK: $($apkFile.Name) =="
@@ -159,13 +165,7 @@ if (-not $SoOnly) {
                     }
                 }
                 foreach ($entry in $soEntries) {
-                    $out = Join-Path $extractDir (Split-Path -Leaf $entry.FullName)
-                    $stream = $entry.Open()
-                    try {
-                        $file = [IO.File]::Create($out)
-                        try { $stream.CopyTo($file) } finally { $file.Close() }
-                    } finally { $stream.Dispose() }
-                    Test-LoadSegments $out "apk:$($entry.FullName)"
+                    Test-ArchivedLibrary $entry "apk"
                 }
             } finally {
                 $archive.Dispose()
@@ -181,8 +181,6 @@ if (-not $SoOnly) {
                     Write-Host ("thresholds: < {0:n0} B (decimal) and < {1:n0} B (5.0 MiB)" -f $decimalCeiling, $mibCeiling)
                     if ($apkFile.Length -ge $decimalCeiling) {
                         Fail ("arm64-v8a APK is {0} B over the 5,000,000 B ceiling" -f ($apkFile.Length - $decimalCeiling))
-                    } elseif ($apkFile.Length -ge $mibCeiling) {
-                        Fail ("arm64-v8a APK is {0} B over the 5.0 MiB ceiling" -f ($apkFile.Length - $mibCeiling))
                     } else {
                         Pass ("arm64-v8a is {0:n0} B under decimal and {1:n0} B under 5.0 MiB" -f ($decimalCeiling - $apkFile.Length), ($mibCeiling - $apkFile.Length))
                     }
@@ -203,7 +201,6 @@ if (-not $SoOnly) {
             }
             Write-Host ""
         }
-        Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -220,20 +217,12 @@ if ($Aab -and -not $SoOnly) {
         } else {
             Pass "base/manifest/AndroidManifest.xml present ($($manifest.Length) B)"
         }
-        $tmpDir = Join-Path $env:TEMP "mp-aab-16kb"
-        New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
         $soEntries = @($archive.Entries | Where-Object { $_.FullName -match "^base/lib/arm64-v8a/.*\.so$" })
         if ($soEntries.Count -eq 0) {
             Fail "no base/lib/arm64-v8a/*.so entries in AAB"
         }
         foreach ($entry in $soEntries) {
-            $out = Join-Path $tmpDir ([IO.Path]::GetFileName($entry.FullName))
-            $stream = $entry.Open()
-            try {
-                $file = [IO.File]::Create($out)
-                try { $stream.CopyTo($file) } finally { $file.Close() }
-            } finally { $stream.Dispose() }
-            Test-LoadSegments $out "aab:$($entry.FullName)"
+            Test-ArchivedLibrary $entry "aab"
         }
     } finally {
         $archive.Dispose()

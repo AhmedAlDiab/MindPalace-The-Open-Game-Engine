@@ -25,7 +25,7 @@ pub const KNOWN_FEATURES: [&str; 4] = [
 ];
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Manifest {
     pub project: ProjectSection,
     pub game: GameSection,
@@ -36,14 +36,14 @@ pub struct Manifest {
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ProjectSection {
     pub name: Option<String>,
     pub main_scene: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct GameSection {
     pub id: Option<String>,
     pub name: Option<String>,
@@ -63,7 +63,7 @@ impl Default for GameSection {
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct FeaturesSection {
     pub ads: bool,
     pub ad_provider: Option<String>,
@@ -105,8 +105,10 @@ impl FeaturesSection {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct AndroidSection {
+    /// Resource locales to keep; an empty list keeps them all.
+    pub locales: Vec<String>,
     pub min_sdk: u32,
     pub target_sdk: u32,
     pub version_code: u32,
@@ -131,6 +133,7 @@ impl Default for AndroidSection {
     fn default() -> Self {
         Self {
             min_sdk: 27,
+            locales: vec!["en".to_owned()],
             target_sdk: 36,
             version_code: 1,
             version_name: "0.1.0".to_owned(),
@@ -267,7 +270,7 @@ fn is_admob_app_id(id: &str) -> bool {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct WindowSection {
     pub width: u32,
     pub height: u32,
@@ -283,7 +286,7 @@ impl Default for WindowSection {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct SimSection {
     pub default_seed: u64,
 }
@@ -363,6 +366,7 @@ mod tests {
         let manifest: Manifest = toml::from_str("[project]\nname = \"x\"\n").unwrap();
         assert_eq!(manifest.android.min_sdk, 27);
         assert_eq!(manifest.android.target_sdk, 36);
+        assert_eq!(manifest.android.locales, ["en"]);
         assert_eq!(manifest.game.orientation, "portrait");
         assert!(!manifest.features.ads);
         assert!(!manifest.features.billing);
@@ -374,6 +378,14 @@ mod tests {
                 .unwrap_or_else(|_| panic!("default features must be empty"))
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn both_shipped_example_manifests_pass_strict_parsing() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        for name in ["m2_arcade", "m4_hybrid_3d"] {
+            Manifest::load(&examples.join(name)).expect("valid example manifest");
+        }
     }
 
     #[test]

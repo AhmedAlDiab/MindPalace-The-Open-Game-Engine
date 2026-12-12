@@ -162,29 +162,16 @@ pub fn cmd_build_android(
     //                packaged scene and reads `mp_host.json`.
     let cargo_toml_path = root.join("Cargo.toml");
     let (cargo_package, repo_root) = if cargo_toml_path.is_file() {
-        let cargo_toml = std::fs::read_to_string(&cargo_toml_path).map_err(|error| {
-            CliError::asset(format!(
-                "could not read {}: {error}",
-                cargo_toml_path.display()
-            ))
-        })?;
-        if !cargo_toml.contains("cdylib") {
+        let cargo_toml = crate::cargo_manifest::CargoManifest::read(&cargo_toml_path)?;
+        if !cargo_toml.is_cdylib() {
             return Err(CliError::validation(format!(
                 "{} must declare crate-type = [\"cdylib\"] for the Android host",
                 cargo_toml_path.display()
             )));
         }
-        let package = cargo_toml
-            .lines()
-            .find_map(|line| {
-                let line = line.trim();
-                line.strip_prefix("name")
-                    .and_then(|rest| rest.trim_start().strip_prefix('='))
-                    .map(|rest| rest.trim().trim_matches('"').to_owned())
-            })
-            .ok_or_else(|| {
-                CliError::validation(format!("no package name in {}", cargo_toml_path.display()))
-            })?;
+        let package = cargo_toml.package.map(|p| p.name).ok_or_else(|| {
+            CliError::validation(format!("no package name in {}", cargo_toml_path.display()))
+        })?;
         let repo_root = find_workspace_root(&root).ok_or_else(|| {
             report_failure(
                 ErrorClass::Toolchain,
@@ -237,6 +224,7 @@ pub fn cmd_build_android(
         "-PmpMinSdk=".to_owned() + &manifest.android.min_sdk.to_string(),
         "-PmpTargetSdk=".to_owned() + &manifest.android.target_sdk.to_string(),
         "-PmpNdkPlatform=".to_owned() + &manifest.android.min_sdk.to_string(),
+        format!("-PmpLocales={}", manifest.android.locales.join(",")),
         "-PmpOrientation=".to_owned() + &orientation,
         "-PmpRelease=".to_owned() + &release.to_string(),
         "-PmpFeatures=".to_owned() + &feature_list.join(","),
@@ -501,8 +489,7 @@ impl Manifest {
     }
 }
 
-/// Engine workspace root for data-only projects: flag → env → compiled-in
-/// (marker-validated) → recorded (see `engine_path`).
+/// Engine workspace root for data-only projects (see `engine_path`).
 fn engine_workspace_root(engine_flag: Option<&Path>) -> Result<PathBuf, CliError> {
     crate::engine_path::resolve_engine_root(engine_flag)
         .map(|root| root.path)
@@ -514,8 +501,8 @@ fn find_workspace_root(start: &Path) -> Option<PathBuf> {
     while let Some(current) = dir {
         let manifest = current.join("Cargo.toml");
         if manifest.is_file()
-            && let Ok(text) = std::fs::read_to_string(&manifest)
-            && text.contains("[workspace]")
+            && crate::cargo_manifest::CargoManifest::read(&manifest)
+                .is_ok_and(|m| m.workspace.is_some())
         {
             return Some(current);
         }

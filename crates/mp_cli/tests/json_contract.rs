@@ -161,6 +161,54 @@ fn validate_json_failure_is_single_object_with_exit_1() {
 }
 
 #[test]
+fn manifest_typos_report_the_unknown_key_and_exit_one() {
+    let dir = fixture_dir("manifest-typo");
+    for table in [
+        "",
+        "[project]",
+        "[game]",
+        "[features]",
+        "[android]",
+        "[window]",
+        "[sim]",
+    ] {
+        write(
+            &dir.join("mindpalace.toml"),
+            &format!("{table}\ntypo = true\n"),
+        );
+        let output = run(&["validate", dir.to_str().unwrap(), "--json"]);
+        let report = stdout_json(&output);
+        assert_eq!(output.status.code(), Some(1), "{table}: {report}");
+        assert!(
+            report["error"]
+                .as_str()
+                .unwrap()
+                .contains("unknown field `typo`"),
+            "{report}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn preview_reports_a_missing_explicit_shader_without_creating_it() {
+    let dir = fixture_dir("preview-shader");
+    let scene = dir.join("main.scene.json");
+    let shader = dir.join("missing.wgsl");
+    write(&scene, MINIMAL_SCENE);
+    let output = run(&[
+        "preview",
+        scene.to_str().unwrap(),
+        "--shader",
+        shader.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("missing.wgsl"));
+    assert!(!shader.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn sim_json_is_single_object_and_expect_divergence_exits_3() {
     let dir = fixture_dir("sim");
     let scene = dir.join("main.scene.json");
@@ -280,7 +328,7 @@ fn validate_json_caps_error_count_at_fifty() {
     let dir = fixture_dir("validate-cap");
     let scene = dir.join("many.scene.json");
     let entities: Vec<String> = (0..60)
-        .map(|i| format!(r#"{{"id":{i},"components":{{"Transform":{{"x":"bad"}}}}}}"#))
+        .map(|i| format!(r#"{{"id":{i},"name":"","components":{{}}}}"#))
         .collect();
     let text = format!(
         r#"{{"version":1,"name":"many","canvas":{{"width":10,"height":10}},"root_entities":[{}]}}"#,
@@ -290,10 +338,11 @@ fn validate_json_caps_error_count_at_fifty() {
     let output = run(&["validate", "--json", scene.to_str().unwrap()]);
     let value = stdout_json(&output);
     assert_eq!(value["ok"], false);
-    assert!(
-        value["errors"].as_array().is_some_and(|a| a.len() <= 50),
-        "errors capped: {value}"
-    );
+    assert_eq!(output.status.code(), Some(1));
+    let errors = value["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 50);
+    assert!(errors.iter().all(|error| error["code"] == "EMPTY_NAME"));
+    assert_eq!(value["truncated"], true);
 }
 
 #[test]
@@ -374,15 +423,7 @@ fn bench_json_verbose_parses_cleanly() {
         "--json",
         "--verbose",
     ]);
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let value = stdout_json(&output);
-    assert_eq!(value["ok"], true);
-    assert!(value["profile"].is_string());
+    assert_bench_report(&output);
 }
 
 #[test]
@@ -413,21 +454,22 @@ fn diff_json_reports_ok_false_on_exit_3() {
 #[test]
 fn bench_json_reports_the_build_profile() {
     let output = run(&["bench", "--quads", "16", "--frames", "2", "--json"]);
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let value = stdout_json(&output);
-    let profile = value["profile"].as_str().expect("profile string");
-    assert!(profile == "debug" || profile == "release", "{value}");
-    assert_eq!(value["ok"], true);
-    assert!(value["timing_gate_applies"].is_boolean());
-    // A debug run must not fail the release timing gate.
-    assert_eq!(profile, "debug", "the test binary is a debug build");
-    assert_eq!(value["timing_gate_applies"], false);
-    assert!(value["note"].as_str().is_some(), "{value}");
+    assert_bench_report(&output);
+}
+
+fn assert_bench_report(output: &Output) {
+    let value = stdout_json(output);
+    let debug = cfg!(debug_assertions);
+    assert_eq!(value["profile"], if debug { "debug" } else { "release" });
+    assert_eq!(value["timing_gate_applies"], !debug);
+    if debug {
+        assert!(value["note"].as_str().unwrap().contains("debug"));
+    } else {
+        assert!(value.get("note").is_none());
+    }
+    let passes = value["measured_ok"].as_bool().unwrap() || debug;
+    assert_eq!(value["ok"], passes);
+    assert_eq!(output.status.code(), Some(if passes { 0 } else { 4 }));
 }
 
 #[test]
