@@ -41,13 +41,8 @@ pub fn initial_window(window: Option<&WindowSection>) -> Result<(u32, u32), &'st
     Ok(size)
 }
 
-/// Only launch tables are needed by the standalone runner. The CLI validates
-/// the complete manifest before forwarding resolved values.
-#[derive(Default, Deserialize)]
-pub struct LaunchDefaults {
-    pub sim: Option<SimSection>,
-    pub window: Option<WindowSection>,
-}
+/// Both entry points deserialize the same complete, strict manifest schema.
+pub type LaunchDefaults = crate::manifest::Manifest;
 impl LaunchDefaults {
     pub fn load(input: &Path) -> Result<Self, String> {
         let Some(root) = mp_platform::assets::find_project_root(input) else {
@@ -110,6 +105,21 @@ mod tests {
         let defaults = LaunchDefaults::load(&path).unwrap();
         assert_eq!(effective_seed(None, defaults.sim.as_ref()), 42);
         assert_eq!(initial_window(defaults.window.as_ref()), Ok((360, 800)));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unknown_top_level_tables_are_rejected() {
+        let root = std::env::temp_dir().join(format!("mp-m11-strict-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("mindpalace.toml"), "[featurs]\nname='typo'\n").unwrap();
+        let scene = root.join("scene.json");
+        std::fs::write(&scene, "{}").unwrap();
+        let error = LaunchDefaults::load(&scene).expect_err("typo table must fail");
+        assert!(
+            error.contains("unknown field") || error.contains("featurs"),
+            "{error}"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

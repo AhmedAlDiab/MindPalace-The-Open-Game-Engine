@@ -84,12 +84,25 @@ serialized. Despawning a parent leaves its children alive.
 registration fails. Pool methods allocate nothing and never spawn, despawn,
 hide, or change ECS components; the game owns that behavior.
 
+Custom render stages implement `RenderPipeline::draw(&mut self, frame:
+&mut FrameContext)`, recording into the shared encoder (`LoadOp::Load` unless
+the stage `clears_color()`); `FrameContext` carries gpu/device/queue/encoder/
+view/format/width/height plus `clear_this_pass`. `CameraView.rotation_rad`
+(f32) rotates screen↔world mapping; for gameplay input use the rig's
+`screen_to_world_unshaken` so trauma shake never moves the picking point.
+Desktop preview starts from `PreviewOptions.initial_window_size: (u32, u32)`
+(minimum 180×320). Scene construction failures from `GameApp::from_scene*` are
+`BuildError::{InvalidHierarchy, DuplicateCamera, DuplicateId(u64), Asset(String)}`.
+
 ## 3. The text-first loop
 
 ```powershell
+mp map my-game --json                                                 # zero-scan index (< 2 KB)
+mp scene set my-game/scenes/main.scene.json player.Transform.x 42 --dry-run --json # surgical edit
 mp validate my-game --json                                            # schema + assets (exit 1)
+mp check my-game --skip-snap --json                                   # composite gate (Rust + validate + sim)
 mp sim my-game --ticks 600 --seed 42 --json                           # deterministic hash (exit 3 on divergence)
-mp snap --scene my-game/scenes/main.scene.json --json --out frame.png # PNG + ui diagnostics
+mp snap --scene my-game/scenes/main.scene.json --json --out frame.png # PNG + ui diagnostics (seed: flag → manifest → 42)
 mp diff before.json after.json --json                                 # field-level state diff (exit 3 if they differ)
 ```
 

@@ -1,0 +1,251 @@
+//! `mp doctor --api-diff`: read-only skill-pack drift report.
+//!
+//! Compares the six known pack files in two places — the project-local pack
+//! under the current directory and the engine checkout's templates — against
+//! the pack embedded in this binary. No GPU or toolchain probing happens, and
+//! nothing is written. Fingerprints are LF-normalized, so headerless v11
+//! packs match across CRLF checkouts; a checkout whose recorded pack version
+//! still equals the embedded version but whose contents differ is reported
+//! as same-version drift instead of a plain version mismatch.
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use crate::CliError;
+use crate::agent_pack::{self, PackFile};
+
+struct Target {
+    status: String,
+    version: Option<u32>,
+    digest: Option<String>,
+    present: usize,
+    files: Vec<Value>,
+}
+
+pub(crate) fn run(
+    json_output: bool,
+    verbose: bool,
+    engine_flag: Option<&Path>,
+) -> Result<u8, CliError> {
+    let embedded = agent_pack::pack_files();
+    let embedded_digest = agent_pack::api_digest();
+    let embedded_version = agent_pack::SKILL_PACK_VERSION;
+
+    let project = diff_target(
+        &embedded,
+        &embedded_digest,
+        std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        TargetKind::Project,
+    );
+    let (engine, engine_root) = diff_engine(&embedded, &embedded_digest, engine_flag);
+
+    let same_version_drift = (engine.version == Some(embedded_version)
+        && engine.status == "different")
+        || (project.version == Some(embedded_version) && project.status == "different");
+    let version_drift = engine
+        .version
+        .is_some_and(|version| version != embedded_version)
+        || project
+            .version
+            .is_some_and(|version| version != embedded_version);
+    let drift = project.status == "different" || engine.status == "different";
+    let ok = project.status == "current"
+        && (engine.status == "current" || engine.status == "unavailable");
+
+    let report = json!({
+        "ok": ok,
+        "command": "doctor",
+        "mode": "api-diff",
+        "skill_pack_version": embedded_version,
+        "api_digest": embedded_digest,
+        "drift": drift,
+        "same_version_drift": same_version_drift,
+        "version_drift": version_drift,
+        "project": target_json(&project),
+        "engine": target_json(&engine),
+        "engine_root": engine_root.map(|path| path.display().to_string()),
+    });
+
+    if json_output {
+        crate::print_json_with(&report, verbose);
+    } else {
+        println!("skill pack  v{embedded_version} ({embedded_digest})");
+        print_target("project", &project);
+        print_target("engine", &engine);
+        if same_version_drift {
+            println!("drift       same-version pack content differs from this binary");
+        } else if drift {
+            println!("drift       pack content differs from this binary");
+        }
+        println!("status      {}", if ok { "ok" } else { "FAILED" });
+    }
+    Ok(if ok { 0 } else { crate::EXIT_TOOLCHAIN })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TargetKind {
+    Project,
+    Engine,
+}
+
+fn diff_engine(
+    embedded: &[PackFile],
+    embedded_digest: &str,
+    engine_flag: Option<&Path>,
+) -> (Target, Option<PathBuf>) {
+    let Ok(root) = crate::engine_path::resolve_engine_root(engine_flag) else {
+        return (
+            Target {
+                status: "unavailable".to_owned(),
+                version: None,
+                digest: None,
+                present: 0,
+                files: Vec::new(),
+            },
+            None,
+        );
+    };
+    let version = read_pack_version(&root.path.join("crates/mp_cli/src/agent_pack.rs"));
+    let mut target = diff_target(
+        embedded,
+        embedded_digest,
+        root.path.join("crates/mp_cli/templates/skills"),
+        TargetKind::Engine,
+    );
+    target.version = version;
+    (target, Some(root.path))
+}
+
+fn diff_target(
+    embedded: &[PackFile],
+    embedded_digest: &str,
+    base: PathBuf,
+    kind: TargetKind,
+) -> Target {
+    let mut files = Vec::with_capacity(embedded.len());
+    let mut bodies: Vec<(&str, Vec<u8>)> = Vec::new();
+    let mut present = 0usize;
+    let mut version = None;
+    for file in embedded {
+        let path = match kind {
+            TargetKind::Project => base.join(file.relative),
+            TargetKind::Engine => base.join(file.short),
+        };
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                present += 1;
+                if file.short == "SKILL.md" {
+                    version = parse_pack_version(&bytes);
+                }
+                let digest = agent_pack::fingerprint_bytes(&bytes);
+                let expected = agent_pack::fingerprint_bytes(file.body.as_bytes());
+                bodies.push((file.relative, bytes));
+                files.push(json!({
+                    "file": file.short,
+                    "status": if digest == expected { "same" } else { "different" },
+                    "digest": digest,
+                }));
+            }
+            Err(_) => files.push(json!({
+                "file": file.short,
+                "status": "missing",
+                "digest": Value::Null,
+            })),
+        }
+    }
+    let digest = if present == embedded.len() && bodies.len() == embedded.len() {
+        let entries: Vec<(&str, &[u8])> = bodies
+            .iter()
+            .map(|(relative, body)| (*relative, body.as_slice()))
+            .collect();
+        Some(agent_pack::combined_digest(&entries))
+    } else {
+        None
+    };
+    let status = if present == 0 {
+        "missing"
+    } else if digest.as_deref() == Some(embedded_digest) {
+        "current"
+    } else {
+        "different"
+    };
+    Target {
+        status: status.to_owned(),
+        version,
+        digest,
+        present,
+        files,
+    }
+}
+
+fn target_json(target: &Target) -> Value {
+    json!({
+        "status": target.status,
+        "version": target.version,
+        "digest": target.digest,
+        "present": target.present,
+        "files": target.files,
+    })
+}
+
+fn print_target(label: &str, target: &Target) {
+    println!(
+        "{label:<11} {} ({}/{} files)",
+        target.status,
+        target.present,
+        target.files.len()
+    );
+}
+
+/// Pack version recorded in a checkout's `agent_pack.rs`, if it parses.
+fn read_pack_version(path: &Path) -> Option<u32> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let marker = "pub const SKILL_PACK_VERSION: u32 = ";
+    let start = text.find(marker)? + marker.len();
+    text[start..]
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit())
+        .collect::<String>()
+        .parse()
+        .ok()
+}
+
+/// Version header in a pack `SKILL.md` (`pack_version: 12`); headerless
+/// packs (v11 and earlier) return `None`.
+fn parse_pack_version(bytes: &[u8]) -> Option<u32> {
+    let text = String::from_utf8_lossy(bytes);
+    for line in text.lines().take(20) {
+        let line = line.trim();
+        for key in ["pack_version:", "skill_pack_version:"] {
+            if let Some(rest) = line.strip_prefix(key) {
+                return rest
+                    .trim()
+                    .chars()
+                    .take_while(|ch| ch.is_ascii_digit())
+                    .collect::<String>()
+                    .parse()
+                    .ok();
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crlf_and_lf_packs_fingerprint_equal() {
+        assert_eq!(
+            agent_pack::fingerprint_bytes(b"a\r\nb\r\n"),
+            agent_pack::fingerprint_bytes(b"a\nb\n")
+        );
+    }
+
+    #[test]
+    fn headerless_pack_has_no_version_but_headered_pack_does() {
+        assert_eq!(parse_pack_version(b"# routing\n"), None);
+        assert_eq!(parse_pack_version(b"pack_version: 12\n"), Some(12));
+    }
+}

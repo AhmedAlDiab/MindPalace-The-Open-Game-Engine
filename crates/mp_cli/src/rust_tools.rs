@@ -1,0 +1,270 @@
+//! Scoped Cargo execution and compact test/diagnostic extraction.
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::{Value, json};
+
+use crate::cargo_manifest::CargoManifest;
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct TestCounts {
+    pub passed: u64,
+    pub failed: u64,
+    pub ignored: u64,
+}
+
+#[derive(Debug)]
+pub(crate) struct CargoStage {
+    pub ok: bool,
+    pub toolchain: bool,
+    pub counts: TestCounts,
+    pub diagnostics: Vec<Value>,
+}
+
+/// Nearest Cargo boundary and (when appropriate) the owning project's packages.
+#[derive(Debug)]
+pub(crate) struct CargoScope {
+    pub root: PathBuf,
+    packages: Option<Vec<String>>,
+    package_dirs: Vec<PathBuf>,
+    locked: bool,
+}
+
+impl CargoScope {
+    /// Add explicit package selectors for standalone game workspaces. A virtual
+    /// workspace intentionally has no selector and retains Cargo's normal set.
+    pub fn add_package_args(&self, args: &mut Vec<String>) {
+        if let Some(packages) = &self.packages {
+            for package in packages {
+                args.push("--package".to_owned());
+                args.push(package.clone());
+            }
+        }
+    }
+
+    pub fn is_package_scoped(&self) -> bool {
+        self.packages.is_some()
+    }
+
+    /// Owned package directories (`root`, plus concrete workspace members).
+    pub fn package_dirs(&self) -> Vec<PathBuf> {
+        self.package_dirs.clone()
+    }
+
+    pub fn package_names(&self) -> Vec<String> {
+        self.packages.clone().unwrap_or_default()
+    }
+
+    /// Preserve `--locked` for established projects. A fresh scaffold has no
+    /// lockfile yet, so Cargo must be allowed to create the first one.
+    pub fn add_lock_args(&self, args: &mut Vec<String>) {
+        if self.locked {
+            args.push("--locked".to_owned());
+        }
+    }
+}
+
+fn has_workspace_lockfile(root: &Path) -> bool {
+    let mut current = Some(root);
+    while let Some(directory) = current {
+        if directory.join("Cargo.lock").is_file() {
+            return true;
+        }
+        current = directory.parent();
+    }
+    false
+}
+
+pub(crate) fn cargo_scope(input: &Path) -> Option<CargoScope> {
+    let start = if input.is_file() {
+        input.parent()?.to_path_buf()
+    } else {
+        input.to_path_buf()
+    };
+    let mut current = if start.is_absolute() {
+        start
+    } else {
+        std::env::current_dir().ok()?.join(start)
+    };
+    loop {
+        let manifest_path = current.join("Cargo.toml");
+        if manifest_path.is_file() {
+            // A malformed manifest is still the nearest Cargo boundary; Cargo
+            // itself will produce the useful diagnostic for this stage.
+            let manifest = CargoManifest::read(&manifest_path).ok();
+            let workspace_members: Vec<String> = manifest
+                .as_ref()
+                .and_then(|manifest| manifest.workspace.as_ref())
+                .map(|workspace| workspace.members.clone())
+                .unwrap_or_default();
+            let packages = manifest
+                .as_ref()
+                .and_then(|manifest| manifest.package.as_ref())
+                .map(|package| {
+                    let mut packages = vec![package.name.clone()];
+                    for member in &workspace_members {
+                        // Game scaffolds list concrete `core` and `host`
+                        // paths. Ignore wildcard entries rather than scanning
+                        // outside the declared workspace boundary.
+                        if member.contains('*') || member.contains('?') {
+                            continue;
+                        }
+                        let child = current.join(member).join("Cargo.toml");
+                        if let Ok(manifest) = CargoManifest::read(&child)
+                            && let Some(package) = manifest.package
+                        {
+                            packages.push(package.name);
+                        }
+                    }
+                    packages.sort();
+                    packages.dedup();
+                    packages
+                });
+            let mut package_dirs = Vec::new();
+            if manifest.as_ref().is_some_and(|item| item.package.is_some()) {
+                package_dirs.push(current.clone());
+                for member in &workspace_members {
+                    if member.contains('*') || member.contains('?') {
+                        continue;
+                    }
+                    let dir = current.join(member);
+                    if CargoManifest::read(&dir.join("Cargo.toml"))
+                        .is_ok_and(|item| item.package.is_some())
+                    {
+                        package_dirs.push(dir);
+                    }
+                }
+            }
+            package_dirs.sort();
+            package_dirs.dedup();
+            let locked = has_workspace_lockfile(&current);
+            return Some(CargoScope {
+                root: current,
+                packages,
+                package_dirs,
+                locked,
+            });
+        }
+        // A data-only project is its own boundary: never borrow an ancestor
+        // Cargo workspace merely because a generated game sits inside one.
+        if current.join("mindpalace.toml").is_file() {
+            return None;
+        }
+        if !current.pop() {
+            return None;
+        }
+    }
+}
+
+pub(crate) fn run_cargo(root: &Path, args: &[String]) -> CargoStage {
+    let program = std::env::var("MP_CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let output = Command::new(&program).current_dir(root).args(args).output();
+    let Ok(output) = output else {
+        return CargoStage {
+            ok: false,
+            toolchain: true,
+            counts: TestCounts::default(),
+            diagnostics: vec![json!({
+                "level":"error", "message":format!("could not launch {program}")
+            })],
+        };
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut diagnostics = Vec::new();
+    for line in stdout.lines().chain(stderr.lines()) {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if value["reason"] != "compiler-message" {
+            continue;
+        }
+        let message = &value["message"];
+        let span = message["spans"]
+            .as_array()
+            .and_then(|spans| spans.iter().find(|span| span["is_primary"] == true));
+        let mut diagnostic = json!({
+            "level": message["level"],
+            "message": message["message"],
+        });
+        if let Some(code) = message["code"]["code"].as_str() {
+            diagnostic["code"] = json!(code);
+        }
+        if let Some(span) = span {
+            for key in ["file_name", "line_start", "column_start"] {
+                if let Some(value) = span.get(key) {
+                    diagnostic[key] = value.clone();
+                }
+            }
+        }
+        if !diagnostics.contains(&diagnostic) {
+            diagnostics.push(diagnostic);
+        }
+    }
+    if !output.status.success() && diagnostics.is_empty() {
+        for line in stderr
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .take(3)
+        {
+            diagnostics.push(json!({
+                "level":"error", "message":line.trim()
+            }));
+        }
+    }
+    let toolchain = !output.status.success() && toolchain_failure(&stderr);
+    CargoStage {
+        ok: output.status.success(),
+        toolchain,
+        counts: parse_counts(&stdout, &stderr),
+        diagnostics,
+    }
+}
+
+fn toolchain_failure(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    [
+        "could not execute process",
+        "failed to run `rustc`",
+        "rustc not found",
+        "no such file or directory (os error 2)",
+        "toolchain '",
+        "linker `",
+        "linker '",
+        "can't find crate for",
+        "cannot find linker",
+        "is not installed",
+        "target may not be installed",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
+fn parse_counts(stdout: &str, stderr: &str) -> TestCounts {
+    let mut counts = TestCounts::default();
+    for line in stdout.lines().chain(stderr.lines()) {
+        if !line.trim_start().starts_with("test result:") {
+            continue;
+        }
+        let words: Vec<&str> = line.split_whitespace().collect();
+        for (index, word) in words.iter().enumerate() {
+            let target = match word.trim_end_matches(';') {
+                "passed" => &mut counts.passed,
+                "failed" => &mut counts.failed,
+                "ignored" => &mut counts.ignored,
+                _ => continue,
+            };
+            if let Some(value) = index
+                .checked_sub(1)
+                .and_then(|i| words[i].parse::<u64>().ok())
+            {
+                *target += value;
+            }
+        }
+    }
+    counts
+}
+
+#[cfg(test)]
+#[path = "rust_tools/tests.rs"]
+mod tests;

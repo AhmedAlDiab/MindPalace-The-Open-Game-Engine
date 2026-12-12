@@ -46,17 +46,17 @@ fn read(path: &Path) -> String {
         .unwrap_or_else(|error| panic!("could not read {}: {error}", path.display()))
 }
 
-/// The `cargoNdkBuild` task block, so a `--features` flag anywhere else on the
-/// page cannot satisfy the assertion.
+/// The variant-specific native task blocks, so a `--features` flag anywhere
+/// else on the page cannot satisfy the assertion.
 fn cargo_ndk_block(build: &str) -> &str {
     let start = build
-        .find("val cargoNdkBuild")
+        .find("fun registerCargoNdkBuild")
         .expect("the shell must register cargoNdkBuild");
-    let tail = &build[start..];
-    let end = tail
-        .find("tasks.named(\"preBuild\")")
-        .expect("cargoNdkBuild must be wired into preBuild");
-    &tail[..end]
+    let end = build[start..]
+        .find("val cargoNdkBuildDebug")
+        .map(|offset| start + offset)
+        .expect("variant native tasks must be declared");
+    &build[start..end]
 }
 
 fn assert_shell_contract(root: &Path) {
@@ -78,6 +78,18 @@ fn assert_shell_contract(root: &Path) {
         cargo.contains("\"--features\"") && cargo.contains("joinToString(\",\")"),
         "cargo-ndk must receive the enabled features:\n{cargo}"
     );
+    assert!(build.contains("it.name == \"preDebugBuild\""));
+    assert!(build.contains("it.name == \"preReleaseBuild\""));
+    assert!(
+        cargo.contains("outputs.upToDateWhen { false }"),
+        "Cargo feature/profile changes must never be certified from Gradle's cache:\n{cargo}"
+    );
+    assert!(
+        build.contains("getByName(\"main\").jniLibs.setSrcDirs(emptyList<File>())"),
+        "a stale legacy jniLibs tree must not be packaged"
+    );
+    assert!(build.contains("generated/mpJniLibs/debug"));
+    assert!(build.contains("generated/mpJniLibs/release"));
     assert!(
         build.contains("include(\"**/*.json\")"),
         "scene sync must recurse into sub-directories"

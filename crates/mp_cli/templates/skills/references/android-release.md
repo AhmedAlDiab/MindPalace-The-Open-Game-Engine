@@ -12,9 +12,8 @@ icon_foreground = "assets/icon_fg.png"   # >= 48x48 PNG (512x512 recommended)
 icon_background = "#1B1E28"              # #RRGGBB or a PNG path
 ```
 
-Icons are synced by `mp build android` (adaptive icon + legacy PNG);
-unconfigured projects keep the pre-seeded default icon, so
-`gradlew assembleRelease` also works standalone.
+Icons sync in `mp build android`; unconfigured projects keep the default
+icon, so `gradlew assembleRelease` works standalone.
 
 ## Signing
 

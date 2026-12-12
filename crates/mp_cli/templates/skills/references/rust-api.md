@@ -74,9 +74,8 @@ dispatch `UiCommand::ExitToHome` (player host) — never finish directly.
 
 ## Vector primitives
 
-`use mp_render_2d::QuadInstance;` then `QuadInstance::line(from, to, thickness, color, z)` draws a stroke;
-`capsule(center, half_len, radius, rotation, fill, border, border_width, z)`
-and `capsule_glow(.., glow, feather, strength, z)` cover needles and ticks.
+`mp_render_2d::QuadInstance::{line, capsule, capsule_glow}` draw strokes,
+filled round-ended bars and glowing ticks.
 
 ## Collision
 
@@ -86,11 +85,10 @@ and `capsule_glow(.., glow, feather, strength, z)` cover needles and ticks.
 
 ## Dates, daily seeds and input timestamps
 
-`app.utc_date()` → `(year, month, day)`, `app.utc_day_index()`,
-`app.daily_seed(salt)` for "daily" runs that match on every device. `mp sim`
-pins `utc_date()` to `2026-01-01` so runs replay (`--date` overrides).
-Live `TouchEvent.timestamp_us: u64` uses a monotonic clock. Replays default to
-`tick * 1_000_000 / 60` unless the input supplies `timestamp_us`. Compare within a run.
+`app.utc_date()`, `app.utc_day_index()`, `app.daily_seed(salt)` give daily
+runs that match on every device. `mp sim` pins the date to `2026-01-01`
+(`--date` overrides). Replay `timestamp_us` defaults to
+`tick * 1_000_000 / 60` unless supplied; compare within a run.
 
 ## Camera, time and reuse
 
@@ -113,3 +111,13 @@ fn on_lifecycle(&mut self, event: LifecycleEvent) {
     }
 }
 ```
+
+## Render pipeline & build errors
+
+`RenderPipeline::draw(&mut self, frame: &mut FrameContext)` records into the
+shared encoder (`LoadOp::Load` unless `clears_color()`); `FrameContext` carries
+gpu/device/queue/encoder/view/format/width/height + `clear_this_pass`.
+`CameraView.rotation_rad: f32` rotates screen↔world mapping. Desktop preview:
+`PreviewOptions.initial_window_size: (u32, u32)` (min 180×320).
+`GameApp::from_scene*` fails with `BuildError` (`InvalidHierarchy`,
+`DuplicateCamera`, `DuplicateId(u64)`, `Asset(String)`).

@@ -33,6 +33,7 @@ pub mod calendar;
 pub mod entity_pool;
 pub mod hierarchy;
 pub mod time_control;
+mod touch_buffer;
 pub use entity_pool::EntityPool;
 pub use mp_schema::assign_ids;
 pub use time_control::TimeControl;
@@ -327,6 +328,7 @@ pub struct GameApp {
     fixed_systems: BTreeMap<FixedStage, Vec<FixedSystem>>,
     pending_touches: Vec<TouchEvent>,
     tick_touches: Vec<TouchEvent>,
+    buffered_touches: touch_buffer::TouchBuffer,
     ui_events: ui::WidgetEventSink,
     safe_area: SafeAreaInsets,
     atlases: BTreeMap<String, AtlasAsset>,
@@ -428,7 +430,8 @@ impl GameApp {
             input: BTreeMap::new(),
             fixed_systems: BTreeMap::new(),
             pending_touches: Vec::with_capacity(64),
-            tick_touches: Vec::with_capacity(64),
+            tick_touches: Vec::with_capacity(128),
+            buffered_touches: touch_buffer::TouchBuffer::new(),
             ui_events: ui::WidgetEventSink::new(),
             safe_area: SafeAreaInsets::ZERO,
             atlases: BTreeMap::new(),
@@ -740,6 +743,12 @@ impl GameApp {
         &self.tick_touches
     }
 
+    /// Discard frozen-world input, for example menu taps before resuming.
+    /// Frozen input retains the earliest 64 samples; excess samples are dropped.
+    pub fn clear_buffered_touches(&mut self) {
+        self.buffered_touches.clear();
+    }
+
     /// Widget events waiting for the next tick; readable by every fixed stage.
     pub fn ui_events(&self) -> &[ui::WidgetEvent] {
         self.ui_events.as_slice()
@@ -808,9 +817,6 @@ impl GameApp {
         self.time_control.begin_tick();
         let world_dt = self.world_dt();
         self.tick_touches.clear();
-        if world_dt > 0. {
-            self.run_fixed_systems(FixedStage::PreUpdate);
-        }
         self.ingest_live_touches();
         self.apply_input(self.tick);
         for index in 0..self.unscaled_systems.len() {
@@ -818,11 +824,22 @@ impl GameApp {
             system(self);
         }
         if world_dt > 0. {
+            let current = self.tick_touches.len();
+            while let Some(event) = self.buffered_touches.pop() {
+                self.tick_touches.push(event);
+            }
+            let deferred = self.tick_touches.len() - current;
+            self.tick_touches.rotate_right(deferred);
+            self.run_fixed_systems(FixedStage::PreUpdate);
             self.run_fixed_systems(FixedStage::Update);
             if self.scene.demo_motion {
                 self.demo_motion_tick();
             }
             self.run_fixed_systems(FixedStage::PostUpdate);
+        } else {
+            for event in &self.tick_touches {
+                self.buffered_touches.push(*event);
+            }
         }
         // Auto-wired declarative effects (presentation-only; inert when the
         // scene declares none, so locked hashes are untouched).

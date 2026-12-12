@@ -86,13 +86,40 @@ function Test-LoadSegments([string]$Path, [string]$Label) {
     }
 }
 
-function Test-ArchivedLibrary($entry, [string]$kind) {
+function Test-ArchivedLibrary($entry, [string]$kind, [string]$expectedPath = "") {
     $dir = Join-Path $env:TEMP ("mp-$kind-16kb-" + [Guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $dir | Out-Null
     try {
         $out = Join-Path $dir ([IO.Path]::GetFileName($entry.FullName))
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $out)
         Test-LoadSegments $out "${kind}:$($entry.FullName)"
+        if ($expectedPath) {
+            if (-not (Test-Path -LiteralPath $expectedPath -PathType Leaf)) {
+                Fail "Packaged native library has no matching generated variant output: $expectedPath"
+            } else {
+                # AGP packages `llvm-strip --strip-unneeded` output, so compare
+                # against a stripped copy of the generated variant library.
+                $strip = Join-Path (Split-Path -Parent $readelf) "llvm-strip.exe"
+                if (-not (Test-Path -LiteralPath $strip -PathType Leaf)) {
+                    Fail "llvm-strip not found at $strip; cannot verify packaged native library freshness"
+                } else {
+                    $stripped = Join-Path $dir "stripped.so"
+                    Copy-Item -LiteralPath $expectedPath -Destination $stripped
+                    & $strip --strip-unneeded $stripped
+                    if ($LASTEXITCODE -ne 0) {
+                        Fail "llvm-strip failed for generated variant output $expectedPath"
+                    } else {
+                        $packagedHash = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash
+                        $generatedHash = (Get-FileHash -LiteralPath $stripped -Algorithm SHA256).Hash
+                        if ($packagedHash -ne $generatedHash) {
+                            Fail "Packaged $($entry.FullName) differs from stripped generated variant output $expectedPath"
+                        } else {
+                            Pass "Packaged $($entry.FullName) matches stripped generated variant output"
+                        }
+                    }
+                }
+            }
+        }
     } finally {
         Remove-Item -LiteralPath $dir -Recurse -Force
     }
@@ -106,7 +133,7 @@ if ($So -or $Example) {
         if (-not (Test-Path $So)) { throw "Shared object not found: $So" }
         $soTargets = @(Get-Item $So)
     } elseif ($Example) {
-        $jniRoot = Join-Path $repo "examples/$Example/android/app/src/main/jniLibs"
+        $jniRoot = Join-Path $repo "examples/$Example/android/app/build/generated/mpJniLibs/release"
         $libName = "lib$Example.so"
         $soTargets = @(Get-ChildItem $jniRoot -Recurse -Filter $libName -ErrorAction SilentlyContinue |
             Sort-Object FullName)
@@ -165,7 +192,14 @@ if (-not $SoOnly) {
                     }
                 }
                 foreach ($entry in $soEntries) {
-                    Test-ArchivedLibrary $entry "apk"
+                    $expected = ""
+                    if ($Example) {
+                        $parts = $entry.FullName -split "/"
+                        if ($parts.Count -ge 3) {
+                            $expected = Join-Path $jniRoot (Join-Path $parts[1] $parts[2])
+                        }
+                    }
+                    Test-ArchivedLibrary $entry "apk" $expected
                 }
             } finally {
                 $archive.Dispose()
@@ -221,7 +255,15 @@ if ($Aab -and -not $SoOnly) {
             Fail "no base/lib/arm64-v8a/*.so entries in AAB"
         }
         foreach ($entry in $soEntries) {
-            Test-ArchivedLibrary $entry "aab"
+            $expected = ""
+            if ($Example) {
+                $parts = $entry.FullName -split "/"
+                if ($parts.Count -ge 4) {
+                    $generatedRoot = Join-Path $repo "examples/$Example/android/app/build/generated/mpJniLibs/release"
+                    $expected = Join-Path $generatedRoot (Join-Path $parts[2] $parts[3])
+                }
+            }
+            Test-ArchivedLibrary $entry "aab" $expected
         }
     } finally {
         $archive.Dispose()

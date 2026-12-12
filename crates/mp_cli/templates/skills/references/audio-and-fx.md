@@ -16,9 +16,8 @@ audio.set_master_gain(0.8)?;
 audio.set_clip_gain(hit, 0.0)?;                               // click-free fade-out
 ```
 
-Use `add_wav` for short SFX (≤ 30 s). For longer music, use
-`GameApp::open_music_stream(ogg_bytes)` to stream Ogg Vorbis via `AudioBus::Music`.
-Voices interpolate linearly; bus gain/mute ramps over 64 frames.
+Use `add_wav` for short SFX (≤ 30 s); longer music streams Ogg via
+`GameApp::open_music_stream(ogg_bytes)` on `AudioBus::Music`.
 
 ## Tweens (Rust API)
 

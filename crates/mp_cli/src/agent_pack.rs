@@ -43,22 +43,127 @@ pub const ROOT_AGENTS_TEMPLATE: &str = include_str!("../templates/skills/agents-
 /// Bump whenever a reference or `SKILL.md` gains, loses or renames guidance.
 /// `mp doctor --json` reports it, so an agent can tell a stale project-local
 /// pack from the pack the current binary would write.
-pub const SKILL_PACK_VERSION: u32 = 11;
+pub const SKILL_PACK_VERSION: u32 = 12;
+
+fn fnv1a<'a>(bytes: impl Iterator<Item = &'a u8>) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Normalize CRLF/CR line endings to LF so a Windows checkout and a packed
+/// project compare equal to the LF templates embedded in the binary.
+pub(crate) fn normalize_line_endings(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\r' => {
+                out.push(b'\n');
+                if bytes.get(index + 1) == Some(&b'\n') {
+                    index += 1;
+                }
+            }
+            byte => out.push(byte),
+        }
+        index += 1;
+    }
+    out
+}
+
+/// LF-normalize pack bytes and zero any `api_digest:` header value, so the
+/// digest embedded in `SKILL.md` hashes the placeholder template.
+pub(crate) fn normalize_pack_bytes(bytes: &[u8]) -> Vec<u8> {
+    let mut normalized = normalize_line_endings(bytes);
+    zero_digest_header(&mut normalized);
+    normalized
+}
+
+fn zero_digest_header(bytes: &mut [u8]) {
+    let marker = b"api_digest:";
+    if bytes.len() < marker.len() {
+        return;
+    }
+    for start in 0..=bytes.len() - marker.len() {
+        if &bytes[start..start + marker.len()] != marker {
+            continue;
+        }
+        let mut index = start + marker.len();
+        while index < bytes.len() && (bytes[index] == b' ' || bytes[index] == b'\t') {
+            index += 1;
+        }
+        let end = (index + 16).min(bytes.len());
+        if end - index == 16
+            && bytes[index..end]
+                .iter()
+                .all(|byte| byte.is_ascii_hexdigit())
+        {
+            bytes[index..end].fill(b'0');
+        }
+        return;
+    }
+}
+
+/// FNV-1a fingerprint of one pack file's normalized bytes.
+pub(crate) fn fingerprint_bytes(bytes: &[u8]) -> String {
+    let normalized = normalize_pack_bytes(bytes);
+    format!("{:016x}", fnv1a(normalized.iter()))
+}
+
+/// One embedded pack file: project-relative path, short name and body.
+#[derive(Clone, Copy)]
+pub(crate) struct PackFile {
+    pub relative: &'static str,
+    pub short: &'static str,
+    pub body: &'static str,
+}
+
+const PACK_PREFIX: &str = ".agents/skills/mindpalace/";
+
+/// The six known pack files in fixed order.
+pub(crate) fn pack_files() -> Vec<PackFile> {
+    PACK.iter()
+        .map(|(relative, body)| PackFile {
+            relative,
+            short: relative.strip_prefix(PACK_PREFIX).unwrap_or(relative),
+            body,
+        })
+        .collect()
+}
 
 /// FNV-1a 64-bit digest of every pack file, hex encoded.
 ///
-/// FNV keeps `mp_cli` dependency-free while still giving a stable token: the
-/// same bytes always hash the same, on every host, with no ordering concerns
-/// because [`PACK`] order is fixed at compile time.
+/// Bodies are LF-normalized first, so the digest is stable across checkout
+/// line-ending settings. [`PACK`] order is fixed at compile time.
 pub fn api_digest() -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for (relative, body) in PACK {
-        for byte in relative.as_bytes().iter().chain(body.as_bytes()) {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
+        let normalized = normalize_pack_bytes(body.as_bytes());
+        hash = fnv1a_update(hash, relative.as_bytes());
+        hash = fnv1a_update(hash, &normalized);
     }
     format!("{hash:016x}")
+}
+
+/// Combined digest over `(relative path, body)` pairs in the given order.
+pub(crate) fn combined_digest(entries: &[(&str, &[u8])]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for (relative, body) in entries {
+        hash = fnv1a_update(hash, relative.as_bytes());
+        hash = fnv1a_update(hash, &normalize_pack_bytes(body));
+    }
+    format!("{hash:016x}")
+}
+
+fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
 }
 
 /// Total bytes of every pack file, used by the context-budget tests.
@@ -141,7 +246,16 @@ mod tests {
         assert!(digest.chars().all(|c| c.is_ascii_hexdigit()), "{digest}");
         assert_eq!(digest, api_digest(), "same bytes must hash the same");
         let version = std::hint::black_box(SKILL_PACK_VERSION);
-        assert!(version >= 9, "pack version must not regress");
+        assert!(version >= 12, "pack version must not regress");
+        let skill = PACK[0].1;
+        assert!(
+            skill.contains("pack_version: 12"),
+            "SKILL.md header must carry the version"
+        );
+        assert!(
+            skill.contains(&format!("api_digest: {digest}")),
+            "SKILL.md header must embed the placeholder-normalized digest"
+        );
     }
 
     #[test]

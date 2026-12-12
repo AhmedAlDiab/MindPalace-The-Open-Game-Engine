@@ -10,8 +10,7 @@ billing = true
 play_games = true
 ```
 
-All replies arrive as `PlatformEvent` payloads; decode them with the
-typed decoders (`mp_runtime::prelude::*`) — never hand-parse JSON:
+Decode `PlatformEvent` payloads with typed decoders (`mp_runtime::prelude::*`):
 
 ```rust
 match event {
@@ -76,11 +75,10 @@ Commands (via `EngineShim`/`shim.ads()`):
 - Billing: `query_products(type, ids)`, `purchase(type, id)`, `restore()`.
   Consume a consumable after granting; acknowledge a one-off or subscription
   (`acknowledge_purchase(token)`) - Play refunds it after three days otherwise.
-  `UiCommand::Purchase { product_type, sku }` accepts `BillingProductType::InApp`
-  or `Subs`. `decode_billing_reply_with_source` distinguishes updates from restores.
-- Billing reconnects by itself after a Play Store update (backoff, queued
-  commands, owned purchases re-read), so the `Purchases` arm must grant
-  idempotently: the same list arrives again.
+  `UiCommand::Purchase { product_type, sku }` takes `BillingProductType::InApp`/`Subs`;
+  `decode_billing_reply_with_source` splits updates/restores.
+- Billing reconnects after a Play Store update; grant `Purchases` idempotently
+  (the same list arrives again).
 - GPGS: `request_sign_in()`, `unlock_achievement(id)`,
   `increment_achievement(id, steps)`, `submit_score(board, score)`,
   `submit_event(event, amount)`, `show_leaderboard_ui(board)`.
@@ -88,5 +86,4 @@ Commands (via `EngineShim`/`shim.ads()`):
   `snapshot_commit(name, bytes, SnapshotConflictPolicy::{MostRecentlyModified, LongestPlaytime, Manual})`;
   conflict replies arrive with `ok:false, conflict:true` — resolve, then retry.
 
-Banner clearance pattern: on `Loaded`, raise your bottom HUD by
-`height_px`; on `destroyed`, release it. Never overlap the banner.
+Banner: raise the bottom HUD by `height_px` on `Loaded`; release on `destroyed`.

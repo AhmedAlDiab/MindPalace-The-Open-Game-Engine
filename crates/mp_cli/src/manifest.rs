@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub use mp_tools::manifest::{AndroidSection, FeaturesSection, GameSection, ProjectSection};
 use serde::Deserialize;
 
 use crate::CliError;
@@ -25,7 +26,7 @@ pub const KNOWN_FEATURES: [&str; 4] = [
 ];
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(from = "mp_tools::manifest::Manifest")]
 pub struct Manifest {
     pub project: ProjectSection,
     pub game: GameSection,
@@ -35,48 +36,27 @@ pub struct Manifest {
     pub sim: Option<SimSection>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ProjectSection {
-    pub name: Option<String>,
-    pub main_scene: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct GameSection {
-    pub id: Option<String>,
-    pub name: Option<String>,
-    pub version: String,
-    pub orientation: String,
-}
-
-impl Default for GameSection {
-    fn default() -> Self {
+impl From<mp_tools::manifest::Manifest> for Manifest {
+    fn from(value: mp_tools::manifest::Manifest) -> Self {
         Self {
-            id: None,
-            name: None,
-            version: "0.1.0".to_owned(),
-            orientation: "portrait".to_owned(),
+            project: value.project,
+            game: value.game,
+            features: value.features,
+            android: value.android,
+            window: value.window,
+            sim: value.sim,
         }
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct FeaturesSection {
-    pub ads: bool,
-    pub ad_provider: Option<String>,
-    pub billing: bool,
-    pub play_games: bool,
-    pub audio: bool,
-    pub complex_text: bool,
+pub trait FeatureMapping {
+    fn cargo_features(&self) -> Result<Vec<&'static str>, CliError>;
 }
 
-impl FeaturesSection {
+impl FeatureMapping for FeaturesSection {
     /// Map `[features]` to the fixed Cargo feature list. The two ad providers
     /// are mutually exclusive: `ad_provider` selects exactly one.
-    pub fn cargo_features(&self) -> Result<Vec<&'static str>, CliError> {
+    fn cargo_features(&self) -> Result<Vec<&'static str>, CliError> {
         let mut out = Vec::new();
         if self.ads {
             match self.ad_provider.as_deref() {
@@ -104,54 +84,15 @@ impl FeaturesSection {
     }
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct AndroidSection {
-    /// Resource locales to keep; an empty list keeps them all.
-    pub locales: Vec<String>,
-    pub min_sdk: u32,
-    pub target_sdk: u32,
-    pub version_code: u32,
-    pub version_name: String,
-    /// Launcher label override; `None` falls back to `[game]`/project name.
-    pub app_name: Option<String>,
-    /// Screen orientation override; `None` falls back to `[game].orientation`.
-    pub orientation: Option<String>,
-    /// Foreground PNG (project-relative) for the adaptive launcher icon.
-    pub icon_foreground: Option<String>,
-    /// `#RRGGBB` colour or project-relative background PNG.
-    pub icon_background: Option<String>,
-    /// AdMob app id (`ca-app-pub-…~…`), required by `monetization-admob`.
-    pub admob_app_id: Option<String>,
-    /// LevelPlay app key, required by `monetization-levelplay`.
-    pub levelplay_app_key: Option<String>,
-    /// Play Games app id (digits), required by `play-games`.
-    pub play_games_app_id: Option<String>,
+pub trait AndroidValidation {
+    fn validate(&self) -> Result<(), CliError>;
+    fn validate_features(&self, features: &[String]) -> Result<(), CliError>;
 }
 
-impl Default for AndroidSection {
-    fn default() -> Self {
-        Self {
-            min_sdk: 27,
-            locales: vec!["en".to_owned()],
-            target_sdk: 36,
-            version_code: 1,
-            version_name: "0.1.0".to_owned(),
-            app_name: None,
-            orientation: None,
-            icon_foreground: None,
-            icon_background: None,
-            admob_app_id: None,
-            levelplay_app_key: None,
-            play_games_app_id: None,
-        }
-    }
-}
-
-impl AndroidSection {
+impl AndroidValidation for AndroidSection {
     /// Validate store-metadata fields (orientation enum, version floor,
     /// icon-background shape). File existence is checked at build time.
-    pub fn validate(&self) -> Result<(), CliError> {
+    fn validate(&self) -> Result<(), CliError> {
         if self.version_code == 0 {
             return Err(CliError::validation("android.version_code must be >= 1"));
         }
@@ -191,7 +132,7 @@ impl AndroidSection {
     /// App ID shows test ads and earns nothing, and a sample Play Games id never
     /// signs in. `mp build android` therefore refuses the combination instead of
     /// shipping a build that silently does nothing.
-    pub fn validate_features(&self, features: &[String]) -> Result<(), CliError> {
+    fn validate_features(&self, features: &[String]) -> Result<(), CliError> {
         let enabled = |feature: &str| features.iter().any(|name| name == feature);
         if enabled(FEATURE_ADMOB) {
             match non_empty(self.admob_app_id.as_deref()) {

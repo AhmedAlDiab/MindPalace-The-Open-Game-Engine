@@ -1,0 +1,273 @@
+//! `mp check`: ordered Rust, validation, simulation and rendering gates.
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+
+use crate::CliError;
+use crate::rust_tools::{CargoScope, CargoStage, cargo_scope, run_cargo};
+
+#[derive(Debug)]
+pub(crate) struct Options {
+    pub path: PathBuf,
+    pub ticks: u64,
+    pub seed: Option<u64>,
+    pub input: Option<PathBuf>,
+    pub expect: Option<String>,
+    pub expect_state: Option<PathBuf>,
+    pub skip_snap: bool,
+    pub json: bool,
+    pub verbose: bool,
+}
+
+struct StageResult {
+    code: u8,
+    value: Value,
+}
+
+pub(crate) fn run(options: Options) -> Result<u8, CliError> {
+    let mut stages = Vec::new();
+    if let Some(scope) = cargo_scope(&options.path) {
+        for (name, args) in rust_stages(&scope) {
+            let stage = run_cargo(&scope.root, &args);
+            let failed = !stage.ok;
+            stages.push(cargo_stage_json(name, &stage, options.verbose));
+            if failed {
+                let code = if stage.toolchain { 4 } else { 1 };
+                return finish(&options, stages, code, None);
+            }
+        }
+    }
+
+    let mut validate_args = vec!["validate".to_owned(), "--json".to_owned()];
+    validate_args.push(path_arg(&options.path));
+    let validate = run_cli_stage("validate", &validate_args)?;
+    let validate_ok = validate.code == 0 && validate.value["ok"] == true;
+    stages.push(stage_summary(
+        "validate",
+        &validate,
+        validate_ok,
+        options.verbose,
+    ));
+    if !validate_ok {
+        return finish(&options, stages, validate.code_or_validation(), None);
+    }
+
+    let mut sim_args = vec![
+        "sim".to_owned(),
+        "--json".to_owned(),
+        "--ticks".to_owned(),
+        options.ticks.to_string(),
+    ];
+    push_option(
+        &mut sim_args,
+        "--seed",
+        options.seed.map(|seed| seed.to_string()),
+    );
+    push_option(
+        &mut sim_args,
+        "--input",
+        options.input.as_deref().map(path_arg),
+    );
+    push_option(&mut sim_args, "--expect", options.expect.clone());
+    push_option(
+        &mut sim_args,
+        "--expect-state",
+        options.expect_state.as_deref().map(path_arg),
+    );
+    sim_args.push(path_arg(&options.path));
+    let sim = run_cli_stage("sim", &sim_args)?;
+    let sim_ok = sim.code == 0 && sim.value["ok"] == true;
+    stages.push(stage_summary("sim", &sim, sim_ok, options.verbose));
+    if !sim_ok {
+        return finish(&options, stages, sim.code_or_validation(), None);
+    }
+
+    let mut ui_problems = None;
+    if options.skip_snap {
+        stages.push(json!({"name":"snap", "skipped":true}));
+    } else {
+        let output_path = temporary_png(options.ticks);
+        let mut snap_args = vec![
+            "snap".to_owned(),
+            "--json".to_owned(),
+            "--scene".to_owned(),
+            path_arg(&options.path),
+            "--tick".to_owned(),
+            options.ticks.to_string(),
+            "--out".to_owned(),
+            path_arg(&output_path),
+        ];
+        push_option(
+            &mut snap_args,
+            "--seed",
+            options.seed.map(|seed| seed.to_string()),
+        );
+        let snap = run_cli_stage("snap", &snap_args);
+        let _ = std::fs::remove_file(&output_path);
+        let snap = snap?;
+        ui_problems = snap.value["ui"]["problem_count"].as_u64();
+        let snap_ok = snap.code == 0 && snap.value["ok"] == true;
+        stages.push(stage_summary("snap", &snap, snap_ok, options.verbose));
+        if !snap_ok {
+            return finish(&options, stages, snap.code_or_validation(), ui_problems);
+        }
+    }
+    finish(&options, stages, 0, ui_problems)
+}
+
+fn rust_stages(scope: &CargoScope) -> Vec<(&'static str, Vec<String>)> {
+    let mut fmt = vec!["fmt".to_owned()];
+    if scope.is_package_scoped() {
+        scope.add_package_args(&mut fmt);
+    } else {
+        fmt.push("--all".to_owned());
+    }
+    fmt.extend(["--".to_owned(), "--check".to_owned()]);
+
+    let mut clippy = vec![
+        "clippy".to_owned(),
+        "--all-targets".to_owned(),
+        "--message-format=json".to_owned(),
+    ];
+    scope.add_lock_args(&mut clippy);
+    scope.add_package_args(&mut clippy);
+    clippy.extend(["--".to_owned(), "-D".to_owned(), "warnings".to_owned()]);
+
+    let mut test = vec!["test".to_owned(), "--message-format=json".to_owned()];
+    scope.add_lock_args(&mut test);
+    scope.add_package_args(&mut test);
+    test.extend(["--".to_owned(), "--quiet".to_owned()]);
+    vec![("fmt", fmt), ("clippy", clippy), ("test", test)]
+}
+
+fn cargo_stage_json(name: &str, stage: &CargoStage, verbose: bool) -> Value {
+    let diagnostics: Vec<Value> = if verbose {
+        stage.diagnostics.clone()
+    } else {
+        stage.diagnostics.iter().take(2).cloned().collect()
+    };
+    json!({
+        "name":name,
+        "ok":stage.ok,
+        "toolchain":stage.toolchain,
+        "diagnostics":diagnostics,
+    })
+}
+
+fn run_cli_stage(name: &str, args: &[String]) -> Result<StageResult, CliError> {
+    let executable = std::env::current_exe()
+        .map_err(|error| CliError::toolchain(format!("could not locate mp for {name}: {error}")))?;
+    let output = Command::new(&executable)
+        .args(args)
+        .output()
+        .map_err(|error| CliError::toolchain(format!("could not run {name}: {error}")))?;
+    let code = match output.status.code() {
+        Some(code @ 0..=4) => code as u8,
+        _ => 4,
+    };
+    let value = serde_json::from_slice::<Value>(&output.stdout).unwrap_or_else(|error| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let message = stderr
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .map(|line| line.trim().to_owned())
+            .unwrap_or_else(|| error.to_string());
+        json!({"ok":false, "error":message})
+    });
+    Ok(StageResult { code, value })
+}
+
+impl StageResult {
+    fn code_or_validation(&self) -> u8 {
+        if self.code == 0 { 1 } else { self.code }
+    }
+}
+
+fn stage_summary(name: &str, stage: &StageResult, ok: bool, verbose: bool) -> Value {
+    let value = &stage.value;
+    let mut result = json!({"name":name, "ok":ok});
+    let keys: &[&str] = match name {
+        "validate" => &["entities", "file"],
+        "sim" => &["tick", "state_hash", "seed", "first_diff_path", "error"],
+        "snap" => &[
+            "tick",
+            "state_hash",
+            "non_background_pixels",
+            "distinct_colours",
+            "error",
+        ],
+        _ => &[],
+    };
+    for key in keys {
+        if let Some(value) = value.get(*key).filter(|value| !value.is_null()) {
+            result[*key] = value.clone();
+        }
+    }
+    if name == "validate" && !ok {
+        result["errors"] = json!(value["errors"].as_array().map_or(0, Vec::len));
+    }
+    if name == "snap" {
+        result["ui_problems"] = value["ui"]["problem_count"].clone();
+        if verbose && let Some(ui) = value.get("ui") {
+            result["ui"] = ui.clone();
+        }
+    }
+    if stage.code != 0 {
+        result["exit_code"] = json!(stage.code);
+    }
+    result
+}
+
+fn path_arg(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn push_option(args: &mut Vec<String>, name: &str, value: Option<String>) {
+    if let Some(value) = value {
+        args.extend([name.to_owned(), value]);
+    }
+}
+
+fn temporary_png(tick: u64) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    std::env::temp_dir().join(format!(
+        "mp-check-{}-{tick}-{nonce}-{}.png",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+fn finish(
+    options: &Options,
+    stages: Vec<Value>,
+    code: u8,
+    ui_problems: Option<u64>,
+) -> Result<u8, CliError> {
+    let report = json!({
+        "ok":code == 0,
+        "command":"check",
+        "stages":stages,
+        "ui_problems":ui_problems,
+    });
+    if options.json {
+        crate::print_json_with(&report, options.verbose);
+    } else {
+        println!("mp check: {}", if code == 0 { "ok" } else { "failed" });
+    }
+    if code == 0 {
+        Ok(0)
+    } else {
+        Err(CliError {
+            code,
+            message: "check failed".into(),
+            report: None,
+            json_emitted: options.json,
+        })
+    }
+}

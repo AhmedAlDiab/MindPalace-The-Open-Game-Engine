@@ -889,4 +889,35 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn runner_rejects_unknown_manifest_table() {
+        let dir = std::env::temp_dir().join(format!("mp-runner-manifest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mindpalace.toml"), "[featurs]\nname='typo'\n").unwrap();
+        let scene = dir.join("scene.json");
+        std::fs::write(
+            &scene,
+            r#"{"version":1,"name":"ok","canvas":{"width":10,"height":10},"root_entities":[]}"#,
+        )
+        .unwrap();
+        for manifest in [
+            "[featurs]\nname='typo'\n",
+            "[features]\nadss=true\n",
+            "[android]\nmin_skd=27\n",
+        ] {
+            std::fs::write(dir.join("mindpalace.toml"), manifest).unwrap();
+            let error = sim::<EmptyPlugin>(&[
+                "--scene".to_owned(),
+                scene.display().to_string(),
+                "--ticks".to_owned(),
+                "1".to_owned(),
+            ])
+            .expect_err("standalone runner manifest must be strict");
+            assert_eq!(error.code, EXIT_VALIDATION);
+            assert!(error.message.contains("unknown field"), "{error:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

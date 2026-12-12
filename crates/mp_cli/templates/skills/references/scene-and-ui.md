@@ -21,9 +21,8 @@
 }
 ```
 
-All fields are strict (`deny_unknown_fields`); unknown fields fail
-`mp validate` with a `hint` listing the valid ones. Optional fields are
-omitted when default — keep JSON minimal.
+All fields are strict; unknown fields fail `mp validate` (with `hint`).
+Optional fields omit when default — keep JSON minimal.
 
 `Collider2d`: `{"shape":{"Circle":{"radius":32}}}` (or `Aabb{half_extents}`),
 optional `offset`, `layer` (1), `mask`, `is_trigger`.
@@ -39,9 +38,8 @@ optional `offset`, `layer` (1), `mask`, `is_trigger`.
 }
 ```
 
-Tweens/emitters/transitions/flipbooks auto-run in the 60 Hz tick; scenes
-without them are byte-identical to before. `mp bake atlas <dir> --out assets/ui`
-packs PNGs (trim + bleed).
+Tweens/emitters/transitions/flipbooks auto-run in the 60 Hz tick (byte-identical
+without them). `mp bake atlas <dir> --out assets/ui` packs PNGs.
 
 ## UI tree
 
@@ -72,8 +70,7 @@ packs PNGs (trim + bleed).
 - Labels auto-fit (shrink then `...`); text wraps by word, breaking
   over-long words.
 - `image` draws one atlas frame (`sprite` + optional `atlas`); omit `width`/
-  `height` to use the frame's source size. Build hosts through
-  `ui::ui_tree_for(app)` so the frame resolves.
+  `height` for source size. Hosts use `ui::ui_tree_for(app)`.
 - `ModalStack` (depth 6): Back pops one level; only the top subtree is
   hittable. Rust: `tree.handle_back(&mut sink)` → `WidgetEvent::ModalDismissed`.
 - Toasts: `tree.toasts_mut().push("Saved", 3.0)` — render-only, never block touches.
@@ -91,3 +88,8 @@ mp snap --scene scenes/main.scene.json --json --out frame.png
 
 `widget` is a layout index, not a stable id: inserting renumbers later rows,
 so diff by `kind` + `rect`.
+
+Seed: `--seed` → manifest `default_seed` → **42** (snap included; never 1).
+Surgical edits: `mp scene set <file> player.Transform.x 42 --dry-run --json`,
+`mp scene patch <file> '[{...}]' --dry-run --json` — validated and atomic;
+bytes preserved on failure, dry-run and no-op.

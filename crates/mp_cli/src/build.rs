@@ -14,7 +14,7 @@ use std::process::{Command as ProcessCommand, Stdio};
 use serde_json::{Value, json};
 
 use crate::CliError;
-use crate::manifest::Manifest;
+use crate::manifest::{AndroidValidation, FeatureMapping, Manifest};
 
 /// Decimal byte ceiling for the base arm64 release APK.
 pub const SIZE_CEILING_BYTES: u64 = 5_000_000;
@@ -312,7 +312,14 @@ pub fn cmd_build_android(
     // Report a missing split even when the build produced no native files to
     // check for alignment. With a split present, keep the alignment gate first.
     if release && size_failure != Some(SizeGateFailure::MissingArm64) {
-        sixteen_kb = verify_16kb(&android_dir, &library, &artifacts, json_output, apk)?;
+        sixteen_kb = verify_16kb(
+            &android_dir,
+            &library,
+            build_type,
+            &artifacts,
+            json_output,
+            apk,
+        )?;
         if sixteen_kb["passed"].as_bool() != Some(true) {
             let message =
                 "16 KB page-size verification failed: a packaged .so has a LOAD segment not \
@@ -784,11 +791,16 @@ fn artifacts_json(artifacts: &[Artifact]) -> Value {
 fn verify_16kb(
     android_dir: &Path,
     package: &str,
+    variant: &str,
     artifacts: &[Artifact],
     json_output: bool,
     require_zipalign: bool,
 ) -> Result<Value, CliError> {
-    let jni_libs = android_dir.join("app/src/main/jniLibs");
+    // Native outputs are variant-scoped. Never inspect the old source-set path:
+    // a stale ignored `.so` there must not be certifiable or packageable.
+    let jni_libs = android_dir
+        .join("app/build/generated/mpJniLibs")
+        .join(variant);
     let expected = format!("lib{package}.so");
     let mut sos = Vec::new();
     if jni_libs.is_dir() {
