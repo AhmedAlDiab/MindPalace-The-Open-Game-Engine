@@ -133,14 +133,17 @@ impl SceneTransition {
             TransitionKind::Fade => 0.0,
             _ => amount * (1.0 - self.alpha()),
         };
-        match self.kind {
+        let offset = match self.kind {
             TransitionKind::Fade => [0.0, 0.0],
             TransitionKind::SlideLeft => [-distance, 0.0],
             TransitionKind::SlideRight => [distance, 0.0],
             TransitionKind::SlideUp => [0.0, -distance],
             TransitionKind::SlideDown => [0.0, distance],
-        }
-        .map(|value| value.min(canvas[0].max(canvas[1])))
+        };
+        [
+            offset[0].clamp(-canvas[0].abs(), canvas[0].abs()),
+            offset[1].clamp(-canvas[1].abs(), canvas[1].abs()),
+        ]
     }
 }
 

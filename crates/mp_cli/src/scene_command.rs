@@ -153,6 +153,11 @@ fn finish(
     meta["would_change"] = json!(changed);
     meta["status"] = json!(status);
     meta["valid"] = json!(validation_errors.is_empty());
+    let written_invalid = allow_invalid && !validation_errors.is_empty() && changed && !dry_run;
+    meta["written_invalid"] = json!(written_invalid);
+    if written_invalid {
+        eprintln!("warning: wrote an invalid scene because --allow-invalid was supplied");
+    }
     if !validation_errors.is_empty() {
         meta["validation_errors"] = json!(validation_errors);
     }

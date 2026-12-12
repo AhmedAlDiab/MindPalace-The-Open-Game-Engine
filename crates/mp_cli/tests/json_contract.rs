@@ -329,7 +329,7 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     assert_eq!(current_value["mode"], "api-diff");
     assert_eq!(current_value["project"]["status"], "current");
     assert_eq!(current_value["project"]["present"], 7);
-    assert_eq!(current_value["skill_pack_version"], 14);
+    assert_eq!(current_value["skill_pack_version"], 15);
 
     for selected in [&dir, &dir.join("scenes")] {
         let output = run(&["doctor", selected.to_str().unwrap(), "--api-diff", "--json"]);
@@ -344,7 +344,7 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     let root_text = std::fs::read_to_string(&root).unwrap();
     write(
         &skill,
-        &skill_text.replace("pack_version: 14", "pack_version: 12"),
+        &skill_text.replace("pack_version: 15", "pack_version: 12"),
     );
     std::fs::remove_file(&root).unwrap();
     let legacy = run_in(&dir, &["doctor", "--api-diff", "--json"]);
@@ -391,6 +391,64 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     assert_eq!(report["project"]["status"], "missing");
     assert_eq!(report["drift"], false);
     assert!(report["message"].as_str().unwrap().contains("mp new"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn doctor_api_diff_rejects_modified_root_on_v12_legacy_digest() {
+    const V12: &str = "8c6484feaccb2c2552de6f91a94ee592f581e3b9";
+    const FILES: [&str; 6] = [
+        "SKILL.md",
+        "references/rust-api.md",
+        "references/scene-and-ui.md",
+        "references/audio-and-fx.md",
+        "references/play-services.md",
+        "references/android-release.md",
+    ];
+    let dir = fixture_dir("api-diff-v12-root");
+    let created = run(&["new", dir.to_str().unwrap(), "--json"]);
+    assert_eq!(
+        created.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&created.stdout),
+        String::from_utf8_lossy(&created.stderr)
+    );
+    assert_eq!(stdout_json(&created)["ok"], true);
+
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root");
+    let pack = dir.join(".agents/skills/mindpalace");
+    for relative in FILES {
+        let source = format!("{V12}:crates/mp_cli/templates/skills/{relative}");
+        let output = Command::new("git")
+            .current_dir(repo)
+            .args(["show", &source])
+            .output()
+            .expect("git show historical v12 pack file");
+        assert!(output.status.success(), "git show {source}");
+        let destination = pack.join(relative);
+        std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        std::fs::write(destination, output.stdout).unwrap();
+    }
+
+    std::fs::remove_file(dir.join("AGENTS.md")).unwrap();
+    let legacy = run_in(&dir, &["doctor", "--api-diff", "--json"]);
+    let legacy_value = stdout_json(&legacy);
+    assert_eq!(legacy.status.code(), Some(0), "{legacy_value}");
+    assert_eq!(legacy_value["project"]["status"], "current");
+    assert_eq!(legacy_value["project"]["version"], 12);
+
+    write(
+        &dir.join("AGENTS.md"),
+        "# Modified v12 project root\n\nUser-owned content changed.\n",
+    );
+    let modified = run_in(&dir, &["doctor", "--api-diff", "--json"]);
+    let modified_value = stdout_json(&modified);
+    assert_eq!(modified.status.code(), Some(4), "{modified_value}");
+    assert_eq!(modified_value["project"]["status"], "different");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -820,9 +878,14 @@ fn build_android_missing_shell_failure_is_quiet_json() {
     // structured failure shape (log_path may be null before any Gradle run,
     // but the key exists and stdout stays a single JSON object).
     let dir = fixture_dir("build-noshell");
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
     write(
         &dir.join("mindpalace.toml"),
         "[project]\nname = \"noshell\"\n\n[game]\nid = \"com.mindpalace.noshell\"\n\n[android]\nversion_code = 1\n",
+    );
+    write(
+        &dir.join("scenes/main.scene.json"),
+        r#"{"version":1,"name":"noshell","canvas":{"width":100,"height":100},"root_entities":[]}"#,
     );
     let output = run(&[
         "build",

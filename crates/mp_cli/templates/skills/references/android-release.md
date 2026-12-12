@@ -13,6 +13,12 @@ icon_background = "#1B1E28"              # #RRGGBB or a PNG path
 ```
 
 `mp build android` syncs icons; unconfigured projects keep the default icon.
+It validates scenes/assets before Gradle. `--abi arm64-v8a|x86_64|all` selects
+debug ABIs; release/AAB require `all`. Assets keep their `assets/` prefix.
+
+Bare `mp doctor PATH` is rejected; use `--api-diff` or `--repair-shell`.
+`--repair-shell --dry-run` lists changes; modified managed files require
+`--force`. Namespace, keystore and icons are preserved.
 
 ## Signing
 
@@ -42,7 +48,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-feature-gatin
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-release-artifacts.ps1 -Apk <apk> -Aab <aab>
 ```
 
-`verify-release-artifacts` checks aapt2 badging (package, versionCode/Name,
-targetSdkVersion 36, orientation), `apksigner`, `jarsigner`, and the
-symbols zip. Standalone installs: resolve the engine with
+`verify-release-artifacts` checks badging, signatures and symbols. Resolve the engine with
 `mp doctor --record-engine-path <checkout>` once, or set `MINDPALACE_HOME`.

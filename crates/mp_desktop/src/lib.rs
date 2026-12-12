@@ -137,6 +137,8 @@ pub fn run(options: PreviewOptions) -> Result<(), DesktopError> {
             .unwrap_or_default();
         let script = InputScript {
             events: events.to_vec(),
+            seed: Some(app.options.seed),
+            date: app.options.date.map(mp_runtime::calendar::format_utc_date),
         };
         let text = script
             .to_json_pretty()
@@ -211,6 +213,7 @@ pub fn validate_record_output(path: &Path) -> Result<(), DesktopError> {
 }
 
 struct PreviewState {
+    persistent_storage: storage::FileStorage,
     window: Arc<Window>,
     renderer: RenderManager,
     graphics: Option<PreviewGraphics>,
@@ -416,6 +419,10 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
 
         window.request_redraw();
         self.state = Some(PreviewState {
+            persistent_storage: storage::FileStorage::new(
+                mp_platform::assets::project_root(&self.options.scene_path)
+                    .join(".mindpalace/saves"),
+            ),
             window,
             renderer,
             graphics: Some(graphics),
@@ -481,7 +488,10 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                     if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
                         // Back semantics: dismiss the top modal first.
                         let dismissed = match self.state.as_mut() {
-                            Some(state) => state.ui_preview.back(&mut state.app),
+                            Some(state) => {
+                                state.app.push_back_press();
+                                state.ui_preview.back(&mut state.app)
+                            }
                             None => false,
                         };
                         if !dismissed {
@@ -598,9 +608,11 @@ impl PreviewApp {
         let delta = now.duration_since(state.last_frame).as_secs_f64();
         state.last_frame = now;
         state.timeline.push((delta * 1000.0) as f32);
+        let scene_revision = state.app.scene_revision();
         if state.paused {
             if state.step_once {
                 state.app.step();
+                mp_runtime::host_requests::drain_storage(&mut state.app, &state.persistent_storage);
                 capture_recorded_input(state);
                 state.ui_preview.step(mp_core::FIXED_TIMESTEP_SECS as f32);
                 state.step_once = false;
@@ -609,9 +621,20 @@ impl PreviewApp {
             let steps = state.clock.advance(delta);
             for _ in 0..steps {
                 state.app.step();
+                mp_runtime::host_requests::drain_storage(&mut state.app, &state.persistent_storage);
                 capture_recorded_input(state);
             }
             state.ui_preview.step(delta as f32);
+        }
+        if scene_revision != state.app.scene_revision() {
+            state.ui_preview = UiPreview::new();
+            match PreviewGraphics::new(&state.app, &state.renderer, None) {
+                Ok(graphics) => state.graphics = Some(graphics),
+                Err(error) => log::error!("scene rendering setup failed: {error}"),
+            }
+        }
+        if let Some(error) = state.app.take_scene_error() {
+            log::error!("scene request failed: {error}");
         }
 
         // Keep the swapchain in sync with the real window even if a resize event
@@ -824,13 +847,13 @@ fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
         phase,
         timestamp_us: input_timestamp_us(),
     };
+    if state.recording_enabled {
+        state.record_pending.push(touch);
+    }
     if state.ui_preview.touch(&mut state.app, touch) {
         return;
     }
     state.app.push_touch_event(touch);
-    if state.recording_enabled {
-        state.record_pending.push(touch);
-    }
     if state.declarative_pointer && matches!(event.phase, TouchPhase::Down | TouchPhase::Move) {
         // Preserve M1 declarative preview dragging. Compiled games own steering
         // through the typed event above instead of a `player` name teleport.
@@ -932,7 +955,7 @@ fn upload_preview_textures(
     app: &GameApp,
     renderer: &mut Renderer2D,
     gpu: &mp_render::GpuContext,
-    replace: bool,
+    _replace: bool,
 ) -> Result<BTreeMap<u32, Texture2D>, String> {
     let Some(source) = app.asset_source() else {
         return Ok(BTreeMap::new());
@@ -942,38 +965,14 @@ fn upload_preview_textures(
         let atlas =
             Atlas::load_from_source(&gpu.device, &gpu.queue, source.as_ref(), &asset.meta_path)
                 .map_err(|error| error.to_string())?;
-        if replace {
-            if !renderer.replace_texture(&gpu.device, asset.texture_slot_id, &atlas.texture.view) {
-                let slot = renderer.register_texture(&gpu.device, &atlas.texture.view);
-                if slot != asset.texture_slot_id {
-                    return Err("atlas texture slot mismatch".to_owned());
-                }
-            }
-        } else {
-            let slot = renderer.register_texture(&gpu.device, &atlas.texture.view);
-            if slot != asset.texture_slot_id {
-                return Err("atlas texture slot mismatch".to_owned());
-            }
-        }
+        renderer.register_texture_at(&gpu.device, asset.texture_slot_id, &atlas.texture.view);
         textures.insert(asset.texture_slot_id, atlas.texture);
     }
     for asset in app.font_assets() {
         let font =
             Font::load_from_source(&gpu.device, &gpu.queue, source.as_ref(), &asset.meta_path)
                 .map_err(|error| error.to_string())?;
-        if replace {
-            if !renderer.replace_texture(&gpu.device, asset.texture_slot_id, &font.texture.view) {
-                let slot = renderer.register_texture(&gpu.device, &font.texture.view);
-                if slot != asset.texture_slot_id {
-                    return Err("font texture slot mismatch".to_owned());
-                }
-            }
-        } else {
-            let slot = renderer.register_texture(&gpu.device, &font.texture.view);
-            if slot != asset.texture_slot_id {
-                return Err("font texture slot mismatch".to_owned());
-            }
-        }
+        renderer.register_texture_at(&gpu.device, asset.texture_slot_id, &font.texture.view);
         textures.insert(asset.texture_slot_id, font.texture);
     }
     Ok(textures)

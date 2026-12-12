@@ -13,7 +13,7 @@ use mp_audio::AudioHandle;
 use mp_desktop::PreviewOptions;
 use mp_platform::{AssetSource, FsAssetSource};
 use mp_render_2d::{Atlas, Font, HeadlessRenderer, Texture2D, fit_viewport};
-use mp_runtime::{GameApp, GamePlugin, InputScript};
+use mp_runtime::{GameApp, GamePlugin, InputScript, TouchEvent};
 use mp_schema::{Scene, validate_scene};
 use serde_json::{Value, json};
 
@@ -121,6 +121,7 @@ impl Args {
                     "--seed",
                     "--input",
                     "--date",
+                    "--time",
                     "--expect",
                     "--expect-state",
                     "--dump-state",
@@ -214,28 +215,36 @@ impl Args {
 
 fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let args = Args::parse("sim", raw)?;
+    if args.value("--time").is_some() && args.value("--date").is_some() {
+        return Err(RunnerError::validation(
+            "--time cannot be combined with --date",
+        ));
+    }
     let scene_path = scene_path(&args)?;
     let ticks = args.number("--ticks", 600u64)?;
     let defaults = mp_tools::launch_defaults::LaunchDefaults::load(&scene_path)
         .map_err(RunnerError::validation)?;
+    let script = args.value("--input").map(read_input_script).transpose()?;
     let seed = args.number(
         "--seed",
-        mp_tools::launch_defaults::effective_seed(None, defaults.sim.as_ref()),
+        mp_tools::launch_defaults::effective_seed(
+            script.as_ref().and_then(|script| script.seed),
+            defaults.sim.as_ref(),
+        ),
     )?;
     let started = Instant::now();
     let mut app = load_app::<G>(&scene_path, seed)?;
-    if let Some(input) = args.value("--input") {
-        let text = std::fs::read_to_string(input).map_err(|error| {
-            RunnerError::asset(format!("could not read input script {input}: {error}"))
-        })?;
-        let script: InputScript = serde_json::from_str(&text).map_err(|error| {
-            RunnerError::asset(format!("invalid input script {input}: {error}"))
-        })?;
-        app.set_input_script(script);
-    }
     // The CLI always forwards `--date`; standalone runs default to the same
     // reproducible day so a daily seed replays under `cargo run` too.
-    let date = match args.value("--date") {
+    let date = match args
+        .value("--date")
+        .or_else(|| script.as_ref().and_then(|script| script.date.as_deref()))
+        .or_else(|| {
+            defaults
+                .sim
+                .as_ref()
+                .and_then(|sim| sim.default_date.as_deref())
+        }) {
         Some(text) => mp_runtime::calendar::parse_utc_date(text).ok_or_else(|| {
             RunnerError::validation(format!(
                 "invalid --date {text}: expected YYYY-MM-DD (for example 2026-01-01)"
@@ -244,7 +253,10 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         None => SIM_DEFAULT_DATE,
     };
     app.set_utc_date_override(Some(date));
-    app.run_ticks(ticks);
+    if args.value("--time").is_some() {
+        app.set_utc_timestamp_override(Some(args.number("--time", 0i64)?));
+    }
+    run_sim_replay(&mut app, script, ticks);
     let snapshot = app.snapshot();
     let canonical = app.canonical_state_string();
     if let Some(path) = args.value("--dump-state") {
@@ -337,7 +349,7 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             "state_hash": snapshot.state_hash,
             "entities": snapshot.entities.len(),
             "seed": seed,
-            "utc_date": mp_runtime::calendar::format_utc_date(date),
+            "utc_date": mp_runtime::calendar::format_utc_date(app.utc_date()),
             "day_index": app.utc_day_index(),
         });
         // Opt-in wall clock keeps two `sim --json` runs byte-identical.
@@ -347,6 +359,45 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         print_json_capped(&value, args.flag("--verbose"));
     }
     Ok(())
+}
+
+fn read_input_script(input: &str) -> Result<InputScript, RunnerError> {
+    let text = std::fs::read_to_string(input).map_err(|error| {
+        RunnerError::asset(format!("could not read input script {input}: {error}"))
+    })?;
+    serde_json::from_str(&text)
+        .map_err(|error| RunnerError::asset(format!("invalid input script {input}: {error}")))
+}
+
+fn run_sim_replay(app: &mut GameApp, script: Option<InputScript>, ticks: u64) {
+    let Some(script) = script else {
+        app.run_ticks(ticks);
+        return;
+    };
+    let Some(mut tree) = mp_runtime::ui::ui_tree_for(app) else {
+        app.set_input_script(script);
+        app.run_ticks(ticks);
+        return;
+    };
+    mp_runtime::ui::prepare_ui(&mut tree, app, app.canvas_size());
+    for tick in 1..=ticks {
+        for event in script.events.iter().filter(|event| event.tick == tick) {
+            let touch = TouchEvent {
+                pointer_id: event.pointer_id,
+                x: event.x,
+                y: event.y,
+                phase: event.phase,
+                timestamp_us: event
+                    .timestamp_us
+                    .unwrap_or(event.tick.saturating_mul(1_000_000) / 60),
+            };
+            if !tree.apply_touch(touch, app.ui_events_mut()) {
+                app.push_replay_event(event.clone());
+            }
+        }
+        app.step();
+        tree.step(mp_core::FIXED_TIMESTEP_SECS as f32);
+    }
 }
 
 fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
@@ -874,11 +925,21 @@ mod tests {
             scene.display().to_string(),
             "--ticks".into(),
             "0".into(),
+            "--time".into(),
+            "-1".into(),
             "--dump-state".into(),
             dump.display().to_string(),
         ])
         .unwrap();
         assert!(dump.is_file());
+        let conflict = sim::<EmptyPlugin>(&[
+            "--time".into(),
+            "-1".into(),
+            "--date".into(),
+            "2026-01-01".into(),
+        ])
+        .unwrap_err();
+        assert_eq!(conflict.code, EXIT_VALIDATION);
         let png = dir.join("images/nested/frame.png");
         create_output_parent(&png).unwrap();
         mp_tools::write_png(&png, 1, 1, &[255; 4]).unwrap();

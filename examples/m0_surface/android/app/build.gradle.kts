@@ -5,6 +5,9 @@ plugins {
 }
 
 val mpRelease = (findProperty("mpRelease") as String?)?.toBoolean()
+val mpAbiSelection = providers.gradleProperty("mpAbis").getOrElse("all")
+require(mpAbiSelection in setOf("all", "arm64-v8a", "x86_64")) { "invalid mpAbis" }
+val mpAbis = if (mpAbiSelection == "all") listOf("arm64-v8a", "x86_64") else listOf(mpAbiSelection)
 
 android {
     namespace = "com.mindpalace.m0"
@@ -40,7 +43,7 @@ android {
             // a device actually installs and keeps every APK under 5 MB.
             isEnable = true
             reset()
-            include("arm64-v8a", "x86_64")
+            include(*mpAbis.toTypedArray())
             isUniversalApk = false
         }
     }
@@ -115,13 +118,15 @@ fun registerCargoNdkBuild(taskName: String, variant: String, defaultRelease: Boo
     val command = mutableListOf(
         "cargo",
         "ndk",
-        "-t", "arm64-v8a",
-        "-t", "x86_64",
+    )
+    mpAbis.forEach { command += listOf("-t", it) }
+    command += listOf(
         "--platform", "27",
         "-o", jniLibsDir.absolutePath,
         "build",
     )
     if (mpRelease ?: defaultRelease) {
+        doFirst { require(mpAbiSelection == "all") { "release/AAB builds require mpAbis=all" } }
         command += "--release"
     }
     command += listOf("--lib", "-p", "m0_surface")

@@ -246,8 +246,10 @@ where
                                     height,
                                     canvas_w as f32 / canvas_h.max(1) as f32,
                                 );
-                                x = (x - viewport.x) / viewport.width.max(1.0) * canvas_w as f32;
-                                y = (y - viewport.y) / viewport.height.max(1.0) * canvas_h as f32;
+                                x = ((x - viewport.x) / viewport.width.max(1.0) * canvas_w as f32)
+                                    .clamp(0.0, canvas_w as f32);
+                                y = ((y - viewport.y) / viewport.height.max(1.0) * canvas_h as f32)
+                                    .clamp(0.0, canvas_h as f32);
                             }
                             game.push_touch_event(TouchEvent {
                                 pointer_id: pointer.pointer_id().max(0) as u32,

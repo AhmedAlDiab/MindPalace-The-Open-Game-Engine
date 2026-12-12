@@ -38,6 +38,15 @@ pub struct FxState {
 }
 
 impl FxState {
+    pub(crate) fn begin_transition(&mut self) {
+        self.transition.begin();
+    }
+    pub(crate) fn transition(&self) -> SceneTransition {
+        self.transition
+    }
+    pub(crate) fn set_transition(&mut self, transition: SceneTransition) {
+        self.transition = transition;
+    }
     pub fn from_scene(scene: &Scene, seed: u64) -> Self {
         let mut tweens = TweenPool::new();
         for def in &scene.tweens {
@@ -325,6 +334,7 @@ mod tests {
             .insert_one(
                 entity,
                 ShapeSdf {
+                    z_layer: 0.0,
                     shape: ShapeKind::RoundedRect,
                     size: [10.0, 10.0],
                     corner_radius: 0.0,

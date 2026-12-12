@@ -136,6 +136,8 @@ fn hitstop_delivers_live_and_replay_touches_once_to_fixed_and_unscaled_systems()
             pointer_id: 2,
             timestamp_us: None,
         }],
+        seed: None,
+        date: None,
     });
     app.hitstop(2);
     app.run_ticks(3);

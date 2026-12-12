@@ -7,6 +7,7 @@
 //! are re-exported.
 
 pub use crate::{EntityPool, TimeControl};
+pub use crate::{HapticRequest, StorageRequest};
 pub use mp_audio::{AudioBus, AudioHandle, ClipBank, ClipId};
 pub use mp_core::{
     Aabb2d, Circle2d, Color, DeterministicRng, Easing, Ray2d, RayHit2d, StableId, Vec2,
@@ -33,7 +34,7 @@ pub use crate::collision::{CollisionWorld, EntityRayHit, OverlapPair};
 pub use crate::flipbook::FlipbookPool;
 pub use crate::particles::{EmitterSpec, ParticlePool};
 pub use crate::storage::{SaveError, VersionedSave};
-pub use crate::transition::{SceneTransition, TransitionKind};
+pub use crate::transition::{SceneTransition, TransitionEvent, TransitionKind};
 pub use crate::tween::{TweenPool, TweenProperty};
 pub use crate::ui::{
     ModalStack, Spotlight, ToastQueue, UiTheme, UiTree, WidgetEvent, WidgetEventSink, ui_tree_for,

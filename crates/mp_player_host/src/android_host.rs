@@ -12,12 +12,13 @@ use mp_core::FixedClock;
 use mp_platform::{AssetSource, EngineShim, HapticKind, LifecycleEvent, PlatformEvent, UiCommand};
 use mp_render::{FrameStatus, RenderManager};
 use mp_render_2d::{Atlas, Font, QuadBatch, QuadInstance, Renderer2D, Texture2D};
+use mp_runtime::prelude::AudioHandle;
 use mp_runtime::ui::UiTheme;
-use mp_runtime::{GameApp, TouchEvent, TouchPhase, UiTree};
+use mp_runtime::{GameApp, GamePlugin, TouchEvent, TouchPhase, UiTree};
 use mp_schema::assets::MsdfFontMeta;
 
 use crate::back::{BackAction, back_action};
-use crate::{DEFAULT_SCENE, HOST_FILE, HostSettings, build_app, fallback_scene};
+use crate::{DEFAULT_SCENE, HOST_FILE, HostSettings, build_app_with_plugin, fallback_scene};
 
 /// Generic player host: renders whatever the scene declares.
 pub struct PlayerHost {
@@ -46,21 +47,40 @@ pub struct PlayerHost {
 /// A shipped player runs with `panic = "abort"`, so an unwrap here would kill
 /// the process with no on-screen trace; painting the fallback keeps the device
 /// alive and leaves a log line for the reporter.
-fn load_app(settings: &HostSettings, source: Arc<dyn AssetSource>) -> GameApp {
-    let error = match build_app(settings, source.clone(), &settings.scene) {
+fn load_app(
+    settings: &HostSettings,
+    source: Arc<dyn AssetSource>,
+    plugin: &dyn GamePlugin,
+) -> GameApp {
+    let error = match build_app_with_plugin(settings, source.clone(), &settings.scene, plugin) {
         Ok(app) => return app,
         Err(error) => error,
     };
     log::error!("packaged project failed to load: {error}; drawing the built-in fallback scene");
     // `fallback_scene` is static and asset-free, so this build has no I/O that
     // can fail; the `expect` documents an engine bug, not an asset path.
-    GameApp::from_scene_with_source(fallback_scene(), settings.seed, source, DEFAULT_SCENE)
-        .expect("the built-in fallback scene has no asset references and must build")
+    GameApp::from_scene_with_source_and_plugin(
+        fallback_scene(),
+        settings.seed,
+        source,
+        DEFAULT_SCENE,
+        plugin,
+    )
+    .expect("the built-in fallback scene has no asset references and must build")
 }
 
 impl PlayerHost {
     /// Load `mp_host.json` and the packaged scene from the APK.
     pub fn new(android: &AndroidApp) -> Self {
+        struct DataOnly;
+        impl GamePlugin for DataOnly {
+            fn register(&self, _: &mut GameApp) {}
+        }
+        Self::new_with_plugin(android, Arc::new(DataOnly))
+    }
+
+    /// Register game code before loading entities and install its audio bank once.
+    pub fn new_with_plugin(android: &AndroidApp, plugin: Arc<dyn GamePlugin>) -> Self {
         let source = Arc::new(AndroidAssetSource::new(android.asset_manager()));
         let settings = match source.read_string(std::path::Path::new(HOST_FILE)) {
             Ok(text) => HostSettings::from_json(&text).unwrap_or_else(|error| {
@@ -72,7 +92,12 @@ impl PlayerHost {
                 HostSettings::default()
             }
         };
-        let app = load_app(&settings, source);
+        let mut app = load_app(&settings, source, plugin.as_ref());
+        if let Err(error) = crate::audio::install_audio(&mut app, plugin.as_ref(), |bank| {
+            AudioHandle::new(bank).map_err(|error| error.to_string())
+        }) {
+            log::error!("audio initialization failed: {error}");
+        }
         let ui = mp_runtime::ui::ui_tree_for(&app);
         let ui_theme = app
             .scene()
@@ -141,11 +166,8 @@ impl PlayerHost {
                     return false;
                 }
             };
-            let slot = next.register_texture(&gpu.device, &atlas.texture.view);
-            if slot != asset.texture_slot_id {
-                log::error!("atlas slot mismatch");
-                return false;
-            }
+            let slot = asset.texture_slot_id;
+            next.register_texture_at(&gpu.device, slot, &atlas.texture.view);
             textures.insert(slot, atlas.texture);
         }
         for asset in self.app.font_assets() {
@@ -161,11 +183,8 @@ impl PlayerHost {
                     return false;
                 }
             };
-            let slot = next.register_texture(&gpu.device, &font.texture.view);
-            if slot != asset.texture_slot_id {
-                log::error!("font slot mismatch");
-                return false;
-            }
+            let slot = asset.texture_slot_id;
+            next.register_texture_at(&gpu.device, slot, &font.texture.view);
             textures.insert(slot, font.texture);
         }
         self.renderer = Some(next);
@@ -175,6 +194,9 @@ impl PlayerHost {
 }
 
 impl Game for PlayerHost {
+    fn audio_mut(&mut self) -> Option<&mut AudioHandle> {
+        self.app.audio_mut()
+    }
     fn on_lifecycle(&mut self, event: LifecycleEvent) {
         if let LifecycleEvent::InsetsChanged(insets) = event {
             self.app.set_safe_area(insets);
@@ -188,9 +210,31 @@ impl Game for PlayerHost {
     }
 
     fn update(&mut self, delta_seconds: f32) {
+        let revision = self.app.scene_revision();
         let steps = self.clock.advance(f64::from(delta_seconds));
         for _ in 0..steps {
             self.app.step();
+            crate::services::drain_platform(&mut self.app, &self.shim);
+        }
+        if revision != self.app.scene_revision() {
+            self.renderer = None;
+            self.textures.clear();
+            self.ui = mp_runtime::ui::ui_tree_for(&self.app);
+            self.ui_theme = self
+                .app
+                .scene()
+                .ui
+                .as_ref()
+                .and_then(|doc| doc.theme.as_ref())
+                .map(UiTheme::from_def)
+                .unwrap_or_default();
+            self.ui_font = self
+                .app
+                .first_font()
+                .map(|asset| (asset.meta.clone(), asset.reference.clone()));
+        }
+        if let Some(error) = self.app.take_scene_error() {
+            log::error!("scene request failed: {error}");
         }
         if let Some(ui) = &mut self.ui {
             ui.step(delta_seconds);
@@ -227,6 +271,8 @@ impl Game for PlayerHost {
     fn on_platform_event(&mut self, event: PlatformEvent) {
         match event {
             PlatformEvent::StorageEvent(payload) => {
+                self.app
+                    .apply_storage_reply(mp_platform::decode_reply(&payload));
                 match mp_platform::decode_reply(&payload) {
                     mp_platform::StorageReply::Value { ref key, ref value }
                         if key == "mp.launch.probe" && value == b"1" =>
@@ -248,6 +294,7 @@ impl Game for PlayerHost {
                 }
             }
             PlatformEvent::BackPress => {
+                self.app.push_back_press();
                 match back_action(self.ui.as_ref().is_some_and(UiTree::has_open_modal), false) {
                     BackAction::DismissModal => {
                         if let Some(ui) = &mut self.ui {

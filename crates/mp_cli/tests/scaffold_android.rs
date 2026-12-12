@@ -104,6 +104,15 @@ fn assert_shell_contract(root: &Path) {
     );
     assert!(build.contains("findProperty(\"mpAllowDebugSigning\")"));
     assert!(build.contains("if (mpRelease == true) checkReleaseInputs()"));
+    assert!(build.contains("include(*mpAbis.toTypedArray())"));
+    assert!(cargo.contains("mpAbis.forEach"));
+    assert!(build.contains("resValue(\"string\", \"levelplay_app_key\", levelplayAppKey)"));
+    assert!(build.contains("unityads-adapter:5.17.0"));
+    assert!(build.contains("into(\"assets\")"));
+    assert!(
+        !read(&root.join("android/app/src/features/levelplay/res/values/strings.xml"))
+            .contains("${")
+    );
 }
 
 #[test]
@@ -130,6 +139,15 @@ fn rust_scaffold_uses_the_selected_checkout_for_dependencies_and_config() {
     let dir = std::env::temp_dir().join(format!("mp-selected-root-{}", std::process::id()));
     let engine = dir.join("engine checkout");
     std::fs::create_dir_all(engine.join("crates/mp_player")).unwrap();
+    for name in [
+        "mp_runtime",
+        "mp_runner",
+        "mp_player_host",
+        "mp_android",
+        "mp_schema",
+    ] {
+        std::fs::create_dir_all(engine.join("crates").join(name)).unwrap();
+    }
     std::fs::write(engine.join("crates/mp_player/Cargo.toml"), "[package]\n").unwrap();
     std::fs::create_dir_all(engine.join(".cargo")).unwrap();
     let config = "# selected engine config\n";
@@ -173,9 +191,24 @@ fn rust_scaffold_uses_the_selected_checkout_for_dependencies_and_config() {
             "{source}: {}",
             String::from_utf8_lossy(&result.stderr)
         );
-        let engine_path = engine.to_str().unwrap().replace('\\', "/");
         for manifest in ["Cargo.toml", "core/Cargo.toml", "host/Cargo.toml"] {
-            assert!(read(&project.join(manifest)).contains(&format!("{engine_path}/crates/")));
+            let manifest_path = project.join(manifest);
+            let text = read(&manifest_path);
+            let parsed: toml::Value = toml::from_str(&text).unwrap();
+            for dependency in parsed["dependencies"].as_table().unwrap().values() {
+                if let Some(path) = dependency.get("path").and_then(toml::Value::as_str) {
+                    let resolved = manifest_path.parent().unwrap().join(path);
+                    if path.contains("engine checkout") {
+                        assert!(
+                            resolved
+                                .canonicalize()
+                                .unwrap()
+                                .starts_with(engine.canonicalize().unwrap())
+                        );
+                        assert!(!Path::new(path).is_absolute());
+                    }
+                }
+            }
         }
         assert_eq!(read(&project.join(".cargo/config.toml")), config);
     }

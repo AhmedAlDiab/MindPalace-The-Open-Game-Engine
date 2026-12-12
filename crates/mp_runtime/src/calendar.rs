@@ -21,11 +21,15 @@ const SECONDS_PER_DAY: i64 = 86_400;
 /// A clock before the Unix epoch (or an unreadable one) reports 1970-01-01
 /// rather than panicking: a game should still start.
 pub fn live_utc_date() -> UtcDate {
-    let seconds = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-        Ok(elapsed) => elapsed.as_secs() as i64,
-        Err(_) => 0,
-    };
+    let seconds = live_utc_timestamp_secs();
     civil_from_days(seconds.div_euclid(SECONDS_PER_DAY))
+}
+
+pub fn live_utc_timestamp_secs() -> i64 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.as_secs().min(i64::MAX as u64) as i64,
+        Err(error) => -(error.duration().as_secs().min(i64::MAX as u64) as i64),
+    }
 }
 
 /// Days since 1970-01-01 for a civil date.

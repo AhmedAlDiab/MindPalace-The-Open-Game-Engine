@@ -14,12 +14,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use mp_audio::{AudioHandle, ClipBank};
-use mp_core::{Color, DeterministicRng, Mat4, StableId, Vec3};
+use mp_core::{Color, DeterministicRng, StableId};
 use mp_ecs::{Entity, MpWorld};
 use mp_platform::{AssetSource, SafeAreaInsets};
-use mp_render_2d::{
-    CameraView, QUAD_FLAG_SDF, QuadInstance, frame_uv, layout_text_into, nine_slice_insets,
-};
+#[cfg(test)]
+use mp_render_2d::QUAD_FLAG_SDF;
+use mp_render_2d::{CameraView, QuadInstance, frame_uv, layout_text_into, nine_slice_insets};
 use mp_schema::assets::{AtlasFrame, AtlasMeta, MsdfFontMeta};
 use mp_schema::{
     Camera2D, EntityDef, NineSlice, SNAPSHOT_SCHEMA_URL, Scene, ShapeKind, ShapeSdf,
@@ -33,6 +33,9 @@ pub mod calendar;
 pub mod entity_pool;
 pub mod gestures;
 pub mod hierarchy;
+pub mod host_requests;
+mod runtime_assets;
+pub use host_requests::{HapticRequest, StorageRequest};
 pub mod time_control;
 mod touch_buffer;
 pub use entity_pool::EntityPool;
@@ -53,6 +56,7 @@ pub mod music;
 pub mod particles;
 pub mod prelude;
 pub mod save;
+pub mod scenes;
 pub mod state_diff;
 pub mod storage;
 pub mod transition;
@@ -162,6 +166,10 @@ pub struct TouchEvent {
 pub struct InputScript {
     #[serde(default)]
     pub events: Vec<InputEvent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
 }
 
 impl InputScript {
@@ -353,10 +361,14 @@ pub struct GameApp {
     id_scratch: Vec<StableId>,
     storage: storage::MemoryStorage,
     fx: fx::FxState,
+    particles: particles::ParticlePool,
     /// Transition event produced by the most recent [`GameApp::step`].
     transition_event: transition::TransitionEvent,
     /// `Some` only under `mp sim`; keeps `utc_date()` reproducible.
     utc_date_override: Option<calendar::UtcDate>,
+    host_requests: host_requests::HostRequests,
+    scene_manager: scenes::SceneManager,
+    utc_timestamp_override: Option<i64>,
 }
 
 impl GameApp {
@@ -456,8 +468,12 @@ impl GameApp {
             id_scratch: Vec::with_capacity(256),
             storage: storage::MemoryStorage::new(),
             fx: fx_state,
+            particles: particles::ParticlePool::new(seed),
             transition_event: transition::TransitionEvent::None,
             utc_date_override: None,
+            host_requests: host_requests::HostRequests::new(),
+            scene_manager: scenes::SceneManager::new(),
+            utc_timestamp_override: None,
         };
         DeclarativePlugin.register(&mut app);
         if let Some(plugin) = plugin {
@@ -716,6 +732,9 @@ impl GameApp {
     /// override (2026-01-01 unless `--date` says otherwise) so a daily puzzle
     /// or seeded challenge replays identically.
     pub fn utc_date(&self) -> calendar::UtcDate {
+        if let Some(seconds) = self.utc_timestamp_override {
+            return calendar::civil_from_days(seconds.div_euclid(86_400));
+        }
         self.utc_date_override
             .unwrap_or_else(calendar::live_utc_date)
     }
@@ -723,6 +742,20 @@ impl GameApp {
     /// Replaces the observed date; `None` restores the live clock.
     pub fn set_utc_date_override(&mut self, date: Option<calendar::UtcDate>) {
         self.utc_date_override = date;
+        self.utc_timestamp_override = None;
+    }
+
+    /// Unix seconds; injectable for deterministic simulations.
+    pub fn utc_timestamp_secs(&self) -> i64 {
+        self.utc_timestamp_override.unwrap_or_else(|| {
+            self.utc_date_override
+                .map(|date| calendar::days_from_civil(date).saturating_mul(86_400))
+                .unwrap_or_else(calendar::live_utc_timestamp_secs)
+        })
+    }
+
+    pub fn set_utc_timestamp_override(&mut self, seconds: Option<i64>) {
+        self.utc_timestamp_override = seconds;
     }
 
     /// Days since 1970-01-01 for [`GameApp::utc_date`].
@@ -761,6 +794,12 @@ impl GameApp {
         self.gestures.events()
     }
 
+    /// Number of gesture events discarded after the fixed event buffer filled.
+    /// This is a scalar counter and reading it performs no allocation.
+    pub fn dropped_gesture_count(&self) -> u32 {
+        self.gestures.dropped()
+    }
+
     pub fn gesture_config(&self) -> GestureConfig {
         self.gestures.config()
     }
@@ -769,7 +808,7 @@ impl GameApp {
         self.gestures.set_config(config);
     }
 
-    /// Discard frozen-world input, for example menu taps before resuming.
+    /// Discard input buffered only while hitstop freezes the world.
     /// Frozen input retains the earliest 64 samples; excess samples are dropped.
     pub fn clear_buffered_touches(&mut self) {
         self.buffered_touches.clear();
@@ -828,6 +867,36 @@ impl GameApp {
         }
     }
 
+    /// Queue one replay event as live input. This is used by headless hosts
+    /// that need to let an authored UI consume a replay sample before the
+    /// gameplay input path sees it.
+    pub fn push_replay_event(&mut self, event: InputEvent) {
+        self.pending_touches.push(TouchEvent {
+            pointer_id: event.pointer_id,
+            x: event.x,
+            y: event.y,
+            phase: event.phase,
+            timestamp_us: event
+                .timestamp_us
+                .unwrap_or(event.tick.saturating_mul(1_000_000) / 60),
+        });
+        if self.has_fixed_systems() || self.world_dt() == 0. {
+            return;
+        }
+        let target = match event.target {
+            Some(id) => Some(StableId(id)),
+            None => self.find_named("player"),
+        };
+        let Some(id) = target else { return };
+        let Some(entity) = self.world.entity(id) else {
+            return;
+        };
+        if let Ok(mut transform) = self.world.world_mut().get::<&mut Transform>(entity) {
+            transform.x = event.x;
+            transform.y = event.y;
+        }
+    }
+
     /// Advance exactly one 60 Hz tick.
     ///
     /// The opening `debug_assert` catches any path that mutates the raw
@@ -876,12 +945,15 @@ impl GameApp {
         // scene declares none, so locked hashes are untouched).
         let unscaled_dt = self.unscaled_dt();
         self.transition_event = self.fx.step_scaled(&mut self.world, world_dt, unscaled_dt);
+        self.particles.update(world_dt);
+        self.apply_scene_requests();
         // Keep the music ring ahead of the device. Inert without a stream.
         self.auto_pump_music();
         self.step_camera();
         // Input survives render-only frames, but is consumed by exactly one
         // fixed tick even when the host runs several catch-up ticks.
         self.ui_events.clear();
+        self.host_requests.back = false;
     }
 
     /// Take the transition event produced by the last step, leaving `None`.
@@ -1179,14 +1251,16 @@ impl GameApp {
     /// With sufficient capacity this performs no heap allocation.
     pub fn quads_into(&self, out: &mut Vec<QuadInstance>) {
         out.clear();
+        self.scene_manager.emit_backgrounds(out);
         for id in self.world.ids() {
             let Some(entity) = self.world.entity(id) else {
                 continue;
             };
-            let drawable = self.world.world().get::<&ShapeSdf>(entity).is_ok()
-                || self.world.world().get::<&SpriteRenderer>(entity).is_ok()
-                || self.world.world().get::<&NineSlice>(entity).is_ok()
-                || self.world.world().get::<&TextMsdf>(entity).is_ok();
+            let shape = self.world.world().get::<&ShapeSdf>(entity).ok();
+            let sprite = self.world.world().get::<&SpriteRenderer>(entity).ok();
+            let nine = self.world.world().get::<&NineSlice>(entity).ok();
+            let text = self.world.world().get::<&TextMsdf>(entity).ok();
+            let drawable = shape.is_some() || sprite.is_some() || nine.is_some() || text.is_some();
             if !drawable {
                 continue;
             }
@@ -1196,12 +1270,12 @@ impl GameApp {
             if transform.scale_x == 0.0 || transform.scale_y == 0.0 {
                 continue;
             }
-            if let Ok(shape) = self.world.world().get::<&ShapeSdf>(entity)
+            if let Some(shape) = shape
                 && (shape.fill[3] > 0.0 || (shape.border_width > 0.0 && shape.border[3] > 0.0))
             {
                 out.push(shape_quad(&transform, &shape));
             }
-            if let Ok(sprite) = self.world.world().get::<&SpriteRenderer>(entity)
+            if let Some(sprite) = sprite
                 && sprite.color[3] > 0.0
                 && let Some(atlas) = self.atlases.get(&sprite.atlas)
                 && let Some(uv) = frame_uv(&atlas.meta, &sprite.frame)
@@ -1217,7 +1291,7 @@ impl GameApp {
                     sprite.z_layer,
                 );
             }
-            if let Ok(nine) = self.world.world().get::<&NineSlice>(entity)
+            if let Some(nine) = nine
                 && nine.color[3] > 0.0
                 && let Some(atlas) = self.atlases.get(&nine.atlas)
                 && let (Some(uv), Some(insets), Some(frame)) = (
@@ -1241,7 +1315,7 @@ impl GameApp {
                     nine.z_layer,
                 ));
             }
-            if let Ok(text) = self.world.world().get::<&TextMsdf>(entity)
+            if let Some(text) = text
                 && text.color[3] > 0.0
                 && !text.text.is_empty()
                 && let Some(font) = self.fonts.get(&text.font)
@@ -1281,6 +1355,7 @@ impl GameApp {
             self.scene.canvas.width.max(1) as f32,
             self.scene.canvas.height.max(1) as f32,
         ];
+        self.particles.emit_into(out);
         self.fx
             .emit_quads_into(&self.world, &self.atlases, canvas, out);
     }
@@ -1580,9 +1655,6 @@ fn push_sprite_quad(
 fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
     let half_w = (shape.size[0] * transform.scale_x.abs() * 0.5).max(0.0);
     let half_h = (shape.size[1] * transform.scale_y.abs() * 0.5).max(0.0);
-    let model = Mat4::from_translation(Vec3::new(transform.x, transform.y, 0.0))
-        * Mat4::from_rotation_z(transform.rot)
-        * Mat4::from_scale(Vec3::new(half_w, half_h, 1.0));
     let radius = match shape.shape {
         ShapeKind::Circle => half_w.min(half_h),
         ShapeKind::RoundedRect => shape.corner_radius.min(half_w.min(half_h)),
@@ -1599,18 +1671,19 @@ fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
             shape.shadow_feather.max(0.0),
             shape.shadow_offset,
             shape.shadow_strength,
-            0.0,
+            shape.z_layer,
         );
     }
-    QuadInstance {
-        model_matrix: model.to_cols_array(),
-        uv_min_max: [half_w, half_h, 0.0, 0.0],
-        color_rgba: linear_rgba(shape.fill),
-        corner_radii: [radius, 0.0, 0.0, 0.0],
-        border_color: linear_rgba(shape.border),
-        params: [shape.border_width.max(0.0), 1.0, 0.0, 0.0],
-        flags: [QUAD_FLAG_SDF, 0, 0, 0],
-    }
+    QuadInstance::sdf_with_layer(
+        [transform.x, transform.y],
+        [half_w, half_h],
+        transform.rot,
+        radius,
+        linear_rgba(shape.fill),
+        linear_rgba(shape.border),
+        shape.border_width.max(0.0),
+        shape.z_layer,
+    )
 }
 
 fn linear_rgba(srgb: [f32; 4]) -> [f32; 4] {
@@ -1700,6 +1773,7 @@ mod tests {
                     }),
                     camera_2d: None,
                     shape_sdf: Some(ShapeSdf {
+                        z_layer: 0.0,
                         shape: ShapeKind::RoundedRect,
                         size: [800.0, 500.0],
                         corner_radius: 64.0,
@@ -2080,6 +2154,7 @@ mod tests {
                             ..Transform::default()
                         }),
                         shape_sdf: Some(ShapeSdf {
+                            z_layer: 0.0,
                             shape: ShapeKind::Circle,
                             size: [40.0, 40.0],
                             corner_radius: 20.0,
@@ -2100,6 +2175,7 @@ mod tests {
                     components: Components {
                         transform: Some(Transform::default()),
                         shape_sdf: Some(ShapeSdf {
+                            z_layer: 0.0,
                             shape: ShapeKind::Circle,
                             size: [40.0, 40.0],
                             corner_radius: 20.0,
@@ -2120,6 +2196,7 @@ mod tests {
                     components: Components {
                         transform: Some(Transform::default()),
                         shape_sdf: Some(ShapeSdf {
+                            z_layer: 0.0,
                             shape: ShapeKind::Circle,
                             size: [40.0, 40.0],
                             corner_radius: 20.0,

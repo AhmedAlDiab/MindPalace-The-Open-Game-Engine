@@ -5,9 +5,7 @@ use std::path::PathBuf;
 use serde_json::json;
 
 use crate::CliError;
-use crate::diagnostic::{
-    DEFAULT_DATE, RunOptions, history, parse_tick_range, print_json, select_entity,
-};
+use crate::diagnostic::{RunOptions, history, parse_tick_range, print_json, select_entity};
 
 pub struct Options {
     pub path: PathBuf,
@@ -22,16 +20,13 @@ pub struct Options {
 
 pub fn run(options: Options) -> Result<u8, CliError> {
     let scene_path = crate::project::resolve_scene(&options.path)?;
-    let settings = crate::manifest::Manifest::for_input(&options.path)?;
-    let seed = mp_tools::launch_defaults::effective_seed(options.seed, settings.sim.as_ref());
-    let date = parse_date(options.date.as_deref())?;
     let (start, end) = parse_tick_range(&options.ticks)?;
     let snapshots = history(
         &RunOptions {
             scene_path: scene_path.clone(),
-            seed,
+            seed: options.seed,
             input: options.input,
-            date,
+            date: options.date,
         },
         end,
     )?;
@@ -43,11 +38,16 @@ pub fn run(options: Options) -> Result<u8, CliError> {
             .entities
             .iter()
             .find(|entity| entity.id == entity_id);
-        timeline.push(json!({
+        let mut item = json!({
             "tick": tick,
             "state_hash": snapshot.state_hash,
-            "components": entity.map(|entity| &entity.components).cloned().unwrap_or_default(),
-        }));
+        });
+        if let Some(entity) = entity {
+            item["components"] = json!(entity.components);
+        } else {
+            item["absent"] = json!(true);
+        }
+        timeline.push(item);
     }
     let value = json!({
         "ok": true,
@@ -65,14 +65,4 @@ pub fn run(options: Options) -> Result<u8, CliError> {
         }
     }
     Ok(0)
-}
-
-fn parse_date(raw: Option<&str>) -> Result<(i32, u32, u32), CliError> {
-    raw.map(|text| {
-        mp_runtime::calendar::parse_utc_date(text).ok_or_else(|| {
-            CliError::validation(format!("invalid --date {text}: expected YYYY-MM-DD"))
-        })
-    })
-    .transpose()
-    .map(|date| date.unwrap_or(DEFAULT_DATE))
 }

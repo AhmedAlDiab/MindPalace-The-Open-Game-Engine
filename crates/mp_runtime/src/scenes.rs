@@ -1,0 +1,217 @@
+//! Scene replacement and paused additive overlays share systems, audio and storage.
+use crate::{AtlasAsset, CameraRig, FontAsset, GameApp, fx::FxState, transition::TransitionEvent};
+use mp_core::StableId;
+use mp_ecs::MpWorld;
+use mp_render_2d::QuadInstance;
+use mp_schema::{Camera2D, Scene};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub const MAX_SCENE_DEPTH: usize = 8;
+
+struct SceneState {
+    scene: Scene,
+    scene_path: PathBuf,
+    world: MpWorld,
+    names: BTreeMap<StableId, Option<String>>,
+    camera: Camera2D,
+    camera_rig: CameraRig,
+    fx: FxState,
+    particles: crate::particles::ParticlePool,
+    atlases: BTreeMap<String, AtlasAsset>,
+    fonts: BTreeMap<String, FontAsset>,
+}
+
+impl SceneState {
+    fn exchange(&mut self, app: &mut GameApp) {
+        macro_rules! exchange { ($($field:ident),*) => { $(std::mem::swap(&mut self.$field, &mut app.$field);)* }; }
+        exchange!(
+            scene, scene_path, world, names, camera, camera_rig, fx, particles, atlases, fonts
+        );
+    }
+    fn from_app(app: GameApp) -> Self {
+        Self {
+            scene: app.scene,
+            scene_path: app.scene_path,
+            world: app.world,
+            names: app.names,
+            camera: app.camera,
+            camera_rig: app.camera_rig,
+            fx: app.fx,
+            particles: app.particles,
+            atlases: app.atlases,
+            fonts: app.fonts,
+        }
+    }
+}
+
+enum StackRequest {
+    Push(PathBuf),
+    Pop,
+}
+
+pub(crate) struct SceneManager {
+    pending_swap: Option<PathBuf>,
+    pending_stack: Option<StackRequest>,
+    stack: Vec<(SceneState, Vec<QuadInstance>)>,
+    error: Option<String>,
+    revision: u64,
+}
+
+impl SceneManager {
+    pub(crate) fn assets_changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+    pub(crate) fn new() -> Self {
+        Self {
+            pending_swap: None,
+            pending_stack: None,
+            stack: Vec::new(),
+            error: None,
+            revision: 0,
+        }
+    }
+    pub(crate) fn emit_backgrounds(&self, out: &mut Vec<QuadInstance>) {
+        for (_, quads) in &self.stack {
+            out.extend_from_slice(quads);
+        }
+    }
+}
+
+impl GameApp {
+    /// Start an outgoing transition; the new scene loads only on `Swapped`.
+    pub fn request_scene_swap(&mut self, path: impl Into<PathBuf>) {
+        self.scene_manager.pending_swap = Some(path.into());
+        self.fx.begin_transition();
+    }
+    /// Pause the current scene beneath an additive overlay on the next tick.
+    pub fn push_scene(&mut self, path: impl Into<PathBuf>) -> bool {
+        if self.scene_depth() >= MAX_SCENE_DEPTH {
+            return false;
+        }
+        self.scene_manager.pending_stack = Some(StackRequest::Push(path.into()));
+        true
+    }
+    pub fn pop_scene(&mut self) -> bool {
+        if self.scene_manager.stack.is_empty() {
+            return false;
+        }
+        self.scene_manager.pending_stack = Some(StackRequest::Pop);
+        true
+    }
+    pub fn scene_depth(&self) -> usize {
+        self.scene_manager.stack.len() + 1
+    }
+    pub fn scene_revision(&self) -> u64 {
+        self.scene_manager.revision
+    }
+    pub fn take_scene_error(&mut self) -> Option<String> {
+        self.scene_manager.error.take()
+    }
+
+    fn load_next_scene(&self, path: &Path) -> Result<SceneState, String> {
+        let source = self
+            .asset_source
+            .clone()
+            .ok_or("scene loading requires an asset source")?;
+        let relative = mp_platform::assets::resolve_within(
+            &self.asset_root,
+            &self.asset_root,
+            &path.to_string_lossy(),
+        )
+        .map_err(|error| error.to_string())?;
+        let text = source
+            .read_string(&relative)
+            .map_err(|error| error.to_string())?;
+        let scene = mp_schema::validate_scene(&relative.display().to_string(), &text)
+            .map_err(|report| format!("scene validation failed: {:?}", report.errors))?;
+        let scene_path = if source.root().is_some() {
+            self.asset_root.join(relative)
+        } else {
+            relative
+        };
+        let mut next = GameApp::from_scene_with_source(scene, self.seed, source, scene_path)
+            .map_err(|error| error.to_string())?;
+        // Frozen backgrounds retain their texture identities. New scene slots
+        // follow the existing registry, even when references share a spelling.
+        let mut slot = self
+            .atlases
+            .values()
+            .map(|asset| asset.texture_slot_id)
+            .chain(self.fonts.values().map(|asset| asset.texture_slot_id))
+            .max()
+            .unwrap_or(0)
+            + 1;
+        for asset in next.atlases.values_mut() {
+            asset.texture_slot_id = slot;
+            slot += 1;
+        }
+        for asset in next.fonts.values_mut() {
+            asset.texture_slot_id = slot;
+            slot += 1;
+        }
+        for asset in self.atlases.values() {
+            next.atlases.insert(
+                format!("@background/{}", asset.texture_slot_id),
+                asset.clone(),
+            );
+        }
+        for asset in self.fonts.values() {
+            next.fonts.insert(
+                format!("@background/{}", asset.texture_slot_id),
+                asset.clone(),
+            );
+        }
+        Ok(SceneState::from_app(next))
+    }
+
+    pub(crate) fn apply_scene_requests(&mut self) {
+        let request = self.scene_manager.pending_stack.take();
+        let result = match request {
+            Some(StackRequest::Push(path)) => self.load_next_scene(&path).map(|mut next| {
+                let mut quads = Vec::new();
+                self.quads_into(&mut quads);
+                // Only cache the current scene; earlier backgrounds have their
+                // own entries in the stack.
+                let previous_len: usize =
+                    self.scene_manager.stack.iter().map(|(_, q)| q.len()).sum();
+                quads.drain(..previous_len);
+                next.exchange(self);
+                self.scene_manager.stack.push((next, quads));
+                self.scene_changed();
+            }),
+            Some(StackRequest::Pop) => {
+                if let Some((mut previous, _)) = self.scene_manager.stack.pop() {
+                    previous.exchange(self);
+                    self.scene_changed();
+                }
+                Ok(())
+            }
+            None => Ok(()),
+        };
+        if let Err(error) = result {
+            self.scene_manager.error = Some(error);
+        }
+        if self.transition_event == TransitionEvent::Swapped
+            && let Some(path) = self.scene_manager.pending_swap.take()
+        {
+            match self.load_next_scene(&path) {
+                Ok(mut next) => {
+                    let transition = self.fx.transition();
+                    next.exchange(self);
+                    self.fx.set_transition(transition);
+                    self.scene_changed();
+                }
+                Err(error) => self.scene_manager.error = Some(error),
+            }
+        }
+    }
+
+    fn scene_changed(&mut self) {
+        self.scene_manager.revision = self.scene_manager.revision.wrapping_add(1);
+        self.pending_touches.clear();
+        self.tick_touches.clear();
+        self.buffered_touches.clear();
+        self.gestures.clear();
+    }
+}

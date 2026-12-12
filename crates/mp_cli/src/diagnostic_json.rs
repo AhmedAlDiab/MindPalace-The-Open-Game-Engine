@@ -1,12 +1,15 @@
 //! Compact JSON output helpers for diagnostic commands.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub fn fit_json(mut value: Value, array_key: Option<&str>, budget: usize) -> Value {
     if size(&value) <= budget {
         return value;
     }
+    let mut dropped = false;
     if let Some(key) = array_key {
+        // Account for the marker while deciding how many samples fit.
+        value["truncated"] = Value::Bool(true);
         loop {
             let can_pop = matches!(value.get(key), Some(Value::Array(items)) if !items.is_empty());
             if size(&value) <= budget || !can_pop {
@@ -14,17 +17,23 @@ pub fn fit_json(mut value: Value, array_key: Option<&str>, budget: usize) -> Val
             }
             if let Some(Value::Array(items)) = value.get_mut(key) {
                 items.pop();
+                dropped = true;
             }
         }
-        if let Value::Object(object) = &mut value {
+        if !dropped && let Value::Object(object) = &mut value {
+            object.remove("truncated");
+        }
+    } else if size(&value) > budget
+        && let Value::Object(object) = &mut value
+    {
+        // Bisect has important scalar verdict fields. Drop its verbose detail
+        // first rather than replacing the whole result with a lossy envelope.
+        if object.remove("first_diff").is_some() {
+            dropped = true;
+        }
+        if dropped {
             object.insert("truncated".to_owned(), Value::Bool(true));
         }
-    }
-    if size(&value) > budget {
-        return json!({
-            "ok": value.get("ok").cloned().unwrap_or(Value::Bool(false)),
-            "truncated": true,
-        });
     }
     value
 }
@@ -41,4 +50,31 @@ pub fn print_json(value: Value, verbose: bool, array_key: Option<&str>, budget: 
         "{}",
         serde_json::to_string(&value).expect("diagnostic JSON")
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn bisect_keeps_verdict_and_hashes_when_detail_is_oversized() {
+        let mut value = json!({
+            "ok": false, "first_tick": 17, "expected_hash": "left",
+            "actual_hash": "right", "total_diffs_at_tick": 3,
+            "first_diff": {"actual": "x".repeat(4000)}
+        });
+        value = fit_json(value, None, 1024);
+        assert_eq!(value["first_tick"], 17);
+        assert_eq!(value["expected_hash"], "left");
+        assert_eq!(value["actual_hash"], "right");
+        assert_eq!(value["total_diffs_at_tick"], 3);
+        assert_eq!(value["truncated"], true);
+        assert!(size(&value) <= 1024);
+        assert!(
+            fit_json(json!({"ok": true}), None, 1024)
+                .get("truncated")
+                .is_none()
+        );
+    }
 }

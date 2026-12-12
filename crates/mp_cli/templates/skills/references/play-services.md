@@ -10,6 +10,12 @@ billing = true
 play_games = true
 ```
 
+LevelPlay adapters are opt-in: `[ads.levelplay] adapters = ["unityads"]`.
+Only `unityads` is allowed: adapter 5.17.0 + mediation-sdk 9.6.0. The app key
+uses Gradle `resValue`; base builds include no adapter SDK. UMP request errors
+still return consent status when `canRequestAds()` permits ads.
+`[features] audio`/`complex_text` are deprecated, ignored and warn.
+
 Decode `PlatformEvent` payloads with typed decoders (`mp_runtime::prelude::*`):
 
 ```rust
@@ -23,11 +29,6 @@ match event {
         BannerReply { event: BannerEventKind::Loaded, height_px, .. } => {
             bottom_clearance_px = height_px; // reserve HUD space above banner
         }
-        // Unified vocabulary from both providers: loaded, load_error,
-        // shown, show_error, hidden, destroyed, clicked.
-        BannerReply { event: BannerEventKind::ShowError, detail, .. } => {
-            let _ = detail; // loaded but the SDK refused to display it
-        }
         _ => {}
     },
     PlatformEvent::AdEvent(p) => match decode_ad_reply(&p) {
@@ -36,13 +37,11 @@ match event {
         _ => {}
     },
     PlatformEvent::PurchaseResult(p) => match decode_billing_reply(&p) {
-        // Live updates and restored lists: grant idempotently.
         BillingReply::Purchases { purchases, .. } => {
             for purchase in purchases {
                 if purchase.state == PurchaseState::Purchased {
                     grant_once(&purchase.product_id);
                     if !purchase.acknowledged {
-                        // Unacknowledged > 3 days is refunded by Play.
                         if let Some(billing) = self.shim.billing() {
                             billing.acknowledge_purchase(&purchase.purchase_token);
                         }
@@ -53,15 +52,6 @@ match event {
         BillingReply::Products { products, .. } => { /* show the store UI */ }
         BillingReply::Error { detail, .. } => log::warn!("billing: {detail}"),
         BillingReply::Unknown => {}
-    },
-    PlatformEvent::AuthResult(p) => match decode_auth_reply(&p) {
-        AuthReply::SignedIn { player_id, display_name, .. } => { /* greet */ }
-        AuthReply::SignedOut { .. } => {}
-        AuthReply::Unknown => {}
-    },
-    PlatformEvent::OpResult(p) => match decode_gpgs_op_reply(&p) {
-        GpgsOpReply { op, ok: true, data: Some(bytes), .. } if op == "snapshot_read" => { /* load save */ }
-        _ => {}
     },
     _ => {}
 }
@@ -85,5 +75,6 @@ Commands (via `EngineShim`/`shim.ads()`):
 - Cloud saves: `snapshot_open(name, create)`, `snapshot_read(name)`,
   `snapshot_commit(name, bytes, SnapshotConflictPolicy::{MostRecentlyModified, LongestPlaytime, Manual})`;
   conflict replies arrive with `ok:false, conflict:true` — resolve, then retry.
+Decode sign-in via `decode_auth_reply`; saves via `decode_gpgs_op_reply`.
 
 Banner: raise the bottom HUD by `height_px` on `Loaded`; release on `destroyed`.

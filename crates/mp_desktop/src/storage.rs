@@ -193,4 +193,38 @@ mod tests {
         assert!(leftovers.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn host_queue_round_trips_through_files_into_game_storage() {
+        use mp_runtime::{GameApp, StorageRequest};
+        let (storage, dir) = scratch("host-queue");
+        let scene = mp_schema::Scene {
+            version: mp_schema::SCENE_VERSION,
+            name: "storage".into(),
+            demo_motion: false,
+            canvas: mp_schema::Canvas {
+                width: 64,
+                height: 64,
+                background: [0.; 4],
+            },
+            root_entities: Vec::new(),
+            ui: None,
+            tweens: Vec::new(),
+            transitions: Vec::new(),
+            particle_emitters: Vec::new(),
+            flipbooks: Vec::new(),
+        };
+        let mut app = GameApp::from_scene(scene, 42).unwrap();
+        app.request_storage(StorageRequest::Save {
+            key: "slot".into(),
+            value: b"data".to_vec(),
+        });
+        app.request_storage(StorageRequest::Read { key: "slot".into() });
+        mp_runtime::host_requests::drain_storage(&mut app, &storage);
+        assert_eq!(app.storage().get("slot"), Some(b"data".as_slice()));
+        app.request_storage(StorageRequest::Delete { key: "slot".into() });
+        mp_runtime::host_requests::drain_storage(&mut app, &storage);
+        assert!(app.storage().get("slot").is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
 }

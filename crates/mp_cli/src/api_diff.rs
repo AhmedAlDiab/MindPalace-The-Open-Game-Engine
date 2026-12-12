@@ -14,8 +14,11 @@ use serde_json::{Value, json};
 use crate::CliError;
 use crate::agent_pack::{self, PackFile};
 
-const HISTORICAL_PACK_DIGESTS: &[(u32, &str)] =
-    &[(12, "45950ba1ea69508f"), (13, "96ccc21f5e3326a9")];
+const HISTORICAL_PACK_DIGESTS: &[(u32, &str)] = &[
+    (12, "45950ba1ea69508f"),
+    (13, "96ccc21f5e3326a9"),
+    (14, "f2b629d552020a8e"),
+];
 
 fn historical_digest_matches(version: Option<u32>, digest: Option<&str>) -> bool {
     digest.is_some_and(|digest| {

@@ -12,6 +12,9 @@ use super::set::WidgetSet;
 use super::widgets::{WidgetEventSink, WidgetKind};
 use crate::TouchEvent;
 
+#[path = "capture.rs"]
+mod capture;
+
 /// Root node plus cached layout, widgets and hit targets.
 pub struct UiTree {
     engine: LayoutEngine,
@@ -21,6 +24,7 @@ pub struct UiTree {
     hit: HitMap,
     toasts: ToastQueue,
     spotlight: Spotlight,
+    captures: [Option<capture::Capture>; 10],
 }
 
 impl UiTree {
@@ -35,6 +39,7 @@ impl UiTree {
             hit: HitMap::new(),
             toasts: ToastQueue::new(),
             spotlight: Spotlight::new(),
+            captures: [None; 10],
         }
     }
 
@@ -48,6 +53,7 @@ impl UiTree {
             hit: HitMap::new(),
             toasts: ToastQueue::new(),
             spotlight: Spotlight::new(),
+            captures: [None; 10],
         }
     }
 
@@ -67,6 +73,7 @@ impl UiTree {
         self.root = root;
         self.widgets.clear();
         self.hit.clear();
+        self.captures.fill(None);
         self.mark_dirty();
     }
 
@@ -142,25 +149,7 @@ impl UiTree {
     /// then modal stack (only the top modal's subtree is hittable; anything
     /// else is eaten so the scene behind cannot react).
     pub fn apply_touch(&mut self, event: TouchEvent, sink: &mut WidgetEventSink) -> bool {
-        let point = [event.x, event.y];
-        if let Some(target) = self.spotlight.target()
-            && !target.contains(point)
-        {
-            return true;
-        }
-        let Some(target) = self.hit.hit_target(point) else {
-            return self.widgets.modal().is_some();
-        };
-        if let Some(entry) = self.widgets.modal_entry()
-            && !(entry.node_start..entry.node_end).contains(&target.node)
-        {
-            return true;
-        }
-        let handled = self
-            .widgets
-            .touch(target.widget, point, target.rect, event.phase, sink);
-        // A drag may have moved a scroll offset: refresh hit rects/clips now
-        // so the next sample lands on the scrolled child, not the stale one.
+        let handled = self.route_touch(event, sink);
         if self.widgets.take_scroll_dirty() {
             self.rebuild_hit();
         }

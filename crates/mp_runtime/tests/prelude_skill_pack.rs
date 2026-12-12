@@ -211,6 +211,12 @@ fn camera_time_parent_and_pool_snippets_compile_from_prelude() {
 fn gesture_types_compile_from_prelude() {
     let _ = GestureConfig::default();
     let _ = GestureKind::Tap;
+    let _ = GestureKind::LongPress {
+        pos: [0., 0.],
+        pointer_id: 0,
+        held_ticks: 30,
+    };
+    let _ = TransitionEvent::Swapped;
     let _ = GestureKind::Swipe {
         dir4: SwipeDir4::Right,
         dir8: SwipeDir8::UpRight,

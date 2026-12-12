@@ -179,6 +179,11 @@ impl ParticlePool {
 
     /// Append one quad per live particle. Dead particles add nothing.
     pub fn emit_into(&self, out: &mut Vec<QuadInstance>) {
+        self.emit_into_layer(out, 0.0);
+    }
+
+    /// Append live particles at an explicit draw-order layer.
+    pub fn emit_into_layer(&self, out: &mut Vec<QuadInstance>, z_layer: f32) {
         for particle in self.particles.iter() {
             if !particle.active {
                 continue;
@@ -197,7 +202,7 @@ impl ParticlePool {
                 *out = start + (end - start) * t;
             }
             color[3] *= particle.alpha();
-            out.push(QuadInstance::sdf(
+            out.push(QuadInstance::sdf_with_layer(
                 particle.position,
                 [size * 0.5, size * 0.5],
                 0.0,
@@ -205,14 +210,25 @@ impl ParticlePool {
                 crate::linear_rgba(color),
                 [0.0; 4],
                 0.0,
+                z_layer,
             ));
         }
     }
 
     /// Emit into one area, useful for explosions and impact sparks.
     pub fn emit_in_aabb(&mut self, spec: &EmitterSpec, area: &Aabb2d, count: u16) -> usize {
-        let center = area.center();
-        self.emit(spec, center, count)
+        let mut created = 0;
+        for _ in 0..count {
+            let origin = [
+                area.min[0] + self.rng.next_f32() * (area.max[0] - area.min[0]),
+                area.min[1] + self.rng.next_f32() * (area.max[1] - area.min[1]),
+            ];
+            if self.emit(spec, origin, 1) == 0 {
+                break;
+            }
+            created += 1;
+        }
+        created
     }
 
     /// True when two particles are close enough to look like one blob.
@@ -296,5 +312,33 @@ mod tests {
         assert_eq!(pool.alive(), 0);
         pool.emit_timed(&timed, [0.0, 0.0], 0.05);
         assert_eq!(pool.alive(), 1);
+    }
+
+    #[test]
+    fn aabb_emission_samples_reproducibly_and_preserves_layer() {
+        let area = Aabb2d {
+            min: [10.0, 20.0],
+            max: [110.0, 220.0],
+        };
+        let mut first = ParticlePool::new(42);
+        let mut second = ParticlePool::new(42);
+        assert_eq!(first.emit_in_aabb(&spec(), &area, 32), 32);
+        assert_eq!(second.emit_in_aabb(&spec(), &area, 32), 32);
+        for (a, b) in first.particles.iter().zip(second.particles.iter()).take(32) {
+            assert_eq!(a.position, b.position);
+            assert!((10.0..=110.0).contains(&a.position[0]));
+            assert!((20.0..=220.0).contains(&a.position[1]));
+        }
+        assert!(
+            first
+                .particles
+                .iter()
+                .take(32)
+                .any(|p| p.position != area.center())
+        );
+        let mut quads = Vec::with_capacity(32);
+        first.emit_into_layer(&mut quads, 7.0);
+        assert_eq!(quads.len(), 32);
+        assert!(quads.iter().all(|q| q.params[2] == 7.0));
     }
 }

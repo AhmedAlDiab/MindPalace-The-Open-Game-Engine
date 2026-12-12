@@ -1,7 +1,9 @@
 # `mp` CLI Reference
 
-`sim` and `snap` resolve seed from `--seed`, then the owning project's
-`[sim].default_seed`, then 42. The nearest project boundary owns the setting;
+`sim` resolves seed/date from CLI flags, replay metadata, the owning project's
+`[sim].default_seed`/`default_date`, then 42/2026-01-01. Legacy replay files
+remain valid. `snap` resolves seed from CLI, manifest, then 42.
+The nearest project boundary owns the setting;
 a nearer Cargo-only project stops inheritance. Preview reads `[window].width`
 and `height` as logical window units independently of canvas, snapshot size and
 seed. Without `[window]` it starts at 360x800; omitted members of a present
@@ -40,13 +42,40 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 Compiled-game runners reject repeated value flags with exit `1`, including
 duplicate `--ticks`, `--out` or `--shader` arguments.
 
+### M11.4 input and build options
+
+`mp sim --time <i64>` injects Unix seconds (negative values accepted) and
+conflicts with `--date`. `mp record` captures UI and gameplay raw touches plus
+seed/date; headless replay routes UI touches before gameplay.
+
+`mp doctor PATH` requires `--api-diff` or `--repair-shell`. Shell repair plans
+all changes first, reports changed paths, and preserves the Gradle namespace,
+keystore and icons. `--dry-run` previews changes; modified managed files require
+`--force` before replacement.
+
+`mp scene set|patch --allow-invalid` permits invalid output and reports
+`written_invalid: true` with a stderr warning. `--dry-run` still writes nothing.
+
+`mp build android --abi arm64-v8a|x86_64|all` selects debug ABIs through
+`-PmpAbis`; release and AAB builds require `all`. Manifest, scene and assets
+are validated before Gradle starts. `mp snap` requires `--scene PATH`;
+the path may identify a scene file or project directory.
+
+`mp bisect` stores hashes while scanning and reruns the first divergent tick
+for component differences. Bounded JSON retains tick/hash/count scalars and
+sets `truncated` only when entries were omitted. Hash-only divergence includes
+a note. `mp trace` marks missing entities with `absent: true`.
+
+Rust scaffolds use relative engine dependency paths; `--engine-path` selects
+the checkout and `PlayerHost::new_with_plugin` loads the plugin.
+
 ### Templates
 
 | Template | Contents | Android build |
 |---|---|---|
 | `empty` (default) | Starter scene with a card, a draggable orb and a `player` circle | Data-only: `mp build android` compiles the workspace `mp_player` crate and packages `scenes/`, `assets/` and `mp_host.json` |
 | `2d-arcade` | Same project layout; the starter scene is the `04f1d8d81584f121` baseline | Data-only, as above |
-| `rust` | Standalone Cargo project (`cdylib` + host binary) with the engine as absolute path dependencies, an empty `[workspace]` and a copied 16 KB `.cargo/config.toml` | Compiled: its own directory is the Gradle `mpRepoRoot` and the project package is built |
+| `rust` | Standalone Cargo project (`cdylib` + host binary) with relative engine dependency paths, an empty `[workspace]` and a copied 16 KB `.cargo/config.toml` | Compiled: its own directory is the Gradle `mpRepoRoot` and the project package is built |
 
 `mp_host.json` selects the scene and seed the player runs:
 

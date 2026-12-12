@@ -43,6 +43,12 @@ val mpTargetSdk = ((findProperty("mpTargetSdk") as String?) ?: "36").toInt()
 val mpNdkPlatform = (findProperty("mpNdkPlatform") as String?) ?: mpMinSdk.toString()
 val mpOrientation = (findProperty("mpOrientation") as String?) ?: "portrait"
 val mpRelease = (findProperty("mpRelease") as String?)?.toBoolean()
+val mpAbiSelection = providers.gradleProperty("mpAbis").getOrElse("all")
+require(mpAbiSelection in setOf("all", "arm64-v8a", "x86_64")) { "invalid mpAbis" }
+val mpAbis = if (mpAbiSelection == "all") listOf("arm64-v8a", "x86_64") else listOf(mpAbiSelection)
+val mpLevelplayAdapters = providers.gradleProperty("mpLevelplayAdapters").getOrElse("")
+    .split(',').filter { it.isNotBlank() }.toSet()
+require(mpLevelplayAdapters.all { it == "unityads" }) { "unknown LevelPlay adapter" }
 val mpLocales = providers.gradleProperty("mpLocales").getOrElse("en")
     .split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
@@ -75,13 +81,10 @@ abstract class SyncGameAssetsTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val scenesDir: DirectoryProperty
 
+    @get:org.gradle.api.tasks.Optional
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val texturesDir: DirectoryProperty
-
-    @get:InputDirectory
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val fontsDir: DirectoryProperty
+    abstract val assetsDir: DirectoryProperty
 
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
@@ -98,15 +101,11 @@ abstract class SyncGameAssetsTask : DefaultTask() {
                 include("**/*.json")
                 into("scenes")
             }
-            from(texturesDir) {
-                include("*.atlas.json", "*.atlas.rgba")
-                exclude("*.png", "*.frames.json")
-                into("assets/textures")
-            }
-            from(fontsDir) {
-                include("*.msdf.json", "*.msdf.rgba", "OFL.txt")
-                exclude("*.png", "*.ttf", "*.otf")
-                into("assets/fonts")
+            if (assetsDir.isPresent) {
+                from(assetsDir) {
+                    exclude("**/*.png", "**/*.ttf", "**/*.otf", "**/*.frames.json")
+                    into("assets")
+                }
             }
         }
     }
@@ -117,8 +116,8 @@ val syncGameAssets = tasks.register("syncGameAssets", SyncGameAssetsTask::class.
     description = "Packages canonical Star Sweeper scene and baked assets for Android"
 
     scenesDir.set(mpProjectRoot.resolve("scenes"))
-    texturesDir.set(mpProjectRoot.resolve("assets/textures"))
-    fontsDir.set(mpProjectRoot.resolve("assets/fonts"))
+    val assets = mpProjectRoot.resolve("assets")
+    if (assets.isDirectory) assetsDir.set(assets)
     outputDir.set(layout.buildDirectory.dir("generated/mindpalaceAssets"))
 }
 
@@ -194,6 +193,9 @@ android {
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
+        if ("monetization-levelplay" in mpFeatures) {
+            resValue("string", "levelplay_app_key", levelplayAppKey)
+        }
         applicationId = mpAppId
         minSdk = mpMinSdk
         targetSdk = mpTargetSdk
@@ -303,7 +305,7 @@ android {
             abi {
                 isEnable = true
                 reset()
-                include("arm64-v8a", "x86_64")
+                include(*mpAbis.toTypedArray())
                 isUniversalApk = false
             }
         }
@@ -315,6 +317,7 @@ android {
     }
 
     buildFeatures {
+        resValues = true
         buildConfig = false
         // No Prefab: android-activity compiles vendored GameActivity glue.
         prefab = false
@@ -368,6 +371,9 @@ dependencies {
     if ("monetization-levelplay" in mpFeatures) {
         // Unity LevelPlay on Maven Central (com.unity3d.ads-mediation group).
         implementation("com.unity3d.ads-mediation:mediation-sdk:9.6.0")
+        if ("unityads" in mpLevelplayAdapters) {
+            implementation("com.unity3d.ads-mediation:unityads-adapter:5.17.0")
+        }
     }
     if ("billing-googleplay" in mpFeatures) {
         implementation("com.android.billingclient:billing:9.1.0")
@@ -449,13 +455,15 @@ fun registerCargoNdkBuild(taskName: String, variant: String, defaultRelease: Boo
     val command = mutableListOf(
         "cargo",
         "ndk",
-        "-t", "arm64-v8a",
-        "-t", "x86_64",
+    )
+    mpAbis.forEach { command += listOf("-t", it) }
+    command += listOf(
         "--platform", mpNdkPlatform,
         "-o", jniLibsDir.absolutePath,
         "build",
     )
     if (mpRelease ?: defaultRelease) {
+        doFirst { require(mpAbiSelection == "all") { "release/AAB builds require mpAbis=all" } }
         command += "--release"
     }
     command += listOf("--lib", "-p", mpLibraryName)

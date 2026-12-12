@@ -85,6 +85,7 @@ struct Artifact {
 /// build switch would otherwise add another positional bool.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AndroidBuildOptions {
+    pub abi: crate::build_inputs::Abi,
     /// `--release`.
     pub release: bool,
     /// `--apk`.
@@ -111,6 +112,8 @@ pub fn cmd_build_android(
     let json_output = options.json;
 
     let (root, manifest) = Manifest::find(path)?;
+    options.abi.validate(release)?;
+    crate::build_inputs::validate(&root, &manifest)?;
     let feature_list: Vec<String> = match features {
         Some(list) => Manifest::validate_feature_list(list)?,
         None => manifest
@@ -234,6 +237,11 @@ pub fn cmd_build_android(
         "-PmpOrientation=".to_owned() + &orientation,
         "-PmpRelease=".to_owned() + &release.to_string(),
         "-PmpFeatures=".to_owned() + &feature_list.join(","),
+        format!("-PmpAbis={}", options.abi.as_str()),
+        format!(
+            "-PmpLevelplayAdapters={}",
+            manifest.ads.levelplay.adapters.join(",")
+        ),
     ];
     if allow_debug_signing {
         args.push("-PmpAllowDebugSigning=true".to_owned());

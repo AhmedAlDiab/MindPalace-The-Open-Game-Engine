@@ -7,10 +7,14 @@ use std::path::Path;
 #[serde(default, deny_unknown_fields)]
 pub struct SimSection {
     pub default_seed: u64,
+    pub default_date: Option<String>,
 }
 impl Default for SimSection {
     fn default() -> Self {
-        Self { default_seed: 42 }
+        Self {
+            default_seed: 42,
+            default_date: None,
+        }
     }
 }
 
@@ -65,11 +69,23 @@ mod tests {
     fn defaults_and_explicit_zero_are_preserved() {
         assert_eq!(effective_seed(None, None), 42);
         assert_eq!(
-            effective_seed(None, Some(&SimSection { default_seed: 7 })),
+            effective_seed(
+                None,
+                Some(&SimSection {
+                    default_seed: 7,
+                    ..SimSection::default()
+                })
+            ),
             7
         );
         assert_eq!(
-            effective_seed(Some(0), Some(&SimSection { default_seed: 7 })),
+            effective_seed(
+                Some(0),
+                Some(&SimSection {
+                    default_seed: 7,
+                    ..SimSection::default()
+                })
+            ),
             0
         );
         assert_eq!(initial_window(None), Ok((360, 800)));
@@ -93,7 +109,7 @@ mod tests {
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::write(
             root.join("mindpalace.toml"),
-            "[sim]\ndefault_seed=7\n[window]\nwidth=123\n",
+            "[sim]\ndefault_seed=7\ndefault_date='2024-03-04'\n[window]\nwidth=123\n",
         )
         .unwrap();
         let path = nested.join("a.json");
@@ -101,6 +117,13 @@ mod tests {
         let defaults = LaunchDefaults::load(&path).unwrap();
         assert_eq!(initial_window(defaults.window.as_ref()), Ok((123, 2400)));
         assert_eq!(effective_seed(None, defaults.sim.as_ref()), 7);
+        assert_eq!(
+            defaults
+                .sim
+                .as_ref()
+                .and_then(|sim| sim.default_date.as_deref()),
+            Some("2024-03-04")
+        );
         std::fs::write(nested.join("Cargo.toml"), "[package]\nname='boundary'\n").unwrap();
         let defaults = LaunchDefaults::load(&path).unwrap();
         assert_eq!(effective_seed(None, defaults.sim.as_ref()), 42);
