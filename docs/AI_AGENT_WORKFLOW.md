@@ -8,12 +8,20 @@ structured report, not runtime surprises.
 ## The headless verification loop
 
 ```powershell
-# 1. Scaffold or edit scenes (JSON only)
+# 1. Scaffold or edit scenes (JSON only). For surgical edits prefer the
+#    validated, atomic scene commands (dry-run first; bytes are preserved on
+#    failure, dry-run and no-op). Index the project without scanning it:
 mp new my-game --name "My Game" --template 2d-arcade
-# ... edit my-game/scenes/main.scene.json ...
+mp map my-game --json
+mp scene set my-game/scenes/main.scene.json player.Transform.x 42 --dry-run --json
+mp scene patch my-game/scenes/main.scene.json '[{"op":"test","path":"/name","value":"My Game"}]' --dry-run --json
 
-# 2. Schema + asset validation (exit 1 on any problem, --json for machines)
+# 2. Schema + asset validation (exit 1 on any problem, --json for machines).
+#    `mp check --json` runs the whole gate in order (Rust fmt/clippy/test for
+#    Rust projects, then validate/sim/snap) and preserves the first failure.
 mp validate my-game --json
+mp check my-game --skip-snap --json
+mp test my-game --json
 
 # 3. Deterministic replay with a hash assertion (exit 3 on divergence)
 mp sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json
@@ -48,9 +56,13 @@ Agent reports are summary-first to save context: `mp snap --json` reports a
 warnings) unless `--verbose` is passed, which also lifts the 32 KB stdout cap;
 `mp diff` reports the first diverging fields (`--limit`); and `mp schema digest`
 prints a few hundred bytes of component/field names instead of the whole JSON
-schema. Use `--verbose` to lift the cap on `mp new`, `mp validate`, `mp sim`,
-`mp snap`, `mp diff`, `mp bench`, `mp doctor`, `mp schema digest`, `mp bake atlas`,
-and `mp bake font`. Both bakers accept `--json`; font reports include missing
+schema. `mp map --json` stays under 2 KB by default (exact omission counts;
+`--verbose` lists everything) and `mp test --json` returns structured
+diagnostics instead of raw Cargo output. Use `--verbose` to lift the cap on
+`mp new`, `mp validate`, `mp test`, `mp check`, `mp map`, `mp scene set`,
+`mp scene patch`, `mp sim`, `mp snap`, `mp diff`, `mp bench`, `mp doctor`,
+`mp schema digest`, `mp bake atlas`, and `mp bake font`. Check skill-pack
+drift without GPU/toolchain probing with `mp doctor --api-diff --json`. Both bakers accept `--json`; font reports include missing
 glyphs in the `missing` array.
 When the cap does apply, the envelope says `"payload_truncated": true` with
 `"omitted_bytes"` greater than zero; the empty-truncation case is never emitted.

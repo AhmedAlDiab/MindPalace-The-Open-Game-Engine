@@ -121,6 +121,13 @@ fn camera_hierarchy_time_and_pool_stay_allocation_free_together() {
             app.camera_rig_mut().add_trauma(0.4);
         }
         app.set_time_scale(if tick % 2 == 0 { 0.5 } else { 1. });
+        app.push_touch_event(mp_runtime::TouchEvent {
+            pointer_id: 0,
+            x: 0.,
+            y: 0.,
+            phase: TouchPhase::Down,
+            timestamp_us: tick,
+        });
         if let Some(id) = pool.acquire() {
             pool.release(id);
         }

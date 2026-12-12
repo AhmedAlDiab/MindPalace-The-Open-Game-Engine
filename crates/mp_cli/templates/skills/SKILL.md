@@ -1,5 +1,8 @@
 # MindPalace skill pack — routing table
 
+pack_version: 12
+api_digest: 45950ba1ea69508f
+
 Read exactly one reference per task. All APIs below are verified against
 the engine; nothing here is invented.
 
@@ -11,5 +14,6 @@ the engine; nothing here is invented.
 | Ads, banners, consent, billing, Play Games, cloud saves | `references/play-services.md` |
 | Store metadata, icons, release builds, audit scripts | `references/android-release.md` |
 
-Loop: `mp validate --json` → `mp sim --json` → `mp snap --json` → fix →
+Loop: `mp map --json` → `mp check --json` → `mp sim --json` → `mp snap --json`
+→ fix (surgical `mp scene set|patch --dry-run --json`) →
 `mp build android --release --apk --aab --json`. Never edit `android/`.

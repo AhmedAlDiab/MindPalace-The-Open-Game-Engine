@@ -6,6 +6,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M11.2)
+
+- Agent-loop CLI: `mp check --json` (ordered Rust → validate → sim → snap gate,
+  preserving the first failing exit code and reporting `ui_problems: null`
+  when snap is skipped), `mp test --json` (compact Cargo/libtest summaries,
+  structured diagnostics, literal `--filter`, `--locked` only when a lockfile
+  exists), `mp map --json` (zero-scan <2 KB project index with omission
+  counts), `mp scene set` and `mp scene patch` (validated surgical edits with
+  atomic saves), and read-only `mp doctor --api-diff`.
+- Skill pack v12: fixed-width `pack_version`/`api_digest` header in `SKILL.md`
+  (digest computed from the LF-normalized placeholder template), covering the
+  commands above.
+
+### Fixed (M11.2)
+
+- Frozen ticks buffer live and replay touches (inline 64-slot FIFO, delivered
+  once, in order, before fixed stages; `clear_buffered_touches()` discards
+  them) and unscaled systems see fresh current-tick input.
+  `CameraRig::screen_to_world_unshaken` projects through the clamped camera
+  without shake. Desktop collision overlays no longer need a dirty flag.
+- CLI and standalone runner share the strict typed `mindpalace.toml` schema.
+- Gradle native builds are isolated per variant (`cargoNdkBuildDebug` /
+  `cargoNdkBuildRelease`, generated JNI dirs, legacy `src/main/jniLibs`
+  excluded, Cargo always invoked); the CLI 16 KB gate and `verify-16kb.ps1`
+  inspect the generated variant output and verify the packaged library
+  equals its stripped form.
+- `snap` seed resolution is flag → manifest `default_seed` → **42** (never 1).
+- Documented `RenderPipeline::draw`, `FrameContext`,
+  `CameraView::rotation_rad`, `PreviewOptions::initial_window_size` and
+  `BuildError` in the v12 Rust reference.
+
+### Verified locally (2026-12-12, M11.2)
+
+- Locked workspace: **618 passed, 0 failed** (470 unit tests in 23 binaries,
+  148 integration tests in 33 binaries, 15 empty doc-test blocks). Format and
+  locked all-target clippy passed. Serial release CLI JSON contract: **25/25**.
+  All **8/8** release allocation binaries pass (10 tests).
+- Locked tick-600/seed-42 hashes hold: Star Sweeper replay `ed1947465865795a`,
+  no-input snap `f55156021c8928ca`, fresh `2d-arcade` `04f1d8d81584f121`;
+  the M4 hybrid snapshot smoke renders non-blank. Schema digest unchanged:
+  **1,701 B**, SHA-256 `60a5833a01ebb74a2e169083c822de0a0ac0e1d5e6eebd7612379093f9f3cc12`.
+  Skill pack v12: references **16,490 B** on disk (**16,827 B** CRLF-normalized),
+  whole pack **18,303 B** on disk (**18,681 B** CRLF).
+- Workflow fixtures (output bytes, not tokens): composite verification
+  990 B/3 calls → 615 B/1 call; raw Cargo JSON diagnostics 203,921 B →
+  `mp test` 298 B (1 call each); onboarding validate+digest+scene read
+  8,680 B/3 calls → `mp map` 1,804 B/1 call; surgical edit 2 calls → 1 call
+  (324 B vs 291 B read on a minimal scene); upgrade delta doctor+SKILL read
+  1,558 B/2 calls → `mp doctor --api-diff` 2,030 B/1 call with no GPU probe.
+- Android arm64/API 27 `cargo ndk` checks pass for `m2_arcade` and `mp_player`
+  in base and all four feature configurations (10/10), with zero host crates
+  (`fdsm`, `image`, `cpal`, `schemars`, `winit`, `clap`, `png`, `notify`,
+  `mp_tools`) in the Android trees and no `mp_render_3d` in the base game.
+- Fresh base arm64 release APK: **4,513,410 B** — identical size and packaged
+  native SHA-256 to the post-Commit-1 baseline (Commits 2–5 add 0 B); all
+  four ELF `LOAD` alignments are `0x4000`, and `zipalign -c -P 16 4`, the
+  decimal size gate and the no-SDK gate pass. On a clean temporary x86_64
+  AVD (created for this run and deleted after), the x86_64 APK passes launch,
+  gameplay visibility, swipe, encrypted-storage and Back checks, with the
+  JNI bridge installed and no JNI errors; the haptic log line was not
+  observed on the emulator (that host path is unchanged since M11.1). The
+  attached physical phone keeps its existing install (signature mismatch).
+
 ### Added (M11.1)
 
 - Runtime-only `CameraRig` with follow smoothing, deadzone, bounds, zoom,

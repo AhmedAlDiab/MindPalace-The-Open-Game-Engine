@@ -33,6 +33,14 @@ fn run(args: &[&str]) -> Output {
         .expect("mp binary runs")
 }
 
+fn run_in(dir: &Path, args: &[&str]) -> Output {
+    Command::new(mp())
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("mp binary runs")
+}
+
 /// Parse stdout as one JSON object; fails on any preamble/noise lines.
 fn stdout_json(output: &Output) -> serde_json::Value {
     let text = String::from_utf8(output.stdout.clone()).expect("stdout is utf8");
@@ -161,6 +169,329 @@ fn validate_json_failure_is_single_object_with_exit_1() {
     let value = stdout_json(&output);
     assert_eq!(value["ok"], false);
     assert!(value["errors"].is_array());
+}
+
+#[test]
+fn check_json_is_compact_and_skip_snap_reports_null_ui_problems() {
+    let dir = fixture_dir("check-ok");
+    let scene = dir.join("main.scene.json");
+    write(&scene, MINIMAL_SCENE);
+    let output = run(&[
+        "check",
+        "--json",
+        "--skip-snap",
+        "--ticks",
+        "2",
+        scene.to_str().unwrap(),
+    ]);
+    let value = stdout_json(&output);
+    assert_eq!(output.status.code(), Some(0), "{value}");
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["ui_problems"], serde_json::Value::Null);
+    assert_eq!(value["stages"][0]["name"], "validate");
+    assert_eq!(value["stages"][1]["name"], "sim");
+    assert_eq!(value["stages"][2]["skipped"], true);
+    assert!(output.stdout.len() < 1_024, "{} bytes", output.stdout.len());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn check_expect_state_uses_json_equality_and_preserves_divergence_exit() {
+    let dir = fixture_dir("check-state");
+    let scene = dir.join("main.scene.json");
+    let state = dir.join("state.json");
+    write(&scene, MINIMAL_SCENE);
+    let simulation = run(&[
+        "sim",
+        "--json",
+        "--ticks",
+        "2",
+        "--dump-state",
+        state.to_str().unwrap(),
+        scene.to_str().unwrap(),
+    ]);
+    assert_eq!(simulation.status.code(), Some(0));
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
+    write(&state, &serde_json::to_string_pretty(&parsed).unwrap());
+
+    let same_state = run(&[
+        "check",
+        "--json",
+        "--skip-snap",
+        "--ticks",
+        "2",
+        "--expect-state",
+        state.to_str().unwrap(),
+        scene.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        same_state.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&same_state.stdout)
+    );
+
+    let different = run(&[
+        "check",
+        "--json",
+        "--skip-snap",
+        "--ticks",
+        "2",
+        "--expect",
+        "0000000000000000",
+        scene.to_str().unwrap(),
+    ]);
+    assert_eq!(different.status.code(), Some(3));
+    assert_eq!(stdout_json(&different)["ok"], false);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn map_json_is_compact_sorted_and_normalized() {
+    let dir = fixture_dir("map-ok");
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    write(
+        &dir.join("mindpalace.toml"),
+        "[project]\nname = \"Map Game\"\nmain_scene = \"scenes/main.scene.json\"\n\n[game]\nid = \"com.example.map\"\nversion = \"0.1.0\"\norientation = \"portrait\"\n",
+    );
+    write(
+        &dir.join("scenes/main.scene.json"),
+        r#"{
+          "version": 1,
+          "name": "Map Game",
+          "canvas": { "width": 1080, "height": 2400 },
+          "root_entities": [
+            { "id": 9, "name": "zeta", "components": { "Transform": { "x": 1, "y": 2 }, "SpriteRenderer": { "atlas": "../assets/tex.atlas.json", "frame": "hero" } } },
+            { "id": 2, "name": "alpha", "components": { "Transform": { "x": 3, "y": 4 }, "TextMsdf": { "font": "../assets/font.msdf.json", "text": "Hi" } } },
+            { "id": 5, "components": { "Camera2D": { "x": 540, "y": 1200 } } },
+            { "id": 7, "name": "fourth", "components": { "Transform": {} } },
+            { "id": 8, "name": "fifth", "components": { "Transform": {} } }
+          ],
+          "ui": { "root": { "type": "stack", "children": [
+            { "type": "button", "label": "Play" },
+            { "type": "text", "text": "Score" },
+            { "type": "image", "sprite": "hero", "atlas": "../assets/tex.atlas.json" }
+          ] } }
+        }"#,
+    );
+    let output = run(&["map", "--json", dir.to_str().unwrap()]);
+    let value = stdout_json(&output);
+    assert_eq!(output.status.code(), Some(0), "{value}");
+    assert!(output.stdout.len() < 2_048, "{} bytes", output.stdout.len());
+    assert_eq!(value["scene"], "scenes/main.scene.json");
+    assert_eq!(value["project"], "Map Game");
+    assert_eq!(value["counts"]["entities"], 5);
+    assert_eq!(value["omitted"]["entities"], 1);
+    assert_eq!(value["entities"][0]["id"], 2);
+    assert_eq!(value["entities"][0]["name"], "alpha");
+    assert_eq!(value["ui"]["kinds"]["button"], 1);
+    assert_eq!(value["ui"]["kinds"]["text"], 1);
+    assert_eq!(value["ui"]["kinds"]["image"], 1);
+    assert_eq!(value["assets"]["atlases"][0], "assets/tex.atlas.json");
+    assert_eq!(value["assets"]["fonts"][0], "assets/font.msdf.json");
+    assert!(
+        value["assets"]["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|frame| frame == "assets/tex.atlas.json#hero")
+    );
+    assert_eq!(value["rust"]["packages"], serde_json::json!([]));
+
+    let verbose = run(&["map", "--json", "--verbose", dir.to_str().unwrap()]);
+    let verbose_value = stdout_json(&verbose);
+    assert_eq!(verbose.status.code(), Some(0));
+    assert_eq!(verbose_value["entities"].as_array().unwrap().len(), 5);
+    assert_eq!(verbose_value["omitted"]["entities"], 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
+    let dir = fixture_dir("api-diff");
+    let created = run(&["new", dir.to_str().unwrap(), "--json"]);
+    assert_eq!(
+        created.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+
+    let current = run_in(&dir, &["doctor", "--api-diff", "--json"]);
+    let current_value = stdout_json(&current);
+    assert_eq!(current.status.code(), Some(0), "{current_value}");
+    assert_eq!(current_value["ok"], true);
+    assert_eq!(current_value["mode"], "api-diff");
+    assert_eq!(current_value["project"]["status"], "current");
+    assert_eq!(current_value["project"]["present"], 6);
+    assert_eq!(current_value["skill_pack_version"], 12);
+
+    let reference = dir.join(".agents/skills/mindpalace/references/rust-api.md");
+    let mut text = std::fs::read_to_string(&reference).unwrap();
+    text.push_str("\ndrift\n");
+    write(&reference, &text);
+    let drifted = run_in(&dir, &["doctor", "--api-diff", "--json"]);
+    let drift_value = stdout_json(&drifted);
+    assert_eq!(drifted.status.code(), Some(4));
+    assert_eq!(drift_value["ok"], false);
+    assert_eq!(drift_value["drift"], true);
+    assert_eq!(drift_value["project"]["status"], "different");
+
+    let conflict = run(&[
+        "doctor",
+        "--api-diff",
+        "--record-engine-path",
+        dir.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(conflict.status.code(), Some(1));
+    assert_eq!(stdout_json(&conflict)["ok"], false);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn scene_set_and_patch_validate_and_preserve_bytes_on_failure() {
+    let dir = fixture_dir("scene-edit");
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    write(
+        &dir.join("mindpalace.toml"),
+        "[project]\nname = \"Edit Game\"\nmain_scene = \"scenes/main.scene.json\"\n\n[game]\nid = \"com.example.edit\"\nversion = \"0.1.0\"\norientation = \"portrait\"\n",
+    );
+    let scene = dir.join("scenes/main.scene.json");
+    write(
+        &scene,
+        "{\n  \"version\": 1,\n  \"name\": \"edit-test\",\n  \"canvas\": { \"width\": 1080, \"height\": 2400 },\n  \"root_entities\": [\n    { \"id\": 7, \"name\": \"player\", \"components\": { \"Transform\": { \"x\": 10, \"y\": 20 } } }\n  ]\n}\n",
+    );
+    let scene_arg = scene.to_str().unwrap();
+    let original = std::fs::read(&scene).unwrap();
+
+    let dry = run(&[
+        "scene",
+        "set",
+        scene_arg,
+        "player.Transform.x",
+        "42",
+        "--dry-run",
+        "--json",
+    ]);
+    let dry_value = stdout_json(&dry);
+    assert_eq!(dry.status.code(), Some(0), "{dry_value}");
+    assert_eq!(dry_value["status"], "dry-run");
+    assert_eq!(dry_value["would_change"], true);
+    assert_eq!(
+        std::fs::read(&scene).unwrap(),
+        original,
+        "dry-run must not write"
+    );
+
+    let set = run(&[
+        "scene",
+        "set",
+        scene_arg,
+        "player.Transform.x",
+        "42",
+        "--json",
+    ]);
+    assert_eq!(set.status.code(), Some(0), "{}", stdout_json(&set));
+    let updated = std::fs::read(&scene).unwrap();
+    assert_ne!(updated, original);
+    let noop = run(&["scene", "set", scene_arg, "#7.Transform.x", "42", "--json"]);
+    assert_eq!(stdout_json(&noop)["status"], "unchanged");
+    assert_eq!(
+        std::fs::read(&scene).unwrap(),
+        updated,
+        "no-op must preserve bytes"
+    );
+
+    let background = run(&[
+        "scene",
+        "set",
+        scene_arg,
+        "@scene background",
+        "[0,0,0,1]",
+        "--json",
+    ]);
+    let bg_value = stdout_json(&background);
+    assert_eq!(background.status.code(), Some(0), "{bg_value}");
+    assert_eq!(bg_value["pointer"], "/canvas/background");
+    let before_failures = std::fs::read(&scene).unwrap();
+
+    for args in [
+        vec![
+            "scene",
+            "set",
+            scene_arg,
+            "missing.Transform.x",
+            "1",
+            "--json",
+        ],
+        vec![
+            "scene",
+            "set",
+            scene_arg,
+            "canvas.width",
+            "\"wide\"",
+            "--json",
+        ],
+        vec![
+            "scene",
+            "set",
+            scene_arg,
+            "player.components.SpriteRenderer",
+            "{\"atlas\":\"../assets/missing.atlas.json\",\"frame\":\"x\"}",
+            "--json",
+        ],
+    ] {
+        let failed = run(&args);
+        assert_eq!(
+            failed.status.code(),
+            Some(1),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&failed.stdout)
+        );
+        assert_eq!(stdout_json(&failed)["ok"], false);
+        assert_eq!(
+            std::fs::read(&scene).unwrap(),
+            before_failures,
+            "failures must preserve bytes: {args:?}"
+        );
+    }
+
+    let patch = run(&[
+        "scene",
+        "patch",
+        scene_arg,
+        "[{\"op\":\"test\",\"path\":\"/root_entities/0/components/Transform/x\",\"value\":42},{\"op\":\"replace\",\"path\":\"/name\",\"value\":\"patched\"}]",
+        "--json",
+    ]);
+    assert_eq!(patch.status.code(), Some(0), "{}", stdout_json(&patch));
+    let patched = std::fs::read(&scene).unwrap();
+    let failed_patch = run(&[
+        "scene",
+        "patch",
+        scene_arg,
+        "[{\"op\":\"replace\",\"path\":\"/name\",\"value\":\"nope\"},{\"op\":\"test\",\"path\":\"/name\",\"value\":\"wrong\"}]",
+        "--json",
+    ]);
+    assert_eq!(failed_patch.status.code(), Some(1));
+    assert_eq!(
+        std::fs::read(&scene).unwrap(),
+        patched,
+        "failed patch must roll back"
+    );
+
+    let dry_patch = run(&[
+        "scene",
+        "patch",
+        scene_arg,
+        "[{\"op\":\"replace\",\"path\":\"/name\",\"value\":\"dry\"}]",
+        "--dry-run",
+        "--json",
+    ]);
+    assert_eq!(stdout_json(&dry_patch)["status"], "dry-run");
+    assert_eq!(std::fs::read(&scene).unwrap(), patched);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

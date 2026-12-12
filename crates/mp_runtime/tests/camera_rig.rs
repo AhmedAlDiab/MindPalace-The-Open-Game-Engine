@@ -45,6 +45,26 @@ fn shake_replays_without_gameplay_rng_and_projection_roundtrips() {
 }
 
 #[test]
+fn unshaken_projection_stays_stable_during_active_trauma() {
+    let mut app = GameApp::from_scene(scene(), 42).unwrap();
+    let screen = [13., 221.];
+    let before = app
+        .camera_rig()
+        .screen_to_world_unshaken(screen, [128., 256.]);
+    app.camera_rig_mut().add_trauma(1.);
+    app.step();
+    let after = app
+        .camera_rig()
+        .screen_to_world_unshaken(screen, [128., 256.]);
+    assert_eq!(before, after);
+    assert_ne!(
+        app.camera_rig().screen_to_world(screen, [128., 256.]),
+        after,
+        "the shaken projection should remain distinct while trauma is active"
+    );
+}
+
+#[test]
 fn bounds_contain_rotated_shaken_corners_and_small_world_centers() {
     let mut app = GameApp::from_scene(scene(), 42).unwrap();
     app.camera_rig_mut().set_bounds(Some(CameraBounds {

@@ -43,12 +43,6 @@ val mpTargetSdk = ((findProperty("mpTargetSdk") as String?) ?: "36").toInt()
 val mpNdkPlatform = (findProperty("mpNdkPlatform") as String?) ?: mpMinSdk.toString()
 val mpOrientation = (findProperty("mpOrientation") as String?) ?: "portrait"
 val mpRelease = (findProperty("mpRelease") as String?)?.toBoolean()
-val requestedVariants = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }
-if (mpRelease == null && requestedVariants.any { it.contains("Debug", ignoreCase = true) }
-    && requestedVariants.any { it.contains("Release", ignoreCase = true) }) {
-    throw GradleException("Mixed Debug/Release tasks require -PmpRelease=true|false; invoke one variant at a time otherwise.")
-}
-val nativeRelease = mpRelease ?: gradle.startParameter.taskNames.none { it.contains("Debug", ignoreCase = true) }
 val mpLocales = providers.gradleProperty("mpLocales").getOrElse("en")
     .split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
@@ -344,6 +338,14 @@ android {
         localeFilters += mpLocales
     }
 
+    sourceSets {
+        // Do not let an ignored, stale legacy src/main/jniLibs tree satisfy an
+        // APK build or the release alignment gate.
+        getByName("main").jniLibs.setSrcDirs(emptyList<File>())
+        getByName("debug").jniLibs.srcDir(layout.buildDirectory.dir("generated/mpJniLibs/debug").get().asFile)
+        getByName("release").jniLibs.srcDir(layout.buildDirectory.dir("generated/mpJniLibs/release").get().asFile)
+    }
+
     lint {
         abortOnError = false
     }
@@ -418,9 +420,10 @@ androidComponents {
 // path. 16 KB linker flags live in the workspace .cargo/config.toml.
 // ---------------------------------------------------------------------------
 
-val cargoNdkBuild by tasks.registering(Exec::class) {
+fun registerCargoNdkBuild(taskName: String, variant: String, defaultRelease: Boolean) =
+    tasks.register(taskName, Exec::class.java) {
     group = "rust"
-    description = "Builds lib$mpLibraryName.so for arm64-v8a and x86_64 via cargo-ndk"
+    description = "Builds lib$mpLibraryName.so for $variant via cargo-ndk"
 
     workingDir = mpRepoRoot
 
@@ -437,16 +440,22 @@ val cargoNdkBuild by tasks.registering(Exec::class) {
         environment("ANDROID_NDK_HOME", ndkHome)
     }
 
+    val jniLibsDir = layout.buildDirectory.dir("generated/mpJniLibs/$variant").get().asFile
+    outputs.dir(jniLibsDir)
+    // Gradle cannot model Cargo's selected features/profile and Rust source
+    // graph as task inputs. Always invoke Cargo so changes never certify a
+    // cached native output; Cargo itself still reuses its incremental cache.
+    outputs.upToDateWhen { false }
     val command = mutableListOf(
         "cargo",
         "ndk",
         "-t", "arm64-v8a",
         "-t", "x86_64",
         "--platform", mpNdkPlatform,
-        "-o", rootProject.projectDir.resolve("app/src/main/jniLibs").absolutePath,
+        "-o", jniLibsDir.absolutePath,
         "build",
     )
-    if (nativeRelease) {
+    if (mpRelease ?: defaultRelease) {
         command += "--release"
     }
     command += listOf("--lib", "-p", mpLibraryName)
@@ -457,11 +466,16 @@ val cargoNdkBuild by tasks.registering(Exec::class) {
     // build leaves the previous profile's library in place, so a debug build
     // followed by a release build would package (and 16 KB-check) the debug
     // library. Clear the output directory so every variant writes its own.
-    val jniLibsDir = rootProject.projectDir.resolve("app/src/main/jniLibs")
     doFirst { delete(jniLibsDir) }
     commandLine(command)
 }
 
-tasks.named("preBuild") {
-    dependsOn(cargoNdkBuild, syncGameAssets, generateFeatureRegistry)
+val cargoNdkBuildDebug = registerCargoNdkBuild("cargoNdkBuildDebug", "debug", false)
+val cargoNdkBuildRelease = registerCargoNdkBuild("cargoNdkBuildRelease", "release", true)
+
+tasks.matching { it.name == "preDebugBuild" }.configureEach {
+    dependsOn(cargoNdkBuildDebug, syncGameAssets, generateFeatureRegistry)
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(cargoNdkBuildRelease, syncGameAssets, generateFeatureRegistry)
 }

@@ -14,12 +14,15 @@ pub mod atlas_dir;
 pub mod atlas_pack;
 pub mod bake;
 pub mod launch_defaults;
+pub mod manifest;
+pub mod scene_patch;
 
 pub use assets::validate_scene_assets;
 pub use atlas_dir::bake_atlas_directory;
 pub use bake::{
     AtlasBakeOptions, BakeReport, FontBakeOptions, ascii_charset, bake_atlas, bake_font,
 };
+pub use scene_patch::{apply_patch, set_value, values_equal};
 
 /// Encode tightly packed RGBA8 pixels as a PNG.
 pub fn write_png(

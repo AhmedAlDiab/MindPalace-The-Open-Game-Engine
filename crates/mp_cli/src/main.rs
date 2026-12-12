@@ -16,24 +16,30 @@
 //! | 4 | toolchain, GPU or render failure |
 
 mod agent_pack;
+mod api_diff;
 mod build;
 mod build_log;
 mod cargo;
 mod cargo_manifest;
+mod check_command;
 mod diff;
 mod elf_align;
 mod engine_path;
 mod icons;
 mod manifest;
+mod map_command;
 mod new_project;
 mod project;
 mod runner;
+mod rust_tools;
 mod scaffold;
 #[cfg(test)]
 mod scaffold_baseline;
+mod scene_command;
 mod schema_digest;
 mod signing;
 mod templates;
+mod test_command;
 mod validate_hints;
 
 use std::collections::BTreeMap;
@@ -103,6 +109,54 @@ enum Command {
         #[arg(long)]
         json: bool,
         /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Run compact Cargo tests and optional Clippy diagnostics.
+    Test {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        clippy: bool,
+        #[arg(long)]
+        filter: Option<String>,
+        #[arg(long)]
+        release: bool,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Run Rust, scene, simulation and snapshot checks as one gate.
+    Check {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        #[arg(long, default_value_t = 600)]
+        ticks: u64,
+        #[arg(long)]
+        seed: Option<u64>,
+        #[arg(long)]
+        input: Option<PathBuf>,
+        #[arg(long)]
+        expect: Option<String>,
+        #[arg(long = "expect-state")]
+        expect_state: Option<PathBuf>,
+        #[arg(long = "skip-snap")]
+        skip_snap: bool,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Print a compact deterministic index of a project (zero-scan).
+    Map {
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap and list every entry.
         #[arg(long)]
         verbose: bool,
         /// Project directory or scene file.
@@ -221,6 +275,11 @@ enum Command {
         #[arg(long)]
         verbose: bool,
     },
+    /// Surgically edit a scene file with full validation.
+    Scene {
+        #[command(subcommand)]
+        command: SceneCommand,
+    },
     /// Inspect the scene schema without opening the full JSON Schema file.
     Schema {
         #[command(subcommand)]
@@ -238,6 +297,10 @@ enum Command {
         /// (%LOCALAPPDATA%\MindPalace\engine-root.txt).
         #[arg(long = "record-engine-path")]
         record_engine_path: Option<PathBuf>,
+        /// Read-only skill-pack drift report: compare the project-local pack
+        /// and the engine checkout templates against this binary's pack.
+        #[arg(long = "api-diff", conflicts_with = "record_engine_path")]
+        api_diff: bool,
     },
     /// Bake host assets into raw formats the Android runtime can load.
     Bake {
@@ -248,6 +311,51 @@ enum Command {
     Build {
         #[command(subcommand)]
         command: BuildCommand,
+    },
+}
+
+/// Surgical scene-edit subcommands.
+#[derive(Subcommand)]
+enum SceneCommand {
+    /// Set one target to a complete JSON value.
+    ///
+    /// Targets: `@scene[.field...]` (`"@scene background"` also aliases
+    /// `canvas.background`), `<name|id|#id>[.field...]`, bare scene fields
+    /// such as `canvas.width`, or a JSON pointer.
+    Set {
+        /// Project directory or scene file.
+        path: PathBuf,
+        /// Target name, effective id, `#id`, `@scene` field or pointer.
+        target: String,
+        /// Complete JSON replacement value.
+        #[arg(allow_hyphen_values = true)]
+        value: String,
+        /// Validate and report without writing.
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Apply an RFC 6902 patch (`add`/`remove`/`replace`/`test`).
+    Patch {
+        /// Project directory or scene file.
+        path: PathBuf,
+        /// JSON array of patch operations.
+        #[arg(allow_hyphen_values = true)]
+        patch: String,
+        /// Validate and report without writing.
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
     },
 }
 
@@ -519,6 +627,40 @@ fn main() -> ExitCode {
             verbose,
             path,
         } => cmd_validate(&path, json, verbose),
+        Command::Test {
+            path,
+            clippy,
+            filter,
+            release,
+            json,
+            verbose,
+        } => test_command::run(&path, clippy, filter.as_deref(), release, json, verbose),
+        Command::Check {
+            path,
+            ticks,
+            seed,
+            input,
+            expect,
+            expect_state,
+            skip_snap,
+            json,
+            verbose,
+        } => check_command::run(check_command::Options {
+            path,
+            ticks,
+            seed,
+            input,
+            expect,
+            expect_state,
+            skip_snap,
+            json,
+            verbose,
+        }),
+        Command::Map {
+            json,
+            verbose,
+            path,
+        } => map_command::run(&path, json, verbose),
         Command::Sim {
             ticks,
             seed,
@@ -563,6 +705,23 @@ fn main() -> ExitCode {
             json,
             verbose,
         } => diff::cmd_diff(&a, &b, json, limit, verbose),
+        Command::Scene { command } => match command {
+            SceneCommand::Set {
+                path,
+                target,
+                value,
+                dry_run,
+                json,
+                verbose,
+            } => scene_command::run_set(&path, &target, &value, dry_run, json, verbose),
+            SceneCommand::Patch {
+                path,
+                patch,
+                dry_run,
+                json,
+                verbose,
+            } => scene_command::run_patch(&path, &patch, dry_run, json, verbose),
+        },
         Command::Schema { command } => match command {
             SchemaCommand::Digest { json, verbose } => cmd_schema_digest(json, verbose),
         },
@@ -582,10 +741,12 @@ fn main() -> ExitCode {
             json,
             verbose,
             record_engine_path,
+            api_diff,
         } => cmd_doctor(
             json,
             verbose,
             record_engine_path.as_deref(),
+            api_diff,
             cli.engine_path.as_deref(),
         ),
         Command::Bake { command } => cmd_bake(command),
@@ -1410,8 +1571,12 @@ fn cmd_doctor(
     json_output: bool,
     verbose: bool,
     record_engine_path: Option<&Path>,
+    api_diff: bool,
     engine_flag: Option<&Path>,
 ) -> Result<u8, CliError> {
+    if api_diff {
+        return api_diff::run(json_output, verbose, engine_flag);
+    }
     if let Some(dir) = record_engine_path {
         match crate::engine_path::record_engine_root(dir) {
             Ok(file) => {

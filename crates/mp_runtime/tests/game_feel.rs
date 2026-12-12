@@ -1,4 +1,5 @@
 use mp_runtime::prelude::*;
+use mp_runtime::{InputEvent, InputScript};
 
 fn app() -> GameApp {
     let scene = serde_json::from_str(r#"{"name":"time","canvas":{"width":128,"height":128},"root_entities":[{"id":1,"components":{"Transform":{}}}],"particle_emitters":[{"entity":1,"burst":1,"rate":0,"speed":[0,0],"gravity":[0,0],"lifetime":10,"start_size":2,"end_size":2}],"transitions":[{"kind":"fade","out_seconds":0.01,"in_seconds":0.01}]}"#).unwrap();
@@ -88,4 +89,94 @@ fn scale_zero_four_and_invalid_values_are_bounded() {
     app.step();
     assert_eq!(app.time_control().time_scale(), 4.);
     assert_eq!(app.world_transform(StableId(1)).unwrap().x, 8.);
+}
+
+fn touch(pointer_id: u32) -> TouchEvent {
+    TouchEvent {
+        pointer_id,
+        x: 2.,
+        y: 3.,
+        phase: TouchPhase::Down,
+        timestamp_us: 0,
+    }
+}
+fn count_fixed_touches(app: &mut GameApp) {
+    let count = app.touch_events().len() as f32;
+    app.world_mut()
+        .get::<&mut Transform>(StableId(1))
+        .unwrap()
+        .x += count;
+}
+fn count_unscaled_touches(app: &mut GameApp) {
+    let count = app.touch_events().len() as f32;
+    app.world_mut()
+        .get::<&mut Transform>(StableId(1))
+        .unwrap()
+        .y += count;
+}
+
+#[test]
+fn hitstop_delivers_live_and_replay_touches_once_to_fixed_and_unscaled_systems() {
+    let mut app = app();
+    app.add_fixed_system(FixedStage::Update, count_fixed_touches);
+    app.add_unscaled_system(count_unscaled_touches);
+    app.hitstop(1);
+    app.push_touch_event(touch(1));
+    app.step();
+    app.step();
+    assert_eq!(app.world_transform(StableId(1)).unwrap().x, 1.);
+    assert_eq!(app.world_transform(StableId(1)).unwrap().y, 1.);
+    app.set_input_script(InputScript {
+        events: vec![InputEvent {
+            tick: 3,
+            target: None,
+            x: 2.,
+            y: 3.,
+            phase: TouchPhase::Down,
+            pointer_id: 2,
+            timestamp_us: None,
+        }],
+    });
+    app.hitstop(2);
+    app.run_ticks(3);
+    assert_eq!(app.world_transform(StableId(1)).unwrap().x, 2.);
+    assert_eq!(app.world_transform(StableId(1)).unwrap().y, 2.);
+}
+
+#[test]
+fn pause_buffers_touches_and_allows_explicit_discard() {
+    for discard in [false, true] {
+        let mut app = app();
+        app.add_fixed_system(FixedStage::Update, count_fixed_touches);
+        app.set_time_scale(0.);
+        app.push_touch_event(touch(1));
+        app.run_ticks(3);
+        if discard {
+            app.clear_buffered_touches();
+        }
+        app.set_time_scale(1.);
+        app.run_ticks(2);
+        assert_eq!(
+            app.world_transform(StableId(1)).unwrap().x,
+            if discard { 0. } else { 1. }
+        );
+    }
+}
+
+#[test]
+fn deferred_fifo_precedes_current_input_and_has_bounded_overflow() {
+    fn check_fifo(app: &mut GameApp) {
+        let ids: Vec<_> = app.touch_events().iter().map(|e| e.pointer_id).collect();
+        assert_eq!(ids, (0..64).chain([100]).collect::<Vec<_>>());
+    }
+    let mut app = app();
+    app.add_fixed_system(FixedStage::PreUpdate, check_fifo);
+    app.set_time_scale(0.);
+    for id in 0..70 {
+        app.push_touch_event(touch(id));
+        app.step();
+    }
+    app.push_touch_event(touch(100));
+    app.set_time_scale(1.);
+    app.step();
 }
