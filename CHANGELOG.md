@@ -6,6 +6,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M11.4.1)
+
+- Vendored the v12 pack fixture so shallow CI clones need no Git history.
+- Added consumable storage replies and overflow counts, Pause flushing, single
+  payload decoding and per-tick storage service in headless replay commands.
+- Closed the Tap/LongPress dead band and removed duplicate LongPress pointer ID;
+  surfaced gesture drops in snap diagnostics and routed Back to modals first.
+- Separated scene/UI and texture revisions, fixed empty texture slot selection,
+  warned on preview slot replacement and excluded effects from frozen overlays.
+- Unified UI replay with scene-change rebuilds and recorded safe-area insets;
+  removed repeated replay reads, preserved trace tails and named invalid-edit paths.
+- Fingerprinted generated Android shell files for safe upgrades and user-edit
+  protection; validate every scene before Gradle. Published skill pack v16.
+
+### Changed
+
+- Pause discards gameplay touches; hitstop retains buffered input.
+- Particle slot reuse keeps its cursor across expiry, preserving emission history.
+- `emit_in_aabb` samples uniformly throughout the bounds.
+- `ShapeSdf.z_layer` controls render depth and defaults to zero.
+- Android drops letterbox Down touches outside the canvas and clamps active
+  Move/Up/Cancel touches to canvas bounds.
+- Locked raw schema digest output at 1,712 bytes, below the 2,048-byte ceiling,
+  SHA-256 `e43863bbe575ae330c1a1f2b41160b0354af31f35f67d6ac13ee554d154ed2c1`.
+
 ### Added and fixed (M11.4)
 
 - Gesture LongPress, flick Swipe classification, pinch cancellation latch,

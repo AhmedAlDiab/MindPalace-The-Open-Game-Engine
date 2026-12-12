@@ -77,20 +77,11 @@ impl SwipeDir8 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GestureKind {
     Tap,
-    LongPress {
-        pos: [f32; 2],
-        pointer_id: u32,
-        held_ticks: u64,
-    },
-    Swipe {
-        dir4: SwipeDir4,
-        dir8: SwipeDir8,
-    },
+    LongPress { pos: [f32; 2], held_ticks: u64 },
+    Swipe { dir4: SwipeDir4, dir8: SwipeDir8 },
     DragStart,
     DragMove,
-    DragEnd {
-        cancelled: bool,
-    },
+    DragEnd { cancelled: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -346,7 +337,7 @@ impl GestureRecognizer {
                     end: [touch.x, touch.y],
                 });
             } else if !track.long_press_emitted
-                && tick.saturating_sub(track.down_tick) <= self.config.tap_max_ticks
+                && !track.long_press_cancelled
                 && distance_sq <= self.config.tap_max_distance * self.config.tap_max_distance
             {
                 self.emit(GestureEvent {
@@ -379,7 +370,6 @@ impl GestureRecognizer {
                 pointer_id: track.id,
                 kind: GestureKind::LongPress {
                     pos: track.last,
-                    pointer_id: track.id,
                     held_ticks,
                 },
                 start: track.start,
@@ -499,7 +489,6 @@ mod tests {
             recognizer.events()[0].kind,
             GestureKind::LongPress {
                 pos: [4., 5.],
-                pointer_id: 7,
                 held_ticks: 3,
             }
         );
@@ -507,6 +496,17 @@ mod tests {
         assert!(recognizer.events().is_empty());
         recognizer.process(6, &[event(7, TouchPhase::Up, 4., 5.)]);
         assert!(recognizer.events().is_empty());
+    }
+
+    #[test]
+    fn release_after_tap_window_before_long_press_is_still_a_tap() {
+        for held in [GestureConfig::default().tap_max_ticks + 1, 24, 29] {
+            let mut recognizer = GestureRecognizer::new(GestureConfig::default());
+            recognizer.process(0, &[event(7, TouchPhase::Down, 4., 5.)]);
+            recognizer.process(held, &[event(7, TouchPhase::Up, 4., 5.)]);
+            assert_eq!(recognizer.events().len(), 1, "held {held}");
+            assert_eq!(recognizer.events()[0].kind, GestureKind::Tap);
+        }
     }
 
     #[test]

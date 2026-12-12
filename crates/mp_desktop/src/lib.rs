@@ -139,6 +139,7 @@ pub fn run(options: PreviewOptions) -> Result<(), DesktopError> {
             events: events.to_vec(),
             seed: Some(app.options.seed),
             date: app.options.date.map(mp_runtime::calendar::format_utc_date),
+            insets: app.state.as_ref().map(|state| state.app.safe_area()),
         };
         let text = script
             .to_json_pretty()
@@ -489,8 +490,11 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                         // Back semantics: dismiss the top modal first.
                         let dismissed = match self.state.as_mut() {
                             Some(state) => {
-                                state.app.push_back_press();
-                                state.ui_preview.back(&mut state.app)
+                                let consumed = state.ui_preview.back(&mut state.app);
+                                if !consumed {
+                                    state.app.push_back_press();
+                                }
+                                consumed
                             }
                             None => false,
                         };
@@ -609,6 +613,7 @@ impl PreviewApp {
         state.last_frame = now;
         state.timeline.push((delta * 1000.0) as f32);
         let scene_revision = state.app.scene_revision();
+        let asset_revision = state.app.asset_revision();
         if state.paused {
             if state.step_once {
                 state.app.step();
@@ -628,6 +633,10 @@ impl PreviewApp {
         }
         if scene_revision != state.app.scene_revision() {
             state.ui_preview = UiPreview::new();
+        }
+        if scene_revision != state.app.scene_revision()
+            || asset_revision != state.app.asset_revision()
+        {
             match PreviewGraphics::new(&state.app, &state.renderer, None) {
                 Ok(graphics) => state.graphics = Some(graphics),
                 Err(error) => log::error!("scene rendering setup failed: {error}"),
@@ -966,14 +975,30 @@ fn upload_preview_textures(
             Atlas::load_from_source(&gpu.device, &gpu.queue, source.as_ref(), &asset.meta_path)
                 .map_err(|error| error.to_string())?;
         renderer.register_texture_at(&gpu.device, asset.texture_slot_id, &atlas.texture.view);
-        textures.insert(asset.texture_slot_id, atlas.texture);
+        if textures
+            .insert(asset.texture_slot_id, atlas.texture)
+            .is_some()
+        {
+            log::warn!(
+                "replacing occupied preview texture slot {}",
+                asset.texture_slot_id
+            );
+        }
     }
     for asset in app.font_assets() {
         let font =
             Font::load_from_source(&gpu.device, &gpu.queue, source.as_ref(), &asset.meta_path)
                 .map_err(|error| error.to_string())?;
         renderer.register_texture_at(&gpu.device, asset.texture_slot_id, &font.texture.view);
-        textures.insert(asset.texture_slot_id, font.texture);
+        if textures
+            .insert(asset.texture_slot_id, font.texture)
+            .is_some()
+        {
+            log::warn!(
+                "replacing occupied preview texture slot {}",
+                asset.texture_slot_id
+            );
+        }
     }
     Ok(textures)
 }

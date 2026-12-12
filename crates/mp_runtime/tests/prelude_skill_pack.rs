@@ -148,6 +148,16 @@ fn the_storage_snippet_writes_reads_and_removes_from_memory() {
     assert_eq!(app.storage().load_versioned::<u32>("cfg", 1).unwrap(), 42);
     app.storage_mut().remove("slot1").unwrap();
     assert_eq!(app.storage().read("slot1"), Err(StorageError::NotFound));
+    assert!(app.request_storage(StorageRequest::Save {
+        key: "slot1".into(),
+        value: b"persisted".to_vec(),
+    }));
+    mp_runtime::host_requests::drain_memory_storage(&mut app);
+    assert!(
+        matches!(app.take_storage_reply(), Some(mp_platform::StorageReply::Written { key }) if key == "slot1")
+    );
+    assert_eq!(app.take_storage_reply(), None);
+    assert_eq!(app.dropped_storage_reply_count(), 0);
 }
 
 #[test]
@@ -213,7 +223,6 @@ fn gesture_types_compile_from_prelude() {
     let _ = GestureKind::Tap;
     let _ = GestureKind::LongPress {
         pos: [0., 0.],
-        pointer_id: 0,
         held_ticks: 30,
     };
     let _ = TransitionEvent::Swapped;

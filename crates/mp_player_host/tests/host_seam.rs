@@ -78,3 +78,51 @@ fn storage_replies_populate_the_game_memory_view() {
     app.apply_storage_reply(mp_platform::StorageReply::Deleted { key: "slot".into() });
     assert!(app.storage().get("slot").is_none());
 }
+
+#[test]
+fn storage_save_and_read_replies_are_ordered_and_consumed_once() {
+    let mut app = GameApp::from_scene(mp_player_host::fallback_scene(), 42).unwrap();
+    app.request_storage(StorageRequest::Save {
+        key: "slot".into(),
+        value: b"save".to_vec(),
+    });
+    app.request_storage(StorageRequest::Read { key: "slot".into() });
+    mp_runtime::replay::run_replay(&mut app, None, 1);
+    assert_eq!(
+        app.take_storage_reply(),
+        Some(mp_platform::StorageReply::Written { key: "slot".into() })
+    );
+    assert_eq!(
+        app.take_storage_reply(),
+        Some(mp_platform::StorageReply::Value {
+            key: "slot".into(),
+            value: b"save".to_vec()
+        })
+    );
+    assert_eq!(app.take_storage_reply(), None);
+    mp_runtime::replay::run_replay(&mut app, None, 2);
+    assert_eq!(app.take_storage_reply(), None);
+    assert_eq!(app.dropped_storage_reply_count(), 0);
+}
+
+#[test]
+fn storage_reply_ring_rejects_overflow_and_reuses_consumed_slots() {
+    let mut app = GameApp::from_scene(mp_player_host::fallback_scene(), 42).unwrap();
+    for _ in 0..mp_runtime::host_requests::MAX_STORAGE_REPLIES + 1 {
+        app.apply_storage_reply(mp_platform::StorageReply::Flushed);
+    }
+    assert_eq!(app.dropped_storage_reply_count(), 1);
+    assert_eq!(
+        app.take_storage_reply(),
+        Some(mp_platform::StorageReply::Flushed)
+    );
+    app.apply_storage_reply(mp_platform::StorageReply::Flushed);
+    for _ in 0..mp_runtime::host_requests::MAX_STORAGE_REPLIES {
+        assert_eq!(
+            app.take_storage_reply(),
+            Some(mp_platform::StorageReply::Flushed)
+        );
+    }
+    assert_eq!(app.take_storage_reply(), None);
+    assert_eq!(app.dropped_storage_reply_count(), 1);
+}

@@ -46,25 +46,35 @@ duplicate `--ticks`, `--out` or `--shader` arguments.
 
 `mp sim --time <i64>` injects Unix seconds (negative values accepted) and
 conflicts with `--date`. `mp record` captures UI and gameplay raw touches plus
-seed/date; headless replay routes UI touches before gameplay.
+seed/date and optional safe-area insets; headless replay updates layout each tick,
+rebuilds UI on scene changes and routes UI touches before gameplay. It drains
+queued storage operations into MemoryStorage after each step.
 
 `mp doctor PATH` requires `--api-diff` or `--repair-shell`. Shell repair plans
 all changes first, reports changed paths, and preserves the Gradle namespace,
-keystore and icons. `--dry-run` previews changes; modified managed files require
-`--force` before replacement.
+keystore and icons. Per-file FNV fingerprints in `android/.mp-shell.json` let
+unmodified files upgrade across shell versions. Reports separate `upgraded` and
+`user_modified` paths; `--dry-run` previews changes, and user edits require
+`--force` before replacement. A blocked repair writes no files.
 
 `mp scene set|patch --allow-invalid` permits invalid output and reports
-`written_invalid: true` with a stderr warning. `--dry-run` still writes nothing.
+`written_invalid: true` with a stderr warning naming the target path.
+`--dry-run` still writes nothing.
 
 `mp build android --abi arm64-v8a|x86_64|all` selects debug ABIs through
 `-PmpAbis`; release and AAB builds require `all`. Manifest, scene and assets
-are validated before Gradle starts. `mp snap` requires `--scene PATH`;
+and every `.scene.json` are validated before Gradle starts. `mp snap` requires `--scene PATH`;
 the path may identify a scene file or project directory.
 
 `mp bisect` stores hashes while scanning and reruns the first divergent tick
 for component differences. Bounded JSON retains tick/hash/count scalars and
 sets `truncated` only when entries were omitted. Hash-only divergence includes
-a note. `mp trace` marks missing entities with `absent: true`.
+a note. `mp trace` marks missing entities with `absent: true` and trims its oldest
+samples first to preserve the tail. Snap UI diagnostics report non-zero
+`dropped_gesture_count`. Pack v16 documents these host and replay contracts.
+
+Raw `mp schema digest` is locked at 1,712 bytes (ceiling 2,048 bytes), SHA-256
+`e43863bbe575ae330c1a1f2b41160b0354af31f35f67d6ac13ee554d154ed2c1`.
 
 Rust scaffolds use relative engine dependency paths; `--engine-path` selects
 the checkout and `PlayerHost::new_with_plugin` loads the plugin.

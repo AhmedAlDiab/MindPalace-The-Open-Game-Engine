@@ -173,10 +173,17 @@ the checkout), an empty
 Rust Android scaffolds call `PlayerHost::new_with_plugin(&android_app,
 Arc::new(MyGame))`: registration precedes scene loading and `audio_bank()`
 installs once. Data-only games use `PlayerHost::new`.
-Systems read `app.back_pressed()` during the next fixed tick. Queue haptics
+Pack v16 documents the consumable storage reply ring, LongPress payload and
+modal-first Back routing. Systems read `app.back_pressed()` during the next
+fixed tick only when UI did not consume Back. Queue haptics
 with `request_haptic`, and persistence with `request_storage(StorageRequest)`;
 hosts drain after ticks into Android EngineShim or desktop FileStorage.
-Read replies through `storage_reply()` and the app's memory storage view.
+Consume each reply once through `take_storage_reply()` and inspect the app's
+memory storage view; `dropped_storage_reply_count()` reports ring overflow.
+Android flushes storage on Pause. Headless commands service storage each tick.
+Recorded replays include optional safe-area insets, rebuild authored UI on scene
+changes and update layout before routing touches. Android rejects new letterbox
+Down touches outside the canvas and clamps accepted pointer follow-ups.
 
 - Back press arrives as `PlatformEvent::BackPress`. The player host answers
   with `UiCommand::ExitToHome` (Java: `moveTaskToBack`); a game with its own

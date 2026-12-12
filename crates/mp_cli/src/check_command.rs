@@ -87,13 +87,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         return finish(&options, stages, sim.code_or_validation(), None);
     }
 
-    let replay_seed = options
-        .input
-        .as_deref()
-        .map(crate::diagnostic::read_input_script)
-        .transpose()?
-        .and_then(|script| script.seed);
-    let snap_seed = options.seed.or(replay_seed);
+    let snap_seed = sim.value["seed"].as_u64().or(options.seed);
 
     let mut ui_problems = None;
     if options.skip_snap {

@@ -122,34 +122,42 @@ use `mp schema digest` when you only need the component/field shapes.
 
 Use `app.set_gesture_config(GestureConfig::default())` and inspect
 `app.gesture_events()` in fixed systems after recognition. Events cover Tap,
-LongPress, Swipe and drag. LongPress fires once within slop and suppresses Tap;
+`LongPress { pos, held_ticks }`, Swipe and drag. LongPress fires once within slop and suppresses Tap;
 a fast Down/Move/Move/Up flick emits Swipe plus an uncancelled DragEnd even
 after drag starts. Pinch cancellation suppresses drag until release.
 `dropped_gesture_count()` reports fixed-capacity overflow without allocating.
+Release under slop still emits Tap after `tap_max_ticks` if LongPress has not fired.
+`mp snap --json` includes non-zero `dropped_gesture_count` in UI diagnostics.
 Unscaled systems run before recognition; on positive world ticks, recognition
 precedes `PreUpdate`, `Update` and `PostUpdate`, so all three read that tick's events.
 `app.ui_events()` reads styled clicks in fixed systems. Pause discards gameplay
 touches; hitstop buffers them. Paused menus use an unscaled system.
 
 Record raw UI and gameplay touches in the desktop preview; close normally to
-flush the replay file. It includes seed/date; CLI flags override replay,
+flush the replay file. It includes seed/date and optional safe-area `insets`; CLI flags override replay,
 manifest, then defaults. Older files remain valid. `sim`, `check`, `bisect`
-and `trace` route replay touches through authored UI before gameplay.
+and `trace` share UI routing, rebuild the tree after scene changes, update layout
+each tick and drain storage requests into memory after each step.
 
 ### Host services, scenes and rendering
 
 `PlayerHost::new_with_plugin(&android_app, Arc::new(MyGame))` registers custom
 components before scene load and installs `GamePlugin::audio_bank()` once.
 `request_haptic` uses a bounded queue; `take_haptics` lets hosts drain it.
-`push_back_press` latches Back for fixed systems through `back_pressed()`.
+Hosts offer Back to UI first. Only unconsumed Back reaches fixed systems through
+the one-tick `back_pressed()` latch.
 `request_storage(StorageRequest)` queues persistence; Android uses EngineShim,
-desktop uses FileStorage, and replies populate `storage_mut()`.
+desktop uses FileStorage, and replies populate `storage_mut()`. Consume each reply
+once with `take_storage_reply()`; queued Save and Read each produce a reply.
+`dropped_storage_reply_count()` counts rejected replies when the bounded ring is
+full. Android flushes storage on lifecycle Pause.
 
 `request_scene_swap(path)` swaps on `TransitionEvent::Swapped`.
 `push_scene(path)` pauses the current scene under an additive overlay;
 `pop_scene()` restores it. Depth is limited to eight scenes. Fixed systems,
-plugin, audio stream and storage survive. Hosts refresh UI/textures when
-`scene_revision()` changes; inspect `take_scene_error()` on load failure.
+plugin, audio stream and storage survive. Hosts rebuild UI on `scene_revision()`
+and refresh textures on either `scene_revision()` or `asset_revision()` changes.
+Loading an atlas alone preserves UI state. Inspect `take_scene_error()` on failure.
 `utc_timestamp_secs()` is injectable with `mp sim --time <i64>`; this conflicts
 with `--date`. Slide transitions clamp against the relevant canvas axis.
 
@@ -159,7 +167,8 @@ hand off from children; Toggle requires Down inside before Up changes it.
 samples across the bounds and `emit_into_layer` controls depth. The pool's
 reuse cursor persists after expiry, so emission history affects slot order.
 `load_font`/`load_atlas` preserve existing texture slots and refresh hosts.
-Android letterbox touches clamp to canvas bounds. `TextMsdf` uses baseline
+Android drops new Down touches outside the canvas in letterbox bars; accepted
+Move/Up/Cancel touches stay clamped to canvas bounds. `TextMsdf` uses baseline
 `y + size * 0.33`. `ClipBank::add_samples` accepts stereo PCM frames.
 Raw hecs insertion uses `insert_one(entity, component)`; drop query borrows
 before mutating the world.

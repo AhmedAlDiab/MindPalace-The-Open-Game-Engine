@@ -1,10 +1,9 @@
 # MindPalace skill pack — routing table
 
-pack_version: 15
-api_digest: 8d7d5edff93c9f4a
+pack_version: 16
+api_digest: 89ceb73cdc6b4682
 
-Read exactly one reference per task. All APIs below are verified against
-the engine; nothing here is invented.
+Read one reference per task. APIs are verified against the engine.
 
 | Task intent | Read |
 |---|---|

@@ -55,12 +55,13 @@ pub(crate) struct SceneManager {
     pending_stack: Option<StackRequest>,
     stack: Vec<(SceneState, Vec<QuadInstance>)>,
     error: Option<String>,
-    revision: u64,
+    scene_revision: u64,
+    asset_revision: u64,
 }
 
 impl SceneManager {
     pub(crate) fn assets_changed(&mut self) {
-        self.revision = self.revision.wrapping_add(1);
+        self.asset_revision = self.asset_revision.wrapping_add(1);
     }
     pub(crate) fn new() -> Self {
         Self {
@@ -68,7 +69,8 @@ impl SceneManager {
             pending_stack: None,
             stack: Vec::new(),
             error: None,
-            revision: 0,
+            scene_revision: 0,
+            asset_revision: 0,
         }
     }
     pub(crate) fn emit_backgrounds(&self, out: &mut Vec<QuadInstance>) {
@@ -103,7 +105,11 @@ impl GameApp {
         self.scene_manager.stack.len() + 1
     }
     pub fn scene_revision(&self) -> u64 {
-        self.scene_manager.revision
+        self.scene_manager.scene_revision
+    }
+    /// Texture metadata changes independently of authored scene/UI changes.
+    pub fn asset_revision(&self) -> u64 {
+        self.scene_manager.asset_revision
     }
     pub fn take_scene_error(&mut self) -> Option<String> {
         self.scene_manager.error.take()
@@ -140,8 +146,7 @@ impl GameApp {
             .map(|asset| asset.texture_slot_id)
             .chain(self.fonts.values().map(|asset| asset.texture_slot_id))
             .max()
-            .unwrap_or(0)
-            + 1;
+            .map_or(0, |slot| slot + 1);
         for asset in next.atlases.values_mut() {
             asset.texture_slot_id = slot;
             slot += 1;
@@ -170,12 +175,7 @@ impl GameApp {
         let result = match request {
             Some(StackRequest::Push(path)) => self.load_next_scene(&path).map(|mut next| {
                 let mut quads = Vec::new();
-                self.quads_into(&mut quads);
-                // Only cache the current scene; earlier backgrounds have their
-                // own entries in the stack.
-                let previous_len: usize =
-                    self.scene_manager.stack.iter().map(|(_, q)| q.len()).sum();
-                quads.drain(..previous_len);
+                self.entity_quads_into(&mut quads);
                 next.exchange(self);
                 self.scene_manager.stack.push((next, quads));
                 self.scene_changed();
@@ -208,7 +208,7 @@ impl GameApp {
     }
 
     fn scene_changed(&mut self) {
-        self.scene_manager.revision = self.scene_manager.revision.wrapping_add(1);
+        self.scene_manager.scene_revision = self.scene_manager.scene_revision.wrapping_add(1);
         self.pending_touches.clear();
         self.tick_touches.clear();
         self.buffered_touches.clear();
