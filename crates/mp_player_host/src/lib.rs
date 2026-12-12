@@ -14,6 +14,8 @@
 
 pub mod audio;
 pub mod back;
+#[cfg(any(target_os = "android", test))]
+mod insets;
 pub mod services;
 
 pub use back::{BackAction, back_action};

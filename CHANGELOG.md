@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed (M11.4.1)
 
+- Anchored AdMob/LevelPlay banner containers at bottom center with navigation
+  inset padding, explicit LevelPlay adaptive sizing and live total-container
+  height reports. PlayerHost merges bottom occupancy with system insets by max.
 - Vendored the v12 pack fixture so shallow CI clones need no Git history.
 - Added consumable storage replies and overflow counts, Pause flushing, single
   payload decoding and per-tick storage service in headless replay commands.

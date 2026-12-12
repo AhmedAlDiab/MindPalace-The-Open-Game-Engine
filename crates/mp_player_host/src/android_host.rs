@@ -39,6 +39,7 @@ pub struct PlayerHost {
     pub(crate) ui_overlay: QuadBatch,
     /// The launch gate writes one key on the first resume.
     pub(crate) storage_probed: bool,
+    insets: crate::insets::HostInsets,
 }
 
 /// Build the app from the packaged scene, falling back to a built-in scene
@@ -124,6 +125,7 @@ impl PlayerHost {
             ui_scroll: QuadBatch::with_capacity(1024),
             ui_overlay: QuadBatch::with_capacity(1024),
             storage_probed: false,
+            insets: crate::insets::HostInsets::default(),
         }
     }
 
@@ -202,7 +204,7 @@ impl Game for PlayerHost {
             self.shim.flush_storage();
         }
         if let LifecycleEvent::InsetsChanged(insets) = event {
-            self.app.set_safe_area(insets);
+            self.app.set_safe_area(self.insets.set_safe_area(insets));
         }
         if matches!(event, LifecycleEvent::Resume) && !self.storage_probed {
             self.storage_probed = true;
@@ -276,6 +278,10 @@ impl Game for PlayerHost {
 
     fn on_platform_event(&mut self, event: PlatformEvent) {
         match event {
+            PlatformEvent::BannerEvent(payload) => {
+                let reply = mp_platform::decode_banner_reply(&payload);
+                self.app.set_safe_area(self.insets.apply_banner(&reply));
+            }
             PlatformEvent::StorageEvent(payload) => {
                 let reply = mp_platform::decode_reply(&payload);
                 match &reply {

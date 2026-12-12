@@ -1,15 +1,18 @@
 package com.mindpalace.m2;
 
 import android.app.Activity;
+import android.os.Build;
 
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.FrameLayout;
 
 import com.unity3d.mediation.LevelPlay;
 import com.unity3d.mediation.LevelPlayAdError;
 import com.unity3d.mediation.LevelPlayAdInfo;
+import com.unity3d.mediation.LevelPlayAdSize;
 import com.unity3d.mediation.banner.LevelPlayBannerAdView;
 import com.unity3d.mediation.banner.LevelPlayBannerAdViewListener;
 import com.unity3d.mediation.LevelPlayConfiguration;
@@ -52,6 +55,8 @@ public final class LevelPlayAdapter implements AdBridge {
     private FrameLayout bannerContainer;
     private LevelPlayBannerAdView bannerView;
     private String bannerPlacement;
+    private int bannerAdHeightPx;
+    private int reportedBannerHeightPx;
     private boolean initialized;
     private boolean initializing;
     private final Map<String, Runnable> pendingLoads = new LinkedHashMap<>();
@@ -213,7 +218,7 @@ public final class LevelPlayAdapter implements AdBridge {
     }
 
     // ------------------------------------------------------------------
-    // Banner (bottom overlay; height reported in physical px on load)
+    // Banner height is total visible bottom occupancy, including navigation UI.
     // ------------------------------------------------------------------
 
     @Override
@@ -222,49 +227,61 @@ public final class LevelPlayAdapter implements AdBridge {
     }
 
     private void loadBannerNow(String placement) {
+        hideBanner();
         destroyBannerInternal();
         bannerPlacement = placement;
         bannerContainer = new FrameLayout(activity);
         bannerContainer.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         bannerContainer.setClickable(false);
+        bannerContainer.setVisibility(View.GONE);
+        installBannerInsets();
         ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
         if (bannerContainer.getParent() == null) {
             decor.addView(bannerContainer);
         }
 
-        bannerView = new LevelPlayBannerAdView(activity, placement);
+        LevelPlayAdSize adaptiveSize = LevelPlayAdSize.createAdaptiveAdSize(activity);
+        LevelPlayAdSize adSize = adaptiveSize != null ? adaptiveSize : LevelPlayAdSize.BANNER;
+        bannerAdHeightPx = Math.round(adSize.getHeight()
+                * activity.getResources().getDisplayMetrics().density);
+        LevelPlayBannerAdView.Config config = new LevelPlayBannerAdView.Config.Builder()
+                .setAdSize(adSize).build();
+        bannerView = new LevelPlayBannerAdView(activity, placement, config);
+        final LevelPlayBannerAdView loaded = bannerView;
         bannerView.setBannerListener(new LevelPlayBannerAdViewListener() {
             @Override
             public void onAdLoaded(LevelPlayAdInfo adInfo) {
-                LevelPlayBannerAdView loaded = bannerView;
-                if (loaded == null) return;
-                loaded.post(() -> {
-                    if (bannerView == loaded) emitBanner("loaded", placement,
-                            Math.max(loaded.getHeight(), loaded.getMeasuredHeight()), null);
-                });
+                if (bannerView == loaded) reportBanner("loaded");
             }
 
             @Override
             public void onAdLoadFailed(LevelPlayAdError error) {
-                emitBanner("load_error", placement, 0, errorMessage(error));
+                if (bannerView == loaded) {
+                    hideBanner();
+                    emitBanner("load_error", placement, 0, errorMessage(error));
+                }
             }
 
             @Override
             public void onAdClicked(LevelPlayAdInfo adInfo) {
-                if (bannerView != null) emitBanner("clicked", placement, bannerView.getHeight(), null);
+                if (bannerView == loaded) reportBanner("clicked");
             }
 
             @Override
             public void onAdDisplayed(LevelPlayAdInfo adInfo) {
-                if (bannerView != null) emitBanner("shown", placement, bannerView.getHeight(), null);
+                if (bannerView == loaded) reportBanner("shown");
             }
 
             @Override
             public void onAdDisplayFailed(LevelPlayAdInfo adInfo, LevelPlayAdError error) {
                 // The banner loaded but could not be displayed: `show_error`,
                 // matching the interstitial/rewarded failure vocabulary.
-                emitBanner("show_error", placement, 0, errorMessage(error));
+                if (bannerView == loaded) {
+                    hideBanner();
+                    emitBanner("show_error", placement, 0, errorMessage(error));
+                }
             }
         });
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
@@ -273,6 +290,7 @@ public final class LevelPlayAdapter implements AdBridge {
         bannerView.setLayoutParams(params);
         bannerView.setVisibility(View.GONE);
         bannerContainer.addView(bannerView);
+        bannerContainer.requestApplyInsets();
         bannerView.loadAd();
     }
 
@@ -280,7 +298,9 @@ public final class LevelPlayAdapter implements AdBridge {
     public void showBanner(String placement) {
         if (bannerView != null && placement.equals(bannerPlacement)) {
             bannerView.setVisibility(View.VISIBLE);
-            emitBanner("shown", placement, bannerView.getHeight(), null);
+            bannerContainer.setVisibility(View.VISIBLE);
+            bannerContainer.requestApplyInsets();
+            reportBanner("shown");
         }
     }
 
@@ -288,6 +308,8 @@ public final class LevelPlayAdapter implements AdBridge {
     public void hideBanner() {
         if (bannerView != null) {
             bannerView.setVisibility(View.GONE);
+            bannerContainer.setVisibility(View.GONE);
+            reportedBannerHeightPx = 0;
             emitBanner("hidden", bannerPlacement, 0, null);
         }
     }
@@ -313,6 +335,54 @@ public final class LevelPlayAdapter implements AdBridge {
             bannerContainer = null;
         }
         bannerPlacement = null;
+        reportedBannerHeightPx = 0;
+    }
+
+    private void installBannerInsets() {
+        FrameLayout container = bannerContainer;
+        container.setOnApplyWindowInsetsListener((view, insets) -> {
+            int bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                bottom = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.systemGestures()).bottom;
+            } else {
+                bottom = insets.getSystemWindowInsetBottom();
+                if (Build.VERSION.SDK_INT >= 29) {
+                    bottom = Math.max(bottom, insets.getSystemGestureInsets().bottom);
+                }
+            }
+            if (view.getPaddingBottom() != bottom) {
+                view.setPadding(0, 0, 0, bottom);
+                reportBanner("shown");
+            }
+            return insets; // The game surface must receive the same system insets.
+        });
+        container.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+            if (bannerContainer == container) reportBanner("shown");
+        });
+        WindowInsets insets = activity.getWindow().getDecorView().getRootWindowInsets();
+        if (insets != null) container.dispatchApplyWindowInsets(insets);
+    }
+
+    private void reportBanner(String event) {
+        FrameLayout container = bannerContainer;
+        if (container == null) return;
+        container.post(() -> {
+            if (bannerContainer != container || bannerView == null) return;
+            boolean visible = container.getVisibility() == View.VISIBLE
+                    && bannerView.getVisibility() == View.VISIBLE;
+            if ("shown".equals(event) && !visible) return;
+            int height = 0;
+            if (visible) {
+                height = container.getHeight();
+                if (height == 0 || container.isLayoutRequested()) {
+                    height = bannerAdHeightPx + container.getPaddingBottom();
+                }
+            }
+            if ("shown".equals(event) && height == reportedBannerHeightPx) return;
+            if ("shown".equals(event)) reportedBannerHeightPx = height;
+            emitBanner(event, bannerPlacement, height, null);
+        });
     }
 
     private static void emitBanner(String event, String placement, int heightPx, String detail) {
