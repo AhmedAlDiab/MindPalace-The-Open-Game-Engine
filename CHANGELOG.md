@@ -6,6 +6,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M11.2.1)
+
+- Skill pack v13 adds normalized generated root-agent instructions to the
+  seven-file `mp doctor --api-diff` comparison and retains clean v12 upgrade
+  recognition.
+- `mp doctor [path] --api-diff` resolves nested paths to their project root;
+  absent project skill files report actionable asset exit 2.
+
+### Fixed (M11.2.1)
+
+- `mp scene set` resolves entities from raw JSON and can repair invalid scene
+  components. Scalar edits splice original byte spans; structural edits touch
+  only the smallest changed container and fail closed on ambiguous duplicate
+  keys. LF/CRLF formatting, key order and untouched bytes are preserved.
+- Cargo lockfile detection now follows the owning workspace only; compiler
+  errors take precedence over toolchain heuristics and `cargo fmt` stdout
+  appears in failure diagnostics.
+- Linux temporary workspace creation is explicit. Android release builds fail
+  before Gradle when an old shell lacks generated JNI layout, while the
+  `m0_surface` shell now uses isolated Debug/Release generated JNI directories.
+
 ### Added (M11.2)
 
 - Agent-loop CLI: `mp check --json` (ordered Rust → validate → sim → snap gate,
@@ -68,6 +89,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   JNI bridge installed and no JNI errors; the haptic log line was not
   observed on the emulator (that host path is unchanged since M11.1). The
   attached physical phone keeps its existing install (signature mismatch).
+
+### Verified locally (2026-12-12, M11.2.1)
+
+- Locked workspace: **627 passed, 0 failed** (473 unit tests in 23 binaries,
+  154 integration tests in 33 binaries, 15 empty doc-test blocks). Format and
+  locked all-target clippy passed on Rust `1.96.0`. Release contracts passed:
+  `json_contract` 28/28, `context_budget` 8/8, `docs_contract` 9/9,
+  `prelude_skill_pack` 5/5; all **8/8** release zero-allocation suites passed
+  (10 tests, zero allocations).
+- Scene-set regression changes exactly one line while preserving all untouched
+  bytes and LF/CRLF endings in `m2_arcade` scene copies.
+- Skill pack v13: references **16,405 B LF / 16,827 B CRLF**; whole pack
+  **18,263 B LF / 18,727 B CRLF**. `SKILL.md` is **885 B** and root agent
+  template is **973 B**.
+- Locked determinism hashes hold: Star Sweeper replay `ed1947465865795a`,
+  no-input snapshot `f55156021c8928ca`, fresh `2d-arcade` scaffold
+  `04f1d8d81584f121`. `mp schema digest` remains **1,701 B** with SHA-256
+  `60a5833a01ebb74a2e169083c822de0a0ac0e1d5e6eebd7612379093f9f3cc12`.
+- Five `m0_surface` Gradle task combinations pass dry-run parity. Android API
+  27 `cargo ndk` check passes with zero host-only or `mp_render_3d` leakage in
+  the base tree. Fresh base `m2_arcade` arm64 APK: **4,513,410 B**; `4/4` ELF
+  `LOAD` segments at `0x4000`, packaged native hash, zipalign, 5,000,000 B
+  ceiling and no-SDK checks pass.
+- The x86_64 release APK passes launch, visible gameplay, swipe, encrypted
+  storage and Back checks on a disposable API 36.1 AVD. The existing AVD's
+  differently signed installation is left untouched; the release haptic trace
+  is not required because minification removes it.
 
 ### Added (M11.1)
 

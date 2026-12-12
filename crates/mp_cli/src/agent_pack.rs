@@ -7,8 +7,9 @@ use std::path::Path;
 
 use crate::CliError;
 
-/// (relative path under the project, template body)
-const PACK: [(&str, &str); 6] = [
+/// (relative path under the project, template body). `AGENTS.md` is compared
+/// by the doctor but is written by `project`, not by `write_skill_pack`.
+const PACK: [(&str, &str); 7] = [
     (
         ".agents/skills/mindpalace/SKILL.md",
         include_str!("../templates/skills/SKILL.md"),
@@ -33,6 +34,10 @@ const PACK: [(&str, &str); 6] = [
         ".agents/skills/mindpalace/references/android-release.md",
         include_str!("../templates/skills/references/android-release.md"),
     ),
+    (
+        "AGENTS.md",
+        include_str!("../templates/skills/agents-root.md"),
+    ),
 ];
 
 /// Root agent-instructions template (`{name}` + snapshot schema URL substituted).
@@ -43,7 +48,7 @@ pub const ROOT_AGENTS_TEMPLATE: &str = include_str!("../templates/skills/agents-
 /// Bump whenever a reference or `SKILL.md` gains, loses or renames guidance.
 /// `mp doctor --json` reports it, so an agent can tell a stale project-local
 /// pack from the pack the current binary would write.
-pub const SKILL_PACK_VERSION: u32 = 12;
+pub const SKILL_PACK_VERSION: u32 = 13;
 
 fn fnv1a<'a>(bytes: impl Iterator<Item = &'a u8>) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -113,6 +118,42 @@ pub(crate) fn fingerprint_bytes(bytes: &[u8]) -> String {
     format!("{:016x}", fnv1a(normalized.iter()))
 }
 
+/// Canonicalize a project file before comparison. Generated `AGENTS.md`
+/// substitutes only the project name and schema URL; those values are not
+/// part of the shipped template contract.
+pub(crate) fn canonical_file_bytes(short: &str, bytes: &[u8]) -> Vec<u8> {
+    let normalized = normalize_pack_bytes(bytes);
+    if short != "agents-root.md" {
+        return normalized;
+    }
+    let text = String::from_utf8_lossy(&normalized);
+    let trailing_newline = text.ends_with('\n');
+    let mut canonical = text
+        .lines()
+        .enumerate()
+        .map(|(index, line)| {
+            if index == 0 && line.starts_with("# ") {
+                "# {name}".to_owned()
+            } else if line.starts_with("Snapshot schema: ") {
+                "Snapshot schema: {SNAPSHOT_SCHEMA_URL}".to_owned()
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .into_bytes();
+    if trailing_newline {
+        canonical.push(b'\n');
+    }
+    canonical
+}
+
+pub(crate) fn fingerprint_file(short: &str, bytes: &[u8]) -> String {
+    let normalized = canonical_file_bytes(short, bytes);
+    format!("{:016x}", fnv1a(normalized.iter()))
+}
+
 /// One embedded pack file: project-relative path, short name and body.
 #[derive(Clone, Copy)]
 pub(crate) struct PackFile {
@@ -123,12 +164,16 @@ pub(crate) struct PackFile {
 
 const PACK_PREFIX: &str = ".agents/skills/mindpalace/";
 
-/// The six known pack files in fixed order.
+/// The seven known pack files in fixed order.
 pub(crate) fn pack_files() -> Vec<PackFile> {
     PACK.iter()
         .map(|(relative, body)| PackFile {
             relative,
-            short: relative.strip_prefix(PACK_PREFIX).unwrap_or(relative),
+            short: if *relative == "AGENTS.md" {
+                "agents-root.md"
+            } else {
+                relative.strip_prefix(PACK_PREFIX).unwrap_or(relative)
+            },
             body,
         })
         .collect()
@@ -194,6 +239,9 @@ pub fn pack_sizes() -> Vec<(&'static str, usize)> {
 /// Write the skill pack (not the root file — that stays in `project`).
 pub fn write_skill_pack(root: &Path) -> Result<(), CliError> {
     for (relative, body) in PACK {
+        if relative == "AGENTS.md" {
+            continue;
+        }
         let path = root.join(relative);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| {
@@ -220,7 +268,9 @@ mod tests {
             Err(error) => panic!("write_skill_pack failed: {}", error.message),
         }
         for (relative, _) in PACK {
-            assert!(dir.join(relative).is_file(), "missing {relative}");
+            if relative != "AGENTS.md" {
+                assert!(dir.join(relative).is_file(), "missing {relative}");
+            }
         }
         let skill =
             std::fs::read_to_string(dir.join(".agents/skills/mindpalace/SKILL.md")).unwrap();
@@ -249,7 +299,7 @@ mod tests {
         assert!(version >= 12, "pack version must not regress");
         let skill = PACK[0].1;
         assert!(
-            skill.contains("pack_version: 12"),
+            skill.contains("pack_version: 13"),
             "SKILL.md header must carry the version"
         );
         assert!(

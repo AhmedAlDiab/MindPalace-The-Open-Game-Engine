@@ -11,15 +11,16 @@ use serde_json::{Value, json};
 
 use crate::CliError;
 
+mod target;
 mod write;
 
+use target::{resolve_target, tokens_to_pointer};
 use write::write_atomically;
 
 struct LoadedScene {
     path: PathBuf,
     bytes: Vec<u8>,
     document: Value,
-    typed: mp_schema::Scene,
 }
 
 pub(crate) fn run_set(
@@ -33,7 +34,7 @@ pub(crate) fn run_set(
     let loaded = load(path)?;
     let value: Value = serde_json::from_str(raw_value)
         .map_err(|error| CliError::validation(format!("invalid JSON value: {error}")))?;
-    let tokens = resolve_target(&loaded, target).map_err(CliError::validation)?;
+    let tokens = resolve_target(&loaded.document, target).map_err(CliError::validation)?;
     let mut candidate = loaded.document.clone();
     mp_tools::scene_patch::set_value(&mut candidate, &tokens, value)
         .map_err(CliError::validation)?;
@@ -84,15 +85,12 @@ fn load(path: &Path) -> Result<LoadedScene, CliError> {
     let text = String::from_utf8(bytes.clone()).map_err(|error| {
         CliError::validation(format!("{} is not UTF-8: {error}", scene_path.display()))
     })?;
-    let typed = mp_schema::validate_scene(&scene_path.display().to_string(), &text)
-        .map_err(|report| CliError::validation_with_report("scene failed validation", report))?;
     let document: Value = serde_json::from_str(&text)
         .map_err(|error| CliError::validation(format!("invalid JSON: {error}")))?;
     Ok(LoadedScene {
         path: scene_path,
         bytes,
         document,
-        typed,
     })
 }
 
@@ -107,10 +105,9 @@ fn finish(
 ) -> Result<u8, CliError> {
     let scene_path = &loaded.path;
     let changed = !mp_tools::scene_patch::values_equal(&loaded.document, &candidate);
-    let candidate_text = format!(
-        "{}\n",
-        serde_json::to_string_pretty(&candidate).expect("scene serialises")
-    );
+    let source = std::str::from_utf8(&loaded.bytes).expect("load checked UTF-8");
+    let candidate_text =
+        mp_tools::scene_patch::splice_document(source, &candidate).map_err(CliError::validation)?;
     let typed = mp_schema::validate_scene(&scene_path.display().to_string(), &candidate_text)
         .map_err(|report| {
             CliError::validation_with_report("edited scene failed validation", report)
@@ -144,100 +141,4 @@ fn finish(
         println!("scene {status} {}", scene_path.display());
     }
     Ok(0)
-}
-
-/// Resolve a set target to JSON tokens. Forms: `@scene[.field...]` (with
-/// `@scene background` aliasing `canvas.background`), bare scene fields such
-/// as `canvas.width`, `<name|id|#id>[.field...]`, a JSON pointer, or a
-/// space-separated spelling of the dotted forms.
-fn resolve_target(loaded: &LoadedScene, target: &str) -> Result<Vec<String>, String> {
-    let target = target.trim();
-    if target.starts_with('/') {
-        return mp_tools::scene_patch::parse_pointer(target);
-    }
-    let normalized: String = target
-        .chars()
-        .map(|ch| if ch.is_whitespace() { '.' } else { ch })
-        .collect();
-    let segments: Vec<String> = normalized
-        .split(['.', '/'])
-        .filter(|part| !part.is_empty())
-        .map(str::to_owned)
-        .collect();
-    if segments.is_empty() {
-        return Err("empty scene set target".to_owned());
-    }
-    if segments[0] == "@scene" {
-        let rest = &segments[1..];
-        if rest == ["background"] {
-            return Ok(vec!["canvas".to_owned(), "background".to_owned()]);
-        }
-        return Ok(rest.to_vec());
-    }
-    if let Some(index) = resolve_entity(&loaded.typed, &segments[0])? {
-        let mut tokens = vec!["root_entities".to_owned(), index.to_string()];
-        if !segments[1..].is_empty() && segments[1] != "components" {
-            tokens.push("components".to_owned());
-        }
-        tokens.extend(segments[1..].iter().cloned());
-        return Ok(tokens);
-    }
-    const SCENE_FIELDS: [&str; 10] = [
-        "canvas",
-        "name",
-        "version",
-        "demo_motion",
-        "ui",
-        "tweens",
-        "transitions",
-        "particle_emitters",
-        "flipbooks",
-        "root_entities",
-    ];
-    if SCENE_FIELDS.contains(&segments[0].as_str()) {
-        return Ok(segments);
-    }
-    Err(format!(
-        "no entity named or with id `{}` (and `{}` is not a scene field)",
-        segments[0], segments[0]
-    ))
-}
-
-fn resolve_entity(scene: &mp_schema::Scene, selector: &str) -> Result<Option<usize>, String> {
-    let ids = mp_schema::assign_ids(&scene.root_entities);
-    if let Some(id_text) = selector.strip_prefix('#') {
-        let id: u64 = id_text
-            .parse()
-            .map_err(|_| format!("invalid entity id `#{id_text}`"))?;
-        return Ok(ids.iter().position(|candidate| *candidate == id));
-    }
-    let named: Vec<usize> = scene
-        .root_entities
-        .iter()
-        .enumerate()
-        .filter(|(_, entity)| entity.name.as_deref() == Some(selector))
-        .map(|(index, _)| index)
-        .collect();
-    if named.len() > 1 {
-        return Err(format!(
-            "entity name `{selector}` is ambiguous ({} matches)",
-            named.len()
-        ));
-    }
-    if let Some(index) = named.first() {
-        return Ok(Some(*index));
-    }
-    if let Ok(id) = selector.parse::<u64>() {
-        return Ok(ids.iter().position(|candidate| *candidate == id));
-    }
-    Ok(None)
-}
-
-fn tokens_to_pointer(tokens: &[String]) -> String {
-    let mut pointer = String::new();
-    for token in tokens {
-        pointer.push('/');
-        pointer.push_str(&token.replace('~', "~0").replace('/', "~1"));
-    }
-    pointer
 }

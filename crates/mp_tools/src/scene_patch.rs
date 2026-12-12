@@ -8,6 +8,8 @@
 use serde_json::Value;
 
 mod helpers;
+mod splice;
+pub use splice::splice_document;
 
 use helpers::{get_mut, get_ref, numbers_equal, parse_index, unescape_token};
 

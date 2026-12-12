@@ -15,18 +15,23 @@ APKs store them uncompressed and page-aligned:
   still works for the in-repo examples, and `-SkipSizeGate` / `-SoOnly` cover
   feature APKs and single-library checks (exit non-zero on any violation).
 
+`verify-16kb.ps1` verifies the stripped packaged `.so` hash against the
+generated variant output. `mp build android` separately checks generated `.so`
+`LOAD` alignment and `zipalign` while driving Gradle.
+
 ### Measured artifacts
 
 | Verified | Artifact | `arm64-v8a` APK | AAB | symbols |
 |---|---|---|---|---|
-| 2026-12-12 | `m2_arcade` (base, M10.7) | **4,493,954 B** | — | 3,933,262 B |
+| 2026-12-12 | `m2_arcade` (base, M11.2.1) | **4,513,410 B** | — | — |
 | 2026-12-12 | `m2_arcade` (base, M10.5) | **4,491,522 B** | — | 3,930,521 B |
 | 2026-12-11 | `m2_arcade` (base) | **4,484,226 B** | **8,595,520 B** | 3,901,723 B |
 | 2026-12-11 | `m4_hybrid_3d` (base) | **4,031,850 B** | — | — |
 | 2026-12-11 | fresh `mp new --template rust` (base) | **4,325,190 B** | — | 3,775,238 B |
 
 Every APK above reports `4/4` `LOAD` segments at `Align 0x4000`, passes
-`zipalign -c -P 16 4`, and meets the 5,000,000 B size ceiling. The M10.7 and
+`zipalign -c -P 16 4`, and meets the 5,000,000 B size ceiling. The M11.2.1
+base APK also passes `verify-feature-gating.ps1 -Expect none`. The M10.7 and
 M10.5 base APKs also passed `verify-feature-gating.ps1 -Expect none`; the M10.5
 release DEX check confirmed retained `Log.w` and `Log.e` calls.
 

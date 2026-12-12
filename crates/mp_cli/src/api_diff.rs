@@ -1,6 +1,6 @@
 //! `mp doctor --api-diff`: read-only skill-pack drift report.
 //!
-//! Compares the six known pack files in two places — the project-local pack
+//! Compares the seven known pack files in two places — the project-local pack
 //! under the current directory and the engine checkout's templates — against
 //! the pack embedded in this binary. No GPU or toolchain probing happens, and
 //! nothing is written. Fingerprints are LF-normalized, so headerless v11
@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 use crate::CliError;
 use crate::agent_pack::{self, PackFile};
 
+const HISTORICAL_PACK_DIGESTS: &[(u32, &str)] = &[(12, "45950ba1ea69508f")];
+
 struct Target {
     status: String,
     version: Option<u32>,
@@ -23,6 +25,7 @@ struct Target {
 }
 
 pub(crate) fn run(
+    path: &Path,
     json_output: bool,
     verbose: bool,
     engine_flag: Option<&Path>,
@@ -34,7 +37,7 @@ pub(crate) fn run(
     let project = diff_target(
         &embedded,
         &embedded_digest,
-        std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        mp_platform::assets::find_project_root(path).unwrap_or_else(|| path.to_path_buf()),
         TargetKind::Project,
     );
     let (engine, engine_root) = diff_engine(&embedded, &embedded_digest, engine_flag);
@@ -64,6 +67,9 @@ pub(crate) fn run(
         "project": target_json(&project),
         "engine": target_json(&engine),
         "engine_root": engine_root.map(|path| path.display().to_string()),
+        "message": if project.status == "missing" {
+            Some("No project skill pack found. Select a project created with `mp new` or restore its .agents/skills/mindpalace pack from the current engine templates.")
+        } else { None },
     });
 
     if json_output {
@@ -72,6 +78,9 @@ pub(crate) fn run(
         println!("skill pack  v{embedded_version} ({embedded_digest})");
         print_target("project", &project);
         print_target("engine", &engine);
+        if let Some(message) = report["message"].as_str() {
+            println!("{message}");
+        }
         if same_version_drift {
             println!("drift       same-version pack content differs from this binary");
         } else if drift {
@@ -79,7 +88,13 @@ pub(crate) fn run(
         }
         println!("status      {}", if ok { "ok" } else { "FAILED" });
     }
-    Ok(if ok { 0 } else { crate::EXIT_TOOLCHAIN })
+    Ok(if ok {
+        0
+    } else if project.status == "missing" {
+        crate::EXIT_ASSET
+    } else {
+        crate::EXIT_TOOLCHAIN
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -137,9 +152,12 @@ fn diff_target(
                 if file.short == "SKILL.md" {
                     version = parse_pack_version(&bytes);
                 }
-                let digest = agent_pack::fingerprint_bytes(&bytes);
+                let digest = agent_pack::fingerprint_file(file.short, &bytes);
                 let expected = agent_pack::fingerprint_bytes(file.body.as_bytes());
-                bodies.push((file.relative, bytes));
+                bodies.push((
+                    file.relative,
+                    agent_pack::canonical_file_bytes(file.short, &bytes),
+                ));
                 files.push(json!({
                     "file": file.short,
                     "status": if digest == expected { "same" } else { "different" },
@@ -162,9 +180,29 @@ fn diff_target(
     } else {
         None
     };
-    let status = if present == 0 {
+    let skill_present = bodies
+        .iter()
+        .filter(|(relative, _)| *relative != "AGENTS.md")
+        .count();
+    let legacy_digest = if kind == TargetKind::Project && skill_present == embedded.len() - 1 {
+        let entries: Vec<(&str, &[u8])> = bodies
+            .iter()
+            .filter(|(relative, _)| *relative != "AGENTS.md")
+            .map(|(relative, body)| (*relative, body.as_slice()))
+            .collect();
+        Some(agent_pack::combined_digest(&entries))
+    } else {
+        None
+    };
+    let status = if present == 0 || (kind == TargetKind::Project && skill_present == 0) {
         "missing"
-    } else if digest.as_deref() == Some(embedded_digest) {
+    } else if digest.as_deref() == Some(embedded_digest)
+        || legacy_digest.as_deref().is_some_and(|digest| {
+            HISTORICAL_PACK_DIGESTS
+                .iter()
+                .any(|(known_version, known)| version == Some(*known_version) && *known == digest)
+        })
+    {
         "current"
     } else {
         "different"

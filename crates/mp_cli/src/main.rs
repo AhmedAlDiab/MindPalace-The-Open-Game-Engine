@@ -287,6 +287,9 @@ enum Command {
     },
     /// Check the Rust toolchain and the GPU.
     Doctor {
+        /// Target project for --api-diff (also finds the project from a subdirectory).
+        #[arg(default_value = ".")]
+        path: PathBuf,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -738,11 +741,13 @@ fn main() -> ExitCode {
             verbose,
         } => cmd_bench(quads, frames, json, verbose),
         Command::Doctor {
+            path,
             json,
             verbose,
             record_engine_path,
             api_diff,
         } => cmd_doctor(
+            &path,
             json,
             verbose,
             record_engine_path.as_deref(),
@@ -1568,6 +1573,7 @@ fn cmd_bench(quads: usize, frames: u64, json_output: bool, verbose: bool) -> Res
 }
 
 fn cmd_doctor(
+    path: &Path,
     json_output: bool,
     verbose: bool,
     record_engine_path: Option<&Path>,
@@ -1575,7 +1581,7 @@ fn cmd_doctor(
     engine_flag: Option<&Path>,
 ) -> Result<u8, CliError> {
     if api_diff {
-        return api_diff::run(json_output, verbose, engine_flag);
+        return api_diff::run(path, json_output, verbose, engine_flag);
     }
     if let Some(dir) = record_engine_path {
         match crate::engine_path::record_engine_root(dir) {

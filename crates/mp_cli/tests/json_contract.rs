@@ -13,6 +13,8 @@ static DIRS: AtomicUsize = AtomicUsize::new(0);
 
 #[path = "json_contract/launch_defaults.rs"]
 mod launch_defaults;
+#[path = "json_contract/scene_spans.rs"]
+mod scene_spans;
 
 fn mp() -> &'static str {
     env!("CARGO_BIN_EXE_mp")
@@ -324,8 +326,40 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     assert_eq!(current_value["ok"], true);
     assert_eq!(current_value["mode"], "api-diff");
     assert_eq!(current_value["project"]["status"], "current");
-    assert_eq!(current_value["project"]["present"], 6);
-    assert_eq!(current_value["skill_pack_version"], 12);
+    assert_eq!(current_value["project"]["present"], 7);
+    assert_eq!(current_value["skill_pack_version"], 13);
+
+    for selected in [&dir, &dir.join("scenes")] {
+        let output = run(&["doctor", selected.to_str().unwrap(), "--api-diff", "--json"]);
+        assert_eq!(output.status.code(), Some(0), "{}", stdout_json(&output));
+    }
+    let nested = run_in(&dir.join("scenes"), &["doctor", "--api-diff", "--json"]);
+    assert_eq!(nested.status.code(), Some(0), "{}", stdout_json(&nested));
+
+    let skill = dir.join(".agents/skills/mindpalace/SKILL.md");
+    let skill_text = std::fs::read_to_string(&skill).unwrap();
+    let root = dir.join("AGENTS.md");
+    let root_text = std::fs::read_to_string(&root).unwrap();
+    write(
+        &skill,
+        &skill_text.replace("pack_version: 13", "pack_version: 12"),
+    );
+    write(&root, "# Historical v12 root\n");
+    let legacy = run_in(&dir, &["doctor", "--api-diff", "--json"]);
+    let legacy_value = stdout_json(&legacy);
+    assert_eq!(legacy.status.code(), Some(0), "{legacy_value}");
+    assert_eq!(legacy_value["project"]["status"], "current");
+    assert_eq!(legacy_value["version_drift"], true);
+    write(&skill, &skill_text);
+    write(&root, &(root_text.clone() + "\nroot drift\n"));
+    let root_drift = run_in(&dir, &["doctor", "--api-diff", "--json"]);
+    assert_eq!(
+        root_drift.status.code(),
+        Some(4),
+        "{}",
+        stdout_json(&root_drift)
+    );
+    write(&root, &root_text);
 
     let reference = dir.join(".agents/skills/mindpalace/references/rust-api.md");
     let mut text = std::fs::read_to_string(&reference).unwrap();
@@ -347,6 +381,14 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     ]);
     assert_eq!(conflict.status.code(), Some(1));
     assert_eq!(stdout_json(&conflict)["ok"], false);
+    std::fs::remove_dir_all(dir.join(".agents")).unwrap();
+    let missing = run(&["doctor", dir.to_str().unwrap(), "--api-diff", "--json"]);
+    let report = stdout_json(&missing);
+    assert_eq!(missing.status.code(), Some(2), "{report}");
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["project"]["status"], "missing");
+    assert_eq!(report["drift"], false);
+    assert!(report["message"].as_str().unwrap().contains("mp new"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

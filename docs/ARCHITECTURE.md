@@ -20,7 +20,7 @@ of the Android target.
 | Schema | `crates/mp_schema` | Strict `deny_unknown_fields` scene JSON types, baked asset metadata, semantic validator, versioned schema URLs |
 | Runtime | `crates/mp_runtime` | GPU-free deterministic `GameApp`: fixed stages, touch ingestion, `SceneDiff` hot reload, canonical `state_hash`, `quads_into`, `UiTree` HUD layout, canonical `state_diff`, `--json` budgets, versioned saves and the UTC calendar |
 | Runner | `crates/mp_runner` | Static host binary runner for compiled games (`sim`/`snap`/`preview`), enforcing the `0..4` exit-code contract |
-| CLI | `crates/mp_cli` | The `mp` binary: `new`, `validate`, `sim`, `snap`, `diff`, `schema digest`, `preview`, `bench`, `doctor`, `bake`, `build android` + `mindpalace.toml` parsing + the embedded `android/` shell templates |
+| CLI | `crates/mp_cli` | The `mp` binary: `new`, `validate`, `test`, `check`, `map`, `scene set`, `scene patch`, `sim`, `snap`, `diff`, `schema digest`, `preview`, `bench`, `doctor --api-diff`, `bake`, `build android` + `mindpalace.toml` parsing + the embedded `android/` shell templates |
 | Player host | `crates/mp_player` | Runs a data-only project from `mp_host.json` (`PlayerHost` on Android, headless binary on the host); `mp build android` compiles it for JSON-only projects |
 | Desktop | `crates/mp_desktop` | `winit` preview window (phone-frame viewport, pointer→touch mapping, `notify` hot reload, debug overlays) |
 | Tools (host-only) | `crates/mp_tools` | PNG encoder/readback, pixel stats, JSON-schema export, MSDF font & atlas bakers — never linked on Android |
