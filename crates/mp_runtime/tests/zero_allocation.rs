@@ -137,6 +137,9 @@ fn camera_hierarchy_time_and_pool_stay_allocation_free_together() {
         app.step();
         app.quads_into(&mut quads);
         std::hint::black_box(app.world_transform(StableId(2)));
+        assert!(app.request_haptic(HapticKind::Light));
+        assert_eq!(app.take_haptics().count(), 1);
+        std::hint::black_box(app.dropped_gesture_count());
     }
     let after = end();
     assert_eq!(before, after, "M11 hot paths allocated");

@@ -12,14 +12,16 @@
 //! { "scene": "scenes/main.scene.json", "seed": 42 }
 //! ```
 
+pub mod audio;
 pub mod back;
+pub mod services;
 
 pub use back::{BackAction, back_action};
 
 use std::path::Path;
 
 use mp_platform::AssetSource;
-use mp_runtime::GameApp;
+use mp_runtime::{GameApp, GamePlugin};
 use mp_schema::{
     Canvas, Components, EntityDef, Scene, ShapeKind, ShapeSdf, Transform, validate_scene,
 };
@@ -76,13 +78,32 @@ pub fn build_app(
     source: std::sync::Arc<dyn AssetSource>,
     scene_path: &str,
 ) -> Result<GameApp, String> {
+    struct DataOnly;
+    impl GamePlugin for DataOnly {
+        fn register(&self, _: &mut GameApp) {}
+    }
+    build_app_with_plugin(settings, source, scene_path, &DataOnly)
+}
+
+pub fn build_app_with_plugin(
+    settings: &HostSettings,
+    source: std::sync::Arc<dyn AssetSource>,
+    scene_path: &str,
+    plugin: &dyn GamePlugin,
+) -> Result<GameApp, String> {
     let text = source
         .read_string(Path::new(scene_path))
         .map_err(|error| format!("could not read {scene_path}: {error}"))?;
     let scene = validate_scene(scene_path, &text)
         .map_err(|report| format!("{scene_path} failed validation: {:?}", report.errors))?;
-    GameApp::from_scene_with_source(scene, settings.seed, source, Path::new(scene_path))
-        .map_err(|error| format!("could not build {scene_path}: {error}"))
+    GameApp::from_scene_with_source_and_plugin(
+        scene,
+        settings.seed,
+        source,
+        Path::new(scene_path),
+        plugin,
+    )
+    .map_err(|error| format!("could not build {scene_path}: {error}"))
 }
 
 /// Last-resort scene drawn when the packaged project cannot be loaded.
@@ -111,6 +132,7 @@ pub fn fallback_scene() -> Scene {
                     ..Transform::default()
                 }),
                 shape_sdf: Some(ShapeSdf {
+                    z_layer: 0.0,
                     shape: ShapeKind::RoundedRect,
                     size: [120.0, 120.0],
                     corner_radius: 0.0,

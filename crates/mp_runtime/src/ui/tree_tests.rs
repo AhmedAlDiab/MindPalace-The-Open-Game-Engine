@@ -202,3 +202,27 @@ fn nested_scroll_offsets_accumulate_for_button_hits() {
     tree.apply_touch(touch(point[0], point[1], TouchPhase::Up), &mut sink);
     assert_eq!(sink.as_slice(), &[WidgetEvent::Click { widget: 2 }]);
 }
+
+#[test]
+fn child_drag_scrolls_and_retains_pointer_outside_ui_without_clicking() {
+    let mut tree = UiTree::from_doc(&doc(
+        r#"{"root":{"type":"scroll","width":200,"height":200,"max_offset":100,
+        "children":[{"type":"button","label":"OK","width":100,"height":50}]}}"#,
+    ));
+    tree.update([400.0; 2], SafeAreaInsets::ZERO);
+    let mut sink = WidgetEventSink::new();
+    assert!(tree.apply_touch(touch(10.0, 40.0, TouchPhase::Down), &mut sink));
+    assert!(tree.apply_touch(touch(10.0, 20.0, TouchPhase::Move), &mut sink));
+    assert_eq!(tree.widgets().scroll_offset(0), 20.0);
+    assert!(tree.apply_touch(touch(500.0, -40.0, TouchPhase::Move), &mut sink));
+    assert_eq!(tree.widgets().scroll_offset(0), 80.0);
+    assert!(tree.apply_touch(touch(500.0, -40.0, TouchPhase::Up), &mut sink));
+    assert!(!tree.widgets().slot(0).unwrap().scroll.dragging);
+    assert!(
+        !sink
+            .as_slice()
+            .iter()
+            .any(|e| matches!(e, WidgetEvent::Click { .. }))
+    );
+    assert!(!tree.apply_touch(touch(500.0, -40.0, TouchPhase::Move), &mut sink));
+}

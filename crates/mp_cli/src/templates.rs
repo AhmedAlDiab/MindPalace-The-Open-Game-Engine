@@ -9,7 +9,7 @@
 //! written into the package directory, because `include_str!` cannot carry a
 //! directory keyed by the package name.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::CliError;
 
@@ -285,32 +285,21 @@ const DEFAULT_ICON_FILES: &[(&str, &[u8])] = &[
     ),
 ];
 
-fn write_bytes(android: &Path, relative: &str, bytes: &[u8]) -> Result<(), CliError> {
-    let path = android.join(relative);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| {
-            CliError::asset(format!("could not create {}: {error}", parent.display()))
-        })?;
-    }
-    std::fs::write(&path, bytes)
-        .map_err(|error| CliError::asset(format!("could not write {}: {error}", path.display())))
+struct ManagedFile {
+    path: PathBuf,
+    label: String,
+    bytes: Vec<u8>,
 }
 
-/// Write the Gradle wrapper so the generated shell builds without a system
-/// Gradle install.
-fn write_wrapper(android: &Path) -> Result<(), CliError> {
-    for (relative, bytes) in WRAPPER_FILES {
-        write_bytes(android, relative, bytes)?;
-        #[cfg(unix)]
-        if relative.ends_with("gradlew") {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(
-                android.join(relative),
-                std::fs::Permissions::from_mode(0o755),
-            );
-        }
-    }
-    Ok(())
+pub(crate) struct ShellOptions<'a> {
+    pub package: &'a str,
+    pub app_id: &'a str,
+    pub label: &'a str,
+    pub project: &'a str,
+    pub preserve_icons: bool,
+    pub dry_run: bool,
+    pub force: bool,
+    pub namespace: Option<&'a str>,
 }
 
 /// Write the whole `android/` shell under `root`.
@@ -321,80 +310,168 @@ pub fn write_android_shell(
     label: &str,
     project: &str,
 ) -> Result<(), CliError> {
-    write_shell(root, package, app_id, label, project, false)
+    write_shell(
+        root,
+        ShellOptions {
+            package,
+            app_id,
+            label,
+            project,
+            preserve_icons: false,
+            dry_run: false,
+            force: true,
+            namespace: None,
+        },
+    )
+    .map(|_| ())
 }
 
-fn write_shell(
-    root: &Path,
-    package: &str,
-    app_id: &str,
-    label: &str,
-    project: &str,
-    preserve_icons: bool,
-) -> Result<(), CliError> {
+pub(crate) fn write_shell(root: &Path, options: ShellOptions<'_>) -> Result<Vec<String>, CliError> {
+    let ShellOptions {
+        package,
+        app_id,
+        label,
+        project,
+        preserve_icons,
+        dry_run,
+        force,
+        namespace,
+    } = options;
     let android = root.join("android");
-    write_wrapper(&android)?;
+    let mut plan = Vec::new();
+    for (relative, bytes) in WRAPPER_FILES {
+        plan.push(ManagedFile {
+            path: android.join(relative),
+            label: android.join(relative).display().to_string(),
+            bytes: bytes.to_vec(),
+        });
+    }
     for (relative, bytes) in DEFAULT_ICON_FILES {
         if !preserve_icons || !android.join(relative).exists() {
-            write_bytes(&android, relative, bytes)?;
+            plan.push(ManagedFile {
+                path: android.join(relative),
+                label: android.join(relative).display().to_string(),
+                bytes: bytes.to_vec(),
+            });
         }
     }
     for (relative, destination) in ANDROID_FILES {
         let path = android.join(destination);
-        write_rendered(
+        let mut file = managed_rendered(
             &path,
             template_for(relative),
             package,
             app_id,
             label,
             project,
-        )?;
+        );
+        if *relative == "app/build.gradle.kts" {
+            let rendered = String::from_utf8(file.bytes).expect("Gradle template is UTF-8");
+            file.bytes = rendered
+                .replace(
+                    &format!("namespace = \"{package}\""),
+                    &format!("namespace = \"{}\"", namespace.unwrap_or(package)),
+                )
+                .into_bytes();
+        }
+        plan.push(file);
     }
 
     let java_dir = android
         .join("app/src/main/java")
         .join(package.replace('.', "/"));
     for (name, file) in JAVA_FILES {
-        write_rendered(
-            &java_dir.join(file),
+        let path = java_dir.join(file);
+        plan.push(managed_rendered(
+            &path,
             java_for(name),
             package,
             app_id,
             label,
             project,
-        )?;
+        ));
     }
     for (relative, destination) in FEATURE_FILES {
         let path =
             android.join(destination.replace("__PACKAGE_PATH__", &package.replace('.', "/")));
-        write_rendered(
+        plan.push(managed_rendered(
             &path,
             feature_template(relative),
             package,
             app_id,
             label,
             project,
-        )?;
+        ));
     }
-    Ok(())
+    for file in &mut plan {
+        if let Ok(relative) = file.path.strip_prefix(root) {
+            file.label = relative.to_string_lossy().replace('\\', "/");
+        }
+    }
+
+    let mut changed = Vec::new();
+    for file in &plan {
+        let existing = match std::fs::read(&file.path) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(CliError::asset(format!(
+                    "could not read {}: {error}",
+                    file.path.display()
+                )));
+            }
+        };
+        if let Some(existing) = &existing
+            && existing != &file.bytes
+            && !force
+        {
+            return Err(CliError::validation(format!(
+                "managed file {} is modified; use --force",
+                file.label
+            )));
+        }
+        if existing.as_deref() != Some(file.bytes.as_slice()) {
+            changed.push(file.label.clone());
+        }
+    }
+    if !dry_run {
+        for file in &plan {
+            if !changed.contains(&file.label) {
+                continue;
+            }
+            if let Some(parent) = file.path.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| {
+                    CliError::asset(format!("could not create {}: {error}", parent.display()))
+                })?;
+            }
+            std::fs::write(&file.path, &file.bytes).map_err(|error| {
+                CliError::asset(format!("could not write {}: {error}", file.path.display()))
+            })?;
+            #[cfg(unix)]
+            if file.path.ends_with("gradlew") {
+                use std::os::unix::fs::PermissionsExt;
+                let _ =
+                    std::fs::set_permissions(&file.path, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+    }
+    Ok(changed)
 }
 
-fn write_rendered(
+fn managed_rendered(
     path: &Path,
     template: &str,
     package: &str,
     app_id: &str,
     label: &str,
     project: &str,
-) -> Result<(), CliError> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| {
-            CliError::asset(format!("could not create {}: {error}", parent.display()))
-        })?;
-    }
+) -> ManagedFile {
     let text = render(template, package, app_id, label, project);
-    std::fs::write(path, text)
-        .map_err(|error| CliError::asset(format!("could not write {}: {error}", path.display())))
+    ManagedFile {
+        label: path.display().to_string(),
+        path: path.to_path_buf(),
+        bytes: text.into_bytes(),
+    }
 }
 
 /// `mp_host.json` contents for a data-only project.
@@ -431,5 +508,27 @@ mod tests {
         let png = std::fs::read(res.join("mipmap-xxhdpi/ic_launcher.png")).unwrap();
         assert_eq!(&png[1..4], b"PNG");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dry_run_reports_missing_files_without_creating_anything() {
+        let root = std::env::temp_dir().join(format!("mp-shell-dry-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let changed = write_shell(
+            &root,
+            ShellOptions {
+                package: "org.example.game",
+                app_id: "org.example.game",
+                label: "Game",
+                project: "game",
+                preserve_icons: true,
+                dry_run: true,
+                force: false,
+                namespace: None,
+            },
+        )
+        .unwrap();
+        assert!(!changed.is_empty());
+        assert!(!root.exists());
     }
 }

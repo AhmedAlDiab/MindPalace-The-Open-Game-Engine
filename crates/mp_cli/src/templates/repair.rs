@@ -3,7 +3,13 @@ use std::path::Path;
 
 use crate::{CliError, manifest::Manifest};
 
-pub fn repair_android_shell(path: &Path, json: bool, verbose: bool) -> Result<u8, CliError> {
+pub fn repair_android_shell(
+    path: &Path,
+    json: bool,
+    verbose: bool,
+    dry_run: bool,
+    force: bool,
+) -> Result<u8, CliError> {
     let root = mp_platform::assets::find_project_root(path)
         .ok_or_else(|| CliError::asset("no project root found for --repair-shell"))?;
     let manifest = Manifest::load(&root)?;
@@ -19,23 +25,53 @@ pub fn repair_android_shell(path: &Path, json: bool, verbose: bool) -> Result<u8
         .clone()
         .unwrap_or_else(|| crate::scaffold::app_id(name));
     let label = manifest.android.app_name.as_deref().unwrap_or(name);
-    super::write_shell(
+    let gradle_namespace = std::fs::read_to_string(root.join("android/app/build.gradle.kts"))
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| {
+                    line.trim()
+                        .strip_prefix("namespace = \"")?
+                        .strip_suffix('"')
+                })
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| crate::scaffold::namespace(name));
+    // Java source packages and directories remain at the scaffold's stable
+    // default; only Gradle's Android namespace is user-preserved metadata.
+    let package = crate::scaffold::namespace(name);
+    let project = crate::scaffold::package_name(name);
+    let changed = super::write_shell(
         &root,
-        &app_id,
-        &app_id,
-        label,
-        &crate::scaffold::package_name(name),
-        true,
+        super::ShellOptions {
+            package: &package,
+            app_id: &app_id,
+            label,
+            project: &project,
+            preserve_icons: true,
+            dry_run,
+            force,
+            namespace: Some(&gradle_namespace),
+        },
     )?;
     if json {
         crate::print_json_with(
             &serde_json::json!({
-                "ok": true, "repaired": "android", "project": root.display().to_string()
+                "ok": true,
+                "repaired": "android",
+                "project": root.display().to_string(),
+                "dry_run": dry_run,
+                "changed_files": changed,
             }),
             verbose,
         );
     } else {
-        println!("repaired {}/android", root.display());
+        println!(
+            "{} {}/android ({} files)",
+            if dry_run { "would repair" } else { "repaired" },
+            root.display(),
+            changed.len()
+        );
     }
     Ok(0)
 }
@@ -56,16 +92,41 @@ mod tests {
         std::fs::create_dir_all(icon.parent().unwrap()).unwrap();
         std::fs::write(&icon, b"custom icon").unwrap();
         std::fs::write(android.join("keystore.properties"), b"private signing").unwrap();
-        super::repair_android_shell(&root, false, false).unwrap();
+        super::repair_android_shell(&root, false, false, false, false).unwrap();
         assert_eq!(std::fs::read(&icon).unwrap(), b"custom icon");
         assert_eq!(
             std::fs::read(android.join("keystore.properties")).unwrap(),
             b"private signing"
         );
+        let gradle = android.join("app/build.gradle.kts");
+        let gradle_text = std::fs::read_to_string(&gradle).unwrap();
+        assert!(gradle_text.contains("generated/mpJniLibs"));
+        let preserved_namespace = gradle_text.replace(
+            "namespace = \"com.mindpalace.custom\"",
+            "namespace = \"org.custom.preserved\"",
+        );
+        std::fs::write(&gradle, preserved_namespace).unwrap();
+
+        let managed = android.join("app/proguard-rules.pro");
+        std::fs::remove_file(&managed).unwrap();
+        super::repair_android_shell(&root, false, false, true, false).unwrap();
+        assert!(!managed.exists(), "dry-run must not create missing files");
         assert!(
-            std::fs::read_to_string(android.join("app/build.gradle.kts"))
+            std::fs::read_to_string(&gradle)
                 .unwrap()
-                .contains("generated/mpJniLibs")
+                .contains("namespace = \"org.custom.preserved\"")
+        );
+
+        std::fs::write(&managed, "user modification\n").unwrap();
+        assert!(super::repair_android_shell(&root, false, false, false, false).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&managed).unwrap(),
+            "user modification\n"
+        );
+        super::repair_android_shell(&root, false, false, false, true).unwrap();
+        assert_ne!(
+            std::fs::read_to_string(&managed).unwrap(),
+            "user modification\n"
         );
         std::fs::remove_dir_all(root).unwrap();
     }

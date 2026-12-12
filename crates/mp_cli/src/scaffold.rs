@@ -84,10 +84,12 @@ pub fn write_data_project(root: &Path, name: &str) -> Result<(), CliError> {
 pub fn write_rust_project(root: &Path, name: &str, engine_root: &Path) -> Result<(), CliError> {
     let package = package_name(name);
     let ident = ident_for(name);
-    let engine = format!(
-        "{}/crates",
-        engine_root.to_string_lossy().replace('\\', "/")
-    );
+    let engine = crate::scaffold_paths::engine_crates(root, engine_root);
+    let child_engine = if std::path::Path::new(&engine).is_absolute() {
+        engine.clone()
+    } else {
+        format!("../{engine}")
+    };
     let crate_ident = package.replace('-', "_");
     let core_package = format!("{package}-core");
     let core_ident = format!("{crate_ident}_core");
@@ -161,7 +163,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-mp_runtime = {{ path = "{engine}/mp_runtime" }}
+mp_runtime = {{ path = "{child_engine}/mp_runtime" }}
 "#
     );
     std::fs::write(root.join("core/Cargo.toml"), core_cargo).map_err(io_error)?;
@@ -194,7 +196,7 @@ path = "src/main.rs"
 
 [dependencies]
 {core_package} = {{ path = "../core" }}
-mp_runner = {{ path = "{engine}/mp_runner" }}
+mp_runner = {{ path = "{child_engine}/mp_runner" }}
 "#
     );
     std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;
@@ -225,7 +227,7 @@ mp_runner = {{ path = "{engine}/mp_runner" }}
          #[unsafe(no_mangle)]\n\
          fn android_main(app: mp_android::AndroidApp) {{\n\
          \x20   mp_android::init_logging();\n\
-         \x20   let game = mp_player_host::PlayerHost::new(&app);\n\
+          \x20   let game = mp_player_host::PlayerHost::new_with_plugin(&app, std::sync::Arc::new({ident}));\n\
          \x20   mp_android::run(app, game);\n\
          }}\n\n\
          #[cfg(target_os = \"android\")]\n\

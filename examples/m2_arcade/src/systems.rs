@@ -226,6 +226,7 @@ pub fn initialize(app: &mut GameApp) {
                     scale_y: 0.0,
                 },
                 ShapeSdf {
+                    z_layer: 0.0,
                     shape: ShapeKind::Circle,
                     size: [720.0, 720.0],
                     corner_radius: PULSE_RADIUS,

@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added and fixed (M11.4)
+
+- Gesture LongPress, flick Swipe classification, pinch cancellation latch,
+  zero-allocation overflow counts, UI-aware replay and replay seed/date metadata.
+- Bounded bisect hash scanning, scalar-preserving diagnostics and absent-entity
+  traces; safe shell repair with `--dry-run`/`--force` and invalid-edit reporting.
+- Plugin-aware PlayerHost with one audio installation, persistent host storage,
+  haptic queues and Back input. Rust scaffolds use relative engine paths.
+- Scene swaps on transition events, additive scene overlays, runtime font/atlas
+  loading, injectable Unix time, ShapeSdf depth, captured scrolling, guarded
+  toggles, app-owned particles and clamped letterbox input.
+- LevelPlay resource values, pinned opt-in UnityAds adapter and UMP fallback;
+  pre-Gradle validation, consistent asset prefixes and debug ABI selection.
+- Skill pack v15 documents the host seam, runtime APIs and CLI repair workflow;
+  v14 packs remain recognized for upgrades. Existing context limits are retained.
+
 ### Added (M11.3)
 
 - Fixed-capacity deterministic touch gestures are available through `GameApp`;

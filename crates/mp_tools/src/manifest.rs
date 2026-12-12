@@ -10,8 +10,21 @@ pub struct Manifest {
     pub game: GameSection,
     pub features: FeaturesSection,
     pub android: AndroidSection,
+    pub ads: AdsSection,
     pub window: Option<WindowSection>,
     pub sim: Option<SimSection>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AdsSection {
+    pub levelplay: LevelPlaySection,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LevelPlaySection {
+    pub adapters: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]

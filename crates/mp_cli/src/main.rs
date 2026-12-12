@@ -19,6 +19,7 @@ mod agent_pack;
 mod api_diff;
 mod bisect_command;
 mod build;
+mod build_inputs;
 mod build_log;
 mod cargo;
 mod cargo_manifest;
@@ -38,6 +39,7 @@ mod rust_tools;
 mod scaffold;
 #[cfg(test)]
 mod scaffold_baseline;
+mod scaffold_paths;
 mod scene_command;
 mod schema_digest;
 mod signing;
@@ -56,7 +58,6 @@ use clap::{Parser, Subcommand};
 use mp_core::Color;
 use mp_platform::FsAssetSource;
 use mp_render_2d::{Atlas, Font, HeadlessRenderer, Texture2D, fit_viewport};
-use mp_runtime::InputScript;
 use mp_schema::assets::AtlasFrame;
 use mp_schema::{ValidationReport, validate_scene};
 use serde_json::{Value, json};
@@ -144,6 +145,9 @@ enum Command {
         seed: Option<u64>,
         #[arg(long)]
         input: Option<PathBuf>,
+        /// UTC date observed by the simulation.
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        date: Option<String>,
         #[arg(long)]
         expect: Option<String>,
         #[arg(long = "expect-state")]
@@ -196,6 +200,9 @@ enum Command {
         /// a daily seed replays identically.
         #[arg(long, value_name = "YYYY-MM-DD")]
         date: Option<String>,
+        /// Inject Unix seconds instead of a calendar date.
+        #[arg(long, conflicts_with = "date", allow_hyphen_values = true)]
+        time: Option<i64>,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -388,6 +395,12 @@ enum Command {
         /// Repair the generated Android shell without replacing keystore or launcher icons.
         #[arg(long = "repair-shell", conflicts_with_all = ["record_engine_path", "api_diff"])]
         repair_shell: bool,
+        /// Report the shell changes without writing them.
+        #[arg(long, requires = "repair_shell")]
+        dry_run: bool,
+        /// Allow replacing modified engine-managed files.
+        #[arg(long, requires = "repair_shell")]
+        force: bool,
     },
     /// Bake host assets into raw formats the Android runtime can load.
     Bake {
@@ -478,6 +491,9 @@ enum BuildCommand {
     /// on release builds. A release build with no release keystore also fails
     /// closed (exit 4) unless `--allow-debug-signing` is given.
     Android {
+        /// Debug ABI selection; release and AAB builds require all.
+        #[arg(long, value_enum, default_value = "all")]
+        abi: build_inputs::Abi,
         /// Release build: enables minify, the 16 KB gates and the size gate.
         #[arg(long)]
         release: bool,
@@ -733,6 +749,7 @@ fn main() -> ExitCode {
             ticks,
             seed,
             input,
+            date,
             expect,
             expect_state,
             skip_snap,
@@ -743,6 +760,7 @@ fn main() -> ExitCode {
             ticks,
             seed,
             input,
+            date,
             expect,
             expect_state,
             skip_snap,
@@ -763,6 +781,7 @@ fn main() -> ExitCode {
             expect_state,
             timings,
             date,
+            time,
             json,
             verbose,
             path,
@@ -778,6 +797,7 @@ fn main() -> ExitCode {
                 json,
                 timings,
                 date,
+                time,
                 verbose,
             },
         ),
@@ -896,18 +916,23 @@ fn main() -> ExitCode {
             record_engine_path,
             api_diff,
             repair_shell,
-        } => cmd_doctor(
-            path.as_deref(),
-            json,
+            dry_run,
+            force,
+        } => cmd_doctor(DoctorOptions {
+            path: path.as_deref(),
+            json_output: json,
             verbose,
-            record_engine_path.as_deref(),
+            record_engine_path: record_engine_path.as_deref(),
             api_diff,
             repair_shell,
-            cli.engine_path.as_deref(),
-        ),
+            dry_run,
+            force,
+            engine_flag: cli.engine_path.as_deref(),
+        }),
         Command::Bake { command } => cmd_bake(command),
         Command::Build { command } => match command {
             BuildCommand::Android {
+                abi,
                 release,
                 apk,
                 aab,
@@ -918,6 +943,7 @@ fn main() -> ExitCode {
             } => build::cmd_build_android(
                 &path,
                 build::AndroidBuildOptions {
+                    abi,
                     release,
                     apk,
                     aab,
@@ -1077,26 +1103,18 @@ struct SimOutput {
     timings: bool,
     /// Raw `--date`; `None` means the reproducible 2026-01-01 default.
     date: Option<String>,
+    time: Option<i64>,
     /// Bypass the 32 KB `--json` stdout cap.
     verbose: bool,
 }
 
-/// The date `mp sim` pins when `--date` is absent.
-///
-/// A daily puzzle must replay identically, so simulation never reads the wall
-/// clock. Android and desktop builds still use the real UTC date.
-const SIM_DEFAULT_DATE: (i32, u32, u32) = (2026, 1, 1);
-
 /// Resolve `--date` into the date the simulation observes.
-fn sim_date(raw: Option<&str>) -> Result<(i32, u32, u32), CliError> {
-    match raw {
-        None => Ok(SIM_DEFAULT_DATE),
-        Some(text) => mp_runtime::calendar::parse_utc_date(text).ok_or_else(|| {
-            CliError::validation(format!(
-                "invalid --date {text}: expected YYYY-MM-DD (for example 2026-01-01)"
-            ))
-        }),
-    }
+fn sim_date(
+    cli_date: Option<&str>,
+    replay_date: Option<&str>,
+    manifest_date: Option<&str>,
+) -> Result<(i32, u32, u32), CliError> {
+    diagnostic::parse_date(cli_date.or(replay_date).or(manifest_date))
 }
 
 #[allow(clippy::too_many_arguments)] // one parameter per flag keeps the CLI 1:1
@@ -1111,11 +1129,22 @@ fn cmd_sim(
     output: SimOutput,
 ) -> Result<u8, CliError> {
     let settings = manifest::Manifest::for_input(path)?;
-    let seed = mp_tools::launch_defaults::effective_seed(seed, settings.sim.as_ref());
     let json_output = output.json;
     let timings = output.timings;
     let verbose = output.verbose;
-    let date = sim_date(output.date.as_deref())?;
+    let script = input.map(diagnostic::read_input_script).transpose()?;
+    let seed = mp_tools::launch_defaults::effective_seed(
+        seed.or_else(|| script.as_ref().and_then(|script| script.seed)),
+        settings.sim.as_ref(),
+    );
+    let date = sim_date(
+        output.date.as_deref(),
+        script.as_ref().and_then(|script| script.date.as_deref()),
+        settings
+            .sim
+            .as_ref()
+            .and_then(|sim| sim.default_date.as_deref()),
+    )?;
     if let Some((root, package)) = project::compiled_runner(path) {
         let mut args = Vec::new();
         if path.is_file() {
@@ -1131,9 +1160,15 @@ fn cmd_sim(
             ticks.to_string(),
             "--seed".to_owned(),
             seed.to_string(),
-            "--date".to_owned(),
-            mp_runtime::calendar::format_utc_date(date),
         ]);
+        if let Some(time) = output.time {
+            args.extend(["--time".to_owned(), time.to_string()]);
+        } else {
+            args.extend([
+                "--date".to_owned(),
+                mp_runtime::calendar::format_utc_date(date),
+            ]);
+        }
         if let Some(input) = input {
             args.extend([
                 "--input".to_owned(),
@@ -1183,25 +1218,6 @@ fn cmd_sim(
         }
     };
 
-    let script = match input {
-        Some(input_path) => {
-            let text = std::fs::read_to_string(input_path).map_err(|error| {
-                CliError::asset(format!(
-                    "could not read input script {}: {error}",
-                    input_path.display()
-                ))
-            })?;
-            let script: InputScript = serde_json::from_str(&text).map_err(|error| {
-                CliError::asset(format!(
-                    "invalid input script {}: {error}",
-                    input_path.display()
-                ))
-            })?;
-            Some(script)
-        }
-        None => None,
-    };
-
     let started = Instant::now();
     let mut app = mp_runtime::GameApp::from_scene_with_source(
         scene,
@@ -1212,12 +1228,10 @@ fn cmd_sim(
         scene_path.clone(),
     )
     .map_err(|error| CliError::validation(error.to_string()))?;
-    if let Some(script) = script {
-        app.set_input_script(script);
-    }
     // Simulation never reads the wall clock: a daily seed must replay.
     app.set_utc_date_override(Some(date));
-    app.run_ticks(ticks);
+    app.set_utc_timestamp_override(output.time);
+    diagnostic::run_replay(&mut app, script, ticks);
     let snapshot = app.snapshot();
     let canonical = app.canonical_state_string();
     let elapsed = started.elapsed();
@@ -1335,7 +1349,7 @@ fn cmd_sim(
             "state_hash": snapshot.state_hash,
             "entities": snapshot.entities.len(),
             "seed": seed,
-            "utc_date": mp_runtime::calendar::format_utc_date(date),
+            "utc_date": mp_runtime::calendar::format_utc_date(app.utc_date()),
             "day_index": app.utc_day_index(),
         });
         // Wall-clock timing is opt-in so two identical `mp sim --json` runs
@@ -1585,10 +1599,16 @@ fn cmd_record(
     date: Option<&str>,
     phone_frame: bool,
 ) -> Result<u8, CliError> {
-    mp_desktop::validate_record_output(out).map_err(|error| CliError::asset(error.to_string()))?;
     let settings = manifest::Manifest::for_input(path)?;
     let seed = mp_tools::launch_defaults::effective_seed(seed, settings.sim.as_ref());
-    let date = sim_date(date)?;
+    let date = sim_date(
+        date,
+        None,
+        settings
+            .sim
+            .as_ref()
+            .and_then(|sim| sim.default_date.as_deref()),
+    )?;
     cmd_preview_with(
         path,
         phone_frame,
@@ -1780,15 +1800,30 @@ fn cmd_bench(quads: usize, frames: u64, json_output: bool, verbose: bool) -> Res
     Ok(if pass { 0 } else { EXIT_TOOLCHAIN })
 }
 
-fn cmd_doctor(
-    path: Option<&Path>,
+struct DoctorOptions<'a> {
+    path: Option<&'a Path>,
     json_output: bool,
     verbose: bool,
-    record_engine_path: Option<&Path>,
+    record_engine_path: Option<&'a Path>,
     api_diff: bool,
     repair_shell: bool,
-    engine_flag: Option<&Path>,
-) -> Result<u8, CliError> {
+    dry_run: bool,
+    force: bool,
+    engine_flag: Option<&'a Path>,
+}
+
+fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
+    let DoctorOptions {
+        path,
+        json_output,
+        verbose,
+        record_engine_path,
+        api_diff,
+        repair_shell,
+        dry_run,
+        force,
+        engine_flag,
+    } = options;
     if (api_diff || repair_shell) && record_engine_path.is_some() {
         return Err(CliError::validation(
             "--record-engine-path cannot be combined with --api-diff or --repair-shell",
@@ -1812,6 +1847,8 @@ fn cmd_doctor(
             path.unwrap_or(Path::new(".")),
             json_output,
             verbose,
+            dry_run,
+            force,
         );
     }
     if let Some(dir) = record_engine_path {

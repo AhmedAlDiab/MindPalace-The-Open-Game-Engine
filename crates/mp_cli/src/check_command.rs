@@ -15,6 +15,7 @@ pub(crate) struct Options {
     pub ticks: u64,
     pub seed: Option<u64>,
     pub input: Option<PathBuf>,
+    pub date: Option<String>,
     pub expect: Option<String>,
     pub expect_state: Option<PathBuf>,
     pub skip_snap: bool,
@@ -71,6 +72,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         "--input",
         options.input.as_deref().map(path_arg),
     );
+    push_option(&mut sim_args, "--date", options.date.clone());
     push_option(&mut sim_args, "--expect", options.expect.clone());
     push_option(
         &mut sim_args,
@@ -84,6 +86,14 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
     if !sim_ok {
         return finish(&options, stages, sim.code_or_validation(), None);
     }
+
+    let replay_seed = options
+        .input
+        .as_deref()
+        .map(crate::diagnostic::read_input_script)
+        .transpose()?
+        .and_then(|script| script.seed);
+    let snap_seed = options.seed.or(replay_seed);
 
     let mut ui_problems = None;
     if options.skip_snap {
@@ -103,7 +113,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         push_option(
             &mut snap_args,
             "--seed",
-            options.seed.map(|seed| seed.to_string()),
+            snap_seed.map(|seed| seed.to_string()),
         );
         let snap = run_cli_stage("snap", &snap_args);
         let _ = std::fs::remove_file(&output_path);

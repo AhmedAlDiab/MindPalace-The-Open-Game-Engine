@@ -10,14 +10,15 @@ let hit: ClipId = bank.add_wav(include_bytes!("hit.wav"))?;   // PCM16/float32 �
 let mut audio = AudioHandle::null(bank.into_shared());        // or AudioHandle::new(..) for a device
 
 audio.play_on_bus(hit, AudioBus::Sfx, 0.9, 1.15, false)?;    // gain, pitch (0.25..=4.0), looping
-audio.set_bus_gain(AudioBus::Music, 0.4)?;                    // ramped; works while muted (retargets)
-audio.set_bus_muted(AudioBus::Music, true)?;                  // ramps to silence, gain preserved
+audio.set_bus_gain(AudioBus::Music, 0.4)?; // ramped, even while muted
+audio.set_bus_muted(AudioBus::Music, true)?; // gain preserved
 audio.set_master_gain(0.8)?;
-audio.set_clip_gain(hit, 0.0)?;                               // click-free fade-out
+audio.set_clip_gain(hit, 0.0)?; // fade-out
 ```
 
 Use `add_wav` for short SFX (≤ 30 s); longer music streams Ogg via
 `GameApp::open_music_stream(ogg_bytes)` on `AudioBus::Music`.
+`ClipBank::add_samples` accepts stereo PCM frames without a WAV container.
 
 ## Tweens (Rust API)
 
@@ -39,6 +40,10 @@ particles.emit_timed(&spec, [270.0, 600.0], dt); // rate-driven
 particles.update(dt);
 particles.emit_into(&mut out);                   // &self — usable from quads_into
 ```
+
+`app.particles_mut()` owns a rendered pool; `emit_in_aabb` samples the box,
+`emit_into_layer` sets depth. The reuse cursor persists after particles expire;
+match emission history when comparing state hashes.
 
 ## Transitions
 

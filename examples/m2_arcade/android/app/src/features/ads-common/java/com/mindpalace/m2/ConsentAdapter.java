@@ -75,7 +75,11 @@ public final class ConsentAdapter implements ConsentBridge {
         }
     }
 
-    private static String error(FormError formError) {
+    private String error(FormError formError) {
+        ConsentInformation info = UserMessagingPlatform.getConsentInformation(activity);
+        if (info.canRequestAds()) {
+            return result(info);
+        }
         if (formError == null) {
             return "{\"error\":\"unknown\"}";
         }
@@ -86,6 +90,7 @@ public final class ConsentAdapter implements ConsentBridge {
         try {
             return new JSONObject()
                     .put("error", message)
+                    .put("canRequestAds", false)
                     .put("code", formError.getErrorCode())
                     .toString();
         } catch (Exception ignored) {

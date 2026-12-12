@@ -43,6 +43,9 @@ val mpTargetSdk = ((findProperty("mpTargetSdk") as String?) ?: "36").toInt()
 val mpNdkPlatform = (findProperty("mpNdkPlatform") as String?) ?: mpMinSdk.toString()
 val mpOrientation = (findProperty("mpOrientation") as String?) ?: "portrait"
 val mpRelease = (findProperty("mpRelease") as String?)?.toBoolean()
+val mpAbiSelection = providers.gradleProperty("mpAbis").getOrElse("all")
+require(mpAbiSelection in setOf("all", "arm64-v8a", "x86_64")) { "invalid mpAbis" }
+val mpAbis = if (mpAbiSelection == "all") listOf("arm64-v8a", "x86_64") else listOf(mpAbiSelection)
 val mpLocales = providers.gradleProperty("mpLocales").getOrElse("en")
     .split(',').map { it.trim() }.filter { it.isNotEmpty() }
 val mpFeatures = (findProperty("mpFeatures") as String?)
@@ -62,7 +65,7 @@ if (mpFeatures.isNotEmpty()) {
 abstract class SyncGameAssetsTask : DefaultTask() {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val fontsDir: DirectoryProperty
+    abstract val assetsDir: DirectoryProperty
 
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
@@ -75,10 +78,9 @@ abstract class SyncGameAssetsTask : DefaultTask() {
         val out = outputDir.get().asFile
         fs.sync {
             into(out)
-            from(fontsDir) {
-                include("*.msdf.json", "*.msdf.rgba", "OFL.txt")
-                exclude("*.png", "*.ttf", "*.otf")
-                into("assets/fonts")
+            from(assetsDir) {
+                exclude("**/*.png", "**/*.ttf", "**/*.otf", "**/*.frames.json")
+                into("assets")
             }
         }
     }
@@ -88,7 +90,7 @@ val syncGameAssets = tasks.register("syncGameAssets", SyncGameAssetsTask::class.
     group = "rust"
     description = "Packages the baked MSDF HUD font for Android"
 
-    fontsDir.set(mpProjectRoot.resolve("assets/fonts"))
+    assetsDir.set(mpProjectRoot.resolve("assets"))
     outputDir.set(layout.buildDirectory.dir("generated/mindpalaceAssets"))
 }
 
@@ -197,7 +199,7 @@ android {
             abi {
                 isEnable = true
                 reset()
-                include("arm64-v8a", "x86_64")
+                include(*mpAbis.toTypedArray())
                 isUniversalApk = false
             }
         }
@@ -302,13 +304,15 @@ fun registerCargoNdkBuild(taskName: String, variant: String, defaultRelease: Boo
     val command = mutableListOf(
         "cargo",
         "ndk",
-        "-t", "arm64-v8a",
-        "-t", "x86_64",
+    )
+    mpAbis.forEach { command += listOf("-t", it) }
+    command += listOf(
         "--platform", mpNdkPlatform,
         "-o", jniLibsDir.absolutePath,
         "build",
     )
     if (mpRelease ?: defaultRelease) {
+        doFirst { require(mpAbiSelection == "all") { "release/AAB builds require mpAbis=all" } }
         command += "--release"
     }
     command += listOf("--lib", "-p", mpLibraryName)

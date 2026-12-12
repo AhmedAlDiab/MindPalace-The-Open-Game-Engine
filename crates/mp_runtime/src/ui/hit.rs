@@ -131,6 +131,13 @@ impl HitMap {
         best
     }
 
+    pub(super) fn target_for(&self, widget: u16) -> Option<HitTarget> {
+        self.targets[..self.len]
+            .iter()
+            .find(|t| t.widget == widget)
+            .copied()
+    }
+
     /// Node index of the widget under `point`.
     pub fn hit_node(&self, point: [f32; 2]) -> Option<u16> {
         self.hit_target(point).map(|target| target.node)

@@ -1,6 +1,6 @@
 # Rust API reference
 
-One import covers math, ECS, runtime, UI, audio, storage and platform:
+Import math, ECS, UI, audio and platform:
 
 ```rust
 use mp_runtime::prelude::*;
@@ -43,6 +43,7 @@ fn my_system(app: &mut GameApp) {
   `app.canonical_state_string()` for byte-stable dumps.
 - Touch: `app.push_touch_event(TouchEvent { pointer_id: 0, x: 8.0, y: 4.0,
   phase: TouchPhase::Down, timestamp_us: 1000 })`; read `app.touch_events()`.
+- Raw hecs: `insert_one(entity, component)`; drop query borrows before mutation.
 
 ## Storage (deterministic, in-memory)
 
@@ -54,27 +55,15 @@ let cfg: u32 = app.storage().load_versioned("cfg", 1)?;
 app.storage_mut().remove("slot1")?;
 ```
 
-## Platform services (Android)
+## Host services
 
-```rust
-use mp_android::AndroidPlatform;
-use mp_platform::EngineShim;
-
-let shim = EngineShim::new(AndroidPlatform::new(android_app.clone())); // AndroidApp
-shim.haptics().play(HapticKind::Light);
-shim.haptics().play_primitive(HapticPrimitive::Tick, 0.8); // 0.0..=1.0
-shim.storage().save("k", b"v"); // async service; reply arrives as StorageEvent
-shim.storage().flush();        // on Pause
-shim.dispatch(UiCommand::Toast { message: "hi".into() });
-while let Some(ev) = shim.poll_event() { /* handle PlatformEvent */ }
-```
-
-Back press: `PlatformEvent::BackPress` — dismiss UI modals first, else
-dispatch `UiCommand::ExitToHome` (player host) — never finish directly.
-
-## Vector primitives
-
-`QuadInstance::{line, capsule, capsule_glow}` draw strokes, round bars and glowing ticks.
+`PlayerHost::new_with_plugin(&android_app, Arc::new(MyGame))` registers before
+scene load and installs `audio_bank()` once. `PlayerHost::new` loads data only.
+`app.request_haptic(HapticKind::Light)` queues without allocation; hosts drain
+`take_haptics()`. `app.back_pressed()` is visible for one tick.
+`request_storage(StorageRequest::{Read,Save,Delete,List,Flush})` queues host
+persistence (Android EngineShim, desktop FileStorage). Replies update memory;
+check return bool and `dropped_storage_count()`. Hosts flush on Pause.
 
 ## Collision
 
@@ -82,18 +71,17 @@ dispatch `UiCommand::ExitToHome` (player host) — never finish directly.
 `CollisionWorld::new()` allocates once; `rebuild(app.world())`, `query_*`,
 `raycast` and `overlap_pairs` allocate nothing and sort by `StableId`.
 
-GameApp storage is in-memory; `EngineShim::storage()` is the async platform service.
-
 ## Dates, gestures and replay
 
-`app.utc_date()`, `utc_day_index()`, `daily_seed(salt)` are device-stable.
-`mp sim` pins `2026-01-01` (`--date` overrides); replay timestamps default to
-`tick * 1_000_000 / 60`. Configure `GestureConfig`; read `app.gesture_events()`
-after a positive tick: fixed-capacity events include tap, swipe and drag.
-Fixed systems read styled clicks via `app.ui_events()`; pause menus can consume
-touches from an `unscaled_system`. `mp record <path> --out input.json` captures
-desktop gameplay input for `mp sim`/`mp check`; `mp bisect` finds divergence,
-and `mp trace --entity player` prints a tick timeline.
+`utc_date()`, `utc_day_index()`, `daily_seed(salt)`, `utc_timestamp_secs()` share
+injectable UTC. `mp sim --time <i64>` conflicts with `--date`; default 2026-01-01.
+Read `gesture_events()` in fixed systems after recognition: Tap, LongPress,
+Swipe and drag. A fast Down/Move/Up emits Swipe plus DragEnd; LongPress
+fires once and suppresses Tap. `dropped_gesture_count()` counts sink overflow.
+Pause discards gameplay touches; hitstop buffers them. Unscaled systems serve
+pause menus. `mp record PATH --out input.json` includes UI touches, seed/date;
+precedence: CLI, replay, manifest, default. Legacy replays remain valid.
+`mp bisect` finds divergence; `mp trace --entity player` prints its timeline.
 
 ## Camera, time and reuse
 
@@ -105,16 +93,17 @@ Systems use `app.world_dt()`; `add_unscaled_system(fn)` runs during freeze.
 `app.world_transform(id)` reads world pose. `EntityPool::<32>::new()` uses
 `register/acquire/release/iter_active/clear`; ECS visibility is caller-owned.
 
-## Lifecycle auto-save
+## Scenes and assets
 
-On `LifecycleEvent::Pause`, call `self.shim.flush_storage()` after pending writes.
+`request_scene_swap(path)` applies at `TransitionEvent::Swapped`;
+`push_scene(path)`/`pop_scene()` add/remove overlays (depth <= 8), preserving
+plugin, audio and storage. `load_font(path)`/`load_atlas(path)` return stable
+slots; hosts refresh on `scene_revision()`. Check `take_scene_error()`.
 
 ## Render pipeline & build errors
 
-`RenderPipeline::draw(&mut self, frame: &mut FrameContext)` records into the
-shared encoder (`LoadOp::Load` unless `clears_color()`); `FrameContext` carries
-gpu/device/queue/encoder/view/format/width/height + `clear_this_pass`.
-`CameraView.rotation_rad: f32` rotates screen↔world mapping. Desktop preview:
-`PreviewOptions.initial_window_size: (u32, u32)` (min 180×320).
+`RenderPipeline::draw(&mut self, frame: &mut FrameContext)` uses the shared
+encoder (`LoadOp::Load` unless `clears_color()`). `CameraView.rotation_rad`
+rotates screen↔world mapping. Preview window minimum: 180×320.
 `GameApp::from_scene*` fails with `BuildError` (`InvalidHierarchy`,
 `DuplicateCamera`, `DuplicateId(u64)`, `Asset(String)`).

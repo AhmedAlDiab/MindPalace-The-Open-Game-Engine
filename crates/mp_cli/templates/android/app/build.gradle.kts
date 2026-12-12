@@ -54,6 +54,12 @@ val mpTargetSdk = ((findProperty("mpTargetSdk") as String?) ?: "36").toInt()
 val mpNdkPlatform = (findProperty("mpNdkPlatform") as String?) ?: mpMinSdk.toString()
 val mpOrientation = (findProperty("mpOrientation") as String?) ?: "portrait"
 val mpRelease = (findProperty("mpRelease") as String?)?.toBoolean()
+val mpAbiSelection = providers.gradleProperty("mpAbis").getOrElse("all")
+require(mpAbiSelection in setOf("all", "arm64-v8a", "x86_64")) { "invalid mpAbis" }
+val mpAbis = if (mpAbiSelection == "all") listOf("arm64-v8a", "x86_64") else listOf(mpAbiSelection)
+val mpLevelplayAdapters = providers.gradleProperty("mpLevelplayAdapters").getOrElse("")
+    .split(',').filter { it.isNotBlank() }.toSet()
+require(mpLevelplayAdapters.all { it == "unityads" }) { "unknown LevelPlay adapter" }
 val mpLocales = providers.gradleProperty("mpLocales").getOrElse("en")
     .split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
@@ -189,6 +195,7 @@ abstract class SyncGameAssetsTask : DefaultTask() {
                     // data; the baked companions must still ship, so the
                     // recursive exclude never swallows `*.atlas.rgba`.
                     exclude("**/*.png", "**/*.ttf", "**/*.otf", "**/*.frames.json")
+                    into("assets")
                 }
             }
             if (hostFile.isPresent) {
@@ -225,6 +232,9 @@ android {
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
+        if ("monetization-levelplay" in mpFeatures) {
+            resValue("string", "levelplay_app_key", levelplayAppKey)
+        }
         applicationId = mpAppId
         minSdk = mpMinSdk
         targetSdk = mpTargetSdk
@@ -331,7 +341,7 @@ android {
             abi {
                 isEnable = true
                 reset()
-                include("arm64-v8a", "x86_64")
+                include(*mpAbis.toTypedArray())
                 isUniversalApk = false
             }
         }
@@ -343,6 +353,7 @@ android {
     }
 
     buildFeatures {
+        resValues = true
         buildConfig = false
         prefab = false
     }
@@ -381,6 +392,9 @@ dependencies {
     }
     if ("monetization-levelplay" in mpFeatures) {
         implementation("com.unity3d.ads-mediation:mediation-sdk:9.6.0")
+        if ("unityads" in mpLevelplayAdapters) {
+            implementation("com.unity3d.ads-mediation:unityads-adapter:5.17.0")
+        }
     }
     if ("monetization-admob" in mpFeatures || "monetization-levelplay" in mpFeatures) {
         implementation("com.google.android.ump:user-messaging-platform:4.0.0")
@@ -460,13 +474,15 @@ fun registerCargoNdkBuild(taskName: String, variant: String, defaultRelease: Boo
     val command = mutableListOf(
         "cargo",
         "ndk",
-        "-t", "arm64-v8a",
-        "-t", "x86_64",
+    )
+    mpAbis.forEach { command += listOf("-t", it) }
+    command += listOf(
         "--platform", mpNdkPlatform,
         "-o", jniLibsDir.absolutePath,
         "build",
     )
     if (mpRelease ?: defaultRelease) {
+        doFirst { require(mpAbiSelection == "all") { "release/AAB builds require mpAbis=all" } }
         command += "--release"
     }
     command += listOf("--lib", "-p", mpCargoPackage)

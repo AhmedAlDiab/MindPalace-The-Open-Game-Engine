@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use mp_platform::FsAssetSource;
-use mp_runtime::{GameApp, InputScript, Snapshot};
+use mp_runtime::{GameApp, InputEvent, InputScript, Snapshot, TouchEvent};
 use serde_json::{Map, Value, json};
 
 use crate::CliError;
@@ -14,11 +14,87 @@ pub use crate::diagnostic_json::print_json;
 pub const DEFAULT_DATE: (i32, u32, u32) = (2026, 1, 1);
 const MAX_DIAGNOSTIC_TICKS: u64 = 20_000;
 
+#[cfg(test)]
+#[path = "diagnostic_tests.rs"]
+mod tests;
+
 pub struct RunOptions {
     pub scene_path: PathBuf,
-    pub seed: u64,
+    pub seed: Option<u64>,
     pub input: Option<PathBuf>,
-    pub date: (i32, u32, u32),
+    pub date: Option<String>,
+}
+
+fn load_run(options: &RunOptions) -> Result<(GameApp, Option<InputScript>), CliError> {
+    let script = options
+        .input
+        .as_deref()
+        .map(read_input_script)
+        .transpose()?;
+    let settings = mp_tools::launch_defaults::LaunchDefaults::load(&options.scene_path)
+        .map_err(CliError::validation)?;
+    let seed = mp_tools::launch_defaults::effective_seed(
+        options
+            .seed
+            .or_else(|| script.as_ref().and_then(|script| script.seed)),
+        settings.sim.as_ref(),
+    );
+    let date = parse_date(
+        options
+            .date
+            .as_deref()
+            .or_else(|| script.as_ref().and_then(|script| script.date.as_deref()))
+            .or_else(|| {
+                settings
+                    .sim
+                    .as_ref()
+                    .and_then(|sim| sim.default_date.as_deref())
+            }),
+    )?;
+    let scene = crate::project::load_scene(&options.scene_path)?;
+    let mut app = GameApp::from_scene_with_source(
+        scene,
+        seed,
+        std::sync::Arc::new(FsAssetSource::new(mp_platform::assets::project_root(
+            &options.scene_path,
+        ))),
+        options.scene_path.clone(),
+    )
+    .map_err(|error| CliError::validation(error.to_string()))?;
+    app.set_utc_date_override(Some(date));
+    Ok((app, script))
+}
+
+fn prepare_replay_ui(
+    app: &GameApp,
+    script: Option<&InputScript>,
+) -> Option<mp_runtime::ui::UiTree> {
+    script?;
+    let mut tree = mp_runtime::ui::ui_tree_for(app)?;
+    mp_runtime::ui::prepare_ui(&mut tree, app, app.canvas_size());
+    Some(tree)
+}
+
+fn apply_replay_tick(
+    app: &mut GameApp,
+    script: Option<&InputScript>,
+    tree: &mut Option<mp_runtime::ui::UiTree>,
+    tick: u64,
+) {
+    if let Some(script) = script
+        && let Some(tree) = tree.as_mut()
+    {
+        for event in script.events.iter().filter(|event| event.tick == tick) {
+            let touch = touch_from_input(event);
+            if !tree.apply_touch(touch, app.ui_events_mut()) {
+                app.push_replay_event(event.clone());
+            }
+        }
+    }
+    app.step();
+    if let Some(tree) = tree.as_mut() {
+        tree.step(mp_core::FIXED_TIMESTEP_SECS as f32);
+    }
 }
 
 pub fn history(options: &RunOptions, end: u64) -> Result<Vec<Snapshot>, CliError> {
@@ -27,36 +103,116 @@ pub fn history(options: &RunOptions, end: u64) -> Result<Vec<Snapshot>, CliError
             "diagnostic tick limit is {MAX_DIAGNOSTIC_TICKS}; requested {end}"
         )));
     }
-    let scene = crate::project::load_scene(&options.scene_path)?;
-    let mut app = GameApp::from_scene_with_source(
-        scene,
-        options.seed,
-        std::sync::Arc::new(FsAssetSource::new(mp_platform::assets::project_root(
-            &options.scene_path,
-        ))),
-        options.scene_path.clone(),
-    )
-    .map_err(|error| CliError::validation(error.to_string()))?;
-    if let Some(path) = &options.input {
-        let text = std::fs::read_to_string(path).map_err(|error| {
-            CliError::asset(format!(
-                "could not read input script {}: {error}",
-                path.display()
-            ))
-        })?;
-        let script: InputScript = serde_json::from_str(&text).map_err(|error| {
-            CliError::asset(format!("invalid input script {}: {error}", path.display()))
-        })?;
-        app.set_input_script(script);
+    let (mut app, script) = load_run(options)?;
+    let mut ui_tree = prepare_replay_ui(&app, script.as_ref());
+    if ui_tree.is_none()
+        && let Some(script) = script.as_ref()
+    {
+        app.set_input_script(script.clone());
     }
-    app.set_utc_date_override(Some(options.date));
     let mut snapshots = Vec::with_capacity(end.saturating_add(1).min(65_536) as usize);
     snapshots.push(app.snapshot());
-    for _ in 0..end {
-        app.step();
+    for tick in 1..=end {
+        apply_replay_tick(&mut app, script.as_ref(), &mut ui_tree, tick);
         snapshots.push(app.snapshot());
     }
     Ok(snapshots)
+}
+
+/// Run a simulation replay through authored UI first, matching desktop input
+/// routing. Without authored UI, the runtime's allocation-free replay path is
+/// used directly.
+pub fn run_replay(app: &mut GameApp, script: Option<InputScript>, ticks: u64) {
+    let Some(script) = script else {
+        app.run_ticks(ticks);
+        return;
+    };
+    let Some(mut tree) = mp_runtime::ui::ui_tree_for(app) else {
+        app.set_input_script(script);
+        app.run_ticks(ticks);
+        return;
+    };
+    mp_runtime::ui::prepare_ui(&mut tree, app, app.canvas_size());
+    for tick in 1..=ticks {
+        for event in script.events.iter().filter(|event| event.tick == tick) {
+            let touch = touch_from_input(event);
+            if !tree.apply_touch(touch, app.ui_events_mut()) {
+                app.push_replay_event(event.clone());
+            }
+        }
+        app.step();
+        tree.step(mp_core::FIXED_TIMESTEP_SECS as f32);
+    }
+}
+
+/// Retain only the final snapshot when re-running a bisect prefix.
+pub fn snapshot_at(options: &RunOptions, tick: u64) -> Result<Snapshot, CliError> {
+    if tick > MAX_DIAGNOSTIC_TICKS {
+        return Err(CliError::validation(format!(
+            "diagnostic tick limit is {MAX_DIAGNOSTIC_TICKS}; requested {tick}"
+        )));
+    }
+    let (mut app, script) = load_run(options)?;
+    run_replay(&mut app, script, tick);
+    Ok(app.snapshot())
+}
+
+/// Run a prefix while retaining only the per-tick hashes. Diagnostic bisect
+/// uses this instead of keeping every world snapshot alive during scanning.
+pub fn history_hashes(options: &RunOptions, end: u64) -> Result<Vec<String>, CliError> {
+    if end > MAX_DIAGNOSTIC_TICKS {
+        return Err(CliError::validation(format!(
+            "diagnostic tick limit is {MAX_DIAGNOSTIC_TICKS}; requested {end}"
+        )));
+    }
+    let (mut app, script) = load_run(options)?;
+    let mut ui_tree = prepare_replay_ui(&app, script.as_ref());
+    if ui_tree.is_none()
+        && let Some(script) = script.as_ref()
+    {
+        app.set_input_script(script.clone());
+    }
+    let mut hashes = Vec::with_capacity(end.saturating_add(1) as usize);
+    hashes.push(app.snapshot().state_hash);
+    for tick in 1..=end {
+        apply_replay_tick(&mut app, script.as_ref(), &mut ui_tree, tick);
+        hashes.push(app.snapshot().state_hash);
+    }
+    Ok(hashes)
+}
+
+fn touch_from_input(event: &InputEvent) -> TouchEvent {
+    TouchEvent {
+        pointer_id: event.pointer_id,
+        x: event.x,
+        y: event.y,
+        phase: event.phase,
+        timestamp_us: event
+            .timestamp_us
+            .unwrap_or(event.tick.saturating_mul(1_000_000) / 60),
+    }
+}
+
+pub fn read_input_script(path: &Path) -> Result<InputScript, CliError> {
+    let text = std::fs::read_to_string(path).map_err(|error| {
+        CliError::asset(format!(
+            "could not read input script {}: {error}",
+            path.display()
+        ))
+    })?;
+    serde_json::from_str(&text).map_err(|error| {
+        CliError::asset(format!("invalid input script {}: {error}", path.display()))
+    })
+}
+
+pub fn parse_date(raw: Option<&str>) -> Result<(i32, u32, u32), CliError> {
+    raw.map(|text| {
+        mp_runtime::calendar::parse_utc_date(text).ok_or_else(|| {
+            CliError::validation(format!("invalid --date {text}: expected YYYY-MM-DD"))
+        })
+    })
+    .transpose()
+    .map(|date| date.unwrap_or(DEFAULT_DATE))
 }
 
 pub fn read_snapshot(path: &Path) -> Result<Snapshot, CliError> {

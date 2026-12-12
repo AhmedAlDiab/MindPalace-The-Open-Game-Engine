@@ -84,6 +84,19 @@ can be pasted into a bug report as-is.
 
 ## Feature-gated SDK matrix
 
+Builds validate the manifest, scene and assets before Gradle. Debug builds can
+select `--abi arm64-v8a|x86_64|all`; release/AAB require `all`. Shells preserve
+the `assets/` prefix when syncing files into APK assets.
+
+LevelPlay adapters are opt-in through `[ads.levelplay] adapters = ["unityads"]`.
+The closed allowlist currently pins `unityads-adapter:5.17.0` with
+`mediation-sdk:9.6.0`. Base builds contain no adapter dependencies. The app key
+is emitted by Gradle `resValue("string", "levelplay_app_key", ...)` with
+resource values enabled; packaged resources contain no literal placeholders.
+On a UMP request error, existing `canRequestAds()` consent still permits ads.
+Legacy `[features] audio` and `complex_text` remain accepted, ignored and
+deprecated with a warning.
+
 Switches live in `mindpalace.toml [features]` and map to Cargo features; the
 base build compiles **all** SDK code out (`default = []`):
 

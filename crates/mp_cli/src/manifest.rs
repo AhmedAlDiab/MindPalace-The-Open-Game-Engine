@@ -32,6 +32,7 @@ pub struct Manifest {
     pub game: GameSection,
     pub features: FeaturesSection,
     pub android: AndroidSection,
+    pub ads: mp_tools::manifest::AdsSection,
     pub window: Option<WindowSection>,
     pub sim: Option<SimSection>,
 }
@@ -43,6 +44,7 @@ impl From<mp_tools::manifest::Manifest> for Manifest {
             game: value.game,
             features: value.features,
             android: value.android,
+            ads: value.ads,
             window: value.window,
             sim: value.sim,
         }
@@ -227,8 +229,26 @@ impl Manifest {
         let text = std::fs::read_to_string(&path).map_err(|error| {
             CliError::asset(format!("could not read {}: {error}", path.display()))
         })?;
-        toml::from_str(&text)
-            .map_err(|error| CliError::validation(format!("invalid {}: {error}", path.display())))
+        let manifest: Self = toml::from_str(&text).map_err(|error| {
+            CliError::validation(format!("invalid {}: {error}", path.display()))
+        })?;
+        for adapter in &manifest.ads.levelplay.adapters {
+            if adapter != "unityads" {
+                return Err(CliError::validation(format!(
+                    "unknown LevelPlay adapter `{adapter}`; expected unityads"
+                )));
+            }
+        }
+        if let Ok(value) = toml::from_str::<toml::Value>(&text) {
+            for key in ["audio", "complex_text"] {
+                if value.get("features").and_then(|v| v.get(key)).is_some() {
+                    eprintln!(
+                        "warning: [features] {key} is deprecated and ignored; the runtime provides it automatically"
+                    );
+                }
+            }
+        }
+        Ok(manifest)
     }
 
     /// Resolve a user-supplied path (project dir or scene file) to

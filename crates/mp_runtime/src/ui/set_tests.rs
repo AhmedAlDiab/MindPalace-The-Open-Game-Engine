@@ -32,6 +32,16 @@ fn toggle_flips_once_per_release() {
     let mut sink = WidgetEventSink::new();
     let toggle = set.push(WidgetKind::Toggle, 1).unwrap();
     set.touch(toggle, [5.0, 5.0], rect(), TouchPhase::Up, &mut sink);
+    assert!(sink.is_empty());
+    set.touch(toggle, [500.0, 5.0], rect(), TouchPhase::Down, &mut sink);
+    set.touch(toggle, [5.0, 5.0], rect(), TouchPhase::Up, &mut sink);
+    assert!(sink.is_empty());
+    set.touch(toggle, [5.0, 5.0], rect(), TouchPhase::Down, &mut sink);
+    set.touch(toggle, [5.0, 5.0], rect(), TouchPhase::Cancel, &mut sink);
+    set.touch(toggle, [5.0, 5.0], rect(), TouchPhase::Up, &mut sink);
+    assert!(sink.is_empty());
+    set.touch(toggle, [5.0, 5.0], rect(), TouchPhase::Down, &mut sink);
+    set.touch(toggle, [5.0, 5.0], rect(), TouchPhase::Up, &mut sink);
     assert_eq!(
         sink.get(0),
         Some(WidgetEvent::ToggleChanged {
@@ -39,6 +49,9 @@ fn toggle_flips_once_per_release() {
             on: true
         })
     );
+    sink.clear();
+    set.touch(toggle, [5.0, 5.0], rect(), TouchPhase::Up, &mut sink);
+    assert!(sink.is_empty());
 }
 
 #[test]

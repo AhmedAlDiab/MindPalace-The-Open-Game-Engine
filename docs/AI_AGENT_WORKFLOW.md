@@ -163,11 +163,20 @@ required in the project itself.
 600-tick/seed-42 hash is the stable scaffold baseline `04f1d8d81584f121`.
 
 `--template rust` instead writes a standalone Cargo project (`cdylib` plus a
-host binary) with the engine as absolute path dependencies, an empty
+host binary) with relative engine dependency paths (`--engine-path` selects
+the checkout), an empty
 `[workspace]`, and the 16 KB `.cargo/config.toml`. That directory is the Gradle
 `mpRepoRoot`, so custom Rust systems build in place.
 
 ## Back press and saves
+
+Rust Android scaffolds call `PlayerHost::new_with_plugin(&android_app,
+Arc::new(MyGame))`: registration precedes scene loading and `audio_bank()`
+installs once. Data-only games use `PlayerHost::new`.
+Systems read `app.back_pressed()` during the next fixed tick. Queue haptics
+with `request_haptic`, and persistence with `request_storage(StorageRequest)`;
+hosts drain after ticks into Android EngineShim or desktop FileStorage.
+Read replies through `storage_reply()` and the app's memory storage view.
 
 - Back press arrives as `PlatformEvent::BackPress`. The player host answers
   with `UiCommand::ExitToHome` (Java: `moveTaskToBack`); a game with its own

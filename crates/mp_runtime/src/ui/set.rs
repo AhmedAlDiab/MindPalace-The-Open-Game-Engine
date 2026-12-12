@@ -214,7 +214,7 @@ impl WidgetSet {
         let mut scroll_moved = false;
         let handled = match (slot.kind, phase) {
             (WidgetKind::Button, TouchPhase::Down) => {
-                slot.button.pressed = true;
+                slot.button.pressed = rect.contains(point);
                 true
             }
             (WidgetKind::Button, TouchPhase::Up) => {
@@ -229,8 +229,17 @@ impl WidgetSet {
                 slot.button.pressed = false;
                 true
             }
+            (WidgetKind::Toggle, TouchPhase::Down) => {
+                slot.button.pressed = rect.contains(point);
+                true
+            }
+            (WidgetKind::Toggle, TouchPhase::Cancel) => {
+                slot.button.pressed = false;
+                true
+            }
             (WidgetKind::Toggle, TouchPhase::Up) => {
-                if rect.contains(point) {
+                let pressed = std::mem::take(&mut slot.button.pressed);
+                if pressed && rect.contains(point) {
                     slot.toggle.on = !slot.toggle.on;
                     sink.push(WidgetEvent::ToggleChanged {
                         widget,
@@ -260,6 +269,9 @@ impl WidgetSet {
                 true
             }
             (WidgetKind::ScrollContainer, TouchPhase::Move) => {
+                if !slot.scroll.dragging {
+                    return false;
+                }
                 let delta = slot.scroll.last_y - point[1];
                 slot.scroll.last_y = point[1];
                 let offset =

@@ -326,6 +326,7 @@ mod tests {
             .insert_one(
                 entity,
                 ShapeSdf {
+                    z_layer: 0.0,
                     shape: mp_schema::ShapeKind::RoundedRect,
                     size: [32.0, 32.0],
                     corner_radius: 0.0,

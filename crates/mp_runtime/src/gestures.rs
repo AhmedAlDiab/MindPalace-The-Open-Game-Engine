@@ -39,17 +39,37 @@ impl SwipeDir4 {
 
 impl SwipeDir8 {
     pub fn from_delta(dx: f32, dy: f32) -> Self {
-        let angle = dy.atan2(dx);
-        let octant = ((angle / std::f32::consts::FRAC_PI_4) + 8.5) as i32 % 8;
-        match octant {
-            0 => Self::Right,
-            1 => Self::DownRight,
-            2 => Self::Down,
-            3 => Self::DownLeft,
-            4 => Self::Left,
-            5 => Self::UpLeft,
-            6 => Self::Up,
-            _ => Self::UpRight,
+        // Avoid libm/trigonometry in the fixed input path.  The diagonal
+        // boundaries are tan(22.5 degrees) and its reciprocal.
+        const TAN_22_5: f32 = 0.41421356;
+        let ax = dx.abs();
+        let ay = dy.abs();
+        if ax >= ay {
+            if ay <= ax * TAN_22_5 {
+                if dx >= 0.0 { Self::Right } else { Self::Left }
+            } else if dx >= 0.0 {
+                if dy >= 0.0 {
+                    Self::DownRight
+                } else {
+                    Self::UpRight
+                }
+            } else if dy >= 0.0 {
+                Self::DownLeft
+            } else {
+                Self::UpLeft
+            }
+        } else if ax <= ay * TAN_22_5 {
+            if dy >= 0.0 { Self::Down } else { Self::Up }
+        } else if dx >= 0.0 {
+            if dy >= 0.0 {
+                Self::DownRight
+            } else {
+                Self::UpRight
+            }
+        } else if dy >= 0.0 {
+            Self::DownLeft
+        } else {
+            Self::UpLeft
         }
     }
 }
@@ -57,10 +77,20 @@ impl SwipeDir8 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GestureKind {
     Tap,
-    Swipe { dir4: SwipeDir4, dir8: SwipeDir8 },
+    LongPress {
+        pos: [f32; 2],
+        pointer_id: u32,
+        held_ticks: u64,
+    },
+    Swipe {
+        dir4: SwipeDir4,
+        dir8: SwipeDir8,
+    },
     DragStart,
     DragMove,
-    DragEnd { cancelled: bool },
+    DragEnd {
+        cancelled: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,6 +107,7 @@ pub struct GestureConfig {
     pub tap_max_distance: f32,
     pub drag_start_distance: f32,
     pub swipe_min_distance: f32,
+    pub long_press_ticks: u64,
 }
 
 impl Default for GestureConfig {
@@ -86,6 +117,7 @@ impl Default for GestureConfig {
             tap_max_distance: 16.0,
             drag_start_distance: 12.0,
             swipe_min_distance: 48.0,
+            long_press_ticks: 30,
         }
     }
 }
@@ -97,6 +129,8 @@ struct PointerTrack {
     last: [f32; 2],
     down_tick: u64,
     drag: bool,
+    long_press_emitted: bool,
+    long_press_cancelled: bool,
     active: bool,
 }
 
@@ -108,6 +142,8 @@ impl Default for PointerTrack {
             last: [0.0; 2],
             down_tick: 0,
             drag: false,
+            long_press_emitted: false,
+            long_press_cancelled: false,
             active: false,
         }
     }
@@ -169,6 +205,7 @@ impl GestureRecognizer {
         for &touch in touches {
             self.process_one(tick, touch);
         }
+        self.emit_long_presses(tick);
     }
 
     fn process_one(&mut self, tick: u64, touch: TouchEvent) {
@@ -213,6 +250,8 @@ impl GestureRecognizer {
             last: [touch.x, touch.y],
             down_tick: tick,
             drag: false,
+            long_press_emitted: false,
+            long_press_cancelled: false,
             active: true,
         };
     }
@@ -225,7 +264,11 @@ impl GestureRecognizer {
         self.tracks[index].last = [touch.x, touch.y];
         let dx = touch.x - track.start[0];
         let dy = touch.y - track.start[1];
-        if !track.drag
+        if dx * dx + dy * dy > self.config.tap_max_distance * self.config.tap_max_distance {
+            self.tracks[index].long_press_cancelled = true;
+        }
+        if !self.suppressed
+            && !track.drag
             && dx * dx + dy * dy
                 >= self.config.drag_start_distance * self.config.drag_start_distance
         {
@@ -236,7 +279,7 @@ impl GestureRecognizer {
                 start: track.start,
                 end: [touch.x, touch.y],
             });
-        } else if track.drag {
+        } else if track.drag && !self.suppressed {
             self.emit(GestureEvent {
                 pointer_id: track.id,
                 kind: GestureKind::DragMove,
@@ -262,7 +305,24 @@ impl GestureRecognizer {
                     end: [touch.x, touch.y],
                 });
             }
-        } else if track.drag {
+        } else if track.drag && !self.suppressed {
+            let dx = touch.x - track.start[0];
+            let dy = touch.y - track.start[1];
+            let distance_sq = dx * dx + dy * dy;
+            let held_ticks = tick.saturating_sub(track.down_tick);
+            if distance_sq >= self.config.swipe_min_distance * self.config.swipe_min_distance
+                && held_ticks <= self.config.tap_max_ticks
+            {
+                self.emit(GestureEvent {
+                    pointer_id: track.id,
+                    kind: GestureKind::Swipe {
+                        dir4: SwipeDir4::from_delta(dx, dy),
+                        dir8: SwipeDir8::from_delta(dx, dy),
+                    },
+                    start: track.start,
+                    end: [touch.x, touch.y],
+                });
+            }
             self.emit(GestureEvent {
                 pointer_id: track.id,
                 kind: GestureKind::DragEnd { cancelled: false },
@@ -273,7 +333,9 @@ impl GestureRecognizer {
             let dx = touch.x - track.start[0];
             let dy = touch.y - track.start[1];
             let distance_sq = dx * dx + dy * dy;
-            if distance_sq >= self.config.swipe_min_distance * self.config.swipe_min_distance {
+            if distance_sq >= self.config.swipe_min_distance * self.config.swipe_min_distance
+                && tick.saturating_sub(track.down_tick) <= self.config.tap_max_ticks
+            {
                 self.emit(GestureEvent {
                     pointer_id: track.id,
                     kind: GestureKind::Swipe {
@@ -283,7 +345,8 @@ impl GestureRecognizer {
                     start: track.start,
                     end: [touch.x, touch.y],
                 });
-            } else if tick.saturating_sub(track.down_tick) <= self.config.tap_max_ticks
+            } else if !track.long_press_emitted
+                && tick.saturating_sub(track.down_tick) <= self.config.tap_max_ticks
                 && distance_sq <= self.config.tap_max_distance * self.config.tap_max_distance
             {
                 self.emit(GestureEvent {
@@ -296,6 +359,33 @@ impl GestureRecognizer {
         }
         if !self.tracks.iter().any(|track| track.active) {
             self.suppressed = false;
+        }
+    }
+
+    fn emit_long_presses(&mut self, tick: u64) {
+        for index in 0..self.tracks.len() {
+            let track = self.tracks[index];
+            if !track.active
+                || track.drag
+                || track.long_press_emitted
+                || track.long_press_cancelled
+                || self.suppressed
+                || tick.saturating_sub(track.down_tick) < self.config.long_press_ticks
+            {
+                continue;
+            }
+            let held_ticks = tick.saturating_sub(track.down_tick);
+            self.emit(GestureEvent {
+                pointer_id: track.id,
+                kind: GestureKind::LongPress {
+                    pos: track.last,
+                    pointer_id: track.id,
+                    held_ticks,
+                },
+                start: track.start,
+                end: track.last,
+            });
+            self.tracks[index].long_press_emitted = true;
         }
     }
 
@@ -368,6 +458,58 @@ mod tests {
     }
 
     #[test]
+    fn fast_flick_after_drag_start_emits_swipe_and_drag_end() {
+        let mut recognizer = GestureRecognizer::new(GestureConfig::default());
+        recognizer.process(1, &[event(0, TouchPhase::Down, 0., 0.)]);
+        recognizer.process(
+            2,
+            &[
+                event(0, TouchPhase::Move, 14., 0.),
+                event(0, TouchPhase::Move, 64., 0.),
+            ],
+        );
+        recognizer.process(3, &[event(0, TouchPhase::Up, 64., 0.)]);
+        assert!(recognizer.events().iter().any(|event| {
+            event.kind
+                == GestureKind::Swipe {
+                    dir4: SwipeDir4::Right,
+                    dir8: SwipeDir8::Right,
+                }
+        }));
+        assert!(
+            recognizer
+                .events()
+                .iter()
+                .any(|event| event.kind == GestureKind::DragEnd { cancelled: false })
+        );
+    }
+
+    #[test]
+    fn long_press_is_emitted_once_and_owns_release() {
+        let mut recognizer = GestureRecognizer::new(GestureConfig {
+            long_press_ticks: 3,
+            ..GestureConfig::default()
+        });
+        recognizer.process(1, &[event(7, TouchPhase::Down, 4., 5.)]);
+        recognizer.process(2, &[]);
+        assert!(recognizer.events().is_empty());
+        recognizer.process(4, &[]);
+        assert_eq!(recognizer.events().len(), 1);
+        assert_eq!(
+            recognizer.events()[0].kind,
+            GestureKind::LongPress {
+                pos: [4., 5.],
+                pointer_id: 7,
+                held_ticks: 3,
+            }
+        );
+        recognizer.process(5, &[]);
+        assert!(recognizer.events().is_empty());
+        recognizer.process(6, &[event(7, TouchPhase::Up, 4., 5.)]);
+        assert!(recognizer.events().is_empty());
+    }
+
+    #[test]
     fn second_pointer_cancels_drag_and_suppresses_until_clear() {
         let mut recognizer = GestureRecognizer::new(GestureConfig::default());
         recognizer.process(
@@ -382,8 +524,19 @@ mod tests {
             recognizer.events()[0].kind,
             GestureKind::DragEnd { cancelled: true }
         );
+        recognizer.process(3, &[event(0, TouchPhase::Move, 80., 0.)]);
+        assert!(
+            recognizer.events().is_empty(),
+            "cancelled drag stays suppressed"
+        );
+        recognizer.process(4, &[event(1, TouchPhase::Up, 5., 5.)]);
+        recognizer.process(5, &[event(0, TouchPhase::Move, 100., 0.)]);
+        assert!(
+            recognizer.events().is_empty(),
+            "suppression survives second finger release"
+        );
         recognizer.process(
-            3,
+            6,
             &[
                 event(0, TouchPhase::Up, 60., 0.),
                 event(1, TouchPhase::Up, 5., 5.),
@@ -391,7 +544,7 @@ mod tests {
         );
         assert!(recognizer.events().is_empty());
         recognizer.process(
-            4,
+            7,
             &[
                 event(0, TouchPhase::Down, 0., 0.),
                 event(0, TouchPhase::Up, 0., 0.),

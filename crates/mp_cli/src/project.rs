@@ -177,6 +177,7 @@ pub(crate) fn starter_scene(name: &str) -> Scene {
             }),
             camera_2d: None,
             shape_sdf: Some(ShapeSdf {
+                z_layer: 0.0,
                 shape: ShapeKind::RoundedRect,
                 size: [880.0, 620.0],
                 corner_radius: 56.0,
@@ -202,6 +203,7 @@ pub(crate) fn starter_scene(name: &str) -> Scene {
             }),
             camera_2d: None,
             shape_sdf: Some(ShapeSdf {
+                z_layer: 0.0,
                 shape: ShapeKind::Circle,
                 size: [220.0, 220.0],
                 corner_radius: 110.0,
@@ -227,6 +229,7 @@ pub(crate) fn starter_scene(name: &str) -> Scene {
             }),
             camera_2d: None,
             shape_sdf: Some(ShapeSdf {
+                z_layer: 0.0,
                 shape: ShapeKind::Circle,
                 size: [180.0, 180.0],
                 corner_radius: 90.0,

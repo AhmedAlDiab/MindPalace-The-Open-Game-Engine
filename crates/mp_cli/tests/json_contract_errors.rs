@@ -193,6 +193,8 @@ fn toolchain_failure_exits_4_with_one_envelope() {
     // A project directory with no android/ shell fails before Gradle runs, so
     // this needs no Android toolchain.
     let dir = fixture_dir("build-noshell");
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    write(&dir.join("scenes/main.scene.json"), MINIMAL_SCENE);
     write(
         &dir.join("mindpalace.toml"),
         "[project]\nname = \"noshell\"\n\n[game]\nid = \"com.mindpalace.noshell\"\n\n[android]\nversion_code = 1\n",

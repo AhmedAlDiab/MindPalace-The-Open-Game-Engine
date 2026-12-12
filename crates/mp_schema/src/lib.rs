@@ -215,6 +215,9 @@ pub enum ShapeKind {
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ShapeSdf {
+    /// Draw-order layer; larger values draw later.
+    #[serde(default, skip_serializing_if = "is_f32_zero")]
+    pub z_layer: f32,
     pub shape: ShapeKind,
     /// Width and height in canvas pixels.
     pub size: [f32; 2],

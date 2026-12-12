@@ -68,6 +68,19 @@ impl Renderer2D {
     }
 
     /// Replace an existing texture slot after an asset hot reload.
+    pub fn register_texture_at(
+        &mut self,
+        device: &wgpu::Device,
+        slot: u32,
+        view: &wgpu::TextureView,
+    ) {
+        while self.textures.len() <= slot as usize {
+            self.register_texture(device, view);
+        }
+        self.replace_texture(device, slot, view);
+    }
+
+    /// Replace an existing texture slot after an asset hot reload.
     ///
     /// The bind group is rebuilt while all other slots keep their identities.
     /// Returns `false` when `slot` is not currently registered.
