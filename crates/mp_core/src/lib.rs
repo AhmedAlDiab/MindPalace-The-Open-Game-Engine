@@ -26,3 +26,8 @@ pub use time::{FIXED_TIMESTEP_SECS, FixedClock, MAX_ACCUMULATED_FRAMES};
 /// Re-exported math types so game crates do not need a direct `glam`
 /// dependency (and cannot accidentally pick a different version).
 pub use glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
+
+/// Portable scalar rotation basis for deterministic camera and hierarchy math.
+pub fn sin_cos_rad(angle: f32) -> (f32, f32) {
+    libm::sincosf(angle)
+}

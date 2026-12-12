@@ -113,6 +113,19 @@ pub fn resolve_engine_root(flag: Option<&Path>) -> Result<EngineRoot, String> {
         ));
     }
     if let Some(path) = read_recorded() {
+        let compiled = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .filter(|p| is_engine_root(p));
+        if let Some(compiled) = compiled
+            && std::fs::canonicalize(&path).ok() != std::fs::canonicalize(compiled).ok()
+        {
+            eprintln!(
+                "mp: using recorded engine root {} (compiled checkout: {})",
+                path.display(),
+                compiled.display()
+            );
+        }
         return Ok(EngineRoot {
             path,
             source: EngineSource::Recorded,

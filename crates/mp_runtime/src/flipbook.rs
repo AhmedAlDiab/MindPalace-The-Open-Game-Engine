@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use mp_ecs::MpWorld;
 use mp_render_2d::{QuadInstance, frame_uv};
-use mp_schema::{FlipbookDef, Transform};
+use mp_schema::FlipbookDef;
 
 use crate::{AtlasAsset, StableId};
 
@@ -84,10 +84,7 @@ impl FlipbookPool {
             if slot.frames.is_empty() {
                 continue;
             }
-            let Some(entity) = world.entity(slot.entity) else {
-                continue;
-            };
-            let Ok(transform) = world.world().get::<&Transform>(entity) else {
+            let Some(transform) = crate::hierarchy::world_transform(world, slot.entity) else {
                 continue;
             };
             if transform.scale_x == 0.0 || transform.scale_y == 0.0 {

@@ -78,7 +78,7 @@ pub fn render_headless_ui(
             .widgets()
             .slot(*id)
             .and_then(|slot| tree.rect(slot.node as usize))
-            .and_then(|rect| ScissorRect::from_rect(rect, viewport, canvas, canvas));
+            .and_then(|rect| ScissorRect::from_rect(rect, viewport, canvas, renderer.size()));
         batch.clear();
         emit_ui_pass(
             tree,

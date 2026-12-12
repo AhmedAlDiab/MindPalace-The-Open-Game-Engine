@@ -42,12 +42,14 @@ cargo test --release --locked -p mp_render_2d -p mp_runtime -p m2_arcade --test 
 cargo test --release --locked -p mp_runtime --test zero_allocation_ui --test zero_allocation_collision
 ```
 
-M10.8 verification: **576 passed, 0 failed** - 461 unit tests in 23 binaries,
-115 integration tests in 25 binaries, and 15 doc-test blocks (0 doc tests).
+M11.1 verification: **598 passed, 0 failed** - 463 unit tests in 23 binaries,
+135 integration tests in 32 binaries, and 15 doc-test blocks (0 doc tests).
 This includes `context_budget`, `prelude_skill_pack`, `docs_contract`,
 `sdf_visual` and the GPU readback comparing a clear with an authored shape.
 All eight locked release allocation suites passed, including UI Image drawing
-in the measured frame loop. The release CLI JSON contract passed 18 tests.
+in the measured frame loop, plus camera/hierarchy/time/pool activity. Camera,
+game feel, hierarchy/pooling, allocation and portable rotation also pass 16 CPU
+tests on an x86_64 API 36.1 AVD.
 
 ## Scaffold, simulate, preview
 
@@ -100,8 +102,10 @@ and fail with exit `4` if the requested base `arm64-v8a` APK is missing or
 reaches `5,000,000 B` / `5.0 MiB`. The CLI clears the requested variant's
 previous artifacts before packaging.
 
-The M10.8 Star Sweeper base arm64 release APK measured **4,495,618 B**
-(4.29 MiB) with `size_gate.passed` and `16kb.passed` both true.
+The M11.1 Star Sweeper base arm64 release APK measured **4,511,490 B**
+(4.30 MiB) with `size_gate.passed` and `16kb.passed` both true. A fresh x86_64
+API 36.1 AVD passed launch, gameplay, swipe, encrypted storage and Back checks;
+the task-started AVDs were shut down and the temporary AVD was deleted.
 
 ## Troubleshooting
 

@@ -40,6 +40,50 @@ skill pack under `.agents/skills/mindpalace/`:
 
 Rust games start from one import: `use mp_runtime::prelude::*;`
 
+### Camera, game feel and reusable entities
+
+Configure the Rust-only rig through `app.camera_rig_mut()`. For example,
+`set_follow(Some(CameraFollow::Entity(player)))`, `set_smoothing(0.15)`,
+`set_deadzone(Some([12.0, 20.0]))`, `set_zoom(1.5)` and `add_trauma(0.4)`.
+`CameraBounds` names `min_x`, `max_x`, `min_y`, `max_y`; the rig clamps the
+rotated viewport footprint, centering an axis when the world is smaller.
+`CameraShakeConfig` controls canvas-pixel offset, rotation and decay per second.
+Shake has its own seeded stream. Scene reload preserves follow, smoothing,
+deadzone, bounds and shake settings, updates base position/zoom from `Camera2D`,
+and clears transient shake. The scene `Camera2D` fields remain `x`, `y`, `zoom`.
+
+Touch coordinates are logical canvas coordinates. Use
+`app.camera_rig().screen_to_world(point, canvas_size)` for world interaction and
+`world_to_screen` for the inverse. UI and transition covers remain in screen
+space while the world moves, zooms and shakes.
+
+`app.hitstop(3)` freezes the next three world ticks. Overlapping requests retain
+the longer freeze. `app.set_time_scale(0.5)` halves world dt (clamped to 0..=4;
+non-finite values are ignored). Settings latch at tick entry: a request made by
+a system affects the next tick. Fixed stages run once per positive world dt;
+systems integrate using `app.world_dt()`. `app.add_unscaled_system(callback)`
+runs every tick after input ingestion, using `app.unscaled_dt()`. Input, music,
+camera and transitions continue during freeze; tweens, particles, flipbooks and
+demo motion pause. Pending emitter bursts survive a freeze. Tick and snapshot
+time retain their 60 Hz meaning.
+
+Author `"Parent": {"entity": 1}` beside a local `Transform`, or insert
+`Parent { entity: parent.raw() }` through the ECS. Position composes parent
+scale and rotation; rotations add and scales multiply. This TRS model does not
+retain shear from rotated nonuniform scales. Parents without transforms are
+identity grouping nodes. `app.world_transform(id)` reads current ECS values
+without a cache. Scene validation rejects missing parents, self-links, cycles
+and paths longer than 16 links. Invalid live links fall back to the child's
+local pose. Snapshots retain local values and `Parent`; derived poses are not
+serialized. Despawning a parent leaves its children alive.
+
+`EntityPool::<32>::new()` keeps inline registration and activity tables.
+`register(id)` adds an inactive slot; `acquire()` uses round-robin order;
+`release(id)` deactivates it. `iter_active()` follows registration slot order.
+`clear()` retains registrations and resets activity/order. Duplicate or full
+registration fails. Pool methods allocate nothing and never spawn, despawn,
+hide, or change ECS components; the game owns that behavior.
+
 ## 3. The text-first loop
 
 ```powershell

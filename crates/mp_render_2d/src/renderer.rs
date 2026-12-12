@@ -160,6 +160,28 @@ impl Renderer2D {
         batch: &mut QuadBatch,
         scissor: Option<ScissorRect>,
     ) {
+        self.render_scissored_at(
+            device, queue, encoder, target, canvas, camera, viewport, batch, scissor, 0,
+        );
+    }
+
+    /// Multiple passes in one submission must upload to disjoint ranges.
+    /// Use the same camera for all ranges, and increase `first_instance` by
+    /// each preceding batch's length. Screen-space flags isolate UI geometry.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_scissored_at(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        canvas: (u32, u32),
+        camera: CameraView,
+        viewport: Option<ViewportRect>,
+        batch: &mut QuadBatch,
+        scissor: Option<ScissorRect>,
+        first_instance: u32,
+    ) {
         if batch.is_empty() {
             return;
         }
@@ -173,8 +195,10 @@ impl Renderer2D {
 
         batch.build();
         let bytes = bytemuck::cast_slice(batch.instances());
-        self.ensure_instance_capacity(device, bytes.len() as u64);
-        queue.write_buffer(&self.instance_buffer, 0, bytes);
+        let offset = u64::from(first_instance) * 160;
+        self.ensure_instance_capacity(device, offset + bytes.len() as u64);
+        queue.write_buffer(&self.instance_buffer, offset, bytes);
+        let byte_len = bytes.len() as u64;
 
         let ranges = batch.draw_ranges();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -204,7 +228,7 @@ impl Renderer2D {
             pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
         }
         pass.set_pipeline(self.pipeline.pipeline());
-        pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
+        pass.set_vertex_buffer(0, self.instance_buffer.slice(offset..offset + byte_len));
 
         for range in ranges {
             let Some(slot) = self.bind_groups.get(range.atlas_id as usize) else {

@@ -183,6 +183,7 @@ impl Game for Hybrid3DHost {
             x: width as f32 * 0.5,
             y: height as f32 * 0.5,
             zoom: 1.0,
+            rotation_rad: 0.0,
         };
         let mut hud_pipeline = RenderPipeline2D::new(r2, hud, camera, None);
         let mut pipelines: [&mut dyn RenderPipeline; 2] = [r3, &mut hud_pipeline];

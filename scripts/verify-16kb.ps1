@@ -177,12 +177,11 @@ if (-not $SoOnly) {
                     Write-Host "SKIPPED: size gate (-SkipSizeGate)" -ForegroundColor Yellow
                 } else {
                     $decimalCeiling = 5000000
-                    $mibCeiling = 5 * 1MB
-                    Write-Host ("thresholds: < {0:n0} B (decimal) and < {1:n0} B (5.0 MiB)" -f $decimalCeiling, $mibCeiling)
+                    Write-Host ("threshold: < {0:n0} B (decimal)" -f $decimalCeiling)
                     if ($apkFile.Length -ge $decimalCeiling) {
                         Fail ("arm64-v8a APK is {0} B over the 5,000,000 B ceiling" -f ($apkFile.Length - $decimalCeiling))
                     } else {
-                        Pass ("arm64-v8a is {0:n0} B under decimal and {1:n0} B under 5.0 MiB" -f ($decimalCeiling - $apkFile.Length), ($mibCeiling - $apkFile.Length))
+                        Pass ("arm64-v8a is {0:n0} B under the 5,000,000 B decimal ceiling" -f ($decimalCeiling - $apkFile.Length))
                     }
                 }
             } else {

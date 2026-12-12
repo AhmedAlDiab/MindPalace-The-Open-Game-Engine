@@ -115,8 +115,8 @@ enum Command {
         #[arg(long, default_value_t = 600)]
         ticks: u64,
         /// Deterministic RNG seed.
-        #[arg(long, default_value_t = 42)]
-        seed: u64,
+        #[arg(long)]
+        seed: Option<u64>,
         /// JSON replay script with pointer events.
         #[arg(long)]
         input: Option<PathBuf>,
@@ -157,8 +157,8 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         tick: u64,
         /// Deterministic RNG seed.
-        #[arg(long, default_value_t = 1)]
-        seed: u64,
+        #[arg(long)]
+        seed: Option<u64>,
         /// Output PNG path.
         #[arg(long, default_value = "snap.png")]
         out: PathBuf,
@@ -786,13 +786,15 @@ fn sim_date(raw: Option<&str>) -> Result<(i32, u32, u32), CliError> {
 fn cmd_sim(
     path: &Path,
     ticks: u64,
-    seed: u64,
+    seed: Option<u64>,
     input: Option<&Path>,
     dump_state: Option<&Path>,
     expect: Option<&str>,
     expect_state: Option<&Path>,
     output: SimOutput,
 ) -> Result<u8, CliError> {
+    let settings = manifest::Manifest::for_input(path)?;
+    let seed = mp_tools::launch_defaults::effective_seed(seed, settings.sim.as_ref());
     let json_output = output.json;
     let timings = output.timings;
     let verbose = output.verbose;
@@ -1033,13 +1035,15 @@ fn cmd_sim(
 fn cmd_snap(
     scene_path: &Path,
     tick: u64,
-    seed: u64,
+    seed: Option<u64>,
     out: &Path,
     width: Option<u32>,
     height: Option<u32>,
     verbose: bool,
     json_output: bool,
 ) -> Result<u8, CliError> {
+    let settings = manifest::Manifest::for_input(scene_path)?;
+    let seed = mp_tools::launch_defaults::effective_seed(seed, settings.sim.as_ref());
     // `--scene` also accepts a project directory: resolve its scene first, so a
     // dispatched game binary is handed a file and never reports "Is a directory".
     let resolved;
@@ -1254,8 +1258,16 @@ fn cmd_preview(
     overlays: &[String],
     shader: Option<&Path>,
 ) -> Result<u8, CliError> {
+    let settings = manifest::Manifest::for_input(path)?;
+    let initial_window_size = mp_tools::launch_defaults::initial_window(settings.window.as_ref())
+        .map_err(CliError::validation)?;
     if let Some((root, package)) = project::compiled_runner(path) {
-        let mut args = Vec::new();
+        let mut args = vec![
+            "--window-width".to_owned(),
+            initial_window_size.0.to_string(),
+            "--window-height".to_owned(),
+            initial_window_size.1.to_string(),
+        ];
         if path.is_file() {
             args.extend([
                 "--scene".to_owned(),
@@ -1284,6 +1296,7 @@ fn cmd_preview(
     let asset_root = mp_platform::assets::project_root(&scene_path);
     mp_desktop::run(mp_desktop::PreviewOptions {
         title,
+        initial_window_size,
         scene,
         scene_path,
         phone_frame,

@@ -54,6 +54,11 @@ val mpTargetSdk = ((findProperty("mpTargetSdk") as String?) ?: "36").toInt()
 val mpNdkPlatform = (findProperty("mpNdkPlatform") as String?) ?: mpMinSdk.toString()
 val mpOrientation = (findProperty("mpOrientation") as String?) ?: "portrait"
 val mpRelease = (findProperty("mpRelease") as String?)?.toBoolean()
+val requestedVariants = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }
+if (mpRelease == null && requestedVariants.any { it.contains("Debug", ignoreCase = true) }
+    && requestedVariants.any { it.contains("Release", ignoreCase = true) }) {
+    throw GradleException("Mixed Debug/Release tasks require -PmpRelease=true|false; invoke one variant at a time otherwise.")
+}
 val nativeRelease = mpRelease ?: gradle.startParameter.taskNames.none { it.contains("Debug", ignoreCase = true) }
 val mpLocales = providers.gradleProperty("mpLocales").getOrElse("en")
     .split(',').map { it.trim() }.filter { it.isNotEmpty() }

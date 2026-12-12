@@ -70,6 +70,7 @@ pub fn emit_ui_pass(
     pass: UiPass,
     out: &mut QuadBatch,
 ) {
+    let first = out.len();
     if pass == UiPass::Overlay {
         render_overlays::emit_modal_pass(tree, theme, font, canvas, out);
         render_overlays::emit_spotlight_pass(tree, theme, canvas, out);
@@ -83,6 +84,9 @@ pub fn emit_ui_pass(
     };
     let mut index = 0usize;
     walk(&ctx, tree.root(), &mut index, 0.0, None, false, out);
+    for quad in &mut out.instances_mut()[first..] {
+        quad.set_screen_space(true);
+    }
 }
 
 /// `owner` = nearest enclosing scroll container widget; `offset` is the

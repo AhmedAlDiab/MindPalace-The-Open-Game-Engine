@@ -41,6 +41,7 @@ glam = "0.34"
 hecs = "0.11"
 image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
+libm = { version = "=0.2.16", default-features = false }
 nalgebra = "0.34"
 notify = "8"
 png = "0.18"

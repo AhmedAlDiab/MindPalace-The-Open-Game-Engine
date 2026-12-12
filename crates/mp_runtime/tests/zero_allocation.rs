@@ -100,6 +100,42 @@ fn two_thousand_ticks_and_systems_do_not_allocate() {
 }
 
 #[test]
+fn camera_hierarchy_time_and_pool_stay_allocation_free_together() {
+    use mp_runtime::prelude::*;
+    let scene = serde_json::from_str(r#"{"name":"m11-gate","canvas":{"width":128,"height":128},"root_entities":[{"id":1,"components":{"Transform":{}}},{"id":2,"components":{"Transform":{"x":2},"Parent":{"entity":1},"ShapeSdf":{"shape":"circle","size":[4,4]}}}]}"#).unwrap();
+    let mut app = GameApp::from_scene(scene, 42).unwrap();
+    app.add_fixed_system(FixedStage::Update, move_system);
+    app.camera_rig_mut()
+        .set_follow(Some(CameraFollow::Entity(StableId(2))));
+    let mut pool = EntityPool::<8>::new();
+    for id in 1..=8 {
+        assert!(pool.register(StableId(id)));
+    }
+    let mut quads = Vec::with_capacity(512);
+    app.step();
+    app.quads_into(&mut quads);
+    let before = begin();
+    for tick in 0..2000 {
+        if tick % 17 == 0 {
+            app.hitstop(2);
+            app.camera_rig_mut().add_trauma(0.4);
+        }
+        app.set_time_scale(if tick % 2 == 0 { 0.5 } else { 1. });
+        if let Some(id) = pool.acquire() {
+            pool.release(id);
+        }
+        for id in pool.iter_active() {
+            std::hint::black_box(id);
+        }
+        app.step();
+        app.quads_into(&mut quads);
+        std::hint::black_box(app.world_transform(StableId(2)));
+    }
+    let after = end();
+    assert_eq!(before, after, "M11 hot paths allocated");
+}
+
+#[test]
 fn auto_wired_fx_does_not_allocate_over_warm_frames() {
     // Active tween + emitter(burst+rate) + transition + flipbook defs: the
     // pools are built at load (cold), stepped and emitted per tick (hot).

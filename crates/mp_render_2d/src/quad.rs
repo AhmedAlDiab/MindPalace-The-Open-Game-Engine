@@ -74,6 +74,10 @@ const _: () = assert!(core::mem::size_of::<QuadInstance>() == 160);
 const _: () = assert!(core::mem::align_of::<QuadInstance>() == 16);
 
 impl QuadInstance {
+    /// Keep this instance in logical screen space, independent of the camera.
+    pub fn set_screen_space(&mut self, enabled: bool) {
+        self.flags[3] = (self.flags[3] & !1) | u32::from(enabled);
+    }
     /// Build a centred SDF shape. `half_extent` is in canvas pixels; colours
     /// are straight-alpha linear RGBA.
     pub fn sdf(

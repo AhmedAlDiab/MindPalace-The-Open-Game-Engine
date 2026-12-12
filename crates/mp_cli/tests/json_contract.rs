@@ -11,6 +11,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static DIRS: AtomicUsize = AtomicUsize::new(0);
 
+#[path = "json_contract/launch_defaults.rs"]
+mod launch_defaults;
+
 fn mp() -> &'static str {
     env!("CARGO_BIN_EXE_mp")
 }

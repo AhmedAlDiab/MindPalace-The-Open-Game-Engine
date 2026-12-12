@@ -149,3 +149,60 @@ fn the_storage_snippet_writes_reads_and_removes_from_memory() {
     app.storage_mut().remove("slot1").unwrap();
     assert_eq!(app.storage().read("slot1"), Err(StorageError::NotFound));
 }
+
+#[test]
+fn camera_time_parent_and_pool_snippets_compile_from_prelude() {
+    let mut app = empty_app();
+    let (parent, _) = app.spawn();
+    let (child, _) = app.spawn();
+    app.world_mut()
+        .insert(parent, Transform::default())
+        .unwrap();
+    app.world_mut()
+        .insert(
+            child,
+            Transform {
+                x: 2.,
+                ..Transform::default()
+            },
+        )
+        .unwrap();
+    app.world_mut()
+        .insert(
+            child,
+            Parent {
+                entity: parent.raw(),
+            },
+        )
+        .unwrap();
+    app.camera_rig_mut()
+        .set_follow(Some(CameraFollow::Entity(child)));
+    app.camera_rig_mut().set_bounds(Some(CameraBounds {
+        min_x: 0.,
+        max_x: 4000.,
+        min_y: 0.,
+        max_y: 4000.,
+    }));
+    app.camera_rig_mut()
+        .set_shake_config(CameraShakeConfig::default());
+    app.camera_rig_mut().set_zoom(2.);
+    app.camera_rig_mut().add_trauma(0.4);
+    app.hitstop(3);
+    app.set_time_scale(0.5);
+    app.add_unscaled_system(|app| {
+        let _ = app.unscaled_dt();
+    });
+    app.step();
+    assert_eq!(app.world_dt(), 0.);
+    assert_eq!(app.world_transform(child).unwrap().x, 2.);
+    let (w, h) = app.canvas_size();
+    let _ = app
+        .camera_rig()
+        .screen_to_world([1., 2.], [w as f32, h as f32]);
+    let mut pool = EntityPool::<32>::new();
+    assert!(pool.register(child));
+    assert_eq!(pool.acquire(), Some(child));
+    assert_eq!(pool.iter_active().next(), Some(child));
+    assert!(pool.release(child));
+    pool.clear();
+}

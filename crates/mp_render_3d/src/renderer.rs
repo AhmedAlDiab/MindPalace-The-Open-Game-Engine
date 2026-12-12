@@ -1,4 +1,5 @@
-use mp_render::{GpuContext, RenderPipeline};
+use mp_core::Color;
+use mp_render::{FrameContext, GpuContext, RenderPipeline};
 
 use crate::camera::IDENTITY;
 use crate::mesh::{Mesh3D, cube};
@@ -23,10 +24,11 @@ pub struct Renderer3D {
     scene: SceneUniform,
     object: ObjectUniform,
     depth: Option<DepthTarget>,
-    pub clear_color: wgpu::Color,
+    pub clear_color: Color,
 }
 
 impl Renderer3D {
+    pub const DEFAULT_CLEAR_COLOR: Color = Color::rgb(0.15170372, 0.15170372, 0.24780053);
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Result<Self, String> {
         let pipeline = Pipeline3D::new(device, format, DEFAULT_3D_SHADER)?;
         let scene_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -76,12 +78,7 @@ impl Renderer3D {
             scene,
             object,
             depth: None,
-            clear_color: wgpu::Color {
-                r: 0.02,
-                g: 0.02,
-                b: 0.05,
-                a: 1.0,
-            },
+            clear_color: Self::DEFAULT_CLEAR_COLOR,
         })
     }
 
@@ -199,15 +196,19 @@ impl RenderPipeline for Renderer3D {
         "mp-render-3d"
     }
 
-    fn draw(
-        &mut self,
-        gpu: &GpuContext,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        width: u32,
-        height: u32,
-    ) {
-        let clear = wgpu::LoadOp::Clear(self.clear_color);
-        self.draw_frame(gpu, encoder, target, width, height, clear);
+    fn draw(&mut self, frame: &mut FrameContext<'_>) {
+        let load = if frame.clear_this_pass {
+            wgpu::LoadOp::Clear(mp_render::to_wgpu_color(self.clear_color))
+        } else {
+            wgpu::LoadOp::Load
+        };
+        self.draw_frame(
+            frame.gpu,
+            frame.encoder,
+            frame.view,
+            frame.width,
+            frame.height,
+            load,
+        );
     }
 }

@@ -180,6 +180,9 @@ pub struct SurfaceState {
 /// has already cleared the colour attachment, so the pass must use
 /// [`wgpu::LoadOp::Load`].
 pub struct FrameContext<'a> {
+    pub gpu: &'a GpuContext,
+    /// Only the first owning pipeline may clear the color attachment.
+    pub clear_this_pass: bool,
     pub device: &'a wgpu::Device,
     pub queue: &'a wgpu::Queue,
     pub encoder: &'a mut wgpu::CommandEncoder,
@@ -197,14 +200,7 @@ pub trait RenderPipeline {
     fn clears_color(&self) -> bool {
         false
     }
-    fn draw(
-        &mut self,
-        gpu: &GpuContext,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        width: u32,
-        height: u32,
-    );
+    fn draw(&mut self, frame: &mut FrameContext<'_>);
 }
 /// Format-keyed bookkeeping for pipelines owned by higher layers.
 ///
@@ -395,6 +391,8 @@ impl RenderManager {
         let mut record = Some(record);
         self.render_frame_inner(true, &mut |gpu, encoder, view, format, width, height| {
             let mut context = FrameContext {
+                gpu,
+                clear_this_pass: false,
                 device: &gpu.device,
                 queue: &gpu.queue,
                 encoder,
@@ -415,16 +413,24 @@ impl RenderManager {
         &mut self,
         pipelines: &mut [&mut dyn RenderPipeline],
     ) -> FrameStatus {
-        let clear_first = needs_initial_clear(pipelines);
-        self.render_frame_inner(
-            clear_first,
-            &mut |gpu, encoder, view, _format, width, height| {
-                for pipeline in pipelines.iter_mut() {
-                    log::debug!("pipeline {}", pipeline.name());
-                    pipeline.draw(gpu, encoder, view, width, height);
-                }
-            },
-        )
+        let clear_color = self.clear_color;
+        self.render_frame_inner(false, &mut |gpu, encoder, view, format, width, height| {
+            record_pipeline_list(
+                &mut FrameContext {
+                    gpu,
+                    device: &gpu.device,
+                    queue: &gpu.queue,
+                    encoder,
+                    view,
+                    format,
+                    width,
+                    height,
+                    clear_this_pass: false,
+                },
+                clear_color,
+                pipelines,
+            );
+        })
     }
 
     #[allow(clippy::type_complexity)]
@@ -627,6 +633,40 @@ fn needs_initial_clear(pipelines: &[&mut dyn RenderPipeline]) -> bool {
     pipelines.first().is_none_or(|p| !p.clears_color())
 }
 
+/// Record the same pipeline list against either a surface or offscreen target.
+pub fn record_pipeline_list(
+    frame: &mut FrameContext<'_>,
+    clear_color: Color,
+    pipelines: &mut [&mut dyn RenderPipeline],
+) {
+    let clear_first = needs_initial_clear(pipelines);
+    if clear_first {
+        let _pass = frame
+            .encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mp-list-clear"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: frame.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(to_wgpu_color(clear_color)),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+    }
+    for (index, pipeline) in pipelines.iter_mut().enumerate() {
+        frame.clear_this_pass = index == 0 && !clear_first;
+        pipeline.draw(frame);
+    }
+    frame.clear_this_pass = false;
+}
+
 /// Convert an authored sRGB clear colour to wgpu's linear attachment value.
 pub fn to_wgpu_color(color: Color) -> wgpu::Color {
     let [r, g, b, a] = color.to_linear();
@@ -652,14 +692,7 @@ mod tests {
             fn clears_color(&self) -> bool {
                 self.0
             }
-            fn draw(
-                &mut self,
-                _: &GpuContext,
-                _: &mut wgpu::CommandEncoder,
-                _: &wgpu::TextureView,
-                _: u32,
-                _: u32,
-            ) {
+            fn draw(&mut self, _: &mut FrameContext<'_>) {
                 unreachable!()
             }
         }
