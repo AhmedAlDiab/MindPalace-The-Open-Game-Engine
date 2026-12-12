@@ -276,6 +276,7 @@ pub enum UiCommand {
         placement: String,
     },
     Purchase {
+        product_type: BillingProductType,
         sku: String,
     },
     RestorePurchases,
@@ -396,6 +397,10 @@ pub enum BillingProductType {
 }
 
 impl BillingProductType {
+    /// Play Billing's `subs` product type (also named `Subscription`).
+    #[allow(non_upper_case_globals)]
+    pub const Subs: Self = Self::Subscription;
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::InApp => "inapp",
@@ -634,7 +639,9 @@ impl fmt::Display for UiCommand {
             UiCommand::ShowRewardedAd { placement } => {
                 write!(f, "ShowRewardedAd({placement})")
             }
-            UiCommand::Purchase { sku } => write!(f, "Purchase({sku})"),
+            UiCommand::Purchase { product_type, sku } => {
+                write!(f, "Purchase({}:{sku})", product_type.as_str())
+            }
             UiCommand::RestorePurchases => f.write_str("RestorePurchases"),
             UiCommand::SignInPlayGames => f.write_str("SignInPlayGames"),
             UiCommand::ShowLeaderboard { board_id } => {

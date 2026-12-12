@@ -191,6 +191,10 @@ impl Renderer3D {
 }
 
 impl RenderPipeline for Renderer3D {
+    fn clears_color(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &'static str {
         "mp-render-3d"
     }

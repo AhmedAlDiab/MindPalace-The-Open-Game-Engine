@@ -19,12 +19,21 @@ use mp_schema::{UiDoc, WidgetDef};
 use mp_ui::UIRect;
 
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn count_allocation(bytes: usize) {
+    if COUNTING.try_with(|flag| flag.get()).unwrap_or(false) {
+        ALLOCATIONS.fetch_add(bytes, Ordering::Relaxed);
+    }
+}
 struct CountingAllocator;
 
 // SAFETY: all operations delegate to System with unchanged layouts/pointers.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        count_allocation(layout.size());
         // SAFETY: forwarded under the original allocation contract.
         unsafe { System.alloc(layout) }
     }
@@ -33,7 +42,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        count_allocation(new_size);
         // SAFETY: forwarded under the original reallocation contract.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
@@ -119,7 +128,21 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
         slot: 1,
     };
     let theme = UiTheme::DARK;
-    let mut tree = UiTree::from_doc(&doc());
+    let mut fixture = doc();
+    let WidgetDef::Stack(root) = &mut fixture.root else {
+        unreachable!()
+    };
+    root.children.push(
+        serde_json::from_str(r#"{"type":"image","sprite":"badge","width":16,"height":16}"#)
+            .unwrap(),
+    );
+    let mut tree = UiTree::from_doc(&fixture);
+    // Atlas resolution is setup work; measure drawing the resolved sprite every frame.
+    let image_id = tree.widgets().len() as u16 - 1;
+    let image = &mut tree.widgets_mut().slot_mut(image_id).unwrap().image;
+    image.resolved = true;
+    image.uv = [0.0, 0.0, 1.0, 1.0];
+    image.slot = 2;
     let mut sink = WidgetEventSink::new();
     let mut base = QuadBatch::with_capacity(1024);
     let mut scroll = QuadBatch::with_capacity(1024);
@@ -177,6 +200,7 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
         );
     }
 
+    COUNTING.with(|flag| flag.set(true));
     let before = ALLOCATIONS.load(Ordering::Relaxed);
     for frame in 0..120u32 {
         tree.step(1.0 / 60.0);
@@ -208,6 +232,11 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
             &mut base,
         );
         let mut ids = [0u16; MAX_WIDGETS];
+        assert!(
+            base.instances()
+                .iter()
+                .any(|quad| quad.mode() == mp_render_2d::QUAD_MODE_SPRITE && quad.atlas_id() == 2)
+        );
         let n = scroll_widgets(&tree, &mut ids);
         assert_eq!(n, 9);
         for id in &ids[..n] {
@@ -251,6 +280,7 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
         sink.clear();
     }
     let after = ALLOCATIONS.load(Ordering::Relaxed);
+    COUNTING.with(|flag| flag.set(false));
     assert_eq!(
         before, after,
         "styled UI frame allocated on the heap (before={before}, after={after})"

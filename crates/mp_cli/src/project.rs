@@ -35,15 +35,7 @@ pub fn resolve_scene(input: &Path) -> Result<PathBuf, CliError> {
 
     let manifest_path = input.join("mindpalace.toml");
     if manifest_path.is_file() {
-        let text = std::fs::read_to_string(&manifest_path).map_err(|error| {
-            CliError::asset(format!(
-                "could not read {}: {error}",
-                manifest_path.display()
-            ))
-        })?;
-        let manifest: Manifest = toml::from_str(&text).map_err(|error| {
-            CliError::asset(format!("invalid {}: {error}", manifest_path.display()))
-        })?;
+        let manifest = Manifest::load(input)?;
         if let Some(main_scene) = manifest.project.main_scene {
             let candidate = input.join(main_scene);
             if candidate.is_file() {

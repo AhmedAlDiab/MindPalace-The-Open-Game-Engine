@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use mp_audio::AudioHandle;
-use mp_core::Color;
 use mp_desktop::PreviewOptions;
 use mp_platform::{AssetSource, FsAssetSource};
 use mp_render_2d::{Atlas, Font, HeadlessRenderer, Texture2D, fit_viewport};
@@ -362,14 +361,13 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let _textures = upload_assets(&app, &mut renderer)?;
     let mut quads = Vec::with_capacity(4096);
     app.quads_into(&mut quads);
-    let linear = app.clear_color_linear();
     let viewport = Some(fit_viewport(
         width,
         height,
         canvas.0 as f32 / canvas.1 as f32,
     ));
     renderer.render(
-        Color::new(linear[0], linear[1], linear[2], linear[3]),
+        app.clear_color(),
         &quads,
         canvas,
         app.camera_view(),
@@ -501,7 +499,10 @@ fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
                 .filter(|name| !name.is_empty()),
         ),
     })
-    .map_err(|error| RunnerError::toolchain(error.to_string()))
+    .map_err(|error| match error {
+        mp_desktop::DesktopError::Shader { .. } => RunnerError::asset(error.to_string()),
+        _ => RunnerError::toolchain(error.to_string()),
+    })
 }
 
 fn create_output_parent(path: &Path) -> Result<(), RunnerError> {

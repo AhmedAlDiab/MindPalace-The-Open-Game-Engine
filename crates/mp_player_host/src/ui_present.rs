@@ -2,7 +2,6 @@
 //! `android_host` to keep that file modular): entity quads, then Base,
 //! scissored Scroll and Overlay UI passes in one encoder submission.
 
-use mp_core::Color;
 use mp_render::{FrameStatus, RenderManager};
 use mp_render_2d::{CameraView, ScissorRect, ViewportRect, fit_viewport};
 use mp_runtime::ui::{FontRef, MAX_WIDGETS, UiPass, emit_ui_pass, scroll_widgets};
@@ -26,8 +25,7 @@ pub(crate) fn present_player(
     let viewport: Option<ViewportRect> = target.map(|(width, height)| {
         fit_viewport(width, height, canvas.0 as f32 / canvas.1.max(1) as f32)
     });
-    let clear = host.app.clear_color_linear();
-    renderer.set_clear_color(Color::new(clear[0], clear[1], clear[2], clear[3]));
+    renderer.set_clear_color(host.app.clear_color());
     host.app.quads_into(&mut host.quads);
     host.batch.clear();
     host.batch.extend(host.quads.iter().copied());

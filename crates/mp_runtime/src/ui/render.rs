@@ -104,7 +104,11 @@ fn walk(
         ..raw
     };
     let widgets = ctx.tree.widgets();
-    let widget_id = widgets.widget_for_node(node_index as u16);
+    let Some(node_id) = u16::try_from(node_index).ok() else {
+        *index += node.node_count() - 1;
+        return;
+    };
+    let widget_id = widgets.widget_for_node(node_id);
     let slot = widget_id.and_then(|w| widgets.slot(w));
     let kind = slot.map(|s| s.kind);
     if kind == Some(WidgetKind::Modal) && widget_id.is_some_and(|id| !widgets.modal_is_open(id)) {
@@ -119,7 +123,7 @@ fn walk(
         UiPass::Overlay => now_modal && kind != Some(WidgetKind::Modal),
     };
     if emit {
-        emit_node(ctx, rect, node_index, slot, out);
+        emit_node(ctx, rect, node_id, slot, out);
     }
 
     let (child_offset, child_owner) = match kind {
@@ -188,13 +192,13 @@ fn draw_label(ctx: &Ctx<'_>, rect: UIRect, text: &str, color: [f32; 4], out: &mu
 fn emit_node(
     ctx: &Ctx<'_>,
     rect: UIRect,
-    node_index: usize,
+    node_id: u16,
     slot: Option<&super::set::WidgetSlot>,
     out: &mut QuadBatch,
 ) {
     let theme = ctx.theme;
     let Some(slot) = slot else {
-        if let Some(text) = ctx.tree.widgets().text_for_node(node_index as u16) {
+        if let Some(text) = ctx.tree.widgets().text_for_node(node_id) {
             draw_label(ctx, rect, text, theme.text, out);
         }
         return;

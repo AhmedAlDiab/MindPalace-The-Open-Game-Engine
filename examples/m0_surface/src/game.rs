@@ -36,11 +36,7 @@ impl Game for M0Game {
     }
 
     fn render(&mut self, renderer: &mut RenderManager) {
-        // `Color::hsv` returns sRGB; the surface is sRGB, so convert to linear
-        // before handing it to wgpu's clear value.
-        let srgb = Color::hsv(self.hue, 0.55, 0.85);
-        let [r, g, b, a] = srgb.to_linear();
-        renderer.set_clear_color(Color::new(r, g, b, a));
+        renderer.set_clear_color(Color::hsv(self.hue, 0.55, 0.85));
 
         self.frames = self.frames.wrapping_add(1);
         if self.frames % 600 == 0 {

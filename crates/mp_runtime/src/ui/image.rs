@@ -36,7 +36,7 @@ pub(super) fn emit_image(
             [rect.width, rect.height],
             0.0,
             image.uv,
-            image.tint,
+            crate::linear_rgba(image.tint),
             image.slot,
             z_layer,
         ));

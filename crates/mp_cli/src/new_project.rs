@@ -37,15 +37,25 @@ pub fn scaffold_with_template(
     root: &Path,
     name: &str,
     template: Option<&str>,
+    engine_flag: Option<&Path>,
 ) -> Result<ScaffoldReport, CliError> {
     let template = template.unwrap_or("empty");
-    crate::project::scaffold(root, name)?;
     match template {
         // Data-only projects: the scene runs in `mp_player`, so no Cargo
         // project is written. `2d-arcade` only changes the starter scene and
         // the fixed systems the player runs.
-        "empty" | "2d-arcade" => crate::scaffold::write_data_project(root, name)?,
-        "rust" => crate::scaffold::write_rust_project(root, name)?,
+        "empty" | "2d-arcade" => {
+            crate::project::scaffold(root, name)?;
+            crate::scaffold::write_data_project(root, name)?;
+        }
+        "rust" => {
+            let engine = crate::engine_path::resolve_engine_root(engine_flag)
+                .map_err(CliError::toolchain)?;
+            let path = std::path::absolute(engine.path)
+                .map_err(|error| CliError::asset(error.to_string()))?;
+            crate::project::scaffold(root, name)?;
+            crate::scaffold::write_rust_project(root, name, &path)?;
+        }
         other => {
             return Err(CliError::asset(format!(
                 "unknown template `{other}`; expected `empty`, `2d-arcade` or `rust`"

@@ -43,6 +43,9 @@ val mpTargetSdk = ((findProperty("mpTargetSdk") as String?) ?: "36").toInt()
 val mpNdkPlatform = (findProperty("mpNdkPlatform") as String?) ?: mpMinSdk.toString()
 val mpOrientation = (findProperty("mpOrientation") as String?) ?: "portrait"
 val mpRelease = (findProperty("mpRelease") as String?)?.toBoolean()
+val nativeRelease = mpRelease ?: gradle.startParameter.taskNames.none { it.contains("Debug", ignoreCase = true) }
+val mpLocales = providers.gradleProperty("mpLocales").getOrElse("en")
+    .split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
 // Cargo feature list, e.g. "monetization-admob,billing-googleplay".
 // The four M3 flags are fixed; admob and levelplay are mutually exclusive
@@ -93,7 +96,7 @@ abstract class SyncGameAssetsTask : DefaultTask() {
         fs.sync {
             into(out)
             from(scenesDir) {
-                include("game.scene.json")
+                include("**/*.json")
                 into("scenes")
             }
             from(texturesDir) {
@@ -333,7 +336,7 @@ android {
     androidResources {
         // The example ships an English-only UI; localized appcompat strings
         // only inflate resources.arsc.
-        localeFilters += listOf("en")
+        localeFilters += mpLocales
     }
 
     lint {
@@ -438,7 +441,7 @@ val cargoNdkBuild by tasks.registering(Exec::class) {
         "-o", rootProject.projectDir.resolve("app/src/main/jniLibs").absolutePath,
         "build",
     )
-    if (mpRelease != false) {
+    if (nativeRelease) {
         command += "--release"
     }
     command += listOf("--lib", "-p", mpLibraryName)

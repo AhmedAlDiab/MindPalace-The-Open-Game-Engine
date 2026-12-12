@@ -69,9 +69,9 @@ at that project's scene file (or run the game binary itself) for custom frames.
 does not apply instead of failing with exit `4`.
 
 Standalone installs (outside the engine checkout) resolve the engine via
-`--engine-path` → `MINDPALACE_HOME` → compiled-in → recorded root; run
-`mp doctor --record-engine-path <checkout>` once and never patch
-`Cargo.toml` paths by hand:
+`--engine-path` → `MINDPALACE_HOME` → recorded root → validated compile-time
+checkout. `mp doctor --record-engine-path <checkout>` sets the default for
+future Rust scaffolds, including their Cargo dependencies and Android linker config.
 
 For `--template rust` games, one import brings in everything (math, ECS,
 runtime, UI, audio, storage, platform types):

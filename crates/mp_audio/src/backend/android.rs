@@ -16,6 +16,7 @@ const AAUDIO_STREAM_STATE_UNINITIALIZED: i32 = 0;
 const AAUDIO_STREAM_STATE_STOPPING: i32 = 7;
 /// Upper bound spent waiting for a stopped stream to settle before closing it.
 const STOP_TIMEOUT_NANOS: i64 = 200_000_000;
+const AAUDIO_ERROR_TIMEOUT: i32 = -885;
 
 #[repr(C)]
 struct AAudioStreamBuilder {
@@ -232,22 +233,22 @@ impl AndroidStream {
             return;
         }
         // SAFETY: this is the uniquely owned stream. Stop and close are called
-        // by AudioHandle's game thread, and the pointer is nulled to prevent a
-        // second close during Drop.
+        // by AudioHandle's game thread. AAudioStream_close drains the stream's
+        // data callbacks before returning; MixState remains live until then,
+        // even if the bounded wait for the asynchronous stop times out.
         unsafe {
             AAudioStream_requestStop(self.stream);
-            // Stop is asynchronous: `close()` frees the stream and may let the
-            // audio callback touch `MixState` one last time. Wait (bounded) for
-            // the stream to leave STOPPING so `resume()` can safely take
-            // `&mut MixState` after close returns.
             let mut next_state = AAUDIO_STREAM_STATE_UNINITIALIZED;
             if AAudioStream_getState(self.stream) == AAUDIO_STREAM_STATE_STOPPING {
-                let _ = AAudioStream_waitForStateChange(
+                let result = AAudioStream_waitForStateChange(
                     self.stream,
                     AAUDIO_STREAM_STATE_STOPPING,
                     &mut next_state,
                     STOP_TIMEOUT_NANOS,
                 );
+                if result == AAUDIO_ERROR_TIMEOUT {
+                    log::warn!("AAudio stop timed out after 200 ms; closing stream");
+                }
             }
             AAudioStream_close(self.stream);
         }

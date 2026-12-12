@@ -149,6 +149,7 @@ fn a_screen_over_the_widget_cap_warns_about_dropped_widgets() {
     tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
     let diag = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0, 200.0]);
     assert_eq!(diag.widgets.len(), MAX_WIDGETS);
+    assert_eq!(diag.summary().dropped_widgets, 6);
     assert!(
         diag.warnings
             .iter()
@@ -170,6 +171,10 @@ fn clean_screen_summary_is_empty() {
     let summary = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0, 200.0]).summary();
     assert_eq!(summary.widget_count, 1);
     assert_eq!(summary.problem_count, 0);
+    let json = serde_json::to_value(&summary).unwrap();
+    for key in ["truncated_labels", "dropped_widgets", "dropped_events"] {
+        assert!(json.get(key).is_none());
+    }
     assert!(summary.problems.is_empty());
 }
 
@@ -204,6 +209,24 @@ fn event_overflow_is_counted_and_reported_after_the_sink_is_drained() {
     assert_eq!(tree.widgets().dropped_events(), 1);
     let diag = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0, 200.0]);
     let warning = "widget event cap (64) exceeded: 1 event(s) dropped";
+    assert_eq!(diag.summary().dropped_events, 1);
     assert!(diag.warnings.iter().any(|item| item == warning));
     assert!(diag.summary().warnings.iter().any(|item| item == warning));
+}
+
+#[test]
+fn overlong_authored_labels_are_counted_at_utf8_boundaries() {
+    let fits = "x".repeat(96);
+    let long = format!("{}é", "x".repeat(95));
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({"root": {"type": "stack", "children": [
+        {"type":"text", "text":long}, {"type":"toggle", "label":fits}, {"type":"button", "label":long}
+    ]}})).unwrap();
+    let tree = UiTree::from_doc(&doc);
+    assert_eq!(tree.widgets().slot(1).unwrap().label.as_str().len(), 95);
+    let diag = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0; 2]);
+    assert_eq!(diag.truncated_labels, 2);
+    assert_eq!(
+        serde_json::to_value(diag.summary()).unwrap()["truncated_labels"],
+        2
+    );
 }

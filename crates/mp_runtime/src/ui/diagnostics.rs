@@ -32,6 +32,12 @@ pub struct UiWidgetDiag {
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct UiDiagnostics {
     pub widgets: Vec<UiWidgetDiag>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_widgets: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_events: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub truncated_labels: u32,
     pub warnings: Vec<String>,
     /// Labelled widgets whose label could not be measured (no font resolved).
     pub unmeasured_labels: usize,
@@ -51,6 +57,12 @@ pub const MAX_SUMMARY_WARNINGS: usize = 4;
 pub struct UiSummary {
     /// Total widgets laid out.
     pub widget_count: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_widgets: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_events: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub truncated_labels: u32,
     /// Widgets that are truncated, overflowed, or out of bounds.
     pub problem_count: usize,
     /// Labelled widgets with no font to measure them, so `truncated` and
@@ -61,6 +73,10 @@ pub struct UiSummary {
     pub problems: Vec<UiWidgetDiag>,
     /// First [`MAX_SUMMARY_WARNINGS`] warnings.
     pub warnings: Vec<String>,
+}
+
+fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 impl UiDiagnostics {
@@ -78,6 +94,9 @@ impl UiDiagnostics {
         let problem_count = failing.clone().count();
         UiSummary {
             widget_count: self.widgets.len(),
+            dropped_widgets: self.dropped_widgets,
+            dropped_events: self.dropped_events,
+            truncated_labels: self.truncated_labels,
             problem_count,
             unmeasured_labels: self.unmeasured_labels,
             problems: failing.take(problems).cloned().collect(),
@@ -104,7 +123,12 @@ pub fn diagnose_ui(
     font: Option<FontRef<'_>>,
     canvas: [f32; 2],
 ) -> UiDiagnostics {
-    let mut diag = UiDiagnostics::default();
+    let mut diag = UiDiagnostics {
+        dropped_widgets: tree.widgets().dropped_widgets(),
+        dropped_events: tree.widgets().dropped_events(),
+        truncated_labels: tree.widgets().truncated_labels(),
+        ..UiDiagnostics::default()
+    };
     let mut scratch: Vec<QuadInstance> = Vec::new();
     let warn = |diag: &mut UiDiagnostics, msg: String| {
         if diag.warnings.len() < 16 {
@@ -126,14 +150,14 @@ pub fn diagnose_ui(
             );
         }
     }
-    let dropped = tree.widgets().dropped_widgets();
+    let dropped = diag.dropped_widgets;
     if dropped > 0 {
         warn(
             &mut diag,
             format!("widget cap ({MAX_WIDGETS}) exceeded: {dropped} widget(s) dropped"),
         );
     }
-    let dropped_events = tree.widgets().dropped_events();
+    let dropped_events = diag.dropped_events;
     if dropped_events > 0 {
         warn(
             &mut diag,

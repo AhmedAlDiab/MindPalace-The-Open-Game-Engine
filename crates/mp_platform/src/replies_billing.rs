@@ -107,10 +107,24 @@ struct PurchaseWire {
 
 /// Decode a `BILLING_RESULT` payload.
 pub fn decode_billing_reply(payload: &[u8]) -> BillingReply {
+    decode_billing_reply_with_source(payload).0
+}
+
+/// Which callback supplied a purchase list, even when the list is empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PurchaseSource {
+    Update,
+    Restore(crate::BillingProductType),
+}
+
+/// Like `decode_billing_reply`, but distinguishes a live update from each
+/// type's restore result without changing the existing `Purchases` variant.
+pub fn decode_billing_reply_with_source(payload: &[u8]) -> (BillingReply, Option<PurchaseSource>) {
     let Ok(wire) = serde_json::from_slice::<BillingWire>(payload) else {
-        return BillingReply::Unknown;
+        return (BillingReply::Unknown, None);
     };
-    match wire.event.as_str() {
+    let mut source = None;
+    let reply = match wire.event.as_str() {
         "product_details" => BillingReply::Products {
             response_code: wire.response_code,
             products: wire
@@ -124,26 +138,34 @@ pub fn decode_billing_reply(payload: &[u8]) -> BillingReply {
                 })
                 .collect(),
         },
-        "purchases_updated" => BillingReply::Purchases {
-            response_code: wire.response_code,
-            purchases: wire
-                .purchases
-                .into_iter()
-                .map(|p| PurchaseInfo {
-                    product_id: p.product_id,
-                    purchase_token: p.purchase_token,
-                    state: PurchaseState::from_code(p.state),
-                    acknowledged: p.acknowledged,
-                })
-                .collect(),
-        },
+        event @ ("purchases_updated" | "restore_inapp" | "restore_subs") => {
+            source = Some(match event {
+                "restore_inapp" => PurchaseSource::Restore(crate::BillingProductType::InApp),
+                "restore_subs" => PurchaseSource::Restore(crate::BillingProductType::Subs),
+                _ => PurchaseSource::Update,
+            });
+            BillingReply::Purchases {
+                response_code: wire.response_code,
+                purchases: wire
+                    .purchases
+                    .into_iter()
+                    .map(|p| PurchaseInfo {
+                        product_id: p.product_id,
+                        purchase_token: p.purchase_token,
+                        state: PurchaseState::from_code(p.state),
+                        acknowledged: p.acknowledged,
+                    })
+                    .collect(),
+            }
+        }
         "" => BillingReply::Unknown,
         event => BillingReply::Error {
             event: event.to_owned(),
             response_code: wire.response_code,
             detail: wire.detail,
         },
-    }
+    };
+    (reply, source)
 }
 
 // ---------------------------------------------------------------------------

@@ -6,6 +6,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M10.8)
+
+- Rendering converts authored sRGB at the GPU boundary. A 2D-only pipeline
+  list clears before drawing; a leading 3D pass can own the clear. Image
+  tint, particle colours and scene backgrounds now agree with shape fills.
+- UI labels keep 96 UTF-8 bytes without splitting a character. Snapshot
+  diagnostics report nonzero label truncations and widget/event drops. The
+  collision regression exercises a rejected layer/mask pair alongside a hit.
+- Billing decodes in-app and subscription restores as purchase lists and can
+  report their source, even when empty. `UiCommand::Purchase` now takes a
+  `product_type` and `sku`; use `BillingProductType::InApp` or `Subs`.
+- Android delivers Destroy before leaving the loop, dispatches consent on the
+  UI thread, and reports actual Play Games intent outcomes. Invalid storage
+  keys return `bad_payload`; an AAudio stop timeout is logged before close.
+- The CLI reads Cargo targets from TOML and rejects unknown project settings.
+  Rust scaffolds use the selected engine checkout for dependencies and linker
+  config. A missing explicit preview shader is reported without creating it.
+- Android shells infer the native profile for direct Debug tasks and accept
+  `[android].locales` (English by default, `[]` for all). Star Sweeper includes
+  nested scene JSON; the 3D example reports unsupported optional features.
+- Skill pack v11 corrects storage, host imports, input timestamps, billing and
+  release signing. Packaging checks clean up temporary extracted libraries;
+  the launch gate restores device settings. Public-doc tests now cover Markdown
+  reference definitions and verify release-tag URLs offline.
+
+### Verified locally (2026-12-12, M10.8)
+
+- Locked workspace: **576 passed, 0 failed** (461 unit tests in 23 binaries,
+  115 integration tests in 25 binaries, 15 doc-test blocks with 0 doc tests).
+  Format and locked all-target clippy passed, with zero manifest or Rust warnings.
+- Mid-grey clear and ShapeSdf centre both read RGBA `(128, 128, 128, 255)`;
+  the black control read `(0, 0, 0, 255)` outside the shape.
+- All **8/8** locked release allocation suites passed. The UI emitted a
+  resolved Image sprite on each of 120 measured frames with zero heap allocations.
+  The release CLI JSON contract passed all 18 tests.
+- At tick 600, seed 42, Star Sweeper retained `ed1947465865795a` with replay
+  input and `f55156021c8928ca` for a no-input snapshot. A fresh `2d-arcade`
+  scaffold retained `04f1d8d81584f121`.
+- Android arm64/API 27 base and all four optional feature checks passed.
+  Gradle compiled `PlayGamesAdapter` and `EngineShim` with `play-games` enabled.
+- The fresh base arm64 APK measured **4,495,618 B** (4.29 MiB), using the
+  explicit local debug-signing opt-in. `size_gate.passed` and `16kb.passed`
+  were true. All four ELF `LOAD` segments aligned at `0x4000`;
+  `zipalign -c -P 16 4` and the `-Expect none` SDK check passed.
+- The fresh x86_64 APK passed launch, swipe, encrypted-storage and Back checks
+  on an API 36.1 AVD. The gate restored both Android dialog settings after
+  success and after a deliberately failed launch.
+
 ### Fixed (M10.7)
 
 - Billing results carry numeric `responseCode` separately from diagnostic
@@ -1146,4 +1194,4 @@ public documentation.
 - Determinism: Star Sweeper `1781c3e031c5840f` and fresh-scaffold
   `04f1d8d81584f121` unchanged.
 
-[0.1.0]: https://github.com/mindpalace/mindpalace/releases/tag/v0.1.0
+[0.1.0]: https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/releases/tag/v0.1.0

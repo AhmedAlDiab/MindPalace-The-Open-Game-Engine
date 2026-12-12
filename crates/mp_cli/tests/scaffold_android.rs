@@ -114,6 +114,63 @@ fn arcade_scaffold_ships_a_gradle_properties() {
 }
 
 #[test]
+fn rust_scaffold_uses_the_selected_checkout_for_dependencies_and_config() {
+    let dir = std::env::temp_dir().join(format!("mp-selected-root-{}", std::process::id()));
+    let engine = dir.join("engine checkout");
+    std::fs::create_dir_all(engine.join("crates/mp_player")).unwrap();
+    std::fs::write(engine.join("crates/mp_player/Cargo.toml"), "[package]\n").unwrap();
+    std::fs::create_dir_all(engine.join(".cargo")).unwrap();
+    let config = "# selected engine config\n";
+    std::fs::write(engine.join(".cargo/config.toml"), config).unwrap();
+    let scoped_command = || {
+        let mut cmd = Command::new(mp());
+        cmd.env_remove("MINDPALACE_HOME")
+            .env("LOCALAPPDATA", &dir)
+            .env("XDG_CONFIG_HOME", &dir)
+            .env("HOME", &dir);
+        cmd
+    };
+    let record = scoped_command()
+        .args(["doctor", "--record-engine-path"])
+        .arg(&engine)
+        .output()
+        .unwrap();
+    assert!(record.status.success());
+    for source in ["recorded", "env", "flag"] {
+        let mut cmd = scoped_command();
+        match source {
+            "flag" => {
+                cmd.env("MINDPALACE_HOME", dir.join("invalid"))
+                    .arg("--engine-path")
+                    .arg(&engine);
+            }
+            "env" => {
+                cmd.env("MINDPALACE_HOME", &engine);
+            }
+            _ => {}
+        }
+        let project = dir.join(source);
+        let result = cmd
+            .arg("new")
+            .arg(&project)
+            .args(["--template", "rust"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{source}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let engine_path = engine.to_str().unwrap().replace('\\', "/");
+        for manifest in ["Cargo.toml", "core/Cargo.toml", "host/Cargo.toml"] {
+            assert!(read(&project.join(manifest)).contains(&format!("{engine_path}/crates/")));
+        }
+        assert_eq!(read(&project.join(".cargo/config.toml")), config);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn android_build_forwards_the_debug_signing_opt_in() {
     let dir = project_dir("2d-arcade");
     let android_dir = dir.join("android");
@@ -132,7 +189,18 @@ fn android_build_forwards_the_debug_signing_opt_in() {
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    for allow_debug in [false, true] {
+    let path = dir.join("mindpalace.toml");
+    let manifest = read(&path);
+    for (allow_debug, setting, expected) in [
+        (false, "", "en"),
+        (true, "locales = ['en','fr']", "en,fr"),
+        (false, "locales = []", ""),
+    ] {
+        std::fs::write(
+            &path,
+            manifest.replace("[android]", &format!("[android]\n{setting}")),
+        )
+        .unwrap();
         let mut command = Command::new(mp());
         command.args(["build", "android", "--apk", "--json"]);
         if allow_debug {
@@ -143,6 +211,12 @@ fn android_build_forwards_the_debug_signing_opt_in() {
         assert_eq!(output.status.code(), Some(4), "{report}");
         assert_eq!(report["error_class"], "gradle");
         let log = read(Path::new(report["log_path"].as_str().unwrap()));
+        let locale_arg = format!("-PmpLocales={expected}");
+        assert!(
+            log.split_whitespace()
+                .any(|arg| arg.trim_matches('"') == locale_arg),
+            "{log}"
+        );
         assert_eq!(
             log.contains("-PmpAllowDebugSigning=true"),
             allow_debug,

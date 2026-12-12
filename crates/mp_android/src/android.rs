@@ -6,11 +6,13 @@ use std::time::{Duration, Instant};
 
 use android_activity::input::{InputEvent, MotionAction};
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent, WindowManagerFlags};
+#[cfg(feature = "play-billing")]
+use mp_platform::BillingProductType;
 use mp_platform::lifecycle::ContentRect;
 use mp_platform::{
-    BillingProductType, HapticKind, HapticPrimitive, HapticService, LifecycleEvent, MessageId,
-    PlatformEvent, PlatformServices, SafeAreaInsets, StorageService, StorageState, UiCommand,
-    UiDispatcher, validate_key,
+    HapticKind, HapticPrimitive, HapticService, LifecycleEvent, MessageId, PlatformEvent,
+    PlatformServices, SafeAreaInsets, StorageService, StorageState, UiCommand, UiDispatcher,
+    validate_key,
 };
 use mp_render_2d::fit_viewport;
 use mp_runtime::{TouchEvent, TouchPhase};
@@ -146,7 +148,9 @@ where
         });
 
         if destroyed {
-            // The loop exits before lifecycle events are dispatched below.
+            for event in events.drain(..) {
+                game.on_lifecycle(event);
+            }
             if let Some(audio) = game.audio_mut() {
                 if let Err(error) = audio.pause() {
                     log::warn!("audio pause on destroy failed: {error}");
@@ -407,7 +411,7 @@ impl AndroidPlatform {
     /// returning silently leaves the caller waiting forever.
     fn reject_storage_key(&self, operation: &str, key: &str) {
         log::warn!("storage {operation} rejected: invalid key {key:?}");
-        let reply = serde_json::json!({ "key": key, "error": "invalid_key" }).to_string();
+        let reply = serde_json::json!({ "key": key, "error": "bad_payload" }).to_string();
         if !crate::jni::push_event(PlatformEvent::StorageEvent(reply.into_bytes())) {
             log::warn!("storage {operation} rejection dropped: event queue full");
         }
@@ -463,9 +467,9 @@ impl AndroidPlatform {
                 MessageId::AD_SHOW_REWARDED,
                 &services::ad_placement_payload(&placement),
             ),
-            UiCommand::Purchase { sku } => self.dispatch_billing(
+            UiCommand::Purchase { product_type, sku } => self.dispatch_billing(
                 MessageId::BILLING_PURCHASE,
-                &services::billing_purchase_payload(BillingProductType::InApp, &sku),
+                &services::billing_purchase_payload(product_type, &sku),
             ),
             UiCommand::RestorePurchases => self.dispatch_billing(
                 MessageId::BILLING_RESTORE,
@@ -625,11 +629,11 @@ impl mp_platform::AdService for AndroidPlatform {
     }
 
     fn hide_banner(&self) {
-        self.dispatch_ad(MessageId::AD_HIDE_BANNER, &services::consent_payload());
+        self.dispatch_ad(MessageId::AD_HIDE_BANNER, &[]);
     }
 
     fn destroy_banner(&self) {
-        self.dispatch_ad(MessageId::AD_DESTROY_BANNER, &services::consent_payload());
+        self.dispatch_ad(MessageId::AD_DESTROY_BANNER, &[]);
     }
 }
 

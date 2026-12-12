@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn restored_purchases_preserve_their_source_even_for_an_empty_list() {
+    for (event, source) in [
+        ("purchases_updated", PurchaseSource::Update),
+        (
+            "restore_inapp",
+            PurchaseSource::Restore(crate::BillingProductType::InApp),
+        ),
+        (
+            "restore_subs",
+            PurchaseSource::Restore(crate::BillingProductType::Subs),
+        ),
+    ] {
+        let payload =
+            serde_json::to_vec(&serde_json::json!({"event":event,"responseCode":0,"purchases":[]}))
+                .unwrap();
+        let expected = BillingReply::Purchases {
+            response_code: 0,
+            purchases: vec![],
+        };
+        assert_eq!(decode_billing_reply(&payload), expected);
+        assert_eq!(
+            decode_billing_reply_with_source(&payload),
+            (expected, Some(source))
+        );
+    }
+}
+
+#[test]
 fn billing_operation_results_keep_numeric_codes_without_tokens_in_detail() {
     for event in [
         "acknowledge",

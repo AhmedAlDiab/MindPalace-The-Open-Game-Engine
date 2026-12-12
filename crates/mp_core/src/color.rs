@@ -4,7 +4,7 @@
 //! pickers speak sRGB. Keep the conversion in one place so M0 and later
 //! milestones agree on what "50% grey" means.
 
-/// Linear RGBA colour, matching `wgpu::Color`'s component order.
+/// sRGB colour with linear alpha. Convert with `to_linear` at the GPU boundary.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Color {

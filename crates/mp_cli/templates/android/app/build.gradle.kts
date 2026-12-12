@@ -54,6 +54,9 @@ val mpTargetSdk = ((findProperty("mpTargetSdk") as String?) ?: "36").toInt()
 val mpNdkPlatform = (findProperty("mpNdkPlatform") as String?) ?: mpMinSdk.toString()
 val mpOrientation = (findProperty("mpOrientation") as String?) ?: "portrait"
 val mpRelease = (findProperty("mpRelease") as String?)?.toBoolean()
+val nativeRelease = mpRelease ?: gradle.startParameter.taskNames.none { it.contains("Debug", ignoreCase = true) }
+val mpLocales = providers.gradleProperty("mpLocales").getOrElse("en")
+    .split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
 // Cargo feature list, e.g. "monetization-admob,billing-googleplay".
 // admob and levelplay are mutually exclusive (enforced again by a
@@ -355,7 +358,7 @@ android {
     }
 
     androidResources {
-        localeFilters += listOf("en")
+        localeFilters += mpLocales
     }
 
     lint {
@@ -449,7 +452,7 @@ val cargoNdkBuild by tasks.registering(Exec::class) {
         "-o", rootProject.projectDir.resolve("app/src/main/jniLibs").absolutePath,
         "build",
     )
-    if (mpRelease != false) {
+    if (nativeRelease) {
         command += "--release"
     }
     command += listOf("--lib", "-p", mpCargoPackage)

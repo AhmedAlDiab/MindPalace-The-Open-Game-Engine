@@ -122,9 +122,9 @@ capped) rather than both whole files, and `mp schema digest` renders a few
 hundred bytes of component/field names instead of the full JSON schema.
 
 Engine resolution for standalone installs (`mp doctor`, `mp build android`,
-rust scaffolds): `--engine-path <dir>` → `MINDPALACE_HOME` → compiled-in
-checkout (marker-validated) → recorded root. Record one with
-`mp doctor --record-engine-path <dir>`.
+Rust scaffolds): `--engine-path <dir>` → `MINDPALACE_HOME` → recorded root →
+the checkout used to compile the CLI. The marker is `crates/mp_player/Cargo.toml`.
+Record a checkout with `mp doctor --record-engine-path <dir>`.
 
 ### `mp snap` UI diagnostics (text-first)
 
@@ -147,6 +147,8 @@ renders the styled-UI layers into the PNG and includes a compact `ui` block:
 - `ui.widget_count`, `ui.problem_count` and `ui.unmeasured_labels` are numbers
   an agent can branch on: `unmeasured_labels` counts labelled widgets with no
   font, so a non-zero value means `problem_count` is a lower bound.
+- `ui.dropped_widgets`, `ui.dropped_events` and `ui.truncated_labels` appear
+  only when nonzero. Authored labels keep at most 96 bytes of valid UTF-8.
 
 
 Agents can therefore detect clipped labels and off-screen widgets from one
@@ -189,6 +191,8 @@ Under `--json` those runs still emit exactly one object.
 
 ## `mindpalace.toml` schema
 
+Unknown sections and unknown keys within a section are validation errors (exit `1`).
+
 ```toml
 [project]
 name = "My Game"            # optional; defaults to the directory name
@@ -211,6 +215,7 @@ complex_text = false
 [android]
 min_sdk = 27                # >= 27 (cargo-ndk builds the native libs for it)
 target_sdk = 36             # >= min_sdk
+locales = ["en"]            # resource locales to keep; [] keeps all locales
 version_code = 1
 version_name = "0.1.0"
 app_name = "My Game"                    # optional launcher label override
@@ -220,6 +225,13 @@ icon_background = "#1B1E28"             # optional #RRGGBB or background PNG pat
 admob_app_id = "ca-app-pub-1234567890123456~1234567890"  # required by monetization-admob
 levelplay_app_key = "0123456789abcdef"  # required by monetization-levelplay
 play_games_app_id = "123456789012"      # required by play-games (6-20 digits)
+
+[window]                    # optional window metadata (defaults shown)
+width = 1080
+height = 2400
+
+[sim]                       # optional simulation metadata
+default_seed = 42
 ```
 
 `min_sdk` below `27`, `target_sdk` below `min_sdk`, or `version_code == 0` are
@@ -228,6 +240,8 @@ rejected with exit `1` before Gradle starts. The NDK platform passed to
 manifest floor and the native build target.
 
 `[android].orientation` (when set) wins over `[game].orientation`.
+`mp build android` forwards `locales` as `-PmpLocales` (comma-separated).
+Direct Gradle builds default to `en`; `-PmpLocales=` keeps all resource locales.
 Icon fields are synced by `mp build android`; unconfigured projects ship a
 default adaptive icon from the template.
 

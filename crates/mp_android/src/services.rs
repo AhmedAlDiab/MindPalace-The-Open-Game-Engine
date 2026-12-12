@@ -160,13 +160,15 @@ mod tests {
             )),
             json!({ "type": "inapp", "ids": ["coin_pack"] })
         );
-        assert_eq!(
-            as_json(&billing_purchase_payload(
-                BillingProductType::Subscription,
-                "sub1"
-            )),
-            json!({ "type": "subs", "id": "sub1" })
-        );
+        for (product_type, wire_type) in [
+            (BillingProductType::InApp, "inapp"),
+            (BillingProductType::Subs, "subs"),
+        ] {
+            assert_eq!(
+                as_json(&billing_purchase_payload(product_type, "item")),
+                json!({ "type": wire_type, "id": "item" })
+            );
+        }
         assert_eq!(
             as_json(&billing_token_payload("tok")),
             json!({ "token": "tok" })

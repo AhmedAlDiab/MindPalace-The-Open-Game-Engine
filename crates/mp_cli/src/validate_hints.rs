@@ -179,8 +179,11 @@ fn valid_fields_for(path: &str) -> Vec<&'static str> {
             "max_width",
             "align",
         ]
+    } else if p.contains("components.collider2d") {
+        vec!["shape", "offset", "layer", "mask", "is_trigger"]
     } else if p.contains("components") {
         vec![
+            "Collider2d",
             "Transform",
             "Camera2D",
             "ShapeSdf",

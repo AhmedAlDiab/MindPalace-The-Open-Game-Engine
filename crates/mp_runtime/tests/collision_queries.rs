@@ -219,32 +219,18 @@ fn an_oversized_collider_stays_queryable() {
 
 #[test]
 fn masks_filter_queries_and_pairs() {
-    let mut first = Spec {
-        id: 1,
-        at: [0.0, 0.0],
-        shape: ColliderShape2d::Circle { radius: 20.0 },
-    };
-    let mut second = Spec {
-        id: 2,
-        at: [10.0, 0.0],
-        shape: ColliderShape2d::Circle { radius: 20.0 },
-    };
-    first.at = [0.0, 0.0];
-    second.at = [10.0, 0.0];
-    let specs = vec![first, second];
     let mut world = MpWorld::new();
-    for spec in &specs {
-        let entity = world.spawn_with_id(StableId::new(spec.id)).unwrap();
+    for (id, x, layer, mask) in [(1, 0.0, 1, 2), (2, 10.0, 2, 1), (3, 5.0, 4, 4)] {
+        let entity = world.spawn_with_id(StableId::new(id)).unwrap();
         let transform = Transform {
-            x: spec.at[0],
-            y: spec.at[1],
+            x,
             ..Transform::default()
         };
         world.world_mut().insert_one(entity, transform).unwrap();
         let collider = Collider2d {
-            layer: spec.id as u32,
-            mask: if spec.id == 1 { 2 } else { 1 },
-            ..Collider2d::new(spec.shape)
+            layer,
+            mask,
+            ..Collider2d::new(ColliderShape2d::Circle { radius: 20.0 })
         };
         world.world_mut().insert_one(entity, collider).unwrap();
     }
@@ -254,8 +240,9 @@ fn masks_filter_queries_and_pairs() {
     let mut pairs = Vec::new();
     collisions.overlap_pairs(&mut pairs);
     assert_eq!(pairs.len(), 1, "both masks accept each other");
+    assert_eq!((pairs[0].a.raw(), pairs[0].b.raw()), (1, 2));
 
     let mut hits = Vec::new();
     collisions.query_point([0.0, 0.0], 4, &mut hits);
-    assert!(hits.is_empty(), "no collider lives on layer 4");
+    assert_eq!(hits, [StableId::new(3)]);
 }

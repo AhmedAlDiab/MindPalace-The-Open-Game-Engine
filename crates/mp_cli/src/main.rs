@@ -19,6 +19,7 @@ mod agent_pack;
 mod build;
 mod build_log;
 mod cargo;
+mod cargo_manifest;
 mod diff;
 mod elf_align;
 mod engine_path;
@@ -505,7 +506,14 @@ fn main() -> ExitCode {
             template,
             json,
             verbose,
-        } => cmd_new(&path, name, template.as_deref(), json, verbose),
+        } => cmd_new(
+            &path,
+            name,
+            template.as_deref(),
+            cli.engine_path.as_deref(),
+            json,
+            verbose,
+        ),
         Command::Validate {
             json,
             verbose,
@@ -646,6 +654,7 @@ fn cmd_new(
     path: &Path,
     name: Option<String>,
     template: Option<&str>,
+    engine_flag: Option<&Path>,
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
@@ -656,7 +665,7 @@ fn cmd_new(
             .unwrap_or("game")
             .to_owned()
     });
-    let report = new_project::scaffold_with_template(path, &project_name, template)?;
+    let report = new_project::scaffold_with_template(path, &project_name, template, engine_flag)?;
     if json_output {
         print_json_with(&report.to_json(path), verbose);
     } else {
@@ -1091,10 +1100,7 @@ fn cmd_snap(
         .map_err(|error| CliError::toolchain(error.to_string()))?;
     let _textures = upload_headless_assets(&app, &mut renderer)?;
 
-    let clear = {
-        let linear = app.clear_color_linear();
-        Color::new(linear[0], linear[1], linear[2], linear[3])
-    };
+    let clear = app.clear_color();
     let viewport = Some(fit_viewport(
         width,
         height,
@@ -1289,7 +1295,10 @@ fn cmd_preview(
         shader_dirs: Vec::new(),
         overlays: mp_desktop::OverlayFlags::from_names(overlays.iter().map(String::as_str)),
     })
-    .map_err(|error| CliError::toolchain(error.to_string()))?;
+    .map_err(|error| match error {
+        mp_desktop::DesktopError::Shader { .. } => CliError::asset(error.to_string()),
+        _ => CliError::toolchain(error.to_string()),
+    })?;
     Ok(0)
 }
 

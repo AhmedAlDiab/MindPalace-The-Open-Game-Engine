@@ -92,7 +92,7 @@ impl HeadlessRenderer {
         &mut self.renderer
     }
 
-    /// Render one frame. `clear` is linear RGBA.
+    /// Render one frame using an sRGB clear colour.
     pub fn render(
         &mut self,
         clear: Color,
@@ -136,12 +136,7 @@ impl HeadlessRenderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: f64::from(clear.r),
-                            g: f64::from(clear.g),
-                            b: f64::from(clear.b),
-                            a: f64::from(clear.a),
-                        }),
+                        load: wgpu::LoadOp::Clear(mp_render::to_wgpu_color(clear)),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
