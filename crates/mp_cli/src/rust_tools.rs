@@ -65,12 +65,46 @@ impl CargoScope {
 }
 
 fn has_workspace_lockfile(root: &Path) -> bool {
-    let mut current = Some(root);
-    while let Some(directory) = current {
-        if directory.join("Cargo.lock").is_file() {
-            return true;
+    // A package member does not own its nearest Cargo.toml's lockfile: the
+    // owning workspace does. Conversely, an unrelated ancestor workspace
+    // must not make a nested standalone package appear locked.
+    if root.join("Cargo.lock").is_file() {
+        return true;
+    }
+    let mut ancestor = root.parent();
+    while let Some(directory) = ancestor {
+        let manifest_path = directory.join("Cargo.toml");
+        let Ok(text) = std::fs::read_to_string(&manifest_path) else {
+            ancestor = directory.parent();
+            continue;
+        };
+        let Ok(value) = text.parse::<toml::Value>() else {
+            ancestor = directory.parent();
+            continue;
+        };
+        let is_member = value
+            .get("workspace")
+            .and_then(|workspace| workspace.get("members"))
+            .and_then(toml::Value::as_array)
+            .is_some_and(|members| {
+                let relative = root.strip_prefix(directory).unwrap_or(root);
+                members.iter().any(|member| {
+                    let Some(member) = member.as_str() else {
+                        return false;
+                    };
+                    if member.contains('*') || member.contains('?') {
+                        return relative
+                            .to_string_lossy()
+                            .starts_with(member.split(['*', '?']).next().unwrap_or_default());
+                    }
+                    directory.join(member).canonicalize().ok().as_deref()
+                        == root.canonicalize().ok().as_deref()
+                })
+            });
+        if is_member {
+            return directory.join("Cargo.lock").is_file();
         }
-        current = directory.parent();
+        ancestor = directory.parent();
     }
     false
 }
@@ -171,6 +205,10 @@ pub(crate) fn run_cargo(root: &Path, args: &[String]) -> CargoStage {
     };
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
+    cargo_stage(output.status.success(), &stdout, &stderr)
+}
+
+fn cargo_stage(success: bool, stdout: &str, stderr: &str) -> CargoStage {
     let mut diagnostics = Vec::new();
     for line in stdout.lines().chain(stderr.lines()) {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
@@ -201,22 +239,24 @@ pub(crate) fn run_cargo(root: &Path, args: &[String]) -> CargoStage {
             diagnostics.push(diagnostic);
         }
     }
-    if !output.status.success() && diagnostics.is_empty() {
+    let compiler_errors = diagnostics.iter().any(|d| d["level"] == "error");
+    if !success && diagnostics.is_empty() {
         for line in stderr
             .lines()
+            .chain(stdout.lines())
             .filter(|line| !line.trim().is_empty())
-            .take(3)
+            .take(8)
         {
             diagnostics.push(json!({
                 "level":"error", "message":line.trim()
             }));
         }
     }
-    let toolchain = !output.status.success() && toolchain_failure(&stderr);
+    let toolchain = !success && !compiler_errors && toolchain_failure(stderr);
     CargoStage {
-        ok: output.status.success(),
+        ok: success,
         toolchain,
-        counts: parse_counts(&stdout, &stderr),
+        counts: parse_counts(stdout, stderr),
         diagnostics,
     }
 }
@@ -231,7 +271,6 @@ fn toolchain_failure(stderr: &str) -> bool {
         "toolchain '",
         "linker `",
         "linker '",
-        "can't find crate for",
         "cannot find linker",
         "is not installed",
         "target may not be installed",

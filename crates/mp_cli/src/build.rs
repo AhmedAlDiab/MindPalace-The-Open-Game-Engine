@@ -148,6 +148,9 @@ pub fn cmd_build_android(
 
     // A release artifact must be signed with a real key: fail before Gradle
     // spends minutes producing something that cannot be published.
+    if release && let Err(message) = require_generated_jni_layout(&android_dir) {
+        return Err(report_failure(ErrorClass::Toolchain, message));
+    }
     if let Err(message) = signing.check_release(release, allow_debug_signing) {
         return Err(report_failure(ErrorClass::Signing, message));
     }
@@ -785,9 +788,21 @@ fn artifacts_json(artifacts: &[Artifact]) -> Value {
 }
 
 /// 16 KB verification on release builds: every packaged `.so` must have all
-/// LOAD segments aligned to a power-of-two multiple of `0x4000`, and every APK
-/// must pass `zipalign -c -P 16 4`. Release APK builds fail closed when
-/// `zipalign` is missing instead of skipping the check.
+/// Reject old shells before Gradle can package a stale shared library.
+fn require_generated_jni_layout(android_dir: &Path) -> Result<(), String> {
+    let script = fs::read_to_string(android_dir.join("app/build.gradle.kts")).unwrap_or_default();
+    if !script.contains("generated/mpJniLibs") {
+        return Err(legacy_jni_message());
+    }
+    Ok(())
+}
+
+fn legacy_jni_message() -> String {
+    "unsupported legacy Android JNI layout; upgrade android/app/build.gradle.kts to the current generated mpJniLibs/debug and mpJniLibs/release shell (create a temporary project with `mp new` for the template). src/main/jniLibs cannot certify a release build".to_owned()
+}
+
+/// LOAD segments must align to a power-of-two multiple of `0x4000`, and every
+/// APK must pass `zipalign -c -P 16 4`; missing tools fail closed.
 fn verify_16kb(
     android_dir: &Path,
     package: &str,
@@ -827,6 +842,9 @@ fn verify_16kb(
         }
     }
     if sos.is_empty() {
+        if android_dir.join("app/src/main/jniLibs").exists() {
+            return Err(CliError::toolchain(legacy_jni_message()));
+        }
         return Err(CliError::toolchain(format!(
             "no .so files under {} (expected {expected}); the cargo-ndk build did not run",
             jni_libs.display()
@@ -1074,6 +1092,20 @@ fn print_json(value: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_jni_shell_fails_with_upgrade_guidance_before_gradle() {
+        let root = std::env::temp_dir().join(format!("mp-legacy-jni-{}", std::process::id()));
+        fs::create_dir_all(root.join("app/src/main/jniLibs")).unwrap();
+        fs::write(root.join("app/build.gradle.kts"), "// src/main/jniLibs").unwrap();
+        let message = require_generated_jni_layout(&root).unwrap_err();
+        assert!(message.contains("legacy Android JNI layout"));
+        assert!(message.contains("upgrade"));
+        assert!(!message.contains("the cargo-ndk build did not run"));
+        let error = verify_16kb(&root, "demo", "release", &[], true, true).unwrap_err();
+        assert_eq!(error.message, message);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn size_gate_hint_names_the_manifest_and_valid_options() {

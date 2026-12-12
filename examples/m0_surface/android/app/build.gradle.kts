@@ -4,6 +4,8 @@ plugins {
     id("com.android.application")
 }
 
+val mpRelease = (findProperty("mpRelease") as String?)?.toBoolean()
+
 android {
     namespace = "com.mindpalace.m0"
     compileSdk = 36
@@ -58,6 +60,12 @@ android {
         }
     }
 
+    sourceSets {
+        getByName("main").jniLibs.setSrcDirs(emptyList<File>())
+        getByName("debug").jniLibs.srcDir(layout.buildDirectory.dir("generated/mpJniLibs/debug").get().asFile)
+        getByName("release").jniLibs.srcDir(layout.buildDirectory.dir("generated/mpJniLibs/release").get().asFile)
+    }
+
     lint {
         abortOnError = false
     }
@@ -73,11 +81,12 @@ dependencies {
 
 // Build the Rust .so files before Gradle packages jniLibs. Keeping this in
 // Gradle means `./gradlew assembleRelease` is the single command.
-val cargoNdkBuild by tasks.registering(Exec::class) {
+fun registerCargoNdkBuild(taskName: String, variant: String, defaultRelease: Boolean) =
+    tasks.register(taskName, Exec::class.java) {
     group = "rust"
-    description = "Builds libm0_surface.so for arm64-v8a and x86_64 via cargo-ndk"
+    description = "Builds libm0_surface.so for $variant via cargo-ndk"
 
-    val repoRoot = rootProject.projectDir.resolve("../..").canonicalFile
+    val repoRoot = rootProject.projectDir.resolve("../../..").canonicalFile
     workingDir = repoRoot
 
     // Resolve the NDK deterministically: env first, then local.properties.
@@ -99,20 +108,32 @@ val cargoNdkBuild by tasks.registering(Exec::class) {
     // build leaves the previous profile's library in place, so a debug build
     // followed by a release build would package (and 16 KB-check) the debug
     // library. Clear the output directory so every variant writes its own.
-    val jniLibsDir = rootProject.projectDir.resolve("app/src/main/jniLibs")
+    val jniLibsDir = layout.buildDirectory.dir("generated/mpJniLibs/$variant").get().asFile
+    outputs.dir(jniLibsDir)
+    outputs.upToDateWhen { false }
     doFirst { delete(jniLibsDir) }
-    commandLine(
+    val command = mutableListOf(
         "cargo",
         "ndk",
         "-t", "arm64-v8a",
         "-t", "x86_64",
-        "-o", rootProject.projectDir.resolve("app/src/main/jniLibs").absolutePath,
+        "--platform", "27",
+        "-o", jniLibsDir.absolutePath,
         "build",
-        "--release",
-        "-p", "m0_surface",
     )
+    if (mpRelease ?: defaultRelease) {
+        command += "--release"
+    }
+    command += listOf("--lib", "-p", "m0_surface")
+    commandLine(command)
 }
 
-tasks.named("preBuild") {
-    dependsOn(cargoNdkBuild)
+val cargoNdkBuildDebug = registerCargoNdkBuild("cargoNdkBuildDebug", "debug", false)
+val cargoNdkBuildRelease = registerCargoNdkBuild("cargoNdkBuildRelease", "release", true)
+
+tasks.matching { it.name == "preDebugBuild" }.configureEach {
+    dependsOn(cargoNdkBuildDebug)
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(cargoNdkBuildRelease)
 }

@@ -53,9 +53,9 @@ deadzone, bounds and shake settings, updates base position/zoom from `Camera2D`,
 and clears transient shake. The scene `Camera2D` fields remain `x`, `y`, `zoom`.
 
 Touch coordinates are logical canvas coordinates. Use
-`app.camera_rig().screen_to_world(point, canvas_size)` for world interaction and
-`world_to_screen` for the inverse. UI and transition covers remain in screen
-space while the world moves, zooms and shakes.
+`app.camera_rig().screen_to_world_unshaken(point, canvas_size)` for gameplay
+aiming and `world_to_screen` for the inverse. UI and transition covers remain in
+screen space while the world moves, zooms and shakes.
 
 `app.hitstop(3)` freezes the next three world ticks. Overlapping requests retain
 the longer freeze. `app.set_time_scale(0.5)` halves world dt (clamped to 0..=4;
@@ -66,6 +66,8 @@ runs every tick after input ingestion, using `app.unscaled_dt()`. Input, music,
 camera and transitions continue during freeze; tweens, particles, flipbooks and
 demo motion pause. Pending emitter bursts survive a freeze. Tick and snapshot
 time retain their 60 Hz meaning.
+If an `unscaled_system` consumes menu taps during a freeze, call
+`clear_buffered_touches()` after handling them.
 
 Author `"Parent": {"entity": 1}` beside a local `Transform`, or insert
 `Parent { entity: parent.raw() }` through the ECS. Position composes parent

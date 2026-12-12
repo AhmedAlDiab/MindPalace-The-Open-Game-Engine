@@ -17,6 +17,34 @@ fn identifies_missing_rust_toolchain_separately_from_compile_errors() {
         "could not execute process `rustc`: not found"
     ));
     assert!(!toolchain_failure("error[E0308]: mismatched types"));
+    assert!(!toolchain_failure(
+        "error[E0463]: can't find crate for `missing`"
+    ));
+}
+
+#[test]
+fn compiler_errors_override_toolchain_substring_heuristics() {
+    let stage = cargo_stage(
+        false,
+        r#"{"reason":"compiler-message","message":{"level":"error","message":"can't find crate for missing","code":{"code":"E0463"},"spans":[]}}"#,
+        "target may not be installed",
+    );
+    assert!(!stage.ok);
+    assert!(!stage.toolchain);
+    assert_eq!(stage.diagnostics[0]["code"], "E0463");
+}
+
+#[test]
+fn fmt_stdout_diff_is_reported_as_diagnostics() {
+    let stage = cargo_stage(
+        false,
+        "Diff in src/lib.rs:1:\n-fn x( ){ }\n+fn x() {}\n",
+        "",
+    );
+    assert!(!stage.ok);
+    assert!(!stage.toolchain);
+    assert_eq!(stage.diagnostics[0]["message"], "Diff in src/lib.rs:1:");
+    assert_eq!(stage.diagnostics.len(), 3);
 }
 
 #[test]
@@ -29,6 +57,7 @@ fn scaffold_workspace_scope_selects_root_core_and_host_only() {
             .unwrap()
             .as_nanos()
     ));
+    std::fs::create_dir_all(&root).unwrap();
     for (directory, package) in [(".", "demo"), ("core", "demo-core"), ("host", "demo-host")] {
         let dir = root.join(directory);
         std::fs::create_dir_all(&dir).unwrap();
@@ -37,6 +66,8 @@ fn scaffold_workspace_scope_selects_root_core_and_host_only() {
             format!("[package]\nname = \"{package}\"\nversion = \"0.1.0\"\n"),
         )
         .unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "").unwrap();
     }
     std::fs::write(
         root.join("Cargo.toml"),
@@ -62,6 +93,31 @@ fn scaffold_workspace_scope_selects_root_core_and_host_only() {
     let child = cargo_scope(&root.join("core")).expect("member scope");
     assert_eq!(child.packages, owned(&["demo-core"]));
     assert_eq!(child.package_dirs(), vec![root.join("core")]);
+    assert!(!child.locked);
+    std::fs::write(root.join("Cargo.lock"), "").unwrap();
+    assert!(cargo_scope(&root.join("core")).unwrap().locked);
+
+    let standalone = root.join("standalone");
+    std::fs::create_dir_all(standalone.join("src")).unwrap();
+    std::fs::write(standalone.join("src/lib.rs"), "").unwrap();
+    std::fs::write(
+        standalone.join("Cargo.toml"),
+        "[package]\nname = \"standalone\"\nversion = \"0.1.0\"\n[workspace]\n",
+    )
+    .unwrap();
+    assert!(
+        !cargo_scope(&standalone).unwrap().locked,
+        "unrelated ancestor Cargo.lock must not lock a standalone workspace"
+    );
+    std::fs::write(
+        standalone.join("Cargo.toml"),
+        "[package]\nname = \"standalone\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    assert!(
+        !cargo_scope(&standalone).unwrap().locked,
+        "even an unowned package must not inherit an ancestor lockfile"
+    );
 
     let data = root.join("data-only");
     std::fs::create_dir_all(data.join("scenes")).unwrap();
