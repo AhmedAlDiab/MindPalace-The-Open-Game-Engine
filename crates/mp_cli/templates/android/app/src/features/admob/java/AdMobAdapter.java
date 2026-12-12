@@ -1,10 +1,12 @@
 package __PACKAGE__;
 
 import android.app.Activity;
+import android.os.Build;
 
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.FrameLayout;
 
 import com.google.android.gms.ads.AdListener;
@@ -38,6 +40,8 @@ public final class AdMobAdapter implements AdBridge {
     private FrameLayout bannerContainer;
     private AdView bannerView;
     private String bannerPlacement;
+    private int bannerAdHeightPx;
+    private int reportedBannerHeightPx;
     private boolean initializationStarted;
 
     public AdMobAdapter(Activity activity) {
@@ -113,18 +117,22 @@ public final class AdMobAdapter implements AdBridge {
     }
 
     // ------------------------------------------------------------------
-    // Banner (bottom overlay; height reported in physical px on load)
+    // Banner height is total visible bottom occupancy, including navigation UI.
     // ------------------------------------------------------------------
 
     @Override
     public void loadBanner(String placement) {
         ensureInitialized();
+        hideBanner();
         destroyBannerInternal();
         bannerPlacement = placement;
         bannerContainer = new FrameLayout(activity);
         bannerContainer.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         bannerContainer.setClickable(false);
+        bannerContainer.setVisibility(View.GONE);
+        installBannerInsets();
         ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
         if (bannerContainer.getParent() == null) {
             decor.addView(bannerContainer);
@@ -133,27 +141,28 @@ public final class AdMobAdapter implements AdBridge {
         bannerView = new AdView(activity);
         int widthDp = Math.round(activity.getResources().getDisplayMetrics().widthPixels
                 / activity.getResources().getDisplayMetrics().density);
-        bannerView.setAdSize(AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(activity, widthDp));
+        AdSize adSize = AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(activity, widthDp);
+        bannerView.setAdSize(adSize);
+        bannerAdHeightPx = adSize.getHeightInPixels(activity);
         bannerView.setAdUnitId(placement);
+        final AdView loaded = bannerView;
         bannerView.setAdListener(new AdListener() {
             @Override
             public void onAdLoaded() {
-                AdView loaded = bannerView;
-                if (loaded == null) return;
-                loaded.post(() -> {
-                    if (bannerView == loaded) emitBanner("loaded", placement,
-                            Math.max(loaded.getHeight(), loaded.getMeasuredHeight()), null);
-                });
+                if (bannerView == loaded) reportBanner("loaded");
             }
 
             @Override
             public void onAdFailedToLoad(LoadAdError error) {
-                emitBanner("load_error", placement, 0, error.getMessage());
+                if (bannerView == loaded) {
+                    hideBanner();
+                    emitBanner("load_error", placement, 0, error.getMessage());
+                }
             }
 
             @Override
             public void onAdClicked() {
-                if (bannerView != null) emitBanner("clicked", placement, bannerView.getHeight(), null);
+                if (bannerView == loaded) reportBanner("clicked");
             }
 
             @Override
@@ -162,7 +171,7 @@ public final class AdMobAdapter implements AdBridge {
                 // "shown". `onAdClosed` intentionally emits nothing - LevelPlay
                 // has no matching callback, so a `closed` event would be
                 // provider-specific.
-                if (bannerView != null) emitBanner("shown", placement, bannerView.getHeight(), null);
+                if (bannerView == loaded) reportBanner("shown");
             }
         });
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
@@ -171,6 +180,7 @@ public final class AdMobAdapter implements AdBridge {
         bannerView.setLayoutParams(params);
         bannerView.setVisibility(View.GONE);
         bannerContainer.addView(bannerView);
+        bannerContainer.requestApplyInsets();
         bannerView.loadAd(new AdRequest.Builder().build());
     }
 
@@ -179,8 +189,10 @@ public final class AdMobAdapter implements AdBridge {
         // Placement is bound at load time; show is a no-op for other units.
         if (bannerView != null && placement.equals(bannerPlacement)) {
             bannerView.setVisibility(View.VISIBLE);
+            bannerContainer.setVisibility(View.VISIBLE);
+            bannerContainer.requestApplyInsets();
             bannerView.resume();
-            emitBanner("shown", placement, bannerView.getHeight(), null);
+            reportBanner("shown");
         }
     }
 
@@ -188,6 +200,8 @@ public final class AdMobAdapter implements AdBridge {
     public void hideBanner() {
         if (bannerView != null) {
             bannerView.setVisibility(View.GONE);
+            bannerContainer.setVisibility(View.GONE);
+            reportedBannerHeightPx = 0;
             emitBanner("hidden", bannerPlacement, 0, null);
         }
     }
@@ -212,6 +226,54 @@ public final class AdMobAdapter implements AdBridge {
             bannerContainer = null;
         }
         bannerPlacement = null;
+        reportedBannerHeightPx = 0;
+    }
+
+    private void installBannerInsets() {
+        FrameLayout container = bannerContainer;
+        container.setOnApplyWindowInsetsListener((view, insets) -> {
+            int bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                bottom = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.systemGestures()).bottom;
+            } else {
+                bottom = insets.getSystemWindowInsetBottom();
+                if (Build.VERSION.SDK_INT >= 29) {
+                    bottom = Math.max(bottom, insets.getSystemGestureInsets().bottom);
+                }
+            }
+            if (view.getPaddingBottom() != bottom) {
+                view.setPadding(0, 0, 0, bottom);
+                reportBanner("shown");
+            }
+            return insets; // The game surface must receive the same system insets.
+        });
+        container.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+            if (bannerContainer == container) reportBanner("shown");
+        });
+        WindowInsets insets = activity.getWindow().getDecorView().getRootWindowInsets();
+        if (insets != null) container.dispatchApplyWindowInsets(insets);
+    }
+
+    private void reportBanner(String event) {
+        FrameLayout container = bannerContainer;
+        if (container == null) return;
+        container.post(() -> {
+            if (bannerContainer != container || bannerView == null) return;
+            boolean visible = container.getVisibility() == View.VISIBLE
+                    && bannerView.getVisibility() == View.VISIBLE;
+            if ("shown".equals(event) && !visible) return;
+            int height = 0;
+            if (visible) {
+                height = container.getHeight();
+                if (height == 0 || container.isLayoutRequested()) {
+                    height = bannerAdHeightPx + container.getPaddingBottom();
+                }
+            }
+            if ("shown".equals(event) && height == reportedBannerHeightPx) return;
+            if ("shown".equals(event)) reportedBannerHeightPx = height;
+            emitBanner(event, bannerPlacement, height, null);
+        });
     }
 
     private static void emitBanner(String event, String placement, int heightPx, String detail) {

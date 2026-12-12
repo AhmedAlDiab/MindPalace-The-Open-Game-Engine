@@ -144,14 +144,19 @@ only the table above is a current, dated measurement.
 
 - **Banner ads** (feature builds only): `load_banner/show_banner/hide_banner/destroy_banner`
   with placement = ad unit id. AdMob uses an anchored adaptive banner
-  (width converted to dp); LevelPlay uses `LevelPlayBannerAdView`. The
-  `BANNER_EVENT` payload reports `height_px` (physical pixels) on load —
-  raise your bottom HUD by that amount and release it on destroy.
+  (width converted to dp); LevelPlay sets an adaptive size with a BANNER fallback.
+  Both containers anchor at bottom center and pad above system bars/gestures.
+  `BANNER_EVENT.height_px` (physical pixels) reports live visible container height:
+  banner + bottom system inset, with an ad-size fallback before layout. Hidden
+  loads report zero; `shown` updates after layout/inset changes; hide/destroy
+  release the occupancy. PlayerHost and custom hosts must use
+  `safe_insets.bottom.max(banner_height_px)`, never add the two; retain raw system
+  insets separately so hiding the banner restores navigation clearance.
 - **One banner vocabulary** across both providers: `loaded`, `load_error`,
   `shown`, `show_error`, `hidden`, `destroyed`, `clicked`. LevelPlay's
   display failure maps to `show_error` (it loaded but could not be presented);
-  AdMob's `onAdOpened` maps to `shown`. `shown` is the SDK rendering the
-  banner/ad overlay, not the `show_banner` command.
+  AdMob's `onAdOpened` maps to `shown`. Showing the container posts a height
+  update; SDK display callbacks and later layouts refresh that same occupancy.
 - **Rewarded payloads** carry explicit `reward_type` + numeric `amount`
   fields from both adapters; the legacy `detail` string (`"coins x25"`) is
   still emitted and still parsed as a fallback.

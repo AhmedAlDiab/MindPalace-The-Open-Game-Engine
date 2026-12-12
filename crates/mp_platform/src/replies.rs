@@ -151,8 +151,9 @@ pub enum BannerEventKind {
     Unknown,
 }
 
-/// Decoded banner result. `height_px` is the rendered banner height in
-/// physical pixels (0 on errors/hide/destroy) so games can clear bottom HUD.
+/// Decoded banner result. `height_px` is total bottom container occupancy in
+/// physical pixels, including the navigation inset (0 while hidden or on error).
+/// Hosts merge it with the system bottom inset using `max`, never addition.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BannerReply {
     pub event: BannerEventKind,
