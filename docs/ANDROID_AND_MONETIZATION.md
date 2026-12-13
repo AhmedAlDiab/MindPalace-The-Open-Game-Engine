@@ -1,5 +1,11 @@
 # Android Packaging & Monetization
 
+Install both native Rust targets before building either release split:
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+```
+
 ## 16 KB page-size compliance (Android 15+ requirement)
 
 Every release native library is built with 16 KB ELF page alignment and the
@@ -23,6 +29,7 @@ generated variant output. `mp build android` separately checks generated `.so`
 
 | Verified | Artifact | `arm64-v8a` APK | AAB | symbols |
 |---|---|---|---|---|
+| 2026-12-13 | `m2_arcade` (base, M11.5) | **4,540,034 B** | — | 3,985,088 B |
 | 2026-12-12 | `m2_arcade` (base, M11.2.1) | **4,513,410 B** | — | — |
 | 2026-12-12 | `m2_arcade` (base, M10.5) | **4,491,522 B** | — | 3,930,521 B |
 | 2026-12-11 | `m2_arcade` (base) | **4,484,226 B** | **8,595,520 B** | 3,901,723 B |
@@ -118,8 +125,10 @@ only the table above is a current, dated measurement.
   (`ca-app-pub-<digits>~<digits>`), `levelplay_app_key`, `play_games_app_id`
   (6-20 digits). A missing or malformed id fails the build with exit `1` before
   Gradle runs; the ids are forwarded as `-PadmobAppId`, `-PlevelplayAppKey`
-  and `-PplayGamesAppId`. Gradle release builds also reject missing and sample
-  values. Standalone debug builds can still use the vendor samples.
+  and `-PplayGamesAppId`. Gradle release builds reject missing and sample
+  values. Local `--allow-debug-signing` builds (direct Gradle:
+  `-PmpAllowDebugSigning=true`) permit Google AdMob and Play Games sample IDs.
+  Store releases still reject them; LevelPlay samples remain rejected in release.
 - `android.min_sdk` must be at least **27** and `android.target_sdk` at least
   `min_sdk`; both are rejected with exit `1` otherwise. The same `min_sdk` is
   the `cargo-ndk` platform (`-PmpNdkPlatform`), so the manifest floor and the

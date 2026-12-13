@@ -1,7 +1,8 @@
-# MindPalace skill pack — routing table
-
-pack_version: 16
-api_digest: 89ceb73cdc6b4682
+---
+name: mindpalace
+description: Build and verify deterministic MindPalace games with the mp CLI and Rust APIs.
+---
+<!-- mp_skill_pack: 17 pack_version: 17 api_digest: 4d56ed4c5038d562 -->
 
 Read one reference per task. APIs are verified against the engine.
 
@@ -9,7 +10,7 @@ Read one reference per task. APIs are verified against the engine.
 |---|---|
 | Rust, ECS, plugins, storage, gestures, replay | `references/rust-api.md` |
 | Scenes, UI trees, themes, overlays, snap diagnostics | `references/scene-and-ui.md` |
-| Audio buses/pitch/WAV, tweens, particles, flipbooks | `references/audio-and-fx.md` |
+| Audio, springs, timelines, particles, animation | `references/audio-and-fx.md` |
 | Ads, banners, consent, billing, Play Games, cloud saves | `references/play-services.md` |
 | Store metadata, icons, release builds, audit scripts | `references/android-release.md` |
 

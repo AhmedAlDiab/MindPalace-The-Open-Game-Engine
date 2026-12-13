@@ -2,6 +2,7 @@
 use mp_core::{DeterministicRng, StableId};
 use mp_render_2d::CameraView;
 use mp_schema::Camera2D;
+mod framing;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraBounds {
@@ -37,6 +38,9 @@ pub enum CameraFollow {
 pub struct CameraRig {
     position: [f32; 2],
     zoom: f32,
+    min_zoom: f32,
+    max_zoom: f32,
+    framing: Option<framing::Framing>,
     follow: Option<CameraFollow>,
     smoothing: f32,
     deadzone: [f32; 2],
@@ -53,6 +57,9 @@ impl CameraRig {
         let mut rig = Self {
             position: [camera.x, camera.y],
             zoom: 1.,
+            min_zoom: 0.01_f32.next_up(),
+            max_zoom: f32::MAX,
+            framing: None,
             follow: None,
             smoothing: 1.,
             deadzone: [0.; 2],
@@ -68,12 +75,14 @@ impl CameraRig {
     }
     pub fn set_position(&mut self, position: [f32; 2]) {
         if finite_pair(position) {
+            self.framing = None;
             self.position = position;
         }
     }
     pub fn set_zoom(&mut self, zoom: f32) {
         if zoom.is_finite() {
-            self.zoom = zoom.max(0.01_f32.next_up());
+            self.framing = None;
+            self.zoom = zoom.clamp(self.min_zoom, self.max_zoom);
         }
     }
     pub fn set_follow(&mut self, target: Option<CameraFollow>) {
@@ -81,6 +90,7 @@ impl CameraRig {
             return;
         }
         self.follow = target;
+        self.framing = None;
     }
     pub fn set_smoothing(&mut self, factor: f32) {
         if factor.is_finite() {
@@ -138,6 +148,7 @@ impl CameraRig {
         self.rng = DeterministicRng::new(seed ^ 0x4341_4D45_5241_3244);
     }
     pub(crate) fn step(&mut self, target: Option<[f32; 2]>, canvas: [f32; 2]) {
+        self.step_framing(canvas);
         if let Some(target) = target.filter(|p| finite_pair(*p)) {
             for (i, t) in target.into_iter().enumerate() {
                 let delta = t - self.position[i];

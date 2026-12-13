@@ -38,6 +38,12 @@ pub struct FxState {
 }
 
 impl FxState {
+    pub(crate) fn flipbooks_mut(&mut self) -> &mut FlipbookPool {
+        &mut self.flipbooks
+    }
+    pub(crate) fn dropped_tweens(&self) -> u32 {
+        self.tweens.dropped_tweens()
+    }
     pub(crate) fn begin_transition(&mut self) {
         self.transition.begin();
     }

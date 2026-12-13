@@ -32,6 +32,12 @@ pub struct UiWidgetDiag {
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct UiDiagnostics {
     #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_anim_events: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_tweens: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_timelines: u32,
+    #[serde(skip_serializing_if = "is_zero")]
     pub dropped_gesture_count: u32,
     pub widgets: Vec<UiWidgetDiag>,
     #[serde(skip_serializing_if = "is_zero")]
@@ -61,6 +67,12 @@ pub const MAX_SUMMARY_WARNINGS: usize = 4;
 /// from ~26 KB to a few hundred bytes without hiding *how many* widgets failed.
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct UiSummary {
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_anim_events: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_tweens: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_timelines: u32,
     #[serde(skip_serializing_if = "is_zero")]
     pub dropped_gesture_count: u32,
     /// Total widgets laid out.
@@ -105,6 +117,9 @@ impl UiDiagnostics {
             .filter(|widget| widget.truncated || widget.overflowed || widget.out_of_bounds);
         let problem_count = failing.clone().count();
         UiSummary {
+            dropped_anim_events: self.dropped_anim_events,
+            dropped_tweens: self.dropped_tweens,
+            dropped_timelines: self.dropped_timelines,
             dropped_gesture_count: self.dropped_gesture_count,
             widget_count: self.widgets.len(),
             dropped_widgets: self.dropped_widgets,

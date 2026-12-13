@@ -4,6 +4,59 @@ MindPalace is an Android-first, deterministic 2D/3D Rust game engine built
 around one rule: **everything an AI agent needs is reachable from `mp`
 without opening the engine or `android/` by hand.**
 
+## Motion choreography
+
+Import `mp_runtime::prelude::*` for springs, timeline and animation types plus
+scene components such as `Transform`, `ShapeSdf` and `Parent`.
+
+`Spring1d::new(position, config)` and `Spring2d::new([x,y], config)` validate
+finite inputs. Config presets are `snappy()`, `bouncy()` and
+`critically_damped()`. Set a target, apply an impulse or snap, then call
+`step(app.world_dt())`. Invalid/nonpositive dt leaves the spring unchanged.
+The integrator uses four ordered backward-Euler substeps per call; keep dt
+fixed when comparing traces.
+
+`camera_rig_mut().fit_bounds(min,max,padding,viewport)` smoothly frames a world
+box using the rig's smoothing; `snap_to_bounds` applies it immediately.
+Padding uses world units. `set_zoom_limits(min,max)` constrains framing.
+Invalid or infeasible requests return false atomically. Explicit follow,
+position or zoom setters cancel framing; shake affects presentation only.
+
+```rust
+let spec = TweenSpec::new(id, TweenProperty::Position,
+    [0.; 4], [100., 50., 0., 0.], 1., Easing::EaseOutQuad)?;
+let handle = app.timelines_mut().start(TweenTimeline::new(7)
+    .then(spec).with(spec).delay(0.2))?;
+```
+
+`then` advances the sequence cursor, `with` shares the previous tween's
+start, and `delay` advances the cursor. Builders retain errors until atomic
+`start`. There are 32 timelines with 16 steps each. Durations round up to
+1/65536 of a nominal 60 Hz tick; zero duration writes its endpoint. App tweens
+and timelines pause during hitstop and use scaled world time. Writes apply
+after declarative effects, then app tweens, then timelines in slot/step order.
+Use `completed_timeline_tags()` and generation-checked `cancel(handle)`.
+
+Register `FlipbookClip { atlas, frames, fps, looping, z_layer }` with
+`flipbooks_mut().register_clip` during loading. Clip registration may allocate;
+playback, transitions and event delivery do not. Build an `AnimStateMachine`
+with `.state(id, AnimState::new(clip).marker(frame,tag))` and
+`.transition(from,trigger,to)`, then `start_animation(entity,machine,initial)`.
+Use `anim_sms_mut().trigger(handle,tag)` or `set_state(handle,id)` to switch,
+and `stop_animation(handle)` to cancel. Set `AnimState::on_complete` to carry
+remaining tick time into another state; speed 0 freezes playback.
+
+Managed and scene flipbooks share 32 render slots. A machine has up to 8 states,
+16 transitions and 8 markers per state; `fps * speed <= 3840`. The Q32 clock
+emits each entry/crossed/wrapped marker without skipping frames, with a bounded
+128-event buffer. Read `anim_events()` after `step()` or in next tick systems;
+events and timeline tags are replaced at the next motion phase, including paused
+ticks. Despawn cancels entity motion; scene reload invalidates handles and events.
+Legacy scene flipbooks keep their existing clocks.
+
+`dropped_tweens()`, `dropped_timelines()` and `dropped_anim_events()` saturate
+on overflow. Nonzero counts appear in snap UI diagnostics and summaries.
+
 ## 1. Install `mp`
 
 ```powershell
@@ -248,6 +301,8 @@ play_games_app_id = "123456789012"
 
 Each id is required by its feature: a missing one fails the build with exit `1`
 rather than falling back to Google's sample ids (which show test ads only).
+For local verification, `--allow-debug-signing` also permits Google AdMob and
+Play Games sample IDs. Store releases and LevelPlay still reject sample IDs.
 
 Base builds contain **zero** SDK classes. Banners report their rendered
 height (`height_px` via `decode_banner_reply`) so your HUD clears them

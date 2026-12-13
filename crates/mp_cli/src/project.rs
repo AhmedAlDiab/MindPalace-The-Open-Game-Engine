@@ -137,7 +137,8 @@ pub fn scaffold(root: &Path, name: &str) -> Result<(), CliError> {
         "[project]\nname = \"{name}\"\nmain_scene = \"{DEFAULT_SCENE}\"\n\n\
          [game]\nid = \"{app_id}\"\nversion = \"0.1.0\"\norientation = \"portrait\"\n\n\
          [features]\nads = false\nad_provider = \"admob\"\nbilling = false\nplay_games = false\n\n\
-         [android]\nmin_sdk = 27\ntarget_sdk = 36\nversion_code = 1\nversion_name = \"0.1.0\"\n\n\
+         [android]\nmin_sdk = 27\ntarget_sdk = 36\nversion_code = 1\nversion_name = \"0.1.0\"\n\
+         # icon_foreground = \"assets/icon.png\"\n# icon_background = \"#1B1E28\"\n\n\
          [sim]\ndefault_seed = 42\n",
         app_id = crate::scaffold::app_id(name),
     );

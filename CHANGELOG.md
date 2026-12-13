@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M11.5)
+
+- Deterministic scalar/vector springs, camera bounds framing and scene component
+  prelude exports. Fixed-capacity tween timelines share scaled motion time and
+  report completion tags and saturating overflow counters without hot-loop allocation.
+- Flipbook animation state machines with transitions, completion carry and frame
+  markers, bounded event delivery, shared rendering capacity and scene lifecycle cleanup.
+- Skill pack v17 with YAML frontmatter, motion API guidance and normalized legacy
+  pack recognition; Linux ALSA setup instructions for Fedora and Nobara.
+
+### Fixed (M11.5)
+
+- Retain Room, WorkManager and App Startup reflection entry points in AdMob
+  minified releases. Keep Android host dependencies out of desktop scaffolds.
+- Discover installed NDKs for doctor and CLI builds, expose scaffold icon hints,
+  and allow Google sample IDs during explicitly opted-in local debug-signed releases.
+- Preallocate motion pool slots on the heap to keep app construction within
+  the Windows host stack while retaining allocation-free motion ticks.
+
 ### Fixed (M11.4.1)
 
 - Anchored AdMob/LevelPlay banner containers at bottom center with navigation

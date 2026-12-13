@@ -1,5 +1,22 @@
 # GameActivity is referenced from the manifest and from native JNI lookups.
 -keep class com.google.androidgamesdk.** { *; }
+
+# AdMob's WorkManager persistence and App Startup use reflection.
+# Gate every keep on WorkManager, including App Startup (also used by base).
+-if class androidx.work.impl.WorkDatabase
+-keep class androidx.room.RoomDatabase { *; }
+-if class androidx.work.impl.WorkDatabase
+-keep class androidx.work.impl.WorkDatabase { *; }
+-if class androidx.work.impl.WorkDatabase
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-if class androidx.work.impl.WorkDatabase
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-if class androidx.work.impl.WorkDatabase
+-keep class * implements androidx.startup.Initializer {
+    public <init>();
+}
 -keep class com.mindpalace.m2.MainActivity { *; }
 -keep class androidx.appcompat.app.AppCompatActivity { *; }
 

@@ -129,11 +129,11 @@ path = "src/lib.rs"
 
 [dependencies]
 {core_package} = {{ path = "core" }}
-mp_player_host = {{ path = "{engine}/mp_player_host" }}
 mp_runtime = {{ path = "{engine}/mp_runtime" }}
 mp_schema = {{ path = "{engine}/mp_schema" }}
 
 [target.'cfg(target_os = "android")'.dependencies]
+mp_player_host = {{ path = "{engine}/mp_player_host" }}
 log = "0.4"
 mp_android = {{ path = "{engine}/mp_android" }}
 

@@ -1,71 +1,60 @@
-# Audio & FX reference
+# Audio & motion
 
-## Buses, pitch, WAV
+`use mp_runtime::prelude::*;`
 
 ```rust
-use mp_runtime::prelude::*;
-
 let mut bank = ClipBank::new();
-let hit: ClipId = bank.add_wav(include_bytes!("hit.wav"))?;   // PCM16/float32 → 48 kHz stereo
-let mut audio = AudioHandle::null(bank.into_shared());        // or AudioHandle::new(..) for a device
-
-audio.play_on_bus(hit, AudioBus::Sfx, 0.9, 1.15, false)?;    // gain, pitch (0.25..=4.0), looping
-audio.set_bus_gain(AudioBus::Music, 0.4)?; // ramped, even while muted
-audio.set_bus_muted(AudioBus::Music, true)?; // gain preserved
+let hit = bank.add_wav(include_bytes!("hit.wav"))?;
+let mut audio = AudioHandle::null(bank.into_shared());
+audio.play_on_bus(hit, AudioBus::Sfx, 0.9, 1.15, false)?;
+audio.set_bus_gain(AudioBus::Music, 0.4)?;
+audio.set_bus_muted(AudioBus::Music, true)?;
 audio.set_master_gain(0.8)?;
-audio.set_clip_gain(hit, 0.0)?; // fade-out
+audio.set_clip_gain(hit, 0.0)?;
 ```
 
-Use `add_wav` for short SFX (≤ 30 s); longer music streams Ogg via
-`GameApp::open_music_stream(ogg_bytes)` on `AudioBus::Music`.
-`ClipBank::add_samples` accepts stereo PCM frames without a WAV container.
-
-## Tweens (Rust API)
+WAV: PCM16/float32, <=30 s; `add_samples` takes stereo PCM.
+Long music: `app.open_music_stream(ogg_bytes)` on Music. Pitch: 0.25..=4.
 
 ```rust
-let mut pool = TweenPool::new();
-pool.tween(StableId(1), TweenProperty::Position, [0.0, 0.0, 0.0, 0.0], [100.0, 50.0, 0.0, 0.0], 1.0, Easing::EaseOutQuad);
-pool.update(1.0 / 60.0);
-let mut writes = [TweenWrite::default(); mp_runtime::tween::MAX_TWEENS];
-let n = pool.apply_into(&mut world, &mut writes);
+let mut spring = Spring1d::new(0., SpringConfig::bouncy())?;
+spring.set_target(1.);
+let x = spring.step(dt);
 ```
 
-## Particles (Rust API)
+`Spring2d` takes `[x,y]`; configs: `snappy`, `bouncy`, `critically_damped`.
+Use world dt; invalid dt is a no-op.
 
 ```rust
-let mut particles = ParticlePool::new(42); // deterministic seed
-let spec = EmitterSpec { rate: 30.0, lifetime: 1.0, ..EmitterSpec::default() };
-particles.emit(&spec, [270.0, 600.0], 16);      // burst
-particles.emit_timed(&spec, [270.0, 600.0], dt); // rate-driven
-particles.update(dt);
-particles.emit_into(&mut out);                   // &self — usable from quads_into
+let spec = TweenSpec::new(id, TweenProperty::Position,
+    [0.;4], [100.,50.,0.,0.], 1., Easing::EaseOutQuad)?;
+let handle = app.timelines_mut().start(
+    TweenTimeline::new(7).then(spec).with(spec).delay(0.2))?;
 ```
 
-`app.particles_mut()` owns a rendered pool; `emit_in_aabb` samples the box,
-`emit_into_layer` sets depth. The reuse cursor persists after particles expire;
-match emission history when comparing state hashes.
+`then` advances; `with` shares the preceding tween's start; `delay` waits.
+`completed_timeline_tags()` reads tags; `cancel(handle)` validates generations.
+32 timelines, 16 steps; sticky builder errors, atomic start.
+Legacy: `app.tweens_mut().tween(...)`. Standalone `TweenPool`: `update(dt)`,
+`apply_into(world, writes)`; initialize writes as
+`[mp_runtime::tween::TweenWrite { id, property: TweenProperty::Position, value: [0.;4] }; 256]`.
 
-## Transitions
-
-The game owns the transition controller; swap scenes on `Swapped`.
+Register `FlipbookClip { atlas, frames, fps, looping, z_layer }` with
+`app.flipbooks_mut().register_clip(clip)?` on load:
 
 ```rust
-let mut t = SceneTransition::new(TransitionKind::Fade, 0.3, 0.3);
-t.begin();
-match t.update(dt) {
-    TransitionEvent::Swapped => { /* swap scene now */ }
-    TransitionEvent::Finished => {}
-    TransitionEvent::None => {}
-}
-let alpha = t.alpha(); let [ox, oy] = t.offset(canvas, 800.0);
+let sm = AnimStateMachine::new().state(0, AnimState::new(clip_id).marker(0, 9));
+let handle = app.start_animation(id, sm, 0)?;
+app.anim_sms_mut().set_state(handle, 0)?;
 ```
 
-## Flipbooks
+`transition(from,trigger,to)` + `trigger(handle,tag)` changes state;
+`AnimState::on_complete` carries time. `stop_animation(handle)` cancels.
+32 shared flipbooks, 8 states, 16 transitions, 8 markers/state; fps*speed<=3840.
+Frame-0/crossed/wrap markers emit via `anim_events()` (128/tick).
+Tags/events last through next tick systems, replaced at motion phase, even paused.
+Snap reports nonzero `dropped_tweens`, `dropped_timelines`, `dropped_anim_events`.
 
-Scene-driven (see `scene-and-ui.md`); Rust-side pool:
-
-```rust
-let mut flips = FlipbookPool::from_defs(&scene.flipbooks);
-flips.update(dt);
-flips.emit_into(&world, &atlases, &mut out);
-```
+`app.particles_mut()`: `emit`, `emit_timed`, `emit_in_aabb`, `emit_into_layer`.
+Match emission history for hashes. `SceneTransition::new(kind,out,in)`:
+`begin()`, `update(dt)`; swap on `TransitionEvent::Swapped`; `alpha()`/`offset()`.

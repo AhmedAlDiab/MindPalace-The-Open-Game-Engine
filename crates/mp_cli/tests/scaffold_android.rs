@@ -119,6 +119,38 @@ fn assert_shell_contract(root: &Path) {
 fn rust_scaffold_ships_the_android_shell_contract() {
     let dir = project_dir("rust");
     assert_shell_contract(&dir);
+    let manifest: toml::Value = toml::from_str(&read(&dir.join("Cargo.toml"))).unwrap();
+    assert!(manifest["dependencies"].get("mp_player_host").is_none());
+    assert!(
+        manifest["target"]["cfg(target_os = \"android\")"]["dependencies"]
+            .get("mp_player_host")
+            .is_some()
+    );
+    let config = read(&dir.join("mindpalace.toml"));
+    assert!(config.contains("# icon_foreground ="));
+    assert!(config.contains("# icon_background ="));
+    let rules = read(&dir.join("android/app/proguard-rules.pro"));
+    assert_eq!(
+        rules
+            .matches("-if class androidx.work.impl.WorkDatabase")
+            .count(),
+        5
+    );
+    for class in [
+        "androidx.room.RoomDatabase",
+        "androidx.work.impl.WorkDatabase",
+        "androidx.work.impl.WorkDatabase_Impl",
+        "androidx.work.ListenableWorker",
+        "androidx.startup.Initializer",
+    ] {
+        assert!(rules.contains(class), "missing reflective keep for {class}");
+    }
+    let gradle = read(&dir.join("android/app/build.gradle.kts"));
+    assert!(gradle.contains(
+        "val allowDebugSigning = (findProperty(\"mpAllowDebugSigning\") as String?) == \"true\""
+    ));
+    assert!(gradle.contains("val localGoogleSample = allowDebugSigning && feature in setOf(\"monetization-admob\", \"play-games\")"));
+    assert!(gradle.contains("if (!localGoogleSample && feature in mpFeatures"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

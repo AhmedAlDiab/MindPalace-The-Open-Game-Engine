@@ -47,12 +47,16 @@ pub use mp_schema::assign_ids;
 pub use time_control::TimeControl;
 pub mod camera;
 pub use camera::{CameraBounds, CameraFollow, CameraRig, CameraShakeConfig};
+pub mod anim_sm;
+mod animation_app;
 mod canonical_json;
 pub mod collision;
 pub mod flipbook;
 mod font_access;
 pub mod fx;
 pub mod json_budget;
+pub mod motion;
+mod motion_app;
 pub mod music;
 pub mod particles;
 pub mod prelude;
@@ -60,6 +64,7 @@ pub mod save;
 pub mod scenes;
 pub mod state_diff;
 pub mod storage;
+pub mod timeline;
 pub mod transition;
 pub mod tween;
 pub mod ui;
@@ -364,6 +369,7 @@ pub struct GameApp {
     id_scratch: Vec<StableId>,
     storage: storage::MemoryStorage,
     fx: fx::FxState,
+    motion: Box<motion_app::MotionState>,
     particles: particles::ParticlePool,
     /// Transition event produced by the most recent [`GameApp::step`].
     transition_event: transition::TransitionEvent,
@@ -471,6 +477,7 @@ impl GameApp {
             id_scratch: Vec::with_capacity(256),
             storage: storage::MemoryStorage::new(),
             fx: fx_state,
+            motion: Box::default(),
             particles: particles::ParticlePool::new(seed),
             transition_event: transition::TransitionEvent::None,
             utc_date_override: None,
@@ -532,6 +539,7 @@ impl GameApp {
 
     /// Despawn by stable id, removing its name and all components.
     pub fn despawn(&mut self, id: StableId) -> bool {
+        self.cancel_entity_motion(id);
         self.names.remove(&id);
         self.world.despawn(id)
     }
@@ -948,6 +956,7 @@ impl GameApp {
         // scene declares none, so locked hashes are untouched).
         let unscaled_dt = self.unscaled_dt();
         self.transition_event = self.fx.step_scaled(&mut self.world, world_dt, unscaled_dt);
+        self.step_motion(world_dt);
         self.particles.update(world_dt);
         self.apply_scene_requests();
         // Keep the music ring ahead of the device. Inert without a stream.
@@ -1099,6 +1108,7 @@ impl GameApp {
             }
         }
         self.fx = fx::FxState::from_scene(&scene, self.seed);
+        self.clear_motion();
         self.camera_rig.reload(&self.camera, self.seed);
         self.scene = scene;
         if let Some((atlases, fonts)) = assets {

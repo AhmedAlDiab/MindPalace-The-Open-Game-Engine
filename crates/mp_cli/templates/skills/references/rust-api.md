@@ -1,12 +1,8 @@
 # Rust API reference
 
-Import the prelude:
-
 ```rust
 use mp_runtime::prelude::*;
 ```
-
-## Plugin skeleton
 
 ```rust
 type MyState = u32;
@@ -34,18 +30,14 @@ fn my_system(app: &mut GameApp) {
 }
 ```
 
-## ECS + world
-
 - `app.spawn() -> (StableId, Entity)`, `app.spawn_with_id(id)`, `app.entity(id)`,
   `app.find_named("player")`, `app.despawn(id)`.
-- `use mp_schema::Transform;` for `app.world().world().get::<&Transform>(entity)`.
+- Prelude exports scene components; `app.world().world().get::<&Transform>(entity)`.
 - `app.snapshot()` → `{tick, time_seconds, state_hash, entities}`;
   `app.canonical_state_string()` for stable dumps.
 - Touch: `app.push_touch_event(TouchEvent { pointer_id: 0, x: 8.0, y: 4.0,
   phase: TouchPhase::Down, timestamp_us: 1000 })`; `app.touch_events()` reads it.
 - Raw hecs: `insert_one(entity, component)`; drop query borrows before mutation.
-
-## Storage (deterministic, in-memory)
 
 ```rust
 app.storage_mut().set("slot1", b"data")?;
@@ -55,8 +47,6 @@ let cfg: u32 = app.storage().load_versioned("cfg", 1)?;
 app.storage_mut().remove("slot1")?;
 ```
 
-## Host services
-
 `PlayerHost::new_with_plugin(&android_app, Arc::new(MyGame))` registers before
 load and installs audio once; `PlayerHost::new` is data-only.
 `app.request_haptic(HapticKind::Light)` queues allocation-free; hosts drain
@@ -65,13 +55,9 @@ load and installs audio once; `PlayerHost::new` is data-only.
 persistence (Android EngineShim, desktop FileStorage). Consume replies once with
 `take_storage_reply()`; check `dropped_storage_reply_count()`. Hosts flush on Pause.
 
-## Collision
-
 `Collider2d::new(ColliderShape2d::Circle { radius: 16.0 })` beside a `Transform`.
 `CollisionWorld::new()` allocates; `rebuild(app.world())`, `query_*`,
 `raycast` and `overlap_pairs` do not, sorting by `StableId`.
-
-## Dates, gestures and replay
 
 `utc_date()`, `utc_day_index()`, `daily_seed(salt)`, `utc_timestamp_secs()` share
 UTC. `mp sim --time <i64>` conflicts with `--date`; default 2026-01-01.
@@ -83,25 +69,21 @@ pause menus. `mp record PATH --out input.json` includes UI touches, seed/date/in
 precedence: CLI, replay, manifest, default. Legacy files work.
 `mp bisect` finds divergence; `mp trace --entity player` prints its timeline.
 
-## Camera, time and reuse
-
 `app.camera_rig_mut()` sets follow (`CameraFollow::Entity(id)`), bounds, zoom,
 trauma. `camera_rig().screen_to_world(p, canvas)` maps input.
+`fit_bounds(min,max,padding,viewport)` smooths center/zoom; `snap_to_bounds` snaps.
+Both return false atomically if infeasible; `set_zoom_limits(min,max)` constrains zoom.
 `app.hitstop(3)` freezes 3 ticks; `set_time_scale(0.5)` slows world dt.
 Systems use `app.world_dt()`; `add_unscaled_system(fn)` runs during freeze.
 `Parent { entity: id.raw() }` composes local transforms (16 links max);
 `app.world_transform(id)` reads pose. `EntityPool::<32>::new()` uses
 `register/acquire/release/iter_active/clear`; ECS visibility is caller-owned.
 
-## Scenes and assets
-
 `request_scene_swap(path)` applies at `TransitionEvent::Swapped`;
 `push_scene(path)`/`pop_scene()` manage overlays (depth <= 8), preserving
 plugin/audio/storage. `load_font(path)`/`load_atlas(path)` return stable
 slots; hosts refresh UI on `scene_revision()`, textures on either revision
 (`asset_revision()` for metadata). Check `take_scene_error()`.
-
-## Render pipeline & build errors
 
 `RenderPipeline::draw(&mut self, frame: &mut FrameContext)` uses the shared
 encoder (`LoadOp::Load` unless `clears_color()`). `CameraView.rotation_rad`

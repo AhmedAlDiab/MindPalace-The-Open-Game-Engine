@@ -10,8 +10,8 @@ pub use crate::{EntityPool, TimeControl};
 pub use crate::{HapticRequest, StorageRequest};
 pub use mp_audio::{AudioBus, AudioHandle, ClipBank, ClipId};
 pub use mp_core::{
-    Aabb2d, Circle2d, Color, DeterministicRng, Easing, Ray2d, RayHit2d, StableId, Vec2,
-    raycast_aabb, raycast_circle,
+    Aabb2d, Circle2d, Color, DeterministicRng, Easing, Ray2d, RayHit2d, Spring1d, Spring2d,
+    SpringConfig, SpringError, StableId, Vec2, raycast_aabb, raycast_circle,
 };
 pub use mp_ecs::MpWorld;
 pub use mp_platform::replies::{
@@ -27,13 +27,21 @@ pub use mp_platform::storage::{StorageError, SyncStorage};
 pub use mp_platform::{
     BillingProductType, HapticKind, HapticPrimitive, PlatformEvent, SafeAreaInsets, UiCommand,
 };
-pub use mp_schema::{Collider2d, ColliderShape2d, Parent, Transform};
+pub use mp_schema::{
+    Collider2d, ColliderShape2d, Parent, ShapeKind, ShapeSdf, TextAlign, TextMsdf, Transform,
+};
 
+pub use crate::anim_sm::{
+    AnimEvent, AnimHandle, AnimSmPool, AnimState, AnimStateMachine, FrameMarker,
+};
 pub use crate::camera::{CameraBounds, CameraFollow, CameraRig, CameraShakeConfig};
 pub use crate::collision::{CollisionWorld, EntityRayHit, OverlapPair};
 pub use crate::flipbook::FlipbookPool;
+pub use crate::flipbook::{FlipbookClip, FlipbookClipId};
+pub use crate::motion::MotionError;
 pub use crate::particles::{EmitterSpec, ParticlePool};
 pub use crate::storage::{SaveError, VersionedSave};
+pub use crate::timeline::{TimelineHandle, TimelinePool, TweenSpec, TweenTimeline};
 pub use crate::transition::{SceneTransition, TransitionEvent, TransitionKind};
 pub use crate::tween::{TweenPool, TweenProperty};
 pub use crate::ui::{

@@ -237,3 +237,62 @@ fn gesture_types_compile_from_prelude() {
         end: [0., 0.],
     };
 }
+
+#[test]
+fn motion_pack_snippets_compile_and_run_from_prelude() -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = empty_app();
+    let (id, _) = app.spawn();
+    app.world_mut().insert(id, Transform::default()).unwrap();
+    let mut spring = Spring1d::new(0., SpringConfig::bouncy())?;
+    assert!(spring.set_target(1.));
+    assert!(spring.step(1. / 60.) > 0.);
+    let mut spring2 = Spring2d::new([0.; 2], SpringConfig::critically_damped())?;
+    assert!(spring2.set_target([1.; 2]));
+    spring2.step(1. / 60.);
+    let spec = TweenSpec::new(
+        id,
+        TweenProperty::Position,
+        [0.; 4],
+        [100., 50., 0., 0.],
+        1.,
+        Easing::EaseOutQuad,
+    )?;
+    let handle = app
+        .timelines_mut()
+        .start(TweenTimeline::new(7).then(spec).with(spec).delay(0.2))?;
+    assert!(app.timelines_mut().cancel(handle));
+    let mut pool = TweenPool::new();
+    pool.tween(
+        id,
+        TweenProperty::Position,
+        [0.; 4],
+        [1.; 4],
+        1.,
+        Easing::Linear,
+    );
+    pool.update(1. / 60.);
+    let mut writes = [mp_runtime::tween::TweenWrite {
+        id,
+        property: TweenProperty::Position,
+        value: [0.; 4],
+    }; 256];
+    pool.apply_into(app.world_mut(), &mut writes);
+    let clip_id = app.flipbooks_mut().register_clip(FlipbookClip {
+        atlas: "motion.atlas.json".into(),
+        frames: vec!["a".into()],
+        fps: 60.,
+        looping: true,
+        z_layer: 0.,
+    })?;
+    let sm = AnimStateMachine::new().state(0, AnimState::new(clip_id).marker(0, 9));
+    let handle = app.start_animation(id, sm, 0)?;
+    app.anim_sms_mut().set_state(handle, 0)?;
+    app.step();
+    assert_eq!(app.anim_events()[0].tag, Some(9));
+    assert!(app.stop_animation(handle));
+    assert!(
+        app.camera_rig_mut()
+            .fit_bounds([0.; 2], [100.; 2], [4.; 2], [1080., 2400.])
+    );
+    Ok(())
+}
