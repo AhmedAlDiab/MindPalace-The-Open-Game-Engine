@@ -16,4 +16,6 @@ public interface BillingBridge {
     void acknowledge(String purchaseToken);
 
     void consume(String purchaseToken);
+
+    void destroy();
 }

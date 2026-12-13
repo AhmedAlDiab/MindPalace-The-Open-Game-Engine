@@ -876,6 +876,7 @@ fn verify_16kb(
             .map_err(|error| {
                 CliError::toolchain(format!("could not run {}: {error}", readelf.display()))
             })?;
+        check_readelf_status(output.status.success(), &output.stderr, so)?;
         let text = String::from_utf8_lossy(&output.stdout);
         let alignments = crate::elf_align::load_segment_alignments(&text);
         if alignments.is_empty() {
@@ -1000,9 +1001,43 @@ fn locate_llvm_readelf() -> Result<PathBuf, CliError> {
 }
 
 fn locate_zipalign() -> Option<PathBuf> {
-    zipalign_candidates()
-        .into_iter()
-        .find(|path| path.is_file())
+    locate_zipalign_with(zipalign_candidates(), |exe| {
+        ProcessCommand::new(exe)
+            .arg("-h")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .is_ok()
+    })
+}
+
+fn locate_zipalign_with(
+    candidates: Vec<PathBuf>,
+    mut probe_path: impl FnMut(&Path) -> bool,
+) -> Option<PathBuf> {
+    candidates.into_iter().find(|path| {
+        if path.components().count() == 1 {
+            probe_path(path)
+        } else {
+            path.is_file()
+        }
+    })
+}
+
+fn check_readelf_status(success: bool, stderr: &[u8], so: &Path) -> Result<(), CliError> {
+    if success {
+        return Ok(());
+    }
+    let detail = String::from_utf8_lossy(stderr).trim().to_owned();
+    Err(CliError::toolchain(format!(
+        "llvm-readelf failed for {}{}",
+        so.display(),
+        if detail.is_empty() {
+            String::new()
+        } else {
+            format!(": {detail}")
+        }
+    )))
 }
 
 /// Every location the 16 KB gate probes for `zipalign`, most specific first.
@@ -1093,6 +1128,32 @@ fn print_json(value: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readelf_failure_returns_stderr_instead_of_parsing_empty_stdout() {
+        let error = check_readelf_status(false, b"invalid ELF header", Path::new("libgame.so"))
+            .unwrap_err();
+        assert_eq!(error.code, crate::EXIT_TOOLCHAIN);
+        assert!(error.message.contains("libgame.so"));
+        assert!(error.message.contains("invalid ELF header"));
+    }
+
+    #[test]
+    fn bare_zipalign_is_probed_through_the_command_lookup_path() {
+        let bare = PathBuf::from(if cfg!(windows) {
+            "zipalign.exe"
+        } else {
+            "zipalign"
+        });
+        let nested = PathBuf::from("missing/sdk/build-tools/zipalign.exe");
+        let mut probed = false;
+        let found = locate_zipalign_with(vec![nested, bare.clone()], |exe| {
+            probed = exe == bare;
+            probed
+        });
+        assert_eq!(found, Some(bare));
+        assert!(probed);
+    }
 
     #[test]
     fn legacy_jni_shell_fails_with_upgrade_guidance_before_gradle() {

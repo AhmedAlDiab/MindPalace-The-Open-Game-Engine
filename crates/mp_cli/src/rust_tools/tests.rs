@@ -35,6 +35,22 @@ fn compiler_errors_override_toolchain_substring_heuristics() {
 }
 
 #[test]
+fn run_cargo_ignores_the_legacy_mp_cargo_environment_hook() {
+    if std::env::var_os("MP_TEST_CARGO_CHILD").is_some() {
+        let stage = run_cargo(Path::new("."), &["--version".into()]);
+        assert!(stage.ok, "{stage:?}");
+        return;
+    }
+    let result = Command::new(std::env::current_exe().unwrap())
+        .arg("run_cargo_ignores_the_legacy_mp_cargo_environment_hook")
+        .env("MP_TEST_CARGO_CHILD", "1")
+        .env("MP_CARGO", "missing-executable")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
 fn fmt_stdout_diff_is_reported_as_diagnostics() {
     let stage = cargo_stage(
         false,

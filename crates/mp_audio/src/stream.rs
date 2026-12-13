@@ -182,7 +182,11 @@ impl MusicStream {
                 }
                 self.packet.clear();
                 self.src_pos = 0;
-                if self.reader.read_packet(&mut self.packet)? == 0 {
+                if self
+                    .reader
+                    .read_packet_limited(&mut self.packet, crate::MAX_CLIP_FRAMES)?
+                    == 0
+                {
                     self.finished = true;
                     break;
                 }

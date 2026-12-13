@@ -203,6 +203,7 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
     COUNTING.with(|flag| flag.set(true));
     let before = ALLOCATIONS.load(Ordering::Relaxed);
     for frame in 0..120u32 {
+        tree.update(canvas, insets);
         tree.step(1.0 / 60.0);
         // Touch inside the spotlight target: button press/release.
         tree.apply_touch(touch(60.0, 40.0, TouchPhase::Down), &mut sink);

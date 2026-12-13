@@ -44,6 +44,30 @@ pub enum StorageRequest {
     Flush,
 }
 
+fn storage_error_reply(key: Option<String>, error: StorageError) -> StorageReply {
+    match error {
+        StorageError::NotFound => {
+            key.map_or(StorageReply::Invalid, |key| StorageReply::Missing { key })
+        }
+        StorageError::CorruptedOrInvalidated => key.map_or(
+            StorageReply::Failed {
+                key: None,
+                reason: "corrupted".to_owned(),
+            },
+            |key| StorageReply::Corrupted { key },
+        ),
+        StorageError::InvalidKey(_) => StorageReply::BadPayload { key },
+        StorageError::Unsupported => StorageReply::Failed {
+            key,
+            reason: "unsupported".to_owned(),
+        },
+        StorageError::Io(message) => StorageReply::Failed {
+            key,
+            reason: format!("io: {message}"),
+        },
+    }
+}
+
 pub(crate) struct Queue<T, const N: usize> {
     slots: [Option<T>; N],
     head: usize,
@@ -131,17 +155,25 @@ impl GameApp {
     }
     /// Deliver a platform result into the app-owned memory view.
     pub fn apply_storage_reply(&mut self, reply: StorageReply) {
-        match &reply {
-            StorageReply::Value { key, value } => {
-                let _ = self.storage.set(key, value);
-            }
-            StorageReply::Missing { key }
-            | StorageReply::Deleted { key }
-            | StorageReply::Corrupted { key } => {
-                let _ = self.storage.remove(key);
-            }
-            _ => {}
-        }
+        let reply = match reply {
+            StorageReply::Value { key, value } => match self.storage.set(&key, &value) {
+                Ok(()) => StorageReply::Value { key, value },
+                Err(error) => storage_error_reply(Some(key), error),
+            },
+            StorageReply::Missing { key } => match self.storage.remove(&key) {
+                Ok(()) => StorageReply::Missing { key },
+                Err(error) => storage_error_reply(Some(key), error),
+            },
+            StorageReply::Deleted { key } => match self.storage.remove(&key) {
+                Ok(()) => StorageReply::Deleted { key },
+                Err(error) => storage_error_reply(Some(key), error),
+            },
+            StorageReply::Corrupted { key } => match self.storage.remove(&key) {
+                Ok(()) => StorageReply::Corrupted { key },
+                Err(error) => storage_error_reply(Some(key), error),
+            },
+            other => other,
+        };
         self.host_requests.replies.push(reply);
     }
     /// Consume each reply once, in host delivery order.
@@ -169,23 +201,16 @@ pub fn drain_memory_storage(app: &mut GameApp) {
         let reply = match request {
             StorageRequest::Read { key } => match app.storage.read(&key) {
                 Ok(value) => StorageReply::Value { key, value },
-                Err(StorageError::NotFound) => StorageReply::Missing { key },
-                Err(_) => StorageReply::Corrupted { key },
+                Err(error) => storage_error_reply(Some(key), error),
             },
-            StorageRequest::Save { key, value } => {
-                if app.storage.set(&key, &value).is_ok() {
-                    StorageReply::Written { key }
-                } else {
-                    StorageReply::BadPayload { key: Some(key) }
-                }
-            }
-            StorageRequest::Delete { key } => {
-                if app.storage.remove(&key).is_ok() {
-                    StorageReply::Deleted { key }
-                } else {
-                    StorageReply::BadPayload { key: Some(key) }
-                }
-            }
+            StorageRequest::Save { key, value } => match app.storage.set(&key, &value) {
+                Ok(()) => StorageReply::Written { key },
+                Err(error) => storage_error_reply(Some(key), error),
+            },
+            StorageRequest::Delete { key } => match app.storage.remove(&key) {
+                Ok(()) => StorageReply::Deleted { key },
+                Err(error) => storage_error_reply(Some(key), error),
+            },
             StorageRequest::List => StorageReply::Keys(app.storage.keys()),
             StorageRequest::Flush => StorageReply::Flushed,
         };
@@ -202,34 +227,24 @@ pub fn drain_storage(app: &mut GameApp, storage: &impl SyncStorage) {
         let reply = match request {
             StorageRequest::Read { key } => match storage.read(&key) {
                 Ok(value) => StorageReply::Value { key, value },
-                Err(StorageError::NotFound) => StorageReply::Missing { key },
-                Err(_) => StorageReply::Corrupted { key },
+                Err(error) => storage_error_reply(Some(key), error),
             },
-            StorageRequest::Save { key, value } => {
-                if storage.save(&key, &value).is_ok() {
-                    StorageReply::Written { key }
-                } else {
-                    StorageReply::BadPayload { key: Some(key) }
-                }
-            }
-            StorageRequest::Delete { key } => {
-                if storage.delete(&key).is_ok() {
-                    StorageReply::Deleted { key }
-                } else {
-                    StorageReply::BadPayload { key: Some(key) }
-                }
-            }
-            StorageRequest::List => storage
-                .list()
-                .map(StorageReply::Keys)
-                .unwrap_or(StorageReply::ListFailed),
-            StorageRequest::Flush => {
-                if storage.flush().is_ok() {
-                    StorageReply::Flushed
-                } else {
-                    StorageReply::Invalid
-                }
-            }
+            StorageRequest::Save { key, value } => match storage.save(&key, &value) {
+                Ok(()) => StorageReply::Written { key },
+                Err(error) => storage_error_reply(Some(key), error),
+            },
+            StorageRequest::Delete { key } => match storage.delete(&key) {
+                Ok(()) => StorageReply::Deleted { key },
+                Err(error) => storage_error_reply(Some(key), error),
+            },
+            StorageRequest::List => match storage.list() {
+                Ok(keys) => StorageReply::Keys(keys),
+                Err(error) => storage_error_reply(None, error),
+            },
+            StorageRequest::Flush => match storage.flush() {
+                Ok(()) => StorageReply::Flushed,
+                Err(error) => storage_error_reply(None, error),
+            },
         };
         app.apply_storage_reply(reply);
     }

@@ -128,11 +128,9 @@ impl UiPreview {
         let n = scroll_widgets(tree, &mut ids);
         for (i, id) in ids[..n].iter().enumerate() {
             let scissor = tree
-                .widgets()
-                .slot(*id)
-                .and_then(|slot| tree.rect(slot.node as usize))
+                .scroll_clip(*id)
                 .and_then(|rect| ScissorRect::from_rect(rect, viewport, canvas, target));
-            self.scroll_passes[i] = (*id, scissor);
+            self.scroll_passes[i] = (*id, Some(scissor.unwrap_or_default()));
         }
         self.scroll_count = n;
     }

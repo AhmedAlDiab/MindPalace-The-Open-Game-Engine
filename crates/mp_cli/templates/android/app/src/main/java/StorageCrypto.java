@@ -37,6 +37,7 @@ import javax.crypto.spec.GCMParameterSpec;
 final class StorageCrypto {
     private static final String KEYSTORE = "AndroidKeyStore";
     private static final String KEY_ALIAS = "__PACKAGE__.storage";
+    private static final Object KEY_LOCK = new Object();
     private static final int KEY_BITS = 256;
     private static final int IV_BYTES = 12;
     private static final int TAG_BITS = 128;
@@ -150,25 +151,27 @@ final class StorageCrypto {
     }
 
     private SecretKey secretKey() throws GeneralSecurityException {
-        KeyStore store = KeyStore.getInstance(KEYSTORE);
-        try {
-            store.load(null);
-            if (store.containsAlias(KEY_ALIAS)) {
-                return (SecretKey) store.getKey(KEY_ALIAS, null);
+        synchronized (KEY_LOCK) {
+            KeyStore store = KeyStore.getInstance(KEYSTORE);
+            try {
+                store.load(null);
+                if (store.containsAlias(KEY_ALIAS)) {
+                    return (SecretKey) store.getKey(KEY_ALIAS, null);
+                }
+            } catch (IOException error) {
+                throw new GeneralSecurityException("keystore load failed", error);
             }
-        } catch (IOException error) {
-            throw new GeneralSecurityException("keystore load failed", error);
+            KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE);
+            generator.init(new KeyGenParameterSpec.Builder(
+                    KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(KEY_BITS)
+                    .setRandomizedEncryptionRequired(true)
+                    .build());
+            return generator.generateKey();
         }
-        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE);
-        generator.init(new KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(KEY_BITS)
-                .setRandomizedEncryptionRequired(true)
-                .build());
-        return generator.generateKey();
     }
 
     /** Small JSON helpers shared with {@link EngineShim}. */

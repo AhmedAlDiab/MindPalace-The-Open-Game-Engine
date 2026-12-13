@@ -8,6 +8,9 @@
 
 use crate::StereoFrame;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OutputLimitExceeded;
+
 /// Converts a source stream at `source_rate` into 48 kHz frames.
 #[derive(Clone, Copy, Debug)]
 pub struct LinearResampler {
@@ -49,9 +52,21 @@ impl LinearResampler {
     /// neighbour has not arrived yet is deferred, so interpolation never
     /// straddles a chunk boundary with a clamped sample.
     pub fn push(&mut self, chunk: &[StereoFrame], out: &mut Vec<StereoFrame>) -> usize {
+        self.push_limited(chunk, out, usize::MAX)
+            .expect("unbounded output limit")
+    }
+
+    /// Append at most `limit` frames, returning an error before appending any
+    /// frame beyond the cap.
+    pub(crate) fn push_limited(
+        &mut self,
+        chunk: &[StereoFrame],
+        out: &mut Vec<StereoFrame>,
+        limit: usize,
+    ) -> Result<usize, OutputLimitExceeded> {
         let before = out.len();
         if chunk.is_empty() {
-            return 0;
+            return Ok(0);
         }
         if self.last.is_none() {
             self.last = Some(chunk[0]);
@@ -59,6 +74,9 @@ impl LinearResampler {
         let length = chunk.len();
         let mut position = self.position;
         loop {
+            if out.len() - before == limit {
+                return Err(OutputLimitExceeded);
+            }
             let index = position.floor();
             let fraction = (position - index) as f32;
             let left_index = index as isize;
@@ -79,7 +97,7 @@ impl LinearResampler {
         }
         self.position = position - length as f64;
         self.last = Some(chunk[length - 1]);
-        out.len() - before
+        Ok(out.len() - before)
     }
 
     /// One source frame, clamping outside `0..length` and mapping `-1` to the

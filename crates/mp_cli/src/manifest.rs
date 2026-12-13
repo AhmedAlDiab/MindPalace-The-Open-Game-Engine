@@ -232,6 +232,13 @@ impl Manifest {
         let manifest: Self = toml::from_str(&text).map_err(|error| {
             CliError::validation(format!("invalid {}: {error}", path.display()))
         })?;
+        if let Some(id) = manifest.game.id.as_deref()
+            && !is_java_package_id(id)
+        {
+            return Err(CliError::validation(format!(
+                "invalid game.id `{id}`; expected a dot-separated Java package with at least two ASCII identifier segments"
+            )));
+        }
         for adapter in &manifest.ads.levelplay.adapters {
             if adapter != "unityads" {
                 return Err(CliError::validation(format!(
@@ -300,6 +307,78 @@ impl Manifest {
     }
 }
 
+fn is_java_package_id(id: &str) -> bool {
+    let mut segments = id.split('.');
+    const JAVA_KEYWORDS: &[&str] = &[
+        "abstract",
+        "assert",
+        "boolean",
+        "break",
+        "byte",
+        "case",
+        "catch",
+        "char",
+        "class",
+        "const",
+        "continue",
+        "default",
+        "do",
+        "double",
+        "else",
+        "enum",
+        "extends",
+        "final",
+        "finally",
+        "float",
+        "for",
+        "goto",
+        "if",
+        "implements",
+        "import",
+        "instanceof",
+        "int",
+        "interface",
+        "long",
+        "native",
+        "new",
+        "package",
+        "private",
+        "protected",
+        "public",
+        "return",
+        "short",
+        "static",
+        "strictfp",
+        "super",
+        "switch",
+        "synchronized",
+        "this",
+        "throw",
+        "throws",
+        "transient",
+        "try",
+        "void",
+        "volatile",
+        "while",
+        "true",
+        "false",
+        "null",
+        "_",
+    ];
+    let valid_segment = |segment: &str| {
+        let mut chars = segment.chars();
+        chars
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            && !JAVA_KEYWORDS.contains(&segment)
+    };
+    let Some(first) = segments.next() else {
+        return false;
+    };
+    valid_segment(first) && segments.count() >= 1 && id.split('.').all(valid_segment)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,6 +400,25 @@ mod tests {
                 .unwrap_or_else(|_| panic!("default features must be empty"))
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn game_id_requires_valid_ascii_java_package_segments() {
+        for id in ["com.example.game", "org._studio.game2"] {
+            assert!(is_java_package_id(id), "{id}");
+        }
+        for id in [
+            "game",
+            "com..game",
+            "9com.example",
+            "com.example-game",
+            "com.example.é",
+            "com.example.\"bad",
+            "com.class.game",
+            "com._.game",
+        ] {
+            assert!(!is_java_package_id(id), "{id}");
+        }
     }
 
     #[test]

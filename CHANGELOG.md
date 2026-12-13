@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M11.5.5)
+
+- Guard Android bridge teardown and stale callbacks, reset JNI session events,
+  silence the Rust 1.100 JNI macro deprecation,
+  serialize Android Keystore key creation, and exclude secure storage from backup.
+  Enforce the clipped native-ad minimum size and release completed lifecycle state.
+- Preserve a distinct storage failure reply for unsupported operations and I/O
+  errors instead of reporting them as malformed payloads.
+- Restore desktop preview surfaces and graphics after resume while preserving
+  the last valid shader. Validate Java package IDs and safely escape single-pass
+  scaffold substitutions for Kotlin and XML.
+- Fail the 16 KB gate on `llvm-readelf` errors, probe `zipalign` through PATH,
+  recognize UMP markers in both debug and R8-minified APKs, and write runner
+  state dumps only after expectation checks pass.
+
 ### Added and fixed (M11.5.4)
 
 - Route six-format ads and consent through GameApp and PlayerHost, with bounded

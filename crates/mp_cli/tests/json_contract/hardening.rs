@@ -32,7 +32,7 @@ fn manifest_main_scene_cannot_escape_project() {
     std::fs::create_dir(&root).unwrap();
     write(
         &parent.join("outside.json"),
-        r#"{"name":"outside","root_entities":[]}"#,
+        r#"{"version":1,"name":"outside","canvas":{"width":10,"height":10},"root_entities":[]}"#,
     );
     for reference in ["../outside.json", "..\\outside.json"] {
         write(
@@ -44,7 +44,15 @@ fn manifest_main_scene_cannot_escape_project() {
         );
         let output = run(&["sim", root.to_str().unwrap(), "--json"]);
         assert_eq!(output.status.code(), Some(1), "{}", stdout_json(&output));
-        assert_eq!(stdout_json(&output)["ok"], false);
+        let value = stdout_json(&output);
+        assert_eq!(value["ok"], false);
+        assert!(
+            value["error"]
+                .as_str()
+                .unwrap()
+                .contains("escapes the project root"),
+            "{value}"
+        );
     }
     std::fs::remove_dir_all(parent).unwrap();
 }

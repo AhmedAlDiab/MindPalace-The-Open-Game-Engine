@@ -41,3 +41,5 @@ pub use android_activity::{AndroidApp, OnCreateState};
 
 #[cfg(not(target_os = "android"))]
 pub use desktop::{DesktopApp, DesktopPlatform, run};
+#[cfg(any(target_os = "android", test))]
+mod asset_read;

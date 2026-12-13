@@ -237,11 +237,85 @@ fn java_for(name: &str) -> &'static str {
 
 /// Replace the scaffold tokens.
 pub fn render(text: &str, package: &str, app_id: &str, label: &str, project: &str) -> String {
-    text.replace("__PACKAGE__", package)
-        .replace("__PACKAGE_PATH__", &package.replace('.', "/"))
-        .replace("__APP_ID__", app_id)
-        .replace("__APP_LABEL__", label)
-        .replace("__PROJECT_NAME__", project)
+    let package_path = package.replace('.', "/");
+    let replacements = [
+        ("__PACKAGE_PATH__", package_path.as_str()),
+        ("__PACKAGE__", package),
+        ("__APP_ID__", app_id),
+        ("__APP_LABEL__", label),
+        ("__PROJECT_NAME__", project),
+    ];
+    let mut output = String::with_capacity(text.len());
+    let mut cursor = 0;
+    while cursor < text.len() {
+        if let Some((token, value)) = replacements
+            .iter()
+            .find(|(token, _)| text[cursor..].starts_with(token))
+        {
+            if matches!(*token, "__APP_ID__" | "__APP_LABEL__" | "__PROJECT_NAME__") {
+                output.push_str(&escape_template_value(text, cursor, value));
+            } else {
+                output.push_str(value);
+            }
+            cursor += token.len();
+        } else {
+            let ch = text[cursor..]
+                .chars()
+                .next()
+                .expect("cursor is on a char boundary");
+            output.push(ch);
+            cursor += ch.len_utf8();
+        }
+    }
+    output
+}
+
+fn escape_template_value(template: &str, index: usize, value: &str) -> String {
+    if in_xml_attribute(template, index) {
+        return escape_xml_attribute(value);
+    }
+    escape_kotlin_string(value)
+}
+
+fn in_xml_attribute(template: &str, index: usize) -> bool {
+    let prefix = &template[..index];
+    let Some(open) = prefix.rfind('<') else {
+        return false;
+    };
+    if prefix[open..].contains('>') {
+        return false;
+    }
+    let tag = &prefix[open..];
+    tag.rfind('=').is_some_and(|equals| {
+        let tail = &tag[equals + 1..];
+        tail.contains('"') || tail.contains('\'')
+    })
+}
+
+fn escape_kotlin_string(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '$' => escaped.push_str("\\$"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            ch if ch.is_control() => escaped.push_str(&format!("\\u{:04x}", ch as u32)),
+            ch => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
+fn escape_xml_attribute(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// Gradle wrapper files written byte-for-byte (the jar is binary).
@@ -555,5 +629,25 @@ mod tests {
         .unwrap();
         assert!(!changed.changed_files.is_empty());
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn substitutions_are_escaped_once_for_kotlin_and_xml_contexts() {
+        let rendered = render(
+            "rootProject.name = \"__PROJECT_NAME___android\"\nval label = \"__APP_LABEL__\"\n<app label=\"__APP_ID__\" title=\"__APP_LABEL__\"/>",
+            "com.example.game",
+            "com.example.\"app&",
+            "Name \"Q\" $value __PACKAGE__",
+            "Game \"A\" $name __PACKAGE__",
+        );
+        assert!(
+            rendered.contains("rootProject.name = \"Game \\\"A\\\" \\$name __PACKAGE___android\"")
+        );
+        assert!(rendered.contains("val label = \"Name \\\"Q\\\" \\$value __PACKAGE__\""));
+        assert!(
+            rendered.contains("<app label=\"com.example.&quot;app&amp;\""),
+            "{rendered}"
+        );
+        assert!(rendered.contains("title=\"Name &quot;Q&quot; $value __PACKAGE__\""));
     }
 }

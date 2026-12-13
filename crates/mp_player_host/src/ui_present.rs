@@ -65,13 +65,13 @@ pub(crate) fn present_player(
     let mut scroll_scissors = [None; MAX_WIDGETS];
     if let Some(tree) = ui.as_ref() {
         for (slot_i, id) in scroll_ids[..scroll_count].iter().enumerate() {
-            let rect = tree
-                .widgets()
-                .slot(*id)
-                .and_then(|slot| tree.rect(slot.node as usize));
-            scroll_scissors[slot_i] = rect.and_then(|rect| {
-                target.and_then(|t| ScissorRect::from_rect(rect, viewport, canvas, t))
-            });
+            scroll_scissors[slot_i] = Some(
+                tree.scroll_clip(*id)
+                    .and_then(|rect| {
+                        target.and_then(|t| ScissorRect::from_rect(rect, viewport, canvas, t))
+                    })
+                    .unwrap_or_default(),
+            );
         }
     }
     if let Some(tree) = ui.as_ref() {

@@ -17,4 +17,6 @@ public interface ConsentBridge {
     void status(Consumer<String> emit);
 
     void privacyOptions(Consumer<String> emit);
+
+    void destroy();
 }

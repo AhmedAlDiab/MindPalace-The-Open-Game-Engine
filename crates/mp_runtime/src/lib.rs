@@ -959,7 +959,10 @@ impl GameApp {
         // Auto-wired declarative effects (presentation-only; inert when the
         // scene declares none, so locked hashes are untouched).
         let unscaled_dt = self.unscaled_dt();
-        self.transition_event = self.fx.step_scaled(&mut self.world, world_dt, unscaled_dt);
+        let transition_event = self.fx.step_scaled(&mut self.world, world_dt, unscaled_dt);
+        if transition_event != transition::TransitionEvent::None {
+            self.transition_event = transition_event;
+        }
         self.step_motion(world_dt);
         self.particles.update(world_dt);
         self.apply_scene_requests();
@@ -968,8 +971,10 @@ impl GameApp {
         self.step_camera();
         // Input survives render-only frames, but is consumed by exactly one
         // fixed tick even when the host runs several catch-up ticks.
-        self.ui_events.clear();
-        self.host_requests.back = false;
+        if !self.time_control.buffering_touches() {
+            self.ui_events.clear();
+            self.host_requests.back = false;
+        }
     }
 
     /// Take the transition event produced by the last step, leaving `None`.
@@ -2470,6 +2475,34 @@ mod tests {
             app.take_transition_event(),
             transition::TransitionEvent::None,
             "taking the event must clear it"
+        );
+    }
+
+    #[test]
+    fn transition_event_stays_latched_until_taken() {
+        let mut scene = scene();
+        scene.transitions = vec![TransitionDef {
+            kind: TransitionKindName::Fade,
+            out_seconds: 0.05,
+            in_seconds: 0.05,
+        }];
+        let mut app = GameApp::from_scene(scene, 1).unwrap();
+        for _ in 0..30 {
+            app.step();
+            if app.transition_event != transition::TransitionEvent::None {
+                break;
+            }
+        }
+        let event = app.transition_event;
+        assert_ne!(event, transition::TransitionEvent::None);
+        for _ in 0..3 {
+            app.step();
+        }
+        assert_eq!(app.transition_event, event);
+        assert_eq!(app.take_transition_event(), event);
+        assert_eq!(
+            app.take_transition_event(),
+            transition::TransitionEvent::None
         );
     }
 

@@ -198,6 +198,9 @@ impl Renderer2D {
         if batch.is_empty() {
             return;
         }
+        if scissor.is_some_and(|rect| rect.width == 0 || rect.height == 0) {
+            return;
+        }
 
         let uniform = ViewportUniform::new(canvas, camera);
         queue.write_buffer(
@@ -234,10 +237,7 @@ impl Renderer2D {
         if let Some(rect) = viewport {
             pass.set_viewport(rect.x, rect.y, rect.width, rect.height, 0.0, 1.0);
         }
-        if let Some(rect) = scissor
-            && rect.width > 0
-            && rect.height > 0
-        {
+        if let Some(rect) = scissor {
             pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
         }
         pass.set_pipeline(self.pipeline.pipeline());

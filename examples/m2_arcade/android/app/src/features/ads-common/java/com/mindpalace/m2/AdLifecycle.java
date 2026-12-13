@@ -51,6 +51,8 @@ final class AdLifecycle {
 
     void finishShow(String reason) {
         if (showingKind != null) event("show_error", showingKind, showingPlacement, reason, 0);
+        showingKind = null;
+        showingPlacement = null;
     }
 
     boolean reward(String kind, String placement) {
@@ -61,7 +63,8 @@ final class AdLifecycle {
 
     void event(String event, String kind, String placement, String detail, int height) {
         if ("loaded".equals(event) || "load_error".equals(event)) {
-            if (!text(placement, "default").equals(loads.get(kind))) return;
+            String expected = loads.get(kind);
+            if (!text(placement, "default").equals(expected)) return;
             loads.remove(kind);
         }
         if (!"banner".equals(kind) && !"native".equals(kind) && ("shown".equals(event) || "closed".equals(event)

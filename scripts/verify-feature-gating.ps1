@@ -45,11 +45,10 @@ $dexMarkers = @{
     billing   = "com/android/billingclient"
     playgames = "com/google/android/gms/games"
     # User Messaging Platform ships with both ad features and is absent from
-    # every build with ads off. The dotted form is used because R8 rewrites
-    # the UMP classes to short obfuscated names (no `com/google/android/ump`
-    # descriptor survives in the release dex); the dotted name survives inside
-    # an enum-error message string.
-    ump       = "com.google.android.ump.ConsentInformation"
+    # every build with ads off. Debug dex retains its class descriptor; R8
+    # rewrites release classes, but the dotted type name survives in an
+    # enum-error message string. Check both representations.
+    ump       = @("com/google/android/ump/ConsentInformation", "com.google.android.ump.ConsentInformation")
 }
 # Manifest string-pool markers (permissions + meta-data/provider names).
 # LevelPlay 9.x takes the app key in code, so the SDK's own manifest
@@ -138,7 +137,13 @@ if ($manifest.Length -eq 0) {
 $failed = $false
 $present = @{}
 foreach ($key in $dexMarkers.Keys) {
-    $present[$key] = (Test-Marker -Haystack $dex -Marker $dexMarkers[$key])
+    $present[$key] = $false
+    foreach ($marker in @($dexMarkers[$key])) {
+        if (Test-Marker -Haystack $dex -Marker $marker) {
+            $present[$key] = $true
+            break
+        }
+    }
     Write-Host ("dex      {0,-9} {1}" -f $key, $(if ($present[$key]) { "PRESENT" } else { "absent" }))
 }
 foreach ($key in $manifestMarkers.Keys) {

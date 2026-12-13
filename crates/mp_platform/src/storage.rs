@@ -182,6 +182,8 @@ pub enum StorageReply {
     /// The directory could not be listed. Distinct from [`Self::Corrupted`]:
     /// no single key failed to decrypt.
     ListFailed,
+    /// A storage backend error distinct from malformed commands and damaged data.
+    Failed { key: Option<String>, reason: String },
     /// The payload is not a storage reply.
     Invalid,
 }
@@ -195,7 +197,7 @@ impl StorageReply {
             | Self::Written { key }
             | Self::Deleted { key }
             | Self::Corrupted { key } => Some(key),
-            Self::BadPayload { key } => key.as_deref(),
+            Self::BadPayload { key } | Self::Failed { key, .. } => key.as_deref(),
             Self::Keys(_) | Self::Flushed | Self::ListFailed | Self::Invalid => None,
         }
     }
@@ -232,6 +234,17 @@ pub fn decode_reply(payload: &[u8]) -> StorageReply {
                 key: key.to_owned(),
             },
             ("list_failed", _) => StorageReply::ListFailed,
+            ("unsupported", _) => StorageReply::Failed {
+                key: key.map(str::to_owned),
+                reason: "unsupported".to_owned(),
+            },
+            ("io", _) => StorageReply::Failed {
+                key: key.map(str::to_owned),
+                reason: value
+                    .get("detail")
+                    .and_then(|detail| detail.as_str())
+                    .map_or_else(|| "io".to_owned(), |detail| format!("io: {detail}")),
+            },
             ("bad_payload", _) => StorageReply::BadPayload {
                 key: key.map(str::to_owned),
             },

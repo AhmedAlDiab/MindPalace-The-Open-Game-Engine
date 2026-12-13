@@ -74,11 +74,11 @@ pub fn render_headless_ui(
     let mut ids = [0u16; MAX_WIDGETS];
     let n = scroll_widgets(tree, &mut ids);
     for id in &ids[..n] {
-        let scissor = tree
-            .widgets()
-            .slot(*id)
-            .and_then(|slot| tree.rect(slot.node as usize))
-            .and_then(|rect| ScissorRect::from_rect(rect, viewport, canvas, renderer.size()));
+        let scissor = Some(
+            tree.scroll_clip(*id)
+                .and_then(|rect| ScissorRect::from_rect(rect, viewport, canvas, renderer.size()))
+                .unwrap_or_default(),
+        );
         batch.clear();
         emit_ui_pass(
             tree,

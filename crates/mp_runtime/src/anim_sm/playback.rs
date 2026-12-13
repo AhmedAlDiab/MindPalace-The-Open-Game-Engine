@@ -43,6 +43,7 @@ fn emit(
 impl AnimSmPool {
     pub(crate) fn step(&mut self, units: u64, books: &mut FlipbookPool) {
         self.event_len = 0;
+        self.reap_finished(books);
         if units == 0 {
             return;
         }

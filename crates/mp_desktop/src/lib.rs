@@ -258,6 +258,21 @@ struct PreviewGraphics {
     textures: BTreeMap<u32, Texture2D>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PreviewResumePlan {
+    Ready,
+    RebuildGraphics,
+    RecreateSurfaceAndGraphics,
+}
+
+fn preview_resume_plan(surface_available: bool, graphics_available: bool) -> PreviewResumePlan {
+    match (surface_available, graphics_available) {
+        (false, _) => PreviewResumePlan::RecreateSurfaceAndGraphics,
+        (true, false) => PreviewResumePlan::RebuildGraphics,
+        (true, true) => PreviewResumePlan::Ready,
+    }
+}
+
 impl PreviewGraphics {
     fn new(app: &GameApp, renderer: &RenderManager, shader: Option<&str>) -> Result<Self, String> {
         let format = renderer
@@ -308,9 +323,19 @@ fn canvas_position(
 impl ApplicationHandler<UserEvent> for PreviewApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(state) = self.state.as_mut() {
+            if state.renderer.device_lost() && !recover_preview_device(state, event_loop) {
+                return;
+            }
+            if let Err(error) = restore_preview_on_resume(state) {
+                log::error!("preview resume recovery failed: {error}");
+                event_loop.exit();
+                return;
+            }
             if let Some(audio) = state.app.audio_mut() {
                 let _ = audio.resume();
             }
+            state.last_frame = Instant::now();
+            state.window.request_redraw();
             return;
         }
 
@@ -751,7 +776,9 @@ impl PreviewApp {
             | FrameStatus::Skipped
             | FrameStatus::Reconfigured
             | FrameStatus::NoSurface => {}
-            FrameStatus::DeviceLost => recover_preview_device(state, event_loop),
+            FrameStatus::DeviceLost => {
+                recover_preview_device(state, event_loop);
+            }
             FrameStatus::Lost => {
                 let size = state.window.inner_size();
                 if let Err(error) =
@@ -771,7 +798,7 @@ impl PreviewApp {
     }
 }
 
-fn recover_preview_device(state: &mut PreviewState, event_loop: &ActiveEventLoop) {
+fn recover_preview_device(state: &mut PreviewState, event_loop: &ActiveEventLoop) -> bool {
     // Keep the last successfully loaded shader while dropping all GPU handles.
     let shader = state
         .graphics
@@ -789,12 +816,37 @@ fn recover_preview_device(state: &mut PreviewState, event_loop: &ActiveEventLoop
             state.graphics = Some(graphics);
             state.last_frame = Instant::now();
             state.window.request_redraw();
+            true
         }
         Err(error) => {
             log::error!("GPU device recreation failed: {error}");
             event_loop.exit();
+            false
         }
     }
+}
+
+fn restore_preview_on_resume(state: &mut PreviewState) -> Result<(), String> {
+    let plan = preview_resume_plan(state.renderer.has_surface(), state.graphics.is_some());
+    if plan == PreviewResumePlan::Ready {
+        return Ok(());
+    }
+
+    // Keep the last good shader when rebuilding a pipeline after suspend.
+    let shader = state
+        .graphics
+        .as_ref()
+        .map(|graphics| graphics.renderer2d.shader_source().to_owned());
+    if plan == PreviewResumePlan::RecreateSurfaceAndGraphics {
+        let size = state.window.inner_size();
+        state
+            .renderer
+            .init_surface(state.window.clone(), size.width, size.height)
+            .map_err(|error| format!("surface recreation failed: {error}"))?;
+    }
+    let graphics = PreviewGraphics::new(&state.app, &state.renderer, shader.as_deref())?;
+    state.graphics = Some(graphics);
+    Ok(())
 }
 
 /// Debug collision boxes: shape size scaled by the entity transform.
@@ -1008,4 +1060,22 @@ fn load_shader(path: &Path) -> Result<String, DesktopError> {
         path: path.to_owned(),
         source,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PreviewResumePlan, preview_resume_plan};
+
+    #[test]
+    fn surface_loss_on_resume_recreates_surface_and_graphics() {
+        assert_eq!(
+            preview_resume_plan(false, true),
+            PreviewResumePlan::RecreateSurfaceAndGraphics
+        );
+        assert_eq!(
+            preview_resume_plan(true, false),
+            PreviewResumePlan::RebuildGraphics
+        );
+        assert_eq!(preview_resume_plan(true, true), PreviewResumePlan::Ready);
+    }
 }

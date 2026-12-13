@@ -28,15 +28,23 @@ import org.json.JSONObject;
  */
 public final class PlayGamesAdapter implements GamesBridge {
     private final Activity activity;
+    private volatile boolean destroyed;
 
     public PlayGamesAdapter(Activity activity) {
         this.activity = activity;
     }
 
     @Override
+    public void destroy() {
+        destroyed = true;
+    }
+
+    @Override
     public void signIn() {
+        if (destroyed) return;
         PlayGames.getGamesSignInClient(activity).signIn()
                 .addOnCompleteListener(task -> {
+                    if (destroyed) return;
                     try {
                         boolean signedIn = task.isSuccessful()
                                 && task.getResult() != null
@@ -54,6 +62,7 @@ public final class PlayGamesAdapter implements GamesBridge {
                         // Rust decoders ignore the extra fields.
                         PlayGames.getPlayersClient(activity).getCurrentPlayer()
                                 .addOnCompleteListener(playerTask -> {
+                                    if (destroyed) return;
                                     try {
                                         Player player = playerTask.isSuccessful()
                                                 ? playerTask.getResult() : null;
@@ -74,30 +83,35 @@ public final class PlayGamesAdapter implements GamesBridge {
 
     @Override
     public void unlockAchievement(String id) {
+        if (destroyed) return;
         achievementsClient().unlockImmediate(id)
                 .addOnCompleteListener(task -> emitOp("unlockAchievement", id, task));
     }
 
     @Override
     public void incrementAchievement(String id, int steps) {
+        if (destroyed) return;
         achievementsClient().incrementImmediate(id, steps)
                 .addOnCompleteListener(task -> emitOp("incrementAchievement", id + ":" + steps, task));
     }
 
     @Override
     public void showAchievements() {
+        if (destroyed) return;
         achievementsClient().getAchievementsIntent()
                 .addOnCompleteListener(task -> launchIntent("showAchievements", null, task));
     }
 
     @Override
     public void submitScore(String leaderboardId, long score) {
+        if (destroyed) return;
         leaderboardsClient().submitScoreImmediate(leaderboardId, score)
                 .addOnCompleteListener(task -> emitOp("submitScore", leaderboardId + ":" + score, task));
     }
 
     @Override
     public void showLeaderboard(String leaderboardId) {
+        if (destroyed) return;
         Task<Intent> task = leaderboardId == null || leaderboardId.isEmpty()
                 ? leaderboardsClient().getAllLeaderboardsIntent()
                 : leaderboardsClient().getLeaderboardIntent(leaderboardId);
@@ -106,6 +120,7 @@ public final class PlayGamesAdapter implements GamesBridge {
 
     @Override
     public void submitEvent(String eventId, long amount) {
+        if (destroyed) return;
         // EventsClient.increment is fire-and-forget in v2; report it as
         // dispatched so the engine still sees the GPGS_OP_RESULT round trip.
         int increment = (int) Math.max(0L, Math.min(amount, Integer.MAX_VALUE));
@@ -124,8 +139,10 @@ public final class PlayGamesAdapter implements GamesBridge {
 
     @Override
     public void snapshotOpen(String name, boolean create) {
+        if (destroyed) return;
         PlayGames.getSnapshotsClient(activity).open(name, create, SnapshotsClient.RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED)
                 .addOnCompleteListener(task -> {
+                    if (destroyed) return;
                     JSONObject json = snapshotJson("snapshot_open", name, task);
                     if (json == null) {
                         return;
@@ -153,8 +170,10 @@ public final class PlayGamesAdapter implements GamesBridge {
 
     @Override
     public void snapshotRead(String name) {
+        if (destroyed) return;
         PlayGames.getSnapshotsClient(activity).open(name, false, SnapshotsClient.RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED)
                 .addOnCompleteListener(task -> {
+                    if (destroyed) return;
                     JSONObject json = snapshotJson("snapshot_read", name, task);
                     if (json == null) {
                         return;
@@ -181,8 +200,10 @@ public final class PlayGamesAdapter implements GamesBridge {
 
     @Override
     public void snapshotCommit(String name, byte[] value, String policy) {
+        if (destroyed) return;
         PlayGames.getSnapshotsClient(activity).open(name, true, resolutionPolicy(policy))
                 .addOnCompleteListener(task -> {
+                    if (destroyed) return;
                     JSONObject json = snapshotJson("snapshot_commit", name, task);
                     if (json == null) {
                         return;
@@ -201,7 +222,9 @@ public final class PlayGamesAdapter implements GamesBridge {
                                 .build();
                         PlayGames.getSnapshotsClient(activity)
                                 .commitAndClose(snapshot, metadata)
-                                .addOnCompleteListener(commit -> emitOp("snapshot_commit", name, commit));
+                                .addOnCompleteListener(commit -> {
+                                    if (!destroyed) emitOp("snapshot_commit", name, commit);
+                                });
                     } catch (Exception error) {
                         try {
                             json.put("ok", false).put("error", String.valueOf(error.getMessage()));
@@ -245,8 +268,8 @@ public final class PlayGamesAdapter implements GamesBridge {
         return SnapshotsClient.RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED;
     }
 
-    private static void emitSnapshot(JSONObject json) {
-        if (json != null) {
+    private void emitSnapshot(JSONObject json) {
+        if (!destroyed && json != null) {
             EngineShim.emitEvent(EventIds.GPGS_OP_RESULT, json.toString());
         }
     }
@@ -273,6 +296,7 @@ public final class PlayGamesAdapter implements GamesBridge {
     }
 
     private void launchIntent(String op, String target, Task<Intent> task) {
+        if (destroyed) return;
         if (!task.isSuccessful()) {
             emitOp(op, target, task);
             return;
@@ -291,12 +315,13 @@ public final class PlayGamesAdapter implements GamesBridge {
         emitOpResult(op, target, true, null);
     }
 
-    private static void emitOp(String op, String target, Task<?> task) {
+    private void emitOp(String op, String target, Task<?> task) {
         emitOpResult(op, target, task.isSuccessful(), task.getException() == null
                 ? null : String.valueOf(task.getException().getMessage()));
     }
 
-    private static void emitOpResult(String op, String target, boolean ok, String error) {
+    private void emitOpResult(String op, String target, boolean ok, String error) {
+        if (destroyed) return;
         try {
             JSONObject json = new JSONObject()
                     .put("op", op)

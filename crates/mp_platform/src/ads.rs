@@ -16,6 +16,15 @@ pub enum AdKind {
     Unknown,
 }
 
+impl AdKind {
+    /// Number of supported formats plus the `Unknown` bucket.
+    pub const COUNT: usize = 7;
+
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AdEventKind {
