@@ -48,6 +48,10 @@ import org.json.JSONObject;
  * <p>The ad unit id is the placement string sent from Rust.
  */
 public final class AdMobAdapter implements AdBridge {
+    @Override public boolean failLoad(String kind) {
+        return lifecycle.cancelLoad(kind, "sdk_exception");
+    }
+
     private final AdLifecycle lifecycle = new AdLifecycle();
     private String interstitialPlacement;
     private String rewardedPlacement;
@@ -197,7 +201,7 @@ public final class AdMobAdapter implements AdBridge {
 
     private void loadBannerNow(String placement) {
         ensureInitialized();
-        destroyBannerInternal();
+        destroyBannerInternal(false);
         bannerPlacement = placement;
         bannerContainer = new FrameLayout(activity);
         bannerContainer.setLayoutParams(new FrameLayout.LayoutParams(
@@ -286,14 +290,14 @@ public final class AdMobAdapter implements AdBridge {
     @Override
     public void destroyBanner() {
         lifecycle.cancelLoad("banner", "destroyed");
-        String placement = bannerPlacement;
-        destroyBannerInternal();
-        if (placement != null) {
-            emitBanner("destroyed", placement, 0, null);
-        }
+        destroyBannerInternal(true);
     }
 
-    private void destroyBannerInternal() {
+    private void destroyBannerInternal(boolean explicit) {
+        String placement = bannerPlacement;
+        if (!destroyed && placement != null && (explicit || bannerVisible())) {
+            emitBanner("destroyed", placement, 0, null);
+        }
         if (bannerView != null) {
             bannerView.destroy();
             bannerView = null;
@@ -690,7 +694,7 @@ public final class AdMobAdapter implements AdBridge {
             interstitial = null;
             rewarded = null;
             releaseNative();
-            destroyBannerInternal();
+            destroyBannerInternal(false);
         });
     }
 

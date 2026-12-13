@@ -57,7 +57,7 @@ impl Texture2D {
             wgpu::TextureFormat::Rgba8Unorm
         };
 
-        let texture = mp_render::create_texture(
+        let texture = mp_render::create_texture_checked(
             device,
             &wgpu::TextureDescriptor {
                 label: Some(label),

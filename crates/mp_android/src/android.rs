@@ -331,7 +331,7 @@ where
             };
 
             match status {
-                FrameStatus::Presented => stalled_frames = 0,
+                FrameStatus::Presented | FrameStatus::FormatChanged(_) => stalled_frames = 0,
                 FrameStatus::Skipped | FrameStatus::Reconfigured | FrameStatus::NoDevice => {
                     stalled_frames = stalled_frames.saturating_add(1);
                     if stalled_frames == 120 || stalled_frames.is_multiple_of(600) {

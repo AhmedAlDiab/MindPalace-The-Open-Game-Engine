@@ -24,6 +24,9 @@ pub struct ValidationError {
     pub hint: String,
 }
 
+/// Maximum number of diagnostics in the errors list, including the truncation marker.
+pub const MAX_ERRORS: usize = 256;
+
 /// Aggregated result of validating a file.
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 pub struct ValidationReport {
@@ -36,6 +39,10 @@ impl ValidationReport {
         self.errors.is_empty()
     }
 
+    pub fn truncated(&self) -> bool {
+        self.errors.len() >= MAX_ERRORS && self.errors[MAX_ERRORS - 1].code == "TOO_MANY_ERRORS"
+    }
+
     pub fn error(
         &mut self,
         file: &str,
@@ -43,6 +50,19 @@ impl ValidationReport {
         code: &str,
         message: impl Into<String>,
     ) {
+        if self.errors.len() >= MAX_ERRORS {
+            if !self.truncated() {
+                self.errors.truncate(MAX_ERRORS - 1);
+                self.errors.push(ValidationError {
+                    file: file.to_owned(),
+                    path: "$".into(),
+                    code: "TOO_MANY_ERRORS".into(),
+                    message: format!("Showing the first {} errors", MAX_ERRORS - 1),
+                    hint: String::new(),
+                });
+            }
+            return;
+        }
         self.errors.push(ValidationError {
             file: file.to_owned(),
             path: path.into(),
@@ -803,5 +823,29 @@ fn validate_rejects_invalid_flipbook_fps_and_tween_values() {
             .filter(|e| e.code == "INVALID_FPS" || e.code == "INVALID_TWEEN")
             .count(),
         4
+    );
+}
+
+#[test]
+fn validation_report_overflow_replaces_only_last_error() {
+    let mut report = ValidationReport::default();
+    for index in 0..MAX_ERRORS {
+        report.error("f", index.to_string(), "BAD", "invalid");
+    }
+    assert!(!report.truncated());
+    assert_eq!(report.errors[MAX_ERRORS - 1].path, "255");
+    for _ in 0..1000 {
+        report.error("f", "overflow", "BAD", "invalid");
+    }
+    assert!(report.truncated());
+    assert_eq!(report.errors.len(), 256);
+    assert_eq!(report.errors[254].path, "254");
+    assert_eq!(
+        report
+            .errors
+            .iter()
+            .filter(|e| e.code == "TOO_MANY_ERRORS")
+            .count(),
+        1
     );
 }

@@ -66,11 +66,11 @@ pub enum AudioCommand {
     SetBusGain { bus: AudioBus, gain: f32 },
     /// Ramped bus mute/unmute.
     SetBusMuted { bus: AudioBus, muted: bool },
-    /// Drops every frame still queued in the music ring.
+    /// Drops only the stopped track?s remaining frames.
     ///
     /// Sent when a stream stops or restarts, so the next track never starts
     /// with the previous track's tail.
-    StopStream { generation: u64 },
+    StopStream { discard_through: u64 },
     /// Starts a clip once the device has rendered `at_frame` frames.
     ///
     /// Scheduling resolution is one callback buffer: the play starts at the
@@ -208,9 +208,9 @@ impl MixState {
                 }
                 AudioCommand::StopClip { clip } => self.mixer.stop_clip(clip),
                 AudioCommand::StopAll => self.mixer.stop_all(),
-                AudioCommand::StopStream { generation } => {
+                AudioCommand::StopStream { discard_through } => {
                     if let Some(sink) = self.sink.as_mut() {
-                        sink.clear_generation(generation);
+                        sink.discard(discard_through);
                     }
                 }
                 AudioCommand::SetMasterGain { gain } => self.mixer.set_master_gain(gain),

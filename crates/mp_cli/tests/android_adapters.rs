@@ -150,10 +150,8 @@ fn billing_empty_pricing_phase_list_does_not_throw() {
     );
 }
 #[test]
-fn levelplay_hide_native_reports_unsupported() {
-    assert!(
-        adapter("levelplay", "LevelPlay").contains("hideNative() { if (!destroyed) unsupported")
-    );
+fn levelplay_hide_native_is_silent_noop() {
+    assert!(adapter("levelplay", "LevelPlay").contains("hideNative() { }"));
 }
 #[test]
 fn levelplay_banner_hide_show_toggles_auto_refresh() {
@@ -196,4 +194,72 @@ fn android_audio_waits_for_focus_before_starting() {
 fn late_storage_completion_cannot_enter_replacement_session() {
     assert!(shim().contains("synchronized void onDestroy()"));
     assert!(shim().contains("if (!destroyed) nativeOnEvent(EventIds.STORAGE_EVENT, bytes)"));
+}
+
+#[test]
+fn subscription_purchase_uses_queried_offer_token() {
+    let s = adapter("billing", "Billing");
+    assert!(s.contains("launchPurchase(productType(productType), productId)"));
+    assert!(s.contains("token = offer.getOfferToken()"));
+    assert!(s.contains("params.setOfferToken(offer.token)"));
+    assert!(s.contains("price = offer.getPricingPhases()"));
+    assert!(s.contains(r#"productCache.get(productType + ":" + productId)"#));
+}
+#[test]
+fn subscription_without_offer_rejects_before_launch() {
+    let s = adapter("billing", "Billing");
+    let flow = s.split("private void launchPurchase").nth(1).unwrap();
+    assert!(
+        flow.find("SUBS.equals(productType)").unwrap()
+            < flow.find("subscription_offer_missing").unwrap()
+    );
+    assert!(
+        flow.find("subscription_offer_missing").unwrap()
+            < flow.find("client.launchBillingFlow").unwrap()
+    );
+    assert_eq!(flow.matches("setOfferToken(").count(), 1);
+}
+
+#[test]
+fn manual_snapshot_commit_rejected_before_open() {
+    let s = snapshots();
+    let body = s.split("void snapshotCommit(").nth(1).unwrap();
+    assert!(
+        body.find("manual_conflict_resolution_unsupported").unwrap()
+            < body.find("snapshot(\"snapshot_commit").unwrap()
+    );
+    assert!(!s.contains("RESOLUTION_POLICY_MANUAL"));
+    assert!(s.contains("RESOLUTION_POLICY_LONGEST_PLAYTIME"));
+    assert!(s.contains("RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED"));
+}
+
+#[test]
+fn visible_banner_replacement_releases_height_once() {
+    for s in [rewards(), adapter("levelplay", "LevelPlay")] {
+        assert!(s.contains("destroyBannerInternal(false);\n        bannerPlacement = placement;"));
+        assert!(s.contains("!destroyed && placement != null && (explicit || bannerVisible())"));
+        assert_eq!(
+            s.matches(r#"emitBanner("destroyed", placement, 0, null)"#)
+                .count(),
+            1
+        );
+        assert_eq!(s.matches("destroyBannerInternal(true);").count(), 1);
+    }
+}
+
+#[test]
+fn post_ad_load_exception_releases_pending_kind() {
+    let s = shim();
+    let calls: Vec<_> = s
+        .lines()
+        .filter(|line| line.contains("-> postAd("))
+        .collect();
+    assert_eq!(calls.len(), 15);
+    for line in calls {
+        assert_eq!(line.contains(", true, ()"), line.contains("AD_LOAD_"));
+    }
+    assert!(s.contains("if (loading && bridge.failLoad(kind)) return;"));
+    for provider in [rewards(), adapter("levelplay", "LevelPlay")] {
+        assert!(provider.contains(r#"return lifecycle.cancelLoad(kind, "sdk_exception");"#));
+    }
 }

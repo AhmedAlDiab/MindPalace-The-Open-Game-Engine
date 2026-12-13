@@ -7,9 +7,9 @@ use rtrb::RingBuffer;
 
 const TONE: &[u8] = include_bytes!("../tests/fixtures/tone.ogg");
 
-fn pair(capacity: usize) -> (Producer<StereoFrame>, StreamSink) {
+fn pair(capacity: usize) -> (StreamFeed, StreamSink) {
     let (producer, consumer) = RingBuffer::new(capacity);
-    (producer, StreamSink::new(consumer, 1.0))
+    (producer.into(), StreamSink::new(consumer, 1.0))
 }
 
 #[test]
@@ -86,4 +86,45 @@ fn pull_fills_trailing_frames_with_silence() {
     assert_eq!(out[1], StereoFrame::SILENCE);
     assert_eq!(out[2], StereoFrame::SILENCE);
     assert_eq!(sink.underruns(), 2);
+}
+
+#[test]
+fn partially_consumed_stream_stop_preserves_new_frames() {
+    let (mut feed, mut sink) = pair(4);
+    for _ in 0..3 {
+        feed.push(StereoFrame::new(0.1, 0.)).unwrap();
+    }
+    sink.next_frame();
+    let first = feed.published;
+    feed.push(StereoFrame::new(0.2, 0.)).unwrap();
+    let second = feed.published;
+    feed.push(StereoFrame::new(0.3, 0.)).unwrap();
+    assert!(feed.push(StereoFrame::SILENCE).is_err());
+    assert_eq!(feed.published, 5);
+    sink.discard_through.store(second, Ordering::Release);
+    sink.discard(first);
+    assert_eq!(sink.next_frame().left, 0.3);
+    sink.discard(second);
+    assert_eq!(sink.underruns(), 0);
+}
+#[test]
+fn same_tick_track_switch_discards_only_old_tail() {
+    use crate::{AudioError, AudioHandle, ClipBank};
+    for full in [false, true] {
+        let mut h = AudioHandle::null(ClipBank::new().into_shared());
+        let mut old = h.take_stream_feed().unwrap();
+        old.push(StereoFrame::new(-0.5, -0.5)).unwrap();
+        if full {
+            for _ in 0..crate::COMMAND_CAPACITY {
+                h.stop_all().unwrap();
+            }
+        }
+        let result = h.return_stream_feed(old);
+        assert_eq!(matches!(result, Err(AudioError::CommandQueueFull)), full);
+        let mut next = h.take_stream_feed().unwrap();
+        next.push(StereoFrame::new(0.5, 0.5)).unwrap();
+        let mut out = [0.; 2];
+        assert!(h.render_null(&mut out));
+        assert!(out[0] > 0. && out[1] > 0.);
+    }
 }

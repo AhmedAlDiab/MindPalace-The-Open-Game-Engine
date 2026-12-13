@@ -71,7 +71,14 @@ pub(crate) fn run(
     let ok = project.status == "current"
         && (engine.status == "current" || engine.status == "unavailable");
 
-    let report = json!({
+    let code = if ok {
+        0
+    } else if project.status == "missing" {
+        crate::EXIT_ASSET
+    } else {
+        crate::EXIT_TOOLCHAIN
+    };
+    let mut report = json!({
         "ok": ok,
         "command": "doctor",
         "mode": "api-diff",
@@ -88,6 +95,17 @@ pub(crate) fn run(
         } else { None },
     });
 
+    if !ok {
+        crate::failure_fields(
+            &mut report,
+            code,
+            if code == crate::EXIT_ASSET {
+                "project skill pack missing"
+            } else {
+                "API compatibility check failed"
+            },
+        );
+    }
     if json_output {
         crate::print_json_with(&report, verbose);
     } else {
@@ -104,13 +122,7 @@ pub(crate) fn run(
         }
         println!("status      {}", if ok { "ok" } else { "FAILED" });
     }
-    Ok(if ok {
-        0
-    } else if project.status == "missing" {
-        crate::EXIT_ASSET
-    } else {
-        crate::EXIT_TOOLCHAIN
-    })
+    Ok(code)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

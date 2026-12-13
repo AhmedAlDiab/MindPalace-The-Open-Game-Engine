@@ -42,7 +42,7 @@ public final class BillingAdapter implements BillingBridge {
 
     private final Activity activity;
     private final BillingClient client;
-    private final Map<String, ProductDetails> productCache = new HashMap<>();
+    private final Map<String, ProductOffer> productCache = new HashMap<>();
     /** Non-purchase commands replayed when the service reconnects. */
     private final ArrayDeque<Runnable> pending = new ArrayDeque<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -205,9 +205,36 @@ public final class BillingAdapter implements BillingBridge {
         onMain(() -> whenReady(() -> queryProductsNow(productType, productIds)));
     }
 
+    private static final class ProductOffer {
+        final ProductDetails details;
+        final String token;
+        final String price;
+
+        ProductOffer(ProductDetails details) {
+            this.details = details;
+            if (BillingClient.ProductType.SUBS.equals(details.getProductType())) {
+                List<ProductDetails.SubscriptionOfferDetails> offers = details.getSubscriptionOfferDetails();
+                if (offers != null) for (ProductDetails.SubscriptionOfferDetails offer : offers) {
+                    if (offer.getOfferToken() == null || offer.getOfferToken().isEmpty()
+                            || offer.getPricingPhases() == null
+                            || offer.getPricingPhases().getPricingPhaseList().isEmpty()) continue;
+                    token = offer.getOfferToken();
+                    price = offer.getPricingPhases().getPricingPhaseList().get(0).getFormattedPrice();
+                    return;
+                }
+                price = "";
+            } else {
+                price = details.getOneTimePurchaseOfferDetails() == null ? ""
+                        : details.getOneTimePurchaseOfferDetails().getFormattedPrice();
+            }
+            token = null;
+        }
+    }
+
     private void queryProductsNow(String productType, String[] productIds) {
         List<QueryProductDetailsParams.Product> products = new ArrayList<>();
         for (String id : productIds) {
+            productCache.remove(productType(productType) + ":" + id);
             products.add(QueryProductDetailsParams.Product.newBuilder()
                     .setProductId(id)
                     .setProductType(productType(productType))
@@ -225,20 +252,13 @@ public final class BillingAdapter implements BillingBridge {
                 List<ProductDetails> details = resultList != null ? resultList.getProductDetailsList() : null;
                 if (details != null) {
                     for (ProductDetails detail : details) {
-                        productCache.put(detail.getProductId(), detail);
+                        ProductOffer offer = new ProductOffer(detail);
+                        productCache.put(detail.getProductType() + ":" + detail.getProductId(), offer);
                         array.put(new JSONObject()
                                 .put("productId", detail.getProductId())
                                 .put("type", detail.getProductType())
                                 .put("title", detail.getTitle())
-                                .put("price", detail.getOneTimePurchaseOfferDetails() != null
-                                        ? detail.getOneTimePurchaseOfferDetails().getFormattedPrice()
-                                        : detail.getSubscriptionOfferDetails() != null
-                                                && !detail.getSubscriptionOfferDetails().isEmpty()
-                                                && detail.getSubscriptionOfferDetails().get(0).getPricingPhases() != null
-                                                && !detail.getSubscriptionOfferDetails().get(0).getPricingPhases().getPricingPhaseList().isEmpty()
-                                                ? detail.getSubscriptionOfferDetails().get(0).getPricingPhases()
-                                                        .getPricingPhaseList().get(0).getFormattedPrice()
-                                                : ""));
+                                .put("price", offer.price));
                     }
                 }
                 json.put("products", array);
@@ -252,26 +272,34 @@ public final class BillingAdapter implements BillingBridge {
     @Override
     public void purchase(String productType, String productId) {
         // The billing flow is an Activity UI action; `onMain` guarantees that.
-        onMain(() -> launchPurchase(productId));
+        onMain(() -> launchPurchase(productType(productType), productId));
     }
 
-    private void launchPurchase(String productId) {
+    private void launchPurchase(String productType, String productId) {
         if (!connected || !client.isReady()) {
             emitResult("purchase_error", BillingClient.BillingResponseCode.SERVICE_DISCONNECTED,
                     "billing_disconnected_retry");
             connect();
             return;
         }
-        ProductDetails details = productCache.get(productId);
-        if (details == null) {
+        ProductOffer offer = productCache.get(productType + ":" + productId);
+        if (offer == null) {
             emitResult("purchase_error", BillingClient.BillingResponseCode.DEVELOPER_ERROR,
                     productId + " not queried");
             return;
         }
         List<BillingFlowParams.ProductDetailsParams> paramsList = new ArrayList<>();
-        paramsList.add(BillingFlowParams.ProductDetailsParams.newBuilder()
-                .setProductDetails(details)
-                .build());
+        BillingFlowParams.ProductDetailsParams.Builder params = BillingFlowParams.ProductDetailsParams
+                .newBuilder().setProductDetails(offer.details);
+        if (BillingClient.ProductType.SUBS.equals(productType)) {
+            if (offer.token == null) {
+                emitResult("purchase_error", BillingClient.BillingResponseCode.DEVELOPER_ERROR,
+                        "subscription_offer_missing");
+                return;
+            }
+            params.setOfferToken(offer.token);
+        }
+        paramsList.add(params.build());
         BillingFlowParams flowParams = BillingFlowParams.newBuilder()
                 .setProductDetailsParamsList(paramsList)
                 .build();

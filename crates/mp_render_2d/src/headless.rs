@@ -33,7 +33,7 @@ impl HeadlessRenderer {
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let gpu = GpuContext::request(&instance, None)?;
 
-        let texture = mp_render::create_texture(
+        let texture = mp_render::create_texture_checked(
             &gpu.device,
             &wgpu::TextureDescriptor {
                 label: Some("mp-headless-target"),

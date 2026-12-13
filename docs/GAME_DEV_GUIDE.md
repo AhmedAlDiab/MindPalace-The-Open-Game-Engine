@@ -20,7 +20,10 @@ target to `p` and clears velocity to zero.
 
 `camera_rig_mut().fit_bounds(min,max,padding,viewport)` smoothly frames a world
 box using the rig's smoothing; `snap_to_bounds` applies it immediately.
-Padding uses world units. `set_zoom_limits(min,max)` constrains framing.
+Padding uses world units. `set_zoom_limits(min,max)` constrains both manual
+zoom and framing. Limits must be finite and ordered within the inclusive
+range `0.01` to `MAX_REASONABLE_ZOOM` (`1024.0`). Invalid limits leave the
+previous settings intact.
 Invalid or infeasible requests return false atomically. Explicit follow,
 position or zoom setters cancel framing; shake affects presentation only.
 
@@ -219,6 +222,14 @@ these units using the fitted canvas viewport; keep the same recorded insets when
 reproducing UI input routing.
 
 ### Host services, scenes and rendering
+
+A successful `reload_scene` clears pending touches, gestures, UI events and
+back requests. A rejected reload preserves them. Scroll inertia integrates
+travel and velocity using elapsed time.
+
+Handle the result of `app.stop_music()`. A full command queue returns
+`MusicError::Control(AudioError::CommandQueueFull)`. The audio callback still
+discards the old track's queued frames, so a replacement can start immediately.
 
 `PlayerHost::new_with_plugin(&android_app, Arc::new(MyGame))` registers custom
 components before scene load and installs `GamePlugin::audio_bank()` once.

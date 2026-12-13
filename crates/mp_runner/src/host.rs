@@ -595,11 +595,37 @@ fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
                 .filter(|name| !name.is_empty()),
         ),
     })
-    .map_err(|error| match error {
+    .map_err(preview_error)
+}
+
+fn preview_error(error: mp_desktop::DesktopError) -> RunnerError {
+    match error {
+        mp_desktop::DesktopError::Scene(_) => RunnerError::validation(error.to_string()),
         mp_desktop::DesktopError::Shader { .. } => RunnerError::asset(error.to_string()),
         mp_desktop::DesktopError::Record(_) => RunnerError::asset(error.to_string()),
         _ => RunnerError::toolchain(error.to_string()),
-    })
+    }
+}
+
+#[test]
+fn preview_errors_distinguish_scene_assets_and_gpu() {
+    use mp_desktop::DesktopError;
+    assert_eq!(
+        preview_error(DesktopError::Scene("invalid scene".into())).code,
+        1
+    );
+    assert_eq!(
+        preview_error(DesktopError::Shader {
+            path: "shader.wgsl".into(),
+            source: std::io::ErrorKind::NotFound.into()
+        })
+        .code,
+        2
+    );
+    assert_eq!(
+        preview_error(DesktopError::Startup("shader rejected".into())).code,
+        4
+    );
 }
 
 fn create_output_parent(path: &Path) -> Result<(), RunnerError> {

@@ -127,3 +127,15 @@ fn auth_and_gpgs_op_replies_decode() {
     assert!(conflict.conflict);
     assert!(!conflict.ok);
 }
+
+#[test]
+fn manual_snapshot_error_preserves_operation_and_name() {
+    let reply = decode_gpgs_op_reply(br#"{"op":"snapshot_commit","name":"save1","ok":false,"error":"manual_conflict_resolution_unsupported"}"#);
+    assert_eq!(reply.op, "snapshot_commit");
+    assert_eq!(reply.name.as_deref(), Some("save1"));
+    assert!(!reply.ok && !reply.conflict);
+    assert_eq!(
+        reply.error.as_deref(),
+        Some("manual_conflict_resolution_unsupported")
+    );
+}

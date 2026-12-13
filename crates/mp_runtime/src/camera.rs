@@ -3,6 +3,7 @@ use mp_core::{DeterministicRng, StableId};
 use mp_render_2d::CameraView;
 use mp_schema::Camera2D;
 mod framing;
+pub use framing::MAX_REASONABLE_ZOOM;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraBounds {
@@ -57,8 +58,8 @@ impl CameraRig {
         let mut rig = Self {
             position: [camera.x, camera.y],
             zoom: 1.,
-            min_zoom: 0.01_f32.next_up(),
-            max_zoom: f32::MAX,
+            min_zoom: 0.01,
+            max_zoom: MAX_REASONABLE_ZOOM,
             framing: None,
             follow: None,
             smoothing: 1.,

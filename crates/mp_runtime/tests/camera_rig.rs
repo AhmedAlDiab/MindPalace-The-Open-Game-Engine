@@ -17,9 +17,9 @@ fn follow_deadzone_missing_target_and_zoom_sanitization() {
     app.step();
     assert_eq!((app.camera_view().x, app.camera_view().y), (80., 160.));
     app.camera_rig_mut().set_zoom(-3.);
-    assert_eq!(app.camera_view().zoom, 0.01_f32.next_up());
+    assert_eq!(app.camera_view().zoom, 0.01);
     app.camera_rig_mut().set_zoom(f32::NAN);
-    assert_eq!(app.camera_view().zoom, 0.01_f32.next_up());
+    assert_eq!(app.camera_view().zoom, 0.01);
 }
 
 #[test]

@@ -89,16 +89,15 @@ impl AndroidStarSweeper {
         let Some(format) = renderer.surface_format() else {
             return false;
         };
-        if self
-            .renderer
-            .as_ref()
-            .is_some_and(|current| current.format() == format)
-        {
-            return true;
-        }
         let Some(gpu) = renderer.gpu() else {
             return false;
         };
+        if let Some(current) = self.renderer.as_mut() {
+            return current
+                .rebuild_for_format(&gpu.device, format)
+                .inspect_err(|e| log::error!("format rebuild failed: {e}"))
+                .is_ok();
+        }
         let mut next = match Renderer2D::new(&gpu.device, &gpu.queue, format) {
             Ok(renderer) => renderer,
             Err(error) => {

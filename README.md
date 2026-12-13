@@ -30,15 +30,15 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 
 | Area | Metric | Verified value |
 |---|---|---|
-| Workspace quality | `cargo test --workspace --locked` (M11.5.7 host, verified 2026-12-14) | **868 passed, 0 failed on each of Rust 1.96.0 and 1.100.1** |
-| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | M11.5.7 passed on Rust `1.96.0` and `1.100.1` |
+| Workspace quality | `cargo test --workspace --locked` (M11.5.8 host, verified 2026-12-14) | **891 passed, 0 failed on each of Rust 1.96.0 and 1.100.1** |
+| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | M11.5.8 passed on Rust `1.96.0` and `1.100.1` |
 | Workspace quality | zero-allocation suites | **9/9 ok, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_collision`, `mp_runtime/zero_allocation_ui`, `mp_runtime/zero_allocation_motion`, `m2_arcade`) |
-| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` base release APK (M11.5.7, verified 2026-12-14) | **4,572,794 B (4.36 MiB)** — size gate, `4/4` ELF `LOAD` at `0x4000`, `zipalign -c -P 16 4`, and no-SDK gates PASS |
-| `m2_arcade` | release AAB (2026-12-14) | **8,999,783 B** |
+| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` base release APK (M11.5.8, verified 2026-12-14) | **4,572,114 B (4.36 MiB)** — size gate, `4/4` ELF `LOAD` at `0x4000`, `zipalign -c -P 16 4`, and no-SDK gates PASS |
+| `m2_arcade` | release AAB (2026-12-14) | **9,002,169 B** |
 | `m2_arcade` | determinism `state_hash` | **`ed1947465865795a`** (600 ticks, seed 42, `test-input.json`, 174 entities) |
 | `m2_arcade` | snapshot `state_hash`, 600 ticks / seed 42 | **`f55156021c8928ca`** |
 | fresh `2d-arcade` | simulation `state_hash`, 600 ticks / seed 42 | **`04f1d8d81584f121`** |
-| `m4_hybrid_3d` (3D + 2D HUD) | `arm64-v8a` release APK (M11.5.7) | **4,025,570 B (3.84 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
+| `m4_hybrid_3d` (3D + 2D HUD) | `arm64-v8a` release APK (M11.5.8) | **4,026,554 B (3.84 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
 | fresh `mp new --template rust` | `arm64-v8a` release APK | **4,325,190 B (4.13 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
 | `m4_hybrid_3d` | lock/unlock stress | **50/50 cycles PASS**, constant PID, crash-free surface recreation |
 | `mp bench --quads 2000 --frames 600` (release) | batch build avg / max | **0.2918 ms / 0.5343 ms** |

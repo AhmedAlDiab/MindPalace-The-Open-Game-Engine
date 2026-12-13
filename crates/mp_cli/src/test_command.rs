@@ -66,7 +66,7 @@ pub(crate) fn run(
             .map(|result| (if result.toolchain { 4 } else { 1 }, result, "clippy"))
     };
     let ok = failed.is_none();
-    let report = json!({
+    let mut report = json!({
         "ok": ok,
         "command": "test",
         "path": scope.root.display().to_string(),
@@ -76,6 +76,9 @@ pub(crate) fn run(
         "clippy": clippy_result.as_ref().map(counts_json),
         "diagnostics": failed.map(|(_, stage, name)| diagnostics_json(name, stage, verbose)),
     });
+    if let Some((code, _, name)) = failed {
+        crate::failure_fields(&mut report, code, &format!("cargo {name} failed"));
+    }
     if json_output {
         crate::print_json_with(&report, verbose);
     } else {

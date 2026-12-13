@@ -44,9 +44,11 @@ final class AdLifecycle {
         loads.clear();
     }
 
-    void cancelLoad(String kind, String reason) {
+    boolean cancelLoad(String kind, String reason) {
         String placement = loads.remove(kind);
-        if (placement != null) send("load_error", kind, placement, reason, 0);
+        if (placement == null) return false;
+        send("load_error", kind, placement, reason, 0);
+        return true;
     }
 
     void finishShow(String reason) {

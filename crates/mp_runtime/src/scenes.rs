@@ -227,6 +227,9 @@ impl GameApp {
 
     fn scene_changed(&mut self) {
         self.scene_manager.scene_revision = self.scene_manager.scene_revision.wrapping_add(1);
+        self.clear_scene_input();
+    }
+    pub(super) fn clear_scene_input(&mut self) {
         self.pending_touches.clear();
         self.tick_touches.clear();
         self.buffered_touches.clear();

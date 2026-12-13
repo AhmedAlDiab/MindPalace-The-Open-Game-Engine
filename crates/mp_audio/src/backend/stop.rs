@@ -6,7 +6,7 @@ pub(super) fn wait(
     mut state: i32,
     mut elapsed: impl FnMut() -> i64,
     mut change: impl FnMut(i32, i64) -> Option<i32>,
-) {
+) -> bool {
     while state != STOPPED {
         let left = 200_000_000 - elapsed();
         if left <= 0 {
@@ -17,6 +17,7 @@ pub(super) fn wait(
         };
         state = next;
     }
+    state == STOPPED
 }
 #[test]
 fn aaudio_stop_constants_match_ndk() {
@@ -41,8 +42,8 @@ fn stop_wait_handles_repeated_stopping_with_one_deadline() {
 }
 #[test]
 fn stop_wait_exits_on_timeout_error_and_stopped() {
-    wait(STOPPED, || 0, |_, _| panic!());
-    wait(9, || 200_000_000, |_, _| panic!());
+    assert!(wait(STOPPED, || 0, |_, _| panic!()));
+    assert!(!wait(9, || 200_000_000, |_, _| panic!()));
     let mut n = 0;
     wait(
         9,

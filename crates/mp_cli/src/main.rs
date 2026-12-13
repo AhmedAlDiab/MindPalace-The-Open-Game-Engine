@@ -1713,11 +1713,31 @@ fn cmd_preview_with(
         overlays: mp_desktop::OverlayFlags::from_names(overlays.iter().map(String::as_str)),
     })
     .map_err(|error| match error {
+        mp_desktop::DesktopError::Scene(_) => CliError::validation(error.to_string()),
         mp_desktop::DesktopError::Shader { .. } => CliError::asset(error.to_string()),
         mp_desktop::DesktopError::Record(_) => CliError::asset(error.to_string()),
         _ => CliError::toolchain(error.to_string()),
     })?;
     Ok(0)
+}
+
+fn failure_fields(report: &mut Value, code: u8, message: &str) {
+    report["exit_code"] = json!(code);
+    report["error"] = json!(message);
+}
+
+#[test]
+fn bench_gate_failure_has_complete_json_envelope() {
+    let mut report = json!({"ok":false,"frames":20});
+    bench_status(&mut report, false);
+    assert_eq!(report["exit_code"], 4);
+    assert_eq!(report["error"], "benchmark timing gate failed");
+    assert_eq!(report["frames"], 20);
+}
+fn bench_status(report: &mut Value, pass: bool) {
+    if !pass {
+        failure_fields(report, EXIT_TOOLCHAIN, "benchmark timing gate failed");
+    }
 }
 
 fn cmd_bench(quads: usize, frames: u64, json_output: bool, verbose: bool) -> Result<u8, CliError> {
@@ -1792,6 +1812,7 @@ fn cmd_bench(quads: usize, frames: u64, json_output: bool, verbose: bool) -> Res
             "p95_frame_ms": p95_frame_ms,
             "gates": { "batch_build_ms": 1.0, "p95_frame_ms": 16.6 },
         });
+        bench_status(&mut report, pass);
         if let Some(note) = note {
             report["note"] = json!(note);
         }

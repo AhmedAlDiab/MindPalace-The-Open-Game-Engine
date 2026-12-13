@@ -30,6 +30,7 @@ pub enum MusicError {
     AlreadyStreaming,
     /// The track could not be decoded.
     Decode(OggError),
+    Control(mp_audio::AudioError),
 }
 
 impl std::fmt::Display for MusicError {
@@ -37,6 +38,7 @@ impl std::fmt::Display for MusicError {
         match self {
             Self::NoAudioHandle => f.write_str("no audio handle is installed"),
             Self::AlreadyStreaming => f.write_str("a music stream is already open"),
+            Self::Control(error) => write!(f, "{error}"),
             Self::Decode(error) => write!(f, "{error}"),
         }
     }
@@ -172,7 +174,7 @@ mod tests {
         app.open_music_stream(TONE.to_vec()).expect("first open");
         assert!(app.pump_music().unwrap() > 0, "first track decodes");
 
-        app.stop_music();
+        app.stop_music().unwrap();
         assert_eq!(
             app.pump_music().unwrap(),
             0,
@@ -182,8 +184,8 @@ mod tests {
         app.open_music_stream(TONE.to_vec())
             .expect("re-open after stop must not return AlreadyStreaming");
         assert!(app.pump_music().unwrap() > 0, "second track decodes");
-        app.stop_music();
-        app.stop_music();
+        app.stop_music().unwrap();
+        app.stop_music().unwrap();
     }
 
     #[test]
@@ -194,7 +196,7 @@ mod tests {
             .expect("the failed open must not consume the stream feed");
         assert!(app.pump_music().unwrap() > 0, "the retry decodes frames");
         assert!(app.music_error().is_none());
-        app.stop_music();
+        app.stop_music().unwrap();
     }
 
     #[test]

@@ -20,7 +20,7 @@ pub use effects::{
     EasingName, EmitterDef, FlipbookDef, TransitionDef, TransitionKindName, TweenDef,
     TweenPropertyName,
 };
-pub use validate::{ValidationError, ValidationReport, validate_scene};
+pub use validate::{MAX_ERRORS, ValidationError, ValidationReport, validate_scene};
 pub use widgets::{
     ButtonDef, ModalDef, ScrollDef, SliderDef, StackDef, StackDirection, TextDef, ToggleDef, UiDoc,
     UiThemeDef, WidgetDef,

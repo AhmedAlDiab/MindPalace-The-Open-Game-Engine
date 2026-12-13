@@ -325,13 +325,14 @@ impl WidgetSet {
                 continue;
             }
             let ticks = dt.max(0.0) * 60.0;
-            let next = (slot.scroll.offset + slot.scroll.velocity * ticks)
-                .clamp(0.0, slot.scroll.max_offset.max(0.0));
+            let decay = 0.92_f64.powf(f64::from(ticks));
+            let distance = slot.scroll.velocity * ((1.0 - decay) / (1.0 - 0.92)) as f32;
+            let next = (slot.scroll.offset + distance).clamp(0.0, slot.scroll.max_offset.max(0.0));
             if (next - slot.scroll.offset).abs() > f32::EPSILON {
                 slot.scroll.offset = next;
                 moved = true;
             }
-            slot.scroll.velocity *= 0.92_f32.powf(ticks);
+            slot.scroll.velocity *= decay as f32;
         }
         if moved {
             self.scroll_dirty = true;

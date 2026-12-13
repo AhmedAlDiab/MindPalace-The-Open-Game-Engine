@@ -15,7 +15,7 @@ fn later_3d_stage_preserves_existing_2d_pixels() {
 fn check(first: bool) {
     let mut h = HeadlessRenderer::new(128, 128).unwrap();
     let mut r = Renderer3D::new(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-    r.clear_color = Color::rgb(0.25, 0.25, 0.25);
+    let clear_color = Color::rgb(0.25, 0.25, 0.25);
     {
         h.render_with(Color::BLACK, |gpu, encoder, view, r2, batch| {
             batch.clear();
@@ -41,7 +41,7 @@ fn check(first: bool) {
                 width: 128,
                 height: 128,
                 clear_this_pass: false,
-                clear_color: r.clear_color,
+                clear_color,
             };
             if first {
                 record_pipeline_list(&mut f, Color::BLACK, &mut [&mut r, &mut p]);
@@ -71,4 +71,19 @@ fn standalone_3d_explicit_load_remains_authoritative() {
         )
     });
     assert_eq!(&h.read_rgba().unwrap()[..4], &[255; 4]);
+}
+
+#[test]
+fn failed_depth_clears_first_stage_and_preserves_overlay() {
+    let mut h = HeadlessRenderer::new(8, 8).unwrap();
+    let mut r = Renderer3D::new(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+    for (load, expected) in [
+        (wgpu::LoadOp::Clear(wgpu::Color::WHITE), [255; 4]),
+        (wgpu::LoadOp::Load, [0, 0, 0, 255]),
+    ] {
+        h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
+            r.draw_frame(gpu, encoder, view, u32::MAX, 8, load)
+        });
+        assert_eq!(&h.read_rgba().unwrap()[..4], &expected);
+    }
 }
