@@ -5,46 +5,26 @@
 //! `android_on_create`, which runs on the Java UI thread before `android_main`
 //! starts. It caches a `Global<JObject>` for the shim, the `dispatch(I[B)V`
 //! method ID, and registers `nativeOnEvent(I[B)V` with `RegisterNatives` so the
-//! Java package name is never hardcoded in Rust. JVM callbacks push into a
-//! process-static fixed-capacity queue that the game thread drains at tick
-//! start; there is no Choreographer polling and no `FindClass` from the game
-//! thread.
+//! Java package name is never hardcoded in Rust. JVM callbacks enter a
+//! process-static router: critical signals are latched, storage completions use
+//! a dedicated FIFO, and ordinary SDK events use a fixed-capacity queue drained
+//! by the game thread at tick start. There is no Choreographer polling and no
+//! `FindClass` from the game thread.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use crate::router::Router;
 use std::sync::{Arc, OnceLock, RwLock};
 
 use android_activity::OnCreateState;
-use crossbeam_queue::ArrayQueue;
+
 use jni::objects::{Global, JByteArray, JClass, JMethodID, JObject};
 use jni::signature::{JavaType, Primitive};
 use jni::sys::{jint, jobject};
 use jni::{Env, JValue, JavaVM, NativeMethod, native_method};
 use mp_platform::{MessageId, PlatformEvent};
 
-/// Maximum events buffered from JVM/SDK callback threads.
-pub const EVENT_QUEUE_CAPACITY: usize = 256;
-
-static EVENT_QUEUE: OnceLock<ArrayQueue<PlatformEvent>> = OnceLock::new();
-static DROPPED_EVENTS: AtomicU32 = AtomicU32::new(0);
-
-/// Non-droppable signals that arrive on the JNI ring. A full 256-slot queue
-/// may drop ordinary SDK results, but never these: each kind is latched in a
-/// dedicated bitmask (`AtomicU32`) and drained alongside the queue.
-///
-/// `Pause`, `Resume` and `TerminateWindow` are delivered by
-/// `android_activity`'s unbounded `poll_events` (see `android::run`) and never
-/// enter this bounded ring, so the lifecycle pump cannot lose them either.
-static CRITICAL_EVENTS: AtomicU32 = AtomicU32::new(0);
-
-fn event_queue() -> &'static ArrayQueue<PlatformEvent> {
-    EVENT_QUEUE.get_or_init(|| ArrayQueue::new(EVENT_QUEUE_CAPACITY))
-}
-
-fn reset_session_events() {
-    let queue = event_queue();
-    while queue.pop().is_some() {}
-    CRITICAL_EVENTS.store(0, Ordering::Release);
-    DROPPED_EVENTS.store(0, Ordering::Relaxed);
+fn router() -> &'static Router {
+    static ROUTER: OnceLock<Router> = OnceLock::new();
+    ROUTER.get_or_init(Router::new)
 }
 
 /// Cached JNI handles for one activity instance.
@@ -70,16 +50,7 @@ fn native_on_event<'local>(
 ) -> jni::errors::Result<()> {
     let bytes = env.convert_byte_array(&payload)?;
     let event = PlatformEvent::from_wire(event_type as u16, &bytes);
-    if let Err(event) = event_queue().push(event) {
-        if crate::focus::critical_bit(&event).is_some() {
-            crate::focus::latch(&CRITICAL_EVENTS, &event);
-        } else {
-            let dropped = DROPPED_EVENTS.fetch_add(1, Ordering::Relaxed) + 1;
-            if dropped == 1 || dropped.is_multiple_of(64) {
-                log::warn!("[jni] event queue full; dropped {dropped} event(s)");
-            }
-        }
-    }
+    router().push(event);
     Ok(())
 }
 
@@ -96,7 +67,7 @@ pub fn on_create(state: &OnCreateState) {
 }
 
 fn install(env: &mut Env<'_>, state: &OnCreateState, vm: &JavaVM) -> jni::errors::Result<()> {
-    reset_session_events();
+    router().reset();
     // SAFETY: `activity_as_ptr` returns the activity global reference valid at
     // least until `android_on_create` returns; `JObject::from_raw` only wraps
     // the raw pointer for the duration of this call.
@@ -198,38 +169,9 @@ pub fn dispatch(id: MessageId, payload: &[u8]) {
     }
 }
 
-/// Drain one JVM-delivered event. Critical signals latched while the queue was
-/// full are returned first so `Pause`/`BackPress`-class events are never lost.
-///
-/// Draining before the pop matters even when the queue is *not* full: a busy
-/// ring would otherwise delay a latched `BackPress` or audio-focus loss by up
-/// to [`EVENT_QUEUE_CAPACITY`] polls, keeping audio audible over a phone call.
 pub fn poll_event() -> Option<PlatformEvent> {
-    crate::focus::poll_priority(&CRITICAL_EVENTS, || event_queue().pop())
+    router().poll()
 }
-
-/// Push a native-originated event into the same queue the JVM fills, so a
-/// command rejected locally still produces the reply its caller awaits.
 pub fn push_event(event: PlatformEvent) -> bool {
-    event_queue().push(event).is_ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn install_reset_drains_queued_and_latched_events_and_counters() {
-        reset_session_events();
-        event_queue().push(PlatformEvent::BackPress).unwrap();
-        crate::focus::latch(&CRITICAL_EVENTS, &PlatformEvent::BackPress);
-        DROPPED_EVENTS.store(9, Ordering::Relaxed);
-
-        reset_session_events();
-
-        assert!(event_queue().is_empty());
-        assert_eq!(CRITICAL_EVENTS.load(Ordering::Acquire), 0);
-        assert_eq!(DROPPED_EVENTS.load(Ordering::Relaxed), 0);
-        assert_eq!(poll_event(), None);
-    }
+    router().push(event)
 }

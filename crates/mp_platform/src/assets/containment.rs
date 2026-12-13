@@ -115,10 +115,20 @@ fn root_relative_base(root: &Path, base: &Path) -> Result<Vec<String>, AssetPath
         return Ok(Vec::new());
     }
     let prefix = format!("{}/", root_text.trim_end_matches('/'));
-    base_text
-        .strip_prefix(&prefix)
-        .map(names)
-        .ok_or(AssetPathError::Escapes)
+    if let Some(relative) = base_text.strip_prefix(&prefix) {
+        return Ok(names(relative));
+    }
+    // Existing aliases (including Windows short names) can differ even
+    // after removing extended prefixes. Never consult disk for APK paths.
+    if root.as_os_str().is_empty() || !base.is_absolute() {
+        return Err(AssetPathError::Escapes);
+    }
+    let root = root.canonicalize().map_err(|_| AssetPathError::Escapes)?;
+    let base = base.canonicalize().map_err(|_| AssetPathError::Escapes)?;
+    let relative = base
+        .strip_prefix(root)
+        .map_err(|_| AssetPathError::Escapes)?;
+    Ok(names(&slash(&relative.to_string_lossy())))
 }
 
 fn normalize_extended(path: &str) -> String {

@@ -62,6 +62,10 @@ tests on an x86_64 API 36.1 AVD.
 
 ## Scaffold, simulate, preview
 
+Choose a name that produces a valid Android package ID. For example, use
+`Classic` instead of `class`, a reserved Java keyword. `mp new` checks the
+derived ID before creating project files.
+
 ```powershell
 cargo run -p mp_cli -- new my-game --name "My Game" --template 2d-arcade
 cargo run -p mp_cli -- new my-game-rs --name "My Game" --template rust   # custom Rust systems

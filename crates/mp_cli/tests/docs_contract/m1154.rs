@@ -6,7 +6,9 @@ fn release_metrics_and_host_contracts_stay_current() {
     for token in [
         "9/9 ok",
         "9 automated",
-        "751 passed, 0 failed",
+        "788 passed, 0 failed",
+        "4,553,594 B",
+        "4,023,522 B",
         "ed1947465865795a",
         "f55156021c8928ca",
         "04f1d8d81584f121",

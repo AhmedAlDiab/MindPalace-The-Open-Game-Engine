@@ -99,13 +99,46 @@ fn dangling_file_links_and_missing_ordinary_components_are_distinguished() {
 }
 
 #[test]
-fn virtual_namespace_remains_filesystem_independent() {
+fn canonical_and_original_roots_resolve_in_both_directions() {
     let root = fixture("canonical");
     let canonical = root.canonicalize().unwrap();
     for (a, b) in [(&canonical, &root), (&root, &canonical)] {
-        assert_eq!(resolve_within(a, b, "a").unwrap(), Path::new("a"));
+        assert_eq!(
+            resolve_within(a, b, "a"),
+            Ok(PathBuf::from("a")),
+            "root={a:?} base={b:?} canonical={canonical:?}"
+        );
     }
     std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn equivalent_existing_base_resolves_nested_relative_path() {
+    let root = fixture("nested");
+    let real = root.join("real");
+    std::fs::create_dir_all(real.join("nested")).unwrap();
+    let alias = root.join("alias");
+    if create_link(&real, &alias, true) {
+        assert_eq!(
+            resolve_within(&real, &alias.join("nested"), "a"),
+            Ok(PathBuf::from("nested/a"))
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn canonical_fallback_rejects_external_base() {
+    let root = fixture("external-base");
+    assert_eq!(
+        resolve_within(&root, root.parent().unwrap(), "a"),
+        Err(AssetPathError::Escapes)
+    );
+    std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn virtual_namespace_never_consults_host_filesystem() {
     assert_eq!(
         resolve_within(Path::new(""), Path::new("scenes"), "../assets/a.rgba").unwrap(),
         PathBuf::from("assets/a.rgba")

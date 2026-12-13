@@ -52,6 +52,24 @@ pub fn scroll_widgets(tree: &UiTree, out: &mut [u16; MAX_WIDGETS]) -> usize {
     n
 }
 
+/// Passes between the base and toasts. Overlay owns the unscissored modal.
+pub fn middle_passes(tree: &UiTree) -> impl Iterator<Item = UiPass> + '_ {
+    let widgets = tree.widgets();
+    let scrolls = move |modal| {
+        (0..widgets.len() as u16).filter_map(move |id| {
+            let slot = widgets.slot(id)?;
+            let inside = widgets
+                .modal_entry()
+                .is_some_and(|m| (m.node_start..m.node_end).contains(&slot.node));
+            (slot.kind == WidgetKind::ScrollContainer && inside == modal)
+                .then_some(UiPass::Scroll(id))
+        })
+    };
+    scrolls(false)
+        .chain(std::iter::once(UiPass::Overlay))
+        .chain(scrolls(true))
+}
+
 struct Ctx<'a> {
     tree: &'a UiTree,
     theme: &'a UiTheme,
@@ -70,11 +88,39 @@ pub fn emit_ui_pass(
     pass: UiPass,
     out: &mut QuadBatch,
 ) {
+    emit_middle(tree, theme, font, canvas, pass, out);
+    if pass == UiPass::Overlay {
+        emit_top(tree, theme, font, canvas, insets, out);
+    }
+}
+
+/// Emit the final toast batch after all clipped modal content.
+pub fn emit_top(
+    tree: &UiTree,
+    theme: &UiTheme,
+    font: Option<FontRef<'_>>,
+    canvas: [f32; 2],
+    insets: SafeAreaInsets,
+    out: &mut QuadBatch,
+) {
+    let first = out.len();
+    render_overlays::emit_toasts_pass(tree, theme, font, canvas, insets, out);
+    stamp(out, first, 220.);
+}
+
+/// Emit a pass without toasts for hosts submitting separate scissored batches.
+pub fn emit_middle(
+    tree: &UiTree,
+    theme: &UiTheme,
+    font: Option<FontRef<'_>>,
+    canvas: [f32; 2],
+    pass: UiPass,
+    out: &mut QuadBatch,
+) {
     let first = out.len();
     if pass == UiPass::Overlay {
-        render_overlays::emit_modal_pass(tree, theme, font, canvas, out);
         render_overlays::emit_spotlight_pass(tree, theme, canvas, out);
-        render_overlays::emit_toasts_pass(tree, theme, font, canvas, insets, out);
+        render_overlays::emit_modal_pass(tree, theme, font, canvas, out);
     }
     let ctx = Ctx {
         tree,
@@ -84,8 +130,23 @@ pub fn emit_ui_pass(
     };
     let mut index = 0usize;
     walk(&ctx, tree.root(), &mut index, 0.0, None, false, out);
+    let z = match pass {
+        UiPass::Scroll(id)
+            if tree.widgets().slot(id).is_some_and(|slot| {
+                tree.widgets()
+                    .modal_entry()
+                    .is_some_and(|m| (m.node_start..m.node_end).contains(&slot.node))
+            }) =>
+        {
+            210.
+        }
+        _ => pass.z(),
+    };
+    stamp(out, first, z);
+}
+fn stamp(out: &mut QuadBatch, first: usize, z: f32) {
     for (order, quad) in out.instances_mut()[first..].iter_mut().enumerate() {
-        *quad = quad.with_z_layer(pass.z() + order as f32 * 0.01);
+        *quad = quad.with_z_layer(z + (order as f32 * 0.0001).min(8.99));
         quad.set_screen_space(true);
     }
 }
@@ -122,11 +183,21 @@ fn walk(
     }
     let now_modal = in_modal || kind == Some(WidgetKind::Modal);
 
-    let emit = match ctx.pass {
-        UiPass::Base => !now_modal && owner.is_none(),
-        UiPass::Scroll(id) => owner == Some(id),
-        UiPass::Overlay => now_modal && kind != Some(WidgetKind::Modal),
+    let (owner, offset) = if kind == Some(WidgetKind::Modal) {
+        (None, 0.)
+    } else {
+        (owner, offset)
     };
+    let active = !now_modal
+        || widgets
+            .modal_entry()
+            .is_some_and(|m| (m.node_start..m.node_end).contains(&node_id));
+    let emit = active
+        && match ctx.pass {
+            UiPass::Base => !now_modal && owner.is_none(),
+            UiPass::Scroll(id) => owner == Some(id),
+            UiPass::Overlay => now_modal && owner.is_none() && kind != Some(WidgetKind::Modal),
+        };
     if emit {
         emit_node(ctx, rect, node_id, slot, out);
     }
@@ -160,12 +231,19 @@ fn plate(ctx: &Ctx<'_>, rect: UIRect, fill: [f32; 4], radius: f32, out: &mut Qua
     ));
 }
 
-fn draw_label(ctx: &Ctx<'_>, rect: UIRect, text: &str, color: [f32; 4], out: &mut QuadBatch) {
+fn draw_label(
+    ctx: &Ctx<'_>,
+    rect: UIRect,
+    text: &str,
+    size: Option<f32>,
+    color: [f32; 4],
+    out: &mut QuadBatch,
+) {
     let Some(font) = ctx.font else { return };
     if text.is_empty() {
         return;
     }
-    let size = (ctx.theme.font_size * ctx.theme.font_scale).max(1.0);
+    let size = (size.unwrap_or(ctx.theme.font_size) * ctx.theme.font_scale).max(1.0);
     let opts = TextLayoutOptions {
         max_width: Some((rect.width - 2.0 * ctx.theme.spacing).max(1.0)),
         max_height: Some(rect.height.max(1.0)),
@@ -204,7 +282,14 @@ fn emit_node(
     let theme = ctx.theme;
     let Some(slot) = slot else {
         if let Some(text) = ctx.tree.widgets().text_for_node(node_id) {
-            draw_label(ctx, rect, text, theme.text, out);
+            draw_label(
+                ctx,
+                rect,
+                text,
+                ctx.tree.widgets().text_size(node_id),
+                theme.text,
+                out,
+            );
         }
         return;
     };
@@ -224,7 +309,7 @@ fn emit_node(
             } else {
                 theme.text
             };
-            draw_label(ctx, rect, slot.label.as_str(), color, out);
+            draw_label(ctx, rect, slot.label.as_str(), None, color, out);
         }
         WidgetKind::Toggle => {
             let fill = if slot.toggle.on {
@@ -254,7 +339,7 @@ fn emit_node(
             } else {
                 theme.text
             };
-            draw_label(ctx, rect, slot.label.as_str(), label_color, out);
+            draw_label(ctx, rect, slot.label.as_str(), None, label_color, out);
         }
         WidgetKind::Slider => {
             let r = rect.height * 0.5;
@@ -303,4 +388,19 @@ fn emit_node(
         WidgetKind::Image => super::image::emit_image(rect, &slot.image, ctx.pass.z(), out),
         WidgetKind::Modal => {}
     }
+}
+
+#[test]
+fn large_text_runs_preserve_semantic_layer_order() {
+    let mut b = QuadBatch::with_capacity(2048);
+    let q = QuadInstance::sdf([0.; 2], [1.; 2], 0., 0., [1.; 4], [1.; 4], 0.);
+    b.extend(std::iter::repeat_n(q, 2048));
+    stamp(&mut b, 0, UiPass::Base.z());
+    b.build();
+    assert!(
+        b.instances()
+            .windows(2)
+            .all(|w| w[0].z_layer() < w[1].z_layer())
+    );
+    assert!(b.instances()[2047].z_layer() < UiPass::Scroll(0).z());
 }

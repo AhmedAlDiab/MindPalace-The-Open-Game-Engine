@@ -174,8 +174,12 @@ callback never calls `AAudioStream_close`.
   only through `Game::can_resume_audio()` with polite `AudioFocus`
   re-acquisition (never stealing media apps' focus).
 - The event-driven JNI bridge (`android_on_create` + `RegisterNatives` into a
-  process-static `ArrayQueue<PlatformEvent, 256>`) delivers JVM events to the
-  game thread at tick start — no polling, no game-thread `FindClass`.
+  session router) delivers events to the game thread at tick start. Atomic
+  signals hold pending Back and the latest audio focus state. Storage replies
+  and the 256-slot SDK queue take turns when both have work.
+- AAudio checks the negotiated output before playback. It closes streams
+  without float stereo PCM or a positive sample rate and retries a failed
+  exclusive open in shared mode.
 - Preview debug overlays (`safe-area`, `collisions`, `fps`, `ui`) draw as
   zero-allocation quads from `mp_desktop::overlay`; `F1`–`F4` toggle them,
   `Space` pauses and `Period` steps one tick.

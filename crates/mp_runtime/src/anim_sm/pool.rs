@@ -3,6 +3,7 @@ use crate::{StableId, flipbook::FlipbookPool};
 pub const MAX_ANIM_MACHINES: usize = 32;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AnimHandle {
+    scene: u64,
     slot: u8,
     generation: u64,
 }
@@ -33,6 +34,7 @@ mod tests {
         assert_eq!(pool.state(stale), Err(MotionError::InvalidHandle));
         assert_eq!(
             pool.state(AnimHandle {
+                scene: 0,
                 slot: u8::MAX,
                 generation: 1
             }),
@@ -41,7 +43,7 @@ mod tests {
     }
 
     #[test]
-    fn finished_runs_are_reaped_on_the_following_step_and_slots_are_reusable() {
+    fn terminal_animation_reaps_on_following_step() {
         let mut books = FlipbookPool::default();
         let clip = books
             .register_clip(crate::flipbook::FlipbookClip {
@@ -83,6 +85,7 @@ pub(super) struct Run {
 }
 pub struct AnimSmPool {
     pub(super) slots: Box<[Option<Run>]>,
+    pub(crate) scene: u64,
     generations: [u64; MAX_ANIM_MACHINES],
     pub(super) events: [AnimEvent; MAX_ANIM_EVENTS],
     pub(super) event_len: usize,
@@ -98,6 +101,7 @@ impl AnimSmPool {
         Self {
             // Allocate once; moving GameApp must not copy all machine slots.
             slots: vec![None; MAX_ANIM_MACHINES].into_boxed_slice(),
+            scene: 0,
             generations: [0; MAX_ANIM_MACHINES],
             events: [AnimEvent::EMPTY; MAX_ANIM_EVENTS],
             event_len: 0,
@@ -158,13 +162,14 @@ impl AnimSmPool {
             finished: false,
         });
         Ok(AnimHandle {
+            scene: self.scene,
             slot: slot as u8,
             generation,
         })
     }
     fn run_mut(&mut self, handle: AnimHandle) -> Result<&mut Run, MotionError> {
         let slot = usize::from(handle.slot);
-        if self.generations.get(slot) != Some(&handle.generation) {
+        if self.scene != handle.scene || self.generations.get(slot) != Some(&handle.generation) {
             return Err(MotionError::InvalidHandle);
         }
         self.slots
@@ -231,12 +236,22 @@ impl AnimSmPool {
     }
 
     pub(crate) fn reap_finished(&mut self, books: &mut FlipbookPool) {
-        for index in 0..self.slots.len() {
-            if self.slots[index].is_some_and(|run| run.finished) {
-                if let Some(run) = self.slots[index].take() {
-                    books.release(run.render);
-                }
-                self.generations[index] = self.generations[index].wrapping_add(1);
+        for slot in &mut self.slots {
+            if let Some(run) = slot.as_ref()
+                && run.finished
+                && run
+                    .machine
+                    .get(run.state)
+                    .is_ok_and(|s| s.on_complete.is_none())
+                && !run
+                    .machine
+                    .transitions
+                    .iter()
+                    .flatten()
+                    .any(|t| t.from == run.state)
+            {
+                books.release(run.render);
+                *slot = None;
             }
         }
     }

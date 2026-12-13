@@ -8,10 +8,10 @@ use mp_platform::SafeAreaInsets;
 use mp_render_2d::{CameraView, HeadlessRenderer, QuadBatch, ScissorRect, ViewportRect};
 
 use super::diagnostics::UiDiagnostics;
-use super::render::{FontRef, UiPass, emit_ui_pass, scroll_widgets};
+use super::render::{FontRef, UiPass, emit_middle, emit_top, emit_ui_pass, middle_passes};
 use super::theme::UiTheme;
 use super::tree::UiTree;
-use super::widgets::MAX_WIDGETS;
+
 use crate::GameApp;
 
 /// Build `(tree, theme, font)` for `app`'s authored UI, if it has one.
@@ -71,36 +71,23 @@ pub fn render_headless_ui(
     );
     renderer.render_pass(None, batch.instances(), canvas, camera, viewport, None);
 
-    let mut ids = [0u16; MAX_WIDGETS];
-    let n = scroll_widgets(tree, &mut ids);
-    for id in &ids[..n] {
-        let scissor = Some(
-            tree.scroll_clip(*id)
-                .and_then(|rect| ScissorRect::from_rect(rect, viewport, canvas, renderer.size()))
-                .unwrap_or_default(),
-        );
+    for pass in middle_passes(tree) {
+        let scissor = match pass {
+            UiPass::Scroll(id) => Some(
+                tree.scroll_clip(id)
+                    .and_then(|rect| {
+                        ScissorRect::from_rect(rect, viewport, canvas, renderer.size())
+                    })
+                    .unwrap_or_default(),
+            ),
+            _ => None,
+        };
         batch.clear();
-        emit_ui_pass(
-            tree,
-            theme,
-            font,
-            canvas_f,
-            insets,
-            UiPass::Scroll(*id),
-            &mut batch,
-        );
+        emit_middle(tree, theme, font, canvas_f, pass, &mut batch);
         renderer.render_pass(None, batch.instances(), canvas, camera, viewport, scissor);
     }
 
     batch.clear();
-    emit_ui_pass(
-        tree,
-        theme,
-        font,
-        canvas_f,
-        insets,
-        UiPass::Overlay,
-        &mut batch,
-    );
+    emit_top(tree, theme, font, canvas_f, insets, &mut batch);
     renderer.render_pass(None, batch.instances(), canvas, camera, viewport, None);
 }

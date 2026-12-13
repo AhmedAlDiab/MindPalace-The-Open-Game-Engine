@@ -56,6 +56,33 @@ fn trim_records_source_and_bleeds_the_corner_texel() {
 }
 
 #[test]
+fn atlas_dir_no_trim_preserves_full_frame_bounds() {
+    let dir = scratch("no-trim");
+    let mut pixels = solid(4, 4, [0, 0, 0, 0]);
+    for y in 1..3 {
+        for x in 1..3 {
+            let at = ((y * 4 + x) * 4) as usize;
+            pixels[at..at + 4].copy_from_slice(&[255, 0, 0, 255]);
+        }
+    }
+    write_png(&dir.join("red.png"), 4, 4, &pixels);
+    let options = AtlasBakeOptions {
+        trim: false,
+        ..AtlasBakeOptions::default()
+    };
+    let report = bake_atlas_directory(&dir, dir.join("sheet"), &options).unwrap();
+    assert_eq!(report.trimmed, 0);
+    let meta: AtlasMeta =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("sheet.atlas.json")).unwrap())
+            .unwrap();
+    let frame = meta.frames.get("red").unwrap();
+    assert_eq!((frame.w, frame.h), (4, 4));
+    assert_eq!((frame.trim_x, frame.trim_y), (None, None));
+    assert_eq!((frame.source_w, frame.source_h), (None, None));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn two_runs_produce_identical_bytes() {
     let dir = scratch("determinism");
     let source = dir.join("src");

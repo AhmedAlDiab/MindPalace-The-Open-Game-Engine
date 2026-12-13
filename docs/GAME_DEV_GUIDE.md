@@ -61,8 +61,15 @@ emits each entry/crossed/wrapped marker without skipping frames, with a bounded
 128-event buffer. Read `anim_events()` after `step()` or in next tick systems;
 `anim_events()` and `completed_timeline_tags()` are cleared at the next motion
 phase, including paused ticks, so paused frames never re-fire stale events.
-Despawn cancels entity motion; scene reload invalidates handles and events.
+Despawn cancels entity motion. A scene change clears pending input and motion
+events. Reacquire animation and timeline handles after loading a scene, even
+when the new scene reuses the same entity IDs and slots.
 Legacy scene flipbooks keep their existing clocks.
+
+When a modal is open, attach its scrollable controls to the modal. Ordinary
+scroll content draws below the spotlight and scrim. The modal card draws
+first within the modal, followed by its fixed children and scroll content.
+Toasts draw last.
 
 `dropped_tweens()`, `dropped_timelines()` and `dropped_anim_events()` saturate
 on overflow. Nonzero counts appear in snap UI diagnostics and summaries.

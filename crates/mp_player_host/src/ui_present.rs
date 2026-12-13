@@ -4,7 +4,7 @@
 
 use mp_render::{FrameStatus, RenderManager};
 use mp_render_2d::{CameraView, ScissorRect, ViewportRect, fit_viewport};
-use mp_runtime::ui::{FontRef, MAX_WIDGETS, UiPass, emit_ui_pass, scroll_widgets};
+use mp_runtime::ui::{FontRef, UiPass, emit_middle, emit_top, emit_ui_pass, middle_passes};
 
 use crate::android_host::PlayerHost;
 pub(crate) fn present_player(
@@ -57,23 +57,6 @@ pub(crate) fn present_player(
         (Some((meta, _)), Some(slot)) => Some(FontRef { meta, slot }),
         _ => None,
     };
-    let mut scroll_ids = [0u16; MAX_WIDGETS];
-    let scroll_count = match ui.as_ref() {
-        Some(tree) => scroll_widgets(tree, &mut scroll_ids),
-        None => 0,
-    };
-    let mut scroll_scissors = [None; MAX_WIDGETS];
-    if let Some(tree) = ui.as_ref() {
-        for (slot_i, id) in scroll_ids[..scroll_count].iter().enumerate() {
-            scroll_scissors[slot_i] = Some(
-                tree.scroll_clip(*id)
-                    .and_then(|rect| {
-                        target.and_then(|t| ScissorRect::from_rect(rect, viewport, canvas, t))
-                    })
-                    .unwrap_or_default(),
-            );
-        }
-    }
     if let Some(tree) = ui.as_ref() {
         ui_base.clear();
         emit_ui_pass(
@@ -86,15 +69,7 @@ pub(crate) fn present_player(
             ui_base,
         );
         ui_overlay.clear();
-        emit_ui_pass(
-            tree,
-            ui_theme,
-            font,
-            canvas_f,
-            insets,
-            UiPass::Overlay,
-            ui_overlay,
-        );
+        emit_top(tree, ui_theme, font, canvas_f, insets, ui_overlay);
     }
     let ui_ref = ui.as_ref();
     Some(renderer.render_frame_with(|ctx| {
@@ -122,17 +97,20 @@ pub(crate) fn present_player(
         );
         let mut first_instance = (batch.len() + ui_base.len()) as u32;
         if let Some(tree) = ui_ref {
-            for (i, id) in scroll_ids[..scroll_count].iter().enumerate() {
+            for pass in middle_passes(tree) {
+                let scissor = match pass {
+                    UiPass::Scroll(id) => Some(
+                        tree.scroll_clip(id)
+                            .and_then(|rect| {
+                                target
+                                    .and_then(|t| ScissorRect::from_rect(rect, viewport, canvas, t))
+                            })
+                            .unwrap_or_default(),
+                    ),
+                    _ => None,
+                };
                 ui_scroll.clear();
-                emit_ui_pass(
-                    tree,
-                    ui_theme,
-                    font,
-                    canvas_f,
-                    insets,
-                    UiPass::Scroll(*id),
-                    ui_scroll,
-                );
+                emit_middle(tree, ui_theme, font, canvas_f, pass, ui_scroll);
                 renderer2d.render_scissored_at(
                     ctx.device,
                     ctx.queue,
@@ -142,7 +120,7 @@ pub(crate) fn present_player(
                     camera,
                     viewport,
                     ui_scroll,
-                    scroll_scissors[i],
+                    scissor,
                     first_instance,
                 );
                 first_instance += ui_scroll.len() as u32;

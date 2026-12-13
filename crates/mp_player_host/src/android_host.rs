@@ -22,6 +22,7 @@ use crate::{DEFAULT_SCENE, HOST_FILE, HostSettings, build_app_with_plugin, fallb
 
 /// Generic player host: renders whatever the scene declares.
 pub struct PlayerHost {
+    has_audio_focus: bool,
     pub(crate) app: GameApp,
     pub(crate) shim: EngineShim<AndroidPlatform>,
     pub(crate) renderer: Option<Renderer2D>,
@@ -111,6 +112,9 @@ impl PlayerHost {
             .first_font()
             .map(|asset| (asset.meta.clone(), asset.reference.clone()));
         Self {
+            // Java reports focus only after Android grants it. Until then,
+            // lifecycle resume must keep AAudio paused.
+            has_audio_focus: false,
             app,
             shim: EngineShim::new(AndroidPlatform::new(android.clone())),
             renderer: None,
@@ -196,6 +200,9 @@ impl PlayerHost {
 }
 
 impl Game for PlayerHost {
+    fn can_resume_audio(&self) -> bool {
+        self.has_audio_focus
+    }
     fn audio_mut(&mut self) -> Option<&mut AudioHandle> {
         self.app.audio_mut()
     }
@@ -315,6 +322,20 @@ impl Game for PlayerHost {
                     _ => {}
                 }
                 self.app.apply_storage_reply(reply);
+            }
+            PlatformEvent::AudioFocus(focus) => {
+                let gain = crate::audio::focus_gain(focus);
+                self.has_audio_focus = gain.is_some();
+                // The host pump resumes only when lifecycle and surface also permit it.
+                if let Some(audio) = self.app.audio_mut() {
+                    let result = match gain {
+                        Some(g) => audio.set_master_gain(g),
+                        None => audio.pause(),
+                    };
+                    if let Err(error) = result {
+                        log::warn!("audio focus change failed: {error}");
+                    }
+                }
             }
             PlatformEvent::BackPress => {
                 match back_action(self.ui.as_ref().is_some_and(UiTree::has_open_modal), false) {

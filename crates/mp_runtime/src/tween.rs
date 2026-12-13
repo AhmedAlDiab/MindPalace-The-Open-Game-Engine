@@ -108,6 +108,10 @@ impl TweenPool {
         seconds: f32,
         easing: Easing,
     ) -> Option<u16> {
+        if !seconds.is_finite() || seconds < 0. || !from.iter().chain(&to).all(|v| v.is_finite()) {
+            self.dropped = self.dropped.saturating_add(1);
+            return None;
+        }
         let Some(index) = self.slots.iter().position(|slot| !slot.active) else {
             self.dropped = self.dropped.saturating_add(1);
             return None;
@@ -266,6 +270,42 @@ mod tests {
             .unwrap()
     }
 
+    #[test]
+    fn invalid_tween_values_do_not_consume_capacity() {
+        let mut pool = TweenPool::new();
+        for (a, b, t) in [
+            (f32::NAN, 1., 1.),
+            (0., f32::INFINITY, 1.),
+            (0., 1., -1.),
+            (0., 1., f32::NAN),
+        ] {
+            assert!(
+                pool.tween(
+                    StableId(1),
+                    TweenProperty::Alpha,
+                    [a; 4],
+                    [b; 4],
+                    t,
+                    Easing::Linear
+                )
+                .is_none()
+            );
+        }
+        assert_eq!(pool.dropped_tweens(), 4);
+        assert_eq!(pool.active(), 0);
+        assert!(
+            pool.tween(
+                StableId(1),
+                TweenProperty::Alpha,
+                [0.; 4],
+                [1.; 4],
+                0.,
+                Easing::Linear
+            )
+            .is_some()
+        );
+        assert_eq!(pool.update(0.1), 1);
+    }
     #[test]
     fn values_are_clamped_to_the_endpoints() {
         let mut pool = TweenPool::new();

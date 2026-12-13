@@ -27,7 +27,9 @@ pub use image::ui_tree_for;
 pub use overlays::{
     MAX_MODAL_DEPTH, MAX_TOASTS, ModalEntry, ModalStack, Spotlight, Toast, ToastQueue,
 };
-pub use render::{FontRef, UiPass, emit_ui_pass, scroll_widgets};
+pub use render::{
+    FontRef, UiPass, emit_middle, emit_top, emit_ui_pass, middle_passes, scroll_widgets,
+};
 pub use set::{WidgetSet, WidgetSlot};
 pub use theme::UiTheme;
 pub use tree::UiTree;

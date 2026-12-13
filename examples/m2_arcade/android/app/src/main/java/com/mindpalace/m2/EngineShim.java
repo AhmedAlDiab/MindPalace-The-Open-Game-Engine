@@ -59,11 +59,11 @@ public final class EngineShim {
     /** Held as Object so API < 33 never links against the platform class. */
     private Object backCallback;
 
-    private AdBridge adBridge;
-    private BillingBridge billingBridge;
-    private GamesBridge gamesBridge;
+    private volatile AdBridge adBridge;
+    private volatile BillingBridge billingBridge;
+    private volatile GamesBridge gamesBridge;
     /** Null in base builds: the interface keeps the UMP SDK out of the APK. */
-    private ConsentBridge consentBridge;
+    private volatile ConsentBridge consentBridge;
 
     public EngineShim(Activity activity) {
         this.activity = activity;
@@ -177,11 +177,11 @@ public final class EngineShim {
             case EventIds.TOAST -> ui.post(() -> toast(payload));
             case EventIds.EXIT_TO_HOME -> ui.post(() -> activity.moveTaskToBack(true));
             case EventIds.FINISH_ACTIVITY -> ui.post(activity::finish);
-            case EventIds.STORAGE_READ -> postStorage(() -> storageRead(payloadObject(payload)));
-            case EventIds.STORAGE_WRITE -> postStorage(() -> storageWrite(payloadObject(payload)));
-            case EventIds.STORAGE_DELETE -> postStorage(() -> storageDelete(payloadObject(payload)));
-            case EventIds.STORAGE_LIST -> postStorage(this::storageList);
-            case EventIds.STORAGE_FLUSH -> postStorage(() ->
+            case EventIds.STORAGE_READ -> postStorage(payload, () -> storageRead(payloadObject(payload)));
+            case EventIds.STORAGE_WRITE -> postStorage(payload, () -> storageWrite(payloadObject(payload)));
+            case EventIds.STORAGE_DELETE -> postStorage(payload, () -> storageDelete(payloadObject(payload)));
+            case EventIds.STORAGE_LIST -> postStorage(payload, this::storageList);
+            case EventIds.STORAGE_FLUSH -> postStorage(payload, () ->
                     emitEvent(EventIds.STORAGE_EVENT, "{\"flushed\":true}"));
             case EventIds.AD_LOAD_INTERSTITIAL -> postAd(() -> adBridge.loadInterstitial(placement(payloadObject(payload))));
             case EventIds.AD_SHOW_INTERSTITIAL -> postAd(() -> adBridge.showInterstitial(placement(payloadObject(payload))));
@@ -249,12 +249,13 @@ public final class EngineShim {
         }
     }
 
-    /** Storage work is serialized here; a shut-down executor drops cleanly. */
-    private void postStorage(Runnable action) {
+    /** Storage work is serialized here; a shut-down executor reports a failure. */
+    private void postStorage(byte[] payload, Runnable action) {
         try {
             storageExecutor.execute(action);
         } catch (RejectedExecutionException stopped) {
-            android.util.Log.w("MindPalace", "storage command dropped: executor shut down");
+            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(
+                    optString(payloadObject(payload), "key"), stopped));
         }
     }
 
@@ -266,7 +267,13 @@ public final class EngineShim {
             return;
         }
         ui.post(() -> {
-            if (!destroyed && adBridge == bridge) action.run();
+            if (destroyed || adBridge != bridge) return;
+            try {
+                action.run();
+            } catch (RuntimeException error) {
+                android.util.Log.e("MindPalace", "Ad command failed", error);
+                emitEvent(EventIds.AD_EVENT, "{\"event\":\"failed\",\"reason\":\"sdk_exception\",\"detail\":\"sdk_exception\"}");
+            }
         });
     }
 
@@ -279,7 +286,13 @@ public final class EngineShim {
             return;
         }
         ui.post(() -> {
-            if (!destroyed && consentBridge == bridge) command.accept(bridge);
+            if (destroyed || consentBridge != bridge) return;
+            try {
+                command.accept(bridge);
+            } catch (RuntimeException error) {
+                android.util.Log.e("MindPalace", "Consent command failed", error);
+                emitEvent(EventIds.CONSENT_EVENT, "{\"status\":\"unknown\",\"error\":\"sdk_exception\",\"canRequestAds\":false}");
+            }
         });
     }
 
@@ -295,7 +308,13 @@ public final class EngineShim {
             return;
         }
         ui.post(() -> {
-            if (!destroyed && billingBridge == bridge) action.run();
+            if (destroyed || billingBridge != bridge) return;
+            try {
+                action.run();
+            } catch (RuntimeException error) {
+                android.util.Log.e("MindPalace", "Billing command failed", error);
+                emitEvent(EventIds.BILLING_RESULT, "{\"event\":\"billing_error\",\"responseCode\":6,\"detail\":\"sdk_exception\"}");
+            }
         });
     }
 
@@ -307,7 +326,13 @@ public final class EngineShim {
             return;
         }
         ui.post(() -> {
-            if (!destroyed && gamesBridge == bridge) action.run();
+            if (destroyed || gamesBridge != bridge) return;
+            try {
+                action.run();
+            } catch (RuntimeException error) {
+                android.util.Log.e("MindPalace", "Games command failed", error);
+                emitEvent(EventIds.GPGS_OP_RESULT, "{\"ok\":false,\"error\":\"sdk_exception\"}");
+            }
         });
     }
 
@@ -430,10 +455,9 @@ public final class EngineShim {
                         "storage read key=" + key + " -> " + value.length + " bytes");
             }
         } catch (Exception error) {
-            // Never fail silently: a caught crypto/JSON error must be visible
-            // in logcat and still reported to Rust as a corrupted reply.
+            // Never fail silently: distinguish storage I/O from corrupt data.
             android.util.Log.e("MindPalace", "storage read failed key=" + key, error);
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
+            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key, error));
             return;
         }
         emitEvent(EventIds.STORAGE_EVENT, result.toString());
@@ -463,7 +487,7 @@ public final class EngineShim {
             android.util.Log.i("MindPalace", "storage write key=" + key + " -> ok");
         } catch (Exception error) {
             android.util.Log.e("MindPalace", "storage write failed key=" + key, error);
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
+            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key, error));
             return;
         }
         emitEvent(EventIds.STORAGE_EVENT, result.toString());
@@ -485,7 +509,7 @@ public final class EngineShim {
             emitEvent(EventIds.STORAGE_EVENT, result.toString());
         } catch (Exception error) {
             android.util.Log.e("MindPalace", "storage delete failed key=" + key, error);
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
+            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key, error));
         }
     }
 
@@ -599,7 +623,7 @@ public final class EngineShim {
      * {@link #onActivityResume()} and {@link #onWindowFocusChanged(boolean)}.
      */
     private void requestAudioFocusIfIdle() {
-        if (!nativeReady || hasAudioFocus) {
+        if (!activityResumed || !nativeReady || hasAudioFocus) {
             return;
         }
         if (audioManager == null || focusRequest == null) {

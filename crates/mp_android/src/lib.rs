@@ -23,6 +23,8 @@ mod services;
 // Non-droppable signal latch: used by the Android dispatcher and its tests.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod focus;
+#[cfg(any(test, target_os = "android"))]
+mod router;
 
 #[cfg(not(target_os = "android"))]
 mod desktop;

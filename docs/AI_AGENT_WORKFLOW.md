@@ -7,6 +7,11 @@ structured report, not runtime surprises.
 
 ## The headless verification loop
 
+For animation frames with a shared origin, bake the directory with
+`mp bake atlas sprites --out assets/actors --no-trim --json` to retain
+transparent borders. If validation reports `BAD_TEXTURE_DIMENSIONS`, check
+the declared dimensions and RGBA byte count before retrying.
+
 ```powershell
 # 1. Scaffold or edit scenes (JSON only). For surgical edits prefer the
 #    validated, atomic scene commands (dry-run first; bytes are preserved on
