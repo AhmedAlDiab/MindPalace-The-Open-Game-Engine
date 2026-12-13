@@ -54,6 +54,7 @@ public final class LevelPlayAdapter implements AdBridge {
     private boolean destroyed;
     private void unsupported(String kind, String placement) {
         activity.runOnUiThread(() -> {
+            if (destroyed) return;
             try {
                 JSONObject json = new JSONObject().put("event", "failed").put("status", "failed")
                         .put("kind", kind).put("placement", AdLifecycle.text(placement, "default"))
@@ -69,7 +70,7 @@ public final class LevelPlayAdapter implements AdBridge {
     @Override public void showRewardedInterstitial(String placement) { unsupported("rewarded_interstitial", placement); }
     @Override public void loadNative(String placement) { unsupported("native", placement); }
     @Override public void showNative(String placement, int[] rect, boolean dark) { unsupported("native", placement); }
-    @Override public void hideNative() { }
+    @Override public void hideNative() { if (!destroyed) unsupported("native", "default"); }
     @Override public void onHostResume() {
         activity.runOnUiThread(() -> {
             hostResumed = true;
@@ -125,20 +126,26 @@ public final class LevelPlayAdapter implements AdBridge {
                 new LevelPlayInitListener() {
                     @Override
                     public void onInitSuccess(LevelPlayConfiguration configuration) {
-                        initializing = false;
-                        initialized = true;
-                        emit("initialized", "init", null, null);
-                        Runnable[] loads = pendingLoads.values().toArray(new Runnable[0]);
-                        pendingLoads.clear();
-                        for (Runnable load : loads) load.run();
+                        activity.runOnUiThread(() -> {
+                            if (destroyed) return;
+                            initializing = false;
+                            initialized = true;
+                            emit("initialized", "init", null, null);
+                            Runnable[] loads = pendingLoads.values().toArray(new Runnable[0]);
+                            pendingLoads.clear();
+                            for (Runnable load : loads) load.run();
+                        });
                     }
 
                     @Override
                     public void onInitFailed(LevelPlayInitError error) {
-                        initializing = false;
-                        lifecycle.cancelLoads(errorMessage(error == null ? null : error.getErrorMessage()));
-                        pendingLoads.clear();
-                        emit("init_error", "init", null, errorMessage(error == null ? null : error.getErrorMessage()));
+                        activity.runOnUiThread(() -> {
+                            if (destroyed) return;
+                            initializing = false;
+                            lifecycle.cancelLoads(errorMessage(error == null ? null : error.getErrorMessage()));
+                            pendingLoads.clear();
+                            emit("init_error", "init", null, errorMessage(error == null ? null : error.getErrorMessage()));
+                        });
                     }
                 });
     }
@@ -180,29 +187,44 @@ public final class LevelPlayAdapter implements AdBridge {
         ad.setListener(new LevelPlayInterstitialAdListener() {
             @Override
             public void onAdLoaded(LevelPlayAdInfo adInfo) {
-                emit("loaded", "interstitial", placement, null);
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    emit("loaded", "interstitial", placement, null);
+                });
             }
 
             @Override
             public void onAdLoadFailed(LevelPlayAdError error) {
-                interstitials.remove(placement);
-                emit("load_error", "interstitial", placement, errorMessage(error));
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    interstitials.remove(placement);
+                    emit("load_error", "interstitial", placement, errorMessage(error));
+                });
             }
 
             @Override
             public void onAdDisplayed(LevelPlayAdInfo adInfo) {
-                emit("shown", "interstitial", placement, null);
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    emit("shown", "interstitial", placement, null);
+                });
             }
 
             @Override
             public void onAdDisplayFailed(LevelPlayAdError error, LevelPlayAdInfo adInfo) {
-                emit("show_error", "interstitial", placement, errorMessage(error));
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    emit("show_error", "interstitial", placement, errorMessage(error));
+                });
             }
 
             @Override
             public void onAdClosed(LevelPlayAdInfo adInfo) {
-                interstitials.remove(placement);
-                emit("dismissed", "interstitial", placement, null);
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    interstitials.remove(placement);
+                    emit("dismissed", "interstitial", placement, null);
+                });
             }
 
             @Override
@@ -239,36 +261,54 @@ public final class LevelPlayAdapter implements AdBridge {
         ad.setListener(new LevelPlayRewardedAdListener() {
             @Override
             public void onAdLoaded(LevelPlayAdInfo adInfo) {
-                emit("loaded", "rewarded", placement, null);
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    emit("loaded", "rewarded", placement, null);
+                });
             }
 
             @Override
             public void onAdLoadFailed(LevelPlayAdError error) {
-                rewardedAds.remove(placement);
-                emit("load_error", "rewarded", placement, errorMessage(error));
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    rewardedAds.remove(placement);
+                    emit("load_error", "rewarded", placement, errorMessage(error));
+                });
             }
 
             @Override
             public void onAdDisplayed(LevelPlayAdInfo adInfo) {
-                emit("shown", "rewarded", placement, null);
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    emit("shown", "rewarded", placement, null);
+                });
             }
 
             @Override
             public void onAdRewarded(LevelPlayReward reward, LevelPlayAdInfo adInfo) {
-                String name = reward == null ? "" : reward.getName();
-                int amount = reward == null ? 0 : reward.getAmount();
-                emitReward(placement, name, amount);
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    String name = reward == null ? "" : reward.getName();
+                    int amount = reward == null ? 0 : reward.getAmount();
+                    emitReward(placement, name, amount);
+                });
             }
 
             @Override
             public void onAdDisplayFailed(LevelPlayAdError error, LevelPlayAdInfo adInfo) {
-                emit("show_error", "rewarded", placement, errorMessage(error));
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    emit("show_error", "rewarded", placement, errorMessage(error));
+                });
             }
 
             @Override
             public void onAdClosed(LevelPlayAdInfo adInfo) {
-                rewardedAds.remove(placement);
-                emit("dismissed", "rewarded", placement, null);
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    rewardedAds.remove(placement);
+                    emit("dismissed", "rewarded", placement, null);
+                });
             }
 
             @Override
@@ -332,37 +372,52 @@ public final class LevelPlayAdapter implements AdBridge {
         bannerView.setBannerListener(new LevelPlayBannerAdViewListener() {
             @Override
             public void onAdLoaded(LevelPlayAdInfo adInfo) {
-                if (bannerView == loaded) emitBanner("loaded", placement, 0, null);
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    if (bannerView == loaded) emitBanner("loaded", placement, 0, null);
+                });
             }
 
             @Override
             public void onAdLoadFailed(LevelPlayAdError error) {
-                if (bannerView == loaded) {
-                    hideBanner();
-                    emitBanner("load_error", placement, 0, errorMessage(error));
-                }
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    if (bannerView == loaded) {
+                        hideBanner();
+                        emitBanner("load_error", placement, 0, errorMessage(error));
+                    }
+                });
             }
 
             @Override
             public void onAdClicked(LevelPlayAdInfo adInfo) {
-                if (bannerView == loaded) reportBanner("clicked");
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    if (bannerView == loaded) reportBanner("clicked");
+                });
             }
 
             @Override
             public void onAdDisplayed(LevelPlayAdInfo adInfo) {
-                if (bannerView == loaded) reportBanner("shown");
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    if (bannerView == loaded) reportBanner("shown");
+                });
             }
 
             @Override
             public void onAdDisplayFailed(LevelPlayAdInfo adInfo, LevelPlayAdError error) {
-                // The banner loaded but could not be displayed: `show_error`,
-                // matching the interstitial/rewarded failure vocabulary.
-                if (bannerView == loaded) {
-                    bannerView.setVisibility(View.GONE);
-                    bannerContainer.setVisibility(View.GONE);
-                    reportedBannerHeightPx = 0;
-                    emitBanner("show_error", placement, 0, errorMessage(error));
-                }
+                activity.runOnUiThread(() -> {
+                    if (destroyed) return;
+                    // The banner loaded but could not be displayed: `show_error`,
+                    // matching the interstitial/rewarded failure vocabulary.
+                    if (bannerView == loaded) {
+                        bannerView.setVisibility(View.GONE);
+                        bannerContainer.setVisibility(View.GONE);
+                        reportedBannerHeightPx = 0;
+                        emitBanner("show_error", placement, 0, errorMessage(error));
+                    }
+                });
             }
         });
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
@@ -379,6 +434,7 @@ public final class LevelPlayAdapter implements AdBridge {
     public void showBanner(String placement) {
         refreshBottomInset();
         if (!destroyed && !activity.isFinishing() && !activity.isDestroyed() && bannerView != null && placement != null && placement.equals(bannerPlacement)) {
+            bannerView.resumeAutoRefresh();
             bannerView.setVisibility(View.VISIBLE);
             bannerContainer.setVisibility(View.VISIBLE);
             bannerContainer.requestApplyInsets();
@@ -391,6 +447,7 @@ public final class LevelPlayAdapter implements AdBridge {
     @Override
     public void hideBanner() {
         if (bannerView != null) {
+            bannerView.pauseAutoRefresh();
             bannerView.setVisibility(View.GONE);
             bannerContainer.setVisibility(View.GONE);
             reportedBannerHeightPx = 0;

@@ -121,6 +121,16 @@ fn scroll_ancestor(
 ) -> Option<Option<u16>> {
     let index = *cursor;
     *cursor += 1;
+    let parent = if u16::try_from(index)
+        .ok()
+        .and_then(|i| widgets.widget_for_node(i))
+        .and_then(|w| widgets.slot(w))
+        .is_some_and(|s| s.kind == WidgetKind::Modal)
+    {
+        None
+    } else {
+        parent
+    };
     if index == usize::from(target) {
         return Some(parent);
     }

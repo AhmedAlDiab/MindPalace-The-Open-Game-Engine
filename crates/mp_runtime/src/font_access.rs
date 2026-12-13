@@ -12,6 +12,9 @@ impl GameApp {
     /// The scene's first font asset (sorted by reference) — the default UI
     /// font when a document does not name one.
     pub fn first_font(&self) -> Option<&FontAsset> {
-        self.fonts.values().next()
+        self.fonts
+            .iter()
+            .find(|(key, _)| !key.starts_with("@background/"))
+            .map(|(_, font)| font)
     }
 }

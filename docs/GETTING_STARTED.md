@@ -4,7 +4,7 @@
 
 | Component | Version / config (verified 2026-12-11) |
 |---|---|
-| Rust | `1.96+` (workspace `rust-version = 1.96`; verified with `rustc 1.96.0`) |
+| Rust | `1.96+` (workspace `rust-version = 1.96`; CI checks the minimum `1.96.0` and runs the full suite on `1.100.1`) |
 | `cargo-ndk` | `4.1.2` |
 | Android SDK | `compileSdk 36`, `targetSdk 36`, `minSdk 27` |
 | Android NDK | `28.2.13676358` (used via `cargo ndk --platform 27`) |

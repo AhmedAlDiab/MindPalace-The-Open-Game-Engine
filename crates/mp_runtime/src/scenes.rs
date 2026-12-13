@@ -63,6 +63,10 @@ pub(crate) struct SceneManager {
 }
 
 impl SceneManager {
+    pub(crate) fn reloaded(&mut self) {
+        self.scene_revision = self.scene_revision.wrapping_add(1);
+        self.assets_changed();
+    }
     pub(crate) fn assets_changed(&mut self) {
         self.asset_revision = self.asset_revision.wrapping_add(1);
     }
@@ -119,7 +123,7 @@ impl GameApp {
         self.scene_manager.error.take()
     }
 
-    fn load_next_scene(&self, path: &Path) -> Result<SceneState, String> {
+    fn load_next_scene(&self, path: &Path, push: bool) -> Result<SceneState, String> {
         let source = self
             .asset_source
             .clone()
@@ -142,34 +146,36 @@ impl GameApp {
         };
         let mut next = GameApp::from_scene_with_source(scene, self.seed, source, scene_path)
             .map_err(|error| error.to_string())?;
-        // Frozen backgrounds retain their texture identities. New scene slots
-        // follow the existing registry, even when references share a spelling.
-        let mut slot = self
-            .atlases
-            .values()
-            .map(|asset| asset.texture_slot_id)
-            .chain(self.fonts.values().map(|asset| asset.texture_slot_id))
-            .max()
-            .map_or(1, |slot| slot + 1);
-        for asset in next.atlases.values_mut() {
-            asset.texture_slot_id = slot;
-            slot += 1;
-        }
-        for asset in next.fonts.values_mut() {
-            asset.texture_slot_id = slot;
-            slot += 1;
-        }
-        for asset in self.atlases.values() {
-            next.atlases.insert(
-                format!("@background/{}", asset.texture_slot_id),
-                asset.clone(),
-            );
-        }
-        for asset in self.fonts.values() {
-            next.fonts.insert(
-                format!("@background/{}", asset.texture_slot_id),
-                asset.clone(),
-            );
+        if push {
+            // Frozen backgrounds retain their texture identities. New scene slots
+            // follow the existing registry, even when references share a spelling.
+            let mut slot = self
+                .atlases
+                .values()
+                .map(|asset| asset.texture_slot_id)
+                .chain(self.fonts.values().map(|asset| asset.texture_slot_id))
+                .max()
+                .map_or(1, |slot| slot + 1);
+            for asset in next.atlases.values_mut() {
+                asset.texture_slot_id = slot;
+                slot += 1;
+            }
+            for asset in next.fonts.values_mut() {
+                asset.texture_slot_id = slot;
+                slot += 1;
+            }
+            for asset in self.atlases.values() {
+                next.atlases.insert(
+                    format!("@background/{}", asset.texture_slot_id),
+                    asset.clone(),
+                );
+            }
+            for asset in self.fonts.values() {
+                next.fonts.insert(
+                    format!("@background/{}", asset.texture_slot_id),
+                    asset.clone(),
+                );
+            }
         }
         // Distinguish reused slots in different scenes, including popped overlays.
         let epoch = self
@@ -184,7 +190,7 @@ impl GameApp {
     pub(crate) fn apply_scene_requests(&mut self, event: TransitionEvent) {
         let request = self.scene_manager.pending_stack.take();
         let result = match request {
-            Some(StackRequest::Push(path)) => self.load_next_scene(&path).map(|mut next| {
+            Some(StackRequest::Push(path)) => self.load_next_scene(&path, true).map(|mut next| {
                 let mut quads = Vec::new();
                 self.entity_quads_into(&mut quads);
                 next.exchange(self);
@@ -206,8 +212,9 @@ impl GameApp {
         if event == TransitionEvent::Swapped
             && let Some(path) = self.scene_manager.pending_swap.take()
         {
-            match self.load_next_scene(&path) {
+            match self.load_next_scene(&path, false) {
                 Ok(mut next) => {
+                    self.scene_manager.stack.clear();
                     let transition = self.fx.transition();
                     next.exchange(self);
                     self.fx.set_transition(transition);

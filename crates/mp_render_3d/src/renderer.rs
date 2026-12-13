@@ -111,30 +111,39 @@ impl Renderer3D {
     }
 
     /// (Re)create the `Depth24Plus` target only when the size changes.
-    pub fn ensure_depth(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+    pub fn ensure_depth(
+        &mut self,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+    ) -> Result<(), String> {
         let size = (width.max(1), height.max(1));
         if self.depth.as_ref().is_some_and(|depth| depth.size == size) {
-            return;
+            return Ok(());
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("mp-3d-depth"),
-            size: wgpu::Extent3d {
-                width: size.0,
-                height: size.1,
-                depth_or_array_layers: 1,
+        let texture = mp_render::create_texture(
+            device,
+            &wgpu::TextureDescriptor {
+                label: Some("mp-3d-depth"),
+                size: wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        )?;
         self.depth = Some(DepthTarget {
             view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
             size,
         });
+        Ok(())
     }
 
     /// Upload uniforms and draw the mesh with a cleared depth buffer.
@@ -147,7 +156,10 @@ impl Renderer3D {
         height: u32,
         color_load: wgpu::LoadOp<wgpu::Color>,
     ) {
-        self.ensure_depth(&gpu.device, width, height);
+        if let Err(e) = self.ensure_depth(&gpu.device, width, height) {
+            log::error!("3D depth: {e}");
+            return;
+        }
         gpu.queue
             .write_buffer(&self.scene_buffer, 0, bytemuck::bytes_of(&self.scene));
         gpu.queue
@@ -198,7 +210,7 @@ impl RenderPipeline for Renderer3D {
 
     fn draw(&mut self, frame: &mut FrameContext<'_>) {
         let load = if frame.clear_this_pass {
-            wgpu::LoadOp::Clear(mp_render::to_wgpu_color(self.clear_color))
+            wgpu::LoadOp::Clear(mp_render::to_wgpu_color(frame.clear_color))
         } else {
             wgpu::LoadOp::Load
         };
@@ -211,4 +223,27 @@ impl RenderPipeline for Renderer3D {
             load,
         );
     }
+}
+
+#[cfg(test)]
+fn depth_test(fail: bool) {
+    let h = mp_render_2d::HeadlessRenderer::new(8, 8).unwrap();
+    let d = &h.gpu().device;
+    let mut r = Renderer3D::new(d, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+    r.ensure_depth(d, 8, 8).unwrap();
+    let old = r.depth.as_ref().unwrap().view.clone();
+    assert_eq!(
+        r.ensure_depth(d, if fail { u32::MAX } else { 8 }, 8)
+            .is_err(),
+        fail
+    );
+    assert_eq!(r.depth.as_ref().unwrap().view, old);
+}
+#[test]
+fn depth_resize_failure_preserves_previous_valid_target() {
+    depth_test(true);
+}
+#[test]
+fn unchanged_depth_size_reuses_target() {
+    depth_test(false);
 }

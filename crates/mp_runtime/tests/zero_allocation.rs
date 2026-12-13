@@ -1,7 +1,6 @@
 //! Allocation guard for 2,000 fixed ticks and registered systems.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mp_runtime::{FixedStage, GameApp};
 use mp_schema::{
@@ -9,7 +8,7 @@ use mp_schema::{
     TweenPropertyName,
 };
 
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {static ALLOCATIONS:std::cell::Cell<usize> = const {std::cell::Cell::new(0)};}
 
 thread_local! {
     /// Set only by the thread that is measuring, so allocations from the
@@ -24,12 +23,12 @@ fn counting() -> bool {
 
 fn begin() -> usize {
     COUNTING.with(|flag| flag.set(true));
-    ALLOCATIONS.load(Ordering::Relaxed)
+    ALLOCATIONS.get()
 }
 
 fn end() -> usize {
     COUNTING.with(|flag| flag.set(false));
-    ALLOCATIONS.load(Ordering::Relaxed)
+    ALLOCATIONS.get()
 }
 
 struct CountingAllocator;
@@ -38,7 +37,7 @@ struct CountingAllocator;
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if counting() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
         }
         // SAFETY: forwarded under the original allocation contract.
         unsafe { System.alloc(layout) }
@@ -49,7 +48,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if counting() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
         }
         // SAFETY: forwarded under the original reallocation contract.
         unsafe { System.realloc(ptr, layout, new_size) }

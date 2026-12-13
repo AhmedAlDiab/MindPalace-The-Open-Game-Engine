@@ -422,6 +422,17 @@ pub(crate) fn write_shell(
         force,
         namespace,
     } = options;
+    for id in [package, app_id, namespace.unwrap_or(package)] {
+        crate::manifest::validate_game_id(id)?;
+    }
+    if label
+        .chars()
+        .any(|c| c < ' ' || matches!(c, '\u{fffe}' | '\u{ffff}'))
+    {
+        return Err(CliError::validation(
+            "invalid XML character in Android label",
+        ));
+    }
     let android = root.join("android");
     let mut plan = Vec::new();
     for (relative, bytes) in WRAPPER_FILES {
@@ -581,6 +592,20 @@ pub fn host_json(scene: &str, seed: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_package_and_xml_fail_before_creating_shell() {
+        let root = std::env::temp_dir().join(format!("mp-invalid-shell-{}", std::process::id()));
+        for (package, label) in [
+            ("com.class.game", "Game"),
+            ("com.example.game", "bad\0label"),
+        ] {
+            assert!(
+                write_android_shell(&root, package, "com.example.game", label, "game").is_err()
+            );
+            assert!(!root.exists());
+        }
+    }
 
     #[test]
     fn generated_shell_seeds_launcher_icons() {

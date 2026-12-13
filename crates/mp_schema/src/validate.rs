@@ -177,6 +177,32 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
         }
         validate_entity(file, &base, entity, report);
     }
+    for (i, clip) in scene.flipbooks.iter().enumerate() {
+        if !clip.fps.is_finite() || clip.fps <= 0. || clip.fps > 3840. {
+            report.error(
+                file,
+                format!("$.flipbooks[{i}].fps"),
+                "INVALID_FPS",
+                "fps must be finite and in (0, 3840]",
+            );
+        }
+    }
+    for (i, t) in scene.tweens.iter().enumerate() {
+        for (field, valid) in [
+            ("seconds", t.seconds.is_finite() && t.seconds >= 0.),
+            ("from", t.from.iter().all(|x| x.is_finite())),
+            ("to", t.to.iter().all(|x| x.is_finite())),
+        ] {
+            if !valid {
+                report.error(
+                    file,
+                    format!("$.tweens[{i}].{field}"),
+                    "INVALID_TWEEN",
+                    "expected finite values and nonnegative duration",
+                );
+            }
+        }
+    }
     crate::hierarchy::validate(file, scene, report);
 }
 
@@ -744,4 +770,38 @@ mod tests {
             report.errors
         );
     }
+}
+
+#[test]
+fn validate_rejects_invalid_flipbook_fps_and_tween_values() {
+    let mut scene: Scene = serde_json::from_str(
+        r#"{"version":1,"name":"tests","canvas":{"width":200,"height":400},"root_entities":[]}"#,
+    )
+    .unwrap();
+    scene.flipbooks.push(crate::FlipbookDef {
+        entity: 1,
+        atlas: "a".into(),
+        frames: vec!["a".into()],
+        fps: 3841.,
+        looping: false,
+        z_layer: 0.,
+    });
+    scene.tweens.push(crate::TweenDef {
+        entity: 1,
+        property: crate::TweenPropertyName::Position,
+        from: [f32::NAN; 4],
+        to: [f32::INFINITY; 4],
+        seconds: -1.,
+        easing: crate::EasingName::Linear,
+    });
+    let mut report = ValidationReport::default();
+    validate_scene_semantics("test", &scene, &mut report);
+    assert_eq!(
+        report
+            .errors
+            .iter()
+            .filter(|e| e.code == "INVALID_FPS" || e.code == "INVALID_TWEEN")
+            .count(),
+        4
+    );
 }

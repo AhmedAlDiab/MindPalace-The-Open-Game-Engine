@@ -12,12 +12,6 @@ const AAUDIO_SHARING_MODE_SHARED: i32 = 1;
 use super::negotiation::{AAUDIO_FORMAT_PCM_FLOAT, negotiate};
 const AAUDIO_PERFORMANCE_MODE_LOW_LATENCY: i32 = 12;
 const AAUDIO_CALLBACK_RESULT_CONTINUE: i32 = 0;
-const AAUDIO_STREAM_STATE_UNINITIALIZED: i32 = 0;
-const AAUDIO_STREAM_STATE_STOPPING: i32 = 7;
-/// Upper bound spent waiting for a stopped stream to settle before closing it.
-const STOP_TIMEOUT_NANOS: i64 = 200_000_000;
-const AAUDIO_ERROR_TIMEOUT: i32 = -885;
-
 #[repr(C)]
 struct AAudioStreamBuilder {
     _private: [u8; 0],
@@ -243,18 +237,17 @@ impl AndroidStream {
         // data callbacks before returning; MixState remains live until then,
         // even if the bounded wait for the asynchronous stop times out.
         unsafe {
-            AAudioStream_requestStop(self.stream);
-            let mut next_state = AAUDIO_STREAM_STATE_UNINITIALIZED;
-            if AAudioStream_getState(self.stream) == AAUDIO_STREAM_STATE_STOPPING {
-                let result = AAudioStream_waitForStateChange(
-                    self.stream,
-                    AAUDIO_STREAM_STATE_STOPPING,
-                    &mut next_state,
-                    STOP_TIMEOUT_NANOS,
+            let start = std::time::Instant::now();
+            if AAudioStream_requestStop(self.stream) == 0 {
+                super::stop::wait(
+                    AAudioStream_getState(self.stream),
+                    || start.elapsed().as_nanos() as i64,
+                    |state, left| {
+                        let mut next = state;
+                        (AAudioStream_waitForStateChange(self.stream, state, &mut next, left) == 0)
+                            .then_some(next)
+                    },
                 );
-                if result == AAUDIO_ERROR_TIMEOUT {
-                    log::warn!("AAudio stop timed out after 200 ms; closing stream");
-                }
             }
             AAudioStream_close(self.stream);
         }

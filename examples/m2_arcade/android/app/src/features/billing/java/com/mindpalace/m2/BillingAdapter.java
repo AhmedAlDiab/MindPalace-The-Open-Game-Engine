@@ -72,7 +72,7 @@ public final class BillingAdapter implements BillingBridge {
                 }
                 json.put("purchases", array);
                 EngineShim.emitEvent(EventIds.BILLING_RESULT, json.toString());
-            } catch (JSONException ignored) {
+            } catch (JSONException | RuntimeException ignored) {
                 // Never let a logging failure kill the binder thread.
             }
         };
@@ -235,6 +235,7 @@ public final class BillingAdapter implements BillingBridge {
                                         : detail.getSubscriptionOfferDetails() != null
                                                 && !detail.getSubscriptionOfferDetails().isEmpty()
                                                 && detail.getSubscriptionOfferDetails().get(0).getPricingPhases() != null
+                                                && !detail.getSubscriptionOfferDetails().get(0).getPricingPhases().getPricingPhaseList().isEmpty()
                                                 ? detail.getSubscriptionOfferDetails().get(0).getPricingPhases()
                                                         .getPricingPhaseList().get(0).getFormattedPrice()
                                                 : ""));
@@ -242,7 +243,7 @@ public final class BillingAdapter implements BillingBridge {
                 }
                 json.put("products", array);
                 EngineShim.emitEvent(EventIds.BILLING_RESULT, json.toString());
-            } catch (JSONException ignored) {
+            } catch (JSONException | RuntimeException ignored) {
                 // Never let a logging failure kill the binder thread.
             }
         });

@@ -12,6 +12,21 @@
 //! `FindClass` from the game thread.
 
 use crate::router::Router;
+use std::sync::{
+    Weak,
+    atomic::{AtomicU32, Ordering},
+};
+static REJECTED: AtomicU32 = AtomicU32::new(0);
+pub fn rejected_payloads() -> u32 {
+    REJECTED.load(Ordering::Relaxed)
+}
+pub fn dropped_events() -> u32 {
+    router().dropped_events()
+}
+pub(crate) struct Session(Weak<Bridge>);
+pub(crate) fn teardown(session: Session) {
+    crate::session::remove(&BRIDGE, &session.0);
+}
 use std::sync::{Arc, OnceLock, RwLock};
 
 use android_activity::OnCreateState;
@@ -48,6 +63,15 @@ fn native_on_event<'local>(
     event_type: jint,
     payload: JByteArray<'local>,
 ) -> jni::errors::Result<()> {
+    let len = if payload.is_null() {
+        None
+    } else {
+        Some(payload.len(env)?)
+    };
+    if !crate::session::accepts(len) {
+        REJECTED.fetch_add(1, Ordering::Relaxed);
+        return Ok(());
+    }
     let bytes = env.convert_byte_array(&payload)?;
     let event = PlatformEvent::from_wire(event_type as u16, &bytes);
     router().push(event);
@@ -68,6 +92,7 @@ pub fn on_create(state: &OnCreateState) {
 
 fn install(env: &mut Env<'_>, state: &OnCreateState, vm: &JavaVM) -> jni::errors::Result<()> {
     router().reset();
+    REJECTED.store(0, Ordering::Relaxed);
     // SAFETY: `activity_as_ptr` returns the activity global reference valid at
     // least until `android_on_create` returns; `JObject::from_raw` only wraps
     // the raw pointer for the duration of this call.
@@ -112,7 +137,11 @@ fn install(env: &mut Env<'_>, state: &OnCreateState, vm: &JavaVM) -> jni::errors
         shim,
         dispatch,
     });
-    *BRIDGE.write().unwrap_or_else(|e| e.into_inner()) = Some(bridge);
+    let old = BRIDGE
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .replace(bridge);
+    drop(old);
     log::info!("[jni] EngineShim bridge installed (dispatch + nativeOnEvent cached)");
     Ok(())
 }
@@ -125,17 +154,18 @@ fn install(env: &mut Env<'_>, state: &OnCreateState, vm: &JavaVM) -> jni::errors
 /// method: its `attach_current_thread` already requests a permanent attachment
 /// (only a pre-existing scoped attachment takes precedence), so this remains
 /// the correct call.
-pub fn attach_game_thread() {
+pub(crate) fn attach_game_thread() -> Session {
     // Poison-tolerant: a panicking thread elsewhere must not abort the game
     // (`panic = "abort"` makes a second panic fatal), and the bridge payload
     // itself is immutable once installed.
     let Some(bridge) = BRIDGE.read().unwrap_or_else(|e| e.into_inner()).clone() else {
-        return;
+        return Session(Weak::new());
     };
     let vm = bridge.vm.clone();
     if let Err(error) = vm.attach_current_thread(|_env| Ok::<(), jni::errors::Error>(())) {
         log::warn!("[jni] game thread attach failed: {error:?}");
     }
+    Session(Arc::downgrade(&bridge))
 }
 
 /// Send one command to the Java `EngineShim.dispatch(int, byte[])` method.

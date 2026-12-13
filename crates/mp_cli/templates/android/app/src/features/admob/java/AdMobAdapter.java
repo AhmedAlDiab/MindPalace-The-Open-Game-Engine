@@ -1,6 +1,7 @@
 package __PACKAGE__;
 
 import android.app.Activity;
+import java.util.concurrent.atomic.AtomicBoolean;
 import android.os.Build;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -176,11 +177,14 @@ public final class AdMobAdapter implements AdBridge {
         }
         rewarded = null;
         fullScreenShowing = true;
+        final AtomicBoolean rewarded = new AtomicBoolean(false);
         try {
-            ad.show(activity, rewardItem -> emitReward(
-                placement,
-                rewardItem == null ? "" : rewardItem.getType(),
-                rewardItem == null ? 0 : rewardItem.getAmount()));
+            ad.show(activity, reward -> onUi(() -> {
+                if (!destroyed && rewarded.compareAndSet(false, true)) {
+                    emitReward("rewarded", placement, reward == null ? "" : reward.getType(),
+                            reward == null ? 0 : reward.getAmount());
+                }
+            }));
         } catch (RuntimeException error) {
             fullScreenShowing = false;
             emit("show_error", "rewarded", placement, error.getMessage());
@@ -447,13 +451,13 @@ public final class AdMobAdapter implements AdBridge {
             rewardedInterstitial = null;
             fullScreenShowing = true;
             ad.setFullScreenContentCallback(extendedContent("rewarded_interstitial", placement));
-            final boolean[] rewardedOnce = {false};
+            final AtomicBoolean rewarded = new AtomicBoolean(false);
             try {
                 ad.show(activity, reward -> onUi(() -> {
-                if (!destroyed && !rewardedOnce[0]) {
-                    rewardedOnce[0] = true;
-                    emitReward("rewarded_interstitial", placement, reward.getType(), reward.getAmount());
-                }
+                    if (!destroyed && rewarded.compareAndSet(false, true)) {
+                        emitReward("rewarded_interstitial", placement, reward == null ? "" : reward.getType(),
+                                reward == null ? 0 : reward.getAmount());
+                    }
                 }));
             } catch (RuntimeException error) {
                 fullScreenShowing = false;
@@ -743,12 +747,7 @@ public final class AdMobAdapter implements AdBridge {
      * Rewarded callbacks carry explicit {@code reward_type}/{@code amount}
      * fields; {@code detail} stays for readers of the pre-M8.6 wire shape.
      */
-    private void emitReward(String placement, String rewardType, int amount) {
-        emitReward("rewarded", placement, rewardType, amount);
-    }
-
     private void emitReward(String kind, String placement, String rewardType, int amount) {
-        if (!lifecycle.reward(kind, placement)) return;
         try {
             JSONObject json = new JSONObject()
                     .put("event", "rewarded")

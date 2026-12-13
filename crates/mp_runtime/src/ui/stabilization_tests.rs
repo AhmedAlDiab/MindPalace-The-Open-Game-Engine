@@ -91,3 +91,10 @@ fn authored_text_size_controls_glyph_geometry() {
         2. * b.instances()[0].model_matrix[0]
     );
 }
+#[test]
+fn modal_inside_scroll_detaches_hit_targets_and_inner_scroll_clip() {
+    let t = tree(
+        r#"{"type":"scroll","height":30,"children":[{"type":"modal","open":true,"children":[{"type":"scroll","height":80,"width":200,"children":[{"type":"button","label":"A","width":180,"height":120}]}]}]}"#,
+    );
+    assert_eq!(t.scroll_clip(2).unwrap().height, 80.);
+}

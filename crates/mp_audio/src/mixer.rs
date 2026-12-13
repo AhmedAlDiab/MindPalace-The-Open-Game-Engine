@@ -32,9 +32,7 @@ pub(crate) struct Voice {
     clip: ClipId,
     position: f64,
     step: f64,
-    current_gain: f32,
-    target_gain: f32,
-    gain_step: f32,
+    gain: GainRamp,
     looping: bool,
     pub(crate) active: bool,
     bus: AudioBus,
@@ -47,9 +45,7 @@ impl Default for Voice {
             clip: ClipId(0),
             position: 0.0,
             step: 1.0,
-            current_gain: 0.0,
-            target_gain: 0.0,
-            gain_step: 0.0,
+            gain: GainRamp::new(0.),
             looping: false,
             active: false,
             bus: AudioBus::Sfx,
@@ -59,10 +55,11 @@ impl Default for Voice {
 }
 
 impl Voice {
-    /// Steal priority: non-looping first, then the largest position (the
+    /// Steal priority: non-looping first, then the largest fraction played (the
     /// voice closest to finishing, so the audible cut is shortest).
-    pub(crate) fn steal_key(&self) -> (bool, f64) {
-        (self.looping, -self.position)
+    pub(crate) fn steal_key(&self, bank: &ClipBank) -> (bool, f64) {
+        let frames = bank.get(self.clip).map_or(0, |c| c.frames());
+        (self.looping, -(self.position / frames.max(1) as f64))
     }
 
     pub(crate) fn start(
@@ -76,20 +73,18 @@ impl Voice {
     ) {
         self.clip = clip;
         self.position = 0.0;
-        self.pitch = pitch.clamp(0.25, 4.0);
+        self.pitch = crate::finite(pitch, 1.).clamp(0.25, 4.0);
         self.step = f64::from(DEFAULT_SAMPLE_RATE) / f64::from(output_rate) * f64::from(self.pitch);
-        self.current_gain = 0.0;
-        self.target_gain = gain.clamp(0.0, 1.0);
-        self.gain_step = self.target_gain / GAIN_RAMP_FRAMES as f32;
+        self.gain = GainRamp::new(0.);
+        self.gain.set(gain);
         self.looping = looping;
         self.active = true;
         self.bus = bus;
     }
 
     fn set_gain(&mut self, gain: f32) {
-        self.target_gain = gain.clamp(0.0, 1.0);
-        self.gain_step = (self.target_gain - self.current_gain) / GAIN_RAMP_FRAMES as f32;
-        if self.current_gain == 0.0 && self.target_gain == 0.0 {
+        self.gain.set(gain);
+        if self.gain.current == 0. && self.gain.target == 0. {
             // A voice stopped before its attack produced sound is already
             // silent and needs no artificial 64-frame lifetime.
             self.active = false;
@@ -133,18 +128,9 @@ impl Voice {
             }
         }
 
-        let gain = self.current_gain;
-        if (self.current_gain - self.target_gain).abs() > f32::EPSILON {
-            self.current_gain += self.gain_step;
-            if (self.gain_step >= 0.0 && self.current_gain >= self.target_gain)
-                || (self.gain_step < 0.0 && self.current_gain <= self.target_gain)
-            {
-                self.current_gain = self.target_gain;
-                self.gain_step = 0.0;
-                if self.target_gain == 0.0 {
-                    self.active = false;
-                }
-            }
+        let gain = self.gain.next();
+        if self.gain.remaining == 0 && self.gain.target == 0. {
+            self.active = false;
         }
         StereoFrame::new(left * gain, right * gain)
     }
@@ -155,28 +141,40 @@ pub(crate) struct GainRamp {
     current: f32,
     target: f32,
     step: f32,
+    remaining: usize,
 }
 
 impl GainRamp {
     fn new(gain: f32) -> Self {
+        let gain = crate::finite(gain, 0.).clamp(0., 1.);
         Self {
             current: gain,
             target: gain,
             step: 0.0,
+            remaining: 0,
         }
     }
 
     pub(crate) fn set(&mut self, gain: f32) {
-        self.target = gain.clamp(0.0, 1.0);
+        self.current = crate::finite(self.current, 0.);
+        self.remaining = GAIN_RAMP_FRAMES;
+        self.target = crate::finite(gain, 0.).clamp(0.0, 1.0);
         self.step = (self.target - self.current) / GAIN_RAMP_FRAMES as f32;
     }
 
     fn next(&mut self) -> f32 {
+        self.target = crate::finite(self.target, 0.);
+        self.current = crate::finite(self.current, self.target);
+        self.step = crate::finite(self.step, 0.);
         let value = self.current;
+        self.remaining = self.remaining.saturating_sub(1);
         self.current += self.step;
-        if (self.step >= 0.0 && self.current >= self.target)
+        if self.remaining == 0
+            || self.step == 0.
+            || (self.step >= 0.0 && self.current >= self.target)
             || (self.step < 0.0 && self.current <= self.target)
         {
+            self.remaining = 0;
             self.current = self.target;
             self.step = 0.0;
         }
@@ -304,8 +302,12 @@ impl Mixer {
 
     /// Produces one frame without allocating.
     pub fn next_frame(&mut self) -> StereoFrame {
+        self.mix_frame(StereoFrame::SILENCE)
+    }
+    pub(crate) fn mix_frame(&mut self, music: StereoFrame) -> StereoFrame {
         let bus_gains = [self.bus_ramps[0].next(), self.bus_ramps[1].next()];
-        let mut mixed = StereoFrame::SILENCE;
+        let g = bus_gains[AudioBus::Music.index()];
+        let mut mixed = StereoFrame::new(music.left * g, music.right * g);
         for voice in &mut self.voices {
             let sample = voice.next(&self.bank);
             let bus_gain = bus_gains[voice.bus.index()];
@@ -447,3 +449,6 @@ mod tests {
         assert_eq!(mixer.active_voices(), 1);
     }
 }
+
+#[cfg(test)]
+mod safety_tests;

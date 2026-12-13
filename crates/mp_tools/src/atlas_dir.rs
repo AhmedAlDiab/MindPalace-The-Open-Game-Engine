@@ -42,6 +42,12 @@ pub fn bake_atlas_directory(
         ));
     }
 
+    let border = options
+        .padding
+        .checked_add(options.extrude)
+        .and_then(|v| v.checked_mul(2))
+        .filter(|&v| v < options.max_size)
+        .ok_or("padding and extrusion leave no room for a sprite")?;
     let mut sources = Vec::new();
     collect_pngs(input_dir, input_dir, &mut sources)?;
     if sources.is_empty() {
@@ -72,17 +78,22 @@ pub fn bake_atlas_directory(
         if trimmed {
             trimmed_count += 1;
         }
+        if w.max(h) > options.max_size - border {
+            return Err(format!(
+                "{name} exceeds atlas size including padding and extrusion"
+            ));
+        }
         let stride = source_w as usize;
         let mut crop = Vec::with_capacity(w as usize * h as usize * 4);
         for row in 0..h as usize {
             let start = ((y as usize + row) * stride + x as usize) * 4;
             crop.extend_from_slice(&pixels[start..start + w as usize * 4]);
         }
-        let bleed = options.extrude * 2;
+
         rects.push(PackRect {
             name: name.clone(),
-            w: w + bleed + options.padding * 2,
-            h: h + bleed + options.padding * 2,
+            w: w + border,
+            h: h + border,
         });
         sprites.push(Sprite {
             name: name.clone(),

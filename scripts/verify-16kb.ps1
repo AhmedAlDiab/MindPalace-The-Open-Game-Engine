@@ -206,7 +206,7 @@ if (-not $SoOnly) {
             }
 
             # 2b. Size ceiling (base arm64-v8a split only).
-            if ($apkFile.Name -match "arm64-v8a") {
+            if ($soEntries.Count -gt 0) {
                 if ($SkipSizeGate) {
                     Write-Host "SKIPPED: size gate (-SkipSizeGate)" -ForegroundColor Yellow
                 } else {

@@ -28,7 +28,12 @@ pub const STREAM_RING_FRAMES: usize = 16_384;
 ///
 /// Owned by [`MixState`](crate::MixState). `next_frame` is a single `pop`, so it
 /// is safe to call once per device frame from any real-time thread.
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 pub struct StreamSink {
+    generation: Arc<AtomicU64>,
     frames: Consumer<StereoFrame>,
     gain: f32,
     underruns: u64,
@@ -37,16 +42,24 @@ pub struct StreamSink {
 impl StreamSink {
     /// Wraps the receiving half of a stream ring.
     pub fn new(frames: Consumer<StereoFrame>, gain: f32) -> Self {
+        Self::shared(frames, gain, Arc::new(AtomicU64::new(0)))
+    }
+    pub(crate) fn shared(
+        frames: Consumer<StereoFrame>,
+        gain: f32,
+        generation: Arc<AtomicU64>,
+    ) -> Self {
         Self {
+            generation,
             frames,
-            gain: gain.clamp(0.0, 1.0),
+            gain: crate::finite(gain, 0.0).clamp(0.0, 1.0),
             underruns: 0,
         }
     }
 
     /// Sets the stream gain, clamped to `0.0..=1.0`.
     pub fn set_gain(&mut self, gain: f32) {
-        self.gain = gain.clamp(0.0, 1.0);
+        self.gain = crate::finite(gain, 0.0).clamp(0.0, 1.0);
     }
 
     /// Current stream gain.
@@ -81,7 +94,15 @@ impl StreamSink {
 
     /// Drops every frame still queued (stream stopped or restarted).
     pub fn clear(&mut self) {
-        while self.frames.pop().is_ok() {}
+        self.clear_generation(self.generation.load(Ordering::Acquire));
+    }
+    pub(crate) fn clear_generation(&mut self, generation: u64) {
+        let count = self.frames.slots().min(STREAM_RING_FRAMES);
+        if self.generation.load(Ordering::Acquire) == generation {
+            for _ in 0..count {
+                let _ = self.frames.pop();
+            }
+        }
     }
 
     /// Fills `out` from the ring, trailing frames silent. Returns frames popped.
@@ -233,3 +254,13 @@ impl MusicStream {
 #[cfg(test)]
 #[path = "stream_tests.rs"]
 mod tests;
+
+#[test]
+fn stale_stop_stream_generation_preserves_new_track_frames() {
+    let (mut tx, rx) = rtrb::RingBuffer::new(4);
+    let mut sink = StreamSink::new(rx, 1.);
+    sink.generation.store(3, Ordering::Release);
+    tx.push(StereoFrame::new(1., 1.)).unwrap();
+    sink.clear_generation(2);
+    assert_eq!(sink.next_frame().left, 1.);
+}

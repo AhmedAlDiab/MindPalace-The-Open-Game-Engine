@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M11.5.7)
+
+- Route music through master and Music controls, recover from nonfinite gains,
+  and keep delayed audio stops from clearing a replacement stream.
+- Deliver late ad rewards once, close Play Games snapshots on failure and
+  guard Android callbacks during activity replacement. JNI rejects payloads
+  over 16 MiB before copying them.
+- Check GPU texture limits, retain compatible surface formats and use the
+  frame clear color for the first 3D stage. Fix modal scrolling, layout cache
+  reuse, stale player UI and preview shader loss after reload.
+- Defer newly registered fixed systems to the next tick, refresh reload
+  revisions and distinguish missing state fields from explicit nulls.
+- Validate animation values, scene paths, atlas borders and delegated JSON.
+  Measure the companion ARM64 APK for base Android bundle builds.
+
 ### Fixed (M11.5.6)
 
 - Resolve equivalent Windows asset roots and validate the output format,

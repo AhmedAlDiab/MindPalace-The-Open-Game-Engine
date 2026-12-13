@@ -67,7 +67,13 @@ impl AssetSource for FsAssetSource {
     fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
         // Defence in depth: `resolve_within` already rejects these, but a direct
         // `read_bytes` call must never escape the root either.
-        if path.is_absolute() || path.has_root() {
+        if path.is_absolute()
+            || path.has_root()
+            || path
+                .to_string_lossy()
+                .split(['/', '\\'])
+                .any(|part| part.get(..2).is_some_and(is_drive_prefix))
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("asset path {} is absolute", path.display()),

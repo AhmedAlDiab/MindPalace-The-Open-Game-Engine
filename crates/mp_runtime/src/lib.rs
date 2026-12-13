@@ -494,7 +494,7 @@ impl GameApp {
             plugin.register(&mut app);
         }
         app.load_entities()?;
-        app.reload_assets()?;
+        app.load_initial_assets()?;
         Ok(app)
     }
 
@@ -699,7 +699,6 @@ impl GameApp {
         let stream = stage.into_stream();
         if let Some(audio) = self.audio.as_mut() {
             // Drop the old tail before the next track starts.
-            let _ = audio.send(mp_audio::AudioCommand::StopStream);
             audio.return_stream_feed(stream.into_feed());
         }
     }
@@ -855,9 +854,8 @@ impl GameApp {
             .any(|systems| !systems.is_empty())
     }
 
-    fn run_fixed_systems(&mut self, stage: FixedStage) {
-        let mut index = 0usize;
-        loop {
+    fn run_fixed_systems(&mut self, stage: FixedStage, len: usize) {
+        for index in 0..len {
             // Copy the next pointer out so the immutable borrow of the table
             // ends before the system runs with `&mut self`. No panicking index:
             // a system that unregisters its stage simply stops the walk.
@@ -869,7 +867,6 @@ impl GameApp {
             let Some(system) = next else {
                 break;
             };
-            index += 1;
             system(self);
         }
     }
@@ -922,6 +919,12 @@ impl GameApp {
     /// `hecs::World` without going through [`MpWorld`], which would silently
     /// desynchronize the stable-id index from entity storage.
     pub fn step(&mut self) {
+        let [pre, update, post] = [
+            FixedStage::PreUpdate,
+            FixedStage::Update,
+            FixedStage::PostUpdate,
+        ]
+        .map(|s| self.fixed_systems.get(&s).map_or(0, Vec::len));
         self.world.debug_assert_consistent();
         self.tick = self.tick.wrapping_add(1);
         self.time_control.begin_tick();
@@ -942,12 +945,12 @@ impl GameApp {
             let deferred = self.tick_touches.len() - current;
             self.tick_touches.rotate_right(deferred);
             self.gestures.process(self.tick, &self.tick_touches);
-            self.run_fixed_systems(FixedStage::PreUpdate);
-            self.run_fixed_systems(FixedStage::Update);
+            self.run_fixed_systems(FixedStage::PreUpdate, pre);
+            self.run_fixed_systems(FixedStage::Update, update);
             if self.scene.demo_motion {
                 self.demo_motion_tick();
             }
-            self.run_fixed_systems(FixedStage::PostUpdate);
+            self.run_fixed_systems(FixedStage::PostUpdate, post);
         } else if self.time_control.buffering_touches() {
             for event in &self.tick_touches {
                 self.buffered_touches.push(*event);
@@ -1120,6 +1123,7 @@ impl GameApp {
         self.fx = fx::FxState::from_scene(&scene, self.seed);
         self.camera_rig.reload(&self.camera, self.seed);
         self.scene = scene;
+        self.scene_manager.reloaded();
         if let Some((atlases, fonts)) = assets {
             self.atlases = atlases;
             self.fonts = fonts;
@@ -1130,6 +1134,11 @@ impl GameApp {
     /// Reload baked metadata after a scene or atlas/font edit. GPU upload is a
     /// separate renderer concern and is never required by this method.
     pub fn reload_assets(&mut self) -> Result<(), BuildError> {
+        self.load_initial_assets()?;
+        self.scene_manager.assets_changed();
+        Ok(())
+    }
+    fn load_initial_assets(&mut self) -> Result<(), BuildError> {
         let Some(source) = self.asset_source.clone() else {
             return Ok(());
         };
@@ -1892,6 +1901,29 @@ mod tests {
         assert_eq!(quads[0].uv_min_max[1], 250.0);
     }
 
+    #[test]
+    fn self_registering_fixed_system_runs_once_per_tick() {
+        fn add(a: &mut GameApp) {
+            if a.fixed_systems[&FixedStage::Update].len() < 5 {
+                a.add_fixed_system(FixedStage::Update, add);
+            }
+        }
+        let mut a = GameApp::from_scene(scene(), 1).unwrap();
+        a.add_fixed_system(FixedStage::Update, add);
+        a.step();
+        assert_eq!(a.fixed_systems[&FixedStage::Update].len(), 2);
+    }
+    #[test]
+    fn later_stage_registration_waits_until_next_tick() {
+        let mut a = GameApp::from_scene(scene(), 1).unwrap();
+        a.add_fixed_system(FixedStage::PreUpdate, |a| {
+            a.add_fixed_system(FixedStage::PostUpdate, |a| a.scene.name = "ran".into())
+        });
+        a.step();
+        assert_ne!(a.scene.name, "ran");
+        a.step();
+        assert_eq!(a.scene.name, "ran");
+    }
     #[test]
     fn reload_scene_preserves_tick_and_updates_quads() {
         let mut app = GameApp::from_scene(scene(), 1).unwrap();

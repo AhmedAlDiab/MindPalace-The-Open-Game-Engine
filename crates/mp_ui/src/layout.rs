@@ -21,6 +21,7 @@ pub fn compute_layout(root: &UINode, viewport: [f32; 2], insets: SafeAreaInsets)
 /// returns the cached rectangles instead of re-running the solver.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct CacheKey {
+    shape: u64,
     viewport: [f32; 2],
     insets: [u32; 4],
     styles: u64,
@@ -94,7 +95,9 @@ impl LayoutEngine {
         insets: SafeAreaInsets,
         out: &mut UILayout,
     ) {
+        let shape = root.shape_hash();
         let key = CacheKey {
+            shape,
             viewport,
             insets: [insets.left, insets.top, insets.right, insets.bottom],
             styles: style_hash(root),
@@ -105,9 +108,11 @@ impl LayoutEngine {
             return;
         }
 
-        let shape = root.shape_hash();
-        if shape != self.shape {
-            self.rebuild(root, viewport, insets);
+        if shape != self.shape || self.nodes.is_empty() {
+            if !self.rebuild(root, viewport, insets) {
+                out.rects.clear();
+                return;
+            }
             self.shape = shape;
         } else {
             let mut index = 0;
@@ -135,11 +140,19 @@ impl LayoutEngine {
         out.rects.extend_from_slice(&self.rects);
     }
 
-    fn rebuild(&mut self, root: &UINode, viewport: [f32; 2], insets: SafeAreaInsets) {
+    fn rebuild(&mut self, root: &UINode, viewport: [f32; 2], insets: SafeAreaInsets) -> bool {
         self.tree = TaffyTree::with_capacity(root.node_count());
         self.nodes.clear();
         self.nodes.reserve(root.node_count());
-        self.build(root, viewport, insets, true);
+        let success = self.build(root, viewport, insets, true).is_some();
+        self.finish_rebuild(success)
+    }
+    fn finish_rebuild(&mut self, success: bool) -> bool {
+        if !success {
+            self.nodes.clear();
+            self.cached = None;
+        }
+        success
     }
 
     fn build(
@@ -325,4 +338,27 @@ fn length(value: f32) -> LengthPercentage {
 
 fn length_auto(value: f32) -> LengthPercentageAuto {
     LengthPercentageAuto::length(value.max(0.0))
+}
+
+#[test]
+fn reparented_identical_styles_invalidate_cached_layout() {
+    let mut engine = LayoutEngine::new();
+    let mut root = UINode {
+        children: vec![UINode::leaf(10., 10.), UINode::leaf(10., 10.)],
+        ..Default::default()
+    };
+    let before = engine.compute(&root, [100.; 2], Default::default());
+    let child = root.children.pop().unwrap();
+    root.children[0].children.push(child);
+    let after = engine.compute(&root, [100.; 2], Default::default());
+    assert_ne!(before, after);
+}
+#[test]
+fn failed_layout_rebuild_clears_partial_nodes_and_cache() {
+    let mut e = LayoutEngine::new();
+    e.compute(&UINode::default(), [20.; 2], Default::default());
+    let old = e.shape;
+    assert!(!e.finish_rebuild(false));
+    assert!(e.nodes.is_empty() && e.cached.is_none());
+    assert_eq!(old, e.shape);
 }

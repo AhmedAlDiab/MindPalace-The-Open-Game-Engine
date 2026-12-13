@@ -160,7 +160,7 @@ enum Command {
         #[arg(long)]
         verbose: bool,
     },
-    /// Print a compact deterministic index of a project (zero-scan).
+    /// Index the scene, its asset references and the owning Cargo packages.
     Map {
         /// Emit machine-readable JSON.
         #[arg(long)]
@@ -1036,7 +1036,7 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
                     let truncated = validate_hints::cap_for_json(&mut asset_report);
                     print_json_with(
                         &json!({
-                            "ok": false,
+                            "ok": false,"exit_code":EXIT_VALIDATION,"error":"validation failed",
                             "file": file,
                             "errors": asset_report.errors,
                             "warnings": asset_report.warnings,
@@ -1081,7 +1081,7 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
                 let truncated = validate_hints::cap_for_json(&mut report);
                 print_json_with(
                     &json!({
-                        "ok": false,
+                        "ok": false,"exit_code":EXIT_VALIDATION,"error":"validation failed",
                         "file": file,
                         "errors": report.errors,
                         "warnings": report.warnings,
@@ -1208,7 +1208,7 @@ fn cmd_sim(
         Err(error) => {
             if json_output && let Some(report) = &error.report {
                 print_json(&json!({
-                    "ok": false,
+                    "ok": false,"exit_code":EXIT_VALIDATION,"error":"validation failed",
                     "file": scene_path.display().to_string(),
                     "errors": report.errors,
                     "warnings": report.warnings,
@@ -1885,7 +1885,10 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
             }
             Err(message) => {
                 if json_output {
-                    print_json_with(&json!({ "ok": false, "error": message }), verbose);
+                    print_json_with(
+                        &json!({ "ok": false,"exit_code":EXIT_TOOLCHAIN, "error": message }),
+                        verbose,
+                    );
                 } else {
                     eprintln!("mp: {message}");
                 }
@@ -1928,7 +1931,7 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         Err(message) => (None, None, false, Some(message.clone())),
     };
 
-    let report = json!({
+    let mut report = json!({
         "ok": ok,
         "mp_version": env!("CARGO_PKG_VERSION"),
         "skill_pack_version": crate::agent_pack::SKILL_PACK_VERSION,
@@ -1946,6 +1949,10 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         "gpu": gpu,
     });
 
+    if !ok {
+        report["exit_code"] = json!(EXIT_TOOLCHAIN);
+        report["error"] = json!("doctor checks failed");
+    }
     if json_output {
         print_json_with(&report, verbose);
     } else {

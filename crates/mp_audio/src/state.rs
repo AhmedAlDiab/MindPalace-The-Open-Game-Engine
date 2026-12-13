@@ -70,7 +70,7 @@ pub enum AudioCommand {
     ///
     /// Sent when a stream stops or restarts, so the next track never starts
     /// with the previous track's tail.
-    StopStream,
+    StopStream { generation: u64 },
     /// Starts a clip once the device has rendered `at_frame` frames.
     ///
     /// Scheduling resolution is one callback buffer: the play starts at the
@@ -208,9 +208,9 @@ impl MixState {
                 }
                 AudioCommand::StopClip { clip } => self.mixer.stop_clip(clip),
                 AudioCommand::StopAll => self.mixer.stop_all(),
-                AudioCommand::StopStream => {
+                AudioCommand::StopStream { generation } => {
                     if let Some(sink) = self.sink.as_mut() {
-                        sink.clear();
+                        sink.clear_generation(generation);
                     }
                 }
                 AudioCommand::SetMasterGain { gain } => self.mixer.set_master_gain(gain),
@@ -295,18 +295,14 @@ impl MixState {
     /// Backends with non-stereo or non-`f32` buffers call
     /// [`process_commands`](Self::process_commands) once per callback and this
     /// method once per frame, converting directly into the device buffer. The
-    /// clock counts every frame here, and an attached music stream is summed on
-    /// top of the mixer output.
+    /// clock counts every frame, including music routed through the Music bus.
     pub fn next_frame(&mut self) -> StereoFrame {
-        let frame = self.mixer.next_frame();
+        let music = self
+            .sink
+            .as_mut()
+            .map_or(StereoFrame::SILENCE, StreamSink::next_frame);
         self.clock.on_frames_rendered(1);
-        match &mut self.sink {
-            Some(sink) => {
-                let extra = sink.next_frame();
-                StereoFrame::new(frame.left + extra.left, frame.right + extra.right).clamped()
-            }
-            None => frame,
-        }
+        self.mixer.mix_frame(music)
     }
 }
 
