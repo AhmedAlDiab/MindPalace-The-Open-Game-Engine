@@ -35,6 +35,9 @@ impl<const N: usize> EntityPool<N> {
     }
     /// Acquire the next inactive registered ID in round-robin order.
     pub fn acquire(&mut self) -> Option<StableId> {
+        if N == 0 {
+            return None;
+        }
         for offset in 0..N {
             let index = (self.next + offset) % N;
             if let Some(id) = self.slots[index]

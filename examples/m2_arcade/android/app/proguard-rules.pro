@@ -36,12 +36,12 @@
 # the exact surface EngineShim calls while letting R8 inline/merge private
 # helpers (measured 2026-12-10: whole-class keep cost ~1.2 KB DEX).
 -keep class com.mindpalace.m2.StorageCrypto {
-    public <init>(android.content.Context);
+    <init>(android.content.Context);
     byte[] read(java.lang.String);
     void write(java.lang.String, byte[]);
     void delete(java.lang.String);
     java.lang.String[] list();
-    static java.lang.String jsonError(java.lang.String);
+    static java.lang.String jsonError(java.lang.String, java.lang.Exception);
 }
 
 # Feature adapters are only referenced from the generated FeatureRegistry;

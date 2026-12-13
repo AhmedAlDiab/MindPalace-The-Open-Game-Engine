@@ -48,6 +48,13 @@ require(mpAbiSelection in setOf("all", "arm64-v8a", "x86_64")) { "invalid mpAbis
 val mpAbis = if (mpAbiSelection == "all") listOf("arm64-v8a", "x86_64") else listOf(mpAbiSelection)
 val mpLocales = providers.gradleProperty("mpLocales").getOrElse("en")
     .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+require(mpAppId.split('.').let { parts -> parts.size >= 2 && parts.all {
+    it.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")) && !javax.lang.model.SourceVersion.isKeyword(it)
+} }) { "invalid mpAppId package" }
+require(mpLibraryName.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) { "invalid mpLibraryName" }
+require(listOf(mpAppLabel, mpAppName, mpVersionName).all { text ->
+    text.codePoints().allMatch { it in 32..0xD7FF || it in 0xE000..0xFFFD || it in 0x10000..0x10FFFF }
+}) { "invalid XML character in Android metadata" }
 val mpFeatures = (findProperty("mpFeatures") as String?)
     .orEmpty()
     .split(',')
@@ -193,7 +200,7 @@ android {
     // ABI splits produce one APK per ABI; AGP forbids split APKs when building
     // an app bundle, so `mp build android --aab` passes -PmpSplits=false for the
     // bundleRelease invocation only.
-    val mpSplits = (findProperty("mpSplits") as String?)?.toBoolean() ?: true
+    val mpSplits = providers.gradleProperty("mpSplits").getOrElse("true").toBooleanStrict()
     if (mpSplits) {
         splits {
             abi {

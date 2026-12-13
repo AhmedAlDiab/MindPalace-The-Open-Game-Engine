@@ -66,6 +66,14 @@ val mpLocales = providers.gradleProperty("mpLocales").getOrElse("en")
 // Cargo feature list, e.g. "monetization-admob,billing-googleplay".
 // admob and levelplay are mutually exclusive (enforced again by a
 // compile_error! in mp_android and by mp_cli).
+require(mpAppId.split('.').let { parts -> parts.size >= 2 && parts.all {
+    it.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")) && !javax.lang.model.SourceVersion.isKeyword(it)
+} }) { "invalid mpAppId package" }
+require(mpLibraryName.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) { "invalid mpLibraryName" }
+require(listOf(mpAppLabel, mpAppName, mpVersionName).all { text ->
+    text.codePoints().allMatch { it in 32..0xD7FF || it in 0xE000..0xFFFD || it in 0x10000..0x10FFFF }
+}) { "invalid XML character in Android metadata" }
+require(mpCargoPackage.matches(Regex("[A-Za-z_][A-Za-z0-9_-]*"))) { "invalid mpCargoPackage" }
 val mpFeatures = (findProperty("mpFeatures") as String?)
     .orEmpty()
     .split(',')
@@ -80,6 +88,12 @@ val samplePlayGamesAppId = "123456789012"
 val admobAppId = (findProperty("admobAppId") as String?) ?: sampleAdmobAppId
 val levelplayAppKey = (findProperty("levelplayAppKey") as String?) ?: sampleLevelplayAppKey
 val playGamesAppId = (findProperty("playGamesAppId") as String?) ?: samplePlayGamesAppId
+require(mpFeatures.all { it in setOf("monetization-admob", "monetization-levelplay", "billing-googleplay", "play-games") }) { "unknown mpFeatures" }
+require(!("monetization-admob" in mpFeatures && "monetization-levelplay" in mpFeatures)) { "choose one ad provider" }
+if ("monetization-admob" in mpFeatures) require(admobAppId.matches(Regex("ca-app-pub-[0-9]+~[0-9]+"))) { "invalid admobAppId" }
+if ("monetization-levelplay" in mpFeatures) require(levelplayAppKey.matches(Regex("[A-Za-z0-9]{6,}"))) { "invalid levelplayAppKey" }
+if ("play-games" in mpFeatures) require(playGamesAppId.matches(Regex("[0-9]{6,20}"))) { "invalid playGamesAppId" }
+
 
 // ---------------------------------------------------------------------------
 // FeatureRegistry generation: the base build installs no adapters, so no SDK
@@ -336,7 +350,7 @@ android {
         }
     }
 
-    val mpSplits = (findProperty("mpSplits") as String?)?.toBoolean() ?: true
+    val mpSplits = providers.gradleProperty("mpSplits").getOrElse("true").toBooleanStrict()
     if (mpSplits) {
         splits {
             abi {

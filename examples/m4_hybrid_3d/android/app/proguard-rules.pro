@@ -18,12 +18,12 @@
 # the exact surface EngineShim calls while letting R8 inline/merge private
 # helpers (measured 2026-12-10: whole-class keep cost ~1.2 KB DEX).
 -keep class com.mindpalace.m4.StorageCrypto {
-    public <init>(android.content.Context);
+    <init>(android.content.Context);
     byte[] read(java.lang.String);
     void write(java.lang.String, byte[]);
     void delete(java.lang.String);
     java.lang.String[] list();
-    static java.lang.String jsonError(java.lang.String);
+    static java.lang.String jsonError(java.lang.String, java.lang.Exception);
 }
 
 # Strip verbose, debug and info calls. Keep warnings and errors for field diagnostics.

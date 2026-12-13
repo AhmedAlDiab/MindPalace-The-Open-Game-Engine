@@ -79,7 +79,7 @@ impl AndroidStarSweeper {
             clock: FixedClock::new(),
             hud_dirty: true,
             paused: true,
-            audio_focus_held: true,
+            audio_focus_held: false,
             ducked: false,
             storage_probed: false,
         }

@@ -75,6 +75,7 @@ pub fn decode_ad_event(event: &crate::PlatformEvent) -> Option<AdEventReply> {
     }
     let wire = serde_json::from_slice::<Wire>(payload).unwrap_or_default();
     let mut reply = wire.reply;
+    reply.amount = crate::replies::reward_amount(reply.amount);
     if reply.event == AdEventKind::Unknown {
         reply.event = wire.status;
     }

@@ -253,12 +253,16 @@ fn finish(
     code: u8,
     ui_problems: Option<u64>,
 ) -> Result<u8, CliError> {
-    let report = json!({
+    let mut report = json!({
         "ok":code == 0,
         "command":"check",
         "stages":stages,
         "ui_problems":ui_problems,
     });
+    if code != 0 {
+        report["exit_code"] = json!(code);
+        report["error"] = json!("check failed");
+    }
     if options.json {
         crate::print_json_with(&report, options.verbose);
     } else {

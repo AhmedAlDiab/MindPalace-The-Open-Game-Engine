@@ -68,21 +68,20 @@ impl LinearResampler {
         if chunk.is_empty() {
             return Ok(0);
         }
-        if self.last.is_none() {
-            self.last = Some(chunk[0]);
-        }
+
         let length = chunk.len();
         let mut position = self.position;
         loop {
-            if out.len() - before == limit {
-                return Err(OutputLimitExceeded);
-            }
             let index = position.floor();
             let fraction = (position - index) as f32;
             let left_index = index as isize;
             // Stop while the right-hand neighbour is still in the next chunk.
             if fraction > 0.0 && (left_index + 1) as usize >= length {
                 break;
+            }
+            if out.len() - before == limit {
+                out.truncate(before);
+                return Err(OutputLimitExceeded);
             }
             let left = self.sample(chunk, left_index);
             let right = self.sample(chunk, left_index + 1);
@@ -183,4 +182,37 @@ mod tests {
         let mut out = Vec::new();
         assert_eq!(resampler.push(&ramp(3), &mut out), 3);
     }
+}
+
+#[test]
+fn limited_resample_failure_preserves_prefix_and_state() {
+    let mut r = LinearResampler::new(24000);
+    let mut out = vec![StereoFrame::SILENCE];
+    let old = r.position;
+    assert!(
+        r.push_limited(&[StereoFrame::new(1., 1.); 2], &mut out, 1)
+            .is_err()
+    );
+    assert_eq!(out, [StereoFrame::SILENCE]);
+    assert_eq!((r.position, r.last), (old, None));
+}
+#[test]
+fn limited_resample_exact_capacity_succeeds() {
+    assert_eq!(
+        LinearResampler::new(24000)
+            .push_limited(&[StereoFrame::SILENCE; 2], &mut vec![], 3)
+            .unwrap(),
+        3
+    );
+}
+#[test]
+fn limited_resample_retry_matches_fresh_resampler() {
+    let mut r = LinearResampler::new(24000);
+    let frames = [StereoFrame::SILENCE, StereoFrame::new(1., 1.)];
+    let mut out = vec![];
+    let mut fresh = vec![];
+    assert!(r.push_limited(&frames, &mut out, 1).is_err());
+    r.push(&frames, &mut out);
+    LinearResampler::new(24000).push(&frames, &mut fresh);
+    assert_eq!(out, fresh);
 }

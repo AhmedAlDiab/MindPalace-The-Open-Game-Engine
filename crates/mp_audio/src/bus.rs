@@ -32,8 +32,8 @@ impl Mixer {
                     .iter()
                     .enumerate()
                     .min_by(|(_, a), (_, b)| {
-                        a.steal_key()
-                            .partial_cmp(&b.steal_key())
+                        a.steal_key(&self.bank)
+                            .partial_cmp(&b.steal_key(&self.bank))
                             .unwrap_or(std::cmp::Ordering::Equal)
                     })
                     .map_or(0, |(index, _)| index)
@@ -44,7 +44,7 @@ impl Mixer {
     /// Set a bus's stored gain. When the bus is muted this updates the
     /// unmute target only — the bus stays silent until unmuted.
     pub fn set_bus_gain(&mut self, bus: AudioBus, gain: f32) {
-        let g = gain.clamp(0.0, 1.0);
+        let g = crate::finite(gain, 0.0).clamp(0.0, 1.0);
         self.bus_gain[bus.index()] = g;
         if !self.bus_muted[bus.index()] {
             self.bus_ramps[bus.index()].set(g);

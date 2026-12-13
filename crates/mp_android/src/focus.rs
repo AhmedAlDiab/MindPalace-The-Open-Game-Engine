@@ -84,11 +84,11 @@ pub fn latch(bits: &AtomicU32, event: &PlatformEvent) {
 pub fn drain(bits: &AtomicU32) -> Option<PlatformEvent> {
     for (bit, event) in [
         (BACK_PRESS, PlatformEvent::BackPress),
+        (FOCUS_GAIN, PlatformEvent::AudioFocus(AudioFocus::Gain)),
         (
             DUCK,
             PlatformEvent::AudioFocus(AudioFocus::LossTransientCanDuck),
         ),
-        (FOCUS_GAIN, PlatformEvent::AudioFocus(AudioFocus::Gain)),
         (FOCUS_LOSS, PlatformEvent::AudioFocus(AudioFocus::Loss)),
         (
             FOCUS_LOSS_TRANSIENT,

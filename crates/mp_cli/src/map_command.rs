@@ -1,4 +1,4 @@
-//! `mp map`: a zero-scan, deterministic project index for agents.
+//! `mp map`: a scoped, deterministic project index for agents.
 //!
 //! Everything is derived from the resolved scene, its asset references and
 //! the owning Cargo scope's `src/` trees — never a whole-tree walk. The

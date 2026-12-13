@@ -87,7 +87,7 @@ where
 
     let mut renderer = RenderManager::new();
     let platform = AndroidPlatform::new(app.clone());
-    crate::jni::attach_game_thread();
+    let session = crate::jni::attach_game_thread();
     let mut activity_paused = true;
     let mut window_focused = true;
     let mut destroyed = false;
@@ -158,6 +158,7 @@ where
             {
                 log::warn!("audio pause on destroy failed: {error}");
             }
+            crate::jni::teardown(session);
             break;
         }
 

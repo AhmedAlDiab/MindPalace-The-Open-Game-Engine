@@ -25,6 +25,7 @@ pub struct PlayerHost {
     has_audio_focus: bool,
     pub(crate) app: GameApp,
     pub(crate) shim: EngineShim<AndroidPlatform>,
+    renderer_failed: bool,
     pub(crate) renderer: Option<Renderer2D>,
     pub(crate) textures: BTreeMap<u32, Texture2D>,
     pub(crate) batch: QuadBatch,
@@ -117,6 +118,7 @@ impl PlayerHost {
             has_audio_focus: false,
             app,
             shim: EngineShim::new(AndroidPlatform::new(android.clone())),
+            renderer_failed: false,
             renderer: None,
             textures: BTreeMap::new(),
             batch: QuadBatch::with_capacity(4096),
@@ -148,13 +150,10 @@ impl PlayerHost {
         let Some(gpu) = renderer.gpu() else {
             return false;
         };
-        let mut next = match Renderer2D::new(&gpu.device, &gpu.queue, format) {
-            Ok(renderer) => renderer,
-            Err(error) => {
-                log::error!("2D pipeline creation failed: {error}");
-                return false;
-            }
-        };
+        if self.renderer_failed {
+            return false;
+        }
+        self.renderer_failed = true;
         let Some(source) = self.app.asset_source().cloned() else {
             return false;
         };
@@ -173,7 +172,6 @@ impl PlayerHost {
                 }
             };
             let slot = asset.texture_slot_id;
-            next.register_texture_at(&gpu.device, slot, &atlas.texture.view);
             textures.insert(slot, atlas.texture);
         }
         for asset in self.app.font_assets() {
@@ -190,9 +188,19 @@ impl PlayerHost {
                 }
             };
             let slot = asset.texture_slot_id;
-            next.register_texture_at(&gpu.device, slot, &font.texture.view);
             textures.insert(slot, font.texture);
         }
+        let mut next = match Renderer2D::new(&gpu.device, &gpu.queue, format) {
+            Ok(renderer) => renderer,
+            Err(error) => {
+                log::error!("2D pipeline creation failed: {error}");
+                return false;
+            }
+        };
+        for (&slot, texture) in &textures {
+            next.register_texture_at(&gpu.device, slot, &texture.view);
+        }
+        self.renderer_failed = false;
         self.renderer = Some(next);
         self.textures = textures;
         true
@@ -253,6 +261,7 @@ impl Game for PlayerHost {
                 .app
                 .first_font()
                 .map(|asset| (asset.meta.clone(), asset.reference.clone()));
+            self.renderer_failed = false;
             self.renderer = None;
             self.textures.clear();
         }
@@ -271,6 +280,7 @@ impl Game for PlayerHost {
     }
 
     fn on_device_lost(&mut self) {
+        self.renderer_failed = false;
         self.renderer = None;
         self.textures.clear();
     }

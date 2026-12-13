@@ -186,3 +186,27 @@ fn timestamp_override_is_exact_and_updates_date() {
     app.set_utc_date_override(Some((2026, 1, 1)));
     assert_eq!(app.utc_timestamp_secs(), 1_767_225_600);
 }
+
+#[test]
+fn reload_scene_and_reload_assets_bump_revisions() {
+    let mut a = app();
+    a.reload_scene(a.scene().clone()).unwrap();
+    assert_eq!((a.scene_revision(), a.asset_revision()), (1, 1));
+    a.reload_assets().unwrap();
+    assert_eq!(a.asset_revision(), 2);
+}
+#[test]
+fn first_font_skips_background_fonts_and_swap_clears_stack() {
+    let mut a = app();
+    assert!(a.push_scene("overlay.json"));
+    a.step();
+    assert_eq!(a.scene_depth(), 2);
+    a.request_scene_swap("other.json");
+    a.run_ticks(120);
+    assert_eq!(a.scene_depth(), 1);
+    assert!(a.first_font().is_none());
+}
+#[test]
+fn zero_capacity_entity_pool_never_acquires() {
+    assert_eq!(mp_runtime::EntityPool::<0>::new().acquire(), None);
+}

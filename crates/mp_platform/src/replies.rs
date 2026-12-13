@@ -116,7 +116,7 @@ pub fn decode_ad_reply(payload: &[u8]) -> AdReply {
             AdReply::Rewarded {
                 placement: wire.placement,
                 reward_type,
-                amount,
+                amount: reward_amount(amount),
             }
         }
         "show_error" => AdReply::ShowError {
@@ -281,3 +281,30 @@ pub fn decode_consent_reply(payload: &[u8]) -> ConsentReply {
 #[cfg(test)]
 #[path = "replies_tests.rs"]
 mod tests;
+
+pub(crate) fn reward_amount(value: i64) -> i64 {
+    if value < 0 {
+        log::warn!("negative ad reward {value} clamped to zero");
+        0
+    } else {
+        value
+    }
+}
+#[test]
+fn negative_reward_amount_clamps_to_zero() {
+    for payload in [
+        br#"{"event":"rewarded","amount":-5}"#.as_slice(),
+        br#"{"event":"rewarded","detail":"coins x-2"}"#,
+    ] {
+        assert!(matches!(
+            decode_ad_reply(payload),
+            AdReply::Rewarded { amount: 0, .. }
+        ));
+        assert_eq!(
+            crate::ads::decode_ad_event(&crate::PlatformEvent::AdEvent(payload.to_vec()))
+                .unwrap()
+                .amount,
+            0
+        );
+    }
+}

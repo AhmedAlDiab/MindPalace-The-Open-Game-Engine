@@ -1,7 +1,6 @@
 package com.mindpalace.m4;
 
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
@@ -45,6 +44,7 @@ public final class EngineShim {
 
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
+    private volatile boolean destroyed;
     private volatile boolean nativeReady = false;
     private volatile boolean hasAudioFocus = false;
 
@@ -66,10 +66,13 @@ public final class EngineShim {
 
     /** Called by Rust once the dispatch/nativeOnEvent handles are cached. */
     public void onNativeReady() {
-        nativeReady = true;
-        ui.post(this::installBackHandler);
-        installAudioFocusListener();
-        requestAudioFocusIfIdle();
+        ui.post(() -> {
+            if (destroyed || nativeReady) return;
+            installBackHandler();
+            installAudioFocusListener();
+            nativeReady = true;
+            requestAudioFocusIfIdle();
+        });
     }
 
     /** SDK 33+: the only Back path that runs on Android 16. */
@@ -84,7 +87,8 @@ public final class EngineShim {
     }
 
     /** Releases the Back callback, the audio focus request and the executor. */
-    public void onDestroy() {
+    public synchronized void onDestroy() {
+        destroyed = true;
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             activity.getOnBackInvokedDispatcher()
                     .unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCallback);
@@ -105,22 +109,41 @@ public final class EngineShim {
             case EventIds.TOAST -> ui.post(() -> toast(payload));
             case EventIds.EXIT_TO_HOME -> ui.post(() -> activity.moveTaskToBack(true));
             case EventIds.FINISH_ACTIVITY -> ui.post(activity::finish);
-            case EventIds.STORAGE_READ -> postStorage(json, () -> storageRead(json));
-            case EventIds.STORAGE_WRITE -> postStorage(json, () -> storageWrite(json));
-            case EventIds.STORAGE_DELETE -> postStorage(json, () -> storageDelete(json));
-            case EventIds.STORAGE_LIST -> postStorage(json, this::storageList);
-            case EventIds.STORAGE_FLUSH -> postStorage(json, () ->
-                    emitEvent(EventIds.STORAGE_EVENT, "{\"flushed\":true}"));
+            case EventIds.STORAGE_READ -> postStorage(false, json, () -> storageRead(json));
+            case EventIds.STORAGE_WRITE -> postStorage(false, json, () -> storageWrite(json));
+            case EventIds.STORAGE_DELETE -> postStorage(false, json, () -> storageDelete(json));
+            case EventIds.STORAGE_LIST -> postStorage(true, json, this::storageList);
+            case EventIds.STORAGE_FLUSH -> postStorage(false, json, () ->
+                    emitStorage("{\"flushed\":true}"));
             default -> android.util.Log.w("MindPalace", "dispatch: unknown id 0x" + Integer.toHexString(id));
         }
     }
 
     /** Storage work is serialized here; a shut-down executor reports a failure. */
-    private void postStorage(JSONObject json, Runnable action) {
+    static final int MAX_JNI_PAYLOAD = 16 * 1024 * 1024;
+
+    private void emitStorage(String json) {
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_JNI_PAYLOAD) {
+            try {
+                JSONObject failure = new JSONObject().put("error", "payload_too_large");
+                failure.put("key", new JSONObject(json).optString("key", null));
+                bytes = failure.toString().getBytes(StandardCharsets.UTF_8);
+            } catch (JSONException ignored) {
+                bytes = "{\"error\":\"bad_payload\"}".getBytes(StandardCharsets.UTF_8);
+            }
+        }
+        synchronized (this) {
+            if (!destroyed) nativeOnEvent(EventIds.STORAGE_EVENT, bytes);
+        }
+    }
+
+    private void postStorage(boolean list, JSONObject json, Runnable action) {
         try {
             storageExecutor.execute(action);
         } catch (RejectedExecutionException stopped) {
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(optString(json, "key"), stopped));
+            emitStorage(list ? "{\"error\":\"list_failed\"}"
+                    : StorageCrypto.jsonError(requiredString(json, "key"), stopped));
         }
     }
 
@@ -202,8 +225,12 @@ public final class EngineShim {
     private void openUrl(byte[] payload) {
         String url = new String(payload, StandardCharsets.UTF_8);
         try {
-            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-        } catch (ActivityNotFoundException | SecurityException error) {
+            Uri uri = Uri.parse(url);
+            String scheme = uri.getScheme();
+            if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)
+                    || "mailto".equalsIgnoreCase(scheme))) return;
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        } catch (RuntimeException error) {
             // No browser/handler installed, or the intent was blocked: log the
             // failure instead of crashing the UI thread.
             android.util.Log.w("MindPalace", "openUrl failed: " + url, error);
@@ -240,10 +267,10 @@ public final class EngineShim {
         } catch (Exception error) {
             // Never fail silently: distinguish storage I/O from corrupt data.
             android.util.Log.e("MindPalace", "storage read failed key=" + key, error);
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key, error));
+            emitStorage(StorageCrypto.jsonError(key, error));
             return;
         }
-        emitEvent(EventIds.STORAGE_EVENT, result.toString());
+        emitStorage(result.toString());
     }
 
     private void storageWrite(JSONObject json) {
@@ -270,10 +297,10 @@ public final class EngineShim {
             android.util.Log.i("MindPalace", "storage write key=" + key + " -> ok");
         } catch (Exception error) {
             android.util.Log.e("MindPalace", "storage write failed key=" + key, error);
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key, error));
+            emitStorage(StorageCrypto.jsonError(key, error));
             return;
         }
-        emitEvent(EventIds.STORAGE_EVENT, result.toString());
+        emitStorage(result.toString());
     }
 
     private void storageDelete(JSONObject json) {
@@ -289,10 +316,10 @@ public final class EngineShim {
             result.put("key", key);
             result.put("ok", true);
             result.put("deleted", true);
-            emitEvent(EventIds.STORAGE_EVENT, result.toString());
+            emitStorage(result.toString());
         } catch (Exception error) {
             android.util.Log.e("MindPalace", "storage delete failed key=" + key, error);
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key, error));
+            emitStorage(StorageCrypto.jsonError(key, error));
         }
     }
 
@@ -305,9 +332,9 @@ public final class EngineShim {
             if (key != null) {
                 json.put("key", key);
             }
-            emitEvent(EventIds.STORAGE_EVENT, json.toString());
+            emitStorage(json.toString());
         } catch (JSONException ignored) {
-            emitEvent(EventIds.STORAGE_EVENT, "{\"error\":\"bad_payload\"}");
+            emitStorage("{\"error\":\"bad_payload\"}");
         }
     }
 
@@ -320,11 +347,11 @@ public final class EngineShim {
             }
             JSONObject result = new JSONObject();
             result.put("keys", keys);
-            emitEvent(EventIds.STORAGE_EVENT, result.toString());
+            emitStorage(result.toString());
         } catch (Exception error) {
             android.util.Log.e("MindPalace", "storage list failed", error);
             // A distinct reply: an unreadable directory is not a corrupted key.
-            emitEvent(EventIds.STORAGE_EVENT, "{\"error\":\"list_failed\"}");
+            emitStorage("{\"error\":\"list_failed\"}");
         }
     }
 
@@ -354,6 +381,7 @@ public final class EngineShim {
     }
 
     private void installAudioFocusListener() {
+        if (focusRequest != null) return;
         audioManager = (AudioManager) activity.getSystemService(Activity.AUDIO_SERVICE);
         if (audioManager == null) {
             return;
@@ -364,6 +392,7 @@ public final class EngineShim {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build())
                 .setOnAudioFocusChangeListener(focusChange -> {
+                    if (destroyed || !activityResumed || !nativeReady) return;
                     int code;
                     switch (focusChange) {
                         case AudioManager.AUDIOFOCUS_GAIN -> {
@@ -419,6 +448,9 @@ public final class EngineShim {
 
     public void onActivityPause() {
         activityResumed = false;
+        hasAudioFocus = false;
+        if (audioManager != null && focusRequest != null) audioManager.abandonAudioFocusRequest(focusRequest);
+        if (nativeReady && !destroyed) emitFocus(EventIds.FOCUS_LOSS);
     }
 
     public void onActivityResume() {

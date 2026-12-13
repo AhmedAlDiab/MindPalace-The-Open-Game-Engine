@@ -162,6 +162,15 @@ fn absolute_reference(reference: &str) -> bool {
     reference.starts_with('/')
         || reference
             .split('/')
-            .next()
-            .is_some_and(super::is_drive_prefix)
+            .any(|part| part.get(..2).is_some_and(super::is_drive_prefix))
+}
+
+#[test]
+fn rejects_drive_relative_asset_references() {
+    for path in ["C:foo", "./D:foo", "assets/c:file"] {
+        assert!(matches!(
+            resolve_within(Path::new(""), Path::new(""), path),
+            Err(AssetPathError::Absolute)
+        ));
+    }
 }

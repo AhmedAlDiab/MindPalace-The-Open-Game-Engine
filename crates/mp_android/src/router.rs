@@ -27,6 +27,9 @@ impl Router {
             dropped: AtomicU32::new(0),
         }
     }
+    pub fn dropped_events(&self) -> u32 {
+        self.dropped.load(Ordering::Relaxed)
+    }
     pub fn reset(&self) {
         while self.sdk.pop().is_some() {}
         self.storage
@@ -127,7 +130,14 @@ mod tests {
         assert_eq!(r.dropped.load(Ordering::Relaxed), 0);
     }
     #[test]
-    fn session_reset_clears_all_event_channels() {
+    fn router_drop_count_is_observable_and_reset_per_session() {
+        let r = full();
+        assert_eq!(r.dropped_events(), 1);
+        r.reset();
+        assert_eq!(r.dropped_events(), 0);
+    }
+    #[test]
+    fn session_reset_clears_all_four_channels() {
         let r = full();
         r.push(PlatformEvent::AudioFocus(AudioFocus::Gain));
         r.push(PlatformEvent::BackPress);

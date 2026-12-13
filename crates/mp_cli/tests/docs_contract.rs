@@ -391,6 +391,7 @@ fn ci_workflow_runs_the_documented_gates() {
         "release_signing",
         "debug-fallback",
         "ed1947465865795a",
+        "f55156021c8928ca",
         "04f1d8d81584f121",
     ] {
         assert!(

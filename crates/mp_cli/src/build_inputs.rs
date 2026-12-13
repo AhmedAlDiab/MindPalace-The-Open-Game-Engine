@@ -31,16 +31,31 @@ pub fn validate(root: &Path, manifest: &Manifest) -> Result<(), CliError> {
     use crate::manifest::AndroidValidation;
     manifest.android.validate()?;
     let path = root.join(
-        manifest
-            .project
-            .main_scene
-            .as_deref()
-            .unwrap_or(crate::manifest::DEFAULT_SCENE),
+        mp_platform::assets::resolve_within(
+            root,
+            Path::new(""),
+            manifest
+                .project
+                .main_scene
+                .as_deref()
+                .unwrap_or(crate::manifest::DEFAULT_SCENE),
+        )
+        .map_err(|e| CliError::validation(format!("project.main_scene: {e}")))?,
     );
     let directory = path.parent().unwrap_or(root);
-    let mut paths = vec![path.clone()];
-    collect_scenes(directory, &mut paths, directory != root)?;
-    let scenes = root.join("scenes");
+    let mut paths = Vec::new();
+    // Native games such as M4 can construct their scene entirely in Rust.
+    if manifest.project.main_scene.is_some() || path.exists() || !root.join("Cargo.toml").is_file()
+    {
+        paths.push(path.clone());
+    }
+    if directory != root && directory.is_dir() {
+        collect_scenes(directory, &mut paths, true)?;
+    }
+    let scenes = root.join(
+        mp_platform::assets::resolve_within(root, Path::new(""), "scenes")
+            .map_err(|e| CliError::validation(e.to_string()))?,
+    );
     if scenes != directory && scenes.is_dir() {
         collect_scenes(&scenes, &mut paths, true)?;
     }
@@ -104,6 +119,21 @@ fn validate_scene(path: &Path) -> Result<(), CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_scene_is_optional_only_when_implicit() {
+        let root = std::env::temp_dir().join(format!("mp-native-scene-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut manifest = Manifest::default();
+        assert!(validate(&root, &manifest).is_err());
+        std::fs::write(root.join("Cargo.toml"), "").unwrap();
+        validate(&root, &manifest).unwrap();
+        for path in ["missing.json", "../outside.json", "C:scene.json"] {
+            manifest.project.main_scene = Some(path.into());
+            assert!(validate(&root, &manifest).is_err());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn validation_scans_root_files_manifest_scene_directory_and_scenes() {

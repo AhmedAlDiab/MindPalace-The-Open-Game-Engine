@@ -53,18 +53,28 @@ pub fn resolve_scene(input: &Path) -> Result<PathBuf, CliError> {
         }
     }
 
-    let candidate = input.join(DEFAULT_SCENE);
+    let contained = |name: &str| {
+        mp_platform::assets::resolve_within(input, Path::new(""), name)
+            .map(|p| input.join(p))
+            .map_err(|e| CliError::validation(e.to_string()))
+    };
+    let candidate = contained(DEFAULT_SCENE)?;
     if candidate.is_file() {
         return Ok(candidate);
     }
 
     // Last resort: the single `*.scene.json` anywhere in the usual places.
     let mut found = Vec::new();
-    for directory in [input.to_path_buf(), input.join("scenes")] {
+    for directory in [input.to_path_buf(), contained("scenes")?] {
         collect_scenes(&directory, &mut found);
     }
     match found.len() {
-        1 => Ok(found.remove(0)),
+        1 => contained(
+            &found[0]
+                .strip_prefix(input)
+                .map_err(|e| CliError::validation(e.to_string()))?
+                .to_string_lossy(),
+        ),
         0 => Err(CliError::asset(format!(
             "no scene found under {} (expected {DEFAULT_SCENE})",
             input.display()

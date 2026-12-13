@@ -178,7 +178,7 @@ impl Game for Hybrid3DHost {
         };
         r3.set_scene_uniform(scene::scene_uniform(aspect));
         r3.set_object_uniform(scene::object_uniform(*angle));
-        r3.clear_color = scene::CLEAR;
+        renderer.set_clear_color(scene::CLEAR);
         let camera = CameraView {
             x: width as f32 * 0.5,
             y: height as f32 * 0.5,

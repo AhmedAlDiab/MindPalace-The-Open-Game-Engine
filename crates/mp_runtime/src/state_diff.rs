@@ -104,6 +104,17 @@ struct Walker {
 }
 
 impl Walker {
+    fn optional(&mut self, path: &str, left: Option<&Value>, right: Option<&Value>) {
+        match (left, right) {
+            (Some(a), Some(b)) => self.walk(path, a, b),
+            (None, None) => (),
+            _ => self.record(
+                path,
+                left.unwrap_or(&Value::Null),
+                right.unwrap_or(&Value::Null),
+            ),
+        }
+    }
     fn walk(&mut self, path: &str, expected: &Value, actual: &Value) {
         if expected == actual {
             return;
@@ -115,29 +126,26 @@ impl Walker {
                 keys.dedup();
                 for key in keys {
                     let child = format!("{path}/{}", escape(key));
-                    let left = left.get(key).unwrap_or(&Value::Null);
-                    let right = right.get(key).unwrap_or(&Value::Null);
-                    self.walk(&child, left, right);
+                    self.optional(&child, left.get(key), right.get(key));
                 }
             }
             (Value::Array(left), Value::Array(right)) => {
                 for index in 0..left.len().max(right.len()) {
                     let child = format!("{path}/{index}");
-                    let left = left.get(index).unwrap_or(&Value::Null);
-                    let right = right.get(index).unwrap_or(&Value::Null);
-                    self.walk(&child, left, right);
+                    self.optional(&child, left.get(index), right.get(index));
                 }
             }
-            _ => {
-                self.total += 1;
-                if self.first.len() < self.limit {
-                    self.first.push(DiffEntry {
-                        path: path.to_owned(),
-                        expected: brief(expected),
-                        actual: brief(actual),
-                    });
-                }
-            }
+            _ => self.record(path, expected, actual),
+        }
+    }
+    fn record(&mut self, path: &str, expected: &Value, actual: &Value) {
+        self.total += 1;
+        if self.first.len() < self.limit {
+            self.first.push(DiffEntry {
+                path: path.to_owned(),
+                expected: brief(expected),
+                actual: brief(actual),
+            });
         }
     }
 }
@@ -265,4 +273,13 @@ mod tests {
     fn invalid_json_is_reported() {
         assert!(diff_state_json("{", "{}", 4).is_err());
     }
+}
+
+#[test]
+fn missing_array_element_differs_from_explicit_null() {
+    assert_eq!(diff_state_json("[]", "[null]", 1).unwrap().total, 1);
+}
+#[test]
+fn missing_object_key_differs_from_explicit_null() {
+    assert_eq!(diff_state_json(r#"{"a":null}"#, "{}", 1).unwrap().total, 1);
 }

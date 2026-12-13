@@ -8,7 +8,7 @@
 //!   cargo reports its own build failures as `101` and a signal-terminated
 //!   child has no code at all.
 //! * Under `--json`, stdout must carry exactly one JSON object. Both streams
-//!   are captured and forwarded byte-for-byte, and a child that wrote nothing
+//!   are captured and forwarded byte-for-byte, and a child with invalid stdout
 //!   hands the envelope back to `main` instead of leaving stdout empty.
 
 use std::io::Write;
@@ -61,14 +61,15 @@ pub fn run(
 
     let output = cargo.output().map_err(launch)?;
     let code = map_exit_code(output.status.code());
-    forward(&output.stdout, &output.stderr);
-    if code != 0 && output.stdout.iter().all(u8::is_ascii_whitespace) {
+    if !valid_report(&output.stdout) {
+        forward(&[], &output.stderr);
+        let code = if code == 0 { EXIT_TOOLCHAIN } else { code };
         // A build failure or panic leaves stdout empty: the child owns no
         // envelope, so `main` prints one and the caller still gets valid JSON.
         return Err(CliError {
             code,
             message: format!(
-                "{program} run exited {} (mapped to exit {code}) without writing a JSON report",
+                "{program} run exited {} (mapped to exit {code}) without writing a JSON report containing exactly one object",
                 output
                     .status
                     .code()
@@ -78,7 +79,18 @@ pub fn run(
             json_emitted: false,
         });
     }
+    forward(&output.stdout, &output.stderr);
     Ok(code)
+}
+fn valid_report(stdout: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(stdout).is_ok_and(|v| v.is_object())
+}
+#[test]
+fn delegated_stdout_requires_one_object() {
+    for s in ["", "log {}", "{} {}", "[]", "null", "{bad"] {
+        assert!(!valid_report(s.as_bytes()));
+    }
+    assert!(valid_report(b" {}\n"));
 }
 
 /// Copy the child's captured streams to ours, byte for byte.

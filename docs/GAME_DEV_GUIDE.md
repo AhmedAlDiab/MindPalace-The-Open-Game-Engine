@@ -45,6 +45,9 @@ Use `completed_timeline_tags()` and generation-checked `cancel(handle)`.
 `index * step`, for staggered per-entity spawn loops. Apply it to each completed
 timeline in the loop; it does not insert spacing between that timeline's steps.
 
+Scene flipbooks require finite `fps` in `(0, 3840]`. Tween endpoints must be
+finite, and duration must be finite and nonnegative. A zero duration is valid.
+
 Register `FlipbookClip { atlas, frames, fps, looping, z_layer }` with
 `flipbooks_mut().register_clip` during loading. Clip registration may allocate;
 playback, transitions and event delivery do not. Build an `AnimStateMachine`
@@ -169,7 +172,7 @@ Desktop preview starts from `PreviewOptions.initial_window_size: (u32, u32)`
 ## 3. The text-first loop
 
 ```powershell
-mp map my-game --json                                                 # zero-scan index (< 2 KB)
+mp map my-game --json                                                 # project index (< 2 KB)
 mp scene set my-game/scenes/main.scene.json player.Transform.x 42 --dry-run --json # surgical edit
 mp validate my-game --json                                            # schema + assets (exit 1)
 mp check my-game --skip-snap --json                                   # composite gate (Rust + validate + sim)

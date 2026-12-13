@@ -164,3 +164,17 @@ fn an_empty_directory_is_a_clear_error() {
     assert!(error.contains("no .png files"), "{error}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[test]
+fn impossible_atlas_border_rejected_before_decoding() {
+    for padding in [8192, u32::MAX] {
+        let options = AtlasBakeOptions {
+            padding,
+            ..Default::default()
+        };
+        assert!(
+            bake_atlas_directory("missing", "unused", &options)
+                .unwrap_err()
+                .contains("padding")
+        );
+    }
+}

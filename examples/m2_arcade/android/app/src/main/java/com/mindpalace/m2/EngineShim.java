@@ -1,7 +1,6 @@
 package com.mindpalace.m2;
 
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
@@ -84,12 +83,14 @@ public final class EngineShim {
 
     /** Called by Rust once the dispatch/nativeOnEvent handles are cached. */
     public void onNativeReady() {
-        if (destroyed) return;
-        nativeReady = true;
-        ui.post(this::installBackHandler);
-        FeatureRegistry.create(activity, this);
-        installAudioFocusListener();
-        requestAudioFocusIfIdle();
+        ui.post(() -> {
+            if (destroyed || nativeReady) return;
+            installBackHandler();
+            FeatureRegistry.create(activity, this);
+            installAudioFocusListener();
+            nativeReady = true;
+            requestAudioFocusIfIdle();
+        });
     }
 
     // Package-visible setters used by the generated FeatureRegistry.
@@ -126,7 +127,7 @@ public final class EngineShim {
     }
 
     /** Releases the Back callback, the audio focus request and the executor. */
-    public void onDestroy() {
+    public synchronized void onDestroy() {
         if (destroyed) return;
         destroyed = true;
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
@@ -177,26 +178,26 @@ public final class EngineShim {
             case EventIds.TOAST -> ui.post(() -> toast(payload));
             case EventIds.EXIT_TO_HOME -> ui.post(() -> activity.moveTaskToBack(true));
             case EventIds.FINISH_ACTIVITY -> ui.post(activity::finish);
-            case EventIds.STORAGE_READ -> postStorage(payload, () -> storageRead(payloadObject(payload)));
-            case EventIds.STORAGE_WRITE -> postStorage(payload, () -> storageWrite(payloadObject(payload)));
-            case EventIds.STORAGE_DELETE -> postStorage(payload, () -> storageDelete(payloadObject(payload)));
-            case EventIds.STORAGE_LIST -> postStorage(payload, this::storageList);
-            case EventIds.STORAGE_FLUSH -> postStorage(payload, () ->
-                    emitEvent(EventIds.STORAGE_EVENT, "{\"flushed\":true}"));
-            case EventIds.AD_LOAD_INTERSTITIAL -> postAd(() -> adBridge.loadInterstitial(placement(payloadObject(payload))));
-            case EventIds.AD_SHOW_INTERSTITIAL -> postAd(() -> adBridge.showInterstitial(placement(payloadObject(payload))));
-            case EventIds.AD_LOAD_REWARDED -> postAd(() -> adBridge.loadRewarded(placement(payloadObject(payload))));
-            case EventIds.AD_SHOW_REWARDED -> postAd(() -> adBridge.showRewarded(placement(payloadObject(payload))));
-            case EventIds.AD_LOAD_BANNER -> postAd(() -> adBridge.loadBanner(placement(payloadObject(payload))));
-            case EventIds.AD_SHOW_BANNER -> postAd(() -> adBridge.showBanner(placement(payloadObject(payload))));
-            case EventIds.AD_HIDE_BANNER -> postAd(() -> adBridge.hideBanner());
-            case EventIds.AD_DESTROY_BANNER -> postAd(() -> adBridge.destroyBanner());
-            case EventIds.AD_LOAD_APP_OPEN -> postAd(() -> adBridge.loadAppOpen(placement(payloadObject(payload))));
-            case EventIds.AD_SHOW_APP_OPEN -> postAd(() -> adBridge.showAppOpen(placement(payloadObject(payload))));
-            case EventIds.AD_LOAD_REWARDED_INTERSTITIAL -> postAd(() -> adBridge.loadRewardedInterstitial(placement(payloadObject(payload))));
-            case EventIds.AD_SHOW_REWARDED_INTERSTITIAL -> postAd(() -> adBridge.showRewardedInterstitial(placement(payloadObject(payload))));
-            case EventIds.AD_LOAD_NATIVE -> postAd(() -> adBridge.loadNative(placement(payloadObject(payload))));
-            case EventIds.AD_SHOW_NATIVE -> postAd(() -> {
+            case EventIds.STORAGE_READ -> postStorage(false, payload, () -> storageRead(payloadObject(payload)));
+            case EventIds.STORAGE_WRITE -> postStorage(false, payload, () -> storageWrite(payloadObject(payload)));
+            case EventIds.STORAGE_DELETE -> postStorage(false, payload, () -> storageDelete(payloadObject(payload)));
+            case EventIds.STORAGE_LIST -> postStorage(true, payload, this::storageList);
+            case EventIds.STORAGE_FLUSH -> postStorage(false, payload, () ->
+                    emitStorage("{\"flushed\":true}"));
+            case EventIds.AD_LOAD_INTERSTITIAL -> postAd("interstitial", () -> adBridge.loadInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_INTERSTITIAL -> postAd("interstitial", () -> adBridge.showInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_REWARDED -> postAd("rewarded", () -> adBridge.loadRewarded(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_REWARDED -> postAd("rewarded", () -> adBridge.showRewarded(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_BANNER -> postAd("banner", () -> adBridge.loadBanner(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_BANNER -> postAd("banner", () -> adBridge.showBanner(placement(payloadObject(payload))));
+            case EventIds.AD_HIDE_BANNER -> postAd("banner", () -> adBridge.hideBanner());
+            case EventIds.AD_DESTROY_BANNER -> postAd("banner", () -> adBridge.destroyBanner());
+            case EventIds.AD_LOAD_APP_OPEN -> postAd("app_open", () -> adBridge.loadAppOpen(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_APP_OPEN -> postAd("app_open", () -> adBridge.showAppOpen(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_REWARDED_INTERSTITIAL -> postAd("rewarded_interstitial", () -> adBridge.loadRewardedInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_REWARDED_INTERSTITIAL -> postAd("rewarded_interstitial", () -> adBridge.showRewardedInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_NATIVE -> postAd("native", () -> adBridge.loadNative(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_NATIVE -> postAd("native", () -> {
                 JSONObject json = payloadObject(payload);
                 org.json.JSONArray array = json == null ? null : json.optJSONArray("rect");
                 int[] rect = new int[4];
@@ -205,7 +206,7 @@ public final class EngineShim {
                 }
                 adBridge.showNative(placement(json), rect, optBool(json, "dark"));
             });
-            case EventIds.AD_HIDE_NATIVE -> postAd(() -> adBridge.hideNative());
+            case EventIds.AD_HIDE_NATIVE -> postAd("native", () -> adBridge.hideNative());
             case EventIds.CONSENT_REQUEST -> postConsent(bridge -> bridge.request(this::emitConsent));
             case EventIds.CONSENT_STATUS -> postConsent(bridge -> bridge.status(this::emitConsent));
             case EventIds.CONSENT_PRIVACY_OPTIONS -> postConsent(bridge -> bridge.privacyOptions(this::emitConsent));
@@ -250,43 +251,52 @@ public final class EngineShim {
     }
 
     /** Storage work is serialized here; a shut-down executor reports a failure. */
-    private void postStorage(byte[] payload, Runnable action) {
-        try {
-            storageExecutor.execute(action);
-        } catch (RejectedExecutionException stopped) {
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(
-                    optString(payloadObject(payload), "key"), stopped));
+    static final int MAX_JNI_PAYLOAD = 16 * 1024 * 1024;
+
+    private void emitStorage(String json) {
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_JNI_PAYLOAD) {
+            try {
+                JSONObject failure = new JSONObject().put("error", "payload_too_large");
+                failure.put("key", new JSONObject(json).optString("key", null));
+                bytes = failure.toString().getBytes(StandardCharsets.UTF_8);
+            } catch (JSONException ignored) {
+                bytes = "{\"error\":\"bad_payload\"}".getBytes(StandardCharsets.UTF_8);
+            }
+        }
+        synchronized (this) {
+            if (!destroyed) nativeOnEvent(EventIds.STORAGE_EVENT, bytes);
         }
     }
 
-    private void postAd(Runnable action) {
-        if (destroyed) return;
-        AdBridge bridge = adBridge;
-        if (bridge == null) {
-            android.util.Log.w("MindPalace", "ad command dropped: no ad feature compiled in");
-            return;
+    private void postStorage(boolean list, byte[] payload, Runnable action) {
+        try {
+            storageExecutor.execute(action);
+        } catch (RejectedExecutionException stopped) {
+            emitStorage(list ? "{\"error\":\"list_failed\"}"
+                    : StorageCrypto.jsonError(requiredString(payloadObject(payload), "key"), stopped));
         }
+    }
+
+    private void postAd(String kind, Runnable action) {
         ui.post(() -> {
-            if (destroyed || adBridge != bridge) return;
+            AdBridge bridge = adBridge;
+            if (destroyed || bridge == null) return;
             try {
                 action.run();
             } catch (RuntimeException error) {
                 android.util.Log.e("MindPalace", "Ad command failed", error);
-                emitEvent(EventIds.AD_EVENT, "{\"event\":\"failed\",\"reason\":\"sdk_exception\",\"detail\":\"sdk_exception\"}");
+                emitEvent("banner".equals(kind) ? EventIds.BANNER_EVENT : EventIds.AD_EVENT,
+                        "{\"event\":\"failed\",\"kind\":\"" + kind + "\",\"reason\":\"sdk_exception\",\"detail\":\"sdk_exception\"}");
             }
         });
     }
 
     /** One consent command; a base build logs and drops it. */
     private void postConsent(java.util.function.Consumer<ConsentBridge> command) {
-        if (destroyed) return;
-        ConsentBridge bridge = consentBridge;
-        if (bridge == null) {
-            android.util.Log.w("MindPalace", "consent command dropped: no ad feature compiled in");
-            return;
-        }
         ui.post(() -> {
-            if (destroyed || consentBridge != bridge) return;
+            ConsentBridge bridge = consentBridge;
+            if (destroyed || bridge == null) return;
             try {
                 command.accept(bridge);
             } catch (RuntimeException error) {
@@ -301,14 +311,9 @@ public final class EngineShim {
     }
 
     private void postBilling(Runnable action) {
-        if (destroyed) return;
-        BillingBridge bridge = billingBridge;
-        if (bridge == null) {
-            android.util.Log.w("MindPalace", "billing command dropped: billing-googleplay disabled");
-            return;
-        }
         ui.post(() -> {
-            if (destroyed || billingBridge != bridge) return;
+            BillingBridge bridge = billingBridge;
+            if (destroyed || bridge == null) return;
             try {
                 action.run();
             } catch (RuntimeException error) {
@@ -319,14 +324,9 @@ public final class EngineShim {
     }
 
     private void postGames(Runnable action) {
-        if (destroyed) return;
-        GamesBridge bridge = gamesBridge;
-        if (bridge == null) {
-            android.util.Log.w("MindPalace", "games command dropped: play-games disabled");
-            return;
-        }
         ui.post(() -> {
-            if (destroyed || gamesBridge != bridge) return;
+            GamesBridge bridge = gamesBridge;
+            if (destroyed || bridge == null) return;
             try {
                 action.run();
             } catch (RuntimeException error) {
@@ -357,7 +357,7 @@ public final class EngineShim {
             default -> constant = HapticFeedbackConstants.VIRTUAL_KEY;    // Selection
         }
         activity.getWindow().getDecorView().performHapticFeedback(constant);
-        android.util.Log.i("MindPalace", "haptic kind=" + payload[0]);
+        android.util.Log.w("MindPalace", "haptic kind=" + payload[0]);
     }
 
     /**
@@ -419,8 +419,12 @@ public final class EngineShim {
     private void openUrl(byte[] payload) {
         String url = new String(payload, StandardCharsets.UTF_8);
         try {
-            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-        } catch (ActivityNotFoundException | SecurityException error) {
+            Uri uri = Uri.parse(url);
+            String scheme = uri.getScheme();
+            if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)
+                    || "mailto".equalsIgnoreCase(scheme))) return;
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        } catch (RuntimeException error) {
             // No browser/handler installed, or the intent was blocked: log the
             // failure instead of crashing the UI thread.
             android.util.Log.w("MindPalace", "openUrl failed: " + url, error);
@@ -457,10 +461,10 @@ public final class EngineShim {
         } catch (Exception error) {
             // Never fail silently: distinguish storage I/O from corrupt data.
             android.util.Log.e("MindPalace", "storage read failed key=" + key, error);
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key, error));
+            emitStorage(StorageCrypto.jsonError(key, error));
             return;
         }
-        emitEvent(EventIds.STORAGE_EVENT, result.toString());
+        emitStorage(result.toString());
     }
 
     private void storageWrite(JSONObject json) {
@@ -487,10 +491,10 @@ public final class EngineShim {
             android.util.Log.i("MindPalace", "storage write key=" + key + " -> ok");
         } catch (Exception error) {
             android.util.Log.e("MindPalace", "storage write failed key=" + key, error);
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key, error));
+            emitStorage(StorageCrypto.jsonError(key, error));
             return;
         }
-        emitEvent(EventIds.STORAGE_EVENT, result.toString());
+        emitStorage(result.toString());
     }
 
     private void storageDelete(JSONObject json) {
@@ -506,10 +510,10 @@ public final class EngineShim {
             result.put("key", key);
             result.put("ok", true);
             result.put("deleted", true);
-            emitEvent(EventIds.STORAGE_EVENT, result.toString());
+            emitStorage(result.toString());
         } catch (Exception error) {
             android.util.Log.e("MindPalace", "storage delete failed key=" + key, error);
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key, error));
+            emitStorage(StorageCrypto.jsonError(key, error));
         }
     }
 
@@ -522,9 +526,9 @@ public final class EngineShim {
             if (key != null) {
                 json.put("key", key);
             }
-            emitEvent(EventIds.STORAGE_EVENT, json.toString());
+            emitStorage(json.toString());
         } catch (JSONException ignored) {
-            emitEvent(EventIds.STORAGE_EVENT, "{\"error\":\"bad_payload\"}");
+            emitStorage("{\"error\":\"bad_payload\"}");
         }
     }
 
@@ -537,11 +541,11 @@ public final class EngineShim {
             }
             JSONObject result = new JSONObject();
             result.put("keys", keys);
-            emitEvent(EventIds.STORAGE_EVENT, result.toString());
+            emitStorage(result.toString());
         } catch (Exception error) {
             android.util.Log.e("MindPalace", "storage list failed", error);
             // A distinct reply: an unreadable directory is not a corrupted key.
-            emitEvent(EventIds.STORAGE_EVENT, "{\"error\":\"list_failed\"}");
+            emitStorage("{\"error\":\"list_failed\"}");
         }
     }
 
@@ -575,6 +579,7 @@ public final class EngineShim {
     // ------------------------------------------------------------------
 
     private void installAudioFocusListener() {
+        if (focusRequest != null) return;
         audioManager = (AudioManager) activity.getSystemService(Activity.AUDIO_SERVICE);
         if (audioManager == null) {
             return;
@@ -585,6 +590,7 @@ public final class EngineShim {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build())
                 .setOnAudioFocusChangeListener(focusChange -> {
+                    if (destroyed || !activityResumed || !nativeReady) return;
                     int code;
                     switch (focusChange) {
                         case AudioManager.AUDIOFOCUS_GAIN -> {
@@ -656,6 +662,9 @@ public final class EngineShim {
     /** Prevent foreground-only ads from showing while the host is paused. */
     public void onActivityPause() {
         activityResumed = false;
+        hasAudioFocus = false;
+        if (audioManager != null && focusRequest != null) audioManager.abandonAudioFocusRequest(focusRequest);
+        if (nativeReady && !destroyed) emitFocus(EventIds.FOCUS_LOSS);
         AdBridge bridge = adBridge;
         if (bridge != null) activity.runOnUiThread(bridge::onHostPause);
     }

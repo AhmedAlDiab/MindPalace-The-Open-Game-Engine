@@ -130,7 +130,7 @@ fn collision_snippet(app: &mut GameApp) {
     let _: Option<RayHit2d> = None;
     let _ = raycast_aabb(&ray, &Aabb2d::from_center_half([0.0, 0.0], [8.0, 8.0]));
     let _ = raycast_circle(&ray, &Circle2d::new([4.0, 0.0], 2.0));
-    assert!(world.dropped() <= 1, "only a capacity overflow would drop");
+    assert_eq!(world.dropped(), 0);
 }
 
 /// One 48 kHz PCM16 mono frame: the smallest WAV `ClipBank::add_wav` accepts.

@@ -40,7 +40,10 @@ impl Texture2D {
                 "{label}: dimensions {width}x{height} are outside 1..=16384"
             )));
         }
-        let expected = width as usize * height as usize * 4;
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| AssetError::Dimensions("RGBA length overflow".into()))?;
         if rgba.len() != expected {
             return Err(AssetError::Dimensions(format!(
                 "{label}: {} bytes, expected {expected} for {width}x{height} RGBA8",
@@ -54,21 +57,25 @@ impl Texture2D {
             wgpu::TextureFormat::Rgba8Unorm
         };
 
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
+        let texture = mp_render::create_texture(
+            device,
+            &wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        )
+        .map_err(AssetError::Texture)?;
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &texture,
@@ -111,7 +118,7 @@ impl Texture2D {
     }
 
     /// A 1x1 white texture, used by the SDF mode which samples no atlas.
-    pub fn white(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+    pub fn white(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, AssetError> {
         Self::from_rgba8(
             device,
             queue,
@@ -121,7 +128,6 @@ impl Texture2D {
             false,
             "mp-white",
         )
-        .expect("1x1 white texture is always valid")
     }
 }
 

@@ -29,6 +29,8 @@ generated variant output. `mp build android` separately checks generated `.so`
 
 | Verified | Artifact | `arm64-v8a` APK | AAB | symbols |
 |---|---|---|---|---|
+| 2026-12-14 | `m2_arcade` (base, M11.5.7) | **4,572,794 B** | 8,999,783 B | 4,004,390 B |
+| 2026-12-14 | `m4_hybrid_3d` (M11.5.7) | **4,025,570 B** | 7,816,104 B | 3,420,287 B |
 | 2026-12-13 | `m2_arcade` (base, M11.5.6) | **4,553,594 B** | 8,988,740 B | 4,000,022 B |
 | 2026-12-13 | `m4_hybrid_3d` (M11.5.6) | **4,023,522 B** | 7,810,206 B | 3,417,659 B |
 | 2026-12-13 | `m2_arcade` (base, M11.5.5) | **4,550,650 B** | — | — |
@@ -54,9 +56,12 @@ use it with debug APKs, because release minification removes that trace.
 ## Base APK size gate
 
 `mp build android --release` on a **base** project fails with exit `4` when the
-requested `arm64-v8a` APK is missing or exceeds the strict
+`arm64-v8a` APK is missing or fails the strict
 `< 5,000,000 B (~4.77 MiB)` ceiling. The CLI clears previous outputs for the requested
-variant before invoking Gradle.
+variant before invoking Gradle. A base `--aab` build also assembles a companion
+APK with `-PmpSplits=true` for measurement. The bundle uses `-PmpSplits=false`.
+Only the ARM64 APK is subject to the byte ceiling. The verification script checks
+for ARM64 libraries inside the archive even when the APK has been renamed.
 
 The gate applies to the **base engine APK only**: a build with the default
 (minimal) asset set and every optional SDK off (`[features]` all `false`, so

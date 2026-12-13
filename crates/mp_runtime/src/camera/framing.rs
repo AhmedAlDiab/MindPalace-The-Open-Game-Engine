@@ -1,5 +1,6 @@
 //! Framing math uses wide intermediates to reject impossible requests atomically.
 use super::{CameraBounds, CameraRig};
+const MAX_REASONABLE_ZOOM: f32 = 1024.;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Framing {
@@ -10,10 +11,7 @@ pub(super) struct Framing {
 }
 impl CameraRig {
     pub fn set_zoom_limits(&mut self, min_zoom: f32, max_zoom: f32) -> bool {
-        if !min_zoom.is_finite()
-            || !max_zoom.is_finite()
-            || min_zoom < 0.01_f32.next_up()
-            || min_zoom > max_zoom
+        if !min_zoom.is_finite() || !max_zoom.is_finite() || min_zoom < 0.01 || min_zoom > max_zoom
         {
             return false;
         }
@@ -92,7 +90,7 @@ fn converge(value: f32, target: f32, smoothing: f32) -> f32 {
 impl Framing {
     fn solve(self, bounds: Option<CameraBounds>, limits: [f32; 2]) -> Option<([f32; 2], f32)> {
         let mut low = f64::from(limits[0]);
-        let mut high = f64::from(limits[1]);
+        let mut high = f64::from(limits[1].min(MAX_REASONABLE_ZOOM));
         let mut lower = [0.; 2];
         let mut upper = [0.; 2];
         let world = bounds.map(|b| {
@@ -114,7 +112,8 @@ impl Framing {
             lower[i] = f64::from(self.min[i]) - f64::from(self.padding[i]);
             upper[i] = f64::from(self.max[i]) + f64::from(self.padding[i]);
             let size = upper[i] - lower[i];
-            if size > 0. {
+            let size = if size <= 0. { 1. } else { size };
+            {
                 high = high.min(f64::from(self.viewport[i]) / size);
             }
             if let Some(w) = world {
@@ -156,6 +155,17 @@ impl Framing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn camera_point_fit_produces_finite_reasonable_zoom() {
+        let mut r = CameraRig::new(&mp_schema::Camera2D::centered_on(200, 100), 42);
+        assert!(r.snap_to_bounds([0.; 2], [0.; 2], [0.; 2], [4096.; 2]));
+        assert_eq!(r.zoom, MAX_REASONABLE_ZOOM);
+    }
+    #[test]
+    fn set_zoom_limits_accepts_0_01_floor() {
+        let mut r = CameraRig::new(&mp_schema::Camera2D::centered_on(200, 100), 42);
+        assert!(r.set_zoom_limits(0.01, 4.));
+    }
     #[test]
     fn transient_invalid_viewport_preserves_framing_and_recovers() {
         let mut rig = CameraRig::new(&mp_schema::Camera2D::centered_on(200, 100), 42);

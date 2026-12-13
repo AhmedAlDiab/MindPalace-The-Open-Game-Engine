@@ -151,6 +151,7 @@ final class StorageCrypto {
                     android.util.Log.w("MindPalace", "storage list: undecodable " + name);
                 }
             }
+            Arrays.sort(keys, 0, count);
             return Arrays.copyOf(keys, count);
         }
     }

@@ -295,6 +295,11 @@ fn walk_hit(
         *index += node.node_count() - 1;
         return;
     }
+    let (scroll, rect) = if kind == Some(WidgetKind::Modal) {
+        (None, raw)
+    } else {
+        (scroll, rect)
+    };
     let layer = if kind == Some(WidgetKind::Modal) {
         1
     } else {

@@ -98,6 +98,10 @@ pub struct AndroidBuildOptions {
     pub json: bool,
 }
 
+fn needs_apk(requested: bool, bundle: bool, base: bool) -> bool {
+    requested || !bundle || base
+}
+
 pub fn cmd_build_android(
     path: &Path,
     options: AndroidBuildOptions,
@@ -106,7 +110,7 @@ pub fn cmd_build_android(
 ) -> Result<u8, CliError> {
     // `--aab` only exists as a release bundle.
     let release = options.release || options.aab;
-    let apk = options.apk || !options.aab;
+
     let aab = options.aab;
     let allow_debug_signing = options.allow_debug_signing;
     let json_output = options.json;
@@ -124,6 +128,8 @@ pub fn cmd_build_android(
             .collect(),
     };
     let is_base = feature_list.is_empty();
+    // A base bundle also needs the measured ARM64 split for the size gate.
+    let apk = needs_apk(options.apk, aab, is_base);
     let signing = crate::signing::detect(&root);
     let report_failure = |class, message: String| {
         if json_output {
@@ -293,6 +299,7 @@ pub fn cmd_build_android(
     // Gradle invocation with -PmpSplits=false.
     if apk {
         let mut apk_args = args.clone();
+        apk_args.push("-PmpSplits=true".to_owned());
         apk_args.push(
             if release {
                 "assembleRelease"
@@ -318,7 +325,7 @@ pub fn cmd_build_android(
     artifacts.sort_by(|a, b| a.path.cmp(&b.path));
 
     let (size_gate, size_failure) = if release {
-        size_gate_report(&artifacts, apk && is_base)
+        size_gate_report(&artifacts, is_base)
     } else {
         (json!({ "applied": false, "passed": true }), None)
     };
@@ -1213,6 +1220,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn base_aab_requires_measured_companion_split() {
+        assert!(needs_apk(false, true, true));
+        assert!(!needs_apk(false, true, false));
+        assert!(needs_apk(true, true, false));
+        let bundle = Artifact {
+            path: "app.aab".into(),
+            bytes: 8988740,
+            abi: None,
+            kind: "aab",
+        };
+        let split = Artifact {
+            path: "app-arm64-v8a.apk".into(),
+            bytes: 4553594,
+            abi: Some("arm64-v8a".into()),
+            kind: "apk",
+        };
+        assert_eq!(
+            size_gate_report(std::slice::from_ref(&bundle), true).1,
+            Some(SizeGateFailure::MissingArm64)
+        );
+        assert_eq!(size_gate_report(&[bundle, split], true).1, None);
+    }
     #[test]
     fn base_release_apk_size_gate_fails_when_arm64_is_missing() {
         let x86_apk = Artifact {

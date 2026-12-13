@@ -122,7 +122,10 @@ pub fn decode_wav(bytes: &[u8]) -> Result<Clip, WavError> {
         if format == 1 {
             f32::from(i16::from_le_bytes([data[at], data[at + 1]])) / 32768.0
         } else {
-            f32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
+            crate::finite(
+                f32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]),
+                0.0,
+            )
         }
     };
     let mut samples = Vec::with_capacity(out_frames * CHANNELS);
@@ -215,6 +218,16 @@ mod tests {
         assert!((clip.samples()[4] - 0.5).abs() < 0.001);
     }
 
+    #[test]
+    fn float_wav_nonfinite_samples_do_not_poison_interpolation() {
+        let data: Vec<_> = [f32::NAN, 0.5, f32::INFINITY]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        let clip = decode_wav(&wav_header(3, 1, 24000, 32, &data)).unwrap();
+        assert_eq!(&clip.samples()[..6], &[0., 0., 0.25, 0.25, 0.5, 0.5]);
+        assert!(clip.samples().iter().all(|x| x.is_finite()));
+    }
     #[test]
     fn float32_stereo_passes_through_at_native_rate() {
         let mut data = Vec::new();

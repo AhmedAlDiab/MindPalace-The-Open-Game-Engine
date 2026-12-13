@@ -183,6 +183,7 @@ pub struct FrameContext<'a> {
     pub gpu: &'a GpuContext,
     /// Only the first owning pipeline may clear the color attachment.
     pub clear_this_pass: bool,
+    pub clear_color: Color,
     pub device: &'a wgpu::Device,
     pub queue: &'a wgpu::Queue,
     pub encoder: &'a mut wgpu::CommandEncoder,
@@ -282,7 +283,7 @@ impl RenderManager {
         }
 
         let gpu = self.gpu.as_ref().expect("gpu initialised above");
-        let config = configure_surface(&surface, gpu, width, height)?;
+        let config = configure_surface(&surface, gpu, width, height, None)?;
 
         self.pipelines.register(config.format);
         log::info!(
@@ -328,8 +329,21 @@ impl RenderManager {
         };
         let width = surface_state.config.width;
         let height = surface_state.config.height;
-        match configure_surface(&surface_state.surface, gpu, width, height) {
+        match configure_surface(
+            &surface_state.surface,
+            gpu,
+            width,
+            height,
+            Some(surface_state.config.format),
+        ) {
             Ok(config) => {
+                if config.format != surface_state.config.format {
+                    log::warn!(
+                        "surface format changed to {:?}, rebuilding GPU pipelines",
+                        config.format
+                    );
+                    gpu.device_lost.store(true, Ordering::Release);
+                }
                 self.pipelines.register(config.format);
                 surface_state.config = config;
                 log::debug!("surface reconfigured {width}x{height}");
@@ -388,11 +402,13 @@ impl RenderManager {
     where
         F: FnOnce(&mut FrameContext<'_>),
     {
+        let clear_color = self.clear_color;
         let mut record = Some(record);
         self.render_frame_inner(true, &mut |gpu, encoder, view, format, width, height| {
             let mut context = FrameContext {
                 gpu,
                 clear_this_pass: false,
+                clear_color,
                 device: &gpu.device,
                 queue: &gpu.queue,
                 encoder,
@@ -426,6 +442,7 @@ impl RenderManager {
                     width,
                     height,
                     clear_this_pass: false,
+                    clear_color,
                 },
                 clear_color,
                 pipelines,
@@ -573,11 +590,12 @@ fn configure_surface(
     gpu: &GpuContext,
     width: u32,
     height: u32,
+    current: Option<wgpu::TextureFormat>,
 ) -> Result<wgpu::SurfaceConfiguration, RenderError> {
     // Capabilities must be re-queried: a new native window can support a
     // different set of formats/present modes than the old one.
     let capabilities = surface.get_capabilities(&gpu.adapter);
-    let format = choose_format(&capabilities).ok_or(RenderError::NoCompatibleFormat)?;
+    let format = choose_format(&capabilities, current).ok_or(RenderError::NoCompatibleFormat)?;
     let present_mode = capabilities
         .present_modes
         .iter()
@@ -611,7 +629,13 @@ fn configure_surface(
     Ok(config)
 }
 
-fn choose_format(capabilities: &wgpu::SurfaceCapabilities) -> Option<wgpu::TextureFormat> {
+fn choose_format(
+    capabilities: &wgpu::SurfaceCapabilities,
+    current: Option<wgpu::TextureFormat>,
+) -> Option<wgpu::TextureFormat> {
+    if current.is_some_and(|f| capabilities.formats.contains(&f)) {
+        return current;
+    }
     // Prefer an sRGB surface so shader output matches authored colours. Fall
     // back to the driver's preferred format otherwise.
     capabilities
@@ -639,6 +663,7 @@ pub fn record_pipeline_list(
     clear_color: Color,
     pipelines: &mut [&mut dyn RenderPipeline],
 ) {
+    frame.clear_color = clear_color;
     let clear_first = needs_initial_clear(pipelines);
     if clear_first {
         let _pass = frame
@@ -734,4 +759,20 @@ mod tests {
         cache.clear();
         assert!(cache.formats().is_empty());
     }
+}
+
+mod texture;
+pub use texture::create_texture;
+#[test]
+fn reconfigure_preserves_current_supported_surface_format() {
+    use wgpu::TextureFormat::*;
+    let caps = wgpu::SurfaceCapabilities {
+        formats: vec![Bgra8UnormSrgb, Rgba8Unorm],
+        ..Default::default()
+    };
+    assert_eq!(choose_format(&caps, Some(Rgba8Unorm)), Some(Rgba8Unorm));
+    assert_eq!(
+        choose_format(&caps, Some(Rgba16Float)),
+        Some(Bgra8UnormSrgb)
+    );
 }

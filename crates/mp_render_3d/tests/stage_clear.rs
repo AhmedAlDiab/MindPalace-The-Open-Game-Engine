@@ -5,11 +5,18 @@ use mp_render_2d::{CameraView, HeadlessRenderer, QuadInstance, RenderPipeline2D}
 use mp_render_3d::Renderer3D;
 
 #[test]
-fn later_3d_preserves_2d_pixels_and_first_3d_owns_clear() {
+fn first_3d_stage_uses_frame_clear_color() {
+    check(true)
+}
+#[test]
+fn later_3d_stage_preserves_existing_2d_pixels() {
+    check(false)
+}
+fn check(first: bool) {
     let mut h = HeadlessRenderer::new(128, 128).unwrap();
     let mut r = Renderer3D::new(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
     r.clear_color = Color::rgb(0.25, 0.25, 0.25);
-    for first in [false, true] {
+    {
         h.render_with(Color::BLACK, |gpu, encoder, view, r2, batch| {
             batch.clear();
             batch.push(QuadInstance::circle([12., 12.], 8., [1., 0., 0., 1.]));
@@ -34,6 +41,7 @@ fn later_3d_preserves_2d_pixels_and_first_3d_owns_clear() {
                 width: 128,
                 height: 128,
                 clear_this_pass: false,
+                clear_color: r.clear_color,
             };
             if first {
                 record_pipeline_list(&mut f, Color::BLACK, &mut [&mut r, &mut p]);
@@ -44,13 +52,23 @@ fn later_3d_preserves_2d_pixels_and_first_3d_owns_clear() {
         let pixels = h.read_rgba().unwrap();
         let marker = (12 * 128 + 12) * 4;
         assert_eq!(&pixels[marker..marker + 4], &[255, 0, 0, 255]);
-        assert_eq!(
-            &pixels[..4],
-            if first {
-                &[64, 64, 64, 255]
-            } else {
-                &[0, 0, 0, 255]
-            }
-        );
+        assert_eq!(&pixels[..4], &[0, 0, 0, 255]);
     }
+}
+
+#[test]
+fn standalone_3d_explicit_load_remains_authoritative() {
+    let mut h = HeadlessRenderer::new(128, 128).unwrap();
+    let mut r = Renderer3D::new(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
+        r.draw_frame(
+            gpu,
+            encoder,
+            view,
+            128,
+            128,
+            wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+        )
+    });
+    assert_eq!(&h.read_rgba().unwrap()[..4], &[255; 4]);
 }

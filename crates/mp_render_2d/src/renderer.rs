@@ -39,7 +39,7 @@ impl Renderer2D {
         format: wgpu::TextureFormat,
     ) -> Result<Self, String> {
         let pipeline = QuadPipeline::new(device, format, DEFAULT_QUAD_SHADER)?;
-        let white = Texture2D::white(device, queue);
+        let white = Texture2D::white(device, queue).map_err(|e| e.to_string())?;
         let mut renderer = Self {
             pipeline,
             shader_source: DEFAULT_QUAD_SHADER.to_owned(),

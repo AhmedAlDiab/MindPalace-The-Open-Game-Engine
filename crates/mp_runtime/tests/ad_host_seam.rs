@@ -139,3 +139,20 @@ fn snapshots_do_not_consume_and_resume_is_latched() {
         assert_eq!(app.surface_size(), Some([1080, 1920]));
     }
 }
+
+#[test]
+fn consent_queue_preserves_fifo_across_wraparound() {
+    let mut a = app();
+    for _ in 0..10 {
+        let r = |i| ConsentReply::Status {
+            can_request_ads: i == 0,
+            privacy_options_required: i == 2,
+        };
+        for i in 0..3 {
+            a.push_consent_event(r(i));
+        }
+        for i in 0..3 {
+            assert_eq!(a.take_consent_event(), Some(r(i)));
+        }
+    }
+}

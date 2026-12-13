@@ -33,23 +33,27 @@ impl HeadlessRenderer {
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let gpu = GpuContext::request(&instance, None)?;
 
-        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("mp-headless-target"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
+        let texture = mp_render::create_texture(
+            &gpu.device,
+            &wgpu::TextureDescriptor {
+                label: Some("mp-headless-target"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::COPY_SRC
-                | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        )
+        .map_err(RenderError::Readback)?;
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let renderer =
             Renderer2D::new(&gpu.device, &gpu.queue, wgpu::TextureFormat::Rgba8UnormSrgb)
@@ -163,12 +167,25 @@ impl HeadlessRenderer {
         let unpadded_bytes_per_row = self.width * 4;
         let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(256) * 256;
 
+        let size = u64::from(padded_bytes_per_row) * u64::from(self.height);
+        if size > self.gpu.device.limits().max_buffer_size {
+            return Err(RenderError::Readback(
+                "readback exceeds device limit".into(),
+            ));
+        }
+        let scope = self
+            .gpu
+            .device
+            .push_error_scope(wgpu::ErrorFilter::Validation);
         let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mp-headless-readback"),
-            size: u64::from(padded_bytes_per_row) * u64::from(self.height),
+            size,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(RenderError::Readback(error.to_string()));
+        }
 
         let mut encoder = self
             .gpu
@@ -229,5 +246,30 @@ impl HeadlessRenderer {
 
     pub fn adapter_info(&self) -> wgpu::AdapterInfo {
         self.gpu.adapter.get_info()
+    }
+}
+
+#[test]
+fn headless_target_rejects_oversized_dimensions() {
+    assert!(HeadlessRenderer::new(u32::MAX, 1).is_err());
+}
+#[test]
+fn rgba_texture_validation_error_returns_asset_error() {
+    let h = HeadlessRenderer::new(8, 8).unwrap();
+    let d = &h.gpu.device;
+    let w = d.limits().max_texture_dimension_2d + 1;
+    if w <= 16384 {
+        assert!(matches!(
+            crate::Texture2D::from_rgba8(
+                d,
+                &h.gpu.queue,
+                w,
+                1,
+                &vec![0; w as usize * 4],
+                false,
+                "limit"
+            ),
+            Err(crate::AssetError::Texture(_))
+        ));
     }
 }

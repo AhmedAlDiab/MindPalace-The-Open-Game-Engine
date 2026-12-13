@@ -52,6 +52,8 @@ pub fn package_name(name: &str) -> String {
     let trimmed = cleaned.trim_matches('-').to_owned();
     if trimmed.is_empty() {
         "game".to_owned()
+    } else if needs_prefix(&trimmed) {
+        format!("game-{trimmed}")
     } else {
         trimmed
     }
@@ -255,11 +257,24 @@ fn ident_for(name: &str) -> String {
         .collect();
     if ident.is_empty() {
         "Game".to_owned()
+    } else if needs_prefix(&ident) {
+        format!("Game{ident}")
     } else {
         ident
     }
 }
 
+fn needs_prefix(s: &str) -> bool {
+    s.as_bytes()[0].is_ascii_digit()||"as break const continue crate else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while async await dyn abstract become box do final macro override priv typeof unsized virtual yield try gen test build deps examples incremental".split_ascii_whitespace().any(|k|k==s)
+}
+#[test]
+fn scaffold_names_are_valid_for_java_and_rust() {
+    for n in ["123 game", "match", "Self", "---"] {
+        assert!(crate::manifest::validate_game_id(&app_id(n)).is_ok());
+        assert!(!needs_prefix(&package_name(n)));
+        assert!(!needs_prefix(&ident_for(n)));
+    }
+}
 fn io_error(error: std::io::Error) -> CliError {
     CliError::asset(format!("I/O failed: {error}"))
 }

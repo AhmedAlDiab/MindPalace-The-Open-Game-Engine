@@ -10,7 +10,7 @@ use mp_ui::{UINode, UIRect};
 use super::render_overlays;
 use super::theme::UiTheme;
 use super::tree::UiTree;
-use super::widgets::{MAX_WIDGETS, WidgetKind};
+use super::widgets::WidgetKind;
 
 /// Font metadata + texture slot a text label is drawn with.
 #[derive(Clone, Copy, Debug)]
@@ -38,20 +38,6 @@ impl UiPass {
     }
 }
 
-/// Collect scroll-container widget ids (fixed buffer, no allocation).
-pub fn scroll_widgets(tree: &UiTree, out: &mut [u16; MAX_WIDGETS]) -> usize {
-    let mut n = 0usize;
-    for i in 0..tree.widgets().len() as u16 {
-        if let Some(slot) = tree.widgets().slot(i)
-            && slot.kind == WidgetKind::ScrollContainer
-        {
-            out[n] = i;
-            n += 1;
-        }
-    }
-    n
-}
-
 /// Passes between the base and toasts. Overlay owns the unscissored modal.
 pub fn middle_passes(tree: &UiTree) -> impl Iterator<Item = UiPass> + '_ {
     let widgets = tree.widgets();
@@ -77,8 +63,8 @@ struct Ctx<'a> {
     pass: UiPass,
 }
 
-/// Emit one UI pass into `out`. Hosts submit Base, then each Scroll pass
-/// (scissored to the container rect), then Overlay, in that order.
+/// Emit Base, then use [`middle_passes`] with [`emit_middle`] for modal and
+/// clipped scroll content. Finish with [`emit_top`] for toasts.
 pub fn emit_ui_pass(
     tree: &UiTree,
     theme: &UiTheme,

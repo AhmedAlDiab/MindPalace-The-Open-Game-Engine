@@ -57,8 +57,10 @@ pub(crate) fn present_player(
         (Some((meta, _)), Some(slot)) => Some(FontRef { meta, slot }),
         _ => None,
     };
+    ui_base.clear();
+    ui_scroll.clear();
+    ui_overlay.clear();
     if let Some(tree) = ui.as_ref() {
-        ui_base.clear();
         emit_ui_pass(
             tree,
             ui_theme,
@@ -68,7 +70,7 @@ pub(crate) fn present_player(
             UiPass::Base,
             ui_base,
         );
-        ui_overlay.clear();
+
         emit_top(tree, ui_theme, font, canvas_f, insets, ui_overlay);
     }
     let ui_ref = ui.as_ref();

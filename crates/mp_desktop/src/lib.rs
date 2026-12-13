@@ -68,6 +68,8 @@ pub enum DesktopError {
     },
     #[error("could not record input: {0}")]
     Record(String),
+    #[error("preview startup failed: {0}")]
+    Startup(String),
     #[error("renderer failed: {0}")]
     Render(#[from] mp_render::RenderError),
 }
@@ -119,6 +121,7 @@ pub fn run(options: PreviewOptions) -> Result<(), DesktopError> {
         .map_err(|error| DesktopError::EventLoop(error.to_string()))?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = PreviewApp {
+        startup_error: None,
         options,
         initial_shader,
         state: None,
@@ -127,7 +130,11 @@ pub fn run(options: PreviewOptions) -> Result<(), DesktopError> {
     let result = event_loop
         .run_app(&mut app)
         .map_err(|error| DesktopError::EventLoop(error.to_string()));
+    if let Some(error) = app.startup_error {
+        return Err(error);
+    }
     if result.is_ok()
+        && app.state.is_some()
         && let Some(path) = app.options.record_out.as_deref()
     {
         let events = app
@@ -293,6 +300,7 @@ impl PreviewGraphics {
 }
 
 struct PreviewApp {
+    startup_error: Option<DesktopError>,
     options: PreviewOptions,
     initial_shader: Option<String>,
     state: Option<PreviewState>,
@@ -328,6 +336,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             }
             if let Err(error) = restore_preview_on_resume(state) {
                 log::error!("preview resume recovery failed: {error}");
+                self.startup_error = Some(DesktopError::Startup(error.to_string()));
                 event_loop.exit();
                 return;
             }
@@ -353,6 +362,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             Ok(window) => Arc::new(window),
             Err(error) => {
                 log::error!("window creation failed: {error}");
+                self.startup_error = Some(DesktopError::Window(error.to_string()));
                 event_loop.exit();
                 return;
             }
@@ -362,6 +372,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
         let mut renderer = RenderManager::new();
         if let Err(error) = renderer.init_surface(window.clone(), size.width, size.height) {
             log::error!("surface initialisation failed: {error}");
+            self.startup_error = Some(DesktopError::Startup(error.to_string()));
             event_loop.exit();
             return;
         }
@@ -394,6 +405,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             Ok(app) => app,
             Err(error) => {
                 log::error!("scene build failed: {error}");
+                self.startup_error = Some(DesktopError::Startup(error.to_string()));
                 event_loop.exit();
                 return;
             }
@@ -412,6 +424,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                 Ok(graphics) => graphics,
                 Err(error) => {
                     log::error!("preview rendering setup failed: {error}");
+                    self.startup_error = Some(DesktopError::Startup(error.to_string()));
                     event_loop.exit();
                     return;
                 }
@@ -662,7 +675,11 @@ impl PreviewApp {
         if scene_revision != state.app.scene_revision()
             || asset_revision != state.app.asset_revision()
         {
-            match PreviewGraphics::new(&state.app, &state.renderer, None) {
+            let shader = state
+                .graphics
+                .as_ref()
+                .map(|g| g.renderer2d.shader_source());
+            match PreviewGraphics::new(&state.app, &state.renderer, shader) {
                 Ok(graphics) => state.graphics = Some(graphics),
                 Err(error) => log::error!("scene rendering setup failed: {error}"),
             }

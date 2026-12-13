@@ -182,6 +182,12 @@ jobs:
           cargo run -q -p mp_cli --release --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "m2_arcade determinism diverged (exit $LASTEXITCODE)" }
 
+      - name: m2_arcade snapshot state without replay input is unchanged
+        shell: pwsh
+        run: |
+          cargo run -q -p mp_cli --release --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --expect f55156021c8928ca --json | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "snapshot state diverged (exit $LASTEXITCODE)" }
+
       - name: fresh 2d-arcade scaffold hash is unchanged
         shell: pwsh
         run: |

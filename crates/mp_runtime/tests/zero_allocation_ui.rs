@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use mp_platform::SafeAreaInsets;
 use mp_render_2d::{QuadBatch, TextLayoutOptions, layout_text_opts_into};
 use mp_runtime::ui::{
-    FontRef, MAX_WIDGETS, UiPass, UiTheme, UiTree, WidgetEventSink, emit_ui_pass, scroll_widgets,
+    FontRef, UiPass, UiTheme, UiTree, WidgetEventSink, emit_middle, emit_top, emit_ui_pass,
+    middle_passes,
 };
 use mp_runtime::{TouchEvent, TouchPhase};
 use mp_schema::assets::{MsdfFontMeta, MsdfGlyph};
@@ -173,15 +174,7 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
             &mut base,
         );
         overlay.clear();
-        emit_ui_pass(
-            &tree,
-            &theme,
-            Some(font),
-            canvas,
-            insets,
-            UiPass::Overlay,
-            &mut overlay,
-        );
+        emit_top(&tree, &theme, Some(font), canvas, insets, &mut overlay);
         text_quads.clear();
         let _ = layout_text_opts_into(
             &meta,
@@ -232,36 +225,23 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
             UiPass::Base,
             &mut base,
         );
-        let mut ids = [0u16; MAX_WIDGETS];
+
         assert!(
             base.instances()
                 .iter()
                 .any(|quad| quad.mode() == mp_render_2d::QUAD_MODE_SPRITE && quad.atlas_id() == 2)
         );
-        let n = scroll_widgets(&tree, &mut ids);
-        assert_eq!(n, 9);
-        for id in &ids[..n] {
+        let mut count = 0;
+        for pass in middle_passes(&tree) {
+            if matches!(pass, UiPass::Scroll(_)) {
+                count += 1;
+            }
             scroll.clear();
-            emit_ui_pass(
-                &tree,
-                &theme,
-                Some(font),
-                canvas,
-                insets,
-                UiPass::Scroll(*id),
-                &mut scroll,
-            );
+            emit_middle(&tree, &theme, Some(font), canvas, pass, &mut scroll);
         }
+        assert_eq!(count, 9);
         overlay.clear();
-        emit_ui_pass(
-            &tree,
-            &theme,
-            Some(font),
-            canvas,
-            insets,
-            UiPass::Overlay,
-            &mut overlay,
-        );
+        emit_top(&tree, &theme, Some(font), canvas, insets, &mut overlay);
         text_quads.clear();
         let _ = layout_text_opts_into(
             &meta,
