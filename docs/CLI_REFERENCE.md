@@ -56,6 +56,9 @@ keystore and icons. Per-file FNV fingerprints in `android/.mp-shell.json` let
 unmodified files upgrade across shell versions. Reports separate `upgraded` and
 `user_modified` paths; `--dry-run` previews changes, and user edits require
 `--force` before replacement. A blocked repair writes no files.
+Malformed `android/.mp-shell.json` produces a stderr warning and is treated as an
+empty fingerprint map. Differing managed files remain protected as user edits;
+use `--force` or delete the fingerprint file to recover.
 
 `mp scene set|patch --allow-invalid` permits invalid output and reports
 `written_invalid: true` with a stderr warning naming the target path.
@@ -63,7 +66,11 @@ unmodified files upgrade across shell versions. Reports separate `upgraded` and
 
 `mp build android --abi arm64-v8a|x86_64|all` selects debug ABIs through
 `-PmpAbis`; release and AAB builds require `all`. Manifest, scene and assets
-and every `.scene.json` are validated before Gradle starts. `mp snap` requires `--scene PATH`;
+are validated before Gradle starts. Scene validation checks the configured
+`[project].main_scene` (or its default) and recursively checks `.scene.json` files
+under its parent directory, plus the project `scenes/` directory if distinct.
+It skips `target`, `android`, `.git`, `build`, `.gradle` and `node_modules`
+subdirectories. `mp snap` requires `--scene PATH`;
 the path may identify a scene file or project directory.
 
 `mp bisect` stores hashes while scanning and reruns the first divergent tick

@@ -10,22 +10,35 @@ pub fn fit_json(mut value: Value, array_key: Option<&str>, budget: usize) -> Val
     if let Some(key) = array_key {
         // Account for the marker while deciding how many samples fit.
         value["truncated"] = Value::Bool(true);
-        loop {
-            let can_pop = matches!(value.get(key), Some(Value::Array(items)) if !items.is_empty());
-            if size(&value) <= budget || !can_pop {
-                break;
-            }
-            if let Some(Value::Array(items)) = value.get_mut(key) {
-                if key == "ticks" {
-                    items.remove(0);
+        let mut bytes = size(&value);
+        if let Some(Value::Array(items)) = value.get_mut(key) {
+            let count = items.len();
+            let mut remove = 0;
+            while bytes > budget && remove < count {
+                let index = if key == "ticks" {
+                    remove
                 } else {
-                    items.pop();
-                }
-                dropped = true;
+                    count - remove - 1
+                };
+                bytes = bytes.saturating_sub(size(&items[index]) + usize::from(remove + 1 < count));
+                remove += 1;
             }
+            if key == "ticks" {
+                items.drain(..remove);
+            } else {
+                items.truncate(count - remove);
+            }
+            dropped = remove != 0;
         }
         if !dropped && let Value::Object(object) = &mut value {
             object.remove("truncated");
+        }
+        // Scalar metadata may itself exceed the budget; keep its verdict, but
+        // ensure no verbose samples survive an oversized envelope.
+        if size(&value) > budget
+            && let Some(Value::Array(items)) = value.get_mut(key)
+        {
+            items.clear();
         }
     } else if size(&value) > budget
         && let Value::Object(object) = &mut value
@@ -60,6 +73,26 @@ pub fn print_json(value: Value, verbose: bool, array_key: Option<&str>, budget: 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn front_and_tail_trimming_fit_exact_serialized_budgets() {
+        for key in ["ticks", "events"] {
+            let source = json!({key: ["quote\"", "\\slash", "unicode 🦀", "tail"], "ok": true});
+            let minimum = size(&json!({key: [], "ok": true, "truncated": true}));
+            for budget in minimum..size(&source) {
+                let result = fit_json(source.clone(), Some(key), budget);
+                assert!(size(&result) <= budget);
+                let kept = result[key].as_array().unwrap();
+                let original = source[key].as_array().unwrap();
+                let start = if key == "ticks" {
+                    original.len() - kept.len()
+                } else {
+                    0
+                };
+                assert_eq!(kept.as_slice(), &original[start..start + kept.len()]);
+            }
+        }
+    }
 
     #[test]
     fn trace_trims_oldest_samples_and_preserves_tail() {

@@ -37,8 +37,13 @@ pub fn validate(root: &Path, manifest: &Manifest) -> Result<(), CliError> {
             .as_deref()
             .unwrap_or(crate::manifest::DEFAULT_SCENE),
     );
-    let mut paths = vec![path];
-    collect_scenes(root, &mut paths)?;
+    let directory = path.parent().unwrap_or(root);
+    let mut paths = vec![path.clone()];
+    collect_scenes(directory, &mut paths)?;
+    let scenes = root.join("scenes");
+    if scenes != directory && scenes.is_dir() {
+        collect_scenes(&scenes, &mut paths)?;
+    }
     paths.sort();
     paths.dedup();
     for path in paths {
@@ -59,7 +64,7 @@ fn collect_scenes(directory: &Path, paths: &mut Vec<std::path::PathBuf>) -> Resu
         if kind.is_dir() {
             if !matches!(
                 entry.file_name().to_str(),
-                Some("target" | "android" | ".git")
+                Some("target" | "android" | ".git" | "build" | ".gradle" | "node_modules")
             ) {
                 collect_scenes(&path, paths)?;
             }
@@ -89,4 +94,42 @@ fn validate_scene(path: &Path) -> Result<(), CliError> {
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validation_scans_only_manifest_scene_directory_and_scenes() {
+        let root = std::env::temp_dir().join(format!("mp-build-scope-{}", std::process::id()));
+        let valid = r#"{"version":1,"name":"scope","canvas":{"width":360,"height":640},"root_entities":[]}"#;
+        for directory in [
+            "levels",
+            "scenes",
+            "unrelated",
+            "levels/target",
+            "levels/android",
+            "levels/.git",
+            "levels/build",
+            "levels/.gradle",
+            "levels/node_modules",
+        ] {
+            std::fs::create_dir_all(root.join(directory)).unwrap();
+            std::fs::write(root.join(directory).join("ignored.scene.json"), "invalid").unwrap();
+        }
+        std::fs::write(root.join("levels/ignored.scene.json"), valid).unwrap();
+        std::fs::write(root.join("scenes/ignored.scene.json"), valid).unwrap();
+        std::fs::write(root.join("levels/main.json"), valid).unwrap();
+        let mut manifest = Manifest::default();
+        manifest.project.main_scene = Some("levels/main.json".into());
+        validate(&root, &manifest).unwrap();
+        for directory in ["levels", "scenes"] {
+            let path = root.join(directory).join("ignored.scene.json");
+            std::fs::write(&path, "invalid").unwrap();
+            assert!(validate(&root, &manifest).is_err());
+            std::fs::write(path, valid).unwrap();
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

@@ -5,9 +5,40 @@ use mp_platform::{BannerEventKind, BannerReply, SafeAreaInsets};
 pub(crate) struct HostInsets {
     safe_insets: SafeAreaInsets,
     banner_height_px: u32,
+    surface: Option<(u32, u32)>,
 }
 
 impl HostInsets {
+    pub(crate) fn set_surface(&mut self, surface: Option<(u32, u32)>) {
+        self.surface = surface;
+    }
+
+    /// Merge physical occupancy first, then reserve only its overlap with the
+    /// fitted canvas. Round outward so fractional authored pixels remain safe.
+    pub(crate) fn canvas_area(&self, canvas: (u32, u32)) -> SafeAreaInsets {
+        let Some((width, height)) = self.surface else {
+            return SafeAreaInsets::default();
+        };
+        if width == 0 || height == 0 || canvas.0 == 0 || canvas.1 == 0 {
+            return SafeAreaInsets::default();
+        }
+        let scale = (width as f32 / canvas.0 as f32).min(height as f32 / canvas.1 as f32);
+        let margin_x = (width as f32 - canvas.0 as f32 * scale) * 0.5;
+        let margin_y = (height as f32 - canvas.1 as f32 * scale) * 0.5;
+        let inset = self.effective();
+        let convert = |pixels: u32, margin: f32, limit: u32| {
+            ((pixels as f32 - margin).max(0.) / scale)
+                .ceil()
+                .min(limit as f32) as u32
+        };
+        SafeAreaInsets::new(
+            convert(inset.left, margin_x, canvas.0),
+            convert(inset.top, margin_y, canvas.1),
+            convert(inset.right, margin_x, canvas.0),
+            convert(inset.bottom, margin_y, canvas.1),
+        )
+    }
+
     pub(crate) fn set_safe_area(&mut self, insets: SafeAreaInsets) -> SafeAreaInsets {
         self.safe_insets = insets;
         self.effective()
@@ -36,6 +67,59 @@ impl HostInsets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn physical_insets_scale_to_authored_canvas_after_banner_merge() {
+        for (canvas, surface, safe, banner, expected) in [
+            (
+                (360, 640),
+                (1080, 1920),
+                SafeAreaInsets::new(9, 72, 15, 48),
+                198,
+                SafeAreaInsets::new(3, 24, 5, 66),
+            ),
+            (
+                (1080, 2400),
+                (1440, 3200),
+                SafeAreaInsets::new(8, 32, 16, 48),
+                200,
+                SafeAreaInsets::new(6, 24, 12, 150),
+            ),
+        ] {
+            let mut state = HostInsets::default();
+            state.set_surface(Some(surface));
+            state.set_safe_area(safe);
+            state.apply_banner(&BannerReply {
+                event: BannerEventKind::Shown,
+                height_px: banner,
+                ..BannerReply::default()
+            });
+            assert_eq!(state.canvas_area(canvas), expected);
+            assert_eq!(
+                state.canvas_area(canvas),
+                expected,
+                "conversion is not cumulative"
+            );
+        }
+    }
+
+    #[test]
+    fn letterbox_and_pillarbox_margins_absorb_physical_occupancy() {
+        let mut state = HostInsets::default();
+        state.set_safe_area(SafeAreaInsets::new(120, 300, 120, 300));
+        state.set_surface(Some((1080, 2400)));
+        assert_eq!(
+            state.canvas_area((360, 640)),
+            SafeAreaInsets::new(40, 20, 40, 20)
+        );
+        state.set_surface(Some((1440, 1920)));
+        assert_eq!(
+            state.canvas_area((360, 640)),
+            SafeAreaInsets::new(0, 100, 0, 100)
+        );
+        state.set_surface(None);
+        assert_eq!(state.canvas_area((360, 640)), SafeAreaInsets::default());
+    }
 
     #[test]
     fn banner_occupancy_merges_without_adding_navigation_twice() {

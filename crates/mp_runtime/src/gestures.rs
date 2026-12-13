@@ -337,7 +337,6 @@ impl GestureRecognizer {
                     end: [touch.x, touch.y],
                 });
             } else if !track.long_press_emitted
-                && !track.long_press_cancelled
                 && distance_sq <= self.config.tap_max_distance * self.config.tap_max_distance
             {
                 self.emit(GestureEvent {
@@ -507,6 +506,22 @@ mod tests {
             assert_eq!(recognizer.events().len(), 1, "held {held}");
             assert_eq!(recognizer.events()[0].kind, GestureKind::Tap);
         }
+    }
+
+    #[test]
+    fn returning_inside_tap_slop_does_not_restore_long_press() {
+        let mut recognizer = GestureRecognizer::new(GestureConfig {
+            drag_start_distance: 100.,
+            long_press_ticks: 3,
+            ..GestureConfig::default()
+        });
+        recognizer.process(1, &[event(0, TouchPhase::Down, 0., 0.)]);
+        recognizer.process(2, &[event(0, TouchPhase::Move, 20., 0.)]);
+        recognizer.process(3, &[event(0, TouchPhase::Move, 4., 0.)]);
+        recognizer.process(5, &[]);
+        assert!(recognizer.events().is_empty());
+        recognizer.process(6, &[event(0, TouchPhase::Up, 4., 0.)]);
+        assert_eq!(recognizer.events()[0].kind, GestureKind::Tap);
     }
 
     #[test]

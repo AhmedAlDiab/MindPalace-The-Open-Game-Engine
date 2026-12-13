@@ -146,7 +146,7 @@ impl GameApp {
             .map(|asset| asset.texture_slot_id)
             .chain(self.fonts.values().map(|asset| asset.texture_slot_id))
             .max()
-            .map_or(0, |slot| slot + 1);
+            .map_or(1, |slot| slot + 1);
         for asset in next.atlases.values_mut() {
             asset.texture_slot_id = slot;
             slot += 1;

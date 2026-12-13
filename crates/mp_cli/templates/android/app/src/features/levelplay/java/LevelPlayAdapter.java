@@ -2,6 +2,7 @@ package __PACKAGE__;
 
 import android.app.Activity;
 import android.os.Build;
+import android.util.Log;
 
 import android.view.Gravity;
 import android.view.View;
@@ -57,12 +58,14 @@ public final class LevelPlayAdapter implements AdBridge {
     private String bannerPlacement;
     private int bannerAdHeightPx;
     private int reportedBannerHeightPx;
+    private int lastBottomInsetPx;
     private boolean initialized;
     private boolean initializing;
     private final Map<String, Runnable> pendingLoads = new LinkedHashMap<>();
 
     public LevelPlayAdapter(Activity activity) {
         this.activity = activity;
+        refreshBottomInset();
     }
 
     /** Initialization starts only after the first load, never during native startup. */
@@ -227,7 +230,6 @@ public final class LevelPlayAdapter implements AdBridge {
     }
 
     private void loadBannerNow(String placement) {
-        hideBanner();
         destroyBannerInternal();
         bannerPlacement = placement;
         bannerContainer = new FrameLayout(activity);
@@ -243,6 +245,9 @@ public final class LevelPlayAdapter implements AdBridge {
         }
 
         LevelPlayAdSize adaptiveSize = LevelPlayAdSize.createAdaptiveAdSize(activity);
+        if (adaptiveSize == null) {
+            Log.w("MindPalace", "LevelPlay adaptive banner size unavailable; using BANNER");
+        }
         LevelPlayAdSize adSize = adaptiveSize != null ? adaptiveSize : LevelPlayAdSize.BANNER;
         bannerAdHeightPx = Math.round(adSize.getHeight()
                 * activity.getResources().getDisplayMetrics().density);
@@ -279,7 +284,9 @@ public final class LevelPlayAdapter implements AdBridge {
                 // The banner loaded but could not be displayed: `show_error`,
                 // matching the interstitial/rewarded failure vocabulary.
                 if (bannerView == loaded) {
-                    hideBanner();
+                    bannerView.setVisibility(View.GONE);
+                    bannerContainer.setVisibility(View.GONE);
+                    reportedBannerHeightPx = 0;
                     emitBanner("show_error", placement, 0, errorMessage(error));
                 }
             }
@@ -296,6 +303,7 @@ public final class LevelPlayAdapter implements AdBridge {
 
     @Override
     public void showBanner(String placement) {
+        refreshBottomInset();
         if (bannerView != null && placement.equals(bannerPlacement)) {
             bannerView.setVisibility(View.VISIBLE);
             bannerContainer.setVisibility(View.VISIBLE);
@@ -339,18 +347,11 @@ public final class LevelPlayAdapter implements AdBridge {
     }
 
     private void installBannerInsets() {
+        refreshBottomInset();
         FrameLayout container = bannerContainer;
         container.setOnApplyWindowInsetsListener((view, insets) -> {
-            int bottom;
-            if (Build.VERSION.SDK_INT >= 30) {
-                bottom = insets.getInsets(WindowInsets.Type.systemBars()
-                        | WindowInsets.Type.systemGestures()).bottom;
-            } else {
-                bottom = insets.getSystemWindowInsetBottom();
-                if (Build.VERSION.SDK_INT >= 29) {
-                    bottom = Math.max(bottom, insets.getSystemGestureInsets().bottom);
-                }
-            }
+            int bottom = bottomInset(insets);
+            lastBottomInsetPx = bottom;
             if (view.getPaddingBottom() != bottom) {
                 view.setPadding(0, 0, 0, bottom);
                 reportBanner("shown");
@@ -373,16 +374,31 @@ public final class LevelPlayAdapter implements AdBridge {
                     && bannerView.getVisibility() == View.VISIBLE;
             if ("shown".equals(event) && !visible) return;
             int height = 0;
-            if (visible) {
+            if (visible && !"loaded".equals(event)) {
                 height = container.getHeight();
                 if (height == 0 || container.isLayoutRequested()) {
-                    height = bannerAdHeightPx + container.getPaddingBottom();
+                    height = bannerAdHeightPx + lastBottomInsetPx;
                 }
             }
             if ("shown".equals(event) && height == reportedBannerHeightPx) return;
             if ("shown".equals(event)) reportedBannerHeightPx = height;
             emitBanner(event, bannerPlacement, height, null);
         });
+    }
+
+    private void refreshBottomInset() {
+        WindowInsets insets = activity.getWindow().getDecorView().getRootWindowInsets();
+        if (insets != null) lastBottomInsetPx = bottomInset(insets);
+    }
+
+    private static int bottomInset(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            return insets.getInsets(WindowInsets.Type.systemBars()
+                    | WindowInsets.Type.systemGestures()).bottom;
+        }
+        int bottom = insets.getSystemWindowInsetBottom();
+        return Build.VERSION.SDK_INT >= 29
+                ? Math.max(bottom, insets.getSystemGestureInsets().bottom) : bottom;
     }
 
     private static void emitBanner(String event, String placement, int heightPx, String detail) {

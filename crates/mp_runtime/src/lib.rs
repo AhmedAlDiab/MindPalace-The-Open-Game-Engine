@@ -882,6 +882,10 @@ impl GameApp {
     /// that need to let an authored UI consume a replay sample before the
     /// gameplay input path sees it.
     pub fn push_replay_event(&mut self, event: InputEvent) {
+        self.push_replay_event_ref(&event);
+    }
+
+    pub(crate) fn push_replay_event_ref(&mut self, event: &InputEvent) {
         self.pending_touches.push(TouchEvent {
             pointer_id: event.pointer_id,
             x: event.x,

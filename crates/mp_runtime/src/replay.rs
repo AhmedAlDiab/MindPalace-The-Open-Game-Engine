@@ -12,15 +12,16 @@ impl Replay {
         if let Some(insets) = script.as_ref().and_then(|script| script.insets) {
             app.set_safe_area(insets);
         }
+        let tree = script.as_ref().and_then(|_| crate::ui::ui_tree_for(app));
         Self {
             script,
-            tree: crate::ui::ui_tree_for(app),
+            tree,
             revision: app.scene_revision(),
         }
     }
 
     pub fn step(&mut self, app: &mut GameApp) {
-        if self.revision != app.scene_revision() {
+        if self.script.is_some() && self.revision != app.scene_revision() {
             self.tree = crate::ui::ui_tree_for(app);
             self.revision = app.scene_revision();
         }
@@ -44,7 +45,7 @@ impl Replay {
                     .as_mut()
                     .is_some_and(|tree| tree.apply_touch(touch, app.ui_events_mut()))
                 {
-                    app.push_replay_event(event.clone());
+                    app.push_replay_event_ref(event);
                 }
             }
         }
