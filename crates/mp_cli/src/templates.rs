@@ -73,6 +73,10 @@ pub const FEATURE_FILES: &[(&str, &str)] = &[
         "app/src/features/ads-common/java/__PACKAGE_PATH__/ConsentAdapter.java",
     ),
     (
+        "ads-common/java/AdLifecycle.java",
+        "app/src/features/ads-common/java/__PACKAGE_PATH__/AdLifecycle.java",
+    ),
+    (
         "billing/AndroidManifest.xml",
         "app/src/features/billing/AndroidManifest.xml",
     ),
@@ -160,6 +164,9 @@ fn feature_template(relative: &str) -> &'static str {
     match relative {
         "admob/AndroidManifest.xml" => {
             include_str!("../templates/android/app/src/features/admob/AndroidManifest.xml")
+        }
+        "ads-common/java/AdLifecycle.java" => {
+            include_str!("../templates/android/app/src/features/ads-common/java/AdLifecycle.java")
         }
         "admob/java/AdMobAdapter.java" => {
             include_str!("../templates/android/app/src/features/admob/java/AdMobAdapter.java")

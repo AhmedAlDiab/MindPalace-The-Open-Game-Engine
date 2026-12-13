@@ -47,7 +47,9 @@ fn read_png_info(bytes: &[u8], path: &Path) -> Result<PngInfo, CliError> {
 }
 
 fn read_icon(root: &Path, relative: &str, role: &str) -> Result<(PathBuf, PngInfo), CliError> {
-    let path = root.join(relative);
+    let contained = mp_platform::assets::resolve_within(root, Path::new(""), relative)
+        .map_err(|error| CliError::validation(format!("{role} icon: {error}")))?;
+    let path = root.join(contained);
     let bytes = std::fs::read(&path).map_err(|error| {
         CliError::asset(format!(
             "{role} icon `{relative}` not found under {}: {error}",
@@ -67,7 +69,7 @@ fn read_icon(root: &Path, relative: &str, role: &str) -> Result<(PathBuf, PngInf
 /// Parse `icon_background`: `#RRGGBB` or a relative PNG path.
 pub fn parse_icon_background(value: &str) -> Result<IconBackground<'_>, CliError> {
     if let Some(hex) = value.strip_prefix('#') {
-        if hex.len() != 6 {
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(CliError::validation(format!(
                 "android.icon_background `{value}` is not #RRGGBB"
             )));
@@ -237,6 +239,8 @@ mod tests {
         assert!(parse_icon_background("#12").is_err());
         assert!(parse_icon_background("bg.jpg").is_err());
         assert!(parse_icon_background("#GGGGGG").is_err());
+        assert!(parse_icon_background("#aé€").is_err());
+        assert!(parse_icon_background("#ＡＢ").is_err());
     }
 
     #[test]

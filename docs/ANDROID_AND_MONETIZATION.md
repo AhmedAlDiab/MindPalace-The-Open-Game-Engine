@@ -29,6 +29,7 @@ generated variant output. `mp build android` separately checks generated `.so`
 
 | Verified | Artifact | `arm64-v8a` APK | AAB | symbols |
 |---|---|---|---|---|
+| 2026-12-13 | `m2_arcade` (base, M11.5.4) | **4,546,306 B** | — | — |
 | 2026-12-13 | `m2_arcade` (base, M11.5) | **4,540,546 B** | — | 3,985,924 B |
 | 2026-12-12 | `m2_arcade` (base, M11.2.1) | **4,513,410 B** | — | — |
 | 2026-12-12 | `m2_arcade` (base, M10.5) | **4,491,522 B** | — | 3,930,521 B |
@@ -50,8 +51,8 @@ use it with debug APKs, because release minification removes that trace.
 ## Base APK size gate
 
 `mp build android --release` on a **base** project fails with exit `4` when the
-requested `arm64-v8a` APK is missing or reaches `5,000,000 B` (decimal) or
-`5.0 MiB` (5,242,880 B). The CLI clears previous outputs for the requested
+requested `arm64-v8a` APK is missing or exceeds the strict
+`< 5,000,000 B (~4.77 MiB)` ceiling. The CLI clears previous outputs for the requested
 variant before invoking Gradle.
 
 The gate applies to the **base engine APK only**: a build with the default
@@ -183,6 +184,25 @@ only the table above is a current, dated measurement.
   It preserves placement, failure reason/detail, reward type/amount and banner
   height. Legacy `dismissed` maps to `Closed`; load/show errors map to `Failed`.
   Existing `decode_ad_reply` and `decode_banner_reply` remain available.
+- **PlayerHost ad API**: queue `AdRequest::Load { kind, placement }` and
+  `Show { kind, placement }` with the shared `AdKind`. Consent uses
+  `RequestConsent`/`ShowPrivacyOptions`; native cards use `ShowNative` with a
+  canvas rectangle or `ShowNativePhysical` with pixels. `request_ad` returns
+  false when the 16-request queue is full. The host drains it automatically.
+  `take_ad_event` and `take_consent_event` are destructive FIFO reads: one system
+  must own each drain. `ad_state(kind)` and `consent_state()` read snapshots.
+  The boxed 64-event ring evicts oldest observations before terminal replies;
+  `dropped_ad_events()` saturates and terminal overflow logs a warning.
+- **Terminal events**: each load emits exactly one loaded/failed; every full-screen
+  show emits exactly one closed/failed after optional shown, or immediate failed.
+  Failures carry non-empty placement and reason. LevelPlay's unsupported formats
+  fail with `unsupported_format`; unsupported hideNative remains silent.
+  UMP emits initial status/error and a fresh status after the form closes.
+  Gate ads on `can_request_ads`, including the post-form status.
+- **Resume and layout**: `take_host_resumed()` consumes the host foreground latch;
+  use it to decide when to show App Open. `surface_size()` retains the last valid
+  nonzero dimensions through teardown. PlayerHost alone reserves banner clearance;
+  games read `app.safe_area()` and never apply banner height a second time.
 - **Banner ads** (feature builds only): `load_banner/show_banner/hide_banner/destroy_banner`
   with placement = ad unit id. AdMob uses an anchored adaptive banner
   (width converted to dp); LevelPlay sets an adaptive size with a BANNER fallback.
@@ -254,7 +274,7 @@ Pure-Java `EngineShim` is the single JNI endpoint:
   `Java_com_google_androidgamesdk_GameActivity_initializeNativeCode`,
   `_rust_glue_entry`.
 
-## `MessageId` wire table (locked, `0x0001–0x003F`)
+## `MessageId` wire table (54 assigned IDs, `0x0001–0x0046`)
 
 Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
 
@@ -263,6 +283,7 @@ Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
 | Core `0x0001–0x000F` | `0x0001` HAPTIC · `0x0002` AUDIO_FOCUS · `0x0003` INSETS · `0x0004` OPEN_URL · `0x0005` TOAST · `0x0006` BACK_PRESS · `0x0007` STORAGE_EVENT · `0x0008` EXIT_TO_HOME · `0x0009` STORAGE_READ · `0x000A` STORAGE_WRITE · `0x000B` STORAGE_DELETE · `0x000C` STORAGE_LIST · `0x000D` FINISH_ACTIVITY · `0x000E` STORAGE_FLUSH · `0x000F` HAPTIC_PRIMITIVE |
 | Ads `0x0010–0x001F` | `0x0010` AD_LOAD_INTERSTITIAL · `0x0011` AD_SHOW_INTERSTITIAL · `0x0012` AD_SHOW_REWARDED · `0x0013` AD_LOAD_REWARDED · `0x0014` CONSENT_REQUEST · `0x0015` CONSENT_STATUS · `0x0016` CONSENT_PRIVACY_OPTIONS · `0x0017` CONSENT_EVENT · `0x0018` AD_LOAD_BANNER · `0x0019` AD_SHOW_BANNER · `0x001A` AD_HIDE_BANNER · `0x001B` AD_DESTROY_BANNER · `0x001C` BANNER_EVENT · `0x001F` AD_EVENT |
 | Billing `0x0020–0x002F` | `0x0020` BILLING_QUERY_PRODUCTS · `0x0021` BILLING_PURCHASE · `0x0022` BILLING_RESTORE · `0x0023` BILLING_ACKNOWLEDGE · `0x0024` BILLING_CONSUME · `0x002F` BILLING_RESULT |
+| Extended ads `0x0040–0x0046` | App Open load/show, Rewarded Interstitial load/show, Native load/show/hide |
 | Play Games v2 `0x0030–0x003F` | `0x0030` GPGS_SIGN_IN · `0x0031` GPGS_AUTH_RESULT · `0x0032` GPGS_UNLOCK_ACHIEVEMENT · `0x0033` GPGS_INCREMENT_ACHIEVEMENT · `0x0034` GPGS_SHOW_ACHIEVEMENTS · `0x0035` GPGS_SUBMIT_SCORE · `0x0036` GPGS_SHOW_LEADERBOARD · `0x0037` GPGS_SUBMIT_EVENT · `0x0038` GPGS_SNAPSHOT_OPEN · `0x0039` GPGS_SNAPSHOT_READ · `0x003A` GPGS_SNAPSHOT_COMMIT · `0x003F` GPGS_OP_RESULT (all snapshot results) |
 
 ## Back press and encrypted storage

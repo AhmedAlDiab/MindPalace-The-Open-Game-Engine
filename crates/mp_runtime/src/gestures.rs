@@ -180,10 +180,11 @@ impl GestureRecognizer {
     }
 
     pub fn clear(&mut self) {
-        for track in &mut self.tracks {
-            track.active = false;
-        }
         self.clear_events();
+        for i in 0..self.tracks.len() {
+            self.cancel_drag(i);
+            self.tracks[i].active = false;
+        }
         self.suppressed = false;
     }
 
@@ -209,6 +210,9 @@ impl GestureRecognizer {
 
     fn down(&mut self, tick: u64, touch: TouchEvent) {
         let existing = self.find(touch.pointer_id);
+        if let Some(index) = existing {
+            self.cancel_drag(index);
+        }
         let slot = existing.or_else(|| self.tracks.iter().position(|track| !track.active));
         let Some(index) = slot else {
             self.suppressed = true;
@@ -245,6 +249,19 @@ impl GestureRecognizer {
             long_press_cancelled: false,
             active: true,
         };
+    }
+
+    fn cancel_drag(&mut self, index: usize) {
+        let track = self.tracks[index];
+        if track.active && track.drag {
+            self.emit(GestureEvent {
+                pointer_id: track.id,
+                kind: GestureKind::DragEnd { cancelled: true },
+                start: track.start,
+                end: track.last,
+            });
+            self.tracks[index].drag = false;
+        }
     }
 
     fn move_pointer(&mut self, touch: TouchEvent) {

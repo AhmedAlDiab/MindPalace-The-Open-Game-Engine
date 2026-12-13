@@ -111,7 +111,7 @@ Reference hashes (verified 2026-12-12):
 | `1` | validation / usage error | fix the scene JSON or flags (report is in `--json` output) |
 | `2` | asset / IO error (missing scene file or unreadable IO) | fix the input file or IO permissions; a missing referenced atlas/font is validation exit `1` |
 | `3` | `--expect` hash divergence or `mp diff` mismatch | determinism regression — inspect the diffed state (`--dump-state`, then `mp diff`) |
-| `4` | toolchain / GPU / APK size-gate failure | fix environment, or shrink the base APK below 5,000,000 B |
+| `4` | toolchain / GPU / APK size-gate failure | fix environment, or meet `< 5,000,000 B (~4.77 MiB)` for the base APK |
 
 ### Pipeline snippet (PowerShell)
 

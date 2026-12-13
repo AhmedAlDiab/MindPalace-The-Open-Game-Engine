@@ -47,6 +47,25 @@ import org.json.JSONObject;
  * <p>The ad unit id is the placement string sent from Rust.
  */
 public final class AdMobAdapter implements AdBridge {
+    private final AdLifecycle lifecycle = new AdLifecycle();
+    private String interstitialPlacement;
+    private String rewardedPlacement;
+
+    private void load(String kind, String placement, Runnable action) {
+        onUi(() -> {
+            if (!lifecycle.beginLoad(kind, placement)) return;
+            try {
+                if (unavailable()) { emit("load_error", kind, placement, "activity_unavailable"); return; }
+                action.run();
+            } catch (RuntimeException error) { emit("load_error", kind, placement, error.getMessage()); }
+        });
+    }
+    @Override public void loadInterstitial(String placement) { load("interstitial", placement, () -> loadInterstitialNow(placement)); }
+    @Override public void loadRewarded(String placement) { load("rewarded", placement, () -> loadRewardedNow(placement)); }
+    @Override public void loadBanner(String placement) { load("banner", placement, () -> loadBannerNow(placement)); }
+    @Override public void loadAppOpen(String placement) { load("app_open", placement, () -> loadAppOpenNow(placement)); }
+    @Override public void loadRewardedInterstitial(String placement) { load("rewarded_interstitial", placement, () -> loadRewardedInterstitialNow(placement)); }
+    @Override public void loadNative(String placement) { load("native", placement, () -> loadNativeNow(placement)); }
     private final Activity activity;
     // SDK callbacks arrive on the UI thread, but Rust may dispatch a show on
     // the game thread before it hops; volatile keeps the read/write visible.
@@ -87,13 +106,15 @@ public final class AdMobAdapter implements AdBridge {
         MobileAds.initialize(activity, initializationStatus -> { });
     }
 
-    @Override
-    public void loadInterstitial(String placement) {
+    private void loadInterstitialNow(String placement) {
+        interstitial = null;
+        interstitialPlacement = placement;
         ensureInitialized();
         InterstitialAd.load(activity, placement, new AdRequest.Builder().build(),
                 new InterstitialAdLoadCallback() {
                     @Override
                     public void onAdLoaded(InterstitialAd ad) {
+                        if (unavailable()) { emit("load_error", "interstitial", placement, "activity_unavailable"); return; }
                         interstitial = ad;
                         ad.setFullScreenContentCallback(contentCallback("interstitial", placement));
                         emit("loaded", "interstitial", placement, null);
@@ -108,6 +129,7 @@ public final class AdMobAdapter implements AdBridge {
 
     @Override
     public void showInterstitial(String placement) {
+        if (!lifecycle.beginShow("interstitial", placement, !unavailable() && hostResumed && interstitial != null && placement != null && placement.equals(interstitialPlacement))) return;
         InterstitialAd ad = interstitial;
         if (ad == null || unavailable() || fullScreenShowing) {
             emit("show_error", "interstitial", placement, "not loaded");
@@ -119,17 +141,19 @@ public final class AdMobAdapter implements AdBridge {
             ad.show(activity);
         } catch (RuntimeException error) {
             fullScreenShowing = false;
-            emit("failed", "interstitial", placement, error.getMessage());
+            emit("show_error", "interstitial", placement, error.getMessage());
         }
     }
 
-    @Override
-    public void loadRewarded(String placement) {
+    private void loadRewardedNow(String placement) {
+        rewarded = null;
+        rewardedPlacement = placement;
         ensureInitialized();
         RewardedAd.load(activity, placement, new AdRequest.Builder().build(),
                 new RewardedAdLoadCallback() {
                     @Override
                     public void onAdLoaded(RewardedAd ad) {
+                        if (unavailable()) { emit("load_error", "rewarded", placement, "activity_unavailable"); return; }
                         rewarded = ad;
                         ad.setFullScreenContentCallback(contentCallback("rewarded", placement));
                         emit("loaded", "rewarded", placement, null);
@@ -144,6 +168,7 @@ public final class AdMobAdapter implements AdBridge {
 
     @Override
     public void showRewarded(String placement) {
+        if (!lifecycle.beginShow("rewarded", placement, !unavailable() && hostResumed && rewarded != null && placement != null && placement.equals(rewardedPlacement))) return;
         RewardedAd ad = rewarded;
         if (ad == null || unavailable() || fullScreenShowing) {
             emit("show_error", "rewarded", placement, "not loaded");
@@ -158,7 +183,7 @@ public final class AdMobAdapter implements AdBridge {
                 rewardItem == null ? 0 : rewardItem.getAmount()));
         } catch (RuntimeException error) {
             fullScreenShowing = false;
-            emit("failed", "rewarded", placement, error.getMessage());
+            emit("show_error", "rewarded", placement, error.getMessage());
         }
     }
 
@@ -166,8 +191,7 @@ public final class AdMobAdapter implements AdBridge {
     // Banner height is total visible bottom occupancy, including navigation UI.
     // ------------------------------------------------------------------
 
-    @Override
-    public void loadBanner(String placement) {
+    private void loadBannerNow(String placement) {
         ensureInitialized();
         destroyBannerInternal();
         bannerPlacement = placement;
@@ -194,7 +218,7 @@ public final class AdMobAdapter implements AdBridge {
         bannerView.setAdListener(new AdListener() {
             @Override
             public void onAdLoaded() {
-                if (bannerView == loaded) reportBanner("loaded");
+                if (bannerView == loaded) emitBanner("loaded", placement, 0, null);
             }
 
             @Override
@@ -233,12 +257,14 @@ public final class AdMobAdapter implements AdBridge {
     public void showBanner(String placement) {
         refreshBottomInset();
         // Placement is bound at load time; show is a no-op for other units.
-        if (bannerView != null && placement.equals(bannerPlacement)) {
+        if (!unavailable() && bannerView != null && placement != null && placement.equals(bannerPlacement)) {
             bannerView.setVisibility(View.VISIBLE);
             bannerContainer.setVisibility(View.VISIBLE);
             bannerContainer.requestApplyInsets();
             bannerView.resume();
             reportBanner("shown");
+        } else {
+            emitBanner("show_error", placement, 0, "not_ready");
         }
     }
 
@@ -255,6 +281,7 @@ public final class AdMobAdapter implements AdBridge {
 
     @Override
     public void destroyBanner() {
+        lifecycle.cancelLoad("banner", "destroyed");
         String placement = bannerPlacement;
         destroyBannerInternal();
         if (placement != null) {
@@ -332,9 +359,9 @@ public final class AdMobAdapter implements AdBridge {
                 && bannerContainer.getVisibility() == View.VISIBLE;
     }
 
-    @Override public void loadAppOpen(String placement) {
+    private void loadAppOpenNow(String placement) {
         onUi(() -> {
-            if (unavailable()) { emit("failed", "app_open", placement, "activity_unavailable"); return; }
+            if (unavailable()) { emit("load_error", "app_open", placement, "activity_unavailable"); return; }
             ensureInitialized();
             appOpen = null;
             appOpenPlacement = placement;
@@ -343,7 +370,8 @@ public final class AdMobAdapter implements AdBridge {
                     new AppOpenAd.AppOpenAdLoadCallback() {
                 @Override public void onAdLoaded(AppOpenAd ad) {
                     onUi(() -> {
-                        if (unavailable() || generation != appOpenGeneration) return;
+                        if (generation != appOpenGeneration) return;
+                        if (unavailable()) { emit("load_error", "app_open", placement, "activity_unavailable"); return; }
                         appOpen = ad;
                         appOpenLoadedAt = SystemClock.elapsedRealtime();
                         emit("loaded", "app_open", placement, null);
@@ -351,8 +379,8 @@ public final class AdMobAdapter implements AdBridge {
                 }
                 @Override public void onAdFailedToLoad(LoadAdError error) {
                     onUi(() -> {
-                        if (!unavailable() && generation == appOpenGeneration)
-                            emit("failed", "app_open", placement, error.getMessage());
+                        if (generation == appOpenGeneration)
+                            emit("load_error", "app_open", placement, error.getMessage());
                     });
                 }
             });
@@ -361,10 +389,12 @@ public final class AdMobAdapter implements AdBridge {
 
     @Override public void showAppOpen(String placement) {
         onUi(() -> {
+            if (!lifecycle.beginShow("app_open", placement, !unavailable() && hostResumed && appOpen != null && placement != null && placement.equals(appOpenPlacement)
+                    && SystemClock.elapsedRealtime() - appOpenLoadedAt < 4 * 60 * 60 * 1000L)) return;
             if (unavailable() || !hostResumed || fullScreenShowing || appOpen == null
                     || !placement.equals(appOpenPlacement)
                     || SystemClock.elapsedRealtime() - appOpenLoadedAt >= 4 * 60 * 60 * 1000L) {
-                emit("failed", "app_open", placement, "not_ready"); return;
+                emit("show_error", "app_open", placement, "not_ready"); return;
             }
             AppOpenAd ad = appOpen;
             appOpen = null; // SDK ads are single-use, even before show callbacks.
@@ -374,14 +404,14 @@ public final class AdMobAdapter implements AdBridge {
                 ad.show(activity);
             } catch (RuntimeException error) {
                 fullScreenShowing = false;
-                emit("failed", "app_open", placement, error.getMessage());
+                emit("show_error", "app_open", placement, error.getMessage());
             }
         });
     }
 
-    @Override public void loadRewardedInterstitial(String placement) {
+    private void loadRewardedInterstitialNow(String placement) {
         onUi(() -> {
-            if (unavailable()) { emit("failed", "rewarded_interstitial", placement, "activity_unavailable"); return; }
+            if (unavailable()) { emit("load_error", "rewarded_interstitial", placement, "activity_unavailable"); return; }
             ensureInitialized();
             rewardedInterstitial = null;
             rewardedInterstitialPlacement = placement;
@@ -390,15 +420,16 @@ public final class AdMobAdapter implements AdBridge {
                     new RewardedInterstitialAdLoadCallback() {
                 @Override public void onAdLoaded(RewardedInterstitialAd ad) {
                     onUi(() -> {
-                        if (unavailable() || generation != rewardedInterstitialGeneration) return;
+                        if (generation != rewardedInterstitialGeneration) return;
+                        if (unavailable()) { emit("load_error", "rewarded_interstitial", placement, "activity_unavailable"); return; }
                         rewardedInterstitial = ad;
                         emit("loaded", "rewarded_interstitial", placement, null);
                     });
                 }
                 @Override public void onAdFailedToLoad(LoadAdError error) {
                     onUi(() -> {
-                        if (!unavailable() && generation == rewardedInterstitialGeneration)
-                            emit("failed", "rewarded_interstitial", placement, error.getMessage());
+                        if (generation == rewardedInterstitialGeneration)
+                            emit("load_error", "rewarded_interstitial", placement, error.getMessage());
                     });
                 }
             });
@@ -407,9 +438,10 @@ public final class AdMobAdapter implements AdBridge {
 
     @Override public void showRewardedInterstitial(String placement) {
         onUi(() -> {
+            if (!lifecycle.beginShow("rewarded_interstitial", placement, !unavailable() && hostResumed && rewardedInterstitial != null && placement != null && placement.equals(rewardedInterstitialPlacement))) return;
             if (unavailable() || fullScreenShowing || rewardedInterstitial == null
                     || !placement.equals(rewardedInterstitialPlacement)) {
-                emit("failed", "rewarded_interstitial", placement, "not_ready"); return;
+                emit("show_error", "rewarded_interstitial", placement, "not_ready"); return;
             }
             RewardedInterstitialAd ad = rewardedInterstitial;
             rewardedInterstitial = null;
@@ -425,7 +457,7 @@ public final class AdMobAdapter implements AdBridge {
                 }));
             } catch (RuntimeException error) {
                 fullScreenShowing = false;
-                emit("failed", "rewarded_interstitial", placement, error.getMessage());
+                emit("show_error", "rewarded_interstitial", placement, error.getMessage());
             }
         });
     }
@@ -455,28 +487,29 @@ public final class AdMobAdapter implements AdBridge {
                     if (finished) return;
                     finished = true;
                     fullScreenShowing = false;
-                    if (!destroyed) emit("failed", kind, placement, error.getMessage());
+                    if (!destroyed) emit("show_error", kind, placement, error.getMessage());
                 });
             }
         };
     }
 
-    @Override public void loadNative(String placement) {
+    private void loadNativeNow(String placement) {
         onUi(() -> {
-            if (unavailable()) { emit("failed", "native", placement, "activity_unavailable"); return; }
+            if (unavailable()) { emit("load_error", "native", placement, "activity_unavailable"); return; }
             ensureInitialized();
             releaseNative();
             nativePlacement = placement;
             int generation = ++nativeGeneration;
             new AdLoader.Builder(activity, placement).forNativeAd(ad -> onUi(() -> {
-                if (unavailable() || generation != nativeGeneration) { ad.destroy(); return; }
+                if (generation != nativeGeneration) { ad.destroy(); return; }
+                if (unavailable()) { ad.destroy(); emit("load_error", "native", placement, "activity_unavailable"); return; }
                 nativeAd = ad;
                 emit("loaded", "native", placement, null);
             })).withAdListener(new AdListener() {
                 @Override public void onAdFailedToLoad(LoadAdError error) {
                     onUi(() -> {
-                        if (!unavailable() && generation == nativeGeneration)
-                            emit("failed", "native", placement, error.getMessage());
+                        if (generation == nativeGeneration)
+                            emit("load_error", "native", placement, error.getMessage());
                     });
                 }
                 @Override public void onAdClicked() {
@@ -491,7 +524,14 @@ public final class AdMobAdapter implements AdBridge {
 
     @Override public void showNative(String placement, int[] rect, boolean dark) {
         onUi(() -> {
-            if (unavailable() || nativeAd == null || !placement.equals(nativePlacement)
+            try { showNativeNow(placement, rect, dark); }
+            catch (RuntimeException error) { emit("failed", "native", placement, error.getMessage()); }
+        });
+    }
+
+    private void showNativeNow(String placement, int[] rect, boolean dark) {
+        onUi(() -> {
+            if (unavailable() || nativeAd == null || placement == null || !placement.equals(nativePlacement)
                     || rect == null || rect.length != 4) {
                 emit("failed", "native", placement, "not_ready"); return;
             }
@@ -585,6 +625,8 @@ public final class AdMobAdapter implements AdBridge {
 
     @Override public void hideNative() {
         onUi(() -> {
+            lifecycle.cancelLoad("native", "hidden");
+            ++nativeGeneration;
             if (nativeAd == null) return;
             String placement = nativePlacement;
             releaseNative();
@@ -611,6 +653,8 @@ public final class AdMobAdapter implements AdBridge {
 
     @Override public void destroy() {
         onUi(() -> {
+            lifecycle.cancelLoads("destroyed");
+            lifecycle.finishShow("destroyed");
             destroyed = true;
             fullScreenShowing = false;
             ++appOpenGeneration;
@@ -661,72 +705,34 @@ public final class AdMobAdapter implements AdBridge {
                 ? Math.max(bottom, insets.getSystemGestureInsets().bottom) : bottom;
     }
 
-    private static void emitBanner(String event, String placement, int heightPx, String detail) {
-        try {
-            JSONObject json = new JSONObject()
-                    .put("event", event)
-                    .put("placement", placement == null ? "" : placement)
-                    .put("height_px", heightPx);
-            if (detail != null) {
-                json.put("detail", detail);
-            }
-            EngineShim.emitEvent(EventIds.BANNER_EVENT, json.toString());
-        } catch (JSONException ignored) {
-            // Never let a logging failure kill the SDK callback thread.
-        }
+    private void emitBanner(String event, String placement, int heightPx, String detail) {
+        lifecycle.event(event, "banner", placement, detail, heightPx);
     }
 
     private FullScreenContentCallback contentCallback(String kind, String placement) {
-        return new FullScreenContentCallback() {
-            @Override
-            public void onAdShowedFullScreenContent() {
-                emit("shown", kind, placement, null);
-            }
-
-            @Override
-            public void onAdDismissedFullScreenContent() {
-                fullScreenShowing = false;
-                emit("dismissed", kind, placement, null);
-            }
-
-            @Override
-            public void onAdFailedToShowFullScreenContent(com.google.android.gms.ads.AdError error) {
-                fullScreenShowing = false;
-                emit("show_error", kind, placement, error.getMessage());
-            }
-        };
+        return extendedContent(kind, placement);
     }
 
-    private static void emit(String event, String kind, String placement, String detail) {
-        try {
-            JSONObject json = new JSONObject()
-                    .put("event", event)
-                    .put("kind", kind)
-                    .put("placement", placement);
-            if ("failed".equals(event)) json.put("status", "failed").put("reason", detail == null ? "unknown" : detail);
-            if (detail != null) {
-                json.put("detail", detail);
-            }
-            EngineShim.emitEvent(EventIds.AD_EVENT, json.toString());
-        } catch (JSONException ignored) {
-            // Never let a logging failure kill the SDK callback thread.
-        }
+    private void emit(String event, String kind, String placement, String detail) {
+        if ("show_error".equals(event) || "closed".equals(event) || "dismissed".equals(event)) fullScreenShowing = false;
+        lifecycle.event(event, kind, placement, detail, 0);
     }
 
     /**
      * Rewarded callbacks carry explicit {@code reward_type}/{@code amount}
      * fields; {@code detail} stays for readers of the pre-M8.6 wire shape.
      */
-    private static void emitReward(String placement, String rewardType, int amount) {
+    private void emitReward(String placement, String rewardType, int amount) {
         emitReward("rewarded", placement, rewardType, amount);
     }
 
-    private static void emitReward(String kind, String placement, String rewardType, int amount) {
+    private void emitReward(String kind, String placement, String rewardType, int amount) {
+        if (!lifecycle.reward(kind, placement)) return;
         try {
             JSONObject json = new JSONObject()
                     .put("event", "rewarded")
                     .put("kind", kind)
-                    .put("placement", placement)
+                    .put("placement", AdLifecycle.text(placement, "default"))
                     .put("reward_type", rewardType == null ? "" : rewardType)
                     .put("amount", amount);
             json.put("detail", (rewardType == null ? "" : rewardType) + " x" + amount);

@@ -253,7 +253,7 @@ Example (abridged):
 | `1` | Validation / usage error (bad schema, unknown flags, manifest conflict) |
 | `2` | Asset / IO error (missing scene file or unreadable IO; a missing referenced atlas/font is a validation error, exit `1`) |
 | `3` | Divergence (`mp sim --expect` hash mismatch, or `mp diff` found differing snapshots) |
-| `4` | Toolchain / GPU failure, the base-release APK size gate (`>= 5,000,000 B` / `>= 5.0 MiB`), a release build without a release keystore, or a forwarded child process that failed outside `0`-`4` |
+| `4` | Toolchain / GPU failure, the base-release APK ceiling (`< 5,000,000 B (~4.77 MiB)` required), a release build without a release keystore, or a forwarded child process that failed outside `0`-`4` |
 
 Commands that run a compiled game binary (`mp sim`, `mp snap` and `mp preview`
 delegate to the project's own `mp_runner` via `cargo run`) fold the child's

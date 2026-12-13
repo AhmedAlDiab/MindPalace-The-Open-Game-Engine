@@ -80,7 +80,20 @@ impl AssetSource for FsAssetSource {
                 format!("asset path {} escapes its root", path.display()),
             ));
         }
-        std::fs::read(self.root.join(path))
+        let root = if self.root.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            &self.root
+        };
+        let canonical_root = root.canonicalize()?;
+        let canonical_path = canonical_root.join(path).canonicalize()?;
+        if !canonical_path.starts_with(&canonical_root) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "asset symlink escapes its root",
+            ));
+        }
+        std::fs::read(canonical_path)
     }
 }
 

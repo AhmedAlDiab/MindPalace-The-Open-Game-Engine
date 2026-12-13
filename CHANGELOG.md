@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added and fixed (M11.5.4)
+
+- Route six-format ads and consent through GameApp and PlayerHost, with bounded
+  request queues, terminal-priority replies, readable state snapshots, a resume
+  latch and retained physical surface size. Enforce one terminal completion per
+  adapter load/full-screen show and refresh consent after UMP forms close.
+- Contain manifest/icon/asset paths, serialize scaffold names as TOML, reject
+  controls and malformed UTF-8 hex colors, preserve raw cargo failures and array
+  element spans. Report dropped colliders, cancel interrupted drags, guard stable
+  ID exhaustion and index consistency, throttle stalled frames, pin Gradle's
+  checksum and cross-check Android with Clippy.
+- Publish skill pack v19 with the PlayerHost API; align documentation on 9/9
+  allocation suites, determinism boundaries and the base APK ceiling
+  `< 5,000,000 B (~4.77 MiB)`.
+- Verification: 721 workspace tests pass on Rust 1.96.0. Fresh base arm64 APK
+  is 4,546,306 B with 4/4 LOAD segments at 0x4000, clean 16 KB zip alignment
+  and no optional SDK classes. AdMob 25.5.0 R8 and LevelPlay 9.6.0 + UnityAds
+  compile; disposable-emulator gameplay, storage and Back checks pass.
+
 ### Fixed (M11.5.3)
 
 - Release the full-screen ad latch if an SDK show throws or the adapter is

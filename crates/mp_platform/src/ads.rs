@@ -27,6 +27,7 @@ pub enum AdEventKind {
     Hidden,
     Destroyed,
     Clicked,
+    Impression,
     #[serde(alias = "load_error", alias = "show_error", alias = "init_error")]
     Failed,
     Initialized,

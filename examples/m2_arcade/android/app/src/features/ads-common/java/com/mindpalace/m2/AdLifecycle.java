@@ -1,0 +1,92 @@
+package com.mindpalace.m2;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.json.JSONObject;
+
+/** UI-thread operation ledger: one completion per accepted load/show. No SDK dependency. */
+final class AdLifecycle {
+    private final Map<String, String> loads = new LinkedHashMap<>();
+    private String showingKind;
+    private String showingPlacement;
+    private boolean shown;
+    private boolean rewarded;
+
+    static String text(String value, String fallback) {
+        return value == null || value.trim().isEmpty() ? fallback : value;
+    }
+
+    boolean beginLoad(String kind, String placement) {
+        if (placement == null || placement.trim().isEmpty()) {
+            send("failed", kind, placement, "invalid_placement", 0); return false;
+        }
+        if (loads.containsKey(kind)) {
+            send("failed", kind, placement, "load_in_progress", 0); return false;
+        }
+        loads.put(kind, placement);
+        return true;
+    }
+
+    boolean beginShow(String kind, String placement, boolean available) {
+        if (!available || showingKind != null || placement == null || placement.trim().isEmpty()) {
+            send("failed", kind, placement, "not_ready", 0); return false;
+        }
+        showingKind = kind;
+        showingPlacement = placement;
+        shown = false;
+        rewarded = false;
+        return true;
+    }
+
+    void cancelLoads(String reason) {
+        for (Map.Entry<String, String> load : loads.entrySet())
+            send("failed", load.getKey(), load.getValue(), reason, 0);
+        loads.clear();
+    }
+
+    void cancelLoad(String kind, String reason) {
+        String placement = loads.remove(kind);
+        if (placement != null) send("failed", kind, placement, reason, 0);
+    }
+
+    void finishShow(String reason) {
+        if (showingKind != null) event("show_error", showingKind, showingPlacement, reason, 0);
+    }
+
+    boolean reward(String kind, String placement) {
+        if (!kind.equals(showingKind) || !placement.equals(showingPlacement) || rewarded) return false;
+        rewarded = true;
+        return true;
+    }
+
+    void event(String event, String kind, String placement, String detail, int height) {
+        if ("loaded".equals(event) || "load_error".equals(event)) {
+            if (!text(placement, "default").equals(loads.get(kind))) return;
+            loads.remove(kind);
+        }
+        if (!"banner".equals(kind) && !"native".equals(kind) && ("shown".equals(event) || "closed".equals(event)
+                || "dismissed".equals(event) || "show_error".equals(event))) {
+            if (!kind.equals(showingKind) || !text(placement, "default").equals(showingPlacement)) return;
+            if ("shown".equals(event)) {
+                if (shown) return;
+                shown = true;
+            } else {
+                showingKind = null;
+                showingPlacement = null;
+            }
+        }
+        send(event, kind, placement, detail, height);
+    }
+
+    private void send(String event, String kind, String placement, String detail, int height) {
+        try {
+            if (event.endsWith("_error")) event = "failed";
+            if ("dismissed".equals(event)) event = "closed";
+            JSONObject json = new JSONObject().put("event", event).put("kind", kind)
+                    .put("placement", text(placement, "default")).put("height_px", height);
+            if ("failed".equals(event)) json.put("reason", text(detail, "unknown"));
+            if (detail != null) json.put("detail", detail);
+            EngineShim.emitEvent("banner".equals(kind) ? EventIds.BANNER_EVENT : EventIds.AD_EVENT, json.toString());
+        } catch (Exception ignored) { }
+    }
+}

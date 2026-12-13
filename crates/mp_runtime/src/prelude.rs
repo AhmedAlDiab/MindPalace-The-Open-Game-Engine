@@ -9,8 +9,8 @@
 pub use crate::viewport::{
     canvas_rect_to_physical, canvas_to_physical_scale, physical_to_canvas_scale,
 };
+pub use crate::{AdRequest, AdState, HapticRequest, StorageRequest};
 pub use crate::{EntityPool, TimeControl};
-pub use crate::{HapticRequest, StorageRequest};
 pub use mp_audio::{AudioBus, AudioHandle, ClipBank, ClipId};
 pub use mp_core::{
     Aabb2d, Circle2d, Color, DeterministicRng, Easing, Ray2d, RayHit2d, Spring1d, Spring2d,

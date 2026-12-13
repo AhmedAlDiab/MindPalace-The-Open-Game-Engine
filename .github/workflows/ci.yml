@@ -220,6 +220,11 @@ jobs:
       - name: Check Android base crates
         run: cargo ndk -t arm64-v8a --platform 27 check --locked -p mp_android -p m0_surface -p mp_audio -p mp_player_host
 
+      - name: Clippy Android base crates
+        run: |
+          rustup component add clippy
+          cargo ndk -t arm64-v8a --platform 27 clippy --locked -q -p mp_android -p mp_player_host -- -D warnings
+
       - name: Check each Android service feature
         run: |
           for feature in play-billing play-games admob levelplay; do

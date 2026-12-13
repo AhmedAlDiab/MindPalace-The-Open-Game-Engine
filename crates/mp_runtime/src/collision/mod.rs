@@ -9,6 +9,7 @@ use mp_core::{Aabb2d, StableId};
 use mp_ecs::MpWorld;
 use mp_schema::{Collider2d, ColliderShape2d, Transform};
 
+mod diagnostics;
 mod grid;
 mod query;
 

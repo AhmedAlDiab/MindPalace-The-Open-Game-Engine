@@ -11,7 +11,7 @@ fn diff(path: &Path) -> serde_json::Value {
 }
 
 #[test]
-fn yaml_v18_and_legacy_headers_survive_normalized_checkouts() {
+fn yaml_v19_and_legacy_headers_survive_normalized_checkouts() {
     let root = std::env::temp_dir().join(format!("mp-m115-pack-{}", std::process::id()));
     let output = Command::new(env!("CARGO_BIN_EXE_mp"))
         .args(["new", root.to_str().unwrap(), "--json"])
@@ -26,7 +26,7 @@ fn yaml_v18_and_legacy_headers_survive_normalized_checkouts() {
     let skill = pack.join("SKILL.md");
     let original = fs::read_to_string(&skill).unwrap().replace("\r\n", "\n");
     assert!(original.starts_with("---\nname: mindpalace\ndescription: "));
-    assert!(original.contains("\n---\n<!-- mp_skill_pack: 18"));
+    assert!(original.contains("\n---\n<!-- mp_skill_pack: 19"));
     assert!(original.replace('\n', "\r\n").len() <= 1024);
     let mut files = vec![root.join("AGENTS.md"), skill.clone()];
     files.extend(
@@ -39,7 +39,7 @@ fn yaml_v18_and_legacy_headers_survive_normalized_checkouts() {
         fs::write(path, text).unwrap();
     }
     let lf = diff(&root);
-    assert_eq!(lf["skill_pack_version"], 18);
+    assert_eq!(lf["skill_pack_version"], 19);
     assert_eq!(lf["project"]["status"], "current");
     assert!(original.contains(lf["project"]["digest"].as_str().unwrap()));
     let mut references_crlf = 0;
@@ -76,6 +76,14 @@ fn yaml_v18_and_legacy_headers_survive_normalized_checkouts() {
     let previous = diff(&root);
     assert_eq!(previous["project"]["version"], 17);
     assert_eq!(previous["project"]["status"], "different");
+    fs::write(
+        &skill,
+        "<!-- mp_skill_pack: 18 api_digest: 3349acefc2f3f689 -->\n",
+    )
+    .unwrap();
+    let previous = diff(&root);
+    assert_eq!(previous["project"]["version"], 18);
+    assert_eq!(previous["project"]["status"], "different");
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -83,6 +91,7 @@ fn yaml_v18_and_legacy_headers_survive_normalized_checkouts() {
 fn serialized_ui_summary_includes_motion_counters_within_budget() {
     use mp_runtime::ui::diagnostics::{UiDiagnostics, UiWidgetDiag};
     let diagnostics = UiDiagnostics {
+        dropped_colliders: u32::MAX,
         dropped_tweens: u32::MAX,
         dropped_timelines: u32::MAX,
         dropped_anim_events: u32::MAX,
@@ -108,6 +117,7 @@ fn serialized_ui_summary_includes_motion_counters_within_budget() {
     assert_eq!(value["widget_count"], 50);
     assert_eq!(value["problems"].as_array().unwrap().len(), 8);
     assert_eq!(value["dropped_tweens"], u32::MAX);
+    assert_eq!(value["dropped_colliders"], u32::MAX);
     assert_eq!(value["dropped_timelines"], u32::MAX);
     assert_eq!(value["dropped_anim_events"], u32::MAX);
     let zero = serde_json::to_value(UiDiagnostics::default().summary()).unwrap();

@@ -55,7 +55,7 @@ M11.3 host verification: **637 passed, 0 failed** across the locked workspace
 (15 empty doc-test blocks).
 This includes `context_budget`, `prelude_skill_pack`, `docs_contract`,
 `sdf_visual` and the GPU readback comparing a clear with an authored shape.
-All eight locked release allocation suites passed, including UI Image drawing
+All nine locked release allocation suites passed, including UI Image drawing
 in the measured frame loop, plus camera/hierarchy/time/pool activity. Camera,
 game feel, hierarchy/pooling, allocation and portable rotation also pass 16 CPU
 tests on an x86_64 API 36.1 AVD.
@@ -108,7 +108,7 @@ A release build without a release keystore fails closed (exit 4,
 `error_class: "signing"`); `--allow-debug-signing` is the local-check opt-in.
 Release builds automatically run the 16 KB ELF alignment + `zipalign` checks
 and fail with exit `4` if the requested base `arm64-v8a` APK is missing or
-reaches `5,000,000 B` / `5.0 MiB`. The CLI clears the requested variant's
+fails the `< 5,000,000 B (~4.77 MiB)` ceiling. The CLI clears the requested variant's
 previous artifacts before packaging.
 
 The M11.1 Star Sweeper base arm64 release APK measured **4,511,490 B**

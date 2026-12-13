@@ -4,6 +4,8 @@ use mp_platform::storage::{StorageError, SyncStorage};
 use mp_platform::{HapticKind, HapticPrimitive};
 
 use crate::GameApp;
+mod ads;
+pub use ads::{AdRequest, AdState};
 
 pub const MAX_HAPTIC_REQUESTS: usize = 32;
 pub const MAX_STORAGE_REQUESTS: usize = 16;
@@ -58,7 +60,7 @@ impl<T, const N: usize> Queue<T, N> {
             dropped: 0,
         }
     }
-    fn push(&mut self, value: T) -> bool {
+    pub(crate) fn push(&mut self, value: T) -> bool {
         if self.len == N {
             self.dropped = self.dropped.saturating_add(1);
             return false;
@@ -67,7 +69,7 @@ impl<T, const N: usize> Queue<T, N> {
         self.len += 1;
         true
     }
-    fn pop(&mut self) -> Option<T> {
+    pub(crate) fn pop(&mut self) -> Option<T> {
         if self.len == 0 {
             return None;
         }
@@ -83,6 +85,11 @@ pub(crate) struct HostRequests {
     storage: Queue<StorageRequest, MAX_STORAGE_REQUESTS>,
     pub(crate) back: bool,
     replies: Queue<StorageReply, MAX_STORAGE_REPLIES>,
+    ads: Queue<AdRequest, 16>,
+    ad_events: ads::AdEvents,
+    consent_events: Queue<mp_platform::ConsentReply, 16>,
+    consent_state: Option<mp_platform::ConsentReply>,
+    resumed: bool,
 }
 
 impl HostRequests {
@@ -92,6 +99,11 @@ impl HostRequests {
             storage: Queue::new(),
             back: false,
             replies: Queue::new(),
+            ads: Queue::new(),
+            ad_events: ads::AdEvents::new(),
+            consent_events: Queue::new(),
+            consent_state: None,
+            resumed: false,
         }
     }
 }

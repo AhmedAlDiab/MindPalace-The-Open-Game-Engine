@@ -66,7 +66,7 @@ fn native_on_event<'local>(
             crate::focus::latch(&CRITICAL_EVENTS, &event);
         } else {
             let dropped = DROPPED_EVENTS.fetch_add(1, Ordering::Relaxed) + 1;
-            if dropped == 1 || dropped % 64 == 0 {
+            if dropped == 1 || dropped.is_multiple_of(64) {
                 log::warn!("[jni] event queue full; dropped {dropped} event(s)");
             }
         }

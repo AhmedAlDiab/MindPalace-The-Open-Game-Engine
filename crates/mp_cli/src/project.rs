@@ -37,7 +37,11 @@ pub fn resolve_scene(input: &Path) -> Result<PathBuf, CliError> {
     if manifest_path.is_file() {
         let manifest = Manifest::load(input)?;
         if let Some(main_scene) = manifest.project.main_scene {
-            let candidate = input.join(main_scene);
+            let relative = mp_platform::assets::resolve_within(input, Path::new(""), &main_scene)
+                .map_err(|error| {
+                CliError::validation(format!("project.main_scene: {error}"))
+            })?;
+            let candidate = input.join(relative);
             if candidate.is_file() {
                 return Ok(candidate);
             }
@@ -118,6 +122,11 @@ pub use crate::runner::compiled_runner;
 
 /// Write a complete starter project into `root`.
 pub fn scaffold(root: &Path, name: &str) -> Result<(), CliError> {
+    if name.chars().any(char::is_control) {
+        return Err(CliError::validation(
+            "project name must not contain control characters",
+        ));
+    }
     if root.exists() {
         let empty = std::fs::read_dir(root)
             .map(|mut entries| entries.next().is_none())
@@ -134,14 +143,17 @@ pub fn scaffold(root: &Path, name: &str) -> Result<(), CliError> {
     std::fs::create_dir_all(root.join("schemas")).map_err(io_error)?;
 
     let manifest = format!(
-        "[project]\nname = \"{name}\"\nmain_scene = \"{DEFAULT_SCENE}\"\n\n\
+        "[project]\nname = {name}\nmain_scene = \"{DEFAULT_SCENE}\"\n\n\
          [game]\nid = \"{app_id}\"\nversion = \"0.1.0\"\norientation = \"portrait\"\n\n\
          [features]\nads = false\nad_provider = \"admob\"\nbilling = false\nplay_games = false\n\n\
          [android]\nmin_sdk = 27\ntarget_sdk = 36\nversion_code = 1\nversion_name = \"0.1.0\"\n\
          # icon_foreground = \"assets/icon.png\"\n# icon_background = \"#1B1E28\"\n\n\
          [sim]\ndefault_seed = 42\n",
         app_id = crate::scaffold::app_id(name),
+        name = toml::Value::String(name.to_owned()),
     );
+    toml::from_str::<crate::manifest::Manifest>(&manifest)
+        .map_err(|error| CliError::validation(format!("generated manifest is invalid: {error}")))?;
     std::fs::write(root.join("mindpalace.toml"), manifest).map_err(io_error)?;
 
     let scene = starter_scene(name);
