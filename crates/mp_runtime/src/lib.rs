@@ -46,7 +46,7 @@ pub use gestures::{
 pub use mp_schema::assign_ids;
 pub use time_control::TimeControl;
 pub mod camera;
-pub use camera::{CameraBounds, CameraFollow, CameraRig, CameraShakeConfig};
+pub use camera::{CameraBounds, CameraFollow, CameraRig, CameraShakeConfig, MAX_REASONABLE_ZOOM};
 pub mod anim_sm;
 mod animation_app;
 mod canonical_json;
@@ -655,7 +655,9 @@ impl GameApp {
             match mp_audio::MusicStream::open_ogg_checked(bytes, feed) {
                 Ok(stream) => Ok(stream),
                 Err((error, feed)) => {
-                    audio.return_stream_feed(feed);
+                    audio
+                        .return_stream_feed(feed)
+                        .map_err(music::MusicError::Control)?;
                     Err(error)
                 }
             }
@@ -692,15 +694,18 @@ impl GameApp {
     ///
     /// Safe to call when nothing streams. After it returns,
     /// [`GameApp::open_music_stream`] accepts a new track.
-    pub fn stop_music(&mut self) {
+    pub fn stop_music(&mut self) -> Result<(), music::MusicError> {
         let Some(stage) = self.music.take() else {
-            return;
+            return Ok(());
         };
         let stream = stage.into_stream();
         if let Some(audio) = self.audio.as_mut() {
             // Drop the old tail before the next track starts.
-            audio.return_stream_feed(stream.into_feed());
+            audio
+                .return_stream_feed(stream.into_feed())
+                .map_err(music::MusicError::Control)?;
         }
+        Ok(())
     }
 
     /// Decodes music for this tick, sizing the budget from device progress.
@@ -1124,6 +1129,7 @@ impl GameApp {
         self.camera_rig.reload(&self.camera, self.seed);
         self.scene = scene;
         self.scene_manager.reloaded();
+        self.clear_scene_input();
         if let Some((atlases, fonts)) = assets {
             self.atlases = atlases;
             self.fonts = fonts;
@@ -2005,7 +2011,9 @@ mod tests {
         let mut duplicate = bad.root_entities[0].clone();
         duplicate.id = Some(1);
         bad.root_entities.push(duplicate);
+        app.host_requests.back = true;
         assert!(app.reload_scene(bad).is_err());
+        assert!(app.host_requests.back);
         assert_eq!(before, app.canonical_state_string());
     }
 
@@ -2034,6 +2042,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn reload_scene_clears_queued_input_and_back_request() {
+        let mut app = GameApp::from_scene(scene(), 1).unwrap();
+        let event = TouchEvent {
+            pointer_id: 7,
+            x: 10.,
+            y: 20.,
+            phase: TouchPhase::Down,
+            timestamp_us: 1000,
+        };
+        app.push_touch_event(event);
+        app.step();
+        app.push_touch_event(event);
+        app.host_requests.back = true;
+        app.reload_scene(scene()).unwrap();
+        assert!(app.touch_events().is_empty());
+        assert!(!app.host_requests.back);
+        app.step();
+        assert!(app.touch_events().is_empty());
+    }
     #[test]
     fn typed_touch_is_ingested_at_tick_boundary() {
         let mut app = GameApp::from_scene(scene(), 1).unwrap();

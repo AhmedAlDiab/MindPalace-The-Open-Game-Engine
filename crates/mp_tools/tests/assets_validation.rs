@@ -249,3 +249,33 @@ fn an_atlas_image_that_escapes_is_reported() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn flipbook_validates_every_frame_and_caches_failed_atlas() {
+    let dir = std::env::temp_dir().join(format!("mp-assets-clip-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_atlas(&dir, "button");
+    let mut scene = scene_with(Components::default());
+    for name in [
+        "ui.atlas.json",
+        "missing.json",
+        "missing.json",
+        "../escape.json",
+    ] {
+        scene.flipbooks.push(mp_schema::FlipbookDef {
+            entity: 1,
+            atlas: name.into(),
+            frames: vec!["a".into(), "button".into(), "b".into()],
+            fps: 10.,
+            looping: true,
+            z_layer: 0.,
+        });
+    }
+    let report = validate_scene_assets(&scene, &dir.join("main.scene.json"));
+    assert_eq!(report.errors.len(), 4);
+    assert_eq!(report.errors[0].path, "$.flipbooks[0].frames[0]");
+    assert_eq!(report.errors[1].path, "$.flipbooks[0].frames[2]");
+    assert_eq!(report.errors[2].code, "MISSING_ASSET");
+    assert_eq!(report.errors[3].code, "ASSET_OUTSIDE_PROJECT");
+    std::fs::remove_dir_all(dir).unwrap();
+}

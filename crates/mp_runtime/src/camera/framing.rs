@@ -1,6 +1,6 @@
 //! Framing math uses wide intermediates to reject impossible requests atomically.
 use super::{CameraBounds, CameraRig};
-const MAX_REASONABLE_ZOOM: f32 = 1024.;
+pub const MAX_REASONABLE_ZOOM: f32 = 1024.;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Framing {
@@ -11,7 +11,11 @@ pub(super) struct Framing {
 }
 impl CameraRig {
     pub fn set_zoom_limits(&mut self, min_zoom: f32, max_zoom: f32) -> bool {
-        if !min_zoom.is_finite() || !max_zoom.is_finite() || min_zoom < 0.01 || min_zoom > max_zoom
+        if !min_zoom.is_finite()
+            || !max_zoom.is_finite()
+            || min_zoom < 0.01
+            || min_zoom > max_zoom
+            || max_zoom > MAX_REASONABLE_ZOOM
         {
             return false;
         }
@@ -155,6 +159,20 @@ impl Framing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manual_and_framed_zoom_share_global_bounds() {
+        let mut r = CameraRig::new(&mp_schema::Camera2D::centered_on(200, 100), 42);
+        assert_eq!(r.zoom_limits(), [0.01, crate::MAX_REASONABLE_ZOOM]);
+        assert!(r.set_zoom_limits(0.01, MAX_REASONABLE_ZOOM));
+        r.set_zoom(f32::MAX);
+        assert_eq!(r.zoom, MAX_REASONABLE_ZOOM);
+        r.set_zoom(f32::NAN);
+        assert!(!r.set_zoom_limits(1., MAX_REASONABLE_ZOOM.next_up()));
+        assert_eq!(r.zoom_limits(), [0.01, MAX_REASONABLE_ZOOM]);
+        assert_eq!(r.zoom, MAX_REASONABLE_ZOOM);
+        r.set_zoom(-1.);
+        assert_eq!(r.zoom, 0.01);
+    }
     #[test]
     fn camera_point_fit_produces_finite_reasonable_zoom() {
         let mut r = CameraRig::new(&mp_schema::Camera2D::centered_on(200, 100), 42);

@@ -12,10 +12,7 @@
 //! `FindClass` from the game thread.
 
 use crate::router::Router;
-use std::sync::{
-    Weak,
-    atomic::{AtomicU32, Ordering},
-};
+use std::sync::atomic::{AtomicU32, Ordering};
 static REJECTED: AtomicU32 = AtomicU32::new(0);
 pub fn rejected_payloads() -> u32 {
     REJECTED.load(Ordering::Relaxed)
@@ -23,9 +20,9 @@ pub fn rejected_payloads() -> u32 {
 pub fn dropped_events() -> u32 {
     router().dropped_events()
 }
-pub(crate) struct Session(Weak<Bridge>);
+pub(crate) struct Session(u64);
 pub(crate) fn teardown(session: Session) {
-    crate::session::remove(&BRIDGE, &session.0);
+    crate::session::remove(&BRIDGE, session.0, |bridge| bridge.generation);
 }
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -44,6 +41,7 @@ fn router() -> &'static Router {
 
 /// Cached JNI handles for one activity instance.
 struct Bridge {
+    generation: u64,
     vm: JavaVM,
     shim: Global<JObject<'static>>,
     dispatch: JMethodID,
@@ -133,6 +131,7 @@ fn install(env: &mut Env<'_>, state: &OnCreateState, vm: &JavaVM) -> jni::errors
     )?;
 
     let bridge = Arc::new(Bridge {
+        generation: crate::session::next_generation(),
         vm: vm.clone(),
         shim,
         dispatch,
@@ -159,13 +158,13 @@ pub(crate) fn attach_game_thread() -> Session {
     // (`panic = "abort"` makes a second panic fatal), and the bridge payload
     // itself is immutable once installed.
     let Some(bridge) = BRIDGE.read().unwrap_or_else(|e| e.into_inner()).clone() else {
-        return Session(Weak::new());
+        return Session(0);
     };
     let vm = bridge.vm.clone();
     if let Err(error) = vm.attach_current_thread(|_env| Ok::<(), jni::errors::Error>(())) {
         log::warn!("[jni] game thread attach failed: {error:?}");
     }
-    Session(Arc::downgrade(&bridge))
+    Session(bridge.generation)
 }
 
 /// Send one command to the Java `EngineShim.dispatch(int, byte[])` method.

@@ -47,17 +47,16 @@ impl Hybrid3DHost {
         let Some(format) = renderer.surface_format() else {
             return false;
         };
-        if self
-            .renderer3d
-            .as_ref()
-            .is_some_and(|r| r.format() == format)
-            && self.renderer2d.is_some()
-        {
-            return true;
-        }
         let Some(gpu) = renderer.gpu() else {
             return false;
         };
+        if let (Some(r2), Some(r3)) = (&mut self.renderer2d, &mut self.renderer3d) {
+            return r2
+                .rebuild_for_format(&gpu.device, format)
+                .and_then(|()| r3.rebuild_for_format(&gpu.device, format))
+                .inspect_err(|e| log::error!("format rebuild failed: {e}"))
+                .is_ok();
+        }
         let renderer3d = match Renderer3D::new(&gpu.device, format) {
             Ok(renderer) => renderer,
             Err(error) => {

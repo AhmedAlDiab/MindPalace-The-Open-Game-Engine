@@ -72,6 +72,8 @@ pub enum FrameStatus {
     Skipped,
     /// The swapchain was outdated and has been reconfigured; try again later.
     Reconfigured,
+    /// Rebuild format-dependent pipelines before drawing the next frame.
+    FormatChanged(wgpu::TextureFormat),
     /// The native surface is gone. The caller must rebuild it from the window.
     Lost,
     /// The GPU device is lost. Rebuild it, the surface, and device resources.
@@ -317,16 +319,12 @@ impl RenderManager {
     }
 
     /// Re-query capabilities and reconfigure the existing surface.
-    pub fn reconfigure(&mut self) {
+    pub fn reconfigure(&mut self) -> Option<wgpu::TextureFormat> {
         if self.device_lost() {
-            return;
+            return None;
         }
-        let Some(surface_state) = self.surface.as_mut() else {
-            return;
-        };
-        let Some(gpu) = self.gpu.as_ref() else {
-            return;
-        };
+        let surface_state = self.surface.as_mut()?;
+        let gpu = self.gpu.as_ref()?;
         let width = surface_state.config.width;
         let height = surface_state.config.height;
         match configure_surface(
@@ -337,18 +335,17 @@ impl RenderManager {
             Some(surface_state.config.format),
         ) {
             Ok(config) => {
-                if config.format != surface_state.config.format {
-                    log::warn!(
-                        "surface format changed to {:?}, rebuilding GPU pipelines",
-                        config.format
-                    );
-                    gpu.device_lost.store(true, Ordering::Release);
-                }
+                let changed =
+                    (config.format != surface_state.config.format).then_some(config.format);
                 self.pipelines.register(config.format);
                 surface_state.config = config;
                 log::debug!("surface reconfigured {width}x{height}");
+                changed
             }
-            Err(error) => log::error!("surface reconfigure failed: {error}"),
+            Err(error) => {
+                log::error!("surface reconfigure failed: {error}");
+                None
+            }
         }
     }
 
@@ -483,8 +480,9 @@ impl RenderManager {
             wgpu::CurrentSurfaceTexture::Timeout => return FrameStatus::Skipped,
             wgpu::CurrentSurfaceTexture::Occluded => return FrameStatus::Skipped,
             wgpu::CurrentSurfaceTexture::Outdated => {
-                self.reconfigure();
-                return FrameStatus::Reconfigured;
+                return self
+                    .reconfigure()
+                    .map_or(FrameStatus::Reconfigured, FrameStatus::FormatChanged);
             }
             wgpu::CurrentSurfaceTexture::Lost => return FrameStatus::Lost,
             wgpu::CurrentSurfaceTexture::Validation => {
@@ -552,7 +550,9 @@ impl RenderManager {
         if suboptimal {
             // The swapchain is usable but no longer optimal; reconfigure after
             // presentation so the next frame matches the new surface state.
-            self.reconfigure();
+            if let Some(format) = self.reconfigure() {
+                return FrameStatus::FormatChanged(format);
+            }
         }
         FrameStatus::Presented
     }
@@ -762,7 +762,7 @@ mod tests {
 }
 
 mod texture;
-pub use texture::create_texture;
+pub use texture::{create_texture, create_texture_checked};
 #[test]
 fn reconfigure_preserves_current_supported_surface_format() {
     use wgpu::TextureFormat::*;

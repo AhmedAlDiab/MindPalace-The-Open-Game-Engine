@@ -6,7 +6,21 @@ fn validate(w: u32, h: u32, limit: u32) -> Result<(), String> {
         Ok(())
     }
 }
+/// Frame-safe creation for known descriptors. Only dimension checks are synchronous.
 pub fn create_texture(
+    device: &wgpu::Device,
+    desc: &wgpu::TextureDescriptor<'_>,
+) -> Result<wgpu::Texture, String> {
+    validate(
+        desc.size.width,
+        desc.size.height,
+        device.limits().max_texture_dimension_2d,
+    )?;
+    Ok(device.create_texture(desc))
+}
+
+/// Initialization only. Wait for validation before accepting asset textures.
+pub fn create_texture_checked(
     device: &wgpu::Device,
     desc: &wgpu::TextureDescriptor<'_>,
 ) -> Result<wgpu::Texture, String> {
@@ -29,4 +43,10 @@ fn rgba_texture_rejects_device_limit_plus_one() {
 #[test]
 fn rgba_texture_accepts_exact_device_limit() {
     assert!(validate(4096, 1, 4096).is_ok());
+}
+
+#[test]
+fn frame_texture_rejects_zero_dimensions() {
+    assert!(validate(0, 1, 4096).is_err());
+    assert!(validate(1, 0, 4096).is_err());
 }

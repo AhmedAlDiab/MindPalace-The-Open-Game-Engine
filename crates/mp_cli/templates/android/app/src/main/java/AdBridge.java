@@ -6,6 +6,8 @@ package __PACKAGE__;
  * implementation and {@link EngineShim} never references an SDK class.
  */
 public interface AdBridge {
+    default boolean failLoad(String kind) { return false; }
+
     void loadInterstitial(String placement);
 
     void showInterstitial(String placement);

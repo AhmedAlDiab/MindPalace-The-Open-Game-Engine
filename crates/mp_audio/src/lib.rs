@@ -26,7 +26,7 @@ pub use clock::AudioClock;
 pub use mixer::{AudioBus, GAIN_RAMP_FRAMES, MAX_VOICES, Mixer};
 pub use ogg::{OggError, VorbisReader, decode_ogg, decode_ogg_clip};
 pub use state::{AudioCommand, COMMAND_CAPACITY, MAX_PENDING_PLAYS, MixState};
-pub use stream::{MusicStream, STREAM_RING_FRAMES, StreamSink};
+pub use stream::{MusicStream, STREAM_RING_FRAMES, StreamFeed, StreamSink};
 pub use wav::{WavError, decode_wav};
 
 use backend::{Backend, StreamFlags};
@@ -129,8 +129,8 @@ pub struct AudioHandle {
     flags: Arc<StreamFlags>,
     commands: Producer<AudioCommand>,
     /// Writing half of the music stream ring; taken by the one active stream.
-    generation: Arc<AtomicU64>,
-    stream_feed: Option<Producer<StereoFrame>>,
+    discard_through: Arc<AtomicU64>,
+    stream_feed: Option<StreamFeed>,
     clock: Arc<AudioClock>,
     sample_rate: u32,
     /// Count of scheduled plays the callback rejected because every pending
@@ -145,7 +145,7 @@ impl AudioHandle {
     /// `cpal` output at its actual sample rate and sample format.
     pub fn new(bank: Arc<ClipBank>) -> Result<Self, AudioError> {
         let (producer, consumer) = RingBuffer::new(COMMAND_CAPACITY);
-        let generation = Arc::new(AtomicU64::new(0));
+        let discard_through = Arc::new(AtomicU64::new(0));
         let (stream_feed, stream_sink) = RingBuffer::new(STREAM_RING_FRAMES);
         let flags = Arc::new(StreamFlags::new());
         let clock = Arc::new(AudioClock::new(DEFAULT_SAMPLE_RATE));
@@ -160,7 +160,11 @@ impl AudioHandle {
                 Arc::clone(&clock),
                 Arc::clone(&dropped),
             );
-            state.attach_stream(StreamSink::shared(stream_sink, 1.0, generation.clone()));
+            state.attach_stream(StreamSink::shared(
+                stream_sink,
+                1.0,
+                discard_through.clone(),
+            ));
             let (backend, sample_rate, latency_frames) = Backend::open(state, Arc::clone(&flags))?;
             (backend, None, sample_rate, latency_frames)
         };
@@ -179,7 +183,7 @@ impl AudioHandle {
                 (*state.get()).attach_stream(StreamSink::shared(
                     stream_sink,
                     1.0,
-                    generation.clone(),
+                    discard_through.clone(),
                 ))
             };
             let (backend, sample_rate, latency_frames) = Backend::open(state.get(), &flags)?;
@@ -196,8 +200,8 @@ impl AudioHandle {
             state,
             flags,
             commands: producer,
-            generation,
-            stream_feed: Some(stream_feed),
+            discard_through,
+            stream_feed: Some(stream_feed.into()),
             clock,
             sample_rate,
             dropped,
@@ -218,7 +222,7 @@ impl AudioHandle {
     /// deterministic headless rendering is required.
     pub fn null(bank: Arc<ClipBank>) -> Self {
         let (producer, consumer) = RingBuffer::new(COMMAND_CAPACITY);
-        let generation = Arc::new(AtomicU64::new(0));
+        let discard_through = Arc::new(AtomicU64::new(0));
         let (stream_feed, stream_sink) = RingBuffer::new(STREAM_RING_FRAMES);
         let clock = Arc::new(AudioClock::new(DEFAULT_SAMPLE_RATE));
         let dropped = Arc::new(AtomicU64::new(0));
@@ -229,7 +233,11 @@ impl AudioHandle {
             Arc::clone(&clock),
             Arc::clone(&dropped),
         );
-        state_value.attach_stream(StreamSink::shared(stream_sink, 1.0, generation.clone()));
+        state_value.attach_stream(StreamSink::shared(
+            stream_sink,
+            1.0,
+            discard_through.clone(),
+        ));
         #[cfg(target_os = "android")]
         let state = Some(Box::new(UnsafeCell::new(state_value)));
         #[cfg(not(target_os = "android"))]
@@ -241,8 +249,8 @@ impl AudioHandle {
             state,
             flags,
             commands: producer,
-            generation,
-            stream_feed: Some(stream_feed),
+            discard_through,
+            stream_feed: Some(stream_feed.into()),
             clock,
             sample_rate: DEFAULT_SAMPLE_RATE,
             dropped,
@@ -305,20 +313,18 @@ impl AudioHandle {
     /// Only one stream can feed the mixer at a time; a second call returns
     /// `None` until the producer is dropped. Pass it to
     /// [`MusicStream::open_ogg`](crate::MusicStream::open_ogg).
-    pub fn take_stream_feed(&mut self) -> Option<Producer<StereoFrame>> {
-        let feed = self.stream_feed.take()?;
-        self.generation.fetch_add(1, Ordering::AcqRel);
-        Some(feed)
+    pub fn take_stream_feed(&mut self) -> Option<StreamFeed> {
+        self.stream_feed.take()
     }
 
-    /// Gives the writing half back after a stream stopped.
-    ///
-    /// Returning the feed schedules a stop for this generation so
-    /// the mixer drops the old tail before the next track starts.
-    pub fn return_stream_feed(&mut self, feed: Producer<StereoFrame>) {
-        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+    /// Return ownership even on queue overflow. The callback also observes the
+    /// boundary directly, so a full command queue cannot resurrect old samples.
+    pub fn return_stream_feed(&mut self, feed: StreamFeed) -> Result<(), AudioError> {
+        let discard_through = feed.published;
+        self.discard_through
+            .store(discard_through, Ordering::Release);
         self.stream_feed = Some(feed);
-        let _ = self.send(AudioCommand::StopStream { generation });
+        self.send(AudioCommand::StopStream { discard_through })
     }
 
     /// The shared clock the audio callback counts frames into.

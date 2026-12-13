@@ -27,8 +27,13 @@ generated variant output. `mp build android` separately checks generated `.so`
 
 ### Measured artifacts
 
+The M11.5.8 release builds used local debug signing for verification. Both
+examples passed the API 36.1 emulator launch checks.
+
 | Verified | Artifact | `arm64-v8a` APK | AAB | symbols |
 |---|---|---|---|---|
+| 2026-12-14 | `m2_arcade` (base, M11.5.8) | **4,572,114 B** | 9,002,169 B | 4,005,534 B |
+| 2026-12-14 | `m4_hybrid_3d` (M11.5.8) | **4,026,554 B** | 7,817,567 B | 3,421,018 B |
 | 2026-12-14 | `m2_arcade` (base, M11.5.7) | **4,572,794 B** | 8,999,783 B | 4,004,390 B |
 | 2026-12-14 | `m4_hybrid_3d` (M11.5.7) | **4,025,570 B** | 7,816,104 B | 3,420,287 B |
 | 2026-12-13 | `m2_arcade` (base, M11.5.6) | **4,553,594 B** | 8,988,740 B | 4,000,022 B |
@@ -160,6 +165,17 @@ only the table above is a current, dated measurement.
   permits loading ads.
 
 ## Banners & typed service replies (M8)
+
+Subscription checkout uses the first usable offer from the product query.
+The displayed price and purchase token come from the same offer. Query the
+product again if no offer is available. One-time purchases omit the token.
+
+Play Games rejects `SnapshotConflictPolicy::Manual` commits with
+`manual_conflict_resolution_unsupported` before opening a snapshot. Choose
+an automatic policy for commits. The snapshot message IDs are unchanged.
+
+A failed load releases the ad slot for retry. Replacing a visible banner
+reports its destruction once. LevelPlay ignores native hide requests silently.
 
 - **Six AdMob formats** (25.5.0): banner, interstitial, rewarded, App Open,
   Rewarded Interstitial and Native Advanced. Use `shim.ads()` with

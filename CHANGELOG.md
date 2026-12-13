@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M11.5.8)
+
+- Use the queried subscription offer at checkout. Reject unsupported manual
+  cloud-save commits before opening a snapshot. Release failed ad loads and
+  replaced banners, and isolate JNI teardown by session generation.
+- Discard only the stopped track's queued samples. `GameApp::stop_music` now
+  returns a `Result` so callers can handle a full audio command queue.
+- Rebuild pipelines on surface format changes while retaining GPU resources.
+  Avoid blocking validation during depth creation and preserve the intended
+  clear or overlay when depth creation fails. Set the clear colour through
+  `FrameContext` following removal of `Renderer3D::clear_color`.
+- Apply inclusive camera zoom bounds, integrate scroll travel across frame
+  rates and clear stale input after successful scene reloads.
+- Validate flipbook frames, bound atlas traversal and cap validation errors.
+  Complete JSON failure reports and report preview startup and runtime errors.
+
 ### Fixed (M11.5.7)
 
 - Route music through master and Music controls, recover from nonfinite gains,

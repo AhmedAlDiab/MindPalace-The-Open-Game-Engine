@@ -24,7 +24,7 @@ pub struct Renderer3D {
     scene: SceneUniform,
     object: ObjectUniform,
     depth: Option<DepthTarget>,
-    pub clear_color: Color,
+    failed_depth: Option<(u32, u32)>,
 }
 
 impl Renderer3D {
@@ -43,22 +43,8 @@ impl Renderer3D {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mp-3d-scene-bind-group"),
-            layout: &pipeline.scene_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: scene_buffer.as_entire_binding(),
-            }],
-        });
-        let object_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mp-3d-object-bind-group"),
-            layout: &pipeline.object_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: object_buffer.as_entire_binding(),
-            }],
-        });
+        let (scene_bind_group, object_bind_group) =
+            Self::bind_groups(device, &pipeline, &scene_buffer, &object_buffer);
         let (vertices, indices) = cube(1.0);
         let mesh = Mesh3D::from_raw(device, &vertices, &indices);
         let scene = SceneUniform::new(
@@ -78,8 +64,48 @@ impl Renderer3D {
             scene,
             object,
             depth: None,
-            clear_color: Self::DEFAULT_CLEAR_COLOR,
+            failed_depth: None,
         })
+    }
+
+    fn bind_groups(
+        device: &wgpu::Device,
+        pipeline: &Pipeline3D,
+        scene_buffer: &wgpu::Buffer,
+        object_buffer: &wgpu::Buffer,
+    ) -> (wgpu::BindGroup, wgpu::BindGroup) {
+        let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mp-3d-scene-bind-group"),
+            layout: &pipeline.scene_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: scene_buffer.as_entire_binding(),
+            }],
+        });
+        let object_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mp-3d-object-bind-group"),
+            layout: &pipeline.object_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: object_buffer.as_entire_binding(),
+            }],
+        });
+        (scene_bind_group, object_bind_group)
+    }
+
+    pub fn rebuild_for_format(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> Result<(), String> {
+        if self.format != format {
+            let pipeline = Pipeline3D::new(device, format, DEFAULT_3D_SHADER)?;
+            (self.scene_bind_group, self.object_bind_group) =
+                Self::bind_groups(device, &pipeline, &self.scene_buffer, &self.object_buffer);
+            self.pipeline = pipeline;
+            self.format = format;
+        }
+        Ok(())
     }
 
     pub fn format(&self) -> wgpu::TextureFormat {
@@ -118,6 +144,7 @@ impl Renderer3D {
         height: u32,
     ) -> Result<(), String> {
         let size = (width.max(1), height.max(1));
+        self.failed_depth = None;
         if self.depth.as_ref().is_some_and(|depth| depth.size == size) {
             return Ok(());
         }
@@ -138,7 +165,8 @@ impl Renderer3D {
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             },
-        )?;
+        )
+        .inspect_err(|_| self.failed_depth = Some(size))?;
         self.depth = Some(DepthTarget {
             view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
             size,
@@ -156,8 +184,28 @@ impl Renderer3D {
         height: u32,
         color_load: wgpu::LoadOp<wgpu::Color>,
     ) {
-        if let Err(e) = self.ensure_depth(&gpu.device, width, height) {
-            log::error!("3D depth: {e}");
+        let failed = self.failed_depth == Some((width.max(1), height.max(1)));
+        if failed
+            || self
+                .ensure_depth(&gpu.device, width, height)
+                .inspect_err(|e| log::error!("3D depth: {e}"))
+                .is_err()
+        {
+            if let wgpu::LoadOp::Clear(_) = color_load {
+                let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("mp-3d-fallback-clear"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: color_load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+            }
             return;
         }
         gpu.queue
@@ -238,6 +286,11 @@ fn depth_test(fail: bool) {
         fail
     );
     assert_eq!(r.depth.as_ref().unwrap().view, old);
+    if fail {
+        assert_eq!(r.failed_depth, Some((u32::MAX, 8)));
+        r.ensure_depth(d, 8, 8).unwrap();
+        assert_eq!(r.failed_depth, None);
+    }
 }
 #[test]
 fn depth_resize_failure_preserves_previous_valid_target() {
@@ -246,4 +299,19 @@ fn depth_resize_failure_preserves_previous_valid_target() {
 #[test]
 fn unchanged_depth_size_reuses_target() {
     depth_test(false);
+}
+
+#[test]
+fn format_rebuild_keeps_mesh_depth_and_uniforms() {
+    let h = mp_render_2d::HeadlessRenderer::new(8, 8).unwrap();
+    let d = &h.gpu().device;
+    let mut r = Renderer3D::new(d, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+    r.ensure_depth(d, 8, 8).unwrap();
+    let view = r.depth.as_ref().unwrap().view.clone();
+    let buffer = r.object_buffer.clone();
+    r.rebuild_for_format(d, wgpu::TextureFormat::Rgba8Unorm)
+        .unwrap();
+    assert_eq!(r.format(), wgpu::TextureFormat::Rgba8Unorm);
+    assert_eq!(r.depth.unwrap().view, view);
+    assert_eq!(r.object_buffer, buffer);
 }

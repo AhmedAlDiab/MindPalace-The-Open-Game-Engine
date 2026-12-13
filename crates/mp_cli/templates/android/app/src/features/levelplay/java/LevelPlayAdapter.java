@@ -48,6 +48,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * All SDK callbacks emit {@code EventIds.AD_EVENT} (0x001F) JSON events.
  */
 public final class LevelPlayAdapter implements AdBridge {
+    @Override public boolean failLoad(String kind) {
+        pendingLoads.remove(kind);
+        return lifecycle.cancelLoad(kind, "sdk_exception");
+    }
+
     private final AdLifecycle lifecycle = new AdLifecycle();
     private boolean hostResumed;
     private boolean fullScreenShowing;
@@ -70,7 +75,7 @@ public final class LevelPlayAdapter implements AdBridge {
     @Override public void showRewardedInterstitial(String placement) { unsupported("rewarded_interstitial", placement); }
     @Override public void loadNative(String placement) { unsupported("native", placement); }
     @Override public void showNative(String placement, int[] rect, boolean dark) { unsupported("native", placement); }
-    @Override public void hideNative() { if (!destroyed) unsupported("native", "default"); }
+    @Override public void hideNative() { }
     @Override public void onHostResume() {
         activity.runOnUiThread(() -> {
             hostResumed = true;
@@ -95,7 +100,7 @@ public final class LevelPlayAdapter implements AdBridge {
         pendingLoads.clear();
         interstitials.clear();
         rewardedAds.clear();
-        destroyBannerInternal();
+        destroyBannerInternal(false);
     }
     private final Activity activity;
     // SDK callbacks and Rust dispatches race on these caches, so they must be
@@ -344,7 +349,7 @@ public final class LevelPlayAdapter implements AdBridge {
     }
 
     private void loadBannerNow(String placement) {
-        destroyBannerInternal();
+        destroyBannerInternal(false);
         bannerPlacement = placement;
         bannerContainer = new FrameLayout(activity);
         bannerContainer.setLayoutParams(new FrameLayout.LayoutParams(
@@ -459,14 +464,14 @@ public final class LevelPlayAdapter implements AdBridge {
     public void destroyBanner() {
         lifecycle.cancelLoad("banner", "destroyed");
         pendingLoads.remove("banner");
-        String placement = bannerPlacement;
-        destroyBannerInternal();
-        if (placement != null) {
-            emitBanner("destroyed", placement, 0, null);
-        }
+        destroyBannerInternal(true);
     }
 
-    private void destroyBannerInternal() {
+    private void destroyBannerInternal(boolean explicit) {
+        String placement = bannerPlacement;
+        if (!destroyed && placement != null && (explicit || bannerVisible())) {
+            emitBanner("destroyed", placement, 0, null);
+        }
         if (bannerView != null) {
             bannerView.destroy();
             bannerView = null;

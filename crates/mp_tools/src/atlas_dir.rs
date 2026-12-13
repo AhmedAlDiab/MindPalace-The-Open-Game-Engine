@@ -192,17 +192,37 @@ pub fn bake_atlas_directory(
 
 /// Collect `(frame name, path)` for every PNG below `dir`.
 fn collect_pngs(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), String> {
-    let entries = std::fs::read_dir(dir)
-        .map_err(|error| format!("could not read {}: {error}", dir.display()))?;
-    let mut paths: Vec<PathBuf> = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|error| format!("could not read {}: {error}", dir.display()))?;
-        paths.push(entry.path());
-    }
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            collect_pngs(root, &path, out)?;
+    const MAX_DEPTH: usize = 64;
+    let canonical = |p: &Path| {
+        p.canonicalize()
+            .map_err(|e| format!("could not resolve {}: {e}", p.display()))
+    };
+    let base = canonical(root)?;
+    let mut visited = std::collections::HashSet::new();
+    let mut stack = vec![(dir.to_owned(), 0)];
+    while let Some((path, depth)) = stack.pop() {
+        let resolved = canonical(&path)?;
+        if !resolved.starts_with(&base) {
+            return Err(format!("{} is outside {}", path.display(), root.display()));
+        }
+        if resolved.is_dir() {
+            if !visited.insert(resolved) {
+                continue;
+            }
+            if depth > MAX_DEPTH {
+                return Err(format!(
+                    "atlas directory depth exceeds {MAX_DEPTH}: {}",
+                    path.display()
+                ));
+            }
+            let failure = |e| format!("could not read {}: {e}", path.display());
+            let mut children = std::fs::read_dir(&path)
+                .map_err(failure)?
+                .map(|entry| entry.map(|e| e.path()))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(failure)?;
+            children.sort();
+            stack.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
             continue;
         }
         let is_png = path

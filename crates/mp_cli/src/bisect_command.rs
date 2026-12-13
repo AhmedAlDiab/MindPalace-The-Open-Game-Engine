@@ -127,6 +127,13 @@ pub fn run(options: Options) -> Result<u8, CliError> {
         "first_diff": first.as_ref().map(first_diff_json),
         "total_diffs_at_tick": total,
     });
+    if first_tick.is_some() {
+        crate::failure_fields(
+            &mut value,
+            crate::EXIT_DIVERGENCE,
+            "simulation divergence detected",
+        );
+    }
     if first_tick.is_some() && total == 0 {
         value["note"] = json!(
             "The state hash diverged, but the snapshot diff found no entity or component changes at the first differing tick."
@@ -143,7 +150,11 @@ pub fn run(options: Options) -> Result<u8, CliError> {
         println!("no divergence through tick {}", options.ticks);
         println!("state_hash {actual_final}");
     }
-    Ok(if first_tick.is_some() { 3 } else { 0 })
+    Ok(if first_tick.is_some() {
+        crate::EXIT_DIVERGENCE
+    } else {
+        0
+    })
 }
 
 fn prefix_diverged(baseline: &[String], actual: &[String], tick: u64) -> bool {

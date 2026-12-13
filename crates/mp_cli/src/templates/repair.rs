@@ -55,18 +55,19 @@ pub fn repair_android_shell(
         },
     )?;
     if json {
-        crate::print_json_with(
-            &serde_json::json!({
-                "ok": !report.blocked,
-                "repaired": "android",
-                "project": root.display().to_string(),
-                "dry_run": dry_run,
-                "changed_files": report.changed_files,
-                "upgraded": report.upgraded,
-                "user_modified": report.user_modified,
-            }),
-            verbose,
-        );
+        let mut value = serde_json::json!({
+            "ok": !report.blocked,
+            "repaired": "android",
+            "project": root.display().to_string(),
+            "dry_run": dry_run,
+            "changed_files": report.changed_files,
+            "upgraded": report.upgraded,
+            "user_modified": report.user_modified,
+        });
+        if report.blocked {
+            crate::failure_fields(&mut value, crate::EXIT_VALIDATION, "shell repair blocked");
+        }
+        crate::print_json_with(&value, verbose);
     } else {
         println!(
             "{} {}/android ({} files)",
@@ -85,7 +86,7 @@ pub fn repair_android_shell(
     }
     if report.blocked {
         eprintln!("shell repair refused user-modified files; use --force to replace them");
-        return Ok(1);
+        return Ok(crate::EXIT_VALIDATION);
     }
     Ok(0)
 }

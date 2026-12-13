@@ -149,6 +149,13 @@ public final class PlayGamesAdapter implements GamesBridge {
 
     @Override
     public void snapshotCommit(String name, byte[] value, String policy) {
+        if ("manual".equals(policy)) {
+            try {
+                emitSnapshot(new JSONObject().put("op", "snapshot_commit").put("name", name)
+                        .put("ok", false).put("error", "manual_conflict_resolution_unsupported"));
+            } catch (JSONException ignored) { }
+            return;
+        }
         snapshot("snapshot_commit", name, true, value, policy);
     }
 
@@ -239,9 +246,6 @@ public final class PlayGamesAdapter implements GamesBridge {
     private static int resolutionPolicy(String policy) {
         if ("longest_playtime".equals(policy)) {
             return SnapshotsClient.RESOLUTION_POLICY_LONGEST_PLAYTIME;
-        }
-        if ("manual".equals(policy)) {
-            return SnapshotsClient.RESOLUTION_POLICY_MANUAL;
         }
         return SnapshotsClient.RESOLUTION_POLICY_MOST_RECENTLY_MODIFIED;
     }

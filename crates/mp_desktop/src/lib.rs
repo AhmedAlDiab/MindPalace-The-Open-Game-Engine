@@ -68,6 +68,8 @@ pub enum DesktopError {
     },
     #[error("could not record input: {0}")]
     Record(String),
+    #[error("scene build failed: {0}")]
+    Scene(String),
     #[error("preview startup failed: {0}")]
     Startup(String),
     #[error("renderer failed: {0}")]
@@ -280,6 +282,19 @@ fn preview_resume_plan(surface_available: bool, graphics_available: bool) -> Pre
     }
 }
 
+fn apply_initial_shader(
+    renderer: &mut Renderer2D,
+    gpu: &mp_render::GpuContext,
+    shader: Option<&str>,
+) -> Result<(), String> {
+    if let Some(source) = shader.filter(|source| *source != DEFAULT_QUAD_SHADER)
+        && !renderer.set_shader(&gpu.device, source)
+    {
+        return Err("preview WGSL shader rejected".to_owned());
+    }
+    Ok(())
+}
+
 impl PreviewGraphics {
     fn new(app: &GameApp, renderer: &RenderManager, shader: Option<&str>) -> Result<Self, String> {
         let format = renderer
@@ -288,9 +303,7 @@ impl PreviewGraphics {
         let gpu = renderer.gpu().ok_or("GPU context unavailable")?;
         let mut renderer2d = Renderer2D::new(&gpu.device, &gpu.queue, format)
             .map_err(|error| format!("2D pipeline creation failed: {error}"))?;
-        if let Some(source) = shader.filter(|source| *source != DEFAULT_QUAD_SHADER) {
-            renderer2d.set_shader(&gpu.device, source);
-        }
+        apply_initial_shader(&mut renderer2d, gpu, shader)?;
         let textures = upload_preview_textures(app, &mut renderer2d, gpu, false)?;
         Ok(Self {
             renderer2d,
@@ -331,11 +344,13 @@ fn canvas_position(
 impl ApplicationHandler<UserEvent> for PreviewApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(state) = self.state.as_mut() {
-            if state.renderer.device_lost() && !recover_preview_device(state, event_loop) {
+            if state.renderer.device_lost()
+                && !recover_preview_device(state, event_loop, &mut self.startup_error)
+            {
                 return;
             }
             if let Err(error) = restore_preview_on_resume(state) {
-                log::error!("preview resume recovery failed: {error}");
+                eprintln!("preview resume recovery failed: {error}");
                 self.startup_error = Some(DesktopError::Startup(error.to_string()));
                 event_loop.exit();
                 return;
@@ -361,7 +376,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(error) => {
-                log::error!("window creation failed: {error}");
+                eprintln!("window creation failed: {error}");
                 self.startup_error = Some(DesktopError::Window(error.to_string()));
                 event_loop.exit();
                 return;
@@ -371,7 +386,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
         let size = window.inner_size();
         let mut renderer = RenderManager::new();
         if let Err(error) = renderer.init_surface(window.clone(), size.width, size.height) {
-            log::error!("surface initialisation failed: {error}");
+            eprintln!("surface initialisation failed: {error}");
             self.startup_error = Some(DesktopError::Startup(error.to_string()));
             event_loop.exit();
             return;
@@ -404,8 +419,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
         let mut app = match app {
             Ok(app) => app,
             Err(error) => {
-                log::error!("scene build failed: {error}");
-                self.startup_error = Some(DesktopError::Startup(error.to_string()));
+                self.startup_error = Some(DesktopError::Scene(error.to_string()));
                 event_loop.exit();
                 return;
             }
@@ -414,7 +428,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
         if let Some(bank) = self.options.audio_bank.clone() {
             match AudioHandle::new(bank) {
                 Ok(audio) => app.set_audio(audio),
-                Err(error) => log::warn!("audio disabled: {error}"),
+                Err(error) => eprintln!("audio disabled: {error}"),
             }
         }
 
@@ -423,7 +437,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             match PreviewGraphics::new(&app, &renderer, self.initial_shader.take().as_deref()) {
                 Ok(graphics) => graphics,
                 Err(error) => {
-                    log::error!("preview rendering setup failed: {error}");
+                    eprintln!("preview rendering setup failed: {error}");
                     self.startup_error = Some(DesktopError::Startup(error.to_string()));
                     event_loop.exit();
                     return;
@@ -634,7 +648,7 @@ impl PreviewApp {
             return;
         };
         if state.renderer.device_lost() {
-            recover_preview_device(state, event_loop);
+            recover_preview_device(state, event_loop, &mut self.startup_error);
             return;
         }
 
@@ -681,11 +695,11 @@ impl PreviewApp {
                 .map(|g| g.renderer2d.shader_source());
             match PreviewGraphics::new(&state.app, &state.renderer, shader) {
                 Ok(graphics) => state.graphics = Some(graphics),
-                Err(error) => log::error!("scene rendering setup failed: {error}"),
+                Err(error) => eprintln!("scene rendering setup failed: {error}"),
             }
         }
         if let Some(error) = state.app.take_scene_error() {
-            log::error!("scene request failed: {error}");
+            eprintln!("scene request failed: {error}");
         }
 
         // Keep the swapchain in sync with the real window even if a resize event
@@ -793,8 +807,14 @@ impl PreviewApp {
             | FrameStatus::Skipped
             | FrameStatus::Reconfigured
             | FrameStatus::NoSurface => {}
+            FrameStatus::FormatChanged(_) => {
+                if let Err(error) = reconcile_format(state) {
+                    self.startup_error = Some(DesktopError::Startup(error));
+                    event_loop.exit();
+                }
+            }
             FrameStatus::DeviceLost => {
-                recover_preview_device(state, event_loop);
+                recover_preview_device(state, event_loop, &mut self.startup_error);
             }
             FrameStatus::Lost => {
                 let size = state.window.inner_size();
@@ -803,19 +823,39 @@ impl PreviewApp {
                         .renderer
                         .init_surface(state.window.clone(), size.width, size.height)
                 {
-                    log::error!("surface rebuild failed: {error}");
+                    self.startup_error = Some(DesktopError::Startup(error.to_string()));
+                    event_loop.exit();
+                } else if let Err(error) = reconcile_format(state) {
+                    self.startup_error = Some(DesktopError::Startup(error));
                     event_loop.exit();
                 }
             }
             FrameStatus::NoDevice => {
-                log::error!("no GPU device");
+                self.startup_error = Some(DesktopError::Startup("no GPU device".into()));
                 event_loop.exit();
             }
         }
     }
 }
 
-fn recover_preview_device(state: &mut PreviewState, event_loop: &ActiveEventLoop) -> bool {
+fn reconcile_format(state: &mut PreviewState) -> Result<(), String> {
+    let format = state
+        .renderer
+        .surface_format()
+        .ok_or("surface format unavailable")?;
+    let gpu = state.renderer.gpu().ok_or("no GPU device")?;
+    let graphics = state
+        .graphics
+        .as_mut()
+        .ok_or("preview graphics unavailable")?;
+    graphics.renderer2d.rebuild_for_format(&gpu.device, format)
+}
+
+fn recover_preview_device(
+    state: &mut PreviewState,
+    event_loop: &ActiveEventLoop,
+    failure: &mut Option<DesktopError>,
+) -> bool {
     // Keep the last successfully loaded shader while dropping all GPU handles.
     let shader = state
         .graphics
@@ -836,7 +876,9 @@ fn recover_preview_device(state: &mut PreviewState, event_loop: &ActiveEventLoop
             true
         }
         Err(error) => {
-            log::error!("GPU device recreation failed: {error}");
+            *failure = Some(DesktopError::Startup(format!(
+                "GPU device recreation failed: {error}"
+            )));
             event_loop.exit();
             false
         }
@@ -1095,4 +1137,13 @@ mod tests {
         );
         assert_eq!(preview_resume_plan(true, true), PreviewResumePlan::Ready);
     }
+}
+
+#[test]
+fn preview_rejected_initial_shader_keeps_last_good_source() {
+    let h = mp_render_2d::HeadlessRenderer::new(8, 8).unwrap();
+    let gpu = h.gpu();
+    let mut r = Renderer2D::new(&gpu.device, &gpu.queue, h.renderer().format()).unwrap();
+    assert!(apply_initial_shader(&mut r, gpu, Some("invalid wgsl")).is_err());
+    assert_eq!(r.shader_source(), DEFAULT_QUAD_SHADER);
 }

@@ -178,3 +178,52 @@ fn impossible_atlas_border_rejected_before_decoding() {
         );
     }
 }
+
+#[test]
+fn collect_pngs_rejects_depth_above_64() {
+    let root = scratch("depth");
+    let path = (0..64).fold(root.clone(), |p, _| p.join("d"));
+    std::fs::create_dir_all(&path).unwrap();
+    assert!(collect_pngs(&root, &root, &mut vec![]).is_ok());
+    std::fs::create_dir(path.join("d")).unwrap();
+    assert!(
+        collect_pngs(&root, &root, &mut vec![])
+            .unwrap_err()
+            .contains("depth")
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+#[cfg(any(unix, windows))]
+#[test]
+fn collect_pngs_terminates_on_ancestor_link_and_rejects_escape() {
+    let root = scratch("links");
+    let child = root.join("child");
+    std::fs::create_dir(&child).unwrap();
+    std::fs::write(child.join("frame.PNG"), []).unwrap();
+    let link = |dest: &Path, link: &Path| {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dest, link).unwrap();
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/D", "/C", "mklink", "/J"])
+                .arg(link)
+                .arg(dest)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    };
+    link(&root, &child.join("back"));
+    let mut files = vec![];
+    collect_pngs(&root, &root, &mut files).unwrap();
+    assert_eq!(files, [("child/frame".into(), child.join("frame.PNG"))]);
+    link(root.parent().unwrap(), &root.join("escape"));
+    assert!(
+        collect_pngs(&root, &root, &mut vec![])
+            .unwrap_err()
+            .contains("outside")
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}

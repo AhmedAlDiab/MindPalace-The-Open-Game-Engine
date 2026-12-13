@@ -224,3 +224,57 @@ fn envelope_error_is_a_single_line() {
     let message = value["error"].as_str().expect("error string");
     assert!(!message.contains('\n'), "one line only, got {message:?}");
 }
+
+#[test]
+fn bisect_divergence_has_complete_json_envelope() {
+    let dir = fixture_dir("bisect");
+    let scene = dir.join("main.scene.json");
+    write(&scene, MINIMAL_SCENE);
+    write(&dir.join("good.json"), r#"{"events":[]}"#);
+    write(
+        &dir.join("bad.json"),
+        r#"{"events":[{"tick":2,"target":1,"x":5.0,"y":6.0}]}"#,
+    );
+    let value = envelope(
+        &run(&[
+            "bisect",
+            "--ticks",
+            "5",
+            "--input",
+            dir.join("bad.json").to_str().unwrap(),
+            "--baseline-input",
+            dir.join("good.json").to_str().unwrap(),
+            "--json",
+            scene.to_str().unwrap(),
+        ]),
+        3,
+    );
+    assert_eq!(value["first_tick"], 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn api_diff_and_blocked_repair_have_complete_json_envelopes() {
+    let dir = fixture_dir("doctor");
+    write(
+        &dir.join("mindpalace.toml"),
+        "[project]\nname='custom'\n[game]\nid='org.example.custom'\n",
+    );
+    let path = dir.to_str().unwrap();
+    envelope(&run(&["doctor", "--api-diff", "--json", path]), 2);
+    let args = ["doctor", "--repair-shell", "--json", path];
+    assert!(run(&args).status.success());
+    write(&dir.join("android/app/build.gradle.kts"), "// custom\n");
+    envelope(&run(&args), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn test_failure_has_complete_json_envelope() {
+    let dir = fixture_dir("test");
+    write(
+        &dir.join("Cargo.toml"),
+        "[package]\nname='broken'\nversion='0.1.0'\n[lib]\npath='lib.rs'\n",
+    );
+    write(&dir.join("lib.rs"), "#[test] fn broken(){panic!()}");
+    envelope(&run(&["test", "--json", dir.to_str().unwrap()]), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}

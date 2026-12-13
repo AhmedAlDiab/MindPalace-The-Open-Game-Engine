@@ -24,16 +24,15 @@ use crate::ogg::{OggError, VorbisReader};
 /// Frames a music ring holds: ~341 ms at 48 kHz.
 pub const STREAM_RING_FRAMES: usize = 16_384;
 
-/// The callback side of the music ring.
-///
-/// Owned by [`MixState`](crate::MixState). `next_frame` is a single `pop`, so it
-/// is safe to call once per device frame from any real-time thread.
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
+/// The callback side of the music ring, owned by [`MixState`](crate::MixState).
+/// A stop discards at most one ring of old samples before the next frame.
 pub struct StreamSink {
-    generation: Arc<AtomicU64>,
+    discard_through: Arc<AtomicU64>,
+    consumed: u64,
     frames: Consumer<StereoFrame>,
     gain: f32,
     underruns: u64,
@@ -47,10 +46,11 @@ impl StreamSink {
     pub(crate) fn shared(
         frames: Consumer<StereoFrame>,
         gain: f32,
-        generation: Arc<AtomicU64>,
+        discard_through: Arc<AtomicU64>,
     ) -> Self {
         Self {
-            generation,
+            discard_through,
+            consumed: 0,
             frames,
             gain: crate::finite(gain, 0.0).clamp(0.0, 1.0),
             underruns: 0,
@@ -83,9 +83,9 @@ impl StreamSink {
     /// Pops one frame, counting an underrun and returning silence when empty.
     #[inline]
     pub fn next_frame(&mut self) -> StereoFrame {
-        match self.frames.pop() {
-            Ok(frame) => StereoFrame::new(frame.left * self.gain, frame.right * self.gain),
-            Err(_) => {
+        match self.pop_current() {
+            Some(frame) => StereoFrame::new(frame.left * self.gain, frame.right * self.gain),
+            None => {
                 self.underruns = self.underruns.saturating_add(1);
                 StereoFrame::SILENCE
             }
@@ -94,15 +94,29 @@ impl StreamSink {
 
     /// Drops every frame still queued (stream stopped or restarted).
     pub fn clear(&mut self) {
-        self.clear_generation(self.generation.load(Ordering::Acquire));
+        self.discard(self.consumed + self.frames.slots() as u64);
     }
-    pub(crate) fn clear_generation(&mut self, generation: u64) {
-        let count = self.frames.slots().min(STREAM_RING_FRAMES);
-        if self.generation.load(Ordering::Acquire) == generation {
-            for _ in 0..count {
-                let _ = self.frames.pop();
+
+    pub(crate) fn discard(&mut self, boundary: u64) {
+        let count = boundary
+            .saturating_sub(self.consumed)
+            .min(self.frames.slots() as u64);
+        for _ in 0..count {
+            if self.frames.pop().is_err() {
+                break;
             }
+            self.consumed += 1;
         }
+    }
+
+    fn pop_current(&mut self) -> Option<StereoFrame> {
+        let boundary = self.discard_through.load(Ordering::Acquire);
+        if self.consumed < boundary {
+            self.discard(boundary);
+        }
+        let frame = self.frames.pop().ok()?;
+        self.consumed += 1;
+        Some(frame)
     }
 
     /// Fills `out` from the ring, trailing frames silent. Returns frames popped.
@@ -111,12 +125,12 @@ impl StreamSink {
     pub fn pull(&mut self, out: &mut [StereoFrame]) -> usize {
         let mut written = 0;
         for slot in out.iter_mut() {
-            match self.frames.pop() {
-                Ok(frame) => {
+            match self.pop_current() {
+                Some(frame) => {
                     *slot = StereoFrame::new(frame.left * self.gain, frame.right * self.gain);
                     written += 1;
                 }
-                Err(_) => {
+                None => {
                     slot.left = 0.0;
                     slot.right = 0.0;
                 }
@@ -136,7 +150,7 @@ pub struct MusicStream {
     packet: Vec<StereoFrame>,
     /// Read cursor into [`Self::packet`]. Survives a full ring.
     src_pos: usize,
-    feed: Producer<StereoFrame>,
+    feed: StreamFeed,
     finished: bool,
     pushed: u64,
 }
@@ -157,8 +171,8 @@ impl MusicStream {
     ///
     /// The feed is dropped on failure. Use [`MusicStream::open_ogg_checked`]
     /// when the caller must keep the ring for a retry.
-    pub fn open_ogg(bytes: Vec<u8>, feed: Producer<StereoFrame>) -> Result<Self, OggError> {
-        Self::open_ogg_checked(bytes, feed).map_err(|(error, _feed)| error)
+    pub fn open_ogg(bytes: Vec<u8>, feed: impl Into<StreamFeed>) -> Result<Self, OggError> {
+        Self::open_ogg_checked(bytes, feed.into()).map_err(|(error, _feed)| error)
     }
 
     /// Opens a track and hands `feed` back on failure.
@@ -167,8 +181,8 @@ impl MusicStream {
     /// different track (`GameApp::open_music_stream` does exactly that).
     pub fn open_ogg_checked(
         bytes: Vec<u8>,
-        feed: Producer<StereoFrame>,
-    ) -> Result<Self, (OggError, Producer<StereoFrame>)> {
+        feed: StreamFeed,
+    ) -> Result<Self, (OggError, StreamFeed)> {
         let reader = match VorbisReader::new(bytes) {
             Ok(reader) => reader,
             Err(error) => return Err((error, feed)),
@@ -246,7 +260,7 @@ impl MusicStream {
     }
 
     /// Gives the writing half of the ring back so another stream can use it.
-    pub fn into_feed(self) -> Producer<StereoFrame> {
+    pub fn into_feed(self) -> StreamFeed {
         self.feed
     }
 }
@@ -255,12 +269,27 @@ impl MusicStream {
 #[path = "stream_tests.rs"]
 mod tests;
 
-#[test]
-fn stale_stop_stream_generation_preserves_new_track_frames() {
-    let (mut tx, rx) = rtrb::RingBuffer::new(4);
-    let mut sink = StreamSink::new(rx, 1.);
-    sink.generation.store(3, Ordering::Release);
-    tx.push(StereoFrame::new(1., 1.)).unwrap();
-    sink.clear_generation(2);
-    assert_eq!(sink.next_frame().left, 1.);
+/// Producer with a lifetime frame count shared across successive tracks.
+#[derive(Debug)]
+pub struct StreamFeed {
+    frames: Producer<StereoFrame>,
+    pub(crate) published: u64,
+}
+impl From<Producer<StereoFrame>> for StreamFeed {
+    fn from(frames: Producer<StereoFrame>) -> Self {
+        Self {
+            frames,
+            published: 0,
+        }
+    }
+}
+impl StreamFeed {
+    pub fn slots(&self) -> usize {
+        self.frames.slots()
+    }
+    pub fn push(&mut self, frame: StereoFrame) -> Result<(), PushError<StereoFrame>> {
+        self.frames.push(frame)?;
+        self.published += 1;
+        Ok(())
+    }
 }

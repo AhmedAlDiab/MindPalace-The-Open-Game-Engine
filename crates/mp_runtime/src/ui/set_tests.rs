@@ -126,6 +126,7 @@ fn inertia_damping_is_independent_of_frame_rate() {
     state.max_offset = 1000.0;
     state.velocity = 10.0;
     let mut twice = set.clone();
+    let mut four = set.clone();
     set.step_scroll(1.0 / 30.0);
     twice.step_scroll(1.0 / 60.0);
     twice.step_scroll(1.0 / 60.0);
@@ -134,7 +135,15 @@ fn inertia_damping_is_independent_of_frame_rate() {
             .abs()
             < 1e-5
     );
-    assert_eq!(set.scroll_offset(scroll), 20.0);
+    four.step_scroll(0.);
+    assert_eq!(four.scroll_offset(scroll), 0.);
+    for _ in 0..4 {
+        four.step_scroll(1. / 120.);
+    }
+    for state in [&set, &twice, &four] {
+        assert!((state.scroll_offset(scroll) - 19.2).abs() < 1e-5);
+        assert!((state.slot(scroll).unwrap().scroll.velocity - 8.464).abs() < 1e-5);
+    }
 }
 
 #[test]

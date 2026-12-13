@@ -1,7 +1,7 @@
 //! Structured validation of scene asset references.
 //!
 //! `mp validate` runs the schema checks first, then this module walks the
-//! sprite, nine-slice and MSDF-text components and verifies that every
+//! sprite, flipbook, nine-slice and MSDF-text components and verifies that every
 //! referenced atlas, frame, raw texture and glyph exists. Errors use the same
 //! path-addressed [ValidationReport] shape as schema errors, so `--json`
 //! output stays uniform.
@@ -13,7 +13,7 @@ use mp_schema::{Scene, ValidationReport};
 
 mod checks;
 
-use checks::{check_atlas, check_font};
+use checks::{AtlasCache, Frames, check_atlas, check_font};
 
 /// The project root plus the directory a reference is relative to.
 #[derive(Clone, Copy)]
@@ -40,7 +40,11 @@ pub fn validate_scene_assets(scene: &Scene, scene_path: &Path) -> ValidationRepo
         base: &base,
     };
 
+    let mut cache = AtlasCache::new();
     for (index, entity) in scene.root_entities.iter().enumerate() {
+        if report.truncated() {
+            return report;
+        }
         let base_path = format!("$.root_entities[{index}].components");
 
         if let Some(sprite) = &entity.components.sprite_renderer {
@@ -50,8 +54,8 @@ pub fn validate_scene_assets(scene: &Scene, scene_path: &Path) -> ValidationRepo
                 &path,
                 scope,
                 &sprite.atlas,
-                Some(&sprite.frame),
-                None,
+                Frames::Single(&sprite.frame, None),
+                &mut cache,
                 &mut report,
             );
         }
@@ -63,8 +67,8 @@ pub fn validate_scene_assets(scene: &Scene, scene_path: &Path) -> ValidationRepo
                 &path,
                 scope,
                 &nine.atlas,
-                Some(&nine.frame),
-                Some(nine.border),
+                Frames::Single(&nine.frame, Some(nine.border)),
+                &mut cache,
                 &mut report,
             );
         }
@@ -75,5 +79,19 @@ pub fn validate_scene_assets(scene: &Scene, scene_path: &Path) -> ValidationRepo
         }
     }
 
+    for (i, clip) in scene.flipbooks.iter().enumerate() {
+        if report.truncated() {
+            break;
+        }
+        check_atlas(
+            &file,
+            &format!("$.flipbooks[{i}]"),
+            scope,
+            &clip.atlas,
+            Frames::Clip(&clip.frames),
+            &mut cache,
+            &mut report,
+        );
+    }
     report
 }

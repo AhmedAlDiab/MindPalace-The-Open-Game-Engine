@@ -119,6 +119,12 @@ impl Renderer2D {
                 return false;
             }
         };
+        self.install_pipeline(device, pipeline);
+        self.shader_source = source.to_owned();
+        true
+    }
+
+    fn install_pipeline(&mut self, device: &wgpu::Device, pipeline: QuadPipeline) {
         let bind_groups: Vec<wgpu::BindGroup> = self
             .textures
             .iter()
@@ -126,8 +132,19 @@ impl Renderer2D {
             .collect();
         self.pipeline = pipeline;
         self.bind_groups = bind_groups;
-        self.shader_source = source.to_owned();
-        true
+    }
+    /// Replace only target-dependent state. Existing texture slot IDs remain valid.
+    pub fn rebuild_for_format(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> Result<(), String> {
+        if self.format != format {
+            let pipeline = QuadPipeline::new(device, format, &self.shader_source)?;
+            self.install_pipeline(device, pipeline);
+            self.format = format;
+        }
+        Ok(())
     }
 
     pub fn shader_source(&self) -> &str {
@@ -295,4 +312,25 @@ mod tests {
         let batch = batch_from_slice(&quads);
         assert_eq!(batch.len(), 2);
     }
+}
+
+#[test]
+fn format_rebuild_retains_shader_and_texture_slots() {
+    let h = crate::HeadlessRenderer::new(8, 8).unwrap();
+    let d = &h.gpu().device;
+    let mut r = Renderer2D::new(d, &h.gpu().queue, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+    let view = r.textures[0].view.clone();
+    let slot = r.register_texture(d, &view);
+    let source = format!("{DEFAULT_QUAD_SHADER}\n// retained");
+    assert!(r.set_shader(d, &source));
+    r.rebuild_for_format(d, wgpu::TextureFormat::Rgba8Unorm)
+        .unwrap();
+    assert_eq!(r.shader_source(), source);
+    assert_eq!(r.textures[slot as usize].view, view);
+    assert_eq!(r.bind_groups.len(), r.textures.len());
+    assert!(
+        r.rebuild_for_format(d, wgpu::TextureFormat::Depth24Plus)
+            .is_err()
+    );
+    assert_eq!(r.format(), wgpu::TextureFormat::Rgba8Unorm);
 }

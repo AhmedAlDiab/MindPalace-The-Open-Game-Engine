@@ -56,6 +56,16 @@ The snapshot is a divergence signal, not a serialization of every host service.
 
 ## Render pipeline composition (M4)
 
+On `FrameStatus::FormatChanged(format)`, call `rebuild_for_format` on each
+renderer before drawing again. The renderers retain texture slots, shader
+source, meshes and buffers. A rejected pipeline leaves its predecessor intact.
+`create_texture_checked` waits for validation during initialization. The frame
+path uses `create_texture` with synchronous dimension checks only.
+
+The 3D stage remembers a failed depth size until the target size changes.
+The first stage still clears to `FrameContext::clear_color`. An overlay
+leaves the existing colour untouched.
+
 `RenderManager::render_frame_with_pipelines(&mut [&mut dyn RenderPipeline])`
 acquires the swapchain texture once, creates **one** `wgpu::CommandEncoder`,
 and runs every pipeline in slice order:

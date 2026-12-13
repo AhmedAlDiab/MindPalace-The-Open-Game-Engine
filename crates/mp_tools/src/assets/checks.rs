@@ -8,80 +8,96 @@ use mp_schema::assets::{AtlasMeta, MsdfFontMeta};
 
 use super::Scope;
 
+pub(super) type AtlasCache = std::collections::HashMap<PathBuf, Option<AtlasMeta>>;
+
+pub(super) enum Frames<'a> {
+    Single(&'a str, Option<[f32; 4]>),
+    Clip(&'a [String]),
+}
+
 pub(super) fn check_atlas(
     file: &str,
     path: &str,
     scope: Scope<'_>,
     atlas_ref: &str,
-    frame_name: Option<&str>,
-    border: Option<[f32; 4]>,
+    frames: Frames<'_>,
+    cache: &mut AtlasCache,
     report: &mut ValidationReport,
 ) {
-    let Ok((atlas_relative, atlas_path)) = contained(file, path, scope, atlas_ref, report) else {
+    let Ok((relative, physical)) = contained(file, path, scope, atlas_ref, report) else {
         return;
     };
-    let meta = match read_meta::<AtlasMeta>(file, &format!("{path}.atlas"), &atlas_path, report) {
-        Some(meta) => meta,
-        None => return,
-    };
-
-    if !check_texture(
-        file,
-        &format!("{path}.atlas"),
-        Scope {
-            root: scope.root,
-            base: &atlas_relative,
-        },
-        &meta.image,
-        meta.width,
-        meta.height,
-        report,
-    ) {
-        return;
-    }
-
-    let Some(frame_name) = frame_name else {
-        return;
-    };
-    let Some(frame) = meta.frames.get(frame_name) else {
-        report.error(
+    let Some(meta) = cache.entry(physical.clone()).or_insert_with(|| {
+        let field = format!("{path}.atlas");
+        let meta = read_meta::<AtlasMeta>(file, &field, &physical, report)?;
+        check_texture(
             file,
-            format!("{path}.frame"),
-            "MISSING_ATLAS_FRAME",
-            format!(
-                "atlas `{}` has no frame `{frame_name}`",
-                atlas_path.display()
+            &field,
+            Scope {
+                root: scope.root,
+                base: &relative,
+            },
+            &meta.image,
+            meta.width,
+            meta.height,
+            report,
+        )
+        .then_some(meta)
+    }) else {
+        return;
+    };
+    let count = match frames {
+        Frames::Single(..) => 1,
+        Frames::Clip(names) => names.len(),
+    };
+    for index in 0..count {
+        if report.truncated() {
+            break;
+        }
+        let (frame_name, frame_path, border) = match frames {
+            Frames::Single(name, border) => (name, format!("{path}.frame"), border),
+            Frames::Clip(names) => (
+                names[index].as_str(),
+                format!("{path}.frames[{index}]"),
+                None,
             ),
-        );
-        return;
-    };
-
-    if frame.w == 0 || frame.h == 0 {
-        report.error(
-            file,
-            format!("{path}.frame"),
-            "EMPTY_ATLAS_FRAME",
-            format!("frame `{frame_name}` has zero size"),
-        );
-    }
-
-    if let Some(border) = border {
-        let horizontal = border[0] + border[2];
-        let vertical = border[1] + border[3];
-        if horizontal > frame.w as f32 + 0.01 || vertical > frame.h as f32 + 0.01 {
+        };
+        let Some(frame) = meta.frames.get(frame_name) else {
             report.error(
                 file,
-                format!("{path}.border"),
-                "INVALID_NINE_SLICE_BORDER",
-                format!(
-                    "border {horizontal}x{vertical} exceeds frame {}x{}",
-                    frame.w, frame.h
-                ),
+                frame_path,
+                "MISSING_ATLAS_FRAME",
+                format!("atlas `{}` has no frame `{frame_name}`", atlas_ref),
             );
+            continue;
+        };
+
+        if frame.w == 0 || frame.h == 0 {
+            report.error(
+                file,
+                frame_path,
+                "EMPTY_ATLAS_FRAME",
+                format!("frame `{frame_name}` has zero size"),
+            );
+        }
+
+        if let Some(border) = border {
+            let horizontal = border[0] + border[2];
+            let vertical = border[1] + border[3];
+            if horizontal > frame.w as f32 + 0.01 || vertical > frame.h as f32 + 0.01 {
+                report.error(
+                    file,
+                    format!("{path}.border"),
+                    "INVALID_NINE_SLICE_BORDER",
+                    format!(
+                        "border {horizontal}x{vertical} exceeds frame {}x{}",
+                        frame.w, frame.h
+                    ),
+                );
+            }
         }
     }
 }
-
 pub(super) fn check_font(
     file: &str,
     path: &str,

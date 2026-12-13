@@ -45,6 +45,18 @@ segment must be a valid Java identifier and cannot be a Java keyword.
 Compiled-game runners reject repeated value flags with exit `1`, including
 duplicate `--ticks`, `--out` or `--shader` arguments.
 
+Preview reports runtime errors on stderr. Scene construction errors exit `1`,
+unreadable shader files exit `2`, and graphics startup failures, including
+rejected initial WGSL, exit `4`. A failed shader reload keeps the last good shader.
+
+JSON failures include a nonempty `error` and the process `exit_code`, including
+`bench`, `bisect`, `test`, `doctor --api-diff` and `doctor --repair-shell`.
+Validation checks flipbook frames against their atlas and caches metadata per
+pass. The validation library holds up to 256 errors. On overflow
+`TOO_MANY_ERRORS` occupies the last slot. `mp validate --json` shows at most
+50 errors and marks truncated output. Directory atlas baking rejects paths outside the root and directory
+depths above 64, and skips directories already visited.
+
 ### M11.4 input and build options
 
 `mp sim --time <i64>` injects Unix seconds (negative values accepted) and
