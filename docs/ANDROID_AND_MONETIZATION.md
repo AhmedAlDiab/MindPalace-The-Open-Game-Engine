@@ -165,9 +165,12 @@ only the table above is a current, dated measurement.
 - **Native Advanced**: `show_native(placement, [x, y, w, h], dark)` creates a
   programmatic card with headline, body, advertiser, icon, media, action button,
   ad disclosure and SDK AdChoices. Its physical pixel rectangle is clamped to
-  the decor bounds; `dark` selects the palette. `hide_native()` conceals it;
-  loading a replacement or destroying the activity releases the views and ad.
-  UI mutations run on the main thread; stale load callbacks are discarded.
+  the game content bounds; `dark` selects the palette. `shown` fires after layout.
+  `hide_native()` releases the views and ad, reporting the loaded placement;
+  load again before showing another card. Replacement and activity destruction
+  also release resources. UI mutations run on the main thread; stale load
+  callbacks are discarded. LevelPlay's unsupported `hide_native()` is silent.
+  Visible banners pause/resume refresh with the host in both providers.
 - **Coordinate conversion**: the runtime prelude and player host export
   `physical_to_canvas_scale(surface: [u32; 2], canvas: [f32; 2])` and its inverse
   `canvas_to_physical_scale`. Use

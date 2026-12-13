@@ -16,14 +16,15 @@ pub(crate) fn present_player(
     }
     let canvas = host.app.canvas_size();
     let canvas_f = [canvas.0 as f32, canvas.1 as f32];
-    host.insets.set_surface(renderer.size());
+    // Surface loss during rotation retains the last non-empty inset conversion.
+    let target = renderer.size();
+    host.insets.set_surface(target);
     host.app.set_safe_area(host.insets.canvas_area(canvas));
     let insets = host.app.safe_area();
     if let Some(ui) = &mut host.ui {
         ui.update(canvas_f, insets);
     }
     let camera: CameraView = host.app.camera_view();
-    let target = renderer.size();
     let viewport: Option<ViewportRect> = target.map(|(width, height)| {
         fit_viewport(width, height, canvas.0 as f32 / canvas.1.max(1) as f32)
     });

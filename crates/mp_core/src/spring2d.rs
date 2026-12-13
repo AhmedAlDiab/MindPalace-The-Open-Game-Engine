@@ -1,4 +1,5 @@
 //! Two independent axes with atomic validation and rollback.
+//! Use fixed-tick dt for replay determinism, never variable frame dt.
 use crate::spring::{Spring1d, SpringConfig, SpringError};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,6 +38,7 @@ impl Spring2d {
     pub fn impulse(&mut self, velocity: [f32; 2]) -> bool {
         self.change(velocity, Spring1d::impulse)
     }
+    /// Set both position and target to `position`, with zero velocity on both axes.
     pub fn snap(&mut self, position: [f32; 2]) -> bool {
         self.change(position, Spring1d::snap)
     }

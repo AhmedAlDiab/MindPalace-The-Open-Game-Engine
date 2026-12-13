@@ -1,33 +1,52 @@
 use mp_platform::MessageId;
+use std::collections::{BTreeMap, BTreeSet};
 
-#[test]
-fn every_ad_message_matches_java_and_has_unique_id() {
-    let rust = include_str!("../src/services.rs");
-    let java = include_str!("../../mp_cli/templates/android/app/src/main/java/EventIds.java");
-    let example = include_str!(
-        "../../../examples/m2_arcade/android/app/src/main/java/com/mindpalace/m2/EventIds.java"
-    );
-    let mut ids = std::collections::BTreeSet::new();
-    let mut count = 0;
-    for line in rust
-        .lines()
-        .filter(|line| line.trim().starts_with("pub const "))
-    {
-        let line = line.trim().strip_prefix("pub const ").unwrap();
-        let Some((name, rest)) = line.split_once(": Self = Self(0x") else {
+fn constants(source: &str, prefix: &str, separator: &str) -> BTreeMap<String, u16> {
+    let mut result = BTreeMap::new();
+    for line in source.lines() {
+        let Some(line) = line.trim().strip_prefix(prefix) else {
             continue;
         };
-        if !(name.starts_with("AD_") || name.starts_with("CONSENT_") || name == "BANNER_EVENT") {
+        let Some((name, value)) = line.split_once(separator) else {
             continue;
-        }
-        let hex = rest.split(')').next().unwrap();
-        let raw = u16::from_str_radix(hex, 16).unwrap();
-        assert!(ids.insert(raw), "duplicate ad wire id: {name}");
-        assert_eq!(MessageId::from_raw(raw), Some(MessageId(raw)));
-        let declaration = format!("public static final int {name} = 0x{hex};");
-        assert!(java.contains(&declaration), "template mismatch: {name}");
-        assert!(example.contains(&declaration), "example mismatch: {name}");
-        count += 1;
+        };
+        let hex: String = value.chars().take_while(char::is_ascii_hexdigit).collect();
+        let raw = u16::from_str_radix(&hex, 16).unwrap();
+        assert!(
+            result.insert(name.to_owned(), raw).is_none(),
+            "duplicate constant {name}"
+        );
     }
-    assert_eq!(count, 21);
+    assert_eq!(
+        result.values().copied().collect::<BTreeSet<_>>().len(),
+        result.len(),
+        "duplicate wire value"
+    );
+    result
+}
+
+#[test]
+fn every_message_matches_java_bidirectionally_and_decodes_exactly() {
+    let rust = constants(
+        include_str!("../src/services.rs"),
+        "pub const ",
+        ": Self = Self(0x",
+    );
+    for java in [
+        include_str!("../../mp_cli/templates/android/app/src/main/java/EventIds.java"),
+        include_str!(
+            "../../../examples/m2_arcade/android/app/src/main/java/com/mindpalace/m2/EventIds.java"
+        ),
+    ] {
+        assert_eq!(rust, constants(java, "public static final int ", " = 0x"));
+    }
+    let assigned: BTreeSet<_> = rust.values().copied().collect();
+    for raw in 0..=u16::MAX {
+        assert_eq!(
+            MessageId::from_raw(raw),
+            assigned.contains(&raw).then_some(MessageId(raw)),
+            "wire id {raw:#06x}"
+        );
+    }
+    assert_eq!(rust.len(), 54);
 }

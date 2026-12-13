@@ -1111,8 +1111,8 @@ impl GameApp {
                 self.spawn_scene_entity(id, def)?;
             }
         }
-        self.fx = fx::FxState::from_scene(&scene, self.seed);
         self.clear_motion();
+        self.fx = fx::FxState::from_scene(&scene, self.seed);
         self.camera_rig.reload(&self.camera, self.seed);
         self.scene = scene;
         if let Some((atlases, fonts)) = assets {

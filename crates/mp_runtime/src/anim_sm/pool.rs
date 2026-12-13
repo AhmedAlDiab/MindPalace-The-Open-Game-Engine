@@ -3,8 +3,42 @@ use crate::{StableId, flipbook::FlipbookPool};
 pub const MAX_ANIM_MACHINES: usize = 32;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AnimHandle {
-    pub(crate) slot: u8,
-    pub(crate) generation: u64,
+    slot: u8,
+    generation: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn clear_releases_render_slots_and_rejects_stale_or_out_of_range_handles() {
+        let mut books = FlipbookPool::default();
+        let clip = books
+            .register_clip(crate::flipbook::FlipbookClip {
+                atlas: "test".into(),
+                frames: vec!["a".into()],
+                fps: 60.,
+                looping: true,
+                z_layer: 0.,
+            })
+            .unwrap();
+        let machine = AnimStateMachine::new().state(0, AnimState::new(clip));
+        let mut pool = AnimSmPool::new();
+        let stale = pool.start(StableId(1), machine, 0, &mut books).unwrap();
+        assert_eq!(books.active(), 1);
+        pool.clear(&mut books);
+        assert_eq!(books.active(), 0);
+        assert_eq!(pool.active(), 0);
+        pool.start(StableId(1), machine, 0, &mut books).unwrap();
+        assert_eq!(pool.state(stale), Err(MotionError::InvalidHandle));
+        assert_eq!(
+            pool.state(AnimHandle {
+                slot: u8::MAX,
+                generation: 1
+            }),
+            Err(MotionError::InvalidHandle)
+        );
+    }
 }
 #[derive(Clone, Copy)]
 pub(super) struct Run {
@@ -100,10 +134,13 @@ impl AnimSmPool {
     }
     fn run_mut(&mut self, handle: AnimHandle) -> Result<&mut Run, MotionError> {
         let slot = usize::from(handle.slot);
-        if self.generations[slot] != handle.generation {
+        if self.generations.get(slot) != Some(&handle.generation) {
             return Err(MotionError::InvalidHandle);
         }
-        self.slots[slot].as_mut().ok_or(MotionError::InvalidHandle)
+        self.slots
+            .get_mut(slot)
+            .and_then(Option::as_mut)
+            .ok_or(MotionError::InvalidHandle)
     }
     pub fn set_state(&mut self, handle: AnimHandle, state: u8) -> Result<(), MotionError> {
         let run = self.run_mut(handle)?;
@@ -154,8 +191,12 @@ impl AnimSmPool {
             }
         }
     }
-    pub(crate) fn clear(&mut self) {
-        self.slots.fill(None);
+    pub(crate) fn clear(&mut self, books: &mut FlipbookPool) {
+        for slot in self.slots.iter_mut() {
+            if let Some(run) = slot.take() {
+                books.release(run.render);
+            }
+        }
         self.event_len = 0;
     }
 }

@@ -1,4 +1,5 @@
 //! Fixed-capacity choreography. Builders retain errors until atomic pool start.
+//! Completion tags clear at the next motion phase, including paused ticks.
 use crate::motion::{MotionError, duration};
 use crate::tween::TweenProperty;
 use mp_core::{Easing, StableId};
@@ -104,6 +105,8 @@ impl TweenTimeline {
         }
         self
     }
+    /// Shift the entire schedule by `index * step_seconds` for per-entity spawn loops.
+    /// Call after building each timeline; this does not space its individual steps.
     pub fn stagger(mut self, index: u32, step_seconds: f32) -> Self {
         let offset = duration(step_seconds)
             .and_then(|d| d.checked_mul(u64::from(index)).ok_or(MotionError::Overflow));

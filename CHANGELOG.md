@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M11.5.3)
+
+- Release the full-screen ad latch if an SDK show throws or the adapter is
+  destroyed. Pause/resume visible banner refresh on host lifecycle changes.
+  Place native overlays within game content bounds, report shown after layout,
+  preserve placement on hide and silently ignore unsupported LevelPlay hide.
+- Enforce full Rust/Java message-ID parity and reject unassigned wire IDs.
+  Retain the last valid surface size for safe-area conversion during rotation.
+- Preserve chained timeline completion and instant endpoints at boundaries;
+  resolve overlapping writes by time and count timeline generation overflow.
+- Release animation render slots on clear, skip invalid flipbook frame indices,
+  retain camera framing through transient invalid viewports and converge exactly.
+  Validate scene files directly in the project root without scanning unrelated folders.
+- Clarify fixed-tick spring stepping, snap target reset, whole-timeline stagger,
+  shared flipbook capacity and event clearing on paused ticks. Pack v18 is unchanged.
+
 ### Added (M11.5.2)
 
 - Expose physical/canvas scale and rectangle conversion helpers, including

@@ -73,18 +73,20 @@ impl CameraRig {
         };
         request.viewport = viewport;
         let Some((position, zoom)) = request.solve(self.bounds, self.zoom_limits()) else {
-            self.framing = None;
             return;
         };
         self.framing = Some(request);
         for (value, target) in self.position.iter_mut().zip(position) {
-            *value = (f64::from(*value)
-                + f64::from(self.smoothing) * (f64::from(target) - f64::from(*value)))
-                as f32;
+            *value = converge(*value, target, self.smoothing);
         }
-        self.zoom = (f64::from(self.zoom)
-            + f64::from(self.smoothing) * (f64::from(zoom) - f64::from(self.zoom)))
-            as f32;
+        self.zoom = converge(self.zoom, zoom, self.smoothing);
+    }
+}
+fn converge(value: f32, target: f32, smoothing: f32) -> f32 {
+    if smoothing > 0. && (target - value).abs() < 1e-4 {
+        target
+    } else {
+        (f64::from(value) + f64::from(smoothing) * (f64::from(target) - f64::from(value))) as f32
     }
 }
 impl Framing {
@@ -148,5 +150,32 @@ impl Framing {
             }
         }
         Some((center, zoom))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn transient_invalid_viewport_preserves_framing_and_recovers() {
+        let mut rig = CameraRig::new(&mp_schema::Camera2D::centered_on(200, 100), 42);
+        assert!(rig.fit_bounds([10., 20.], [110., 70.], [0.; 2], [200., 100.]));
+        let before = (rig.position, rig.zoom);
+        rig.step_framing([0., 0.]);
+        assert_eq!((rig.position, rig.zoom), before);
+        assert!(rig.framing.is_some());
+        rig.step_framing([200., 100.]);
+        assert_eq!((rig.position, rig.zoom), ([60., 45.], 2.));
+    }
+    #[test]
+    fn smoothed_fit_converges_exactly_instead_of_stalling() {
+        let mut rig = CameraRig::new(&mp_schema::Camera2D::centered_on(200, 100), 42);
+        rig.set_smoothing(0.05);
+        assert!(rig.fit_bounds([10., 20.], [110., 70.], [0.; 2], [200., 100.]));
+        for _ in 0..1000 {
+            rig.step_framing([200., 100.]);
+        }
+        assert_eq!((rig.position, rig.zoom), ([60., 45.], 2.));
+        assert_eq!(converge(1., 1.00001, 0.), 1.);
     }
 }

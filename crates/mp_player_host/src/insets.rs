@@ -10,7 +10,12 @@ pub(crate) struct HostInsets {
 
 impl HostInsets {
     pub(crate) fn set_surface(&mut self, surface: Option<(u32, u32)>) {
-        self.surface = surface;
+        if let Some((width, height)) = surface
+            && width > 0
+            && height > 0
+        {
+            self.surface = surface;
+        }
     }
 
     /// Merge physical occupancy first, then reserve only its overlap with the
@@ -119,7 +124,30 @@ mod tests {
             SafeAreaInsets::new(0, 100, 0, 100)
         );
         state.set_surface(None);
+        assert_eq!(
+            state.canvas_area((360, 640)),
+            SafeAreaInsets::new(0, 100, 0, 100)
+        );
+    }
+
+    #[test]
+    fn surface_teardown_and_empty_rotation_sizes_retain_last_insets() {
+        let mut state = HostInsets::default();
+        state.set_safe_area(SafeAreaInsets::new(0, 72, 0, 48));
         assert_eq!(state.canvas_area((360, 640)), SafeAreaInsets::default());
+        state.set_surface(Some((1080, 1920)));
+        for unavailable in [None, Some((0, 1920)), Some((1080, 0))] {
+            state.set_surface(unavailable);
+            assert_eq!(
+                state.canvas_area((360, 640)),
+                SafeAreaInsets::new(0, 24, 0, 16)
+            );
+        }
+        state.set_surface(Some((720, 1280)));
+        assert_eq!(
+            state.canvas_area((360, 640)),
+            SafeAreaInsets::new(0, 36, 0, 24)
+        );
     }
 
     #[test]
