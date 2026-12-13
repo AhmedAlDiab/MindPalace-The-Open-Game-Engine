@@ -29,7 +29,7 @@ generated variant output. `mp build android` separately checks generated `.so`
 
 | Verified | Artifact | `arm64-v8a` APK | AAB | symbols |
 |---|---|---|---|---|
-| 2026-12-13 | `m2_arcade` (base, M11.5) | **4,540,034 B** | — | 3,985,088 B |
+| 2026-12-13 | `m2_arcade` (base, M11.5) | **4,540,546 B** | — | 3,985,924 B |
 | 2026-12-12 | `m2_arcade` (base, M11.2.1) | **4,513,410 B** | — | — |
 | 2026-12-12 | `m2_arcade` (base, M10.5) | **4,491,522 B** | — | 3,930,521 B |
 | 2026-12-11 | `m2_arcade` (base) | **4,484,226 B** | **8,595,520 B** | 3,901,723 B |
