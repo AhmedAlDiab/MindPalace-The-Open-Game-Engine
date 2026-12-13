@@ -19,6 +19,7 @@ const HISTORICAL_PACK_DIGESTS: &[(u32, &str)] = &[
     (13, "96ccc21f5e3326a9"),
     (14, "f2b629d552020a8e"),
     (15, "8d7d5edff93c9f4a"),
+    (16, "89ceb73cdc6b4682"),
 ];
 
 fn historical_digest_matches(version: Option<u32>, digest: Option<&str>) -> bool {
@@ -272,8 +273,8 @@ fn read_pack_version(path: &Path) -> Option<u32> {
 fn parse_pack_version(bytes: &[u8]) -> Option<u32> {
     let text = String::from_utf8_lossy(bytes);
     for line in text.lines().take(20) {
-        let line = line.trim();
-        for key in ["pack_version:", "skill_pack_version:"] {
+        let line = line.trim().trim_start_matches("<!--").trim();
+        for key in ["mp_skill_pack:", "pack_version:", "skill_pack_version:"] {
             if let Some(rest) = line.strip_prefix(key) {
                 return rest
                     .trim()
@@ -294,6 +295,10 @@ mod tests {
 
     #[test]
     fn historical_pack_digests_require_their_recorded_version() {
+        assert!(historical_digest_matches(
+            Some(16),
+            Some("89ceb73cdc6b4682")
+        ));
         assert!(historical_digest_matches(
             Some(12),
             Some("45950ba1ea69508f")
@@ -328,5 +333,13 @@ mod tests {
     fn headerless_pack_has_no_version_but_headered_pack_does() {
         assert_eq!(parse_pack_version(b"# routing\n"), None);
         assert_eq!(parse_pack_version(b"pack_version: 12\n"), Some(12));
+        assert_eq!(
+            parse_pack_version(b"<!-- mp_skill_pack: 16 api_digest: x -->\n"),
+            Some(16)
+        );
+        assert_eq!(
+            parse_pack_version(b"---\nname: mindpalace\n---\n<!-- mp_skill_pack: 17 -->\n"),
+            Some(17)
+        );
     }
 }

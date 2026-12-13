@@ -629,20 +629,10 @@ fn run_gradle(
     }
     if std::env::var_os("ANDROID_NDK_HOME").is_none()
         && std::env::var_os("ANDROID_NDK_ROOT").is_none()
+        && let Some(ndk) = crate::android_toolchain::ndk()
     {
-        let sdk = std::env::var_os("ANDROID_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("LOCALAPPDATA")
-                    .map(|local| PathBuf::from(local).join("Android").join("Sdk"))
-            });
-        if let Some(sdk) = sdk {
-            let ndk = sdk.join("ndk").join("28.2.13676358");
-            if ndk.is_dir() {
-                command.env("ANDROID_NDK_HOME", &ndk);
-                command.env("ANDROID_NDK_ROOT", &ndk);
-            }
-        }
+        command.env("ANDROID_NDK_HOME", &ndk);
+        command.env("ANDROID_NDK_ROOT", &ndk);
     }
     if json_output {
         // Quiet mode: capture both streams to an exclusive log; nothing is
@@ -968,19 +958,7 @@ fn verify_16kb(
 fn locate_llvm_readelf() -> Result<PathBuf, CliError> {
     // Same fallback chain as run_gradle: env vars, then the conventional
     // per-user SDK layout under LOCALAPPDATA.
-    let ndk_dir = std::env::var("ANDROID_NDK_HOME")
-        .ok()
-        .or_else(|| std::env::var("ANDROID_NDK_ROOT").ok())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("LOCALAPPDATA").map(|local| {
-                PathBuf::from(local)
-                    .join("Android")
-                    .join("Sdk")
-                    .join("ndk")
-                    .join("28.2.13676358")
-            })
-        });
+    let ndk_dir = crate::android_toolchain::ndk();
     if let Some(ndk) = ndk_dir
         && ndk.is_dir()
     {

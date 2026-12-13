@@ -28,6 +28,14 @@ On a Debian or Ubuntu host, install `libasound2-dev` and `pkg-config` for
 `mp bench` and `mp snap` need the Lavapipe software Vulkan driver on runners
 without a GPU.
 
+On Fedora or Nobara, install `alsa-lib-devel` and `pkgconf-pkg-config`
+(`sudo dnf install alsa-lib-devel pkgconf-pkg-config`). Headless Vulkan also
+needs `mesa-vulkan-drivers`.
+
+`mp doctor` discovers the highest numeric installed NDK under
+`$ANDROID_HOME/ndk` (or `$ANDROID_SDK_ROOT/ndk`) when no explicit
+`ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT` is set.
+
 ## First checks
 
 ```powershell
@@ -35,11 +43,12 @@ cargo test --workspace --locked
 cargo run -p mp_cli -- doctor                                 # toolchain + GPU adapter
 cargo run -p mp_cli -- doctor --json                          # machine-readable
 
-# The eight zero-allocation hot-loop suites (each proves 0 heap allocations):
+# The nine zero-allocation hot-loop suites (each proves 0 heap allocations):
 cargo test --release --locked -p mp_render_3d --test zero_allocation
 cargo test --release --locked -p mp_audio --test zero_allocation --test zero_allocation_stream
 cargo test --release --locked -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
 cargo test --release --locked -p mp_runtime --test zero_allocation_ui --test zero_allocation_collision
+cargo test --release --locked -p mp_runtime --test zero_allocation_motion
 ```
 
 M11.3 host verification: **637 passed, 0 failed** across the locked workspace

@@ -425,6 +425,9 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             [canvas.0 as f32, canvas.1 as f32],
         );
         diagnostics.dropped_gesture_count = app.dropped_gesture_count();
+        diagnostics.dropped_tweens = app.dropped_tweens();
+        diagnostics.dropped_timelines = app.dropped_timelines();
+        diagnostics.dropped_anim_events = app.dropped_anim_events();
         ui_diag = Some(diagnostics);
         mp_runtime::ui::render_headless_ui(
             &mut renderer,

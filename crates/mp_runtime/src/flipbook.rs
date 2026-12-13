@@ -13,6 +13,8 @@ use crate::{AtlasAsset, StableId};
 
 /// Maximum flipbooks alive at once.
 pub const MAX_FLIPBOOKS: usize = 32;
+mod clips;
+pub use clips::{FlipbookClip, FlipbookClipId, MAX_CLIPS};
 
 #[derive(Clone, Debug)]
 struct FlipbookSlot {
@@ -29,6 +31,8 @@ struct FlipbookSlot {
 #[derive(Clone, Debug, Default)]
 pub struct FlipbookPool {
     slots: Vec<FlipbookSlot>,
+    clips: Vec<FlipbookClip>,
+    managed: [Option<clips::Managed>; MAX_FLIPBOOKS],
 }
 
 impl FlipbookPool {
@@ -47,11 +51,15 @@ impl FlipbookPool {
                 z_layer: def.z_layer,
             })
             .collect();
-        Self { slots }
+        Self {
+            slots,
+            clips: Vec::new(),
+            managed: [None; MAX_FLIPBOOKS],
+        }
     }
 
     pub fn active(&self) -> usize {
-        self.slots.len()
+        self.slots.len() + self.managed.iter().flatten().count()
     }
 
     /// Advance every flipbook clock by `dt` seconds.
@@ -80,6 +88,7 @@ impl FlipbookPool {
         atlases: &BTreeMap<String, AtlasAsset>,
         out: &mut Vec<QuadInstance>,
     ) {
+        self.emit_managed(world, atlases, out);
         for slot in &self.slots {
             if slot.frames.is_empty() {
                 continue;

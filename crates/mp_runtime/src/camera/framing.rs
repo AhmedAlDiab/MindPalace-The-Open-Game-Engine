@@ -1,0 +1,152 @@
+//! Framing math uses wide intermediates to reject impossible requests atomically.
+use super::{CameraBounds, CameraRig};
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Framing {
+    min: [f32; 2],
+    max: [f32; 2],
+    padding: [f32; 2],
+    viewport: [f32; 2],
+}
+impl CameraRig {
+    pub fn set_zoom_limits(&mut self, min_zoom: f32, max_zoom: f32) -> bool {
+        if !min_zoom.is_finite()
+            || !max_zoom.is_finite()
+            || min_zoom < 0.01_f32.next_up()
+            || min_zoom > max_zoom
+        {
+            return false;
+        }
+        self.min_zoom = min_zoom;
+        self.max_zoom = max_zoom;
+        self.zoom = self.zoom.clamp(min_zoom, max_zoom);
+        true
+    }
+    pub fn zoom_limits(&self) -> [f32; 2] {
+        [self.min_zoom, self.max_zoom]
+    }
+    pub fn fit_bounds(
+        &mut self,
+        min: [f32; 2],
+        max: [f32; 2],
+        padding: [f32; 2],
+        viewport: [f32; 2],
+    ) -> bool {
+        let request = Framing {
+            min,
+            max,
+            padding,
+            viewport,
+        };
+        if request.solve(self.bounds, self.zoom_limits()).is_none() {
+            return false;
+        }
+        self.framing = Some(request);
+        self.follow = None;
+        true
+    }
+    pub fn snap_to_bounds(
+        &mut self,
+        min: [f32; 2],
+        max: [f32; 2],
+        padding: [f32; 2],
+        viewport: [f32; 2],
+    ) -> bool {
+        let request = Framing {
+            min,
+            max,
+            padding,
+            viewport,
+        };
+        let Some((position, zoom)) = request.solve(self.bounds, self.zoom_limits()) else {
+            return false;
+        };
+        self.position = position;
+        self.zoom = zoom;
+        self.follow = None;
+        self.framing = Some(request);
+        true
+    }
+    pub(super) fn step_framing(&mut self, viewport: [f32; 2]) {
+        let Some(mut request) = self.framing else {
+            return;
+        };
+        request.viewport = viewport;
+        let Some((position, zoom)) = request.solve(self.bounds, self.zoom_limits()) else {
+            self.framing = None;
+            return;
+        };
+        self.framing = Some(request);
+        for (value, target) in self.position.iter_mut().zip(position) {
+            *value = (f64::from(*value)
+                + f64::from(self.smoothing) * (f64::from(target) - f64::from(*value)))
+                as f32;
+        }
+        self.zoom = (f64::from(self.zoom)
+            + f64::from(self.smoothing) * (f64::from(zoom) - f64::from(self.zoom)))
+            as f32;
+    }
+}
+impl Framing {
+    fn solve(self, bounds: Option<CameraBounds>, limits: [f32; 2]) -> Option<([f32; 2], f32)> {
+        let mut low = f64::from(limits[0]);
+        let mut high = f64::from(limits[1]);
+        let mut lower = [0.; 2];
+        let mut upper = [0.; 2];
+        let world = bounds.map(|b| {
+            [
+                (f64::from(b.min_x), f64::from(b.max_x)),
+                (f64::from(b.min_y), f64::from(b.max_y)),
+            ]
+        });
+        for i in 0..2 {
+            if ![self.min[i], self.max[i], self.padding[i], self.viewport[i]]
+                .iter()
+                .all(|v| v.is_finite())
+                || self.min[i] > self.max[i]
+                || self.padding[i] < 0.
+                || self.viewport[i] <= 0.
+            {
+                return None;
+            }
+            lower[i] = f64::from(self.min[i]) - f64::from(self.padding[i]);
+            upper[i] = f64::from(self.max[i]) + f64::from(self.padding[i]);
+            let size = upper[i] - lower[i];
+            if size > 0. {
+                high = high.min(f64::from(self.viewport[i]) / size);
+            }
+            if let Some(w) = world {
+                let width = w[i].1 - w[i].0;
+                if width <= 0. {
+                    return None;
+                }
+                low = low.max(f64::from(self.viewport[i]) / width);
+            }
+        }
+        if low > high {
+            return None;
+        }
+        let zoom = high as f32;
+        let mut center = [0.; 2];
+        for i in 0..2 {
+            let half = f64::from(self.viewport[i]) / (2. * f64::from(zoom));
+            let mut a = upper[i] - half;
+            let mut b = lower[i] + half;
+            if let Some(w) = world {
+                a = a.max(w[i].0 + half);
+                b = b.min(w[i].1 - half);
+            }
+            // Allow only the rounding error caused by the final f32 zoom.
+            let tolerance = (half.abs() + 1.) * 2e-7;
+            if a > b + tolerance {
+                return None;
+            }
+            let midpoint = lower[i] * 0.5 + upper[i] * 0.5;
+            center[i] = midpoint.max(a.min(b)).min(b.max(a)) as f32;
+            if !center[i].is_finite() {
+                return None;
+            }
+        }
+        Some((center, zoom))
+    }
+}

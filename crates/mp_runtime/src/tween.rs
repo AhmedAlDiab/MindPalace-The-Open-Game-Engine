@@ -65,6 +65,7 @@ impl TweenSlot {
 pub struct TweenPool {
     slots: [TweenSlot; MAX_TWEENS],
     len: usize,
+    dropped: u32,
 }
 
 impl Default for TweenPool {
@@ -78,6 +79,7 @@ impl TweenPool {
         Self {
             slots: [TweenSlot::EMPTY; MAX_TWEENS],
             len: 0,
+            dropped: 0,
         }
     }
 
@@ -106,7 +108,10 @@ impl TweenPool {
         seconds: f32,
         easing: Easing,
     ) -> Option<u16> {
-        let index = self.slots.iter().position(|slot| !slot.active)?;
+        let Some(index) = self.slots.iter().position(|slot| !slot.active) else {
+            self.dropped = self.dropped.saturating_add(1);
+            return None;
+        };
         let slot = &mut self.slots[index];
         *slot = TweenSlot {
             active: true,
@@ -147,6 +152,21 @@ impl TweenPool {
         finished
     }
 
+    pub fn dropped_tweens(&self) -> u32 {
+        self.dropped
+    }
+    pub(crate) fn cancel_entity(&mut self, entity: StableId) {
+        for slot in &mut self.slots {
+            if slot.id == entity {
+                if slot.active {
+                    self.len -= 1;
+                }
+                slot.active = false;
+                slot.dirty = false;
+            }
+        }
+    }
+
     /// Copy every changed value into `out` and apply transform tweens to the
     /// world. Returns the number of writes.
     pub fn apply_into(&mut self, world: &mut MpWorld, out: &mut [TweenWrite; MAX_TWEENS]) -> usize {
@@ -173,6 +193,19 @@ impl TweenPool {
             slot.dirty = false;
         }
         written
+    }
+}
+
+pub(crate) fn apply_write(write: TweenWrite, world: &mut MpWorld) {
+    let slot = TweenSlot {
+        id: write.id,
+        property: write.property,
+        value: write.value,
+        ..TweenSlot::EMPTY
+    };
+    match write.property {
+        TweenProperty::Color | TweenProperty::Alpha => apply_visual(&slot, world),
+        _ => apply_transform(&slot, world),
     }
 }
 

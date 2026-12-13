@@ -1,0 +1,176 @@
+use super::*;
+use crate::tween::{TweenWrite, apply_write};
+use mp_ecs::MpWorld;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimelineHandle {
+    slot: u8,
+    generation: u64,
+}
+#[derive(Clone, Copy)]
+struct Run {
+    timeline: TweenTimeline,
+    elapsed: u64,
+    done: [bool; MAX_TIMELINE_STEPS],
+}
+pub struct TimelinePool {
+    slots: Box<[Option<Run>]>,
+    generations: [u64; MAX_TIMELINES],
+    completed: [u32; MAX_TIMELINES],
+    completed_len: usize,
+    dropped: u32,
+}
+impl Default for TimelinePool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl TimelinePool {
+    pub fn new() -> Self {
+        Self {
+            // Allocate once without constructing a large array on the host stack.
+            slots: vec![None; MAX_TIMELINES].into_boxed_slice(),
+            generations: [0; MAX_TIMELINES],
+            completed: [0; MAX_TIMELINES],
+            completed_len: 0,
+            dropped: 0,
+        }
+    }
+    pub fn start(&mut self, timeline: TweenTimeline) -> Result<TimelineHandle, MotionError> {
+        if let Some(error) = timeline.error {
+            if error == MotionError::Capacity {
+                self.dropped = self.dropped.saturating_add(1);
+            }
+            return Err(error);
+        }
+        let Some(slot) = self.slots.iter().position(Option::is_none) else {
+            self.dropped = self.dropped.saturating_add(1);
+            return Err(MotionError::Capacity);
+        };
+        self.generations[slot] = self.generations[slot]
+            .checked_add(1)
+            .ok_or(MotionError::Overflow)?;
+        self.slots[slot] = Some(Run {
+            timeline,
+            elapsed: 0,
+            done: [false; MAX_TIMELINE_STEPS],
+        });
+        Ok(TimelineHandle {
+            slot: slot as u8,
+            generation: self.generations[slot],
+        })
+    }
+    pub fn cancel(&mut self, handle: TimelineHandle) -> bool {
+        let slot = usize::from(handle.slot);
+        if self.generations[slot] != handle.generation {
+            return false;
+        }
+        self.slots[slot].take().is_some()
+    }
+    pub fn clear(&mut self) {
+        self.slots.fill(None);
+        self.completed_len = 0;
+    }
+    pub fn active(&self) -> usize {
+        self.slots.iter().flatten().count()
+    }
+    pub fn dropped_timelines(&self) -> u32 {
+        self.dropped
+    }
+    pub fn completed_tags(&self) -> &[u32] {
+        &self.completed[..self.completed_len]
+    }
+    pub(crate) fn cancel_entity(&mut self, entity: StableId) {
+        for slot in self.slots.iter_mut() {
+            if slot.as_ref().is_some_and(|r| {
+                r.timeline
+                    .steps
+                    .iter()
+                    .flatten()
+                    .any(|s| s.spec.entity == entity)
+            }) {
+                *slot = None;
+            }
+        }
+    }
+    pub(crate) fn step(&mut self, units: u64, world: &mut MpWorld) {
+        self.completed_len = 0;
+        if units == 0 {
+            return;
+        }
+        let mut completions = [(u64::MAX, usize::MAX, 0); MAX_TIMELINES];
+        let mut count = 0;
+        for (slot_index, slot) in self.slots.iter_mut().enumerate() {
+            let Some(run) = slot else {
+                continue;
+            };
+            let old = run.elapsed;
+            let next = old.saturating_add(units).min(run.timeline.end);
+            // Visit boundaries chronologically; final writes retain declaration
+            // order, so later steps win when several drive the same property.
+            let mut writes = [None; MAX_TIMELINE_STEPS];
+            let mut cursor = old;
+            loop {
+                for (i, step) in run.timeline.steps.iter().flatten().enumerate() {
+                    if run.done[i] || step.start > cursor {
+                        continue;
+                    }
+                    let end = step.start + step.spec.duration;
+                    let fraction = if step.spec.duration == 0 {
+                        1.
+                    } else {
+                        (cursor.saturating_sub(step.start) as f64 / step.spec.duration as f64)
+                            .min(1.) as f32
+                    };
+                    let eased = step.spec.easing.apply(fraction);
+                    let value = if fraction >= 1. {
+                        step.spec.to
+                    } else {
+                        std::array::from_fn(|axis| {
+                            (f64::from(step.spec.from[axis])
+                                + (f64::from(step.spec.to[axis]) - f64::from(step.spec.from[axis]))
+                                    * f64::from(eased)) as f32
+                        })
+                    };
+                    writes[i] = Some(TweenWrite {
+                        id: step.spec.entity,
+                        property: step.spec.property,
+                        value,
+                    });
+                    if cursor >= end {
+                        run.done[i] = true;
+                    }
+                }
+                if cursor == next {
+                    break;
+                }
+                cursor = run
+                    .timeline
+                    .steps
+                    .iter()
+                    .flatten()
+                    .flat_map(|s| [s.start, s.start + s.spec.duration])
+                    .filter(|&t| t > cursor && t <= next)
+                    .min()
+                    .unwrap_or(next);
+            }
+            for write in writes.into_iter().flatten() {
+                apply_write(write, world);
+            }
+            run.elapsed = next;
+            if next == run.timeline.end {
+                completions[count] = (
+                    run.timeline.end.saturating_sub(old),
+                    slot_index,
+                    run.timeline.tag,
+                );
+                count += 1;
+                *slot = None;
+            }
+        }
+        completions[..count].sort_unstable_by_key(|&(time, slot, _)| (time, slot));
+        for &(_, _, tag) in &completions[..count] {
+            self.completed[self.completed_len] = tag;
+            self.completed_len += 1;
+        }
+    }
+}
