@@ -27,7 +27,7 @@ of the Android target.
 | Android Host | `crates/mp_android` | `GameActivity` event pump, `AAssetManager` asset source, multi-touch/safe-area bridge, AAudio lifecycle, event-driven JNI bridge, feature-gated service adapters, desktop stub |
 | Examples | `examples/m0_surface`, `examples/m2_arcade`, `examples/m4_hybrid_3d` | Lifecycle proof, 2D Star Sweeper flagship, hybrid 3D + 2D HUD |
 
-## Determinism guarantees
+## Determinism & `state_hash` Boundary
 
 - Fixed `1/60 s` timestep (`FIXED_TIMESTEP_SECS`); the clock clamps accumulated
   time after stalls (`MAX_ACCUMULATED_FRAMES`).
@@ -47,6 +47,12 @@ of the Android target.
   `daily_seed()`). For calendar-reading scenes, run `mp sim --date YYYY-MM-DD`
   with the UTC date observed on the device. The Star Sweeper replay locks
   `ed1947465865795a` at 600 ticks with seed 42 and `test-input.json`.
+
+`state_hash` covers canonical entity components and tick state. Host ad/consent
+queues, state snapshots, resume latches, physical surface size and diagnostic
+drop counters stay outside it. SDK callbacks and live UTC are external inputs;
+record gameplay consequences as deterministic input when replay requires them.
+The snapshot is a divergence signal, not a serialization of every host service.
 
 ## Render pipeline composition (M4)
 

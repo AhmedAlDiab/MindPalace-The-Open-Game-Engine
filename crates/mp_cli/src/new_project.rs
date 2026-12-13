@@ -62,6 +62,7 @@ pub fn scaffold_with_template(
             )));
         }
     }
+    crate::manifest::Manifest::load(root)?;
     Ok(ScaffoldReport {
         project: name.to_owned(),
         template: template.to_owned(),

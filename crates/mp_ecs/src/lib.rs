@@ -46,6 +46,7 @@ impl std::error::Error for ComponentError {}
 pub struct MpWorld {
     world: World,
     by_id: BTreeMap<StableId, Entity>,
+    by_entity: BTreeMap<Entity, StableId>,
     next_id: u64,
 }
 
@@ -61,6 +62,7 @@ impl MpWorld {
         Self {
             world: World::new(),
             by_id: BTreeMap::new(),
+            by_entity: BTreeMap::new(),
             next_id: 1,
         }
     }
@@ -70,26 +72,33 @@ impl MpWorld {
     /// Returns `None` if the id is already in use. The allocator is bumped past
     /// `id` so later automatic ids cannot collide.
     pub fn spawn_with_id(&mut self, id: StableId) -> Option<Entity> {
-        if self.by_id.contains_key(&id) {
+        if id.raw() == u64::MAX || self.by_id.contains_key(&id) {
             return None;
         }
         let entity = self.world.spawn(());
         self.by_id.insert(id, entity);
+        self.by_entity.insert(entity, id);
         self.reserve_through(id);
         Some(entity)
     }
 
     /// Spawn an entity with the next automatic id.
     pub fn spawn(&mut self) -> (StableId, Entity) {
+        self.try_spawn().expect("stable id space exhausted")
+    }
+
+    /// Spawn unless the monotonic allocator has reached reserved u64::MAX.
+    pub fn try_spawn(&mut self) -> Option<(StableId, Entity)> {
         loop {
             let id = StableId(self.next_id);
-            self.next_id = self.next_id.wrapping_add(1);
+            self.next_id = self.next_id.checked_add(1)?;
             if self.by_id.contains_key(&id) {
                 continue;
             }
             let entity = self.world.spawn(());
             self.by_id.insert(id, entity);
-            return (id, entity);
+            self.by_entity.insert(entity, id);
+            return Some((id, entity));
         }
     }
 
@@ -98,6 +107,7 @@ impl MpWorld {
         let Some(entity) = self.by_id.remove(&id) else {
             return false;
         };
+        self.by_entity.remove(&entity);
         self.world.despawn(entity).is_ok()
     }
 
@@ -107,9 +117,10 @@ impl MpWorld {
 
     /// Stable id for an entity handle, if it belongs to this world.
     pub fn id_of(&self, entity: Entity) -> Option<StableId> {
-        self.by_id
-            .iter()
-            .find_map(|(id, candidate)| (*candidate == entity).then_some(*id))
+        self.by_entity
+            .get(&entity)
+            .copied()
+            .filter(|_| self.world.contains(entity))
     }
 
     /// Ids in ascending order. This is the canonical iteration order.
@@ -129,8 +140,32 @@ impl MpWorld {
         &self.world
     }
 
+    /// Raw access for component queries and edits only. Spawning, despawning or
+    /// clearing here invalidates the stable indexes; use MpWorld methods instead.
     pub fn world_mut(&mut self) -> &mut World {
         &mut self.world
+    }
+
+    /// Remove all entities and both indexes; allocated ids are never recycled.
+    pub fn clear(&mut self) {
+        self.world.clear();
+        self.by_id.clear();
+        self.by_entity.clear();
+    }
+
+    /// Catch raw structural edits even when they preserve the entity count.
+    pub fn debug_assert_consistent(&self) {
+        debug_assert!(
+            self.by_id.len() == self.world.len() as usize
+                && self.by_id.values().all(|&e| self.world.contains(e))
+        );
+        debug_assert!(
+            self.by_entity.len() == self.by_id.len()
+                && self
+                    .by_id
+                    .iter()
+                    .all(|(id, entity)| self.by_entity.get(entity) == Some(id))
+        );
     }
 
     /// Insert a component on a stable id.
@@ -192,100 +227,5 @@ impl MpWorld {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[derive(Debug, PartialEq)]
-    struct Marker(u32);
-
-    #[test]
-    fn ids_are_stable_and_sorted() {
-        let mut world = MpWorld::new();
-        let (a, ea) = world.spawn();
-        let (b, eb) = world.spawn();
-        world.world_mut().insert_one(ea, Marker(1)).unwrap();
-        world.world_mut().insert_one(eb, Marker(2)).unwrap();
-
-        assert_eq!(world.ids().collect::<Vec<_>>(), vec![a, b]);
-        assert_eq!(world.entity(a), Some(ea));
-        assert_eq!(world.id_of(eb), Some(b));
-        assert_eq!(world.world().get::<&Marker>(ea).unwrap().0, 1);
-    }
-
-    #[test]
-    fn explicit_ids_cannot_collide_and_bump_allocator() {
-        let mut world = MpWorld::new();
-        assert!(world.spawn_with_id(StableId(10)).is_some());
-        assert!(world.spawn_with_id(StableId(10)).is_none());
-        let (auto, _) = world.spawn();
-        assert_eq!(auto, StableId(11));
-    }
-
-    #[test]
-    fn despawn_removes_index_entry() {
-        let mut world = MpWorld::new();
-        let (id, _) = world.spawn();
-        assert!(world.despawn(id));
-        assert!(!world.despawn(id));
-        assert!(world.is_empty());
-    }
-
-    #[test]
-    fn stable_index_stays_in_step_with_raw_hecs_world() {
-        let mut world = MpWorld::new();
-        world.spawn();
-        world.spawn_with_id(StableId(9));
-        assert_eq!(world.len(), world.world().len() as usize);
-        let (id, _) = world.spawn();
-        world.despawn(id);
-        assert_eq!(world.len(), world.world().len() as usize);
-    }
-
-    #[test]
-    fn insert_and_get_never_panic_on_a_despawned_id() {
-        let mut world = MpWorld::new();
-        let (id, _) = world.spawn();
-        assert!(world.despawn(id));
-        let err = ComponentError::NoSuchId(id);
-        assert_eq!(world.insert(id, Marker(1)), Err(err));
-        assert_eq!(world.get::<&Marker>(id).err(), Some(err));
-        assert_eq!(world.remove::<Marker>(id), Err(err));
-        assert!(!world.has::<Marker>(id));
-    }
-
-    #[test]
-    fn missing_component_reports_the_type_name() {
-        let mut world = MpWorld::new();
-        let (id, _) = world.spawn();
-        match world.get::<&Marker>(id) {
-            Err(ComponentError::Missing {
-                id: found,
-                component,
-            }) => {
-                assert_eq!(found, id);
-                assert!(
-                    component.contains("Marker"),
-                    "type name must name the component, got {component}"
-                );
-            }
-            other => panic!("expected Missing, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn component_round_trip_through_stable_ids() {
-        let mut world = MpWorld::new();
-        let (id, _) = world.spawn();
-        assert!(!world.has::<Marker>(id));
-
-        world.insert(id, Marker(7)).expect("insert live id");
-        assert!(world.has::<Marker>(id));
-        assert_eq!(world.get::<&Marker>(id).expect("present").0, 7);
-
-        *world.get::<&mut Marker>(id).expect("mutable") = Marker(9);
-        assert_eq!(world.get::<&Marker>(id).expect("updated").0, 9);
-
-        assert_eq!(world.remove::<Marker>(id), Ok(Marker(9)));
-        assert!(!world.has::<Marker>(id));
-    }
-}
+#[path = "tests.rs"]
+mod tests;

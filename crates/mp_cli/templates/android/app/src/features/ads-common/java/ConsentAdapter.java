@@ -17,7 +17,7 @@ import java.util.function.Consumer;
  * User Messaging Platform consent adapter (user-messaging-platform 4.0.0).
  *
  * <p>Compiled only when an ad feature is on, together with the SDK. Every UMP
- * call runs on the UI thread. Results are one JSON object per request:
+ * call runs on the UI thread. Requests report status then fresh status after form close:
  * {@code {"canRequestAds":<bool>,"privacyOptionsRequired":<bool>}} on success,
  * {@code {"error":"<message>","code":<int>}} on failure. The privacy flag is a
  * JSON boolean, never a raw enum name.
@@ -32,32 +32,47 @@ public final class ConsentAdapter implements ConsentBridge {
 
     @Override
     public void request(Consumer<String> emit) {
-        ConsentRequestParameters params = new ConsentRequestParameters.Builder().build();
-        ui.post(() -> UserMessagingPlatform.getConsentInformation(activity).requestConsentInfoUpdate(
-                activity,
-                params,
-                () -> ui.post(() -> UserMessagingPlatform.loadAndShowConsentFormIfRequired(
-                        activity,
-                        formError -> emit.accept(formError == null
-                                ? result(UserMessagingPlatform.getConsentInformation(activity))
-                                : error(formError)))),
-                formError -> emit.accept(error(formError))));
+        ui.post(() -> {
+            try {
+                ConsentInformation info = UserMessagingPlatform.getConsentInformation(activity);
+                info.requestConsentInfoUpdate(activity, new ConsentRequestParameters.Builder().build(), () -> {
+                    emit.accept(result(info));
+                    try {
+                        UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity, formError -> {
+                            if (formError != null) emit.accept(error(formError));
+                            emit.accept(result(info));
+                        });
+                    } catch (RuntimeException exception) { emit.accept(exception(exception)); emit.accept(result(info)); }
+                }, formError -> emit.accept(error(formError)));
+            } catch (RuntimeException exception) { emit.accept(exception(exception)); }
+        });
     }
 
     @Override
     public void status(Consumer<String> emit) {
-        ui.post(() -> emit.accept(result(UserMessagingPlatform.getConsentInformation(activity))));
+        ui.post(() -> {
+            try { emit.accept(result(UserMessagingPlatform.getConsentInformation(activity))); }
+            catch (RuntimeException exception) { emit.accept(exception(exception)); }
+        });
     }
 
     @Override
     public void privacyOptions(Consumer<String> emit) {
-        ui.post(() -> UserMessagingPlatform.showPrivacyOptionsForm(activity, formError -> {
-            if (formError != null) {
-                emit.accept(error(formError));
-                return;
-            }
-            emit.accept(result(UserMessagingPlatform.getConsentInformation(activity)));
-        }));
+        ui.post(() -> {
+            try {
+                ConsentInformation info = UserMessagingPlatform.getConsentInformation(activity);
+                emit.accept(result(info));
+                UserMessagingPlatform.showPrivacyOptionsForm(activity, formError -> {
+                    if (formError != null) emit.accept(error(formError));
+                    emit.accept(result(info));
+                });
+            } catch (RuntimeException exception) { emit.accept(exception(exception)); }
+        });
+    }
+
+    private static String exception(RuntimeException error) {
+        try { return new JSONObject().put("error", AdLifecycle.text(error.getMessage(), "consent_failed")).put("code", 0).toString(); }
+        catch (Exception ignored) { return "{\"error\":\"consent_failed\",\"code\":0}"; }
     }
 
     private static String result(ConsentInformation info) {
@@ -76,15 +91,11 @@ public final class ConsentAdapter implements ConsentBridge {
     }
 
     private String error(FormError formError) {
-        ConsentInformation info = UserMessagingPlatform.getConsentInformation(activity);
-        if (info.canRequestAds()) {
-            return result(info);
-        }
         if (formError == null) {
             return "{\"error\":\"unknown\"}";
         }
         String message = formError.getMessage();
-        if (message == null) {
+        if (message == null || message.trim().isEmpty()) {
             message = "unknown";
         }
         try {

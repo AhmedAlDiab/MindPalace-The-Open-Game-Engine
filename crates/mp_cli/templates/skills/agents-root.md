@@ -19,5 +19,5 @@ A MindPalace game: deterministic 60 Hz simulation and strict JSON scenes.
 - `mp snap --scene scenes/main.scene.json --json --out frame.png`
 - `mp build android --release --apk --aab --json`
 
-Task routing (which reference to read): `.agents/skills/mindpalace/SKILL.md`.
+Task routing: `.agents/skills/mindpalace/SKILL.md`.
 Snapshot schema: {SNAPSHOT_SCHEMA_URL}

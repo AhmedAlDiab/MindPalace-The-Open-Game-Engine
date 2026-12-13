@@ -75,7 +75,13 @@ pub fn run(
         // envelope, so `main` prints one and the caller still gets valid JSON.
         return Err(CliError {
             code,
-            message: format!("{program} run exited {code} without writing a JSON report"),
+            message: format!(
+                "{program} run exited {} (mapped to exit {code}) without writing a JSON report",
+                output
+                    .status
+                    .code()
+                    .map_or_else(|| "without status".to_owned(), |raw| raw.to_string())
+            ),
             report: None,
             json_emitted: false,
         });

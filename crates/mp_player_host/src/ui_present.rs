@@ -11,14 +11,15 @@ pub(crate) fn present_player(
     host: &mut PlayerHost,
     renderer: &mut RenderManager,
 ) -> Option<FrameStatus> {
+    let target = renderer.size();
+    host.insets.set_surface(target);
+    host.app.set_surface_size(host.insets.surface_size());
     if !host.ensure_renderer(renderer) {
         return None;
     }
     let canvas = host.app.canvas_size();
     let canvas_f = [canvas.0 as f32, canvas.1 as f32];
     // Surface loss during rotation retains the last non-empty inset conversion.
-    let target = renderer.size();
-    host.insets.set_surface(target);
     host.app.set_safe_area(host.insets.canvas_area(canvas));
     let insets = host.app.safe_area();
     if let Some(ui) = &mut host.ui {

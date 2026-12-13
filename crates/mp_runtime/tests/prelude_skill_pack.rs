@@ -15,6 +15,26 @@ use serde::{Deserialize, Serialize};
 
 #[test]
 fn six_format_ads_and_viewport_helpers_compile_from_prelude() {
+    let mut app = empty_app();
+    assert!(app.request_ad(AdRequest::RequestConsent));
+    assert!(app.request_ad(AdRequest::Load {
+        kind: AdKind::Rewarded,
+        placement: "unit".into()
+    }));
+    assert!(app.request_ad(AdRequest::Show {
+        kind: AdKind::Rewarded,
+        placement: "unit".into()
+    }));
+    assert_eq!(app.drain_ad_requests().count(), 3);
+    assert_eq!(app.ad_state(AdKind::Rewarded), AdState::Idle);
+    assert!(app.take_ad_event().is_none());
+    assert!(app.take_consent_event().is_none());
+    assert!(app.consent_state().is_none());
+    app.push_host_resumed();
+    assert!(app.take_host_resumed());
+    app.set_surface_size(Some([1080, 2400]));
+    assert_eq!(app.surface_size(), Some([1080, 2400]));
+    assert_eq!(app.dropped_colliders(), 0);
     assert_eq!(
         physical_to_canvas_scale([1080, 1920], [360., 640.]),
         1. / 3.

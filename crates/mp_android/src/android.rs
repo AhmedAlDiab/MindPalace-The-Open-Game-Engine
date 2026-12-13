@@ -92,6 +92,7 @@ where
     let mut window_focused = true;
     let mut destroyed = false;
     let mut last_frame = Instant::now();
+    let mut stalled_frames = 0u32;
     let mut retry_surface_at = None;
     // Reused across frames so the lifecycle pump never allocates per poll.
     let mut events: Vec<LifecycleEvent> = Vec::with_capacity(8);
@@ -152,10 +153,10 @@ where
             for event in events.drain(..) {
                 game.on_lifecycle(event);
             }
-            if let Some(audio) = game.audio_mut() {
-                if let Err(error) = audio.pause() {
-                    log::warn!("audio pause on destroy failed: {error}");
-                }
+            if let Some(audio) = game.audio_mut()
+                && let Err(error) = audio.pause()
+            {
+                log::warn!("audio pause on destroy failed: {error}");
             }
             break;
         }
@@ -175,12 +176,10 @@ where
             retry_surface_at = init_window_surface(&app, &mut renderer, &mut game, false);
         }
 
-        if resize_pending {
-            if let Some(window) = app.native_window() {
-                let width = window.width().max(1) as u32;
-                let height = window.height().max(1) as u32;
-                renderer.resize(width, height);
-            }
+        if resize_pending && let Some(window) = app.native_window() {
+            let width = window.width().max(1) as u32;
+            let height = window.height().max(1) as u32;
+            renderer.resize(width, height);
         }
 
         if insets_pending {
@@ -331,10 +330,13 @@ where
             };
 
             match status {
-                FrameStatus::Presented
-                | FrameStatus::Skipped
-                | FrameStatus::Reconfigured
-                | FrameStatus::NoDevice => {}
+                FrameStatus::Presented => stalled_frames = 0,
+                FrameStatus::Skipped | FrameStatus::Reconfigured | FrameStatus::NoDevice => {
+                    stalled_frames = stalled_frames.saturating_add(1);
+                    if stalled_frames == 120 || stalled_frames.is_multiple_of(600) {
+                        log::warn!("renderer stalled for {stalled_frames} frames: {status:?}");
+                    }
+                }
                 FrameStatus::Lost | FrameStatus::DeviceLost => {
                     if status == FrameStatus::Lost {
                         log::warn!("surface lost; rebuilding from the current native window");
@@ -394,15 +396,15 @@ fn sync_audio<G: Game>(game: &mut G, active: bool) {
         return;
     };
     if active && can_resume {
-        if audio.is_disconnected() || !audio.is_running() {
-            if let Err(error) = audio.resume() {
-                log::warn!("audio resume failed: {error}");
-            }
+        if (audio.is_disconnected() || !audio.is_running())
+            && let Err(error) = audio.resume()
+        {
+            log::warn!("audio resume failed: {error}");
         }
-    } else if audio.is_running() {
-        if let Err(error) = audio.pause() {
-            log::warn!("audio pause failed: {error}");
-        }
+    } else if audio.is_running()
+        && let Err(error) = audio.pause()
+    {
+        log::warn!("audio pause failed: {error}");
     }
 }
 

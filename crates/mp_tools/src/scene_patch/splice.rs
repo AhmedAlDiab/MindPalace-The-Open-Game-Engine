@@ -60,6 +60,42 @@ fn collect(
                 collect(a, b, child, edits)?;
             }
         }
+        (Value::Array(a), Value::Array(b)) => {
+            let prefix = a
+                .iter()
+                .zip(b)
+                .take_while(|(a, b)| values_equal(a, b))
+                .count();
+            let suffix = a[prefix..]
+                .iter()
+                .rev()
+                .zip(b[prefix..].iter().rev())
+                .take_while(|(a, b)| values_equal(a, b))
+                .count();
+            let start = if prefix == 0 {
+                node.span.start + 1
+            } else {
+                node.children[prefix - 1].1.span.end
+            };
+            let end = if suffix == 0 {
+                node.span.end - 1
+            } else {
+                node.children[a.len() - suffix].1.span.start
+            };
+            let mut middle = b[prefix..b.len() - suffix]
+                .iter()
+                .map(serde_json::to_string)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?
+                .join(",");
+            if prefix > 0 && (!middle.is_empty() || suffix > 0) {
+                middle.insert(0, ',');
+            }
+            if suffix > 0 && !b[prefix..b.len() - suffix].is_empty() {
+                middle.push(',');
+            }
+            edits.push((start..end, middle));
+        }
         _ => edits.push((
             node.span.clone(),
             serde_json::to_string(new).map_err(|e| e.to_string())?,
@@ -138,4 +174,28 @@ fn scan(source: &str, cursor: &mut usize) -> Result<Node, String> {
         span: start..*cursor,
         children,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn resizing_arrays_preserves_untouched_element_spans() {
+        let source = "[ { \"z\" : 1e0, \"a\" : 2 }, { \"keep\" : [ 3, 4 ] }, { \"tail\" : -0.0 } ]";
+        let old: Value = serde_json::from_str(source).unwrap();
+        for candidate in [
+            serde_json::json!([old[0], old[1], old[2], {"new": 5}]),
+            serde_json::json!([old[0], old[2]]),
+            serde_json::json!([{"new":5},old[0],old[1],old[2]]),
+            serde_json::json!([]),
+        ] {
+            let result = splice_document(source, &candidate).unwrap();
+            if candidate.as_array().unwrap().contains(&old[0]) {
+                assert!(result.contains("{ \"z\" : 1e0, \"a\" : 2 }"));
+            }
+            if candidate.as_array().unwrap().contains(&old[2]) {
+                assert!(result.contains("{ \"tail\" : -0.0 }"));
+            }
+        }
+    }
 }

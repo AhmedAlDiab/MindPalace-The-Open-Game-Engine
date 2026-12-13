@@ -41,9 +41,15 @@ impl StableIdAllocator {
     }
 
     pub fn allocate(&mut self) -> StableId {
+        self.try_allocate().expect("stable id space exhausted")
+    }
+
+    /// Allocate without wrapping; u64::MAX is reserved as the exhausted sentinel.
+    pub fn try_allocate(&mut self) -> Option<StableId> {
+        let next = self.next.checked_add(1)?;
         let id = StableId(self.next);
-        self.next = self.next.wrapping_add(1);
-        id
+        self.next = next;
+        Some(id)
     }
 }
 
@@ -59,6 +65,14 @@ mod tests {
         assert!(a < b);
         assert_eq!(a.raw(), 1);
         assert_eq!(b.raw(), 2);
+    }
+
+    #[test]
+    fn exhaustion_never_wraps_or_allocates_reserved_max() {
+        let mut alloc = StableIdAllocator::new(u64::MAX - 1);
+        assert_eq!(alloc.try_allocate(), Some(StableId(u64::MAX - 1)));
+        assert_eq!(alloc.try_allocate(), None);
+        assert_eq!(alloc.try_allocate(), None);
     }
 
     #[test]

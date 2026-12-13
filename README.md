@@ -4,7 +4,7 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 
 [![Rust](https://img.shields.io/badge/rust-1.96%2B-orange)](https://www.rust-lang.org/)
 [![Android 16 KB](https://img.shields.io/badge/Android-16%20KB%20page--size%20aligned-blue)](docs/ANDROID_AND_MONETIZATION.md)
-[![Base APK](https://img.shields.io/badge/base%20arm64%20APK-%3C%205%20MB-green)](docs/ANDROID_AND_MONETIZATION.md)
+[![Base APK](https://img.shields.io/badge/base%20arm64%20APK-%3C%205%2C000%2C000%20B-green)](docs/ANDROID_AND_MONETIZATION.md)
 [![Version](https://img.shields.io/badge/version-v0.1.0-blue)](#)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](LICENSE-MIT)
 
@@ -23,25 +23,32 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 2. **Structural 60 Hz determinism** — `FixedClock`, Xoshiro256++ RNG, `BTreeMap`-ordered ECS iteration, and a canonical `state_hash` that agrees across host and Android with matching inputs. If a scene reads live UTC, pin the device run’s date with `mp sim --date`.
 3. **Hard-enforced packaging limits** — base `arm64-v8a` APK strictly `< 5,000,000 B` and 16 KB ELF page-size alignment (`4/4` `LOAD` segments at `0x4000`, `zipalign -c -P 16 4` clean), enforced by `mp build android --release` and re-checkable on any artifact with `scripts/verify-16kb.ps1`; `scripts/verify-release-artifacts.ps1` audits badging, signing and debug symbols.
 4. **Zero-overhead compile-out monetization** — `mindpalace.toml` switches for AdMob `25.5.0`, Unity LevelPlay `9.6.0`, Play Billing `9.1.0`, Play Games v2 `22.1.0`; the base APK contains no SDK classes (verified by DEX bytecode + manifest scans).
-5. **Proven zero-allocation hot loops** — 8 automated `#[global_allocator]` integration test suites prove the simulation tick, quad batching, touch ingestion, audio mixer callback and OGG stream pull, warmed 3D uniform math, warmed HUD layout and the end-to-end `m2_arcade` tick allocate 0 heap bytes.
+5. **Proven zero-allocation hot loops** — 9 automated `#[global_allocator]` integration test suites prove the simulation tick, motion, collision, quad batching, touch ingestion, audio mixer callback and OGG stream pull, warmed 3D uniform math, warmed HUD layout and the end-to-end `m2_arcade` tick allocate 0 heap bytes.
 6. **Opt-in modular GLES3 3D** — `mp_render_3d` adds `0 KB` to 2D-only games and composites cleanly with `mp_render_2d` in a single `wgpu::CommandEncoder` (one clear, depth-tested 3D pass, `LoadOp::Load` 2D HUD overlay).
 
 ## Verified benchmarks & metrics
 
 | Area | Metric | Verified value |
 |---|---|---|
-| Workspace quality | `cargo test --workspace --locked` (M11.2.1, verified 2026-12-12) | **627 passed, 0 failed**: 473 unit tests in 23 binaries, 154 integration tests in 33 binaries, 15 doc-test blocks (0 doc tests) |
-| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | M11.2.1 format and clippy passed on Rust `1.96.0`, including manifest warnings |
-| Workspace quality | zero-allocation suites | **8/8 ok, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_collision`, `mp_runtime/zero_allocation_ui`, `m2_arcade`) |
-| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` base release APK (M11.2.1, verified 2026-12-12) | **4,513,410 B (4.30 MiB)** — size gate, `4/4` ELF `LOAD` at `0x4000`, `zipalign -c -P 16 4`, and no-SDK gates PASS |
+| Workspace quality | `cargo test --workspace --locked` (M11.5.4, verified 2026-12-13) | **721 passed, 0 failed** |
+| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | M11.5.4 format and clippy passed on Rust `1.96.0`; Android base crates also pass clippy |
+| Workspace quality | zero-allocation suites | **9/9 ok, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_collision`, `mp_runtime/zero_allocation_ui`, `mp_runtime/zero_allocation_motion`, `m2_arcade`) |
+| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` base release APK (M11.5.4, verified 2026-12-13) | **4,546,306 B (4.34 MiB)** — size gate, `4/4` ELF `LOAD` at `0x4000`, `zipalign -c -P 16 4`, and no-SDK gates PASS |
 | `m2_arcade` | release AAB (2026-12-11) | **8,595,520 B** |
 | `m2_arcade` | determinism `state_hash` | **`ed1947465865795a`** (600 ticks, seed 42, `test-input.json`, 174 entities) |
+| `m2_arcade` | snapshot `state_hash`, 600 ticks / seed 42 | **`f55156021c8928ca`** |
+| fresh `2d-arcade` | simulation `state_hash`, 600 ticks / seed 42 | **`04f1d8d81584f121`** |
 | `m4_hybrid_3d` (3D + 2D HUD) | `arm64-v8a` release APK | **4,031,850 B (3.84 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
 | fresh `mp new --template rust` | `arm64-v8a` release APK | **4,325,190 B (4.13 MiB)** — 16 KB `4/4` `0x4000` + `zipalign` PASS |
 | `m4_hybrid_3d` | lock/unlock stress | **50/50 cycles PASS**, constant PID, crash-free surface recreation |
 | `mp bench --quads 2000 --frames 600` (release) | batch build avg / max | **0.2918 ms / 0.5343 ms** |
 | `mp bench --quads 2000 --frames 600` (release) | p95 frame | **0.7599 ms** |
 | Android lifecycle | lock/unlock + notification shade | 50/50 surface recreations without PID change; `LostFocus` pauses sim + audio; `AudioFocus` re-acquired safely |
+
+The base APK ceiling is `< 5,000,000 B (~4.77 MiB)` with optional SDKs disabled.
+An AAB contains multiple ABIs and is an upload bundle; its byte size is distinct
+from an installed split APK. Benchmarks above are historical local measurements,
+not frame-time guarantees for other hardware or scenes.
 
 ## 5-minute quickstart
 

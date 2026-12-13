@@ -165,6 +165,12 @@ fn a_symlink_outside_the_root_is_rejected() {
     let created = std::os::unix::fs::symlink(outside.join("secret.rgba"), &link).is_ok();
 
     if created {
+        use mp_platform::assets::{AssetSource, FsAssetSource};
+        assert!(
+            FsAssetSource::new(&root)
+                .read_bytes(Path::new("assets/leak.rgba"))
+                .is_err()
+        );
         assert_eq!(
             resolve_within(&root, &root, "assets/leak.rgba"),
             Err(AssetPathError::Symlink)
@@ -254,4 +260,13 @@ fn no_project_marker_yields_no_root() {
         "no marker inside the fixture means no root inside it: {found:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+#[test]
+fn empty_filesystem_root_means_current_directory() {
+    use mp_platform::assets::{AssetSource, FsAssetSource};
+    let path = Path::new("Cargo.toml");
+    assert_eq!(
+        FsAssetSource::new("").read_bytes(path).unwrap(),
+        std::fs::read(path).unwrap()
+    );
 }

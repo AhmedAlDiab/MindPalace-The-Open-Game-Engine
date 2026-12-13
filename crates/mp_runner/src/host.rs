@@ -354,6 +354,10 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             "day_index": app.utc_day_index(),
         });
         // Opt-in wall clock keeps two `sim --json` runs byte-identical.
+        let dropped = app.dropped_colliders();
+        if dropped != 0 {
+            value["dropped_colliders"] = json!(dropped);
+        }
         if args.flag("--timings") {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
         }
@@ -425,6 +429,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             [canvas.0 as f32, canvas.1 as f32],
         );
         diagnostics.dropped_gesture_count = app.dropped_gesture_count();
+        diagnostics.dropped_colliders = app.dropped_colliders();
         diagnostics.dropped_tweens = app.dropped_tweens();
         diagnostics.dropped_timelines = app.dropped_timelines();
         diagnostics.dropped_anim_events = app.dropped_anim_events();

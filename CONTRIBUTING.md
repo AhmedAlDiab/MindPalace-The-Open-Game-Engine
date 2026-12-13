@@ -17,10 +17,10 @@ replays and runs the Android Rust cross-checks.
 2. **Zero hot-loop heap allocations.** The fixed simulation tick, warmed
    `QuadBatch::build`/`draw_ranges`, `GameApp::quads_into`, touch ingestion, the
    audio mixer/AAudio callback (including `StreamSink::pull`) and the 3D uniform
-   path must allocate **0 heap bytes**, proven by the 8 `#[global_allocator]`
+   path must allocate **0 heap bytes**, proven by the 9 `#[global_allocator]`
    integration suites.
 3. **Packaging ceiling.** Base `arm64-v8a` release APK strictly
-   `< 5,000,000 B` (< 5.0 MiB), `4/4` ELF `LOAD` segments at `0x4000`
+   `< 5,000,000 B (~4.77 MiB)`, `4/4` ELF `LOAD` segments at `0x4000`
    (16 KB), `zipalign -c -P 16 4` clean, `cdylib`-only Android library with
    `android_main` / `GameActivity_onCreate` / JNI entry symbols exported
    (`GLOBAL DEFAULT`).
@@ -39,11 +39,11 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 
-# The eight zero-allocation suites:
+# The nine zero-allocation suites:
 cargo test --release --locked -p mp_render_3d --test zero_allocation
 cargo test --release --locked -p mp_audio --test zero_allocation --test zero_allocation_stream
 cargo test --release --locked -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
-cargo test --release --locked -p mp_runtime --test zero_allocation_ui --test zero_allocation_collision
+cargo test --release --locked -p mp_runtime --test zero_allocation_ui --test zero_allocation_collision --test zero_allocation_motion
 
 # Determinism:
 cargo run -p mp_cli -- sim --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json examples/m2_arcade

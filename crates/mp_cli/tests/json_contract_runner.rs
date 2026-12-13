@@ -94,6 +94,12 @@ fn a_broken_build_exits_4_with_one_envelope() {
     assert!(
         value["error"]
             .as_str()
+            .unwrap()
+            .contains("exited 101 (mapped to exit 4)")
+    );
+    assert!(
+        value["error"]
+            .as_str()
             .is_some_and(|text| text.contains("without writing a JSON report")),
         "the envelope explains that the child produced nothing: {value}"
     );

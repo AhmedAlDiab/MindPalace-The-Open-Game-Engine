@@ -1355,6 +1355,10 @@ fn cmd_sim(
         });
         // Wall-clock timing is opt-in so two identical `mp sim --json` runs
         // produce byte-identical stdout.
+        let dropped = app.dropped_colliders();
+        if dropped != 0 {
+            value["dropped_colliders"] = json!(dropped);
+        }
         if timings {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
         }
@@ -1461,6 +1465,7 @@ fn cmd_snap(
             [canvas_width as f32, canvas_height as f32],
         );
         diagnostics.dropped_gesture_count = app.dropped_gesture_count();
+        diagnostics.dropped_colliders = app.dropped_colliders();
         diagnostics.dropped_tweens = app.dropped_tweens();
         diagnostics.dropped_timelines = app.dropped_timelines();
         diagnostics.dropped_anim_events = app.dropped_anim_events();

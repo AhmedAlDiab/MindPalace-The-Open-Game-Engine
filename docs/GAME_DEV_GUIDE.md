@@ -326,3 +326,12 @@ Base builds contain **zero** SDK classes. Banners report their rendered
 height (`height_px` via `decode_banner_reply`) so your HUD clears them
 automatically. All service replies decode through typed Rust enums — see
 `.agents/skills/mindpalace/references/play-services.md`.
+
+## Collision broadphase limits
+
+`CollisionWorld` uses 128-unit cells, 8,192 grid nodes and 1,024 collider slots.
+Colliders touching more than 256 cells use a 64-slot overflow list. Queries
+return stable-ID order without hot-loop allocation. Read
+`GameApp::dropped_colliders()` after scene changes; nonzero means capacity was
+exceeded and collision results may omit colliders. `mp sim`/`mp snap --json`
+include `dropped_colliders` in diagnostics only when nonzero.

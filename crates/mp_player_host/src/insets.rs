@@ -9,6 +9,10 @@ pub(crate) struct HostInsets {
 }
 
 impl HostInsets {
+    pub(crate) fn surface_size(&self) -> Option<[u32; 2]> {
+        self.surface.map(|(w, h)| [w, h])
+    }
+
     pub(crate) fn set_surface(&mut self, surface: Option<(u32, u32)>) {
         if let Some((width, height)) = surface
             && width > 0

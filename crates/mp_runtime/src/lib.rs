@@ -36,7 +36,7 @@ pub mod hierarchy;
 pub mod host_requests;
 pub mod replay;
 mod runtime_assets;
-pub use host_requests::{HapticRequest, StorageRequest};
+pub use host_requests::{AdRequest, AdState, HapticRequest, StorageRequest};
 pub mod time_control;
 mod touch_buffer;
 pub use entity_pool::EntityPool;
@@ -357,8 +357,10 @@ pub struct GameApp {
     tick_touches: Vec<TouchEvent>,
     buffered_touches: touch_buffer::TouchBuffer,
     gestures: GestureRecognizer,
+    collision_diagnostics: std::cell::RefCell<collision::CollisionWorld>,
     ui_events: ui::WidgetEventSink,
     safe_area: SafeAreaInsets,
+    surface_size: Option<[u32; 2]>,
     atlases: BTreeMap<String, AtlasAsset>,
     fonts: BTreeMap<String, FontAsset>,
     asset_source: Option<Arc<dyn AssetSource>>,
@@ -466,8 +468,10 @@ impl GameApp {
             tick_touches: Vec::with_capacity(128),
             buffered_touches: touch_buffer::TouchBuffer::new(),
             gestures: GestureRecognizer::new(GestureConfig::default()),
+            collision_diagnostics: std::cell::RefCell::new(collision::CollisionWorld::new()),
             ui_events: ui::WidgetEventSink::new(),
             safe_area: SafeAreaInsets::ZERO,
+            surface_size: None,
             atlases: BTreeMap::new(),
             fonts: BTreeMap::new(),
             asset_source: source,
@@ -918,11 +922,7 @@ impl GameApp {
     /// `hecs::World` without going through [`MpWorld`], which would silently
     /// desynchronize the stable-id index from entity storage.
     pub fn step(&mut self) {
-        debug_assert_eq!(
-            self.world.len(),
-            self.world.world().len() as usize,
-            "MpWorld stable-id index desynchronized from raw hecs::World"
-        );
+        self.world.debug_assert_consistent();
         self.tick = self.tick.wrapping_add(1);
         self.time_control.begin_tick();
         let world_dt = self.world_dt();

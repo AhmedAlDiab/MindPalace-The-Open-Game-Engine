@@ -209,7 +209,7 @@ pub fn decode_banner_reply(payload: &[u8]) -> BannerReply {
     };
     let event = match wire.event.as_str() {
         "loaded" => BannerEventKind::Loaded,
-        "load_error" => BannerEventKind::LoadError,
+        "load_error" | "failed" => BannerEventKind::LoadError,
         "shown" => BannerEventKind::Shown,
         "show_error" => BannerEventKind::ShowError,
         "hidden" => BannerEventKind::Hidden,

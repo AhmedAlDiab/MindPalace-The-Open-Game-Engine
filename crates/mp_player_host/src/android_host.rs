@@ -200,6 +200,10 @@ impl Game for PlayerHost {
         self.app.audio_mut()
     }
     fn on_lifecycle(&mut self, event: LifecycleEvent) {
+        if matches!(event, LifecycleEvent::Resume) {
+            self.app.push_host_resumed();
+        }
+        self.app.set_surface_size(self.insets.surface_size());
         if matches!(event, LifecycleEvent::Pause) {
             self.shim.flush_storage();
         }
@@ -217,12 +221,14 @@ impl Game for PlayerHost {
     }
 
     fn update(&mut self, delta_seconds: f32) {
+        crate::services::drain_ads(&mut self.app, self.shim.ads());
         let revision = self.app.scene_revision();
         let assets = self.app.asset_revision();
         let steps = self.clock.advance(f64::from(delta_seconds));
         for _ in 0..steps {
             self.app.step();
             crate::services::drain_platform(&mut self.app, &self.shim);
+            crate::services::drain_ads(&mut self.app, self.shim.ads());
         }
         if revision != self.app.scene_revision() {
             self.ui = mp_runtime::ui::ui_tree_for(&self.app);
@@ -267,10 +273,10 @@ impl Game for PlayerHost {
     }
 
     fn push_touch_event(&mut self, event: TouchEvent) {
-        if let Some(ui) = &mut self.ui {
-            if ui.apply_touch(event, self.app.ui_events_mut()) {
-                return;
-            }
+        if let Some(ui) = &mut self.ui
+            && ui.apply_touch(event, self.app.ui_events_mut())
+        {
+            return;
         }
         if event.phase == TouchPhase::Down {
             self.shim.haptics().play(HapticKind::Light);
@@ -279,6 +285,7 @@ impl Game for PlayerHost {
     }
 
     fn on_platform_event(&mut self, event: PlatformEvent) {
+        crate::services::deliver_ad_event(&mut self.app, &event);
         match event {
             PlatformEvent::BannerEvent(payload) => {
                 let reply = mp_platform::decode_banner_reply(&payload);
@@ -329,6 +336,7 @@ impl Game for PlayerHost {
                     }
                 }
             }
+            PlatformEvent::AdEvent(_) | PlatformEvent::ConsentEvent(_) => {}
             other => log::info!("[platform-event] {other:?}"),
         }
     }

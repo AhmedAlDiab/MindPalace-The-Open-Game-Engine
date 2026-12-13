@@ -38,6 +38,8 @@ fn my_system(app: &mut GameApp) {
 - Touch: `app.push_touch_event(TouchEvent { pointer_id: 0, x: 8.0, y: 4.0,
   phase: TouchPhase::Down, timestamp_us: 1000 })`; `app.touch_events()` reads it.
 - Raw hecs: `insert_one(entity, component)`; drop query borrows before mutation.
+  Structural edits use `MpWorld`; `try_spawn()`/`StableIdAllocator::try_allocate()`
+  return None at reserved u64::MAX; `spawn()`/`allocate()` panic on exhaustion.
 
 ```rust
 app.storage_mut().set("slot1", b"data")?;
@@ -58,6 +60,8 @@ persistence (Android EngineShim, desktop FileStorage). Consume replies once with
 `Collider2d::new(ColliderShape2d::Circle { radius: 16.0 })` beside a `Transform`.
 `CollisionWorld::new()` allocates; `rebuild(app.world())`, `query_*`,
 `raycast` and `overlap_pairs` do not, sorting by `StableId`.
+`app.dropped_colliders()` reports broadphase omissions; sim/snap omit zero counts.
+Ads/resume/surface: play-services.md.
 
 `utc_date()`, `utc_day_index()`, `daily_seed(salt)`, `utc_timestamp_secs()` share
 UTC. `mp sim --time <i64>` conflicts with `--date`; default 2026-01-01.

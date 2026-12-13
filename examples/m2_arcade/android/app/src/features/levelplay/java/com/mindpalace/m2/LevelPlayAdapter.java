@@ -44,15 +44,19 @@ import java.util.concurrent.ConcurrentHashMap;
  * placement string sent from Rust is used as the ad unit id and each loaded
  * ad is cached per placement. The app key comes from the
  * {@code levelplay_app_key} string resource (Gradle placeholder) and is
- * passed to {@link LevelPlay#init} — no manifest meta-data is needed.
+ * passed to {@link LevelPlay#init} â€” no manifest meta-data is needed.
  * All SDK callbacks emit {@code EventIds.AD_EVENT} (0x001F) JSON events.
  */
 public final class LevelPlayAdapter implements AdBridge {
+    private final AdLifecycle lifecycle = new AdLifecycle();
+    private boolean hostResumed;
+    private boolean fullScreenShowing;
+    private boolean destroyed;
     private void unsupported(String kind, String placement) {
         activity.runOnUiThread(() -> {
             try {
                 JSONObject json = new JSONObject().put("event", "failed").put("status", "failed")
-                        .put("kind", kind).put("placement", placement == null ? "" : placement)
+                        .put("kind", kind).put("placement", AdLifecycle.text(placement, "default"))
                         .put("reason", "unsupported_format");
                 EngineShim.emitEvent(EventIds.AD_EVENT, json.toString());
             } catch (JSONException ignored) { }
@@ -68,11 +72,13 @@ public final class LevelPlayAdapter implements AdBridge {
     @Override public void hideNative() { }
     @Override public void onHostResume() {
         activity.runOnUiThread(() -> {
+            hostResumed = true;
             if (bannerVisible()) bannerView.resumeAutoRefresh();
         });
     }
     @Override public void onHostPause() {
         activity.runOnUiThread(() -> {
+            hostResumed = false;
             if (bannerVisible()) bannerView.pauseAutoRefresh();
         });
     }
@@ -80,6 +86,15 @@ public final class LevelPlayAdapter implements AdBridge {
         return bannerView != null && bannerContainer != null
                 && bannerView.getVisibility() == View.VISIBLE
                 && bannerContainer.getVisibility() == View.VISIBLE;
+    }
+    @Override public void destroy() {
+        destroyed = true;
+        lifecycle.cancelLoads("destroyed");
+        lifecycle.finishShow("destroyed");
+        pendingLoads.clear();
+        interstitials.clear();
+        rewardedAds.clear();
+        destroyBannerInternal();
     }
     private final Activity activity;
     // SDK callbacks and Rust dispatches race on these caches, so they must be
@@ -121,6 +136,7 @@ public final class LevelPlayAdapter implements AdBridge {
                     @Override
                     public void onInitFailed(LevelPlayInitError error) {
                         initializing = false;
+                        lifecycle.cancelLoads(errorMessage(error == null ? null : error.getErrorMessage()));
                         pendingLoads.clear();
                         emit("init_error", "init", null, errorMessage(error == null ? null : error.getErrorMessage()));
                     }
@@ -128,16 +144,29 @@ public final class LevelPlayAdapter implements AdBridge {
     }
 
     private void loadWhenInitialized(String key, String kind, String placement, Runnable load) {
+        if (!lifecycle.beginLoad(kind, placement)) return;
+        if (destroyed || activity.isFinishing() || activity.isDestroyed()) {
+            emit("load_error", kind, placement, "activity_unavailable"); return;
+        }
+        Runnable guarded = () -> {
+            try { load.run(); }
+            catch (RuntimeException error) { emit("load_error", kind, placement, error.getMessage()); }
+        };
         if (initialized) {
-            load.run();
+            guarded.run();
             return;
         }
         if (!pendingLoads.containsKey(key) && pendingLoads.size() >= 32) {
             emit("load_error", kind, placement, "initialization_queue_full");
             return;
         }
-        pendingLoads.put(key, load);
-        ensureInitialized();
+        pendingLoads.put(key, guarded);
+        try { ensureInitialized(); }
+        catch (RuntimeException error) {
+            initializing = false;
+            pendingLoads.clear();
+            lifecycle.cancelLoads(AdLifecycle.text(error.getMessage(), "initialization_failed"));
+        }
     }
 
     @Override
@@ -185,9 +214,13 @@ public final class LevelPlayAdapter implements AdBridge {
 
     @Override
     public void showInterstitial(String placement) {
+        if (!lifecycle.beginShow("interstitial", placement, hostResumed && !destroyed && !activity.isFinishing() && !activity.isDestroyed()
+                && placement != null && interstitials.containsKey(placement) && interstitials.get(placement).isAdReady())) return;
+        fullScreenShowing = true;
         LevelPlayInterstitialAd ad = interstitials.get(placement);
         if (ad != null && ad.isAdReady()) {
-            ad.showAd(activity);
+            try { ad.showAd(activity); }
+            catch (RuntimeException error) { emit("show_error", "interstitial", placement, error.getMessage()); }
         } else {
             emit("show_error", "interstitial", placement, "not loaded");
         }
@@ -245,9 +278,13 @@ public final class LevelPlayAdapter implements AdBridge {
 
     @Override
     public void showRewarded(String placement) {
+        if (!lifecycle.beginShow("rewarded", placement, hostResumed && !destroyed && !activity.isFinishing() && !activity.isDestroyed()
+                && placement != null && rewardedAds.containsKey(placement) && rewardedAds.get(placement).isAdReady())) return;
+        fullScreenShowing = true;
         LevelPlayRewardedAd ad = rewardedAds.get(placement);
         if (ad != null && ad.isAdReady()) {
-            ad.showAd(activity);
+            try { ad.showAd(activity); }
+            catch (RuntimeException error) { emit("show_error", "rewarded", placement, error.getMessage()); }
         } else {
             emit("show_error", "rewarded", placement, "not loaded");
         }
@@ -291,7 +328,7 @@ public final class LevelPlayAdapter implements AdBridge {
         bannerView.setBannerListener(new LevelPlayBannerAdViewListener() {
             @Override
             public void onAdLoaded(LevelPlayAdInfo adInfo) {
-                if (bannerView == loaded) reportBanner("loaded");
+                if (bannerView == loaded) emitBanner("loaded", placement, 0, null);
             }
 
             @Override
@@ -337,11 +374,13 @@ public final class LevelPlayAdapter implements AdBridge {
     @Override
     public void showBanner(String placement) {
         refreshBottomInset();
-        if (bannerView != null && placement.equals(bannerPlacement)) {
+        if (!destroyed && !activity.isFinishing() && !activity.isDestroyed() && bannerView != null && placement != null && placement.equals(bannerPlacement)) {
             bannerView.setVisibility(View.VISIBLE);
             bannerContainer.setVisibility(View.VISIBLE);
             bannerContainer.requestApplyInsets();
             reportBanner("shown");
+        } else {
+            emitBanner("show_error", placement, 0, "not_ready");
         }
     }
 
@@ -357,6 +396,7 @@ public final class LevelPlayAdapter implements AdBridge {
 
     @Override
     public void destroyBanner() {
+        lifecycle.cancelLoad("banner", "destroyed");
         pendingLoads.remove("banner");
         String placement = bannerPlacement;
         destroyBannerInternal();
@@ -434,19 +474,8 @@ public final class LevelPlayAdapter implements AdBridge {
                 ? Math.max(bottom, insets.getSystemGestureInsets().bottom) : bottom;
     }
 
-    private static void emitBanner(String event, String placement, int heightPx, String detail) {
-        try {
-            JSONObject json = new JSONObject()
-                    .put("event", event)
-                    .put("placement", placement == null ? "" : placement)
-                    .put("height_px", heightPx);
-            if (detail != null) {
-                json.put("detail", detail);
-            }
-            EngineShim.emitEvent(EventIds.BANNER_EVENT, json.toString());
-        } catch (JSONException ignored) {
-            // Never let a logging failure kill the SDK callback thread.
-        }
+    private void emitBanner(String event, String placement, int heightPx, String detail) {
+        lifecycle.event(event, "banner", placement, detail, heightPx);
     }
 
     private static String errorMessage(LevelPlayAdError error) {
@@ -457,33 +486,22 @@ public final class LevelPlayAdapter implements AdBridge {
         return message == null ? "unknown" : message;
     }
 
-    private static void emit(String event, String kind, String placement, String detail) {
-        try {
-            JSONObject json = new JSONObject()
-                    .put("event", event)
-                    .put("kind", kind);
-            if (placement != null) {
-                json.put("placement", placement);
-            }
-            if (detail != null) {
-                json.put("detail", detail);
-            }
-            EngineShim.emitEvent(EventIds.AD_EVENT, json.toString());
-        } catch (JSONException ignored) {
-            // Never let a logging failure kill the SDK callback thread.
-        }
+    private void emit(String event, String kind, String placement, String detail) {
+        if ("show_error".equals(event) || "dismissed".equals(event) || "closed".equals(event)) fullScreenShowing = false;
+        lifecycle.event(event, kind, placement, detail, 0);
     }
 
     /**
      * Rewarded callbacks carry explicit {@code reward_type}/{@code amount}
      * fields; {@code detail} stays for readers of the pre-M8.6 wire shape.
      */
-    private static void emitReward(String placement, String rewardType, int amount) {
+    private void emitReward(String placement, String rewardType, int amount) {
+        if (!lifecycle.reward("rewarded", placement)) return;
         try {
             JSONObject json = new JSONObject()
                     .put("event", "rewarded")
                     .put("kind", "rewarded")
-                    .put("placement", placement)
+                    .put("placement", AdLifecycle.text(placement, "default"))
                     .put("reward_type", rewardType == null ? "" : rewardType)
                     .put("amount", amount);
             json.put("detail", (rewardType == null ? "" : rewardType) + " x" + amount);
