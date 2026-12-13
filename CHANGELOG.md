@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M11.5.1)
+
+- Reserve renderer texture slot 0 for the white texture; runtime atlases and fonts
+  begin at slot 1. Refresh player UI theme and font caches on asset changes.
+- Convert merged physical system and banner insets to authored canvas units,
+  accounting for letterbox margins before reserving UI space.
+- Reload banners without a transient hidden event. Use the latest system bottom
+  inset for height reporting before layout, log LevelPlay adaptive-size fallback,
+  and pause hidden AdMob views. Banner `loaded` events report `height_px: 0`.
+- Recognize taps by release distance when no long press fired, including touches
+  that move outside slop and return. Avoid replay UI work without input scripts.
+- Recover shell repair from corrupt fingerprints while protecting user edits,
+  print clean changed-path lists, scope Android scene validation to scene
+  directories, and trim diagnostic JSON samples without quadratic serialization.
+
 ### Added (M11.5)
 
 - Deterministic scalar/vector springs, camera bounds framing and scene component

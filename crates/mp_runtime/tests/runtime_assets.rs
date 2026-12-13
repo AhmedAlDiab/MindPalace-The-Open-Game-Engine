@@ -27,7 +27,7 @@ fn loading_metadata_preserves_slots_and_notifies_hosts_once() {
     let atlas = app.load_atlas("../assets/atlas.json").unwrap();
     let font = app.load_font("../assets/font.json").unwrap();
     assert_ne!(atlas, font);
-    assert_eq!(atlas, 0);
+    assert_eq!(atlas, 1);
     assert_eq!(app.scene_revision(), 0);
     assert_eq!(app.asset_revision(), 2);
     assert_eq!(app.load_atlas("../assets/atlas.json").unwrap(), atlas);

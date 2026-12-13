@@ -180,6 +180,8 @@ a fast Down/Move/Move/Up flick emits Swipe plus an uncancelled DragEnd even
 after drag starts. Pinch cancellation suppresses drag until release.
 `dropped_gesture_count()` reports fixed-capacity overflow without allocating.
 Release under slop still emits Tap after `tap_max_ticks` if LongPress has not fired.
+Moving outside slop cancels LongPress for that touch; returning inside slop before
+release can still emit Tap if drag has not started.
 `mp snap --json` includes non-zero `dropped_gesture_count` in UI diagnostics.
 Unscaled systems run before recognition; on positive world ticks, recognition
 precedes `PreUpdate`, `Update` and `PostUpdate`, so all three read that tick's events.
@@ -191,6 +193,10 @@ flush the replay file. It includes seed/date and optional safe-area `insets`; CL
 manifest, then defaults. Older files remain valid. `sim`, `check`, `bisect`
 and `trace` share UI routing, rebuild the tree after scene changes, update layout
 each tick and drain storage requests into memory after each step.
+Replay `insets` are recorded host layout inputs in authored canvas units and are
+outside `state_hash`. Android converts physical system and banner occupancy to
+these units using the fitted canvas viewport; keep the same recorded insets when
+reproducing UI input routing.
 
 ### Host services, scenes and rendering
 
@@ -202,6 +208,8 @@ the one-tick `back_pressed()` latch.
 `request_storage(StorageRequest)` queues persistence; Android uses EngineShim,
 desktop uses FileStorage, and replies populate `storage_mut()`. Consume each reply
 once with `take_storage_reply()`; queued Save and Read each produce a reply.
+Replies are consumed in FIFO order: each call removes the oldest available
+reply, so drain them in a loop when several operations are queued.
 `dropped_storage_reply_count()` counts rejected replies when the bounded ring is
 full. Android flushes storage on lifecycle Pause.
 

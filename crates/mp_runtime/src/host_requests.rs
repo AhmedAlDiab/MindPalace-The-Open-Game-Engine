@@ -7,7 +7,7 @@ use crate::GameApp;
 
 pub const MAX_HAPTIC_REQUESTS: usize = 32;
 pub const MAX_STORAGE_REQUESTS: usize = 16;
-pub const MAX_STORAGE_REPLIES: usize = 32;
+pub const MAX_STORAGE_REPLIES: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HapticRequest {

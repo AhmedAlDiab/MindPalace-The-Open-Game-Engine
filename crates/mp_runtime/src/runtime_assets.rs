@@ -17,7 +17,7 @@ impl GameApp {
             .map(|a| a.texture_slot_id)
             .chain(self.fonts.values().map(|a| a.texture_slot_id))
             .max()
-            .map_or(0, |slot| slot + 1)
+            .map_or(1, |slot| slot + 1)
     }
 
     /// Load an atlas relative to the current scene; hosts upload it on the next frame.

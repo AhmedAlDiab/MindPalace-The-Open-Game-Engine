@@ -16,6 +16,8 @@ pub(crate) fn present_player(
     }
     let canvas = host.app.canvas_size();
     let canvas_f = [canvas.0 as f32, canvas.1 as f32];
+    host.insets.set_surface(renderer.size());
+    host.app.set_safe_area(host.insets.canvas_area(canvas));
     let insets = host.app.safe_area();
     if let Some(ui) = &mut host.ui {
         ui.update(canvas_f, insets);

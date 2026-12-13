@@ -74,10 +74,14 @@ pub fn repair_android_shell(
             root.display(),
             report.changed_files.len()
         );
-        println!(
-            "upgraded: {:?}\nuser_modified: {:?}",
-            report.upgraded, report.user_modified
-        );
+        for (label, files) in [
+            ("upgraded", &report.upgraded),
+            ("user_modified", &report.user_modified),
+        ] {
+            if !files.is_empty() {
+                println!("{label}: {}", files.join(", "));
+            }
+        }
     }
     if report.blocked {
         eprintln!("shell repair refused user-modified files; use --force to replace them");

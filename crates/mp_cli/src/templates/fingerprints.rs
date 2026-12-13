@@ -38,8 +38,16 @@ pub(super) fn digest(path: &Path, bytes: &[u8]) -> String {
 pub(super) fn read(android: &Path) -> Result<BTreeMap<String, String>, CliError> {
     let path = android.join(".mp-shell.json");
     match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map_err(|error| CliError::validation(format!("invalid {}: {error}", path.display()))),
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(fingerprints) => Ok(fingerprints),
+            Err(error) => {
+                eprintln!(
+                    "warning: invalid {}: {error}; treating fingerprints as empty; differing managed files are protected as user-modified (use --force or delete .mp-shell.json to recover)",
+                    path.display()
+                );
+                Ok(BTreeMap::new())
+            }
+        },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
         Err(error) => Err(CliError::asset(format!(
             "could not read {}: {error}",
@@ -58,6 +66,48 @@ pub(super) fn metadata(plan: &[super::ManagedFile]) -> Result<Vec<u8>, CliError>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn corrupt_fingerprints_protect_edits_and_allow_forced_recovery() {
+        let root = std::env::temp_dir().join(format!("mp-shell-corrupt-{}", std::process::id()));
+        super::super::write_android_shell(
+            &root,
+            "org.example.game",
+            "org.example.game",
+            "Game",
+            "game",
+        )
+        .unwrap();
+        let android = root.join("android");
+        let managed = android.join("app/proguard-rules.pro");
+        std::fs::write(&managed, b"# user edit\n").unwrap();
+        for corrupt in [b"{broken".as_slice(), b"{\"file\":42}", b"null", b"\xff"] {
+            std::fs::write(android.join(".mp-shell.json"), corrupt).unwrap();
+            assert!(super::read(&android).unwrap().is_empty());
+            let options = |force| super::super::ShellOptions {
+                package: "org.example.game",
+                app_id: "org.example.game",
+                label: "Game",
+                project: "game",
+                preserve_icons: true,
+                dry_run: false,
+                force,
+                namespace: None,
+            };
+            let report = super::super::write_shell(&root, options(false)).unwrap();
+            assert!(report.blocked);
+            assert_eq!(report.user_modified, ["android/app/proguard-rules.pro"]);
+            assert_eq!(std::fs::read(&managed).unwrap(), b"# user edit\n");
+            assert!(
+                !super::super::write_shell(&root, options(true))
+                    .unwrap()
+                    .blocked
+            );
+            assert!(!super::read(&android).unwrap().is_empty());
+            std::fs::write(&managed, b"# user edit\n").unwrap();
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn unedited_previous_generation_upgrades_without_force() {
         let root = std::env::temp_dir().join(format!("mp-shell-upgrade-{}", std::process::id()));

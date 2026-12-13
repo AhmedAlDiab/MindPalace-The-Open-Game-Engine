@@ -42,10 +42,12 @@ public final class AdMobAdapter implements AdBridge {
     private String bannerPlacement;
     private int bannerAdHeightPx;
     private int reportedBannerHeightPx;
+    private int lastBottomInsetPx;
     private boolean initializationStarted;
 
     public AdMobAdapter(Activity activity) {
         this.activity = activity;
+        refreshBottomInset();
     }
 
     /** Called only by an ad load, after the game has had a chance to request consent. */
@@ -123,7 +125,6 @@ public final class AdMobAdapter implements AdBridge {
     @Override
     public void loadBanner(String placement) {
         ensureInitialized();
-        hideBanner();
         destroyBannerInternal();
         bannerPlacement = placement;
         bannerContainer = new FrameLayout(activity);
@@ -186,6 +187,7 @@ public final class AdMobAdapter implements AdBridge {
 
     @Override
     public void showBanner(String placement) {
+        refreshBottomInset();
         // Placement is bound at load time; show is a no-op for other units.
         if (bannerView != null && placement.equals(bannerPlacement)) {
             bannerView.setVisibility(View.VISIBLE);
@@ -199,6 +201,7 @@ public final class AdMobAdapter implements AdBridge {
     @Override
     public void hideBanner() {
         if (bannerView != null) {
+            bannerView.pause();
             bannerView.setVisibility(View.GONE);
             bannerContainer.setVisibility(View.GONE);
             reportedBannerHeightPx = 0;
@@ -230,18 +233,11 @@ public final class AdMobAdapter implements AdBridge {
     }
 
     private void installBannerInsets() {
+        refreshBottomInset();
         FrameLayout container = bannerContainer;
         container.setOnApplyWindowInsetsListener((view, insets) -> {
-            int bottom;
-            if (Build.VERSION.SDK_INT >= 30) {
-                bottom = insets.getInsets(WindowInsets.Type.systemBars()
-                        | WindowInsets.Type.systemGestures()).bottom;
-            } else {
-                bottom = insets.getSystemWindowInsetBottom();
-                if (Build.VERSION.SDK_INT >= 29) {
-                    bottom = Math.max(bottom, insets.getSystemGestureInsets().bottom);
-                }
-            }
+            int bottom = bottomInset(insets);
+            lastBottomInsetPx = bottom;
             if (view.getPaddingBottom() != bottom) {
                 view.setPadding(0, 0, 0, bottom);
                 reportBanner("shown");
@@ -264,16 +260,31 @@ public final class AdMobAdapter implements AdBridge {
                     && bannerView.getVisibility() == View.VISIBLE;
             if ("shown".equals(event) && !visible) return;
             int height = 0;
-            if (visible) {
+            if (visible && !"loaded".equals(event)) {
                 height = container.getHeight();
                 if (height == 0 || container.isLayoutRequested()) {
-                    height = bannerAdHeightPx + container.getPaddingBottom();
+                    height = bannerAdHeightPx + lastBottomInsetPx;
                 }
             }
             if ("shown".equals(event) && height == reportedBannerHeightPx) return;
             if ("shown".equals(event)) reportedBannerHeightPx = height;
             emitBanner(event, bannerPlacement, height, null);
         });
+    }
+
+    private void refreshBottomInset() {
+        WindowInsets insets = activity.getWindow().getDecorView().getRootWindowInsets();
+        if (insets != null) lastBottomInsetPx = bottomInset(insets);
+    }
+
+    private static int bottomInset(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            return insets.getInsets(WindowInsets.Type.systemBars()
+                    | WindowInsets.Type.systemGestures()).bottom;
+        }
+        int bottom = insets.getSystemWindowInsetBottom();
+        return Build.VERSION.SDK_INT >= 29
+                ? Math.max(bottom, insets.getSystemGestureInsets().bottom) : bottom;
     }
 
     private static void emitBanner(String event, String placement, int heightPx, String detail) {
