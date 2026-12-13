@@ -5,7 +5,8 @@ import android.os.Bundle;
 import com.google.androidgamesdk.GameActivity;
 
 /**
- * Loads libm2_arcade.so and delegates the surface lifecycle to the Rust host.
+ * Loads the native library and delegates the surface lifecycle to the Rust
+ * host.
  *
  * <p>The {@link EngineShim} is created <em>before</em> {@code super.onCreate}
  * because GameActivity can invoke the Rust {@code android_on_create} entry
@@ -37,6 +38,12 @@ public final class MainActivity extends GameActivity {
     }
 
     @Override
+    protected void onPause() {
+        if (engineShim != null) engineShim.onActivityPause();
+        super.onPause();
+    }
+
+    @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (engineShim != null) {
@@ -47,8 +54,6 @@ public final class MainActivity extends GameActivity {
     @Override
     public void onBackPressed() {
         // API 27-32 fallback for OnBackInvokedCallback (API 33+ registers it).
-        // Report the press to Rust; the game decides whether to handle it or
-        // the player host moves the task to the background.
         if (engineShim != null) {
             engineShim.onBackPressed();
             return;

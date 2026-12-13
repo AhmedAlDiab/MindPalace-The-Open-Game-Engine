@@ -13,6 +13,42 @@ use mp_runtime::prelude::*;
 use mp_schema::{Canvas, Scene};
 use serde::{Deserialize, Serialize};
 
+#[test]
+fn six_format_ads_and_viewport_helpers_compile_from_prelude() {
+    assert_eq!(
+        physical_to_canvas_scale([1080, 1920], [360., 640.]),
+        1. / 3.
+    );
+    assert_eq!(canvas_to_physical_scale([1080, 1920], [360., 640.]), 3.);
+    assert_eq!(
+        canvas_rect_to_physical([10., 20., 100., 50.], [1080, 2400], [360., 640.]),
+        [30, 300, 300, 150]
+    );
+    let event = PlatformEvent::AdEvent(
+        br#"{"event":"rewarded","kind":"rewarded_interstitial","reward_type":"coins","amount":3}"#
+            .to_vec(),
+    );
+    let AdEventReply {
+        kind,
+        event,
+        amount,
+        ..
+    } = decode_ad_event(&event).unwrap();
+    assert_eq!(
+        (kind, event, amount),
+        (AdKind::RewardedInterstitial, AdEventKind::Rewarded, 3)
+    );
+    let _: fn(&dyn AdService, &str) = |ads, placement| {
+        ads.load_app_open(placement);
+        ads.show_app_open(placement);
+        ads.load_rewarded_interstitial(placement);
+        ads.show_rewarded_interstitial(placement);
+        ads.load_native(placement);
+        ads.show_native(placement, [0, 0, 320, 240], true);
+        ads.hide_native();
+    };
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct MyState {
     score: u32,

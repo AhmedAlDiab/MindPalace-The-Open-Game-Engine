@@ -66,6 +66,15 @@ impl MessageId {
     pub const BANNER_EVENT: Self = Self(0x001C);
     pub const AD_EVENT: Self = Self(0x001F);
 
+    // Extended ads: 0x0040-0x0046. Existing wire IDs never move.
+    pub const AD_LOAD_APP_OPEN: Self = Self(0x0040);
+    pub const AD_SHOW_APP_OPEN: Self = Self(0x0041);
+    pub const AD_LOAD_REWARDED_INTERSTITIAL: Self = Self(0x0042);
+    pub const AD_SHOW_REWARDED_INTERSTITIAL: Self = Self(0x0043);
+    pub const AD_LOAD_NATIVE: Self = Self(0x0044);
+    pub const AD_SHOW_NATIVE: Self = Self(0x0045);
+    pub const AD_HIDE_NATIVE: Self = Self(0x0046);
+
     // Billing: 0x0020-0x002F
     pub const BILLING_QUERY_PRODUCTS: Self = Self(0x0020);
     pub const BILLING_PURCHASE: Self = Self(0x0021);
@@ -98,7 +107,7 @@ impl MessageId {
     /// Decode a raw JNI value, returning `None` for unassigned IDs.
     pub const fn from_raw(raw: u16) -> Option<Self> {
         match raw {
-            0x0001..=0x003F => Some(Self(raw)),
+            0x0001..=0x0046 => Some(Self(raw)),
             _ => None,
         }
     }
@@ -364,6 +373,16 @@ pub trait AdService: Send + Sync {
     fn show_interstitial(&self, placement: &str);
     fn load_rewarded(&self, placement: &str);
     fn show_rewarded(&self, placement: &str);
+
+    /// Load an App Open ad; showing remains an explicit game decision.
+    fn load_app_open(&self, placement: &str);
+    fn show_app_open(&self, placement: &str);
+    fn load_rewarded_interstitial(&self, placement: &str);
+    fn show_rewarded_interstitial(&self, placement: &str);
+    fn load_native(&self, placement: &str);
+    /// Show a native card in physical `[x, y, width, height]` pixels.
+    fn show_native(&self, placement: &str, rect: [i32; 4], dark: bool);
+    fn hide_native(&self);
 
     /// Ask UMP for fresh consent. The result arrives as
     /// [`PlatformEvent::ConsentEvent`].
@@ -710,7 +729,7 @@ mod tests {
             }
         }
         assert_eq!(MessageId::from_raw(0x0000), None);
-        assert_eq!(MessageId::from_raw(0x0040), None);
+        assert_eq!(MessageId::from_raw(0x0047), None);
     }
 
     #[test]

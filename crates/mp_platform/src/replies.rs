@@ -10,7 +10,7 @@ use serde::Deserialize;
 // Ads (AD_EVENT)
 // ---------------------------------------------------------------------------
 
-/// Decoded interstitial/rewarded/init result from AdMob or LevelPlay.
+/// Decoded ad/init result. Use `decode_ad_event` to retain typed reward formats.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum AdReply {
     Loaded {
@@ -40,6 +40,19 @@ pub enum AdReply {
         placement: String,
         detail: String,
     },
+    Failed {
+        kind: String,
+        placement: String,
+        reason: String,
+    },
+    Hidden {
+        kind: String,
+        placement: String,
+    },
+    Clicked {
+        kind: String,
+        placement: String,
+    },
     Initialized,
     InitError {
         detail: String,
@@ -64,6 +77,8 @@ struct AdWire {
     reward_type: String,
     #[serde(default)]
     amount: Option<i64>,
+    #[serde(default)]
+    reason: String,
 }
 
 /// Decode an `AD_EVENT` payload:
@@ -86,7 +101,7 @@ pub fn decode_ad_reply(payload: &[u8]) -> AdReply {
             kind: wire.kind,
             placement: wire.placement,
         },
-        "dismissed" => AdReply::Dismissed {
+        "dismissed" | "closed" => AdReply::Dismissed {
             kind: wire.kind,
             placement: wire.placement,
         },
@@ -110,6 +125,19 @@ pub fn decode_ad_reply(payload: &[u8]) -> AdReply {
             detail: wire.detail,
         },
         "initialized" => AdReply::Initialized,
+        "failed" => AdReply::Failed {
+            kind: wire.kind,
+            placement: wire.placement,
+            reason: wire.reason,
+        },
+        "hidden" => AdReply::Hidden {
+            kind: wire.kind,
+            placement: wire.placement,
+        },
+        "clicked" => AdReply::Clicked {
+            kind: wire.kind,
+            placement: wire.placement,
+        },
         "init_error" => AdReply::InitError {
             detail: wire.detail,
         },

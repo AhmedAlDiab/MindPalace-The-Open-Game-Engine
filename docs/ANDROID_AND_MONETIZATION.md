@@ -151,6 +151,35 @@ only the table above is a current, dated measurement.
 
 ## Banners & typed service replies (M8)
 
+- **Six AdMob formats** (25.5.0): banner, interstitial, rewarded, App Open,
+  Rewarded Interstitial and Native Advanced. Use `shim.ads()` with
+  `load_app_open/show_app_open`,
+  `load_rewarded_interstitial/show_rewarded_interstitial`, and
+  `load_native/show_native/hide_native` alongside the existing commands.
+  LevelPlay 9.6.0 returns `failed` with `reason: "unsupported_format"` for the
+  three new formats. Disabled ads add no provider dependencies.
+- **App Open** shows only on an explicit request while the activity is resumed,
+  with a matching loaded placement less than four hours old and no full-screen
+  ad showing. Activity resume/pause is forwarded automatically by the engine.
+  Rewarded Interstitial reports `reward_type` and numeric `amount` once per show.
+- **Native Advanced**: `show_native(placement, [x, y, w, h], dark)` creates a
+  programmatic card with headline, body, advertiser, icon, media, action button,
+  ad disclosure and SDK AdChoices. Its physical pixel rectangle is clamped to
+  the decor bounds; `dark` selects the palette. `hide_native()` conceals it;
+  loading a replacement or destroying the activity releases the views and ad.
+  UI mutations run on the main thread; stale load callbacks are discarded.
+- **Coordinate conversion**: the runtime prelude and player host export
+  `physical_to_canvas_scale(surface: [u32; 2], canvas: [f32; 2])` and its inverse
+  `canvas_to_physical_scale`. Use
+  `canvas_rect_to_physical([x, y, w, h], surface, canvas)` for native overlays;
+  it includes the centered fitted-canvas offset and rounds edges outward.
+  Invalid dimensions produce zero. For a 360×640 canvas on 1080×2400,
+  `[10., 20., 100., 50.]` becomes `[30, 300, 300, 150]` physical pixels.
+- **Unified replies**: `decode_ad_event(&event)` handles both `AdEvent` and
+  `BannerEvent`, returning `AdEventReply` with typed `AdKind` and `AdEventKind`.
+  It preserves placement, failure reason/detail, reward type/amount and banner
+  height. Legacy `dismissed` maps to `Closed`; load/show errors map to `Failed`.
+  Existing `decode_ad_reply` and `decode_banner_reply` remain available.
 - **Banner ads** (feature builds only): `load_banner/show_banner/hide_banner/destroy_banner`
   with placement = ad unit id. AdMob uses an anchored adaptive banner
   (width converted to dp); LevelPlay sets an adaptive size with a BANNER fallback.

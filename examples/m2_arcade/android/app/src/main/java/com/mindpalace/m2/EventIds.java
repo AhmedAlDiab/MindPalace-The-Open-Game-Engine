@@ -1,9 +1,8 @@
 package com.mindpalace.m2;
 
 /**
- * JNI message IDs shared with the Rust side (`mp_platform::MessageId`) and
- * locked to the ranges in the engine design notes §D.3. The numeric values are
- * the wire contract: never renumber them.
+ * JNI message IDs shared with the Rust side (`mp_platform::MessageId`). The
+ * numeric values are the wire contract: never renumber them.
  */
 public final class EventIds {
     private EventIds() {}
@@ -14,11 +13,8 @@ public final class EventIds {
     public static final int INSETS = 0x0003;
     public static final int OPEN_URL = 0x0004;
     public static final int TOAST = 0x0005;
-    /** System back gesture/button, JVM to engine. */
     public static final int BACK_PRESS = 0x0006;
-    /** Encrypted storage result, JVM to engine. */
     public static final int STORAGE_EVENT = 0x0007;
-    /** Engine to JVM: move the activity to the background. */
     public static final int EXIT_TO_HOME = 0x0008;
 
     // Encrypted storage commands: 0x0009-0x000F
@@ -50,6 +46,15 @@ public final class EventIds {
     public static final int AD_DESTROY_BANNER = 0x001B;
     public static final int BANNER_EVENT = 0x001C;
     public static final int AD_EVENT = 0x001F;
+
+    // Extended ad commands. Existing IDs remain stable.
+    public static final int AD_LOAD_APP_OPEN = 0x0040;
+    public static final int AD_SHOW_APP_OPEN = 0x0041;
+    public static final int AD_LOAD_REWARDED_INTERSTITIAL = 0x0042;
+    public static final int AD_SHOW_REWARDED_INTERSTITIAL = 0x0043;
+    public static final int AD_LOAD_NATIVE = 0x0044;
+    public static final int AD_SHOW_NATIVE = 0x0045;
+    public static final int AD_HIDE_NATIVE = 0x0046;
 
     // Billing: 0x0020-0x002F
     public static final int BILLING_QUERY_PRODUCTS = 0x0020;

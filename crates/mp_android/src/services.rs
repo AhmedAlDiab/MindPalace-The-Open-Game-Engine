@@ -31,6 +31,13 @@ pub fn ad_placement_payload(placement: &str) -> Vec<u8> {
     json!({ "placement": placement }).to_string().into_bytes()
 }
 
+/// Native overlay placement, physical pixel rectangle, and dark/light theme.
+pub fn ad_native_payload(placement: &str, rect: [i32; 4], dark: bool) -> Vec<u8> {
+    json!({ "placement": placement, "rect": rect, "dark": dark })
+        .to_string()
+        .into_bytes()
+}
+
 pub fn billing_query_payload(product_type: BillingProductType, product_ids: &[&str]) -> Vec<u8> {
     json!({ "type": product_type.as_str(), "ids": product_ids })
         .to_string()

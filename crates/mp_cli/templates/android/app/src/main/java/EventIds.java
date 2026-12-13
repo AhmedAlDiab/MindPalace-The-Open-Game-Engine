@@ -47,6 +47,15 @@ public final class EventIds {
     public static final int BANNER_EVENT = 0x001C;
     public static final int AD_EVENT = 0x001F;
 
+    // Extended ad commands. Existing IDs remain stable.
+    public static final int AD_LOAD_APP_OPEN = 0x0040;
+    public static final int AD_SHOW_APP_OPEN = 0x0041;
+    public static final int AD_LOAD_REWARDED_INTERSTITIAL = 0x0042;
+    public static final int AD_SHOW_REWARDED_INTERSTITIAL = 0x0043;
+    public static final int AD_LOAD_NATIVE = 0x0044;
+    public static final int AD_SHOW_NATIVE = 0x0045;
+    public static final int AD_HIDE_NATIVE = 0x0046;
+
     // Billing: 0x0020-0x002F
     public static final int BILLING_QUERY_PRODUCTS = 0x0020;
     public static final int BILLING_PURCHASE = 0x0021;

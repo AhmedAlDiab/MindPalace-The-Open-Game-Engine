@@ -603,6 +603,45 @@ impl StorageService for AndroidPlatform {
 
 #[cfg(any(feature = "admob", feature = "levelplay"))]
 impl mp_platform::AdService for AndroidPlatform {
+    fn load_app_open(&self, placement: &str) {
+        self.dispatch_ad(
+            MessageId::AD_LOAD_APP_OPEN,
+            &services::ad_placement_payload(placement),
+        );
+    }
+    fn show_app_open(&self, placement: &str) {
+        self.dispatch_ad(
+            MessageId::AD_SHOW_APP_OPEN,
+            &services::ad_placement_payload(placement),
+        );
+    }
+    fn load_rewarded_interstitial(&self, placement: &str) {
+        self.dispatch_ad(
+            MessageId::AD_LOAD_REWARDED_INTERSTITIAL,
+            &services::ad_placement_payload(placement),
+        );
+    }
+    fn show_rewarded_interstitial(&self, placement: &str) {
+        self.dispatch_ad(
+            MessageId::AD_SHOW_REWARDED_INTERSTITIAL,
+            &services::ad_placement_payload(placement),
+        );
+    }
+    fn load_native(&self, placement: &str) {
+        self.dispatch_ad(
+            MessageId::AD_LOAD_NATIVE,
+            &services::ad_placement_payload(placement),
+        );
+    }
+    fn show_native(&self, placement: &str, rect: [i32; 4], dark: bool) {
+        self.dispatch_ad(
+            MessageId::AD_SHOW_NATIVE,
+            &services::ad_native_payload(placement, rect, dark),
+        );
+    }
+    fn hide_native(&self) {
+        self.dispatch_ad(MessageId::AD_HIDE_NATIVE, &[]);
+    }
     fn load_interstitial(&self, placement: &str) {
         self.dispatch_ad(
             MessageId::AD_LOAD_INTERSTITIAL,

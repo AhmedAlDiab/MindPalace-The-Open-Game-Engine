@@ -48,6 +48,25 @@ import java.util.concurrent.ConcurrentHashMap;
  * All SDK callbacks emit {@code EventIds.AD_EVENT} (0x001F) JSON events.
  */
 public final class LevelPlayAdapter implements AdBridge {
+    private void unsupported(String kind, String placement) {
+        activity.runOnUiThread(() -> {
+            try {
+                JSONObject json = new JSONObject().put("event", "failed").put("status", "failed")
+                        .put("kind", kind).put("placement", placement == null ? "" : placement)
+                        .put("reason", "unsupported_format");
+                EngineShim.emitEvent(EventIds.AD_EVENT, json.toString());
+            } catch (JSONException ignored) { }
+        });
+    }
+
+    @Override public void loadAppOpen(String placement) { unsupported("app_open", placement); }
+    @Override public void showAppOpen(String placement) { unsupported("app_open", placement); }
+    @Override public void loadRewardedInterstitial(String placement) { unsupported("rewarded_interstitial", placement); }
+    @Override public void showRewardedInterstitial(String placement) { unsupported("rewarded_interstitial", placement); }
+    @Override public void loadNative(String placement) { unsupported("native", placement); }
+    @Override public void showNative(String placement, int[] rect, boolean dark) { unsupported("native", placement); }
+    @Override public void hideNative() { unsupported("native", ""); }
+    @Override public void onHostResume() { }
     private final Activity activity;
     // SDK callbacks and Rust dispatches race on these caches, so they must be
     // concurrent maps (a HashMap can corrupt under concurrent put/remove).

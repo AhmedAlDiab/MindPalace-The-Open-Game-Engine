@@ -38,6 +38,12 @@ public final class MainActivity extends GameActivity {
     }
 
     @Override
+    protected void onPause() {
+        if (engineShim != null) engineShim.onActivityPause();
+        super.onPause();
+    }
+
+    @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (engineShim != null) {

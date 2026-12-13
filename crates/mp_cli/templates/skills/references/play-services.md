@@ -25,34 +25,6 @@ match event {
         ConsentReply::Error { message, code } => { /* log, continue */ }
         ConsentReply::Unknown => {}
     },
-    PlatformEvent::BannerEvent(p) => match decode_banner_reply(&p) {
-        BannerReply { event: BannerEventKind::Loaded, height_px, .. } => {
-            bottom_clearance_px = height_px; // reserve HUD space above banner
-        }
-        _ => {}
-    },
-    PlatformEvent::AdEvent(p) => match decode_ad_reply(&p) {
-        AdReply::Rewarded { placement, reward_type, amount } => { /* grant */ }
-        AdReply::Dismissed { .. } => { /* interstitial closed */ }
-        _ => {}
-    },
-    PlatformEvent::PurchaseResult(p) => match decode_billing_reply(&p) {
-        BillingReply::Purchases { purchases, .. } => {
-            for purchase in purchases {
-                if purchase.state == PurchaseState::Purchased {
-                    grant_once(&purchase.product_id);
-                    if !purchase.acknowledged {
-                        if let Some(billing) = self.shim.billing() {
-                            billing.acknowledge_purchase(&purchase.purchase_token);
-                        }
-                    }
-                }
-            }
-        }
-        BillingReply::Products { products, .. } => { /* show the store UI */ }
-        BillingReply::Error { detail, .. } => log::warn!("billing: {detail}"),
-        BillingReply::Unknown => {}
-    },
     _ => {}
 }
 ```
@@ -60,7 +32,9 @@ match event {
 Commands (via `EngineShim`/`shim.ads()`):
 
 - Ads: `load_interstitial/show_interstitial`, `load_rewarded/show_rewarded`,
-  `load_banner/show_banner/hide_banner/destroy_banner` (placement = ad unit id).
+  `load_banner/show_banner/hide_banner/destroy_banner`, `load_app_open/show_app_open`,
+  `load_rewarded_interstitial/show_rewarded_interstitial`, `load_native`,
+  `show_native(placement, rect, dark)`, `hide_native()` (placement = ad unit id).
 - Consent first: `request_consent()`, then gate ad loads on `can_request_ads`.
 - Billing: `query_products(type, ids)`, `purchase(type, id)`, `restore()`.
   Consume a consumable after granting; acknowledge a one-off or subscription
@@ -69,6 +43,8 @@ Commands (via `EngineShim`/`shim.ads()`):
   `decode_billing_reply_with_source` splits updates/restores.
 - Billing reconnects after a Play Store update; grant `Purchases` idempotently
   (the same list arrives again).
+  `decode_billing_reply(&payload)` yields `BillingReply::{Purchases,Products,Error,Unknown}`.
+  Grant only `PurchaseState::Purchased`; check `acknowledged` before acknowledging.
 - GPGS: `request_sign_in()`, `unlock_achievement(id)`,
   `increment_achievement(id, steps)`, `submit_score(board, score)`,
   `submit_event(event, amount)`, `show_leaderboard_ui(board)`.
@@ -77,4 +53,18 @@ Commands (via `EngineShim`/`shim.ads()`):
   conflict replies arrive with `ok:false, conflict:true` — resolve, then retry.
 Decode sign-in via `decode_auth_reply`; saves via `decode_gpgs_op_reply`.
 
-Banner: raise the bottom HUD by `height_px` on `Loaded`; release on `destroyed`.
+AdMob 25.5.0 supports all six formats. LevelPlay rejects the three new formats
+with `failed`/`unsupported_format`. App Open shows explicitly while resumed;
+the engine forwards resume/pause. Native Advanced uses a clamped physical
+`[x,y,w,h]` overlay; `dark` selects styling. Hide conceals it; teardown releases it.
+
+For both ad channels, `decode_ad_event(&event)` returns `AdEventReply` with
+`AdKind::{Banner,Interstitial,Rewarded,AppOpen,RewardedInterstitial,Native}` and
+`AdEventKind::{Loaded,Shown,Closed,Rewarded,Hidden,Destroyed,Clicked,Failed}`.
+`reason` describes failures; `reward_type`/`amount` retain the rewarded format.
+Banner `height_px` is physical bottom occupancy: zero on `Loaded`, reserve on
+`Shown`, release on `Hidden`/`Destroyed`. The player converts insets automatically.
+`physical_to_canvas_scale(surface, canvas)` gives canvas units per pixel;
+`canvas_to_physical_scale` is its inverse. For a native card use
+`canvas_rect_to_physical([x,y,w,h], surface, canvas)`; both sizes are `[w,h]`,
+surface is `u32`, canvas is `f32`. Conversion includes centered letterboxing.
