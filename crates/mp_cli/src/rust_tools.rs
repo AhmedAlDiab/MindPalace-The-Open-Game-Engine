@@ -191,8 +191,8 @@ pub(crate) fn cargo_scope(input: &Path) -> Option<CargoScope> {
 }
 
 pub(crate) fn run_cargo(root: &Path, args: &[String]) -> CargoStage {
-    let program = std::env::var("MP_CARGO").unwrap_or_else(|_| "cargo".to_owned());
-    let output = Command::new(&program).current_dir(root).args(args).output();
+    let program = "cargo";
+    let output = Command::new(program).current_dir(root).args(args).output();
     let Ok(output) = output else {
         return CargoStage {
             ok: false,

@@ -40,6 +40,13 @@ fn event_queue() -> &'static ArrayQueue<PlatformEvent> {
     EVENT_QUEUE.get_or_init(|| ArrayQueue::new(EVENT_QUEUE_CAPACITY))
 }
 
+fn reset_session_events() {
+    let queue = event_queue();
+    while queue.pop().is_some() {}
+    CRITICAL_EVENTS.store(0, Ordering::Release);
+    DROPPED_EVENTS.store(0, Ordering::Relaxed);
+}
+
 /// Cached JNI handles for one activity instance.
 struct Bridge {
     vm: JavaVM,
@@ -49,6 +56,8 @@ struct Bridge {
 
 static BRIDGE: RwLock<Option<Arc<Bridge>>> = RwLock::new(None);
 
+// jni 0.22.4's macro expands AtomicBool::fetch_update, deprecated in Rust 1.99+.
+#[allow(deprecated)]
 const NATIVE_ON_EVENT: NativeMethod = native_method! {
     static fn native_on_event(event_type: jint, payload: [jbyte]),
 };
@@ -87,6 +96,7 @@ pub fn on_create(state: &OnCreateState) {
 }
 
 fn install(env: &mut Env<'_>, state: &OnCreateState, vm: &JavaVM) -> jni::errors::Result<()> {
+    reset_session_events();
     // SAFETY: `activity_as_ptr` returns the activity global reference valid at
     // least until `android_on_create` returns; `JObject::from_raw` only wraps
     // the raw pointer for the duration of this call.
@@ -202,4 +212,24 @@ pub fn poll_event() -> Option<PlatformEvent> {
 /// command rejected locally still produces the reply its caller awaits.
 pub fn push_event(event: PlatformEvent) -> bool {
     event_queue().push(event).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_reset_drains_queued_and_latched_events_and_counters() {
+        reset_session_events();
+        event_queue().push(PlatformEvent::BackPress).unwrap();
+        crate::focus::latch(&CRITICAL_EVENTS, &PlatformEvent::BackPress);
+        DROPPED_EVENTS.store(9, Ordering::Relaxed);
+
+        reset_session_events();
+
+        assert!(event_queue().is_empty());
+        assert_eq!(CRITICAL_EVENTS.load(Ordering::Acquire), 0);
+        assert_eq!(DROPPED_EVENTS.load(Ordering::Relaxed), 0);
+        assert_eq!(poll_event(), None);
+    }
 }

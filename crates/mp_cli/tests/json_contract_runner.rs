@@ -58,12 +58,39 @@ fn compiled_project(tag: &str) -> (PathBuf, PathBuf) {
     (dir, scene)
 }
 
-fn run(args: &[&str], cargo: &str) -> Output {
+fn path_fixture(tag: &str, stub: bool) -> PathBuf {
+    let dir = fixture_dir(tag);
+    if stub {
+        let name = if cfg!(windows) { "cargo.exe" } else { "cargo" };
+        std::fs::copy(mp(), dir.join(name)).expect("copy cargo stub");
+    }
+    dir
+}
+
+fn run(args: &[&str], path_dir: &Path) -> Output {
+    let path = if path_dir == real_cargo_dir() {
+        std::env::join_paths(
+            std::iter::once(path_dir.to_owned()).chain(std::env::split_paths(
+                &std::env::var_os("PATH").unwrap_or_default(),
+            )),
+        )
+        .unwrap()
+    } else {
+        path_dir.to_owned().into_os_string()
+    };
     Command::new(mp())
         .args(args)
-        .env("MP_CARGO", cargo)
+        .env("PATH", path)
+        .env("MP_CARGO", "this-value-must-be-ignored")
         .output()
         .expect("mp binary runs")
+}
+
+fn real_cargo_dir() -> PathBuf {
+    Path::new(env!("CARGO"))
+        .parent()
+        .expect("cargo directory")
+        .to_path_buf()
 }
 
 fn stdout_json(output: &Output) -> serde_json::Value {
@@ -80,7 +107,7 @@ fn a_broken_build_exits_4_with_one_envelope() {
     let (_dir, scene) = compiled_project("broken-build");
     let output = run(
         &["sim", scene.to_str().unwrap(), "--ticks", "1", "--json"],
-        env!("CARGO"),
+        &real_cargo_dir(),
     );
     assert_eq!(
         output.status.code(),
@@ -106,12 +133,29 @@ fn a_broken_build_exits_4_with_one_envelope() {
 }
 
 #[test]
+fn bogus_mp_cargo_cannot_override_real_cargo_for_test() {
+    let root = fixture_dir("legacy");
+    write(
+        &root.join("Cargo.toml"),
+        "[package]\nname='legacy'\nversion='0.1.0'\n[workspace]\n",
+    );
+    write(&root.join("src/lib.rs"), "#[test] fn runs() {}");
+    let result = run(
+        &["test", root.to_str().unwrap(), "--json"],
+        &real_cargo_dir(),
+    );
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(stdout_json(&result)["ok"], true);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_missing_cargo_program_exits_4_with_one_envelope() {
     let (_dir, scene) = compiled_project("missing-cargo");
-    let missing = std::env::temp_dir().join("mp-no-such-cargo-binary");
+    let missing = path_fixture("missing-cargo-bin", false);
     let output = run(
         &["sim", scene.to_str().unwrap(), "--ticks", "1", "--json"],
-        missing.to_str().unwrap(),
+        &missing,
     );
     assert_eq!(output.status.code(), Some(4));
     let value = stdout_json(&output);
@@ -130,9 +174,10 @@ fn a_child_that_prints_nothing_still_yields_one_envelope() {
     // `mp` as the stub cargo rejects the unknown `run` subcommand and exits 1
     // without writing a report, because `--json` sits after `--`.
     let (_dir, scene) = compiled_project("silent-child");
+    let stub_dir = path_fixture("silent-child-bin", true);
     let output = run(
         &["sim", scene.to_str().unwrap(), "--ticks", "1", "--json"],
-        mp(),
+        &stub_dir,
     );
     assert_eq!(
         output.status.code(),
@@ -148,7 +193,8 @@ fn a_child_that_prints_nothing_still_yields_one_envelope() {
 #[test]
 fn text_mode_forwards_the_child_code_without_json() {
     let (_dir, scene) = compiled_project("text-mode");
-    let output = run(&["sim", scene.to_str().unwrap(), "--ticks", "1"], mp());
+    let stub_dir = path_fixture("text-mode-bin", true);
+    let output = run(&["sim", scene.to_str().unwrap(), "--ticks", "1"], &stub_dir);
     assert_eq!(output.status.code(), Some(1));
     assert!(
         output.stdout.is_empty(),

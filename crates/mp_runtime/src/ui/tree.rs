@@ -9,7 +9,7 @@ use super::build::build;
 use super::hit::{HitMap, HitTarget};
 use super::overlays::{Spotlight, ToastQueue};
 use super::set::WidgetSet;
-use super::widgets::{WidgetEventSink, WidgetKind};
+use super::widgets::{MAX_WIDGETS, WidgetEventSink, WidgetKind};
 use crate::TouchEvent;
 
 #[path = "capture.rs"]
@@ -25,6 +25,7 @@ pub struct UiTree {
     toasts: ToastQueue,
     spotlight: Spotlight,
     captures: [Option<capture::Capture>; 10],
+    scroll_clips: [Option<UIRect>; MAX_WIDGETS],
 }
 
 impl UiTree {
@@ -40,6 +41,7 @@ impl UiTree {
             toasts: ToastQueue::new(),
             spotlight: Spotlight::new(),
             captures: [None; 10],
+            scroll_clips: [None; MAX_WIDGETS],
         }
     }
 
@@ -54,6 +56,7 @@ impl UiTree {
             toasts: ToastQueue::new(),
             spotlight: Spotlight::new(),
             captures: [None; 10],
+            scroll_clips: [None; MAX_WIDGETS],
         }
     }
 
@@ -74,6 +77,7 @@ impl UiTree {
         self.widgets.clear();
         self.hit.clear();
         self.captures.fill(None);
+        self.scroll_clips.fill(None);
         self.mark_dirty();
     }
 
@@ -125,6 +129,7 @@ impl UiTree {
     /// inertia stay touch-accurate without a viewport resize.
     pub fn rebuild_hit(&mut self) {
         self.hit.clear();
+        self.scroll_clips.fill(None);
         let mut index = 0usize;
         walk_hit(
             &self.root,
@@ -134,6 +139,7 @@ impl UiTree {
             &mut index,
             None,
             0,
+            &mut self.scroll_clips,
         );
         // A modal owns the touch surface: everything below its layer is
         // unreachable, so backdrop taps are reported as handled by
@@ -207,6 +213,15 @@ impl UiTree {
             .map(|widget| self.widgets.scroll_offset(widget))
             .unwrap_or(0.0)
     }
+
+    /// Resolved clipping rectangle for a scroll container after ancestor
+    /// offsets and intersections have been applied.
+    pub fn scroll_clip(&self, widget: u16) -> Option<UIRect> {
+        self.scroll_clips
+            .get(usize::from(widget))
+            .copied()
+            .flatten()
+    }
 }
 
 impl Default for UiTree {
@@ -230,6 +245,7 @@ fn canvas_scissor(rect: UIRect) -> ScissorRect {
 /// `scroll` carries the enclosing container's (effective rect, offset) and
 /// `layer` the inherited modal layer: a modal subtree stays on layer 1 so its
 /// own children outrank the container that was pushed first.
+#[allow(clippy::too_many_arguments)]
 fn walk_hit(
     node: &UINode,
     layout: &UILayout,
@@ -238,6 +254,7 @@ fn walk_hit(
     index: &mut usize,
     scroll: Option<(UIRect, f32)>,
     layer: u8,
+    scroll_clips: &mut [Option<UIRect>; MAX_WIDGETS],
 ) {
     let node_index = *index;
     *index += 1;
@@ -251,7 +268,16 @@ fn walk_hit(
             u16::MAX
         );
         for child in &node.children {
-            walk_hit(child, layout, widgets, hit, index, scroll, layer);
+            walk_hit(
+                child,
+                layout,
+                widgets,
+                hit,
+                index,
+                scroll,
+                layer,
+                scroll_clips,
+            );
         }
         return;
     };
@@ -286,21 +312,24 @@ fn walk_hit(
         });
         if kind == Some(WidgetKind::ScrollContainer) {
             let offset = slot.map_or(0.0, |slot| slot.scroll.offset);
-            let clip = scroll.map_or(rect, |(parent, _)| {
-                let x = rect.x.max(parent.x);
-                let y = rect.y.max(parent.y);
-                UIRect {
-                    x,
-                    y,
-                    width: ((rect.x + rect.width).min(parent.x + parent.width) - x).max(0.0),
-                    height: ((rect.y + rect.height).min(parent.y + parent.height) - y).max(0.0),
-                }
-            });
+            let clip = scroll.map_or(rect, |(parent, _)| intersect(rect, parent));
+            if let Some(resolved) = scroll_clips.get_mut(usize::from(widget)) {
+                *resolved = Some(clip);
+            }
             child_scroll = Some((clip, scroll.map_or(0.0, |(_, prev)| prev) + offset));
         }
     }
     for child in &node.children {
-        walk_hit(child, layout, widgets, hit, index, child_scroll, layer);
+        walk_hit(
+            child,
+            layout,
+            widgets,
+            hit,
+            index,
+            child_scroll,
+            layer,
+            scroll_clips,
+        );
     }
     if kind == Some(WidgetKind::Modal) {
         // Subtree range complete: record the exclusive end on the stack top.
@@ -310,6 +339,17 @@ fn walk_hit(
         if let Some(widget) = widget {
             widgets.modal_stack_mut().set_end(widget, end);
         }
+    }
+}
+
+fn intersect(rect: UIRect, parent: UIRect) -> UIRect {
+    let x = rect.x.max(parent.x);
+    let y = rect.y.max(parent.y);
+    UIRect {
+        x,
+        y,
+        width: ((rect.x + rect.width).min(parent.x + parent.width) - x).max(0.0),
+        height: ((rect.y + rect.height).min(parent.y + parent.height) - y).max(0.0),
     }
 }
 

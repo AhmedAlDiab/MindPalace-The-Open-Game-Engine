@@ -30,10 +30,10 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 
 | Area | Metric | Verified value |
 |---|---|---|
-| Workspace quality | `cargo test --workspace --locked` (M11.5.4, verified 2026-12-13) | **721 passed, 0 failed** |
-| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | M11.5.4 format and clippy passed on Rust `1.96.0`; Android base crates also pass clippy |
+| Workspace quality | `cargo test --workspace --locked` (M11.5.5, verified 2026-12-13) | **751 passed, 0 failed** |
+| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | M11.5.5 format and clippy passed on Rust `1.96.0`; Android base crates also pass Clippy on Rust `1.100.1` |
 | Workspace quality | zero-allocation suites | **9/9 ok, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_collision`, `mp_runtime/zero_allocation_ui`, `mp_runtime/zero_allocation_motion`, `m2_arcade`) |
-| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` base release APK (M11.5.4, verified 2026-12-13) | **4,546,306 B (4.34 MiB)** — size gate, `4/4` ELF `LOAD` at `0x4000`, `zipalign -c -P 16 4`, and no-SDK gates PASS |
+| `m2_arcade` (2D Star Sweeper) | `arm64-v8a` base release APK (M11.5.5, verified 2026-12-13) | **4,550,650 B (4.34 MiB)** — size gate, `4/4` ELF `LOAD` at `0x4000`, `zipalign -c -P 16 4`, and no-SDK gates PASS |
 | `m2_arcade` | release AAB (2026-12-11) | **8,595,520 B** |
 | `m2_arcade` | determinism `state_hash` | **`ed1947465865795a`** (600 ticks, seed 42, `test-input.json`, 174 entities) |
 | `m2_arcade` | snapshot `state_hash`, 600 ticks / seed 42 | **`f55156021c8928ca`** |

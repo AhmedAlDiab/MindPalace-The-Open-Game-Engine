@@ -39,6 +39,36 @@ mod tests {
             Err(MotionError::InvalidHandle)
         );
     }
+
+    #[test]
+    fn finished_runs_are_reaped_on_the_following_step_and_slots_are_reusable() {
+        let mut books = FlipbookPool::default();
+        let clip = books
+            .register_clip(crate::flipbook::FlipbookClip {
+                atlas: "test".into(),
+                frames: vec!["a".into(), "b".into()],
+                fps: 60.,
+                looping: false,
+                z_layer: 0.,
+            })
+            .unwrap();
+        let machine = AnimStateMachine::new().state(0, AnimState::new(clip));
+        let mut pool = AnimSmPool::new();
+        for i in 0..40 {
+            let handle = pool.start(StableId(i), machine, 0, &mut books).unwrap();
+            pool.step(1 << 16, &mut books);
+            pool.step(1 << 16, &mut books);
+            assert_eq!(pool.active(), 1);
+            assert!(
+                books.active() > 0,
+                "final frame slot remains through completion step"
+            );
+            pool.step(1 << 16, &mut books);
+            assert_eq!(pool.active(), 0);
+            assert_eq!(books.active(), 0);
+            assert_eq!(pool.state(handle), Err(MotionError::InvalidHandle));
+        }
+    }
 }
 #[derive(Clone, Copy)]
 pub(super) struct Run {
@@ -198,5 +228,16 @@ impl AnimSmPool {
             }
         }
         self.event_len = 0;
+    }
+
+    pub(crate) fn reap_finished(&mut self, books: &mut FlipbookPool) {
+        for index in 0..self.slots.len() {
+            if self.slots[index].is_some_and(|run| run.finished) {
+                if let Some(run) = self.slots[index].take() {
+                    books.release(run.render);
+                }
+                self.generations[index] = self.generations[index].wrapping_add(1);
+            }
+        }
     }
 }

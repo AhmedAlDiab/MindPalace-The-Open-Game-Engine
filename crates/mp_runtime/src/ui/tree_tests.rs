@@ -204,6 +204,108 @@ fn nested_scroll_offsets_accumulate_for_button_hits() {
 }
 
 #[test]
+fn nested_scroll_clip_intersects_parent_after_parent_offset() {
+    let mut tree = UiTree::from_doc(&doc(
+        r#"{"root":{"type":"scroll","width":200,"height":100,"max_offset":100,"children":[{"type":"stack","width":200,"height":300,"padding":[0,80,0,0],"children":[{"type":"scroll","width":180,"height":100,"children":[{"type":"button","width":100,"height":40,"label":"A"}]}]}]}}"#,
+    ));
+    tree.update([300.; 2], SafeAreaInsets::ZERO);
+    tree.widgets_mut().slot_mut(0).unwrap().scroll.offset = 50.;
+    tree.rebuild_hit();
+    let clip = tree.scroll_clip(1).unwrap();
+    assert_eq!((clip.y, clip.height), (30., 70.));
+}
+
+#[test]
+fn omitted_text_button_and_scroll_widths_stretch_but_image_keeps_frame_sentinel() {
+    let mut tree = UiTree::from_doc(&doc(
+        r#"{"root":{"type":"stack","width":240,"height":300,"children":[{"type":"text","text":"hello","height":24},{"type":"button","label":"OK","height":40},{"type":"scroll","height":80}]}}"#,
+    ));
+    tree.update([240., 300.], SafeAreaInsets::ZERO);
+    for index in 1..=3 {
+        assert_eq!(tree.rect(index).unwrap().width, 240.);
+    }
+    let image = UiTree::from_doc(&doc(
+        r#"{"root":{"type":"stack","width":240,"height":100,"children":[{"type":"image","sprite":"x"}]}}"#,
+    ));
+    assert_eq!(image.root().children[0].style.width, Some(0.));
+}
+
+#[test]
+fn ui_batch_draw_order_precedes_atlas_sorting() {
+    use crate::ui::{FontRef, UiPass, UiTheme, emit_ui_pass};
+    let mut tree = UiTree::from_doc(&doc(
+        r#"{"root":{"type":"stack","width":100,"height":100,"children":[{"type":"image","sprite":"x","width":20,"height":20},{"type":"button","label":"A","width":80,"height":40}]}}"#,
+    ));
+    tree.update([100.; 2], SafeAreaInsets::ZERO);
+    let image = &mut tree.widgets_mut().slot_mut(0).unwrap().image;
+    image.resolved = true;
+    image.slot = 8;
+    image.uv = [0., 0., 1., 1.];
+    image.size = [16., 16.];
+    let font = test_font();
+    let mut batch = mp_render_2d::QuadBatch::with_capacity(32);
+    emit_ui_pass(
+        &tree,
+        &UiTheme::DARK,
+        Some(FontRef {
+            meta: &font,
+            slot: 9,
+        }),
+        [100.; 2],
+        SafeAreaInsets::ZERO,
+        UiPass::Base,
+        &mut batch,
+    );
+    batch.build();
+    let sprite = batch
+        .instances()
+        .iter()
+        .find(|quad| quad.mode() == mp_render_2d::QUAD_MODE_SPRITE)
+        .unwrap();
+    let label = batch
+        .instances()
+        .iter()
+        .find(|quad| quad.mode() == mp_render_2d::QUAD_MODE_MSDF)
+        .unwrap();
+    assert!(
+        sprite.z_layer() < label.z_layer(),
+        "later text must composite over an earlier sprite regardless of atlas id"
+    );
+    assert!(
+        batch
+            .instances()
+            .windows(2)
+            .all(|pair| pair[0].z_layer() <= pair[1].z_layer())
+    );
+}
+
+fn test_font() -> mp_schema::assets::MsdfFontMeta {
+    use mp_schema::assets::{MsdfFontMeta, MsdfGlyph};
+    use std::collections::BTreeMap;
+    MsdfFontMeta {
+        version: 1,
+        image: "font.rgba".into(),
+        width: 8,
+        height: 8,
+        size: 8.,
+        px_range: 2.,
+        line_height: 8.,
+        glyphs: BTreeMap::from([(
+            "A".to_owned(),
+            MsdfGlyph {
+                x: 0,
+                y: 0,
+                w: 4,
+                h: 4,
+                advance: 5.,
+                offset_x: 0.,
+                offset_y: 0.,
+            },
+        )]),
+    }
+}
+
+#[test]
 fn child_drag_scrolls_and_retains_pointer_outside_ui_without_clicking() {
     let mut tree = UiTree::from_doc(&doc(
         r#"{"root":{"type":"scroll","width":200,"height":200,"max_offset":100,

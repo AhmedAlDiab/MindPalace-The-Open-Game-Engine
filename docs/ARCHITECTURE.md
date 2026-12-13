@@ -179,3 +179,5 @@ callback never calls `AAudioStream_close`.
 - Preview debug overlays (`safe-area`, `collisions`, `fps`, `ui`) draw as
   zero-allocation quads from `mp_desktop::overlay`; `F1`–`F4` toggle them,
   `Space` pauses and `Period` steps one tick.
+- Desktop preview resume restores a missing window surface and rebuilds its
+  graphics resources, preserving the last valid shader across suspension.

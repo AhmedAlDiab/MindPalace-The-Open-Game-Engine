@@ -29,10 +29,10 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
         }
         WidgetDef::Text(text) => {
             widgets.push_text(index, &text.text);
-            UINode::new(UIStyle::sized(
-                text.width.unwrap_or(0.0),
-                text.height.unwrap_or(text.size),
-            ))
+            let mut style =
+                UIStyle::sized(text.width.unwrap_or(0.0), text.height.unwrap_or(text.size));
+            style.width = text.width;
+            UINode::new(style)
         }
         WidgetDef::Button(button) => {
             let label = widgets.authored_label(&button.label);
@@ -42,10 +42,10 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
                 slot.button.disabled = button.disabled;
                 slot.label = label;
             }
-            UINode::new(UIStyle::sized(
-                button.width.unwrap_or(0.0),
-                button.height.unwrap_or(96.0),
-            ))
+            let mut style =
+                UIStyle::sized(button.width.unwrap_or(0.0), button.height.unwrap_or(96.0));
+            style.width = button.width;
+            UINode::new(style)
         }
         WidgetDef::Toggle(toggle) => {
             let label = widgets.authored_label(&toggle.label);
@@ -55,10 +55,10 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
                 slot.toggle.on = toggle.on;
                 slot.label = label;
             }
-            UINode::new(UIStyle::sized(
-                toggle.width.unwrap_or(0.0),
-                toggle.height.unwrap_or(96.0),
-            ))
+            let mut style =
+                UIStyle::sized(toggle.width.unwrap_or(0.0), toggle.height.unwrap_or(96.0));
+            style.width = toggle.width;
+            UINode::new(style)
         }
         WidgetDef::Slider(slider) => {
             if let Some(widget) = widgets.push(WidgetKind::Slider, index)
@@ -70,10 +70,10 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
                     max: slider.max,
                 };
             }
-            UINode::new(UIStyle::sized(
-                slider.width.unwrap_or(0.0),
-                slider.height.unwrap_or(64.0),
-            ))
+            let mut style =
+                UIStyle::sized(slider.width.unwrap_or(0.0), slider.height.unwrap_or(64.0));
+            style.width = slider.width;
+            UINode::new(style)
         }
         WidgetDef::Scroll(scroll) => {
             if let Some(widget) = widgets.push(WidgetKind::ScrollContainer, index)
@@ -81,7 +81,9 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             {
                 slot.scroll.max_offset = scroll.max_offset;
             }
-            let style = UIStyle::sized(scroll.width.unwrap_or(0.0), scroll.height.unwrap_or(0.0));
+            let mut style =
+                UIStyle::sized(scroll.width.unwrap_or(0.0), scroll.height.unwrap_or(0.0));
+            style.width = scroll.width;
             let children = scroll
                 .children
                 .iter()

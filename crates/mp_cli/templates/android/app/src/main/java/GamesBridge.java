@@ -33,4 +33,6 @@ public interface GamesBridge {
      *     {@code manual}
      */
     void snapshotCommit(String name, byte[] value, String policy);
+
+    void destroy();
 }

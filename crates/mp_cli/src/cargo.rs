@@ -17,14 +17,6 @@ use std::process::Command as CargoCommand;
 
 use crate::{CliError, EXIT_TOOLCHAIN};
 
-/// The cargo binary to forward to.
-///
-/// `MP_CARGO` exists so the JSON contract can be tested against a stub without
-/// building a real game; production runs always use `cargo` from `PATH`.
-fn program() -> String {
-    std::env::var("MP_CARGO").unwrap_or_else(|_| "cargo".to_owned())
-}
-
 /// Fold a child exit status into the documented `0–4` range.
 ///
 /// Anything outside it (`5`, cargo's `101`, a killed child's `None`) becomes
@@ -48,8 +40,8 @@ pub fn run(
     args: &[String],
     json: bool,
 ) -> Result<u8, CliError> {
-    let program = program();
-    let mut cargo = CargoCommand::new(&program);
+    let program = "cargo";
+    let mut cargo = CargoCommand::new(program);
     cargo
         .current_dir(root)
         .arg("run")

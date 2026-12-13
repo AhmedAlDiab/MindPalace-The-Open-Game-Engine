@@ -45,7 +45,7 @@ pub(super) struct AdEvents {
     len: usize,
     head: usize,
     dropped: u32,
-    states: [AdState; 7],
+    states: [AdState; AdKind::COUNT],
 }
 impl AdEvents {
     pub(super) fn new() -> Self {
@@ -71,7 +71,7 @@ impl AdEvents {
     }
     fn push(&mut self, event: AdEventReply) -> bool {
         use AdEventKind::*;
-        let state = &mut self.states[event.kind as usize];
+        let state = &mut self.states[event.kind.index()];
         *state = match event.event {
             Loaded => AdState::Loaded,
             Shown => AdState::Shown,
@@ -141,7 +141,7 @@ impl GameApp {
     }
     /// Last-known lifecycle state; does not consume events.
     pub fn ad_state(&self, kind: AdKind) -> AdState {
-        self.host_requests.ad_events.states[kind as usize]
+        self.host_requests.ad_events.states[kind.index()]
     }
     pub fn push_consent_event(&mut self, event: ConsentReply) -> bool {
         self.host_requests.consent_state = Some(event.clone());

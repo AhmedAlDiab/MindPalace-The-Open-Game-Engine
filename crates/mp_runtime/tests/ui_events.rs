@@ -56,3 +56,52 @@ fn button_events_survive_until_update_and_clear_at_tick_end() {
     app.step();
     assert_eq!(app.world().world().get::<&Clicks>(entity).unwrap().0, 1);
 }
+
+#[derive(Default)]
+struct FrozenInputSeen(u32);
+
+fn observe_frozen_input(app: &mut GameApp) {
+    let count = u32::from(app.back_pressed())
+        + app
+            .ui_events()
+            .iter()
+            .filter(|event| matches!(event, WidgetEvent::Click { .. }))
+            .count() as u32;
+    let entity = app.entity(StableId(1)).unwrap();
+    app.world()
+        .world()
+        .get::<&mut FrozenInputSeen>(entity)
+        .unwrap()
+        .0 += count;
+}
+
+#[test]
+fn ui_events_and_back_survive_hitstop_until_the_next_moving_tick() {
+    let scene: Scene = serde_json::from_str(
+        r#"{"version":1,"name":"hitstop-ui","canvas":{"width":200,"height":200},"root_entities":[{"id":1}]}"#,
+    ).unwrap();
+    let mut app = GameApp::from_scene(scene, 1).unwrap();
+    let entity = app.entity(StableId(1)).unwrap();
+    app.world_mut()
+        .world_mut()
+        .insert_one(entity, FrozenInputSeen::default())
+        .unwrap();
+    app.add_fixed_system(FixedStage::Update, observe_frozen_input);
+    app.ui_events_mut().push(WidgetEvent::Click { widget: 0 });
+    app.push_back_press();
+    app.hitstop(1);
+    app.step();
+    assert_eq!(app.ui_events(), &[WidgetEvent::Click { widget: 0 }]);
+    assert!(app.back_pressed());
+    app.step();
+    assert_eq!(
+        app.world()
+            .world()
+            .get::<&FrozenInputSeen>(entity)
+            .unwrap()
+            .0,
+        2
+    );
+    assert!(app.ui_events().is_empty());
+    assert!(!app.back_pressed());
+}

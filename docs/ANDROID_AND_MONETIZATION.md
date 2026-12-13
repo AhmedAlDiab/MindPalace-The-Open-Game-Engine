@@ -29,6 +29,7 @@ generated variant output. `mp build android` separately checks generated `.so`
 
 | Verified | Artifact | `arm64-v8a` APK | AAB | symbols |
 |---|---|---|---|---|
+| 2026-12-13 | `m2_arcade` (base, M11.5.5) | **4,550,650 B** | — | — |
 | 2026-12-13 | `m2_arcade` (base, M11.5.4) | **4,546,306 B** | — | — |
 | 2026-12-13 | `m2_arcade` (base, M11.5) | **4,540,546 B** | — | 3,985,924 B |
 | 2026-12-12 | `m2_arcade` (base, M11.2.1) | **4,513,410 B** | — | — |
@@ -137,7 +138,8 @@ only the table above is a current, dated measurement.
 - `scripts/verify-feature-gating.ps1 -Apk <apk> -Expect none|admob|levelplay|billing|playgames`
   scans `classes*.dex` (MUTF-8) and the binary `AndroidManifest.xml` (UTF-16)
   and asserts the base APK contains **no** SDK classes or manifest entries and
-  each feature APK contains exactly its own markers.
+  each feature APK contains exactly its own markers. Its UMP check recognizes
+  both debug class descriptors and R8-minified release strings.
 - Feature Java sources, manifest overlays and ProGuard keeps live under
   `examples/m2_arcade/android/app/src/features/<flag>/` and are wired in only
   when the matching `-PmpFeatures` flag is set by `mp build android`. The base build installs a no-op `ConsentBridge`; the real
@@ -167,6 +169,10 @@ only the table above is a current, dated measurement.
   programmatic card with headline, body, advertiser, icon, media, action button,
   ad disclosure and SDK AdChoices. Its physical pixel rectangle is clamped to
   the game content bounds; `dark` selects the palette. `shown` fires after layout.
+  The clipped rectangle must be at least 120 dp wide and 180 dp tall; a smaller
+  area fails with `native_rect_too_small`. The media view reserves at least
+  120 dp square, while body, advertiser and call-to-action content collapse in
+  shorter cards to preserve disclosure and media space.
   `hide_native()` releases the views and ad, reporting the loaded placement;
   load again before showing another card. Replacement and activity destruction
   also release resources. UI mutations run on the main thread; stale load
@@ -267,6 +273,8 @@ Pure-Java `EngineShim` is the single JNI endpoint:
 - `RegisterNatives` maps Java `nativeOnEvent(I[B)V` into a process-static
   `OnceLock<ArrayQueue<PlatformEvent, 256>>` (lock-free `crossbeam`-style
   queue, capacity 256).
+- Installing a new activity drains stale queued and priority events and resets
+  session counters. Destruction blocks later JNI dispatch and adapter callbacks.
 - The game thread polls that queue at tick start; it never calls `FindClass`
   and never polls the JVM.
 - Exported symbols verified `GLOBAL DEFAULT` via `llvm-readelf --dyn-syms`:
@@ -311,18 +319,21 @@ Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
   {"key":"slot1","ok":true,"deleted":true}
   {"keys":["slot1","slot2"]}
   {"key":"slot1","error":"corrupted"}
+  {"key":"slot1","error":"unsupported"}
+  {"key":"slot1","error":"io","detail":"disk unavailable"}
   {"error":"list_failed"}
   {"key":"slot1","error":"bad_payload"}
   {"error":"bad_payload"}
   ```
 
-  The nine shapes above plus `flushed` are decoded by
+  The eleven shapes above plus `flushed` are decoded by
   `mp_platform::storage::decode_reply` into `StorageReply::{Value, Missing,
-  Written, Deleted, Keys, Corrupted, ListFailed, BadPayload, Flushed}`.
+  Written, Deleted, Keys, Corrupted, ListFailed, BadPayload, Failed, Flushed}`.
   `list_failed` means the directory could not be read; it names no key and is
   never reported as `corrupted`. `bad_payload` means the command was rejected
   before it reached the store (missing key, missing or odd-length `hex`); the
-  `key` field is present when the command named one.
+  `key` field is present when the command named one. `unsupported` and `io`
+  replies become `Failed`, distinct from malformed input and corrupted data.
 
 - `StorageCrypto.java` is the cipher: AES-256-GCM with a key in the
   `AndroidKeyStore` (`PURPOSE_ENCRYPT|PURPOSE_DECRYPT`,

@@ -15,6 +15,13 @@ use lewton::inside_ogg::OggStreamReader;
 use crate::resample::LinearResampler;
 use crate::{CHANNELS, Clip, ClipError, DEFAULT_SAMPLE_RATE, MAX_CLIP_FRAMES, StereoFrame};
 
+const MIN_VORBIS_RATE: u32 = 8_000;
+const MAX_VORBIS_RATE: u32 = 192_000;
+
+fn clamp_vorbis_rate(rate: u32) -> u32 {
+    rate.clamp(MIN_VORBIS_RATE, MAX_VORBIS_RATE)
+}
+
 /// An OGG/Vorbis decode failure.
 #[derive(Debug)]
 pub enum OggError {
@@ -84,7 +91,7 @@ impl VorbisReader {
         if channels == 0 {
             return Err(OggError::NoChannels);
         }
-        let source_rate = reader.ident_hdr.audio_sample_rate;
+        let source_rate = clamp_vorbis_rate(reader.ident_hdr.audio_sample_rate);
         let resampler =
             (source_rate != DEFAULT_SAMPLE_RATE).then(|| LinearResampler::new(source_rate));
         Ok(Self {
@@ -120,6 +127,14 @@ impl VorbisReader {
     /// intermediate `Vec<StereoFrame>` copy. Returns the number of **frames**
     /// appended: `0` only at end of stream.
     pub fn read_packet_interleaved(&mut self, out: &mut Vec<f32>) -> Result<usize, OggError> {
+        self.read_packet_interleaved_limited(out, usize::MAX)
+    }
+
+    fn read_packet_interleaved_limited(
+        &mut self,
+        out: &mut Vec<f32>,
+        max_frames: usize,
+    ) -> Result<usize, OggError> {
         if self.finished {
             return Ok(0);
         }
@@ -136,6 +151,9 @@ impl VorbisReader {
             let before = out.len();
             let mut index = 0;
             while index + channels <= interleaved.len() {
+                if (out.len() - before) / CHANNELS == max_frames {
+                    return Err(OggError::TooLong);
+                }
                 let left = to_unit(interleaved[index]);
                 let right = if channels == 1 {
                     left
@@ -162,6 +180,14 @@ impl VorbisReader {
     /// is reused, so a caller that reserves [`VorbisReader::max_packet_frames`]
     /// frames up front appends without reallocating after the first packet.
     pub fn read_packet(&mut self, out: &mut Vec<StereoFrame>) -> Result<usize, OggError> {
+        self.read_packet_limited(out, usize::MAX)
+    }
+
+    pub(crate) fn read_packet_limited(
+        &mut self,
+        out: &mut Vec<StereoFrame>,
+        max_frames: usize,
+    ) -> Result<usize, OggError> {
         if self.finished {
             return Ok(0);
         }
@@ -198,9 +224,16 @@ impl VorbisReader {
             let before = out.len();
             match &mut self.resampler {
                 Some(resampler) => {
-                    resampler.push(&self.packet, out);
+                    resampler
+                        .push_limited(&self.packet, out, max_frames)
+                        .map_err(|_| OggError::TooLong)?;
                 }
-                None => out.extend_from_slice(&self.packet),
+                None => {
+                    if self.packet.len() > max_frames {
+                        return Err(OggError::TooLong);
+                    }
+                    out.extend_from_slice(&self.packet);
+                }
             }
             return Ok(out.len() - before);
         }
@@ -223,12 +256,20 @@ pub fn decode_ogg(bytes: &[u8]) -> Result<Vec<f32>, OggError> {
     let direct = reader.source_rate() == DEFAULT_SAMPLE_RATE;
     let mut samples: Vec<f32> = Vec::with_capacity(1 << 16);
     if direct {
-        while reader.read_packet_interleaved(&mut samples)? > 0 {
+        loop {
+            let remaining = MAX_CLIP_FRAMES.saturating_sub(samples.len() / CHANNELS);
+            if reader.read_packet_interleaved_limited(&mut samples, remaining)? == 0 {
+                break;
+            }
             check_length(&samples)?;
         }
     } else {
         let mut frames: Vec<StereoFrame> = Vec::with_capacity(1 << 15);
-        while reader.read_packet(&mut frames)? > 0 {
+        loop {
+            let remaining = MAX_CLIP_FRAMES.saturating_sub(frames.len());
+            if reader.read_packet_limited(&mut frames, remaining)? == 0 {
+                break;
+            }
             check_length_frames(frames.len())?;
         }
         if frames.is_empty() {
@@ -268,4 +309,30 @@ pub fn decode_ogg_clip(bytes: &[u8]) -> Result<Clip, OggError> {
 #[inline]
 fn to_unit(sample: i16) -> f32 {
     f32::from(sample) / 32_768.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn declared_rates_are_bounded_to_audible_input_range() {
+        assert_eq!(clamp_vorbis_rate(0), 8_000);
+        assert_eq!(clamp_vorbis_rate(7_999), 8_000);
+        assert_eq!(clamp_vorbis_rate(48_000), 48_000);
+        assert_eq!(clamp_vorbis_rate(192_001), 192_000);
+        assert_eq!(clamp_vorbis_rate(u32::MAX), 192_000);
+    }
+
+    #[test]
+    fn resampled_packet_respects_caller_output_limit() {
+        let mut reader =
+            VorbisReader::new(include_bytes!("../tests/fixtures/tone.ogg").to_vec()).unwrap();
+        let mut out = Vec::new();
+        assert!(matches!(
+            reader.read_packet_limited(&mut out, 1),
+            Err(OggError::TooLong)
+        ));
+        assert!(out.len() <= 1);
+    }
 }

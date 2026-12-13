@@ -49,11 +49,13 @@ public final class BillingAdapter implements BillingBridge {
     private final Runnable reconnect = this::connect;
     private boolean connected;
     private boolean connecting;
+    private volatile boolean destroyed;
     private int attempts;
 
     public BillingAdapter(Activity activity) {
         this.activity = activity;
         PurchasesUpdatedListener listener = (BillingResult result, List<Purchase> purchases) -> {
+            if (destroyed) return;
             try {
                 JSONObject json = new JSONObject()
                         .put("event", "purchases_updated")
@@ -93,7 +95,7 @@ public final class BillingAdapter implements BillingBridge {
      * report nothing for the rest of the session.
      */
     private void connect() {
-        if (connecting) {
+        if (destroyed || connecting) {
             return;
         }
         handler.removeCallbacks(reconnect);
@@ -102,6 +104,7 @@ public final class BillingAdapter implements BillingBridge {
             @Override
             public void onBillingSetupFinished(BillingResult result) {
                 connecting = false;
+                if (destroyed) return;
                 if (result.getResponseCode() != BillingClient.BillingResponseCode.OK) {
                     connected = false;
                     // Report the first failure only: a backoff loop must not
@@ -126,6 +129,7 @@ public final class BillingAdapter implements BillingBridge {
             public void onBillingServiceDisconnected() {
                 connecting = false;
                 connected = false;
+                if (destroyed) return;
                 emitResult("billing_disconnected", BillingClient.BillingResponseCode.SERVICE_DISCONNECTED,
                         "billing_disconnected_retry");
                 scheduleReconnect();
@@ -135,6 +139,7 @@ public final class BillingAdapter implements BillingBridge {
 
     /** Retry the connection with exponential backoff (0.5 s doubling, 30 s cap). */
     private void scheduleReconnect() {
+        if (destroyed) return;
         handler.removeCallbacks(reconnect);
         attempts++;
         long delay = Math.min(MAX_BACKOFF_MS, 500L << Math.min(attempts - 1, 6));
@@ -147,11 +152,27 @@ public final class BillingAdapter implements BillingBridge {
      * race.
      */
     private void onMain(Runnable action) {
+        Runnable guarded = () -> {
+            if (!destroyed) action.run();
+        };
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            action.run();
+            guarded.run();
         } else {
-            handler.post(action);
+            handler.post(guarded);
         }
+    }
+
+    @Override
+    public void destroy() {
+        onMain(() -> {
+            if (destroyed) return;
+            destroyed = true;
+            handler.removeCallbacks(reconnect);
+            pending.clear();
+            connected = false;
+            connecting = false;
+            client.endConnection();
+        });
     }
 
     /**

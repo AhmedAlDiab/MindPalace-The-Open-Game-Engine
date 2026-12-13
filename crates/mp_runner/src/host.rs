@@ -260,11 +260,6 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     run_sim_replay(&mut app, script, ticks);
     let snapshot = app.snapshot();
     let canonical = app.canonical_state_string();
-    if let Some(path) = args.value("--dump-state") {
-        create_output_parent(Path::new(path))?;
-        std::fs::write(path, &canonical)
-            .map_err(|error| RunnerError::asset(format!("could not write {path}: {error}")))?;
-    }
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     if !args.flag("--json") {
         println!("tick        {}", snapshot.tick);
@@ -340,6 +335,11 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             }
             return Err(RunnerError::divergence(message));
         }
+    }
+    if let Some(path) = args.value("--dump-state") {
+        create_output_parent(Path::new(path))?;
+        std::fs::write(path, &canonical)
+            .map_err(|error| RunnerError::asset(format!("could not write {path}: {error}")))?;
     }
     if args.flag("--json") {
         let mut value = json!({
@@ -925,6 +925,49 @@ mod tests {
         mp_tools::write_png(&png, 1, 1, &[255; 4]).unwrap();
         assert!(png.is_file());
         create_output_parent(Path::new("frame.png")).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_expect_verdicts_never_overwrite_dump_state() {
+        let dir = std::env::temp_dir().join(format!("mp-runner-expect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let scene = dir.join("scene.json");
+        std::fs::write(
+            &scene,
+            r#"{"version":1,"name":"expect","canvas":{"width":10,"height":10},"root_entities":[]}"#,
+        )
+        .unwrap();
+        let expected = dir.join("expected.json");
+        std::fs::write(&expected, "{}\n").unwrap();
+        let dump = dir.join("state.json");
+        for (verdict, arguments) in [
+            ("hash", vec!["--expect".into(), "0000000000000000".into()]),
+            (
+                "state",
+                vec!["--expect-state".into(), expected.display().to_string()],
+            ),
+        ] {
+            std::fs::write(&dump, "keep this baseline\n").unwrap();
+            let mut args = vec![
+                "--scene".into(),
+                scene.display().to_string(),
+                "--ticks".into(),
+                "0".into(),
+                "--dump-state".into(),
+                dump.display().to_string(),
+            ];
+            args.extend(arguments);
+            assert!(
+                sim::<EmptyPlugin>(&args).is_err(),
+                "{verdict} mismatch must fail"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&dump).unwrap(),
+                "keep this baseline\n"
+            );
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

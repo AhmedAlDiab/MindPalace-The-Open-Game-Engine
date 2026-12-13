@@ -25,49 +25,64 @@ import java.util.function.Consumer;
 public final class ConsentAdapter implements ConsentBridge {
     private final Activity activity;
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private volatile boolean destroyed;
 
     public ConsentAdapter(Activity activity) {
         this.activity = activity;
     }
 
     @Override
+    public void destroy() {
+        destroyed = true;
+        ui.removeCallbacksAndMessages(null);
+    }
+
+    @Override
     public void request(Consumer<String> emit) {
         ui.post(() -> {
+            if (destroyed) return;
             try {
                 ConsentInformation info = UserMessagingPlatform.getConsentInformation(activity);
                 info.requestConsentInfoUpdate(activity, new ConsentRequestParameters.Builder().build(), () -> {
-                    emit.accept(result(info));
+                    if (destroyed) return;
+                    emitIfAlive(emit, result(info));
                     try {
                         UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity, formError -> {
-                            if (formError != null) emit.accept(error(formError));
-                            emit.accept(result(info));
+                            if (formError != null) emitIfAlive(emit, error(formError));
+                            emitIfAlive(emit, result(info));
                         });
-                    } catch (RuntimeException exception) { emit.accept(exception(exception)); emit.accept(result(info)); }
-                }, formError -> emit.accept(error(formError)));
-            } catch (RuntimeException exception) { emit.accept(exception(exception)); }
+                    } catch (RuntimeException exception) { emitIfAlive(emit, exception(exception)); emitIfAlive(emit, result(info)); }
+                }, formError -> emitIfAlive(emit, error(formError)));
+            } catch (RuntimeException exception) { emitIfAlive(emit, exception(exception)); }
         });
     }
 
     @Override
     public void status(Consumer<String> emit) {
         ui.post(() -> {
-            try { emit.accept(result(UserMessagingPlatform.getConsentInformation(activity))); }
-            catch (RuntimeException exception) { emit.accept(exception(exception)); }
+            if (destroyed) return;
+            try { emitIfAlive(emit, result(UserMessagingPlatform.getConsentInformation(activity))); }
+            catch (RuntimeException exception) { emitIfAlive(emit, exception(exception)); }
         });
     }
 
     @Override
     public void privacyOptions(Consumer<String> emit) {
         ui.post(() -> {
+            if (destroyed) return;
             try {
                 ConsentInformation info = UserMessagingPlatform.getConsentInformation(activity);
-                emit.accept(result(info));
+                emitIfAlive(emit, result(info));
                 UserMessagingPlatform.showPrivacyOptionsForm(activity, formError -> {
-                    if (formError != null) emit.accept(error(formError));
-                    emit.accept(result(info));
+                    if (formError != null) emitIfAlive(emit, error(formError));
+                    emitIfAlive(emit, result(info));
                 });
-            } catch (RuntimeException exception) { emit.accept(exception(exception)); }
+            } catch (RuntimeException exception) { emitIfAlive(emit, exception(exception)); }
         });
+    }
+
+    private void emitIfAlive(Consumer<String> emit, String value) {
+        if (!destroyed) emit.accept(value);
     }
 
     private static String exception(RuntimeException error) {

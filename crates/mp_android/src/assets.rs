@@ -11,7 +11,7 @@
 //! 1.1 MB in the shipped APK.
 
 use std::ffi::CString;
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -52,7 +52,7 @@ impl AssetSource for AndroidAssetSource {
                 "asset path contains a NUL byte",
             )
         })?;
-        let mut asset = self.manager.open(&name).ok_or_else(|| {
+        let asset = self.manager.open(&name).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
                 format!("APK asset not found: {}", path.display()),
@@ -62,13 +62,11 @@ impl AssetSource for AndroidAssetSource {
         // assets. `read_exact` goes through `AAsset_read`, which inflates on the
         // fly; `buffer()` would fail for compressed entries.
         let length = asset.length();
-        let mut bytes = vec![0u8; length];
-        asset.read_exact(&mut bytes).map_err(|error| {
+        crate::asset_read::read_asset(asset, length).map_err(|error| {
             io::Error::new(
                 error.kind(),
                 format!("could not read APK asset {}: {error}", path.display()),
             )
-        })?;
-        Ok(bytes)
+        })
     }
 }

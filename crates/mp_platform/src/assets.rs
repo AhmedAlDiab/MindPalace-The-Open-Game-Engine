@@ -8,6 +8,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod containment;
+
 /// Read-only source of baked asset bytes.
 ///
 /// Implementations must be safe to share between the game and renderer setup
@@ -192,33 +194,7 @@ pub fn resolve_within(
     base: &Path,
     reference: &str,
 ) -> Result<PathBuf, AssetPathError> {
-    let reference_text = slash_text(reference);
-    if is_absolute_reference(&reference_text) {
-        return Err(AssetPathError::Absolute);
-    }
-    let mut parts = root_relative_base(root, base)?;
-    for part in reference_text.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                if parts.pop().is_none() {
-                    return Err(AssetPathError::Escapes);
-                }
-            }
-            name => parts.push(name.to_owned()),
-        }
-    }
-    let relative = PathBuf::from(parts.join("/"));
-    // A symlink inside the root can still resolve outside it.
-    let full = root.join(&relative);
-    if !relative.as_os_str().is_empty() && full.exists() {
-        let canonical_root = root.canonicalize().map_err(|_| AssetPathError::Escapes)?;
-        let canonical_full = full.canonicalize().map_err(|_| AssetPathError::Escapes)?;
-        if !canonical_full.starts_with(&canonical_root) {
-            return Err(AssetPathError::Symlink);
-        }
-    }
-    Ok(relative)
+    containment::resolve_within(root, base, reference)
 }
 
 /// Nearest ancestor of `start` that looks like a MindPalace project.
@@ -248,8 +224,8 @@ pub fn find_project_root(start: &Path) -> Option<PathBuf> {
 
 /// Root directory that anchors a scene's asset references.
 ///
-/// This is [`find_project_root`] when a project marker is above `scene_path`,
-/// and the scene's own folder otherwise (a bare scene outside a project). Both
+/// The nearest marker grants an asset root only if it is a `mindpalace.toml`.
+/// A Cargo-only boundary or no boundary uses the scene's own folder. Both
 /// the runtime containment check and the CLI `FsAssetSource` root use this, so a
 /// resolved root-relative path is always read from the directory it was checked
 /// against.
@@ -258,6 +234,7 @@ pub fn find_project_root(start: &Path) -> Option<PathBuf> {
 /// answer never depends on how the caller spelled `scene_path`.
 pub fn project_root(scene_path: &Path) -> PathBuf {
     find_project_root(scene_path)
+        .filter(|root| root.join("mindpalace.toml").is_file())
         .unwrap_or_else(|| absolute(scene_path.parent().unwrap_or_else(|| Path::new("."))))
 }
 
@@ -313,63 +290,7 @@ pub fn anchor_scene(source: Option<&dyn AssetSource>, scene_path: &Path) -> (Pat
     }
 }
 
-/// `base` split into components already relative to `root`.
-fn root_relative_base(root: &Path, base: &Path) -> Result<Vec<String>, AssetPathError> {
-    let root_text = lexical(&slash_text(&root.to_string_lossy()));
-    let base_text = slash_text(&base.to_string_lossy());
-    if base_text.is_empty() || base_text == "." {
-        return Ok(Vec::new());
-    }
-    if !is_absolute_reference(&base_text) {
-        // Not lexically normalized first: `..` must be foldable so a base that
-        // climbs above the root is rejected instead of silently clamped.
-        let mut parts: Vec<String> = Vec::new();
-        for part in names(&base_text) {
-            if part == ".." {
-                if parts.pop().is_none() {
-                    return Err(AssetPathError::Escapes);
-                }
-            } else {
-                parts.push(part);
-            }
-        }
-        return Ok(parts);
-    }
-    let base_text = lexical(&base_text);
-    if base_text == root_text {
-        return Ok(Vec::new());
-    }
-    let prefix = format!("{}/", root_text.trim_end_matches('/'));
-    match base_text.strip_prefix(&prefix) {
-        Some(rest) => Ok(names(rest)),
-        None => Err(AssetPathError::Escapes),
-    }
-}
-
-/// Non-empty path components, with `.` dropped.
-fn names(text: &str) -> Vec<String> {
-    text.split('/')
-        .filter(|part| !part.is_empty() && *part != ".")
-        .map(str::to_owned)
-        .collect()
-}
-
 /// Normalize separators to `/`.
 fn slash_text(text: &str) -> String {
     text.replace('\\', "/")
-}
-
-/// Lexically normalize a path string without touching the filesystem.
-fn lexical(text: &str) -> String {
-    normalize_asset_path(Path::new(""), text)
-        .to_string_lossy()
-        .replace('\\', "/")
-}
-
-/// Whether a normalized reference is absolute (`/x`, `C:/x`, `//host/share`).
-fn is_absolute_reference(reference: &str) -> bool {
-    if reference.starts_with('/') {
-        return true;
-    }
-    is_drive_prefix(reference.split('/').next().unwrap_or_default())
 }

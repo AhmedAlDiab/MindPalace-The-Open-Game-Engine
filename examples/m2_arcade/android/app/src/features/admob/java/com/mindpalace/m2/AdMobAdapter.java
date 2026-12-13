@@ -544,13 +544,19 @@ public final class AdMobAdapter implements AdBridge {
             int right = (int) Math.max(0L, Math.min((long) screenWidth, (long) rect[0] + Math.max(0, rect[2])));
             int bottom = (int) Math.max(0L, Math.min((long) screenHeight, (long) rect[1] + Math.max(0, rect[3])));
             if (right <= x || bottom <= y) { emit("failed", "native", placement, "invalid_rect"); return; }
+            float density = activity.getResources().getDisplayMetrics().density;
+            float widthDp = (right - x) / density;
+            float heightDp = (bottom - y) / density;
+            if (widthDp < 120f || heightDp < 180f) {
+                emit("failed", "native", placement, "native_rect_too_small"); return;
+            }
             removeNativeView();
             nativeContainer = new FrameLayout(activity);
             FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(right - x, bottom - y, Gravity.TOP | Gravity.LEFT);
             params.leftMargin = x;
             params.topMargin = y;
             nativeContainer.setLayoutParams(params);
-            nativeView = nativeCard(nativeAd, dark);
+            nativeView = nativeCard(nativeAd, dark, heightDp);
             nativeContainer.addView(nativeView, new FrameLayout.LayoutParams(-1, -1));
             FrameLayout container = nativeContainer;
             final boolean[] shown = {false};
@@ -566,38 +572,53 @@ public final class AdMobAdapter implements AdBridge {
         });
     }
 
-    private NativeAdView nativeCard(NativeAd ad, boolean dark) {
+    private NativeAdView nativeCard(NativeAd ad, boolean dark, float heightDp) {
         NativeAdView card = new NativeAdView(activity);
         card.setBackgroundColor(dark ? Color.rgb(28, 28, 30) : Color.WHITE);
         int foreground = dark ? Color.WHITE : Color.rgb(24, 24, 24);
         LinearLayout body = new LinearLayout(activity);
         body.setOrientation(LinearLayout.VERTICAL);
-        int pad = Math.round(8 * activity.getResources().getDisplayMetrics().density);
-        body.setPadding(pad, pad, pad, pad);
+        float density = activity.getResources().getDisplayMetrics().density;
+        int pad = Math.round(6 * density);
+        body.setPadding(0, pad, 0, pad);
         card.addView(body, new FrameLayout.LayoutParams(-1, -1));
-        // Always disclose advertising; never replace SDK-managed click handling.
-        TextView badge = label("Ad", foreground);
-        body.addView(badge);
-        TextView headline = label(ad.getHeadline(), foreground);
-        headline.setTextSize(18);
-        body.addView(headline);
-        card.setHeadlineView(headline);
-        TextView description = label(ad.getBody(), foreground);
-        description.setVisibility(ad.getBody() == null ? View.GONE : View.VISIBLE);
-        body.addView(description);
-        card.setBodyView(description);
-        TextView advertiser = label(ad.getAdvertiser(), foreground);
-        advertiser.setVisibility(ad.getAdvertiser() == null ? View.GONE : View.VISIBLE);
-        body.addView(advertiser);
-        card.setAdvertiserView(advertiser);
+        LinearLayout header = new LinearLayout(activity);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        body.addView(header, new LinearLayout.LayoutParams(-1, Math.round(40 * density)));
         ImageView icon = new ImageView(activity);
         if (ad.getIcon() != null) icon.setImageDrawable(ad.getIcon().getDrawable());
         else icon.setVisibility(View.GONE);
-        body.addView(icon, new LinearLayout.LayoutParams(pad * 5, pad * 5));
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(Math.round(40 * density), Math.round(40 * density));
+        iconParams.rightMargin = Math.round(6 * density);
+        header.addView(icon, iconParams);
         card.setIconView(icon);
+        LinearLayout titleBlock = new LinearLayout(activity);
+        titleBlock.setOrientation(LinearLayout.VERTICAL);
+        header.addView(titleBlock, new LinearLayout.LayoutParams(0, -1, 1));
+        // Always disclose advertising; never replace SDK-managed click handling.
+        TextView badge = label("Ad", foreground);
+        badge.setTextSize(10);
+        titleBlock.addView(badge, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView headline = label(ad.getHeadline(), foreground);
+        headline.setSingleLine(true);
+        headline.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        headline.setTextSize(14);
+        titleBlock.addView(headline, new LinearLayout.LayoutParams(-1, 0, 1));
+        card.setHeadlineView(headline);
+        TextView description = label(ad.getBody(), foreground);
+        description.setMaxLines(2);
+        description.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        description.setVisibility(ad.getBody() == null || heightDp < 280f ? View.GONE : View.VISIBLE);
+        body.addView(description, new LinearLayout.LayoutParams(-1, -2));
+        card.setBodyView(description);
+        TextView advertiser = label(ad.getAdvertiser(), foreground);
+        advertiser.setVisibility(ad.getAdvertiser() == null || heightDp < 210f ? View.GONE : View.VISIBLE);
+        titleBlock.addView(advertiser, new LinearLayout.LayoutParams(-1, 0, 1));
+        card.setAdvertiserView(advertiser);
         MediaView media = new MediaView(activity);
+        media.setMinimumWidth(Math.round(120 * density));
+        media.setMinimumHeight(Math.round(120 * density));
         if (ad.getMediaContent() != null) media.setMediaContent(ad.getMediaContent());
-        else media.setVisibility(View.GONE);
         body.addView(media, new LinearLayout.LayoutParams(-1, 0, 1));
         card.setMediaView(media);
         Button cta = new Button(activity);
@@ -605,7 +626,7 @@ public final class AdMobAdapter implements AdBridge {
         cta.setTextColor(foreground);
         cta.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
                 dark ? Color.rgb(60, 60, 64) : Color.rgb(228, 232, 240)));
-        cta.setVisibility(ad.getCallToAction() == null ? View.GONE : View.VISIBLE);
+        cta.setVisibility(ad.getCallToAction() == null || heightDp < 240f ? View.GONE : View.VISIBLE);
         body.addView(cta);
         card.setCallToActionView(cta);
         AdChoicesView choices = new AdChoicesView(activity);

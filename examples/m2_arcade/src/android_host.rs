@@ -272,12 +272,11 @@ impl Game for AndroidStarSweeper {
                 self.paused = false;
                 // A duck survives a pause/resume; restore the quiet gain so a
                 // later focus gain does not accidentally un-duck.
-                if self.ducked {
-                    if let Some(audio) = self.app.audio_mut() {
-                        if let Err(error) = audio.set_master_gain(0.2) {
-                            log::warn!("audio duck restore failed: {error}");
-                        }
-                    }
+                if self.ducked
+                    && let Some(audio) = self.app.audio_mut()
+                    && let Err(error) = audio.set_master_gain(0.2)
+                {
+                    log::warn!("audio duck restore failed: {error}");
                 }
             }
             LifecycleEvent::Pause
@@ -367,10 +366,10 @@ impl Game for AndroidStarSweeper {
                         if let Err(error) = audio.set_master_gain(1.0) {
                             log::warn!("audio gain restore failed: {error}");
                         }
-                        if !self.paused {
-                            if let Err(error) = audio.resume() {
-                                log::warn!("audio resume after focus gain failed: {error}");
-                            }
+                        if !self.paused
+                            && let Err(error) = audio.resume()
+                        {
+                            log::warn!("audio resume after focus gain failed: {error}");
                         }
                     }
                     AudioFocus::LossTransientCanDuck => {

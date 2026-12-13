@@ -54,6 +54,7 @@ public final class EngineShim {
     private volatile boolean nativeReady = false;
     private volatile boolean hasAudioFocus = false;
     private volatile boolean activityResumed;
+    private volatile boolean destroyed;
 
     /** Held as Object so API < 33 never links against the platform class. */
     private Object backCallback;
@@ -83,6 +84,7 @@ public final class EngineShim {
 
     /** Called by Rust once the dispatch/nativeOnEvent handles are cached. */
     public void onNativeReady() {
+        if (destroyed) return;
         nativeReady = true;
         ui.post(this::installBackHandler);
         FeatureRegistry.create(activity, this);
@@ -125,6 +127,8 @@ public final class EngineShim {
 
     /** Releases the Back callback, the audio focus request and the executor. */
     public void onDestroy() {
+        if (destroyed) return;
+        destroyed = true;
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             activity.getOnBackInvokedDispatcher()
                     .unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCallback);
@@ -133,6 +137,7 @@ public final class EngineShim {
         // An ad view left in the decor tree keeps the Activity alive; the
         // feature adapter owns the view, so tear it down through the bridge.
         AdBridge bridge = adBridge;
+        adBridge = null;
         if (bridge != null) {
             try {
                 bridge.destroy();
@@ -140,12 +145,31 @@ public final class EngineShim {
                 android.util.Log.w("MindPalace", "ad cleanup failed", error);
             }
         }
+        BillingBridge billing = billingBridge;
+        billingBridge = null;
+        if (billing != null) {
+            try { billing.destroy(); }
+            catch (RuntimeException error) { android.util.Log.w("MindPalace", "billing cleanup failed", error); }
+        }
+        GamesBridge games = gamesBridge;
+        gamesBridge = null;
+        if (games != null) {
+            try { games.destroy(); }
+            catch (RuntimeException error) { android.util.Log.w("MindPalace", "games cleanup failed", error); }
+        }
+        ConsentBridge consent = consentBridge;
+        consentBridge = null;
+        if (consent != null) {
+            try { consent.destroy(); }
+            catch (RuntimeException error) { android.util.Log.w("MindPalace", "consent cleanup failed", error); }
+        }
         releaseAudioFocus();
         storageExecutor.shutdown();
     }
 
     /** Wire entry point invoked from Rust: {@code EngineShim.dispatch(I[B)V}. */
     public void dispatch(int id, byte[] payload) {
+        if (destroyed) return;
         switch (id) {
             case EventIds.HAPTIC -> ui.post(() -> performHaptic(payload));
             case EventIds.HAPTIC_PRIMITIVE -> ui.post(() -> performHapticPrimitive(payload));
@@ -235,22 +259,28 @@ public final class EngineShim {
     }
 
     private void postAd(Runnable action) {
+        if (destroyed) return;
         AdBridge bridge = adBridge;
         if (bridge == null) {
             android.util.Log.w("MindPalace", "ad command dropped: no ad feature compiled in");
             return;
         }
-        ui.post(() -> action.run());
+        ui.post(() -> {
+            if (!destroyed && adBridge == bridge) action.run();
+        });
     }
 
     /** One consent command; a base build logs and drops it. */
     private void postConsent(java.util.function.Consumer<ConsentBridge> command) {
+        if (destroyed) return;
         ConsentBridge bridge = consentBridge;
         if (bridge == null) {
             android.util.Log.w("MindPalace", "consent command dropped: no ad feature compiled in");
             return;
         }
-        ui.post(() -> command.accept(bridge));
+        ui.post(() -> {
+            if (!destroyed && consentBridge == bridge) command.accept(bridge);
+        });
     }
 
     private void emitConsent(String json) {
@@ -258,21 +288,27 @@ public final class EngineShim {
     }
 
     private void postBilling(Runnable action) {
+        if (destroyed) return;
         BillingBridge bridge = billingBridge;
         if (bridge == null) {
             android.util.Log.w("MindPalace", "billing command dropped: billing-googleplay disabled");
             return;
         }
-        ui.post(() -> action.run());
+        ui.post(() -> {
+            if (!destroyed && billingBridge == bridge) action.run();
+        });
     }
 
     private void postGames(Runnable action) {
+        if (destroyed) return;
         GamesBridge bridge = gamesBridge;
         if (bridge == null) {
             android.util.Log.w("MindPalace", "games command dropped: play-games disabled");
             return;
         }
-        ui.post(() -> action.run());
+        ui.post(() -> {
+            if (!destroyed && gamesBridge == bridge) action.run();
+        });
     }
 
     /** Called from {@code MainActivity.onBackPressed()}. */
