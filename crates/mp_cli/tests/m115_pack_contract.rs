@@ -11,7 +11,7 @@ fn diff(path: &Path) -> serde_json::Value {
 }
 
 #[test]
-fn yaml_v17_and_legacy_v16_headers_survive_normalized_checkouts() {
+fn yaml_v18_and_legacy_headers_survive_normalized_checkouts() {
     let root = std::env::temp_dir().join(format!("mp-m115-pack-{}", std::process::id()));
     let output = Command::new(env!("CARGO_BIN_EXE_mp"))
         .args(["new", root.to_str().unwrap(), "--json"])
@@ -26,7 +26,7 @@ fn yaml_v17_and_legacy_v16_headers_survive_normalized_checkouts() {
     let skill = pack.join("SKILL.md");
     let original = fs::read_to_string(&skill).unwrap().replace("\r\n", "\n");
     assert!(original.starts_with("---\nname: mindpalace\ndescription: "));
-    assert!(original.contains("\n---\n<!-- mp_skill_pack: 17"));
+    assert!(original.contains("\n---\n<!-- mp_skill_pack: 18"));
     assert!(original.replace('\n', "\r\n").len() <= 1024);
     let mut files = vec![root.join("AGENTS.md"), skill.clone()];
     files.extend(
@@ -39,7 +39,7 @@ fn yaml_v17_and_legacy_v16_headers_survive_normalized_checkouts() {
         fs::write(path, text).unwrap();
     }
     let lf = diff(&root);
-    assert_eq!(lf["skill_pack_version"], 17);
+    assert_eq!(lf["skill_pack_version"], 18);
     assert_eq!(lf["project"]["status"], "current");
     assert!(original.contains(lf["project"]["digest"].as_str().unwrap()));
     let mut references_crlf = 0;
@@ -68,6 +68,14 @@ fn yaml_v17_and_legacy_v16_headers_survive_normalized_checkouts() {
     let legacy = diff(&root);
     assert_eq!(legacy["project"]["version"], 16);
     assert_eq!(legacy["project"]["status"], "different");
+    fs::write(
+        &skill,
+        "<!-- mp_skill_pack: 17 api_digest: 4d56ed4c5038d562 -->\n",
+    )
+    .unwrap();
+    let previous = diff(&root);
+    assert_eq!(previous["project"]["version"], 17);
+    assert_eq!(previous["project"]["status"], "different");
     fs::remove_dir_all(root).unwrap();
 }
 

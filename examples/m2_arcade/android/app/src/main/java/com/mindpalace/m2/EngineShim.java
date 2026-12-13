@@ -53,6 +53,7 @@ public final class EngineShim {
     private AudioFocusRequest focusRequest;
     private volatile boolean nativeReady = false;
     private volatile boolean hasAudioFocus = false;
+    private volatile boolean activityResumed;
 
     /** Held as Object so API < 33 never links against the platform class. */
     private Object backCallback;
@@ -92,6 +93,7 @@ public final class EngineShim {
     // Package-visible setters used by the generated FeatureRegistry.
     void setAdBridge(AdBridge bridge) {
         this.adBridge = bridge;
+        if (activityResumed && bridge != null) activity.runOnUiThread(bridge::onHostResume);
     }
 
     void setBillingBridge(BillingBridge bridge) {
@@ -128,14 +130,14 @@ public final class EngineShim {
                     .unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCallback);
             backCallback = null;
         }
-        // A banner view left in the decor tree keeps the Activity alive; the
+        // An ad view left in the decor tree keeps the Activity alive; the
         // feature adapter owns the view, so tear it down through the bridge.
         AdBridge bridge = adBridge;
         if (bridge != null) {
             try {
-                bridge.destroyBanner();
+                bridge.destroy();
             } catch (RuntimeException error) {
-                android.util.Log.w("MindPalace", "banner cleanup failed", error);
+                android.util.Log.w("MindPalace", "ad cleanup failed", error);
             }
         }
         releaseAudioFocus();
@@ -165,6 +167,21 @@ public final class EngineShim {
             case EventIds.AD_SHOW_BANNER -> postAd(() -> adBridge.showBanner(placement(payloadObject(payload))));
             case EventIds.AD_HIDE_BANNER -> postAd(() -> adBridge.hideBanner());
             case EventIds.AD_DESTROY_BANNER -> postAd(() -> adBridge.destroyBanner());
+            case EventIds.AD_LOAD_APP_OPEN -> postAd(() -> adBridge.loadAppOpen(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_APP_OPEN -> postAd(() -> adBridge.showAppOpen(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_REWARDED_INTERSTITIAL -> postAd(() -> adBridge.loadRewardedInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_REWARDED_INTERSTITIAL -> postAd(() -> adBridge.showRewardedInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_NATIVE -> postAd(() -> adBridge.loadNative(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_NATIVE -> postAd(() -> {
+                JSONObject json = payloadObject(payload);
+                org.json.JSONArray array = json == null ? null : json.optJSONArray("rect");
+                int[] rect = new int[4];
+                if (array != null && array.length() == 4) {
+                    for (int i = 0; i < 4; i++) rect[i] = array.optInt(i, 0);
+                }
+                adBridge.showNative(placement(json), rect, optBool(json, "dark"));
+            });
+            case EventIds.AD_HIDE_NATIVE -> postAd(() -> adBridge.hideNative());
             case EventIds.CONSENT_REQUEST -> postConsent(bridge -> bridge.request(this::emitConsent));
             case EventIds.CONSENT_STATUS -> postConsent(bridge -> bridge.status(this::emitConsent));
             case EventIds.CONSENT_PRIVACY_OPTIONS -> postConsent(bridge -> bridge.privacyOptions(this::emitConsent));
@@ -570,7 +587,17 @@ public final class EngineShim {
 
     /** Called from {@code MainActivity.onResume()}. */
     public void onActivityResume() {
+        activityResumed = true;
         requestAudioFocusIfIdle();
+        AdBridge bridge = adBridge;
+        if (bridge != null) activity.runOnUiThread(bridge::onHostResume);
+    }
+
+    /** Prevent foreground-only ads from showing while the host is paused. */
+    public void onActivityPause() {
+        activityResumed = false;
+        AdBridge bridge = adBridge;
+        if (bridge != null) activity.runOnUiThread(bridge::onHostPause);
     }
 
     /**

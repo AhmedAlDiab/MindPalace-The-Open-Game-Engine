@@ -22,9 +22,10 @@ impl HostInsets {
         if width == 0 || height == 0 || canvas.0 == 0 || canvas.1 == 0 {
             return SafeAreaInsets::default();
         }
-        let scale = (width as f32 / canvas.0 as f32).min(height as f32 / canvas.1 as f32);
-        let margin_x = (width as f32 - canvas.0 as f32 * scale) * 0.5;
-        let margin_y = (height as f32 - canvas.1 as f32 * scale) * 0.5;
+        let surface = [width, height];
+        let authored = [canvas.0 as f32, canvas.1 as f32];
+        let scale = crate::canvas_to_physical_scale(surface, authored);
+        let [margin_x, margin_y] = mp_runtime::viewport::canvas_physical_offset(surface, authored);
         let inset = self.effective();
         let convert = |pixels: u32, margin: f32, limit: u32| {
             ((pixels as f32 - margin).max(0.) / scale)

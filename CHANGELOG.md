@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M11.5.2)
+
+- Expose physical/canvas scale and rectangle conversion helpers, including
+  letterbox offsets, through the runtime prelude and player host.
+- Support six AdMob formats with App Open, Rewarded Interstitial and programmatic
+  Native Advanced cards. Forward activity lifecycle automatically, guard stale
+  callbacks and repeated full-screen shows, and clean up overlays on teardown.
+  LevelPlay returns `failed`/`unsupported_format` for the three new formats.
+- Add typed ad format/lifecycle replies across both ad channels and a Rust/Java
+  wire-ID parity contract. Publish pack v18 with six-format ads and scale helpers.
+
 ### Fixed (M11.5.1)
 
 - Reserve renderer texture slot 0 for the white texture; runtime atlases and fonts

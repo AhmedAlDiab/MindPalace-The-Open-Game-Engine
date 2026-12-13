@@ -2,14 +2,22 @@ package __PACKAGE__;
 
 import android.app.Activity;
 import android.os.Build;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.graphics.Color;
 
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.ImageView;
+import android.widget.Button;
 
 import com.google.android.gms.ads.AdListener;
+import com.google.android.gms.ads.AdLoader;
 import com.google.android.gms.ads.AdRequest;
 import com.google.android.gms.ads.AdSize;
 import com.google.android.gms.ads.AdView;
@@ -20,6 +28,13 @@ import com.google.android.gms.ads.interstitial.InterstitialAd;
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback;
 import com.google.android.gms.ads.rewarded.RewardedAd;
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback;
+import com.google.android.gms.ads.appopen.AppOpenAd;
+import com.google.android.gms.ads.rewardedinterstitial.RewardedInterstitialAd;
+import com.google.android.gms.ads.rewardedinterstitial.RewardedInterstitialAdLoadCallback;
+import com.google.android.gms.ads.nativead.NativeAd;
+import com.google.android.gms.ads.nativead.NativeAdView;
+import com.google.android.gms.ads.nativead.MediaView;
+import com.google.android.gms.ads.nativead.AdChoicesView;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -44,6 +59,21 @@ public final class AdMobAdapter implements AdBridge {
     private int reportedBannerHeightPx;
     private int lastBottomInsetPx;
     private boolean initializationStarted;
+    private boolean destroyed;
+    private boolean hostResumed;
+    private boolean fullScreenShowing;
+    private AppOpenAd appOpen;
+    private String appOpenPlacement;
+    private long appOpenLoadedAt;
+    private int appOpenGeneration;
+    private RewardedInterstitialAd rewardedInterstitial;
+    private String rewardedInterstitialPlacement;
+    private int rewardedInterstitialGeneration;
+    private NativeAd nativeAd;
+    private String nativePlacement;
+    private NativeAdView nativeView;
+    private FrameLayout nativeContainer;
+    private int nativeGeneration;
 
     public AdMobAdapter(Activity activity) {
         this.activity = activity;
@@ -79,10 +109,12 @@ public final class AdMobAdapter implements AdBridge {
     @Override
     public void showInterstitial(String placement) {
         InterstitialAd ad = interstitial;
-        if (ad == null) {
+        if (ad == null || unavailable() || fullScreenShowing) {
             emit("show_error", "interstitial", placement, "not loaded");
             return;
         }
+        interstitial = null;
+        fullScreenShowing = true;
         ad.show(activity);
     }
 
@@ -108,10 +140,12 @@ public final class AdMobAdapter implements AdBridge {
     @Override
     public void showRewarded(String placement) {
         RewardedAd ad = rewarded;
-        if (ad == null) {
+        if (ad == null || unavailable() || fullScreenShowing) {
             emit("show_error", "rewarded", placement, "not loaded");
             return;
         }
+        rewarded = null;
+        fullScreenShowing = true;
         ad.show(activity, rewardItem -> emitReward(
                 placement,
                 rewardItem == null ? "" : rewardItem.getType(),
@@ -251,6 +285,303 @@ public final class AdMobAdapter implements AdBridge {
         if (insets != null) container.dispatchApplyWindowInsets(insets);
     }
 
+    // EngineShim dispatches on the UI thread; callbacks also hop explicitly so
+    // SDK callback threading changes cannot mutate a view from a worker thread.
+    private void onUi(Runnable action) {
+        if (Looper.myLooper() == Looper.getMainLooper()) action.run();
+        else activity.runOnUiThread(action);
+    }
+
+    private boolean unavailable() {
+        return destroyed || activity.isFinishing() || activity.isDestroyed();
+    }
+
+    @Override public void onHostResume() {
+        onUi(() -> {
+            if (unavailable()) return;
+            hostResumed = true;
+            // App Open ads expire after four hours. Resume never auto-shows an
+            // ad: the game controls consent and the foreground presentation.
+            if (SystemClock.elapsedRealtime() - appOpenLoadedAt >= 4 * 60 * 60 * 1000L) {
+                appOpen = null;
+            }
+        });
+    }
+
+    @Override public void onHostPause() {
+        onUi(() -> hostResumed = false);
+    }
+
+    @Override public void loadAppOpen(String placement) {
+        onUi(() -> {
+            if (unavailable()) { emit("failed", "app_open", placement, "activity_unavailable"); return; }
+            ensureInitialized();
+            appOpen = null;
+            appOpenPlacement = placement;
+            int generation = ++appOpenGeneration;
+            AppOpenAd.load(activity, placement, new AdRequest.Builder().build(),
+                    new AppOpenAd.AppOpenAdLoadCallback() {
+                @Override public void onAdLoaded(AppOpenAd ad) {
+                    onUi(() -> {
+                        if (unavailable() || generation != appOpenGeneration) return;
+                        appOpen = ad;
+                        appOpenLoadedAt = SystemClock.elapsedRealtime();
+                        emit("loaded", "app_open", placement, null);
+                    });
+                }
+                @Override public void onAdFailedToLoad(LoadAdError error) {
+                    onUi(() -> {
+                        if (!unavailable() && generation == appOpenGeneration)
+                            emit("failed", "app_open", placement, error.getMessage());
+                    });
+                }
+            });
+        });
+    }
+
+    @Override public void showAppOpen(String placement) {
+        onUi(() -> {
+            if (unavailable() || !hostResumed || fullScreenShowing || appOpen == null
+                    || !placement.equals(appOpenPlacement)
+                    || SystemClock.elapsedRealtime() - appOpenLoadedAt >= 4 * 60 * 60 * 1000L) {
+                emit("failed", "app_open", placement, "not_ready"); return;
+            }
+            AppOpenAd ad = appOpen;
+            appOpen = null; // SDK ads are single-use, even before show callbacks.
+            fullScreenShowing = true;
+            ad.setFullScreenContentCallback(extendedContent("app_open", placement));
+            ad.show(activity);
+        });
+    }
+
+    @Override public void loadRewardedInterstitial(String placement) {
+        onUi(() -> {
+            if (unavailable()) { emit("failed", "rewarded_interstitial", placement, "activity_unavailable"); return; }
+            ensureInitialized();
+            rewardedInterstitial = null;
+            rewardedInterstitialPlacement = placement;
+            int generation = ++rewardedInterstitialGeneration;
+            RewardedInterstitialAd.load(activity, placement, new AdRequest.Builder().build(),
+                    new RewardedInterstitialAdLoadCallback() {
+                @Override public void onAdLoaded(RewardedInterstitialAd ad) {
+                    onUi(() -> {
+                        if (unavailable() || generation != rewardedInterstitialGeneration) return;
+                        rewardedInterstitial = ad;
+                        emit("loaded", "rewarded_interstitial", placement, null);
+                    });
+                }
+                @Override public void onAdFailedToLoad(LoadAdError error) {
+                    onUi(() -> {
+                        if (!unavailable() && generation == rewardedInterstitialGeneration)
+                            emit("failed", "rewarded_interstitial", placement, error.getMessage());
+                    });
+                }
+            });
+        });
+    }
+
+    @Override public void showRewardedInterstitial(String placement) {
+        onUi(() -> {
+            if (unavailable() || fullScreenShowing || rewardedInterstitial == null
+                    || !placement.equals(rewardedInterstitialPlacement)) {
+                emit("failed", "rewarded_interstitial", placement, "not_ready"); return;
+            }
+            RewardedInterstitialAd ad = rewardedInterstitial;
+            rewardedInterstitial = null;
+            fullScreenShowing = true;
+            ad.setFullScreenContentCallback(extendedContent("rewarded_interstitial", placement));
+            final boolean[] rewardedOnce = {false};
+            ad.show(activity, reward -> onUi(() -> {
+                if (!destroyed && !rewardedOnce[0]) {
+                    rewardedOnce[0] = true;
+                    emitReward("rewarded_interstitial", placement, reward.getType(), reward.getAmount());
+                }
+            }));
+        });
+    }
+
+    private FullScreenContentCallback extendedContent(String kind, String placement) {
+        return new FullScreenContentCallback() {
+            private boolean shown;
+            private boolean finished;
+            @Override public void onAdShowedFullScreenContent() {
+                onUi(() -> {
+                    if (!destroyed && !shown && !finished) {
+                        shown = true;
+                        emit("shown", kind, placement, null);
+                    }
+                });
+            }
+            @Override public void onAdDismissedFullScreenContent() {
+                onUi(() -> {
+                    if (finished) return;
+                    finished = true;
+                    fullScreenShowing = false;
+                    if (!destroyed) emit("closed", kind, placement, null);
+                });
+            }
+            @Override public void onAdFailedToShowFullScreenContent(com.google.android.gms.ads.AdError error) {
+                onUi(() -> {
+                    if (finished) return;
+                    finished = true;
+                    fullScreenShowing = false;
+                    if (!destroyed) emit("failed", kind, placement, error.getMessage());
+                });
+            }
+        };
+    }
+
+    @Override public void loadNative(String placement) {
+        onUi(() -> {
+            if (unavailable()) { emit("failed", "native", placement, "activity_unavailable"); return; }
+            ensureInitialized();
+            releaseNative();
+            nativePlacement = placement;
+            int generation = ++nativeGeneration;
+            new AdLoader.Builder(activity, placement).forNativeAd(ad -> onUi(() -> {
+                if (unavailable() || generation != nativeGeneration) { ad.destroy(); return; }
+                nativeAd = ad;
+                emit("loaded", "native", placement, null);
+            })).withAdListener(new AdListener() {
+                @Override public void onAdFailedToLoad(LoadAdError error) {
+                    onUi(() -> {
+                        if (!unavailable() && generation == nativeGeneration)
+                            emit("failed", "native", placement, error.getMessage());
+                    });
+                }
+                @Override public void onAdClicked() {
+                    onUi(() -> {
+                        if (!unavailable() && generation == nativeGeneration)
+                            emit("clicked", "native", placement, null);
+                    });
+                }
+            }).build().loadAd(new AdRequest.Builder().build());
+        });
+    }
+
+    @Override public void showNative(String placement, int[] rect, boolean dark) {
+        onUi(() -> {
+            if (unavailable() || nativeAd == null || !placement.equals(nativePlacement)
+                    || rect == null || rect.length != 4) {
+                emit("failed", "native", placement, "not_ready"); return;
+            }
+            ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
+            int screenWidth = decor.getWidth();
+            int screenHeight = decor.getHeight();
+            int x = Math.max(0, Math.min(screenWidth, rect[0]));
+            int y = Math.max(0, Math.min(screenHeight, rect[1]));
+            int right = (int) Math.max(0L, Math.min((long) screenWidth, (long) rect[0] + Math.max(0, rect[2])));
+            int bottom = (int) Math.max(0L, Math.min((long) screenHeight, (long) rect[1] + Math.max(0, rect[3])));
+            if (right <= x || bottom <= y) { emit("failed", "native", placement, "invalid_rect"); return; }
+            removeNativeView();
+            nativeContainer = new FrameLayout(activity);
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(right - x, bottom - y, Gravity.TOP | Gravity.LEFT);
+            params.leftMargin = x;
+            params.topMargin = y;
+            nativeContainer.setLayoutParams(params);
+            nativeView = nativeCard(nativeAd, dark);
+            nativeContainer.addView(nativeView, new FrameLayout.LayoutParams(-1, -1));
+            decor.addView(nativeContainer);
+            emit("shown", "native", placement, null);
+        });
+    }
+
+    private NativeAdView nativeCard(NativeAd ad, boolean dark) {
+        NativeAdView card = new NativeAdView(activity);
+        card.setBackgroundColor(dark ? Color.rgb(28, 28, 30) : Color.WHITE);
+        int foreground = dark ? Color.WHITE : Color.rgb(24, 24, 24);
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(8 * activity.getResources().getDisplayMetrics().density);
+        body.setPadding(pad, pad, pad, pad);
+        card.addView(body, new FrameLayout.LayoutParams(-1, -1));
+        // Always disclose advertising; never replace SDK-managed click handling.
+        TextView badge = label("Ad", foreground);
+        body.addView(badge);
+        TextView headline = label(ad.getHeadline(), foreground);
+        headline.setTextSize(18);
+        body.addView(headline);
+        card.setHeadlineView(headline);
+        TextView description = label(ad.getBody(), foreground);
+        description.setVisibility(ad.getBody() == null ? View.GONE : View.VISIBLE);
+        body.addView(description);
+        card.setBodyView(description);
+        TextView advertiser = label(ad.getAdvertiser(), foreground);
+        advertiser.setVisibility(ad.getAdvertiser() == null ? View.GONE : View.VISIBLE);
+        body.addView(advertiser);
+        card.setAdvertiserView(advertiser);
+        ImageView icon = new ImageView(activity);
+        if (ad.getIcon() != null) icon.setImageDrawable(ad.getIcon().getDrawable());
+        else icon.setVisibility(View.GONE);
+        body.addView(icon, new LinearLayout.LayoutParams(pad * 5, pad * 5));
+        card.setIconView(icon);
+        MediaView media = new MediaView(activity);
+        if (ad.getMediaContent() != null) media.setMediaContent(ad.getMediaContent());
+        else media.setVisibility(View.GONE);
+        body.addView(media, new LinearLayout.LayoutParams(-1, 0, 1));
+        card.setMediaView(media);
+        Button cta = new Button(activity);
+        cta.setText(ad.getCallToAction());
+        cta.setTextColor(foreground);
+        cta.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                dark ? Color.rgb(60, 60, 64) : Color.rgb(228, 232, 240)));
+        cta.setVisibility(ad.getCallToAction() == null ? View.GONE : View.VISIBLE);
+        body.addView(cta);
+        card.setCallToActionView(cta);
+        AdChoicesView choices = new AdChoicesView(activity);
+        FrameLayout.LayoutParams choicesParams = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.RIGHT);
+        card.addView(choices, choicesParams);
+        card.setAdChoicesView(choices);
+        card.setNativeAd(ad);
+        return card;
+    }
+
+    private TextView label(String value, int color) {
+        TextView label = new TextView(activity);
+        label.setText(value);
+        label.setTextColor(color);
+        return label;
+    }
+
+    @Override public void hideNative() {
+        onUi(() -> {
+            if (nativeContainer == null) return;
+            nativeContainer.setVisibility(View.GONE);
+            emit("hidden", "native", nativePlacement, null);
+        });
+    }
+
+    private void removeNativeView() {
+        if (nativeView != null) { nativeView.destroy(); nativeView = null; }
+        if (nativeContainer != null) {
+            if (nativeContainer.getParent() instanceof ViewGroup)
+                ((ViewGroup) nativeContainer.getParent()).removeView(nativeContainer);
+            nativeContainer.removeAllViews();
+            nativeContainer = null;
+        }
+    }
+
+    private void releaseNative() {
+        removeNativeView();
+        if (nativeAd != null) { nativeAd.destroy(); nativeAd = null; }
+        nativePlacement = null;
+    }
+
+    @Override public void destroy() {
+        onUi(() -> {
+            destroyed = true;
+            ++appOpenGeneration;
+            ++rewardedInterstitialGeneration;
+            ++nativeGeneration;
+            appOpen = null;
+            rewardedInterstitial = null;
+            interstitial = null;
+            rewarded = null;
+            releaseNative();
+            destroyBannerInternal();
+        });
+    }
+
     private void reportBanner(String event) {
         FrameLayout container = bannerContainer;
         if (container == null) return;
@@ -311,21 +642,13 @@ public final class AdMobAdapter implements AdBridge {
 
             @Override
             public void onAdDismissedFullScreenContent() {
+                fullScreenShowing = false;
                 emit("dismissed", kind, placement, null);
-                if ("interstitial".equals(kind)) {
-                    interstitial = null;
-                } else {
-                    rewarded = null;
-                }
             }
 
             @Override
             public void onAdFailedToShowFullScreenContent(com.google.android.gms.ads.AdError error) {
-                if ("interstitial".equals(kind)) {
-                    interstitial = null;
-                } else {
-                    rewarded = null;
-                }
+                fullScreenShowing = false;
                 emit("show_error", kind, placement, error.getMessage());
             }
         };
@@ -337,6 +660,7 @@ public final class AdMobAdapter implements AdBridge {
                     .put("event", event)
                     .put("kind", kind)
                     .put("placement", placement);
+            if ("failed".equals(event)) json.put("status", "failed").put("reason", detail == null ? "unknown" : detail);
             if (detail != null) {
                 json.put("detail", detail);
             }
@@ -351,10 +675,14 @@ public final class AdMobAdapter implements AdBridge {
      * fields; {@code detail} stays for readers of the pre-M8.6 wire shape.
      */
     private static void emitReward(String placement, String rewardType, int amount) {
+        emitReward("rewarded", placement, rewardType, amount);
+    }
+
+    private static void emitReward(String kind, String placement, String rewardType, int amount) {
         try {
             JSONObject json = new JSONObject()
                     .put("event", "rewarded")
-                    .put("kind", "rewarded")
+                    .put("kind", kind)
                     .put("placement", placement)
                     .put("reward_type", rewardType == null ? "" : rewardType)
                     .put("amount", amount);

@@ -6,6 +6,9 @@
 //! type lives in. Grows staged per milestone; only items that already exist
 //! are re-exported.
 
+pub use crate::viewport::{
+    canvas_rect_to_physical, canvas_to_physical_scale, physical_to_canvas_scale,
+};
 pub use crate::{EntityPool, TimeControl};
 pub use crate::{HapticRequest, StorageRequest};
 pub use mp_audio::{AudioBus, AudioHandle, ClipBank, ClipId};
@@ -25,7 +28,8 @@ pub use mp_platform::replies_billing::{
 };
 pub use mp_platform::storage::{StorageError, SyncStorage};
 pub use mp_platform::{
-    BillingProductType, HapticKind, HapticPrimitive, PlatformEvent, SafeAreaInsets, UiCommand,
+    AdEventKind, AdEventReply, AdKind, AdService, BillingProductType, HapticKind, HapticPrimitive,
+    PlatformEvent, SafeAreaInsets, UiCommand, decode_ad_event,
 };
 pub use mp_schema::{
     Collider2d, ColliderShape2d, Parent, ShapeKind, ShapeSdf, TextAlign, TextMsdf, Transform,

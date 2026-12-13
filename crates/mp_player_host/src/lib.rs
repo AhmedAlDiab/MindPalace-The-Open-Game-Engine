@@ -19,6 +19,9 @@ mod insets;
 pub mod services;
 
 pub use back::{BackAction, back_action};
+pub use mp_runtime::viewport::{
+    canvas_rect_to_physical, canvas_to_physical_scale, physical_to_canvas_scale,
+};
 
 use std::path::Path;
 

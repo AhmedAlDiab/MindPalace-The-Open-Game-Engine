@@ -14,6 +14,17 @@ public interface AdBridge {
 
     void showRewarded(String placement);
 
+    void loadAppOpen(String placement);
+    void showAppOpen(String placement);
+    void loadRewardedInterstitial(String placement);
+    void showRewardedInterstitial(String placement);
+    void loadNative(String placement);
+    void showNative(String placement, int[] rect, boolean dark);
+    void hideNative();
+    default void onHostResume() { }
+    default void onHostPause() { }
+    default void destroy() { destroyBanner(); }
+
     /** Banner lifecycle (default no-ops; adapters override in C3). */
     default void loadBanner(String placement) { }
 

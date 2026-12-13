@@ -8,6 +8,7 @@
 //! The Android adapter lives in `mp_android`; this crate only defines the
 //! vocabulary.
 
+pub mod ads;
 pub mod assets;
 pub mod lifecycle;
 pub mod replies;
@@ -15,6 +16,7 @@ pub mod replies_billing;
 pub mod services;
 pub mod storage;
 
+pub use ads::{AdEventKind, AdEventReply, AdKind, decode_ad_event};
 pub use assets::{AssetSource, FsAssetSource, normalize_asset_path};
 pub use lifecycle::{LifecycleEvent, SafeAreaInsets};
 pub use replies::{
