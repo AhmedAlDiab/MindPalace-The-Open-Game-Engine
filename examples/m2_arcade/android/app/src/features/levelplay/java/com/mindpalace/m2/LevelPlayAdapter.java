@@ -65,8 +65,22 @@ public final class LevelPlayAdapter implements AdBridge {
     @Override public void showRewardedInterstitial(String placement) { unsupported("rewarded_interstitial", placement); }
     @Override public void loadNative(String placement) { unsupported("native", placement); }
     @Override public void showNative(String placement, int[] rect, boolean dark) { unsupported("native", placement); }
-    @Override public void hideNative() { unsupported("native", ""); }
-    @Override public void onHostResume() { }
+    @Override public void hideNative() { }
+    @Override public void onHostResume() {
+        activity.runOnUiThread(() -> {
+            if (bannerVisible()) bannerView.resumeAutoRefresh();
+        });
+    }
+    @Override public void onHostPause() {
+        activity.runOnUiThread(() -> {
+            if (bannerVisible()) bannerView.pauseAutoRefresh();
+        });
+    }
+    private boolean bannerVisible() {
+        return bannerView != null && bannerContainer != null
+                && bannerView.getVisibility() == View.VISIBLE
+                && bannerContainer.getVisibility() == View.VISIBLE;
+    }
     private final Activity activity;
     // SDK callbacks and Rust dispatches race on these caches, so they must be
     // concurrent maps (a HashMap can corrupt under concurrent put/remove).

@@ -115,7 +115,12 @@ public final class AdMobAdapter implements AdBridge {
         }
         interstitial = null;
         fullScreenShowing = true;
-        ad.show(activity);
+        try {
+            ad.show(activity);
+        } catch (RuntimeException error) {
+            fullScreenShowing = false;
+            emit("failed", "interstitial", placement, error.getMessage());
+        }
     }
 
     @Override
@@ -146,10 +151,15 @@ public final class AdMobAdapter implements AdBridge {
         }
         rewarded = null;
         fullScreenShowing = true;
-        ad.show(activity, rewardItem -> emitReward(
+        try {
+            ad.show(activity, rewardItem -> emitReward(
                 placement,
                 rewardItem == null ? "" : rewardItem.getType(),
                 rewardItem == null ? 0 : rewardItem.getAmount()));
+        } catch (RuntimeException error) {
+            fullScreenShowing = false;
+            emit("failed", "rewarded", placement, error.getMessage());
+        }
     }
 
     // ------------------------------------------------------------------
@@ -300,6 +310,7 @@ public final class AdMobAdapter implements AdBridge {
         onUi(() -> {
             if (unavailable()) return;
             hostResumed = true;
+            if (bannerVisible()) bannerView.resume();
             // App Open ads expire after four hours. Resume never auto-shows an
             // ad: the game controls consent and the foreground presentation.
             if (SystemClock.elapsedRealtime() - appOpenLoadedAt >= 4 * 60 * 60 * 1000L) {
@@ -309,7 +320,16 @@ public final class AdMobAdapter implements AdBridge {
     }
 
     @Override public void onHostPause() {
-        onUi(() -> hostResumed = false);
+        onUi(() -> {
+            hostResumed = false;
+            if (bannerVisible()) bannerView.pause();
+        });
+    }
+
+    private boolean bannerVisible() {
+        return bannerView != null && bannerContainer != null
+                && bannerView.getVisibility() == View.VISIBLE
+                && bannerContainer.getVisibility() == View.VISIBLE;
     }
 
     @Override public void loadAppOpen(String placement) {
@@ -350,7 +370,12 @@ public final class AdMobAdapter implements AdBridge {
             appOpen = null; // SDK ads are single-use, even before show callbacks.
             fullScreenShowing = true;
             ad.setFullScreenContentCallback(extendedContent("app_open", placement));
-            ad.show(activity);
+            try {
+                ad.show(activity);
+            } catch (RuntimeException error) {
+                fullScreenShowing = false;
+                emit("failed", "app_open", placement, error.getMessage());
+            }
         });
     }
 
@@ -391,12 +416,17 @@ public final class AdMobAdapter implements AdBridge {
             fullScreenShowing = true;
             ad.setFullScreenContentCallback(extendedContent("rewarded_interstitial", placement));
             final boolean[] rewardedOnce = {false};
-            ad.show(activity, reward -> onUi(() -> {
+            try {
+                ad.show(activity, reward -> onUi(() -> {
                 if (!destroyed && !rewardedOnce[0]) {
                     rewardedOnce[0] = true;
                     emitReward("rewarded_interstitial", placement, reward.getType(), reward.getAmount());
                 }
-            }));
+                }));
+            } catch (RuntimeException error) {
+                fullScreenShowing = false;
+                emit("failed", "rewarded_interstitial", placement, error.getMessage());
+            }
         });
     }
 
@@ -465,9 +495,10 @@ public final class AdMobAdapter implements AdBridge {
                     || rect == null || rect.length != 4) {
                 emit("failed", "native", placement, "not_ready"); return;
             }
-            ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
-            int screenWidth = decor.getWidth();
-            int screenHeight = decor.getHeight();
+            ViewGroup content = activity.findViewById(android.R.id.content);
+            if (content == null) { emit("failed", "native", placement, "surface_unavailable"); return; }
+            int screenWidth = content.getWidth();
+            int screenHeight = content.getHeight();
             int x = Math.max(0, Math.min(screenWidth, rect[0]));
             int y = Math.max(0, Math.min(screenHeight, rect[1]));
             int right = (int) Math.max(0L, Math.min((long) screenWidth, (long) rect[0] + Math.max(0, rect[2])));
@@ -481,8 +512,17 @@ public final class AdMobAdapter implements AdBridge {
             nativeContainer.setLayoutParams(params);
             nativeView = nativeCard(nativeAd, dark);
             nativeContainer.addView(nativeView, new FrameLayout.LayoutParams(-1, -1));
-            decor.addView(nativeContainer);
-            emit("shown", "native", placement, null);
+            FrameLayout container = nativeContainer;
+            final boolean[] shown = {false};
+            container.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> container.post(() -> {
+                if (!unavailable() && nativeContainer == container && container.isAttachedToWindow()
+                        && container.getVisibility() == View.VISIBLE
+                        && container.getWidth() > 0 && container.getHeight() > 0 && !shown[0]) {
+                    shown[0] = true;
+                    emit("shown", "native", placement, null);
+                }
+            }));
+            content.addView(container);
         });
     }
 
@@ -545,9 +585,11 @@ public final class AdMobAdapter implements AdBridge {
 
     @Override public void hideNative() {
         onUi(() -> {
-            if (nativeContainer == null) return;
-            nativeContainer.setVisibility(View.GONE);
-            emit("hidden", "native", nativePlacement, null);
+            if (nativeAd == null) return;
+            String placement = nativePlacement;
+            releaseNative();
+            ++nativeGeneration;
+            emit("hidden", "native", placement, null);
         });
     }
 
@@ -570,6 +612,7 @@ public final class AdMobAdapter implements AdBridge {
     @Override public void destroy() {
         onUi(() -> {
             destroyed = true;
+            fullScreenShowing = false;
             ++appOpenGeneration;
             ++rewardedInterstitialGeneration;
             ++nativeGeneration;

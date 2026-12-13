@@ -107,7 +107,9 @@ impl MessageId {
     /// Decode a raw JNI value, returning `None` for unassigned IDs.
     pub const fn from_raw(raw: u16) -> Option<Self> {
         match raw {
-            0x0001..=0x0046 => Some(Self(raw)),
+            0x0001..=0x001C | 0x001F..=0x0024 | 0x002F..=0x003A | 0x003F..=0x0046 => {
+                Some(Self(raw))
+            }
             _ => None,
         }
     }
@@ -730,6 +732,23 @@ mod tests {
         }
         assert_eq!(MessageId::from_raw(0x0000), None);
         assert_eq!(MessageId::from_raw(0x0047), None);
+    }
+
+    #[test]
+    fn unassigned_wire_ids_are_rejected() {
+        for raw in [
+            0,
+            0x001D,
+            0x001E,
+            0x0025,
+            0x002E,
+            0x003B,
+            0x003E,
+            0x0047,
+            u16::MAX,
+        ] {
+            assert_eq!(MessageId::from_raw(raw), None, "unassigned id {raw:#06x}");
+        }
     }
 
     #[test]

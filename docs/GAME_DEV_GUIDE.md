@@ -12,9 +12,11 @@ scene components such as `Transform`, `ShapeSdf` and `Parent`.
 `Spring1d::new(position, config)` and `Spring2d::new([x,y], config)` validate
 finite inputs. Config presets are `snappy()`, `bouncy()` and
 `critically_damped()`. Set a target, apply an impulse or snap, then call
-`step(app.world_dt())`. Invalid/nonpositive dt leaves the spring unchanged.
-The integrator uses four ordered backward-Euler substeps per call; keep dt
-fixed when comparing traces.
+`step(app.world_dt())` from a fixed tick. `Spring1d` and `Spring2d` require
+fixed-tick `dt` for replay determinism; never pass variable frame `dt`.
+Invalid/nonpositive dt leaves the spring unchanged. The integrator uses four
+ordered backward-Euler substeps per call. `snap(p)` sets both position and
+target to `p` and clears velocity to zero.
 
 `camera_rig_mut().fit_bounds(min,max,padding,viewport)` smoothly frames a world
 box using the rig's smoothing; `snap_to_bounds` applies it immediately.
@@ -34,8 +36,14 @@ start, and `delay` advances the cursor. Builders retain errors until atomic
 `start`. There are 32 timelines with 16 steps each. Durations round up to
 1/65536 of a nominal 60 Hz tick; zero duration writes its endpoint. App tweens
 and timelines pause during hitstop and use scaled world time. Writes apply
-after declarative effects, then app tweens, then timelines in slot/step order.
+after declarative effects, then app tweens, then timelines in slot order.
+Within a timeline, effective write time wins; declaration order breaks ties.
+At an exact chained boundary the completed endpoint renders before the next
+positive-duration step starts writing on a later tick.
 Use `completed_timeline_tags()` and generation-checked `cancel(handle)`.
+`TweenTimeline::stagger(index, step)` shifts the entire timeline schedule by
+`index * step`, for staggered per-entity spawn loops. Apply it to each completed
+timeline in the loop; it does not insert spacing between that timeline's steps.
 
 Register `FlipbookClip { atlas, frames, fps, looping, z_layer }` with
 `flipbooks_mut().register_clip` during loading. Clip registration may allocate;
@@ -46,12 +54,14 @@ Use `anim_sms_mut().trigger(handle,tag)` or `set_state(handle,id)` to switch,
 and `stop_animation(handle)` to cancel. Set `AnimState::on_complete` to carry
 remaining tick time into another state; speed 0 freezes playback.
 
-Managed and scene flipbooks share 32 render slots. A machine has up to 8 states,
+`AnimStateMachine` and scene flipbooks share the 32-slot `MAX_FLIPBOOKS` budget.
+A machine has up to 8 states,
 16 transitions and 8 markers per state; `fps * speed <= 3840`. The Q32 clock
 emits each entry/crossed/wrapped marker without skipping frames, with a bounded
 128-event buffer. Read `anim_events()` after `step()` or in next tick systems;
-events and timeline tags are replaced at the next motion phase, including paused
-ticks. Despawn cancels entity motion; scene reload invalidates handles and events.
+`anim_events()` and `completed_timeline_tags()` are cleared at the next motion
+phase, including paused ticks, so paused frames never re-fire stale events.
+Despawn cancels entity motion; scene reload invalidates handles and events.
 Legacy scene flipbooks keep their existing clocks.
 
 `dropped_tweens()`, `dropped_timelines()` and `dropped_anim_events()` saturate

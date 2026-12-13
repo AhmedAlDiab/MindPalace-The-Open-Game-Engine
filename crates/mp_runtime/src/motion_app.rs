@@ -59,7 +59,7 @@ impl GameApp {
         self.motion.clock = MotionClock::default();
         self.motion.tweens.clear();
         self.motion.timelines.clear();
-        self.motion.animations.clear();
+        self.motion.animations.clear(self.fx.flipbooks_mut());
     }
     pub(crate) fn cancel_entity_motion(&mut self, entity: StableId) {
         self.motion.timelines.cancel_entity(entity);

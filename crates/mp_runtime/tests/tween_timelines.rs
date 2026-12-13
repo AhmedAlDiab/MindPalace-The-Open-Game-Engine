@@ -138,3 +138,61 @@ fn capacity_sticky_errors_atomic_start_and_completion_order() {
         &(0..32).rev().collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn chained_boundary_renders_completion_before_next_from() {
+    let mut app = app();
+    app.timelines_mut()
+        .start(
+            TweenTimeline::new(1)
+                .then(spec(0., 1., 1.))
+                .then(spec(0.5, 0., 1.)),
+        )
+        .unwrap();
+    app.run_ticks(60);
+    assert_eq!(x(&app), 1.);
+    app.step();
+    assert!((x(&app) - (0.5 - 0.5 / 60.)).abs() < 1e-6);
+    app.run_ticks(59);
+    assert_eq!(x(&app), 0.);
+}
+
+#[test]
+fn mid_chain_instant_endpoint_survives_its_scheduled_tick() {
+    let mut app = app();
+    app.timelines_mut()
+        .start(
+            TweenTimeline::new(2)
+                .then(spec(0., 1., 1.))
+                .then(spec(1., 5., 0.))
+                .then(spec(0.5, 0., 1.)),
+        )
+        .unwrap();
+    app.run_ticks(60);
+    assert_eq!(x(&app), 5.);
+    app.step();
+    assert!(x(&app) < 0.5);
+}
+
+#[test]
+fn concurrent_writes_follow_time_then_declaration_order() {
+    for shorter_declared_last in [false, true] {
+        let mut app = app();
+        let short = spec(0., 1., 0.5);
+        let long = spec(10., 20., 1.);
+        let timeline = if shorter_declared_last {
+            TweenTimeline::new(3).then(long).with(short)
+        } else {
+            TweenTimeline::new(3).then(short).with(long)
+        };
+        app.timelines_mut().start(timeline).unwrap();
+        // Cross the short endpoint in one tick: the long write is later.
+        app.run_ticks(29);
+        app.set_time_scale(2.);
+        app.step();
+        assert!((x(&app) - (10. + 10. * 31. / 60.)).abs() < 1e-5);
+        app.set_time_scale(1.);
+        app.run_ticks(29);
+        assert_eq!(x(&app), 20.);
+    }
+}

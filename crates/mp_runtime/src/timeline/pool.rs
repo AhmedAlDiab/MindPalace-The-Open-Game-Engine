@@ -46,9 +46,11 @@ impl TimelinePool {
             self.dropped = self.dropped.saturating_add(1);
             return Err(MotionError::Capacity);
         };
-        self.generations[slot] = self.generations[slot]
-            .checked_add(1)
-            .ok_or(MotionError::Overflow)?;
+        let Some(generation) = self.generations[slot].checked_add(1) else {
+            self.dropped = self.dropped.saturating_add(1);
+            return Err(MotionError::Overflow);
+        };
+        self.generations[slot] = generation;
         self.slots[slot] = Some(Run {
             timeline,
             elapsed: 0,
@@ -105,55 +107,49 @@ impl TimelinePool {
             };
             let old = run.elapsed;
             let next = old.saturating_add(units).min(run.timeline.end);
-            // Visit boundaries chronologically; final writes retain declaration
-            // order, so later steps win when several drive the same property.
+            // Endpoints write at their completion time; active steps write at
+            // next. Sort by time, then declaration order for deterministic ties.
             let mut writes = [None; MAX_TIMELINE_STEPS];
-            let mut cursor = old;
-            loop {
-                for (i, step) in run.timeline.steps.iter().flatten().enumerate() {
-                    if run.done[i] || step.start > cursor {
-                        continue;
-                    }
-                    let end = step.start + step.spec.duration;
-                    let fraction = if step.spec.duration == 0 {
-                        1.
-                    } else {
-                        (cursor.saturating_sub(step.start) as f64 / step.spec.duration as f64)
-                            .min(1.) as f32
-                    };
-                    let eased = step.spec.easing.apply(fraction);
-                    let value = if fraction >= 1. {
-                        step.spec.to
-                    } else {
-                        std::array::from_fn(|axis| {
-                            (f64::from(step.spec.from[axis])
-                                + (f64::from(step.spec.to[axis]) - f64::from(step.spec.from[axis]))
-                                    * f64::from(eased)) as f32
-                        })
-                    };
-                    writes[i] = Some(TweenWrite {
+            let mut write_count = 0;
+            for (i, step) in run.timeline.steps.iter().flatten().enumerate() {
+                if run.done[i]
+                    || step.start > next
+                    || (step.spec.duration > 0 && next == step.start)
+                {
+                    continue;
+                }
+                let end = step.start + step.spec.duration;
+                let time = next.min(end);
+                let fraction = if step.spec.duration == 0 {
+                    1.
+                } else {
+                    (time.saturating_sub(step.start) as f64 / step.spec.duration as f64) as f32
+                };
+                let eased = step.spec.easing.apply(fraction);
+                let value = if fraction >= 1. {
+                    step.spec.to
+                } else {
+                    std::array::from_fn(|axis| {
+                        (f64::from(step.spec.from[axis])
+                            + (f64::from(step.spec.to[axis]) - f64::from(step.spec.from[axis]))
+                                * f64::from(eased)) as f32
+                    })
+                };
+                writes[write_count] = Some((
+                    time,
+                    i,
+                    TweenWrite {
                         id: step.spec.entity,
                         property: step.spec.property,
                         value,
-                    });
-                    if cursor >= end {
-                        run.done[i] = true;
-                    }
-                }
-                if cursor == next {
-                    break;
-                }
-                cursor = run
-                    .timeline
-                    .steps
-                    .iter()
-                    .flatten()
-                    .flat_map(|s| [s.start, s.start + s.spec.duration])
-                    .filter(|&t| t > cursor && t <= next)
-                    .min()
-                    .unwrap_or(next);
+                    },
+                ));
+                write_count += 1;
+                run.done[i] = next >= end;
             }
-            for write in writes.into_iter().flatten() {
+            writes[..write_count]
+                .sort_unstable_by_key(|w| w.as_ref().map(|&(time, i, _)| (time, i)));
+            for (_, _, write) in writes.into_iter().flatten() {
                 apply_write(write, world);
             }
             run.elapsed = next;
@@ -172,5 +168,21 @@ impl TimelinePool {
             self.completed[self.completed_len] = tag;
             self.completed_len += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn generation_overflow_counts_as_dropped_without_starting() {
+        let mut pool = TimelinePool::new();
+        pool.generations[0] = u64::MAX;
+        assert_eq!(
+            pool.start(TweenTimeline::new(1)),
+            Err(MotionError::Overflow)
+        );
+        assert_eq!(pool.active(), 0);
+        assert_eq!(pool.dropped_timelines(), 1);
     }
 }

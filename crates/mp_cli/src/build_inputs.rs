@@ -39,11 +39,12 @@ pub fn validate(root: &Path, manifest: &Manifest) -> Result<(), CliError> {
     );
     let directory = path.parent().unwrap_or(root);
     let mut paths = vec![path.clone()];
-    collect_scenes(directory, &mut paths)?;
+    collect_scenes(directory, &mut paths, directory != root)?;
     let scenes = root.join("scenes");
     if scenes != directory && scenes.is_dir() {
-        collect_scenes(&scenes, &mut paths)?;
+        collect_scenes(&scenes, &mut paths, true)?;
     }
+    collect_scenes(root, &mut paths, false)?;
     paths.sort();
     paths.dedup();
     for path in paths {
@@ -52,7 +53,11 @@ pub fn validate(root: &Path, manifest: &Manifest) -> Result<(), CliError> {
     Ok(())
 }
 
-fn collect_scenes(directory: &Path, paths: &mut Vec<std::path::PathBuf>) -> Result<(), CliError> {
+fn collect_scenes(
+    directory: &Path,
+    paths: &mut Vec<std::path::PathBuf>,
+    recursive: bool,
+) -> Result<(), CliError> {
     let entries = std::fs::read_dir(directory)
         .map_err(|e| CliError::asset(format!("could not scan {}: {e}", directory.display())))?;
     for entry in entries {
@@ -61,12 +66,12 @@ fn collect_scenes(directory: &Path, paths: &mut Vec<std::path::PathBuf>) -> Resu
             .file_type()
             .map_err(|e| CliError::asset(e.to_string()))?;
         let path = entry.path();
-        if kind.is_dir() {
+        if kind.is_dir() && recursive {
             if !matches!(
                 entry.file_name().to_str(),
                 Some("target" | "android" | ".git" | "build" | ".gradle" | "node_modules")
             ) {
-                collect_scenes(&path, paths)?;
+                collect_scenes(&path, paths, true)?;
             }
         } else if kind.is_file() && entry.file_name().to_string_lossy().ends_with(".scene.json") {
             paths.push(path);
@@ -101,7 +106,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validation_scans_only_manifest_scene_directory_and_scenes() {
+    fn validation_scans_root_files_manifest_scene_directory_and_scenes() {
         let root = std::env::temp_dir().join(format!("mp-build-scope-{}", std::process::id()));
         let valid = r#"{"version":1,"name":"scope","canvas":{"width":360,"height":640},"root_entities":[]}"#;
         for directory in [
@@ -123,6 +128,11 @@ mod tests {
         std::fs::write(root.join("levels/main.json"), valid).unwrap();
         let mut manifest = Manifest::default();
         manifest.project.main_scene = Some("levels/main.json".into());
+        validate(&root, &manifest).unwrap();
+        let root_scene = root.join("root.scene.json");
+        std::fs::write(&root_scene, "invalid").unwrap();
+        assert!(validate(&root, &manifest).is_err());
+        std::fs::write(&root_scene, valid).unwrap();
         validate(&root, &manifest).unwrap();
         for directory in ["levels", "scenes"] {
             let path = root.join(directory).join("ignored.scene.json");

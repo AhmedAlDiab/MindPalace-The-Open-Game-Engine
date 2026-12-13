@@ -13,6 +13,51 @@ pub struct FlipbookClip {
     pub looping: bool,
     pub z_layer: f32,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn out_of_range_managed_frame_is_skipped() {
+        let mut books = FlipbookPool::default();
+        let clip = books
+            .register_clip(FlipbookClip {
+                atlas: "test".into(),
+                frames: vec!["a".into()],
+                fps: 60.,
+                looping: true,
+                z_layer: 0.,
+            })
+            .unwrap();
+        let mut world = MpWorld::new();
+        let (entity, raw) = world.spawn();
+        world
+            .world_mut()
+            .insert_one(raw, mp_schema::Transform::default())
+            .unwrap();
+        let slot = books.reserve(entity, clip).unwrap();
+        books.show(slot, clip, usize::MAX);
+        let mut out = Vec::new();
+        let atlases = BTreeMap::from([(
+            "test".into(),
+            AtlasAsset {
+                reference: "test".into(),
+                meta_path: "test".into(),
+                image_path: "test".into(),
+                meta: mp_schema::assets::AtlasMeta {
+                    version: 1,
+                    image: "test".into(),
+                    width: 1,
+                    height: 1,
+                    frames: BTreeMap::new(),
+                },
+                texture_slot_id: 1,
+            },
+        )]);
+        books.emit_managed(&world, &atlases, &mut out);
+        assert!(out.is_empty());
+    }
+}
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Managed {
     pub entity: StableId,
@@ -92,7 +137,9 @@ impl FlipbookPool {
             let Some(atlas) = atlases.get(&clip.atlas) else {
                 continue;
             };
-            let name = &clip.frames[slot.frame];
+            let Some(name) = clip.frames.get(slot.frame) else {
+                continue;
+            };
             let (Some(frame), Some(uv)) =
                 (atlas.meta.frames.get(name), frame_uv(&atlas.meta, name))
             else {

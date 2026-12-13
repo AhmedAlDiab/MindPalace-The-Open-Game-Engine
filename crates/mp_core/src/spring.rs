@@ -1,4 +1,6 @@
 //! Portable scalar springs. Arithmetic order is part of the replay contract.
+//! `Spring1d` and `crate::Spring2d` require fixed-tick dt for replay determinism;
+//! never step them with variable frame dt.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpringConfig {
     pub angular_frequency: f32,
@@ -97,6 +99,7 @@ impl Spring1d {
         self.velocity = canonical(velocity);
         true
     }
+    /// Set both position and target to `position`, with zero velocity.
     pub fn snap(&mut self, position: f32) -> bool {
         if !position.is_finite() {
             return false;
@@ -106,6 +109,7 @@ impl Spring1d {
         self.velocity = 0.;
         true
     }
+    /// Advance using fixed-tick dt; variable frame dt breaks replay determinism.
     pub fn step(&mut self, dt: f32) -> f32 {
         if let Some(next) = self.advanced(dt) {
             *self = next;
