@@ -16,6 +16,9 @@ humans. Build it with `cargo build -p mp_cli --release` (binary:
 
 ## Subcommands
 
+`mp new` validates the derived `game.id` before writing files. Each package
+segment must be a valid Java identifier and cannot be a Java keyword.
+
 | Command | Flags | Description |
 |---|---|---|
 | `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade\|rust`, `--json`, `--verbose` | Scaffold a project: scene JSON, JSON schema, `AGENTS.md`, `mindpalace.toml`, `mp_host.json` and a buildable `android/` Gradle shell (wrapper included); `--json` prints `{ok, path, project, template, android, files_written}` |
@@ -131,6 +134,7 @@ mp bench --quads 2000 --frames 600 --json
 mp bake font Silkscreen-Regular.ttf --out assets/fonts/silkscreen --size 48 --px-range 4
 mp bake atlas art.png --out assets/textures/ui --frames frames.json
 mp bake atlas assets/sprites --out assets/textures/ui --max-size 2048 --pot
+mp bake atlas assets/sprites --out assets/textures/untrimmed --no-trim
 mp build android --release --apk examples/m2_arcade
 mp build android --release --aab --json examples/m2_arcade
 ```

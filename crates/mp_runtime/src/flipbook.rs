@@ -40,12 +40,13 @@ impl FlipbookPool {
     pub fn from_defs(defs: &[FlipbookDef]) -> Self {
         let slots = defs
             .iter()
+            .filter(|d| d.fps.is_finite() && d.fps > 0. && d.fps <= 3840.)
             .take(MAX_FLIPBOOKS)
             .map(|def| FlipbookSlot {
                 entity: StableId(def.entity),
                 atlas: def.atlas.clone(),
                 frames: def.frames.clone(),
-                fps: def.fps.max(f32::EPSILON),
+                fps: def.fps,
                 t: 0.0,
                 looping: def.looping,
                 z_layer: def.z_layer,
@@ -140,6 +141,20 @@ mod tests {
         }])
     }
 
+    #[test]
+    fn flipbook_from_defs_rejects_or_clamps_invalid_fps() {
+        for fps in [f32::NAN, f32::INFINITY, -1., 0., 3841.] {
+            let defs = [FlipbookDef {
+                entity: 1,
+                atlas: "a".into(),
+                frames: vec!["b".into()],
+                fps,
+                looping: true,
+                z_layer: 0.,
+            }];
+            assert_eq!(FlipbookPool::from_defs(&defs).active(), 0);
+        }
+    }
     #[test]
     fn frame_index_advances_and_wraps_when_looping() {
         let mut pool = pool();

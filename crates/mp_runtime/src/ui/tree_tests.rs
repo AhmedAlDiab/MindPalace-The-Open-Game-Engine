@@ -328,3 +328,6 @@ fn child_drag_scrolls_and_retains_pointer_outside_ui_without_clicking() {
     );
     assert!(!tree.apply_touch(touch(500.0, -40.0, TouchPhase::Move), &mut sink));
 }
+
+#[path = "stabilization_tests.rs"]
+mod stabilization;

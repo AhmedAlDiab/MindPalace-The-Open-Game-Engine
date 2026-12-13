@@ -37,6 +37,8 @@ import javax.crypto.spec.GCMParameterSpec;
 final class StorageCrypto {
     private static final String KEYSTORE = "AndroidKeyStore";
     private static final String KEY_ALIAS = "com.mindpalace.m2.storage";
+    private static final Object FILE_LOCK = new Object();
+    private static final class Corrupted extends GeneralSecurityException {}
     private static final Object KEY_LOCK = new Object();
     private static final int KEY_BITS = 256;
     private static final int IV_BYTES = 12;
@@ -53,95 +55,104 @@ final class StorageCrypto {
     }
 
     /** Returns the decrypted value, or {@code null} when the key does not exist. */
-    synchronized byte[] read(String key) throws GeneralSecurityException {
-        File file = fileFor(key);
-        if (!file.isFile()) {
-            return null;
-        }
-        AtomicFile atomic = new AtomicFile(file);
-        byte[] raw;
-        try {
-            raw = atomic.readFully();
-        } catch (IOException error) {
-            throw new GeneralSecurityException("read failed: " + error.getMessage(), error);
-        }
-        if (raw.length < 2 + IV_BYTES || raw[0] != FORMAT_VERSION) {
-            throw new GeneralSecurityException("corrupted");
-        }
-        byte[] iv = Arrays.copyOfRange(raw, 1, 1 + IV_BYTES);
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE, secretKey(), new GCMParameterSpec(TAG_BITS, iv));
-        try {
-            return cipher.doFinal(raw, 1 + IV_BYTES, raw.length - 1 - IV_BYTES);
-        } catch (GeneralSecurityException error) {
-            throw new GeneralSecurityException("corrupted", error);
+    byte[] read(String key) throws GeneralSecurityException {
+        synchronized (FILE_LOCK) {
+            File file = fileFor(key);
+            if (!file.isFile()) {
+                return null;
+            }
+            AtomicFile atomic = new AtomicFile(file);
+            byte[] raw;
+            try {
+                raw = atomic.readFully();
+            } catch (IOException error) {
+                throw new GeneralSecurityException("read failed: " + error.getMessage(), error);
+            }
+            if (raw.length < 1 + IV_BYTES + TAG_BITS / 8 || raw[0] != FORMAT_VERSION) {
+                throw new Corrupted();
+            }
+            byte[] iv = Arrays.copyOfRange(raw, 1, 1 + IV_BYTES);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, secretKey(), new GCMParameterSpec(TAG_BITS, iv));
+            try {
+                return cipher.doFinal(raw, 1 + IV_BYTES, raw.length - 1 - IV_BYTES);
+            } catch (javax.crypto.BadPaddingException error) {
+                throw new Corrupted();
+            }
         }
     }
 
     /** Encrypts and replaces the value for {@code key}. */
-    synchronized void write(String key, byte[] value) throws GeneralSecurityException {
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        // The key is generated with randomized encryption required, so KeyMint
-        // rejects a caller-provided IV ("Caller-provided IV not permitted").
-        // Let the cipher/HAL generate the IV and persist cipher.getIV() below;
-        // decryption still passes the stored IV explicitly, which is allowed.
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey());
-        byte[] iv = cipher.getIV();
-        if (iv == null || iv.length != IV_BYTES) {
-            throw new GeneralSecurityException(
-                    "cipher did not provide a " + IV_BYTES + "-byte IV");
-        }
-        byte[] ciphertext = cipher.doFinal(value);
-        byte[] out = new byte[1 + IV_BYTES + ciphertext.length];
-        out[0] = FORMAT_VERSION;
-        System.arraycopy(iv, 0, out, 1, IV_BYTES);
-        System.arraycopy(ciphertext, 0, out, 1 + IV_BYTES, ciphertext.length);
-
-        AtomicFile atomic = new AtomicFile(fileFor(key));
-        FileOutputStream stream = null;
-        try {
-            stream = atomic.startWrite();
-            stream.write(out);
-            stream.flush();
-            stream.getFD().sync();
-            atomic.finishWrite(stream);
-        } catch (IOException error) {
-            if (stream != null) {
-                atomic.failWrite(stream);
+    void write(String key, byte[] value) throws GeneralSecurityException {
+        synchronized (FILE_LOCK) {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            // The key is generated with randomized encryption required, so KeyMint
+            // rejects a caller-provided IV ("Caller-provided IV not permitted").
+            // Let the cipher/HAL generate the IV and persist cipher.getIV() below;
+            // decryption still passes the stored IV explicitly, which is allowed.
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey());
+            byte[] iv = cipher.getIV();
+            if (iv == null || iv.length != IV_BYTES) {
+                throw new GeneralSecurityException(
+                        "cipher did not provide a " + IV_BYTES + "-byte IV");
             }
-            throw new GeneralSecurityException("write failed: " + error.getMessage(), error);
+            byte[] ciphertext = cipher.doFinal(value);
+            byte[] out = new byte[1 + IV_BYTES + ciphertext.length];
+            out[0] = FORMAT_VERSION;
+            System.arraycopy(iv, 0, out, 1, IV_BYTES);
+            System.arraycopy(ciphertext, 0, out, 1 + IV_BYTES, ciphertext.length);
+
+            AtomicFile atomic = new AtomicFile(fileFor(key));
+            FileOutputStream stream = null;
+            try {
+                stream = atomic.startWrite();
+                stream.write(out);
+                stream.flush();
+                stream.getFD().sync();
+                atomic.finishWrite(stream);
+            } catch (IOException error) {
+                if (stream != null) {
+                    atomic.failWrite(stream);
+                }
+                throw new GeneralSecurityException("write failed: " + error.getMessage(), error);
+            }
         }
     }
 
     /** Deletes the value; missing keys are not an error. */
-    synchronized void delete(String key) {
-        AtomicFile atomic = new AtomicFile(fileFor(key));
-        atomic.delete();
+    void delete(String key) {
+        synchronized (FILE_LOCK) {
+            AtomicFile atomic = new AtomicFile(fileFor(key));
+            atomic.delete();
+            if (fileFor(key).exists()) throw new IllegalStateException("delete failed");
+        }
     }
 
     /** Lists every stored key name, decoded from its base64 filename. */
-    synchronized String[] list() {
-        String[] names = directory.list();
-        if (names == null) {
-            return new String[0];
-        }
-        String[] keys = new String[names.length];
-        int count = 0;
-        for (String name : names) {
-            if (!name.endsWith(".bin")) {
-                android.util.Log.w("MindPalace", "storage list: skipping " + name);
-                continue;
+    String[] list() {
+        synchronized (FILE_LOCK) {
+            String[] names = directory.list();
+            if (names == null) {
+                throw new IllegalStateException("list failed");
             }
-            String stem = name.substring(0, name.length() - 4);
-            try {
-                byte[] decoded = Base64.decode(stem,
-                        Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
-                keys[count++] = new String(decoded, StandardCharsets.UTF_8);
-            } catch (IllegalArgumentException error) {
-                android.util.Log.w("MindPalace", "storage list: undecodable " + name);
+            String[] keys = new String[names.length];
+            int count = 0;
+            for (String name : names) {
+                if (!name.endsWith(".bin")) {
+                    android.util.Log.w("MindPalace", "storage list: skipping " + name);
+                    continue;
+                }
+                String stem = name.substring(0, name.length() - 4);
+                try {
+                    byte[] decoded = Base64.decode(stem,
+                            Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+                    keys[count++] = new String(decoded, StandardCharsets.UTF_8);
+                } catch (IllegalArgumentException error) {
+                    android.util.Log.w("MindPalace", "storage list: undecodable " + name);
+                }
             }
+            return Arrays.copyOf(keys, count);
         }
-        return Arrays.copyOf(keys, count);
     }
 
     private File fileFor(String key) {
@@ -175,13 +186,14 @@ final class StorageCrypto {
     }
 
     /** Small JSON helpers shared with {@link EngineShim}. */
-    static String jsonError(String key) {
+    static String jsonError(String key, Exception error) {
         JSONObject json = new JSONObject();
         try {
             json.put("key", key);
-            json.put("error", "corrupted");
+            json.put("error", error instanceof Corrupted ? "corrupted" : "io");
+            json.put("detail", error.toString());
         } catch (JSONException ignored) {
-            return "{\"error\":\"corrupted\"}";
+            return "{\"error\":\"io\"}";
         }
         return json.toString();
     }

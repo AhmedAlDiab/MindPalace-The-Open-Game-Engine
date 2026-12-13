@@ -4,7 +4,9 @@
 
 use mp_platform::SafeAreaInsets;
 use mp_render_2d::{QuadBatch, ScissorRect, ViewportRect};
-use mp_runtime::ui::{FontRef, MAX_WIDGETS, UiPass, UiTheme, emit_ui_pass, scroll_widgets};
+use mp_runtime::ui::{
+    FontRef, MAX_WIDGETS, UiPass, UiTheme, emit_middle, emit_top, emit_ui_pass, middle_passes,
+};
 use mp_runtime::{GameApp, TouchEvent, UiTree};
 use mp_schema::UiDoc;
 use mp_schema::assets::MsdfFontMeta;
@@ -16,7 +18,7 @@ pub struct UiPreview {
     last_doc: Option<UiDoc>,
     scroll_batch: QuadBatch,
     overlay_batch: QuadBatch,
-    scroll_passes: [(u16, Option<ScissorRect>); MAX_WIDGETS],
+    scroll_passes: [(UiPass, Option<ScissorRect>); MAX_WIDGETS + 1],
     scroll_count: usize,
 }
 
@@ -29,7 +31,7 @@ impl UiPreview {
             last_doc: None,
             scroll_batch: QuadBatch::with_capacity(1024),
             overlay_batch: QuadBatch::with_capacity(1024),
-            scroll_passes: [(0, None); MAX_WIDGETS],
+            scroll_passes: [(UiPass::Base, None); MAX_WIDGETS + 1],
             scroll_count: 0,
         }
     }
@@ -115,31 +117,33 @@ impl UiPreview {
             base,
         );
         self.overlay_batch.clear();
-        emit_ui_pass(
+        emit_top(
             tree,
             &self.theme,
             font,
             canvas_f,
             insets,
-            UiPass::Overlay,
             &mut self.overlay_batch,
         );
-        let mut ids = [0u16; MAX_WIDGETS];
-        let n = scroll_widgets(tree, &mut ids);
-        for (i, id) in ids[..n].iter().enumerate() {
-            let scissor = tree
-                .scroll_clip(*id)
-                .and_then(|rect| ScissorRect::from_rect(rect, viewport, canvas, target));
-            self.scroll_passes[i] = (*id, Some(scissor.unwrap_or_default()));
+        for pass in middle_passes(tree) {
+            let clip = match pass {
+                UiPass::Scroll(id) => Some(
+                    tree.scroll_clip(id)
+                        .and_then(|rect| ScissorRect::from_rect(rect, viewport, canvas, target))
+                        .unwrap_or_default(),
+                ),
+                _ => None,
+            };
+            self.scroll_passes[self.scroll_count] = (pass, clip);
+            self.scroll_count += 1;
         }
-        self.scroll_count = n;
     }
 
     pub fn scroll_count(&self) -> usize {
         self.scroll_count
     }
 
-    pub fn scroll_pass(&self, index: usize) -> (u16, Option<ScissorRect>) {
+    pub fn scroll_pass(&self, index: usize) -> (UiPass, Option<ScissorRect>) {
         self.scroll_passes[index]
     }
 
@@ -147,9 +151,9 @@ impl UiPreview {
     pub fn emit_scroll(
         &mut self,
         app: &GameApp,
-        id: u16,
+        pass: UiPass,
         canvas: [f32; 2],
-        insets: SafeAreaInsets,
+        _insets: SafeAreaInsets,
     ) {
         self.scroll_batch.clear();
         if let Some(tree) = &self.tree {
@@ -159,13 +163,12 @@ impl UiPreview {
                     slot: asset.texture_slot_id,
                 })
             });
-            emit_ui_pass(
+            emit_middle(
                 tree,
                 &self.theme,
                 font,
                 canvas,
-                insets,
-                UiPass::Scroll(id),
+                pass,
                 &mut self.scroll_batch,
             );
         }

@@ -105,22 +105,22 @@ public final class EngineShim {
             case EventIds.TOAST -> ui.post(() -> toast(payload));
             case EventIds.EXIT_TO_HOME -> ui.post(() -> activity.moveTaskToBack(true));
             case EventIds.FINISH_ACTIVITY -> ui.post(activity::finish);
-            case EventIds.STORAGE_READ -> postStorage(() -> storageRead(json));
-            case EventIds.STORAGE_WRITE -> postStorage(() -> storageWrite(json));
-            case EventIds.STORAGE_DELETE -> postStorage(() -> storageDelete(json));
-            case EventIds.STORAGE_LIST -> postStorage(this::storageList);
-            case EventIds.STORAGE_FLUSH -> postStorage(() ->
+            case EventIds.STORAGE_READ -> postStorage(json, () -> storageRead(json));
+            case EventIds.STORAGE_WRITE -> postStorage(json, () -> storageWrite(json));
+            case EventIds.STORAGE_DELETE -> postStorage(json, () -> storageDelete(json));
+            case EventIds.STORAGE_LIST -> postStorage(json, this::storageList);
+            case EventIds.STORAGE_FLUSH -> postStorage(json, () ->
                     emitEvent(EventIds.STORAGE_EVENT, "{\"flushed\":true}"));
             default -> android.util.Log.w("MindPalace", "dispatch: unknown id 0x" + Integer.toHexString(id));
         }
     }
 
-    /** Storage work is serialized here; a shut-down executor drops cleanly. */
-    private void postStorage(Runnable action) {
+    /** Storage work is serialized here; a shut-down executor reports a failure. */
+    private void postStorage(JSONObject json, Runnable action) {
         try {
             storageExecutor.execute(action);
         } catch (RejectedExecutionException stopped) {
-            android.util.Log.w("MindPalace", "storage command dropped: executor shut down");
+            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(optString(json, "key"), stopped));
         }
     }
 
@@ -238,10 +238,9 @@ public final class EngineShim {
                         "storage read key=" + key + " -> " + value.length + " bytes");
             }
         } catch (Exception error) {
-            // Never fail silently: a caught crypto/JSON error must be visible
-            // in logcat and still reported to Rust as a corrupted reply.
+            // Never fail silently: distinguish storage I/O from corrupt data.
             android.util.Log.e("MindPalace", "storage read failed key=" + key, error);
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
+            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key, error));
             return;
         }
         emitEvent(EventIds.STORAGE_EVENT, result.toString());
@@ -271,7 +270,7 @@ public final class EngineShim {
             android.util.Log.i("MindPalace", "storage write key=" + key + " -> ok");
         } catch (Exception error) {
             android.util.Log.e("MindPalace", "storage write failed key=" + key, error);
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
+            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key, error));
             return;
         }
         emitEvent(EventIds.STORAGE_EVENT, result.toString());
@@ -293,7 +292,7 @@ public final class EngineShim {
             emitEvent(EventIds.STORAGE_EVENT, result.toString());
         } catch (Exception error) {
             android.util.Log.e("MindPalace", "storage delete failed key=" + key, error);
-            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key));
+            emitEvent(EventIds.STORAGE_EVENT, StorageCrypto.jsonError(key, error));
         }
     }
 
@@ -394,7 +393,7 @@ public final class EngineShim {
     }
 
     private void requestAudioFocusIfIdle() {
-        if (!nativeReady || hasAudioFocus) {
+        if (!activityResumed || !nativeReady || hasAudioFocus) {
             return;
         }
         if (audioManager == null || focusRequest == null) {
@@ -416,7 +415,14 @@ public final class EngineShim {
         }
     }
 
+    private volatile boolean activityResumed;
+
+    public void onActivityPause() {
+        activityResumed = false;
+    }
+
     public void onActivityResume() {
+        activityResumed = true;
         requestAudioFocusIfIdle();
     }
 

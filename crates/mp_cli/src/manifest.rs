@@ -232,12 +232,8 @@ impl Manifest {
         let manifest: Self = toml::from_str(&text).map_err(|error| {
             CliError::validation(format!("invalid {}: {error}", path.display()))
         })?;
-        if let Some(id) = manifest.game.id.as_deref()
-            && !is_java_package_id(id)
-        {
-            return Err(CliError::validation(format!(
-                "invalid game.id `{id}`; expected a dot-separated Java package with at least two ASCII identifier segments"
-            )));
+        if let Some(id) = manifest.game.id.as_deref() {
+            validate_game_id(id)?;
         }
         for adapter in &manifest.ads.levelplay.adapters {
             if adapter != "unityads" {
@@ -305,6 +301,15 @@ impl Manifest {
         }
         Ok(features)
     }
+}
+
+pub(crate) fn validate_game_id(id: &str) -> Result<(), CliError> {
+    if is_java_package_id(id) {
+        return Ok(());
+    }
+    Err(CliError::validation(format!(
+        "invalid game.id `{id}`; expected a dot-separated Java package with at least two ASCII identifier segments"
+    )))
 }
 
 fn is_java_package_id(id: &str) -> bool {

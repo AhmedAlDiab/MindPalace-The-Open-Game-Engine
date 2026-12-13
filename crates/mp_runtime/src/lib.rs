@@ -965,7 +965,7 @@ impl GameApp {
         }
         self.step_motion(world_dt);
         self.particles.update(world_dt);
-        self.apply_scene_requests();
+        self.apply_scene_requests(transition_event);
         // Keep the music ring ahead of the device. Inert without a stream.
         self.auto_pump_music();
         self.step_camera();

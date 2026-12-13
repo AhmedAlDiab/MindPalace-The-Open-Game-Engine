@@ -26,7 +26,8 @@ pub const FOCUS_LOSS_PERMANENT: u32 = 1 << 3;
 /// Focus regained: clears every loss bit when latched.
 pub const FOCUS_GAIN: u32 = 1 << 4;
 
-const FOCUS_LOSS_MASK: u32 = FOCUS_LOSS | FOCUS_LOSS_TRANSIENT | FOCUS_LOSS_PERMANENT;
+const DUCK: u32 = 1 << 5;
+const FOCUS_LOSS_MASK: u32 = DUCK | FOCUS_LOSS | FOCUS_LOSS_TRANSIENT | FOCUS_LOSS_PERMANENT;
 
 /// The bit an event latches, or `None` when it is safe to drop.
 pub fn critical_bit(event: &PlatformEvent) -> Option<u32> {
@@ -35,7 +36,7 @@ pub fn critical_bit(event: &PlatformEvent) -> Option<u32> {
         PlatformEvent::AudioFocus(AudioFocus::Gain) => Some(FOCUS_GAIN),
         PlatformEvent::AudioFocus(AudioFocus::Loss) => Some(FOCUS_LOSS),
         PlatformEvent::AudioFocus(AudioFocus::LossTransient) => Some(FOCUS_LOSS_TRANSIENT),
-        PlatformEvent::AudioFocus(AudioFocus::LossTransientCanDuck) => Some(FOCUS_LOSS_TRANSIENT),
+        PlatformEvent::AudioFocus(AudioFocus::LossTransientCanDuck) => Some(DUCK),
         PlatformEvent::AudioFocus(AudioFocus::LossPermanent) => Some(FOCUS_LOSS_PERMANENT),
         _ => None,
     }
@@ -59,8 +60,7 @@ fn set_bits(bits: &AtomicU32, update: impl Fn(u32) -> u32) {
 
 /// Latch `event` into `bits`, applying the focus last-write-wins rule.
 ///
-/// A non-critical event is ignored: the caller only reaches this path after the
-/// queue rejected the event, and only these signals are guaranteed delivery.
+/// A non-critical event is ignored: critical signals bypass the SDK queue.
 pub fn latch(bits: &AtomicU32, event: &PlatformEvent) {
     let Some(bit) = critical_bit(event) else {
         return;
@@ -68,7 +68,9 @@ pub fn latch(bits: &AtomicU32, event: &PlatformEvent) {
     if bit == FOCUS_GAIN {
         set_bits(bits, |current| (current & !FOCUS_LOSS_MASK) | FOCUS_GAIN);
     } else if bit & FOCUS_LOSS_MASK != 0 {
-        set_bits(bits, |current| (current & !FOCUS_GAIN) | bit);
+        set_bits(bits, |current| {
+            (current & !(FOCUS_GAIN | FOCUS_LOSS_MASK)) | bit
+        });
     } else {
         bits.fetch_or(bit, Ordering::Release);
     }
@@ -82,6 +84,10 @@ pub fn latch(bits: &AtomicU32, event: &PlatformEvent) {
 pub fn drain(bits: &AtomicU32) -> Option<PlatformEvent> {
     for (bit, event) in [
         (BACK_PRESS, PlatformEvent::BackPress),
+        (
+            DUCK,
+            PlatformEvent::AudioFocus(AudioFocus::LossTransientCanDuck),
+        ),
         (FOCUS_GAIN, PlatformEvent::AudioFocus(AudioFocus::Gain)),
         (FOCUS_LOSS, PlatformEvent::AudioFocus(AudioFocus::Loss)),
         (
@@ -194,7 +200,7 @@ mod tests {
     fn latch_and_drain_are_idempotent_pairs() {
         let bits = AtomicU32::new(0);
         latch(&bits, &focus(AudioFocus::LossTransientCanDuck));
-        assert_eq!(drain(&bits), Some(focus(AudioFocus::LossTransient)));
+        assert_eq!(drain(&bits), Some(focus(AudioFocus::LossTransientCanDuck)));
         assert_eq!(drain(&bits), None, "a drained bit must not repeat");
         assert_eq!(bits.load(Ordering::Acquire), 0);
     }

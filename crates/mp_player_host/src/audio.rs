@@ -13,3 +13,22 @@ pub fn install_audio(
     }
     Ok(())
 }
+
+#[cfg(any(test, target_os = "android"))]
+pub(crate) fn focus_gain(focus: mp_platform::AudioFocus) -> Option<f32> {
+    use mp_platform::AudioFocus::*;
+    match focus {
+        Gain => Some(1.),
+        LossTransientCanDuck => Some(0.2),
+        Loss | LossTransient | LossPermanent => None,
+    }
+}
+#[test]
+fn resume_without_audio_focus_stays_paused() {
+    use mp_platform::AudioFocus::*;
+    for f in [Loss, LossTransient, LossPermanent] {
+        assert!(focus_gain(f).is_none());
+    }
+    assert_eq!(focus_gain(LossTransientCanDuck), Some(0.2));
+    assert_eq!(focus_gain(Gain), Some(1.));
+}

@@ -3,6 +3,7 @@ use crate::tween::{TweenWrite, apply_write};
 use mp_ecs::MpWorld;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimelineHandle {
+    scene: u64,
     slot: u8,
     generation: u64,
 }
@@ -14,6 +15,7 @@ struct Run {
 }
 pub struct TimelinePool {
     slots: Box<[Option<Run>]>,
+    pub(crate) scene: u64,
     generations: [u64; MAX_TIMELINES],
     completed: [u32; MAX_TIMELINES],
     completed_len: usize,
@@ -29,6 +31,7 @@ impl TimelinePool {
         Self {
             // Allocate once without constructing a large array on the host stack.
             slots: vec![None; MAX_TIMELINES].into_boxed_slice(),
+            scene: 0,
             generations: [0; MAX_TIMELINES],
             completed: [0; MAX_TIMELINES],
             completed_len: 0,
@@ -57,16 +60,17 @@ impl TimelinePool {
             done: [false; MAX_TIMELINE_STEPS],
         });
         Ok(TimelineHandle {
+            scene: self.scene,
             slot: slot as u8,
             generation: self.generations[slot],
         })
     }
     pub fn cancel(&mut self, handle: TimelineHandle) -> bool {
         let slot = usize::from(handle.slot);
-        if self.generations[slot] != handle.generation {
+        if self.scene != handle.scene || self.generations.get(slot) != Some(&handle.generation) {
             return false;
         }
-        self.slots[slot].take().is_some()
+        self.slots.get_mut(slot).and_then(Option::take).is_some()
     }
     pub fn clear(&mut self) {
         self.slots.fill(None);
@@ -174,6 +178,14 @@ impl TimelinePool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn timeline_cancel_rejects_out_of_bounds_slot() {
+        assert!(!TimelinePool::new().cancel(TimelineHandle {
+            scene: 0,
+            slot: u8::MAX,
+            generation: 0
+        }));
+    }
     #[test]
     fn generation_overflow_counts_as_dropped_without_starting() {
         let mut pool = TimelinePool::new();

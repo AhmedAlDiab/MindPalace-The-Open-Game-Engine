@@ -1,4 +1,4 @@
-//! `mp bake atlas <dir>`: pack a PNG directory into one trimmed atlas.
+//! `mp bake atlas <dir>`: pack a PNG directory into one atlas.
 //!
 //! Host-only. PNG decoding lives in `bake`/`image`; this module only decides
 //! trim rectangles, cell sizes and placements, then composites the sheet.
@@ -26,8 +26,8 @@ struct Sprite {
 /// Bake every `.png` under `input_dir` into one packed atlas.
 ///
 /// Frame names are the relative paths (separators normalized to `/`) with the
-/// extension removed, sorted by name. Sprites are trimmed, extruded so bilinear
-/// sampling never bleeds a neighbour, then packed deterministically.
+/// extension removed, sorted by name. Sprites are optionally trimmed, extruded
+/// so bilinear sampling never bleeds a neighbour, then packed deterministically.
 pub fn bake_atlas_directory(
     input_dir: impl AsRef<Path>,
     out_prefix: impl AsRef<Path>,
@@ -63,15 +63,14 @@ pub fn bake_atlas_directory(
             .into_rgba8();
         let (source_w, source_h) = (decoded.width(), decoded.height());
         let pixels = decoded.into_raw();
-        let (mut x, mut y, mut w, mut h) = trim_bounds(&pixels, source_w, source_h);
-        let trimmed = x != 0 || y != 0 || w != source_w || h != source_h;
+        let (x, y, w, h) = if options.trim {
+            trim_bounds(&pixels, source_w, source_h)
+        } else {
+            (0, 0, source_w, source_h)
+        };
+        let trimmed = (x, y, w, h) != (0, 0, source_w, source_h);
         if trimmed {
             trimmed_count += 1;
-        } else {
-            x = 0;
-            y = 0;
-            w = source_w;
-            h = source_h;
         }
         let stride = source_w as usize;
         let mut crop = Vec::with_capacity(w as usize * h as usize * 4);

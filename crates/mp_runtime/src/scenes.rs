@@ -16,6 +16,7 @@ struct SceneState {
     names: BTreeMap<StableId, Option<String>>,
     camera: Camera2D,
     camera_rig: CameraRig,
+    motion: Box<crate::motion_app::MotionState>,
     fx: FxState,
     particles: crate::particles::ParticlePool,
     atlases: BTreeMap<String, AtlasAsset>,
@@ -26,7 +27,8 @@ impl SceneState {
     fn exchange(&mut self, app: &mut GameApp) {
         macro_rules! exchange { ($($field:ident),*) => { $(std::mem::swap(&mut self.$field, &mut app.$field);)* }; }
         exchange!(
-            scene, scene_path, world, names, camera, camera_rig, fx, particles, atlases, fonts
+            scene, scene_path, world, names, camera, camera_rig, motion, fx, particles, atlases,
+            fonts
         );
     }
     fn from_app(app: GameApp) -> Self {
@@ -37,6 +39,7 @@ impl SceneState {
             names: app.names,
             camera: app.camera,
             camera_rig: app.camera_rig,
+            motion: app.motion,
             fx: app.fx,
             particles: app.particles,
             atlases: app.atlases,
@@ -83,19 +86,20 @@ impl SceneManager {
 impl GameApp {
     /// Start an outgoing transition; the new scene loads only on `Swapped`.
     pub fn request_scene_swap(&mut self, path: impl Into<PathBuf>) {
+        self.scene_manager.pending_stack = None;
         self.scene_manager.pending_swap = Some(path.into());
         self.fx.begin_transition();
     }
     /// Pause the current scene beneath an additive overlay on the next tick.
     pub fn push_scene(&mut self, path: impl Into<PathBuf>) -> bool {
-        if self.scene_depth() >= MAX_SCENE_DEPTH {
+        if self.scene_manager.pending_swap.is_some() || self.scene_depth() >= MAX_SCENE_DEPTH {
             return false;
         }
         self.scene_manager.pending_stack = Some(StackRequest::Push(path.into()));
         true
     }
     pub fn pop_scene(&mut self) -> bool {
-        if self.scene_manager.stack.is_empty() {
+        if self.scene_manager.pending_swap.is_some() || self.scene_manager.stack.is_empty() {
             return false;
         }
         self.scene_manager.pending_stack = Some(StackRequest::Pop);
@@ -167,10 +171,17 @@ impl GameApp {
                 asset.clone(),
             );
         }
+        // Distinguish reused slots in different scenes, including popped overlays.
+        let epoch = self
+            .scene_revision()
+            .checked_add(1)
+            .ok_or("scene revision exhausted")?;
+        next.motion.animations.scene = epoch;
+        next.motion.timelines.scene = epoch;
         Ok(SceneState::from_app(next))
     }
 
-    pub(crate) fn apply_scene_requests(&mut self) {
+    pub(crate) fn apply_scene_requests(&mut self, event: TransitionEvent) {
         let request = self.scene_manager.pending_stack.take();
         let result = match request {
             Some(StackRequest::Push(path)) => self.load_next_scene(&path).map(|mut next| {
@@ -192,7 +203,7 @@ impl GameApp {
         if let Err(error) = result {
             self.scene_manager.error = Some(error);
         }
-        if self.transition_event == TransitionEvent::Swapped
+        if event == TransitionEvent::Swapped
             && let Some(path) = self.scene_manager.pending_swap.take()
         {
             match self.load_next_scene(&path) {
@@ -213,5 +224,7 @@ impl GameApp {
         self.tick_touches.clear();
         self.buffered_touches.clear();
         self.gestures.clear();
+        self.ui_events.clear();
+        self.host_requests.back = false;
     }
 }

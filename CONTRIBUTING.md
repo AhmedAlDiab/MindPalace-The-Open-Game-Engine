@@ -6,6 +6,11 @@ replays and runs the Android Rust cross-checks.
 
 ## Hard invariants
 
+Report host test totals from the unfiltered workspace run. Counting `#[test]`
+attributes includes Android-only tests that the host cannot execute. Capture
+`mp schema digest` as raw stdout bytes for reproducible hashes. Windows
+PowerShell 5.1 redirection can change the encoding and line endings.
+
 1. **Zero host bloat on Android.**
    `cargo tree -p m2_arcade --target aarch64-linux-android` (and likewise for
    `m4_hybrid_3d`) must never pull `fdsm`, `image`, `cpal`, `schemars`,

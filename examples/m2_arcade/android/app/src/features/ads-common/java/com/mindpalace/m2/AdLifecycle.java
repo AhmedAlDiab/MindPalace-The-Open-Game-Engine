@@ -18,10 +18,10 @@ final class AdLifecycle {
 
     boolean beginLoad(String kind, String placement) {
         if (placement == null || placement.trim().isEmpty()) {
-            send("failed", kind, placement, "invalid_placement", 0); return false;
+            send("load_error", kind, placement, "invalid_placement", 0); return false;
         }
         if (loads.containsKey(kind)) {
-            send("failed", kind, placement, "load_in_progress", 0); return false;
+            send("load_error", kind, placement, "load_in_progress", 0); return false;
         }
         loads.put(kind, placement);
         return true;
@@ -29,7 +29,7 @@ final class AdLifecycle {
 
     boolean beginShow(String kind, String placement, boolean available) {
         if (!available || showingKind != null || placement == null || placement.trim().isEmpty()) {
-            send("failed", kind, placement, "not_ready", 0); return false;
+            send("show_error", kind, placement, "not_ready", 0); return false;
         }
         showingKind = kind;
         showingPlacement = placement;
@@ -40,13 +40,13 @@ final class AdLifecycle {
 
     void cancelLoads(String reason) {
         for (Map.Entry<String, String> load : loads.entrySet())
-            send("failed", load.getKey(), load.getValue(), reason, 0);
+            send("load_error", load.getKey(), load.getValue(), reason, 0);
         loads.clear();
     }
 
     void cancelLoad(String kind, String reason) {
         String placement = loads.remove(kind);
-        if (placement != null) send("failed", kind, placement, reason, 0);
+        if (placement != null) send("load_error", kind, placement, reason, 0);
     }
 
     void finishShow(String reason) {
@@ -83,11 +83,13 @@ final class AdLifecycle {
 
     private void send(String event, String kind, String placement, String detail, int height) {
         try {
-            if (event.endsWith("_error")) event = "failed";
             if ("dismissed".equals(event)) event = "closed";
             JSONObject json = new JSONObject().put("event", event).put("kind", kind)
                     .put("placement", text(placement, "default")).put("height_px", height);
-            if ("failed".equals(event)) json.put("reason", text(detail, "unknown"));
+            if (event.endsWith("_error") || "failed".equals(event)) {
+                detail = text(detail, "unknown");
+                json.put("reason", detail);
+            }
             if (detail != null) json.put("detail", detail);
             EngineShim.emitEvent("banner".equals(kind) ? EventIds.BANNER_EVENT : EventIds.AD_EVENT, json.toString());
         } catch (Exception ignored) { }

@@ -9,7 +9,7 @@ const AAUDIO_OK: i32 = 0;
 const AAUDIO_DIRECTION_OUTPUT: i32 = 0;
 const AAUDIO_SHARING_MODE_EXCLUSIVE: i32 = 0;
 const AAUDIO_SHARING_MODE_SHARED: i32 = 1;
-const AAUDIO_FORMAT_PCM_FLOAT: i32 = 2;
+use super::negotiation::{AAUDIO_FORMAT_PCM_FLOAT, negotiate};
 const AAUDIO_PERFORMANCE_MODE_LOW_LATENCY: i32 = 12;
 const AAUDIO_CALLBACK_RESULT_CONTINUE: i32 = 0;
 const AAUDIO_STREAM_STATE_UNINITIALIZED: i32 = 0;
@@ -58,6 +58,8 @@ unsafe extern "C" {
     fn AAudioStream_getFramesPerBurst(stream: *mut AAudioStream) -> i32;
     fn AAudioStream_setBufferSizeInFrames(stream: *mut AAudioStream, frames: i32) -> i32;
     fn AAudioStream_getBufferSizeInFrames(stream: *mut AAudioStream) -> i32;
+    fn AAudioStream_getChannelCount(stream: *mut AAudioStream) -> i32;
+    fn AAudioStream_getFormat(stream: *mut AAudioStream) -> i32;
     fn AAudioStream_getSampleRate(stream: *mut AAudioStream) -> i32;
     fn AAudioStream_requestStart(stream: *mut AAudioStream) -> i32;
     fn AAudioStream_requestStop(stream: *mut AAudioStream) -> i32;
@@ -112,31 +114,42 @@ impl AndroidStream {
             );
         }
 
-        let mut stream = ptr::null_mut();
-        // SAFETY: all pointers are valid; exclusive mode is attempted first as
-        // required for the lowest latency path.
-        unsafe { AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_EXCLUSIVE) };
-        // SAFETY: builder and stream out-pointer are valid.
-        let mut result = unsafe { AAudioStreamBuilder_openStream(builder, &mut stream) };
-        if result != AAUDIO_OK {
-            if !stream.is_null() {
-                // SAFETY: a non-null stream returned by open is owned here and
-                // has not been closed. This runs on the game thread.
-                unsafe { AAudioStream_close(stream) };
-                stream = ptr::null_mut();
-            }
-            // SAFETY: builder is still valid; shared mode is the compatibility
-            // fallback when exclusive low-latency output is unavailable.
-            unsafe { AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED) };
-            // SAFETY: builder and stream out-pointer remain valid.
-            result = unsafe { AAudioStreamBuilder_openStream(builder, &mut stream) };
-        }
-        // SAFETY: builder is valid and is deleted exactly once, after both open
-        // attempts have finished using it.
+        // SAFETY: the builder remains live for both attempts. Only successful
+        // opens are queried and rejected streams are closed before retrying.
+        let output = unsafe {
+            negotiate(
+                |exclusive| {
+                    let mut stream = ptr::null_mut();
+                    AAudioStreamBuilder_setSharingMode(
+                        builder,
+                        if exclusive {
+                            AAUDIO_SHARING_MODE_EXCLUSIVE
+                        } else {
+                            AAUDIO_SHARING_MODE_SHARED
+                        },
+                    );
+                    let result = AAudioStreamBuilder_openStream(builder, &mut stream);
+                    if result != AAUDIO_OK || stream.is_null() {
+                        if !stream.is_null() {
+                            AAudioStream_close(stream);
+                        }
+                        return Err(AudioError::BackendCode(result));
+                    }
+                    Ok((
+                        stream,
+                        AAudioStream_getFormat(stream),
+                        AAudioStream_getChannelCount(stream),
+                        AAudioStream_getSampleRate(stream),
+                    ))
+                },
+                |stream| {
+                    AAudioStream_close(stream);
+                },
+            )
+        };
+        // SAFETY: both attempts have finished with the uniquely owned builder.
         unsafe { AAudioStreamBuilder_delete(builder) };
-        if result != AAUDIO_OK || stream.is_null() {
-            return Err(AudioError::BackendCode(result));
-        }
+        let (stream, sample_rate) = output?;
 
         // SAFETY: stream is open and valid for synchronous property queries.
         // A two-burst capacity bounds latency while leaving one burst of slack.
@@ -149,13 +162,6 @@ impl AndroidStream {
                 AAudioStream_setBufferSizeInFrames(stream, burst.saturating_mul(2));
             }
         }
-        // SAFETY: `stream` is an open, valid AAudioStream owned by this thread.
-        let actual_rate = unsafe { AAudioStream_getSampleRate(stream) };
-        let sample_rate = if actual_rate > 0 {
-            actual_rate as u32
-        } else {
-            DEFAULT_SAMPLE_RATE
-        };
         // SAFETY: `stream` is open and valid; the getter is a plain property
         // read and may be called before start. This is the buffer the device
         // actually uses, which is what "heard later" means — not burst times
@@ -276,9 +282,15 @@ unsafe extern "C" fn data_callback(
     audio_data: *mut c_void,
     frames: i32,
 ) -> c_int {
-    if frames <= 0 {
+    if frames <= 0 || audio_data.is_null() || user_data.is_null() {
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
+    let Some(samples) = (frames as usize)
+        .checked_mul(CHANNELS)
+        .filter(|n| *n <= isize::MAX as usize / size_of::<f32>())
+    else {
+        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    };
     // SAFETY: AAudio guarantees user_data is the stable MixState pointer passed
     // to the builder, callbacks are serialized, and audio_data points to at
     // least frames * 2 writable f32 values for this floating-point stereo
@@ -286,8 +298,7 @@ unsafe extern "C" fn data_callback(
     // declaration order (backend before state).
     unsafe {
         let state = &mut *user_data.cast::<MixState>();
-        let output =
-            std::slice::from_raw_parts_mut(audio_data.cast::<f32>(), frames as usize * CHANNELS);
+        let output = std::slice::from_raw_parts_mut(audio_data.cast::<f32>(), samples);
         state.process_interleaved(output);
     }
     AAUDIO_CALLBACK_RESULT_CONTINUE

@@ -40,6 +40,11 @@ pub fn scaffold_with_template(
     engine_flag: Option<&Path>,
 ) -> Result<ScaffoldReport, CliError> {
     let template = template.unwrap_or("empty");
+    // Validate the derived package before creating the destination. In
+    // particular, a project named `class` would derive
+    // `com.mindpalace.class`, which Java rejects even though the name is
+    // otherwise safe to sanitize.
+    crate::manifest::validate_game_id(&crate::scaffold::app_id(name))?;
     match template {
         // Data-only projects: the scene runs in `mp_player`, so no Cargo
         // project is written. `2d-arcade` only changes the starter scene and

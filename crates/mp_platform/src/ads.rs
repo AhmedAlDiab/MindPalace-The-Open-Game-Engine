@@ -107,6 +107,8 @@ mod tests {
                 ("clicked", AdEventKind::Clicked),
                 ("failed", AdEventKind::Failed),
                 ("load_error", AdEventKind::Failed),
+                ("show_error", AdEventKind::Failed),
+                ("init_error", AdEventKind::Failed),
             ] {
                 let bytes =
                     format!(r#"{{"kind":"{name}","event":"{name_event}","placement":"unit"}}"#)
@@ -145,5 +147,21 @@ mod tests {
             AdEventReply::default()
         );
         assert!(decode_ad_event(&crate::PlatformEvent::BackPress).is_none());
+    }
+
+    #[test]
+    fn failure_stage_aliases_keep_reason_and_detail() {
+        for stage in ["load_error", "show_error", "init_error"] {
+            let event = crate::PlatformEvent::AdEvent(
+                format!(
+                    r#"{{"kind":"interstitial","event":"{stage}","reason":"sdk","detail":"sdk"}}"#
+                )
+                .into_bytes(),
+            );
+            let reply = decode_ad_event(&event).unwrap();
+            assert_eq!(reply.event, AdEventKind::Failed);
+            assert_eq!(reply.reason, "sdk");
+            assert_eq!(reply.detail, "sdk");
+        }
     }
 }

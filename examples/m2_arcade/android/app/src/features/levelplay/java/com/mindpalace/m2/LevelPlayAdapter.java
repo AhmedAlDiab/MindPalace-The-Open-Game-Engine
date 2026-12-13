@@ -44,7 +44,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * placement string sent from Rust is used as the ad unit id and each loaded
  * ad is cached per placement. The app key comes from the
  * {@code levelplay_app_key} string resource (Gradle placeholder) and is
- * passed to {@link LevelPlay#init} â€” no manifest meta-data is needed.
+ * passed to {@link LevelPlay#init} — no manifest meta-data is needed.
  * All SDK callbacks emit {@code EventIds.AD_EVENT} (0x001F) JSON events.
  */
 public final class LevelPlayAdapter implements AdBridge {
@@ -214,16 +214,18 @@ public final class LevelPlayAdapter implements AdBridge {
 
     @Override
     public void showInterstitial(String placement) {
-        if (!lifecycle.beginShow("interstitial", placement, hostResumed && !destroyed && !activity.isFinishing() && !activity.isDestroyed()
-                && placement != null && interstitials.containsKey(placement) && interstitials.get(placement).isAdReady())) return;
-        fullScreenShowing = true;
-        LevelPlayInterstitialAd ad = interstitials.get(placement);
-        if (ad != null && ad.isAdReady()) {
-            try { ad.showAd(activity); }
-            catch (RuntimeException error) { emit("show_error", "interstitial", placement, error.getMessage()); }
-        } else {
-            emit("show_error", "interstitial", placement, "not loaded");
+        LevelPlayInterstitialAd ad = placement == null ? null : interstitials.get(placement);
+        boolean ready = false;
+        try {
+            ready = hostResumed && !destroyed && !activity.isFinishing() && !activity.isDestroyed()
+                    && ad != null && ad.isAdReady();
+        } catch (RuntimeException error) {
+            android.util.Log.w("MindPalace", "ad readiness failed", error);
         }
+        if (!lifecycle.beginShow("interstitial", placement, ready)) return;
+        fullScreenShowing = true;
+        try { ad.showAd(activity); }
+        catch (RuntimeException error) { emit("show_error", "interstitial", placement, error.getMessage()); }
     }
 
     @Override
@@ -278,16 +280,18 @@ public final class LevelPlayAdapter implements AdBridge {
 
     @Override
     public void showRewarded(String placement) {
-        if (!lifecycle.beginShow("rewarded", placement, hostResumed && !destroyed && !activity.isFinishing() && !activity.isDestroyed()
-                && placement != null && rewardedAds.containsKey(placement) && rewardedAds.get(placement).isAdReady())) return;
-        fullScreenShowing = true;
-        LevelPlayRewardedAd ad = rewardedAds.get(placement);
-        if (ad != null && ad.isAdReady()) {
-            try { ad.showAd(activity); }
-            catch (RuntimeException error) { emit("show_error", "rewarded", placement, error.getMessage()); }
-        } else {
-            emit("show_error", "rewarded", placement, "not loaded");
+        LevelPlayRewardedAd ad = placement == null ? null : rewardedAds.get(placement);
+        boolean ready = false;
+        try {
+            ready = hostResumed && !destroyed && !activity.isFinishing() && !activity.isDestroyed()
+                    && ad != null && ad.isAdReady();
+        } catch (RuntimeException error) {
+            android.util.Log.w("MindPalace", "ad readiness failed", error);
         }
+        if (!lifecycle.beginShow("rewarded", placement, ready)) return;
+        fullScreenShowing = true;
+        try { ad.showAd(activity); }
+        catch (RuntimeException error) { emit("show_error", "rewarded", placement, error.getMessage()); }
     }
 
     // ------------------------------------------------------------------

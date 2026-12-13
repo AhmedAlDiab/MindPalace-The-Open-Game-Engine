@@ -6,7 +6,7 @@ use crate::{GameApp, StableId};
 pub(crate) struct MotionState {
     clock: MotionClock,
     tweens: TweenPool,
-    timelines: TimelinePool,
+    pub(crate) timelines: TimelinePool,
     pub(crate) animations: crate::anim_sm::AnimSmPool,
     writes: [TweenWrite; MAX_TWEENS],
 }

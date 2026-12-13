@@ -190,6 +190,18 @@ fn check_texture(
     height: u32,
     report: &mut ValidationReport,
 ) -> bool {
+    let Some(expected) = u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|pixels| pixels.checked_mul(4))
+    else {
+        report.error(
+            file,
+            path,
+            "BAD_TEXTURE_DIMENSIONS",
+            format!("texture byte count overflows for {width}x{height} RGBA8"),
+        );
+        return false;
+    };
     if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
         report.error(
             file,
@@ -228,7 +240,6 @@ fn check_texture(
         }
     };
 
-    let expected = u64::from(width) * u64::from(height) * 4;
     if bytes != expected {
         report.error(
             file,
@@ -276,4 +287,28 @@ fn contained(
 /// One-line explanation for a rejected reference.
 fn describe(reference: &str, error: AssetPathError) -> String {
     format!("`{reference}`: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn texture_byte_count_overflow_is_validation_error() {
+        let mut report = ValidationReport::default();
+        assert!(!check_texture(
+            "scene.json",
+            "$.texture",
+            Scope {
+                root: Path::new("."),
+                base: Path::new("."),
+            },
+            "missing.rgba",
+            u32::MAX,
+            u32::MAX,
+            &mut report,
+        ));
+        assert_eq!(report.errors[0].code, "BAD_TEXTURE_DIMENSIONS");
+        assert!(report.errors[0].message.contains("overflows"));
+    }
 }

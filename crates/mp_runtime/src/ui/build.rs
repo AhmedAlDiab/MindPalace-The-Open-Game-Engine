@@ -23,12 +23,28 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             let children = stack
                 .children
                 .iter()
-                .map(|child| build(child, cursor, widgets))
+                .map(|child| {
+                    let mut node = build(child, cursor, widgets);
+                    if matches!(stack.direction, StackDirection::Row)
+                        && matches!(
+                            child,
+                            WidgetDef::Text(_)
+                                | WidgetDef::Button(_)
+                                | WidgetDef::Toggle(_)
+                                | WidgetDef::Slider(_)
+                        )
+                        && node.style.width.is_none()
+                        && node.style.flex_grow == 0.
+                    {
+                        node.style.flex_grow = 1.;
+                    }
+                    node
+                })
                 .collect();
             UINode::with_children(style, children)
         }
         WidgetDef::Text(text) => {
-            widgets.push_text(index, &text.text);
+            widgets.push_sized_text(index, &text.text, Some(text.size));
             let mut style =
                 UIStyle::sized(text.width.unwrap_or(0.0), text.height.unwrap_or(text.size));
             style.width = text.width;
@@ -81,8 +97,8 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             {
                 slot.scroll.max_offset = scroll.max_offset;
             }
-            let mut style =
-                UIStyle::sized(scroll.width.unwrap_or(0.0), scroll.height.unwrap_or(0.0));
+            let mut style = UIStyle::column();
+            style.height = scroll.height;
             style.width = scroll.width;
             let children = scroll
                 .children

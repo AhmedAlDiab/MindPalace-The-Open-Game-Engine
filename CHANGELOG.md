@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M11.5.6)
+
+- Resolve equivalent Windows asset roots and validate the output format,
+  channel count and sample rate negotiated by AAudio before playback.
+- Clear stale scene input and motion handles, reclaim finished animations,
+  and reject invalid flipbook rates and tween parameters.
+- Keep modal scrolling above the card and below toasts. Correct automatic
+  UI dimensions, text sizing and input ownership for overlays.
+- Preserve Android storage completions and audio focus under SDK load.
+  Guard delayed focus requests while paused and report ad initialization,
+  load and presentation failures at the stage where they occurred.
+- Validate derived Android package IDs before scaffolding, honor `--no-trim`
+  for directory atlases and report texture byte-count overflow as a validation error.
+
 ### Fixed (M11.5.5)
 
 - Guard Android bridge teardown and stale callbacks, reset JNI session events,

@@ -18,6 +18,7 @@ pub struct WidgetSet {
     drag: Option<u16>,
     modal_stack: ModalStack,
     texts: [TextSlot; MAX_TEXTS],
+    sizes: [Option<f32>; MAX_TEXTS],
     texts_len: usize,
     /// Widgets the build could not register because the table was full.
     dropped: usize,
@@ -42,6 +43,7 @@ impl WidgetSet {
             drag: None,
             modal_stack: ModalStack::new(),
             texts: [TextSlot::default(); MAX_TEXTS],
+            sizes: [None; MAX_TEXTS],
             texts_len: 0,
             dropped: 0,
             dropped_events: 0,
@@ -92,8 +94,18 @@ impl WidgetSet {
 
     /// Remember a `Text` node's string for rendering. Build-time only.
     pub fn push_text(&mut self, node: u16, text: &str) {
+        self.push_sized_text(node, text, None);
+    }
+    pub(super) fn text_size(&self, node: u16) -> Option<f32> {
+        self.texts[..self.texts_len]
+            .iter()
+            .position(|t| t.node == node)
+            .and_then(|i| self.sizes[i])
+    }
+    pub(super) fn push_sized_text(&mut self, node: u16, text: &str, size: Option<f32>) {
         let label = self.authored_label(text);
         if self.texts_len < MAX_TEXTS {
+            self.sizes[self.texts_len] = size;
             self.texts[self.texts_len] = TextSlot { node, text: label };
             self.texts_len += 1;
         } else {

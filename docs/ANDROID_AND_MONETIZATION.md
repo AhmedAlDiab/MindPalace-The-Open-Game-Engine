@@ -29,6 +29,8 @@ generated variant output. `mp build android` separately checks generated `.so`
 
 | Verified | Artifact | `arm64-v8a` APK | AAB | symbols |
 |---|---|---|---|---|
+| 2026-12-13 | `m2_arcade` (base, M11.5.6) | **4,553,594 B** | 8,988,740 B | 4,000,022 B |
+| 2026-12-13 | `m4_hybrid_3d` (M11.5.6) | **4,023,522 B** | 7,810,206 B | 3,417,659 B |
 | 2026-12-13 | `m2_arcade` (base, M11.5.5) | **4,550,650 B** | — | — |
 | 2026-12-13 | `m2_arcade` (base, M11.5.4) | **4,546,306 B** | — | — |
 | 2026-12-13 | `m2_arcade` (base, M11.5) | **4,540,546 B** | — | 3,985,924 B |
@@ -270,12 +272,14 @@ Pure-Java `EngineShim` is the single JNI endpoint:
 - `android_on_create` (exported from the cdylib root so Fat LTO +
   `--gc-sections` cannot strip it) caches the `GameActivity` as a
   `Global<JObject>` and the `dispatch(I[B)V` `JMethodID`.
-- `RegisterNatives` maps Java `nativeOnEvent(I[B)V` into a process-static
-  `OnceLock<ArrayQueue<PlatformEvent, 256>>` (lock-free `crossbeam`-style
-  queue, capacity 256).
+- `RegisterNatives` routes Java `nativeOnEvent(I[B)V` calls to separate paths
+  for Back, audio focus, storage replies and a 256-slot SDK queue.
+- Ad failures retain `load_error`, `show_error` or `init_error` on the wire.
+  The unified API maps all three to `AdEventKind::Failed` and preserves
+  `reason` and `detail`.
 - Installing a new activity drains stale queued and priority events and resets
   session counters. Destruction blocks later JNI dispatch and adapter callbacks.
-- The game thread polls that queue at tick start; it never calls `FindClass`
+- The game thread drains the router at tick start. It never calls `FindClass`
   and never polls the JVM.
 - Exported symbols verified `GLOBAL DEFAULT` via `llvm-readelf --dyn-syms`:
   `android_main`, `android_on_create`, `GameActivity_onCreate`,
@@ -295,6 +299,13 @@ Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
 | Play Games v2 `0x0030–0x003F` | `0x0030` GPGS_SIGN_IN · `0x0031` GPGS_AUTH_RESULT · `0x0032` GPGS_UNLOCK_ACHIEVEMENT · `0x0033` GPGS_INCREMENT_ACHIEVEMENT · `0x0034` GPGS_SHOW_ACHIEVEMENTS · `0x0035` GPGS_SUBMIT_SCORE · `0x0036` GPGS_SHOW_LEADERBOARD · `0x0037` GPGS_SUBMIT_EVENT · `0x0038` GPGS_SNAPSHOT_OPEN · `0x0039` GPGS_SNAPSHOT_READ · `0x003A` GPGS_SNAPSHOT_COMMIT · `0x003F` GPGS_OP_RESULT (all snapshot results) |
 
 ## Back press and encrypted storage
+
+Back presses coalesce while pending. Audio focus keeps the latest state,
+including temporary loss with ducking. The host requests focus only while
+resumed. Storage replies use a separate FIFO so a burst of SDK callbacks
+cannot evict a completion. File operations are serialized across instances.
+Handle `io` separately from `corrupted` so a temporary read failure does
+not cause a saved game to be discarded.
 
 - **Tactile haptics:** `HapticService::play_primitive(HapticPrimitive, intensity)`
   sends `HAPTIC_PRIMITIVE (0x000F)` with a two-byte payload

@@ -27,6 +27,114 @@ fn app() -> GameApp {
         .unwrap()
 }
 
+fn animate(app: &mut GameApp, trigger: bool) -> AnimHandle {
+    let clip = app
+        .flipbooks_mut()
+        .register_clip(FlipbookClip {
+            atlas: "test".into(),
+            frames: vec!["a".into()],
+            fps: 60.,
+            looping: false,
+            z_layer: 0.,
+        })
+        .unwrap();
+    let mut machine = AnimStateMachine::new().state(0, AnimState::new(clip));
+    if trigger {
+        machine = machine.state(1, AnimState::new(clip)).transition(0, 42, 1);
+    }
+    app.start_animation(StableId(1), machine, 0).unwrap()
+}
+
+#[test]
+fn completed_triggerable_state_holds_until_trigger() {
+    let mut app = app();
+    let h = animate(&mut app, true);
+    app.run_ticks(20);
+    assert_eq!(app.flipbooks_mut().active(), 1);
+    app.anim_sms_mut().trigger(h, 42).unwrap();
+    assert_eq!(app.anim_sms_mut().state(h), Ok(1));
+}
+
+#[test]
+fn reaped_animation_handle_cannot_alias_reused_slot() {
+    let mut app = app();
+    let h = animate(&mut app, false);
+    app.run_ticks(3);
+    let live = animate(&mut app, false);
+    assert!(!app.stop_animation(h));
+    assert!(app.stop_animation(live));
+}
+
+#[test]
+fn push_pop_restores_scene_motion_and_flipbook_slots() {
+    let mut app = app();
+    let base = animate(&mut app, true);
+    app.push_scene("overlay.json");
+    app.step();
+    let overlay = animate(&mut app, true);
+    assert!(!app.stop_animation(base));
+    app.pop_scene();
+    app.step();
+    assert!(!app.stop_animation(overlay));
+    assert_eq!(app.flipbooks_mut().active(), 1);
+    assert!(app.stop_animation(base));
+    assert_eq!(app.flipbooks_mut().active(), 0);
+}
+
+#[test]
+fn scene_swap_discards_outgoing_motion() {
+    let mut app = app();
+    let h = animate(&mut app, true);
+    app.push_scene("overlay.json");
+    app.request_scene_swap("next.json");
+    assert!(!app.push_scene("other.json"));
+    app.run_ticks(60);
+    assert_eq!(app.scene_depth(), 1);
+    assert_eq!(app.anim_sms_mut().active(), 0);
+    animate(&mut app, true);
+    assert!(!app.stop_animation(h));
+}
+
+#[test]
+fn scene_changed_clears_hitstop_ui_events_and_back() {
+    let mut app = app();
+    app.hitstop(5);
+    app.ui_events_mut().push(WidgetEvent::Click { widget: 2 });
+    app.push_back_press();
+    app.push_scene("overlay.json");
+    app.step();
+    assert_eq!(app.scene_depth(), 2);
+    assert!(app.ui_events().is_empty());
+    assert!(!app.back_pressed());
+}
+
+#[test]
+fn unconsumed_swapped_notification_cannot_apply_new_request() {
+    let mut app = app();
+    app.request_scene_swap("next.json");
+    for _ in 0..60 {
+        app.step();
+        if app.scene_revision() == 1 {
+            break;
+        }
+    }
+    app.request_scene_swap("last.json");
+    app.step();
+    assert_eq!(app.scene().name, "next");
+    assert_eq!(app.take_transition_event(), TransitionEvent::Swapped);
+}
+
+#[test]
+fn failed_scene_load_preserves_current_motion() {
+    let mut app = app();
+    let h = animate(&mut app, true);
+    app.request_scene_swap("../outside.json");
+    app.run_ticks(60);
+    assert!(app.take_scene_error().is_some());
+    assert_eq!(app.scene().name, "base");
+    assert!(app.stop_animation(h));
+}
+
 #[test]
 fn swap_waits_for_transition_and_keeps_systems_audio_and_storage() {
     let mut app = app();

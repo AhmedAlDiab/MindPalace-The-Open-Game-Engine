@@ -17,6 +17,7 @@ play-billing = []
 play-games = []
 
 [dependencies]
+crossbeam-queue.workspace = true
 log.workspace = true
 mp_audio = { path = "../mp_audio" }
 mp_core = { path = "../mp_core" }
@@ -29,7 +30,6 @@ serde_json.workspace = true
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity.workspace = true
 android_logger.workspace = true
-crossbeam-queue.workspace = true
 jni.workspace = true
 # `rwh_06` must be explicitly enabled: `android-activity` sets
 # `ndk.default-features = false`, which would otherwise strip the

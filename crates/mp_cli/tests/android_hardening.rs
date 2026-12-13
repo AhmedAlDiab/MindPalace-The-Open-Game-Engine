@@ -94,3 +94,66 @@ fn bridge_and_keystore_teardown_contracts_are_present_in_templates() {
     assert!(crypto.contains("private static final Object KEY_LOCK = new Object();"));
     assert!(crypto.contains("synchronized (KEY_LOCK)"));
 }
+
+#[test]
+fn guarded_bridge_commands_report_exceptions() {
+    let shim = template("app/src/main/java/EngineShim.java");
+    assert!(shim.contains("!activityResumed || !nativeReady || hasAudioFocus"));
+    for name in ["Ad", "Games", "Billing", "Consent"] {
+        assert!(shim.contains(&format!("private volatile {name}Bridge")));
+        assert!(shim.contains(&format!("{name} command failed")));
+    }
+    assert!(shim.contains("StorageCrypto.jsonError("));
+    let level = template("app/src/features/levelplay/java/LevelPlayAdapter.java");
+    assert_eq!(level.matches("ad != null && ad.isAdReady()").count(), 2);
+    assert!(!level.contains(".get(placement).isAdReady()"));
+    assert!(shim.contains("case EventIds.GPGS_SNAPSHOT_COMMIT -> postGames"));
+    assert!(shim.contains("fromHex(optString(json, \"hex\"))"));
+}
+
+#[test]
+fn example_android_shells_track_storage_and_event_contracts() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (relative, package) in [
+        ("app/src/main/java/StorageCrypto.java", "com.mindpalace.m2"),
+        (
+            "app/src/features/ads-common/java/AdLifecycle.java",
+            "com.mindpalace.m2",
+        ),
+        (
+            "app/src/features/levelplay/java/LevelPlayAdapter.java",
+            "com.mindpalace.m2",
+        ),
+        ("app/src/main/java/EngineShim.java", "com.mindpalace.m2"),
+    ] {
+        let template_source = template(relative).replace("__PACKAGE__", package);
+        let shipped = std::fs::read_to_string(
+            root.join("../../examples/m2_arcade/android")
+                .join(relative)
+                .parent()
+                .unwrap()
+                .join("com/mindpalace/m2")
+                .join(relative.rsplit('/').next().unwrap()),
+        )
+        .unwrap();
+        assert_eq!(shipped, template_source, "m2 shell drift: {relative}");
+    }
+
+    let m4 = root.join("../../examples/m4_hybrid_3d/android/app/src/main/java/com/mindpalace/m4");
+    let activity = std::fs::read_to_string(m4.join("MainActivity.java")).unwrap();
+    assert!(activity.contains("protected void onPause()"));
+    assert!(activity.contains("engineShim.onActivityPause()"));
+    let shim = std::fs::read_to_string(m4.join("EngineShim.java")).unwrap();
+    assert!(shim.contains("activityResumed = false"));
+    assert!(shim.contains("!activityResumed || !nativeReady || hasAudioFocus"));
+    assert!(shim.contains("StorageCrypto.jsonError(optString(json, \"key\"), stopped)"));
+    let ids = std::fs::read_to_string(m4.join("EventIds.java")).unwrap();
+    for id in 0x0040..=0x0046 {
+        assert!(
+            ids.contains(&format!("0x{id:04X}")),
+            "missing event id {id:#06X}"
+        );
+    }
+    assert!(!shim.contains("AdBridge adBridge"));
+    assert!(!shim.contains("BillingBridge billingBridge"));
+}

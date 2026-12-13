@@ -4,6 +4,8 @@
 mod android;
 #[cfg(not(target_os = "android"))]
 mod cpal;
+#[cfg(any(target_os = "android", test))]
+mod negotiation;
 
 use crate::{AudioError, MixState};
 #[cfg(target_os = "android")]

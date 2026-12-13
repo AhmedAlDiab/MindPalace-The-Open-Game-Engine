@@ -447,3 +447,14 @@ mod tests {
         assert_eq!(state.corrupted_keys().count(), 0);
     }
 }
+
+#[test]
+fn storage_io_failure_is_not_corruption() {
+    assert!(
+        matches!(decode_reply(br#"{"key":"a","error":"io","detail":"disk full"}"#),StorageReply::Failed{key:Some(key),..} if key=="a")
+    );
+    let crypto =
+        include_str!("../../mp_cli/templates/android/app/src/main/java/StorageCrypto.java");
+    assert_eq!(crypto.matches("synchronized (FILE_LOCK)").count(), 4);
+    assert!(crypto.contains("error instanceof Corrupted"));
+}

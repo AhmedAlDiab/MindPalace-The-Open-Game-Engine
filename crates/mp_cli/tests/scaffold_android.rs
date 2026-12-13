@@ -302,3 +302,18 @@ fn android_build_forwards_the_debug_signing_opt_in() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn new_rejects_derived_java_keyword_before_writing() {
+    let dir = std::env::temp_dir().join(format!("mp-derived-java-keyword-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let output = Command::new(mp())
+        .args(["new", dir.to_str().unwrap(), "--name", "class", "--json"])
+        .output()
+        .expect("mp binary runs");
+    assert_eq!(output.status.code(), Some(1));
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(error["ok"], false);
+    assert!(error["error"].as_str().unwrap().contains("game.id"));
+    assert!(!dir.exists(), "rejected scaffolds must not create output");
+}
