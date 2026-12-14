@@ -24,6 +24,8 @@ Padding uses world units. `set_zoom_limits(min,max)` constrains both manual
 zoom and framing. Limits must be finite and ordered within the inclusive
 range `0.01` to `MAX_REASONABLE_ZOOM` (`1024.0`). Invalid limits leave the
 previous settings intact.
+Scene `Camera2D.zoom` uses the same inclusive `0.01..=1024.0` bounds;
+out-of-range values report `INVALID_ZOOM` during validation.
 Invalid or infeasible requests return false atomically. Explicit follow,
 position or zoom setters cancel framing; shake affects presentation only.
 
@@ -224,12 +226,34 @@ reproducing UI input routing.
 ### Host services, scenes and rendering
 
 A successful `reload_scene` clears pending touches, gestures, UI events and
-back requests. A rejected reload preserves them. Scroll inertia integrates
-travel and velocity using elapsed time.
+back requests. A rejected reload preserves them. Uncaptured Move/Up/Cancel
+events reach gameplay even when they cross a widget; an open modal still
+consumes them. Scroll handoff retains the original Down timestamp. Inertia
+uses successive touch timestamps with positive intervals clamped to 1–100 ms;
+equal or decreasing timestamps use the legacy per-sample delta. Travel and
+velocity then integrate using elapsed frame time.
 
-Handle the result of `app.stop_music()`. A full command queue returns
-`MusicError::Control(AudioError::CommandQueueFull)`. The audio callback still
-discards the old track's queued frames, so a replacement can start immediately.
+Handle the result of `app.stop_music()`. Returning its stream feed is non-fatal
+when the audio command queue is full: ownership is restored and the call returns
+`Ok(())`, allowing a replacement to open. This does not guarantee immediate
+silence: an in-progress callback can still emit old samples because it snapshots
+the discard boundary once at callback entry. The next callback observes the new
+boundary and discards the old tail. Failed opens return the original decode
+error even when restoring the feed encounters a full command queue.
+
+Automatic pumping during `GameApp::step` records a failure in `music_error()`
+and prints it once per stream, then stops automatic pumping for that stream.
+Manual `pump_music()` calls return errors directly; callers handle those results.
+
+Cloud-save commits support `MostRecentlyModified` and `LongestPlaytime`.
+Manual commits report `manual_conflict_resolution_unsupported`; unknown
+non-null wire policies report `unknown_conflict_policy`, both before snapshot
+open. Missing/null policies default to MostRecentlyModified. Check the
+`GPGS_OP_RESULT` reply's `ok`, `error` and `conflict` fields before confirming
+a save to the player.
+
+Desktop preview clears cached UI batches and hit targets when a scene no longer
+has an authored UI tree, preventing stale widgets after reload.
 
 `PlayerHost::new_with_plugin(&android_app, Arc::new(MyGame))` registers custom
 components before scene load and installs `GamePlugin::audio_bank()` once.

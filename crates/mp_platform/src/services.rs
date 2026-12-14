@@ -444,7 +444,8 @@ pub trait BillingService: Send + Sync {
 pub enum SnapshotConflictPolicy {
     MostRecentlyModified,
     LongestPlaytime,
-    /// Reserved for manual resolution. Android returns an unsupported operation error before opening the slot.
+    /// Android immediately returns `ok:false, error:manual_conflict_resolution_unsupported`
+    /// before opening the slot.
     Manual,
 }
 

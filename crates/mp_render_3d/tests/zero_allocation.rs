@@ -36,4 +36,20 @@ fn warmed_frame_math_allocates_nothing() {
     let after = BYTES.load(Ordering::SeqCst);
     assert!(sink.is_finite());
     assert_eq!(after - before, 0, "3D frame math must not allocate");
+
+    let h = mp_render_2d::HeadlessRenderer::new(8, 8).unwrap();
+    let d = &h.gpu().device;
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let mut renderer = mp_render_3d::Renderer3D::new(d, format).unwrap();
+    renderer.ensure_depth(d, 8, 8).unwrap();
+    let before = BYTES.load(Ordering::SeqCst);
+    for _ in 0..1000 {
+        renderer.ensure_depth(d, 8, 8).unwrap();
+        renderer.rebuild_for_format(d, format).unwrap();
+    }
+    assert_eq!(
+        BYTES.load(Ordering::SeqCst) - before,
+        0,
+        "warmed depth and matching format checks must not allocate"
+    );
 }

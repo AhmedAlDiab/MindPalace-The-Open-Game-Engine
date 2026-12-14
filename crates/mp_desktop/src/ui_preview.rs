@@ -96,6 +96,8 @@ impl UiPreview {
     ) {
         self.sync(app);
         self.scroll_count = 0;
+        self.overlay_batch.clear();
+        self.scroll_batch.clear();
         let canvas_f = [canvas.0 as f32, canvas.1 as f32];
         let font = self.font.as_ref().and_then(|(meta, reference)| {
             app.font_asset(reference).map(|asset| FontRef {
@@ -116,7 +118,6 @@ impl UiPreview {
             UiPass::Base,
             base,
         );
-        self.overlay_batch.clear();
         emit_top(
             tree,
             &self.theme,
@@ -186,5 +187,61 @@ impl UiPreview {
 impl Default for UiPreview {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reload_without_ui_clears_both_preview_batches() {
+        let scene = mp_schema::Scene {
+            version: 1,
+            name: "preview reload".into(),
+            demo_motion: false,
+            canvas: mp_schema::Canvas {
+                width: 200,
+                height: 200,
+                background: [0.0; 4],
+            },
+            root_entities: Vec::new(),
+            ui: Some(UiDoc::default()),
+            tweens: Vec::new(),
+            transitions: Vec::new(),
+            particle_emitters: Vec::new(),
+            flipbooks: Vec::new(),
+        };
+        let mut app = GameApp::from_scene(scene, 7).unwrap();
+        let mut preview = UiPreview::new();
+        let mut base = QuadBatch::with_capacity(16);
+        preview.prepare(
+            &app,
+            (200, 200),
+            (200, 200),
+            None,
+            SafeAreaInsets::default(),
+            &mut base,
+        );
+        assert!(preview.tree.is_some());
+        // Seed batches left by the previous UI render pass.
+        preview.scroll_batch.push(Default::default());
+        preview.overlay_batch.push(Default::default());
+        preview.scroll_count = 1;
+        let mut next = app.scene().clone();
+        next.ui = None;
+        app.reload_scene(next).unwrap();
+        preview.prepare(
+            &app,
+            (200, 200),
+            (200, 200),
+            None,
+            SafeAreaInsets::default(),
+            &mut base,
+        );
+        assert!(preview.tree.is_none());
+        assert_eq!(preview.scroll_count(), 0);
+        assert!(preview.scroll_batch_mut().is_empty());
+        assert!(preview.overlay_batch_mut().is_empty());
     }
 }

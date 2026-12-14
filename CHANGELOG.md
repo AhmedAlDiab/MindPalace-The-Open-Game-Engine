@@ -6,6 +6,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M11.5.9)
+
+- Let uncaptured pointer moves and releases reach gameplay unless a modal
+  consumes them. Derive scroll inertia from touch timestamps, including
+  button-to-scroll handoff, and validate scene camera zoom in `0.01..=1024.0`.
+- Include standard failure fields in divergent `mp diff --json` reports.
+  Reject unknown cloud-save commit policies before opening a snapshot;
+  missing or null policies retain the default automatic policy.
+- Bound Android storage payloads before hex encoding while preserving the
+  affected key in oversized-value failures.
+- Reconcile render formats at draw entry. Poll depth validation without
+  blocking, retain clear/overlay fallback behavior after validation failure,
+  and clear desktop preview batches when the authored UI disappears.
+- Restore music stream ownership even when the command queue is full, preserve
+  decode errors, and sample the discard boundary once per audio callback.
+  Distinguish AAudio stop-request failures from stop-wait failures before close.
+- Clarify that successful scene reloads clear pending input. Publish skill pack
+  v20 (`8ed991603807e071`); legacy v19 recognition requires both version 19
+  and digest `2929876d354a8082`, rather than its header alone.
+
+### Verification (M11.5.9)
+
+- On each of Rust `1.96.0` and `1.100.1`, 926 workspace tests passed in the
+  default profile and 925 passed in release. All 12 release tests across nine
+  zero-allocation suites passed with zero observed Rust heap allocations.
+- Both Android builds reported `release_signing=debug-fallback`. These locally
+  debug-signed artifacts are unsuitable for publishing. Both `arm64-v8a` APKs
+  passed `zipalign -c -P 16 4` with `4/4` ELF `LOAD` segments at `0x4000`.
+
+| Example | `arm64-v8a` APK | AAB | Symbols |
+|---|---|---|---|
+| `m2_arcade` | 4,572,370 B | 9,003,116 B | 4,005,710 B |
+| `m4_hybrid_3d` | 4,030,266 B | 7,823,234 B | 3,423,728 B |
+
 ### Fixed (M11.5.8)
 
 - Use the queried subscription offer at checkout. Reject unsupported manual

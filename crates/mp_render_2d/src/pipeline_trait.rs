@@ -36,6 +36,12 @@ impl RenderPipeline for RenderPipeline2D<'_> {
     }
 
     fn draw(&mut self, frame: &mut FrameContext<'_>) {
+        if self.renderer.format() != frame.format
+            && let Err(error) = self.renderer.rebuild_for_format(frame.device, frame.format)
+        {
+            log::error!("2D format rebuild: {error}");
+            return;
+        }
         self.renderer.render(
             frame.device,
             frame.queue,

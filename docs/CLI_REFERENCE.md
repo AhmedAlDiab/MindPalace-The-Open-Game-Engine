@@ -93,7 +93,16 @@ for component differences. Bounded JSON retains tick/hash/count scalars and
 sets `truncated` only when entries were omitted. Hash-only divergence includes
 a note. `mp trace` marks missing entities with `absent: true` and trims its oldest
 samples first to preserve the tail. Snap UI diagnostics report non-zero
-`dropped_gesture_count`. Pack v16 documents these host and replay contracts.
+`dropped_gesture_count`. Pack v20 documents these host and replay contracts.
+
+Pack v20 identity is `8ed991603807e071`. Its identity hashes seven path/body
+entries in fixed order: the skill routing file, then references `rust-api.md`,
+`scene-and-ui.md`, `audio-and-fx.md`, `play-services.md`, `android-release.md`,
+and the generated root instructions. Bodies normalize CRLF/CR to LF and zero
+the embedded digest header; generated project name and snapshot schema URL
+substitutions are canonicalized for comparison. Legacy v19 recognition requires
+both version `19` and digest `2929876d354a8082`; its version header alone is
+insufficient. Use `mp doctor --api-diff --json` to inspect compatibility.
 
 Raw `mp schema digest` is locked at 1,712 bytes (ceiling 2,048 bytes), SHA-256
 `e43863bbe575ae330c1a1f2b41160b0354af31f35f67d6ac13ee554d154ed2c1`.
@@ -208,6 +217,8 @@ payload. `mp snap` writes `--out` even when the frame is blank, then exits `1`.
 `mp diff` reports the first `--limit` divergent fields (`"truncated": true` when
 capped) rather than both whole files, and `mp schema digest` renders a few
 hundred bytes of component/field names instead of the full JSON schema.
+When snapshots differ, the single `mp diff --json` object includes `ok: false`
+and `exit_code: 3`, with `error: "canonical state dumps differ"`.
 
 Engine resolution for standalone installs (`mp doctor`, `mp build android`,
 Rust scaffolds): `--engine-path <dir>` → `MINDPALACE_HOME` → recorded root →

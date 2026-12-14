@@ -27,11 +27,22 @@ generated variant output. `mp build android` separately checks generated `.so`
 
 ### Measured artifacts
 
+Both M11.5.9 release builds reported `release_signing=debug-fallback` in JSON
+after verification with `--allow-debug-signing`. These locally debug-signed
+artifacts are unsuitable for publishing. Google Play requires a release key.
+
+To reproduce the M11.5.9 measurements, explicitly select Android NDK
+`28.2.13676358` with Rust `1.96.0`, `cargo-ndk` `4.1.2` and API level `27`.
+Both `arm64-v8a` APKs passed `zipalign -c -P 16 4` with `4/4` ELF `LOAD`
+segments at `0x4000`.
+
 The M11.5.8 release builds used local debug signing for verification. Both
 examples passed the API 36.1 emulator launch checks.
 
 | Verified | Artifact | `arm64-v8a` APK | AAB | symbols |
 |---|---|---|---|---|
+| Verified | `m2_arcade` (base, M11.5.9) | **4,572,370 B** | 9,003,116 B | 4,005,710 B |
+| Verified | `m4_hybrid_3d` (M11.5.9) | **4,030,266 B** | 7,823,234 B | 3,423,728 B |
 | 2026-12-14 | `m2_arcade` (base, M11.5.8) | **4,572,114 B** | 9,002,169 B | 4,005,534 B |
 | 2026-12-14 | `m4_hybrid_3d` (M11.5.8) | **4,026,554 B** | 7,817,567 B | 3,421,018 B |
 | 2026-12-14 | `m2_arcade` (base, M11.5.7) | **4,572,794 B** | 8,999,783 B | 4,004,390 B |
@@ -171,8 +182,19 @@ The displayed price and purchase token come from the same offer. Query the
 product again if no offer is available. One-time purchases omit the token.
 
 Play Games rejects `SnapshotConflictPolicy::Manual` commits with
-`manual_conflict_resolution_unsupported` before opening a snapshot. Choose
-an automatic policy for commits. The snapshot message IDs are unchanged.
+`manual_conflict_resolution_unsupported` before opening a snapshot. Unknown
+non-null policies, including an empty string, fail with `unknown_conflict_policy`.
+Absent or null policies default to `MostRecentlyModified`; automatic commits
+also accept `LongestPlaytime`. Rejections arrive on `GPGS_OP_RESULT` with
+`op: "snapshot_commit"`, the snapshot `name`, `ok: false` and `error`.
+An unresolved SDK conflict reports `ok: false, conflict: true`; inspect the
+reply before treating a save as committed. Choose an automatic policy for
+commits. The snapshot message IDs are unchanged.
+
+Android checks storage-save wire size before encoding and checks read values
+before hex expansion. An oversized value reports `io` with
+`payload_too_large` while retaining the affected key, so callers can identify
+the failed operation without copying an oversized payload across JNI.
 
 A failed load releases the ad slot for retry. Replacing a visible banner
 reports its destruction once. LevelPlay ignores native hide requests silently.

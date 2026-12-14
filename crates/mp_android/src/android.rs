@@ -445,7 +445,7 @@ impl AndroidPlatform {
     /// A key rejected before dispatch must still get a `StorageEvent` reply:
     /// returning silently leaves the caller waiting forever.
     fn reject_storage_key(&self, operation: &str, key: &str) {
-        log::warn!("storage {operation} rejected: invalid key {key:?}");
+        log::warn!("storage {operation} rejected: invalid payload for key {key:?}");
         let reply = serde_json::json!({ "key": key, "error": "bad_payload" }).to_string();
         if !crate::jni::push_event(PlatformEvent::StorageEvent(reply.into_bytes())) {
             log::warn!("storage {operation} rejection dropped: event queue full");
@@ -570,7 +570,7 @@ impl StorageService for AndroidPlatform {
     }
 
     fn save(&self, key: &str, value: &[u8]) {
-        if validate_key(key).is_err() {
+        if !services::storage_value_fits(key, value.len()) {
             self.reject_storage_key("save", key);
             return;
         }

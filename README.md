@@ -8,12 +8,12 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 [![Version](https://img.shields.io/badge/version-v0.1.0-blue)](#)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](LICENSE-MIT)
 
-## Live screenshots
+## Illustrative screenshots
 
 <table>
 <tr>
-<td align="center"><img src="docs/images/star-sweeper.png" width="260" alt="Star Sweeper 2D Arcade" /><br/><b>Star Sweeper (m2_arcade)</b> — 4.28 MiB arm64-v8a APK · 0 hot-loop heap allocs</td>
-<td align="center"><img src="docs/images/hybrid-3d.png" width="260" alt="M4 Hybrid 3D + 2D HUD" /><br/><b>Hybrid 3D (m4_hybrid_3d)</b> — 3.84 MiB arm64-v8a APK · GLES3 depth + 2D MSDF HUD</td>
+<td align="center"><img src="docs/images/star-sweeper.png" width="260" alt="Star Sweeper 2D Arcade" /><br/><b>Star Sweeper (m2_arcade)</b> — 2D arcade gameplay</td>
+<td align="center"><img src="docs/images/hybrid-3d.png" width="260" alt="M4 Hybrid 3D + 2D HUD" /><br/><b>Hybrid 3D (m4_hybrid_3d)</b> — GLES3 depth + 2D MSDF HUD</td>
 </tr>
 </table>
 
@@ -23,18 +23,23 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 2. **Structural 60 Hz determinism** — `FixedClock`, Xoshiro256++ RNG, `BTreeMap`-ordered ECS iteration, and a canonical `state_hash` that agrees across host and Android with matching inputs. If a scene reads live UTC, pin the device run’s date with `mp sim --date`.
 3. **Hard-enforced packaging limits** — base `arm64-v8a` APK strictly `< 5,000,000 B` and 16 KB ELF page-size alignment (`4/4` `LOAD` segments at `0x4000`, `zipalign -c -P 16 4` clean), enforced by `mp build android --release` and re-checkable on any artifact with `scripts/verify-16kb.ps1`; `scripts/verify-release-artifacts.ps1` audits badging, signing and debug symbols.
 4. **Zero-overhead compile-out monetization** — `mindpalace.toml` switches for AdMob `25.5.0`, Unity LevelPlay `9.6.0`, Play Billing `9.1.0`, Play Games v2 `22.1.0`; the base APK contains no SDK classes (verified by DEX bytecode + manifest scans).
-5. **Proven zero-allocation hot loops** — 9 automated `#[global_allocator]` integration test suites prove the simulation tick, motion, collision, quad batching, touch ingestion, audio mixer callback and OGG stream pull, warmed 3D uniform math, warmed HUD layout and the end-to-end `m2_arcade` tick allocate 0 heap bytes.
+5. **Measured hot loops** — 12 tests across 9 automated `#[global_allocator]` integration suites observed zero Rust heap allocations in warmed paths including simulation, motion, collision, quad batching, graphics resource reuse, touch ingestion, audio mixing and OGG stream pulls, 3D uniform math, HUD layout and the `m2_arcade` tick.
 6. **Opt-in modular GLES3 3D** — `mp_render_3d` adds `0 KB` to 2D-only games and composites cleanly with `mp_render_2d` in a single `wgpu::CommandEncoder` (one clear, depth-tested 3D pass, `LoadOp::Load` 2D HUD overlay).
 
 ## Verified benchmarks & metrics
 
 | Area | Metric | Verified value |
 |---|---|---|
-| Workspace quality | `cargo test --workspace --locked` (M11.5.8 host, verified 2026-12-14) | **891 passed, 0 failed on each of Rust 1.96.0 and 1.100.1** |
-| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | M11.5.8 passed on Rust `1.96.0` and `1.100.1` |
-| Workspace quality | zero-allocation suites | **9/9 ok, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_collision`, `mp_runtime/zero_allocation_ui`, `mp_runtime/zero_allocation_motion`, `m2_arcade`) |
+| Workspace quality | `cargo test --workspace --locked` (M11.5.9, default profile) | **926 passed, 0 failed** on each of Rust `1.96.0` and `1.100.1` |
+| Workspace quality | `cargo test --workspace --locked --release` (M11.5.9) | **925 passed, 0 failed** on each of Rust `1.96.0` and `1.100.1` |
+| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | M11.5.9 passed on Rust `1.96.0` and `1.100.1` |
+| Workspace quality | zero-allocation suites (M11.5.9, release) | **9/9 ok, 12 tests passed, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_collision`, `mp_runtime/zero_allocation_ui`, `mp_runtime/zero_allocation_motion`, `m2_arcade`) |
+| Android | M11.5.9 release signing | Both builds reported `release_signing=debug-fallback`. Locally debug-signed artifacts are unsuitable for publishing. |
+| Android | M11.5.9 `arm64-v8a` APK alignment | Both APKs passed `zipalign -c -P 16 4` with `4/4` ELF `LOAD` segments at `0x4000`. |
+| `m2_arcade` | M11.5.9 `arm64-v8a` APK / AAB / symbols | 4,572,370 B / 9,003,116 B / 4,005,710 B |
+| `m4_hybrid_3d` | M11.5.9 `arm64-v8a` APK / AAB / symbols | 4,030,266 B / 7,823,234 B / 3,423,728 B |
 | `m2_arcade` (2D Star Sweeper) | `arm64-v8a` base release APK (M11.5.8, verified 2026-12-14) | **4,572,114 B (4.36 MiB)** — size gate, `4/4` ELF `LOAD` at `0x4000`, `zipalign -c -P 16 4`, and no-SDK gates PASS |
-| `m2_arcade` | release AAB (2026-12-14) | **9,002,169 B** |
+| `m2_arcade` | release AAB (M11.5.8, 2026-12-14) | **9,002,169 B** |
 | `m2_arcade` | determinism `state_hash` | **`ed1947465865795a`** (600 ticks, seed 42, `test-input.json`, 174 entities) |
 | `m2_arcade` | snapshot `state_hash`, 600 ticks / seed 42 | **`f55156021c8928ca`** |
 | fresh `2d-arcade` | simulation `state_hash`, 600 ticks / seed 42 | **`04f1d8d81584f121`** |
@@ -77,6 +82,10 @@ cargo run -p mp_cli --release -- build android --release --apk --allow-debug-sig
 
 ## Documentation
 
+Skill pack v20 has identity `8ed991603807e071`. It documents cloud-save
+policy rejection and the current host-service contracts. Use
+`mp doctor --api-diff --json` to inspect a project's pack compatibility.
+
 | Document | Contents |
 |---|---|
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | Toolchain, host setup, zero-alloc suites, Android builds, troubleshooting |
@@ -85,7 +94,7 @@ cargo run -p mp_cli --release -- build android --release --apk --allow-debug-sig
 | [docs/ANDROID_AND_MONETIZATION.md](docs/ANDROID_AND_MONETIZATION.md) | 16 KB compliance, `< 5 MB` gate, feature-gated SDK matrix, JNI wire protocol |
 | [docs/AI_AGENT_WORKFLOW.md](docs/AI_AGENT_WORKFLOW.md) | Headless verification loop and CI/agent exit-code branching |
 | [docs/GAME_DEV_GUIDE.md](docs/GAME_DEV_GUIDE.md) | End-to-end game build: scaffold, assets, monetization ids, upload checklist |
-| [CHANGELOG.md](CHANGELOG.md) | Keep-a-Changelog release history (M0–M4) |
+| [CHANGELOG.md](CHANGELOG.md) | Release history and unreleased changes |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Hard invariants and the exact local verification commands |
 | [SECURITY.md](SECURITY.md) | Supported versions and how to report a vulnerability privately |
 

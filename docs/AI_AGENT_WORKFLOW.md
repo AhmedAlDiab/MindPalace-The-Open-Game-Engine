@@ -178,7 +178,7 @@ the checkout), an empty
 Rust Android scaffolds call `PlayerHost::new_with_plugin(&android_app,
 Arc::new(MyGame))`: registration precedes scene loading and `audio_bank()`
 installs once. Data-only games use `PlayerHost::new`.
-Pack v16 documents the consumable storage reply ring, LongPress payload and
+Pack v20 (`8ed991603807e071`) documents the consumable storage reply ring, LongPress payload and
 modal-first Back routing. Systems read `app.back_pressed()` during the next
 fixed tick only when UI did not consume Back. Queue haptics
 with `request_haptic`, and persistence with `request_storage(StorageRequest)`;
@@ -200,14 +200,18 @@ Down touches outside the canvas and clamps accepted pointer follow-ups.
 - `StorageService` is encrypted (AES-256-GCM, AndroidKeyStore) and
   asynchronous: `read`/`save`/`delete`/`list` each produce one
   `PlatformEvent::StorageEvent`. Decode it with `mp_platform::decode_reply`.
-- A `{"error":"corrupted"}` reply marks the key; a later `save` or `delete`
+- A `{"key":"slot1","error":"corrupted"}` reply marks the key; a later `save` or `delete`
   for that key clears the mark, so rewriting the value is the recovery path.
 - Consent: `AdService::{request_consent, consent_status, show_privacy_options}`;
-  results arrive as `PlatformEvent::ConsentEvent` (decode with `mp_platform::decode_reply`).
+  results arrive as `PlatformEvent::ConsentEvent` (decode with `mp_platform::decode_consent_reply`).
   Wait for `ConsentReply::Status { can_request_ads: true, .. }` before loading
   an ad or banner: AdMob and LevelPlay begin SDK initialization on the first load.
 - Play Games snapshots: `GameServices::{snapshot_open, snapshot_read, snapshot_commit}`
   with a `SnapshotConflictPolicy`; every result arrives on `GPGS_OP_RESULT`.
+  Manual commits fail before open with `manual_conflict_resolution_unsupported`;
+  unknown non-null policies fail with `unknown_conflict_policy`. Missing/null
+  policies default to MostRecentlyModified. Inspect `ok`, `error` and `conflict`
+  rather than treating dispatch as a successful save.
 - Versioned saves: wrap a `Serialize`/`Deserialize` payload in
   `VersionedSave::new(1, data)`. `MemoryStorage::save_versioned` keeps it in RAM
   only; it does not survive process exit. For Android persistence, serialize

@@ -655,9 +655,7 @@ impl GameApp {
             match mp_audio::MusicStream::open_ogg_checked(bytes, feed) {
                 Ok(stream) => Ok(stream),
                 Err((error, feed)) => {
-                    audio
-                        .return_stream_feed(feed)
-                        .map_err(music::MusicError::Control)?;
+                    audio.return_stream_feed(feed);
                     Err(error)
                 }
             }
@@ -701,9 +699,7 @@ impl GameApp {
         let stream = stage.into_stream();
         if let Some(audio) = self.audio.as_mut() {
             // Drop the old tail before the next track starts.
-            audio
-                .return_stream_feed(stream.into_feed())
-                .map_err(music::MusicError::Control)?;
+            audio.return_stream_feed(stream.into_feed());
         }
         Ok(())
     }
@@ -1068,9 +1064,10 @@ impl GameApp {
 
     /// Apply a new scene in place, keyed by `StableId`.
     ///
-    /// Tick, replay input, RNG, live touch state, and unregistered/custom
-    /// components survive. Built-in components are replaced or removed per
-    /// entity. Duplicate ids are rejected before any mutation.
+    /// Tick, replay input, RNG, and unregistered/custom components survive.
+    /// Successful reload clears queued input, gesture state, UI events, and the
+    /// Back latch. Built-in components are replaced or removed per entity.
+    /// Duplicate ids are rejected before any mutation.
     pub fn reload_scene(&mut self, scene: Scene) -> Result<(), BuildError> {
         check_hierarchy(&scene)?;
         if scene

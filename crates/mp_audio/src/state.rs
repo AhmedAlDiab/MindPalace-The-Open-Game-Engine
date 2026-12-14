@@ -193,6 +193,9 @@ impl MixState {
 
     /// Drains all currently available commands without blocking.
     pub fn process_commands(&mut self) {
+        if let Some(sink) = self.sink.as_mut() {
+            sink.snapshot_discard_boundary();
+        }
         while let Ok(command) = self.commands.pop() {
             match command {
                 AudioCommand::Play { clip, gain } => self.mixer.play(clip, gain, false),
@@ -300,7 +303,7 @@ impl MixState {
         let music = self
             .sink
             .as_mut()
-            .map_or(StereoFrame::SILENCE, StreamSink::next_frame);
+            .map_or(StereoFrame::SILENCE, StreamSink::next_frame_in_callback);
         self.clock.on_frames_rendered(1);
         self.mixer.mix_frame(music)
     }

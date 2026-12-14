@@ -189,6 +189,21 @@ fn expect_divergence_prints_one_object_not_two() {
 }
 
 #[test]
+fn diff_divergence_has_complete_json_envelope() {
+    let dir = fixture_dir("diff-divergence");
+    let a = dir.join("a.json");
+    let b = dir.join("b.json");
+    write(&a, r#"{"tick":1}"#);
+    write(&b, r#"{"tick":2}"#);
+    let value = envelope(
+        &run(&["diff", a.to_str().unwrap(), b.to_str().unwrap(), "--json"]),
+        3,
+    );
+    assert_eq!(value["total"], 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn toolchain_failure_exits_4_with_one_envelope() {
     // A project directory with no android/ shell fails before Gradle runs, so
     // this needs no Android toolchain.

@@ -56,13 +56,20 @@ The snapshot is a divergence signal, not a serialization of every host service.
 
 ## Render pipeline composition (M4)
 
-On `FrameStatus::FormatChanged(format)`, call `rebuild_for_format` on each
-renderer before drawing again. The renderers retain texture slots, shader
-source, meshes and buffers. A rejected pipeline leaves its predecessor intact.
+On `FrameStatus::FormatChanged(format)`, hosts call `rebuild_for_format` on each
+renderer before drawing again. The 2D and 3D pipeline adapters also reconcile
+their format with `FrameContext::format` at draw entry, skipping that draw if
+rebuilding fails. The renderers retain texture slots, shader source, meshes
+and buffers. A rejected pipeline leaves its predecessor intact.
 `create_texture_checked` waits for validation during initialization. The frame
 path uses `create_texture` with synchronous dimension checks only.
 
-The 3D stage remembers a failed depth size until the target size changes.
+Depth texture and view creation use a validation error scope. Its result is
+polled without blocking on later draws. A pending candidate can be drawn before
+validation finishes; pending validation therefore does not guarantee that the
+candidate is valid. A reported validation error drops it and latches failure
+for that size. This scope covers validation errors, not every possible GPU
+failure. The 3D stage remembers a failed depth size until the target size changes.
 The first stage still clears to `FrameContext::clear_color`. An overlay
 leaves the existing colour untouched.
 
@@ -137,6 +144,11 @@ buffers or compute, `Features::empty()` under `downlevel_webgl2_defaults()`,
   `MusicStream::pump(budget)` runs on the game thread with `lewton`, retaining
   its source buffer and a mid-packet cursor so a partial pump never drops
   samples; `MusicStage` drives it from the 60 Hz tick.
+  Returning a stream feed restores ownership even if the command queue is full;
+  a shared discard boundary prevents the old tail from playing and preserves
+  the original decode error when opening a replacement fails. The mixer reads
+  that boundary once per callback, so a newly published stop takes effect by
+  the next callback.
 - **Tactile primitives**: `HapticPrimitive` rides the two-byte
   `MessageId::HAPTIC_PRIMITIVE (0x000F)` wire so a game asks for a *feel*
   (`Tick`, `Click`, `Thud`, `HeavyImpact`, …) instead of a duration; the Android
@@ -157,8 +169,13 @@ buffers or compute, `Features::empty()` under `downlevel_webgl2_defaults()`,
 
 ## Zero-allocation hot loops
 
-Eight integration suites install a counting `#[global_allocator]` and prove **0
-heap bytes** for: 100 audio mixer callbacks (incl. pitched bus voices and
+Nine integration suites run 12 tests with a counting `#[global_allocator]`.
+They observed zero Rust heap allocations in the measured warmed paths,
+including motion (`zero_allocation_motion`), collision (`zero_allocation_collision`)
+and graphics resource reuse. These tests do not measure allocations during
+rendering or on the GPU.
+
+The tests also cover 100 audio mixer callbacks (incl. pitched bus voices and
 bus gain/mute ramps), a warmed `StreamSink::pull` while `MusicStream` refills
 the ring (`zero_allocation_stream`), 2,000-quad warmed
 `QuadBatch::build` ×100 (incl. ring/arc/shadow and capsule constructors), 2,000 fixed runtime ticks + `quads_into`, 600 Star
@@ -183,6 +200,8 @@ callback never calls `AAudioStream_close`.
   notification-shade `LostFocus` pauses simulation + AAudio, and audio resumes
   only through `Game::can_resume_audio()` with polite `AudioFocus`
   re-acquisition (never stealing media apps' focus).
+  AAudio close logs stop-request failure separately from stop-wait timeout or
+  failure, then closes the stream while retaining callback state through close.
 - The event-driven JNI bridge (`android_on_create` + `RegisterNatives` into a
   session router) delivers events to the game thread at tick start. Atomic
   signals hold pending Back and the latest audio focus state. Storage replies

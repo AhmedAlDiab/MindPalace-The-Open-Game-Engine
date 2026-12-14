@@ -123,6 +123,18 @@ pub fn storage_key_payload(key: &str) -> Vec<u8> {
 }
 
 /// `{"key":"<key>","hex":"<hex>"}` for write.
+/// Validated ASCII keys need no escaping; the compact JSON wrapper is 19 bytes.
+#[cfg(any(test, target_os = "android"))]
+pub(crate) fn storage_value_fits(key: &str, value_len: usize) -> bool {
+    mp_platform::validate_key(key).is_ok()
+        && value_len
+            .checked_mul(2)
+            .and_then(|hex_len| hex_len.checked_add(key.len()))
+            .and_then(|len| len.checked_add(19))
+            .is_some_and(|len| len <= crate::session::MAX_JNI_PAYLOAD)
+}
+
+/// `{"key":"<key>","hex":"<hex>"}` for write.
 pub fn storage_value_payload(key: &str, value: &[u8]) -> Vec<u8> {
     json!({ "key": key, "hex": mp_platform::to_hex(value) })
         .to_string()
@@ -140,6 +152,36 @@ mod tests {
 
     fn as_json(bytes: &[u8]) -> serde_json::Value {
         serde_json::from_slice(bytes).expect("payload must be valid JSON")
+    }
+
+    #[test]
+    fn storage_save_accepts_exact_wire_limit_and_rejects_overflow() {
+        let key = "a";
+        let limit = crate::session::MAX_JNI_PAYLOAD;
+        let value_len = (limit - 19 - key.len()) / 2;
+        assert!(storage_value_fits(key, value_len));
+        assert_eq!(storage_value_payload(key, &vec![0; value_len]).len(), limit);
+        assert!(!storage_value_fits(key, value_len + 1));
+        assert!(!storage_value_fits(key, usize::MAX));
+        assert!(!storage_value_fits("../invalid", 0));
+    }
+
+    #[test]
+    fn oversized_save_rejection_routes_as_keyed_bad_payload() {
+        let router = crate::router::Router::new();
+        let key = "slot";
+        assert!(!storage_value_fits(key, crate::session::MAX_JNI_PAYLOAD));
+        let reply = json!({ "key": key, "error": "bad_payload" }).to_string();
+        assert!(router.push(mp_platform::PlatformEvent::StorageEvent(reply.into_bytes())));
+        let Some(mp_platform::PlatformEvent::StorageEvent(reply)) = router.poll() else {
+            panic!("missing storage rejection");
+        };
+        assert_eq!(
+            mp_platform::decode_reply(&reply),
+            mp_platform::StorageReply::BadPayload {
+                key: Some(key.into())
+            }
+        );
     }
 
     #[test]

@@ -28,11 +28,11 @@ pub fn cmd_diff(
     })?;
 
     if json_output {
-        // `ok` is `total == 0` inside the envelope, so exit 3 never says true.
-        print_json_with(
-            &diff.to_json(&a.display().to_string(), &b.display().to_string()),
-            verbose,
-        );
+        let mut report = diff.to_json(&a.display().to_string(), &b.display().to_string());
+        if !diff.is_empty() {
+            crate::failure_fields(&mut report, EXIT_DIVERGENCE, "canonical state dumps differ");
+        }
+        print_json_with(&report, verbose);
     } else {
         println!("total mismatches: {}", diff.total);
         for entry in &diff.first {

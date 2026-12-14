@@ -149,10 +149,13 @@ public final class PlayGamesAdapter implements GamesBridge {
 
     @Override
     public void snapshotCommit(String name, byte[] value, String policy) {
-        if ("manual".equals(policy)) {
+        String rejection = "manual".equals(policy) ? "manual_conflict_resolution_unsupported"
+                : policy != null && !"most_recently_modified".equals(policy)
+                    && !"longest_playtime".equals(policy) ? "unknown_conflict_policy" : null;
+        if (rejection != null) {
             try {
                 emitSnapshot(new JSONObject().put("op", "snapshot_commit").put("name", name)
-                        .put("ok", false).put("error", "manual_conflict_resolution_unsupported"));
+                        .put("ok", false).put("error", rejection));
             } catch (JSONException ignored) { }
             return;
         }
