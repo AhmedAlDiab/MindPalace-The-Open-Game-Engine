@@ -27,7 +27,10 @@ public interface GamesBridge {
     void snapshotRead(String name);
 
     /**
-     * Write and commit a snapshot.
+     * Write and commit a snapshot. Null/absent policy defaults to most recently modified.
+     * Android manual policy immediately returns {@code ok:false,
+     * error:manual_conflict_resolution_unsupported} before opening the slot.
+     * Unknown non-null policies return {@code ok:false, error:unknown_conflict_policy}.
      *
      * @param policy {@code most_recently_modified}, {@code longest_playtime} or
      *     {@code manual}

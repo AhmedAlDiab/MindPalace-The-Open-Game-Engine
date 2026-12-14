@@ -319,12 +319,14 @@ impl AudioHandle {
 
     /// Return ownership even on queue overflow. The callback also observes the
     /// boundary directly, so a full command queue cannot resurrect old samples.
-    pub fn return_stream_feed(&mut self, feed: StreamFeed) -> Result<(), AudioError> {
+    pub fn return_stream_feed(&mut self, feed: StreamFeed) {
         let discard_through = feed.published;
         self.discard_through
             .store(discard_through, Ordering::Release);
         self.stream_feed = Some(feed);
-        self.send(AudioCommand::StopStream { discard_through })
+        if let Err(error) = self.send(AudioCommand::StopStream { discard_through }) {
+            log::debug!("stream feed restored through discard boundary: {error}");
+        }
     }
 
     /// The shared clock the audio callback counts frames into.

@@ -217,6 +217,7 @@ impl WidgetSet {
         point: [f32; 2],
         rect: UIRect,
         phase: TouchPhase,
+        timestamp_us: u64,
         sink: &mut WidgetEventSink,
     ) -> bool {
         let dropped_before = sink.dropped_events();
@@ -276,6 +277,7 @@ impl WidgetSet {
             (WidgetKind::ScrollContainer, TouchPhase::Down) => {
                 slot.scroll.dragging = true;
                 slot.scroll.last_y = point[1];
+                slot.scroll.last_us = timestamp_us;
                 slot.scroll.velocity = 0.0;
                 self.drag = Some(widget);
                 true
@@ -288,7 +290,13 @@ impl WidgetSet {
                 slot.scroll.last_y = point[1];
                 let offset =
                     (slot.scroll.offset + delta).clamp(0.0, slot.scroll.max_offset.max(0.0));
-                slot.scroll.velocity = delta;
+                slot.scroll.velocity = if timestamp_us > slot.scroll.last_us {
+                    let dt_us = (timestamp_us - slot.scroll.last_us).clamp(1_000, 100_000);
+                    delta / (dt_us as f32 * 1e-6) / 60.0
+                } else {
+                    delta
+                };
+                slot.scroll.last_us = timestamp_us;
                 if (offset - slot.scroll.offset).abs() > f32::EPSILON {
                     slot.scroll.offset = offset;
                     scroll_moved = true;

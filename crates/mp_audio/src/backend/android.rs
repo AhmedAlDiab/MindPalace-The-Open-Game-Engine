@@ -238,17 +238,18 @@ impl AndroidStream {
         // even if the bounded wait for the asynchronous stop times out.
         unsafe {
             let start = std::time::Instant::now();
-            if AAudioStream_requestStop(self.stream) == 0
-                && !super::stop::wait(
-                    AAudioStream_getState(self.stream),
-                    || start.elapsed().as_nanos() as i64,
-                    |state, left| {
-                        let mut next = state;
-                        (AAudioStream_waitForStateChange(self.stream, state, &mut next, left) == 0)
-                            .then_some(next)
-                    },
-                )
-            {
+            let status = AAudioStream_requestStop(self.stream);
+            if status != AAUDIO_OK {
+                log::warn!("AAudio stop request failed before close: status {status}");
+            } else if !super::stop::wait(
+                AAudioStream_getState(self.stream),
+                || start.elapsed().as_nanos() as i64,
+                |state, left| {
+                    let mut next = state;
+                    (AAudioStream_waitForStateChange(self.stream, state, &mut next, left) == 0)
+                        .then_some(next)
+                },
+            ) {
                 log::warn!("AAudio stop timed out or failed before close");
             }
             AAudioStream_close(self.stream);

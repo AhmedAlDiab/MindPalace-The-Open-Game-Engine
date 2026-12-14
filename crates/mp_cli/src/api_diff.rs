@@ -22,6 +22,7 @@ const HISTORICAL_PACK_DIGESTS: &[(u32, &str)] = &[
     (16, "89ceb73cdc6b4682"),
     (17, "4d56ed4c5038d562"),
     (18, "3349acefc2f3f689"),
+    (19, "2929876d354a8082"),
 ];
 
 fn historical_digest_matches(version: Option<u32>, digest: Option<&str>) -> bool {
@@ -309,6 +310,10 @@ mod tests {
 
     #[test]
     fn historical_pack_digests_require_their_recorded_version() {
+        assert!(historical_digest_matches(
+            Some(19),
+            Some("2929876d354a8082")
+        ));
         assert!(historical_digest_matches(
             Some(17),
             Some("4d56ed4c5038d562")

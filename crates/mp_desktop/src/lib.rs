@@ -986,17 +986,24 @@ fn capture_recorded_input(state: &mut PreviewState) {
         return;
     }
     let tick = state.app.tick();
-    state
-        .recorded_events
-        .extend(state.record_pending.drain(..).map(|touch| InputEvent {
-            tick,
-            target: None,
-            x: touch.x,
-            y: touch.y,
-            phase: touch.phase,
-            pointer_id: touch.pointer_id,
-            timestamp_us: None,
-        }));
+    state.recorded_events.extend(
+        state
+            .record_pending
+            .drain(..)
+            .map(|touch| recorded_input(tick, touch)),
+    );
+}
+
+fn recorded_input(tick: u64, touch: mp_runtime::TouchEvent) -> InputEvent {
+    InputEvent {
+        tick,
+        target: None,
+        x: touch.x,
+        y: touch.y,
+        phase: touch.phase,
+        pointer_id: touch.pointer_id,
+        timestamp_us: Some(touch.timestamp_us),
+    }
 }
 
 fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
@@ -1123,7 +1130,43 @@ fn load_shader(path: &Path) -> Result<String, DesktopError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PreviewResumePlan, preview_resume_plan};
+    use super::{PreviewResumePlan, preview_resume_plan, recorded_input};
+
+    #[test]
+    fn recording_preserves_sub_tick_touch_timing() {
+        use mp_runtime::save::VersionedSave;
+        use mp_runtime::{GameApp, InputScript, TouchEvent, TouchPhase, replay::Replay};
+
+        let down = TouchEvent {
+            pointer_id: 3,
+            x: 40.0,
+            y: 80.0,
+            phase: TouchPhase::Down,
+            timestamp_us: 0,
+        };
+        let moved = TouchEvent {
+            y: 60.0,
+            phase: TouchPhase::Move,
+            timestamp_us: 8_125,
+            ..down
+        };
+        let script = InputScript {
+            events: vec![recorded_input(1, down), recorded_input(1, moved)],
+            ..InputScript::default()
+        };
+        // Decode the recorder's JSON through the runtime's generic JSON reader.
+        let json = script.to_json_pretty().unwrap();
+        let envelope = format!(r#"{{"version":1,"data":{json}}}"#);
+        let script = VersionedSave::<InputScript>::from_json_expecting(&envelope, 1).unwrap();
+        let scene = mp_schema::validate_scene(
+            "recording.json",
+            r#"{"name":"recording","canvas":{"width":100,"height":100}}"#,
+        )
+        .unwrap();
+        let mut app = GameApp::from_scene(scene, 1).unwrap();
+        Replay::new(&mut app, Some(script)).step(&mut app);
+        assert_eq!(app.touch_events(), &[down, moved]);
+    }
 
     #[test]
     fn surface_loss_on_resume_recreates_surface_and_graphics() {

@@ -1,6 +1,5 @@
 //! Framing math uses wide intermediates to reject impossible requests atomically.
-use super::{CameraBounds, CameraRig};
-pub const MAX_REASONABLE_ZOOM: f32 = 1024.;
+use super::{CameraBounds, CameraRig, MAX_REASONABLE_ZOOM, MIN_ZOOM};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Framing {
@@ -13,7 +12,7 @@ impl CameraRig {
     pub fn set_zoom_limits(&mut self, min_zoom: f32, max_zoom: f32) -> bool {
         if !min_zoom.is_finite()
             || !max_zoom.is_finite()
-            || min_zoom < 0.01
+            || min_zoom < MIN_ZOOM
             || min_zoom > max_zoom
             || max_zoom > MAX_REASONABLE_ZOOM
         {

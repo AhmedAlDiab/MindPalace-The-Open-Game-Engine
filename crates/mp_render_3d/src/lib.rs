@@ -1,5 +1,6 @@
 //! GLES3-safe depth-buffered 3D rendering: vertex/index/uniform buffers only.
 pub mod camera;
+mod depth;
 pub mod mesh;
 pub mod pipeline;
 pub mod renderer;

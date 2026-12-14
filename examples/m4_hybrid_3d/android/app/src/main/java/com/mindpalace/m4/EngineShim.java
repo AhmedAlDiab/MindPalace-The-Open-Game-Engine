@@ -126,8 +126,9 @@ public final class EngineShim {
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_JNI_PAYLOAD) {
             try {
-                JSONObject failure = new JSONObject().put("error", "payload_too_large");
-                failure.put("key", new JSONObject(json).optString("key", null));
+                JSONObject failure = new JSONObject().put("error", "io").put("detail", "payload_too_large");
+                JSONObject original = new JSONObject(json);
+                if (!original.isNull("key")) failure.put("key", original.optString("key", null));
                 bytes = failure.toString().getBytes(StandardCharsets.UTF_8);
             } catch (JSONException ignored) {
                 bytes = "{\"error\":\"bad_payload\"}".getBytes(StandardCharsets.UTF_8);
@@ -259,6 +260,8 @@ public final class EngineShim {
             if (value == null) {
                 result.put("missing", true);
                 android.util.Log.i("MindPalace", "storage read key=" + key + " -> missing");
+            } else if (!storageValueFits(key, value.length)) {
+                result.put("error", "io").put("detail", "payload_too_large");
             } else {
                 result.put("hex", toHex(value));
                 android.util.Log.i("MindPalace",
@@ -271,6 +274,11 @@ public final class EngineShim {
             return;
         }
         emitStorage(result.toString());
+    }
+
+    private static boolean storageValueFits(String key, int valueLength) {
+        return 17L + JSONObject.quote(key).getBytes(StandardCharsets.UTF_8).length
+                + 2L * valueLength <= MAX_JNI_PAYLOAD;
     }
 
     private void storageWrite(JSONObject json) {

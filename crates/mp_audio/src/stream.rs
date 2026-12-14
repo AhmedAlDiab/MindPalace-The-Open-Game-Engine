@@ -15,7 +15,11 @@
 //! and the next `pump` resumes from the exact same sample instead of dropping
 //! the remainder.
 
-use rtrb::{Consumer, Producer, PushError};
+use rtrb::{Consumer, PushError};
+
+#[path = "stream_feed.rs"]
+mod feed;
+pub use feed::StreamFeed;
 
 use crate::DEFAULT_SAMPLE_RATE;
 use crate::StereoFrame;
@@ -32,6 +36,7 @@ use std::sync::{
 /// A stop discards at most one ring of old samples before the next frame.
 pub struct StreamSink {
     discard_through: Arc<AtomicU64>,
+    discard_boundary: u64,
     consumed: u64,
     frames: Consumer<StereoFrame>,
     gain: f32,
@@ -50,6 +55,7 @@ impl StreamSink {
     ) -> Self {
         Self {
             discard_through,
+            discard_boundary: 0,
             consumed: 0,
             frames,
             gain: crate::finite(gain, 0.0).clamp(0.0, 1.0),
@@ -83,6 +89,16 @@ impl StreamSink {
     /// Pops one frame, counting an underrun and returning silence when empty.
     #[inline]
     pub fn next_frame(&mut self) -> StereoFrame {
+        self.snapshot_discard_boundary();
+        self.next_frame_in_callback()
+    }
+
+    pub(crate) fn snapshot_discard_boundary(&mut self) {
+        self.discard_boundary = self.discard_through.load(Ordering::Acquire);
+    }
+
+    #[inline]
+    pub(crate) fn next_frame_in_callback(&mut self) -> StereoFrame {
         match self.pop_current() {
             Some(frame) => StereoFrame::new(frame.left * self.gain, frame.right * self.gain),
             None => {
@@ -110,9 +126,8 @@ impl StreamSink {
     }
 
     fn pop_current(&mut self) -> Option<StereoFrame> {
-        let boundary = self.discard_through.load(Ordering::Acquire);
-        if self.consumed < boundary {
-            self.discard(boundary);
+        if self.consumed < self.discard_boundary {
+            self.discard(self.discard_boundary);
         }
         let frame = self.frames.pop().ok()?;
         self.consumed += 1;
@@ -123,6 +138,7 @@ impl StreamSink {
     ///
     /// Allocation-free: the ring owns its storage and `out` is caller-provided.
     pub fn pull(&mut self, out: &mut [StereoFrame]) -> usize {
+        self.snapshot_discard_boundary();
         let mut written = 0;
         for slot in out.iter_mut() {
             match self.pop_current() {
@@ -268,28 +284,3 @@ impl MusicStream {
 #[cfg(test)]
 #[path = "stream_tests.rs"]
 mod tests;
-
-/// Producer with a lifetime frame count shared across successive tracks.
-#[derive(Debug)]
-pub struct StreamFeed {
-    frames: Producer<StereoFrame>,
-    pub(crate) published: u64,
-}
-impl From<Producer<StereoFrame>> for StreamFeed {
-    fn from(frames: Producer<StereoFrame>) -> Self {
-        Self {
-            frames,
-            published: 0,
-        }
-    }
-}
-impl StreamFeed {
-    pub fn slots(&self) -> usize {
-        self.frames.slots()
-    }
-    pub fn push(&mut self, frame: StereoFrame) -> Result<(), PushError<StereoFrame>> {
-        self.frames.push(frame)?;
-        self.published += 1;
-        Ok(())
-    }
-}

@@ -376,12 +376,18 @@ fn validate_camera(file: &str, base: &str, camera: &Camera2D, report: &mut Valid
     check_finite(file, &format!("{base}.x"), camera.x, report);
     check_finite(file, &format!("{base}.y"), camera.y, report);
     check_finite(file, &format!("{base}.zoom"), camera.zoom, report);
-    if camera.zoom.is_finite() && camera.zoom <= 0.0 {
+    if camera.zoom.is_finite()
+        && !(crate::MIN_ZOOM..=crate::MAX_REASONABLE_ZOOM).contains(&camera.zoom)
+    {
         report.error(
             file,
             format!("{base}.zoom"),
             "INVALID_ZOOM",
-            "camera zoom must be greater than 0",
+            format!(
+                "camera zoom must be in {}..={}",
+                crate::MIN_ZOOM,
+                crate::MAX_REASONABLE_ZOOM
+            ),
         );
     }
 }

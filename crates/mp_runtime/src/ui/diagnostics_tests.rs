@@ -198,18 +198,18 @@ fn event_overflow_is_counted_and_reported_after_the_sink_is_drained() {
     };
     for _ in 0..65 {
         tree.widgets_mut()
-            .touch(0, [5.0, 5.0], rect, TouchPhase::Down, &mut sink);
+            .touch(0, [5.0, 5.0], rect, TouchPhase::Down, 0, &mut sink);
         tree.widgets_mut()
-            .touch(0, [5.0, 5.0], rect, TouchPhase::Up, &mut sink);
+            .touch(0, [5.0, 5.0], rect, TouchPhase::Up, 0, &mut sink);
     }
     assert_eq!(sink.len(), 64);
     assert_eq!(sink.dropped_events(), 1);
     assert_eq!(tree.widgets().dropped_events(), 1);
     sink.clear();
     tree.widgets_mut()
-        .touch(0, [5.0, 5.0], rect, TouchPhase::Down, &mut sink);
+        .touch(0, [5.0, 5.0], rect, TouchPhase::Down, 0, &mut sink);
     tree.widgets_mut()
-        .touch(0, [5.0, 5.0], rect, TouchPhase::Up, &mut sink);
+        .touch(0, [5.0, 5.0], rect, TouchPhase::Up, 0, &mut sink);
     assert_eq!(tree.widgets().dropped_events(), 1);
     let diag = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0, 200.0]);
     let warning = "widget event cap (64) exceeded: 1 event(s) dropped";

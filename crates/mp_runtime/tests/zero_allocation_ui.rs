@@ -111,13 +111,13 @@ fn doc() -> UiDoc {
     doc
 }
 
-fn touch(x: f32, y: f32, phase: TouchPhase) -> TouchEvent {
+fn touch(x: f32, y: f32, phase: TouchPhase, timestamp_us: u64) -> TouchEvent {
     TouchEvent {
         pointer_id: 0,
         x,
         y,
         phase,
-        timestamp_us: 16_666,
+        timestamp_us,
     }
 }
 
@@ -195,25 +195,35 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
 
     COUNTING.with(|flag| flag.set(true));
     let before = ALLOCATIONS.load(Ordering::Relaxed);
-    for frame in 0..120u32 {
+    for frame in 0..120u64 {
         tree.update(canvas, insets);
         tree.step(1.0 / 60.0);
-        // Touch inside the spotlight target: button press/release.
-        tree.apply_touch(touch(60.0, 40.0, TouchPhase::Down), &mut sink);
-        tree.apply_touch(touch(60.0, 40.0, TouchPhase::Up), &mut sink);
-        // Scroll drag (inside the scroll container rect) drives inertia.
-        if frame == 10 {
-            tree.apply_touch(touch(100.0, 350.0, TouchPhase::Down), &mut sink);
-        }
-        if frame == 11 {
-            tree.apply_touch(touch(100.0, 320.0, TouchPhase::Move), &mut sink);
-        }
-        if frame == 12 {
-            tree.apply_touch(touch(100.0, 310.0, TouchPhase::Up), &mut sink);
-        }
-        // One Back dismissal mid-run (pops the modal, LIFO).
-        if frame == 60 {
+        let us = frame * 1_000_000 / 60;
+        if frame < 60 {
+            tree.apply_touch(touch(60.0, 40.0, TouchPhase::Down, us), &mut sink);
+            tree.apply_touch(touch(60.0, 40.0, TouchPhase::Up, us + 1_000), &mut sink);
+        } else if frame == 60 {
             assert!(tree.handle_back(&mut sink));
+            tree.spotlight_mut().clear();
+        } else {
+            // First scroll follows the root, button, toggle, slider and text.
+            const SCROLL: u16 = 5;
+            let rect = tree.rect(SCROLL as usize).unwrap();
+            let drag = |dy, phase| touch(rect.x + 100.0, rect.y + dy, phase, us);
+            match frame {
+                61 => assert!(tree.apply_touch(drag(120.0, TouchPhase::Down), &mut sink)),
+                63 => {
+                    assert!(tree.apply_touch(drag(90.0, TouchPhase::Move), &mut sink));
+                    assert_eq!(tree.scroll_offset_of_node(SCROLL), 30.0);
+                }
+                64 => {
+                    assert!(tree.apply_touch(drag(90.0, TouchPhase::Up), &mut sink));
+                    assert_eq!(tree.scroll_offset_of_node(SCROLL), 30.0);
+                }
+                // A 30 px drag over two ticks coasts 15 px in the first free tick.
+                65 => assert!((tree.scroll_offset_of_node(SCROLL) - 45.0).abs() < 0.01),
+                _ => {}
+            }
         }
         base.clear();
         emit_ui_pass(

@@ -31,6 +31,10 @@ pub const SCENE_SCHEMA_URL: &str = "https://mindpalace.dev/schemas/v1/scene.json
 pub const SNAPSHOT_SCHEMA_URL: &str = "https://mindpalace.dev/schemas/v1/snapshot.json";
 pub const SCENE_VERSION: u32 = 1;
 
+/// Inclusive camera zoom bounds shared with the runtime camera rig.
+pub const MIN_ZOOM: f32 = 0.01;
+pub const MAX_REASONABLE_ZOOM: f32 = 1024.0;
+
 fn default_one() -> f32 {
     1.0
 }

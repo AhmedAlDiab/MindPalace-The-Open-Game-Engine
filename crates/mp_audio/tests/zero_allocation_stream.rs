@@ -108,13 +108,20 @@ fn streamed_audio_callbacks_do_not_allocate() {
     }
 
     let before = ALLOCATIONS.load(Ordering::Relaxed);
-    // The previous track ends at absolute frame 128. Its remaining tail
+    // The previous track ends ahead of the 576 warmed/consumed frames. Its tail
     // must be discarded inside the measured callback without allocation.
     commands
         .push(AudioCommand::StopStream {
-            discard_through: 128,
+            discard_through: 1_024,
         })
         .unwrap();
+    let buffered_before_discard = state.stream_sink().unwrap().buffered();
+    state.process_commands();
+    assert_eq!(
+        state.stream_sink().unwrap().buffered(),
+        buffered_before_discard - (1_024 - 576),
+        "the measured path must discard exactly the old tail"
+    );
     let mut heard_music = false;
     for callback in 0..12 {
         if callback % 8 == 0 {

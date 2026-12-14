@@ -147,6 +147,7 @@ pub struct ScrollState {
     pub max_offset: f32,
     pub dragging: bool,
     pub last_y: f32,
+    pub last_us: u64,
 }
 
 /// One widget and its state.

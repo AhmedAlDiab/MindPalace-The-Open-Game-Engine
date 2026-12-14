@@ -200,6 +200,24 @@ mod tests {
     }
 
     #[test]
+    fn full_command_queue_preserves_decode_error_and_allows_track_switch() {
+        let mut app = app_with_audio();
+        for _ in 0..mp_audio::COMMAND_CAPACITY {
+            app.audio.as_mut().unwrap().stop_all().unwrap();
+        }
+        let error = app.open_music_stream(b"not-ogg".to_vec()).unwrap_err();
+        assert!(matches!(error, MusicError::Decode(OggError::Decode(_))));
+        app.open_music_stream(TONE.to_vec()).unwrap();
+        assert!(app.pump_music().unwrap() > 0);
+        app.stop_music().expect("returning the feed is non-fatal");
+        app.open_music_stream(TONE.to_vec()).unwrap();
+        assert!(app.pump_music().unwrap() > 0);
+        let mut output = [0.0; 128];
+        assert!(app.audio.as_mut().unwrap().render_null(&mut output));
+        assert!(output.iter().any(|sample| *sample != 0.0));
+    }
+
+    #[test]
     fn a_recorded_error_is_logged_once_and_readable() {
         let (feed, _consumer) = rtrb::RingBuffer::new(64);
         let mut stage = MusicStage::new(MusicStream::open_ogg(TONE.to_vec(), feed).unwrap());

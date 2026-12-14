@@ -184,20 +184,20 @@ public final class EngineShim {
             case EventIds.STORAGE_LIST -> postStorage(true, payload, this::storageList);
             case EventIds.STORAGE_FLUSH -> postStorage(false, payload, () ->
                     emitStorage("{\"flushed\":true}"));
-            case EventIds.AD_LOAD_INTERSTITIAL -> postAd("interstitial", true, () -> adBridge.loadInterstitial(placement(payloadObject(payload))));
-            case EventIds.AD_SHOW_INTERSTITIAL -> postAd("interstitial", false, () -> adBridge.showInterstitial(placement(payloadObject(payload))));
-            case EventIds.AD_LOAD_REWARDED -> postAd("rewarded", true, () -> adBridge.loadRewarded(placement(payloadObject(payload))));
-            case EventIds.AD_SHOW_REWARDED -> postAd("rewarded", false, () -> adBridge.showRewarded(placement(payloadObject(payload))));
-            case EventIds.AD_LOAD_BANNER -> postAd("banner", true, () -> adBridge.loadBanner(placement(payloadObject(payload))));
-            case EventIds.AD_SHOW_BANNER -> postAd("banner", false, () -> adBridge.showBanner(placement(payloadObject(payload))));
-            case EventIds.AD_HIDE_BANNER -> postAd("banner", false, () -> adBridge.hideBanner());
-            case EventIds.AD_DESTROY_BANNER -> postAd("banner", false, () -> adBridge.destroyBanner());
-            case EventIds.AD_LOAD_APP_OPEN -> postAd("app_open", true, () -> adBridge.loadAppOpen(placement(payloadObject(payload))));
-            case EventIds.AD_SHOW_APP_OPEN -> postAd("app_open", false, () -> adBridge.showAppOpen(placement(payloadObject(payload))));
-            case EventIds.AD_LOAD_REWARDED_INTERSTITIAL -> postAd("rewarded_interstitial", true, () -> adBridge.loadRewardedInterstitial(placement(payloadObject(payload))));
-            case EventIds.AD_SHOW_REWARDED_INTERSTITIAL -> postAd("rewarded_interstitial", false, () -> adBridge.showRewardedInterstitial(placement(payloadObject(payload))));
-            case EventIds.AD_LOAD_NATIVE -> postAd("native", true, () -> adBridge.loadNative(placement(payloadObject(payload))));
-            case EventIds.AD_SHOW_NATIVE -> postAd("native", false, () -> {
+            case EventIds.AD_LOAD_INTERSTITIAL -> postAd("interstitial", placement(payloadObject(payload)), true, () -> adBridge.loadInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_INTERSTITIAL -> postAd("interstitial", placement(payloadObject(payload)), false, () -> adBridge.showInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_REWARDED -> postAd("rewarded", placement(payloadObject(payload)), true, () -> adBridge.loadRewarded(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_REWARDED -> postAd("rewarded", placement(payloadObject(payload)), false, () -> adBridge.showRewarded(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_BANNER -> postAd("banner", placement(payloadObject(payload)), true, () -> adBridge.loadBanner(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_BANNER -> postAd("banner", placement(payloadObject(payload)), false, () -> adBridge.showBanner(placement(payloadObject(payload))));
+            case EventIds.AD_HIDE_BANNER -> postAd("banner", placement(payloadObject(payload)), false, () -> adBridge.hideBanner());
+            case EventIds.AD_DESTROY_BANNER -> postAd("banner", placement(payloadObject(payload)), false, () -> adBridge.destroyBanner());
+            case EventIds.AD_LOAD_APP_OPEN -> postAd("app_open", placement(payloadObject(payload)), true, () -> adBridge.loadAppOpen(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_APP_OPEN -> postAd("app_open", placement(payloadObject(payload)), false, () -> adBridge.showAppOpen(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_REWARDED_INTERSTITIAL -> postAd("rewarded_interstitial", placement(payloadObject(payload)), true, () -> adBridge.loadRewardedInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_REWARDED_INTERSTITIAL -> postAd("rewarded_interstitial", placement(payloadObject(payload)), false, () -> adBridge.showRewardedInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_NATIVE -> postAd("native", placement(payloadObject(payload)), true, () -> adBridge.loadNative(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_NATIVE -> postAd("native", placement(payloadObject(payload)), false, () -> {
                 JSONObject json = payloadObject(payload);
                 org.json.JSONArray array = json == null ? null : json.optJSONArray("rect");
                 int[] rect = new int[4];
@@ -206,7 +206,7 @@ public final class EngineShim {
                 }
                 adBridge.showNative(placement(json), rect, optBool(json, "dark"));
             });
-            case EventIds.AD_HIDE_NATIVE -> postAd("native", false, () -> adBridge.hideNative());
+            case EventIds.AD_HIDE_NATIVE -> postAd("native", placement(payloadObject(payload)), false, () -> adBridge.hideNative());
             case EventIds.CONSENT_REQUEST -> postConsent(bridge -> bridge.request(this::emitConsent));
             case EventIds.CONSENT_STATUS -> postConsent(bridge -> bridge.status(this::emitConsent));
             case EventIds.CONSENT_PRIVACY_OPTIONS -> postConsent(bridge -> bridge.privacyOptions(this::emitConsent));
@@ -244,7 +244,8 @@ public final class EngineShim {
             case EventIds.GPGS_SNAPSHOT_READ -> postGames(() -> gamesBridge.snapshotRead(optString(payloadObject(payload), "name")));
             case EventIds.GPGS_SNAPSHOT_COMMIT -> postGames(() -> {
                 JSONObject json = payloadObject(payload);
-                gamesBridge.snapshotCommit(optString(json, "name"), fromHex(optString(json, "hex")), optString(json, "policy"));
+                gamesBridge.snapshotCommit(optString(json, "name"), fromHex(optString(json, "hex")),
+                        optionalString(json, "policy"));
             });
             default -> android.util.Log.w("MindPalace", "dispatch: unknown id 0x" + Integer.toHexString(id));
         }
@@ -257,8 +258,9 @@ public final class EngineShim {
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_JNI_PAYLOAD) {
             try {
-                JSONObject failure = new JSONObject().put("error", "payload_too_large");
-                failure.put("key", new JSONObject(json).optString("key", null));
+                JSONObject failure = new JSONObject().put("error", "io").put("detail", "payload_too_large");
+                JSONObject original = new JSONObject(json);
+                if (!original.isNull("key")) failure.put("key", original.optString("key", null));
                 bytes = failure.toString().getBytes(StandardCharsets.UTF_8);
             } catch (JSONException ignored) {
                 bytes = "{\"error\":\"bad_payload\"}".getBytes(StandardCharsets.UTF_8);
@@ -278,7 +280,7 @@ public final class EngineShim {
         }
     }
 
-    private void postAd(String kind, boolean loading, Runnable action) {
+    private void postAd(String kind, String placement, boolean loading, Runnable action) {
         ui.post(() -> {
             AdBridge bridge = adBridge;
             if (destroyed || bridge == null) return;
@@ -288,7 +290,8 @@ public final class EngineShim {
                 android.util.Log.e("MindPalace", "Ad command failed", error);
                 if (loading && bridge.failLoad(kind)) return;
                 emitEvent("banner".equals(kind) ? EventIds.BANNER_EVENT : EventIds.AD_EVENT,
-                        "{\"event\":\"failed\",\"kind\":\"" + kind + "\",\"reason\":\"sdk_exception\",\"detail\":\"sdk_exception\"}");
+                        "{\"event\":\"failed\",\"kind\":\"" + kind + "\",\"placement\":"
+                                + JSONObject.quote(placement) + ",\"reason\":\"sdk_exception\",\"detail\":\"sdk_exception\"}");
             }
         });
     }
@@ -454,6 +457,8 @@ public final class EngineShim {
             if (value == null) {
                 result.put("missing", true);
                 android.util.Log.i("MindPalace", "storage read key=" + key + " -> missing");
+            } else if (!storageValueFits(key, value.length)) {
+                result.put("error", "io").put("detail", "payload_too_large");
             } else {
                 result.put("hex", toHex(value));
                 android.util.Log.i("MindPalace",
@@ -466,6 +471,11 @@ public final class EngineShim {
             return;
         }
         emitStorage(result.toString());
+    }
+
+    private static boolean storageValueFits(String key, int valueLength) {
+        return 17L + JSONObject.quote(key).getBytes(StandardCharsets.UTF_8).length
+                + 2L * valueLength <= MAX_JNI_PAYLOAD;
     }
 
     private void storageWrite(JSONObject json) {
@@ -737,6 +747,10 @@ public final class EngineShim {
 
     private static String optString(JSONObject json, String key) {
         return json == null ? "" : json.optString(key, "");
+    }
+
+    private static String optionalString(JSONObject json, String key) {
+        return json == null || !json.has(key) || json.isNull(key) ? null : optString(json, key);
     }
 
     private static String[] optStringArray(JSONObject json, String key) {

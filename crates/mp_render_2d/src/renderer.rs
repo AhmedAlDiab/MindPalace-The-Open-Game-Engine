@@ -334,3 +334,35 @@ fn format_rebuild_retains_shader_and_texture_slots() {
     );
     assert_eq!(r.format(), wgpu::TextureFormat::Rgba8Unorm);
 }
+
+#[test]
+fn matching_draw_keeps_pipeline_and_texture_bindings() {
+    use mp_render::{FrameContext, RenderPipeline};
+    let mut h = crate::HeadlessRenderer::new(8, 8).unwrap();
+    let mut r = Renderer2D::new(
+        &h.gpu().device,
+        &h.gpu().queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    )
+    .unwrap();
+    let pipeline = r.pipeline.pipeline().clone();
+    let binding = r.bind_groups[0].clone();
+    h.render_with(mp_core::Color::BLACK, |gpu, encoder, view, _, batch| {
+        crate::RenderPipeline2D::new(&mut r, batch, CameraView::default(), None).draw(
+            &mut FrameContext {
+                gpu,
+                device: &gpu.device,
+                queue: &gpu.queue,
+                encoder,
+                view,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                width: 8,
+                height: 8,
+                clear_this_pass: false,
+                clear_color: mp_core::Color::BLACK,
+            },
+        );
+    });
+    assert_eq!(r.pipeline.pipeline(), &pipeline);
+    assert_eq!(r.bind_groups[0], binding);
+}

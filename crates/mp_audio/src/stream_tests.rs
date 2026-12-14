@@ -109,7 +109,7 @@ fn partially_consumed_stream_stop_preserves_new_frames() {
 }
 #[test]
 fn same_tick_track_switch_discards_only_old_tail() {
-    use crate::{AudioError, AudioHandle, ClipBank};
+    use crate::{AudioHandle, ClipBank};
     for full in [false, true] {
         let mut h = AudioHandle::null(ClipBank::new().into_shared());
         let mut old = h.take_stream_feed().unwrap();
@@ -119,12 +119,26 @@ fn same_tick_track_switch_discards_only_old_tail() {
                 h.stop_all().unwrap();
             }
         }
-        let result = h.return_stream_feed(old);
-        assert_eq!(matches!(result, Err(AudioError::CommandQueueFull)), full);
+        h.return_stream_feed(old);
         let mut next = h.take_stream_feed().unwrap();
         next.push(StereoFrame::new(0.5, 0.5)).unwrap();
         let mut out = [0.; 2];
         assert!(h.render_null(&mut out));
         assert!(out[0] > 0. && out[1] > 0.);
     }
+}
+
+#[test]
+fn callback_keeps_one_boundary_and_standalone_pull_refreshes_it() {
+    let (mut feed, mut sink) = pair(8);
+    for value in [0.1, 0.2, 0.3, 0.4] {
+        feed.push(StereoFrame::new(value, value)).unwrap();
+    }
+    sink.snapshot_discard_boundary();
+    sink.discard_through.store(2, Ordering::Release);
+    assert_eq!(sink.next_frame_in_callback().left, 0.1);
+    let mut output = [StereoFrame::SILENCE];
+    assert_eq!(sink.pull(&mut output), 1);
+    assert_eq!(output[0].left, 0.3);
+    assert_eq!(sink.next_frame().left, 0.4);
 }

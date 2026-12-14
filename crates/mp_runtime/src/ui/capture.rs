@@ -8,6 +8,7 @@ pub(super) struct Capture {
     target: HitTarget,
     scroll: Option<HitTarget>,
     origin: [f32; 2],
+    origin_us: u64,
 }
 
 impl UiTree {
@@ -25,6 +26,7 @@ impl UiTree {
                     point,
                     capture.target.rect,
                     TouchPhase::Cancel,
+                    event.timestamp_us,
                     sink,
                 );
                 self.captures[index] = None;
@@ -37,6 +39,7 @@ impl UiTree {
                         point,
                         capture.target.rect,
                         TouchPhase::Cancel,
+                        event.timestamp_us,
                         sink,
                     );
                     self.captures[index] = None;
@@ -51,6 +54,7 @@ impl UiTree {
                         point,
                         capture.target.rect,
                         TouchPhase::Cancel,
+                        event.timestamp_us,
                         sink,
                     );
                     self.widgets.touch(
@@ -58,6 +62,7 @@ impl UiTree {
                         capture.origin,
                         scroll.rect,
                         TouchPhase::Down,
+                        capture.origin_us,
                         sink,
                     );
                     capture.target = scroll;
@@ -66,8 +71,14 @@ impl UiTree {
                     .hit
                     .target_for(capture.target.widget)
                     .unwrap_or(capture.target);
-                self.widgets
-                    .touch(target.widget, point, target.rect, event.phase, sink);
+                self.widgets.touch(
+                    target.widget,
+                    point,
+                    target.rect,
+                    event.phase,
+                    event.timestamp_us,
+                    sink,
+                );
                 self.captures[index] = match event.phase {
                     TouchPhase::Up | TouchPhase::Cancel => None,
                     _ => Some(capture),
@@ -86,7 +97,7 @@ impl UiTree {
             return self.widgets.modal().is_some();
         };
         if event.phase != TouchPhase::Down {
-            return true;
+            return self.widgets.modal().is_some();
         }
         if let Some(entry) = self.widgets.modal_entry()
             && !(entry.node_start..entry.node_end).contains(&target.node)
@@ -105,9 +116,16 @@ impl UiTree {
             target,
             scroll,
             origin: point,
+            origin_us: event.timestamp_us,
         });
-        self.widgets
-            .touch(target.widget, point, target.rect, event.phase, sink);
+        self.widgets.touch(
+            target.widget,
+            point,
+            target.rect,
+            event.phase,
+            event.timestamp_us,
+            sink,
+        );
         true
     }
 }
