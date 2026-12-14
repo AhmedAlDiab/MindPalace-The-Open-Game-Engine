@@ -121,12 +121,48 @@ fn oversized_storage_reply_is_keyed_io_failure_in_all_shims() {
 }
 
 #[test]
-fn ad_exception_fallback_quotes_placement_in_template_and_m2_only() {
+fn url_and_storage_logs_expose_only_operations_and_results() {
     let template = source("templates/android/app/src/main/java/EngineShim.java");
     let m2 = source(
         "../../examples/m2_arcade/android/app/src/main/java/com/mindpalace/m2/EngineShim.java",
     );
+    let m4 = source(
+        "../../examples/m4_hybrid_3d/android/app/src/main/java/com/mindpalace/m4/EngineShim.java",
+    );
     assert_eq!(template.replace("__PACKAGE__", "com.mindpalace.m2"), m2);
+    // M4 omits optional service bridges but shares the URL and storage methods.
+    fn shared(shim: &str) -> &str {
+        let start = shim.find("private void openUrl(").unwrap();
+        let end = shim.find("private static String toHex(").unwrap();
+        &shim[start..end]
+    }
+    assert_eq!(shared(&template), shared(&m4));
+    let logs: Vec<_> = shared(&template)
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.contains("Log."))
+        .collect();
+    assert_eq!(
+        logs,
+        [
+            r#"android.util.Log.w("MindPalace", "openUrl failed");"#,
+            r#"android.util.Log.i("MindPalace", "storage read missing");"#,
+            r#"android.util.Log.i("MindPalace", "storage read ok");"#,
+            r#"android.util.Log.e("MindPalace", "storage read failed");"#,
+            r#"android.util.Log.i("MindPalace", "storage write ok");"#,
+            r#"android.util.Log.e("MindPalace", "storage write failed");"#,
+            r#"android.util.Log.i("MindPalace", "storage delete ok");"#,
+            r#"android.util.Log.e("MindPalace", "storage delete failed");"#,
+            r#"android.util.Log.e("MindPalace", "storage " + operation + ": bad payload");"#,
+            r#"android.util.Log.i("MindPalace", "storage list ok");"#,
+            r#"android.util.Log.e("MindPalace", "storage list failed");"#,
+        ]
+    );
+}
+
+#[test]
+fn ad_exception_fallback_quotes_placement_in_template_and_m2_only() {
+    let template = source("templates/android/app/src/main/java/EngineShim.java");
     let body = template
         .split("private void postAd(")
         .nth(1)

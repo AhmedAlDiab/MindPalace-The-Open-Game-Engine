@@ -677,7 +677,9 @@ fn scene_path(args: &Args) -> Result<PathBuf, RunnerError> {
         let manifest: Manifest = toml::from_str(&text).map_err(|error| {
             RunnerError::asset(format!("invalid {}: {error}", manifest_path.display()))
         })?;
-        if let Some(scene) = manifest.project.and_then(|project| project.main_scene) {
+        if let Some(main_scene) = manifest.project.and_then(|project| project.main_scene) {
+            let scene = mp_platform::assets::resolve_within(&root, Path::new(""), &main_scene)
+                .map_err(|error| RunnerError::validation(format!("project.main_scene: {error}")))?;
             return Ok(root.join(scene));
         }
     }
@@ -1028,6 +1030,33 @@ mod tests {
         assert_eq!(div.code, EXIT_DIVERGENCE);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn manifest_main_scene_stays_within_project() {
+        let root = std::env::temp_dir().join(format!("mp-runner-scene-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("scenes")).unwrap();
+        let args = Args::parse("sim", &[root.display().to_string()]).unwrap();
+        let resolve = |reference: &str| {
+            std::fs::write(
+                root.join("mindpalace.toml"),
+                format!(
+                    "[project]\nmain_scene = {}\n",
+                    toml::Value::String(reference.into())
+                ),
+            )
+            .unwrap();
+            scene_path(&args)
+        };
+        let scene = root.join("scenes/start.json");
+        assert_eq!(resolve("scenes/start.json").unwrap(), scene);
+        for reference in [scene.to_str().unwrap(), "../outside.json"] {
+            let error = resolve(reference).unwrap_err();
+            assert_eq!(error.code, EXIT_VALIDATION);
+            assert!(error.message.contains("project.main_scene"));
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

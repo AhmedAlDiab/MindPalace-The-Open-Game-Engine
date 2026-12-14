@@ -234,7 +234,7 @@ public final class EngineShim {
         } catch (RuntimeException error) {
             // No browser/handler installed, or the intent was blocked: log the
             // failure instead of crashing the UI thread.
-            android.util.Log.w("MindPalace", "openUrl failed: " + url, error);
+            android.util.Log.w("MindPalace", "openUrl failed");
         }
     }
 
@@ -252,24 +252,22 @@ public final class EngineShim {
             emitBadPayload("read", key);
             return;
         }
-        android.util.Log.i("MindPalace", "storage read key=" + key);
         JSONObject result = new JSONObject();
         try {
             byte[] value = storage.read(key);
             result.put("key", key);
             if (value == null) {
                 result.put("missing", true);
-                android.util.Log.i("MindPalace", "storage read key=" + key + " -> missing");
+                android.util.Log.i("MindPalace", "storage read missing");
             } else if (!storageValueFits(key, value.length)) {
                 result.put("error", "io").put("detail", "payload_too_large");
             } else {
                 result.put("hex", toHex(value));
-                android.util.Log.i("MindPalace",
-                        "storage read key=" + key + " -> " + value.length + " bytes");
+                android.util.Log.i("MindPalace", "storage read ok");
             }
         } catch (Exception error) {
             // Never fail silently: distinguish storage I/O from corrupt data.
-            android.util.Log.e("MindPalace", "storage read failed key=" + key, error);
+            android.util.Log.e("MindPalace", "storage read failed");
             emitStorage(StorageCrypto.jsonError(key, error));
             return;
         }
@@ -292,19 +290,17 @@ public final class EngineShim {
         try {
             value = fromHex(hex);
         } catch (IllegalArgumentException error) {
-            android.util.Log.e("MindPalace", "storage write: malformed hex for key=" + key, error);
             emitBadPayload("write", key);
             return;
         }
-        android.util.Log.i("MindPalace", "storage write key=" + key + " hexLen=" + hex.length());
         JSONObject result = new JSONObject();
         try {
             storage.write(key, value);
             result.put("key", key);
             result.put("ok", true);
-            android.util.Log.i("MindPalace", "storage write key=" + key + " -> ok");
+            android.util.Log.i("MindPalace", "storage write ok");
         } catch (Exception error) {
-            android.util.Log.e("MindPalace", "storage write failed key=" + key, error);
+            android.util.Log.e("MindPalace", "storage write failed");
             emitStorage(StorageCrypto.jsonError(key, error));
             return;
         }
@@ -317,24 +313,23 @@ public final class EngineShim {
             emitBadPayload("delete", key);
             return;
         }
-        android.util.Log.i("MindPalace", "storage delete key=" + key);
         try {
             storage.delete(key);
             JSONObject result = new JSONObject();
             result.put("key", key);
             result.put("ok", true);
             result.put("deleted", true);
+            android.util.Log.i("MindPalace", "storage delete ok");
             emitStorage(result.toString());
         } catch (Exception error) {
-            android.util.Log.e("MindPalace", "storage delete failed key=" + key, error);
+            android.util.Log.e("MindPalace", "storage delete failed");
             emitStorage(StorageCrypto.jsonError(key, error));
         }
     }
 
     /** A rejected storage command must never look like a successful write. */
     private void emitBadPayload(String operation, String key) {
-        android.util.Log.e("MindPalace", "storage " + operation + ": bad payload"
-                + (key == null ? "" : " (key=" + key + ")"));
+        android.util.Log.e("MindPalace", "storage " + operation + ": bad payload");
         try {
             JSONObject json = new JSONObject().put("error", "bad_payload");
             if (key != null) {
@@ -347,7 +342,6 @@ public final class EngineShim {
     }
 
     private void storageList() {
-        android.util.Log.i("MindPalace", "storage list");
         try {
             org.json.JSONArray keys = new org.json.JSONArray();
             for (String key : storage.list()) {
@@ -355,9 +349,10 @@ public final class EngineShim {
             }
             JSONObject result = new JSONObject();
             result.put("keys", keys);
+            android.util.Log.i("MindPalace", "storage list ok");
             emitStorage(result.toString());
         } catch (Exception error) {
-            android.util.Log.e("MindPalace", "storage list failed", error);
+            android.util.Log.e("MindPalace", "storage list failed");
             // A distinct reply: an unreadable directory is not a corrupted key.
             emitStorage("{\"error\":\"list_failed\"}");
         }

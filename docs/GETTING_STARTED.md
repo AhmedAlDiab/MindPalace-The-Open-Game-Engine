@@ -43,7 +43,7 @@ cargo test --workspace --locked
 cargo run -p mp_cli -- doctor                                 # toolchain + GPU adapter
 cargo run -p mp_cli -- doctor --json                          # machine-readable
 
-# The nine zero-allocation hot-loop suites (each proves 0 heap allocations):
+# Run the nine release suites that measure Rust heap allocations after warm-up.
 cargo test --release --locked -p mp_render_3d --test zero_allocation
 cargo test --release --locked -p mp_audio --test zero_allocation --test zero_allocation_stream
 cargo test --release --locked -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
@@ -51,14 +51,16 @@ cargo test --release --locked -p mp_runtime --test zero_allocation_ui --test zer
 cargo test --release --locked -p mp_runtime --test zero_allocation_motion
 ```
 
-M11.3 host verification: **637 passed, 0 failed** across the locked workspace
-(15 empty doc-test blocks).
-This includes `context_budget`, `prelude_skill_pack`, `docs_contract`,
-`sdf_visual` and the GPU readback comparing a clear with an authored shape.
-All nine locked release allocation suites passed, including UI Image drawing
-in the measured frame loop, plus camera/hierarchy/time/pool activity. Camera,
-game feel, hierarchy/pooling, allocation and portable rotation also pass 16 CPU
-tests on an x86_64 API 36.1 AVD.
+**M11.5.9** passed **926 debug** and **925 release** workspace tests on each
+of Rust `1.96.0` and `1.100.1`. All 12 release tests across nine suites
+observed zero Rust heap allocations in the measured paths after warm-up.
+These paths include graphics-resource reuse, UI Image drawing, and camera,
+hierarchy, time and pool updates.
+
+**Historical M11.3 results** recorded **637 passed, 0 failed** across the
+locked host workspace. Separately, 16 CPU tests covering camera, game feel,
+hierarchy, pooling, allocation and portable rotation passed on an x86_64
+API 36.1 AVD.
 
 ## Scaffold, simulate, preview
 
