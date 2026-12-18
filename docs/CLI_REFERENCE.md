@@ -40,7 +40,7 @@ segment must be a valid Java identifier and cannot be a Java keyword.
 | `mp doctor [path]` | `--json`, `--verbose`, `--record-engine-path <dir>`, `--api-diff` | Check the Rust toolchain and GPU adapter; `--record-engine-path` records a fallback checkout. `--api-diff` is read-only and skips GPU/toolchain probing: it resolves `[path]` upward to the project root (default `.`), fingerprints the seven skill-pack files including normalized root agent instructions, and compares the project and engine checkout with this binary. Missing project packs exit `2`; drift exits `4`. |
 | `mp bake font <ttf\|otf>` | `--out <prefix>`, `--size <px=48>`, `--px-range <px=4>`, `--charset <ascii\|literal>`, `--json`, `--verbose` | Bake a font to `.msdf.rgba` + `.msdf.json` (+ host-only `.msdf.png`); JSON reports `ok`, `font_path`, `rgba_path`, `width`, `height`, `glyphs` and `missing` glyphs |
 | `mp bake atlas <png\|dir>` | `--out <prefix>`, `--frames <map.json>`, `--padding <px=2>`, `--extrude <px=1>`, `--max-size <px=2048>`, `--pot`, `--no-trim`, `--json`, `--verbose` | Bake one PNG (raw `.rgba` + `.atlas.json`) or pack every PNG under a directory into one trimmed sheet; a directory bake trims transparent borders, extrudes edge texels, packs deterministically and reports `frame_count`, `occupancy`, `trimmed` and `padding` in `--json` |
-| `mp build android [path]` | `--release`, `--apk` (default), `--aab` (implies `--release`), `--allow-debug-signing`, `--features <csv>`, `--json` | Build APK/AAB through the project-local `android/` Gradle shell; release runs the 16 KB gate, and a requested base APK must include an `arm64-v8a` split below the size ceiling. Bundle-only builds have `size_gate.applied: false`. A release with no configured keystore fails with exit `4` and `error_class: "signing"`; `--allow-debug-signing` passes `-PmpAllowDebugSigning=true` to Gradle for local, non-published artifacts |
+| `mp build android [path]` | `--abi arm64-v8a\|x86_64\|all`, `--release`, `--apk` (default), `--aab` (implies `--release`), `--allow-debug-signing`, `--features <csv>`, `--json` | Build APK/AAB through the project-local `android/` Gradle shell; release runs the 16 KB gate. A base release APK must include an `arm64-v8a` split below the size ceiling unless `--abi x86_64` exempts it; a base `--aab` assembles the measured companion APK (`size_gate.applied: true`), while feature builds report `size_gate.applied: false`. A release with no configured keystore fails with exit `4` and `error_class: "signing"`; `--allow-debug-signing` passes `-PmpAllowDebugSigning=true` to Gradle for local, non-published artifacts |
 
 Compiled-game runners reject repeated value flags with exit `1`, including
 duplicate `--ticks`, `--out` or `--shader` arguments.
@@ -79,8 +79,8 @@ use `--force` or delete the fingerprint file to recover.
 `written_invalid: true` with a stderr warning naming the target path.
 `--dry-run` still writes nothing.
 
-`mp build android --abi arm64-v8a|x86_64|all` selects debug ABIs through
-`-PmpAbis`; release and AAB builds require `all`. Manifest, scene and assets
+`mp build android --abi arm64-v8a|x86_64|all` selects APK ABIs for debug and
+release through `-PmpAbis`; `--aab` requires `all`. Manifest, scene and assets
 are validated before Gradle starts. Scene validation checks the configured
 `[project].main_scene` (or its default) and recursively checks `.scene.json` files
 under its parent directory, plus the project `scenes/` directory if distinct.
@@ -93,15 +93,15 @@ for component differences. Bounded JSON retains tick/hash/count scalars and
 sets `truncated` only when entries were omitted. Hash-only divergence includes
 a note. `mp trace` marks missing entities with `absent: true` and trims its oldest
 samples first to preserve the tail. Snap UI diagnostics report non-zero
-`dropped_gesture_count`. Pack v20 documents these host and replay contracts.
+`dropped_gesture_count`. Pack v21 documents these host and replay contracts.
 
-Pack v20 identity is `8ed991603807e071`. Its identity hashes seven path/body
+Pack v21 identity is `64ebdba04971f259`. Its identity hashes seven path/body
 entries in fixed order: the skill routing file, then references `rust-api.md`,
 `scene-and-ui.md`, `audio-and-fx.md`, `play-services.md`, `android-release.md`,
 and the generated root instructions. Bodies normalize CRLF/CR to LF and zero
 the embedded digest header; generated project name and snapshot schema URL
-substitutions are canonicalized for comparison. Legacy v19 recognition requires
-both version `19` and digest `2929876d354a8082`; its version header alone is
+substitutions are canonicalized for comparison. Legacy v20 recognition requires
+both version `20` and digest `8ed991603807e071`; its version header alone is
 insufficient. Use `mp doctor --api-diff --json` to inspect compatibility.
 
 Raw `mp schema digest` is locked at 1,712 bytes (ceiling 2,048 bytes), SHA-256

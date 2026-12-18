@@ -6,6 +6,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M12.1)
+
+- `CameraView::fit_design` in `mp_render_2d` centers a fixed design space with
+  letterbox or pillarbox margins without shader or uniform changes.
+- `mp_render` re-exports `Color` and adds `capture_validation`,
+  `first_gpu_error` and `take_gpu_error` to latch uncaptured wgpu errors.
+- Android Gradle shells add `:app:verifyApk` (with `verifyDebugApk` and
+  `verifyReleaseApk`) to reject corrupt ELF headers, truncated section headers,
+  out-of-bounds `PT_LOAD` segments, exact 1 MiB truncations and missing `.so`
+  entries under `lib/`.
+
+### Fixed (M12.1)
+
+- Capture wgpu uncaptured errors instead of dropping the first validation
+  failure; re-export `Color` from `mp_render`.
+- Allow single-ABI release APKs: `mp build android --release --abi arm64-v8a|x86_64`
+  now succeeds; `--aab` still requires `--abi all`. Publish skill pack v21
+  (`64ebdba04971f259`); legacy v20 recognition requires both version 20 and
+  digest `8ed991603807e071`, rather than its header alone.
+
+### Verification (M12.1)
+
+- On each of Rust `1.96.0` and `1.100.1`, 946 workspace tests passed in the
+  default profile and 945 passed in release. All 12 release tests across nine
+  zero-allocation suites passed with zero observed Rust heap allocations.
+  `cargo fmt --all -- --check` and
+  `cargo clippy --workspace --all-targets --locked -- -D warnings` passed on
+  both toolchains; `Cargo.lock` is unchanged.
+- Locked simulation hashes `ed1947465865795a`, `f55156021c8928ca` and fresh
+  `04f1d8d81584f121` matched; raw `mp schema digest` stayed at 1,712 bytes.
+- Android host gates (SDK/NDK `28.2.13676358`, `cargo-ndk`, device) were
+  environment-deferred in this run; the M11.5.9 artifact rows below remain the
+  last measured APK/AAB sizes.
+
 ### Fixed (M11.5.9)
 
 - Let uncaptured pointer moves and releases reach gameplay unless a modal

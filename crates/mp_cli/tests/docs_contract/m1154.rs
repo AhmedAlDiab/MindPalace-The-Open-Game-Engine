@@ -15,10 +15,10 @@ fn release_metrics_and_host_contracts_stay_current() {
     let readme = read(&public_readme().unwrap());
     let metrics = section_text(&readme, "## Verified benchmarks & metrics");
     for row in [
-        "`cargo test --workspace --locked` (M11.5.9, default profile) | **926 passed, 0 failed** on each of Rust `1.96.0` and `1.100.1` |",
-        "`cargo test --workspace --locked --release` (M11.5.9) | **925 passed, 0 failed** on each of Rust `1.96.0` and `1.100.1` |",
-        "`cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | M11.5.9 passed on Rust `1.96.0` and `1.100.1` |",
-        "zero-allocation suites (M11.5.9, release) | **9/9 ok, 12 tests passed, 0 allocations**",
+        "`cargo test --workspace --locked` (M12.1, default profile) | **946 passed, 0 failed** on each of Rust `1.96.0` and `1.100.1` |",
+        "`cargo test --workspace --locked --release` (M12.1) | **945 passed, 0 failed** on each of Rust `1.96.0` and `1.100.1` |",
+        "`cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | M12.1 passed on Rust `1.96.0` and `1.100.1` |",
+        "zero-allocation suites (M12.1, release) | **9/9 ok, 12 tests passed, 0 allocations**",
         "| Android | M11.5.9 release signing | Both builds reported `release_signing=debug-fallback`. Locally debug-signed artifacts are unsuitable for publishing. |",
         "| Android | M11.5.9 `arm64-v8a` APK alignment | Both APKs passed `zipalign -c -P 16 4` with `4/4` ELF `LOAD` segments at `0x4000`. |",
         "| `m2_arcade` | M11.5.9 `arm64-v8a` APK / AAB / symbols | 4,572,370 B / 9,003,116 B / 4,005,710 B |",
@@ -75,8 +75,8 @@ fn release_metrics_and_host_contracts_stay_current() {
         "< 5,000,000 B (~4.77 MiB)",
         "MIT",
         "Apache",
-        "Skill pack v20",
-        "8ed991603807e071",
+        "Skill pack v21",
+        "64ebdba04971f259",
     ] {
         assert!(readme.contains(token), "README missing {token}");
     }
@@ -95,11 +95,11 @@ fn release_metrics_and_host_contracts_stay_current() {
         (
             "CLI_REFERENCE.md",
             &[
-                "Pack v20 identity is `8ed991603807e071`",
+                "Pack v21 identity is `64ebdba04971f259`",
                 "seven path/body",
                 "fixed order",
-                "Legacy v19 recognition requires",
-                "both version `19` and digest `2929876d354a8082`",
+                "Legacy v20 recognition requires",
+                "both version `20` and digest `8ed991603807e071`",
                 "its version header alone is",
                 "insufficient",
             ][..],

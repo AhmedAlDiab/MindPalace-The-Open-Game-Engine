@@ -68,3 +68,38 @@ fn rotated_world_and_screen_ui_keep_disjoint_uploads_and_scissors() {
     assert_eq!(pixel(92, 96), [0, 0, 0, 255]);
     assert_eq!(pixel(16, 16), [0, 0, 255, 255]);
 }
+
+#[test]
+fn fit_design_scales_design_pixels_into_the_canvas() {
+    let mut h = HeadlessRenderer::new(128, 128).unwrap();
+    let camera = CameraView::fit_design((64, 64), (128, 128));
+    h.render(
+        Color::BLACK,
+        &[QuadInstance::circle([16., 16.], 4., [1., 0., 0., 1.])],
+        (128, 128),
+        camera,
+        None,
+    );
+    let pixels = h.read_rgba().unwrap();
+    let pixel = |x: usize, y: usize| &pixels[(y * 128 + x) * 4..(y * 128 + x) * 4 + 4];
+    assert_eq!(pixel(32, 32), [255, 0, 0, 255]);
+    assert_eq!(pixel(100, 100), [0, 0, 0, 255]);
+}
+
+#[test]
+fn fit_design_keeps_pillarbox_margins_clear() {
+    let mut h = HeadlessRenderer::new(192, 128).unwrap();
+    let camera = CameraView::fit_design((64, 64), (192, 128));
+    h.render(
+        Color::BLACK,
+        &[QuadInstance::circle([32., 32.], 4., [1., 0., 0., 1.])],
+        (192, 128),
+        camera,
+        None,
+    );
+    let pixels = h.read_rgba().unwrap();
+    let pixel = |x: usize, y: usize| &pixels[(y * 192 + x) * 4..(y * 192 + x) * 4 + 4];
+    assert_eq!(pixel(96, 64), [255, 0, 0, 255]);
+    assert_eq!(pixel(8, 64), [0, 0, 0, 255]);
+    assert_eq!(pixel(184, 64), [0, 0, 0, 255]);
+}

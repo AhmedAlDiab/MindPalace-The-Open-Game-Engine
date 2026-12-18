@@ -105,6 +105,9 @@ fn assert_shell_contract(root: &Path) {
     assert!(build.contains("findProperty(\"mpAllowDebugSigning\")"));
     assert!(build.contains("if (mpRelease == true) checkReleaseInputs()"));
     assert!(build.contains("include(*mpAbis.toTypedArray())"));
+    assert!(build.contains("val mpSplits = providers.gradleProperty(\"mpSplits\")"));
+    assert!(build.contains("mpBundleRequested"));
+    assert!(build.contains("AAB builds require mpAbis=all"));
     assert!(cargo.contains("mpAbis.forEach"));
     assert!(build.contains("resValue(\"string\", \"levelplay_app_key\", levelplayAppKey)"));
     assert!(build.contains("unityads-adapter:5.17.0"));
@@ -113,6 +116,11 @@ fn assert_shell_contract(root: &Path) {
         !read(&root.join("android/app/src/features/levelplay/res/values/strings.xml"))
             .contains("${")
     );
+    assert!(build.contains("verifyDebugApk"));
+    assert!(build.contains("verifyReleaseApk"));
+    assert!(build.contains("\"verifyApk\""));
+    assert!(build.contains("e_shoff"));
+    assert!(build.contains("1_048_576"));
 }
 
 #[test]

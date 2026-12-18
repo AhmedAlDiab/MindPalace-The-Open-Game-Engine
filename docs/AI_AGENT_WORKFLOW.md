@@ -178,7 +178,7 @@ the checkout), an empty
 Rust Android scaffolds call `PlayerHost::new_with_plugin(&android_app,
 Arc::new(MyGame))`: registration precedes scene loading and `audio_bank()`
 installs once. Data-only games use `PlayerHost::new`.
-Pack v20 (`8ed991603807e071`) documents the consumable storage reply ring, LongPress payload and
+Pack v21 (`64ebdba04971f259`) documents the consumable storage reply ring, LongPress payload and
 modal-first Back routing. Systems read `app.back_pressed()` during the next
 fixed tick only when UI did not consume Back. Queue haptics
 with `request_haptic`, and persistence with `request_storage(StorageRequest)`;
