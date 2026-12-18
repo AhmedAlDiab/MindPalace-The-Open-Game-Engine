@@ -2,7 +2,8 @@
 
 `sim` resolves seed/date from CLI flags, replay metadata, the owning project's
 `[sim].default_seed`/`default_date`, then 42/2026-01-01. Legacy replay files
-remain valid. `snap` resolves seed from CLI, manifest, then 42.
+remain valid. `snap` resolves seed/date from CLI flags, manifest
+(`[sim].default_seed`/`default_date`), then 42/2026-01-01.
 The nearest project boundary owns the setting;
 a nearer Cargo-only project stops inheritance. Preview reads `[window].width`
 and `height` as logical window units independently of canvas, snapshot size and
@@ -24,14 +25,14 @@ segment must be a valid Java identifier and cannot be a Java keyword.
 | `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade\|rust`, `--json`, `--verbose` | Scaffold a project: scene JSON, JSON schema, `AGENTS.md`, `mindpalace.toml`, `mp_host.json` and a buildable `android/` Gradle shell (wrapper included); `--json` prints `{ok, path, project, template, android, files_written}` |
 | `mp validate [path]` | `--json`, `--verbose` | Validate a project manifest + main scene (strict `deny_unknown_fields`) and referenced assets; `path` may be a project dir or a scene file; media references that are absolute, climb out of the project root or resolve through an escaping symlink are reported as `ASSET_OUTSIDE_PROJECT` and never read; `--verbose` lifts the 32 KB stdout cap |
 | `mp test [path]` | `--clippy`, `--filter <EXPR>`, `--release`, `--json`, `--verbose` | Run the owning Cargo scope's tests (root/core/host for a Rust scaffold, only the game package inside the engine checkout) with a compact structured summary: libtest counts, ≤2 compiler/Clippy diagnostics by default (all with `--verbose`), exit `1` for compiler/lint/test failures and `4` for toolchain failures; `--filter` is a literal libtest substring (leading dashes are passed literally); an existing workspace lockfile is honored with `--locked`, a fresh scaffold generates its first lock |
-| `mp check [path]` | `--ticks <N=600>`, `--seed <N>`, `--input <replay.json>`, `--expect <hash>`, `--expect-state <file>`, `--skip-snap`, `--json`, `--verbose` | One composite gate: Rust stages `fmt → clippy → test` (skipped for data-only projects), then the existing `validate`, `sim` (compiled games dispatch to their host binary; `--expect-state` uses JSON equality) and `snap` stages in order, preserving the first failing stage's exit code; reports `ui_problems: null` when snap is skipped or the scene has no UI |
+| `mp check [path]` | `--ticks <N=600>`, `--seed <N>`, `--date <YYYY-MM-DD>`, `--input <replay.json>`, `--expect <hash>`, `--expect-state <file>`, `--skip-snap`, `--json`, `--verbose` | One composite gate: Rust stages `fmt → clippy → test` (skipped for data-only projects), then the existing `validate`, `sim` (compiled games dispatch to their host binary; `--expect-state` uses JSON equality) and `snap` stages in order, preserving the first failing stage's exit code; reports `ui_problems: null` when snap is skipped or the scene has no UI |
 | `mp map [path]` | `--json`, `--verbose` | Project index limited to the scene, referenced assets and owning Cargo packages: normalized scene path, canvas, features, sorted effective-id entities with component names, flattened UI kinds, normalized asset atlas/font/frame references, and Cargo-scoped `src/` package/file/symbol summaries with exact omission counts. Default output stays under 2 KB; `--verbose` lists every entry |
 | `mp scene set <path> <target> <value>` | `--dry-run`, `--json`, `--verbose` | Surgically set one target to a complete JSON value: exact entity name, effective numeric id or `#id` (then dotted fields such as `player.Transform.x`), `@scene[.field...]` (`"@scene background"` aliases `canvas.background`), bare scene fields such as `canvas.width`, or a JSON pointer. The edited scene is revalidated (schema + assets) even with `--dry-run`; writes are atomic (exclusive staging file, flush/sync, stale-write check, rename) and bytes are preserved on failure, dry-run and no-op |
 | `mp scene patch <path> <patch>` | `--dry-run`, `--json`, `--verbose` | Apply an RFC 6902 patch (`add`/`remove`/`replace`/`test` only) with strict pointers and exact numeric equality (large ids are never rounded through `f64`); operations apply in order to a clone, so a failed patch rolls back whole. Validation and atomic-save rules match `mp scene set` |
 | `mp sim [path]` | `--ticks <N=600>`, `--seed <N=42>`, `--input <replay.json>`, `--dump-state <file>`, `--expect <hash>`, `--expect-state <file>`, `--date <YYYY-MM-DD>`, `--timings`, `--json`, `--verbose` | Run the deterministic 60 Hz simulation; `--expect` exits `3` on hash divergence; `--expect-state` diffs the canonical dump against a previous `--dump-state` file and exits `3` with the first differing path; `--date` pins the observed UTC date (default `2026-01-01`, while Android and the desktop preview use live UTC); `--timings` adds wall-clock `elapsed_ms` (breaks byte-identical output between runs, so it is off by default); `--verbose` lifts the 32 KB stdout cap |
 | `mp bisect [path]` | `--ticks <N=600>`, `--seed`, `--input`, `--baseline-seed`, `--baseline-input`, `--expect-state <file>`, `--date`, `--json`, `--verbose` | Compare replay prefixes against a good run using the same date; binary-search the first divergence and report its first entity/component/field difference. Baseline seed defaults to the run seed, and baseline input defaults to the run input. `--expect-state` checks the final canonical state without replacing an earlier prefix result; exits `3` on divergence. Default JSON is under 1 KB |
 | `mp trace [path]` | `--entity <ID\|#ID\|NAME>` (required), `--ticks <N=600\|START..END>`, `--seed`, `--input`, `--date`, `--json`, `--verbose` | Print one entity's components and state hash across inclusive ticks; entity ids and unique names are accepted. Default JSON is under 2 KB; verbose output is capped at 32 KB |
-| `mp snap` | `--scene <file|dir>` (required), `--tick <N=0>`, `--seed <N>` (manifest, then 42), `--out <png=snap.png>`, `--width`, `--height`, `--verbose`, `--json` | Render one frame offscreen to PNG at the scene canvas size (or explicit size); `--scene <file>` walks up to the project `Cargo.toml`, so a scene file under a compiled game is dispatched to the game binary (174 entities for `examples/m2_arcade/scenes/game.scene.json` at tick 600); `--scene <dir>` resolves the project scene first (`main_scene`, then `scene.json`) and does the same; `--verbose` keeps the full per-widget `ui` diagnostics instead of the summary and lifts the 32 KB stdout cap. A scene with no manifest of its own inside the engine checkout, or a data-only project, renders locally instead of dispatching |
+| `mp snap` | `--scene <file|dir>` (required), `--tick <N=0>`, `--seed <N>` (manifest, then 42), `--date <YYYY-MM-DD>` (manifest, then `2026-01-01`), `--out <png=snap.png>`, `--width`, `--height`, `--verbose`, `--json` | Render one frame offscreen to PNG at the scene canvas size (or explicit size); `--scene <file>` walks up to the project `Cargo.toml`, so a scene file under a compiled game is dispatched to the game binary (174 entities for `examples/m2_arcade/scenes/game.scene.json` at tick 600); `--scene <dir>` resolves the project scene first (`main_scene`, then `scene.json`) and does the same; `--verbose` keeps the full per-widget `ui` diagnostics instead of the summary and lifts the 32 KB stdout cap. A scene with no manifest of its own inside the engine checkout, or a data-only project, renders locally instead of dispatching |
 | `mp diff <a> <b>` | `--limit <N=16>`, `--json`, `--verbose` | Compare two snapshot JSON files field by field; exits `3` when they differ, and the `--json` envelope then reports `"ok": false` (`ok` is `total == 0`) |
 | `mp schema digest` | `--json`, `--verbose` | Print a compact, name-sorted component/field digest (sizes and type tokens) of the scene schema; `--verbose` lifts the 32 KB stdout cap |
 | `mp preview [path]` | `--overlays <safe-area,collisions,fps,ui>`, `--phone-frame`, `--shader <file.wgsl>` | Interactive `winit` desktop preview at fixed 60 Hz with live scene/shader hot reload; `F1`–`F4` toggle overlays, `Space` pauses, `Period` steps one tick |
@@ -213,7 +214,9 @@ estimated) before it caps scalars, so a kept array is never half-written; it
 then adds
 `"payload_truncated": true`, `"omitted_bytes"` and a `hint`; an oversized
 scalar string is shortened until it fits. Re-run with `--verbose` for the whole
-payload. `mp snap` writes `--out` even when the frame is blank, then exits `1`.
+payload. `mp snap` compares rendered pixels against `clear_color` (±1 sRGB unit)
+so uniform non-clear frames pass (`exit 0`), while clear-only frames still write
+`--out` as evidence and exit `1`.
 `mp diff` reports the first `--limit` divergent fields (`"truncated": true` when
 capped) rather than both whole files, and `mp schema digest` renders a few
 hundred bytes of component/field names instead of the full JSON schema.
@@ -329,8 +332,9 @@ play_games_app_id = "123456789012"      # required by play-games (6-20 digits)
 width = 1080
 height = 2400
 
-[sim]                       # default seed for sim and snap
+[sim]                       # default seed and UTC date for sim and snap
 default_seed = 42
+default_date = "2026-01-01"
 ```
 
 `min_sdk` below `27`, `target_sdk` below `min_sdk`, or `version_code == 0` are

@@ -1023,7 +1023,9 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
                             true,
                         ) {
                             Ok(textures) => {
-                                graphics.renderer2d.truncate_textures(textures.len() + 1);
+                                graphics
+                                    .renderer2d
+                                    .retain_texture_slots(|slot| textures.contains_key(&slot));
                                 graphics.textures = textures;
                             }
                             Err(error) => eprintln!("[hot-reload] texture upload failed: {error}"),
@@ -1060,7 +1062,9 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
                 (Some(gpu), Some(graphics)) => {
                     match upload_preview_textures(&state.app, &mut graphics.renderer2d, gpu, true) {
                         Ok(textures) => {
-                            graphics.renderer2d.truncate_textures(textures.len() + 1);
+                            graphics
+                                .renderer2d
+                                .retain_texture_slots(|slot| textures.contains_key(&slot));
                             graphics.textures = textures;
                             state.window.request_redraw();
                             println!("[hot-reload] re-uploaded textures after {}", path.display());

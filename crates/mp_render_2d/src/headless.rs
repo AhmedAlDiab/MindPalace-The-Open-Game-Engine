@@ -113,6 +113,12 @@ impl HeadlessRenderer {
         self.renderer.register_texture(&self.gpu.device, view)
     }
 
+    /// Register or replace a texture view at a specific slot (`slot > 0`).
+    pub fn register_texture_at(&mut self, slot: u32, view: &wgpu::TextureView) {
+        self.renderer
+            .register_texture_at(&self.gpu.device, slot, view);
+    }
+
     /// Clear the target once, let `record` add passes into the same encoder
     /// (e.g. a 3D depth pass with `LoadOp::Load` colour, then the 2D
     /// `LoadOp::Load` HUD), then submit.

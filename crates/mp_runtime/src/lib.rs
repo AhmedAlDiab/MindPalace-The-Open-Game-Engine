@@ -351,6 +351,7 @@ pub struct GameApp {
     time_control: TimeControl,
     unscaled_systems: Vec<FixedSystem>,
     names: BTreeMap<StableId, Option<String>>,
+    scene_owned: BTreeSet<StableId>,
     input: BTreeMap<u64, Vec<InputEvent>>,
     fixed_systems: BTreeMap<FixedStage, Vec<FixedSystem>>,
     pending_touches: Vec<TouchEvent>,
@@ -363,6 +364,7 @@ pub struct GameApp {
     surface_size: Option<[u32; 2]>,
     atlases: BTreeMap<String, AtlasAsset>,
     fonts: BTreeMap<String, FontAsset>,
+    texture_slots: runtime_assets::TextureSlotAllocator,
     asset_source: Option<Arc<dyn AssetSource>>,
     audio: Option<AudioHandle>,
     music: Option<music::MusicStage>,
@@ -462,6 +464,7 @@ impl GameApp {
             seed,
             tick: 0,
             names: BTreeMap::new(),
+            scene_owned: BTreeSet::new(),
             input: BTreeMap::new(),
             fixed_systems: BTreeMap::new(),
             pending_touches: Vec::with_capacity(64),
@@ -474,6 +477,7 @@ impl GameApp {
             surface_size: None,
             atlases: BTreeMap::new(),
             fonts: BTreeMap::new(),
+            texture_slots: runtime_assets::TextureSlotAllocator::new(),
             asset_source: source,
             audio: None,
             music: None,
@@ -538,6 +542,7 @@ impl GameApp {
     pub fn spawn_with_id(&mut self, id: StableId) -> Option<Entity> {
         let entity = self.world.spawn_with_id(id)?;
         self.names.insert(id, None);
+        self.scene_owned.remove(&id);
         Some(entity)
     }
 
@@ -545,6 +550,7 @@ impl GameApp {
     pub fn despawn(&mut self, id: StableId) -> bool {
         self.cancel_entity_motion(id);
         self.names.remove(&id);
+        self.scene_owned.remove(&id);
         self.world.despawn(id)
     }
 
@@ -819,8 +825,8 @@ impl GameApp {
         self.gestures.config()
     }
 
-    pub fn set_gesture_config(&mut self, config: GestureConfig) {
-        self.gestures.set_config(config);
+    pub fn set_gesture_config(&mut self, config: GestureConfig) -> bool {
+        self.gestures.set_config(config)
     }
 
     /// Discard input buffered only while hitstop freezes the world.
@@ -1026,6 +1032,7 @@ impl GameApp {
             return Err(BuildError::DuplicateId(id.raw()));
         };
         self.names.insert(id, def.name.clone());
+        self.scene_owned.insert(id);
         self.sync_scene_components(entity, def);
         Ok(())
     }
@@ -1083,12 +1090,15 @@ impl GameApp {
         let mut new_entities = BTreeMap::new();
         for (def, raw_id) in scene.root_entities.iter().zip(assigned.iter().copied()) {
             let id = StableId(raw_id);
-            if new_entities.insert(id, def).is_some() {
+            if new_entities.insert(id, def).is_some()
+                || (self.world.entity(id).is_some() && !self.scene_owned.contains(&id))
+            {
                 return Err(BuildError::DuplicateId(raw_id));
             }
         }
 
         // Prepare fallible metadata before changing the live world.
+        let mut next_slots = self.texture_slots;
         let assets = if let Some(source) = self.asset_source.as_ref() {
             let base = self.scene_path.parent().unwrap_or(Path::new("."));
             Some(load_asset_metadata(
@@ -1097,16 +1107,20 @@ impl GameApp {
                 base,
                 source.as_ref(),
                 (&self.atlases, &self.fonts),
+                &mut next_slots,
             )?)
         } else {
             None
         };
 
-        let old_ids: BTreeSet<StableId> = self.world.ids().collect();
-        for id in old_ids.iter().copied() {
-            if !new_entities.contains_key(&id) {
-                self.despawn(id);
-            }
+        let removed: Vec<StableId> = self
+            .scene_owned
+            .iter()
+            .copied()
+            .filter(|id| !new_entities.contains_key(id))
+            .collect();
+        for id in removed {
+            self.despawn(id);
         }
         // Reset to canvas-centered before syncing entities so any `Camera2D`
         // component in the reloaded scene overrides it, while removing
@@ -1130,6 +1144,7 @@ impl GameApp {
         if let Some((atlases, fonts)) = assets {
             self.atlases = atlases;
             self.fonts = fonts;
+            self.texture_slots = next_slots;
         }
         Ok(())
     }
@@ -1150,15 +1165,18 @@ impl GameApp {
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
+        let mut next_slots = self.texture_slots;
         let (atlases, fonts) = load_asset_metadata(
             &self.scene,
             &self.asset_root,
             &base,
             source.as_ref(),
             (&self.atlases, &self.fonts),
+            &mut next_slots,
         )?;
         self.atlases = atlases;
         self.fonts = fonts;
+        self.texture_slots = next_slots;
         Ok(())
     }
 
@@ -1520,6 +1538,7 @@ fn load_asset_metadata(
     base: &Path,
     source: &dyn AssetSource,
     previous: (&BTreeMap<String, AtlasAsset>, &BTreeMap<String, FontAsset>),
+    slots: &mut runtime_assets::TextureSlotAllocator,
 ) -> Result<AssetMaps, BuildError> {
     let (previous_atlases, previous_fonts) = previous;
     let mut atlas_refs = BTreeSet::new();
@@ -1542,34 +1561,14 @@ fn load_asset_metadata(
 
     // Slots already uploaded to the GPU must keep their ids: the desktop hot
     // reload replaces textures *by slot*, and an id shift would paint an atlas
-    // with another asset's pixels. Reserve every surviving id before handing
-    // fresh ones out, so an alphabetically earlier addition still lands after
-    // the existing slots.
-    let mut used = BTreeSet::new();
-    for reference in &atlas_refs {
-        if let Some(asset) = previous_atlases.get(reference) {
-            used.insert(asset.texture_slot_id);
-        }
-    }
-    for reference in &font_refs {
-        if let Some(asset) = previous_fonts.get(reference) {
-            used.insert(asset.texture_slot_id);
-        }
-    }
-    let mut allocate_slot = || {
-        let mut slot = 1u32;
-        while used.contains(&slot) {
-            slot += 1;
-        }
-        used.insert(slot);
-        slot
-    };
-
+    // with another asset's pixels. Newly referenced assets receive strictly
+    // monotonic ids so retired slots are never silently reused.
     let mut atlases = BTreeMap::new();
     for reference in atlas_refs {
-        let texture_slot_id = previous_atlases
-            .get(&reference)
-            .map_or_else(&mut allocate_slot, |asset| asset.texture_slot_id);
+        let texture_slot_id = match previous_atlases.get(&reference) {
+            Some(asset) => asset.texture_slot_id,
+            None => slots.allocate()?,
+        };
         let meta_path = resolve_reference(root, base, &reference)?;
         let meta: AtlasMeta = read_json(source, &meta_path)?;
         let image_path = resolve_reference(
@@ -1590,9 +1589,10 @@ fn load_asset_metadata(
     }
     let mut fonts = BTreeMap::new();
     for reference in font_refs {
-        let texture_slot_id = previous_fonts
-            .get(&reference)
-            .map_or_else(&mut allocate_slot, |asset| asset.texture_slot_id);
+        let texture_slot_id = match previous_fonts.get(&reference) {
+            Some(asset) => asset.texture_slot_id,
+            None => slots.allocate()?,
+        };
         let meta_path = resolve_reference(root, base, &reference)?;
         let meta: MsdfFontMeta = read_json(source, &meta_path)?;
         let image_path = resolve_reference(

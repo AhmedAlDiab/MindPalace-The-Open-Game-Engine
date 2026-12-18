@@ -88,6 +88,10 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
     }
 
     let snap_seed = sim.value["seed"].as_u64().or(options.seed);
+    let snap_date = sim.value["utc_date"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| options.date.clone());
 
     let mut ui_problems = None;
     if options.skip_snap {
@@ -109,6 +113,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             "--seed",
             snap_seed.map(|seed| seed.to_string()),
         );
+        push_option(&mut snap_args, "--date", snap_date);
         let snap = run_cli_stage("snap", &snap_args);
         let _ = std::fs::remove_file(&output_path);
         let snap = snap?;

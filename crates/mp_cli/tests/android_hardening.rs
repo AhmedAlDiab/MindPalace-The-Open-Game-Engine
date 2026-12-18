@@ -157,3 +157,54 @@ fn example_android_shells_track_storage_and_event_contracts() {
     assert!(!shim.contains("AdBridge adBridge"));
     assert!(!shim.contains("BillingBridge billingBridge"));
 }
+
+#[test]
+fn feature_manifests_declare_required_network_permissions_and_stay_in_sync() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for feature in ["admob", "levelplay", "playgames"] {
+        let manifest = template(&format!("app/src/features/{feature}/AndroidManifest.xml"));
+        assert!(
+            manifest.contains("android.permission.INTERNET"),
+            "{feature} manifest must declare INTERNET"
+        );
+    }
+    for feature in ["levelplay", "playgames"] {
+        let manifest = template(&format!("app/src/features/{feature}/AndroidManifest.xml"));
+        assert!(
+            manifest.contains("android.permission.ACCESS_NETWORK_STATE"),
+            "{feature} manifest must declare ACCESS_NETWORK_STATE"
+        );
+    }
+    assert!(
+        template("app/src/features/playgames/AndroidManifest.xml")
+            .contains("com.google.android.gms.games.APP_ID")
+    );
+
+    for feature in ["admob", "billing", "levelplay", "playgames"] {
+        let relative = format!("app/src/features/{feature}/AndroidManifest.xml");
+        let expected = template(&relative);
+        let shipped = std::fs::read_to_string(
+            root.join("../../examples/m2_arcade/android")
+                .join(&relative),
+        )
+        .unwrap();
+        assert_eq!(shipped, expected, "m2 feature manifest drift: {feature}");
+    }
+
+    for base in [
+        "templates/android/app/src/main/AndroidManifest.xml",
+        "../../examples/m0_surface/android/app/src/main/AndroidManifest.xml",
+        "../../examples/m2_arcade/android/app/src/main/AndroidManifest.xml",
+        "../../examples/m4_hybrid_3d/android/app/src/main/AndroidManifest.xml",
+    ] {
+        let manifest = std::fs::read_to_string(root.join(base)).unwrap();
+        assert!(
+            !manifest.contains("android.permission.INTERNET"),
+            "base manifest must not declare INTERNET: {base}"
+        );
+        assert!(
+            !manifest.contains("android.permission.ACCESS_NETWORK_STATE"),
+            "base manifest must not declare ACCESS_NETWORK_STATE: {base}"
+        );
+    }
+}
