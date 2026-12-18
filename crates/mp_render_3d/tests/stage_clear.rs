@@ -1,5 +1,5 @@
 //! Exercise the actual list recorder and 3D attachment load operation.
-use mp_core::Color;
+use mp_render::Color;
 use mp_render::{FrameContext, record_pipeline_list};
 use mp_render_2d::{CameraView, HeadlessRenderer, QuadInstance, RenderPipeline2D};
 use mp_render_3d::Renderer3D;
@@ -71,6 +71,24 @@ fn standalone_3d_explicit_load_remains_authoritative() {
         )
     });
     assert_eq!(&h.read_rgba().unwrap()[..4], &[255; 4]);
+}
+
+#[test]
+fn valid_3d_frame_leaves_no_gpu_error() {
+    let _ = mp_render::take_gpu_error();
+    let mut h = HeadlessRenderer::new(64, 64).unwrap();
+    let mut r = Renderer3D::new(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
+        r.draw_frame(
+            gpu,
+            encoder,
+            view,
+            64,
+            64,
+            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+        )
+    });
+    assert!(mp_render::take_gpu_error().is_none());
 }
 
 #[test]

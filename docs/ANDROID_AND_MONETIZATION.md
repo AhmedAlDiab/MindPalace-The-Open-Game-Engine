@@ -73,11 +73,13 @@ use it with debug APKs, because release minification removes that trace.
 
 `mp build android --release` on a **base** project fails with exit `4` when the
 `arm64-v8a` APK is missing or fails the strict
-`< 5,000,000 B (~4.77 MiB)` ceiling. The CLI clears previous outputs for the requested
-variant before invoking Gradle. A base `--aab` build also assembles a companion
-APK with `-PmpSplits=true` for measurement. The bundle uses `-PmpSplits=false`.
-Only the ARM64 APK is subject to the byte ceiling. The verification script checks
-for ARM64 libraries inside the archive even when the APK has been renamed.
+`< 5,000,000 B (~4.77 MiB)` ceiling. An `x86_64`-only base release APK
+(`--abi x86_64`) is exempt and reports `size_gate.applied: false`. The CLI
+clears previous outputs for the requested variant before invoking Gradle. A
+base `--aab` build also assembles a companion APK with `-PmpSplits=true` for
+measurement. The bundle uses `-PmpSplits=false`. Only the ARM64 APK is subject
+to the byte ceiling. The verification script checks for ARM64 libraries inside
+the archive even when the APK has been renamed.
 
 The gate applies to the **base engine APK only**: a build with the default
 (minimal) asset set and every optional SDK off (`[features]` all `false`, so
@@ -116,9 +118,9 @@ can be pasted into a bug report as-is.
 
 ## Feature-gated SDK matrix
 
-Builds validate the manifest, scene and assets before Gradle. Debug builds can
-select `--abi arm64-v8a|x86_64|all`; release/AAB require `all`. Shells preserve
-the `assets/` prefix when syncing files into APK assets.
+Builds validate the manifest, scene and assets before Gradle. `--abi
+arm64-v8a|x86_64|all` selects APK ABIs for debug and release; `--aab` requires
+`all`. Shells preserve the `assets/` prefix when syncing files into APK assets.
 
 LevelPlay adapters are opt-in through `[ads.levelplay] adapters = ["unityads"]`.
 The closed allowlist currently pins `unityads-adapter:5.17.0` with

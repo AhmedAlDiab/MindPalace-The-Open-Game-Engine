@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "docs_contract/m1154.rs"]
 mod m1154;
+#[path = "docs_contract/m121.rs"]
+mod m121;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")

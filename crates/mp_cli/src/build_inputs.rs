@@ -2,7 +2,7 @@
 use crate::{CliError, manifest::Manifest};
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, Default, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Abi {
     Arm64V8a,
     #[value(name = "x86_64")]
@@ -19,9 +19,9 @@ impl Abi {
             Self::All => "all",
         }
     }
-    pub fn validate(self, release: bool) -> Result<(), CliError> {
-        if release && !matches!(self, Self::All) {
-            return Err(CliError::validation("release/AAB builds require --abi all"));
+    pub fn validate(self, aab: bool) -> Result<(), CliError> {
+        if aab && !matches!(self, Self::All) {
+            return Err(CliError::validation("AAB builds require --abi all"));
         }
         Ok(())
     }
@@ -171,5 +171,14 @@ mod tests {
             std::fs::write(path, valid).unwrap();
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn aab_requires_all_but_release_apks_accept_single_abi() {
+        assert!(Abi::Arm64V8a.validate(true).is_err());
+        assert!(Abi::X86_64.validate(true).is_err());
+        assert!(Abi::All.validate(true).is_ok());
+        assert!(Abi::Arm64V8a.validate(false).is_ok());
+        assert!(Abi::X86_64.validate(false).is_ok());
     }
 }

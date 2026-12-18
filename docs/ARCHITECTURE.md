@@ -97,6 +97,28 @@ textures and pipelines without restarting the game simulation.
 buffers or compute, `Features::empty()` under `downlevel_webgl2_defaults()`,
 `Depth24Plus` depth format. 2D-only games never link `mp_render_3d` (adds `0 KB`).
 
+## 3D status (M12.1)
+
+`mp_render_3d` stays opt-in: a 2D-only game adds `0 KB` for it and never links
+the crate. It is GLES3-safe by construction (vertex/index/uniform buffers only,
+`Depth24Plus`, `Features::empty()` under WebGL2 downlevel defaults) and today
+draws procedural lit meshes only; declarative 3D scenes and glTF/OBJ baking
+remain on the roadmap.
+
+The hybrid pattern is authoritative: one `wgpu::CommandEncoder`, leading stage
+clears, a depth-tested 3D pass, then a 2D `LoadOp::Load` HUD overlay.
+`mp_render::capture_validation` plus `first_gpu_error`/`take_gpu_error` latch
+uncaptured and validation errors so headless tests and hosts can assert them.
+`CameraView::fit_design` keeps a fixed design space centered with letterbox or
+pillarbox margins without shader or uniform changes.
+
+Android release builds run `:app:verifyApk`, which rejects corrupt ELF
+headers, truncated section headers, out-of-bounds `PT_LOAD` segments, exact
+1 MiB truncations and missing `.so` entries under `lib/`. Release APKs may
+target a single-ABI selection (`--abi arm64-v8a|x86_64`); `--aab` still
+requires `--abi all`, and the base `arm64-v8a` APK ceiling remains
+`< 5,000,000 B (~4.77 MiB)`.
+
 ## Visual polish, styled UI and audio ergonomics (M7)
 
 - **SDF extensions** (`mp_render_2d`): the 160-byte `QuadInstance` gained

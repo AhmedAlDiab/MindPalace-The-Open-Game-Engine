@@ -32,7 +32,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mp_core::Color;
+pub use mp_core::Color;
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 
 /// Why the renderer could not be initialised.
@@ -148,6 +148,11 @@ impl GpuContext {
                 log::error!("GPU device lost ({reason:?}): {message}");
             }
         });
+        let uncaptured: Arc<dyn wgpu::UncapturedErrorHandler> =
+            Arc::new(move |error: wgpu::Error| {
+                crate::gpu_error::store_gpu_error(format!("uncaptured wgpu error: {error}"));
+            });
+        device.on_uncaptured_error(uncaptured);
 
         let info = adapter.get_info();
         log::info!(
@@ -760,6 +765,9 @@ mod tests {
         assert!(cache.formats().is_empty());
     }
 }
+
+mod gpu_error;
+pub use gpu_error::{capture_validation, first_gpu_error, take_gpu_error};
 
 mod texture;
 pub use texture::{create_texture, create_texture_checked};

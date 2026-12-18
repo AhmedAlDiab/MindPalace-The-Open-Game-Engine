@@ -102,6 +102,10 @@ fn needs_apk(requested: bool, bundle: bool, base: bool) -> bool {
     requested || !bundle || base
 }
 
+fn requires_arm64_gate(is_base: bool, aab: bool, abi: crate::build_inputs::Abi) -> bool {
+    is_base && (aab || abi != crate::build_inputs::Abi::X86_64)
+}
+
 pub fn cmd_build_android(
     path: &Path,
     options: AndroidBuildOptions,
@@ -116,7 +120,7 @@ pub fn cmd_build_android(
     let json_output = options.json;
 
     let (root, manifest) = Manifest::find(path)?;
-    options.abi.validate(release)?;
+    options.abi.validate(aab)?;
     crate::build_inputs::validate(&root, &manifest)?;
     let feature_list: Vec<String> = match features {
         Some(list) => Manifest::validate_feature_list(list)?,
@@ -296,18 +300,13 @@ pub fn cmd_build_android(
     };
     // APKs are built with ABI splits enabled (one APK per ABI). AGP forbids
     // split APKs when building an app bundle, so bundleRelease runs in its own
-    // Gradle invocation with -PmpSplits=false.
+    // Gradle invocation with -PmpSplits=false. The APK invocation selects the
+    // variant and runs :app:verifyApk so packaged ELF files are freshly gated.
     if apk {
         let mut apk_args = args.clone();
         apk_args.push("-PmpSplits=true".to_owned());
-        apk_args.push(
-            if release {
-                "assembleRelease"
-            } else {
-                "assembleDebug"
-            }
-            .to_owned(),
-        );
+        apk_args.push(format!("-PmpVerifyVariant={build_type}"));
+        apk_args.push(":app:verifyApk".to_owned());
         invoke_gradle(&apk_args)?;
     }
     if aab {
@@ -324,8 +323,9 @@ pub fn cmd_build_android(
     )?;
     artifacts.sort_by(|a, b| a.path.cmp(&b.path));
 
+    let requires_arm64 = requires_arm64_gate(is_base, aab, options.abi);
     let (size_gate, size_failure) = if release {
-        size_gate_report(&artifacts, is_base)
+        size_gate_report(&artifacts, requires_arm64)
     } else {
         (json!({ "applied": false, "passed": true }), None)
     };
@@ -439,7 +439,7 @@ pub fn cmd_build_android(
             "size_gate_thresholds": {
                 "decimal_bytes": SIZE_CEILING_BYTES,
                 "mib_bytes": SIZE_CEILING_MIB,
-                "note": "enforced only on base (default = []) release arm64-v8a APK",
+                "note": "enforced only on base (default = []) release arm64-v8a APK (or AAB); x86_64-only APK is exempt",
             },
         }));
     } else {
@@ -472,7 +472,7 @@ pub fn cmd_build_android(
                     SIZE_CEILING_BYTES
                 );
             } else {
-                println!("size gate not applied (no base release APK requested)");
+                println!("size gate not applied (feature build or non-arm64 ABI)");
             }
         }
         println!(
@@ -1284,5 +1284,33 @@ mod tests {
             size_gate_report(&artifacts, false),
             (json!({"applied": false, "passed": true}), None)
         );
+    }
+
+    #[test]
+    fn base_x86_only_release_apk_is_exempt_from_the_arm64_gate() {
+        let x86 = Artifact {
+            path: "app-x86_64-release.apk".into(),
+            bytes: 4_500_000,
+            abi: Some("x86_64".to_owned()),
+            kind: "apk",
+        };
+        let (report, failure) = size_gate_report(std::slice::from_ref(&x86), false);
+        assert_eq!(failure, None);
+        assert_eq!(report, json!({ "applied": false, "passed": true }));
+        let (report, failure) = size_gate_report(&[x86], true);
+        assert_eq!(failure, Some(SizeGateFailure::MissingArm64));
+        assert_eq!(report["applied"], true);
+        assert_eq!(report["passed"], false);
+    }
+
+    #[test]
+    fn requires_arm64_gate_covers_every_reachable_selection() {
+        use crate::build_inputs::Abi;
+        assert!(requires_arm64_gate(true, false, Abi::All));
+        assert!(requires_arm64_gate(true, false, Abi::Arm64V8a));
+        assert!(!requires_arm64_gate(true, false, Abi::X86_64));
+        assert!(requires_arm64_gate(true, true, Abi::All));
+        assert!(!requires_arm64_gate(false, true, Abi::All));
+        assert!(!requires_arm64_gate(false, false, Abi::All));
     }
 }

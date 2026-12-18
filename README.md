@@ -24,16 +24,16 @@ Android-first deterministic 2D/3D Rust game engine & AI-native headless CLI.
 3. **Hard-enforced packaging limits** — base `arm64-v8a` APK strictly `< 5,000,000 B` and 16 KB ELF page-size alignment (`4/4` `LOAD` segments at `0x4000`, `zipalign -c -P 16 4` clean), enforced by `mp build android --release` and re-checkable on any artifact with `scripts/verify-16kb.ps1`; `scripts/verify-release-artifacts.ps1` audits badging, signing and debug symbols.
 4. **Zero-overhead compile-out monetization** — `mindpalace.toml` switches for AdMob `25.5.0`, Unity LevelPlay `9.6.0`, Play Billing `9.1.0`, Play Games v2 `22.1.0`; the base APK contains no SDK classes (verified by DEX bytecode + manifest scans).
 5. **Measured hot loops** — 12 tests across 9 automated `#[global_allocator]` integration suites observed zero Rust heap allocations in warmed paths including simulation, motion, collision, quad batching, graphics resource reuse, touch ingestion, audio mixing and OGG stream pulls, 3D uniform math, HUD layout and the `m2_arcade` tick.
-6. **Opt-in modular GLES3 3D** — `mp_render_3d` adds `0 KB` to 2D-only games and composites cleanly with `mp_render_2d` in a single `wgpu::CommandEncoder` (one clear, depth-tested 3D pass, `LoadOp::Load` 2D HUD overlay).
+6. **Opt-in modular GLES3 3D** — `mp_render_3d` adds `0 KB` to 2D-only games and composites cleanly with `mp_render_2d` in a single `wgpu::CommandEncoder` (one clear, depth-tested 3D pass, `LoadOp::Load` 2D HUD overlay). `CameraView::fit_design` centers a fixed design space, `mp_render::capture_validation` latches uncaptured GPU errors, and Android release builds run `:app:verifyApk` while accepting single-ABI release APKs. See [3D status (M12.1)](docs/ARCHITECTURE.md#3d-status-m121).
 
 ## Verified benchmarks & metrics
 
 | Area | Metric | Verified value |
 |---|---|---|
-| Workspace quality | `cargo test --workspace --locked` (M11.5.9, default profile) | **926 passed, 0 failed** on each of Rust `1.96.0` and `1.100.1` |
-| Workspace quality | `cargo test --workspace --locked --release` (M11.5.9) | **925 passed, 0 failed** on each of Rust `1.96.0` and `1.100.1` |
-| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | M11.5.9 passed on Rust `1.96.0` and `1.100.1` |
-| Workspace quality | zero-allocation suites (M11.5.9, release) | **9/9 ok, 12 tests passed, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_collision`, `mp_runtime/zero_allocation_ui`, `mp_runtime/zero_allocation_motion`, `m2_arcade`) |
+| Workspace quality | `cargo test --workspace --locked` (M12.1, default profile) | **946 passed, 0 failed** on each of Rust `1.96.0` and `1.100.1` |
+| Workspace quality | `cargo test --workspace --locked --release` (M12.1) | **945 passed, 0 failed** on each of Rust `1.96.0` and `1.100.1` |
+| Workspace quality | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | M12.1 passed on Rust `1.96.0` and `1.100.1` |
+| Workspace quality | zero-allocation suites (M12.1, release) | **9/9 ok, 12 tests passed, 0 allocations** (`mp_audio`, `mp_audio/zero_allocation_stream`, `mp_render_2d`, `mp_render_3d` uniform math, `mp_runtime`, `mp_runtime/zero_allocation_collision`, `mp_runtime/zero_allocation_ui`, `mp_runtime/zero_allocation_motion`, `m2_arcade`) |
 | Android | M11.5.9 release signing | Both builds reported `release_signing=debug-fallback`. Locally debug-signed artifacts are unsuitable for publishing. |
 | Android | M11.5.9 `arm64-v8a` APK alignment | Both APKs passed `zipalign -c -P 16 4` with `4/4` ELF `LOAD` segments at `0x4000`. |
 | `m2_arcade` | M11.5.9 `arm64-v8a` APK / AAB / symbols | 4,572,370 B / 9,003,116 B / 4,005,710 B |
@@ -82,7 +82,7 @@ cargo run -p mp_cli --release -- build android --release --apk --allow-debug-sig
 
 ## Documentation
 
-Skill pack v20 has identity `8ed991603807e071`. It documents cloud-save
+Skill pack v21 has identity `64ebdba04971f259`. It documents cloud-save
 policy rejection and the current host-service contracts. Use
 `mp doctor --api-diff --json` to inspect a project's pack compatibility.
 

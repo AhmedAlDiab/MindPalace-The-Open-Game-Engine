@@ -11,7 +11,7 @@ fn diff(path: &Path) -> serde_json::Value {
 }
 
 #[test]
-fn yaml_v20_and_legacy_headers_survive_normalized_checkouts() {
+fn yaml_v21_and_legacy_headers_survive_normalized_checkouts() {
     let root = std::env::temp_dir().join(format!("mp-m115-pack-{}", std::process::id()));
     let output = Command::new(env!("CARGO_BIN_EXE_mp"))
         .args(["new", root.to_str().unwrap(), "--json"])
@@ -26,7 +26,7 @@ fn yaml_v20_and_legacy_headers_survive_normalized_checkouts() {
     let skill = pack.join("SKILL.md");
     let original = fs::read_to_string(&skill).unwrap().replace("\r\n", "\n");
     assert!(original.starts_with("---\nname: mindpalace\ndescription: "));
-    assert!(original.contains("\n---\n<!-- mp_skill_pack: 20"));
+    assert!(original.contains("\n---\n<!-- mp_skill_pack: 21"));
     assert!(original.replace('\n', "\r\n").len() <= 1024);
     let mut files = vec![root.join("AGENTS.md"), skill.clone()];
     files.extend(
@@ -39,8 +39,8 @@ fn yaml_v20_and_legacy_headers_survive_normalized_checkouts() {
         fs::write(path, text).unwrap();
     }
     let lf = diff(&root);
-    assert_eq!(lf["skill_pack_version"], 20);
-    assert_eq!(lf["project"]["digest"], "8ed991603807e071");
+    assert_eq!(lf["skill_pack_version"], 21);
+    assert_eq!(lf["project"]["digest"], "64ebdba04971f259");
     assert_eq!(lf["project"]["status"], "current");
     assert!(original.contains(lf["project"]["digest"].as_str().unwrap()));
     let mut references_crlf = 0;
@@ -92,6 +92,14 @@ fn yaml_v20_and_legacy_headers_survive_normalized_checkouts() {
     .unwrap();
     let previous = diff(&root);
     assert_eq!(previous["project"]["version"], 19);
+    assert_eq!(previous["project"]["status"], "different");
+    fs::write(
+        &skill,
+        "<!-- mp_skill_pack: 20 api_digest: 8ed991603807e071 -->\n",
+    )
+    .unwrap();
+    let previous = diff(&root);
+    assert_eq!(previous["project"]["version"], 20);
     assert_eq!(previous["project"]["status"], "different");
     fs::remove_dir_all(root).unwrap();
 }

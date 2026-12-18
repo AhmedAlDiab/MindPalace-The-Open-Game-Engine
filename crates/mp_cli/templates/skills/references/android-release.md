@@ -12,9 +12,9 @@ icon_foreground = "assets/icon_fg.png"   # >= 48x48 PNG (512x512 recommended)
 icon_background = "#1B1E28"              # #RRGGBB or a PNG path
 ```
 
-`mp build android` syncs icons, retaining defaults if unset; validates all scenes
-before Gradle. `--abi arm64-v8a|x86_64|all` selects
-debug ABIs; release/AAB require `all`. Assets keep their `assets/` prefix.
+`mp build android` syncs icons (defaults if unset), validates scenes before
+Gradle. `--abi arm64-v8a|x86_64|all` sets APK ABIs; `--aab` requires `all`.
+`:app:verifyApk` gates packaged `.so` ELF. Assets keep their `assets/` prefix.
 
 Bare `mp doctor PATH` is rejected; use `--api-diff` or `--repair-shell`.
 `--repair-shell --dry-run` lists changes. Fingerprints allow unedited upgrades;
@@ -25,7 +25,7 @@ Namespace, keystore and icons are preserved.
 
 Release signing uses complete `android/keystore.properties` or the
 `MP_KEYSTORE_PATH`, `MP_KEYSTORE_PASSWORD`, `MP_KEY_ALIAS`, `MP_KEY_PASSWORD`
-environment variables. Missing keys fail with exit `4` (`signing`); local tests
+env vars. Missing keys fail with exit `4` (`signing`); local tests
 may opt in to the debug key with `--allow-debug-signing`.
 
 ## Build + upload artifacts
@@ -37,7 +37,7 @@ mp build android --release --apk --aab --json .
 
 - Upload the `.aab` (`outputs/bundle/release/`) to Play Console.
 - Also upload `outputs/native-debug-symbols/release/native-debug-symbols.zip`
-  (same release page) for native crash symbolication.
+  (same release page) for crash symbolication.
 - On failure, stdout carries `{ok:false, log_path, error_excerpt}` — read
   the excerpt first, the full log only if needed.
 
@@ -50,4 +50,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-release-artif
 ```
 
 `verify-release-artifacts` checks badging, signatures and symbols. Resolve the engine with
-`mp doctor --record-engine-path <checkout>` once, or set `MINDPALACE_HOME`.
+`mp doctor --record-engine-path <checkout>` or set `MINDPALACE_HOME`.

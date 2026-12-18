@@ -1,4 +1,7 @@
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Properties
+import java.util.zip.ZipFile
 import javax.inject.Inject
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
@@ -46,6 +49,9 @@ val mpRelease = (findProperty("mpRelease") as String?)?.toBoolean()
 val mpAbiSelection = providers.gradleProperty("mpAbis").getOrElse("all")
 require(mpAbiSelection in setOf("all", "arm64-v8a", "x86_64")) { "invalid mpAbis" }
 val mpAbis = if (mpAbiSelection == "all") listOf("arm64-v8a", "x86_64") else listOf(mpAbiSelection)
+val mpSplits = providers.gradleProperty("mpSplits").getOrElse("true").toBooleanStrict()
+val mpVerifyVariant = providers.gradleProperty("mpVerifyVariant").getOrElse("debug")
+require(mpVerifyVariant in setOf("debug", "release")) { "invalid mpVerifyVariant" }
 val mpLevelplayAdapters = providers.gradleProperty("mpLevelplayAdapters").getOrElse("")
     .split(',').filter { it.isNotBlank() }.toSet()
 require(mpLevelplayAdapters.all { it == "unityads" }) { "unknown LevelPlay adapter" }
@@ -310,10 +316,9 @@ android {
         }
     }
 
-    // ABI splits produce one APK per ABI; AGP forbids split APKs when building
-    // an app bundle, so `mp build android --aab` passes -PmpSplits=false for the
-    // bundleRelease invocation only.
-    val mpSplits = providers.gradleProperty("mpSplits").getOrElse("true").toBooleanStrict()
+    // ABI splits produce one APK per ABI; `mpSplits` is read above so the
+    // release guard and this block agree. `mp build android --aab` passes
+    // -PmpSplits=false because AGP forbids split APKs when building a bundle.
     if (mpSplits) {
         splits {
             abi {
@@ -477,7 +482,12 @@ fun registerCargoNdkBuild(taskName: String, variant: String, defaultRelease: Boo
         "build",
     )
     if (mpRelease ?: defaultRelease) {
-        doFirst { require(mpAbiSelection == "all") { "release/AAB builds require mpAbis=all" } }
+        val mpBundleRequested = gradle.startParameter.taskNames.any { it.contains("bundle", ignoreCase = true) }
+        doFirst {
+            require(!mpBundleRequested || mpAbiSelection == "all") {
+                "AAB builds require mpAbis=all"
+            }
+        }
         command += "--release"
     }
     command += listOf("--lib", "-p", mpLibraryName)
@@ -501,3 +511,101 @@ tasks.matching { it.name == "preDebugBuild" }.configureEach {
 tasks.matching { it.name == "preReleaseBuild" }.configureEach {
     dependsOn(cargoNdkBuildRelease, syncGameAssets, generateFeatureRegistry)
 }
+
+// ---------------------------------------------------------------------------
+// APK ELF completeness gate: rejects truncated section headers, out-of-bounds
+// PT_LOAD segments, exact 1 MiB truncations, and missing/corrupt .so files.
+// ---------------------------------------------------------------------------
+
+abstract class VerifyApkTask : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val apkDir: DirectoryProperty
+
+    private fun fail(apk: String, entry: String, reason: String): Nothing =
+        throw GradleException("$apk: $entry: $reason")
+
+    private fun verifyElf(apk: String, entry: String, bytes: ByteArray) {
+        val size = bytes.size.toLong()
+        if (size < 64L) fail(apk, entry, "corrupt ELF")
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        if (buf.get(0) != 0x7F.toByte() || buf.get(1) != 0x45.toByte() ||
+            buf.get(2) != 0x4C.toByte() || buf.get(3) != 0x46.toByte() ||
+            buf.get(4) != 2.toByte() || buf.get(5) != 1.toByte()
+        ) {
+            fail(apk, entry, "corrupt ELF")
+        }
+        val e_phoff = buf.getLong(0x20)
+        val e_shoff = buf.getLong(0x28)
+        val e_phentsize = buf.getShort(0x36).toLong() and 0xFFFFL
+        val e_phnum = buf.getShort(0x38).toLong() and 0xFFFFL
+        val e_shentsize = buf.getShort(0x3A).toLong() and 0xFFFFL
+        val e_shnum = buf.getShort(0x3C).toLong() and 0xFFFFL
+        if (e_shoff < 0L || e_shoff > size || e_shnum * e_shentsize > size - e_shoff) {
+            fail(apk, entry, "truncated section headers")
+        }
+        if (e_phentsize < 56L || e_phoff < 0L || e_phoff > size ||
+            e_phnum * e_phentsize > size - e_phoff
+        ) {
+            fail(apk, entry, "corrupt ELF")
+        }
+        var loadCount = 0
+        for (index in 0L until e_phnum) {
+            val base = (e_phoff + index * e_phentsize).toInt()
+            // p_type == PT_LOAD (1)
+            if (buf.getInt(base) == 1) {
+                loadCount++
+                val pOffset = buf.getLong(base + 8)
+                val pFilesz = buf.getLong(base + 32)
+                if (pOffset < 0L || pFilesz < 0L || pOffset > size || pFilesz > size - pOffset) {
+                    fail(apk, entry, "PT_LOAD segment out of bounds")
+                }
+            }
+        }
+        if (loadCount == 0) fail(apk, entry, "no PT_LOAD segments")
+        if (size % 1_048_576L == 0L) fail(apk, entry, "exact 1 MiB truncation")
+    }
+
+    @TaskAction
+    fun verify() {
+        val dir = apkDir.get().asFile
+        val apks = (dir.listFiles { file -> file.isFile && file.extension == "apk" } ?: emptyArray())
+            .sortedBy { it.name }
+        if (apks.isEmpty()) throw GradleException("verifyApk: no APK files in $dir")
+        for (apk in apks) {
+            ZipFile(apk).use { zip ->
+                val libs = zip.entries().toList()
+                    .filter { it.name.startsWith("lib/") && it.name.endsWith(".so") }
+                    .sortedBy { it.name }
+                if (libs.isEmpty()) throw GradleException("${apk.name}: no .so entries under lib/")
+                for (lib in libs) {
+                    verifyElf(apk.name, lib.name, zip.getInputStream(lib).use { it.readBytes() })
+                }
+            }
+        }
+    }
+}
+
+val verifyDebugApk = tasks.register<VerifyApkTask>("verifyDebugApk") {
+    group = "verification"
+    description = "Rejects truncated or incomplete ELF .so files in debug APKs"
+    apkDir.set(layout.buildDirectory.dir("outputs/apk/debug"))
+    outputs.upToDateWhen { false }
+    onlyIf { project.tasks.findByName("assembleDebug")?.state?.failure == null }
+}
+val verifyReleaseApk = tasks.register<VerifyApkTask>("verifyReleaseApk") {
+    group = "verification"
+    description = "Rejects truncated or incomplete ELF .so files in release APKs"
+    apkDir.set(layout.buildDirectory.dir("outputs/apk/release"))
+    outputs.upToDateWhen { false }
+    onlyIf { project.tasks.findByName("assembleRelease")?.state?.failure == null }
+}
+tasks.register("verifyApk") {
+    group = "verification"
+    description = "Builds and verifies the selected variant APK ELF completeness ($mpVerifyVariant)"
+    val packagingTask = if (mpVerifyVariant == "release") "assembleRelease" else "assembleDebug"
+    dependsOn(packagingTask)
+    dependsOn(if (mpVerifyVariant == "release") verifyReleaseApk else verifyDebugApk)
+}
+tasks.matching { it.name == "assembleDebug" }.configureEach { finalizedBy(verifyDebugApk) }
+tasks.matching { it.name == "assembleRelease" }.configureEach { finalizedBy(verifyReleaseApk) }

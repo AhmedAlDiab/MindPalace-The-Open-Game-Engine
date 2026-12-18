@@ -486,13 +486,15 @@ enum BuildCommand {
     /// Build the Android APK/AAB via the project-local `android/` Gradle shell.
     ///
     /// No flags builds the debug APK. `--apk` is implied when neither `--apk`
-    /// nor `--aab` is given. `--aab` implies `--release`. On a base (feature-
-    /// disabled) release build the arm64-v8a APK hard-fails with exit code 4
-    /// at >= 5,000,000 B or >= 5.0 MiB; 16 KB ELF + zipalign checks always run
-    /// on release builds. A release build with no release keystore also fails
-    /// closed (exit 4) unless `--allow-debug-signing` is given.
+    /// nor `--aab` is given. `--aab` implies `--release`. Release APKs may
+    /// target a single ABI; `--aab` requires `--abi all`. On a base (feature-
+    /// disabled) arm64-v8a or `all` release build the arm64-v8a APK hard-fails
+    /// with exit code 4 at >= 5,000,000 B or >= 5.0 MiB; an `x86_64`-only base
+    /// APK is exempt. 16 KB ELF + zipalign checks always run on release
+    /// builds. A release build with no release keystore also fails closed
+    /// (exit 4) unless `--allow-debug-signing` is given.
     Android {
-        /// Debug ABI selection; release and AAB builds require all.
+        /// ABI selection; --aab requires all.
         #[arg(long, value_enum, default_value = "all")]
         abi: build_inputs::Abi,
         /// Release build: enables minify, the 16 KB gates and the size gate.

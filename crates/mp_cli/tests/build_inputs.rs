@@ -51,16 +51,21 @@ fn invalid_scene_and_missing_assets_fail_before_shell_discovery() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
-fn release_rejects_single_abi_and_adapter_allowlist_is_closed() {
+fn release_allows_single_abi_apk_but_aab_requires_all() {
     let dir = project();
-    for args in [
-        ["--release", "--abi", "arm64-v8a"],
-        ["--aab", "--abi", "x86_64"],
-    ] {
-        let out = build(&dir, &args);
-        assert_eq!(out.status.code(), Some(1));
-        assert!(String::from_utf8_lossy(&out.stdout).contains("require --abi all"));
+    for abi in ["arm64-v8a", "x86_64"] {
+        let out = build(&dir, &["--release", "--abi", abi]);
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("require --abi all"));
     }
+    let out = build(&dir, &["--aab", "--abi", "x86_64"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("AAB builds require --abi all"));
     std::fs::write(
         dir.join("mindpalace.toml"),
         "[ads.levelplay]\nadapters=['untrusted:artifact:latest']\n",
