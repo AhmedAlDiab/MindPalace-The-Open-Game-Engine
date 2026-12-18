@@ -359,11 +359,6 @@ impl Game for AndroidStarSweeper {
                         if let Err(error) = audio.set_master_gain(1.0) {
                             log::warn!("audio gain restore failed: {error}");
                         }
-                        if !self.paused
-                            && let Err(error) = audio.resume()
-                        {
-                            log::warn!("audio resume after focus gain failed: {error}");
-                        }
                     }
                     AudioFocus::LossTransientCanDuck => {
                         self.audio_focus_held = true;

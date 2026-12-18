@@ -146,6 +146,7 @@ fn url_and_storage_logs_expose_only_operations_and_results() {
         logs,
         [
             r#"android.util.Log.w("MindPalace", "openUrl failed");"#,
+            r#"android.util.Log.w("MindPalace", "toast failed");"#,
             r#"android.util.Log.i("MindPalace", "storage read missing");"#,
             r#"android.util.Log.i("MindPalace", "storage read ok");"#,
             r#"android.util.Log.e("MindPalace", "storage read failed");"#,

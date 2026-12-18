@@ -62,18 +62,49 @@ pub enum BillingReply {
     Unknown,
 }
 
+impl BillingReply {
+    /// True when the reply represents a `BillingResponseCode.OK` (`0`) result.
+    pub fn is_ok(&self) -> bool {
+        match self {
+            Self::Products { response_code, .. }
+            | Self::Purchases { response_code, .. }
+            | Self::Error { response_code, .. } => *response_code == 0,
+            Self::Unknown => false,
+        }
+    }
+}
+
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn null_as_missing_code<'de, D>(deserializer: D) -> Result<i32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<i32>::deserialize(deserializer)?.unwrap_or_else(missing_response_code))
+}
+
 #[derive(Deserialize, Default)]
 struct BillingWire {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     event: String,
     // A missing result code must never turn a malformed failure into success.
-    #[serde(default = "missing_response_code", rename = "responseCode")]
+    #[serde(
+        default = "missing_response_code",
+        deserialize_with = "null_as_missing_code",
+        rename = "responseCode"
+    )]
     response_code: i32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     products: Vec<ProductWire>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     purchases: Vec<PurchaseWire>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     detail: String,
 }
 
@@ -83,25 +114,29 @@ fn missing_response_code() -> i32 {
 
 #[derive(Deserialize, Default)]
 struct ProductWire {
-    #[serde(default, rename = "productId")]
+    #[serde(default, deserialize_with = "null_as_default", rename = "productId")]
     product_id: String,
-    #[serde(default, rename = "type")]
+    #[serde(default, deserialize_with = "null_as_default", rename = "type")]
     product_type: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     price: String,
 }
 
 #[derive(Deserialize, Default)]
 struct PurchaseWire {
-    #[serde(default, rename = "productId")]
+    #[serde(default, deserialize_with = "null_as_default", rename = "productId")]
     product_id: String,
-    #[serde(default, rename = "purchaseToken")]
+    #[serde(
+        default,
+        deserialize_with = "null_as_default",
+        rename = "purchaseToken"
+    )]
     purchase_token: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     state: i32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     acknowledged: bool,
 }
 
@@ -190,7 +225,7 @@ pub enum AuthReply {
 #[derive(Deserialize, Default)]
 struct AuthWire {
     #[serde(default, rename = "signedIn")]
-    signed_in: bool,
+    signed_in: Option<bool>,
     #[serde(default)]
     error: Option<String>,
     #[serde(default, rename = "playerId")]
@@ -204,14 +239,14 @@ pub fn decode_auth_reply(payload: &[u8]) -> AuthReply {
     let Ok(wire) = serde_json::from_slice::<AuthWire>(payload) else {
         return AuthReply::Unknown;
     };
-    if wire.signed_in {
-        AuthReply::SignedIn {
+    match wire.signed_in {
+        Some(true) => AuthReply::SignedIn {
             player_id: wire.player_id,
             display_name: wire.display_name,
             error: wire.error,
-        }
-    } else {
-        AuthReply::SignedOut { error: wire.error }
+        },
+        Some(false) => AuthReply::SignedOut { error: wire.error },
+        None => AuthReply::Unknown,
     }
 }
 
@@ -230,9 +265,9 @@ pub struct GpgsOpReply {
 
 #[derive(Deserialize, Default)]
 struct GpgsOpWire {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     op: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     ok: bool,
     #[serde(default)]
     target: Option<String>,
@@ -240,7 +275,7 @@ struct GpgsOpWire {
     name: Option<String>,
     #[serde(default)]
     hex: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     conflict: bool,
     #[serde(default)]
     error: Option<String>,
@@ -251,14 +286,29 @@ pub fn decode_gpgs_op_reply(payload: &[u8]) -> GpgsOpReply {
     let Ok(wire) = serde_json::from_slice::<GpgsOpWire>(payload) else {
         return GpgsOpReply::default();
     };
+    let mut ok = wire.ok;
+    let mut error = wire.error;
+    let data = match wire.hex.as_deref() {
+        Some(hex) => match crate::storage::from_hex(hex) {
+            Some(bytes) => Some(bytes),
+            None => {
+                ok = false;
+                if error.is_none() {
+                    error = Some("bad_hex".to_owned());
+                }
+                None
+            }
+        },
+        None => None,
+    };
     GpgsOpReply {
         op: wire.op,
-        ok: wire.ok,
+        ok,
         target: wire.target,
         name: wire.name,
-        data: wire.hex.as_deref().and_then(crate::storage::from_hex),
+        data,
         conflict: wire.conflict,
-        error: wire.error,
+        error,
     }
 }
 

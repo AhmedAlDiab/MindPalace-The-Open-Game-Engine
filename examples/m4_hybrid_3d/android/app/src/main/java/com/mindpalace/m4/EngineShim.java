@@ -42,6 +42,7 @@ public final class EngineShim {
     private final ExecutorService storageExecutor = Executors.newSingleThreadExecutor();
     private final StorageCrypto storage;
 
+    private final Object nativeLock = new Object();
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
     private volatile boolean destroyed;
@@ -59,9 +60,22 @@ public final class EngineShim {
     /** Registered from Rust via {@code RegisterNatives} in android_on_create. */
     static native void nativeOnEvent(int id, byte[] payload);
 
+    /** Emit one raw event to the native queue under teardown/readiness guard. */
+    void emitNative(int id, byte[] bytes) {
+        if (bytes == null || bytes.length > MAX_JNI_PAYLOAD) {
+            return;
+        }
+        synchronized (nativeLock) {
+            if (!destroyed && nativeReady) {
+                nativeOnEvent(id, bytes);
+            }
+        }
+    }
+
     /** Emit one event to the native queue. */
-    static void emitEvent(int id, String json) {
-        nativeOnEvent(id, json.getBytes(StandardCharsets.UTF_8));
+    void emitEvent(int id, String json) {
+        if (json == null) return;
+        emitNative(id, json.getBytes(StandardCharsets.UTF_8));
     }
 
     /** Called by Rust once the dispatch/nativeOnEvent handles are cached. */
@@ -70,7 +84,10 @@ public final class EngineShim {
             if (destroyed || nativeReady) return;
             installBackHandler();
             installAudioFocusListener();
-            nativeReady = true;
+            synchronized (nativeLock) {
+                if (destroyed) return;
+                nativeReady = true;
+            }
             requestAudioFocusIfIdle();
         });
     }
@@ -87,33 +104,58 @@ public final class EngineShim {
     }
 
     /** Releases the Back callback, the audio focus request and the executor. */
-    public synchronized void onDestroy() {
-        destroyed = true;
+    public void onDestroy() {
+        synchronized (nativeLock) {
+            if (destroyed) return;
+            destroyed = true;
+            nativeReady = false;
+        }
+        ui.removeCallbacksAndMessages(null);
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
-            activity.getOnBackInvokedDispatcher()
-                    .unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCallback);
+            try {
+                activity.getOnBackInvokedDispatcher()
+                        .unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCallback);
+            } catch (RuntimeException ignored) { }
             backCallback = null;
         }
         releaseAudioFocus();
         storageExecutor.shutdown();
     }
 
+    private void postUi(Runnable action) {
+        ui.post(() -> {
+            if (destroyed || activity.isFinishing() || activity.isDestroyed()) return;
+            action.run();
+        });
+    }
+
     /** Wire entry point invoked from Rust: {@code EngineShim.dispatch(I[B)V}. */
     public void dispatch(int id, byte[] payload) {
-        // Parse the command payload once; the storage handlers read this object.
-        JSONObject json = payloadObject(payload);
+        if (destroyed) return;
         switch (id) {
-            case EventIds.HAPTIC -> ui.post(() -> performHaptic(payload));
-            case EventIds.HAPTIC_PRIMITIVE -> ui.post(() -> performHapticPrimitive(payload));
-            case EventIds.OPEN_URL -> ui.post(() -> openUrl(payload));
-            case EventIds.TOAST -> ui.post(() -> toast(payload));
-            case EventIds.EXIT_TO_HOME -> ui.post(() -> activity.moveTaskToBack(true));
-            case EventIds.FINISH_ACTIVITY -> ui.post(activity::finish);
-            case EventIds.STORAGE_READ -> postStorage(false, json, () -> storageRead(json));
-            case EventIds.STORAGE_WRITE -> postStorage(false, json, () -> storageWrite(json));
-            case EventIds.STORAGE_DELETE -> postStorage(false, json, () -> storageDelete(json));
-            case EventIds.STORAGE_LIST -> postStorage(true, json, this::storageList);
-            case EventIds.STORAGE_FLUSH -> postStorage(false, json, () ->
+            case EventIds.HAPTIC -> postUi(() -> performHaptic(payload));
+            case EventIds.HAPTIC_PRIMITIVE -> postUi(() -> performHapticPrimitive(payload));
+            case EventIds.OPEN_URL -> postUi(() -> openUrl(payload));
+            case EventIds.TOAST -> postUi(() -> toast(payload));
+            case EventIds.EXIT_TO_HOME -> postUi(() -> activity.moveTaskToBack(true));
+            case EventIds.FINISH_ACTIVITY -> postUi(activity::finish);
+            case EventIds.STORAGE_READ -> {
+                JSONObject json = payloadObject(payload);
+                postStorage(false, json, () -> storageRead(json));
+            }
+            case EventIds.STORAGE_WRITE -> {
+                JSONObject json = payloadObject(payload);
+                postStorage(false, json, () -> storageWrite(json));
+            }
+            case EventIds.STORAGE_DELETE -> {
+                JSONObject json = payloadObject(payload);
+                postStorage(false, json, () -> storageDelete(json));
+            }
+            case EventIds.STORAGE_LIST -> {
+                JSONObject json = payloadObject(payload);
+                postStorage(true, json, this::storageList);
+            }
+            case EventIds.STORAGE_FLUSH -> postStorage(false, null, () ->
                     emitStorage("{\"flushed\":true}"));
             default -> android.util.Log.w("MindPalace", "dispatch: unknown id 0x" + Integer.toHexString(id));
         }
@@ -134,9 +176,7 @@ public final class EngineShim {
                 bytes = "{\"error\":\"bad_payload\"}".getBytes(StandardCharsets.UTF_8);
             }
         }
-        synchronized (this) {
-            if (!destroyed) nativeOnEvent(EventIds.STORAGE_EVENT, bytes);
-        }
+        emitNative(EventIds.STORAGE_EVENT, bytes);
     }
 
     private void postStorage(boolean list, JSONObject json, Runnable action) {
@@ -164,7 +204,11 @@ public final class EngineShim {
             case 2 -> constant = HapticFeedbackConstants.LONG_PRESS;
             default -> constant = HapticFeedbackConstants.VIRTUAL_KEY;
         }
-        activity.getWindow().getDecorView().performHapticFeedback(constant);
+        android.view.Window window = activity.getWindow();
+        if (window == null) {
+            return;
+        }
+        window.getDecorView().performHapticFeedback(constant);
     }
 
     /**
@@ -220,10 +264,15 @@ public final class EngineShim {
             default -> 45L;
         };
         int amplitude = Math.max(1, Math.round(scale * 255f));
-        vibrator.vibrate(VibrationEffect.createOneShot(millis, amplitude));
+        try {
+            vibrator.vibrate(VibrationEffect.createOneShot(millis, amplitude));
+        } catch (RuntimeException error) {
+            android.util.Log.w("MindPalace", "oneshot haptic unavailable", error);
+        }
     }
 
     private void openUrl(byte[] payload) {
+        if (payload == null) return;
         String url = new String(payload, StandardCharsets.UTF_8);
         try {
             Uri uri = Uri.parse(url);
@@ -239,7 +288,12 @@ public final class EngineShim {
     }
 
     private void toast(byte[] payload) {
-        Toast.makeText(activity, new String(payload, StandardCharsets.UTF_8), Toast.LENGTH_SHORT).show();
+        if (payload == null) return;
+        try {
+            Toast.makeText(activity, new String(payload, StandardCharsets.UTF_8), Toast.LENGTH_SHORT).show();
+        } catch (RuntimeException error) {
+            android.util.Log.w("MindPalace", "toast failed");
+        }
     }
 
     // ------------------------------------------------------------------
@@ -467,16 +521,16 @@ public final class EngineShim {
         }
         requestAudioFocusIfIdle();
         if (!hasAudioFocus) {
-            activity.getWindow().getDecorView().postDelayed(() -> {
-                if (activity.hasWindowFocus() && !hasAudioFocus) {
+            ui.postDelayed(() -> {
+                if (!destroyed && !activity.isDestroyed() && activity.hasWindowFocus() && !hasAudioFocus) {
                     requestAudioFocusIfIdle();
                 }
             }, 250L);
         }
     }
 
-    private static void emitFocus(int code) {
-        nativeOnEvent(EventIds.AUDIO_FOCUS, new byte[]{(byte) code});
+    private void emitFocus(int code) {
+        emitNative(EventIds.AUDIO_FOCUS, new byte[]{(byte) code});
     }
 
     /** Parse the payload once per dispatch; null when it is not valid JSON. */

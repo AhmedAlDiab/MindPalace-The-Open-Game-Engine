@@ -415,3 +415,9 @@ not cause a saved game to be discarded.
   device 50× and fails on any PID change or fatal logcat line; verified
   `STRESS PASSED` with clean `surface terminated; device retained` →
   `surface initialised 1080x2400` each cycle.
+- **JNI & service bridge hardening (M12.3):** `EngineShim.emitNative` guards
+  native event delivery with `nativeLock` + `ACTIVE_SESSION` across teardown,
+  `BillingAdapter` and `PlayGamesAdapter` validate inputs, preserve cached
+  product offers across failed queries, surface non-null cancel/error details,
+  never log `purchaseToken`, and route `PurchaseResult`/`AuthResult`/`OpResult`
+  through the bounded reliable completion FIFO and `mp_runtime` service queues.

@@ -6,11 +6,16 @@ import org.json.JSONObject;
 
 /** UI-thread operation ledger: one completion per accepted load/show. No SDK dependency. */
 final class AdLifecycle {
+    private final EngineShim shim;
     private final Map<String, String> loads = new LinkedHashMap<>();
     private String showingKind;
     private String showingPlacement;
     private boolean shown;
     private boolean rewarded;
+
+    AdLifecycle(EngineShim shim) {
+        this.shim = shim;
+    }
 
     static String text(String value, String fallback) {
         return value == null || value.trim().isEmpty() ? fallback : value;
@@ -93,7 +98,7 @@ final class AdLifecycle {
                 json.put("reason", detail);
             }
             if (detail != null) json.put("detail", detail);
-            EngineShim.emitEvent("banner".equals(kind) ? EventIds.BANNER_EVENT : EventIds.AD_EVENT, json.toString());
+            shim.emitEvent("banner".equals(kind) ? EventIds.BANNER_EVENT : EventIds.AD_EVENT, json.toString());
         } catch (Exception ignored) { }
     }
 }

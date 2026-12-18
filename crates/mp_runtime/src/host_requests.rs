@@ -5,7 +5,9 @@ use mp_platform::{HapticKind, HapticPrimitive};
 
 use crate::GameApp;
 mod ads;
+mod services;
 pub use ads::{AdRequest, AdState};
+pub use services::{BillingRequest, GamesRequest};
 
 pub const MAX_HAPTIC_REQUESTS: usize = 32;
 pub const MAX_STORAGE_REQUESTS: usize = 16;
@@ -113,6 +115,7 @@ pub(crate) struct HostRequests {
     ad_events: ads::AdEvents,
     consent_events: Queue<mp_platform::ConsentReply, 16>,
     consent_state: Option<mp_platform::ConsentReply>,
+    pub(crate) services: services::ServiceQueues,
     resumed: bool,
 }
 
@@ -127,6 +130,7 @@ impl HostRequests {
             ad_events: ads::AdEvents::new(),
             consent_events: Queue::new(),
             consent_state: None,
+            services: services::ServiceQueues::new(),
             resumed: false,
         }
     }

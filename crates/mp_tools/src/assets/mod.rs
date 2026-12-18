@@ -13,7 +13,7 @@ use mp_schema::{Scene, ValidationReport};
 
 mod checks;
 
-use checks::{AtlasCache, Frames, check_atlas, check_font};
+use checks::{AtlasCache, Frames, check_atlas, check_font, check_ui_image_any_atlas};
 
 /// The project root plus the directory a reference is relative to.
 #[derive(Clone, Copy)]
@@ -93,5 +93,56 @@ pub fn validate_scene_assets(scene: &Scene, scene_path: &Path) -> ValidationRepo
             &mut report,
         );
     }
+
+    if let Some(ui) = &scene.ui {
+        let mut images = Vec::new();
+        collect_ui_images("$.ui.root", &ui.root, &mut images);
+        for (path, atlas, sprite) in &images {
+            if report.truncated() {
+                break;
+            }
+            if let Some(atlas) = atlas
+                && !atlas.trim().is_empty()
+            {
+                check_atlas(
+                    &file,
+                    path,
+                    scope,
+                    atlas,
+                    Frames::UiImage(sprite),
+                    &mut cache,
+                    &mut report,
+                );
+            }
+        }
+        for (path, atlas, sprite) in &images {
+            if report.truncated() {
+                break;
+            }
+            if atlas.is_none() && !sprite.trim().is_empty() {
+                check_ui_image_any_atlas(&file, path, sprite, &cache, &mut report);
+            }
+        }
+    }
     report
+}
+
+fn collect_ui_images<'a>(
+    path: &str,
+    def: &'a mp_schema::WidgetDef,
+    out: &mut Vec<(String, Option<&'a str>, &'a str)>,
+) {
+    let children = match def {
+        mp_schema::WidgetDef::Image(img) => {
+            out.push((path.to_owned(), img.atlas.as_deref(), &img.sprite));
+            &[][..]
+        }
+        mp_schema::WidgetDef::Stack(s) => s.children.as_slice(),
+        mp_schema::WidgetDef::Scroll(s) => s.children.as_slice(),
+        mp_schema::WidgetDef::Modal(m) => m.children.as_slice(),
+        _ => &[][..],
+    };
+    for (i, child) in children.iter().enumerate() {
+        collect_ui_images(&format!("{path}.children[{i}]"), child, out);
+    }
 }

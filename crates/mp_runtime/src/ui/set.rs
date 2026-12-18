@@ -96,11 +96,14 @@ impl WidgetSet {
     pub fn push_text(&mut self, node: u16, text: &str) {
         self.push_sized_text(node, text, None);
     }
-    pub(super) fn text_size(&self, node: u16) -> Option<f32> {
+    pub fn text_size(&self, node: u16) -> Option<f32> {
         self.texts[..self.texts_len]
             .iter()
             .position(|t| t.node == node)
             .and_then(|i| self.sizes[i])
+    }
+    pub fn texts(&self) -> &[TextSlot] {
+        &self.texts[..self.texts_len]
     }
     pub(super) fn push_sized_text(&mut self, node: u16, text: &str, size: Option<f32>) {
         let label = self.authored_label(text);

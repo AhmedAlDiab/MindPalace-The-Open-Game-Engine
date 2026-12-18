@@ -36,7 +36,9 @@ pub mod hierarchy;
 pub mod host_requests;
 pub mod replay;
 mod runtime_assets;
-pub use host_requests::{AdRequest, AdState, HapticRequest, StorageRequest};
+pub use host_requests::{
+    AdRequest, AdState, BillingRequest, GamesRequest, HapticRequest, StorageRequest,
+};
 pub mod time_control;
 mod touch_buffer;
 pub use entity_pool::EntityPool;

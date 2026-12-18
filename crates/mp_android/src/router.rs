@@ -10,6 +10,7 @@ use std::{
     },
 };
 const EVENT_QUEUE_CAPACITY: usize = 256;
+const MAX_STORAGE_EVENTS: usize = 1024;
 pub(crate) struct Router {
     signals: AtomicU32,
     storage: Mutex<VecDeque<PlatformEvent>>,
@@ -43,11 +44,22 @@ impl Router {
     pub fn push(&self, event: PlatformEvent) -> bool {
         if focus::critical_bit(&event).is_some() {
             focus::latch(&self.signals, &event);
-        } else if matches!(event, PlatformEvent::StorageEvent(_)) {
-            self.storage
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push_back(event);
+        } else if matches!(
+            event,
+            PlatformEvent::StorageEvent(_)
+                | PlatformEvent::PurchaseResult(_)
+                | PlatformEvent::AuthResult(_)
+                | PlatformEvent::OpResult(_)
+        ) {
+            let mut storage = self.storage.lock().unwrap_or_else(|e| e.into_inner());
+            if storage.len() >= MAX_STORAGE_EVENTS {
+                let n = self.dropped.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+                if n == 1 || n.is_multiple_of(64) {
+                    log::warn!("[jni] dropped {n} storage events (queue full)");
+                }
+                return false;
+            }
+            storage.push_back(event);
         } else if self.sdk.push(event).is_err() {
             let n = self.dropped.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
             if n == 1 || n.is_multiple_of(64) {
@@ -144,5 +156,25 @@ mod tests {
         r.push(PlatformEvent::StorageEvent(vec![]));
         r.reset();
         assert_eq!(r.poll(), None);
+    }
+
+    #[test]
+    fn billing_and_gpgs_completions_survive_sdk_queue_saturation() {
+        let r = full();
+        let purchase = PlatformEvent::PurchaseResult(
+            br#"{"event":"billing_setup","responseCode":0}"#.to_vec(),
+        );
+        let auth = PlatformEvent::AuthResult(br#"{"signedIn":true}"#.to_vec());
+        let op = PlatformEvent::OpResult(br#"{"op":"snapshot_open","ok":true}"#.to_vec());
+        assert!(r.push(purchase.clone()));
+        assert!(r.push(auth.clone()));
+        assert!(r.push(op.clone()));
+        let mut seen = Vec::new();
+        while let Some(ev) = r.poll() {
+            seen.push(ev);
+        }
+        assert!(seen.contains(&purchase));
+        assert!(seen.contains(&auth));
+        assert!(seen.contains(&op));
     }
 }

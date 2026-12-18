@@ -110,7 +110,10 @@ where
             PollEvent::Wake | PollEvent::Timeout => {}
             PollEvent::Main(main) => match main {
                 MainEvent::InitWindow { .. } => init_window = true,
-                MainEvent::TerminateWindow { .. } => terminate_window = true,
+                MainEvent::TerminateWindow { .. } => {
+                    terminate_window = true;
+                    init_window = false;
+                }
                 MainEvent::WindowResized { .. } => resize_pending = true,
                 MainEvent::RedrawNeeded { .. } => {}
                 MainEvent::ContentRectChanged { .. } => insets_pending = true,
@@ -158,6 +161,7 @@ where
             {
                 log::warn!("audio pause on destroy failed: {error}");
             }
+            renderer.terminate_surface();
             crate::jni::teardown(session);
             break;
         }
@@ -178,9 +182,10 @@ where
         }
 
         if resize_pending && let Some(window) = app.native_window() {
-            let width = window.width().max(1) as u32;
-            let height = window.height().max(1) as u32;
-            renderer.resize(width, height);
+            let (w, h) = (window.width(), window.height());
+            if w > 0 && h > 0 {
+                renderer.resize(w as u32, h as u32);
+            }
         }
 
         if insets_pending {
@@ -202,7 +207,10 @@ where
         }
 
         for event in events.iter().copied() {
-            if matches!(event, LifecycleEvent::Pause) {
+            if matches!(
+                event,
+                LifecycleEvent::Pause | LifecycleEvent::Stop | LifecycleEvent::FocusLost
+            ) {
                 active_pointers.fill(None);
             }
             if matches!(event, LifecycleEvent::Resume) {
@@ -277,7 +285,9 @@ where
                                 else {
                                     continue;
                                 };
-                                if matches!(phase, TouchPhase::Up | TouchPhase::Cancel) {
+                                if phase == TouchPhase::Cancel {
+                                    active_pointers.fill(None);
+                                } else if phase == TouchPhase::Up {
                                     *slot = None;
                                 }
                             }
@@ -373,11 +383,12 @@ fn init_window_surface<G: Game>(
         renderer.reset_device();
     }
     if let Some(window) = app.native_window() {
-        let width = window.width().max(1) as u32;
-        let height = window.height().max(1) as u32;
-        match renderer.init_surface(SurfaceWindow::new(window), width, height) {
-            Ok(()) => return None,
-            Err(error) => log::error!("surface initialisation failed: {error}"),
+        let (w, h) = (window.width(), window.height());
+        if w > 0 && h > 0 {
+            match renderer.init_surface(SurfaceWindow::new(window), w as u32, h as u32) {
+                Ok(()) => return None,
+                Err(error) => log::error!("surface initialisation failed: {error}"),
+            }
         }
     } else {
         renderer.terminate_surface();
@@ -814,6 +825,18 @@ impl mp_platform::GameServices for AndroidPlatform {
         value: &[u8],
         policy: mp_platform::SnapshotConflictPolicy,
     ) {
+        if !services::gpgs_snapshot_commit_fits(name, value.len(), policy) {
+            let reply = serde_json::json!({
+                "op": "snapshot_commit",
+                "name": name,
+                "ok": false,
+                "error": "payload_too_large"
+            })
+            .to_string()
+            .into_bytes();
+            crate::jni::push_event(PlatformEvent::OpResult(reply));
+            return;
+        }
         self.dispatch_games(
             MessageId::GPGS_SNAPSHOT_COMMIT,
             &services::gpgs_snapshot_commit_payload(name, value, policy),

@@ -1,3 +1,5 @@
+mod android_java_harness;
+
 use std::path::Path;
 
 fn template(relative: &str) -> String {
@@ -207,4 +209,9 @@ fn feature_manifests_declare_required_network_permissions_and_stay_in_sync() {
             "base manifest must not declare ACCESS_NETWORK_STATE: {base}"
         );
     }
+}
+
+#[test]
+fn compiled_java_shim_teardown_and_ready_contract() {
+    android_java_harness::run_scenario("shim_teardown_and_ready");
 }

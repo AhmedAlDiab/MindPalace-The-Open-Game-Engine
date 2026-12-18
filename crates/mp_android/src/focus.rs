@@ -160,6 +160,7 @@ mod tests {
             FOCUS_LOSS_TRANSIENT,
             FOCUS_LOSS_PERMANENT,
             FOCUS_GAIN,
+            DUCK,
         ];
         for (index, bit) in bits.iter().enumerate() {
             assert_eq!(bit.count_ones(), 1, "bit {index} is not a single flag");

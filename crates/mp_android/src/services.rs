@@ -102,6 +102,21 @@ pub fn gpgs_snapshot_read_payload(name: &str) -> Vec<u8> {
 }
 
 /// `{"name":"<name>","hex":"<hex>","policy":"<policy>"}` for commit.
+#[cfg(any(test, target_os = "android"))]
+pub(crate) fn gpgs_snapshot_commit_fits(
+    name: &str,
+    value_len: usize,
+    policy: SnapshotConflictPolicy,
+) -> bool {
+    value_len
+        .checked_mul(2)
+        .and_then(|hex_len| hex_len.checked_add(name.len()))
+        .and_then(|len| len.checked_add(policy.as_str().len()))
+        .and_then(|len| len.checked_add(34))
+        .is_some_and(|len| len <= crate::session::MAX_JNI_PAYLOAD)
+}
+
+/// `{"name":"<name>","hex":"<hex>","policy":"<policy>"}` for commit.
 pub fn gpgs_snapshot_commit_payload(
     name: &str,
     value: &[u8],
@@ -164,6 +179,17 @@ mod tests {
         assert!(!storage_value_fits(key, value_len + 1));
         assert!(!storage_value_fits(key, usize::MAX));
         assert!(!storage_value_fits("../invalid", 0));
+    }
+
+    #[test]
+    fn snapshot_commit_fits_checks_exact_limit_and_overflow() {
+        let name = "save1";
+        let policy = SnapshotConflictPolicy::MostRecentlyModified;
+        let max_bytes =
+            (crate::session::MAX_JNI_PAYLOAD - 34 - name.len() - policy.as_str().len()) / 2;
+        assert!(gpgs_snapshot_commit_fits(name, max_bytes, policy));
+        assert!(!gpgs_snapshot_commit_fits(name, max_bytes + 1, policy));
+        assert!(!gpgs_snapshot_commit_fits(name, usize::MAX, policy));
     }
 
     #[test]

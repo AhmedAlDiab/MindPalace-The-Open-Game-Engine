@@ -104,3 +104,37 @@ fn banner_delivery_has_one_inset_owner_and_consent_is_forwarded() {
         })
     );
 }
+
+#[test]
+fn billing_and_games_events_route_to_runtime_queues() {
+    let mut app = app();
+    deliver_service_event(
+        &mut app,
+        &PlatformEvent::PurchaseResult(
+            br#"{"event":"billing_setup","responseCode":0,"detail":"ok"}"#.to_vec(),
+        ),
+    );
+    let reply = app.take_billing_reply().expect("billing reply");
+    assert!(reply.is_ok());
+
+    deliver_service_event(
+        &mut app,
+        &PlatformEvent::AuthResult(br#"{"signedIn":false,"error":"canceled"}"#.to_vec()),
+    );
+    assert_eq!(
+        app.take_auth_reply(),
+        Some(mp_platform::AuthReply::SignedOut {
+            error: Some("canceled".into())
+        })
+    );
+
+    deliver_service_event(
+        &mut app,
+        &PlatformEvent::OpResult(
+            br#"{"op":"snapshot_read","name":"save1","ok":true,"hex":"deadbeef"}"#.to_vec(),
+        ),
+    );
+    let op = app.take_gpgs_op_reply().expect("op reply");
+    assert!(op.ok);
+    assert_eq!(op.data, Some(vec![0xde, 0xad, 0xbe, 0xef]));
+}

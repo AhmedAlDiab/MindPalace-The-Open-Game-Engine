@@ -159,16 +159,16 @@ abstract class GenerateFeatureRegistryTask : DefaultTask() {
         val enabled = features.get().toSet()
         val body = mutableListOf<String>()
         if ("monetization-admob" in enabled) {
-            body += "        shim.setAdBridge(new AdMobAdapter(activity));"
+            body += "        shim.setAdBridge(new AdMobAdapter(activity, shim));"
         }
         if ("monetization-levelplay" in enabled) {
-            body += "        shim.setAdBridge(new LevelPlayAdapter(activity));"
+            body += "        shim.setAdBridge(new LevelPlayAdapter(activity, shim));"
         }
         if ("billing-googleplay" in enabled) {
-            body += "        shim.setBillingBridge(new BillingAdapter(activity));"
+            body += "        shim.setBillingBridge(new BillingAdapter(activity, shim));"
         }
         if ("play-games" in enabled) {
-            body += "        shim.setGamesBridge(new PlayGamesAdapter(activity));"
+            body += "        shim.setGamesBridge(new PlayGamesAdapter(activity, shim));"
         }
         if ("monetization-admob" in enabled || "monetization-levelplay" in enabled) {
             body += "        shim.setConsentBridge(new ConsentAdapter(activity));"
