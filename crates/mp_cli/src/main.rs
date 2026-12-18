@@ -285,6 +285,9 @@ enum Command {
         /// Deterministic RNG seed.
         #[arg(long)]
         seed: Option<u64>,
+        /// Simulated UTC date (`YYYY-MM-DD`, defaults to `[sim].default_date` or `2026-01-01`).
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        date: Option<String>,
         /// Output PNG path.
         #[arg(long, default_value = "snap.png")]
         out: PathBuf,
@@ -850,12 +853,23 @@ fn main() -> ExitCode {
             scene,
             tick,
             seed,
+            date,
             out,
             width,
             height,
             verbose,
             json,
-        } => cmd_snap(&scene, tick, seed, &out, width, height, verbose, json),
+        } => cmd_snap(
+            &scene,
+            tick,
+            seed,
+            date.as_deref(),
+            &out,
+            width,
+            height,
+            verbose,
+            json,
+        ),
         Command::Diff {
             a,
             b,
@@ -1374,6 +1388,7 @@ fn cmd_snap(
     scene_path: &Path,
     tick: u64,
     seed: Option<u64>,
+    date: Option<&str>,
     out: &Path,
     width: Option<u32>,
     height: Option<u32>,
@@ -1382,6 +1397,14 @@ fn cmd_snap(
 ) -> Result<u8, CliError> {
     let settings = manifest::Manifest::for_input(scene_path)?;
     let seed = mp_tools::launch_defaults::effective_seed(seed, settings.sim.as_ref());
+    let date = sim_date(
+        date,
+        None,
+        settings
+            .sim
+            .as_ref()
+            .and_then(|s| s.default_date.as_deref()),
+    )?;
     // `--scene` also accepts a project directory: resolve its scene first, so a
     // dispatched game binary is handed a file and never reports "Is a directory".
     let resolved;
@@ -1399,6 +1422,8 @@ fn cmd_snap(
             tick.to_string(),
             "--seed".to_owned(),
             seed.to_string(),
+            "--date".to_owned(),
+            format!("{:04}-{:02}-{:02}", date.0, date.1, date.2),
             "--out".to_owned(),
             absolute_path(out)?.display().to_string(),
         ];
@@ -1436,6 +1461,7 @@ fn cmd_snap(
         scene_path.to_path_buf(),
     )
     .map_err(|error| CliError::validation(error.to_string()))?;
+    app.set_utc_date_override(Some(date));
     app.run_ticks(tick);
 
     let mut renderer = HeadlessRenderer::new(width, height)
@@ -1487,17 +1513,17 @@ fn cmd_snap(
         .read_rgba()
         .map_err(|error| CliError::toolchain(error.to_string()))?;
 
-    // Use the actual top-left pixel as the background reference: the clear
-    // colour round-trips through sRGB encoding and may differ by one unit.
-    let background = [rgba[0], rgba[1], rgba[2], rgba[3]];
-    let stats = mp_tools::pixel_stats(&rgba, background);
+    // Compare against the authored clear colour with a +-1 sRGB tolerance for
+    // linear-to-sRGB hardware quantization so uniform non-clear frames pass.
+    let background = app.background_srgb8();
+    let stats = mp_tools::pixel_stats_within(&rgba, background, 1);
     // One snapshot per invocation: `snapshot()` canonicalises the whole world.
     let snapshot = app.snapshot();
     // Write the frame before any blank verdict: a blank snapshot is still
     // evidence the caller can open and inspect.
     mp_tools::write_png(out, width, height, &rgba)
         .map_err(|error| CliError::asset(format!("could not write {}: {error}", out.display())))?;
-    if stats.non_background == 0 || stats.distinct_colours <= 1 {
+    if stats.non_background == 0 {
         // A blank frame means the scene rendered nothing: a scene/asset
         // problem (exit 1), never a toolchain failure.
         let message = format!(
@@ -1574,23 +1600,21 @@ fn upload_headless_assets(
     for asset in app.atlas_assets() {
         let atlas = Atlas::load_from_source(&device, &queue, source.as_ref(), &asset.meta_path)
             .map_err(|error| CliError::asset(error.to_string()))?;
-        let slot = renderer
-            .renderer_mut()
-            .register_texture(&device, &atlas.texture.view);
-        if slot != asset.texture_slot_id {
-            return Err(CliError::asset("atlas texture slot mismatch"));
-        }
+        renderer.renderer_mut().register_texture_at(
+            &device,
+            asset.texture_slot_id,
+            &atlas.texture.view,
+        );
         textures.push(atlas.texture);
     }
     for asset in app.font_assets() {
         let font = Font::load_from_source(&device, &queue, source.as_ref(), &asset.meta_path)
             .map_err(|error| CliError::asset(error.to_string()))?;
-        let slot = renderer
-            .renderer_mut()
-            .register_texture(&device, &font.texture.view);
-        if slot != asset.texture_slot_id {
-            return Err(CliError::asset("font texture slot mismatch"));
-        }
+        renderer.renderer_mut().register_texture_at(
+            &device,
+            asset.texture_slot_id,
+            &font.texture.view,
+        );
         textures.push(font.texture);
     }
     Ok(textures)

@@ -4,7 +4,7 @@ use mp_core::StableId;
 use mp_ecs::MpWorld;
 use mp_render_2d::QuadInstance;
 use mp_schema::{Camera2D, Scene};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub const MAX_SCENE_DEPTH: usize = 8;
@@ -14,6 +14,7 @@ struct SceneState {
     scene_path: PathBuf,
     world: MpWorld,
     names: BTreeMap<StableId, Option<String>>,
+    scene_owned: BTreeSet<StableId>,
     camera: Camera2D,
     camera_rig: CameraRig,
     motion: Box<crate::motion_app::MotionState>,
@@ -27,7 +28,17 @@ impl SceneState {
     fn exchange(&mut self, app: &mut GameApp) {
         macro_rules! exchange { ($($field:ident),*) => { $(std::mem::swap(&mut self.$field, &mut app.$field);)* }; }
         exchange!(
-            scene, scene_path, world, names, camera, camera_rig, motion, fx, particles, atlases,
+            scene,
+            scene_path,
+            world,
+            names,
+            scene_owned,
+            camera,
+            camera_rig,
+            motion,
+            fx,
+            particles,
+            atlases,
             fonts
         );
     }
@@ -37,6 +48,7 @@ impl SceneState {
             scene_path: app.scene_path,
             world: app.world,
             names: app.names,
+            scene_owned: app.scene_owned,
             camera: app.camera,
             camera_rig: app.camera_rig,
             motion: app.motion,
@@ -96,14 +108,20 @@ impl GameApp {
     }
     /// Pause the current scene beneath an additive overlay on the next tick.
     pub fn push_scene(&mut self, path: impl Into<PathBuf>) -> bool {
-        if self.scene_manager.pending_swap.is_some() || self.scene_depth() >= MAX_SCENE_DEPTH {
+        if self.scene_manager.pending_swap.is_some()
+            || self.scene_manager.pending_stack.is_some()
+            || self.scene_depth() >= MAX_SCENE_DEPTH
+        {
             return false;
         }
         self.scene_manager.pending_stack = Some(StackRequest::Push(path.into()));
         true
     }
     pub fn pop_scene(&mut self) -> bool {
-        if self.scene_manager.pending_swap.is_some() || self.scene_manager.stack.is_empty() {
+        if self.scene_manager.pending_swap.is_some()
+            || self.scene_manager.pending_stack.is_some()
+            || self.scene_manager.stack.is_empty()
+        {
             return false;
         }
         self.scene_manager.pending_stack = Some(StackRequest::Pop);
@@ -123,7 +141,7 @@ impl GameApp {
         self.scene_manager.error.take()
     }
 
-    fn load_next_scene(&self, path: &Path, push: bool) -> Result<SceneState, String> {
+    fn load_next_scene(&mut self, path: &Path, push: bool) -> Result<SceneState, String> {
         let source = self
             .asset_source
             .clone()
@@ -146,24 +164,15 @@ impl GameApp {
         };
         let mut next = GameApp::from_scene_with_source(scene, self.seed, source, scene_path)
             .map_err(|error| error.to_string())?;
+        let mut next_slots = self.texture_slots;
+        for asset in next.atlases.values_mut() {
+            asset.texture_slot_id = next_slots.allocate().map_err(|error| error.to_string())?;
+        }
+        for asset in next.fonts.values_mut() {
+            asset.texture_slot_id = next_slots.allocate().map_err(|error| error.to_string())?;
+        }
         if push {
-            // Frozen backgrounds retain their texture identities. New scene slots
-            // follow the existing registry, even when references share a spelling.
-            let mut slot = self
-                .atlases
-                .values()
-                .map(|asset| asset.texture_slot_id)
-                .chain(self.fonts.values().map(|asset| asset.texture_slot_id))
-                .max()
-                .map_or(1, |slot| slot + 1);
-            for asset in next.atlases.values_mut() {
-                asset.texture_slot_id = slot;
-                slot += 1;
-            }
-            for asset in next.fonts.values_mut() {
-                asset.texture_slot_id = slot;
-                slot += 1;
-            }
+            // Frozen backgrounds retain their texture identities.
             for asset in self.atlases.values() {
                 next.atlases.insert(
                     format!("@background/{}", asset.texture_slot_id),
@@ -184,6 +193,7 @@ impl GameApp {
             .ok_or("scene revision exhausted")?;
         next.motion.animations.scene = epoch;
         next.motion.timelines.scene = epoch;
+        self.texture_slots = next_slots;
         Ok(SceneState::from_app(next))
     }
 

@@ -8,6 +8,8 @@
 //! Texture slot `0` is always a 1x1 white texture so SDF quads (which sample no
 //! atlas) can share the same pipeline and bind-group layout.
 
+use std::collections::BTreeMap;
+
 use crate::atlas::Texture2D;
 use crate::batch::QuadBatch;
 use crate::pipeline::{CameraView, QuadPipeline, ViewportRect, ViewportUniform};
@@ -18,6 +20,7 @@ use crate::shader::DEFAULT_QUAD_SHADER;
 /// One uploaded texture slot.
 struct TextureSlot {
     view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
 }
 
 /// Draws instanced quads into a target view.
@@ -25,8 +28,8 @@ pub struct Renderer2D {
     pipeline: QuadPipeline,
     shader_source: String,
     format: wgpu::TextureFormat,
-    textures: Vec<TextureSlot>,
-    bind_groups: Vec<wgpu::BindGroup>,
+    slots: BTreeMap<u32, TextureSlot>,
+    next_slot: u32,
     instance_buffer: wgpu::Buffer,
     instance_capacity: u64,
 }
@@ -40,73 +43,121 @@ impl Renderer2D {
     ) -> Result<Self, String> {
         let pipeline = QuadPipeline::new(device, format, DEFAULT_QUAD_SHADER)?;
         let white = Texture2D::white(device, queue).map_err(|e| e.to_string())?;
-        let mut renderer = Self {
+        let white_bind_group = pipeline.create_bind_group(device, &white.view);
+        let mut slots = BTreeMap::new();
+        slots.insert(
+            0,
+            TextureSlot {
+                view: white.view,
+                bind_group: white_bind_group,
+            },
+        );
+        Ok(Self {
             pipeline,
             shader_source: DEFAULT_QUAD_SHADER.to_owned(),
             format,
-            textures: Vec::new(),
-            bind_groups: Vec::new(),
+            slots,
+            next_slot: 1,
             instance_buffer: create_instance_buffer(device, 0),
             instance_capacity: 0,
-        };
-        renderer.register_texture(device, &white.view);
-        Ok(renderer)
+        })
     }
 
     pub fn format(&self) -> wgpu::TextureFormat {
         self.format
     }
 
-    /// Register a texture view and return its slot id. Slot `0` is the white
-    /// texture created by [`Renderer2D::new`].
+    /// Register a texture view and return its monotonic slot id. Slot `0` is
+    /// the white texture created by [`Renderer2D::new`].
     pub fn register_texture(&mut self, device: &wgpu::Device, view: &wgpu::TextureView) -> u32 {
-        let id = self.textures.len() as u32;
+        let mut id = self.next_slot.max(1);
+        while self.slots.contains_key(&id) {
+            id = id.checked_add(1).expect("texture slot id exhausted");
+        }
+        self.next_slot = id.checked_add(1).expect("texture slot id exhausted");
         let bind_group = self.pipeline.create_bind_group(device, view);
-        self.textures.push(TextureSlot { view: view.clone() });
-        self.bind_groups.push(bind_group);
+        self.slots.insert(
+            id,
+            TextureSlot {
+                view: view.clone(),
+                bind_group,
+            },
+        );
         id
     }
 
-    /// Register or replace a texture at its authored slot, extending as needed.
+    /// Register or replace a texture at its authored slot without populating
+    /// intervening gap slots. Slot `0` (white) cannot be overwritten.
     pub fn register_texture_at(
         &mut self,
         device: &wgpu::Device,
         slot: u32,
         view: &wgpu::TextureView,
     ) {
-        while self.textures.len() <= slot as usize {
-            self.register_texture(device, view);
+        if slot == 0 {
+            log::warn!("ignoring register_texture_at for reserved white slot 0");
+            return;
         }
-        self.replace_texture(device, slot, view);
+        let bind_group = self.pipeline.create_bind_group(device, view);
+        self.slots.insert(
+            slot,
+            TextureSlot {
+                view: view.clone(),
+                bind_group,
+            },
+        );
+        self.next_slot = self.next_slot.max(slot.saturating_add(1));
     }
 
     /// Replace an existing texture slot after an asset hot reload.
     ///
     /// The bind group is rebuilt while all other slots keep their identities.
-    /// Returns `false` when `slot` is not currently registered.
+    /// Returns `false` when `slot` is not currently registered or is slot `0`.
     pub fn replace_texture(
         &mut self,
         device: &wgpu::Device,
         slot: u32,
         view: &wgpu::TextureView,
     ) -> bool {
-        let index = slot as usize;
-        if index >= self.textures.len() {
+        if slot == 0 {
             return false;
         }
-        self.textures[index].view = view.clone();
-        self.bind_groups[index] = self.pipeline.create_bind_group(device, view);
+        let Some(entry) = self.slots.get_mut(&slot) else {
+            return false;
+        };
+        entry.view = view.clone();
+        entry.bind_group = self.pipeline.create_bind_group(device, view);
         true
     }
 
-    /// Drop texture slots past `count` after a hot reload removed assets.
+    /// Remove a single registered texture slot (`slot > 0`).
+    pub fn remove_texture(&mut self, slot: u32) -> bool {
+        if slot == 0 {
+            return false;
+        }
+        self.slots.remove(&slot).is_some()
+    }
+
+    /// Retain only slot `0` and slots for which `keep(slot)` returns `true`.
     ///
-    /// Slot 0 is always kept. Shrinking the vectors also drops the old
-    /// `wgpu::TextureView` and bind-group owners so they can be freed.
+    /// Dropped entries release their `wgpu::TextureView` and bind-group owners
+    /// without shifting or invalidating higher sparse slot IDs.
+    pub fn retain_texture_slots<F: FnMut(u32) -> bool>(&mut self, mut keep: F) {
+        self.slots.retain(|&slot, _| slot == 0 || keep(slot));
+    }
+
+    /// Whether `slot` is currently registered on this renderer.
+    pub fn has_texture(&self, slot: u32) -> bool {
+        self.slots.contains_key(&slot)
+    }
+
+    /// Drop texture slots `>= count.max(1)` after a hot reload removed assets.
+    ///
+    /// Slot 0 is always kept. Prefer [`Renderer2D::retain_texture_slots`] for
+    /// sparse slot sets.
     pub fn truncate_textures(&mut self, count: usize) {
-        let keep = count.max(1).min(self.textures.len());
-        self.textures.truncate(keep);
-        self.bind_groups.truncate(keep);
+        let keep = count.max(1);
+        self.retain_texture_slots(|slot| (slot as usize) < keep);
     }
 
     /// Replace the WGSL source. Returns `false` and keeps the previous pipeline
@@ -125,13 +176,10 @@ impl Renderer2D {
     }
 
     fn install_pipeline(&mut self, device: &wgpu::Device, pipeline: QuadPipeline) {
-        let bind_groups: Vec<wgpu::BindGroup> = self
-            .textures
-            .iter()
-            .map(|slot| pipeline.create_bind_group(device, &slot.view))
-            .collect();
+        for slot in self.slots.values_mut() {
+            slot.bind_group = pipeline.create_bind_group(device, &slot.view);
+        }
         self.pipeline = pipeline;
-        self.bind_groups = bind_groups;
     }
     /// Replace only target-dependent state. Existing texture slot IDs remain valid.
     pub fn rebuild_for_format(
@@ -261,14 +309,14 @@ impl Renderer2D {
         pass.set_vertex_buffer(0, self.instance_buffer.slice(offset..offset + byte_len));
 
         for range in ranges {
-            let Some(slot) = self.bind_groups.get(range.atlas_id as usize) else {
+            let Some(slot) = self.slots.get(&range.atlas_id) else {
                 log::warn!(
                     "skipping draw: texture slot {} is not registered",
                     range.atlas_id
                 );
                 continue;
             };
-            pass.set_bind_group(0, slot, &[]);
+            pass.set_bind_group(0, &slot.bind_group, &[]);
             pass.draw(0..6, range.start..range.start + range.count);
         }
     }
@@ -319,15 +367,15 @@ fn format_rebuild_retains_shader_and_texture_slots() {
     let h = crate::HeadlessRenderer::new(8, 8).unwrap();
     let d = &h.gpu().device;
     let mut r = Renderer2D::new(d, &h.gpu().queue, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-    let view = r.textures[0].view.clone();
+    let view = r.slots[&0].view.clone();
     let slot = r.register_texture(d, &view);
     let source = format!("{DEFAULT_QUAD_SHADER}\n// retained");
     assert!(r.set_shader(d, &source));
     r.rebuild_for_format(d, wgpu::TextureFormat::Rgba8Unorm)
         .unwrap();
     assert_eq!(r.shader_source(), source);
-    assert_eq!(r.textures[slot as usize].view, view);
-    assert_eq!(r.bind_groups.len(), r.textures.len());
+    assert_eq!(r.slots[&slot].view, view);
+    assert!(r.has_texture(slot));
     assert!(
         r.rebuild_for_format(d, wgpu::TextureFormat::Depth24Plus)
             .is_err()
@@ -346,7 +394,7 @@ fn matching_draw_keeps_pipeline_and_texture_bindings() {
     )
     .unwrap();
     let pipeline = r.pipeline.pipeline().clone();
-    let binding = r.bind_groups[0].clone();
+    let binding = r.slots[&0].bind_group.clone();
     h.render_with(mp_core::Color::BLACK, |gpu, encoder, view, _, batch| {
         crate::RenderPipeline2D::new(&mut r, batch, CameraView::default(), None).draw(
             &mut FrameContext {
@@ -364,5 +412,5 @@ fn matching_draw_keeps_pipeline_and_texture_bindings() {
         );
     });
     assert_eq!(r.pipeline.pipeline(), &pipeline);
-    assert_eq!(r.bind_groups[0], binding);
+    assert_eq!(r.slots[&0].bind_group, binding);
 }

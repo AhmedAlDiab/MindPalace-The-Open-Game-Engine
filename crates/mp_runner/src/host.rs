@@ -131,7 +131,7 @@ impl Args {
             "snap" => (
                 &["--json", "--verbose"],
                 &[
-                    "--scene", "--tick", "--seed", "--out", "--width", "--height",
+                    "--scene", "--tick", "--seed", "--date", "--out", "--width", "--height",
                 ],
             ),
             "preview" => (
@@ -397,9 +397,23 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         "--seed",
         mp_tools::launch_defaults::effective_seed(None, defaults.sim.as_ref()),
     )?;
+    let date = match args.value("--date").or_else(|| {
+        defaults
+            .sim
+            .as_ref()
+            .and_then(|sim| sim.default_date.as_deref())
+    }) {
+        Some(text) => mp_runtime::calendar::parse_utc_date(text).ok_or_else(|| {
+            RunnerError::validation(format!(
+                "invalid --date {text}: expected YYYY-MM-DD (for example 2026-01-01)"
+            ))
+        })?,
+        None => SIM_DEFAULT_DATE,
+    };
     let out = args.value("--out").unwrap_or("snap.png");
 
     let mut app = load_app_from_scene::<G>(scene_path.clone(), scene, seed)?;
+    app.set_utc_date_override(Some(date));
     app.run_ticks(tick);
     let mut renderer = HeadlessRenderer::new(width, height)
         .map_err(|error| RunnerError::toolchain(error.to_string()))?;
@@ -448,16 +462,16 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let rgba = renderer
         .read_rgba()
         .map_err(|error| RunnerError::toolchain(error.to_string()))?;
-    let background = [rgba[0], rgba[1], rgba[2], rgba[3]];
-    let stats = mp_tools::pixel_stats(&rgba, background);
+    let background = app.background_srgb8();
+    let stats = mp_tools::pixel_stats_within(&rgba, background, 1);
     // Always write the frame first: a blank snapshot is still evidence the
     // caller can open, so the PNG lands before the exit-1 blank verdict.
     create_output_parent(Path::new(out))?;
     mp_tools::write_png(out, width, height, &rgba)
         .map_err(|error| RunnerError::asset(format!("could not write {out}: {error}")))?;
-    // A blank frame means the scene rendered nothing: a scene/asset problem
-    // (exit 1), never a toolchain failure.
-    if stats.non_background == 0 || stats.distinct_colours <= 1 {
+    // A blank frame means the scene rendered nothing beyond clear_color: a
+    // scene/asset problem (exit 1), never a toolchain failure.
+    if stats.non_background == 0 {
         let message = format!(
             "rendered frame is blank ({width}x{height}, {} non-background px, {} colours)",
             stats.non_background, stats.distinct_colours
@@ -739,29 +753,21 @@ fn upload_assets(
     for asset in app.atlas_assets() {
         let atlas = Atlas::load_from_source(&device, &queue, source.as_ref(), &asset.meta_path)
             .map_err(|error| RunnerError::asset(error.to_string()))?;
-        let slot = renderer
-            .renderer_mut()
-            .register_texture(&device, &atlas.texture.view);
-        if slot != asset.texture_slot_id {
-            return Err(RunnerError::asset(format!(
-                "atlas slot mismatch: expected {}, got {slot}",
-                asset.texture_slot_id
-            )));
-        }
+        renderer.renderer_mut().register_texture_at(
+            &device,
+            asset.texture_slot_id,
+            &atlas.texture.view,
+        );
         textures.push(atlas.texture);
     }
     for asset in app.font_assets() {
         let font = Font::load_from_source(&device, &queue, source.as_ref(), &asset.meta_path)
             .map_err(|error| RunnerError::asset(error.to_string()))?;
-        let slot = renderer
-            .renderer_mut()
-            .register_texture(&device, &font.texture.view);
-        if slot != asset.texture_slot_id {
-            return Err(RunnerError::asset(format!(
-                "font slot mismatch: expected {}, got {slot}",
-                asset.texture_slot_id
-            )));
-        }
+        renderer.renderer_mut().register_texture_at(
+            &device,
+            asset.texture_slot_id,
+            &font.texture.view,
+        );
         textures.push(font.texture);
     }
     Ok(textures)
@@ -883,6 +889,8 @@ mod tests {
                     "1",
                     "--seed",
                     "42",
+                    "--date",
+                    "2026-04-05",
                     "--width",
                     "10",
                     "--height",
@@ -1087,6 +1095,101 @@ mod tests {
             assert_eq!(error.code, EXIT_VALIDATION);
             assert!(error.message.contains("unknown field"), "{error:?}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snap_and_sim_match_state_hash_on_date_dependent_plugin() {
+        #[derive(Default)]
+        struct DatePlugin;
+        impl GamePlugin for DatePlugin {
+            fn register(&self, app: &mut GameApp) {
+                app.add_fixed_system(mp_runtime::FixedStage::Update, |app| {
+                    let offset = (app.utc_day_index() % 10) as f32 + (app.daily_seed(7) % 5) as f32;
+                    if let Ok(mut tr) = app.world_mut().get::<&mut mp_runtime::prelude::Transform>(
+                        mp_runtime::prelude::StableId(1),
+                    ) {
+                        tr.x = 8.0 + offset;
+                    }
+                });
+            }
+        }
+
+        let dir =
+            std::env::temp_dir().join(format!("mp-runner-date-parity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let scene = dir.join("scenes/main.scene.json");
+        std::fs::create_dir_all(scene.parent().unwrap()).unwrap();
+        std::fs::write(
+            &scene,
+            r#"{"version":1,"name":"date_parity","canvas":{"width":32,"height":32},"root_entities":[{"id":1,"components":{"Transform":{"x":16,"y":16},"ShapeSdf":{"shape":"circle","size":[12,12]}}}]}"#,
+        )
+        .unwrap();
+
+        let dump = dir.join("sim_default.json");
+        sim::<DatePlugin>(&[
+            "--scene".into(),
+            scene.display().to_string(),
+            "--ticks".into(),
+            "2".into(),
+            "--dump-state".into(),
+            dump.display().to_string(),
+        ])
+        .unwrap();
+        let sim_default = std::fs::read_to_string(&dump).unwrap();
+        let snap_default_png = dir.join("snap_default.png");
+        snap::<DatePlugin>(&[
+            "--scene".into(),
+            scene.display().to_string(),
+            "--tick".into(),
+            "2".into(),
+            "--out".into(),
+            snap_default_png.display().to_string(),
+        ])
+        .unwrap();
+        assert!(snap_default_png.is_file());
+
+        std::fs::write(
+            dir.join("mindpalace.toml"),
+            "[project]\nname = \"date_parity\"\n[sim]\ndefault_date = \"2026-06-15\"\n",
+        )
+        .unwrap();
+        let dump_manifest = dir.join("sim_manifest.json");
+        sim::<DatePlugin>(&[
+            "--scene".into(),
+            scene.display().to_string(),
+            "--ticks".into(),
+            "2".into(),
+            "--dump-state".into(),
+            dump_manifest.display().to_string(),
+        ])
+        .unwrap();
+        let sim_manifest = std::fs::read_to_string(&dump_manifest).unwrap();
+        assert_ne!(sim_default, sim_manifest);
+
+        let bad = snap::<DatePlugin>(&[
+            "--scene".into(),
+            scene.display().to_string(),
+            "--date".into(),
+            "31-12-2026".into(),
+        ])
+        .unwrap_err();
+        assert_eq!(bad.code, EXIT_VALIDATION);
+
+        let snap_explicit_png = dir.join("snap_explicit.png");
+        snap::<DatePlugin>(&[
+            "--scene".into(),
+            scene.display().to_string(),
+            "--tick".into(),
+            "2".into(),
+            "--date".into(),
+            "2027-03-09".into(),
+            "--out".into(),
+            snap_explicit_png.display().to_string(),
+        ])
+        .unwrap();
+        assert!(snap_explicit_png.is_file());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

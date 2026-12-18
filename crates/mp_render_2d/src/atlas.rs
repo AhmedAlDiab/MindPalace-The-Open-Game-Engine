@@ -237,21 +237,21 @@ impl Atlas {
 
 /// Normalized UV rectangle for a frame in `meta`.
 ///
-/// Exact frame edges would sample between the last texel of this frame and the
-/// first texel of the neighbouring atlas entry under linear filtering. Insetting
-/// by half a texel moves the sample onto texel centers, which removes the faint
-/// seam above a nine-slice panel without changing the frame rectangle.
+/// Normalized `[u0, v0, u1, v1]` for `name` using exact frame edges, matching
+/// [`crate::font::glyph_uv`].
+///
+/// GPU fragment centers on 1:1 quads already sample texel centers; linear-
+/// filtered upscaling relies on the atlas baker's edge-extrusion gutter
+/// (`extrude >= 1`) rather than cropping half a texel off each frame edge.
 pub fn frame_uv(meta: &AtlasMeta, name: &str) -> Option<[f32; 4]> {
     let frame = meta.frames.get(name)?;
     let width = meta.width.max(1) as f32;
     let height = meta.height.max(1) as f32;
-    let inset_x = 0.5f32.min(frame.w as f32 * 0.5);
-    let inset_y = 0.5f32.min(frame.h as f32 * 0.5);
     Some([
-        (frame.x as f32 + inset_x) / width,
-        (frame.y as f32 + inset_y) / height,
-        (frame.x as f32 + frame.w as f32 - inset_x) / width,
-        (frame.y as f32 + frame.h as f32 - inset_y) / height,
+        frame.x as f32 / width,
+        frame.y as f32 / height,
+        (frame.x as f32 + frame.w as f32) / width,
+        (frame.y as f32 + frame.h as f32) / height,
     ])
 }
 
@@ -306,12 +306,16 @@ mod tests {
 
     #[test]
     fn frame_uv_is_normalized() {
-        let meta = meta();
+        let mut meta = meta();
+        meta.frames
+            .insert("pixel".to_owned(), AtlasFrame::new(0, 0, 1, 1));
         let uv = frame_uv(&meta, "button").unwrap();
-        assert!((uv[0] - 0.0525).abs() < 1e-6);
-        assert!((uv[1] - 0.205).abs() < 1e-6);
-        assert!((uv[2] - 0.5475).abs() < 1e-6);
-        assert!((uv[3] - 0.695).abs() < 1e-6);
+        assert!((uv[0] - 0.05).abs() < 1e-6);
+        assert!((uv[1] - 0.2).abs() < 1e-6);
+        assert!((uv[2] - 0.55).abs() < 1e-6);
+        assert!((uv[3] - 0.7).abs() < 1e-6);
+        let pixel = frame_uv(&meta, "pixel").unwrap();
+        assert!(pixel[2] > pixel[0] && pixel[3] > pixel[1]);
         assert!(frame_uv(&meta, "missing").is_none());
     }
 

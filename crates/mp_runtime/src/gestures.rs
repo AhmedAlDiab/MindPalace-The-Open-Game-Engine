@@ -101,6 +101,20 @@ pub struct GestureConfig {
     pub long_press_ticks: u64,
 }
 
+impl GestureConfig {
+    /// True when all pixel-distance thresholds are finite, non-negative, and
+    /// square without overflowing to infinity.
+    pub fn is_valid(&self) -> bool {
+        is_valid_distance(self.tap_max_distance)
+            && is_valid_distance(self.drag_start_distance)
+            && is_valid_distance(self.swipe_min_distance)
+    }
+}
+
+fn is_valid_distance(value: f32) -> bool {
+    value.is_finite() && value >= 0.0 && (value * value).is_finite()
+}
+
 impl Default for GestureConfig {
     fn default() -> Self {
         Self {
@@ -153,6 +167,12 @@ pub struct GestureRecognizer {
 
 impl GestureRecognizer {
     pub fn new(config: GestureConfig) -> Self {
+        let config = if config.is_valid() {
+            config
+        } else {
+            log::warn!("invalid GestureConfig rejected in GestureRecognizer::new; using default");
+            GestureConfig::default()
+        };
         Self {
             config,
             tracks: [PointerTrack::default(); MAX_GESTURE_POINTERS],
@@ -167,8 +187,13 @@ impl GestureRecognizer {
         self.config
     }
 
-    pub fn set_config(&mut self, config: GestureConfig) {
+    pub fn set_config(&mut self, config: GestureConfig) -> bool {
+        if !config.is_valid() {
+            log::warn!("invalid GestureConfig rejected in GestureRecognizer::set_config");
+            return false;
+        }
         self.config = config;
+        true
     }
 
     pub fn events(&self) -> &[GestureEvent] {

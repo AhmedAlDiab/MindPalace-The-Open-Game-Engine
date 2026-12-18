@@ -127,15 +127,16 @@ impl Font {
     }
 }
 
-/// Normalized UV rectangle for a glyph.
+/// Normalized `[u0, v0, u1, v1]` for a glyph using exact frame edges, matching
+/// [`crate::atlas::frame_uv`].
 pub fn glyph_uv(meta: &MsdfFontMeta, glyph: &MsdfGlyph) -> [f32; 4] {
     let width = meta.width.max(1) as f32;
     let height = meta.height.max(1) as f32;
     [
         glyph.x as f32 / width,
         glyph.y as f32 / height,
-        (glyph.x + glyph.w) as f32 / width,
-        (glyph.y + glyph.h) as f32 / height,
+        (glyph.x as f32 + glyph.w as f32) / width,
+        (glyph.y as f32 + glyph.h as f32) / height,
     ]
 }
 

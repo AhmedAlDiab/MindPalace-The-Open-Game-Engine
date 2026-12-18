@@ -3,21 +3,33 @@ use crate::{AtlasAsset, BuildError, FontAsset, GameApp, read_json, resolve_refer
 use mp_schema::assets::{AtlasMeta, MsdfFontMeta};
 use std::path::Path;
 
+/// Monotonic texture slot allocator shared across initial load, hot reload,
+/// runtime loading, and scene pushes/swaps so retired slot IDs are never reused.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TextureSlotAllocator {
+    next: u32,
+}
+
+impl TextureSlotAllocator {
+    pub(crate) const fn new() -> Self {
+        Self { next: 1 }
+    }
+
+    pub(crate) fn allocate(&mut self) -> Result<u32, BuildError> {
+        let slot = self.next;
+        self.next = slot
+            .checked_add(1)
+            .ok_or_else(|| BuildError::Asset("texture slot ids exhausted".into()))?;
+        Ok(slot)
+    }
+}
+
 impl GameApp {
     pub fn particles(&self) -> &crate::particles::ParticlePool {
         &self.particles
     }
     pub fn particles_mut(&mut self) -> &mut crate::particles::ParticlePool {
         &mut self.particles
-    }
-
-    fn next_texture_slot(&self) -> u32 {
-        self.atlases
-            .values()
-            .map(|a| a.texture_slot_id)
-            .chain(self.fonts.values().map(|a| a.texture_slot_id))
-            .max()
-            .map_or(1, |slot| slot + 1)
     }
 
     /// Load an atlas relative to the current scene; hosts upload it on the next frame.
@@ -38,7 +50,7 @@ impl GameApp {
             meta_path.parent().unwrap_or_else(|| Path::new(".")),
             &meta.image,
         )?;
-        let texture_slot_id = self.next_texture_slot();
+        let texture_slot_id = self.texture_slots.allocate()?;
         self.atlases.insert(
             reference.to_owned(),
             AtlasAsset {
@@ -70,7 +82,7 @@ impl GameApp {
             meta_path.parent().unwrap_or_else(|| Path::new(".")),
             &meta.image,
         )?;
-        let texture_slot_id = self.next_texture_slot();
+        let texture_slot_id = self.texture_slots.allocate()?;
         self.fonts.insert(
             reference.to_owned(),
             FontAsset {

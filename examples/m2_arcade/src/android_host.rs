@@ -122,11 +122,8 @@ impl AndroidStarSweeper {
                     return false;
                 }
             };
-            let slot = next.register_texture(&gpu.device, &atlas.texture.view);
-            if slot != asset.texture_slot_id {
-                log::error!("atlas slot mismatch");
-                return false;
-            }
+            let slot = asset.texture_slot_id;
+            next.register_texture_at(&gpu.device, slot, &atlas.texture.view);
             textures.insert(slot, atlas.texture);
         }
         for asset in self.app.font_assets() {
@@ -142,11 +139,8 @@ impl AndroidStarSweeper {
                     return false;
                 }
             };
-            let slot = next.register_texture(&gpu.device, &font.texture.view);
-            if slot != asset.texture_slot_id {
-                log::error!("font slot mismatch");
-                return false;
-            }
+            let slot = asset.texture_slot_id;
+            next.register_texture_at(&gpu.device, slot, &font.texture.view);
             textures.insert(slot, font.texture);
         }
         self.renderer = Some(next);

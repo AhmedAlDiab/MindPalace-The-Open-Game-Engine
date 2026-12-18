@@ -6,6 +6,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M12.2)
+
+- Declare `INTERNET` and `ACCESS_NETWORK_STATE` in the `play-games` Android
+  feature manifest overlay (template and `m2_arcade` shell) while keeping base
+  `main/AndroidManifest.xml` free of network permissions.
+- Remove the half-texel inset in `mp_render_2d::frame_uv` so sprite and
+  nine-slice UVs match `glyph_uv` and 1×1 frames stay non-degenerate.
+- Replace dense `Vec` texture storage and `truncate_textures` with sparse-safe
+  `BTreeMap<u32, TextureSlot>` + `retain_texture_slots` in `Renderer2D` and a
+  single monotonic `TextureSlotAllocator` in `mp_runtime` so retired slot IDs
+  are never silently reused across reloads or scene transitions.
+- Add `--date <YYYY-MM-DD>` to `mp snap` (defaulting to `[sim].default_date`
+  then `2026-01-01`, and forwarded by `mp check`) so `state_hash` matches
+  `mp sim` across UTC midnight; compare `mp snap` frames against
+  `app.background_srgb8()` (±1 sRGB unit) so uniform non-clear frames pass
+  while clear-only frames still write `--out` and exit `1`.
+- Preserve runtime-spawned entities across `GameApp::reload_scene` via
+  `scene_owned: BTreeSet<StableId>` (swapped with `SceneState` and rejecting
+  ID collisions atomically), reject a second same-frame `push_scene`/`pop_scene`
+  with `false`, and validate `GestureConfig` thresholds in
+  `GestureRecognizer::new` and `bool`-returning `set_config` /
+  `set_gesture_config`.
+
+### Verification (M12.2)
+
+- On each of Rust `1.96.0` and `1.100.1`, 960 workspace tests passed in the
+  default profile and 959 passed in release. All 12 release tests across nine
+  zero-allocation suites passed with zero observed Rust heap allocations.
+  `cargo fmt --all -- --check` and
+  `cargo clippy --workspace --all-targets --locked -- -D warnings` passed on
+  both toolchains; `Cargo.lock` is unchanged.
+- Locked simulation hashes `ed1947465865795a`, `f55156021c8928ca` and fresh
+  `04f1d8d81584f121` matched; raw `mp schema digest` stayed at 1,712 bytes.
+- Host Android gates (NDK `28.2.13676358`, `cargo-ndk 4.1.2`, `arm64-v8a`
+  Clippy, `:app:verifyReleaseApk`, `zipalign -c -P 16 4`, `4/4 LOAD` at
+  `0x4000`, `apksigner verify`, and `verify-feature-gating.ps1`) passed on
+  `m2_arcade` (`4,570,418 B`, `release_signing=debug-fallback`, no network
+  permissions) and `m4_hybrid_3d` (`4,029,210 B`), plus a temporary
+  `play-games`-only release APK (`4,677,307 B`, `INTERNET` and
+  `ACCESS_NETWORK_STATE` present).
+
 ### Added (M12.1)
 
 - `CameraView::fit_design` in `mp_render_2d` centers a fixed design space with

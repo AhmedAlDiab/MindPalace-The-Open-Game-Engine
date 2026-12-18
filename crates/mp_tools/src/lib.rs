@@ -76,13 +76,20 @@ pub struct PixelStats {
 /// distinct RGB colours (bounded by a small `HashSet` so a 1080x2400 frame is
 /// cheap to inspect).
 pub fn pixel_stats(rgba: &[u8], background: [u8; 4]) -> PixelStats {
+    pixel_stats_within(rgba, background, 0)
+}
+
+/// Count pixels that differ from `background` by more than `tolerance` on any
+/// RGBA channel, and approximate the number of distinct RGB colours.
+pub fn pixel_stats_within(rgba: &[u8], background: [u8; 4], tolerance: u8) -> PixelStats {
     let mut stats = PixelStats {
         total: (rgba.len() / 4) as u64,
         ..PixelStats::default()
     };
     let mut seen = std::collections::HashSet::new();
     for pixel in rgba.as_chunks::<4>().0 {
-        if *pixel != background {
+        let matches_bg = (0..4).all(|i| pixel[i].abs_diff(background[i]) <= tolerance);
+        if !matches_bg {
             stats.non_background += 1;
         }
         let key = ((pixel[0] as u32) << 16) | ((pixel[1] as u32) << 8) | pixel[2] as u32;
@@ -152,6 +159,21 @@ mod tests {
         assert_eq!(stats.total, 3);
         assert_eq!(stats.non_background, 1);
         assert_eq!(stats.distinct_colours, 2);
+    }
+
+    #[test]
+    fn pixel_stats_within_handles_srgb_rounding_and_uniform_non_clear_frame() {
+        let clear = [10, 20, 30, 255];
+        let rounded_clear = [11, 19, 30, 255, 10, 20, 31, 255];
+        let clear_stats = pixel_stats_within(&rounded_clear, clear, 1);
+        assert_eq!(clear_stats.total, 2);
+        assert_eq!(clear_stats.non_background, 0);
+
+        let solid_non_clear = [200, 10, 10, 255, 200, 10, 10, 255];
+        let solid_stats = pixel_stats_within(&solid_non_clear, clear, 1);
+        assert_eq!(solid_stats.total, 2);
+        assert_eq!(solid_stats.non_background, 2);
+        assert_eq!(solid_stats.distinct_colours, 1);
     }
 
     #[test]
