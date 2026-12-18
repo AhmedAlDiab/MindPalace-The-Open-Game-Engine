@@ -89,7 +89,12 @@ fn find_frame(app: &GameApp, atlas_name: &str, sprite: &str) -> Option<([f32; 4]
         let Some(frame) = asset.meta.frames.get(sprite) else {
             continue;
         };
-        let uv = mp_render_2d::frame_uv(&asset.meta, sprite)?;
+        if frame.w == 0 || frame.h == 0 {
+            continue;
+        }
+        let Some(uv) = mp_render_2d::frame_uv(&asset.meta, sprite) else {
+            continue;
+        };
         return Some((uv, asset.texture_slot_id, [frame.w as f32, frame.h as f32]));
     }
     None

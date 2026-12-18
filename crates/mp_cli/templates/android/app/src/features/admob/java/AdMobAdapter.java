@@ -52,7 +52,8 @@ public final class AdMobAdapter implements AdBridge {
         return lifecycle.cancelLoad(kind, "sdk_exception");
     }
 
-    private final AdLifecycle lifecycle = new AdLifecycle();
+    private final AdLifecycle lifecycle;
+    private final EngineShim shim;
     private String interstitialPlacement;
     private String rewardedPlacement;
 
@@ -83,7 +84,7 @@ public final class AdMobAdapter implements AdBridge {
     private int reportedBannerHeightPx;
     private int lastBottomInsetPx;
     private boolean initializationStarted;
-    private boolean destroyed;
+    private volatile boolean destroyed;
     private boolean hostResumed;
     private boolean fullScreenShowing;
     private AppOpenAd appOpen;
@@ -99,8 +100,10 @@ public final class AdMobAdapter implements AdBridge {
     private FrameLayout nativeContainer;
     private int nativeGeneration;
 
-    public AdMobAdapter(Activity activity) {
+    public AdMobAdapter(Activity activity, EngineShim shim) {
         this.activity = activity;
+        this.shim = shim;
+        this.lifecycle = new AdLifecycle(shim);
         refreshBottomInset();
     }
 
@@ -681,10 +684,10 @@ public final class AdMobAdapter implements AdBridge {
     }
 
     @Override public void destroy() {
+        destroyed = true;
         onUi(() -> {
             lifecycle.cancelLoads("destroyed");
             lifecycle.finishShow("destroyed");
-            destroyed = true;
             fullScreenShowing = false;
             ++appOpenGeneration;
             ++rewardedInterstitialGeneration;
@@ -760,7 +763,7 @@ public final class AdMobAdapter implements AdBridge {
                     .put("reward_type", rewardType == null ? "" : rewardType)
                     .put("amount", amount);
             json.put("detail", (rewardType == null ? "" : rewardType) + " x" + amount);
-            EngineShim.emitEvent(EventIds.AD_EVENT, json.toString());
+            shim.emitEvent(EventIds.AD_EVENT, json.toString());
         } catch (JSONException ignored) {
             // Never let a logging failure kill the SDK callback thread.
         }

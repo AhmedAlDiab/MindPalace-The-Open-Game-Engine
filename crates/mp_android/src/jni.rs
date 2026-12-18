@@ -22,7 +22,11 @@ pub fn dropped_events() -> u32 {
 }
 pub(crate) struct Session(u64);
 pub(crate) fn teardown(session: Session) {
+    crate::session::clear_active_if(session.0);
     crate::session::remove(&BRIDGE, session.0, |bridge| bridge.generation);
+    if !crate::session::is_active() {
+        router().reset();
+    }
 }
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -61,17 +65,38 @@ fn native_on_event<'local>(
     event_type: jint,
     payload: JByteArray<'local>,
 ) -> jni::errors::Result<()> {
+    if !crate::session::is_active() {
+        return Ok(());
+    }
     let len = if payload.is_null() {
         None
     } else {
-        Some(payload.len(env)?)
+        match payload.len(env) {
+            Ok(len) => Some(len),
+            Err(error) => {
+                env.exception_clear();
+                log::warn!("[jni] payload.len failed: {error:?}");
+                return Ok(());
+            }
+        }
+    };
+    let Ok(event_id) = u16::try_from(event_type) else {
+        REJECTED.fetch_add(1, Ordering::Relaxed);
+        return Ok(());
     };
     if !crate::session::accepts(len) {
         REJECTED.fetch_add(1, Ordering::Relaxed);
         return Ok(());
     }
-    let bytes = env.convert_byte_array(&payload)?;
-    let event = PlatformEvent::from_wire(event_type as u16, &bytes);
+    let bytes = match env.convert_byte_array(&payload) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            env.exception_clear();
+            log::warn!("[jni] convert_byte_array failed: {error:?}");
+            return Ok(());
+        }
+    };
+    let event = PlatformEvent::from_wire(event_id, &bytes);
     router().push(event);
     Ok(())
 }
@@ -83,14 +108,18 @@ pub fn on_create(state: &OnCreateState) {
     // `jni::JavaVM` wrapper only borrows it for calls made while the VM is
     // alive.
     let vm = unsafe { JavaVM::from_raw(state.vm_as_ptr().cast()) };
-    if let Err(error) = vm.attach_current_thread(|env| install(env, state, &vm)) {
+    if let Err(error) = vm.attach_current_thread(|env| {
+        let res = install(env, state, &vm);
+        if res.is_err() {
+            env.exception_clear();
+        }
+        res
+    }) {
         log::error!("[jni] failed to install EngineShim bridge: {error:?}");
     }
 }
 
 fn install(env: &mut Env<'_>, state: &OnCreateState, vm: &JavaVM) -> jni::errors::Result<()> {
-    router().reset();
-    REJECTED.store(0, Ordering::Relaxed);
     // SAFETY: `activity_as_ptr` returns the activity global reference valid at
     // least until `android_on_create` returns; `JObject::from_raw` only wraps
     // the raw pointer for the duration of this call.
@@ -122,16 +151,11 @@ fn install(env: &mut Env<'_>, state: &OnCreateState, vm: &JavaVM) -> jni::errors
         env.register_native_methods(&class, &[NATIVE_ON_EVENT])?;
     }
 
-    // Let Java finish one-time setup now that `nativeOnEvent` is registered.
-    env.call_method(
-        &*shim,
-        jni::jni_str!("onNativeReady"),
-        jni::jni_sig!("()V"),
-        &[],
-    )?;
-
+    router().reset();
+    REJECTED.store(0, Ordering::Relaxed);
+    let generation = crate::session::next_generation();
     let bridge = Arc::new(Bridge {
-        generation: crate::session::next_generation(),
+        generation,
         vm: vm.clone(),
         shim,
         dispatch,
@@ -139,8 +163,23 @@ fn install(env: &mut Env<'_>, state: &OnCreateState, vm: &JavaVM) -> jni::errors
     let old = BRIDGE
         .write()
         .unwrap_or_else(|e| e.into_inner())
-        .replace(bridge);
+        .replace(Arc::clone(&bridge));
     drop(old);
+    crate::session::set_active(generation);
+
+    // Let Java finish one-time setup now that `nativeOnEvent` is registered.
+    if let Err(error) = env.call_method(
+        &*bridge.shim,
+        jni::jni_str!("onNativeReady"),
+        jni::jni_sig!("()V"),
+        &[],
+    ) {
+        crate::session::clear_active_if(generation);
+        crate::session::remove(&BRIDGE, generation, |b| b.generation);
+        env.exception_clear();
+        return Err(error);
+    }
+
     log::info!("[jni] EngineShim bridge installed (dispatch + nativeOnEvent cached)");
     Ok(())
 }
@@ -183,13 +222,17 @@ pub fn dispatch(id: MessageId, payload: &[u8]) {
         ];
         // SAFETY: `dispatch` was resolved from the shim class with signature
         // `(I[B)V`, so the cached method ID, void return, and two args match.
-        unsafe {
+        let call = unsafe {
             env.call_method_unchecked(
                 &*bridge.shim,
                 bridge.dispatch,
                 JavaType::Primitive(Primitive::Void),
                 &args,
-            )?;
+            )
+        };
+        if let Err(error) = call {
+            env.exception_clear();
+            return Err(error);
         }
         Ok(())
     });

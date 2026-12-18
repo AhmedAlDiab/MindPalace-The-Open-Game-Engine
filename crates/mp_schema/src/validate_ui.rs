@@ -24,6 +24,35 @@ pub(super) fn validate_ui(file: &str, doc: &UiDoc, report: &mut ValidationReport
                 positive(file, &format!("$.ui.theme.{name}"), value, report);
             }
         }
+        for (name, color) in [
+            ("bg", theme.bg),
+            ("surface", theme.surface),
+            ("surface_pressed", theme.surface_pressed),
+            ("surface_disabled", theme.surface_disabled),
+            ("text", theme.text),
+            ("text_disabled", theme.text_disabled),
+            ("accent", theme.accent),
+            ("border", theme.border),
+            ("scrim", theme.scrim),
+        ] {
+            if let Some(color) = color {
+                valid_color(file, &format!("$.ui.theme.{name}"), color, report);
+            }
+        }
+    }
+}
+
+fn valid_color(file: &str, path: &str, color: [f32; 4], report: &mut ValidationReport) {
+    if color
+        .iter()
+        .any(|c| !c.is_finite() || !(0.0..=1.0).contains(c))
+    {
+        report.error(
+            file,
+            path,
+            "INVALID_COLOR",
+            "color channels must be finite and in 0..=1",
+        );
     }
 }
 
@@ -55,7 +84,14 @@ fn widget(file: &str, path: &str, def: &WidgetDef, report: &mut ValidationReport
             (stack.width, stack.height, stack.children.as_slice())
         }
         WidgetDef::Text(text) => {
-            positive(file, &format!("{path}.size"), text.size, report);
+            if !text.size.is_finite() || text.size <= 0.0 || text.size > 4096.0 {
+                report.error(
+                    file,
+                    format!("{path}.size"),
+                    "INVALID_UI_SIZE",
+                    "must be finite and in (0, 4096]",
+                );
+            }
             (text.width, text.height, &[][..])
         }
         WidgetDef::Button(button) => (button.width, button.height, &[][..]),
@@ -88,7 +124,30 @@ fn widget(file: &str, path: &str, def: &WidgetDef, report: &mut ValidationReport
             );
             (scroll.width, scroll.height, scroll.children.as_slice())
         }
-        WidgetDef::Image(image) => (image.width, image.height, &[][..]),
+        WidgetDef::Image(image) => {
+            if image.sprite.trim().is_empty() {
+                report.error(
+                    file,
+                    format!("{path}.sprite"),
+                    "EMPTY_FRAME",
+                    "image sprite frame name must not be empty",
+                );
+            }
+            if let Some(atlas) = &image.atlas
+                && atlas.trim().is_empty()
+            {
+                report.error(
+                    file,
+                    format!("{path}.atlas"),
+                    "EMPTY_ASSET_PATH",
+                    "image atlas path must not be empty",
+                );
+            }
+            if let Some(tint) = image.tint {
+                valid_color(file, &format!("{path}.tint"), tint, report);
+            }
+            (image.width, image.height, &[][..])
+        }
         WidgetDef::Modal(modal) => (None, None, modal.children.as_slice()),
     };
     for (name, value) in [("width", width), ("height", height)] {

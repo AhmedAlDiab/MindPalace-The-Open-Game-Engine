@@ -1,7 +1,7 @@
 //! Host request delivery shared by platform hosts and CPU tests.
 use mp_platform::{EngineShim, PlatformServices};
 pub use mp_runtime::host_requests::drain_storage;
-use mp_runtime::{GameApp, HapticRequest, StorageRequest};
+use mp_runtime::{BillingRequest, GameApp, GamesRequest, HapticRequest, StorageRequest};
 
 /// Dispatch outside GameApp::step; disabled providers consume requests safely.
 pub fn drain_ads(app: &mut GameApp, ads: Option<&dyn mp_platform::AdService>) {
@@ -75,6 +75,22 @@ pub fn deliver_ad_event(app: &mut GameApp, event: &mp_platform::PlatformEvent) {
     }
 }
 
+/// Forward Billing and Play Games platform events into bounded runtime queues.
+pub fn deliver_service_event(app: &mut GameApp, event: &mp_platform::PlatformEvent) {
+    match event {
+        mp_platform::PlatformEvent::PurchaseResult(payload) => {
+            app.push_billing_reply(mp_platform::decode_billing_reply(payload));
+        }
+        mp_platform::PlatformEvent::AuthResult(payload) => {
+            app.push_auth_reply(mp_platform::decode_auth_reply(payload));
+        }
+        mp_platform::PlatformEvent::OpResult(payload) => {
+            app.push_gpgs_op_reply(mp_platform::decode_gpgs_op_reply(payload));
+        }
+        _ => {}
+    }
+}
+
 pub fn drain_platform(app: &mut GameApp, shim: &EngineShim<impl PlatformServices>) {
     for request in app.take_haptics() {
         match request {
@@ -94,6 +110,55 @@ pub fn drain_platform(app: &mut GameApp, shim: &EngineShim<impl PlatformServices
             StorageRequest::Delete { key } => shim.storage_delete(&key),
             StorageRequest::List => shim.storage().list(),
             StorageRequest::Flush => shim.storage().flush(),
+        }
+    }
+    let billing = shim.billing();
+    for request in app.drain_billing_requests() {
+        let Some(billing) = billing else { continue };
+        match request {
+            BillingRequest::QueryProducts {
+                product_type,
+                product_ids,
+            } => {
+                let ids: Vec<&str> = product_ids.iter().map(String::as_str).collect();
+                billing.query_products(product_type, &ids);
+            }
+            BillingRequest::Purchase {
+                product_type,
+                product_id,
+            } => billing.purchase(product_type, &product_id),
+            BillingRequest::Restore => billing.restore(),
+            BillingRequest::Acknowledge { token } => billing.acknowledge_purchase(&token),
+            BillingRequest::Consume { token } => billing.consume_purchase(&token),
+        }
+    }
+    let games = shim.game_services();
+    for request in app.drain_games_requests() {
+        let Some(games) = games else { continue };
+        match request {
+            GamesRequest::SignIn => games.request_sign_in(),
+            GamesRequest::UnlockAchievement { id } => games.unlock_achievement(&id),
+            GamesRequest::IncrementAchievement { id, steps } => {
+                games.increment_achievement(&id, steps);
+            }
+            GamesRequest::ShowAchievements => games.show_achievements_ui(),
+            GamesRequest::SubmitScore {
+                leaderboard_id,
+                score,
+            } => games.submit_score(&leaderboard_id, score),
+            GamesRequest::ShowLeaderboard { leaderboard_id } => {
+                games.show_leaderboard_ui(leaderboard_id.as_deref());
+            }
+            GamesRequest::SubmitEvent { event_id, amount } => {
+                games.submit_event(&event_id, amount);
+            }
+            GamesRequest::SnapshotOpen { name, create } => games.snapshot_open(&name, create),
+            GamesRequest::SnapshotRead { name } => games.snapshot_read(&name),
+            GamesRequest::SnapshotCommit {
+                name,
+                value,
+                policy,
+            } => games.snapshot_commit(&name, &value, policy),
         }
     }
 }

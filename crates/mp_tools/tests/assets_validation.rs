@@ -279,3 +279,59 @@ fn flipbook_validates_every_frame_and_caches_failed_atlas() {
     assert_eq!(report.errors[3].code, "ASSET_OUTSIDE_PROJECT");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn out_of_bounds_atlas_frame_and_invalid_font_line_height_are_rejected() {
+    let dir = std::env::temp_dir().join(format!("mp-assets-bounds-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ui.rgba"), vec![255u8; 2 * 2 * 4]).unwrap();
+    std::fs::write(
+        dir.join("ui.atlas.json"),
+        r#"{"version":1,"image":"ui.rgba","width":2,"height":2,"frames":{"oob":{"x":1,"y":0,"w":2,"h":2}}}"#,
+    )
+    .unwrap();
+    let mut scene = sprite_scene("ui.atlas.json");
+    scene.root_entities[0]
+        .components
+        .sprite_renderer
+        .as_mut()
+        .unwrap()
+        .frame = "oob".into();
+    let report = validate_scene_assets(&scene, &dir.join("main.scene.json"));
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.code == "ATLAS_FRAME_OUT_OF_BOUNDS"),
+        "{:?}",
+        report.errors
+    );
+
+    std::fs::write(dir.join("font.rgba"), vec![255u8; 2 * 2 * 4]).unwrap();
+    std::fs::write(
+        dir.join("font.msdf.json"),
+        r#"{"version":1,"image":"font.rgba","width":2,"height":2,"size":32,"px_range":4,"line_height":0,"glyphs":{}}"#,
+    )
+    .unwrap();
+    let mut fscene = scene_with(Components {
+        text_msdf: Some(mp_schema::TextMsdf {
+            font: "font.msdf.json".into(),
+            text: "".into(),
+            size: 32.0,
+            color: [1.0; 4],
+            z_layer: 0.0,
+            max_width: None,
+            align: mp_schema::TextAlign::Left,
+        }),
+        ..Components::default()
+    });
+    fscene.root_entities[0].id = Some(1);
+    let report = validate_scene_assets(&fscene, &dir.join("main.scene.json"));
+    assert!(
+        report.errors.iter().any(|e| e.code == "INVALID_FONT_META"),
+        "{:?}",
+        report.errors
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

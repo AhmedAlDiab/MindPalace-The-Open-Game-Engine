@@ -302,6 +302,7 @@ impl Game for PlayerHost {
 
     fn on_platform_event(&mut self, event: PlatformEvent) {
         crate::services::deliver_ad_event(&mut self.app, &event);
+        crate::services::deliver_service_event(&mut self.app, &event);
         match event {
             PlatformEvent::BannerEvent(payload) => {
                 let reply = mp_platform::decode_banner_reply(&payload);
@@ -366,7 +367,11 @@ impl Game for PlayerHost {
                     }
                 }
             }
-            PlatformEvent::AdEvent(_) | PlatformEvent::ConsentEvent(_) => {}
+            PlatformEvent::AdEvent(_)
+            | PlatformEvent::ConsentEvent(_)
+            | PlatformEvent::PurchaseResult(_)
+            | PlatformEvent::AuthResult(_)
+            | PlatformEvent::OpResult(_) => {}
             other => log::info!("[platform-event] {other:?}"),
         }
     }

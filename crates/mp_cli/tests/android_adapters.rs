@@ -1,3 +1,5 @@
+mod android_java_harness;
+
 fn adapter(feature: &str, name: &str) -> String {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let read = |dir: &str, package: &str| {
@@ -192,8 +194,22 @@ fn android_audio_waits_for_focus_before_starting() {
 }
 #[test]
 fn late_storage_completion_cannot_enter_replacement_session() {
-    assert!(shim().contains("synchronized void onDestroy()"));
-    assert!(shim().contains("if (!destroyed) nativeOnEvent(EventIds.STORAGE_EVENT, bytes)"));
+    android_java_harness::run_scenario("shim_teardown_and_ready");
+}
+
+#[test]
+fn compiled_java_billing_lifecycle_and_token_redaction() {
+    android_java_harness::run_scenario("billing_lifecycle_and_redaction");
+}
+
+#[test]
+fn compiled_java_playgames_responses_and_limits() {
+    android_java_harness::run_scenario("playgames_responses_and_limits");
+}
+
+#[test]
+fn compiled_java_ads_teardown_and_rewards() {
+    android_java_harness::run_scenario("ads_teardown_and_rewards");
 }
 
 #[test]
@@ -256,7 +272,10 @@ fn post_ad_load_exception_releases_pending_kind() {
         .collect();
     assert_eq!(calls.len(), 15);
     for line in calls {
-        assert_eq!(line.contains(", true, ()"), line.contains("AD_LOAD_"));
+        assert_eq!(
+            line.contains(", true, bridge ->"),
+            line.contains("AD_LOAD_")
+        );
     }
     assert!(s.contains("if (loading && bridge.failLoad(kind)) return;"));
     for provider in [rewards(), adapter("levelplay", "LevelPlay")] {

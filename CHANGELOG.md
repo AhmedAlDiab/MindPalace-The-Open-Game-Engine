@@ -6,6 +6,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M12.3)
+
+- Guard Android JNI teardown and lifecycle races (`ACTIVE_SESSION` atomic
+  check, `EngineShim.nativeLock` + `emitNative` + `postUi` activity-state
+  guards, `Consumer`-snapshot dispatchers, `TerminateWindow` clearing pending
+  `init_window`, non-zero surface dimension checks, surface teardown before
+  `jni::teardown`, full `active_pointers` clear on `Cancel`/`Pause`/`Stop`/
+  `FocusLost`, and bounded `Router` completion FIFO).
+- Harden Google Play Billing and Play Games Services v2 response handling
+  end-to-end: main-thread setup/disconnect serialization, immediate `destroy()`
+  guarding, preserved `productCache` on failed re-queries, empty ID/token
+  validation, `purchaseToken` log redaction, non-null `taskError` (`"canceled"`
+  on canceled tasks), `snapshotRead` payload preflight, `mp_platform` null-safe
+  wire decoders + `BillingReply::is_ok`, and zero-alloc-when-idle `mp_runtime`
+  + `mp_player_host` Billing/Play Games request & reply queues.
+- Add UI text & image validation gates: `find_frame` skips zero-size/missing
+  frames across atlases, `validate_ui` checks `WidgetDef::Image` (`EMPTY_FRAME`,
+  `EMPTY_ASSET_PATH`, `INVALID_COLOR`), all 9 `UiThemeDef` colors, and
+  `WidgetDef::Text` size `(0, 4096]`, `mp_tools` validates UI `Image` frames,
+  atlas frame bounds, and font `line_height`, and `diagnose_ui` measures
+  `TextSlot`s and warns on unresolved `Image` widgets.
+- Upgrade grep-only Android contract tests to a single-compile JDK 21 harness
+  (`android_java_harness`) compiling and executing all 13 template `.java`
+  files against lightweight Android/SDK stubs under `MP_REQUIRE_JAVA=1`.
+
+### Verification (M12.3)
+
+- On both Rust `1.96.0` and `1.100.1` inside the Linux container with
+  `MP_REQUIRE_JAVA=1`, `cargo fmt --check`, `cargo clippy --workspace
+  --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked`
+  passed (`974` debug on `1.96.0` & `1.100.1`; `973` release on `1.96.0`;
+  9/9 release zero-alloc suites; locked hashes `ed1947465865795a`,
+  `f55156021c8928ca`, `04f1d8d81584f121`; `1,712 B` schema digest; Skill Pack
+  v21 `64ebdba04971f259`; `Cargo.lock` unchanged).
+- Host Android gates passed: `cargo +1.96.0 ndk -t arm64-v8a clippy`, host
+  JDK 21 `MP_REQUIRE_JAVA=1` Java harness suites (`51` tests), `m2_arcade`
+  (`4,571,394 B` arm64 APK, `4/4 LOAD` at `0x4000`, `zipalign -c -P 16 4`,
+  `:app:verifyReleaseApk`, `apksigner verify`, `verify-feature-gating.ps1 -Expect none`),
+  `m4_hybrid_3d` (`4,027,114 B` arm64 APK), and physical device `RK8W704S8DR`
+  smoke test (live PID `26514`, clean `logcat`, non-blank `screencap`).
+
 ### Fixed (M12.2)
 
 - Declare `INTERNET` and `ACCESS_NETWORK_STATE` in the `play-games` Android

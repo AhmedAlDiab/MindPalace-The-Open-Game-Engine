@@ -178,7 +178,13 @@ pub fn diagnose_ui(
         let labelled = (0..tree.widgets().len() as u16)
             .filter_map(|widget| tree.widgets().slot(widget))
             .filter(|slot| !slot.label.is_empty())
-            .count();
+            .count()
+            + tree
+                .widgets()
+                .texts()
+                .iter()
+                .filter(|t| !t.text.is_empty())
+                .count();
         if labelled > 0 {
             diag.unmeasured_labels = labelled;
             warn(
@@ -277,6 +283,15 @@ pub fn diagnose_ui(
                 format!("widget {widget} ({kind}) outside canvas"),
             );
         }
+        if slot.kind == WidgetKind::Image && !slot.image.resolved {
+            warn(
+                &mut diag,
+                format!(
+                    "widget {widget} (image) unresolved sprite `{}`",
+                    slot.image.sprite.as_str()
+                ),
+            );
+        }
         diag.widgets.push(UiWidgetDiag {
             widget,
             kind,
@@ -285,6 +300,68 @@ pub fn diagnose_ui(
             overflowed,
             out_of_bounds,
         });
+    }
+    if let Some(font) = font {
+        for text_slot in tree.widgets().texts() {
+            let label = text_slot.text.as_str();
+            if label.is_empty() {
+                continue;
+            }
+            let rect = tree.rect(text_slot.node as usize).unwrap_or_default();
+            let size = (tree
+                .widgets()
+                .text_size(text_slot.node)
+                .unwrap_or(theme.font_size)
+                * theme.font_scale)
+                .max(1.0);
+            let opts = TextLayoutOptions {
+                max_width: if rect.width > 0.0 {
+                    Some(rect.width)
+                } else {
+                    None
+                },
+                max_height: if rect.height > 0.0 {
+                    Some(rect.height)
+                } else {
+                    None
+                },
+                wrap: false,
+                ellipsis: true,
+                min_scale: 0.5,
+                ..TextLayoutOptions::default()
+            };
+            scratch.clear();
+            let m = layout_text_opts_into(
+                font.meta,
+                font.slot,
+                label,
+                [rect.x, rect.y],
+                size,
+                theme.lin(theme.text),
+                0.0,
+                &opts,
+                &mut scratch,
+            );
+            if m.truncated {
+                warn(&mut diag, format!("text node {} truncated", text_slot.node));
+            }
+            if m.overflowed {
+                warn(
+                    &mut diag,
+                    format!("text node {} overflowed", text_slot.node),
+                );
+            }
+            if rect.x < -0.5
+                || rect.y < -0.5
+                || rect.x + rect.width > canvas[0] + 0.5
+                || rect.y + rect.height > canvas[1] + 0.5
+            {
+                warn(
+                    &mut diag,
+                    format!("text node {} outside canvas", text_slot.node),
+                );
+            }
+        }
     }
     diag
 }

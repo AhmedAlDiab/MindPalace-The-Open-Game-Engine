@@ -3,6 +3,22 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 pub(crate) const MAX_JNI_PAYLOAD: usize = 16 * 1024 * 1024;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+static ACTIVE_SESSION: AtomicU64 = AtomicU64::new(0);
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn is_active() -> bool {
+    ACTIVE_SESSION.load(Ordering::Acquire) != 0
+}
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn set_active(session: u64) {
+    ACTIVE_SESSION.store(session, Ordering::Release);
+}
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn clear_active_if(session: u64) {
+    if session != 0 {
+        let _ = ACTIVE_SESSION.compare_exchange(session, 0, Ordering::AcqRel, Ordering::Acquire);
+    }
+}
 pub(crate) fn accepts(len: Option<usize>) -> bool {
     len.is_some_and(|n| n <= MAX_JNI_PAYLOAD)
 }

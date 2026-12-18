@@ -70,7 +70,10 @@ fn hint_for(path: &str, code: &str, message: &str) -> String {
         "EMPTY_ASSET_PATH" => "point this at a baked asset (see `mp bake`)".to_owned(),
         "ZERO_SCALE" => "scale must be non-zero; use a small positive value".to_owned(),
         "INVALID_ZOOM" => "zoom must be positive (1.0 = canvas-native)".to_owned(),
-        "INVALID_TEXT_SIZE" => "text size must be in (0, 4096]".to_owned(),
+        "INVALID_TEXT_SIZE" | "INVALID_UI_SIZE" => {
+            "size must be finite and in (0, 4096]".to_owned()
+        }
+        "INVALID_UI_RANGE" => "value must be finite and within valid UI bounds".to_owned(),
         "INVALID_MAX_WIDTH" => "max_width must be positive, or omit it".to_owned(),
         "CIRCLE_NOT_SQUARE" => "circle shapes need equal width and height".to_owned(),
         "TOO_MANY_ENTITIES" => "split the scene; hard limit is 100000 entities".to_owned(),
@@ -78,6 +81,12 @@ fn hint_for(path: &str, code: &str, message: &str) -> String {
         "NON_FINITE" => "replace NaN/Infinity with a finite number".to_owned(),
         "INVALID_BORDER" => "border sizes must be non-negative".to_owned(),
         "EMPTY_FRAME" => "name an existing frame in the atlas meta".to_owned(),
+        "MISSING_ATLAS_FRAME" => {
+            "check that the frame exists in the referenced atlas meta".to_owned()
+        }
+        "EMPTY_ATLAS_FRAME" => "give the atlas frame non-zero width and height".to_owned(),
+        "ATLAS_FRAME_OUT_OF_BOUNDS" => "keep atlas frame rect inside atlas image bounds".to_owned(),
+        "INVALID_FONT_META" => "font meta line_height must be finite and positive".to_owned(),
         "INVALID_JSON" => "fix the JSON syntax at the reported position".to_owned(),
         _ => String::new(),
     };
@@ -137,7 +146,7 @@ fn enum_hint(path: &str, message: &str) -> String {
         &["left", "center", "right"]
     } else if path.contains("WidgetDef") || path.contains(".type") {
         &[
-            "stack", "text", "button", "toggle", "slider", "scroll", "modal",
+            "stack", "text", "button", "toggle", "slider", "scroll", "image", "modal",
         ]
     } else {
         &[]
@@ -225,6 +234,24 @@ fn valid_fields_for(path: &str) -> Vec<&'static str> {
             "end_color",
             "rate",
             "burst",
+        ]
+    } else if p.contains(".ui.theme") {
+        vec![
+            "bg",
+            "surface",
+            "surface_pressed",
+            "surface_disabled",
+            "text",
+            "text_disabled",
+            "accent",
+            "border",
+            "scrim",
+            "corner_radius",
+            "border_width",
+            "spacing",
+            "shadow_feather",
+            "font_size",
+            "font_scale",
         ]
     } else if p.contains(".flipbooks") {
         vec!["entity", "atlas", "frames", "fps", "looping", "z_layer"]

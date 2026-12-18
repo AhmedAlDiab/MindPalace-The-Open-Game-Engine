@@ -234,3 +234,28 @@ fn overlong_authored_labels_are_counted_at_utf8_boundaries() {
         2
     );
 }
+
+#[test]
+fn text_nodes_count_as_unmeasured_without_font_and_unresolved_images_warn() {
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
+        "root": {
+            "type": "stack",
+            "children": [
+                {"type": "text", "text": "Score: 100", "size": 24.0},
+                {"type": "image", "sprite": "missing_icon", "width": 32.0, "height": 32.0}
+            ]
+        }
+    }))
+    .unwrap();
+    let mut tree = UiTree::from_doc(&doc);
+    tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
+    let diag = diagnose_ui(&tree, &UiTheme::DARK, None, [200.0, 200.0]);
+    assert_eq!(diag.unmeasured_labels, 1);
+    assert!(
+        diag.warnings
+            .iter()
+            .any(|w| w.contains("unresolved sprite `missing_icon`")),
+        "{:?}",
+        diag.warnings
+    );
+}

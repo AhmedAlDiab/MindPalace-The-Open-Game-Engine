@@ -13,6 +13,7 @@ pub(super) type AtlasCache = std::collections::HashMap<PathBuf, Option<AtlasMeta
 pub(super) enum Frames<'a> {
     Single(&'a str, Option<[f32; 4]>),
     Clip(&'a [String]),
+    UiImage(&'a str),
 }
 
 pub(super) fn check_atlas(
@@ -47,7 +48,7 @@ pub(super) fn check_atlas(
         return;
     };
     let count = match frames {
-        Frames::Single(..) => 1,
+        Frames::Single(..) | Frames::UiImage(..) => 1,
         Frames::Clip(names) => names.len(),
     };
     for index in 0..count {
@@ -56,6 +57,7 @@ pub(super) fn check_atlas(
         }
         let (frame_name, frame_path, border) = match frames {
             Frames::Single(name, border) => (name, format!("{path}.frame"), border),
+            Frames::UiImage(name) => (name, format!("{path}.sprite"), None),
             Frames::Clip(names) => (
                 names[index].as_str(),
                 format!("{path}.frames[{index}]"),
@@ -75,9 +77,22 @@ pub(super) fn check_atlas(
         if frame.w == 0 || frame.h == 0 {
             report.error(
                 file,
-                frame_path,
+                frame_path.clone(),
                 "EMPTY_ATLAS_FRAME",
                 format!("frame `{frame_name}` has zero size"),
+            );
+        }
+        if frame.x.saturating_add(frame.w) > meta.width
+            || frame.y.saturating_add(frame.h) > meta.height
+        {
+            report.error(
+                file,
+                frame_path,
+                "ATLAS_FRAME_OUT_OF_BOUNDS",
+                format!(
+                    "frame `{frame_name}` ({}+{}x{}+{}) exceeds atlas {}x{}",
+                    frame.x, frame.w, frame.y, frame.h, meta.width, meta.height
+                ),
             );
         }
 
@@ -96,6 +111,31 @@ pub(super) fn check_atlas(
                 );
             }
         }
+    }
+}
+
+pub(super) fn check_ui_image_any_atlas(
+    file: &str,
+    path: &str,
+    sprite: &str,
+    cache: &AtlasCache,
+    report: &mut ValidationReport,
+) {
+    let found = cache.values().flatten().any(|meta| {
+        meta.frames.get(sprite).is_some_and(|frame| {
+            frame.w > 0
+                && frame.h > 0
+                && frame.x.saturating_add(frame.w) <= meta.width
+                && frame.y.saturating_add(frame.h) <= meta.height
+        })
+    });
+    if !found {
+        report.error(
+            file,
+            format!("{path}.sprite"),
+            "MISSING_ATLAS_FRAME",
+            format!("no loaded scene atlas has valid frame `{sprite}`"),
+        );
     }
 }
 pub(super) fn check_font(
@@ -143,6 +183,17 @@ pub(super) fn check_font(
             format!("{path}.font"),
             "INVALID_PX_RANGE",
             format!("px_range {} is outside 0.5..=64", meta.px_range),
+        );
+    }
+    if !(meta.line_height.is_finite() && meta.line_height > 0.0) {
+        report.error(
+            file,
+            format!("{path}.font"),
+            "INVALID_FONT_META",
+            format!(
+                "line_height {} must be finite and positive",
+                meta.line_height
+            ),
         );
     }
 

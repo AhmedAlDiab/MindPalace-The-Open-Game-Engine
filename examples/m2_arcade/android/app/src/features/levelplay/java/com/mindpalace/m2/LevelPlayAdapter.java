@@ -53,10 +53,11 @@ public final class LevelPlayAdapter implements AdBridge {
         return lifecycle.cancelLoad(kind, "sdk_exception");
     }
 
-    private final AdLifecycle lifecycle = new AdLifecycle();
+    private final AdLifecycle lifecycle;
+    private final EngineShim shim;
     private boolean hostResumed;
     private boolean fullScreenShowing;
-    private boolean destroyed;
+    private volatile boolean destroyed;
     private void unsupported(String kind, String placement) {
         activity.runOnUiThread(() -> {
             if (destroyed) return;
@@ -64,7 +65,7 @@ public final class LevelPlayAdapter implements AdBridge {
                 JSONObject json = new JSONObject().put("event", "failed").put("status", "failed")
                         .put("kind", kind).put("placement", AdLifecycle.text(placement, "default"))
                         .put("reason", "unsupported_format");
-                EngineShim.emitEvent(EventIds.AD_EVENT, json.toString());
+                shim.emitEvent(EventIds.AD_EVENT, json.toString());
             } catch (JSONException ignored) { }
         });
     }
@@ -117,8 +118,10 @@ public final class LevelPlayAdapter implements AdBridge {
     private boolean initializing;
     private final Map<String, Runnable> pendingLoads = new LinkedHashMap<>();
 
-    public LevelPlayAdapter(Activity activity) {
+    public LevelPlayAdapter(Activity activity, EngineShim shim) {
         this.activity = activity;
+        this.shim = shim;
+        this.lifecycle = new AdLifecycle(shim);
         refreshBottomInset();
     }
 
@@ -571,7 +574,7 @@ public final class LevelPlayAdapter implements AdBridge {
                     .put("reward_type", rewardType == null ? "" : rewardType)
                     .put("amount", amount);
             json.put("detail", (rewardType == null ? "" : rewardType) + " x" + amount);
-            EngineShim.emitEvent(EventIds.AD_EVENT, json.toString());
+            shim.emitEvent(EventIds.AD_EVENT, json.toString());
         } catch (JSONException ignored) {
             // Never let a logging failure kill the SDK callback thread.
         }

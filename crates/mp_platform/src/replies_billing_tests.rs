@@ -139,3 +139,34 @@ fn manual_snapshot_error_preserves_operation_and_name() {
         Some("manual_conflict_resolution_unsupported")
     );
 }
+
+#[test]
+fn billing_null_fields_and_is_ok_behave_safely() {
+    let reply = decode_billing_reply(
+        br#"{"event":"product_details","responseCode":null,"products":null,"detail":null}"#,
+    );
+    assert!(!reply.is_ok());
+    assert!(matches!(
+        reply,
+        BillingReply::Products {
+            response_code: 6,
+            ref products
+        } if products.is_empty()
+    ));
+
+    let ok =
+        decode_billing_reply(br#"{"event":"billing_setup","responseCode":0,"detail":"ready"}"#);
+    assert!(ok.is_ok());
+}
+
+#[test]
+fn auth_missing_signed_in_is_unknown_and_corrupt_hex_fails_op() {
+    assert_eq!(
+        decode_auth_reply(br#"{"error":"pending"}"#),
+        AuthReply::Unknown
+    );
+    let op = decode_gpgs_op_reply(br#"{"op":"snapshot_read","name":"save1","ok":true,"hex":"zz"}"#);
+    assert!(!op.ok);
+    assert_eq!(op.data, None);
+    assert_eq!(op.error.as_deref(), Some("bad_hex"));
+}
