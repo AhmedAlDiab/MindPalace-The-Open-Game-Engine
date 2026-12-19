@@ -1,6 +1,11 @@
 //! Shared host replay routing for simulation and diagnostic timelines.
 use crate::{GameApp, InputScript, TouchEvent, ui::UiTree};
 
+/// Hard upper bound on simulated ticks for `mp sim`, `mp snap`, `mp_runner`,
+/// and `mp_player` (~4.6 hours at 60 Hz) so unbounded flags cannot hang or
+/// overflow tick counters.
+pub const MAX_SIM_TICKS: u64 = 1_000_000;
+
 pub struct Replay {
     script: Option<InputScript>,
     tree: Option<UiTree>,

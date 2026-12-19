@@ -9,20 +9,13 @@
 
 use std::path::{Path, PathBuf};
 
-/// `SKILL.md` is the always-read entry point.
-const SKILL_MD_MAX: usize = 1_024;
-/// Any single `references/*.md` file.
-const REFERENCE_MAX: usize = 4_800;
-/// All `references/*.md` files together (the Track 0 context budget).
-const REFERENCES_TOTAL_MAX: usize = 17_000;
-/// The whole shipped pack, file for file.
-const PACK_TOTAL_MAX: usize = 19_000;
-/// The root `AGENTS.md` scaffold.
-const ROOT_AGENTS_MAX: usize = 1_024;
-/// `mp schema digest` text form.
-const SCHEMA_DIGEST_MAX: usize = 2_048;
-/// One `UiSummary` for a 50-widget screen.
-const UI_SUMMARY_MAX: usize = 2_048;
+#[path = "pack_budget/mod.rs"]
+mod pack_budget;
+
+use pack_budget::{
+    MIN_REFERENCES_CRLF_HEADROOM, PACK_TOTAL_MAX, REFERENCE_MAX, REFERENCES_TOTAL_MAX,
+    ROOT_AGENTS_MAX, SCHEMA_DIGEST_MAX, SKILL_MD_MAX, UI_SUMMARY_MAX, crlf_len,
+};
 
 fn skills_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -34,7 +27,9 @@ fn read(relative: &str) -> (String, usize) {
     let path = skills_dir().join(relative);
     let bytes = std::fs::read(&path)
         .unwrap_or_else(|error| panic!("could not read {}: {error}", path.display()));
-    (String::from_utf8_lossy(&bytes).into_owned(), bytes.len())
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let len = crlf_len(&text).max(bytes.len());
+    (text, len)
 }
 
 fn references() -> Vec<(String, usize)> {
@@ -48,12 +43,13 @@ fn references() -> Vec<(String, usize)> {
                 return None;
             }
             let bytes = std::fs::read(&path).expect("readable reference");
+            let text = String::from_utf8_lossy(&bytes);
             Some((
                 path.file_name()
                     .and_then(|name| name.to_str())
                     .expect("utf-8 filename")
                     .to_owned(),
-                bytes.len(),
+                crlf_len(&text).max(bytes.len()),
             ))
         })
         .collect();
@@ -89,6 +85,11 @@ fn references_total_stays_under_the_context_budget() {
     assert!(
         total < REFERENCES_TOTAL_MAX,
         "references total {total} B, cap {REFERENCES_TOTAL_MAX} B"
+    );
+    assert!(
+        REFERENCES_TOTAL_MAX - total >= MIN_REFERENCES_CRLF_HEADROOM,
+        "references CRLF headroom {} B < {MIN_REFERENCES_CRLF_HEADROOM} B",
+        REFERENCES_TOTAL_MAX - total
     );
 }
 

@@ -35,6 +35,26 @@ fn compiler_errors_override_toolchain_substring_heuristics() {
 }
 
 #[test]
+fn test_panic_mentioning_not_installed_is_not_toolchain_failure() {
+    let stage = cargo_stage(
+        false,
+        "running 1 test\ntest missing_tool ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored\n",
+        "   Running tests/doctor.rs (target/debug/deps/doctor)\nthread 'missing_tool' panicked at foo:1:1:\nadb is not installed: no such file or directory (os error 2)\n",
+    );
+    assert!(!stage.ok);
+    assert!(!stage.toolchain, "test failure must exit 1, not 4");
+    assert_eq!(stage.counts.failed, 1);
+
+    let pre = cargo_stage(
+        false,
+        "",
+        "error: toolchain '1.96.0-x86_64-unknown-linux-gnu' is not installed\n",
+    );
+    assert!(!pre.ok);
+    assert!(pre.toolchain);
+}
+
+#[test]
 fn run_cargo_ignores_the_legacy_mp_cargo_environment_hook() {
     if std::env::var_os("MP_TEST_CARGO_CHILD").is_some() {
         let stage = run_cargo(Path::new("."), &["--version".into()]);

@@ -214,6 +214,16 @@ impl Args {
     }
 }
 
+fn validate_ticks(flag: &str, value: u64) -> Result<u64, RunnerError> {
+    if value > mp_runtime::MAX_SIM_TICKS {
+        return Err(RunnerError::validation(format!(
+            "{flag} {value} exceeds maximum of {} ticks",
+            mp_runtime::MAX_SIM_TICKS
+        )));
+    }
+    Ok(value)
+}
+
 fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let args = Args::parse("sim", raw)?;
     if args.value("--time").is_some() && args.value("--date").is_some() {
@@ -222,7 +232,7 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         ));
     }
     let scene_path = scene_path(&args)?;
-    let ticks = args.number("--ticks", 600u64)?;
+    let ticks = validate_ticks("--ticks", args.number("--ticks", 600u64)?)?;
     let defaults = mp_tools::launch_defaults::LaunchDefaults::load(&scene_path)
         .map_err(RunnerError::validation)?;
     let script = args.value("--input").map(read_input_script).transpose()?;
@@ -390,7 +400,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             "snapshot size {width}x{height} is outside 1..=16384"
         )));
     }
-    let tick = args.number("--tick", 0u64)?;
+    let tick = validate_ticks("--tick", args.number("--tick", 0u64)?)?;
     let defaults = mp_tools::launch_defaults::LaunchDefaults::load(&scene_path)
         .map_err(RunnerError::validation)?;
     let seed = args.number(
@@ -1190,6 +1200,54 @@ mod tests {
         .unwrap();
         assert!(snap_explicit_png.is_file());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sim_and_snap_reject_ticks_above_max_ticks() {
+        assert_eq!(
+            validate_ticks("--ticks", mp_runtime::MAX_SIM_TICKS).unwrap(),
+            mp_runtime::MAX_SIM_TICKS
+        );
+        assert_eq!(
+            validate_ticks("--ticks", mp_runtime::MAX_SIM_TICKS + 1)
+                .unwrap_err()
+                .code,
+            EXIT_VALIDATION
+        );
+        let dir = std::env::temp_dir().join(format!("mp-runner-max-ticks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let scene = dir.join("main.scene.json");
+        std::fs::write(
+            &scene,
+            r#"{"version":1,"name":"ticks","canvas":{"width":64,"height":64,"background":[0,0,0,1]},"root_entities":[]}"#,
+        )
+        .unwrap();
+        let scene_arg = scene.display().to_string();
+        for bad in [
+            (mp_runtime::MAX_SIM_TICKS + 1).to_string(),
+            u64::MAX.to_string(),
+            "99999999999999999999999999".to_owned(),
+        ] {
+            let err = sim::<EmptyPlugin>(&[
+                "--scene".into(),
+                scene_arg.clone(),
+                "--ticks".into(),
+                bad.clone(),
+            ])
+            .unwrap_err();
+            assert_eq!(err.code, EXIT_VALIDATION, "sim {bad}");
+
+            let err = snap::<EmptyPlugin>(&[
+                "--scene".into(),
+                scene_arg.clone(),
+                "--tick".into(),
+                bad.clone(),
+            ])
+            .unwrap_err();
+            assert_eq!(err.code, EXIT_VALIDATION, "snap {bad}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

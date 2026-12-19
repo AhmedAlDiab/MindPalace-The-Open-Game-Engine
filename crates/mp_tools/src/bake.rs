@@ -15,7 +15,7 @@ use fdsm::generate::generate_msdf;
 use fdsm::render::correct_sign_msdf;
 use fdsm::shape::Shape;
 use fdsm::transform::Transform;
-use fdsm_ttf_parser::ttf_parser::{Face, GlyphId};
+use fdsm_ttf_parser::ttf_parser::{Face, GlyphId, Rect};
 use image::RgbImage;
 use mp_schema::assets::{AtlasFrame, AtlasMeta, MsdfFontMeta, MsdfGlyph};
 
@@ -142,20 +142,24 @@ pub fn bake_font(
             continue;
         };
         let advance = face.glyph_hor_advance(glyph_id).unwrap_or(0) as f64 * scale;
-        let Some(image) = rasterize_glyph(&face, glyph_id, scale, px_range) else {
-            pending.push(Pending {
-                ch,
-                advance: advance as f32,
-                offset_x: 0.0,
-                offset_y: 0.0,
-                image: None,
-            });
-            continue;
+        let (image, bbox) = match rasterize_glyph(&face, glyph_id, scale, px_range) {
+            GlyphRaster::Image { image, bbox } => (image, bbox),
+            GlyphRaster::NoInk => {
+                pending.push(Pending {
+                    ch,
+                    advance: advance as f32,
+                    offset_x: 0.0,
+                    offset_y: 0.0,
+                    image: None,
+                });
+                continue;
+            }
+            GlyphRaster::Failed => {
+                missing.push(ch);
+                continue;
+            }
         };
 
-        let bbox = face
-            .glyph_bounding_box(glyph_id)
-            .ok_or_else(|| format!("glyph `{ch}` has no bounding box"))?;
         let offset_x = bbox.x_min as f64 * scale - px_range;
         let offset_y = -(bbox.y_max as f64) * scale - px_range;
 
@@ -266,26 +270,43 @@ pub fn bake_font(
     })
 }
 
-fn rasterize_glyph(
-    face: &Face<'_>,
-    glyph_id: GlyphId,
-    scale: f64,
-    px_range: f64,
-) -> Option<RgbImage> {
-    let shape = fdsm_ttf_parser::load_shape_from_face(face, glyph_id)?;
-    let bbox = face.glyph_bounding_box(glyph_id)?;
+enum GlyphRaster {
+    Image { image: RgbImage, bbox: Rect },
+    NoInk,
+    Failed,
+}
+
+fn rasterize_glyph(face: &Face<'_>, glyph_id: GlyphId, scale: f64, px_range: f64) -> GlyphRaster {
+    let Some(bbox) = face.glyph_bounding_box(glyph_id) else {
+        return GlyphRaster::NoInk;
+    };
     let ink_width = ((bbox.x_max as f64 - bbox.x_min as f64) * scale).max(0.0);
     let ink_height = ((bbox.y_max as f64 - bbox.y_min as f64) * scale).max(0.0);
     if ink_width < 0.01 || ink_height < 0.01 {
-        return None;
+        return GlyphRaster::NoInk;
     }
 
-    let margin = px_range.ceil() as u32;
-    let width = ink_width.ceil() as u32 + margin * 2;
-    let height = ink_height.ceil() as u32 + margin * 2;
-    if width == 0 || height == 0 || width > 4096 || height > 4096 {
-        return None;
+    let margin_f = px_range.ceil();
+    let width_f = ink_width.ceil();
+    let height_f = ink_height.ceil();
+    if !margin_f.is_finite() || margin_f < 0.0 || !width_f.is_finite() || !height_f.is_finite() {
+        return GlyphRaster::Failed;
     }
+    let margin = (margin_f as u64).saturating_mul(2);
+    let Some(width) = (width_f as u64).checked_add(margin) else {
+        return GlyphRaster::Failed;
+    };
+    let Some(height) = (height_f as u64).checked_add(margin) else {
+        return GlyphRaster::Failed;
+    };
+    if width == 0 || height == 0 || width > 4096 || height > 4096 {
+        return GlyphRaster::Failed;
+    }
+    let (width, height) = (width as u32, height as u32);
+
+    let Some(mut shape) = fdsm_ttf_parser::load_shape_from_face(face, glyph_id) else {
+        return GlyphRaster::Failed;
+    };
 
     // Map font units into the local image. Fonts use y-up, so the generated
     // image is flipped vertically afterwards.
@@ -296,7 +317,6 @@ fn rasterize_glyph(
     let similarity = nalgebra::Similarity2::new(translation, 0.0, scale);
     let affine: nalgebra::Affine2<f64> = nalgebra::convert(similarity);
 
-    let mut shape = shape;
     shape.transform(&affine);
     let colored = Shape::edge_coloring_simple(shape, 0.03, 0x5EED_1234);
     let prepared = colored.prepare();
@@ -310,7 +330,10 @@ fn rasterize_glyph(
     for (x, y, pixel) in image.enumerate_pixels() {
         flipped.put_pixel(x, height - 1 - y, *pixel);
     }
-    Some(flipped)
+    GlyphRaster::Image {
+        image: flipped,
+        bbox,
+    }
 }
 
 /// Bake a PNG into a raw `.rgba` plus `.atlas.json`.
@@ -470,6 +493,66 @@ mod tests {
         let text = std::fs::read_to_string(dir.join("ui.atlas.json")).unwrap();
         let meta: AtlasMeta = serde_json::from_str(&text).unwrap();
         assert!(meta.frames.contains_key("full"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rasterize_glyph_separates_no_ink_from_oversized_failure() {
+        let font_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/m2_arcade/assets/fonts/Silkscreen-Regular.ttf");
+        let bytes = std::fs::read(&font_path).unwrap();
+        let face = Face::parse(&bytes, 0).unwrap();
+        let scale = 16.0_f64 / face.units_per_em() as f64;
+
+        let space_id = face.glyph_index(' ').unwrap();
+        assert!(matches!(
+            rasterize_glyph(&face, space_id, scale, 2.0),
+            GlyphRaster::NoInk
+        ));
+
+        let a_id = face.glyph_index('A').unwrap();
+        assert!(matches!(
+            rasterize_glyph(&face, a_id, scale, 2.0),
+            GlyphRaster::Image { .. }
+        ));
+
+        let huge_scale = 8192.0_f64 / face.units_per_em() as f64;
+        let m_id = face.glyph_index('M').unwrap();
+        assert!(matches!(
+            rasterize_glyph(&face, m_id, huge_scale, 64.0),
+            GlyphRaster::Failed
+        ));
+    }
+
+    #[test]
+    fn bake_font_keeps_space_out_of_missing_and_records_unbaked_glyphs() {
+        let font_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/m2_arcade/assets/fonts/Silkscreen-Regular.ttf");
+        let dir = std::env::temp_dir().join(format!("mp-bake-font-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let prefix = dir.join("small");
+        let report = bake_font(
+            &font_path,
+            &prefix,
+            &FontBakeOptions {
+                size: 16.0,
+                px_range: 2.0,
+                charset: vec![' ', 'A', '\u{10ffff}'],
+            },
+        )
+        .unwrap();
+        assert_eq!(report.missing, vec!['\u{10ffff}']);
+        let meta: MsdfFontMeta = serde_json::from_str(
+            &std::fs::read_to_string(prefix.with_extension("msdf.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(meta.glyphs.contains_key(" "));
+        assert_eq!(meta.glyphs[" "].w, 0);
+        assert!(meta.glyphs["A"].w > 0);
+        assert!(!meta.glyphs.contains_key("\u{10ffff}"));
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

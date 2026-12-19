@@ -424,8 +424,8 @@ enum SceneCommand {
     /// Set one target to a complete JSON value.
     ///
     /// Targets: `@scene[.field...]` (`"@scene background"` also aliases
-    /// `canvas.background`), `<name|id|#id>[.field...]`, bare scene fields
-    /// such as `canvas.width`, or a JSON pointer.
+    /// `canvas.background`), `<name|id|#id>[.id|.name|.field...]`, bare scene
+    /// fields such as `canvas.width`, or a JSON pointer.
     Set {
         /// Project directory or scene file.
         path: PathBuf,
@@ -1146,6 +1146,12 @@ fn cmd_sim(
     output: SimOutput,
 ) -> Result<u8, CliError> {
     let settings = manifest::Manifest::for_input(path)?;
+    if ticks > mp_runtime::MAX_SIM_TICKS {
+        return Err(CliError::validation(format!(
+            "--ticks {ticks} exceeds maximum of {} ticks",
+            mp_runtime::MAX_SIM_TICKS
+        )));
+    }
     let json_output = output.json;
     let timings = output.timings;
     let verbose = output.verbose;
@@ -1396,6 +1402,12 @@ fn cmd_snap(
     json_output: bool,
 ) -> Result<u8, CliError> {
     let settings = manifest::Manifest::for_input(scene_path)?;
+    if tick > mp_runtime::MAX_SIM_TICKS {
+        return Err(CliError::validation(format!(
+            "--tick {tick} exceeds maximum of {} ticks",
+            mp_runtime::MAX_SIM_TICKS
+        )));
+    }
     let seed = mp_tools::launch_defaults::effective_seed(seed, settings.sim.as_ref());
     let date = sim_date(
         date,

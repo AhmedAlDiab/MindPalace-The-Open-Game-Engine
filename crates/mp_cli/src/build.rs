@@ -1049,34 +1049,23 @@ fn check_readelf_status(success: bool, stderr: &[u8], so: &Path) -> Result<(), C
 
 /// Every location the 16 KB gate probes for `zipalign`, most specific first.
 fn zipalign_candidates() -> Vec<PathBuf> {
+    zipalign_candidates_in(crate::android_toolchain::sdk().as_deref())
+}
+
+fn zipalign_candidates_in(sdk: Option<&Path>) -> Vec<PathBuf> {
     let exe = if cfg!(windows) {
         "zipalign.exe"
     } else {
         "zipalign"
     };
-    let sdk = std::env::var("ANDROID_HOME")
-        .ok()
-        .or_else(|| std::env::var("ANDROID_SDK_ROOT").ok())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var("LOCALAPPDATA")
-                .ok()
-                .map(|local| PathBuf::from(local).join("Android").join("Sdk"))
-        });
     let mut candidates = Vec::new();
     if let Some(sdk) = sdk {
-        let build_tools = sdk.join("build-tools");
-        if let Ok(entries) = std::fs::read_dir(&build_tools) {
-            let mut versions: Vec<PathBuf> = entries
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|path| path.is_dir())
-                .collect();
-            versions.sort();
-            versions.reverse();
-            candidates.extend(versions.into_iter().map(|version| version.join(exe)));
-        }
-        candidates.push(build_tools.join(exe));
+        candidates.extend(
+            crate::android_toolchain::build_tools_dirs(sdk)
+                .into_iter()
+                .map(|version| version.join(exe)),
+        );
+        candidates.push(sdk.join("build-tools").join(exe));
     }
     candidates.push(PathBuf::from(exe));
     candidates
@@ -1160,6 +1149,42 @@ mod tests {
         });
         assert_eq!(found, Some(bare));
         assert!(probed);
+    }
+
+    #[test]
+    fn zipalign_candidates_prefer_highest_numeric_build_tools() {
+        let exe = if cfg!(windows) {
+            "zipalign.exe"
+        } else {
+            "zipalign"
+        };
+        let root = std::env::temp_dir().join(format!("mp-zipalign-order-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for v in [
+            "9.0.0",
+            "35.0.2",
+            "35.0.10",
+            "35.0.0-rc1",
+            "35.0.0",
+            "36.0.0",
+        ] {
+            fs::create_dir_all(root.join("build-tools").join(v)).unwrap();
+        }
+        let candidates = zipalign_candidates_in(Some(&root));
+        let expected: Vec<PathBuf> = [
+            "36.0.0",
+            "35.0.10",
+            "35.0.2",
+            "35.0.0",
+            "35.0.0-rc1",
+            "9.0.0",
+        ]
+        .into_iter()
+        .map(|v| root.join("build-tools").join(v).join(exe))
+        .chain([root.join("build-tools").join(exe), PathBuf::from(exe)])
+        .collect();
+        assert_eq!(candidates, expected);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

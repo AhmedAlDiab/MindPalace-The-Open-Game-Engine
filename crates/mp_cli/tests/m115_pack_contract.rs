@@ -1,5 +1,11 @@
 //! Frontmatter, normalized pack identity and real UI summary budgets.
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, path::Path, process::Command};
+
+#[path = "pack_budget/mod.rs"]
+mod pack_budget;
+
+static DIRS: AtomicUsize = AtomicUsize::new(0);
 
 fn diff(path: &Path) -> serde_json::Value {
     let output = Command::new(env!("CARGO_BIN_EXE_mp"))
@@ -12,7 +18,12 @@ fn diff(path: &Path) -> serde_json::Value {
 
 #[test]
 fn yaml_v21_and_legacy_headers_survive_normalized_checkouts() {
-    let root = std::env::temp_dir().join(format!("mp-m115-pack-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!(
+        "mp-m115-pack-{}-{}",
+        std::process::id(),
+        DIRS.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&root);
     let output = Command::new(env!("CARGO_BIN_EXE_mp"))
         .args(["new", root.to_str().unwrap(), "--json"])
         .output()
@@ -27,7 +38,7 @@ fn yaml_v21_and_legacy_headers_survive_normalized_checkouts() {
     let original = fs::read_to_string(&skill).unwrap().replace("\r\n", "\n");
     assert!(original.starts_with("---\nname: mindpalace\ndescription: "));
     assert!(original.contains("\n---\n<!-- mp_skill_pack: 21"));
-    assert!(original.replace('\n', "\r\n").len() <= 1024);
+    assert!(original.replace('\n', "\r\n").len() <= pack_budget::SKILL_MD_MAX);
     let mut files = vec![root.join("AGENTS.md"), skill.clone()];
     files.extend(
         fs::read_dir(pack.join("references"))
@@ -54,10 +65,13 @@ fn yaml_v21_and_legacy_headers_survive_normalized_checkouts() {
         fs::write(path, text).unwrap();
     }
     assert!(
-        references_crlf < 16_900,
+        references_crlf < pack_budget::REFERENCES_TOTAL_MAX,
         "{references_crlf} reference bytes"
     );
-    assert!(pack_crlf < 18_900, "{pack_crlf} pack bytes");
+    assert!(
+        pack_crlf < pack_budget::PACK_TOTAL_MAX,
+        "{pack_crlf} pack bytes"
+    );
     let crlf = diff(&root);
     assert_eq!(crlf["project"]["digest"], lf["project"]["digest"]);
     assert_eq!(crlf["project"]["status"], "current");
@@ -129,7 +143,11 @@ fn serialized_ui_summary_includes_motion_counters_within_budget() {
     };
     let summary = diagnostics.summary();
     let bytes = serde_json::to_vec(&summary).unwrap();
-    assert!(bytes.len() <= 2048, "{} bytes", bytes.len());
+    assert!(
+        bytes.len() <= pack_budget::UI_SUMMARY_MAX,
+        "{} bytes",
+        bytes.len()
+    );
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(value["widget_count"], 50);
     assert_eq!(value["problems"].as_array().unwrap().len(), 8);

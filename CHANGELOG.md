@@ -6,6 +6,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M12.5)
+
+- Prioritize root-cause Gradle and compiler failure lines over generic
+  `> Task` progress lines in `build_log::error_excerpt`, sanitizing ANSI
+  escapes and carriage-return progress rewrites before marker matching and
+  backfilling remaining excerpt slots from the tail of the log.
+- Sort Android `build-tools` directories numerically (stable releases above
+  pre-releases) via `android_toolchain::build_tools_dirs` when locating
+  `zipalign`, reusing shared SDK discovery.
+- Restrict `mp test` / `mp check` toolchain-failure heuristics to pre-test
+  `stderr` when no tests ran, so test panics mentioning `"is not installed"`
+  exit `1` instead of `4`.
+- Route entity metadata fields `.id` and `.name` directly to
+  `/root_entities/<idx>/id|name` in `mp scene set` while keeping edits
+  single-target and fail-closed with byte preservation on validation errors.
+- Export shared `mp_runtime::MAX_SIM_TICKS` (`1,000,000`) and enforce it on
+  `mp sim --ticks`, `mp snap --tick`, `mp_runner`, and `mp_player`.
+- Reject missing, flag-like, invalid, and unknown arguments in `mp_player`
+  with exit `1` instead of silently falling back to defaults.
+- Validate scene effect definitions (`flipbooks`, `tweens`,
+  `particle_emitters`, `transitions`) against assigned entity IDs and
+  numeric/color bounds in `mp_schema` (with matching CLI validation hints),
+  leaving the raw scene schema digest unchanged at 1,712 bytes.
+- Separate glyph rasterization failures from legitimate no-ink spaces in font
+  baking (`GlyphRaster`), recording failed glyphs in `BakeReport.missing`
+  instead of emitting invisible zero-size glyphs.
+- Consolidate Skill Pack byte-budget ceilings into a single shared CRLF-aware
+  test module (`REFERENCE_MAX = 6,144`, `REFERENCES_TOTAL_MAX = 20,480`,
+  `PACK_TOTAL_MAX = 22,528`), isolate test temp directories with `AtomicUsize`
+  and pre-cleanup, and fail `scripts/stress-lock-unlock.ps1` if the app PID
+  changes across lock/unlock cycles.
+
+### Verification (M12.5)
+
+- On each of Rust `1.96.0` and `1.100.1`, 1,018 workspace tests passed in the
+  default profile and 1,017 passed in release (0 failed, 0 ignored;
+  `MP_REQUIRE_JAVA=1`). All 12 release tests across nine zero-allocation
+  suites passed with zero observed Rust heap allocations. `cargo fmt --all --
+  --check` and `cargo clippy --workspace --all-targets --locked -- -D
+  warnings` passed on both toolchains; `Cargo.lock` is unchanged.
+- Locked simulation hashes `ed1947465865795a`, `f55156021c8928ca`, and fresh
+  `04f1d8d81584f121` matched; raw `mp schema digest` stayed at 1,712 bytes;
+  Skill Pack v21 (`64ebdba04971f259`) and all seven templates are unchanged.
+- PowerShell AST parsing passed for `scripts/stress-lock-unlock.ps1` (0 parse
+  errors).
+- Host Android gates passed on Rust `1.96.0` (NDK `28.2.13676358`, JDK 21):
+  `cargo ndk -t arm64-v8a clippy -p mp_android -p mp_player_host -p m2_arcade
+  -p m4_hybrid_3d --locked -- -D warnings` passed; `examples/m2_arcade`
+  `arm64-v8a` release APK built via `mp build android` (4,574,210 B,
+  `< 5,000,000 B`), passing `4 LOAD` at `0x4000`, `zipalign -c -P 16 4`,
+  `:app:verifyReleaseApk`, `:app:verifyApk`, `apksigner verify` (v2), and
+  `verify-feature-gating.ps1 -Expect none`. Device/emulator runtime smoke
+  checks were skipped as unchanged for this pure CLI/tools/schema/scripts
+  milestone.
+
 ### Fixed (M12.4)
 
 - Cap `MemoryStorage` with explicit quotas (`MAX_STORAGE_KEYS = 256`,

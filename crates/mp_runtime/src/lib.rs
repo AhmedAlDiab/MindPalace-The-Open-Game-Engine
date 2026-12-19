@@ -35,6 +35,7 @@ pub mod gestures;
 pub mod hierarchy;
 pub mod host_requests;
 pub mod replay;
+pub use replay::MAX_SIM_TICKS;
 mod runtime_assets;
 pub use host_requests::{
     AdRequest, AdState, BillingRequest, GamesRequest, HapticRequest, StorageRequest,

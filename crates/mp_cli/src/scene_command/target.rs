@@ -27,9 +27,12 @@ pub(super) fn resolve_target(document: &Value, target: &str) -> Result<Vec<Strin
         }
         return Ok(rest.to_vec());
     }
+    const ENTITY_FIELDS: [&str; 3] = ["id", "name", "components"];
     if let Some(index) = resolve_entity(document, &segments[0])? {
         let mut tokens = vec!["root_entities".to_owned(), index.to_string()];
-        if !segments[1..].is_empty() && segments[1] != "components" {
+        if let Some(first) = segments.get(1)
+            && !ENTITY_FIELDS.contains(&first.as_str())
+        {
             tokens.push("components".to_owned());
         }
         tokens.extend(segments[1..].iter().cloned());

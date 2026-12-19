@@ -176,7 +176,9 @@ fn arcade_scaffold_ships_a_gradle_properties() {
 
 #[test]
 fn rust_scaffold_uses_the_selected_checkout_for_dependencies_and_config() {
-    let dir = std::env::temp_dir().join(format!("mp-selected-root-{}", std::process::id()));
+    let n = DIRS.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("mp-selected-root-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let engine = dir.join("engine checkout");
     std::fs::create_dir_all(engine.join("crates/mp_player")).unwrap();
     for name in [
@@ -313,7 +315,11 @@ fn android_build_forwards_the_debug_signing_opt_in() {
 
 #[test]
 fn new_rejects_derived_java_keyword_before_writing() {
-    let dir = std::env::temp_dir().join(format!("mp-derived-java-keyword-{}", std::process::id()));
+    let n = DIRS.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "mp-derived-java-keyword-{}-{n}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     let output = Command::new(mp())
         .args(["new", dir.to_str().unwrap(), "--name", "class", "--json"])
