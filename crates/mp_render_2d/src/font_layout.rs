@@ -56,7 +56,7 @@ pub struct TextLayoutMetrics {
 pub(crate) fn advance_of(meta: &MsdfFontMeta, ch: char, scale: f32, size_px: f32) -> f32 {
     glyph_for(meta, ch)
         .map(|glyph| glyph.advance * scale)
-        .unwrap_or(size_px * 0.25 * scale)
+        .unwrap_or(size_px * 0.25)
 }
 
 pub(crate) fn text_width(meta: &MsdfFontMeta, text: &str, scale: f32, size_px: f32) -> f32 {
@@ -176,4 +176,27 @@ pub(crate) fn fit_scale(
         }
     }
     scale
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_glyph_advance_scales_linearly_with_size_px() {
+        let meta = MsdfFontMeta {
+            version: 1,
+            image: "font.msdf.rgba".to_owned(),
+            width: 16,
+            height: 16,
+            size: 32.0,
+            px_range: 4.0,
+            line_height: 32.0,
+            glyphs: Default::default(),
+        };
+        let a = advance_of(&meta, '?', 16.0 / meta.size, 16.0);
+        let b = advance_of(&meta, '?', 64.0 / meta.size, 64.0);
+        assert_eq!(a, 4.0);
+        assert_eq!(b, 16.0);
+    }
 }

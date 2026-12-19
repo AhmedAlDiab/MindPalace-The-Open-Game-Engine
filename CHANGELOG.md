@@ -6,6 +6,90 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M12.6)
+
+- Clamp and separate camera projection from screen shake: add
+  `CameraRig::unshaken_view` and `world_to_screen_unshaken`, route
+  `screen_to_world_unshaken` through them, and keep hit-testing stable while
+  trauma decays.
+- Give swipes their own window: `GestureConfig::swipe_max_ticks` (default 36)
+  replaces the tap window for swipe detection, so a deliberate 300-400 ms swipe
+  still emits `GestureKind::Swipe` while a tap keeps its short window.
+- Cancel instead of retargeting: when a captured UI widget disappears mid-drag
+  the runtime now sends `TouchPhase::Cancel` to that widget and releases the
+  capture, and a failed layout walk clears cached rects, the cache key and the
+  partial output so the next pass rebuilds.
+- Fix scissor and clip geometry: `ScissorRect::from_rect` rejects non-finite
+  rects, clamps to the target and rounds with `ceil(right) - floor(left)`, and
+  UI hit-testing uses the canvas-space `CanvasClip` instead of a pixel-space
+  `ScissorRect` so clip and scissor no longer disagree.
+- Recover from device loss and format changes: `RenderManager` reports
+  `ReconfigureOutcome::{Unchanged, FormatChanged, DeviceLost, Failed}` through
+  `FrameStatus`, `Renderer3D` latches a failed target format instead of
+  retrying every frame and falls back to a clear-only pass, negative sprite
+  scales are normalized with `abs()` before the model matrix, and missing
+  glyphs advance by `size_px * 0.25` instead of collapsing to zero.
+- Harden Android release inputs and Back handling: `quit_on_back` (default
+  `false`) selects `FINISH_ACTIVITY` over `EXIT_TO_HOME`, banner load failures
+  now emit `load_error` on `BANNER_EVENT` instead of a silent drop, and release
+  builds reject sample AdMob/Play Games/LevelPlay ids unless
+  `--allow-debug-signing` is set for a local, non-published build.
+
+### Added (M12.7)
+
+- Add in-game screenshot capture: `ScreenshotRequest` / `ScreenshotCapture` /
+  `ScreenshotReply` with `ScreenshotAction::{MemoryOnly, Save, Share,
+  SaveAndShare}` on bounded queues, `GameApp::{request_screenshot,
+  take_screenshot_request, take_screenshot, screenshot_replies}`, offscreen
+  RGBA readback via `mp_render::{capture_offscreen_rgba, clear_color_pass}`,
+  desktop PNG output via `mp_desktop::screenshot::{sanitize_label, output_path,
+  save_png, encode_png_rgba}` bound to `F12`, and Android `MediaStore` /
+  `FileProvider` save and share through `ScreenshotHelper` on
+  `SCREENSHOT_HANDLE (0x0048)` / `SCREENSHOT_RESULT (0x0049)` with zero extra
+  permissions.
+- Add `mp snap --shots <spec.json>` batch store screenshots: `ShotsSpec` /
+  `ShotEntry` / `ResolvedShot` in `mp_tools::shots` with `MAX_SHOT_TICKS`,
+  `MAX_SHOT_DIMENSION = 16_384`, `STORE_PRESETS` and `resolve_preset` for the
+  five Play Console sizes (`play-phone-1080x1920`, `play-phone-1080x2340`,
+  `play-tablet-7-1200x1920`, `play-tablet-10-1600x2560`,
+  `play-feature-1024x500`), strict project-root path resolution, unique
+  1-80 character names, per-shot `hide_ui` / `safe_area` / `tick` / `seed` /
+  `date` / `input`, and a `{ok, spec, count, shots}` JSON summary that fails
+  with exit `1` when a shot renders blank. Compiled games forward the spec to
+  their host binary.
+
+### Verification (M12.6 + M12.7)
+
+- On each of Rust `1.96.0` and `1.100.1`, 1,039 workspace tests passed in the
+  default profile and 1,038 passed in release (0 failed, 0 ignored;
+  `MP_REQUIRE_JAVA=1`). All 12 release tests across nine zero-allocation
+  suites passed with zero observed Rust heap allocations. `cargo fmt --all --
+  --check` and `cargo clippy --workspace --all-targets --locked -- -D
+  warnings` passed on both toolchains; `Cargo.lock` is unchanged.
+- Locked simulation hashes `ed1947465865795a`, `f55156021c8928ca` and fresh
+  `04f1d8d81584f121` matched; raw `mp schema digest` stayed at 1,712 bytes;
+  Skill Pack v22 (`2529117f38b85996`) ships with v21 (`64ebdba04971f259`)
+  retained for legacy recognition.
+- Live `mp snap --shots` rendered two presets of `examples/m2_arcade` into
+  non-blank PNGs: phone `play-phone-1080x1920` 1080x1920 at 55,085 B and
+  tablet `play-tablet-7-1200x1920` with `hide_ui` 1200x1920 at 56,091 B, both
+  `ok: true` with matching `width`/`height`/`hide_ui`, and a rejected shot
+  name exited `1`.
+- Host Android gates passed on Rust `1.96.0` (NDK `28.2.13676358`, JDK 21):
+  `cargo ndk -t arm64-v8a clippy -p mp_android -p mp_player_host -p m2_arcade
+  -p m4_hybrid_3d --locked -- -D warnings` passed; `arm64-v8a` release APKs
+  built cleanly with debug signing for `m2_arcade` (4,575,738 B,
+  `< 5,000,000 B`) and `m4_hybrid_3d` (4,045,794 B), each passing `4 LOAD` at
+  `0x4000`, `zipalign -c -P 16 4`, `apksigner verify` (v2), and
+  `verify-feature-gating.ps1 -Expect none`.
+- Runtime smoke ran on the `mp_api35_x86_64` API 35 emulator fallback (no
+  physical phone attached) booted with `-gpu off` because the host
+  `swiftshader_indirect` path segfaulted, using the `x86_64` `m2_arcade`
+  release APK (5,243,415 B): `com.mindpalace.m2` stayed awake and focused
+  (PID 3381) and rendered non-blank 320x640 frames (964 and 935 colours)
+  before and after injected tap/swipe, with 0 `FATAL EXCEPTION`, `ANR`,
+  `SIGSEGV`, or `wgpu` validation errors in `logcat`, then shut down cleanly.
+
 ### Fixed (M12.5)
 
 - Prioritize root-cause Gradle and compiler failure lines over generic

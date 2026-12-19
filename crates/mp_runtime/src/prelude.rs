@@ -9,7 +9,10 @@
 pub use crate::viewport::{
     canvas_rect_to_physical, canvas_to_physical_scale, physical_to_canvas_scale,
 };
-pub use crate::{AdRequest, AdState, HapticRequest, StorageRequest};
+pub use crate::{
+    AdRequest, AdState, HapticRequest, ScreenshotAction, ScreenshotCapture, ScreenshotReply,
+    ScreenshotRequest, StorageRequest,
+};
 pub use crate::{EntityPool, TimeControl};
 pub use mp_audio::{AudioBus, AudioHandle, ClipBank, ClipId};
 pub use mp_core::{

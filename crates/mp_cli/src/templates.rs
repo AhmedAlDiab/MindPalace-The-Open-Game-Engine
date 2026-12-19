@@ -42,6 +42,10 @@ pub const ANDROID_FILES: &[(&str, &str)] = &[
         "app/src/main/res/xml/data_extraction_rules.xml",
         "app/src/main/res/xml/data_extraction_rules.xml",
     ),
+    (
+        "app/src/main/res/xml/file_paths.xml",
+        "app/src/main/res/xml/file_paths.xml",
+    ),
     ("keystore.properties.example", "keystore.properties.example"),
 ];
 
@@ -51,6 +55,7 @@ pub const JAVA_FILES: &[(&str, &str)] = &[
     ("EngineShim.java", "EngineShim.java"),
     ("EventIds.java", "EventIds.java"),
     ("StorageCrypto.java", "StorageCrypto.java"),
+    ("ScreenshotHelper.java", "ScreenshotHelper.java"),
     ("AdBridge.java", "AdBridge.java"),
     ("BillingBridge.java", "BillingBridge.java"),
     ("GamesBridge.java", "GamesBridge.java"),
@@ -133,6 +138,9 @@ fn backup_rules() -> &'static str {
 fn extraction_rules() -> &'static str {
     include_str!("../templates/android/app/src/main/res/xml/data_extraction_rules.xml")
 }
+fn file_paths() -> &'static str {
+    include_str!("../templates/android/app/src/main/res/xml/file_paths.xml")
+}
 fn keystore_example() -> &'static str {
     include_str!("../templates/android/keystore.properties.example")
 }
@@ -147,6 +155,9 @@ fn event_ids() -> &'static str {
 }
 fn storage_crypto() -> &'static str {
     include_str!("../templates/android/app/src/main/java/StorageCrypto.java")
+}
+fn screenshot_helper() -> &'static str {
+    include_str!("../templates/android/app/src/main/java/ScreenshotHelper.java")
 }
 fn ad_bridge() -> &'static str {
     include_str!("../templates/android/app/src/main/java/AdBridge.java")
@@ -216,6 +227,7 @@ fn template_for(relative: &str) -> &'static str {
         "app/src/main/res/values/themes.xml" => themes(),
         "app/src/main/res/xml/backup_rules.xml" => backup_rules(),
         "app/src/main/res/xml/data_extraction_rules.xml" => extraction_rules(),
+        "app/src/main/res/xml/file_paths.xml" => file_paths(),
         "keystore.properties.example" => keystore_example(),
         other => unreachable!("no template for {other}"),
     }
@@ -227,6 +239,7 @@ fn java_for(name: &str) -> &'static str {
         "EngineShim.java" => engine_shim(),
         "EventIds.java" => event_ids(),
         "StorageCrypto.java" => storage_crypto(),
+        "ScreenshotHelper.java" => screenshot_helper(),
         "AdBridge.java" => ad_bridge(),
         "BillingBridge.java" => billing_bridge(),
         "GamesBridge.java" => games_bridge(),

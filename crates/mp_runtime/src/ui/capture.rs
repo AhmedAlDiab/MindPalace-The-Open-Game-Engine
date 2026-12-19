@@ -67,10 +67,18 @@ impl UiTree {
                     );
                     capture.target = scroll;
                 }
-                let target = self
-                    .hit
-                    .target_for(capture.target.widget)
-                    .unwrap_or(capture.target);
+                let Some(target) = self.hit.target_for(capture.target.widget) else {
+                    self.widgets.touch(
+                        capture.target.widget,
+                        point,
+                        capture.target.rect,
+                        TouchPhase::Cancel,
+                        event.timestamp_us,
+                        sink,
+                    );
+                    self.captures[index] = None;
+                    return true;
+                };
                 self.widgets.touch(
                     target.widget,
                     point,

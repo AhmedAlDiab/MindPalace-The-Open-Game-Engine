@@ -14,6 +14,7 @@
 mod hot_reload;
 mod input;
 pub mod overlay;
+pub mod screenshot;
 pub mod storage;
 mod ui_preview;
 
@@ -106,6 +107,8 @@ pub struct PreviewOptions {
     pub shader_dirs: Vec<PathBuf>,
     /// Debug overlays enabled at start. F1–F4 toggle them at runtime.
     pub overlays: OverlayFlags,
+    /// Optional PNG writer callback (falls back to zero-dep stored-DEFLATE PNG).
+    pub screenshot_writer: Option<screenshot::PngWriter>,
 }
 
 /// Open the preview window and block until it is closed.
@@ -246,6 +249,7 @@ struct PreviewState {
     declarative_pointer: bool,
     /// Enabled debug overlays.
     overlays: OverlayFlags,
+    screenshot_writer: Option<screenshot::PngWriter>,
     /// Pauses the fixed-step loop; rendering and input keep running.
     paused: bool,
     /// Advance exactly one tick on the next frame.
@@ -524,6 +528,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             hot_reload,
             declarative_pointer: self.options.plugin.is_none(),
             overlays: self.options.overlays,
+            screenshot_writer: self.options.screenshot_writer,
             paused: false,
             step_once: false,
             timeline: FrameTimeline::new(),
@@ -610,6 +615,13 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                             PhysicalKey::Code(KeyCode::Period) => {
                                 state.paused = true;
                                 state.step_once = true;
+                            }
+                            PhysicalKey::Code(KeyCode::F12) => {
+                                state
+                                    .app
+                                    .request_screenshot(mp_runtime::ScreenshotRequest::save(
+                                        "preview",
+                                    ));
                             }
                             _ => {}
                         }
@@ -898,6 +910,131 @@ impl PreviewApp {
             FrameStatus::NoDevice => {
                 self.startup_error = Some(DesktopError::Startup("no GPU device".into()));
                 event_loop.exit();
+            }
+        }
+        if let Some(req) = state.app.take_screenshot_request() {
+            let PreviewState {
+                renderer,
+                graphics,
+                batch,
+                canvas,
+                camera,
+                viewport,
+                app,
+                ui_preview,
+                screenshot_writer,
+                clear,
+                ..
+            } = state;
+            if let (Some(gpu), Some(graphics)) = (renderer.gpu(), graphics.as_mut()) {
+                let renderer2d = &mut graphics.renderer2d;
+                let (canvas, camera, viewport, clear_color) = (*canvas, *camera, *viewport, *clear);
+                let result = mp_render::capture_offscreen_rgba(
+                    gpu,
+                    width,
+                    height,
+                    |ctx, enc, view, _fmt| {
+                        mp_render::clear_color_pass(enc, view, clear_color);
+                        renderer2d.render_scissored_at(
+                            &ctx.device,
+                            &ctx.queue,
+                            enc,
+                            view,
+                            canvas,
+                            camera,
+                            viewport,
+                            batch,
+                            None,
+                            0,
+                        );
+                        if !req.hide_ui {
+                            let mut first_instance = batch.len() as u32;
+                            for i in 0..ui_preview.scroll_count() {
+                                let (id, scissor) = ui_preview.scroll_pass(i);
+                                ui_preview.emit_scroll(app, id, canvas_f, insets);
+                                renderer2d.render_scissored_at(
+                                    &ctx.device,
+                                    &ctx.queue,
+                                    enc,
+                                    view,
+                                    canvas,
+                                    camera,
+                                    viewport,
+                                    ui_preview.scroll_batch_mut(),
+                                    scissor,
+                                    first_instance,
+                                );
+                                first_instance += ui_preview.scroll_batch_mut().len() as u32;
+                            }
+                            renderer2d.render_scissored_at(
+                                &ctx.device,
+                                &ctx.queue,
+                                enc,
+                                view,
+                                canvas,
+                                camera,
+                                viewport,
+                                ui_preview.overlay_batch_mut(),
+                                None,
+                                first_instance,
+                            );
+                        }
+                    },
+                );
+                match result {
+                    Ok(rgba) => {
+                        let saved = if req.action.wants_save() || req.action.wants_share() {
+                            let path = screenshot::output_path(&req.label, app.tick());
+                            match screenshot::save_png(
+                                &path,
+                                width,
+                                height,
+                                &rgba,
+                                *screenshot_writer,
+                            ) {
+                                Ok(()) => {
+                                    log::info!("saved screenshot {}", path.display());
+                                    Ok(Some(path.display().to_string()))
+                                }
+                                Err(e) => Err(e),
+                            }
+                        } else {
+                            Ok(None)
+                        };
+                        app.push_screenshot_capture(mp_runtime::ScreenshotCapture {
+                            width,
+                            height,
+                            rgba,
+                            label: req.label.clone(),
+                        });
+                        match saved {
+                            Ok(path) => app.apply_screenshot_reply(mp_runtime::ScreenshotReply {
+                                ok: true,
+                                label: req.label,
+                                path,
+                                error: None,
+                            }),
+                            Err(err) => {
+                                log::error!("screenshot save failed: {err}");
+                                app.apply_screenshot_reply(mp_runtime::ScreenshotReply {
+                                    ok: false,
+                                    label: req.label,
+                                    path: None,
+                                    error: Some(err),
+                                });
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        log::error!("screenshot capture failed: {err}");
+                        app.apply_screenshot_reply(mp_runtime::ScreenshotReply {
+                            ok: false,
+                            label: req.label,
+                            path: None,
+                            error: Some(err.to_string()),
+                        });
+                    }
+                }
             }
         }
     }

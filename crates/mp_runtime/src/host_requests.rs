@@ -5,8 +5,13 @@ use mp_platform::{HapticKind, HapticPrimitive};
 
 use crate::GameApp;
 mod ads;
+mod screenshot;
 mod services;
 pub use ads::{AdRequest, AdState};
+pub use screenshot::{
+    MAX_SCREENSHOT_REPLIES, MAX_SCREENSHOT_REQUESTS, ScreenshotAction, ScreenshotCapture,
+    ScreenshotReply, ScreenshotRequest,
+};
 pub use services::{BillingRequest, GamesRequest};
 
 pub const MAX_HAPTIC_REQUESTS: usize = 32;
@@ -116,6 +121,7 @@ pub(crate) struct HostRequests {
     consent_events: Queue<mp_platform::ConsentReply, 16>,
     consent_state: Option<mp_platform::ConsentReply>,
     pub(crate) services: services::ServiceQueues,
+    pub(crate) screenshots: screenshot::ScreenshotQueues,
     resumed: bool,
 }
 
@@ -131,6 +137,7 @@ impl HostRequests {
             consent_events: Queue::new(),
             consent_state: None,
             services: services::ServiceQueues::new(),
+            screenshots: screenshot::ScreenshotQueues::new(),
             resumed: false,
         }
     }

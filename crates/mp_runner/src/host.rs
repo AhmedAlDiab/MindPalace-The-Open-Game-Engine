@@ -18,7 +18,7 @@ use mp_runtime::{GameApp, GamePlugin, InputScript};
 use mp_schema::{Scene, validate_scene};
 use serde_json::{Value, json};
 
-const EXIT_VALIDATION: u8 = 1;
+pub(crate) const EXIT_VALIDATION: u8 = 1;
 const EXIT_ASSET: u8 = 2;
 const EXIT_DIVERGENCE: u8 = 3;
 const EXIT_TOOLCHAIN: u8 = 4;
@@ -27,23 +27,23 @@ const EXIT_TOOLCHAIN: u8 = 4;
 ///
 /// `mp sim` always forwards `--date`, so this only affects a bare
 /// `cargo run -- sim`; both paths must be reproducible.
-const SIM_DEFAULT_DATE: (i32, u32, u32) = (2026, 1, 1);
+pub(crate) const SIM_DEFAULT_DATE: (i32, u32, u32) = (2026, 1, 1);
 
 #[derive(Debug, PartialEq, Eq)]
-struct RunnerError {
+pub(crate) struct RunnerError {
     code: u8,
     message: String,
 }
 
 impl RunnerError {
-    fn validation(message: impl Into<String>) -> Self {
+    pub(crate) fn validation(message: impl Into<String>) -> Self {
         Self {
             code: EXIT_VALIDATION,
             message: message.into(),
         }
     }
 
-    fn asset(message: impl Into<String>) -> Self {
+    pub(crate) fn asset(message: impl Into<String>) -> Self {
         Self {
             code: EXIT_ASSET,
             message: message.into(),
@@ -57,7 +57,7 @@ impl RunnerError {
         }
     }
 
-    fn toolchain(message: impl Into<String>) -> Self {
+    pub(crate) fn toolchain(message: impl Into<String>) -> Self {
         Self {
             code: EXIT_TOOLCHAIN,
             message: message.into(),
@@ -104,7 +104,7 @@ fn usage() -> String {
 }
 
 #[derive(Default, Debug, PartialEq, Eq)]
-struct Args {
+pub(crate) struct Args {
     values: Vec<(String, String)>,
     flags: Vec<String>,
     positional: Option<String>,
@@ -131,7 +131,8 @@ impl Args {
             "snap" => (
                 &["--json", "--verbose"],
                 &[
-                    "--scene", "--tick", "--seed", "--date", "--out", "--width", "--height",
+                    "--scene", "--shots", "--tick", "--seed", "--date", "--out", "--width",
+                    "--height",
                 ],
             ),
             "preview" => (
@@ -193,13 +194,13 @@ impl Args {
         Ok(parsed)
     }
 
-    fn value(&self, key: &str) -> Option<&str> {
+    pub(crate) fn value(&self, key: &str) -> Option<&str> {
         self.values
             .iter()
             .find_map(|(candidate, value)| (candidate == key).then_some(value.as_str()))
     }
 
-    fn flag(&self, key: &str) -> bool {
+    pub(crate) fn flag(&self, key: &str) -> bool {
         self.flags.iter().any(|candidate| candidate == key)
     }
 
@@ -376,7 +377,7 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     Ok(())
 }
 
-fn read_input_script(input: &str) -> Result<InputScript, RunnerError> {
+pub(crate) fn read_input_script(input: &str) -> Result<InputScript, RunnerError> {
     let text = std::fs::read_to_string(input).map_err(|error| {
         RunnerError::asset(format!("could not read input script {input}: {error}"))
     })?;
@@ -386,6 +387,9 @@ fn read_input_script(input: &str) -> Result<InputScript, RunnerError> {
 
 fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let args = Args::parse("snap", raw)?;
+    if let Some(spec) = args.value("--shots") {
+        return crate::shots::run_shots::<G>(&args, Path::new(spec));
+    }
     let scene_path = args
         .value("--scene")
         .map(PathBuf::from)
@@ -618,6 +622,7 @@ fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
                 .split(',')
                 .filter(|name| !name.is_empty()),
         ),
+        screenshot_writer: Some(|path, w, h, rgba| mp_tools::write_png(path, w, h, rgba)),
     })
     .map_err(preview_error)
 }
@@ -652,7 +657,7 @@ fn preview_errors_distinguish_scene_assets_and_gpu() {
     );
 }
 
-fn create_output_parent(path: &Path) -> Result<(), RunnerError> {
+pub(crate) fn create_output_parent(path: &Path) -> Result<(), RunnerError> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -715,7 +720,7 @@ fn load_app<G: GamePlugin + Default>(scene_path: &Path, seed: u64) -> Result<Gam
     load_app_from_scene::<G>(scene_path.to_path_buf(), scene, seed)
 }
 
-fn load_app_from_scene<G: GamePlugin + Default>(
+pub(crate) fn load_app_from_scene<G: GamePlugin + Default>(
     scene_path: PathBuf,
     scene: Scene,
     seed: u64,
@@ -734,7 +739,7 @@ fn load_app_from_scene<G: GamePlugin + Default>(
     Ok(app)
 }
 
-fn load_scene(path: &Path) -> Result<Scene, RunnerError> {
+pub(crate) fn load_scene(path: &Path) -> Result<Scene, RunnerError> {
     let text = std::fs::read_to_string(path).map_err(|error| {
         RunnerError::asset(format!("could not read {}: {error}", path.display()))
     })?;
@@ -750,7 +755,7 @@ fn load_scene(path: &Path) -> Result<Scene, RunnerError> {
 
 /// Upload every runtime metadata asset in deterministic slot order. The
 /// returned texture owners must remain alive for as long as rendering continues.
-fn upload_assets(
+pub(crate) fn upload_assets(
     app: &GameApp,
     renderer: &mut HeadlessRenderer,
 ) -> Result<Vec<Texture2D>, RunnerError> {
@@ -789,7 +794,7 @@ fn print_json_capped(value: &Value, verbose: bool) {
     print_json(&budget.value);
 }
 
-fn print_json(value: &Value) {
+pub(crate) fn print_json(value: &Value) {
     println!(
         "{}",
         serde_json::to_string_pretty(value).expect("JSON values are serialisable")

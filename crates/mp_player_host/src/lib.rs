@@ -16,6 +16,8 @@ pub mod audio;
 pub mod back;
 #[cfg(any(target_os = "android", test))]
 mod insets;
+#[cfg(target_os = "android")]
+mod screenshot;
 pub mod services;
 
 pub use back::{BackAction, back_action};
@@ -47,6 +49,8 @@ pub struct HostSettings {
     pub scene: String,
     /// Deterministic simulation seed.
     pub seed: u64,
+    /// When `true`, pressing Back without an open modal finishes the activity.
+    pub quit_on_back: bool,
 }
 
 impl Default for HostSettings {
@@ -54,6 +58,7 @@ impl Default for HostSettings {
         Self {
             scene: DEFAULT_SCENE.to_owned(),
             seed: DEFAULT_SEED,
+            quit_on_back: false,
         }
     }
 }
@@ -204,5 +209,16 @@ mod tests {
         );
         let app = GameApp::from_scene(scene, DEFAULT_SEED).expect("fallback scene builds");
         assert_eq!(app.world().len(), 1);
+    }
+
+    #[test]
+    fn host_settings_deserializes_quit_on_back_default_false_and_true() {
+        assert!(!HostSettings::default().quit_on_back);
+        assert!(!HostSettings::from_json(r#"{}"#).unwrap().quit_on_back);
+        assert!(
+            HostSettings::from_json(r#"{"quit_on_back":true}"#)
+                .unwrap()
+                .quit_on_back
+        );
     }
 }

@@ -7,6 +7,7 @@ mod stubs_games;
 mod stubs_json;
 mod stubs_levelplay;
 mod stubs_os;
+mod stubs_screenshot;
 mod stubs_views;
 mod stubs_widgets;
 
@@ -49,6 +50,7 @@ static HARNESS: OnceLock<Result<CompiledHarness, String>> = OnceLock::new();
 const TEMPLATE_FILES: &[&str] = &[
     "templates/android/app/src/main/java/EngineShim.java",
     "templates/android/app/src/main/java/EventIds.java",
+    "templates/android/app/src/main/java/ScreenshotHelper.java",
     "templates/android/app/src/main/java/StorageCrypto.java",
     "templates/android/app/src/main/java/AdBridge.java",
     "templates/android/app/src/main/java/BillingBridge.java",
@@ -82,6 +84,7 @@ fn compile_all() -> Result<CompiledHarness, String> {
 
     for group in [
         stubs_os::files(),
+        stubs_screenshot::files(),
         stubs_views::files(),
         stubs_widgets::files(),
         stubs_json::files(),

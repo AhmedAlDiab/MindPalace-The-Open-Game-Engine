@@ -1,12 +1,11 @@
 //! The runtime HUD tree: layout, hit testing and widget routing.
 
 use mp_platform::SafeAreaInsets;
-use mp_render_2d::ScissorRect;
 use mp_schema::UiDoc;
 use mp_ui::{LayoutEngine, UILayout, UINode, UIRect};
 
 use super::build::build;
-use super::hit::{HitMap, HitTarget};
+use super::hit::{CanvasClip, HitMap, HitTarget};
 use super::overlays::{Spotlight, ToastQueue};
 use super::set::WidgetSet;
 use super::widgets::{MAX_WIDGETS, WidgetEventSink, WidgetKind};
@@ -230,17 +229,6 @@ impl Default for UiTree {
     }
 }
 
-/// Canvas-space scissor for a scroll container rect (hit-testing happens in
-/// canvas coordinates; the GPU pass maps through its viewport separately).
-fn canvas_scissor(rect: UIRect) -> ScissorRect {
-    ScissorRect::new(
-        rect.x.max(0.0) as u32,
-        rect.y.max(0.0) as u32,
-        rect.width.max(0.0) as u32,
-        rect.height.max(0.0) as u32,
-    )
-}
-
 /// Pre-order walk building hit targets with scroll offsets/clips applied.
 /// `scroll` carries the enclosing container's (effective rect, offset) and
 /// `layer` the inherited modal layer: a modal subtree stays on layer 1 so its
@@ -312,7 +300,7 @@ fn walk_hit(
             widget,
             node: node_id,
             rect,
-            clip: scroll.map(|(container, _)| canvas_scissor(container)),
+            clip: scroll.map(|(container, _)| CanvasClip(container)),
             layer,
         });
         if kind == Some(WidgetKind::ScrollContainer) {

@@ -74,6 +74,10 @@ impl MessageId {
     pub const AD_LOAD_NATIVE: Self = Self(0x0044);
     pub const AD_SHOW_NATIVE: Self = Self(0x0045);
     pub const AD_HIDE_NATIVE: Self = Self(0x0046);
+    /// Engine -> JVM: encode, save, and/or share a captured RGBA screenshot.
+    pub const SCREENSHOT_HANDLE: Self = Self(0x0048);
+    /// JVM -> engine: UTF-8 JSON screenshot save/share result.
+    pub const SCREENSHOT_RESULT: Self = Self(0x0049);
 
     // Billing: 0x0020-0x002F
     pub const BILLING_QUERY_PRODUCTS: Self = Self(0x0020);
@@ -107,9 +111,11 @@ impl MessageId {
     /// Decode a raw JNI value, returning `None` for unassigned IDs.
     pub const fn from_raw(raw: u16) -> Option<Self> {
         match raw {
-            0x0001..=0x001C | 0x001F..=0x0024 | 0x002F..=0x003A | 0x003F..=0x0046 => {
-                Some(Self(raw))
-            }
+            0x0001..=0x001C
+            | 0x001F..=0x0024
+            | 0x002F..=0x003A
+            | 0x003F..=0x0046
+            | 0x0048..=0x0049 => Some(Self(raw)),
             _ => None,
         }
     }
@@ -223,6 +229,9 @@ pub enum PlatformEvent {
     /// `{"key":"<key>","error":"corrupted"}` on failure, `{"key":"<key>"}`
     /// on success.
     StorageEvent(Vec<u8>),
+    /// A screenshot save/share command finished. Payload is UTF-8 JSON:
+    /// `{"ok":true,"label":"...","path":"..."}` or `{"ok":false,"label":"...","error":"..."}`.
+    ScreenshotResult(Vec<u8>),
     Unknown {
         id: u16,
         payload: Vec<u8>,
@@ -258,6 +267,7 @@ impl PlatformEvent {
             Some(MessageId::GPGS_OP_RESULT) => Self::OpResult(payload.to_vec()),
             Some(MessageId::CONSENT_EVENT) => Self::ConsentEvent(payload.to_vec()),
             Some(MessageId::BANNER_EVENT) => Self::BannerEvent(payload.to_vec()),
+            Some(MessageId::SCREENSHOT_RESULT) => Self::ScreenshotResult(payload.to_vec()),
             _ => Self::Unknown {
                 id,
                 payload: payload.to_vec(),
@@ -298,6 +308,13 @@ pub enum UiCommand {
     SubmitScore {
         board_id: String,
         score: i64,
+    },
+    HandleScreenshot {
+        file: String,
+        width: u32,
+        height: u32,
+        label: String,
+        action: String,
     },
 }
 
@@ -673,6 +690,9 @@ impl fmt::Display for UiCommand {
             UiCommand::SubmitScore { board_id, score } => {
                 write!(f, "SubmitScore({board_id}={score})")
             }
+            UiCommand::HandleScreenshot { label, action, .. } => {
+                write!(f, "HandleScreenshot({label}:{action})")
+            }
         }
     }
 }
@@ -787,6 +807,10 @@ mod tests {
         assert_eq!(
             PlatformEvent::from_wire(MessageId::GPGS_OP_RESULT.raw(), json),
             PlatformEvent::OpResult(json.to_vec())
+        );
+        assert_eq!(
+            PlatformEvent::from_wire(MessageId::SCREENSHOT_RESULT.raw(), json),
+            PlatformEvent::ScreenshotResult(json.to_vec())
         );
     }
 

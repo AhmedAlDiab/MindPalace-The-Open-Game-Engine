@@ -23,6 +23,7 @@ use crate::{DEFAULT_SCENE, HOST_FILE, HostSettings, build_app_with_plugin, fallb
 /// Generic player host: renders whatever the scene declares.
 pub struct PlayerHost {
     has_audio_focus: bool,
+    quit_on_back: bool,
     pub(crate) app: GameApp,
     pub(crate) shim: EngineShim<AndroidPlatform>,
     renderer_failed: bool,
@@ -116,6 +117,7 @@ impl PlayerHost {
             // Java reports focus only after Android grants it. Until then,
             // lifecycle resume must keep AAudio paused.
             has_audio_focus: false,
+            quit_on_back: settings.quit_on_back,
             app,
             shim: EngineShim::new(AndroidPlatform::new(android.clone())),
             renderer_failed: false,
@@ -275,7 +277,9 @@ impl Game for PlayerHost {
     fn render(&mut self, _renderer: &mut RenderManager) {}
 
     fn present(&mut self, renderer: &mut RenderManager) -> Option<FrameStatus> {
-        crate::ui_present::present_player(self, renderer)
+        let status = crate::ui_present::present_player(self, renderer);
+        crate::screenshot::pump_screenshot(self, renderer);
+        status
     }
 
     fn on_device_lost(&mut self) {
@@ -333,6 +337,10 @@ impl Game for PlayerHost {
                 }
                 self.app.apply_storage_reply(reply);
             }
+            PlatformEvent::ScreenshotResult(payload) => {
+                self.app
+                    .apply_screenshot_reply(mp_runtime::ScreenshotReply::from_wire_json(&payload));
+            }
             PlatformEvent::AudioFocus(focus) => {
                 let gain = crate::audio::focus_gain(focus);
                 self.has_audio_focus = gain.is_some();
@@ -348,7 +356,10 @@ impl Game for PlayerHost {
                 }
             }
             PlatformEvent::BackPress => {
-                match back_action(self.ui.as_ref().is_some_and(UiTree::has_open_modal), false) {
+                match back_action(
+                    self.ui.as_ref().is_some_and(UiTree::has_open_modal),
+                    self.quit_on_back,
+                ) {
                     BackAction::DismissModal => {
                         if let Some(ui) = &mut self.ui {
                             ui.handle_back(self.app.ui_events_mut());

@@ -51,3 +51,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-release-artif
 
 `verify-release-artifacts` checks badging, signatures and symbols. Resolve the engine with
 `mp doctor --record-engine-path <checkout>` or set `MINDPALACE_HOME`.
+`host.json` adds `quit_on_back` (default `false`, background on root Back).
+In-game screenshots use scoped `MediaStore` (API 29+) and `FileProvider` share
+with zero storage/network permissions. `play_games` declares `INTERNET` +
+`ACCESS_NETWORK_STATE` in its feature manifest only.

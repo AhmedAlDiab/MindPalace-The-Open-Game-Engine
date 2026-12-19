@@ -17,12 +17,28 @@ public final class Uri {
             "android/content/Intent.java",
             r#"package android.content;
 import android.net.Uri;
+import java.util.*;
 public class Intent {
     public static final String ACTION_VIEW = "android.intent.action.VIEW";
+    public static final String ACTION_SEND = "android.intent.action.SEND";
+    public static final String EXTRA_STREAM = "android.intent.extra.STREAM";
+    public static final int FLAG_GRANT_READ_URI_PERMISSION = 1;
     public final String action;
     public final Uri data;
+    public String type;
+    public int flags;
+    public final Map<String, Object> extras = new HashMap<>();
     public Intent() { this.action = ""; this.data = null; }
+    public Intent(String action) { this.action = action; this.data = null; }
     public Intent(String action, Uri data) { this.action = action; this.data = data; }
+    public Intent setType(String type) { this.type = type; return this; }
+    public Intent putExtra(String key, Object val) { extras.put(key, val); return this; }
+    public Intent addFlags(int flag) { this.flags |= flag; return this; }
+    public static Intent createChooser(Intent target, CharSequence title) {
+        Intent chooser = new Intent("android.intent.action.CHOOSER");
+        chooser.extras.put("target", target);
+        return chooser;
+    }
 }
 "#,
         ),
@@ -51,10 +67,19 @@ public class SharedPreferences {
 import android.os.Vibrator;
 public class Context {
     public static final String VIBRATOR_SERVICE = "vibrator", AUDIO_SERVICE = "audio";
+    private final ContentResolver resolver = new ContentResolver();
     public Object getSystemService(String name) { return VIBRATOR_SERVICE.equals(name) ? new Vibrator() : null; }
     public Context getApplicationContext() { return this; }
+    public ContentResolver getContentResolver() { return resolver; }
+    public String getPackageName() { return "mp.harness"; }
     public java.io.File getFilesDir() {
         return new java.io.File(System.getProperty("java.io.tmpdir"), "mp-harness-files-" + ProcessHandle.current().pid());
+    }
+    public java.io.File getCacheDir() {
+        return new java.io.File(System.getProperty("java.io.tmpdir"), "mp-harness-cache-" + ProcessHandle.current().pid());
+    }
+    public java.io.File getExternalFilesDir(String type) {
+        return new java.io.File(getFilesDir(), type == null ? "ext" : type);
     }
     public boolean deleteSharedPreferences(String name) { return true; }
 }

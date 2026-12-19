@@ -580,6 +580,22 @@ impl UiDispatcher for AndroidPlatform {
             }
             UiCommand::ExitToHome => self.dispatch_wire(MessageId::EXIT_TO_HOME, &[]),
             UiCommand::FinishActivity => self.dispatch_wire(MessageId::FINISH_ACTIVITY, &[]),
+            UiCommand::HandleScreenshot {
+                file,
+                width,
+                height,
+                label,
+                action,
+            } => {
+                let payload = serde_json::json!({
+                    "file": file,
+                    "width": width,
+                    "height": height,
+                    "label": label,
+                    "action": action,
+                });
+                self.dispatch_wire(MessageId::SCREENSHOT_HANDLE, payload.to_string().as_bytes());
+            }
             other => self.dispatch_feature(other),
         }
     }

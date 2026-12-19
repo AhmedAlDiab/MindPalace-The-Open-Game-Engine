@@ -82,9 +82,10 @@ cargo run -p mp_cli --release -- build android --release --apk --allow-debug-sig
 
 ## Documentation
 
-Skill pack v21 has identity `64ebdba04971f259`. It documents cloud-save
-policy rejection and the current host-service contracts. Use
-`mp doctor --api-diff --json` to inspect a project's pack compatibility.
+Skill pack v22 has identity `2529117f38b85996`. It documents in-game and
+batch store screenshot capture, `quit_on_back`, and current host-service
+contracts. Use `mp doctor --api-diff --json` to inspect a project's pack
+compatibility.
 
 | Document | Contents |
 |---|---|

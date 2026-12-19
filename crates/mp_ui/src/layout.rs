@@ -134,7 +134,17 @@ impl LayoutEngine {
         }
 
         self.rects.clear();
-        self.collect(root_id, 0.0, 0.0);
+        let ok = self.collect(root_id, 0.0, 0.0);
+        self.finish_collect(ok, key, out);
+    }
+
+    fn finish_collect(&mut self, ok: bool, key: CacheKey, out: &mut UILayout) {
+        if !ok {
+            self.rects.clear();
+            self.cached = None;
+            out.rects.clear();
+            return;
+        }
         self.cached = Some(key);
         out.rects.clear();
         out.rects.extend_from_slice(&self.rects);
@@ -200,9 +210,9 @@ impl LayoutEngine {
         }
     }
 
-    fn collect(&mut self, node: NodeId, parent_x: f32, parent_y: f32) {
+    fn collect(&mut self, node: NodeId, parent_x: f32, parent_y: f32) -> bool {
         let Ok(layout) = self.tree.layout(node) else {
-            return;
+            return false;
         };
         let x = parent_x + layout.location.x;
         let y = parent_y + layout.location.y;
@@ -213,11 +223,14 @@ impl LayoutEngine {
             height: layout.size.height,
         });
         let Ok(children) = self.tree.children(node) else {
-            return;
+            return false;
         };
         for child in children {
-            self.collect(child, x, y);
+            if !self.collect(child, x, y) {
+                return false;
+            }
         }
+        true
     }
 }
 
@@ -305,8 +318,14 @@ fn style_hash(root: &UINode) -> u64 {
     }
     fn walk(node: &UINode, hash: &mut u64) {
         let style = &node.style;
-        float(hash, style.width.unwrap_or(-1.0));
-        float(hash, style.height.unwrap_or(-1.0));
+        mix(hash, u64::from(style.width.is_some()));
+        if let Some(w) = style.width {
+            float(hash, w);
+        }
+        mix(hash, u64::from(style.height.is_some()));
+        if let Some(h) = style.height {
+            float(hash, h);
+        }
         for value in style.padding.iter().chain(style.margin.iter()) {
             float(hash, *value);
         }
@@ -361,4 +380,38 @@ fn failed_layout_rebuild_clears_partial_nodes_and_cache() {
     assert!(!e.finish_rebuild(false));
     assert!(e.nodes.is_empty() && e.cached.is_none());
     assert_eq!(old, e.shape);
+}
+#[test]
+fn style_hash_distinguishes_none_from_some_negative_one() {
+    let none = UINode::default();
+    let some_neg = UINode {
+        style: UIStyle {
+            width: Some(-1.0),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let some_neg_h = UINode {
+        style: UIStyle {
+            height: Some(-1.0),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert_ne!(style_hash(&none), style_hash(&some_neg));
+    assert_ne!(style_hash(&none), style_hash(&some_neg_h));
+    assert_ne!(style_hash(&some_neg), style_hash(&some_neg_h));
+}
+#[test]
+fn collect_bailout_skips_caching_and_clears_output() {
+    let mut e = LayoutEngine::new();
+    let root = UINode::default();
+    let mut out = UILayout::default();
+    e.compute_into(&root, [20.; 2], Default::default(), &mut out);
+    let key = e.cached.expect("cached after valid layout");
+    assert!(!out.rects.is_empty());
+    e.finish_collect(false, key, &mut out);
+    assert!(e.cached.is_none());
+    assert!(e.rects.is_empty());
+    assert!(out.rects.is_empty());
 }

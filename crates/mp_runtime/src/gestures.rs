@@ -98,6 +98,8 @@ pub struct GestureConfig {
     pub tap_max_distance: f32,
     pub drag_start_distance: f32,
     pub swipe_min_distance: f32,
+    /// Maximum ticks between pointer down and up for a gesture to qualify as a swipe.
+    pub swipe_max_ticks: u64,
     pub long_press_ticks: u64,
 }
 
@@ -122,6 +124,7 @@ impl Default for GestureConfig {
             tap_max_distance: 16.0,
             drag_start_distance: 12.0,
             swipe_min_distance: 48.0,
+            swipe_max_ticks: 36,
             long_press_ticks: 30,
         }
     }
@@ -347,7 +350,7 @@ impl GestureRecognizer {
             let distance_sq = dx * dx + dy * dy;
             let held_ticks = tick.saturating_sub(track.down_tick);
             if distance_sq >= self.config.swipe_min_distance * self.config.swipe_min_distance
-                && held_ticks <= self.config.tap_max_ticks
+                && held_ticks <= self.config.swipe_max_ticks
             {
                 self.emit(GestureEvent {
                     pointer_id: track.id,
@@ -370,7 +373,7 @@ impl GestureRecognizer {
             let dy = touch.y - track.start[1];
             let distance_sq = dx * dx + dy * dy;
             if distance_sq >= self.config.swipe_min_distance * self.config.swipe_min_distance
-                && tick.saturating_sub(track.down_tick) <= self.config.tap_max_ticks
+                && tick.saturating_sub(track.down_tick) <= self.config.swipe_max_ticks
             {
                 self.emit(GestureEvent {
                     pointer_id: track.id,
@@ -611,5 +614,32 @@ mod tests {
             ],
         );
         assert_eq!(recognizer.events()[0].kind, GestureKind::Tap);
+    }
+
+    #[test]
+    fn deliberate_swipe_over_300ms_emits_swipe_within_swipe_max_ticks() {
+        let cfg = GestureConfig::default();
+        assert!(cfg.swipe_max_ticks > cfg.tap_max_ticks);
+        let mut recognizer = GestureRecognizer::new(cfg);
+        // 24 ticks (400 ms) exceeds tap_max_ticks (18) but fits swipe_max_ticks (36).
+        recognizer.process(0, &[event(1, TouchPhase::Down, 0., 0.)]);
+        recognizer.process(24, &[event(1, TouchPhase::Up, 80., 0.)]);
+        assert_eq!(recognizer.events().len(), 1);
+        assert!(matches!(
+            recognizer.events()[0].kind,
+            GestureKind::Swipe {
+                dir4: SwipeDir4::Right,
+                ..
+            }
+        ));
+
+        // Beyond swipe_max_ticks (37 ticks), no Swipe is emitted.
+        let mut slow = GestureRecognizer::new(cfg);
+        slow.process(0, &[event(2, TouchPhase::Down, 0., 0.)]);
+        slow.process(
+            cfg.swipe_max_ticks + 1,
+            &[event(2, TouchPhase::Up, 80., 0.)],
+        );
+        assert!(slow.events().is_empty());
     }
 }

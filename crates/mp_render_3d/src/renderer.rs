@@ -25,6 +25,7 @@ pub struct Renderer3D {
     object: ObjectUniform,
     pub(super) depth: Option<DepthTarget>,
     pub(super) failed_depth: Option<(u32, u32)>,
+    pub(super) failed_format: Option<wgpu::TextureFormat>,
     pub(super) pending_depth_check: Option<crate::depth::PendingDepthCheck>,
 }
 
@@ -66,6 +67,7 @@ impl Renderer3D {
             object,
             depth: None,
             failed_depth: None,
+            failed_format: None,
             pending_depth_check: None,
         })
     }
@@ -101,11 +103,15 @@ impl Renderer3D {
         format: wgpu::TextureFormat,
     ) -> Result<(), String> {
         if self.format != format {
-            let pipeline = Pipeline3D::new(device, format, DEFAULT_3D_SHADER)?;
+            let pipeline =
+                Pipeline3D::new(device, format, DEFAULT_3D_SHADER).inspect_err(|_| {
+                    self.failed_format = Some(format);
+                })?;
             (self.scene_bind_group, self.object_bind_group) =
                 Self::bind_groups(device, &pipeline, &self.scene_buffer, &self.object_buffer);
             self.pipeline = pipeline;
             self.format = format;
+            self.failed_format = None;
         }
         Ok(())
     }
@@ -223,30 +229,52 @@ impl RenderPipeline for Renderer3D {
     }
 
     fn draw(&mut self, frame: &mut FrameContext<'_>) {
-        if self.format() != frame.format
-            && let Err(error) = self.rebuild_for_format(frame.device, frame.format)
-        {
-            log::error!("3D format rebuild: {error}");
-            if frame.clear_this_pass {
-                let _clear = frame
-                    .encoder
-                    .begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("mp-3d-format-fallback-clear"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: frame.view,
-                            depth_slice: None,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(mp_render::to_wgpu_color(
-                                    frame.clear_color,
-                                )),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        ..Default::default()
-                    });
+        if self.format() != frame.format {
+            if self.failed_format == Some(frame.format) {
+                if frame.clear_this_pass {
+                    let _clear = frame
+                        .encoder
+                        .begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("mp-3d-format-fallback-clear"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: frame.view,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(mp_render::to_wgpu_color(
+                                        frame.clear_color,
+                                    )),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            ..Default::default()
+                        });
+                }
+                return;
             }
-            return;
+            if let Err(error) = self.rebuild_for_format(frame.device, frame.format) {
+                log::error!("3D format rebuild: {error}");
+                if frame.clear_this_pass {
+                    let _clear = frame
+                        .encoder
+                        .begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("mp-3d-format-fallback-clear"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: frame.view,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(mp_render::to_wgpu_color(
+                                        frame.clear_color,
+                                    )),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            ..Default::default()
+                        });
+                }
+                return;
+            }
         }
         let load = if frame.clear_this_pass {
             wgpu::LoadOp::Clear(mp_render::to_wgpu_color(frame.clear_color))
@@ -288,4 +316,32 @@ fn matching_draw_keeps_pipeline_and_depth() {
     assert_eq!(r.pipeline.pipeline(), &pipeline);
     assert_eq!(r.depth.as_ref().unwrap().view, depth);
     assert!(r.pending_depth_check.is_none());
+}
+
+#[test]
+fn failed_format_latches_and_clears_on_valid_format() {
+    let mut h = mp_render_2d::HeadlessRenderer::new(16, 16).unwrap();
+    let mut r = Renderer3D::new(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+    r.failed_format = Some(wgpu::TextureFormat::Bgra8UnormSrgb);
+    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
+        r.draw(&mut FrameContext {
+            gpu,
+            device: &gpu.device,
+            queue: &gpu.queue,
+            encoder,
+            view,
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            width: 16,
+            height: 16,
+            clear_this_pass: true,
+            clear_color: Color::BLACK,
+        });
+    });
+    assert_eq!(r.failed_format, Some(wgpu::TextureFormat::Bgra8UnormSrgb));
+    assert_eq!(r.format(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    assert!(
+        r.rebuild_for_format(&h.gpu().device, wgpu::TextureFormat::Rgba8Unorm)
+            .is_ok()
+    );
+    assert!(r.failed_format.is_none());
 }

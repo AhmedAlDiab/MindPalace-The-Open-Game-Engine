@@ -106,7 +106,7 @@ before Gradle runs:
   `release_signing: "debug-fallback"`; use it only for the local release-smoke
   checks, never for a store upload. The CLI forwards the opt-in to Gradle as
   `-PmpAllowDebugSigning=true`. Use that property for direct local Gradle
-  release builds without a release keystore.
+  release builds without a release keystore. Local `--allow-debug-signing` builds also accept the Google sample AdMob app id, Play Games app id and LevelPlay app key (`85460dcd`); store releases still reject all three.
 
 ## Build failures
 
@@ -154,8 +154,8 @@ only the table above is a current, dated measurement.
   Gradle runs; the ids are forwarded as `-PadmobAppId`, `-PlevelplayAppKey`
   and `-PplayGamesAppId`. Gradle release builds reject missing and sample
   values. Local `--allow-debug-signing` builds (direct Gradle:
-  `-PmpAllowDebugSigning=true`) permit Google AdMob and Play Games sample IDs.
-  Store releases still reject them; LevelPlay samples remain rejected in release.
+  `-PmpAllowDebugSigning=true`) permit the Google AdMob, Play Games and
+  LevelPlay sample IDs. Store releases still reject them.
 - `android.min_sdk` must be at least **27** and `android.target_sdk` at least
   `min_sdk`; both are rejected with exit `1` otherwise. The same `min_sdk` is
   the `cargo-ndk` platform (`-PmpNdkPlatform`), so the manifest floor and the
@@ -331,7 +331,7 @@ Pure-Java `EngineShim` is the single JNI endpoint:
   `Java_com_google_androidgamesdk_GameActivity_initializeNativeCode`,
   `_rust_glue_entry`.
 
-## `MessageId` wire table (54 assigned IDs, `0x0001–0x0046`)
+## `MessageId` wire table (56 assigned IDs, `0x0001–0x0049`)
 
 Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
 
@@ -341,6 +341,7 @@ Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
 | Ads `0x0010–0x001F` | `0x0010` AD_LOAD_INTERSTITIAL · `0x0011` AD_SHOW_INTERSTITIAL · `0x0012` AD_SHOW_REWARDED · `0x0013` AD_LOAD_REWARDED · `0x0014` CONSENT_REQUEST · `0x0015` CONSENT_STATUS · `0x0016` CONSENT_PRIVACY_OPTIONS · `0x0017` CONSENT_EVENT · `0x0018` AD_LOAD_BANNER · `0x0019` AD_SHOW_BANNER · `0x001A` AD_HIDE_BANNER · `0x001B` AD_DESTROY_BANNER · `0x001C` BANNER_EVENT · `0x001F` AD_EVENT |
 | Billing `0x0020–0x002F` | `0x0020` BILLING_QUERY_PRODUCTS · `0x0021` BILLING_PURCHASE · `0x0022` BILLING_RESTORE · `0x0023` BILLING_ACKNOWLEDGE · `0x0024` BILLING_CONSUME · `0x002F` BILLING_RESULT |
 | Extended ads `0x0040–0x0046` | App Open load/show, Rewarded Interstitial load/show, Native load/show/hide |
+| Screenshots `0x0048–0x0049` | `0x0048` SCREENSHOT_HANDLE (engine to JVM: encode, save and/or share a captured RGBA buffer) · `0x0049` SCREENSHOT_RESULT (JVM to engine: UTF-8 JSON save/share result) |
 | Play Games v2 `0x0030–0x003F` | `0x0030` GPGS_SIGN_IN · `0x0031` GPGS_AUTH_RESULT · `0x0032` GPGS_UNLOCK_ACHIEVEMENT · `0x0033` GPGS_INCREMENT_ACHIEVEMENT · `0x0034` GPGS_SHOW_ACHIEVEMENTS · `0x0035` GPGS_SUBMIT_SCORE · `0x0036` GPGS_SHOW_LEADERBOARD · `0x0037` GPGS_SUBMIT_EVENT · `0x0038` GPGS_SNAPSHOT_OPEN · `0x0039` GPGS_SNAPSHOT_READ · `0x003A` GPGS_SNAPSHOT_COMMIT · `0x003F` GPGS_OP_RESULT (all snapshot results) |
 
 ## Back press and encrypted storage
@@ -364,6 +365,7 @@ not cause a saved game to be discarded.
   answers with `EXIT_TO_HOME (0x0008)` and Java calls
   `Activity.moveTaskToBack(true)`. A game that owns its own back stack handles
   the event instead.
+- `host.json` may set `quit_on_back` (default `false`). `back_action(has_modal, quit_on_back)` resolves Back as: an open modal always dismisses, otherwise `quit_on_back: true` finishes the activity (`FINISH_ACTIVITY`) and `false` moves the task to the background (`EXIT_TO_HOME` / `moveTaskToBack`), so the default leaves the game resumable.
 - `StorageService::{read, save, delete, list}` send `0x0009–0x000C` and the
   result arrives as one `STORAGE_EVENT (0x0007)` per command. Payloads are
   UTF-8 JSON; values cross the bridge as lower-case hex:
@@ -404,6 +406,32 @@ not cause a saved game to be discarded.
 - Keys are validated on the Rust side: 1–64 bytes of `[A-Za-z0-9._-]`, no
   leading `.`, no `..`. Backup rules exclude `files/secure/` because the
   keystore key never leaves the device.
+
+## In-game screenshots
+
+Games request a capture from Rust and the host performs it; the base shell needs
+zero storage permissions and zero network permissions.
+
+- `app.request_screenshot(ScreenshotRequest::save(label))` (also `share` and
+  `new(label, hide_ui, ScreenshotAction)`) pushes onto a bounded queue
+  (`MAX_SCREENSHOT_REQUESTS = 4`, `MAX_SCREENSHOT_REPLIES = 4`); the host drains
+  it after the frame, captures RGBA offscreen, then pushes a `ScreenshotCapture`
+  and a `ScreenshotReply`. Read them with `app.take_screenshot()` and
+  `app.screenshot_replies()`. `ScreenshotAction::{MemoryOnly, Save, Share,
+  SaveAndShare}` selects what the host does; idle queues allocate nothing.
+- Android routes the request through `SCREENSHOT_HANDLE (0x0048)`.
+  `ScreenshotHelper.handle` validates that the raw file sits under the app's
+  `files`/`cache` directory and that the expected RGBA size is at most 128 MB,
+  encodes PNG, then saves through scoped `MediaStore` on API 29+ (app-specific
+  pictures directory on API 27–28) and/or shares through a
+  `androidx.core.content.FileProvider` (`<applicationId>.fileprovider`, exposing
+  `cache/screenshots`). The result returns as `SCREENSHOT_RESULT (0x0049)` and
+  decodes into `PlatformEvent::ScreenshotResult`. The raw temp file is always
+  deleted, and a path outside app storage answers `path_outside_app_storage`.
+- The desktop preview binds `F12` to `ScreenshotRequest::save("preview")` and
+  writes `screenshots/preview_<tick>.png` through
+  `mp_desktop::screenshot::{sanitize_label, output_path, save_png}`. Labels are
+  sanitized to `[A-Za-z0-9_-]` before they reach a filename.
 
 ## Lifecycle & stress gates
 

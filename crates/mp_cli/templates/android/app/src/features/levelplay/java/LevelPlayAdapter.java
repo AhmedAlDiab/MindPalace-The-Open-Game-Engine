@@ -391,7 +391,7 @@ public final class LevelPlayAdapter implements AdBridge {
                 activity.runOnUiThread(() -> {
                     if (destroyed) return;
                     if (bannerView == loaded) {
-                        hideBanner();
+                        clearBannerView();
                         emitBanner("load_error", placement, 0, errorMessage(error));
                     }
                 });
@@ -452,13 +452,19 @@ public final class LevelPlayAdapter implements AdBridge {
         }
     }
 
-    @Override
-    public void hideBanner() {
+    private void clearBannerView() {
         if (bannerView != null) {
             bannerView.pauseAutoRefresh();
             bannerView.setVisibility(View.GONE);
             bannerContainer.setVisibility(View.GONE);
             reportedBannerHeightPx = 0;
+        }
+    }
+
+    @Override
+    public void hideBanner() {
+        if (bannerView != null) {
+            clearBannerView();
             emitBanner("hidden", bannerPlacement, 0, null);
         }
     }
