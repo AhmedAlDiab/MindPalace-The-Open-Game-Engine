@@ -12,4 +12,4 @@ pub use mesh::{Mesh3D, Vertex3D, cube};
 pub use pipeline::Pipeline3D;
 pub use renderer::Renderer3D;
 pub use shader::DEFAULT_3D_SHADER;
-pub use uniforms::{DirectionalLight, ObjectUniform, SceneUniform};
+pub use uniforms::{DirectionalLight, ObjectUniform, SceneUniform, normal_matrix_from_model};

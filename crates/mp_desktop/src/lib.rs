@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 
 use mp_audio::{AudioHandle, ClipBank};
 use mp_core::{Aabb2d, Color, FixedClock};
-use mp_platform::AssetSource;
+use mp_platform::{AssetSource, SafeAreaInsets};
 use mp_render::{FrameStatus, RenderManager};
 use mp_render_2d::{
     Atlas, CameraView, DEFAULT_QUAD_SHADER, Font, QuadBatch, QuadInstance, Renderer2D, Texture2D,
@@ -228,6 +228,8 @@ struct PreviewState {
     renderer: RenderManager,
     graphics: Option<PreviewGraphics>,
     batch: QuadBatch,
+    /// Debug overlays are submitted after the UI overlay so they stay on top.
+    debug_overlay_batch: QuadBatch,
     quads: Vec<QuadInstance>,
     app: GameApp,
     clock: FixedClock,
@@ -339,6 +341,34 @@ fn canvas_position(
     let x = (position.x - f64::from(rect.x)) / f64::from(rect.width.max(1.0));
     let y = (position.y - f64::from(rect.y)) / f64::from(rect.height.max(1.0));
     ((x as f32) * canvas.0 as f32, (y as f32) * canvas.1 as f32)
+}
+
+/// Map a pointer sample into canvas space, dropping `Down` presses that land
+/// outside the canvas (e.g. on the phone-frame letterbox) and clamping drags.
+fn resolve_canvas_point(
+    canvas: (u32, u32),
+    x: f32,
+    y: f32,
+    phase: TouchPhase,
+) -> Option<(f32, f32)> {
+    let (w, h) = (canvas.0 as f32, canvas.1 as f32);
+    if x >= 0.0 && x <= w && y >= 0.0 && y <= h {
+        return Some((x, y));
+    }
+    if phase == TouchPhase::Down {
+        return None;
+    }
+    Some((x.clamp(0.0, w), y.clamp(0.0, h)))
+}
+
+/// Default portrait insets used to fake a notched phone in `--phone-frame`
+/// when the desktop host reports no real safe area.
+fn phone_frame_insets(current: SafeAreaInsets) -> SafeAreaInsets {
+    if current == SafeAreaInsets::ZERO {
+        SafeAreaInsets::new(0, 48, 0, 34)
+    } else {
+        current
+    }
 }
 
 impl ApplicationHandler<UserEvent> for PreviewApp {
@@ -480,6 +510,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             renderer,
             graphics: Some(graphics),
             batch: QuadBatch::new(),
+            debug_overlay_batch: QuadBatch::with_capacity(256),
             quads: Vec::with_capacity(4096),
             app,
             clock: FixedClock::new(),
@@ -589,6 +620,13 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             WindowEvent::Resized(size) => {
                 if let Some(state) = self.state.as_mut() {
                     state.renderer.resize(size.width, size.height);
+                    state.window.request_redraw();
+                }
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                if let Some(state) = self.state.as_mut() {
+                    let size = state.window.inner_size();
+                    state.renderer.resize(size.width.max(1), size.height.max(1));
                     state.window.request_redraw();
                 }
             }
@@ -705,6 +743,10 @@ impl PreviewApp {
         // Keep the swapchain in sync with the real window even if a resize event
         // was coalesced. Without this the aspect can squash on first paint.
         let window_size = state.window.inner_size();
+        // A minimized window reports a zero-sized surface; skip the whole frame.
+        if window_size.width == 0 || window_size.height == 0 {
+            return;
+        }
         state
             .renderer
             .resize(window_size.width.max(1), window_size.height.max(1));
@@ -712,43 +754,53 @@ impl PreviewApp {
             .renderer
             .size()
             .unwrap_or((window_size.width.max(1), window_size.height.max(1)));
+        state.app.set_surface_size(Some([width, height]));
         let canvas = state.app.canvas_size();
         state.canvas = canvas;
         state.camera = state.app.camera_view();
         state.clear = state.app.clear_color();
         state.viewport = Some(viewport_for(state.phone_frame, width, height, canvas));
+        // Simulate a notched phone when no host inset source exists.
+        if state.phone_frame {
+            let insets = phone_frame_insets(state.app.safe_area());
+            state.app.set_safe_area(insets);
+        }
+        let insets = state.app.safe_area();
+        let canvas_f = [canvas.0 as f32, canvas.1 as f32];
         state.app.quads_into(&mut state.quads);
         state.batch.clear();
         state.batch.extend(state.quads.iter().copied());
+        // Lay the UI out first so overlays can reuse its rectangles.
+        state.ui_preview.prepare(
+            &state.app,
+            canvas,
+            (width, height),
+            state.viewport,
+            insets,
+            &mut state.batch,
+        );
+        state.debug_overlay_batch.clear();
         if state.overlays.any() {
             if state.overlays.collisions {
                 collect_collisions(&state.app, &mut state.collisions);
             }
             push_overlay_quads(
                 state.overlays,
-                state.app.safe_area(),
-                None,
+                insets,
+                canvas_f,
+                state.ui_preview.layout(),
                 &state.collisions,
                 &state.timeline,
-                &mut state.batch,
+                &mut state.debug_overlay_batch,
             );
         }
-        state.ui_preview.prepare(
-            &state.app,
-            canvas,
-            (width, height),
-            state.viewport,
-            state.app.safe_area(),
-            &mut state.batch,
-        );
         state.renderer.set_clear_color(state.clear);
-        let insets = state.app.safe_area();
-        let canvas_f = [canvas.0 as f32, canvas.1 as f32];
 
         let PreviewState {
             renderer,
             graphics,
             batch,
+            debug_overlay_batch,
             canvas,
             camera,
             viewport,
@@ -799,6 +851,19 @@ impl PreviewApp {
                 camera,
                 viewport,
                 ui_preview.overlay_batch_mut(),
+                None,
+                first_instance,
+            );
+            first_instance += ui_preview.overlay_batch_mut().len() as u32;
+            renderer2d.render_scissored_at(
+                ctx.device,
+                ctx.queue,
+                ctx.encoder,
+                ctx.view,
+                canvas,
+                camera,
+                viewport,
+                debug_overlay_batch,
                 None,
                 first_instance,
             );
@@ -954,6 +1019,9 @@ fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
         height,
         canvas,
     );
+    let Some((x, y)) = resolve_canvas_point(canvas, x, y, event.phase) else {
+        return;
+    };
     let phase = match event.phase {
         TouchPhase::Down => mp_runtime::TouchPhase::Down,
         TouchPhase::Move => mp_runtime::TouchPhase::Move,
@@ -1134,7 +1202,11 @@ fn load_shader(path: &Path) -> Result<String, DesktopError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PreviewResumePlan, preview_resume_plan, recorded_input};
+    use super::{
+        PreviewResumePlan, TouchPhase, phone_frame_insets, preview_resume_plan, recorded_input,
+        resolve_canvas_point,
+    };
+    use mp_platform::SafeAreaInsets;
 
     #[test]
     fn recording_preserves_sub_tick_touch_timing() {
@@ -1183,6 +1255,36 @@ mod tests {
             PreviewResumePlan::RebuildGraphics
         );
         assert_eq!(preview_resume_plan(true, true), PreviewResumePlan::Ready);
+    }
+
+    #[test]
+    fn down_outside_canvas_is_dropped_and_move_is_clamped() {
+        assert_eq!(
+            resolve_canvas_point((100, 100), -5.0, 50.0, TouchPhase::Down),
+            None
+        );
+        assert_eq!(
+            resolve_canvas_point((100, 100), 50.0, 500.0, TouchPhase::Down),
+            None
+        );
+        assert_eq!(
+            resolve_canvas_point((100, 100), -5.0, 500.0, TouchPhase::Move),
+            Some((0.0, 100.0))
+        );
+        assert_eq!(
+            resolve_canvas_point((100, 100), 40.0, 60.0, TouchPhase::Up),
+            Some((40.0, 60.0))
+        );
+    }
+
+    #[test]
+    fn phone_frame_defaults_insets_only_when_zero() {
+        assert_eq!(
+            phone_frame_insets(SafeAreaInsets::ZERO),
+            SafeAreaInsets::new(0, 48, 0, 34)
+        );
+        let real = SafeAreaInsets::new(3, 24, 5, 66);
+        assert_eq!(phone_frame_insets(real), real);
     }
 }
 

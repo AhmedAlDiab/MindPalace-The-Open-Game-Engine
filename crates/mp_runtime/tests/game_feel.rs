@@ -167,7 +167,8 @@ fn pause_discards_touches_and_allows_explicit_discard() {
 fn deferred_fifo_precedes_current_input_and_has_bounded_overflow() {
     fn check_fifo(app: &mut GameApp) {
         let ids: Vec<_> = app.touch_events().iter().map(|e| e.pointer_id).collect();
-        assert_eq!(ids, (0..64).chain([100]).collect::<Vec<_>>());
+        assert_eq!(ids, (6..70).chain([100]).collect::<Vec<_>>());
+        assert_eq!(app.dropped_buffered_touches(), 6);
     }
     let mut app = app();
     app.add_fixed_system(FixedStage::PreUpdate, check_fifo);

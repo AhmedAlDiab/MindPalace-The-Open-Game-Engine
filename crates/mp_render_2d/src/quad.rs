@@ -303,11 +303,27 @@ fn half_size(size: [f32; 2]) -> [f32; 2] {
     [size[0].abs() * 0.5, size[1].abs() * 0.5]
 }
 
-fn model(center: [f32; 2], half_extent: [f32; 2], rotation: f32) -> [f32; 16] {
-    let model = mp_core::Mat4::from_translation(mp_core::Vec3::new(center[0], center[1], 0.0))
-        * mp_core::Mat4::from_rotation_z(rotation)
-        * mp_core::Mat4::from_scale(mp_core::Vec3::new(half_extent[0], half_extent[1], 1.0));
-    model.to_cols_array()
+/// Column-major `T * R * S` using the engine's portable trig basis.
+pub(crate) fn model(center: [f32; 2], half_extent: [f32; 2], rotation: f32) -> [f32; 16] {
+    let (sin, cos) = mp_core::sin_cos_rad(rotation);
+    [
+        half_extent[0] * cos,
+        half_extent[0] * sin,
+        0.0,
+        0.0,
+        -half_extent[1] * sin,
+        half_extent[1] * cos,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        center[0],
+        center[1],
+        0.0,
+        1.0,
+    ]
 }
 
 #[cfg(test)]

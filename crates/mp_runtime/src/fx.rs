@@ -38,6 +38,12 @@ pub struct FxState {
 }
 
 impl FxState {
+    pub(crate) fn particles(&self) -> &ParticlePool {
+        &self.particles
+    }
+    pub(crate) fn particles_mut(&mut self) -> &mut ParticlePool {
+        &mut self.particles
+    }
     pub(crate) fn flipbooks_mut(&mut self) -> &mut FlipbookPool {
         &mut self.flipbooks
     }
@@ -138,15 +144,21 @@ impl FxState {
                 self.particles.emit(&emitter.spec, origin, burst);
             }
             if emitter.spec.rate > 0.0 {
-                emitter.acc += emitter.spec.rate * dt.max(0.0);
-                let whole = emitter.acc.floor();
-                if whole >= 1.0 {
-                    emitter.acc -= whole;
-                    self.particles.emit(
-                        &emitter.spec,
-                        origin,
-                        whole.min(f32::from(u16::MAX)) as u16,
-                    );
+                let step = emitter.spec.rate * dt.max(0.0);
+                if step.is_finite() {
+                    emitter.acc += step;
+                    if !emitter.acc.is_finite() {
+                        emitter.acc = 0.0;
+                    }
+                    let whole = emitter.acc.floor();
+                    if whole >= 1.0 {
+                        emitter.acc -= whole;
+                        self.particles.emit(
+                            &emitter.spec,
+                            origin,
+                            whole.min(f32::from(u16::MAX)) as u16,
+                        );
+                    }
                 }
             }
         }

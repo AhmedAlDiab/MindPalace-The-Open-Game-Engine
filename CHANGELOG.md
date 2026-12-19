@@ -6,6 +6,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (M12.4)
+
+- Cap `MemoryStorage` with explicit quotas (`MAX_STORAGE_KEYS = 256`,
+  `MAX_VALUE_BYTES = 1_048_576`, `MAX_TOTAL_BYTES = 16_777_216`, `with_limits`,
+  `total_bytes`, `rejected_writes`, `StorageError::Io`) so a runaway game cannot
+  grow the save store without bound, and make the key cap correct for
+  zero-length values by testing key presence rather than length.
+- Drop the oldest samples instead of the newest in `TouchBuffer`
+  (`dropped()`, `GameApp::dropped_buffered_touches`) so hitstop keeps the most
+  recent input, clear gestures in `clear_buffered_touches`, and cancel Android
+  pointers on lifecycle loss, after the event loop, and on duplicate `Down`
+  so no touch is ever left stuck.
+- Unify the particle pool on a single `FxState` owner with O(1) `alive` and
+  `clear()`, guard emitters against non-finite parameters, and add portable
+  `mp_core::sinf` / `sin_cos_rad` so `quad::model`, `sdf_ext`, camera rotation
+  and demo motion produce identical results on every target.
+- Transform 3D normals by the inverse-transpose model matrix
+  (`normal_matrix_from_model`, `ObjectUniform::set_model`, a 144-byte uniform
+  with `normal_matrix`, and WGSL `normal_col0/1/2` + `safe_normalize`) so
+  non-uniform and mirrored scales light correctly instead of skewing normals.
+- Fix desktop preview layering and input: overlays take an explicit canvas
+  (no guessed `DEFAULT_CANVAS`), safe-area bands are corner-safe, debug
+  overlays draw above the styled UI, `UiPreview` re-lays out before hit-testing
+  and refreshes its font on asset revision, `--phone-frame` supplies default
+  portrait insets when the host reports none, minimized windows skip the frame,
+  and off-canvas presses are dropped while drags clamp to the canvas.
+
+### Verification (M12.4)
+
+- On each of Rust `1.96.0` and `1.100.1`, 1001 workspace tests passed in the
+  default profile and 1000 passed in release. All 12 release tests across nine
+  zero-allocation suites passed with zero observed Rust heap allocations.
+  `cargo fmt --all -- --check` and
+  `cargo clippy --workspace --all-targets --locked -- -D warnings` passed on
+  both toolchains; `Cargo.lock` is unchanged.
+- Locked simulation hashes `ed1947465865795a`, `f55156021c8928ca` and fresh
+  `04f1d8d81584f121` matched; raw `mp schema digest` stayed at 1,712 bytes;
+  Skill Pack v21 (`64ebdba04971f259`) and its seven templates are unchanged.
+- Host Android gates passed on Rust `1.96.0` (NDK `28.2.13676358`, JDK 21):
+  `cargo ndk -t arm64-v8a clippy -p mp_android -p mp_player_host -p m2_arcade -p m4_hybrid_3d --locked -- -D warnings`
+  passed; base `arm64-v8a` release APKs built cleanly with debug signing for
+  `m2_arcade` (4,571,394 B, `< 5,000,000 B`) and `m4_hybrid_3d` (4,028,266 B),
+  each passing `4 LOAD` at `0x4000`, `zipalign -c -P 16 4`,
+  `:app:verifyReleaseApk`, `:app:verifyApk`, `apksigner verify` (v2), and
+  `verify-feature-gating.ps1 -Expect none`.
+- Runtime smoke checks ran on the `mp_api35_x86_64` API 35 emulator fallback
+  (no physical phone attached) with matching `x86_64` release APKs:
+  `com.mindpalace.m2` (5,238,815 B, PID 3540, 155 colors) and
+  `com.mindpalace.m4` (4,570,503 B, PID 4087, 66 colors) both rendered
+  non-blank awake frames with 0 `FATAL EXCEPTION`, `ANR`, `SIGSEGV`, or `wgpu`
+  validation errors in `logcat`, and shut down cleanly.
+
 ### Fixed (M12.3)
 
 - Guard Android JNI teardown and lifecycle races (`ACTIVE_SESSION` atomic

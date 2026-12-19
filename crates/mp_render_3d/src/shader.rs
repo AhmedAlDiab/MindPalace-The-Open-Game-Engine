@@ -11,6 +11,9 @@ struct SceneUniform {
 
 struct ObjectUniform {
     model: mat4x4<f32>,
+    normal_col0: vec4<f32>,
+    normal_col1: vec4<f32>,
+    normal_col2: vec4<f32>,
     base_color: vec4<f32>,
     params: vec4<f32>,
 };
@@ -37,17 +40,28 @@ fn vs_main(in: VsIn) -> VsOut {
     let world = object.model * vec4<f32>(in.position, 1.0);
     out.clip = scene.view_proj * world;
     out.world_pos = world.xyz;
-    out.world_normal = (object.model * vec4<f32>(in.normal, 0.0)).xyz;
+    let n = in.normal;
+    out.world_normal = n.x * object.normal_col0.xyz
+        + n.y * object.normal_col1.xyz
+        + n.z * object.normal_col2.xyz;
     out.uv = in.uv;
     return out;
 }
 
+fn safe_normalize(v: vec3<f32>) -> vec3<f32> {
+    let len_sq = dot(v, v);
+    if len_sq > 1e-12 {
+        return v * inverseSqrt(len_sq);
+    }
+    return vec3<f32>(0.0, 1.0, 0.0);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let n = normalize(in.world_normal);
-    let l = normalize(-scene.light_dir.xyz);
-    let v = normalize(scene.camera_pos.xyz - in.world_pos);
-    let h = normalize(l + v);
+    let n = safe_normalize(in.world_normal);
+    let l = safe_normalize(-scene.light_dir.xyz);
+    let v = safe_normalize(scene.camera_pos.xyz - in.world_pos);
+    let h = safe_normalize(l + v);
     let diffuse = max(dot(n, l), 0.0);
     var spec = 0.0;
     if (diffuse > 0.0) {

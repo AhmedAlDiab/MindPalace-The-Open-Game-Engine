@@ -376,7 +376,6 @@ pub struct GameApp {
     storage: storage::MemoryStorage,
     fx: fx::FxState,
     motion: Box<motion_app::MotionState>,
-    particles: particles::ParticlePool,
     /// Transition event produced by the most recent [`GameApp::step`].
     transition_event: transition::TransitionEvent,
     /// `Some` only under `mp sim`; keeps `utc_date()` reproducible.
@@ -488,7 +487,6 @@ impl GameApp {
             storage: storage::MemoryStorage::new(),
             fx: fx_state,
             motion: Box::default(),
-            particles: particles::ParticlePool::new(seed),
             transition_event: transition::TransitionEvent::None,
             utc_date_override: None,
             host_requests: host_requests::HostRequests::new(),
@@ -823,6 +821,11 @@ impl GameApp {
         self.gestures.dropped()
     }
 
+    /// Samples discarded because the hitstop buffer was full.
+    pub fn dropped_buffered_touches(&self) -> u32 {
+        self.buffered_touches.dropped()
+    }
+
     pub fn gesture_config(&self) -> GestureConfig {
         self.gestures.config()
     }
@@ -832,9 +835,10 @@ impl GameApp {
     }
 
     /// Discard input buffered only while hitstop freezes the world.
-    /// Frozen input retains the earliest 64 samples; excess samples are dropped.
+    /// The newest 64 samples are retained; the oldest are dropped.
     pub fn clear_buffered_touches(&mut self) {
         self.buffered_touches.clear();
+        self.gestures.clear();
     }
 
     /// Widget events waiting for the next tick; readable by every fixed stage.
@@ -976,7 +980,6 @@ impl GameApp {
             self.transition_event = transition_event;
         }
         self.step_motion(world_dt);
-        self.particles.update(world_dt);
         self.apply_scene_requests(transition_event);
         // Keep the music ring ahead of the device. Inert without a stream.
         self.auto_pump_music();
@@ -1255,7 +1258,7 @@ impl GameApp {
             let jitter = (self.rng.next_f32() - 0.5) * 0.04;
             if let Ok(mut transform) = self.world.world_mut().get::<&mut Transform>(entity) {
                 transform.rot += jitter * scale;
-                transform.y += (time * 0.9 + index as f32 * 0.7).sin() * 0.35 * scale;
+                transform.y += mp_core::sinf(time * 0.9 + index as f32 * 0.7) * 0.35 * scale;
             }
         }
     }
@@ -1311,7 +1314,6 @@ impl GameApp {
             self.scene.canvas.width.max(1) as f32,
             self.scene.canvas.height.max(1) as f32,
         ];
-        self.particles.emit_into(out);
         self.fx
             .emit_quads_into(&self.world, &self.atlases, canvas, out);
     }
@@ -1661,7 +1663,7 @@ pub fn frame_placement(frame: &AtlasFrame, transform: &Transform) -> ([f32; 2], 
         (trim_x as f32 + frame.w as f32 * 0.5 - source_w as f32 * 0.5) * transform.scale_x.abs();
     let dy =
         (trim_y as f32 + frame.h as f32 * 0.5 - source_h as f32 * 0.5) * transform.scale_y.abs();
-    let (sin, cos) = transform.rot.sin_cos();
+    let (sin, cos) = mp_core::sin_cos_rad(transform.rot);
     (
         [
             transform.x + dx * cos - dy * sin,

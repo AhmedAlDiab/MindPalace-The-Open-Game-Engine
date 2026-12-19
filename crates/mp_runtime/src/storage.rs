@@ -13,15 +13,55 @@ use serde::de::DeserializeOwned;
 
 pub use crate::save::{SaveError, VersionedSave};
 
+/// Default maximum number of distinct keys.
+pub const MAX_STORAGE_KEYS: usize = 256;
+/// Default maximum size of one value (1 MiB).
+pub const MAX_VALUE_BYTES: usize = 1_048_576;
+/// Default maximum size of every value combined (16 MiB).
+pub const MAX_TOTAL_BYTES: usize = 16_777_216;
+
 /// Ordered key/value store held in RAM.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct MemoryStorage {
     entries: BTreeMap<String, Vec<u8>>,
+    total_bytes: usize,
+    rejected_writes: u32,
+    max_keys: usize,
+    max_value_bytes: usize,
+    max_total_bytes: usize,
+}
+
+impl Default for MemoryStorage {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl MemoryStorage {
     pub fn new() -> Self {
-        Self::default()
+        Self::with_limits(MAX_STORAGE_KEYS, MAX_VALUE_BYTES, MAX_TOTAL_BYTES)
+    }
+
+    /// Build a store with explicit quotas (used by tests and constrained hosts).
+    pub fn with_limits(max_keys: usize, max_value_bytes: usize, max_total_bytes: usize) -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            total_bytes: 0,
+            rejected_writes: 0,
+            max_keys,
+            max_value_bytes,
+            max_total_bytes,
+        }
+    }
+
+    /// Bytes held by every stored value combined.
+    pub fn total_bytes(&self) -> usize {
+        self.total_bytes
+    }
+
+    /// Writes rejected by a quota since this store was created.
+    pub fn rejected_writes(&self) -> u32 {
+        self.rejected_writes
     }
 
     /// Number of stored keys.
@@ -36,6 +76,7 @@ impl MemoryStorage {
     /// Remove every key (used by tests and by a fresh game session).
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.total_bytes = 0;
     }
 
     /// Borrow a stored value.
@@ -77,8 +118,48 @@ impl SyncStorage for MemoryStorage {
 impl MemoryStorage {
     /// Write a value. The only mutating entry point, so `&self` reads stay
     /// cheap and the store never allocates in the simulation loop.
+    ///
+    /// Quotas are enforced before the write lands: an oversized value, a new
+    /// key at the key cap, or a total above the byte budget is rejected and
+    /// counted in [`MemoryStorage::rejected_writes`]. Overwriting an existing
+    /// key at the cap is allowed because `drain_memory_storage` re-writes keys
+    /// it just read.
     pub fn set(&mut self, key: &str, value: &[u8]) -> Result<(), StorageError> {
         check_key(key)?;
+        let new_len = value.len();
+        let old_len = self.entries.get(key).map_or(0, Vec::len);
+        let rejection = if new_len > self.max_value_bytes {
+            Some(format!(
+                "value for `{key}` is {new_len} bytes, limit is {}",
+                self.max_value_bytes
+            ))
+        } else if !self.entries.contains_key(key) && self.entries.len() >= self.max_keys {
+            // An overwrite at the key cap is allowed: `drain_memory_storage`
+            // re-writes keys it just read. Presence is checked, not `old_len`,
+            // because a stored zero-length value is a legal existing key.
+            Some(format!(
+                "storage holds {} keys, limit is {}",
+                self.entries.len(),
+                self.max_keys
+            ))
+        } else {
+            let base = self.total_bytes.saturating_sub(old_len);
+            match base.checked_add(new_len) {
+                Some(total) if total <= self.max_total_bytes => None,
+                // `saturating_add` keeps the diagnostic number finite when the
+                // real sum would overflow `usize`.
+                _ => Some(format!(
+                    "storage would hold {} bytes, limit is {}",
+                    base.saturating_add(new_len),
+                    self.max_total_bytes
+                )),
+            }
+        };
+        if let Some(message) = rejection {
+            self.rejected_writes = self.rejected_writes.saturating_add(1);
+            return Err(StorageError::Io(message));
+        }
+        self.total_bytes = self.total_bytes - old_len + new_len;
         self.entries.insert(key.to_owned(), value.to_vec());
         Ok(())
     }
@@ -86,7 +167,9 @@ impl MemoryStorage {
     /// Delete a value; a missing key is not an error.
     pub fn remove(&mut self, key: &str) -> Result<(), StorageError> {
         check_key(key)?;
-        self.entries.remove(key);
+        if let Some(previous) = self.entries.remove(key) {
+            self.total_bytes = self.total_bytes.saturating_sub(previous.len());
+        }
         Ok(())
     }
 

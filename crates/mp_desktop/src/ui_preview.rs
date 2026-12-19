@@ -16,6 +16,10 @@ pub struct UiPreview {
     theme: UiTheme,
     font: Option<(MsdfFontMeta, String)>,
     last_doc: Option<UiDoc>,
+    last_asset_revision: u64,
+    canvas_f: [f32; 2],
+    insets: SafeAreaInsets,
+    layout_valid: bool,
     scroll_batch: QuadBatch,
     overlay_batch: QuadBatch,
     scroll_passes: [(UiPass, Option<ScissorRect>); MAX_WIDGETS + 1],
@@ -29,6 +33,10 @@ impl UiPreview {
             theme: UiTheme::default(),
             font: None,
             last_doc: None,
+            last_asset_revision: 0,
+            canvas_f: [0.0, 0.0],
+            insets: SafeAreaInsets::ZERO,
+            layout_valid: false,
             scroll_batch: QuadBatch::with_capacity(1024),
             overlay_batch: QuadBatch::with_capacity(1024),
             scroll_passes: [(UiPass::Base, None); MAX_WIDGETS + 1],
@@ -36,32 +44,55 @@ impl UiPreview {
         }
     }
 
-    /// Rebuild the tree/theme/font when the scene's UI document changed.
+    /// Rebuild the tree/theme when the scene's UI document changed, and
+    /// re-resolve the font when asset contents changed.
     pub fn sync(&mut self, app: &GameApp) {
         let doc = app.scene().ui.as_ref();
-        if doc == self.last_doc.as_ref() {
+        let asset_revision = app.asset_revision();
+        let doc_changed = doc != self.last_doc.as_ref();
+        let assets_changed = asset_revision != self.last_asset_revision;
+        if !doc_changed && !assets_changed {
             return;
         }
-        self.last_doc = doc.cloned();
-        self.tree = if doc.is_some() {
-            mp_runtime::ui::ui_tree_for(app)
-        } else {
-            None
-        };
-        self.theme = doc
-            .and_then(|doc| doc.theme.as_ref())
-            .map(UiTheme::from_def)
-            .unwrap_or_default();
+        if doc_changed {
+            self.last_doc = doc.cloned();
+            self.tree = if doc.is_some() {
+                mp_runtime::ui::ui_tree_for(app)
+            } else {
+                None
+            };
+            self.theme = doc
+                .and_then(|doc| doc.theme.as_ref())
+                .map(UiTheme::from_def)
+                .unwrap_or_default();
+            self.layout_valid = false;
+        }
+        self.last_asset_revision = asset_revision;
         self.font = app
             .first_font()
             .map(|asset| (asset.meta.clone(), asset.reference.clone()));
     }
 
+    /// Current laid-out rectangles, if a UI tree exists.
+    pub fn layout(&self) -> Option<&mp_render_2d::UILayout> {
+        self.tree.as_ref().map(|tree| tree.layout())
+    }
+
     /// Route a canvas-space touch. Returns true when a widget consumed it.
+    ///
+    /// The hit map is only rebuilt by [`UiPreview::prepare`]; a touch that
+    /// arrives before the next frame (or right after a resize) would otherwise
+    /// be tested against stale rectangles. Re-layout first when it is stale.
     pub fn touch(&mut self, app: &mut GameApp, event: TouchEvent) -> bool {
         self.sync(app);
         match &mut self.tree {
-            Some(tree) => tree.apply_touch(event, app.ui_events_mut()),
+            Some(tree) => {
+                if !self.layout_valid {
+                    tree.update(self.canvas_f, self.insets);
+                    self.layout_valid = true;
+                }
+                tree.apply_touch(event, app.ui_events_mut())
+            }
             None => false,
         }
     }
@@ -105,6 +136,9 @@ impl UiPreview {
                 slot: asset.texture_slot_id,
             })
         });
+        self.canvas_f = canvas_f;
+        self.insets = insets;
+        self.layout_valid = true;
         let Some(tree) = &mut self.tree else {
             return;
         };
@@ -194,25 +228,16 @@ impl Default for UiPreview {
 mod tests {
     use super::*;
 
+    fn scene(name: &str, width: u32, height: u32) -> mp_schema::Scene {
+        let json = format!(
+            r#"{{"name":"{name}","canvas":{{"width":{width},"height":{height}}},"ui":{{}}}}"#
+        );
+        mp_schema::validate_scene("preview.scene.json", &json).unwrap()
+    }
+
     #[test]
     fn reload_without_ui_clears_both_preview_batches() {
-        let scene = mp_schema::Scene {
-            version: 1,
-            name: "preview reload".into(),
-            demo_motion: false,
-            canvas: mp_schema::Canvas {
-                width: 200,
-                height: 200,
-                background: [0.0; 4],
-            },
-            root_entities: Vec::new(),
-            ui: Some(UiDoc::default()),
-            tweens: Vec::new(),
-            transitions: Vec::new(),
-            particle_emitters: Vec::new(),
-            flipbooks: Vec::new(),
-        };
-        let mut app = GameApp::from_scene(scene, 7).unwrap();
+        let mut app = GameApp::from_scene(scene("preview reload", 200, 200), 7).unwrap();
         let mut preview = UiPreview::new();
         let mut base = QuadBatch::with_capacity(16);
         preview.prepare(
@@ -243,5 +268,23 @@ mod tests {
         assert_eq!(preview.scroll_count(), 0);
         assert!(preview.scroll_batch_mut().is_empty());
         assert!(preview.overlay_batch_mut().is_empty());
+    }
+
+    #[test]
+    fn layout_is_available_after_prepare() {
+        let app = GameApp::from_scene(scene("preview layout", 320, 480), 1).unwrap();
+        let mut preview = UiPreview::new();
+        let mut base = QuadBatch::with_capacity(16);
+        preview.prepare(
+            &app,
+            (320, 480),
+            (320, 480),
+            None,
+            SafeAreaInsets::ZERO,
+            &mut base,
+        );
+        let root = preview.layout().and_then(|layout| layout.root()).unwrap();
+        assert!((root.width - 320.0).abs() < 0.5);
+        assert!((root.height - 480.0).abs() < 0.5);
     }
 }

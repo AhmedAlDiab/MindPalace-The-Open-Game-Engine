@@ -26,10 +26,10 @@ impl TextureSlotAllocator {
 
 impl GameApp {
     pub fn particles(&self) -> &crate::particles::ParticlePool {
-        &self.particles
+        self.fx.particles()
     }
     pub fn particles_mut(&mut self) -> &mut crate::particles::ParticlePool {
-        &mut self.particles
+        self.fx.particles_mut()
     }
 
     /// Load an atlas relative to the current scene; hosts upload it on the next frame.

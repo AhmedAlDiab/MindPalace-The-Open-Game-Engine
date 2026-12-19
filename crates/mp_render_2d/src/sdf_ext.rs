@@ -12,14 +12,9 @@
 //! `params.y` at `0`.
 
 use crate::QuadInstance;
-use crate::quad::{QUAD_MODE_SDF, QUAD_SDF_SHAPE_ARC, QUAD_SDF_SHAPE_BOX, QUAD_SDF_SHAPE_RING};
-
-fn model(center: [f32; 2], half_extent: [f32; 2], rotation: f32) -> [f32; 16] {
-    let model = mp_core::Mat4::from_translation(mp_core::Vec3::new(center[0], center[1], 0.0))
-        * mp_core::Mat4::from_rotation_z(rotation)
-        * mp_core::Mat4::from_scale(mp_core::Vec3::new(half_extent[0], half_extent[1], 1.0));
-    model.to_cols_array()
-}
+use crate::quad::{
+    QUAD_MODE_SDF, QUAD_SDF_SHAPE_ARC, QUAD_SDF_SHAPE_BOX, QUAD_SDF_SHAPE_RING, model,
+};
 
 /// `feather + max(|offset|) + 2px` of padding around a shadow-casting shape.
 fn shadow_pad(feather: f32, offset: [f32; 2]) -> f32 {

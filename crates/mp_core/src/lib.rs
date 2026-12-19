@@ -35,3 +35,8 @@ pub use glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 pub fn sin_cos_rad(angle: f32) -> (f32, f32) {
     libm::sincosf(angle)
 }
+
+/// Portable scalar sine for deterministic per-frame math.
+pub fn sinf(angle: f32) -> f32 {
+    libm::sinf(angle)
+}

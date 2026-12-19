@@ -96,7 +96,7 @@ where
     let mut retry_surface_at = None;
     // Reused across frames so the lifecycle pump never allocates per poll.
     let mut events: Vec<LifecycleEvent> = Vec::with_capacity(8);
-    let mut active_pointers = [None; 32];
+    let mut active_pointers: [Option<(u32, f32, f32, u64)>; 32] = [None; 32];
 
     loop {
         let mut init_window = false;
@@ -211,6 +211,19 @@ where
                 event,
                 LifecycleEvent::Pause | LifecycleEvent::Stop | LifecycleEvent::FocusLost
             ) {
+                // A drag cannot survive losing the activity or the window: emit
+                // `Cancel` for every pointer we still track, or the game keeps
+                // the pointer down forever.
+                for pointer in active_pointers.iter().flatten() {
+                    let (pointer_id, x, y, timestamp_us) = *pointer;
+                    game.push_touch_event(TouchEvent {
+                        pointer_id,
+                        x,
+                        y,
+                        phase: TouchPhase::Cancel,
+                        timestamp_us,
+                    });
+                }
                 active_pointers.fill(None);
             }
             if matches!(event, LifecycleEvent::Resume) {
@@ -225,6 +238,9 @@ where
                 .native_window()
                 .map(|window| (window.width().max(1) as u32, window.height().max(1) as u32));
             if let Ok(mut iter) = app.input_events_iter() {
+                // `Cancel` must reach every pointer, so the clear happens once
+                // after the whole motion event, never inside the pointer loop.
+                let mut clear_all_pointers = false;
                 while iter.next(|event| {
                     if let InputEvent::MotionEvent(motion) = event {
                         let action = motion.action();
@@ -270,25 +286,39 @@ where
                                 x = x.clamp(0.0, canvas_w as f32);
                                 y = y.clamp(0.0, canvas_h as f32);
                             }
+                            // Android's event time is nanoseconds since boot;
+                            // the engine speaks microseconds.
+                            let timestamp_us = (motion.event_time() / 1_000).max(0) as u64;
                             if phase == TouchPhase::Down {
+                                // A repeated `Down` for a live pointer must not
+                                // consume a second slot.
+                                if active_pointers
+                                    .iter()
+                                    .any(|slot| matches!(slot, Some((id, ..)) if *id == pointer_id))
+                                {
+                                    continue;
+                                }
                                 if let Some(slot) =
                                     active_pointers.iter_mut().find(|slot| slot.is_none())
                                 {
-                                    *slot = Some(pointer_id);
+                                    *slot = Some((pointer_id, x, y, timestamp_us));
                                 } else {
                                     continue;
                                 }
+                            } else if phase == TouchPhase::Cancel {
+                                clear_all_pointers = true;
                             } else {
-                                let Some(slot) = active_pointers
-                                    .iter_mut()
-                                    .find(|slot| **slot == Some(pointer_id))
-                                else {
+                                let Some(slot) = active_pointers.iter_mut().find(
+                                    |slot| matches!(slot, Some((id, ..)) if *id == pointer_id),
+                                ) else {
                                     continue;
                                 };
-                                if phase == TouchPhase::Cancel {
-                                    active_pointers.fill(None);
-                                } else if phase == TouchPhase::Up {
+                                if phase == TouchPhase::Up {
                                     *slot = None;
+                                } else {
+                                    // `Move` refreshes the last canvas-space
+                                    // sample so a later `Cancel` is positioned.
+                                    *slot = Some((pointer_id, x, y, timestamp_us));
                                 }
                             }
                             game.push_touch_event(TouchEvent {
@@ -296,9 +326,7 @@ where
                                 x,
                                 y,
                                 phase,
-                                // Android's event time is nanoseconds since
-                                // boot; the engine speaks microseconds.
-                                timestamp_us: (motion.event_time() / 1_000).max(0) as u64,
+                                timestamp_us,
                             });
                         }
                         InputStatus::Handled
@@ -306,6 +334,9 @@ where
                         InputStatus::Unhandled
                     }
                 }) {}
+                if clear_all_pointers {
+                    active_pointers.fill(None);
+                }
             } else {
                 log::warn!("failed to acquire Android input event iterator");
             }

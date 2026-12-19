@@ -6,8 +6,6 @@ use mp_render_2d::{QuadBatch, QuadInstance, UILayout};
 
 /// Samples kept in a [`FrameTimeline`] (two seconds at 60 Hz).
 pub const TIMELINE_SAMPLES: usize = 120;
-/// Canvas used when no layout is available to measure.
-pub const DEFAULT_CANVAS: [f32; 2] = [1080.0, 2400.0];
 
 const SAFE_COLOR: [f32; 4] = [1.0, 0.35, 0.35, 0.28];
 const COLLISION_COLOR: [f32; 4] = [0.2, 1.0, 0.4, 1.0];
@@ -105,45 +103,39 @@ impl FrameTimeline {
 }
 
 /// Append the enabled overlay quads for one frame.
+///
+/// `canvas` is the authored canvas size in pixels; the caller passes the real
+/// value so overlays never fall back to a guessed resolution. `layout` is only
+/// consulted for the optional UI-rect overlay.
 pub fn push_overlay_quads(
     flags: OverlayFlags,
     insets: SafeAreaInsets,
+    canvas: [f32; 2],
     layout: Option<&UILayout>,
     collisions: &[Aabb2d],
     timeline: &FrameTimeline,
     batch: &mut QuadBatch,
 ) {
     let first = batch.len();
-    let canvas = layout
-        .and_then(|layout| layout.root())
-        .map(|root| [root.width, root.height])
-        .unwrap_or(DEFAULT_CANVAS);
 
     if flags.safe_area {
+        let top = insets.top as f32;
+        let bottom = insets.bottom as f32;
+        let left = insets.left as f32;
+        let right = insets.right as f32;
+        let middle = (canvas[1] - top - bottom).max(0.0);
+        // Corner-safe: the left/right bands are inset vertically by the
+        // top/bottom bands so no pixel is drawn twice (which would double the
+        // alpha and look like a brighter corner).
+        push_band(batch, [0.0, 0.0], [canvas[0], top], SAFE_COLOR);
         push_band(
             batch,
-            [0.0, 0.0],
-            [canvas[0], insets.top as f32],
+            [0.0, canvas[1] - bottom],
+            [canvas[0], bottom],
             SAFE_COLOR,
         );
-        push_band(
-            batch,
-            [0.0, canvas[1] - insets.bottom as f32],
-            [canvas[0], insets.bottom as f32],
-            SAFE_COLOR,
-        );
-        push_band(
-            batch,
-            [0.0, 0.0],
-            [insets.left as f32, canvas[1]],
-            SAFE_COLOR,
-        );
-        push_band(
-            batch,
-            [canvas[0] - insets.right as f32, 0.0],
-            [insets.right as f32, canvas[1]],
-            SAFE_COLOR,
-        );
+        push_band(batch, [0.0, top], [left, middle], SAFE_COLOR);
+        push_band(batch, [canvas[0] - right, top], [right, middle], SAFE_COLOR);
     }
 
     for quad in &mut batch.instances_mut()[first..] {
@@ -203,6 +195,9 @@ pub fn push_overlay_quads(
 }
 
 fn push_timeline(batch: &mut QuadBatch, canvas: [f32; 2], timeline: &FrameTimeline) {
+    if canvas[0] <= 24.0 || canvas[1] <= 24.0 {
+        return;
+    }
     let width = 320.0f32.min(canvas[0] - 20.0);
     let height = 80.0f32;
     let origin = [10.0, 10.0];
@@ -244,64 +239,5 @@ fn push_band(batch: &mut QuadBatch, origin: [f32; 2], size: [f32; 2], color: [f3
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn timeline_tracks_average_and_p99() {
-        let mut timeline = FrameTimeline::new();
-        for _ in 0..10 {
-            timeline.push(10.0);
-        }
-        timeline.push(200.0);
-        assert!((timeline.average() - (300.0 / 11.0)).abs() < 0.01);
-        assert_eq!(timeline.p99(), 200.0);
-        assert_eq!(timeline.len(), 11);
-    }
-
-    #[test]
-    fn flags_parse_from_cli_names() {
-        let flags = OverlayFlags::from_names(["safe-area", "fps", "ui"]);
-        assert!(flags.safe_area && flags.frame_time && flags.ui_rects);
-        assert!(!flags.collisions);
-        assert!(!OverlayFlags::default().any());
-    }
-
-    #[test]
-    fn disabled_flags_add_no_quads() {
-        let mut batch = QuadBatch::with_capacity(64);
-        batch.clear();
-        let timeline = FrameTimeline::new();
-        push_overlay_quads(
-            OverlayFlags::default(),
-            SafeAreaInsets::new(10, 20, 10, 20),
-            None,
-            &[],
-            &timeline,
-            &mut batch,
-        );
-        assert!(batch.is_empty());
-    }
-
-    #[test]
-    fn safe_area_and_collisions_add_quads() {
-        let mut batch = QuadBatch::with_capacity(64);
-        batch.clear();
-        let timeline = FrameTimeline::new();
-        let bounds = [Aabb2d::new([100.0, 100.0], [200.0, 160.0])];
-        let flags = OverlayFlags {
-            safe_area: true,
-            collisions: true,
-            ..OverlayFlags::default()
-        };
-        push_overlay_quads(
-            flags,
-            SafeAreaInsets::new(30, 60, 30, 90),
-            None,
-            &bounds,
-            &timeline,
-            &mut batch,
-        );
-        assert!(batch.instances().len() >= 5);
-    }
-}
+#[path = "overlay_tests.rs"]
+mod tests;
