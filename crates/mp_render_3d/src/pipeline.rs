@@ -1,4 +1,5 @@
 use crate::mesh::Vertex3D;
+use crate::uniforms::{ObjectUniform, SceneUniform};
 
 /// Depth format used by every 3D pass.
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
@@ -50,8 +51,16 @@ impl Pipeline3D {
             return Err(errors.join("\n"));
         }
 
-        let scene_layout = uniform_layout(device, "mp-3d-scene-layout", 128);
-        let object_layout = uniform_layout(device, "mp-3d-object-layout", 96);
+        let scene_layout = uniform_layout(
+            device,
+            "mp-3d-scene-layout",
+            core::mem::size_of::<SceneUniform>() as u64,
+        );
+        let object_layout = uniform_layout(
+            device,
+            "mp-3d-object-layout",
+            core::mem::size_of::<ObjectUniform>() as u64,
+        );
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("mp-3d-pipeline-layout"),
             bind_group_layouts: &[Some(&scene_layout), Some(&object_layout)],

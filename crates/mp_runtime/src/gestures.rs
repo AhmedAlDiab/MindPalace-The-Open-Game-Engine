@@ -204,6 +204,9 @@ impl GestureRecognizer {
         self.dropped
     }
 
+    /// Abort every active track. An active drag ends with one
+    /// [`GestureKind::DragEnd`] carrying `cancelled: true`; every other event is
+    /// discarded, so a host that releases a grab on `DragEnd` still sees it.
     pub fn clear(&mut self) {
         self.clear_events();
         for i in 0..self.tracks.len() {

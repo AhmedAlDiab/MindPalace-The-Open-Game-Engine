@@ -19,7 +19,6 @@ struct SceneState {
     camera_rig: CameraRig,
     motion: Box<crate::motion_app::MotionState>,
     fx: FxState,
-    particles: crate::particles::ParticlePool,
     atlases: BTreeMap<String, AtlasAsset>,
     fonts: BTreeMap<String, FontAsset>,
 }
@@ -37,7 +36,6 @@ impl SceneState {
             camera_rig,
             motion,
             fx,
-            particles,
             atlases,
             fonts
         );
@@ -53,7 +51,6 @@ impl SceneState {
             camera_rig: app.camera_rig,
             motion: app.motion,
             fx: app.fx,
-            particles: app.particles,
             atlases: app.atlases,
             fonts: app.fonts,
         }

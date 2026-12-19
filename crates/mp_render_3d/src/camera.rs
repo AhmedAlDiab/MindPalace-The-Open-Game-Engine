@@ -163,7 +163,7 @@ pub fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> Mat4 {
 
 /// Rotation about the +Y axis (right-handed, counter-clockwise seen from +Y).
 pub fn rotation_y(angle: f32) -> Mat4 {
-    let (s, c) = angle.sin_cos();
+    let (s, c) = mp_core::sin_cos_rad(angle);
     [
         [c, 0.0, -s, 0.0],
         [0.0, 1.0, 0.0, 0.0],

@@ -22,7 +22,7 @@ pub struct EmitterSpec {
     pub end_size: f32,
     pub start_color: [f32; 4],
     pub end_color: [f32; 4],
-    /// Seconds between automatic emissions; `0.0` disables them.
+    /// Particles emitted per second; `0.0` disables automatic emission.
     pub rate: f32,
 }
 
@@ -83,6 +83,8 @@ pub struct ParticlePool {
     rng: DeterministicRng,
     carry: f32,
     cursor: usize,
+    /// Cached live count, kept exact by `emit`, `update` and `clear`.
+    alive: usize,
 }
 
 impl ParticlePool {
@@ -93,15 +95,13 @@ impl ParticlePool {
             rng: DeterministicRng::new(seed),
             carry: 0.0,
             cursor: 0,
+            alive: 0,
         }
     }
 
     /// Number of live particles.
     pub fn alive(&self) -> usize {
-        self.particles
-            .iter()
-            .filter(|particle| particle.active)
-            .count()
+        self.alive
     }
 
     /// Advance every particle and the automatic emitter.
@@ -118,6 +118,7 @@ impl ParticlePool {
             particle.position[1] += particle.velocity[1] * dt;
             if particle.age >= particle.life {
                 particle.active = false;
+                self.alive = self.alive.saturating_sub(1);
             }
         }
     }
@@ -142,10 +143,11 @@ impl ParticlePool {
             let low = spec.speed[0].min(spec.speed[1]);
             let high = spec.speed[0].max(spec.speed[1]);
             let speed = low + self.rng.next_f32() * (high - low);
+            let (sin, cos) = mp_core::sin_cos_rad(angle);
             self.particles[index] = Particle {
                 active: true,
                 position: origin,
-                velocity: [angle.cos() * speed, angle.sin() * speed],
+                velocity: [cos * speed, sin * speed],
                 age: 0.0,
                 life: spec.lifetime.max(0.001),
                 start_size: spec.start_size,
@@ -154,6 +156,7 @@ impl ParticlePool {
                 end_color: spec.end_color,
                 gravity: spec.gravity,
             };
+            self.alive += 1;
             created += 1;
         }
         created
@@ -161,15 +164,33 @@ impl ParticlePool {
 
     /// Emit by time: `rate` particles per second, with carry-over.
     pub fn emit_timed(&mut self, spec: &EmitterSpec, origin: [f32; 2], dt: f32) {
-        if spec.rate <= 0.0 {
+        if !spec.rate.is_finite() || spec.rate <= 0.0 {
             return;
         }
-        self.carry += spec.rate * dt.max(0.0);
+        let step = spec.rate * dt.max(0.0);
+        if !step.is_finite() {
+            // A non-finite step would poison `carry` forever.
+            return;
+        }
+        self.carry += step;
+        if !self.carry.is_finite() {
+            self.carry = 0.0;
+        }
         let whole = self.carry.floor();
         if whole >= 1.0 {
             self.carry -= whole;
             self.emit(spec, origin, whole.min(f32::from(u16::MAX)) as u16);
         }
+    }
+
+    /// Drop every live particle and reset the emission carry.
+    pub fn clear(&mut self) {
+        for particle in self.particles.iter_mut() {
+            *particle = Particle::EMPTY;
+        }
+        self.alive = 0;
+        self.carry = 0.0;
+        self.cursor = 0;
     }
 
     /// Append one quad per live particle into a batch (legacy shim).
