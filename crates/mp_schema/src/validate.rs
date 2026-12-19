@@ -3,6 +3,8 @@
 use serde::Serialize;
 use serde_json::Value;
 
+#[path = "validate_effects.rs"]
+mod effects;
 #[path = "validate_ui.rs"]
 mod ui;
 
@@ -197,32 +199,7 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
         }
         validate_entity(file, &base, entity, report);
     }
-    for (i, clip) in scene.flipbooks.iter().enumerate() {
-        if !clip.fps.is_finite() || clip.fps <= 0. || clip.fps > 3840. {
-            report.error(
-                file,
-                format!("$.flipbooks[{i}].fps"),
-                "INVALID_FPS",
-                "fps must be finite and in (0, 3840]",
-            );
-        }
-    }
-    for (i, t) in scene.tweens.iter().enumerate() {
-        for (field, valid) in [
-            ("seconds", t.seconds.is_finite() && t.seconds >= 0.),
-            ("from", t.from.iter().all(|x| x.is_finite())),
-            ("to", t.to.iter().all(|x| x.is_finite())),
-        ] {
-            if !valid {
-                report.error(
-                    file,
-                    format!("$.tweens[{i}].{field}"),
-                    "INVALID_TWEEN",
-                    "expected finite values and nonnegative duration",
-                );
-            }
-        }
-    }
+    effects::validate_effects(file, scene, report);
     crate::hierarchy::validate(file, scene, report);
 }
 

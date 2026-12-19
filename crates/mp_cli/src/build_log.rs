@@ -102,26 +102,43 @@ pub fn sanitize_line(line: &str) -> String {
 
 /// Bounded root-cause excerpt lines from a build log (≤20 lines, ≤300 chars).
 pub fn error_excerpt(log_text: &str) -> Vec<String> {
-    let markers = [
+    const MAX_LINES: usize = 20;
+    let primary_markers = [
         "error:",
         "FAILURE:",
         "What went wrong",
         "Caused by",
-        "> Task",
         "Execution failed",
         "BUILD FAILED",
+        "e: ",
     ];
-    let mut picked: Vec<String> = log_text
-        .lines()
-        .filter(|line| markers.iter().any(|marker| line.contains(marker)))
-        .map(sanitize_line)
-        .map(|line| line.chars().take(300).collect::<String>())
-        .map(|line| line.trim_end().to_owned())
-        .filter(|line| !line.is_empty())
-        .collect();
-    picked.dedup();
-    picked.truncate(20);
-    picked
+    let mut primary: Vec<String> = Vec::new();
+    let mut secondary: Vec<String> = Vec::new();
+    for raw_line in log_text.lines() {
+        let cleaned = sanitize_line(raw_line);
+        let bounded: String = cleaned.chars().take(300).collect();
+        let line = bounded.trim_end().to_owned();
+        if line.is_empty() {
+            continue;
+        }
+        let is_task = line.contains("> Task");
+        let is_primary = primary_markers.iter().any(|marker| line.contains(marker))
+            || (is_task && line.contains("FAILED"));
+        if is_primary {
+            if !primary.contains(&line) {
+                primary.push(line);
+            }
+        } else if is_task && !secondary.contains(&line) {
+            secondary.push(line);
+        }
+    }
+    primary.truncate(MAX_LINES);
+    let remaining = MAX_LINES.saturating_sub(primary.len());
+    if remaining > 0 && !secondary.is_empty() {
+        let skip = secondary.len().saturating_sub(remaining);
+        primary.extend(secondary.into_iter().skip(skip));
+    }
+    primary
 }
 
 #[cfg(test)]
@@ -172,6 +189,53 @@ mod tests {
             !excerpt.iter().any(|line| line.contains('\u{1b}')),
             "no escape sequence may survive: {excerpt:?}"
         );
+    }
+
+    #[test]
+    fn error_excerpt_prioritizes_root_cause_over_task_headers() {
+        let mut log = String::new();
+        for i in 0..40 {
+            log.push_str(&format!("> Task :app:step{i} UP-TO-DATE\n"));
+        }
+        log.push_str("> Task :app:compileReleaseJavaWithJavac FAILED\n");
+        log.push_str("\u{1b}[31mFAILURE: Build failed with an exception.\u{1b}[0m\n");
+        log.push_str("* What went wrong:\n");
+        log.push_str("Execution failed for task ':app:compileReleaseJavaWithJavac'.\n");
+        log.push_str("Caused by: java.lang.IllegalStateException: boom\n");
+        log.push_str("BUILD FAILED in 12s\n");
+        let excerpt = error_excerpt(&log);
+        assert_eq!(excerpt.len(), 20, "{excerpt:?}");
+        assert!(
+            excerpt
+                .iter()
+                .any(|l| l.contains("compileReleaseJavaWithJavac FAILED"))
+        );
+        assert!(excerpt.iter().any(|l| l.contains("FAILURE: Build failed")));
+        assert!(excerpt.iter().any(|l| l.contains("What went wrong")));
+        assert!(
+            excerpt
+                .iter()
+                .any(|l| l.contains("Execution failed for task"))
+        );
+        assert!(excerpt.iter().any(|l| l.contains("Caused by:")));
+        assert!(excerpt.iter().any(|l| l.contains("BUILD FAILED")));
+        // Backfilled context comes from the tail, not early step0.
+        assert!(!excerpt.iter().any(|l| l.contains(":app:step0 ")));
+        assert!(excerpt.iter().any(|l| l.contains(":app:step39 ")));
+    }
+
+    #[test]
+    fn error_excerpt_sanitizes_ansi_and_cr_before_matching() {
+        let log = concat!(
+            "> Task :app:preBuild UP-TO-DATE\n",
+            "Downloading 12%\r\u{1b}[31merror\u{1b}[0m: missing symbol foo\n",
+            "Downloading 99%\rFAILURE: Build stopped\n",
+        );
+        let excerpt = error_excerpt(log);
+        assert_eq!(excerpt[0], "error: missing symbol foo");
+        assert_eq!(excerpt[1], "FAILURE: Build stopped");
+        assert!(excerpt.iter().any(|l| l.contains(":app:preBuild")));
+        assert!(!excerpt.iter().any(|l| l.contains("Downloading")));
     }
 
     #[test]

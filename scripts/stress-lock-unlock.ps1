@@ -107,6 +107,10 @@ Write-Host ("cycles attempted : {0}" -f $Cycles)
 Write-Host ("elapsed          : {0:n1}s" -f $elapsed.TotalSeconds)
 Write-Host ("pid before/after : {0} / {1}" -f $pidBefore, $pidAfter)
 Write-Host ("pid changed      : {0}" -f ($pidBefore -ne $pidAfter))
+if ([string]::IsNullOrEmpty($pidAfter) -or $pidBefore -ne $pidAfter) {
+    Write-Host ("PID mismatch across lock/unlock cycles: before={0} after={1}" -f $pidBefore, $pidAfter) -ForegroundColor Red
+    $failures++
+}
 
 try {
     $crashes = @(Invoke-Adb logcat -d -b crash)

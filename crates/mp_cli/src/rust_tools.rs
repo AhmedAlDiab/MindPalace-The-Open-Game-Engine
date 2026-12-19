@@ -252,13 +252,36 @@ fn cargo_stage(success: bool, stdout: &str, stderr: &str) -> CargoStage {
             }));
         }
     }
-    let toolchain = !success && !compiler_errors && toolchain_failure(stderr);
+    let counts = parse_counts(stdout, stderr);
+    let tests_ran = counts.passed + counts.failed + counts.ignored > 0
+        || stdout.lines().chain(stderr.lines()).any(|line| {
+            let trimmed = line.trim_start();
+            trimmed.starts_with("running ") || trimmed.starts_with("test result:")
+        });
+    let toolchain =
+        !success && !compiler_errors && !tests_ran && toolchain_failure(pre_test_stderr(stderr));
     CargoStage {
         ok: success,
         toolchain,
-        counts: parse_counts(stdout, stderr),
+        counts,
         diagnostics,
     }
+}
+
+fn pre_test_stderr(stderr: &str) -> &str {
+    let mut offset = 0;
+    for chunk in stderr.split_inclusive('\n') {
+        let trimmed = chunk.trim_start();
+        if trimmed.starts_with("Running unittests")
+            || trimmed.starts_with("Running tests")
+            || trimmed.starts_with("Running benches")
+            || trimmed.starts_with("Doc-tests ")
+        {
+            return &stderr[..offset];
+        }
+        offset += chunk.len();
+    }
+    stderr
 }
 
 fn toolchain_failure(stderr: &str) -> bool {

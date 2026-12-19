@@ -17,6 +17,8 @@ mod hardening;
 mod launch_defaults;
 #[path = "json_contract/pass11.rs"]
 mod pass11;
+#[path = "json_contract/scene_entity_fields.rs"]
+mod scene_entity_fields;
 #[path = "json_contract/scene_spans.rs"]
 mod scene_spans;
 

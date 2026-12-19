@@ -62,6 +62,19 @@ fn hint_for(path: &str, code: &str, message: &str) -> String {
                 .to_owned()
         }
         "PARENT_DEPTH" => "flatten the parent hierarchy to at most 16 links".to_owned(),
+        "MISSING_ENTITY" => {
+            "reference an existing explicit or automatically assigned entity id".to_owned()
+        }
+        "EMPTY_FRAMES" => "add at least one atlas frame name to the flipbook".to_owned(),
+        "INVALID_FPS" => "set flipbook fps to a finite value in (0, 3840]".to_owned(),
+        "INVALID_TWEEN" => "use finite from/to values and a non-negative duration".to_owned(),
+        "INVALID_EMITTER" => {
+            "use positive lifetime, non-negative sizes/rate, and ordered speed [min, max]"
+                .to_owned()
+        }
+        "INVALID_TRANSITION" => {
+            "use finite non-negative durations with at least one greater than zero".to_owned()
+        }
         "DUPLICATE_CAMERA" => {
             "keep exactly one Camera2D, or omit cameras for the centered default".to_owned()
         }
@@ -316,6 +329,31 @@ mod tests {
             "expected one of: rounded_rect, circle"
         );
         assert_eq!(report.errors[2].hint, "add the required field `width`");
+    }
+
+    #[test]
+    fn hints_cover_effect_validation_codes() {
+        let mut report = mp_schema::ValidationReport::default();
+        for code in [
+            "MISSING_ENTITY",
+            "EMPTY_FRAMES",
+            "INVALID_FPS",
+            "INVALID_TWEEN",
+            "INVALID_EMITTER",
+            "INVALID_TRANSITION",
+        ] {
+            report.errors.push(err("$.effects", code, "invalid"));
+        }
+        enrich(&mut report);
+        for error in &report.errors {
+            assert!(!error.hint.is_empty(), "missing hint for {}", error.code);
+            assert!(
+                error.hint.chars().count() <= 120,
+                "hint too long for {}: {}",
+                error.code,
+                error.hint
+            );
+        }
     }
 
     #[test]

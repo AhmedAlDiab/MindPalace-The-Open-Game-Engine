@@ -15,6 +15,79 @@ pub fn ndk() -> Option<PathBuf> {
         .or_else(|| sdk().and_then(|sdk| highest_ndk(&sdk)))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct SdkVersion {
+    core: Vec<u32>,
+    is_stable: bool,
+    pre_prefix: String,
+    pre_num: Option<u64>,
+}
+
+fn parse_sdk_version(name: &str) -> Option<SdkVersion> {
+    let (core_str, pre_str) = match name.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (name, None),
+    };
+    if core_str.is_empty() {
+        return None;
+    }
+    let core = core_str
+        .split('.')
+        .map(str::parse::<u32>)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    let (is_stable, pre_prefix, pre_num) = match pre_str {
+        None => (true, String::new(), None),
+        Some(pre) => {
+            let split = pre
+                .rfind(|c: char| !c.is_ascii_digit())
+                .map_or(0, |idx| idx + 1);
+            let (prefix, digits) = pre.split_at(split);
+            let num = (!digits.is_empty())
+                .then(|| digits.parse::<u64>().ok())
+                .flatten();
+            (false, prefix.to_ascii_lowercase(), num)
+        }
+    };
+    Some(SdkVersion {
+        core,
+        is_stable,
+        pre_prefix,
+        pre_num,
+    })
+}
+
+/// Returns installed `build-tools/*` directories sorted descending numerically.
+/// Stable releases sort above pre-releases of the same core version, and
+/// non-version directory names are placed deterministically last.
+pub fn build_tools_dirs(sdk: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<(Option<SdkVersion>, String, PathBuf)> =
+        match std::fs::read_dir(sdk.join("build-tools")) {
+            Ok(entries) => entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir())
+                .map(|path| {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                    let parsed = parse_sdk_version(&name);
+                    (parsed, name, path)
+                })
+                .collect(),
+            Err(_) => return Vec::new(),
+        };
+    dirs.sort_by(|a, b| match (&a.0, &b.0) {
+        (Some(va), Some(vb)) => vb.cmp(va).then_with(|| b.1.cmp(&a.1)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => a.1.cmp(&b.1),
+    });
+    dirs.into_iter().map(|(_, _, path)| path).collect()
+}
+
 fn highest_ndk(sdk: &Path) -> Option<PathBuf> {
     std::fs::read_dir(sdk.join("ndk"))
         .ok()?
@@ -22,13 +95,8 @@ fn highest_ndk(sdk: &Path) -> Option<PathBuf> {
         .filter(|entry| entry.path().is_dir())
         .filter_map(|entry| {
             let name = entry.file_name();
-            let parts = name
-                .to_str()?
-                .split('.')
-                .map(str::parse::<u32>)
-                .collect::<Result<Vec<_>, _>>()
-                .ok()?;
-            (parts.len() >= 3).then(|| (parts, entry.path()))
+            let parsed = parse_sdk_version(name.to_str()?)?;
+            (parsed.core.len() >= 3).then(|| (parsed, entry.path()))
         })
         .max_by(|a, b| a.0.cmp(&b.0))
         .map(|(_, path)| path)
@@ -37,15 +105,65 @@ fn highest_ndk(sdk: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_dir(prefix: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "{prefix}-{}-{}",
+            std::process::id(),
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     #[test]
     fn discovers_highest_numeric_installed_ndk() {
-        let root = std::env::temp_dir().join(format!("mp-ndk-discovery-{}", std::process::id()));
+        let root = temp_dir("mp-ndk-discovery");
         for version in ["9.0.999", "28.2.13676358", "30.0.14904198", "broken"] {
             std::fs::create_dir_all(root.join("ndk").join(version)).unwrap();
         }
         std::fs::write(root.join("ndk/99.0.0"), "not a directory").unwrap();
         assert_eq!(highest_ndk(&root), Some(root.join("ndk/30.0.14904198")));
         assert_eq!(highest_ndk(&root.join("absent")), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sorts_build_tools_numerically_with_prereleases() {
+        let root = temp_dir("mp-bt-sort");
+        for version in [
+            "9.0.0",
+            "35.0.2",
+            "35.0.10",
+            "35.0.0-rc1",
+            "35.0.0-rc2",
+            "35.0.0",
+            "36.0.0",
+            "broken",
+        ] {
+            std::fs::create_dir_all(root.join("build-tools").join(version)).unwrap();
+        }
+        let names: Vec<String> = build_tools_dirs(&root)
+            .into_iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "36.0.0",
+                "35.0.10",
+                "35.0.2",
+                "35.0.0",
+                "35.0.0-rc2",
+                "35.0.0-rc1",
+                "9.0.0",
+                "broken",
+            ]
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }
