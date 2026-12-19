@@ -62,6 +62,12 @@ fn unshaken_projection_stays_stable_during_active_trauma() {
         after,
         "the shaken projection should remain distinct while trauma is active"
     );
+    let back = app
+        .camera_rig()
+        .world_to_screen_unshaken(after, [128., 256.]);
+    assert!((back[0] - screen[0]).abs() < 0.001 && (back[1] - screen[1]).abs() < 0.001);
+    let view = app.camera_rig().unshaken_view([128., 256.]);
+    assert_eq!(view.rotation_rad, 0.);
 }
 
 #[test]

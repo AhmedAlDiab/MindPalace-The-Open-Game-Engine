@@ -37,7 +37,15 @@ impl ScissorRect {
         canvas: (u32, u32),
         target: (u32, u32),
     ) -> Option<Self> {
-        if rect.width <= 0.0 || rect.height <= 0.0 || target.0 == 0 || target.1 == 0 {
+        if rect.width <= 0.0
+            || rect.height <= 0.0
+            || !rect.x.is_finite()
+            || !rect.y.is_finite()
+            || !rect.width.is_finite()
+            || !rect.height.is_finite()
+            || target.0 == 0
+            || target.1 == 0
+        {
             return None;
         }
         let (scale_x, scale_y, origin_x, origin_y) = match viewport {
@@ -55,18 +63,25 @@ impl ScissorRect {
         let right = left + rect.width * scale_x;
         let bottom = top + rect.height * scale_y;
 
-        let x0 = left.max(0.0).min(target.0 as f32);
-        let y0 = top.max(0.0).min(target.1 as f32);
-        let x1 = right.max(0.0).min(target.0 as f32);
-        let y1 = bottom.max(0.0).min(target.1 as f32);
-        let width = (x1 - x0).floor() as u32;
-        let height = (y1 - y0).floor() as u32;
+        let x0 = left.clamp(0.0, target.0 as f32);
+        let y0 = top.clamp(0.0, target.1 as f32);
+        let x1 = right.clamp(0.0, target.0 as f32);
+        let y1 = bottom.clamp(0.0, target.1 as f32);
+        if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
+            return None;
+        }
+        let x = x0.floor() as u32;
+        let y = y0.floor() as u32;
+        let r = (x1.ceil() as u32).min(target.0);
+        let b = (y1.ceil() as u32).min(target.1);
+        let width = r.saturating_sub(x);
+        let height = b.saturating_sub(y);
         if width == 0 || height == 0 {
             return None;
         }
         Some(Self {
-            x: x0.floor() as u32,
-            y: y0.floor() as u32,
+            x,
+            y,
             width,
             height,
         })
@@ -148,6 +163,31 @@ mod tests {
         assert_eq!(
             ScissorRect::full((320, 200)),
             ScissorRect::new(0, 0, 320, 200)
+        );
+    }
+
+    #[test]
+    fn fractional_edges_use_ceil_minus_floor_clamped() {
+        let rect = UIRect {
+            x: 10.2,
+            y: 20.7,
+            width: 10.1,
+            height: 5.2,
+        };
+        assert_eq!(
+            ScissorRect::from_rect(rect, None, (100, 100), (100, 100)),
+            Some(ScissorRect::new(10, 20, 11, 6))
+        );
+        // Negative origin clamps safely without wrapping.
+        let neg = UIRect {
+            x: -5.5,
+            y: -2.2,
+            width: 8.1,
+            height: 4.5,
+        };
+        assert_eq!(
+            ScissorRect::from_rect(neg, None, (100, 100), (100, 100)),
+            Some(ScissorRect::new(0, 0, 3, 3))
         );
     }
 }

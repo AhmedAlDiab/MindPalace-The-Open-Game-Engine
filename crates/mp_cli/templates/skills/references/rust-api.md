@@ -94,3 +94,9 @@ encoder (`LoadOp::Load` unless `clears_color()`). `CameraView.rotation_rad`
 rotates screen↔world mapping. Preview minimum: 180×320.
 `GameApp::from_scene*` fails with `BuildError` (`InvalidHierarchy`,
 `DuplicateCamera`, `DuplicateId(u64)`, `Asset(String)`).
+
+Screenshots: `app.request_screenshot(ScreenshotRequest::save/share/capture(label))`
+(bounded queue, `hide_ui`, 0-alloc idle); poll `app.take_screenshot()` and
+`app.screenshot_replies()`. Desktop `F12` saves PNG. `GestureConfig::swipe_max_ticks`
+defaults to 36; `set_gesture_config` returns `bool`. `CameraRig::unshaken_view()`
+and `world_to_screen_unshaken()` ignore shake. `mp_runtime::MAX_SIM_TICKS = 1_000_000`.

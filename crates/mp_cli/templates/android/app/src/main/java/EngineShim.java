@@ -214,6 +214,10 @@ public final class EngineShim {
             case EventIds.STORAGE_LIST -> postStorage(true, payload, this::storageList);
             case EventIds.STORAGE_FLUSH -> postStorage(false, payload, () ->
                     emitStorage("{\"flushed\":true}"));
+            case EventIds.SCREENSHOT_HANDLE -> postStorage(false, payload, () -> {
+                String result = ScreenshotHelper.handle(activity, payloadObject(payload));
+                emitEvent(EventIds.SCREENSHOT_RESULT, result);
+            });
             case EventIds.AD_LOAD_INTERSTITIAL -> postAd("interstitial", placement(payloadObject(payload)), true, bridge -> bridge.loadInterstitial(placement(payloadObject(payload))));
             case EventIds.AD_SHOW_INTERSTITIAL -> postAd("interstitial", placement(payloadObject(payload)), false, bridge -> bridge.showInterstitial(placement(payloadObject(payload))));
             case EventIds.AD_LOAD_REWARDED -> postAd("rewarded", placement(payloadObject(payload)), true, bridge -> bridge.loadRewarded(placement(payloadObject(payload))));

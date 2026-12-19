@@ -41,10 +41,11 @@ public class AdSize {
 import android.content.Context;
 import android.view.View;
 public class AdView extends View {
+    public static AdListener lastListener;
     public AdView(Context c) {}
     public void setAdUnitId(String u) {}
     public void setAdSize(AdSize s) {}
-    public void setAdListener(AdListener l) {}
+    public void setAdListener(AdListener l) { lastListener = l; }
     public void loadAd(AdRequest r) {}
     public void resume() {}
     public void pause() {}

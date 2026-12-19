@@ -87,6 +87,12 @@ Surgical edits: `mp scene set <file> player.Transform.x 42 --dry-run --json`,
 failure, dry-run and no-op preserve bytes.
 `--allow-invalid` writes with `written_invalid: true` and a stderr warning.
 `mp snap --scene PATH` accepts a scene or project.
+`mp snap --date YYYY-MM-DD` matches `mp sim --date`.
+`mp snap --shots spec.json --json` renders batch store presets
+(`play-phone-1080x1920`, `play-phone-1080x2340`, `play-tablet-7-1200x1920`,
+`play-tablet-10-1600x2560`, `play-feature-1024x500`) with `safe_area` `[l,t,r,b]`,
+`hide_ui`, `input`, and `state_hash`.
+`mp scene set` supports `.id` and `.name` (single-target, validated).
 Toggle needs Down inside before Up flips it. Dragging a scroll child hands
 off to its container; captured moves stay in UI until Up/Cancel.
 Android drops letterbox Down outside the canvas; active Move/Up/Cancel clamp.

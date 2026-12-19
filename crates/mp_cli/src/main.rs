@@ -44,6 +44,7 @@ mod scaffold_paths;
 mod scene_command;
 mod schema_digest;
 mod signing;
+mod snap_shots;
 mod templates;
 mod test_command;
 mod trace_command;
@@ -274,11 +275,14 @@ enum Command {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
-    /// Render one frame of a scene to a PNG file.
+    /// Render one frame of a scene to a PNG file (or a batch with `--shots`).
     Snap {
-        /// Scene file to render.
+        /// Scene file to render (optional when `--shots` is provided).
         #[arg(long)]
-        scene: PathBuf,
+        scene: Option<PathBuf>,
+        /// Batch store screenshot specification JSON.
+        #[arg(long, value_name = "FILE")]
+        shots: Option<PathBuf>,
         /// Tick to simulate before rendering.
         #[arg(long, default_value_t = 0)]
         tick: u64,
@@ -851,6 +855,7 @@ fn main() -> ExitCode {
         }),
         Command::Snap {
             scene,
+            shots,
             tick,
             seed,
             date,
@@ -859,17 +864,35 @@ fn main() -> ExitCode {
             height,
             verbose,
             json,
-        } => cmd_snap(
-            &scene,
-            tick,
-            seed,
-            date.as_deref(),
-            &out,
-            width,
-            height,
-            verbose,
-            json,
-        ),
+        } => {
+            if let Some(spec) = shots {
+                snap_shots::run_shots(
+                    &spec,
+                    scene.as_deref(),
+                    seed,
+                    date.as_deref(),
+                    verbose,
+                    json,
+                )
+            } else {
+                match scene {
+                    Some(scene) => cmd_snap(
+                        &scene,
+                        tick,
+                        seed,
+                        date.as_deref(),
+                        &out,
+                        width,
+                        height,
+                        verbose,
+                        json,
+                    ),
+                    None => Err(CliError::validation(
+                        "snap requires --scene FILE or --shots SPEC.json",
+                    )),
+                }
+            }
+        }
         Command::Diff {
             a,
             b,
@@ -1749,6 +1772,7 @@ fn cmd_preview_with(
         asset_dirs: Vec::new(),
         shader_dirs: Vec::new(),
         overlays: mp_desktop::OverlayFlags::from_names(overlays.iter().map(String::as_str)),
+        screenshot_writer: Some(|path, w, h, rgba| mp_tools::write_png(path, w, h, rgba)),
     })
     .map_err(|error| match error {
         mp_desktop::DesktopError::Scene(_) => CliError::validation(error.to_string()),

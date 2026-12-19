@@ -1,0 +1,224 @@
+//! Batch store screenshot runner for `mp snap --shots <spec.json>`.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use mp_render_2d::HeadlessRenderer;
+use mp_tools::shots::{ResolvedShot, load_shots_spec};
+use serde_json::json;
+
+use crate::{
+    CliError, EXIT_VALIDATION, FsAssetSource, absolute_path, diagnostic, fit_viewport, manifest,
+    print_json, print_json_verbose, project, run_compiled, sim_date, upload_headless_assets,
+};
+
+fn project_root_for_spec(
+    spec_path: &Path,
+    scene_hint: Option<&Path>,
+) -> Result<std::path::PathBuf, CliError> {
+    if let Some(hint) = scene_hint {
+        let dir = if hint.is_dir() {
+            hint.to_path_buf()
+        } else {
+            mp_platform::assets::project_root(hint)
+        };
+        return absolute_path(&dir);
+    }
+    let abs = absolute_path(spec_path)?;
+    let mut cursor = abs.parent();
+    while let Some(dir) = cursor {
+        if dir.join("mindpalace.toml").is_file() || dir.join("Cargo.toml").is_file() {
+            return Ok(dir.to_path_buf());
+        }
+        cursor = dir.parent();
+    }
+    Ok(abs
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| std::path::PathBuf::from(".")))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_shots(
+    spec_path: &Path,
+    scene_hint: Option<&Path>,
+    cli_seed: Option<u64>,
+    cli_date: Option<&str>,
+    verbose: bool,
+    json_output: bool,
+) -> Result<u8, CliError> {
+    let abs_spec = absolute_path(spec_path)?;
+    let root = project_root_for_spec(&abs_spec, scene_hint)?;
+    let shots = load_shots_spec(&abs_spec, &root).map_err(CliError::validation)?;
+
+    let first_scene = &shots[0].scene;
+    if let Some((compiled_root, package)) = project::compiled_runner(first_scene) {
+        let mut args = vec!["--shots".to_owned(), abs_spec.display().to_string()];
+        if scene_hint.is_some() {
+            args.extend(["--scene".to_owned(), root.display().to_string()]);
+        }
+        if let Some(seed) = cli_seed {
+            args.extend(["--seed".to_owned(), seed.to_string()]);
+        }
+        if let Some(date) = cli_date {
+            args.extend(["--date".to_owned(), date.to_owned()]);
+        }
+        if json_output {
+            args.push("--json".to_owned());
+        }
+        if verbose {
+            args.push("--verbose".to_owned());
+        }
+        return run_compiled(&compiled_root, &package, "snap", args);
+    }
+
+    let mut renderer: Option<(u32, u32, HeadlessRenderer)> = None;
+    let mut entries = Vec::with_capacity(shots.len());
+    let mut any_blank = false;
+
+    for shot in &shots {
+        let settings = manifest::Manifest::for_input(&shot.scene)?;
+        let seed = cli_seed.or(shot.seed).unwrap_or_else(|| {
+            mp_tools::launch_defaults::effective_seed(None, settings.sim.as_ref())
+        });
+        let script = match shot.input.as_deref() {
+            Some(p) => Some(diagnostic::read_input_script(p)?),
+            None => None,
+        };
+        let date = sim_date(
+            cli_date.or(shot.date.as_deref()),
+            script.as_ref().and_then(|s| s.date.as_deref()),
+            settings
+                .sim
+                .as_ref()
+                .and_then(|s| s.default_date.as_deref()),
+        )?;
+
+        let scene = project::load_scene(&shot.scene)?;
+        let (canvas_w, canvas_h) = (scene.canvas.width.max(1), scene.canvas.height.max(1));
+        let source: Arc<dyn mp_platform::AssetSource> = Arc::new(FsAssetSource::new(
+            mp_platform::assets::project_root(&shot.scene),
+        ));
+        let mut app =
+            mp_runtime::GameApp::from_scene_with_source(scene, seed, source, shot.scene.clone())
+                .map_err(|e| CliError::validation(e.to_string()))?;
+        app.set_utc_date_override(Some(date));
+        if let Some(insets) = shot.safe_area {
+            app.set_safe_area(mp_platform::SafeAreaInsets {
+                left: insets[0].round().max(0.0) as u32,
+                top: insets[1].round().max(0.0) as u32,
+                right: insets[2].round().max(0.0) as u32,
+                bottom: insets[3].round().max(0.0) as u32,
+            });
+        }
+        diagnostic::run_replay(&mut app, script, shot.tick);
+
+        let needs_new = !matches!(renderer, Some((w, h, _)) if w == shot.width && h == shot.height);
+        if needs_new {
+            let created = HeadlessRenderer::new(shot.width, shot.height)
+                .map_err(|e| CliError::toolchain(e.to_string()))?;
+            renderer = Some((shot.width, shot.height, created));
+        }
+        let (_, _, r) = renderer.as_mut().expect("renderer initialized");
+        let _textures = upload_headless_assets(&app, r)?;
+        let viewport = Some(fit_viewport(
+            shot.width,
+            shot.height,
+            canvas_w as f32 / canvas_h as f32,
+        ));
+        r.render(
+            app.clear_color(),
+            &app.quads(),
+            (canvas_w, canvas_h),
+            app.camera_view(),
+            viewport,
+        );
+        if !shot.hide_ui
+            && let Some((mut tree, theme, font)) = mp_runtime::ui::styled_ui_for(&app)
+        {
+            mp_runtime::ui::prepare_ui(&mut tree, &app, (canvas_w, canvas_h));
+            mp_runtime::ui::render_headless_ui(
+                r,
+                &tree,
+                &theme,
+                font,
+                (canvas_w, canvas_h),
+                app.camera_view(),
+                viewport,
+                app.safe_area(),
+            );
+        }
+        let rgba = r
+            .read_rgba()
+            .map_err(|e| CliError::toolchain(e.to_string()))?;
+        let stats = mp_tools::pixel_stats_within(&rgba, app.background_srgb8(), 1);
+        let snapshot = app.snapshot();
+        mp_tools::write_png(&shot.out_path, shot.width, shot.height, &rgba).map_err(|e| {
+            CliError::asset(format!("could not write {}: {e}", shot.out_path.display()))
+        })?;
+        let blank = stats.non_background == 0;
+        if blank {
+            any_blank = true;
+        }
+        entries.push(entry_json(shot, &snapshot.state_hash, stats, blank));
+    }
+
+    let ok = !any_blank;
+    if json_output {
+        let mut envelope = json!({
+            "ok": ok,
+            "spec": abs_spec.display().to_string(),
+            "count": entries.len(),
+            "shots": entries,
+        });
+        if !ok {
+            envelope["exit_code"] = json!(EXIT_VALIDATION);
+            envelope["error"] = json!("one or more shots rendered blank");
+        }
+        if verbose {
+            print_json_verbose(&envelope);
+        } else {
+            print_json(&envelope);
+        }
+        return Ok(if ok { 0 } else { EXIT_VALIDATION });
+    }
+    for entry in &entries {
+        println!(
+            "wrote {} ({}x{}, {} shaped px{})",
+            entry["out"].as_str().unwrap_or(""),
+            entry["width"],
+            entry["height"],
+            entry["non_background_pixels"],
+            if entry["blank"].as_bool() == Some(true) {
+                ", BLANK"
+            } else {
+                ""
+            }
+        );
+    }
+    if any_blank {
+        return Err(CliError::validation("one or more shots rendered blank"));
+    }
+    Ok(0)
+}
+
+fn entry_json(
+    shot: &ResolvedShot,
+    state_hash: &str,
+    stats: mp_tools::PixelStats,
+    blank: bool,
+) -> serde_json::Value {
+    json!({
+        "name": shot.name,
+        "scene": shot.scene.display().to_string(),
+        "out": shot.out_path.display().to_string(),
+        "width": shot.width,
+        "height": shot.height,
+        "tick": shot.tick,
+        "hide_ui": shot.hide_ui,
+        "non_background_pixels": stats.non_background,
+        "distinct_colours": stats.distinct_colours,
+        "blank": blank,
+        "state_hash": state_hash,
+    })
+}

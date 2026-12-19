@@ -1,0 +1,108 @@
+//! Integration contract tests for `mp snap --shots <spec.json>`.
+
+use super::{fixture_dir, run, stdout_json};
+
+#[test]
+fn shot_tick_limit_matches_runtime_limit() {
+    assert_eq!(mp_tools::shots::MAX_SHOT_TICKS, mp_runtime::MAX_SIM_TICKS);
+}
+
+#[test]
+fn snap_shots_renders_presets_with_hide_ui_and_safe_area() {
+    let dir = fixture_dir("snap-shots-ok");
+    let scene = dir.join("scene.json");
+    std::fs::write(
+        &scene,
+        r#"{
+            "version": 1,
+            "name": "shot_demo",
+            "canvas": { "width": 120, "height": 80, "background": [0.1, 0.1, 0.2, 1.0] },
+            "root_entities": [
+                {
+                    "id": 1,
+                    "name": "box1",
+                    "components": {
+                        "Transform": { "x": 60.0, "y": 40.0, "scale_x": 1.0, "scale_y": 1.0 },
+                        "ShapeSdf": {
+                            "shape": "rounded_rect",
+                            "size": [40.0, 40.0],
+                            "corner_radius": 6.0,
+                            "fill": [1.0, 0.2, 0.2, 1.0]
+                        }
+                    }
+                }
+            ]
+        }"#,
+    )
+    .unwrap();
+    let spec = dir.join("shots.json");
+    std::fs::write(
+        &spec,
+        r#"{
+            "out_dir": "out",
+            "scene": "scene.json",
+            "seed": 7,
+            "date": "2026-01-01",
+            "safe_area": [4, 8, 4, 8],
+            "shots": [
+                { "name": "phone", "preset": "play-phone-1080x1920", "tick": 2 },
+                { "name": "feature", "preset": "play-feature-1024x500", "tick": 2, "hide_ui": true },
+                { "name": "phone_again", "preset": "play-phone-1080x1920", "tick": 2 }
+            ]
+        }"#,
+    )
+    .unwrap();
+
+    let output = run(&["snap", "--shots", spec.to_str().unwrap(), "--json"]);
+    assert!(
+        output.status.success(),
+        "stderr: {}\nstdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let value = stdout_json(&output);
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["count"], 3);
+    let shots = value["shots"].as_array().unwrap();
+    assert_eq!(shots[0]["name"], "phone");
+    assert_eq!(shots[0]["width"], 1080);
+    assert_eq!(shots[0]["height"], 1920);
+    assert_eq!(shots[1]["name"], "feature");
+    assert_eq!(shots[1]["width"], 1024);
+    assert_eq!(shots[1]["height"], 500);
+    assert_eq!(shots[1]["hide_ui"], true);
+    // Identical scene/seed/date/tick produce the exact same state hash.
+    assert_eq!(shots[0]["state_hash"], shots[2]["state_hash"]);
+    for name in ["phone.png", "feature.png", "phone_again.png"] {
+        let p = dir.join("out").join(name);
+        let bytes = std::fs::read(&p).unwrap();
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "{name} must be PNG");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn snap_shots_rejects_path_traversal_and_duplicates() {
+    let dir = fixture_dir("snap-shots-bad");
+    let trav = dir.join("trav.json");
+    std::fs::write(
+        &trav,
+        r#"{"out_dir":"../escape","scene":"s.json","preset":"play-feature-1024x500","shots":[{"name":"a"}]}"#,
+    )
+    .unwrap();
+    let out = run(&["snap", "--shots", trav.to_str().unwrap(), "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout_json(&out)["ok"], false);
+
+    let dup = dir.join("dup.json");
+    std::fs::write(
+        &dup,
+        r#"{"out_dir":"out","scene":"s.json","preset":"play-feature-1024x500","shots":[{"name":"a"},{"name":"a"}]}"#,
+    )
+    .unwrap();
+    let out2 = run(&["snap", "--shots", dup.to_str().unwrap(), "--json"]);
+    assert_eq!(out2.status.code(), Some(1));
+    assert_eq!(stdout_json(&out2)["ok"], false);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

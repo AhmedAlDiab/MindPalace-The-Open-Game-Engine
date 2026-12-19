@@ -98,3 +98,28 @@ fn modal_inside_scroll_detaches_hit_targets_and_inner_scroll_clip() {
     );
     assert_eq!(t.scroll_clip(2).unwrap().height, 80.);
 }
+#[test]
+fn dismissed_captured_widget_cancels_instead_of_clicking() {
+    let mut t = tree(r#"{"type":"button","label":"Go","width":120,"height":48}"#);
+    let mut sink = WidgetEventSink::new();
+    let down = TouchEvent {
+        pointer_id: 1,
+        x: 20.,
+        y: 20.,
+        phase: TouchPhase::Down,
+        timestamp_us: 0,
+    };
+    assert!(t.apply_touch(down, &mut sink));
+    // Simulate widget disappearing from hit map before pointer release.
+    t.hit.clear();
+    let up = TouchEvent {
+        phase: TouchPhase::Up,
+        timestamp_us: 16_000,
+        ..down
+    };
+    assert!(t.apply_touch(up, &mut sink));
+    assert!(
+        sink.iter().next().is_none(),
+        "dismissed captured widget must cancel, never click"
+    );
+}

@@ -159,6 +159,7 @@ fn invalid_gesture_config_is_rejected_and_active_gestures_keep_firing() {
         tap_max_distance: 18.0,
         drag_start_distance: 10.0,
         swipe_min_distance: 40.0,
+        swipe_max_ticks: 30,
         long_press_ticks: 25,
     };
     assert!(app.set_gesture_config(custom));

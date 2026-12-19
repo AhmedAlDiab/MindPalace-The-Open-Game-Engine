@@ -157,7 +157,7 @@ fn rust_scaffold_ships_the_android_shell_contract() {
     assert!(gradle.contains(
         "val allowDebugSigning = (findProperty(\"mpAllowDebugSigning\") as String?) == \"true\""
     ));
-    assert!(gradle.contains("val localGoogleSample = allowDebugSigning && feature in setOf(\"monetization-admob\", \"play-games\")"));
+    assert!(gradle.contains("val localGoogleSample = allowDebugSigning && feature in setOf(\"monetization-admob\", \"monetization-levelplay\", \"play-games\")"));
     assert!(gradle.contains("if (!localGoogleSample && feature in mpFeatures"));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -171,6 +171,11 @@ fn arcade_scaffold_ships_a_gradle_properties() {
         "every scaffold must ship android/gradle.properties"
     );
     assert!(read(&properties).contains("android.useAndroidX=true"));
+    assert!(
+        dir.join("android/app/src/main/res/xml/file_paths.xml")
+            .is_file(),
+        "every scaffold must ship res/xml/file_paths.xml for FileProvider"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

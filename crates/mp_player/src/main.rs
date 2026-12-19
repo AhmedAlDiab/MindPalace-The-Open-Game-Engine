@@ -23,6 +23,7 @@ const DEFAULT_SCENE: &str = "scenes/main.scene.json";
 struct HostSettings {
     scene: String,
     seed: u64,
+    quit_on_back: bool,
 }
 
 impl Default for HostSettings {
@@ -30,6 +31,7 @@ impl Default for HostSettings {
         Self {
             scene: DEFAULT_SCENE.to_owned(),
             seed: 42,
+            quit_on_back: false,
         }
     }
 }

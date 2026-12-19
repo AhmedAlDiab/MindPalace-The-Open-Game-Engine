@@ -55,6 +55,10 @@ public final class EventIds {
     public static final int AD_LOAD_NATIVE = 0x0044;
     public static final int AD_SHOW_NATIVE = 0x0045;
     public static final int AD_HIDE_NATIVE = 0x0046;
+    /** Engine to JVM: encode, save, and/or share a captured RGBA screenshot. */
+    public static final int SCREENSHOT_HANDLE = 0x0048;
+    /** JVM to engine: UTF-8 JSON screenshot save/share result. */
+    public static final int SCREENSHOT_RESULT = 0x0049;
 
     // Billing: 0x0020-0x002F
     public static final int BILLING_QUERY_PRODUCTS = 0x0020;

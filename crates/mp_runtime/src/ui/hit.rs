@@ -4,11 +4,20 @@
 //! player sees. Capacity is fixed: a frame with more widgets simply stops
 //! accepting targets instead of allocating.
 
-use mp_render_2d::ScissorRect;
 use mp_ui::UIRect;
 
 /// Maximum hittable widgets per frame.
 pub const MAX_HIT_TARGETS: usize = 128;
+
+/// Canvas-space clip rectangle (distinct from pixel-space GPU `ScissorRect`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CanvasClip(pub UIRect);
+
+impl CanvasClip {
+    pub fn contains(&self, point: [f32; 2]) -> bool {
+        self.0.contains(point)
+    }
+}
 
 /// One touchable rectangle.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -19,7 +28,7 @@ pub struct HitTarget {
     pub node: u16,
     pub rect: UIRect,
     /// Clip rectangle of the enclosing scroll container, if any.
-    pub clip: Option<ScissorRect>,
+    pub clip: Option<CanvasClip>,
     /// Higher layers win; modals use `1`.
     pub layer: u8,
 }
@@ -30,12 +39,7 @@ impl HitTarget {
             return false;
         }
         match self.clip {
-            Some(clip) => {
-                point[0] >= clip.x as f32
-                    && point[0] <= (clip.x + clip.width) as f32
-                    && point[1] >= clip.y as f32
-                    && point[1] <= (clip.y + clip.height) as f32
-            }
+            Some(clip) => clip.contains(point),
             None => true,
         }
     }

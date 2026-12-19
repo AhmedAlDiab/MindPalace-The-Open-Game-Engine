@@ -21,6 +21,7 @@ public final class Drivers {
             case "billing_lifecycle_and_redaction" -> billingLifecycleAndRedaction();
             case "playgames_responses_and_limits" -> playGamesResponsesAndLimits();
             case "ads_teardown_and_rewards" -> adsTeardownAndRewards();
+            case "screenshot_save_and_share" -> screenshotSaveAndShare();
             default -> throw new IllegalArgumentException("unknown scenario: " + name);
         }
     }
@@ -168,8 +169,22 @@ public final class Drivers {
         check(lifecycle.beginLoad("rewarded", "home"), "load accepted after cancel");
 
         AdMobAdapter admob = new AdMobAdapter(activity, shim);
+        TestSink.events.clear();
+        admob.loadBanner("banner_unit");
+        com.google.android.gms.ads.AdView.lastListener.onAdFailedToLoad(new com.google.android.gms.ads.LoadAdError());
+        check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.BANNER_EVENT && e.text.contains("\"load_error\"")),
+                "AdMob banner failure must emit load_error");
+        check(TestSink.events.stream().noneMatch(e -> e.id == EventIds.BANNER_EVENT && e.text.contains("\"hidden\"")),
+                "AdMob banner failure must not emit hidden");
         admob.destroy();
         LevelPlayAdapter lp = new LevelPlayAdapter(activity, shim);
+        TestSink.events.clear();
+        lp.loadBanner("banner_unit");
+        com.unity3d.mediation.banner.LevelPlayBannerAdView.lastListener.onAdLoadFailed(new com.unity3d.mediation.LevelPlayAdError());
+        check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.BANNER_EVENT && e.text.contains("\"load_error\"")),
+                "LevelPlay banner failure must emit load_error");
+        check(TestSink.events.stream().noneMatch(e -> e.id == EventIds.BANNER_EVENT && e.text.contains("\"hidden\"")),
+                "LevelPlay banner failure must not emit hidden");
         lp.hideNative();
         lp.destroy();
         int before = TestSink.events.size();
@@ -181,6 +196,67 @@ public final class Drivers {
         check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.CONSENT_EVENT && e.text.contains("\"canRequestAds\":true")),
                 "consent request must emit");
         consent.destroy();
+    }
+
+    private static void screenshotSaveAndShare() throws Exception {
+        Activity activity = new Activity();
+        EngineShim shim = readyShim(activity);
+        android.content.ContentResolver.clear();
+        android.graphics.Bitmap.lastPixels = null;
+        android.graphics.Bitmap.lastRecycled = false;
+        androidx.core.content.FileProvider.lastAuthority = null;
+        activity.lastStartedIntent = null;
+
+        java.io.File dir = new java.io.File(activity.getCacheDir(), "screenshots");
+        dir.mkdirs();
+        java.io.File raw = new java.io.File(dir, "frame.rgba");
+        // Asymmetric red pixel [R=255, G=0, B=0, A=255] verifies RGBA byte order without R/B swap.
+        byte[] red = new byte[] { (byte) 0xFF, 0x00, 0x00, (byte) 0xFF };
+        java.nio.file.Files.write(raw.toPath(), red);
+
+        String req = "{\"file\":\"" + raw.getAbsolutePath().replace("\\", "\\\\")
+                + "\",\"width\":1,\"height\":1,\"label\":\"Boss/../Win!\",\"action\":\"save_and_share\"}";
+        shim.dispatch(EventIds.SCREENSHOT_HANDLE, req.getBytes(StandardCharsets.UTF_8));
+        Thread.sleep(100);
+
+        check(!raw.exists(), "raw .rgba temp file must be deleted");
+        check(android.graphics.Bitmap.lastPixels != null
+                        && (android.graphics.Bitmap.lastPixels[0] & 0xFF) == 255
+                        && (android.graphics.Bitmap.lastPixels[1] & 0xFF) == 0
+                        && (android.graphics.Bitmap.lastPixels[2] & 0xFF) == 0
+                        && (android.graphics.Bitmap.lastPixels[3] & 0xFF) == 255,
+                "Bitmap.copyPixelsFromBuffer must preserve RGBA channel order [255,0,0,255]");
+        check(android.graphics.Bitmap.lastRecycled, "Bitmap must be recycled");
+        check(android.content.ContentResolver.inserts.size() == 1, "MediaStore insert expected");
+        check(android.content.ContentResolver.updates.size() == 1, "MediaStore IS_PENDING=0 update expected");
+        check("mp.harness.fileprovider".equals(androidx.core.content.FileProvider.lastAuthority),
+                "FileProvider authority mismatch: " + androidx.core.content.FileProvider.lastAuthority);
+        check(activity.lastStartedIntent != null, "share chooser must be launched");
+        android.content.Intent target = (android.content.Intent) activity.lastStartedIntent.extras.get("target");
+        check(target != null && android.content.Intent.ACTION_SEND.equals(target.action)
+                        && "image/png".equals(target.type)
+                        && (target.flags & android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0,
+                "share target intent missing ACTION_SEND / image/png / read grant");
+        check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.SCREENSHOT_RESULT
+                        && e.text.contains("\"ok\":true") && e.text.contains("\"label\":\"Boss_Win\"")),
+                "expected ok SCREENSHOT_RESULT with sanitized label: " + TestSink.events);
+
+        // Path traversal outside app storage must be rejected.
+        java.io.File outside = new java.io.File(System.getProperty("java.io.tmpdir"), "mp-evil-escape.rgba");
+        java.nio.file.Files.write(outside.toPath(), red);
+        TestSink.events.clear();
+        String badReq = "{\"file\":\"" + outside.getAbsolutePath().replace("\\", "\\\\")
+                + "\",\"width\":1,\"height\":1,\"label\":\"evil\",\"action\":\"save\"}";
+        shim.dispatch(EventIds.SCREENSHOT_HANDLE, badReq.getBytes(StandardCharsets.UTF_8));
+        Thread.sleep(100);
+        check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.SCREENSHOT_RESULT
+                        && e.text.contains("path_outside_app_storage")),
+                "path traversal must emit path_outside_app_storage");
+        outside.delete();
+        if (androidx.core.content.FileProvider.lastFile != null) {
+            androidx.core.content.FileProvider.lastFile.delete();
+        }
+        shim.onDestroy();
     }
 }
 "#;

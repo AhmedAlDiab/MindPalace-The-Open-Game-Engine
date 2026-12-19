@@ -85,13 +85,14 @@ import android.content.Context;
 import android.view.View;
 import com.unity3d.mediation.LevelPlayAdSize;
 public class LevelPlayBannerAdView extends View {
+    public static LevelPlayBannerAdViewListener lastListener;
     public static final class Config {
         public static final class Builder { public Builder setAdSize(LevelPlayAdSize s) { return this; } public Config build() { return new Config(); } }
     }
     public LevelPlayBannerAdView(Context c, String u) {}
     public LevelPlayBannerAdView(Context c, String u, Config cfg) {}
     public void setAdSize(LevelPlayAdSize s) {}
-    public void setBannerListener(LevelPlayBannerAdViewListener l) {}
+    public void setBannerListener(LevelPlayBannerAdViewListener l) { lastListener = l; }
     public void loadAd() {}
     public void pauseAutoRefresh() {}
     public void resumeAutoRefresh() {}

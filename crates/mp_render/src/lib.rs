@@ -63,6 +63,23 @@ impl fmt::Display for RenderError {
 
 impl std::error::Error for RenderError {}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReconfigureOutcome {
+    Unchanged,
+    FormatChanged(wgpu::TextureFormat),
+    DeviceLost,
+    Failed,
+}
+
+fn map_reconfigure_outcome(outcome: ReconfigureOutcome) -> FrameStatus {
+    match outcome {
+        ReconfigureOutcome::Unchanged => FrameStatus::Reconfigured,
+        ReconfigureOutcome::FormatChanged(format) => FrameStatus::FormatChanged(format),
+        ReconfigureOutcome::DeviceLost => FrameStatus::DeviceLost,
+        ReconfigureOutcome::Failed => FrameStatus::Lost,
+    }
+}
+
 /// Outcome of asking the surface for a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameStatus {
@@ -325,11 +342,24 @@ impl RenderManager {
 
     /// Re-query capabilities and reconfigure the existing surface.
     pub fn reconfigure(&mut self) -> Option<wgpu::TextureFormat> {
-        if self.device_lost() {
-            return None;
+        match self.reconfigure_checked() {
+            ReconfigureOutcome::FormatChanged(format) => Some(format),
+            ReconfigureOutcome::Unchanged
+            | ReconfigureOutcome::DeviceLost
+            | ReconfigureOutcome::Failed => None,
         }
-        let surface_state = self.surface.as_mut()?;
-        let gpu = self.gpu.as_ref()?;
+    }
+
+    fn reconfigure_checked(&mut self) -> ReconfigureOutcome {
+        if self.device_lost() {
+            return ReconfigureOutcome::DeviceLost;
+        }
+        let Some(surface_state) = self.surface.as_mut() else {
+            return ReconfigureOutcome::Failed;
+        };
+        let Some(gpu) = self.gpu.as_ref() else {
+            return ReconfigureOutcome::Failed;
+        };
         let width = surface_state.config.width;
         let height = surface_state.config.height;
         match configure_surface(
@@ -345,11 +375,18 @@ impl RenderManager {
                 self.pipelines.register(config.format);
                 surface_state.config = config;
                 log::debug!("surface reconfigured {width}x{height}");
-                changed
+                match changed {
+                    Some(format) => ReconfigureOutcome::FormatChanged(format),
+                    None => ReconfigureOutcome::Unchanged,
+                }
             }
             Err(error) => {
                 log::error!("surface reconfigure failed: {error}");
-                None
+                if gpu.is_lost() {
+                    ReconfigureOutcome::DeviceLost
+                } else {
+                    ReconfigureOutcome::Failed
+                }
             }
         }
     }
@@ -485,9 +522,7 @@ impl RenderManager {
             wgpu::CurrentSurfaceTexture::Timeout => return FrameStatus::Skipped,
             wgpu::CurrentSurfaceTexture::Occluded => return FrameStatus::Skipped,
             wgpu::CurrentSurfaceTexture::Outdated => {
-                return self
-                    .reconfigure()
-                    .map_or(FrameStatus::Reconfigured, FrameStatus::FormatChanged);
+                return map_reconfigure_outcome(self.reconfigure_checked());
             }
             wgpu::CurrentSurfaceTexture::Lost => return FrameStatus::Lost,
             wgpu::CurrentSurfaceTexture::Validation => {
@@ -769,6 +804,9 @@ mod tests {
 mod gpu_error;
 pub use gpu_error::{capture_validation, first_gpu_error, take_gpu_error};
 
+mod capture;
+pub use capture::{capture_offscreen_rgba, clear_color_pass};
+
 mod texture;
 pub use texture::{create_texture, create_texture_checked};
 #[test]
@@ -782,5 +820,26 @@ fn reconfigure_preserves_current_supported_surface_format() {
     assert_eq!(
         choose_format(&caps, Some(Rgba16Float)),
         Some(Bgra8UnormSrgb)
+    );
+}
+
+#[test]
+fn reconfigure_outcome_maps_failures_to_lost_or_device_lost() {
+    use wgpu::TextureFormat::*;
+    assert_eq!(
+        map_reconfigure_outcome(ReconfigureOutcome::Unchanged),
+        FrameStatus::Reconfigured
+    );
+    assert_eq!(
+        map_reconfigure_outcome(ReconfigureOutcome::FormatChanged(Rgba8UnormSrgb)),
+        FrameStatus::FormatChanged(Rgba8UnormSrgb)
+    );
+    assert_eq!(
+        map_reconfigure_outcome(ReconfigureOutcome::DeviceLost),
+        FrameStatus::DeviceLost
+    );
+    assert_eq!(
+        map_reconfigure_outcome(ReconfigureOutcome::Failed),
+        FrameStatus::Lost
     );
 }

@@ -50,6 +50,7 @@ impl Router {
                 | PlatformEvent::PurchaseResult(_)
                 | PlatformEvent::AuthResult(_)
                 | PlatformEvent::OpResult(_)
+                | PlatformEvent::ScreenshotResult(_)
         ) {
             let mut storage = self.storage.lock().unwrap_or_else(|e| e.into_inner());
             if storage.len() >= MAX_STORAGE_EVENTS {
@@ -176,5 +177,13 @@ mod tests {
         assert!(seen.contains(&purchase));
         assert!(seen.contains(&auth));
         assert!(seen.contains(&op));
+    }
+
+    #[test]
+    fn screenshot_result_survives_sdk_queue_saturation() {
+        let r = full();
+        let ev = PlatformEvent::ScreenshotResult(br#"{"ok":true,"label":"shot1"}"#.to_vec());
+        assert!(r.push(ev.clone()));
+        assert_eq!(r.poll(), Some(ev));
     }
 }

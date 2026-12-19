@@ -48,5 +48,5 @@ fn every_message_matches_java_bidirectionally_and_decodes_exactly() {
             "wire id {raw:#06x}"
         );
     }
-    assert_eq!(rust.len(), 54);
+    assert_eq!(rust.len(), 56);
 }

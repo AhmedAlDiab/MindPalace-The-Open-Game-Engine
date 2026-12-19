@@ -215,8 +215,8 @@ impl CameraRig {
         self.view(canvas_size)
             .screen_to_world(screen_px, canvas_size)
     }
-    /// Project through the clamped camera without presentation-only shake.
-    pub fn screen_to_world_unshaken(&self, screen_px: [f32; 2], canvas_size: [f32; 2]) -> [f32; 2] {
+    /// Clamped camera view without presentation-only shake.
+    pub fn unshaken_view(&self, canvas_size: [f32; 2]) -> CameraView {
         let [x, y] = self.clamp(self.position, canvas_size, 0.);
         CameraView {
             x,
@@ -224,7 +224,16 @@ impl CameraRig {
             zoom: self.zoom,
             rotation_rad: 0.,
         }
-        .screen_to_world(screen_px, canvas_size)
+    }
+    /// Project through the clamped camera without presentation-only shake.
+    pub fn screen_to_world_unshaken(&self, screen_px: [f32; 2], canvas_size: [f32; 2]) -> [f32; 2] {
+        self.unshaken_view(canvas_size)
+            .screen_to_world(screen_px, canvas_size)
+    }
+    /// Project a world point through the clamped camera without presentation-only shake.
+    pub fn world_to_screen_unshaken(&self, world: [f32; 2], canvas_size: [f32; 2]) -> [f32; 2] {
+        self.unshaken_view(canvas_size)
+            .world_to_screen(world, canvas_size)
     }
     pub fn world_to_screen(&self, world: [f32; 2], canvas_size: [f32; 2]) -> [f32; 2] {
         self.view(canvas_size).world_to_screen(world, canvas_size)

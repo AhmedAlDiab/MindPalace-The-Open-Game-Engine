@@ -63,3 +63,6 @@ Before open, Android returns `ok:false` with `error:manual_conflict_resolution_u
 for Manual or `error:unknown_conflict_policy` for unknown non-null policies.
 Null/absent defaults to MostRecentlyModified. Decode via `decode_auth_reply`/
 `decode_gpgs_op_reply`; retry `ok:false, conflict:true`.
+Hosts route `PurchaseResult`/`AuthResult`/`OpResult` into bounded `mp_runtime`
+queues (`take_billing_reply`, `take_auth_reply`, `take_gpgs_op_reply`).
+Banner load failures emit `load_error` only (never `hidden`).

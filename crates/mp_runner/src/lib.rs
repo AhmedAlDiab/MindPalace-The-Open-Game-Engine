@@ -7,5 +7,7 @@
 
 #[cfg(not(target_os = "android"))]
 pub mod host;
+#[cfg(not(target_os = "android"))]
+mod shots;
 
 pub use mp_runtime::{FixedStage, GameApp, GamePlugin};

@@ -16,6 +16,7 @@ pub mod bake;
 pub mod launch_defaults;
 pub mod manifest;
 pub mod scene_patch;
+pub mod shots;
 
 pub use assets::validate_scene_assets;
 pub use atlas_dir::bake_atlas_directory;

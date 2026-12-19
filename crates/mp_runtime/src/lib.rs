@@ -38,7 +38,8 @@ pub mod replay;
 pub use replay::MAX_SIM_TICKS;
 mod runtime_assets;
 pub use host_requests::{
-    AdRequest, AdState, BillingRequest, GamesRequest, HapticRequest, StorageRequest,
+    AdRequest, AdState, BillingRequest, GamesRequest, HapticRequest, ScreenshotAction,
+    ScreenshotCapture, ScreenshotReply, ScreenshotRequest, StorageRequest,
 };
 pub mod time_control;
 mod touch_buffer;
@@ -1660,10 +1661,8 @@ pub fn frame_placement(frame: &AtlasFrame, transform: &Transform) -> ([f32; 2], 
     else {
         return ([transform.x, transform.y], size);
     };
-    let dx =
-        (trim_x as f32 + frame.w as f32 * 0.5 - source_w as f32 * 0.5) * transform.scale_x.abs();
-    let dy =
-        (trim_y as f32 + frame.h as f32 * 0.5 - source_h as f32 * 0.5) * transform.scale_y.abs();
+    let dx = (trim_x as f32 + frame.w as f32 * 0.5 - source_w as f32 * 0.5) * transform.scale_x;
+    let dy = (trim_y as f32 + frame.h as f32 * 0.5 - source_h as f32 * 0.5) * transform.scale_y;
     let (sin, cos) = mp_core::sin_cos_rad(transform.rot);
     (
         [
@@ -1685,6 +1684,13 @@ fn push_sprite_quad(
     z_layer: f32,
 ) {
     let (center, size) = frame_placement(frame, transform);
+    let [u0, v0, u1, v1] = uv;
+    let uv = [
+        if transform.scale_x < 0.0 { u1 } else { u0 },
+        if transform.scale_y < 0.0 { v1 } else { v0 },
+        if transform.scale_x < 0.0 { u0 } else { u1 },
+        if transform.scale_y < 0.0 { v0 } else { v1 },
+    ];
     out.push(QuadInstance::sprite(
         center,
         size,
@@ -2440,8 +2446,20 @@ mod tests {
         };
         let (center, size) = frame_placement(&frame, &transform);
         assert_eq!(size, [40.0, 40.0]);
-        // A mirrored x scale still shifts left by |dx| * 2; y is 4x.
-        assert_eq!(center, [-8.0, -24.0]);
+        // Negative x scale mirrors the trim offset (+8 instead of -8); y is 4x.
+        assert_eq!(center, [8.0, -24.0]);
+
+        let mut out = Vec::new();
+        push_sprite_quad(
+            &mut out,
+            &frame,
+            &transform,
+            [0.1, 0.2, 0.9, 0.8],
+            [1.0; 4],
+            1,
+            0.0,
+        );
+        assert_eq!(out[0].uv_min_max, [0.9, 0.2, 0.1, 0.8]);
     }
 
     #[test]

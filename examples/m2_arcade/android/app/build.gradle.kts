@@ -269,7 +269,7 @@ android {
             Triple("play-games", "playGamesAppId", samplePlayGamesAppId),
         )) {
             val id = (findProperty(property) as String?)?.trim()
-            val localGoogleSample = allowDebugSigning && feature in setOf("monetization-admob", "play-games")
+            val localGoogleSample = allowDebugSigning && feature in setOf("monetization-admob", "monetization-levelplay", "play-games")
             if (!localGoogleSample && feature in mpFeatures && (id.isNullOrEmpty() || id.equals(value, ignoreCase = true))) {
                 throw GradleException("$feature requires a non-sample -P$property value for release builds.")
             }

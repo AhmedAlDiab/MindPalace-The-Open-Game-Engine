@@ -113,32 +113,64 @@ fn guarded_bridge_commands_report_exceptions() {
     assert!(shim.contains("fromHex(optString(json, \"hex\"))"));
 }
 
+fn collect_java_and_xml(root: &Path, dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect_java_and_xml(root, &path, out);
+        } else if matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("java" | "xml")
+        ) {
+            out.push(path.strip_prefix(root).unwrap().to_path_buf());
+        }
+    }
+}
+
 #[test]
 fn example_android_shells_track_storage_and_event_contracts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for (relative, package) in [
-        ("app/src/main/java/StorageCrypto.java", "com.mindpalace.m2"),
-        (
-            "app/src/features/ads-common/java/AdLifecycle.java",
-            "com.mindpalace.m2",
-        ),
-        (
-            "app/src/features/levelplay/java/LevelPlayAdapter.java",
-            "com.mindpalace.m2",
-        ),
-        ("app/src/main/java/EngineShim.java", "com.mindpalace.m2"),
-    ] {
-        let template_source = template(relative).replace("__PACKAGE__", package);
-        let shipped = std::fs::read_to_string(
-            root.join("../../examples/m2_arcade/android")
-                .join(relative)
-                .parent()
+    let template_src = root.join("templates/android/app/src");
+    let m2_src = root.join("../../examples/m2_arcade/android/app/src");
+    let mut files = Vec::new();
+    collect_java_and_xml(&template_src, &template_src, &mut files);
+    assert!(
+        files.len() >= 20,
+        "expected full template source tree, found {} files",
+        files.len()
+    );
+    for rel in files {
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        let is_java = rel.extension().and_then(|e| e.to_str()) == Some("java");
+        let shipped_rel = if is_java {
+            rel.parent()
                 .unwrap()
                 .join("com/mindpalace/m2")
-                .join(relative.rsplit('/').next().unwrap()),
-        )
-        .unwrap();
-        assert_eq!(shipped, template_source, "m2 shell drift: {relative}");
+                .join(rel.file_name().unwrap())
+        } else {
+            rel.clone()
+        };
+        let mut template_source = std::fs::read_to_string(template_src.join(&rel))
+            .unwrap()
+            .replace("\r\n", "\n")
+            .replace("__PACKAGE__", "com.mindpalace.m2");
+        if matches!(
+            rel_str.as_str(),
+            "main/AndroidManifest.xml" | "main/res/values/themes.xml"
+        ) {
+            template_source = template_source
+                .replace("Theme.MindPalace", "Theme.MindPalaceM2")
+                .replace("${mpLibraryName}", "m2_arcade");
+        }
+        let shipped_path = m2_src.join(&shipped_rel);
+        let shipped = std::fs::read_to_string(&shipped_path)
+            .unwrap_or_else(|e| panic!("missing m2 file {}: {e}", shipped_path.display()))
+            .replace("\r\n", "\n");
+        assert_eq!(shipped, template_source, "m2 shell drift: {rel_str}");
     }
 
     let m4 = root.join("../../examples/m4_hybrid_3d/android/app/src/main/java/com/mindpalace/m4");
@@ -214,4 +246,9 @@ fn feature_manifests_declare_required_network_permissions_and_stay_in_sync() {
 #[test]
 fn compiled_java_shim_teardown_and_ready_contract() {
     android_java_harness::run_scenario("shim_teardown_and_ready");
+}
+
+#[test]
+fn compiled_java_screenshot_save_and_share() {
+    android_java_harness::run_scenario("screenshot_save_and_share");
 }
