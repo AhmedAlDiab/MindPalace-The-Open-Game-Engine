@@ -1,0 +1,189 @@
+use super::{fixture_dir, run, stdout_json, write};
+
+fn ui_scene(canvas_w: u32, canvas_h: u32, ui_json: &str) -> String {
+    format!(
+        r#"{{
+  "version": 1,
+  "name": "matrix_test",
+  "canvas": {{ "width": {canvas_w}, "height": {canvas_h}, "background": [0.05, 0.05, 0.08, 1.0] }},
+  "ui": {ui_json},
+  "root_entities": []
+}}"#
+    )
+}
+
+#[test]
+fn snap_matrix_clean_scene_passes_four_profiles() {
+    let dir = fixture_dir("snap-matrix-clean");
+    let scene = dir.join("scene.json");
+    write(
+        &scene,
+        &ui_scene(
+            1080,
+            2400,
+            r#"{
+    "root": {
+      "type": "stack",
+      "direction": "column",
+      "padding": [24, 24, 24, 24],
+      "gap": 24,
+      "children": [
+        { "name": "play_btn", "type": "button", "label": "Play", "width": 300, "height": 180 },
+        { "name": "opts_btn", "type": "button", "label": "Opts", "width": 300, "height": 180 }
+      ]
+    }
+  }"#,
+        ),
+    );
+    let out = run(&[
+        "snap",
+        "--scene",
+        scene.to_str().unwrap(),
+        "--matrix",
+        "--json",
+    ]);
+    let json = stdout_json(&out);
+    assert_eq!(out.status.code(), Some(0), "{json}");
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["profile_count"], 4);
+    assert_eq!(json["violation_count"], 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn snap_matrix_detects_143px_touch_target_and_allows_144px() {
+    let dir = fixture_dir("snap-matrix-touch");
+    let small = dir.join("small.json");
+    let exact = dir.join("exact.json");
+    write(
+        &small,
+        &ui_scene(
+            1080,
+            2400,
+            r#"{
+    "root": {
+      "type": "stack",
+      "direction": "column",
+      "padding": [24, 24, 24, 24],
+      "children": [
+        { "name": "tiny_btn", "type": "button", "label": "Go", "width": 143, "height": 144 }
+      ]
+    }
+  }"#,
+        ),
+    );
+    write(
+        &exact,
+        &ui_scene(
+            1080,
+            2400,
+            r#"{
+    "root": {
+      "type": "stack",
+      "direction": "column",
+      "padding": [24, 24, 24, 24],
+      "children": [
+        { "name": "exact_btn", "type": "button", "label": "Go", "width": 144, "height": 144 }
+      ]
+    }
+  }"#,
+        ),
+    );
+    let out_small = run(&[
+        "snap",
+        "--scene",
+        small.to_str().unwrap(),
+        "--matrix",
+        "--json",
+    ]);
+    let j_small = stdout_json(&out_small);
+    assert_eq!(out_small.status.code(), Some(1), "{j_small}");
+    let profiles = j_small["profiles"].as_array().unwrap();
+    let has_touch = profiles.iter().any(|p| {
+        p["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["kind"] == "touch_target_too_small" && v["target"] == "tiny_btn")
+    });
+    assert!(has_touch, "expected touch_target_too_small: {j_small}");
+
+    let out_exact = run(&[
+        "snap",
+        "--scene",
+        exact.to_str().unwrap(),
+        "--matrix",
+        "--json",
+    ]);
+    let j_exact = stdout_json(&out_exact);
+    let p_exact = j_exact["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["profile"] == "phone_9_20")
+        .unwrap();
+    let any_touch_exact = p_exact["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["kind"] == "touch_target_too_small");
+    assert!(
+        !any_touch_exact,
+        "144px should pass 48dp on 1080x2400: {p_exact}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn snap_matrix_detects_banner_collision_and_low_contrast() {
+    let dir = fixture_dir("snap-matrix-banner-wcag");
+    let scene = dir.join("scene.json");
+    write(
+        &scene,
+        &ui_scene(
+            1080,
+            2400,
+            r#"{
+    "theme": {
+      "bg": [1.0, 1.0, 1.0, 1.0],
+      "surface": [0.95, 0.95, 0.95, 0.5],
+      "text": [0.92, 0.92, 0.92, 1.0]
+    },
+    "root": {
+      "type": "stack",
+      "direction": "column",
+      "padding": [0, 2250, 0, 0],
+      "children": [
+        { "name": "low_btn", "type": "button", "label": "Low", "width": 300, "height": 150 }
+      ]
+    }
+  }"#,
+        ),
+    );
+    let out = run(&[
+        "snap",
+        "--scene",
+        scene.to_str().unwrap(),
+        "--matrix",
+        "--json",
+    ]);
+    let json = stdout_json(&out);
+    assert_eq!(out.status.code(), Some(1), "{json}");
+    let profiles = json["profiles"].as_array().unwrap();
+    let banner = profiles
+        .iter()
+        .find(|p| p["profile"] == "phone_9_20_banner_150")
+        .unwrap();
+    let b_viols = banner["violations"].as_array().unwrap();
+    assert!(
+        b_viols.iter().any(|v| v["kind"] == "low_contrast_wcag"),
+        "expected low_contrast_wcag: {banner}"
+    );
+    assert!(
+        b_viols
+            .iter()
+            .any(|v| v["kind"] == "touch_target_too_small"),
+        "expected banner safe-area squash to trigger touch_target_too_small: {banner}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

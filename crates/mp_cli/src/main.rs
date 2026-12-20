@@ -18,6 +18,7 @@
 mod agent_pack;
 mod android_toolchain;
 mod api_diff;
+mod batch_command;
 mod bisect_command;
 mod build;
 mod build_inputs;
@@ -30,6 +31,7 @@ mod diagnostic_json;
 mod diff;
 mod elf_align;
 mod engine_path;
+mod fuzz_command;
 mod genre_templates;
 mod icons;
 mod manifest;
@@ -45,6 +47,10 @@ mod scaffold_paths;
 mod scene_command;
 mod schema_digest;
 mod signing;
+mod snap_diff;
+mod snap_matrix;
+mod snap_perception;
+mod snap_query;
 mod snap_shots;
 mod templates;
 mod test_command;
@@ -296,21 +302,95 @@ enum Command {
         /// Simulated UTC date (`YYYY-MM-DD`, defaults to `[sim].default_date` or `2026-01-01`).
         #[arg(long, value_name = "YYYY-MM-DD")]
         date: Option<String>,
-        /// Output PNG path.
-        #[arg(long, default_value = "snap.png")]
-        out: PathBuf,
+        /// Output PNG path (defaults to `snap.png` when rendering; unused by CPU-only modes).
+        #[arg(long)]
+        out: Option<PathBuf>,
         /// Output width in pixels. Defaults to the scene canvas width.
         #[arg(long)]
         width: Option<u32>,
         /// Output height in pixels. Defaults to the scene canvas height.
         #[arg(long)]
         height: Option<u32>,
+        /// Audit UI across phone aspect ratios, font scale, banner safe area, and WCAG contrast.
+        #[arg(long)]
+        matrix: bool,
+        /// Repeatable deterministic spatial assertion (`<a> <op> <b>` or `<name> <pred>`).
+        #[arg(long = "query", value_name = "EXPR")]
+        queries: Vec<String>,
+        /// Emit a CPU-only 40x24 ASCII layout map and legend.
+        #[arg(long)]
+        ascii: bool,
+        /// Emit a CPU-only indexed semantic DOM list.
+        #[arg(long)]
+        dom: bool,
+        /// Crop the rendered frame to `<widget>` or `x,y,w,h`.
+        #[arg(long, value_name = "SPEC")]
+        crop: Option<String>,
+        /// Compare two PNG files and report pixel delta, dirty bbox, and optional affected entities.
+        #[arg(long, num_args = 2, value_names = ["A", "B"])]
+        diff: Vec<PathBuf>,
         /// Emit the full per-widget diagnostics instead of the summary.
         #[arg(long)]
         verbose: bool,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Run the deterministic headless monkey fuzzer with delta-shrinking.
+    Fuzz {
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Number of 60 Hz ticks to fuzz.
+        #[arg(long, default_value_t = 10_000)]
+        ticks: u64,
+        /// Deterministic RNG seed.
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        /// Consecutive ticks an open modal may stay open before failing.
+        #[arg(long = "max-modal-stall", default_value_t = 300)]
+        max_modal_stall: u64,
+        /// UTC date observed by the simulation (`YYYY-MM-DD`).
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        date: Option<String>,
+        /// Write the shrunk repro `InputScript` JSON to this file.
+        #[arg(long = "repro-out", value_name = "FILE")]
+        repro_out: Option<PathBuf>,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the compact JSON cap.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Run a single-process compound verification pipeline from a spec JSON.
+    Verify {
+        /// Pipeline spec JSON path.
+        #[arg(long, value_name = "FILE")]
+        spec: PathBuf,
+        /// Run all checks in memory without writing patched scenes or snapshots.
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Emit detailed per-step summary.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Alias for `mp verify --spec <FILE>`.
+    Batch {
+        /// Pipeline spec JSON path.
+        spec: PathBuf,
+        /// Run all checks in memory without writing patched scenes or snapshots.
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Emit detailed per-step summary.
+        #[arg(long)]
+        verbose: bool,
     },
     /// Open the interactive desktop preview.
     Preview {
@@ -868,6 +948,12 @@ fn main() -> ExitCode {
             out,
             width,
             height,
+            matrix,
+            queries,
+            ascii,
+            dom,
+            crop,
+            diff,
             verbose,
             json,
         } => {
@@ -880,7 +966,61 @@ fn main() -> ExitCode {
                     verbose,
                     json,
                 )
+            } else if diff.len() == 2 {
+                snap_diff::run_diff(snap_diff::DiffOptions {
+                    a_path: &diff[0],
+                    b_path: &diff[1],
+                    scene_path: scene.as_deref(),
+                    tick,
+                    seed,
+                    date: date.as_deref(),
+                    verbose,
+                    json_output: json,
+                })
+            } else if matrix {
+                match scene {
+                    Some(scene) => {
+                        snap_matrix::run_matrix(&scene, tick, seed, date.as_deref(), verbose, json)
+                    }
+                    None => Err(CliError::validation("snap --matrix requires --scene FILE")),
+                }
+            } else if !queries.is_empty() {
+                match scene {
+                    Some(scene) => snap_query::run_queries(
+                        &scene,
+                        tick,
+                        seed,
+                        date.as_deref(),
+                        &queries,
+                        verbose,
+                        json,
+                    ),
+                    None => Err(CliError::validation("snap --query requires --scene FILE")),
+                }
+            } else if ascii || dom || crop.is_some() {
+                match scene {
+                    Some(scene) => {
+                        snap_perception::run_perception(snap_perception::PerceptionOptions {
+                            scene_path: &scene,
+                            tick,
+                            seed,
+                            date: date.as_deref(),
+                            out: out.as_deref(),
+                            width,
+                            height,
+                            ascii,
+                            dom,
+                            crop: crop.as_deref(),
+                            verbose,
+                            json_output: json,
+                        })
+                    }
+                    None => Err(CliError::validation(
+                        "snap --ascii/--dom/--crop requires --scene FILE",
+                    )),
+                }
             } else {
+                let out = out.unwrap_or_else(|| PathBuf::from("snap.png"));
                 match scene {
                     Some(scene) => cmd_snap(
                         &scene,
@@ -936,6 +1076,37 @@ fn main() -> ExitCode {
         Command::Schema { command } => match command {
             SchemaCommand::Digest { json, verbose } => cmd_schema_digest(json, verbose),
         },
+        Command::Fuzz {
+            path,
+            ticks,
+            seed,
+            max_modal_stall,
+            date,
+            repro_out,
+            json,
+            verbose,
+        } => fuzz_command::run(fuzz_command::FuzzOptions {
+            path: &path,
+            ticks,
+            seed,
+            max_modal_stall,
+            date: date.as_deref(),
+            repro_out: repro_out.as_deref(),
+            json_output: json,
+            verbose,
+        }),
+        Command::Verify {
+            spec,
+            dry_run,
+            json,
+            verbose,
+        }
+        | Command::Batch {
+            spec,
+            dry_run,
+            json,
+            verbose,
+        } => batch_command::run(&spec, dry_run, json, verbose),
         Command::Preview {
             phone_frame,
             overlays,
@@ -1628,6 +1799,47 @@ fn cmd_snap(
         );
     }
     Ok(0)
+}
+
+pub(crate) fn load_snap_app(
+    scene_path: &Path,
+    tick: u64,
+    seed: Option<u64>,
+    date: Option<&str>,
+) -> Result<mp_runtime::GameApp, CliError> {
+    let settings = manifest::Manifest::for_input(scene_path)?;
+    if tick > mp_runtime::MAX_SIM_TICKS {
+        return Err(CliError::validation(format!(
+            "--tick {tick} exceeds maximum of {} ticks",
+            mp_runtime::MAX_SIM_TICKS
+        )));
+    }
+    let seed = mp_tools::launch_defaults::effective_seed(seed, settings.sim.as_ref());
+    let date = sim_date(
+        date,
+        None,
+        settings
+            .sim
+            .as_ref()
+            .and_then(|s| s.default_date.as_deref()),
+    )?;
+    let resolved;
+    let scene_path = if scene_path.is_dir() {
+        resolved = project::resolve_scene(scene_path)?;
+        resolved.as_path()
+    } else {
+        scene_path
+    };
+    let scene = project::load_scene(scene_path)?;
+    let source: Arc<dyn mp_platform::AssetSource> = Arc::new(FsAssetSource::new(
+        mp_platform::assets::project_root(scene_path),
+    ));
+    let mut app =
+        mp_runtime::GameApp::from_scene_with_source(scene, seed, source, scene_path.to_path_buf())
+            .map_err(|error| CliError::validation(error.to_string()))?;
+    app.set_utc_date_override(Some(date));
+    app.run_ticks(tick);
+    Ok(app)
 }
 
 fn upload_headless_assets(

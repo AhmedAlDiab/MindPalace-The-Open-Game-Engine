@@ -95,9 +95,9 @@ for component differences. Bounded JSON retains tick/hash/count scalars and
 sets `truncated` only when entries were omitted. Hash-only divergence includes
 a note. `mp trace` marks missing entities with `absent: true` and trims its oldest
 samples first to preserve the tail. Snap UI diagnostics report non-zero
-`dropped_gesture_count`. Pack v23 documents these host, UI, prefab, genre, screenshot and replay contracts.
+`dropped_gesture_count`. Pack v24 documents these host, UI, prefab, genre, screenshot, replay, matrix, query, perception, fuzz, and batch contracts.
 
-Pack v23 identity is `eb3d63b45c4a98d9`. Its identity hashes seven path/body
+Pack v24 identity is `a7e93f2f29e51094`. Its identity hashes seven path/body
 entries in fixed order: the skill routing file, then references `rust-api.md`,
 `scene-and-ui.md`, `audio-and-fx.md`, `play-services.md`, `android-release.md`,
 and the generated root instructions. Bodies normalize CRLF/CR to LF and zero

@@ -94,3 +94,5 @@ UI mutations: `ui_set_{label,toggle,slider,scroll_offset,modal_open,visible,disa
 Stroke sweep: `StrokeBuffer`/`StrokeConfig`/`StrokeEvent`. Clipboard/IME (opt-in,
 0-alloc idle): `request_clipboard_read()`, `clipboard_replies()`, `request_ime_show/hide()`,
 `ime_events()`. Detent haptics: `WidgetEvent::DetentTick`.
+Host: `mp_tools::{fuzz,png_ops,snap_matrix,snap_query,snap_perception}`;
+compiled runners support `snap --matrix/--query/--ascii/--dom/--crop` and `fuzz`.

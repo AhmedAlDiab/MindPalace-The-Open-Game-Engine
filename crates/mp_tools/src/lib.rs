@@ -13,10 +13,15 @@ pub mod assets;
 pub mod atlas_dir;
 pub mod atlas_pack;
 pub mod bake;
+pub mod fuzz;
 pub mod launch_defaults;
 pub mod manifest;
+pub mod png_ops;
 pub mod scene_patch;
 pub mod shots;
+pub mod snap_matrix;
+pub mod snap_perception;
+pub mod snap_query;
 
 pub use assets::validate_scene_assets;
 pub use atlas_dir::bake_atlas_directory;

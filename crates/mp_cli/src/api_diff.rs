@@ -26,6 +26,7 @@ const HISTORICAL_PACK_DIGESTS: &[(u32, &str)] = &[
     (20, "8ed991603807e071"),
     (21, "64ebdba04971f259"),
     (22, "2529117f38b85996"),
+    (23, "eb3d63b45c4a98d9"),
 ];
 
 fn historical_digest_matches(version: Option<u32>, digest: Option<&str>) -> bool {

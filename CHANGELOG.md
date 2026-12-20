@@ -6,6 +6,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M12.9)
+
+- Add `mp snap --matrix` (`mp_tools::snap_matrix`, `mp_cli`, `mp_runner`)
+  auditing 4 phone profiles (`phone_9_16`, `phone_9_20`, `phone_9_20_scale_112`,
+  `phone_9_20_banner_150`) across 6 violation kinds (`overlap`, `clipped`,
+  `offscreen`, `banner_collision`, `touch_target_too_small` at 48dp via
+  `canvas_to_physical_scale`, and alpha-composited `low_contrast_wcag`).
+- Add repeatable `mp snap --query` (`mp_tools::snap_query`, `mp_cli`,
+  `mp_runner`) for deterministic unary/binary spatial assertions over named UI
+  widgets, texts, and scene entities.
+- Add 3-tier perception ladder (`mp_tools::png_ops`, `mp_tools::snap_perception`,
+  `mp_cli`, `mp_runner`): CPU-only `--ascii` (40x24 grid + legend) and `--dom`
+  (semantic tree), plus `--crop <widget|x,y,w,h>`.
+- Add `mp snap --diff <a.png> <b.png>` with optional `--scene`
+  `affected_entities` intersection in image pixel space.
+- Add `mp fuzz` (`mp_tools::fuzz`, `mp_cli`, `mp_runner`) deterministic
+  headless monkey with `panic`/`nan_transform`/`nan_camera`/`stuck_modal`
+  detectors and bounded binary ddmin shrinking (`<= 64` probes).
+- Add single-process compound verification pipeline (`mp verify --spec` /
+  `mp batch`) with RFC-6902 patch, atomic rollback, `--dry-run`, compact
+  pass envelope, and first-root-cause failure reporting.
+- Add `crates/mp_cli/tests/kv_cache_stability.rs` and
+  `crates/mp_cli/tests/token_benchmark.rs`.
+- Bump to Skill Pack v24 (`a7e93f2f29e51094`, appending `(23, "eb3d63b45c4a98d9")`
+  to `HISTORICAL_PACK_DIGESTS`).
+
+### Fixed (M12.9)
+
+- Remove 120-character truncation in `mp_cli::validate_hints`, add
+  `ScreenSpace`, `clip_rect`, `z_layer`, `prefabs`, and `instances` to
+  `valid_fields_for`, and add repair hints for all 6 prefab error codes.
+- Fix eager subtraction overflow in `mp_tools::png_ops::diff_rgba` on
+  identical images by switching `.then_some(...)` to lazy `.then(|| ...)`.
+
+### Verification (M12.9)
+
+- Container Linux gates (`MP_REQUIRE_JAVA=1`, `-j 1`, `--test-threads=1`):
+  - Rust `1.96.0`: `fmt --check` and `clippy --workspace --all-targets --locked -- -D warnings` pass; debug `1,140` passed / `0` failed; release `1,139` passed / `0` failed.
+  - Rust `1.100.1`: `clippy --workspace --all-targets --locked -- -D warnings` pass; debug `1,140` passed / `0` failed; release `1,139` passed / `0` failed.
+  - 9/9 release zero-allocation suites (`13` tests, `0` heap bytes); 3 locked simulation hashes (`ed1947465865795a`, `f55156021c8928ca`, `04f1d8d81584f121`); `mp schema digest` = `1,835 B`.
+  - Token benchmark (`token_benchmark`): `2,683 B` (`~670` approx tokens) across 7-step session; `verify_batch` envelope `54 B` (`~13` tok).
+  - Skill Pack v24 (`a7e93f2f29e51094`): `references/*` `18,007 B` CRLF (`2,473 B` headroom under `20,480 B`), total `19,938 B` CRLF (`2,590 B` headroom under `22,528 B`).
+- Host Android gates: `aarch64-linux-android` Clippy pass; `examples/m2_arcade` `arm64-v8a` release APK `4,639,482 B` (`< 5,000,000 B`), `4/4 LOAD` at `0x4000`, `zipalign -c -P 16 4`, `:app:verifyReleaseApk`, `:app:verifyApk`, `apksigner verify`, and `verify-feature-gating.ps1 -Expect none` all pass. Runtime device/emulator smoke check skipped as unchanged (zero runtime/render/host/Android edits).
+
 ### Added (M12.8)
 
 - Batch 1 (`C1–C5`): name-addressed UI mutations (`ui_set_{label,toggle,slider,
