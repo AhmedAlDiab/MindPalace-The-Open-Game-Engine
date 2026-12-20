@@ -1,0 +1,204 @@
+//! KV-cache stability tests: every `--json` CLI command must produce
+//! byte-for-byte identical stdout across back-to-back runs.
+
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static DIRS: AtomicUsize = AtomicUsize::new(0);
+
+fn mp() -> &'static str {
+    env!("CARGO_BIN_EXE_mp")
+}
+
+fn fixture_dir() -> PathBuf {
+    let n = DIRS.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("mp-kv-cache-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("fixture dir");
+    dir
+}
+
+fn assert_stable(label: &str, args: &[&str]) {
+    let a = Command::new(mp()).args(args).output().expect("run 1");
+    let b = Command::new(mp()).args(args).output().expect("run 2");
+    let sa = String::from_utf8(a.stdout).expect("utf8 a");
+    let sb = String::from_utf8(b.stdout).expect("utf8 b");
+    assert_eq!(a.status.code(), b.status.code(), "{label}: status differed");
+    assert_eq!(sa, sb, "{label}: stdout differed between back-to-back runs");
+    serde_json::from_str::<serde_json::Value>(sa.trim())
+        .unwrap_or_else(|e| panic!("{label}: stdout not single JSON ({e}): {sa:?}"));
+}
+
+#[test]
+fn all_json_cli_commands_are_byte_identical_across_runs() {
+    let dir = fixture_dir();
+    let scene = dir.join("scene.json");
+    let out_png = dir.join("snap.png");
+    let dump_a = dir.join("a.json");
+    let dump_b = dir.join("b.json");
+    let spec = dir.join("verify.json");
+    std::fs::write(
+        &scene,
+        r#"{
+  "version": 1,
+  "name": "kv_scene",
+  "canvas": { "width": 1080, "height": 2400, "background": [0.05, 0.05, 0.08, 1.0] },
+  "ui": {
+    "root": {
+      "type": "stack",
+      "direction": "column",
+      "padding": [24, 24, 24, 24],
+      "gap": 24,
+      "children": [
+        { "name": "play_btn", "type": "button", "label": "Play", "width": 300, "height": 180 },
+        { "name": "opts_btn", "type": "button", "label": "Opts", "width": 300, "height": 180 }
+      ]
+    }
+  },
+  "root_entities": [
+    {
+      "id": 1,
+      "name": "hero",
+      "components": {
+        "Transform": { "x": 540.0, "y": 1200.0, "scale_x": 1.0, "scale_y": 1.0 },
+        "ShapeSdf": { "shape": "rounded_rect", "size": [120.0, 120.0], "corner_radius": 10.0, "fill": [1.0, 0.4, 0.2, 1.0] }
+      }
+    }
+  ]
+}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &spec,
+        r#"{
+  "scene": "scene.json",
+  "validate": true,
+  "sim": { "ticks": 5, "seed": 42, "date": "2026-01-01" },
+  "queries": ["play_btn above opts_btn"],
+  "matrix": true
+}"#,
+    )
+    .unwrap();
+    let dump_state = Command::new(mp())
+        .args([
+            "sim",
+            scene.to_str().unwrap(),
+            "--ticks",
+            "5",
+            "--seed",
+            "42",
+            "--date",
+            "2026-01-01",
+            "--dump-state",
+            dump_a.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(dump_state.status.success());
+    std::fs::copy(&dump_a, &dump_b).unwrap();
+
+    let sp = scene.to_str().unwrap();
+    let op = out_png.to_str().unwrap();
+    let da = dump_a.to_str().unwrap();
+    let db = dump_b.to_str().unwrap();
+    let spec_p = spec.to_str().unwrap();
+    let dir_p = dir.to_str().unwrap();
+
+    assert_stable("validate", &["validate", sp, "--json"]);
+    assert_stable(
+        "sim",
+        &[
+            "sim",
+            sp,
+            "--ticks",
+            "5",
+            "--seed",
+            "42",
+            "--date",
+            "2026-01-01",
+            "--json",
+        ],
+    );
+    assert_stable(
+        "snap",
+        &[
+            "snap",
+            "--scene",
+            sp,
+            "--tick",
+            "0",
+            "--seed",
+            "42",
+            "--date",
+            "2026-01-01",
+            "--width",
+            "108",
+            "--height",
+            "240",
+            "--out",
+            op,
+            "--json",
+        ],
+    );
+    assert_stable(
+        "snap_matrix",
+        &["snap", "--scene", sp, "--matrix", "--json"],
+    );
+    assert_stable(
+        "snap_query",
+        &[
+            "snap",
+            "--scene",
+            sp,
+            "--query",
+            "play_btn above opts_btn",
+            "--json",
+        ],
+    );
+    assert_stable("snap_ascii", &["snap", "--scene", sp, "--ascii", "--json"]);
+    assert_stable("snap_dom", &["snap", "--scene", sp, "--dom", "--json"]);
+    assert_stable(
+        "snap_diff",
+        &["snap", "--diff", op, op, "--scene", sp, "--json"],
+    );
+    assert_stable(
+        "check",
+        &[
+            "check",
+            sp,
+            "--ticks",
+            "5",
+            "--seed",
+            "42",
+            "--date",
+            "2026-01-01",
+            "--skip-snap",
+            "--json",
+        ],
+    );
+    assert_stable("diff", &["diff", da, db, "--json"]);
+    assert_stable("map", &["map", sp, "--json"]);
+    assert_stable("schema_digest", &["schema", "digest", "--json"]);
+    assert_stable(
+        "doctor_api_diff",
+        &["doctor", dir_p, "--api-diff", "--json"],
+    );
+    assert_stable(
+        "fuzz",
+        &[
+            "fuzz",
+            sp,
+            "--ticks",
+            "30",
+            "--seed",
+            "42",
+            "--date",
+            "2026-01-01",
+            "--json",
+        ],
+    );
+    assert_stable("verify", &["verify", "--spec", spec_p, "--json"]);
+    assert_stable("batch", &["batch", spec_p, "--json"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}

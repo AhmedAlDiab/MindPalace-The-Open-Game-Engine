@@ -6,7 +6,15 @@
 //! single compiled program.
 
 #[cfg(not(target_os = "android"))]
+mod fuzz;
+#[cfg(not(target_os = "android"))]
 pub mod host;
+#[cfg(not(target_os = "android"))]
+mod matrix;
+#[cfg(not(target_os = "android"))]
+mod perception;
+#[cfg(not(target_os = "android"))]
+mod query;
 #[cfg(not(target_os = "android"))]
 mod shots;
 

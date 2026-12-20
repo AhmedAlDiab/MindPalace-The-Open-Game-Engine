@@ -85,6 +85,7 @@ pub fn run<G: GamePlugin + Default>() -> ExitCode {
         "sim" => sim::<G>(&args),
         "snap" => snap::<G>(&args),
         "preview" => preview::<G>(&args),
+        "fuzz" => crate::fuzz::run_fuzz::<G>(&args),
         _ => {
             eprintln!("{}", usage());
             return ExitCode::from(EXIT_VALIDATION);
@@ -107,11 +108,11 @@ fn usage() -> String {
 pub(crate) struct Args {
     values: Vec<(String, String)>,
     flags: Vec<String>,
-    positional: Option<String>,
+    pub(crate) positional: Option<String>,
 }
 
 impl Args {
-    fn parse(command: &str, args: &[String]) -> Result<Self, RunnerError> {
+    pub(crate) fn parse(command: &str, args: &[String]) -> Result<Self, RunnerError> {
         let (flags, values): (&[&str], &[&str]) = match command {
             "sim" => (
                 &["--json", "--timings", "--verbose"],
@@ -129,10 +130,21 @@ impl Args {
                 ],
             ),
             "snap" => (
-                &["--json", "--verbose"],
+                &["--json", "--verbose", "--matrix", "--ascii", "--dom"],
                 &[
                     "--scene", "--shots", "--tick", "--seed", "--date", "--out", "--width",
-                    "--height",
+                    "--height", "--query", "--crop",
+                ],
+            ),
+            "fuzz" => (
+                &["--json", "--verbose"],
+                &[
+                    "--scene",
+                    "--ticks",
+                    "--seed",
+                    "--max-modal-stall",
+                    "--date",
+                    "--repro-out",
                 ],
             ),
             "preview" => (
@@ -179,7 +191,7 @@ impl Args {
                     "unknown {command} flag: {key}"
                 )));
             }
-            if parsed.values.iter().any(|(previous, _)| previous == key) {
+            if key != "--query" && parsed.values.iter().any(|(previous, _)| previous == key) {
                 return Err(RunnerError::validation(format!(
                     "duplicate {command} flag: {key}"
                 )));
@@ -200,11 +212,23 @@ impl Args {
             .find_map(|(candidate, value)| (candidate == key).then_some(value.as_str()))
     }
 
+    pub(crate) fn values_all(&self, key: &str) -> Vec<String> {
+        self.values
+            .iter()
+            .filter(|(candidate, _)| candidate == key)
+            .map(|(_, value)| value.clone())
+            .collect()
+    }
+
     pub(crate) fn flag(&self, key: &str) -> bool {
         self.flags.iter().any(|candidate| candidate == key)
     }
 
-    fn number<T: std::str::FromStr>(&self, key: &str, default: T) -> Result<T, RunnerError> {
+    pub(crate) fn number<T: std::str::FromStr>(
+        &self,
+        key: &str,
+        default: T,
+    ) -> Result<T, RunnerError> {
         self.value(key)
             .map(|value| {
                 value
@@ -215,7 +239,7 @@ impl Args {
     }
 }
 
-fn validate_ticks(flag: &str, value: u64) -> Result<u64, RunnerError> {
+pub(crate) fn validate_ticks(flag: &str, value: u64) -> Result<u64, RunnerError> {
     if value > mp_runtime::MAX_SIM_TICKS {
         return Err(RunnerError::validation(format!(
             "{flag} {value} exceeds maximum of {} ticks",
@@ -389,6 +413,16 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let args = Args::parse("snap", raw)?;
     if let Some(spec) = args.value("--shots") {
         return crate::shots::run_shots::<G>(&args, Path::new(spec));
+    }
+    if args.flag("--matrix") {
+        return crate::matrix::run_matrix::<G>(&args);
+    }
+    let queries = args.values_all("--query");
+    if !queries.is_empty() {
+        return crate::query::run_queries::<G>(&args, &queries);
+    }
+    if args.flag("--ascii") || args.flag("--dom") || args.value("--crop").is_some() {
+        return crate::perception::run_perception::<G>(&args);
     }
     let scene_path = args
         .value("--scene")
@@ -715,7 +749,10 @@ fn scene_path(args: &Args) -> Result<PathBuf, RunnerError> {
     Ok(root.join("scenes/main.scene.json"))
 }
 
-fn load_app<G: GamePlugin + Default>(scene_path: &Path, seed: u64) -> Result<GameApp, RunnerError> {
+pub(crate) fn load_app<G: GamePlugin + Default>(
+    scene_path: &Path,
+    seed: u64,
+) -> Result<GameApp, RunnerError> {
     let scene = load_scene(scene_path)?;
     load_app_from_scene::<G>(scene_path.to_path_buf(), scene, seed)
 }
@@ -789,7 +826,7 @@ pub(crate) fn upload_assets(
 }
 
 /// Print a payload, capped at 32 KB unless the caller asked for `--verbose`.
-fn print_json_capped(value: &Value, verbose: bool) {
+pub(crate) fn print_json_capped(value: &Value, verbose: bool) {
     let budget = mp_runtime::json_budget::enforce(value.clone(), verbose);
     print_json(&budget.value);
 }

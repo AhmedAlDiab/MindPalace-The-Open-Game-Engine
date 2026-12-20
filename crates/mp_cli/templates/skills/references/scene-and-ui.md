@@ -90,3 +90,7 @@ Components: `ScreenSpace`, `ShapeSdf.clip_rect`. Prefabs: top-level `prefabs` +
 tabular `instances:[{prefab,fields,rows}]`.
 Toggle flips on Up after Down inside; scroll child drag hands off; Android clamps
 active Move/Up/Cancel and drops out-of-canvas Down.
+M12.9: `mp snap --matrix|--query E|--ascii|--dom|--crop W|x,y,w,h|--diff A B`
+(CPU-only for `--ascii/--dom`); `mp fuzz --ticks N --repro-out repro.json`;
+`mp verify --spec F` / `mp batch F` (in-process atomic pipeline). Repair hints
+are untruncated.

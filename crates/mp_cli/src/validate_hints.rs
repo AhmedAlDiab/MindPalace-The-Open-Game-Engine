@@ -36,14 +36,9 @@ fn hint_for(path: &str, code: &str, message: &str) -> String {
     // "unknown variant" enum failures classify as SCHEMA upstream; route
     // them to the enum hint regardless of code.
     if message.contains("unknown variant") {
-        let hint = enum_hint(path, message);
-        return if hint.chars().count() > 120 {
-            hint.chars().take(120).collect()
-        } else {
-            hint
-        };
+        return enum_hint(path, message);
     }
-    let hint = match code {
+    match code {
         "UNKNOWN_FIELD" => unknown_field_hint(path, message),
         "MISSING_FIELD" => missing_field_hint(message),
         "INVALID_VALUE" => enum_hint(path, message),
@@ -101,12 +96,27 @@ fn hint_for(path: &str, code: &str, message: &str) -> String {
         "ATLAS_FRAME_OUT_OF_BOUNDS" => "keep atlas frame rect inside atlas image bounds".to_owned(),
         "INVALID_FONT_META" => "font meta line_height must be finite and positive".to_owned(),
         "INVALID_JSON" => "fix the JSON syntax at the reported position".to_owned(),
+        "UNKNOWN_PREFAB" => {
+            "define the referenced prefab key under `prefabs` or fix the instance's `prefab` name"
+                .to_owned()
+        }
+        "UNKNOWN_INSTANCE_FIELD" => {
+            "remove the unknown field name from the instance group's `fields` list or match a valid component field"
+                .to_owned()
+        }
+        "DUPLICATE_INSTANCE_FIELD" => {
+            "list each field name only once in the instance group's `fields` array".to_owned()
+        }
+        "INSTANCE_ARITY" => {
+            "match each row's length in `rows` to the length of `fields`".to_owned()
+        }
+        "DUPLICATE_INSTANCE_ROW" => {
+            "assign a unique entity id to every row in `instances`".to_owned()
+        }
+        "INVALID_INSTANCE_VALUE" => {
+            "match the row value's JSON type and range to the target prefab field".to_owned()
+        }
         _ => String::new(),
-    };
-    if hint.chars().count() > 120 {
-        hint.chars().take(120).collect()
-    } else {
-        hint
     }
 }
 
@@ -199,7 +209,11 @@ fn valid_fields_for(path: &str) -> Vec<&'static str> {
             "shadow_feather",
             "shadow_offset",
             "shadow_strength",
+            "z_layer",
+            "clip_rect",
         ]
+    } else if p.contains("components.screenspace") {
+        vec![]
     } else if p.contains("components.spriterenderer") {
         vec!["atlas", "frame", "color", "z_layer"]
     } else if p.contains("components.nineslice") {
@@ -220,6 +234,7 @@ fn valid_fields_for(path: &str) -> Vec<&'static str> {
         vec![
             "Collider2d",
             "Parent",
+            "ScreenSpace",
             "Transform",
             "Camera2D",
             "ShapeSdf",
@@ -280,6 +295,8 @@ fn valid_fields_for(path: &str) -> Vec<&'static str> {
             "transitions",
             "particle_emitters",
             "flipbooks",
+            "prefabs",
+            "instances",
         ]
     } else {
         Vec::new()
@@ -324,11 +341,37 @@ mod tests {
             report.errors[0].hint
         );
         assert!(report.errors[0].hint.contains("border_width"));
+        assert!(report.errors[0].hint.contains("z_layer"));
+        assert!(report.errors[0].hint.contains("clip_rect"));
+        assert!(
+            report.errors[0].hint.chars().count() > 120,
+            "expected untruncated hint: {}",
+            report.errors[0].hint
+        );
         assert_eq!(
             report.errors[1].hint,
             "expected one of: rounded_rect, circle"
         );
         assert_eq!(report.errors[2].hint, "add the required field `width`");
+    }
+
+    #[test]
+    fn hints_cover_prefab_codes_without_truncation() {
+        let mut report = mp_schema::ValidationReport::default();
+        for code in [
+            "UNKNOWN_PREFAB",
+            "UNKNOWN_INSTANCE_FIELD",
+            "DUPLICATE_INSTANCE_FIELD",
+            "INSTANCE_ARITY",
+            "DUPLICATE_INSTANCE_ROW",
+            "INVALID_INSTANCE_VALUE",
+        ] {
+            report.errors.push(err("$.instances[0]", code, "invalid"));
+        }
+        enrich(&mut report);
+        for error in &report.errors {
+            assert!(!error.hint.is_empty(), "missing hint for {}", error.code);
+        }
     }
 
     #[test]

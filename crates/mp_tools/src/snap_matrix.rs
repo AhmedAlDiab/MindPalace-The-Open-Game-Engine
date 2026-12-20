@@ -1,0 +1,284 @@
+//! Pure host-side rules for `mp snap --matrix` layout, touch-target, banner, and WCAG audits.
+
+use serde::Serialize;
+
+pub const MIN_TOUCH_DP: f32 = 48.0;
+pub const LARGE_TEXT_DP: f32 = 18.0;
+pub const WCAG_NORMAL: f32 = 4.5;
+pub const WCAG_LARGE: f32 = 3.0;
+pub const BANNER_HEIGHT_PX: u32 = 150;
+
+#[derive(Clone, Copy, Debug)]
+pub struct MatrixProfile {
+    pub name: &'static str,
+    pub width: u32,
+    pub height: u32,
+    pub font_scale_mult: f32,
+    pub banner_height_px: u32,
+}
+
+pub const DEFAULT_PROFILES: [MatrixProfile; 4] = [
+    MatrixProfile {
+        name: "phone_9_16",
+        width: 1080,
+        height: 1920,
+        font_scale_mult: 1.0,
+        banner_height_px: 0,
+    },
+    MatrixProfile {
+        name: "phone_9_20",
+        width: 1080,
+        height: 2400,
+        font_scale_mult: 1.0,
+        banner_height_px: 0,
+    },
+    MatrixProfile {
+        name: "phone_9_20_scale_112",
+        width: 1080,
+        height: 2400,
+        font_scale_mult: 1.12,
+        banner_height_px: 0,
+    },
+    MatrixProfile {
+        name: "phone_9_20_banner_150",
+        width: 1080,
+        height: 2400,
+        font_scale_mult: 1.0,
+        banner_height_px: BANNER_HEIGHT_PX,
+    },
+];
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct MatrixViolation {
+    pub kind: &'static str,
+    pub target: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other: Option<String>,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct MatrixProfileReport {
+    pub profile: &'static str,
+    pub width: u32,
+    pub height: u32,
+    pub font_scale_mult: f32,
+    pub banner_height_px: u32,
+    pub widget_count: usize,
+    pub violation_count: usize,
+    pub violations: Vec<MatrixViolation>,
+}
+
+#[derive(Clone, Debug)]
+pub struct WidgetAuditInput {
+    pub target: String,
+    pub rect: [f32; 4],
+    pub truncated: bool,
+    pub overflowed: bool,
+    pub out_of_bounds: bool,
+    pub interactive: bool,
+    pub container: bool,
+    pub disabled: bool,
+    pub has_label: bool,
+    pub font_px: f32,
+    pub surface_srgb: [f32; 4],
+    pub text_srgb: [f32; 4],
+    pub bg_srgb: [f32; 4],
+}
+
+#[derive(Clone, Debug)]
+pub struct TextAuditInput {
+    pub target: String,
+    pub rect: Option<[f32; 4]>,
+    pub font_px: f32,
+    pub text_srgb: [f32; 4],
+    pub bg_srgb: [f32; 4],
+}
+
+/// Evaluate all 6 matrix violation kinds for one profile.
+pub fn collect_matrix_violations(
+    widgets: &[WidgetAuditInput],
+    texts: &[TextAuditInput],
+    canvas_f: [f32; 2],
+    profile: MatrixProfile,
+    canvas_to_phys: f32,
+    banner_canvas_h: f32,
+) -> Vec<MatrixViolation> {
+    let mut out = Vec::new();
+    let px_per_dp = profile.width as f32 / 360.0;
+    let banner_top = canvas_f[1] - banner_canvas_h;
+    let mut leaf_boxes: Vec<(&str, [f32; 4])> = Vec::new();
+
+    for w in widgets {
+        if w.truncated || w.overflowed {
+            out.push(violation(
+                "clipped",
+                w.target.clone(),
+                None,
+                format!("truncated={} overflowed={}", w.truncated, w.overflowed),
+            ));
+        }
+        if w.out_of_bounds {
+            out.push(violation(
+                "offscreen",
+                w.target.clone(),
+                None,
+                format!("rect={:?} outside canvas={canvas_f:?}", w.rect),
+            ));
+        }
+        if profile.banner_height_px > 0 && w.rect[1] + w.rect[3] > banner_top + 0.5 {
+            out.push(violation(
+                "banner_collision",
+                w.target.clone(),
+                None,
+                format!(
+                    "bottom={:.1} crosses banner_top={:.1}",
+                    w.rect[1] + w.rect[3],
+                    banner_top
+                ),
+            ));
+        }
+        if w.interactive {
+            let w_dp = w.rect[2] * canvas_to_phys / px_per_dp;
+            let h_dp = w.rect[3] * canvas_to_phys / px_per_dp;
+            if w_dp < MIN_TOUCH_DP - 1e-4 || h_dp < MIN_TOUCH_DP - 1e-4 {
+                out.push(violation(
+                    "touch_target_too_small",
+                    w.target.clone(),
+                    None,
+                    format!("{w_dp:.1}x{h_dp:.1}dp < {MIN_TOUCH_DP:.0}dp"),
+                ));
+            }
+        }
+        if !w.disabled && w.has_label {
+            let font_dp = w.font_px * canvas_to_phys / px_per_dp;
+            let bg = composite_over(w.surface_srgb, w.bg_srgb);
+            let fg = composite_over(w.text_srgb, bg);
+            check_contrast(&mut out, w.target.clone(), fg, bg, font_dp);
+        }
+        if !w.container {
+            leaf_boxes.push((&w.target, w.rect));
+        }
+    }
+
+    for t in texts {
+        if profile.banner_height_px > 0
+            && let Some(rect) = t.rect
+            && rect[1] + rect[3] > banner_top + 0.5
+        {
+            out.push(violation(
+                "banner_collision",
+                t.target.clone(),
+                None,
+                format!(
+                    "bottom={:.1} crosses banner_top={:.1}",
+                    rect[1] + rect[3],
+                    banner_top
+                ),
+            ));
+        }
+        let font_dp = t.font_px * canvas_to_phys / px_per_dp;
+        let bg = composite_over(t.bg_srgb, [0.0, 0.0, 0.0, 1.0]);
+        let fg = composite_over(t.text_srgb, bg);
+        check_contrast(&mut out, t.target.clone(), fg, bg, font_dp);
+    }
+
+    for i in 0..leaf_boxes.len() {
+        for j in (i + 1)..leaf_boxes.len() {
+            if rects_overlap_area(leaf_boxes[i].1, leaf_boxes[j].1) > 1.0 {
+                out.push(violation(
+                    "overlap",
+                    leaf_boxes[i].0.to_owned(),
+                    Some(leaf_boxes[j].0.to_owned()),
+                    format!(
+                        "overlap between {:?} and {:?}",
+                        leaf_boxes[i].1, leaf_boxes[j].1
+                    ),
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn violation(
+    kind: &'static str,
+    target: String,
+    other: Option<String>,
+    detail: String,
+) -> MatrixViolation {
+    MatrixViolation {
+        kind,
+        target,
+        other,
+        detail,
+    }
+}
+
+fn check_contrast(
+    out: &mut Vec<MatrixViolation>,
+    target: String,
+    fg: [f32; 4],
+    bg: [f32; 4],
+    font_dp: f32,
+) {
+    let ratio = contrast_ratio(fg, bg);
+    let min = if font_dp >= LARGE_TEXT_DP {
+        WCAG_LARGE
+    } else {
+        WCAG_NORMAL
+    };
+    if ratio < min {
+        out.push(violation(
+            "low_contrast_wcag",
+            target,
+            None,
+            format!("contrast {ratio:.2}:1 < {min:.1}:1 ({font_dp:.1}dp)"),
+        ));
+    }
+}
+
+/// Alpha-composite sRGB `src` over sRGB `dst`.
+pub fn composite_over(src: [f32; 4], dst: [f32; 4]) -> [f32; 4] {
+    let sa = src[3].clamp(0.0, 1.0);
+    let da = dst[3].clamp(0.0, 1.0);
+    let out_a = sa + da * (1.0 - sa);
+    if out_a <= f32::EPSILON {
+        return [0.0, 0.0, 0.0, 0.0];
+    }
+    let ch = |s: f32, d: f32| ((s * sa + d * da * (1.0 - sa)) / out_a).clamp(0.0, 1.0);
+    [
+        ch(src[0], dst[0]),
+        ch(src[1], dst[1]),
+        ch(src[2], dst[2]),
+        out_a,
+    ]
+}
+
+pub fn relative_luminance(srgb: [f32; 4]) -> f32 {
+    let lin = |c: f32| {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(srgb[0]) + 0.7152 * lin(srgb[1]) + 0.0722 * lin(srgb[2])
+}
+
+pub fn contrast_ratio(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+fn rects_overlap_area(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let x = (a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0]);
+    let y = (a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1]);
+    if x > 0.0 && y > 0.0 { x * y } else { 0.0 }
+}
+
+#[cfg(test)]
+#[path = "snap_matrix/tests.rs"]
+mod tests;
