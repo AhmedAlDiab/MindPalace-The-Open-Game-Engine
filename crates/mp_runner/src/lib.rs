@@ -10,6 +10,8 @@ mod fuzz;
 #[cfg(not(target_os = "android"))]
 pub mod host;
 #[cfg(not(target_os = "android"))]
+pub mod levels;
+#[cfg(not(target_os = "android"))]
 mod matrix;
 #[cfg(not(target_os = "android"))]
 mod perception;

@@ -116,6 +116,19 @@ fn hint_for(path: &str, code: &str, message: &str) -> String {
         "INVALID_INSTANCE_VALUE" => {
             "match the row value's JSON type and range to the target prefab field".to_owned()
         }
+        "INVALID_TILE_SIZE" => "tile_size components must be finite and in (0, 16384]".to_owned(),
+        "INVALID_TILEMAP" => {
+            "keep rows non-empty, printable ASCII, <= 512 per axis, and <= 65536 cells".to_owned()
+        }
+        "INVALID_TILE_KEY" => {
+            "use single printable ASCII characters as Tilemap.legend keys".to_owned()
+        }
+        "MISSING_TILEMAP_ATLAS" => {
+            "set Tilemap.atlas to a baked .atlas.json when legend entries use frame".to_owned()
+        }
+        "UNKNOWN_TILE_CHAR" => {
+            "define every row character in Tilemap.legend (or use ' ' / '.' for air)".to_owned()
+        }
         _ => String::new(),
     }
 }
@@ -230,11 +243,14 @@ fn valid_fields_for(path: &str) -> Vec<&'static str> {
         ]
     } else if p.contains("components.collider2d") {
         vec!["shape", "offset", "layer", "mask", "is_trigger"]
+    } else if p.contains("components.tilemap") {
+        vec!["atlas", "tile_size", "z_layer", "legend", "rows"]
     } else if p.contains("components") {
         vec![
             "Collider2d",
             "Parent",
             "ScreenSpace",
+            "Tilemap",
             "Transform",
             "Camera2D",
             "ShapeSdf",

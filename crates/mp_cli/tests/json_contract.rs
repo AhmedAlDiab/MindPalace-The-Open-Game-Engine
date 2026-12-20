@@ -36,9 +36,9 @@ mod snap_shots;
 fn schema_digest_raw_bytes_are_locked() {
     let output = run(&["schema", "digest"]);
     assert!(output.status.success());
-    assert_eq!(output.stdout.len(), 1_835);
+    assert_eq!(output.stdout.len(), 1_964);
     assert!(output.stdout.len() <= 2_048);
-    // SHA-256: 013fcf7fe7c885456b800bb9c8bf0e1893a46bb2455a6809f405926f2ed538ae.
+    // SHA-256: 769eaaf6114c80b280a3a43a5457f4cc87b5ba9e8cbfd26a33f20696a6732b4d.
     assert_eq!(output.stdout, include_bytes!("fixtures/schema-digest.txt"));
 }
 
@@ -353,7 +353,7 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     assert_eq!(current_value["mode"], "api-diff");
     assert_eq!(current_value["project"]["status"], "current");
     assert_eq!(current_value["project"]["present"], 7);
-    assert_eq!(current_value["skill_pack_version"], 25);
+    assert_eq!(current_value["skill_pack_version"], 26);
 
     for selected in [&dir, &dir.join("scenes")] {
         let output = run(&["doctor", selected.to_str().unwrap(), "--api-diff", "--json"]);
@@ -368,7 +368,7 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     let root_text = std::fs::read_to_string(&root).unwrap();
     write(
         &skill,
-        &skill_text.replace("mp_skill_pack: 25", "mp_skill_pack: 12"),
+        &skill_text.replace("mp_skill_pack: 26", "mp_skill_pack: 12"),
     );
     std::fs::remove_file(&root).unwrap();
     let legacy = run_in(&dir, &["doctor", "--api-diff", "--json"]);

@@ -19,11 +19,13 @@ use mp_ecs::{Entity, MpWorld};
 use mp_platform::{AssetSource, SafeAreaInsets};
 #[cfg(test)]
 use mp_render_2d::QUAD_FLAG_SDF;
-use mp_render_2d::{CameraView, QuadInstance, frame_uv, layout_text_into, nine_slice_insets};
+use mp_render_2d::{
+    CameraView, QuadInstance, emit_tilemap_quads, frame_uv, layout_text_into, nine_slice_insets,
+};
 use mp_schema::assets::{AtlasFrame, AtlasMeta, MsdfFontMeta};
 use mp_schema::{
     Camera2D, EntityDef, NineSlice, SNAPSHOT_SCHEMA_URL, Scene, ScreenSpace, ShapeKind, ShapeSdf,
-    SpriteRenderer, TextMsdf, Transform, WidgetDef,
+    SpriteRenderer, TextMsdf, Tilemap, Transform, WidgetDef,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -59,7 +61,10 @@ pub mod collision;
 pub mod flipbook;
 mod font_access;
 pub mod fx;
+pub mod grid;
 pub mod json_budget;
+pub mod levels;
+pub use levels::{LevelFailure, LevelSolveOutcome, LevelSpec, evaluate_level};
 pub mod motion;
 mod motion_app;
 pub mod music;
@@ -71,6 +76,7 @@ pub mod state_diff;
 pub mod storage;
 pub mod stroke;
 mod stroke_geom;
+pub mod tilemap;
 pub mod timeline;
 pub mod transition;
 pub mod tween;
@@ -105,6 +111,18 @@ pub trait GamePlugin: Send + Sync + 'static {
     fn audio_bank(&self) -> Option<Arc<ClipBank>> {
         None
     }
+
+    /// Optional level list verified by `mp verify-levels`.
+    fn levels(&self) -> Vec<LevelSpec> {
+        Vec::new()
+    }
+
+    /// Deterministic solver invoked by `mp verify-levels` for each level id.
+    fn solve_level(&self, _level_id: &str) -> LevelSolveOutcome {
+        LevelSolveOutcome::Unsolvable {
+            reason: "no level solver implemented".to_owned(),
+        }
+    }
 }
 
 /// Built-in declarative scene components.
@@ -121,6 +139,7 @@ impl GamePlugin for DeclarativePlugin {
         app.register_component::<NineSlice>("NineSlice");
         app.register_component::<TextMsdf>("TextMsdf");
         app.register_component::<ScreenSpace>("ScreenSpace");
+        app.register_component::<Tilemap>("Tilemap");
     }
 }
 
@@ -1105,6 +1124,7 @@ impl GameApp {
         sync_component(&mut self.world, entity, &def.components.text_msdf);
         sync_component(&mut self.world, entity, &def.components.screen_space);
         sync_component(&mut self.world, entity, &def.components.collider);
+        sync_component(&mut self.world, entity, &def.components.tilemap);
         if let Some(camera) = &def.components.camera_2d {
             self.camera = camera.clone();
         }
@@ -1113,6 +1133,7 @@ impl GameApp {
             || def.components.nine_slice.is_some()
             || def.components.text_msdf.is_some()
             || def.components.collider.is_some()
+            || def.components.tilemap.is_some()
         {
             self.ensure_transform(entity);
         }
@@ -1386,7 +1407,12 @@ impl GameApp {
             let sprite = self.world.world().get::<&SpriteRenderer>(entity).ok();
             let nine = self.world.world().get::<&NineSlice>(entity).ok();
             let text = self.world.world().get::<&TextMsdf>(entity).ok();
-            let drawable = shape.is_some() || sprite.is_some() || nine.is_some() || text.is_some();
+            let tm = self.world.world().get::<&Tilemap>(entity).ok();
+            let drawable = shape.is_some()
+                || sprite.is_some()
+                || nine.is_some()
+                || text.is_some()
+                || tm.is_some();
             if !drawable {
                 continue;
             }
@@ -1478,6 +1504,35 @@ impl GameApp {
                     }
                 }
             }
+            if let Some(tm) = tm {
+                let atlas_pair = tm
+                    .atlas
+                    .as_deref()
+                    .and_then(|name| self.atlases.get(name))
+                    .map(|a| (&a.meta, a.texture_slot_id));
+                let bounds = if screen_space {
+                    let (w, h) = self.canvas_size();
+                    Some([0.0, 0.0, w as f32, h as f32])
+                } else {
+                    let cam = self.camera_view();
+                    if cam.rotation_rad == 0.0 && cam.zoom.is_finite() && cam.zoom > 0.0 {
+                        let (w, h) = self.canvas_size();
+                        let hw = (w as f32 * 0.5) / cam.zoom;
+                        let hh = (h as f32 * 0.5) / cam.zoom;
+                        Some([cam.x - hw, cam.y - hh, cam.x + hw, cam.y + hh])
+                    } else {
+                        None
+                    }
+                };
+                emit_tilemap_quads(
+                    &tm,
+                    [transform.x, transform.y],
+                    [transform.scale_x, transform.scale_y],
+                    atlas_pair,
+                    bounds,
+                    out,
+                );
+            }
             if screen_space {
                 for quad in &mut out[first..] {
                     quad.set_screen_space(true);
@@ -1519,6 +1574,71 @@ impl GameApp {
 
     pub fn background_srgb8(&self) -> [u8; 4] {
         self.clear_color().to_srgb8()
+    }
+
+    /// Return the tile under `world_pos` for entity `id`'s [`Tilemap`].
+    pub fn tilemap_at(&self, id: StableId, world_pos: [f32; 2]) -> Option<tilemap::TileHit> {
+        let entity = self.world.entity(id)?;
+        let tm = self.world.world().get::<&Tilemap>(entity).ok()?;
+        let tr = self.world_transform(id)?;
+        tilemap::tile_at(&tm, &tr, world_pos)
+    }
+
+    /// True if `world_pos` falls inside a solid tile of entity `id`'s [`Tilemap`].
+    pub fn tilemap_is_solid(&self, id: StableId, world_pos: [f32; 2]) -> bool {
+        self.tilemap_at(id, world_pos).is_some_and(|h| h.solid)
+    }
+
+    /// Query tiles overlapping `aabb` for entity `id`'s [`Tilemap`].
+    pub fn tilemap_query_aabb(
+        &self,
+        id: StableId,
+        aabb: mp_core::Aabb2d,
+        solid_only: bool,
+        out: &mut Vec<tilemap::TileHit>,
+    ) -> usize {
+        let Some(entity) = self.world.entity(id) else {
+            return 0;
+        };
+        let Ok(tm) = self.world.world().get::<&Tilemap>(entity) else {
+            return 0;
+        };
+        let Some(tr) = self.world_transform(id) else {
+            return 0;
+        };
+        tilemap::query_aabb(&tm, &tr, aabb, solid_only, out)
+    }
+
+    /// Cast a ray against solid tiles in entity `id`'s [`Tilemap`].
+    pub fn tilemap_raycast(
+        &self,
+        id: StableId,
+        ray: mp_core::Ray2d,
+        max_distance: f32,
+    ) -> Option<tilemap::TileRayHit> {
+        let entity = self.world.entity(id)?;
+        let tm = self.world.world().get::<&Tilemap>(entity).ok()?;
+        let tr = self.world_transform(id)?;
+        tilemap::raycast_solid(&tm, &tr, ray, max_distance)
+    }
+
+    /// Slide `aabb` by `delta` against solid tiles in entity `id`'s [`Tilemap`].
+    pub fn tilemap_resolve_aabb_move(
+        &self,
+        id: StableId,
+        aabb: mp_core::Aabb2d,
+        delta: [f32; 2],
+    ) -> ([f32; 2], [bool; 2]) {
+        let Some(entity) = self.world.entity(id) else {
+            return ([0.0, 0.0], [false, false]);
+        };
+        let Ok(tm) = self.world.world().get::<&Tilemap>(entity) else {
+            return ([0.0, 0.0], [false, false]);
+        };
+        let Some(tr) = self.world_transform(id) else {
+            return ([0.0, 0.0], [false, false]);
+        };
+        tilemap::resolve_aabb_move(&tm, &tr, aabb, delta)
     }
 
     /// Live-preview convenience pointer movement, outside deterministic replay.
@@ -1632,6 +1752,11 @@ fn load_asset_metadata(
         }
         if let Some(text) = &entity.components.text_msdf {
             font_refs.insert(text.font.clone());
+        }
+        if let Some(tm) = &entity.components.tilemap
+            && let Some(atlas) = &tm.atlas
+        {
+            atlas_refs.insert(atlas.clone());
         }
     }
     // A UI `Image` may be the only consumer of an atlas, so load those too.

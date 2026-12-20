@@ -75,8 +75,8 @@ fn release_metrics_and_host_contracts_stay_current() {
         "< 5,000,000 B (~4.77 MiB)",
         "MIT",
         "Apache",
-        "Skill pack v25",
-        "df437e6053a2f909",
+        "Skill pack v26",
+        "f5df1ed2563de915",
     ] {
         assert!(readme.contains(token), "README missing {token}");
     }
@@ -95,7 +95,7 @@ fn release_metrics_and_host_contracts_stay_current() {
         (
             "CLI_REFERENCE.md",
             &[
-                "Pack v25 identity is `df437e6053a2f909`",
+                "Pack v26 identity is `f5df1ed2563de915`",
                 "seven path/body",
                 "fixed order",
                 "Legacy v22 recognition requires",

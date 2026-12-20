@@ -56,6 +56,7 @@ mod templates;
 mod test_command;
 mod trace_command;
 mod validate_hints;
+mod verify_levels_command;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -389,6 +390,25 @@ enum Command {
         #[arg(long)]
         json: bool,
         /// Emit detailed per-step summary.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Run a game's built-in deterministic level solver across levels.
+    #[command(name = "verify-levels")]
+    VerifyLevels {
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Only verify levels whose id contains this substring.
+        #[arg(long)]
+        filter: Option<String>,
+        /// Maximum worker threads (default: parallelism clamped to 1..=8).
+        #[arg(long)]
+        jobs: Option<usize>,
+        /// Emit machine-readable failure-only JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the compact JSON cap.
         #[arg(long)]
         verbose: bool,
     },
@@ -1107,6 +1127,19 @@ fn main() -> ExitCode {
             json,
             verbose,
         } => batch_command::run(&spec, dry_run, json, verbose),
+        Command::VerifyLevels {
+            path,
+            filter,
+            jobs,
+            json,
+            verbose,
+        } => verify_levels_command::run(verify_levels_command::VerifyLevelsOptions {
+            path: &path,
+            filter: filter.as_deref(),
+            jobs,
+            json_output: json,
+            verbose,
+        }),
         Command::Preview {
             phone_frame,
             overlays,

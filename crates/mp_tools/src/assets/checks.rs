@@ -14,6 +14,7 @@ pub(super) enum Frames<'a> {
     Single(&'a str, Option<[f32; 4]>),
     Clip(&'a [String]),
     UiImage(&'a str),
+    Tilemap(&'a [(&'a str, &'a str)]),
 }
 
 pub(super) fn check_atlas(
@@ -50,6 +51,7 @@ pub(super) fn check_atlas(
     let count = match frames {
         Frames::Single(..) | Frames::UiImage(..) => 1,
         Frames::Clip(names) => names.len(),
+        Frames::Tilemap(pairs) => pairs.len(),
     };
     for index in 0..count {
         if report.truncated() {
@@ -61,6 +63,11 @@ pub(super) fn check_atlas(
             Frames::Clip(names) => (
                 names[index].as_str(),
                 format!("{path}.frames[{index}]"),
+                None,
+            ),
+            Frames::Tilemap(pairs) => (
+                pairs[index].1,
+                format!("{path}.legend.{}.frame", pairs[index].0),
                 None,
             ),
         };

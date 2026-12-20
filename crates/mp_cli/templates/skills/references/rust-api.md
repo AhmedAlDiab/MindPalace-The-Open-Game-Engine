@@ -31,9 +31,9 @@ fn my_system(app: &mut GameApp) {
 ```
 
 - `app.spawn() -> (StableId, Entity)`, `spawn_with_id`, `entity`, `find_named`, `despawn`.
-- `app.world().world().get::<&Transform>(entity)`; `snapshot()` → `{tick,time_seconds,state_hash,entities}`.
+- `app.world().world().get::<&Transform>(e)`; `snapshot()` → `{tick,time_seconds,state_hash,entities}`.
 - Touch: `push_touch_event(TouchEvent { pointer_id, x, y, phase, timestamp_us })`; `touch_events()`.
-- Structural edits: `MpWorld`; `try_spawn()`/`try_allocate()` return None at `u64::MAX`.
+- `MpWorld`: `try_spawn()`/`try_allocate()` return `None` at `u64::MAX`.
 
 ```rust
 app.storage_mut().set("slot1", b"data")?;
@@ -47,56 +47,39 @@ app.storage_mut().remove("slot1")?;
 `request_haptic`, `back_pressed()`, `request_storage(StorageRequest::{Read,Save,Delete,List,Flush})`,
 `take_storage_reply()`, `dropped_storage_reply_count()`. Hosts flush on Pause.
 
-`Collider2d::new(ColliderShape2d::Circle { radius: 16.0 })` beside a `Transform`.
-`CollisionWorld::new()` allocates; `rebuild(app.world())`, `query_*`,
-`raycast` and `overlap_pairs` do not, sorting by `StableId`.
-`app.dropped_colliders()` reports broadphase omissions; sim/snap omit zero counts.
-Ads/resume/surface: play-services.md.
+`Collider2d::new(ColliderShape2d::Circle { radius: 16.0 })` beside `Transform`.
+`CollisionWorld::new()` allocates; `rebuild(app.world())`, `query_*`, `raycast`,
+`overlap_pairs` are 0-alloc, sorted by `StableId`. `dropped_colliders()` reports omissions.
+Ads/resume: play-services.md.
 
-`utc_date()`, `utc_day_index()`, `daily_seed(salt)`, `utc_timestamp_secs()` share
-UTC. `mp sim --time <i64>` conflicts with `--date`; default 2026-01-01.
-Read `gesture_events()` in fixed systems: Tap, `LongPress { pos, held_ticks }`,
-Swipe and drag. Flicks emit Swipe plus DragEnd; LongPress suppresses Tap.
-`dropped_gesture_count()` counts overflow; snap reports non-zero counts.
-Pause discards gameplay touches; hitstop buffers them. Unscaled systems serve
-pause menus. `mp record PATH --out input.json` includes UI touches, seed/date/insets;
-precedence: CLI, replay, manifest, default. Legacy files work.
-`mp bisect` finds divergence; `mp trace --entity player` prints its timeline.
+UTC: `utc_date()`, `utc_day_index()`, `daily_seed(salt)`, `utc_timestamp_secs()`;
+`mp sim --time <i64>` (conflicts w/ `--date`, default 2026-01-01).
+`gesture_events()`: Tap, `LongPress{pos,held_ticks}`, Swipe, DragEnd;
+`dropped_gesture_count()` counts overflow. Pause discards touches; hitstop buffers;
+unscaled systems run pause UI. `mp record` saves UI touches/seed/date/insets
+(CLI > replay > manifest > default). `mp bisect`, `mp trace --entity <id>`.
 
-`app.camera_rig_mut()` sets follow (`CameraFollow::Entity(id)`), bounds, zoom,
-trauma. `camera_rig().screen_to_world(p, canvas)` maps input.
-`fit_bounds(min,max,padding,viewport)` smooths center/zoom; `snap_to_bounds` snaps.
-Both return false atomically if infeasible; `set_zoom_limits(min,max)` constrains zoom.
-`app.hitstop(3)` freezes 3 ticks; `set_time_scale(0.5)` slows world dt.
-Systems use `app.world_dt()`; `add_unscaled_system(fn)` runs during freeze.
-`Parent { entity: id.raw() }` composes local transforms (16 links max);
-`app.world_transform(id)` reads pose. `EntityPool::<32>::new()` uses
-`register/acquire/release/iter_active/clear`; ECS visibility is caller-owned.
+`camera_rig_mut()`: follow (`CameraFollow::Entity(id)`), bounds, zoom, trauma;
+`screen_to_world`/`unshaken_view`/`world_to_screen_unshaken`. `fit_bounds`/`snap_to_bounds`
+are atomic; `set_zoom_limits`. `hitstop(n)`, `set_time_scale`, `world_dt()`,
+`add_unscaled_system`. `Parent{entity}` (<=16 links), `world_transform(id)`.
+`EntityPool::<32>`: `register/acquire/release/iter_active/clear`.
 
-`request_scene_swap(path)` applies at `TransitionEvent::Swapped`;
-`push_scene(path)`/`pop_scene()` manage overlays (depth <= 8), preserving
-plugin/audio/storage. `load_font(path)`/`load_atlas(path)` return stable
-slots; hosts refresh UI on `scene_revision()`, textures on either revision
-(`asset_revision()` for metadata). Check `take_scene_error()`.
+`request_scene_swap(p)` (`TransitionEvent::Swapped`); `push_scene`/`pop_scene` (<=8).
+`load_font`/`load_atlas` keep stable slots; refresh UI on `scene_revision()`, textures
+on `asset_revision()`. Check `take_scene_error()`.
+`RenderPipeline::draw(&mut FrameContext)` (`LoadOp::Load`). `BuildError` reports bad scenes.
 
-`RenderPipeline::draw(&mut self, frame: &mut FrameContext)` uses the shared
-encoder (`LoadOp::Load` unless `clears_color()`). `CameraView.rotation_rad`
-rotates screen↔world mapping. Preview minimum: 180×320.
-`GameApp::from_scene*` fails with `BuildError` (`InvalidHierarchy`,
-`DuplicateCamera`, `DuplicateId(u64)`, `Asset(String)`).
-
-Screenshots: `request_screenshot(ScreenshotRequest::save/share/capture(label))`,
-`take_screenshot()`, `screenshot_replies()`. `F12` saves PNG.
-`GestureConfig::swipe_max_ticks` = 36; `set_gesture_config` returns `bool`.
-`CameraRig::unshaken_view()`/`world_to_screen_unshaken()` ignore shake.
-`MAX_SIM_TICKS = 1_000_000`. `load_data_bytes(ref)` reads contained data (<=4MiB).
-UI mutations: `ui_set_{label,toggle,slider,scroll_offset,modal_open,visible,disabled}(name,v)`.
-Stroke sweep: `StrokeBuffer`/`StrokeConfig`/`StrokeEvent`. Clipboard/IME (opt-in,
-0-alloc idle): `request_clipboard_read()`, `clipboard_replies()`, `request_ime_show/hide()`,
-`ime_events()`. Detent haptics: `WidgetEvent::DetentTick`.
-Host: `mp_tools::{fuzz,png_ops,snap_matrix,snap_query,snap_perception}`;
-compiled runners support `snap --matrix/--query/--ascii/--dom/--crop` and `fuzz`.
-Opt-in `mp_mobile_kit` (0 KB unused, 0-alloc): `AppFlow`, `AdPacingPolicy`,
-`AutoResumeSlot`, `TutorialSequencer`, `Fsrs6` (21w `libm`), `GhostRecorder`,
-`MultiAgentTrail`, `encode_ghost_into`/`decode_ghost`, `DraftBag`, `UndoStack`,
-`HapticRamp`.
+Screenshots: `request_screenshot(save/share/capture)`, `take_screenshot()`, `F12`.
+`GestureConfig::swipe_max_ticks`=36; `set_gesture_config`→`bool`.
+`MAX_SIM_TICKS=1_000_000`. `load_data_bytes(ref)` (<=4MiB).
+UI: `ui_set_{label,toggle,slider,scroll_offset,modal_open,visible,disabled}(name,v)`.
+`StrokeBuffer`, `WidgetEvent::DetentTick`, opt-in `request_clipboard_read()`,
+`request_ime_show/hide()`. Host: `mp_tools::{fuzz,png_ops,snap_matrix,snap_query,snap_perception}`.
+`mp_mobile_kit` (opt-in, 0-alloc): `AppFlow`, `AdPacingPolicy`, `AutoResumeSlot`,
+`TutorialSequencer`, `Fsrs6`, `GhostRecorder`, `MultiAgentTrail`, `DraftBag`, `UndoStack`, `HapticRamp`.
+M13 `mp_runtime::grid` (0-alloc): `SquareGrid`, `IsoGrid` (`iso_z_layer`, `iso_extruded_pos`),
+`HexCoord`/`HexGrid`, `GridSearchScratch` (`flood_fill`, `connected_components`, `bfs_path`, `astar_path`),
+`FixedGraph`/`PulseRouter`, `Polyomino`/`OccupancyBoard`, `EdgeSockets`/`build_door_graph`.
+`Tilemap`: `app.tilemap_{at,is_solid,query_aabb,raycast,resolve_aabb_move}`.
+Levels: `GamePlugin::{levels,solve_level}` (`LevelSpec`, `LevelSolveOutcome`).

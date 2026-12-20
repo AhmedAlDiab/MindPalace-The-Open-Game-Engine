@@ -5,6 +5,8 @@ use serde_json::Value;
 
 #[path = "validate_effects.rs"]
 mod effects;
+#[path = "validate_tilemap.rs"]
+mod tilemap;
 #[path = "validate_ui.rs"]
 mod ui;
 
@@ -224,6 +226,7 @@ fn validate_entity(file: &str, base: &str, entity: &EntityDef, report: &mut Vali
         nine_slice,
         text_msdf,
         collider,
+        tilemap: tm,
         ..
     } = &entity.components;
 
@@ -262,6 +265,9 @@ fn validate_entity(file: &str, base: &str, entity: &EntityDef, report: &mut Vali
             collider,
             report,
         );
+    }
+    if let Some(tm) = tm {
+        tilemap::validate_tilemap(file, &format!("{base}.components.Tilemap"), tm, report);
     }
 }
 
