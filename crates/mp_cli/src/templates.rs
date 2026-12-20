@@ -55,6 +55,7 @@ pub const JAVA_FILES: &[(&str, &str)] = &[
     ("EngineShim.java", "EngineShim.java"),
     ("EventIds.java", "EventIds.java"),
     ("StorageCrypto.java", "StorageCrypto.java"),
+    ("InputBridgeHelper.java", "InputBridgeHelper.java"),
     ("ScreenshotHelper.java", "ScreenshotHelper.java"),
     ("AdBridge.java", "AdBridge.java"),
     ("BillingBridge.java", "BillingBridge.java"),
@@ -156,6 +157,10 @@ fn event_ids() -> &'static str {
 fn storage_crypto() -> &'static str {
     include_str!("../templates/android/app/src/main/java/StorageCrypto.java")
 }
+fn input_bridge_helper() -> &'static str {
+    include_str!("../templates/android/app/src/main/java/InputBridgeHelper.java")
+}
+
 fn screenshot_helper() -> &'static str {
     include_str!("../templates/android/app/src/main/java/ScreenshotHelper.java")
 }
@@ -239,6 +244,7 @@ fn java_for(name: &str) -> &'static str {
         "EngineShim.java" => engine_shim(),
         "EventIds.java" => event_ids(),
         "StorageCrypto.java" => storage_crypto(),
+        "InputBridgeHelper.java" => input_bridge_helper(),
         "ScreenshotHelper.java" => screenshot_helper(),
         "AdBridge.java" => ad_bridge(),
         "BillingBridge.java" => billing_bridge(),

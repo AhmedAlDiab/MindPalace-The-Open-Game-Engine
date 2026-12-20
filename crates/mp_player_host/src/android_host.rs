@@ -293,10 +293,11 @@ impl Game for PlayerHost {
     }
 
     fn push_touch_event(&mut self, event: TouchEvent) {
-        if let Some(ui) = &mut self.ui
-            && ui.apply_touch(event, self.app.ui_events_mut())
-        {
-            return;
+        if let Some(ui) = &mut self.ui {
+            ui.update_world_pins(&self.app);
+            if ui.apply_touch(event, self.app.ui_events_mut()) {
+                return;
+            }
         }
         if event.phase == TouchPhase::Down {
             self.shim.haptics().play(HapticKind::Light);
@@ -382,7 +383,9 @@ impl Game for PlayerHost {
             | PlatformEvent::ConsentEvent(_)
             | PlatformEvent::PurchaseResult(_)
             | PlatformEvent::AuthResult(_)
-            | PlatformEvent::OpResult(_) => {}
+            | PlatformEvent::OpResult(_)
+            | PlatformEvent::ClipboardResult(_)
+            | PlatformEvent::ImeEvent(_) => {}
             other => log::info!("[platform-event] {other:?}"),
         }
     }

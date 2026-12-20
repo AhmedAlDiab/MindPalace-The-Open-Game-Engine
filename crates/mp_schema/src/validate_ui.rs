@@ -4,7 +4,8 @@ use super::ValidationReport;
 use crate::{UiDoc, WidgetDef};
 
 pub(super) fn validate_ui(file: &str, doc: &UiDoc, report: &mut ValidationReport) {
-    widget(file, "$.ui.root", &doc.root, report);
+    let mut names: Vec<(String, String)> = Vec::new();
+    widget(file, "$.ui.root", &doc.root, report, &mut names);
     if let Some(theme) = &doc.theme {
         for (name, value) in [
             ("spacing", theme.spacing),
@@ -73,15 +74,26 @@ fn nonnegative(file: &str, path: &str, value: f32, report: &mut ValidationReport
     }
 }
 
-fn widget(file: &str, path: &str, def: &WidgetDef, report: &mut ValidationReport) {
-    let (width, height, children) = match def {
+fn widget(
+    file: &str,
+    path: &str,
+    def: &WidgetDef,
+    report: &mut ValidationReport,
+    names: &mut Vec<(String, String)>,
+) {
+    let (width, height, children, name) = match def {
         WidgetDef::Stack(stack) => {
             nonnegative(file, &format!("{path}.gap"), stack.gap, report);
             nonnegative(file, &format!("{path}.grow"), stack.grow, report);
             for (i, value) in stack.padding.iter().enumerate() {
                 nonnegative(file, &format!("{path}.padding[{i}]"), *value, report);
             }
-            (stack.width, stack.height, stack.children.as_slice())
+            (
+                stack.width,
+                stack.height,
+                stack.children.as_slice(),
+                stack.name.as_deref(),
+            )
         }
         WidgetDef::Text(text) => {
             if !text.size.is_finite() || text.size <= 0.0 || text.size > 4096.0 {
@@ -92,10 +104,10 @@ fn widget(file: &str, path: &str, def: &WidgetDef, report: &mut ValidationReport
                     "must be finite and in (0, 4096]",
                 );
             }
-            (text.width, text.height, &[][..])
+            (text.width, text.height, &[][..], text.name.as_deref())
         }
-        WidgetDef::Button(button) => (button.width, button.height, &[][..]),
-        WidgetDef::Toggle(toggle) => (toggle.width, toggle.height, &[][..]),
+        WidgetDef::Button(button) => (button.width, button.height, &[][..], button.name.as_deref()),
+        WidgetDef::Toggle(toggle) => (toggle.width, toggle.height, &[][..], toggle.name.as_deref()),
         WidgetDef::Slider(slider) => {
             if !slider.min.is_finite() || !slider.max.is_finite() || slider.min >= slider.max {
                 report.error(
@@ -113,7 +125,15 @@ fn widget(file: &str, path: &str, def: &WidgetDef, report: &mut ValidationReport
                     "slider value must be finite",
                 );
             }
-            (slider.width, slider.height, &[][..])
+            if slider.detents == 1 {
+                report.error(
+                    file,
+                    format!("{path}.detents"),
+                    "INVALID_UI_RANGE",
+                    "slider detents must be 0 (continuous) or at least 2",
+                );
+            }
+            (slider.width, slider.height, &[][..], slider.name.as_deref())
         }
         WidgetDef::Scroll(scroll) => {
             nonnegative(
@@ -122,7 +142,12 @@ fn widget(file: &str, path: &str, def: &WidgetDef, report: &mut ValidationReport
                 scroll.max_offset,
                 report,
             );
-            (scroll.width, scroll.height, scroll.children.as_slice())
+            (
+                scroll.width,
+                scroll.height,
+                scroll.children.as_slice(),
+                scroll.name.as_deref(),
+            )
         }
         WidgetDef::Image(image) => {
             if image.sprite.trim().is_empty() {
@@ -146,17 +171,117 @@ fn widget(file: &str, path: &str, def: &WidgetDef, report: &mut ValidationReport
             if let Some(tint) = image.tint {
                 valid_color(file, &format!("{path}.tint"), tint, report);
             }
-            (image.width, image.height, &[][..])
+            (image.width, image.height, &[][..], image.name.as_deref())
         }
-        WidgetDef::Modal(modal) => (None, None, modal.children.as_slice()),
+        WidgetDef::Modal(modal) => (None, None, modal.children.as_slice(), modal.name.as_deref()),
+        WidgetDef::ProgressBar(d) | WidgetDef::Gauge(d) => {
+            if !d.min.is_finite() || !d.max.is_finite() || d.min >= d.max {
+                report.error(
+                    file,
+                    format!("{path}.min"),
+                    "INVALID_UI_RANGE",
+                    "progress requires finite min < max",
+                );
+            }
+            if !d.value.is_finite() {
+                report.error(
+                    file,
+                    format!("{path}.value"),
+                    "INVALID_UI_RANGE",
+                    "progress value must be finite",
+                );
+            }
+            (d.width, d.height, &[][..], d.name.as_deref())
+        }
+        WidgetDef::Badge(badge) => (badge.width, badge.height, &[][..], badge.name.as_deref()),
+        WidgetDef::GridLayout(grid) => {
+            if grid.columns == 0 {
+                report.error(
+                    file,
+                    format!("{path}.columns"),
+                    "INVALID_UI_RANGE",
+                    "grid columns must be at least 1",
+                );
+            }
+            nonnegative(file, &format!("{path}.gap"), grid.gap, report);
+            nonnegative(file, &format!("{path}.grow"), grid.grow, report);
+            for (i, value) in grid.padding.iter().enumerate() {
+                nonnegative(file, &format!("{path}.padding[{i}]"), *value, report);
+            }
+            (
+                grid.width,
+                grid.height,
+                grid.children.as_slice(),
+                grid.name.as_deref(),
+            )
+        }
+        WidgetDef::RadialDial(d) => {
+            if !d.min.is_finite() || !d.max.is_finite() || d.min >= d.max {
+                report.error(
+                    file,
+                    format!("{path}.min"),
+                    "INVALID_UI_RANGE",
+                    "dial requires finite min < max",
+                );
+            }
+            if !d.value.is_finite() {
+                report.error(
+                    file,
+                    format!("{path}.value"),
+                    "INVALID_UI_RANGE",
+                    "dial value must be finite",
+                );
+            }
+            if d.detents == 1 {
+                report.error(
+                    file,
+                    format!("{path}.detents"),
+                    "INVALID_UI_RANGE",
+                    "dial detents must be 0 (continuous) or at least 2",
+                );
+            }
+            (d.width, d.height, &[][..], d.name.as_deref())
+        }
     };
+    if let Some(name) = name {
+        if name.is_empty() {
+            report.error(
+                file,
+                format!("{path}.name"),
+                "EMPTY_WIDGET_NAME",
+                "widget name must not be empty",
+            );
+        } else if name.len() > crate::MAX_WIDGET_NAME_BYTES {
+            report.error(
+                file,
+                format!("{path}.name"),
+                "INVALID_WIDGET_NAME",
+                "widget name must be at most 32 bytes",
+            );
+        }
+        let existing = names.iter().position(|(existing, _)| existing == name);
+        match existing {
+            Some(index) => {
+                let first_path = &names[index].1;
+                if first_path != path {
+                    report.error(
+                        file,
+                        format!("{path}.name"),
+                        "DUPLICATE_WIDGET_NAME",
+                        format!("widget name `{name}` already used at {first_path}"),
+                    );
+                }
+            }
+            None => names.push((name.to_owned(), path.to_owned())),
+        }
+    }
     for (name, value) in [("width", width), ("height", height)] {
         if let Some(value) = value {
             positive(file, &format!("{path}.{name}"), value, report);
         }
     }
     for (i, child) in children.iter().enumerate() {
-        widget(file, &format!("{path}.children[{i}]"), child, report);
+        widget(file, &format!("{path}.children[{i}]"), child, report, names);
     }
 }
 
@@ -206,5 +331,65 @@ mod tests {
                 .iter()
                 .any(|error| error.path == "$.ui.root.max_offset")
         );
+    }
+
+    #[test]
+    fn rich_widget_validation_rejects_bad_ranges_detents_and_names() {
+        for (root, field) in [
+            (r#"{"type":"progress_bar","min":10,"max":1}"#, "min"),
+            (r#"{"type":"gauge","min":1,"max":1}"#, "min"),
+            (r#"{"type":"grid_layout","columns":0}"#, "columns"),
+            (
+                r#"{"type":"grid_layout","gap":-1,"padding":[0,0,-1,0]}"#,
+                "gap",
+            ),
+            (
+                r#"{"type":"grid_layout","gap":-1,"padding":[0,0,-1,0]}"#,
+                "padding[2]",
+            ),
+            (r#"{"type":"slider","detents":1}"#, "detents"),
+            (r#"{"type":"radial_dial","detents":1}"#, "detents"),
+            (r#"{"type":"radial_dial","min":2,"max":1}"#, "min"),
+            (
+                r#"{"type":"grid_layout","children":[{"type":"button","label":"A","name":"x"},{"type":"button","label":"B","name":"x"}]}"#,
+                "children[1].name",
+            ),
+        ] {
+            let json = format!(
+                r#"{{"version":1,"name":"ui","canvas":{{"width":200,"height":200}},"ui":{{"root":{root}}}}}"#
+            );
+            let report = validate_scene("ui.scene.json", &json).unwrap_err();
+            let path = format!("$.ui.root.{field}");
+            assert!(
+                report.errors.iter().any(|error| error.path == path),
+                "{root}: {report:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nonfinite_rich_widget_values_are_rejected() {
+        let mut scene: Scene = serde_json::from_str(
+            r#"{"version":1,"name":"ui","canvas":{"width":200,"height":200},"ui":{"root":{"type":"stack","children":[{"type":"progress_bar"},{"type":"radial_dial"}]}}}"#,
+        )
+        .unwrap();
+        let root = &mut scene.ui.as_mut().unwrap().root;
+        let WidgetDef::Stack(stack) = root else {
+            unreachable!()
+        };
+        if let WidgetDef::ProgressBar(def) = &mut stack.children[0] {
+            def.value = f32::NAN;
+        }
+        if let WidgetDef::RadialDial(def) = &mut stack.children[1] {
+            def.value = f32::NAN;
+        }
+        let mut report = ValidationReport::default();
+        super::super::validate_scene_semantics("ui", &scene, &mut report);
+        for path in ["$.ui.root.children[0].value", "$.ui.root.children[1].value"] {
+            assert!(
+                report.errors.iter().any(|error| error.path == path),
+                "{report:?}"
+            );
+        }
     }
 }

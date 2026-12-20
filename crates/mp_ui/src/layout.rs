@@ -6,7 +6,7 @@
 
 use mp_platform::SafeAreaInsets;
 use taffy::prelude::*;
-use taffy::{FlexDirection, NodeId, Style, TaffyTree};
+use taffy::{Display, FlexDirection, NodeId, Style, TaffyTree};
 
 use crate::tree::{Align, FlexAxis, Justify, UILayout, UINode, UIRect, UIStyle};
 
@@ -176,7 +176,7 @@ impl LayoutEngine {
         for child in &node.children {
             children.push(self.build(child, viewport, insets, false)?);
         }
-        let style = to_taffy_style(&node.style, viewport, insets, is_root);
+        let style = to_taffy_style(&node.style, node.hidden, viewport, insets, is_root);
         let id = match self.tree.new_with_children(style, &children) {
             Ok(id) => id,
             Err(error) => {
@@ -204,7 +204,7 @@ impl LayoutEngine {
             return;
         };
         *index += 1;
-        let style = to_taffy_style(&node.style, viewport, insets, is_root);
+        let style = to_taffy_style(&node.style, node.hidden, viewport, insets, is_root);
         if let Err(error) = self.tree.set_style(id, style) {
             log::error!("UI layout style update failed: {error}");
         }
@@ -236,6 +236,7 @@ impl LayoutEngine {
 
 fn to_taffy_style(
     style: &UIStyle,
+    hidden: bool,
     viewport: [f32; 2],
     insets: SafeAreaInsets,
     is_root: bool,
@@ -265,6 +266,7 @@ fn to_taffy_style(
     };
 
     Style {
+        display: if hidden { Display::None } else { Display::Flex },
         size: Size {
             width: dimension(width),
             height: dimension(height),
@@ -318,6 +320,7 @@ fn style_hash(root: &UINode) -> u64 {
     }
     fn walk(node: &UINode, hash: &mut u64) {
         let style = &node.style;
+        mix(hash, u64::from(node.hidden));
         mix(hash, u64::from(style.width.is_some()));
         if let Some(w) = style.width {
             float(hash, w);
@@ -414,4 +417,29 @@ fn collect_bailout_skips_caching_and_clears_output() {
     assert!(e.cached.is_none());
     assert!(e.rects.is_empty());
     assert!(out.rects.is_empty());
+}
+#[test]
+fn hidden_node_reflows_siblings_and_restores() {
+    let mut engine = LayoutEngine::new();
+    let mut root = UINode {
+        children: vec![UINode::leaf(10., 10.), UINode::leaf(10., 10.)],
+        ..Default::default()
+    };
+    let before = engine.compute(&root, [100.; 2], Default::default());
+    assert_eq!(before.get(1).unwrap().y, 0.0);
+    assert_eq!(before.get(2).unwrap().y, 10.0);
+    root.children[0].hidden = true;
+    let hidden = engine.compute(&root, [100.; 2], Default::default());
+    assert_eq!(hidden.get(2).unwrap().y, 0.0);
+    assert!(hidden.get(2).unwrap().y < before.get(2).unwrap().y);
+    root.children[0].hidden = false;
+    let restored = engine.compute(&root, [100.; 2], Default::default());
+    assert_eq!(restored, before);
+}
+#[test]
+fn style_hash_distinguishes_hidden_toggle() {
+    let visible = UINode::default();
+    let mut hidden = visible.clone();
+    hidden.hidden = true;
+    assert_ne!(style_hash(&visible), style_hash(&hidden));
 }

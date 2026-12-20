@@ -95,19 +95,19 @@ for component differences. Bounded JSON retains tick/hash/count scalars and
 sets `truncated` only when entries were omitted. Hash-only divergence includes
 a note. `mp trace` marks missing entities with `absent: true` and trims its oldest
 samples first to preserve the tail. Snap UI diagnostics report non-zero
-`dropped_gesture_count`. Pack v22 documents these host, screenshot and replay contracts.
+`dropped_gesture_count`. Pack v23 documents these host, UI, prefab, genre, screenshot and replay contracts.
 
-Pack v22 identity is `2529117f38b85996`. Its identity hashes seven path/body
+Pack v23 identity is `eb3d63b45c4a98d9`. Its identity hashes seven path/body
 entries in fixed order: the skill routing file, then references `rust-api.md`,
 `scene-and-ui.md`, `audio-and-fx.md`, `play-services.md`, `android-release.md`,
 and the generated root instructions. Bodies normalize CRLF/CR to LF and zero
 the embedded digest header; generated project name and snapshot schema URL
-substitutions are canonicalized for comparison. Legacy v21 recognition requires
-both version `21` and digest `64ebdba04971f259`; its version header alone is
+substitutions are canonicalized for comparison. Legacy v22 recognition requires
+both version `22` and digest `2529117f38b85996`; its version header alone is
 insufficient. Use `mp doctor --api-diff --json` to inspect compatibility.
 
-Raw `mp schema digest` is locked at 1,712 bytes (ceiling 2,048 bytes), SHA-256
-`e43863bbe575ae330c1a1f2b41160b0354af31f35f67d6ac13ee554d154ed2c1`.
+Raw `mp schema digest` is locked at 1,835 bytes (ceiling 2,048 bytes), SHA-256
+`013fcf7fe7c885456b800bb9c8bf0e1893a46bb2455a6809f405926f2ed538ae`.
 
 Rust scaffolds use relative engine dependency paths; `--engine-path` selects
 the checkout and `PlayerHost::new_with_plugin` loads the plugin.

@@ -912,6 +912,16 @@ impl PreviewApp {
                 event_loop.exit();
             }
         }
+        while state.app.take_clipboard_request() {
+            state
+                .app
+                .apply_clipboard_reply(mp_runtime::host_requests::ClipboardReply {
+                    ok: false,
+                    text: None,
+                    error: Some("clipboard_unavailable".into()),
+                });
+        }
+        while state.app.take_ime_request().is_some() {}
         if let Some(req) = state.app.take_screenshot_request() {
             let PreviewState {
                 renderer,

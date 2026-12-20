@@ -87,6 +87,16 @@ pub fn deliver_service_event(app: &mut GameApp, event: &mp_platform::PlatformEve
         mp_platform::PlatformEvent::OpResult(payload) => {
             app.push_gpgs_op_reply(mp_platform::decode_gpgs_op_reply(payload));
         }
+        mp_platform::PlatformEvent::ClipboardResult(payload) => {
+            app.apply_clipboard_reply(mp_runtime::host_requests::ClipboardReply::from_wire_json(
+                payload,
+            ));
+        }
+        mp_platform::PlatformEvent::ImeEvent(payload) => {
+            if let Some(ev) = mp_runtime::host_requests::ImeEvent::from_wire_json(payload) {
+                app.push_ime_event(ev);
+            }
+        }
         _ => {}
     }
 }
@@ -100,6 +110,25 @@ pub fn drain_platform(app: &mut GameApp, shim: &EngineShim<impl PlatformServices
                 intensity,
             } => {
                 shim.haptics().play_primitive(primitive, intensity);
+            }
+        }
+    }
+    while app.take_clipboard_request() {
+        shim.dispatch(mp_platform::UiCommand::ReadClipboard);
+    }
+    while let Some(req) = app.take_ime_request() {
+        match req {
+            mp_runtime::host_requests::ImeRequest::Show {
+                initial,
+                hint,
+                max_len,
+            } => shim.dispatch(mp_platform::UiCommand::ShowIme {
+                initial,
+                hint,
+                max_len,
+            }),
+            mp_runtime::host_requests::ImeRequest::Hide => {
+                shim.dispatch(mp_platform::UiCommand::HideIme);
             }
         }
     }

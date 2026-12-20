@@ -23,8 +23,11 @@ pub(crate) fn present_player(
     host.app.set_safe_area(host.insets.canvas_area(canvas));
     let insets = host.app.safe_area();
     if let Some(ui) = &mut host.ui {
+        ui.apply_mutations(host.app.ui_mutations());
         ui.update(canvas_f, insets);
+        ui.update_world_pins(&host.app);
     }
+    host.app.ui_mutations_mut().clear();
     let camera: CameraView = host.app.camera_view();
     let viewport: Option<ViewportRect> = target.map(|(width, height)| {
         fit_viewport(width, height, canvas.0 as f32 / canvas.1.max(1) as f32)

@@ -12,6 +12,8 @@ pub mod collision;
 pub mod effects;
 mod hierarchy;
 pub use hierarchy::{MAX_PARENT_DEPTH, Parent, assign_ids, validate_hierarchy};
+pub mod prefabs;
+pub use prefabs::{InstanceTable, PrefabDef, expand_prefab_instances, validate_prefabs};
 pub mod validate;
 pub mod widgets;
 
@@ -22,7 +24,8 @@ pub use effects::{
 };
 pub use validate::{MAX_ERRORS, ValidationError, ValidationReport, validate_scene};
 pub use widgets::{
-    ButtonDef, ModalDef, ScrollDef, SliderDef, StackDef, StackDirection, TextDef, ToggleDef, UiDoc,
+    BadgeDef, ButtonDef, GridLayoutDef, MAX_WIDGET_NAME_BYTES, ModalDef, ProgressBarDef,
+    RadialDialDef, ScrollDef, SliderDef, StackDef, StackDirection, TextDef, ToggleDef, UiDoc,
     UiThemeDef, WidgetDef,
 };
 
@@ -86,6 +89,12 @@ pub struct Scene {
     /// serialised scenes when empty (Invariant #6).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flipbooks: Vec<FlipbookDef>,
+    /// Reusable entity templates referenced by [`Scene::instances`].
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub prefabs: std::collections::BTreeMap<String, PrefabDef>,
+    /// Compact tabular prefab instances expanded deterministically on load.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instances: Vec<InstanceTable>,
 }
 
 impl Scene {
@@ -123,6 +132,12 @@ pub struct EntityDef {
     pub components: Components,
 }
 
+/// Draws this entity in logical canvas space, bypassing the camera and shake.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ScreenSpace {}
+
 /// The registered component set for scene v1.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
@@ -146,6 +161,12 @@ pub struct Components {
     pub nine_slice: Option<NineSlice>,
     #[serde(rename = "TextMsdf", default, skip_serializing_if = "Option::is_none")]
     pub text_msdf: Option<TextMsdf>,
+    #[serde(
+        rename = "ScreenSpace",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub screen_space: Option<ScreenSpace>,
     #[serde(
         rename = "Collider2d",
         default,
@@ -246,6 +267,10 @@ pub struct ShapeSdf {
     /// Shadow strength `0..=1` (alpha multiplier). `0` disables the shadow.
     #[serde(default, skip_serializing_if = "is_f32_zero")]
     pub shadow_strength: f32,
+    /// Optional axis-aligned clip rectangle `[x, y, width, height]` in logical
+    /// canvas pixels; clips this shape's fragments to the rectangle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_rect: Option<[f32; 4]>,
 }
 
 /// A textured sprite drawn from a baked atlas.
@@ -360,6 +385,46 @@ mod tests {
         assert_eq!(shape.shape, ShapeKind::RoundedRect);
         let encoded = serde_json::to_string(&scene).unwrap();
         assert!(encoded.contains("\"ShapeSdf\""));
+    }
+
+    #[test]
+    fn screen_space_and_clip_rect_round_trip() {
+        let json = r#"{
+            "version": 1,
+            "name": "demo",
+            "canvas": { "width": 200, "height": 200 },
+            "root_entities": [
+                {
+                    "id": 1,
+                    "components": {
+                        "ScreenSpace": {},
+                        "ShapeSdf": {
+                            "shape": "rounded_rect",
+                            "size": [100.0, 50.0],
+                            "clip_rect": [10.0, 20.0, 100.0, 50.0]
+                        }
+                    }
+                }
+            ]
+        }"#;
+        let scene: Scene = serde_json::from_str(json).expect("scene parses");
+        let components = &scene.root_entities[0].components;
+        assert!(components.screen_space.is_some());
+        let shape = components.shape_sdf.as_ref().expect("shape present");
+        assert_eq!(shape.clip_rect, Some([10.0, 20.0, 100.0, 50.0]));
+
+        let default_components = serde_json::to_string(&Components::default()).unwrap();
+        assert!(!default_components.contains("ScreenSpace"));
+        let encoded = serde_json::to_string(&scene).unwrap();
+        assert!(encoded.contains("ScreenSpace"));
+        assert!(encoded.contains("clip_rect"));
+        let bare: Scene = serde_json::from_str(
+            r#"{"version":1,"name":"demo","canvas":{"width":10,"height":10},"root_entities":[{"components":{"ShapeSdf":{"shape":"circle","size":[10.0,10.0]}}}]}"#,
+        )
+        .unwrap();
+        let bare_encoded = serde_json::to_string(&bare).unwrap();
+        assert!(!bare_encoded.contains("ScreenSpace"));
+        assert!(!bare_encoded.contains("clip_rect"));
     }
 
     #[test]

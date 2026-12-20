@@ -6,6 +6,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M12.8)
+
+- Batch 1 (`C1–C5`): name-addressed UI mutations (`ui_set_{label,toggle,slider,
+  scroll_offset,modal_open,visible,disabled}`), `ScreenSpace` opt-out and
+  `ShapeSdf.clip_rect`, rich widgets (`progress_bar`, `gauge`, `badge`,
+  `radial_dial`, `grid`) with `WidgetEvent::DetentTick` haptics, world-anchored
+  UI pins and callouts, and fixed-capacity `StrokeBuffer` sweep events.
+- Add containment-checked `GameApp::load_data_bytes` / `load_data_bytes_capped`
+  (4 MiB ceiling `MAX_DATA_BYTES` / `MAX_DATA_ASSET_BYTES`) backed by
+  `AssetSource::read_bytes_limited` and `FsAssetSource` metadata/stream caps.
+- Add opt-in foreground-only clipboard read and single-line soft-keyboard IME
+  bridge across wire IDs `0x004A–0x004E` (61 assigned IDs total), bounded
+  zero-alloc idle queues in `mp_runtime`, `mp_android` router/dispatch,
+  `mp_player_host` forwarding, desktop parity drain, and `InputBridgeHelper.java`
+  (zero new Android permissions, Android 10+ window-focus gate, zero clipboard
+  logging) with compiled Java 21 harness coverage.
+- Add compact tabular prefab instancing (`PrefabDef`, `InstanceTable`,
+  `validate_prefabs`, `expand_prefab_instances`) with deterministic expansion
+  and strict arity, field, type, duplicate-row, and duplicate-ID validation.
+- Add standalone `mp new --genre arcade|puzzle|grid|card` starter skeletons
+  (with `grid` using compact tabular prefabs).
+- Bump to Skill Pack v23 (`eb3d63b45c4a98d9`, appending `(22, "2529117f38b85996")`
+  to legacy pack history): `references/*` = `17,596 B` CRLF (`2,884 B` headroom
+  under `20,480 B`), total pack = `19,527 B` CRLF (`3,001 B` headroom under
+  `22,528 B`).
+
+### Fixed (M12.8)
+
+- Report dynamically mutated UI state accurately in `mp snap --json` and
+  `mp snap --shots --json`: `prepare_ui` applies `app.ui_mutations()` before
+  layout, `diagnose_ui` skips hidden widgets and closed-modal subtrees, and
+  `UiWidgetDiag` exposes optional `name`, `disabled`, and `open` fields.
+
+### Verification (M12.8)
+
+- Container Linux gates (`-j 1`, `--test-threads=1`, `MP_REQUIRE_JAVA=1`):
+  - `cargo fmt --all -- --check`: PASS.
+  - `1.96.0`: Clippy `--workspace --all-targets --locked -- -D warnings` PASS
+    (0 warnings); debug `1,109` passed, `0` failed; release `1,108` passed,
+    `0` failed.
+  - `+1.100.1`: Clippy `--workspace --all-targets --locked -- -D warnings` PASS
+    (0 warnings); debug `1,109` passed, `0` failed; release `1,108` passed,
+    `0` failed.
+  - Release zero-alloc suites: `9/9` suites (`13` tests), `0` heap bytes.
+  - Locked simulation hashes intact: `ed1947465865795a`, `f55156021c8928ca`,
+    `04f1d8d81584f121`.
+  - Raw `mp schema digest`: `1,835 B` (`213 B` headroom under `2,048 B`),
+    SHA-256 `013fcf7fe7c885456b800bb9c8bf0e1893a46bb2455a6809f405926f2ed538ae`.
+  - Live E2E: `mp new --genre` + `mp validate` PASS for all 4 genres;
+    `mp snap --shots` on `grid` produced `phone.png` (`1080x1920`, `20K`) and
+    `feat.png` (`1024x500`, `7.5K`, `hide_ui: true`), `state_hash`
+    `b9483765f65a38f6`.
+- Host Android gates (JDK 21, NDK `28.2.13676358`):
+  - `arm64-v8a` Clippy (`-D warnings`) PASS; host JDK 21 harness PASS
+    (`android_adapters` 35/35, `android_hardening` 10/10,
+    `android_payload_limits` 5/5, `android_snapshot_policy` 3/3).
+  - `examples/m2_arcade` `arm64-v8a` release APK: `4,639,482 B`
+    (`< 5,000,000 B`, `360,518 B` headroom), `4/4 LOAD` at `0x4000`,
+    `zipalign 16KB PASS`, `:app:verifyReleaseApk`/`:app:verifyApk` PASS,
+    `apksigner OK`, `verify-feature-gating.ps1 -Expect none` PASS.
+  - `examples/m4_hybrid_3d` `arm64-v8a` release APK: `4,046,434 B`,
+    `4/4 LOAD` at `0x4000`, `zipalign 16KB PASS`,
+    `:app:verifyReleaseApk`/`:app:verifyApk` PASS, `apksigner OK`,
+    `verify-feature-gating.ps1 -Expect none` PASS.
+  - Emulator smoke (`mp_api35_x86_64`, `-gpu off`, `x86_64` release APKs;
+    physical phone not attached): `com.mindpalace.m2` (PID `2025`, `16,027 B`
+    PNG screencap, `0` critical logcat errors) and `com.mindpalace.m4` (PID
+    `3448`, `8,444 B` PNG screencap, `0` critical logcat errors) both stayed
+    alive through tap/swipe input.
+
 ### Fixed (M12.6)
 
 - Clamp and separate camera projection from screen shake: add

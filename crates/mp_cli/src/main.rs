@@ -30,6 +30,7 @@ mod diagnostic_json;
 mod diff;
 mod elf_align;
 mod engine_path;
+mod genre_templates;
 mod icons;
 mod manifest;
 mod map_command;
@@ -103,6 +104,9 @@ enum Command {
         /// scene) or `rust` (standalone Cargo project).
         #[arg(long)]
         template: Option<String>,
+        /// Standalone genre starter skeleton: `arcade`, `puzzle`, `grid` or `card`.
+        #[arg(long, value_name = "GENRE")]
+        genre: Option<String>,
         /// Emit machine-readable JSON on stdout.
         #[arg(long)]
         json: bool,
@@ -731,12 +735,14 @@ fn main() -> ExitCode {
             path,
             name,
             template,
+            genre,
             json,
             verbose,
         } => cmd_new(
             &path,
             name,
             template.as_deref(),
+            genre.as_deref(),
             cli.engine_path.as_deref(),
             json,
             verbose,
@@ -1037,6 +1043,7 @@ fn cmd_new(
     path: &Path,
     name: Option<String>,
     template: Option<&str>,
+    genre: Option<&str>,
     engine_flag: Option<&Path>,
     json_output: bool,
     verbose: bool,
@@ -1048,7 +1055,8 @@ fn cmd_new(
             .unwrap_or("game")
             .to_owned()
     });
-    let report = new_project::scaffold_with_template(path, &project_name, template, engine_flag)?;
+    let report =
+        new_project::scaffold_with_options(path, &project_name, template, genre, engine_flag)?;
     if json_output {
         print_json_with(&report.to_json(path), verbose);
     } else {

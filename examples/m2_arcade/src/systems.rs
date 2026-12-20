@@ -236,6 +236,7 @@ pub fn initialize(app: &mut GameApp) {
                     shadow_feather: 0.0,
                     shadow_offset: [0.0, 0.0],
                     shadow_strength: 0.0,
+                    clip_rect: None,
                 },
                 Pulse {
                     remaining_ticks: 0,

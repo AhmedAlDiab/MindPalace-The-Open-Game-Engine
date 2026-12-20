@@ -152,6 +152,7 @@ pub fn fallback_scene() -> Scene {
                     shadow_feather: 0.0,
                     shadow_offset: [0.0, 0.0],
                     shadow_strength: 0.0,
+                    clip_rect: None,
                 }),
                 ..Components::default()
             },
@@ -161,6 +162,8 @@ pub fn fallback_scene() -> Scene {
         transitions: Vec::new(),
         particle_emitters: Vec::new(),
         flipbooks: Vec::new(),
+        prefabs: Default::default(),
+        instances: Vec::new(),
     }
 }
 

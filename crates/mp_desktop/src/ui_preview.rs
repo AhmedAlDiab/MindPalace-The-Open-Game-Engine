@@ -91,6 +91,7 @@ impl UiPreview {
                     tree.update(self.canvas_f, self.insets);
                     self.layout_valid = true;
                 }
+                tree.update_world_pins(app);
                 tree.apply_touch(event, app.ui_events_mut())
             }
             None => false,
@@ -143,6 +144,7 @@ impl UiPreview {
             return;
         };
         tree.update(canvas_f, insets);
+        tree.update_world_pins(app);
         emit_ui_pass(
             tree,
             &self.theme,

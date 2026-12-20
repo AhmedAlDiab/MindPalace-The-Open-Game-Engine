@@ -1,4 +1,4 @@
-//! One 160-byte instance per quad, GLES3-safe.
+//! One 176-byte instance per quad, GLES3-safe.
 //!
 //! The batch is uploaded as a **vertex instance buffer** and expanded with
 //! `@builtin(vertex_index)` (six vertices per quad). No storage buffers are
@@ -68,15 +68,33 @@ pub struct QuadInstance {
     pub params: [f32; 4],
     /// 144..160 — `[mode, atlas_id, blend, 0]`.
     pub flags: [u32; 4],
+    /// 160..176 — clip rectangle `[x, y, width, height]` in logical canvas
+    /// pixels when `flags[3]` bit 1 is set; zeroed when unused.
+    pub clip_rect: [f32; 4],
 }
 
-const _: () = assert!(core::mem::size_of::<QuadInstance>() == 160);
+const _: () = assert!(core::mem::size_of::<QuadInstance>() == 176);
 const _: () = assert!(core::mem::align_of::<QuadInstance>() == 16);
 
 impl QuadInstance {
     /// Keep this instance in logical screen space, independent of the camera.
     pub fn set_screen_space(&mut self, enabled: bool) {
         self.flags[3] = (self.flags[3] & !1) | u32::from(enabled);
+    }
+
+    /// Set or clear the clip rectangle `[x, y, width, height]` in canvas pixels.
+    /// Uses `flags[3]` bit 1; preserves the screen-space bit.
+    pub fn set_clip_rect(&mut self, rect: Option<[f32; 4]>) {
+        match rect {
+            Some(rect) => {
+                self.clip_rect = rect;
+                self.flags[3] |= 2;
+            }
+            None => {
+                self.clip_rect = [0.0; 4];
+                self.flags[3] &= !2;
+            }
+        }
     }
     /// Build a centred SDF shape. `half_extent` is in canvas pixels; colours
     /// are straight-alpha linear RGBA.
@@ -123,6 +141,7 @@ impl QuadInstance {
             border_color: border,
             params: [border_width.max(0.0), 1.0, z_layer, 0.0],
             flags: [QUAD_MODE_SDF, 0, 0, 0],
+            clip_rect: [0.0; 4],
         }
     }
 
@@ -151,6 +170,7 @@ impl QuadInstance {
             border_color: [0.0; 4],
             params: [0.0, 0.0, z_layer, 0.0],
             flags: [QUAD_MODE_SPRITE, atlas_id, 0, 0],
+            clip_rect: [0.0; 4],
         }
     }
 
@@ -187,6 +207,7 @@ impl QuadInstance {
                 border_pixels[3].max(0.0),
             ],
             flags: [QUAD_MODE_NINE_SLICE, atlas_id, 0, 0],
+            clip_rect: [0.0; 4],
         }
     }
 
@@ -210,6 +231,7 @@ impl QuadInstance {
             border_color: [0.0; 4],
             params: [px_range, 0.0, z_layer, 0.0],
             flags: [QUAD_MODE_MSDF, atlas_id, 0, 0],
+            clip_rect: [0.0; 4],
         }
     }
 
@@ -295,6 +317,11 @@ impl QuadInstance {
                 shader_location: 9,
                 format: wgpu::VertexFormat::Uint32x4,
             },
+            wgpu::VertexAttribute {
+                offset: 160,
+                shader_location: 10,
+                format: wgpu::VertexFormat::Float32x4,
+            },
         ],
     };
 }
@@ -331,16 +358,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn instance_is_160_bytes_and_16_aligned() {
-        assert_eq!(core::mem::size_of::<QuadInstance>(), 160);
+    fn instance_is_176_bytes_and_16_aligned() {
+        assert_eq!(core::mem::size_of::<QuadInstance>(), 176);
         assert_eq!(core::mem::align_of::<QuadInstance>(), 16);
     }
 
     #[test]
     fn vertex_layout_covers_every_byte() {
         let attributes = QuadInstance::LAYOUT.attributes;
-        assert_eq!(attributes.len(), 10);
-        let mut seen = [false; 160];
+        assert_eq!(attributes.len(), 11);
+        let mut seen = [false; 176];
         for attribute in attributes {
             let size = match attribute.format {
                 wgpu::VertexFormat::Float32x4 | wgpu::VertexFormat::Uint32x4 => 16,
@@ -353,6 +380,20 @@ mod tests {
             }
         }
         assert!(seen.iter().all(|byte| *byte));
+    }
+
+    #[test]
+    fn clip_rect_sets_flag_and_preserves_screen_space() {
+        let mut quad = QuadInstance::circle([0.0, 0.0], 10.0, [1.0; 4]);
+        quad.set_screen_space(true);
+        quad.set_clip_rect(Some([10.0, 20.0, 30.0, 40.0]));
+        assert_ne!(quad.flags[3] & 1, 0);
+        assert_ne!(quad.flags[3] & 2, 0);
+        assert_eq!(quad.clip_rect, [10.0, 20.0, 30.0, 40.0]);
+        quad.set_clip_rect(None);
+        assert_eq!(quad.flags[3] & 2, 0);
+        assert_ne!(quad.flags[3] & 1, 0);
+        assert_eq!(quad.clip_rect, [0.0; 4]);
     }
 
     #[test]

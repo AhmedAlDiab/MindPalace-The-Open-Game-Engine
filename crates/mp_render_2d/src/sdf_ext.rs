@@ -1,8 +1,8 @@
 //! M7 SDF extensions: rings, circular arcs and soft drop shadows, plus the M9
 //! capsule/line primitive in `capsule.rs`.
 //!
-//! These constructors reuse the free slots of the 160-byte [`QuadInstance`]
-//! (see the slot map in `shader.rs`): the struct never grows. `flags[2]`
+//! These constructors reuse the free slots of the 176-byte [`QuadInstance`]
+//! (see the slot map in `shader.rs`): the constructors add no fields of their own. `flags[2]`
 //! selects box/ring/arc/capsule; shadow strength rides in `params.w` (`0.0` in
 //! every legacy ctor, so shadow is opt-in with zero visual diff); shadow
 //! padding rides in `params.y` and the model matrix is padded by the same
@@ -55,6 +55,7 @@ pub(crate) fn sdf_ext(
             strength.clamp(0.0, 1.0),
         ],
         flags: [QUAD_MODE_SDF, 0, shape, 0],
+        clip_rect: [0.0; 4],
     }
 }
 

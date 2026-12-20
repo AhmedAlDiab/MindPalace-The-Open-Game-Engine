@@ -10,9 +10,11 @@
 //!   HUD layout allocates nothing per frame.
 //! * [`compute_layout`] is the one-shot helper for tests and tools.
 
+pub mod anchor;
 pub mod layout;
 pub mod tree;
 
+pub use anchor::{PinAnchor, anchored_rect, clamp_rect_inside};
 pub use layout::{LayoutEngine, compute_layout};
 pub use tree::{Align, FlexAxis, Justify, UILayout, UINode, UIRect, UIStyle};
 

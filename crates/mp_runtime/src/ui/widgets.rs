@@ -5,6 +5,8 @@
 
 use mp_ui::UIRect;
 
+pub use mp_schema::MAX_WIDGET_NAME_BYTES;
+
 /// Maximum widgets per tree.
 pub const MAX_WIDGETS: usize = 64;
 /// Maximum events buffered per frame.
@@ -50,6 +52,42 @@ impl LabelBuf {
     }
 }
 
+/// Fixed-capacity widget name for a stable UI handle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NameBuf {
+    buf: [u8; MAX_WIDGET_NAME_BYTES],
+    len: u8,
+}
+
+impl Default for NameBuf {
+    fn default() -> Self {
+        Self {
+            buf: [0; MAX_WIDGET_NAME_BYTES],
+            len: 0,
+        }
+    }
+}
+
+impl NameBuf {
+    /// Store `text`, truncating at a UTF-8 char boundary.
+    pub fn set(&mut self, text: &str) {
+        let mut end = text.len().min(MAX_WIDGET_NAME_BYTES);
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        self.buf[..end].copy_from_slice(&text.as_bytes()[..end]);
+        self.len = end as u8;
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.buf[..self.len as usize]).unwrap_or("")
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
 /// One remembered `Text` node (render-only; not hittable).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextSlot {
@@ -66,6 +104,10 @@ pub enum WidgetKind {
     ScrollContainer,
     Image,
     Modal,
+    ProgressBar,
+    Gauge,
+    Badge,
+    RadialDial,
 }
 
 /// Resolved sprite state for an [`WidgetKind::Image`] widget.
@@ -118,6 +160,7 @@ pub struct SliderState {
     pub value: f32,
     pub min: f32,
     pub max: f32,
+    pub detents: u16,
 }
 
 impl Default for SliderState {
@@ -126,6 +169,7 @@ impl Default for SliderState {
             value: 0.0,
             min: 0.0,
             max: 1.0,
+            detents: 0,
         }
     }
 }
@@ -136,6 +180,70 @@ impl SliderState {
         let width = rect.width.max(1.0);
         let t = ((x - rect.x) / width).clamp(0.0, 1.0);
         self.min + (self.max - self.min) * t
+    }
+
+    /// Clamp `value` to the range and snap to the nearest detent when stepped.
+    pub fn snap(&self, value: f32) -> f32 {
+        let (low, high) = (self.min.min(self.max), self.min.max(self.max));
+        let clamped = if low <= high {
+            if value < low {
+                low
+            } else if value > high {
+                high
+            } else {
+                value
+            }
+        } else {
+            value
+        };
+        if self.detents <= 1
+            || !value.is_finite()
+            || !self.min.is_finite()
+            || !self.max.is_finite()
+            || self.max <= self.min
+        {
+            return clamped;
+        }
+        let span = self.max - self.min;
+        let t = ((clamped - self.min) / span).clamp(0.0, 1.0);
+        let last = f32::from(self.detents - 1);
+        self.min + span * (t * last).round() / last
+    }
+
+    /// Index of the nearest detent, or `None` for continuous ranges.
+    pub fn detent_index(&self, value: f32) -> Option<i32> {
+        if self.detents <= 1
+            || !value.is_finite()
+            || !self.min.is_finite()
+            || !self.max.is_finite()
+            || self.max <= self.min
+        {
+            return None;
+        }
+        let low = self.min.min(self.max);
+        let high = self.max.max(self.min);
+        let clamped = if low <= high {
+            value.clamp(low, high)
+        } else {
+            value
+        };
+        let t = ((clamped - self.min) / (self.max - self.min)).clamp(0.0, 1.0);
+        let last = f32::from(self.detents - 1);
+        Some((t * last).round() as i32)
+    }
+
+    /// Map a pointer position to a value by angle around `rect.center()`
+    /// (0 at 12 o'clock, increasing clockwise), or `None` at the exact centre.
+    pub fn value_at_angle(&self, rect: UIRect, point: [f32; 2]) -> Option<f32> {
+        let center = rect.center();
+        let dx = point[0] - center[0];
+        let dy = point[1] - center[1];
+        if dx * dx + dy * dy <= f32::EPSILON {
+            return None;
+        }
+        let turns = dx.atan2(-dy) / std::f32::consts::TAU;
+        let t = turns.rem_euclid(1.0);
+        Some(self.min + (self.max - self.min) * t)
     }
 }
 
@@ -164,6 +272,12 @@ pub struct WidgetSlot {
     pub label: LabelBuf,
     /// Resolved sprite for an `Image` widget.
     pub image: ImageState,
+    /// Optional stable widget name.
+    pub name: NameBuf,
+    /// Runtime subtree disable flag.
+    pub disabled: bool,
+    /// Whether a value widget draws its compact numeric value.
+    pub show_value: bool,
 }
 
 impl WidgetSlot {
@@ -178,6 +292,9 @@ impl WidgetSlot {
             scroll: ScrollState::default(),
             label: LabelBuf::default(),
             image: ImageState::default(),
+            name: NameBuf::default(),
+            disabled: false,
+            show_value: false,
         }
     }
 }
@@ -188,6 +305,7 @@ pub enum WidgetEvent {
     Click { widget: u16 },
     ToggleChanged { widget: u16, on: bool },
     SliderChanged { widget: u16, value: f32 },
+    DetentTick { widget: u16 },
     ScrollChanged { widget: u16, offset: f32 },
     ModalDismissed { widget: u16 },
 }

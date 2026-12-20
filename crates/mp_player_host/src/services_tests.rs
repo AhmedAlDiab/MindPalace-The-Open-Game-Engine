@@ -137,4 +137,20 @@ fn billing_and_games_events_route_to_runtime_queues() {
     let op = app.take_gpgs_op_reply().expect("op reply");
     assert!(op.ok);
     assert_eq!(op.data, Some(vec![0xde, 0xad, 0xbe, 0xef]));
+
+    deliver_service_event(
+        &mut app,
+        &PlatformEvent::ClipboardResult(br#"{"ok":true,"text":"copied"}"#.to_vec()),
+    );
+    let clip = app.clipboard_replies().next().expect("clipboard reply");
+    assert!(clip.ok);
+    assert_eq!(clip.text.as_deref(), Some("copied"));
+
+    deliver_service_event(
+        &mut app,
+        &PlatformEvent::ImeEvent(br#"{"kind":"submit","text":"Player1"}"#.to_vec()),
+    );
+    let ime = app.ime_events().next().expect("ime event");
+    assert_eq!(ime.kind, mp_runtime::host_requests::ImeEventKind::Submit);
+    assert_eq!(ime.text, "Player1");
 }

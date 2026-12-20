@@ -133,10 +133,23 @@ pub(crate) fn run_shots(
             app.camera_view(),
             viewport,
         );
+        let mut ui_diag = None;
         if !shot.hide_ui
             && let Some((mut tree, theme, font)) = mp_runtime::ui::styled_ui_for(&app)
         {
             mp_runtime::ui::prepare_ui(&mut tree, &app, (canvas_w, canvas_h));
+            let mut diagnostics = mp_runtime::ui::ui_diagnostics_for(
+                &tree,
+                &theme,
+                font,
+                [canvas_w as f32, canvas_h as f32],
+            );
+            diagnostics.dropped_gesture_count = app.dropped_gesture_count();
+            diagnostics.dropped_colliders = app.dropped_colliders();
+            diagnostics.dropped_tweens = app.dropped_tweens();
+            diagnostics.dropped_timelines = app.dropped_timelines();
+            diagnostics.dropped_anim_events = app.dropped_anim_events();
+            ui_diag = Some(diagnostics);
             mp_runtime::ui::render_headless_ui(
                 r,
                 &tree,
@@ -160,7 +173,14 @@ pub(crate) fn run_shots(
         if blank {
             any_blank = true;
         }
-        entries.push(entry_json(shot, &snapshot.state_hash, stats, blank));
+        entries.push(entry_json(
+            shot,
+            &snapshot.state_hash,
+            stats,
+            blank,
+            ui_diag.as_ref(),
+            verbose,
+        ));
     }
 
     let ok = !any_blank;
@@ -207,8 +227,10 @@ fn entry_json(
     state_hash: &str,
     stats: mp_tools::PixelStats,
     blank: bool,
+    ui_diag: Option<&mp_runtime::ui::UiDiagnostics>,
+    verbose: bool,
 ) -> serde_json::Value {
-    json!({
+    let mut value = json!({
         "name": shot.name,
         "scene": shot.scene.display().to_string(),
         "out": shot.out_path.display().to_string(),
@@ -220,5 +242,13 @@ fn entry_json(
         "distinct_colours": stats.distinct_colours,
         "blank": blank,
         "state_hash": state_hash,
-    })
+    });
+    if let Some(diag) = ui_diag {
+        value["ui"] = if verbose {
+            serde_json::to_value(diag).expect("ui diagnostics serialise")
+        } else {
+            serde_json::to_value(diag.summary()).expect("ui summary serialises")
+        };
+    }
+    value
 }

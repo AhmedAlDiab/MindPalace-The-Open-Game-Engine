@@ -6,11 +6,17 @@
 //! tree is warm (proven by `tests/zero_allocation_ui.rs`).
 
 mod build;
+pub mod card_layout;
 pub mod diagnostics;
+pub mod format;
 pub mod headless_ui;
 pub mod hit;
 pub mod image;
+pub mod mutations;
 pub mod overlays;
+mod pin_subtree;
+mod pin_table;
+pub mod pins;
 pub mod render;
 pub mod render_overlays;
 pub mod set;
@@ -18,20 +24,26 @@ pub mod theme;
 pub mod tree;
 pub mod widgets;
 
+pub use card_layout::{CardTransform, card_fan_transforms, card_rack_transforms};
 pub use diagnostics::{
     MAX_PROBLEMS, MAX_SUMMARY_WARNINGS, UiDiagnostics, UiSummary, UiWidgetDiag, diagnose_ui,
 };
+pub use format::{format_compact, format_compact_into};
 pub use headless_ui::{prepare_ui, render_headless_ui, styled_ui_for, ui_diagnostics_for};
 pub use hit::{HitMap, HitTarget, MAX_HIT_TARGETS};
 pub use image::ui_tree_for;
+pub use mp_ui::{PinAnchor, anchored_rect, clamp_rect_inside};
+pub use mutations::{UiMutation, UiMutations, UiValue};
 pub use overlays::{
     MAX_MODAL_DEPTH, MAX_TOASTS, ModalEntry, ModalStack, Spotlight, Toast, ToastQueue,
 };
+pub use pin_table::{MAX_PINS, Pin, PinTable, PinTarget};
 pub use render::{FontRef, UiPass, emit_middle, emit_top, emit_ui_pass, middle_passes};
 pub use set::{WidgetSet, WidgetSlot};
 pub use theme::UiTheme;
 pub use tree::UiTree;
 pub use widgets::{
-    ButtonState, ImageState, LabelBuf, MAX_LABEL_BYTES, MAX_TEXTS, MAX_WIDGET_EVENTS, MAX_WIDGETS,
-    ScrollState, SliderState, TextSlot, ToggleState, WidgetEvent, WidgetEventSink, WidgetKind,
+    ButtonState, ImageState, LabelBuf, MAX_LABEL_BYTES, MAX_TEXTS, MAX_WIDGET_EVENTS,
+    MAX_WIDGET_NAME_BYTES, MAX_WIDGETS, NameBuf, ScrollState, SliderState, TextSlot, ToggleState,
+    WidgetEvent, WidgetEventSink, WidgetKind,
 };

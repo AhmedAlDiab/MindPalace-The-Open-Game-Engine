@@ -596,6 +596,20 @@ impl UiDispatcher for AndroidPlatform {
                 });
                 self.dispatch_wire(MessageId::SCREENSHOT_HANDLE, payload.to_string().as_bytes());
             }
+            UiCommand::ReadClipboard => self.dispatch_wire(MessageId::CLIPBOARD_READ, &[]),
+            UiCommand::ShowIme {
+                initial,
+                hint,
+                max_len,
+            } => {
+                let payload = serde_json::json!({
+                    "initial": initial,
+                    "hint": hint,
+                    "max_len": max_len,
+                });
+                self.dispatch_wire(MessageId::IME_SHOW, payload.to_string().as_bytes());
+            }
+            UiCommand::HideIme => self.dispatch_wire(MessageId::IME_HIDE, &[]),
             other => self.dispatch_feature(other),
         }
     }

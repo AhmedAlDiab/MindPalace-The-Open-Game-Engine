@@ -7,10 +7,11 @@ use mp_render_2d::{QuadBatch, QuadInstance, TextLayoutOptions, layout_text_opts_
 use mp_schema::assets::MsdfFontMeta;
 use mp_ui::{UINode, UIRect};
 
+use super::format::format_compact_into;
 use super::render_overlays;
 use super::theme::UiTheme;
 use super::tree::UiTree;
-use super::widgets::WidgetKind;
+use super::widgets::{LabelBuf, WidgetKind};
 
 /// Font metadata + texture slot a text label is drawn with.
 #[derive(Clone, Copy, Debug)]
@@ -115,7 +116,16 @@ pub fn emit_middle(
         pass,
     };
     let mut index = 0usize;
-    walk(&ctx, tree.root(), &mut index, 0.0, None, false, out);
+    walk(
+        &ctx,
+        tree.root(),
+        &mut index,
+        0.0,
+        None,
+        false,
+        [0.0; 2],
+        out,
+    );
     let z = match pass {
         UiPass::Scroll(id)
             if tree.widgets().slot(id).is_some_and(|slot| {
@@ -139,6 +149,7 @@ fn stamp(out: &mut QuadBatch, first: usize, z: f32) {
 
 /// `owner` = nearest enclosing scroll container widget; `offset` is the
 /// cumulative scroll offset subtracted from this subtree's rects.
+#[allow(clippy::too_many_arguments)]
 fn walk(
     ctx: &Ctx<'_>,
     node: &UINode,
@@ -146,15 +157,23 @@ fn walk(
     offset: f32,
     owner: Option<u16>,
     in_modal: bool,
+    pin: [f32; 2],
     out: &mut QuadBatch,
 ) {
     let node_index = *index;
     *index += 1;
+    if node.hidden {
+        *index += node.node_count().saturating_sub(1);
+        return;
+    }
+    if u16::try_from(node_index)
+        .ok()
+        .is_some_and(|id| ctx.tree.pin_hidden(id))
+    {
+        *index += node.node_count().saturating_sub(1);
+        return;
+    }
     let raw = ctx.tree.rect(node_index).unwrap_or_default();
-    let rect = UIRect {
-        y: raw.y - offset,
-        ..raw
-    };
     let widgets = ctx.tree.widgets();
     let Some(node_id) = u16::try_from(node_index).ok() else {
         *index += node.node_count() - 1;
@@ -163,6 +182,17 @@ fn walk(
     let widget_id = widgets.widget_for_node(node_id);
     let slot = widget_id.and_then(|w| widgets.slot(w));
     let kind = slot.map(|s| s.kind);
+    let inherited = if kind == Some(WidgetKind::Modal) {
+        [0.0; 2]
+    } else {
+        pin
+    };
+    let total = ctx.tree.pin_override(node_id, raw).unwrap_or(inherited);
+    let rect = UIRect {
+        x: raw.x + total[0],
+        y: raw.y - offset + total[1],
+        ..raw
+    };
     if kind == Some(WidgetKind::Modal) && widget_id.is_some_and(|id| !widgets.modal_is_open(id)) {
         *index += node.node_count() - 1;
         return;
@@ -196,7 +226,16 @@ fn walk(
         _ => (offset, owner),
     };
     for child in &node.children {
-        walk(ctx, child, index, child_offset, child_owner, now_modal, out);
+        walk(
+            ctx,
+            child,
+            index,
+            child_offset,
+            child_owner,
+            now_modal,
+            total,
+            out,
+        );
     }
 }
 
@@ -281,7 +320,8 @@ fn emit_node(
     };
     match slot.kind {
         WidgetKind::Button => {
-            let fill = if slot.button.disabled {
+            let disabled = slot.disabled || slot.button.disabled;
+            let fill = if disabled {
                 theme.surface_disabled
             } else if slot.button.pressed {
                 theme.surface_pressed
@@ -290,7 +330,7 @@ fn emit_node(
             };
             let radius = theme.corner_radius.min(rect.width.min(rect.height) * 0.5);
             plate(ctx, rect, fill, radius, out);
-            let color = if slot.button.disabled {
+            let color = if disabled {
                 theme.text_disabled
             } else {
                 theme.text
@@ -298,7 +338,9 @@ fn emit_node(
             draw_label(ctx, rect, slot.label.as_str(), None, color, out);
         }
         WidgetKind::Toggle => {
-            let fill = if slot.toggle.on {
+            let fill = if slot.disabled {
+                theme.surface_disabled
+            } else if slot.toggle.on {
                 theme.accent
             } else {
                 theme.surface
@@ -320,7 +362,9 @@ fn emit_node(
                 QuadInstance::circle([cx, rect.center()[1]], thumb_r, thumb_color)
                     .with_z_layer(ctx.pass.z()),
             );
-            let label_color = if slot.toggle.on {
+            let label_color = if slot.disabled {
+                theme.text_disabled
+            } else if slot.toggle.on {
                 [1.0, 1.0, 1.0, 1.0]
             } else {
                 theme.text
@@ -329,13 +373,18 @@ fn emit_node(
         }
         WidgetKind::Slider => {
             let r = rect.height * 0.5;
+            let track = if slot.disabled {
+                theme.surface_disabled
+            } else {
+                theme.surface
+            };
             out.push(
                 QuadInstance::sdf(
                     rect.center(),
                     [rect.width * 0.5, r],
                     0.0,
                     r,
-                    theme.lin(theme.surface),
+                    theme.lin(track),
                     theme.lin(theme.border),
                     theme.border_width,
                 )
@@ -358,18 +407,194 @@ fn emit_node(
                     .with_z_layer(ctx.pass.z()),
                 );
             }
+            let knob = if slot.disabled {
+                theme.text_disabled
+            } else {
+                theme.text
+            };
             out.push(
                 QuadInstance::circle(
                     [rect.x + active_w, rect.center()[1]],
                     (r - 2.0).max(1.0),
-                    theme.lin(theme.text),
+                    theme.lin(knob),
                 )
                 .with_z_layer(ctx.pass.z()),
             );
         }
+        WidgetKind::ProgressBar => {
+            let r = rect.height * 0.5;
+            let track = if slot.disabled {
+                theme.surface_disabled
+            } else {
+                theme.surface
+            };
+            out.push(
+                QuadInstance::sdf(
+                    rect.center(),
+                    [rect.width * 0.5, r],
+                    0.0,
+                    r,
+                    theme.lin(track),
+                    theme.lin(theme.border),
+                    theme.border_width,
+                )
+                .with_z_layer(ctx.pass.z()),
+            );
+            let range = slot.slider.max - slot.slider.min;
+            let t = if range.abs() <= f32::EPSILON {
+                0.0
+            } else {
+                ((slot.slider.value - slot.slider.min) / range).clamp(0.0, 1.0)
+            };
+            let fill_w = rect.width * t;
+            if fill_w > 1.0 {
+                let accent = if slot.disabled {
+                    theme.text_disabled
+                } else {
+                    theme.accent
+                };
+                out.push(
+                    QuadInstance::sdf(
+                        [rect.x + fill_w * 0.5, rect.center()[1]],
+                        [fill_w * 0.5, r],
+                        0.0,
+                        r.min(fill_w * 0.5),
+                        theme.lin(accent),
+                        theme.lin(accent),
+                        0.0,
+                    )
+                    .with_z_layer(ctx.pass.z()),
+                );
+            }
+            if slot.show_value {
+                let mut buf = LabelBuf::default();
+                format_compact_into(slot.slider.value, &mut buf);
+                let color = if slot.disabled {
+                    theme.text_disabled
+                } else {
+                    theme.text
+                };
+                draw_label(ctx, rect, buf.as_str(), None, color, out);
+            }
+        }
+        WidgetKind::Gauge => {
+            let center = rect.center();
+            let radius = (rect.width.min(rect.height) * 0.5).max(1.0);
+            let outer = if slot.disabled {
+                theme.surface_disabled
+            } else {
+                theme.surface
+            };
+            out.push(
+                QuadInstance::circle(center, radius, theme.lin(outer)).with_z_layer(ctx.pass.z()),
+            );
+            let inner = (radius - (radius * 0.25).max(4.0)).max(1.0);
+            out.push(
+                QuadInstance::circle(center, inner, theme.lin(theme.bg)).with_z_layer(ctx.pass.z()),
+            );
+            let range = slot.slider.max - slot.slider.min;
+            let t = if range.abs() <= f32::EPSILON {
+                0.0
+            } else {
+                ((slot.slider.value - slot.slider.min) / range).clamp(0.0, 1.0)
+            };
+            let angle = t * std::f32::consts::TAU;
+            let mid = (radius + inner) * 0.5;
+            let knob = if slot.disabled {
+                theme.text_disabled
+            } else {
+                theme.accent
+            };
+            out.push(
+                QuadInstance::circle(
+                    [center[0] + angle.sin() * mid, center[1] - angle.cos() * mid],
+                    ((radius - inner) * 0.5).max(2.0),
+                    theme.lin(knob),
+                )
+                .with_z_layer(ctx.pass.z()),
+            );
+            if slot.show_value {
+                let mut buf = LabelBuf::default();
+                format_compact_into(slot.slider.value, &mut buf);
+                let color = if slot.disabled {
+                    theme.text_disabled
+                } else {
+                    theme.text
+                };
+                draw_label(ctx, rect, buf.as_str(), None, color, out);
+            }
+        }
+        WidgetKind::Badge => {
+            let radius = rect.height * 0.5;
+            let fill = if slot.disabled {
+                theme.surface_disabled
+            } else {
+                theme.accent
+            };
+            plate(ctx, rect, fill, radius, out);
+            let color = if slot.disabled {
+                theme.text_disabled
+            } else {
+                [1.0; 4]
+            };
+            let size = Some((rect.height * 0.6).max(8.0));
+            draw_label(ctx, rect, slot.label.as_str(), size, color, out);
+        }
+        WidgetKind::RadialDial => {
+            let center = rect.center();
+            let radius = (rect.width.min(rect.height) * 0.5).max(1.0);
+            let outer = if slot.disabled {
+                theme.surface_disabled
+            } else {
+                theme.surface
+            };
+            out.push(
+                QuadInstance::circle(center, radius, theme.lin(outer)).with_z_layer(ctx.pass.z()),
+            );
+            let inner = radius * 0.72;
+            out.push(
+                QuadInstance::circle(center, inner, theme.lin(theme.bg)).with_z_layer(ctx.pass.z()),
+            );
+            let range = slot.slider.max - slot.slider.min;
+            let t = if range.abs() <= f32::EPSILON {
+                0.0
+            } else {
+                ((slot.slider.value - slot.slider.min) / range).clamp(0.0, 1.0)
+            };
+            let angle = t * std::f32::consts::TAU;
+            let mid = (radius + inner) * 0.5;
+            let knob = if slot.disabled {
+                theme.text_disabled
+            } else {
+                theme.accent
+            };
+            out.push(
+                QuadInstance::circle(
+                    [center[0] + angle.sin() * mid, center[1] - angle.cos() * mid],
+                    ((radius - inner) * 0.5).max(2.0),
+                    theme.lin(knob),
+                )
+                .with_z_layer(ctx.pass.z()),
+            );
+            if slot.show_value {
+                let mut buf = LabelBuf::default();
+                format_compact_into(slot.slider.value, &mut buf);
+                let color = if slot.disabled {
+                    theme.text_disabled
+                } else {
+                    theme.text
+                };
+                draw_label(ctx, rect, buf.as_str(), None, color, out);
+            }
+        }
         WidgetKind::ScrollContainer => {
             let radius = theme.corner_radius.min(rect.width.min(rect.height) * 0.5);
-            plate(ctx, rect, theme.surface, radius, out);
+            let fill = if slot.disabled {
+                theme.surface_disabled
+            } else {
+                theme.surface
+            };
+            plate(ctx, rect, fill, radius, out);
         }
         WidgetKind::Image => super::image::emit_image(rect, &slot.image, ctx.pass.z(), out),
         WidgetKind::Modal => {}

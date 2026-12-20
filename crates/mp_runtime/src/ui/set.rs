@@ -5,10 +5,22 @@ use mp_ui::UIRect;
 use super::overlays::{ModalEntry, ModalStack};
 #[cfg(test)]
 use super::widgets::SliderState;
-use super::widgets::{LabelBuf, MAX_TEXTS, TextSlot, WidgetEvent, WidgetEventSink, WidgetKind};
+use super::widgets::{
+    LabelBuf, MAX_TEXTS, MAX_WIDGET_NAME_BYTES, NameBuf, TextSlot, WidgetEvent, WidgetEventSink,
+    WidgetKind,
+};
 use crate::TouchPhase;
 
 pub use super::widgets::{MAX_WIDGETS, WidgetSlot};
+
+/// Maximum named UI nodes remembered per tree.
+pub const MAX_NAMED_NODES: usize = MAX_WIDGETS;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NamedNode {
+    pub name: NameBuf,
+    pub node: u16,
+}
 
 /// Fixed-capacity widget table.
 #[derive(Clone, Debug)]
@@ -27,6 +39,9 @@ pub struct WidgetSet {
     dropped_texts: usize,
     /// Set when a scroll offset changed; the tree rebuilds hit targets.
     scroll_dirty: bool,
+    named: [NamedNode; MAX_NAMED_NODES],
+    named_len: usize,
+    dropped_names: usize,
 }
 
 impl Default for WidgetSet {
@@ -50,6 +65,9 @@ impl WidgetSet {
             truncated_labels: 0,
             dropped_texts: 0,
             scroll_dirty: false,
+            named: [NamedNode::default(); MAX_NAMED_NODES],
+            named_len: 0,
+            dropped_names: 0,
         }
     }
 
@@ -63,6 +81,8 @@ impl WidgetSet {
         self.truncated_labels = 0;
         self.dropped_texts = 0;
         self.scroll_dirty = false;
+        self.named_len = 0;
+        self.dropped_names = 0;
     }
 
     /// Widgets dropped because the fixed table was full (`MAX_WIDGETS`).
@@ -130,6 +150,167 @@ impl WidgetSet {
         let dirty = self.scroll_dirty;
         self.scroll_dirty = false;
         dirty
+    }
+
+    pub(super) fn register_name(&mut self, name: &str, node: u16) -> bool {
+        if name.is_empty() {
+            return false;
+        }
+        if name.len() > MAX_WIDGET_NAME_BYTES {
+            self.dropped_names = self.dropped_names.saturating_add(1);
+            return false;
+        }
+        if self.named[..self.named_len]
+            .iter()
+            .any(|entry| entry.name.as_str() == name)
+        {
+            return true;
+        }
+        if self.named_len >= MAX_NAMED_NODES {
+            self.dropped_names = self.dropped_names.saturating_add(1);
+            return false;
+        }
+        let mut buf = NameBuf::default();
+        buf.set(name);
+        self.named[self.named_len] = NamedNode { name: buf, node };
+        self.named_len += 1;
+        true
+    }
+
+    pub(super) fn node_for_name(&self, name: &str) -> Option<u16> {
+        self.named[..self.named_len]
+            .iter()
+            .find(|entry| entry.name.as_str() == name)
+            .map(|entry| entry.node)
+    }
+
+    pub(super) fn widget_for_name(&self, name: &str) -> Option<u16> {
+        self.node_for_name(name)
+            .and_then(|node| self.widget_for_node(node))
+    }
+
+    pub fn name_for_node(&self, node: u16) -> Option<&str> {
+        self.named[..self.named_len]
+            .iter()
+            .find(|entry| entry.node == node)
+            .map(|entry| entry.name.as_str())
+    }
+
+    pub fn name_for_widget(&self, widget: u16) -> Option<&str> {
+        self.slot(widget)
+            .and_then(|slot| self.name_for_node(slot.node))
+    }
+
+    pub fn dropped_names(&self) -> usize {
+        self.dropped_names
+    }
+
+    pub(super) fn set_label(&mut self, widget: u16, text: &str) -> bool {
+        let Some(slot) = self.slot_mut(widget) else {
+            return false;
+        };
+        if !matches!(
+            slot.kind,
+            WidgetKind::Button | WidgetKind::Toggle | WidgetKind::Badge
+        ) {
+            return false;
+        }
+        slot.label.set(text);
+        let truncated = slot.label.as_str().len() < text.len();
+        if truncated {
+            self.truncated_labels = self.truncated_labels.saturating_add(1);
+        }
+        true
+    }
+
+    pub(super) fn set_toggle(&mut self, widget: u16, on: bool) -> bool {
+        let Some(slot) = self.slot_mut(widget) else {
+            return false;
+        };
+        if slot.kind != WidgetKind::Toggle {
+            return false;
+        }
+        slot.toggle.on = on;
+        true
+    }
+
+    pub(super) fn set_slider(&mut self, widget: u16, value: f32) -> bool {
+        if !value.is_finite() {
+            return false;
+        }
+        let Some(slot) = self.slot_mut(widget) else {
+            return false;
+        };
+        if !matches!(
+            slot.kind,
+            WidgetKind::Slider
+                | WidgetKind::ProgressBar
+                | WidgetKind::Gauge
+                | WidgetKind::RadialDial
+        ) {
+            return false;
+        }
+        slot.slider.value = slot.slider.snap(value);
+        true
+    }
+
+    pub(super) fn set_scroll_offset(&mut self, widget: u16, offset: f32) -> bool {
+        if !offset.is_finite() {
+            return false;
+        }
+        let Some(slot) = self.slot_mut(widget) else {
+            return false;
+        };
+        if slot.kind != WidgetKind::ScrollContainer {
+            return false;
+        }
+        let clamped = offset.clamp(0.0, slot.scroll.max_offset.max(0.0));
+        if (clamped - slot.scroll.offset).abs() > f32::EPSILON {
+            slot.scroll.offset = clamped;
+            slot.scroll.velocity = 0.0;
+            self.scroll_dirty = true;
+        }
+        true
+    }
+
+    pub(super) fn set_modal(&mut self, widget: u16, open: bool) -> bool {
+        let Some(slot) = self.slot(widget) else {
+            return false;
+        };
+        if slot.kind != WidgetKind::Modal {
+            return false;
+        }
+        if open {
+            self.open_modal(widget);
+            self.modal_is_open(widget)
+        } else {
+            self.modal_stack.remove(widget);
+            true
+        }
+    }
+
+    pub(super) fn set_disabled_range(&mut self, start: u16, end: u16, disabled: bool) -> bool {
+        let mut matched = false;
+        for slot in &mut self.slots[..self.len] {
+            if slot.node >= start
+                && slot.node < end
+                && matches!(
+                    slot.kind,
+                    WidgetKind::Button
+                        | WidgetKind::Toggle
+                        | WidgetKind::Slider
+                        | WidgetKind::ScrollContainer
+                        | WidgetKind::RadialDial
+                        | WidgetKind::ProgressBar
+                        | WidgetKind::Gauge
+                        | WidgetKind::Badge
+                )
+            {
+                slot.disabled = disabled;
+                matched = true;
+            }
+        }
+        matched
     }
 
     pub fn len(&self) -> usize {
@@ -230,11 +411,14 @@ impl WidgetSet {
         let mut scroll_moved = false;
         let handled = match (slot.kind, phase) {
             (WidgetKind::Button, TouchPhase::Down) => {
-                slot.button.pressed = rect.contains(point);
+                slot.button.pressed = !slot.disabled && rect.contains(point);
                 true
             }
             (WidgetKind::Button, TouchPhase::Up) => {
-                let clicked = slot.button.pressed && rect.contains(point) && !slot.button.disabled;
+                let clicked = slot.button.pressed
+                    && rect.contains(point)
+                    && !slot.button.disabled
+                    && !slot.disabled;
                 slot.button.pressed = false;
                 if clicked {
                     sink.push(WidgetEvent::Click { widget });
@@ -246,7 +430,7 @@ impl WidgetSet {
                 true
             }
             (WidgetKind::Toggle, TouchPhase::Down) => {
-                slot.button.pressed = rect.contains(point);
+                slot.button.pressed = !slot.disabled && rect.contains(point);
                 true
             }
             (WidgetKind::Toggle, TouchPhase::Cancel) => {
@@ -255,7 +439,7 @@ impl WidgetSet {
             }
             (WidgetKind::Toggle, TouchPhase::Up) => {
                 let pressed = std::mem::take(&mut slot.button.pressed);
-                if pressed && rect.contains(point) {
+                if pressed && rect.contains(point) && !slot.disabled {
                     slot.toggle.on = !slot.toggle.on;
                     sink.push(WidgetEvent::ToggleChanged {
                         widget,
@@ -265,27 +449,62 @@ impl WidgetSet {
                 true
             }
             (WidgetKind::Slider, TouchPhase::Down | TouchPhase::Move) => {
-                let value = slot.slider.value_at(rect, point[0]);
-                if (value - slot.slider.value).abs() > f32::EPSILON {
-                    slot.slider.value = value;
-                    sink.push(WidgetEvent::SliderChanged { widget, value });
+                if !slot.disabled {
+                    let raw = slot.slider.value_at(rect, point[0]);
+                    let value = slot.slider.snap(raw);
+                    let old_index = slot.slider.detent_index(slot.slider.value);
+                    if (value - slot.slider.value).abs() > f32::EPSILON {
+                        slot.slider.value = value;
+                        sink.push(WidgetEvent::SliderChanged { widget, value });
+                        if slot.slider.detent_index(value) != old_index {
+                            sink.push(WidgetEvent::DetentTick { widget });
+                        }
+                    }
+                    self.drag = Some(widget);
                 }
-                self.drag = Some(widget);
                 true
             }
             (WidgetKind::Slider, TouchPhase::Up | TouchPhase::Cancel) => {
                 self.drag = None;
                 true
             }
+            (WidgetKind::RadialDial, TouchPhase::Down | TouchPhase::Move) => {
+                if !slot.disabled {
+                    if let Some(raw) = slot.slider.value_at_angle(rect, point) {
+                        let value = slot.slider.snap(raw);
+                        let old_index = slot.slider.detent_index(slot.slider.value);
+                        if (value - slot.slider.value).abs() > f32::EPSILON {
+                            slot.slider.value = value;
+                            sink.push(WidgetEvent::SliderChanged { widget, value });
+                            if slot.slider.detent_index(value) != old_index {
+                                sink.push(WidgetEvent::DetentTick { widget });
+                            }
+                        }
+                    }
+                    self.drag = Some(widget);
+                }
+                true
+            }
+            (WidgetKind::RadialDial, TouchPhase::Up | TouchPhase::Cancel) => {
+                self.drag = None;
+                true
+            }
             (WidgetKind::ScrollContainer, TouchPhase::Down) => {
-                slot.scroll.dragging = true;
-                slot.scroll.last_y = point[1];
-                slot.scroll.last_us = timestamp_us;
-                slot.scroll.velocity = 0.0;
-                self.drag = Some(widget);
+                if !slot.disabled {
+                    slot.scroll.dragging = true;
+                    slot.scroll.last_y = point[1];
+                    slot.scroll.last_us = timestamp_us;
+                    slot.scroll.velocity = 0.0;
+                    self.drag = Some(widget);
+                }
                 true
             }
             (WidgetKind::ScrollContainer, TouchPhase::Move) => {
+                if slot.disabled {
+                    slot.scroll.dragging = false;
+                    self.drag = None;
+                    return true;
+                }
                 if !slot.scroll.dragging {
                     return false;
                 }
@@ -328,7 +547,7 @@ impl WidgetSet {
     pub fn step_scroll(&mut self, dt: f32) {
         let mut moved = false;
         for slot in &mut self.slots[..self.len] {
-            if slot.kind != WidgetKind::ScrollContainer || slot.scroll.dragging {
+            if slot.kind != WidgetKind::ScrollContainer || slot.scroll.dragging || slot.disabled {
                 continue;
             }
             if slot.scroll.velocity.abs() < 1.0 {

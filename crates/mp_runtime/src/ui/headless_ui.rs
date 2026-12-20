@@ -41,9 +41,11 @@ pub fn ui_diagnostics_for(
     super::diagnostics::diagnose_ui(tree, theme, font, canvas)
 }
 
-/// Lay the tree out for a headless frame (canvas + scene safe area).
+/// Lay the tree out for a headless frame (mutations, canvas, scene safe area).
 pub fn prepare_ui(tree: &mut UiTree, app: &GameApp, canvas: (u32, u32)) {
+    tree.apply_mutations(app.ui_mutations());
     tree.update([canvas.0 as f32, canvas.1 as f32], app.safe_area());
+    tree.update_world_pins(app);
 }
 
 /// Record Base, per-scroll scissored, and Overlay passes (no clear).

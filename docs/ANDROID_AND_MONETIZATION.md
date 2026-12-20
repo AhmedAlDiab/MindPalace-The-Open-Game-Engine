@@ -331,7 +331,7 @@ Pure-Java `EngineShim` is the single JNI endpoint:
   `Java_com_google_androidgamesdk_GameActivity_initializeNativeCode`,
   `_rust_glue_entry`.
 
-## `MessageId` wire table (56 assigned IDs, `0x0001–0x0049`)
+## `MessageId` wire table (61 assigned IDs, `0x0001–0x004E`)
 
 Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
 
@@ -342,6 +342,7 @@ Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
 | Billing `0x0020–0x002F` | `0x0020` BILLING_QUERY_PRODUCTS · `0x0021` BILLING_PURCHASE · `0x0022` BILLING_RESTORE · `0x0023` BILLING_ACKNOWLEDGE · `0x0024` BILLING_CONSUME · `0x002F` BILLING_RESULT |
 | Extended ads `0x0040–0x0046` | App Open load/show, Rewarded Interstitial load/show, Native load/show/hide |
 | Screenshots `0x0048–0x0049` | `0x0048` SCREENSHOT_HANDLE (engine to JVM: encode, save and/or share a captured RGBA buffer) · `0x0049` SCREENSHOT_RESULT (JVM to engine: UTF-8 JSON save/share result) |
+| Input bridge `0x004A–0x004E` | `0x004A` CLIPBOARD_READ (foreground-only, zero permissions, never logged) · `0x004B` CLIPBOARD_RESULT · `0x004C` IME_SHOW · `0x004D` IME_HIDE · `0x004E` IME_EVENT (`text`/`submit`/`cancel`) |
 | Play Games v2 `0x0030–0x003F` | `0x0030` GPGS_SIGN_IN · `0x0031` GPGS_AUTH_RESULT · `0x0032` GPGS_UNLOCK_ACHIEVEMENT · `0x0033` GPGS_INCREMENT_ACHIEVEMENT · `0x0034` GPGS_SHOW_ACHIEVEMENTS · `0x0035` GPGS_SUBMIT_SCORE · `0x0036` GPGS_SHOW_LEADERBOARD · `0x0037` GPGS_SUBMIT_EVENT · `0x0038` GPGS_SNAPSHOT_OPEN · `0x0039` GPGS_SNAPSHOT_READ · `0x003A` GPGS_SNAPSHOT_COMMIT · `0x003F` GPGS_OP_RESULT (all snapshot results) |
 
 ## Back press and encrypted storage

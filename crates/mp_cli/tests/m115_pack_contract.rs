@@ -37,7 +37,7 @@ fn yaml_v21_and_legacy_headers_survive_normalized_checkouts() {
     let skill = pack.join("SKILL.md");
     let original = fs::read_to_string(&skill).unwrap().replace("\r\n", "\n");
     assert!(original.starts_with("---\nname: mindpalace\ndescription: "));
-    assert!(original.contains("\n---\n<!-- mp_skill_pack: 22"));
+    assert!(original.contains("\n---\n<!-- mp_skill_pack: 23"));
     assert!(original.replace('\n', "\r\n").len() <= pack_budget::SKILL_MD_MAX);
     let mut files = vec![root.join("AGENTS.md"), skill.clone()];
     files.extend(
@@ -50,8 +50,8 @@ fn yaml_v21_and_legacy_headers_survive_normalized_checkouts() {
         fs::write(path, text).unwrap();
     }
     let lf = diff(&root);
-    assert_eq!(lf["skill_pack_version"], 22);
-    assert_eq!(lf["project"]["digest"], "2529117f38b85996");
+    assert_eq!(lf["skill_pack_version"], 23);
+    assert_eq!(lf["project"]["digest"], "eb3d63b45c4a98d9");
     assert_eq!(lf["project"]["status"], "current");
     assert!(original.contains(lf["project"]["digest"].as_str().unwrap()));
     let mut references_crlf = 0;
@@ -129,11 +129,14 @@ fn serialized_ui_summary_includes_motion_counters_within_budget() {
         widgets: (0..50)
             .map(|widget| UiWidgetDiag {
                 widget,
+                name: None,
                 kind: "button",
                 rect: [4., f32::from(widget) * 12., 180., 44.],
                 truncated: false,
                 overflowed: true,
                 out_of_bounds: false,
+                disabled: false,
+                open: None,
             })
             .collect(),
         warnings: (0..4)

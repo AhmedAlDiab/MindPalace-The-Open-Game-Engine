@@ -2,7 +2,7 @@
 //!
 //! The pipeline is format-keyed: surface formats can change when a window
 //! moves between monitors or a foldable changes orientation. The vertex layout
-//! is [`crate::QuadInstance::LAYOUT`], a 160-byte instanced vertex buffer. No
+//! is [`crate::QuadInstance::LAYOUT`], a 176-byte instanced vertex buffer. No
 //! storage buffers are used.
 
 use crate::quad::QuadInstance;

@@ -117,6 +117,9 @@ impl UIStyle {
 pub struct UINode {
     pub style: UIStyle,
     pub children: Vec<UINode>,
+    /// When true, the node and its whole subtree are hidden from layout
+    /// (`Display::None`), rendering and hit-testing.
+    pub hidden: bool,
 }
 
 impl UINode {
@@ -124,6 +127,7 @@ impl UINode {
         Self {
             style,
             children: Vec::new(),
+            hidden: false,
         }
     }
 
@@ -132,7 +136,11 @@ impl UINode {
     }
 
     pub fn with_children(style: UIStyle, children: Vec<UINode>) -> Self {
-        Self { style, children }
+        Self {
+            style,
+            children,
+            hidden: false,
+        }
     }
 
     pub fn push(&mut self, child: UINode) -> &mut Self {

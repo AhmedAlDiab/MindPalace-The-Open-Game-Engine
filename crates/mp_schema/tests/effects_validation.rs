@@ -19,6 +19,8 @@ fn base_scene(entities: Vec<EntityDef>) -> Scene {
         transitions: Vec::new(),
         particle_emitters: Vec::new(),
         flipbooks: Vec::new(),
+        prefabs: Default::default(),
+        instances: Vec::new(),
         root_entities: entities,
     }
 }

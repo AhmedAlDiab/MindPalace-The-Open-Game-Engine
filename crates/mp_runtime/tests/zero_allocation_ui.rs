@@ -11,10 +11,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use mp_platform::SafeAreaInsets;
 use mp_render_2d::{QuadBatch, TextLayoutOptions, layout_text_opts_into};
 use mp_runtime::ui::{
-    FontRef, UiPass, UiTheme, UiTree, WidgetEventSink, emit_middle, emit_top, emit_ui_pass,
-    middle_passes,
+    FontRef, PinAnchor, UiMutations, UiPass, UiTheme, UiTree, WidgetEventSink, emit_middle,
+    emit_top, emit_ui_pass, middle_passes,
 };
-use mp_runtime::{TouchEvent, TouchPhase};
+use mp_runtime::{GameApp, TouchEvent, TouchPhase};
 use mp_schema::assets::{MsdfFontMeta, MsdfGlyph};
 use mp_schema::{UiDoc, WidgetDef};
 use mp_ui::UIRect;
@@ -81,17 +81,26 @@ fn font_meta() -> MsdfFontMeta {
 
 fn doc() -> UiDoc {
     let mut doc: UiDoc = serde_json::from_str(
-        r#"{"root":{"type":"stack","width":400,"height":800,"children":[
-            {"type":"button","label":"Play Now Please","width":200,"height":80},
-            {"type":"toggle","label":"Sound","on":true,"width":160,"height":64},
-            {"type":"slider","value":0.4,"min":0,"max":1,"width":240,"height":48},
+        r#"{"root":{"type":"stack","name":"root","width":400,"height":800,"children":[
+            {"type":"button","name":"play","label":"Play Now Please","width":200,"height":80},
+            {"type":"toggle","name":"sound","label":"Sound","on":true,"width":160,"height":64},
+            {"type":"slider","name":"volume","value":0.4,"min":0,"max":1,"width":240,"height":48},
             {"type":"text","text":"Hello traveler AAAAAAAA","width":180,"height":96},
-            {"type":"scroll","width":200,"height":160,"max_offset":120,"children":[
+            {"type":"scroll","name":"list","width":200,"height":160,"max_offset":120,"children":[
                 {"type":"button","label":"Row One","width":180,"height":60}
             ]},
-            {"type":"modal","open":true,"children":[
-                {"type":"button","label":"Dismiss Me","width":200,"height":80}
-            ]}
+            {"type":"modal","name":"modal","open":true,"children":[
+                {"type":"button","name":"dismiss","label":"Dismiss Me","width":200,"height":80}
+            ]},
+            {"type":"progress_bar","name":"hp","value":1200,"min":0,"max":5000,"width":200,"height":20},
+            {"type":"gauge","name":"xp","value":4500000,"min":0,"max":10000000,"width":48,"height":48},
+            {"type":"badge","name":"tag","label":"NEW","width":64,"height":20},
+            {"type":"grid_layout","name":"grid","width":240,"columns":2,"gap":4,"children":[
+                {"type":"button","name":"cell1","label":"One","height":20},
+                {"type":"button","name":"cell2","label":"Two","height":20},
+                {"type":"button","name":"cell3","label":"Three","height":20}
+            ]},
+            {"type":"radial_dial","name":"dial","value":0.5,"min":0,"max":1,"detents":5,"width":48,"height":48}
         ]}}"#,
     )
     .unwrap();
@@ -145,6 +154,15 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
     image.uv = [0.0, 0.0, 1.0, 1.0];
     image.slot = 2;
     let mut sink = WidgetEventSink::new();
+    let mut mutations = UiMutations::new();
+    assert!(mutations.set_label("play", "Play Now"));
+    assert!(mutations.set_toggle("sound", true));
+    assert!(mutations.set_slider("volume", 0.4));
+    let scene = serde_json::from_str(
+        r#"{"version":1,"name":"alloc_ui_pins","canvas":{"width":400,"height":800}}"#,
+    )
+    .unwrap();
+    let app: GameApp = GameApp::from_scene(scene, 11).unwrap();
     let mut base = QuadBatch::with_capacity(1024);
     let mut scroll = QuadBatch::with_capacity(1024);
     let mut overlay = QuadBatch::with_capacity(1024);
@@ -152,6 +170,8 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
     let insets = SafeAreaInsets::new(0, 40, 0, 20);
     let canvas = [400.0f32, 800.0];
     tree.update(canvas, insets);
+    assert!(tree.set_pin_point("tag", [200.0, 400.0]));
+    assert!(tree.set_pin_anchor("tag", PinAnchor::Center, true));
     tree.spotlight_mut().set(UIRect {
         x: 10.0,
         y: 10.0,
@@ -162,6 +182,12 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
 
     // Warm every path before measuring.
     for _ in 0..4 {
+        tree.update(canvas, insets);
+        tree.update_world_pins(&app);
+        tree.apply_mutations(&mutations);
+        assert!(tree.set_slider("hp", 3600.0));
+        assert!(tree.set_label("tag", "LV 10"));
+        assert!(tree.set_slider("dial", 0.75));
         tree.step(1.0);
         base.clear();
         emit_ui_pass(
@@ -197,6 +223,14 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
     let before = ALLOCATIONS.load(Ordering::Relaxed);
     for frame in 0..120u64 {
         tree.update(canvas, insets);
+        tree.update_world_pins(&app);
+        tree.apply_mutations(&mutations);
+        assert!(tree.set_label("play", "Play Now Please"));
+        assert!(tree.set_toggle("sound", true));
+        assert!(tree.set_slider("volume", 0.4));
+        assert!(tree.set_slider("hp", 3600.0));
+        assert!(tree.set_label("tag", "LV 10"));
+        assert!(tree.set_slider("dial", 0.75));
         tree.step(1.0 / 60.0);
         let us = frame * 1_000_000 / 60;
         if frame < 60 {

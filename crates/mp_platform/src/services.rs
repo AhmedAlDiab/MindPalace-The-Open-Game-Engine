@@ -78,6 +78,16 @@ impl MessageId {
     pub const SCREENSHOT_HANDLE: Self = Self(0x0048);
     /// JVM -> engine: UTF-8 JSON screenshot save/share result.
     pub const SCREENSHOT_RESULT: Self = Self(0x0049);
+    /// Engine -> JVM: opt-in foreground clipboard read.
+    pub const CLIPBOARD_READ: Self = Self(0x004A);
+    /// JVM -> engine: UTF-8 JSON clipboard read reply.
+    pub const CLIPBOARD_RESULT: Self = Self(0x004B);
+    /// Engine -> JVM: show single-line soft keyboard input.
+    pub const IME_SHOW: Self = Self(0x004C);
+    /// Engine -> JVM: hide single-line soft keyboard input.
+    pub const IME_HIDE: Self = Self(0x004D);
+    /// JVM -> engine: UTF-8 JSON single-line IME event (`text`/`submit`/`cancel`).
+    pub const IME_EVENT: Self = Self(0x004E);
 
     // Billing: 0x0020-0x002F
     pub const BILLING_QUERY_PRODUCTS: Self = Self(0x0020);
@@ -115,7 +125,7 @@ impl MessageId {
             | 0x001F..=0x0024
             | 0x002F..=0x003A
             | 0x003F..=0x0046
-            | 0x0048..=0x0049 => Some(Self(raw)),
+            | 0x0048..=0x004E => Some(Self(raw)),
             _ => None,
         }
     }
@@ -232,6 +242,12 @@ pub enum PlatformEvent {
     /// A screenshot save/share command finished. Payload is UTF-8 JSON:
     /// `{"ok":true,"label":"...","path":"..."}` or `{"ok":false,"label":"...","error":"..."}`.
     ScreenshotResult(Vec<u8>),
+    /// Clipboard read reply. Payload is UTF-8 JSON:
+    /// `{"ok":true,"text":"..."}` or `{"ok":false,"error":"..."}`.
+    ClipboardResult(Vec<u8>),
+    /// Single-line IME event. Payload is UTF-8 JSON:
+    /// `{"kind":"text"|"submit"|"cancel","text":"..."}`.
+    ImeEvent(Vec<u8>),
     Unknown {
         id: u16,
         payload: Vec<u8>,
@@ -268,6 +284,8 @@ impl PlatformEvent {
             Some(MessageId::CONSENT_EVENT) => Self::ConsentEvent(payload.to_vec()),
             Some(MessageId::BANNER_EVENT) => Self::BannerEvent(payload.to_vec()),
             Some(MessageId::SCREENSHOT_RESULT) => Self::ScreenshotResult(payload.to_vec()),
+            Some(MessageId::CLIPBOARD_RESULT) => Self::ClipboardResult(payload.to_vec()),
+            Some(MessageId::IME_EVENT) => Self::ImeEvent(payload.to_vec()),
             _ => Self::Unknown {
                 id,
                 payload: payload.to_vec(),
@@ -316,6 +334,13 @@ pub enum UiCommand {
         label: String,
         action: String,
     },
+    ReadClipboard,
+    ShowIme {
+        initial: String,
+        hint: String,
+        max_len: u32,
+    },
+    HideIme,
 }
 
 /// Routes [`UiCommand`]s to the platform's UI thread.
@@ -693,6 +718,9 @@ impl fmt::Display for UiCommand {
             UiCommand::HandleScreenshot { label, action, .. } => {
                 write!(f, "HandleScreenshot({label}:{action})")
             }
+            UiCommand::ReadClipboard => f.write_str("ReadClipboard"),
+            UiCommand::ShowIme { max_len, .. } => write!(f, "ShowIme(max_len={max_len})"),
+            UiCommand::HideIme => f.write_str("HideIme"),
         }
     }
 }
@@ -811,6 +839,14 @@ mod tests {
         assert_eq!(
             PlatformEvent::from_wire(MessageId::SCREENSHOT_RESULT.raw(), json),
             PlatformEvent::ScreenshotResult(json.to_vec())
+        );
+        assert_eq!(
+            PlatformEvent::from_wire(MessageId::CLIPBOARD_RESULT.raw(), json),
+            PlatformEvent::ClipboardResult(json.to_vec())
+        );
+        assert_eq!(
+            PlatformEvent::from_wire(MessageId::IME_EVENT.raw(), json),
+            PlatformEvent::ImeEvent(json.to_vec())
         );
     }
 

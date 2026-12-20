@@ -65,15 +65,8 @@ Effects run at 60 Hz. `mp bake atlas <dir> --out assets/ui` packs PNGs.
 }
 ```
 
-- Labels shrink then `...`; wrap breaks words when needed.
-- `image`: atlas frame (`sprite`, optional `atlas`); omit dimensions for source
-  size. Hosts use `ui::ui_tree_for(app)`.
-- `ModalStack` (depth 6): Back pops one level before `back_pressed()`;
-  only the top subtree is hittable. `tree.handle_back(&mut sink)` → `ModalDismissed`.
-- Toasts: `tree.toasts_mut().push("Saved", 3.0)`; never block touches.
-- Spotlight: `tree.spotlight_mut().set(UIRect{..})` — outside taps eaten,
-  inside passes through.
-- Render: `emit_ui_pass` with `UiPass::{Base,Scroll(id),Overlay}`.
+- Labels shrink then `...`. `image`: atlas frame (`sprite`, optional `atlas`).
+- `ModalStack` (depth 6), toasts, spotlight, `UiPass::{Base,Scroll(id),Overlay}`.
 
 ## Text-first diagnostics
 
@@ -86,13 +79,14 @@ Surgical edits: `mp scene set <file> player.Transform.x 42 --dry-run --json`,
 `mp scene patch <file> '[{...}]' --dry-run --json` — atomic validation;
 failure, dry-run and no-op preserve bytes.
 `--allow-invalid` writes with `written_invalid: true` and a stderr warning.
-`mp snap --scene PATH` accepts a scene or project.
-`mp snap --date YYYY-MM-DD` matches `mp sim --date`.
-`mp snap --shots spec.json --json` renders batch store presets
-(`play-phone-1080x1920`, `play-phone-1080x2340`, `play-tablet-7-1200x1920`,
-`play-tablet-10-1600x2560`, `play-feature-1024x500`) with `safe_area` `[l,t,r,b]`,
-`hide_ui`, `input`, and `state_hash`.
-`mp scene set` supports `.id` and `.name` (single-target, validated).
-Toggle needs Down inside before Up flips it. Dragging a scroll child hands
-off to its container; captured moves stay in UI until Up/Cancel.
-Android drops letterbox Down outside the canvas; active Move/Up/Cancel clamp.
+`mp snap --shots spec.json --json` renders store presets (`play-phone-1080x1920`,
+`play-phone-1080x2340`, `play-tablet-7-1200x1920`, `play-tablet-10-1600x2560`,
+`play-feature-1024x500`) with `safe_area` `[l,t,r,b]`, `hide_ui`, `input`, `ui`,
+`state_hash`. `mp snap --date YYYY-MM-DD` matches `mp sim`. `mp scene set` supports
+`.id`/`.name`. `mp new --genre arcade|puzzle|grid|card` scaffolds starters.
+Diagnostics reflect `ui_set_*` mutations and emit `name`/`disabled`/`open`.
+Widgets: `progress_bar`, `gauge`, `badge`, `radial_dial`, `grid`, `pin`.
+Components: `ScreenSpace`, `ShapeSdf.clip_rect`. Prefabs: top-level `prefabs` +
+tabular `instances:[{prefab,fields,rows}]`.
+Toggle flips on Up after Down inside; scroll child drag hands off; Android clamps
+active Move/Up/Cancel and drops out-of-canvas Down.

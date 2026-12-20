@@ -9,9 +9,10 @@ use mp_render_2d::{QuadInstance, TextLayoutOptions, layout_text_opts_into};
 use serde::Serialize;
 
 use super::FontRef;
+use super::format::format_compact_into;
 use super::theme::UiTheme;
 use super::tree::UiTree;
-use super::widgets::{MAX_WIDGET_EVENTS, MAX_WIDGETS, WidgetKind};
+use super::widgets::{LabelBuf, MAX_WIDGET_EVENTS, MAX_WIDGETS, WidgetKind};
 
 /// One widget's diagnostic row.
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -20,12 +21,18 @@ pub struct UiWidgetDiag {
     /// stable string id: inserting or reordering widgets shifts it. Diff rows
     /// across edits by `kind` + `rect`, or by walking the scene `ui` tree.
     pub widget: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub kind: &'static str,
     /// `[x, y, width, height]` in canvas px (scroll offset applied).
     pub rect: [f32; 4],
     pub truncated: bool,
     pub overflowed: bool,
     pub out_of_bounds: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub disabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open: Option<bool>,
 }
 
 /// All widget diagnostics plus human-readable warnings (capped).
@@ -52,6 +59,10 @@ pub struct UiDiagnostics {
     pub dropped_hit_targets: usize,
     #[serde(skip_serializing_if = "is_zero")]
     pub truncated_labels: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub pinned_widgets: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub offscreen_pins: usize,
     pub warnings: Vec<String>,
     /// Labelled widgets whose label could not be measured (no font resolved).
     pub unmeasured_labels: usize,
@@ -91,6 +102,10 @@ pub struct UiSummary {
     pub dropped_hit_targets: usize,
     #[serde(skip_serializing_if = "is_zero")]
     pub truncated_labels: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub pinned_widgets: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub offscreen_pins: usize,
     /// Widgets that are truncated, overflowed, or out of bounds.
     pub problem_count: usize,
     /// Labelled widgets with no font to measure them, so `truncated` and
@@ -105,6 +120,10 @@ pub struct UiSummary {
 
 fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl UiDiagnostics {
@@ -132,6 +151,8 @@ impl UiDiagnostics {
             dropped_texts: self.dropped_texts,
             dropped_hit_targets: self.dropped_hit_targets,
             truncated_labels: self.truncated_labels,
+            pinned_widgets: self.pinned_widgets,
+            offscreen_pins: self.offscreen_pins,
             problem_count,
             unmeasured_labels: self.unmeasured_labels,
             problems: failing.take(problems).cloned().collect(),
@@ -148,7 +169,19 @@ fn kind_name(kind: WidgetKind) -> &'static str {
         WidgetKind::ScrollContainer => "scroll",
         WidgetKind::Image => "image",
         WidgetKind::Modal => "modal",
+        WidgetKind::ProgressBar => "progress_bar",
+        WidgetKind::Gauge => "gauge",
+        WidgetKind::Badge => "badge",
+        WidgetKind::RadialDial => "radial_dial",
     }
+}
+
+fn value_label_present(slot: &super::widgets::WidgetSlot) -> bool {
+    slot.show_value
+        && matches!(
+            slot.kind,
+            WidgetKind::ProgressBar | WidgetKind::Gauge | WidgetKind::RadialDial
+        )
 }
 
 /// Diagnose every widget in `tree` against `canvas` size.
@@ -164,6 +197,8 @@ pub fn diagnose_ui(
         dropped_texts: tree.widgets().dropped_texts(),
         dropped_hit_targets: tree.hit_map().dropped(),
         truncated_labels: tree.widgets().truncated_labels(),
+        pinned_widgets: tree.pins().len(),
+        offscreen_pins: tree.pins().offscreen_count(),
         ..UiDiagnostics::default()
     };
     let mut scratch: Vec<QuadInstance> = Vec::new();
@@ -177,13 +212,23 @@ pub fn diagnose_ui(
     if font.is_none() {
         let labelled = (0..tree.widgets().len() as u16)
             .filter_map(|widget| tree.widgets().slot(widget))
-            .filter(|slot| !slot.label.is_empty())
+            .filter(|slot| {
+                (!slot.label.is_empty() || value_label_present(slot))
+                    && !tree.node_hidden(slot.node)
+                    && !tree.inside_closed_modal(slot.node)
+                    && !tree.pin_state(slot.node).0
+            })
             .count()
             + tree
                 .widgets()
                 .texts()
                 .iter()
-                .filter(|t| !t.text.is_empty())
+                .filter(|t| {
+                    !t.text.is_empty()
+                        && !tree.node_hidden(t.node)
+                        && !tree.inside_closed_modal(t.node)
+                        && !tree.pin_state(t.node).0
+                })
                 .count();
         if labelled > 0 {
             diag.unmeasured_labels = labelled;
@@ -230,11 +275,24 @@ pub fn diagnose_ui(
         let Some(slot) = tree.widgets().slot(widget) else {
             continue;
         };
+        if tree.node_hidden(slot.node) || tree.inside_closed_modal(slot.node) {
+            continue;
+        }
         let kind = kind_name(slot.kind);
-        let rect = tree.rect(slot.node as usize).unwrap_or_default();
+        if tree.pin_state(slot.node).0 {
+            warn(&mut diag, format!("widget {widget} ({kind}) pin offscreen"));
+            continue;
+        }
+        let rect = tree.effective_rect(slot.node).unwrap_or_default();
         let (mut truncated, mut overflowed) = (false, false);
         if let Some(font) = font {
-            let label = slot.label.as_str();
+            let mut compact = LabelBuf::default();
+            let label = if value_label_present(slot) {
+                format_compact_into(slot.slider.value, &mut compact);
+                compact.as_str()
+            } else {
+                slot.label.as_str()
+            };
             if !label.is_empty() {
                 let size = (theme.font_size * theme.font_scale).max(1.0);
                 let opts = TextLayoutOptions {
@@ -292,22 +350,32 @@ pub fn diagnose_ui(
                 ),
             );
         }
+        let open = (slot.kind == WidgetKind::Modal).then(|| tree.widgets().modal_is_open(widget));
         diag.widgets.push(UiWidgetDiag {
             widget,
+            name: tree.widgets().name_for_widget(widget).map(str::to_owned),
             kind,
             rect: [rect.x, rect.y, rect.width, rect.height],
             truncated,
             overflowed,
             out_of_bounds,
+            disabled: slot.disabled,
+            open,
         });
     }
     if let Some(font) = font {
         for text_slot in tree.widgets().texts() {
             let label = text_slot.text.as_str();
-            if label.is_empty() {
+            if label.is_empty()
+                || tree.node_hidden(text_slot.node)
+                || tree.inside_closed_modal(text_slot.node)
+            {
                 continue;
             }
-            let rect = tree.rect(text_slot.node as usize).unwrap_or_default();
+            if tree.pin_state(text_slot.node).0 {
+                continue;
+            }
+            let rect = tree.effective_rect(text_slot.node).unwrap_or_default();
             let size = (tree
                 .widgets()
                 .text_size(text_slot.node)

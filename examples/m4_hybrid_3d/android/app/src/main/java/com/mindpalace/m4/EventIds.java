@@ -59,6 +59,16 @@ public final class EventIds {
     public static final int SCREENSHOT_HANDLE = 0x0048;
     /** JVM to engine: UTF-8 JSON screenshot save/share result. */
     public static final int SCREENSHOT_RESULT = 0x0049;
+    /** Engine to JVM: opt-in foreground clipboard read. */
+    public static final int CLIPBOARD_READ = 0x004A;
+    /** JVM to engine: UTF-8 JSON clipboard read reply. */
+    public static final int CLIPBOARD_RESULT = 0x004B;
+    /** Engine to JVM: show single-line soft keyboard input. */
+    public static final int IME_SHOW = 0x004C;
+    /** Engine to JVM: hide single-line soft keyboard input. */
+    public static final int IME_HIDE = 0x004D;
+    /** JVM to engine: UTF-8 JSON single-line IME event. */
+    public static final int IME_EVENT = 0x004E;
 
     // Billing: 0x0020-0x002F
     public static final int BILLING_QUERY_PRODUCTS = 0x0020;
