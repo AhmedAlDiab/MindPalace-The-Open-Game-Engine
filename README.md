@@ -82,7 +82,7 @@ cargo run -p mp_cli --release -- build android --release --apk --allow-debug-sig
 
 ## Documentation
 
-Skill pack v24 has identity `a7e93f2f29e51094`. It documents M12.9 zero-vision matrix/query/perception/diff, fuzzing, compound pipelines, and UI mutations,
+Skill pack v25 has identity `df437e6053a2f909`. It documents opt-in `mp_mobile_kit`, M12.9 zero-vision matrix/query/perception/diff, fuzzing, compound pipelines, and UI mutations,
 rich widgets, world pins, stroke sweep, `load_data_bytes`, clipboard/IME,
 tabular prefabs, `mp new --genre`, and screenshot capture. Use
 `mp doctor --api-diff --json` to inspect a project's pack compatibility.

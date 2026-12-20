@@ -36,8 +36,8 @@ fn readme_and_changelog_describe_m121() {
     let readme = read(&public_readme().unwrap());
     for token in [
         "3D status (M12.1)",
-        "Skill pack v24",
-        "a7e93f2f29e51094",
+        "Skill pack v25",
+        "df437e6053a2f909",
         "fit_design",
         "verifyApk",
         "single-ABI",

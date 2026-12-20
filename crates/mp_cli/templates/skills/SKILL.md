@@ -2,7 +2,7 @@
 name: mindpalace
 description: Build and verify deterministic MindPalace games with the mp CLI and Rust APIs.
 ---
-<!-- mp_skill_pack: 24 pack_version: 24 api_digest: a7e93f2f29e51094 -->
+<!-- mp_skill_pack: 25 pack_version: 25 api_digest: df437e6053a2f909 -->
 
 Read one reference per task. APIs are verified against the engine.
 

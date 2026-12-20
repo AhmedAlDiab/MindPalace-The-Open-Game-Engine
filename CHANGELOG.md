@@ -6,6 +6,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M12.10)
+
+- Add opt-in workspace crate `mp_mobile_kit` (`0 KB` when unused; zero third-party
+  crates added beyond workspace-pinned `libm`, `serde`, `serde_json`, and zero
+  edits to core engine crates, `mp_schema`, `examples/m2_arcade`, or
+  `examples/m4_hybrid_3d`).
+- Add `AppFlow<S, N>` / `FlowScreen` / `FlowBackAction` LIFO back-stack router
+  with modal swallow, `Play -> Pause`, pop, and root `ExitToHome` routing.
+- Add zero-alloc `AdPacingPolicy` / `AdPacingConfig` (interstitial cadence,
+  45s post-rewarded cooldown, 60s delayed banner, tutorial deferral, retry
+  backoff, stale banner reservation timeout, and `AdEventKind::Unknown`
+  counter).
+- Add typed `AutoResumeSlot` / `decode_versioned_or_migrate` lifecycle
+  persistence binding `VersionedSave<T>` to `LifecycleEvent::{Pause, Stop,
+  Destroy}`, plus persisted `TutorialSequencer` coordinating `Spotlight` and
+  ad deferral.
+- Add deterministic zero-alloc 21-weight `Fsrs6` scheduler using
+  `libm::{powf, expf}` with full clamping/NaN guards and `w[17..=19]` same-day
+  stability updates.
+- Add `GhostRecorder` / `MultiAgentTrail`, zero-alloc `ghost_codec`
+  (`MPGH` header + IEEE CRC32), deterministic `DraftBag`, bounded `UndoStack`,
+  and throttled `HapticRamp`.
+- Add 10th release zero-allocation suite `crates/mp_mobile_kit/tests/zero_allocation.rs`
+  (`0` observed Rust heap allocations).
+- Bump to Skill Pack v25 (`df437e6053a2f909`, appending `(24, "a7e93f2f29e51094")`
+  to `HISTORICAL_PACK_DIGESTS`).
+
+### Verification (M12.10)
+
+- Rust 1.96.0 and 1.100.1: `fmt` and workspace `clippy -D warnings` clean; debug workspace tests 1,156 passed / 0 failed / 0 ignored; release workspace tests 1,155 passed / 0 failed / 0 ignored on both toolchains.
+- 10/10 release zero-allocation suites pass with 0 observed heap allocations (the nine existing suites plus `mp_mobile_kit`); the three locked simulation hashes are unchanged; `mp schema digest` stays 1,835 B.
+- Skill Pack v25 `df437e6053a2f909`: references 18,259 B CRLF (2,221 B headroom under 20,480 B), whole pack 20,190 B CRLF (2,338 B headroom under 22,528 B).
+- `Cargo.lock` gains only the local `mp_mobile_kit` package entry; `mp_mobile_kit` is absent from the `m2_arcade` and `m4_hybrid_3d` dependency trees.
+- Android: `aarch64-linux-android` clippy clean including `mp_mobile_kit`; `m2_arcade` arm64 release APK 4,639,482 B (< 5,000,000 B), 4 LOAD segments aligned 0x4000, `zipalign -c -P 16 4`, `verifyReleaseApk`, `verifyApk`, `apksigner verify` and base feature gating all pass. Runtime smoke unchanged (no runtime, render or host edits).
+
+### Fixed (M12.10)
+
+- Shot spec paths that are rooted, backslash-rooted or drive-prefixed (`/x`, `\x`, `C:\x`) are now rejected as non-relative consistently on every platform.
+
 ### Added (M12.9)
 
 - Add `mp snap --matrix` (`mp_tools::snap_matrix`, `mp_cli`, `mp_runner`)
