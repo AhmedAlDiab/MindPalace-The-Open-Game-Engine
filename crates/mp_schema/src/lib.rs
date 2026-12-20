@@ -14,6 +14,8 @@ mod hierarchy;
 pub use hierarchy::{MAX_PARENT_DEPTH, Parent, assign_ids, validate_hierarchy};
 pub mod prefabs;
 pub use prefabs::{InstanceTable, PrefabDef, expand_prefab_instances, validate_prefabs};
+pub mod tilemap;
+pub use tilemap::{MAX_TILEMAP_CELLS, MAX_TILEMAP_DIM, TileDef, Tilemap};
 pub mod validate;
 pub mod widgets;
 
@@ -173,6 +175,8 @@ pub struct Components {
         skip_serializing_if = "Option::is_none"
     )]
     pub collider: Option<Collider2d>,
+    #[serde(rename = "Tilemap", default, skip_serializing_if = "Option::is_none")]
+    pub tilemap: Option<Tilemap>,
 }
 
 /// 2D transform in canvas pixels, counter-clockwise rotation in radians.

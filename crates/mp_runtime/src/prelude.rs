@@ -40,7 +40,7 @@ pub use mp_platform::{
 };
 pub use mp_schema::{
     Collider2d, ColliderShape2d, Parent, ScreenSpace, ShapeKind, ShapeSdf, TextAlign, TextMsdf,
-    Transform,
+    TileDef, Tilemap, Transform,
 };
 
 pub use crate::anim_sm::{
@@ -50,9 +50,16 @@ pub use crate::camera::{CameraBounds, CameraFollow, CameraRig, CameraShakeConfig
 pub use crate::collision::{CollisionWorld, EntityRayHit, OverlapPair};
 pub use crate::flipbook::FlipbookPool;
 pub use crate::flipbook::{FlipbookClip, FlipbookClipId};
+pub use crate::grid::{
+    CardinalDir, EdgeSockets, FixedGraph, GraphEdge, GridCoord, GridSearchScratch, HexCoord,
+    HexGrid, HexOrientation, IsoGrid, NeighborEdge, OccupancyBoard, Polyomino, Pulse, PulseRouter,
+    SquareGrid, astar_path, bfs_path, build_door_graph, connected_components, edge_matches,
+    flood_fill, iso_extruded_pos, iso_sort_key, iso_z_layer,
+};
 pub use crate::motion::MotionError;
 pub use crate::particles::{EmitterSpec, ParticlePool};
 pub use crate::storage::{SaveError, VersionedSave};
+pub use crate::tilemap::{TileHit, TileRayHit};
 pub use crate::timeline::{TimelineHandle, TimelinePool, TweenSpec, TweenTimeline};
 pub use crate::transition::{SceneTransition, TransitionEvent, TransitionKind};
 pub use crate::tween::{TweenPool, TweenProperty};
@@ -62,6 +69,7 @@ pub use crate::ui::{
 };
 pub use crate::{FixedStage, GameApp, GamePlugin, TouchEvent, TouchPhase};
 pub use crate::{GestureConfig, GestureEvent, GestureKind, SwipeDir4, SwipeDir8};
+pub use crate::{LevelFailure, LevelSolveOutcome, LevelSpec};
 pub use crate::{StrokeConfig, StrokeEvent, SweepShape, SweepTarget};
 
 // `Arc` is part of the copy-paste `GamePlugin::audio_bank` signature, so the

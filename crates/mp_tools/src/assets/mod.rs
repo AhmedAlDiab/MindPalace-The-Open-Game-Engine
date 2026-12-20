@@ -77,6 +77,26 @@ pub fn validate_scene_assets(scene: &Scene, scene_path: &Path) -> ValidationRepo
             let path = format!("{base_path}.TextMsdf");
             check_font(&file, &path, scope, &text.font, &text.text, &mut report);
         }
+
+        if let Some(tm) = &entity.components.tilemap
+            && let Some(atlas) = tm.atlas.as_deref()
+            && !atlas.trim().is_empty()
+        {
+            let frames: Vec<(&str, &str)> = tm
+                .legend
+                .iter()
+                .filter_map(|(k, d)| d.frame.as_deref().map(|f| (k.as_str(), f)))
+                .collect();
+            check_atlas(
+                &file,
+                &format!("{base_path}.Tilemap"),
+                scope,
+                atlas,
+                Frames::Tilemap(&frames),
+                &mut cache,
+                &mut report,
+            );
+        }
     }
 
     for (i, clip) in scene.flipbooks.iter().enumerate() {

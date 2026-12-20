@@ -30,6 +30,7 @@ pub mod renderer;
 pub mod scissor;
 mod sdf_ext;
 pub mod shader;
+pub mod tilemap;
 pub mod ui;
 
 pub use atlas::{Atlas, Texture2D, frame_uv, nine_slice_insets};
@@ -52,6 +53,7 @@ pub use quad::{
 pub use renderer::{Renderer2D, batch_from_slice};
 pub use scissor::ScissorRect;
 pub use shader::DEFAULT_QUAD_SHADER;
+pub use tilemap::emit_tilemap_quads;
 pub use ui::{
     Align, FlexAxis, Justify, LayoutEngine, UILayout, UINode, UIRect, UIStyle, compute_layout,
 };

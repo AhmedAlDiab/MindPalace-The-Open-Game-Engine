@@ -86,6 +86,7 @@ pub fn run<G: GamePlugin + Default>() -> ExitCode {
         "snap" => snap::<G>(&args),
         "preview" => preview::<G>(&args),
         "fuzz" => crate::fuzz::run_fuzz::<G>(&args),
+        "verify-levels" => crate::levels::run_verify_levels::<G>(&args),
         _ => {
             eprintln!("{}", usage());
             return ExitCode::from(EXIT_VALIDATION);
@@ -147,6 +148,7 @@ impl Args {
                     "--repro-out",
                 ],
             ),
+            "verify-levels" => (&["--json", "--verbose"], &["--filter", "--jobs"]),
             "preview" => (
                 &["--phone-frame"],
                 &[

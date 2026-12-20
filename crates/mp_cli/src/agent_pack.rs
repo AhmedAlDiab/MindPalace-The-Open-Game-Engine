@@ -48,7 +48,7 @@ pub const ROOT_AGENTS_TEMPLATE: &str = include_str!("../templates/skills/agents-
 /// Bump whenever a reference or `SKILL.md` gains, loses or renames guidance.
 /// `mp doctor --json` reports it, so an agent can tell a stale project-local
 /// pack from the pack the current binary would write.
-pub const SKILL_PACK_VERSION: u32 = 25;
+pub const SKILL_PACK_VERSION: u32 = 26;
 
 fn fnv1a<'a>(bytes: impl Iterator<Item = &'a u8>) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;

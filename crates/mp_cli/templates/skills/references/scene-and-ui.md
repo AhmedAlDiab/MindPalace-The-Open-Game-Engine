@@ -74,23 +74,15 @@ Effects run at 60 Hz. `mp bake atlas <dir> --out assets/ui` packs PNGs.
 widget rects, overflow warnings and non-zero `dropped_gesture_count`.
 Diff by `kind` + `rect`, not `widget`.
 
-Seed: `--seed` → manifest `default_seed` → **42** (snap included; never 1).
-Surgical edits: `mp scene set <file> player.Transform.x 42 --dry-run --json`,
-`mp scene patch <file> '[{...}]' --dry-run --json` — atomic validation;
-failure, dry-run and no-op preserve bytes.
-`--allow-invalid` writes with `written_invalid: true` and a stderr warning.
-`mp snap --shots spec.json --json` renders store presets (`play-phone-1080x1920`,
-`play-phone-1080x2340`, `play-tablet-7-1200x1920`, `play-tablet-10-1600x2560`,
-`play-feature-1024x500`) with `safe_area` `[l,t,r,b]`, `hide_ui`, `input`, `ui`,
-`state_hash`. `mp snap --date YYYY-MM-DD` matches `mp sim`. `mp scene set` supports
-`.id`/`.name`. `mp new --genre arcade|puzzle|grid|card` scaffolds starters.
-Diagnostics reflect `ui_set_*` mutations and emit `name`/`disabled`/`open`.
-Widgets: `progress_bar`, `gauge`, `badge`, `radial_dial`, `grid`, `pin`.
-Components: `ScreenSpace`, `ShapeSdf.clip_rect`. Prefabs: top-level `prefabs` +
-tabular `instances:[{prefab,fields,rows}]`.
-Toggle flips on Up after Down inside; scroll child drag hands off; Android clamps
-active Move/Up/Cancel and drops out-of-canvas Down.
-M12.9: `mp snap --matrix|--query E|--ascii|--dom|--crop W|x,y,w,h|--diff A B`
-(CPU-only for `--ascii/--dom`); `mp fuzz --ticks N --repro-out repro.json`;
-`mp verify --spec F` / `mp batch F` (in-process atomic pipeline). Repair hints
-are untruncated.
+Seed: `--seed` → manifest → **42**. Edits: `mp scene set|patch <file> ... --dry-run --json`
+(atomic; `--allow-invalid` warns). `mp snap --shots spec.json --json` renders Play Store
+presets with `safe_area` `[l,t,r,b]`, `hide_ui`, `input`, `ui`, `state_hash`.
+`mp snap --date YYYY-MM-DD`; `mp scene set` supports `.id`/`.name`.
+`mp new --genre arcade|puzzle|grid|card`. Widgets: `progress_bar`, `gauge`, `badge`,
+`radial_dial`, `grid`, `pin`. Components: `ScreenSpace`, `ShapeSdf.clip_rect`,
+`Tilemap:{atlas?,tile_size,z_layer?,legend:{ch:{frame?,color?,solid?,tag?}},rows:[s]}`
+(ASCII rows, `' '`/`.` air, <=512/axis, <=65536 cells). Prefabs: `prefabs` + `instances`.
+Diagnostics reflect `ui_set_*` (`name`/`disabled`/`open`).
+M12.9/M13: `mp snap --matrix|--query E|--ascii|--dom|--crop W|x,y,w,h|--diff A B`;
+`mp fuzz --ticks N --repro-out f`; `mp verify --spec F` / `mp batch F`;
+`mp verify-levels [PATH] [--filter S] [--jobs N] --json`. Repair hints untruncated.

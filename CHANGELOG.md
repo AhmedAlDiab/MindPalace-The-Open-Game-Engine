@@ -6,6 +6,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M13.1)
+
+- Pure deterministic, zero-allocation grid and topology helpers under `mp_runtime::grid` (re-exported in `mp_runtime::prelude`):
+  - `SquareGrid`, `IsoGrid` (`iso_z_layer`, `iso_extruded_pos`, `iso_sort_key`), and axial/cube `HexCoord`/`HexGrid` (`PointyTop`/`FlatTop`, rings, spirals, non-finite/non-positive pick guards).
+  - Generation-stamped `GridSearchScratch<N>` (with `u32::MAX` wraparound clearing), `flood_fill`, `connected_components`, `bfs_path`, and deterministic `(f, g, node)` `astar_path`.
+  - Fixed-capacity `FixedGraph<MAX_NODES, MAX_EDGES>` (cycle/self-loop detection, deterministic Kahn's `topological_sort`) and `PulseRouter<MAX_PULSES>` (overflow drop counter, deterministic same-tick delivery order).
+  - Canonicalized `Polyomino<MAX_CELLS>`, `OccupancyBoard<MAX_CELLS>` (star-adjacency conflicts, row/col/region counts, orthogonal adjacency bitmask), `CardinalDir`/`EdgeSockets`, `edge_matches`, and `build_door_graph`.
+- Added `crates/mp_runtime/tests/grid_algorithms.rs` and the 11th release zero-allocation suite `crates/mp_runtime/tests/zero_allocation_grid.rs`.
+
+### Added (M13.2)
+
+- Compact ASCII + legend `Tilemap` and `TileDef` scene components (`mp_schema`), strict validation (`INVALID_TILE_SIZE`, `INVALID_TILEMAP`, `INVALID_TILE_KEY`, `MISSING_TILEMAP_ATLAS`, `UNKNOWN_TILE_CHAR`), asset frame checking (`mp_tools`), and CLI repair hints.
+- Batched zero-allocation tilemap renderer `mp_render_2d::emit_tilemap_quads` (128-entry stack ASCII LUT, O(1) view-bounds culling, single `DrawRange` per mode) and deterministic `mp_runtime::tilemap` collision queries (`tile_at`, `is_solid_at`, `query_aabb`, bounded Amanatides-Woo DDA `raycast_solid`, `resolve_aabb_move`) with `GameApp::tilemap_*` wrappers.
+- Default `GamePlugin::{levels, solve_level}` hooks (`LevelSpec`, `LevelSolveOutcome`, `LevelFailure`, `evaluate_level`), scoped-thread deterministic `mp_runner::levels::verify_plugin_levels` (panic isolation via `catch_unwind`), and `mp verify-levels [PATH] [--filter] [--jobs] --json`.
+- Skill Pack bumped to v26 (`f5df1ed2563de915`), preserving `(25, "df437e6053a2f909")` in historical pack recognition.
+
+### Verification (M13)
+
+- Rust 1.96.0 and 1.100.1: `fmt` and workspace `clippy -D warnings` clean; debug workspace tests 1,171 passed / 0 failed / 0 ignored; release workspace tests 1,170 passed / 0 failed / 0 ignored on both toolchains.
+- 11/11 release zero-allocation suites pass (16 tests, 0 observed Rust heap allocations, including `mp_runtime/zero_allocation_grid` covering M13.1 grid/graph/polyomino and M13.2 tilemap emit/collision); the three locked simulation hashes are unchanged.
+- `mp schema digest` is 1,964 B (84 B headroom under 2,048 B; SHA-256 `769eaaf6114c80b280a3a43a5457f4cc87b5ba9e8cbfd26a33f20696a6732b4d`).
+- Skill Pack v26 `f5df1ed2563de915`: references 16,828 B CRLF (3,652 B headroom under 20,480 B), pack files 17,779 B CRLF (4,749 B headroom under 22,528 B).
+- `mp verify-levels examples/m2_arcade --json` returns `{"failed":0,"failures":[],"ok":true,"passed":0,"total":0}`; `Cargo.lock` has 0 diff.
+- Android: `aarch64-linux-android` clippy clean (including `mp_mobile_kit`); `m2_arcade` arm64 release APK 4,664,314 B (< 5,000,000 B), 4/4 LOAD aligned 0x4000, `zipalign -c -P 16 4`, `verifyReleaseApk`, `verifyApk`, `apksigner verify`, and base feature gating all pass.
+- Runtime smoke check (`mp_api35_x86_64` fallback, no phone attached): `app-x86_64-release.apk` (5,365,271 B) booted and launched `com.mindpalace.m2` (PID `3204` alive before/after tap+swipe, `mWakefulness=Awake`, 13,517 B PNG, 0 `FATAL EXCEPTION`/`ANR`/`SIGSEGV`/`wgpu` errors).
+
 ### Added (M12.10)
 
 - Add opt-in workspace crate `mp_mobile_kit` (`0 KB` when unused; zero third-party

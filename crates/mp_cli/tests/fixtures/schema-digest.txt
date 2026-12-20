@@ -2,7 +2,7 @@ scene v1
 Camera2D{x:f?,y:f?,zoom:f?}
 Canvas{background:[f]?,height:i,width:i}
 Collider2d{is_trigger:b?,layer:i?,mask:i?,offset:[f]?,shape:ColliderShape2d}
-Components{Camera2D:Camera2D|null?,Collider2d:Collider2d|null?,NineSlice:NineSlice|null?,Parent:Parent|null?,ScreenSpace:ScreenSpace|null?,ShapeSdf:ShapeSdf|null?,SpriteRenderer:SpriteRenderer|null?,TextMsdf:TextMsdf|null?,Transform:Transform|null?}
+Components{Camera2D:Camera2D|null?,Collider2d:Collider2d|null?,NineSlice:NineSlice|null?,Parent:Parent|null?,ScreenSpace:ScreenSpace|null?,ShapeSdf:ShapeSdf|null?,SpriteRenderer:SpriteRenderer|null?,TextMsdf:TextMsdf|null?,Tilemap:Tilemap|null?,Transform:Transform|null?}
 EasingName=linear|ease_in_quad|ease_out_quad|ease_in_out_quad|ease_out_cubic|ease_out_back
 EmitterDef{burst:i?,end_color:[f]?,end_size:f?,entity:i,gravity:[f]?,lifetime:f?,rate:f?,speed:[f]?,start_color:[f]?,start_size:f?}
 EntityDef{components:??,id:??,name:??}
@@ -17,6 +17,8 @@ SpriteRenderer{atlas:s,color:[f]?,frame:s,z_layer:f?}
 StackDirection=column|row
 TextAlign=left|center|right
 TextMsdf{align:??,color:[f]?,font:s,max_width:??,size:f?,text:s,z_layer:f?}
+TileDef{color:??,frame:??,solid:b?,tag:i?}
+Tilemap{atlas:??,legend:{..},rows:[s],tile_size:[f],z_layer:f?}
 Transform{rot:f?,scale_x:f?,scale_y:f?,x:f?,y:f?}
 TransitionDef{in_seconds:f?,kind:??,out_seconds:f?}
 TransitionKindName=fade|slide_left|slide_right|slide_up|slide_down
