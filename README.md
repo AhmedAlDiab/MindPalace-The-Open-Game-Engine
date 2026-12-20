@@ -82,10 +82,10 @@ cargo run -p mp_cli --release -- build android --release --apk --allow-debug-sig
 
 ## Documentation
 
-Skill pack v22 has identity `2529117f38b85996`. It documents in-game and
-batch store screenshot capture, `quit_on_back`, and current host-service
-contracts. Use `mp doctor --api-diff --json` to inspect a project's pack
-compatibility.
+Skill pack v23 has identity `eb3d63b45c4a98d9`. It documents UI mutations,
+rich widgets, world pins, stroke sweep, `load_data_bytes`, clipboard/IME,
+tabular prefabs, `mp new --genre`, and screenshot capture. Use
+`mp doctor --api-diff --json` to inspect a project's pack compatibility.
 
 | Document | Contents |
 |---|---|

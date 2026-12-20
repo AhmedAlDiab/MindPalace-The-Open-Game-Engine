@@ -175,6 +175,8 @@ mod tests {
             transitions: Vec::new(),
             particle_emitters: Vec::new(),
             flipbooks: Vec::new(),
+            prefabs: Default::default(),
+            instances: Vec::new(),
         };
         let mut app = GameApp::from_scene(scene, 0).unwrap();
         for i in 0..MAX_SCREENSHOT_REQUESTS {

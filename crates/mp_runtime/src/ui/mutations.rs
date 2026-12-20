@@ -1,0 +1,176 @@
+//! Pending name-addressed UI mutations queued on the app and applied when a
+//! tree is built.
+
+use crate::GameApp;
+
+use super::widgets::{LabelBuf, MAX_WIDGET_NAME_BYTES, MAX_WIDGETS, NameBuf};
+
+/// A value written to a named widget or node.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UiValue {
+    Label(LabelBuf),
+    Toggle(bool),
+    Slider(f32),
+    ScrollOffset(f32),
+    ModalOpen(bool),
+    Visible(bool),
+    Disabled(bool),
+}
+
+impl Default for UiValue {
+    fn default() -> Self {
+        Self::Toggle(false)
+    }
+}
+
+/// One queued mutation: a target name and the value to write.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UiMutation {
+    pub name: NameBuf,
+    pub value: UiValue,
+}
+
+/// Fixed-capacity table of pending mutations, keeping the last value per
+/// target name and value kind.
+#[derive(Clone, Debug)]
+pub struct UiMutations {
+    entries: [UiMutation; MAX_WIDGETS],
+    len: usize,
+    dropped: u32,
+}
+
+impl Default for UiMutations {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl UiMutations {
+    pub fn new() -> Self {
+        Self {
+            entries: [UiMutation::default(); MAX_WIDGETS],
+            len: 0,
+            dropped: 0,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.len = 0;
+        self.dropped = 0;
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn dropped(&self) -> u32 {
+        self.dropped
+    }
+
+    pub fn entries(&self) -> &[UiMutation] {
+        &self.entries[..self.len]
+    }
+
+    fn record(&mut self, name: &str, value: UiValue) -> bool {
+        if name.is_empty() || name.len() > MAX_WIDGET_NAME_BYTES {
+            return false;
+        }
+        let kind = std::mem::discriminant(&value);
+        if let Some(existing) = self.entries[..self.len].iter_mut().find(|entry| {
+            entry.name.as_str() == name && std::mem::discriminant(&entry.value) == kind
+        }) {
+            existing.value = value;
+            return true;
+        }
+        if self.len >= MAX_WIDGETS {
+            self.dropped = self.dropped.saturating_add(1);
+            return false;
+        }
+        let mut target = NameBuf::default();
+        target.set(name);
+        self.entries[self.len] = UiMutation {
+            name: target,
+            value,
+        };
+        self.len += 1;
+        true
+    }
+
+    pub fn set_label(&mut self, name: &str, text: &str) -> bool {
+        let mut label = LabelBuf::default();
+        label.set(text);
+        self.record(name, UiValue::Label(label))
+    }
+
+    pub fn set_toggle(&mut self, name: &str, on: bool) -> bool {
+        self.record(name, UiValue::Toggle(on))
+    }
+
+    pub fn set_slider(&mut self, name: &str, value: f32) -> bool {
+        if !value.is_finite() {
+            return false;
+        }
+        self.record(name, UiValue::Slider(value))
+    }
+
+    pub fn set_scroll_offset(&mut self, name: &str, offset: f32) -> bool {
+        if !offset.is_finite() {
+            return false;
+        }
+        self.record(name, UiValue::ScrollOffset(offset))
+    }
+
+    pub fn set_modal_open(&mut self, name: &str, open: bool) -> bool {
+        self.record(name, UiValue::ModalOpen(open))
+    }
+
+    pub fn set_visible(&mut self, name: &str, visible: bool) -> bool {
+        self.record(name, UiValue::Visible(visible))
+    }
+
+    pub fn set_disabled(&mut self, name: &str, disabled: bool) -> bool {
+        self.record(name, UiValue::Disabled(disabled))
+    }
+}
+
+impl GameApp {
+    pub fn ui_mutations(&self) -> &UiMutations {
+        &self.ui_mutations
+    }
+
+    pub fn ui_mutations_mut(&mut self) -> &mut UiMutations {
+        &mut self.ui_mutations
+    }
+
+    pub fn ui_set_label(&mut self, name: &str, text: &str) -> bool {
+        self.ui_mutations.set_label(name, text)
+    }
+
+    pub fn ui_set_toggle(&mut self, name: &str, on: bool) -> bool {
+        self.ui_mutations.set_toggle(name, on)
+    }
+
+    pub fn ui_set_slider(&mut self, name: &str, value: f32) -> bool {
+        self.ui_mutations.set_slider(name, value)
+    }
+
+    pub fn ui_set_scroll_offset(&mut self, name: &str, offset: f32) -> bool {
+        self.ui_mutations.set_scroll_offset(name, offset)
+    }
+
+    pub fn ui_set_modal_open(&mut self, name: &str, open: bool) -> bool {
+        self.ui_mutations.set_modal_open(name, open)
+    }
+
+    pub fn ui_set_visible(&mut self, name: &str, visible: bool) -> bool {
+        self.ui_mutations.set_visible(name, visible)
+    }
+
+    pub fn ui_set_disabled(&mut self, name: &str, disabled: bool) -> bool {
+        self.ui_mutations.set_disabled(name, disabled)
+    }
+}

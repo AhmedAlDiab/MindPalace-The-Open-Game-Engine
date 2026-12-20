@@ -106,3 +106,53 @@ fn snap_shots_rejects_path_traversal_and_duplicates() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn snap_shots_reports_ui_summary_only_when_ui_is_visible() {
+    let dir = fixture_dir("snap-shots-ui");
+    let scene = dir.join("scene.json");
+    std::fs::write(
+        &scene,
+        r#"{
+            "version": 1,
+            "name": "shot_ui",
+            "canvas": { "width": 200, "height": 160, "background": [0.1, 0.1, 0.2, 1.0] },
+            "root_entities": [],
+            "ui": {
+                "root": {
+                    "type": "stack",
+                    "direction": "column",
+                    "children": [
+                        { "type": "button", "name": "go_btn", "label": "Go", "width": 120, "height": 48 }
+                    ]
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let spec = dir.join("shots.json");
+    std::fs::write(
+        &spec,
+        r#"{
+            "out_dir": "out",
+            "scene": "scene.json",
+            "shots": [
+                { "name": "with_ui", "width": 200, "height": 160 },
+                { "name": "no_ui", "width": 200, "height": 160, "hide_ui": true }
+            ]
+        }"#,
+    )
+    .unwrap();
+    let output = run(&[
+        "snap",
+        "--shots",
+        spec.to_str().unwrap(),
+        "--verbose",
+        "--json",
+    ]);
+    let value = stdout_json(&output);
+    let shots = value["shots"].as_array().unwrap();
+    assert_eq!(shots[0]["ui"]["widgets"][0]["name"], "go_btn");
+    assert!(shots[1].get("ui").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -252,3 +252,8 @@ fn compiled_java_shim_teardown_and_ready_contract() {
 fn compiled_java_screenshot_save_and_share() {
     android_java_harness::run_scenario("screenshot_save_and_share");
 }
+
+#[test]
+fn compiled_java_clipboard_and_ime_bridge() {
+    android_java_harness::run_scenario("clipboard_and_ime_bridge");
+}

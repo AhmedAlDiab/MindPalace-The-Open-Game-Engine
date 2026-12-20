@@ -178,8 +178,9 @@ the checkout), an empty
 Rust Android scaffolds call `PlayerHost::new_with_plugin(&android_app,
 Arc::new(MyGame))`: registration precedes scene loading and `audio_bank()`
 installs once. Data-only games use `PlayerHost::new`.
-Pack v22 (`2529117f38b85996`) documents the screenshot capture APIs, `mp snap --shots`,
-`quit_on_back`, and the current Billing/Play Games reply queues. Systems read `app.back_pressed()` during the next
+Pack v23 (`eb3d63b45c4a98d9`) documents UI mutations, rich widgets, world pins,
+stroke sweep, `load_data_bytes`, clipboard/IME bridge, tabular prefabs,
+`mp new --genre`, and `mp snap --shots`. Systems read `app.back_pressed()` during the next
 fixed tick only when UI did not consume Back. Queue haptics
 with `request_haptic`, and persistence with `request_storage(StorageRequest)`;
 hosts drain after ticks into Android EngineShim or desktop FileStorage.

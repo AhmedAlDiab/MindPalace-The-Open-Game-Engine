@@ -180,6 +180,8 @@ fn empty_app() -> GameApp {
         transitions: Vec::new(),
         particle_emitters: Vec::new(),
         flipbooks: Vec::new(),
+        prefabs: Default::default(),
+        instances: Vec::new(),
         canvas: Canvas {
             width: 1080,
             height: 2400,

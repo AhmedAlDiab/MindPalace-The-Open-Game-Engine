@@ -188,6 +188,7 @@ public final class EngineShim {
             catch (RuntimeException error) { android.util.Log.w("MindPalace", "consent cleanup failed", error); }
         }
         releaseAudioFocus();
+        InputBridgeHelper.hide(activity);
         storageExecutor.shutdown();
     }
 
@@ -217,6 +218,14 @@ public final class EngineShim {
             case EventIds.SCREENSHOT_HANDLE -> postStorage(false, payload, () -> {
                 String result = ScreenshotHelper.handle(activity, payloadObject(payload));
                 emitEvent(EventIds.SCREENSHOT_RESULT, result);
+            });
+            case EventIds.CLIPBOARD_READ -> postUi(() ->
+                    emitEvent(EventIds.CLIPBOARD_RESULT, InputBridgeHelper.readClipboard(activity)));
+            case EventIds.IME_SHOW -> postUi(() ->
+                    InputBridgeHelper.showIme(activity, this, payloadObject(payload)));
+            case EventIds.IME_HIDE -> postUi(() -> {
+                InputBridgeHelper.hide(activity);
+                InputBridgeHelper.emitCancel(this);
             });
             case EventIds.AD_LOAD_INTERSTITIAL -> postAd("interstitial", placement(payloadObject(payload)), true, bridge -> bridge.loadInterstitial(placement(payloadObject(payload))));
             case EventIds.AD_SHOW_INTERSTITIAL -> postAd("interstitial", placement(payloadObject(payload)), false, bridge -> bridge.showInterstitial(placement(payloadObject(payload))));

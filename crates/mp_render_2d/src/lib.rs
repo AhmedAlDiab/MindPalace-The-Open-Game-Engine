@@ -5,7 +5,7 @@
 //! `png`, `fdsm` and `schemars`, so the Android build never links host-only
 //! tooling.
 //!
-//! * [`QuadInstance`] is a 160-byte, 16-byte-aligned instanced vertex record.
+//! * [`QuadInstance`] is a 176-byte, 16-byte-aligned instanced vertex record.
 //! * [`QuadBatch`] is a reusable, deterministically sorted instance list.
 //! * One WGSL module implements sprite, SDF, 9-slice and MSDF modes.
 //! * [`Atlas`] and [`Font`] load only raw `.rgba` data plus JSON metadata.

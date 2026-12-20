@@ -2,10 +2,13 @@
 //!
 //! A [`UiDoc`] is the JSON form of a screen: one widget tree that the runtime
 //! turns into a [`mp_ui::UINode`] tree plus widget state. Widgets are leaves or
-//! containers; only buttons, toggles, sliders, scroll containers and modals
-//! carry behaviour.
+//! containers; buttons, toggles, sliders, progress bars, gauges, badges,
+//! radial dials, scroll containers and modals carry behaviour or state.
 
 use serde::{Deserialize, Serialize};
+
+/// Maximum widget name bytes accepted for a stable UI handle.
+pub const MAX_WIDGET_NAME_BYTES: usize = 32;
 
 /// Root of an authored screen.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -71,6 +74,11 @@ pub enum WidgetDef {
     Scroll(ScrollDef),
     Image(ImageDef),
     Modal(ModalDef),
+    ProgressBar(ProgressBarDef),
+    Gauge(ProgressBarDef),
+    Badge(BadgeDef),
+    GridLayout(GridLayoutDef),
+    RadialDial(RadialDialDef),
 }
 
 impl Default for WidgetDef {
@@ -107,6 +115,8 @@ pub struct StackDef {
     pub grow: f32,
     #[serde(default)]
     pub children: Vec<WidgetDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -120,6 +130,8 @@ pub struct TextDef {
     pub width: Option<f32>,
     #[serde(default)]
     pub height: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -133,6 +145,8 @@ pub struct ButtonDef {
     pub height: Option<f32>,
     #[serde(default)]
     pub disabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -146,6 +160,8 @@ pub struct ToggleDef {
     pub width: Option<f32>,
     #[serde(default = "default_row_height")]
     pub height: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -159,9 +175,13 @@ pub struct SliderDef {
     #[serde(default = "default_one")]
     pub max: f32,
     #[serde(default)]
+    pub detents: u16,
+    #[serde(default)]
     pub width: Option<f32>,
     #[serde(default = "default_row_height")]
     pub height: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl Default for SliderDef {
@@ -170,8 +190,136 @@ impl Default for SliderDef {
             value: 0.0,
             min: 0.0,
             max: 1.0,
+            detents: 0,
             width: None,
             height: Some(64.0),
+            name: None,
+        }
+    }
+}
+
+/// Horizontal progress bar or gauge.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ProgressBarDef {
+    #[serde(default)]
+    pub value: f32,
+    #[serde(default)]
+    pub min: f32,
+    #[serde(default = "default_one")]
+    pub max: f32,
+    #[serde(default = "default_true")]
+    pub show_value: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl Default for ProgressBarDef {
+    fn default() -> Self {
+        Self {
+            value: 0.0,
+            min: 0.0,
+            max: 1.0,
+            show_value: true,
+            width: None,
+            height: None,
+            name: None,
+        }
+    }
+}
+
+/// Small pill label.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct BadgeDef {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// Fixed-column grid container.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct GridLayoutDef {
+    #[serde(default = "default_grid_columns")]
+    pub columns: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f32>,
+    #[serde(default)]
+    pub padding: [f32; 4],
+    #[serde(default)]
+    pub gap: f32,
+    #[serde(default)]
+    pub grow: f32,
+    #[serde(default)]
+    pub children: Vec<WidgetDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl Default for GridLayoutDef {
+    fn default() -> Self {
+        Self {
+            columns: 2,
+            width: None,
+            height: None,
+            padding: [0.0; 4],
+            gap: 0.0,
+            grow: 0.0,
+            children: Vec::new(),
+            name: None,
+        }
+    }
+}
+
+/// Circular dial with optional detents.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RadialDialDef {
+    #[serde(default)]
+    pub value: f32,
+    #[serde(default)]
+    pub min: f32,
+    #[serde(default = "default_one")]
+    pub max: f32,
+    #[serde(default)]
+    pub detents: u16,
+    #[serde(default = "default_true")]
+    pub show_value: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl Default for RadialDialDef {
+    fn default() -> Self {
+        Self {
+            value: 0.0,
+            min: 0.0,
+            max: 1.0,
+            detents: 0,
+            show_value: true,
+            width: None,
+            height: None,
+            name: None,
         }
     }
 }
@@ -189,6 +337,8 @@ pub struct ScrollDef {
     pub max_offset: f32,
     #[serde(default)]
     pub children: Vec<WidgetDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// A sprite drawn from a baked atlas frame.
@@ -211,6 +361,8 @@ pub struct ImageDef {
     /// Straight-alpha tint multiplied with the sprite (defaults to white).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tint: Option<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// Full-screen modal group. The back button closes it.
@@ -222,6 +374,8 @@ pub struct ModalDef {
     pub open: bool,
     #[serde(default)]
     pub children: Vec<WidgetDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 fn default_font_size() -> f32 {
@@ -234,6 +388,14 @@ fn default_row_height() -> Option<f32> {
 
 fn default_one() -> f32 {
     1.0
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_grid_columns() -> u16 {
+    2
 }
 
 #[cfg(test)]
@@ -304,5 +466,38 @@ mod tests {
     #[test]
     fn unknown_widgets_are_rejected() {
         assert!(serde_json::from_str::<UiDoc>(r#"{"root":{"type":"magic"}}"#).is_err());
+    }
+
+    #[test]
+    fn rich_widgets_fill_defaults_and_round_trip() {
+        let doc: UiDoc = serde_json::from_str(
+            r#"{"root":{"type":"stack","children":[
+                {"type":"progress_bar"},
+                {"type":"gauge"},
+                {"type":"badge"},
+                {"type":"grid_layout"},
+                {"type":"radial_dial"},
+                {"type":"slider"}
+            ]}}"#,
+        )
+        .expect("rich widgets parse");
+        let WidgetDef::Stack(stack) = &doc.root else {
+            panic!("root is a stack");
+        };
+        assert!(matches!(&stack.children[0], WidgetDef::ProgressBar(d)
+            if d.value == 0.0 && d.min == 0.0 && d.max == 1.0 && d.show_value));
+        assert!(matches!(&stack.children[1], WidgetDef::Gauge(d)
+            if d.min == 0.0 && d.max == 1.0 && d.show_value));
+        assert!(matches!(&stack.children[2], WidgetDef::Badge(d)
+            if d.label.is_empty() && d.width.is_none() && d.name.is_none()));
+        assert!(matches!(&stack.children[3], WidgetDef::GridLayout(d)
+            if d.columns == 2 && d.padding == [0.0; 4] && d.gap == 0.0
+                && d.grow == 0.0 && d.children.is_empty()));
+        assert!(matches!(&stack.children[4], WidgetDef::RadialDial(d)
+            if d.detents == 0 && d.max == 1.0 && d.show_value));
+        assert!(matches!(&stack.children[5], WidgetDef::Slider(d) if d.detents == 0));
+        let encoded = serde_json::to_string(&doc).unwrap();
+        let decoded: UiDoc = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, doc);
     }
 }

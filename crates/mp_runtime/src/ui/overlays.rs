@@ -60,6 +60,22 @@ impl ModalStack {
         self.entries[self.len].take()
     }
 
+    /// Remove a specific modal wherever it sits in the stack.
+    pub fn remove(&mut self, widget: u16) -> bool {
+        let Some(index) = self.entries[..self.len]
+            .iter()
+            .position(|entry| entry.is_some_and(|entry| entry.widget == widget))
+        else {
+            return false;
+        };
+        for next in index + 1..self.len {
+            self.entries[next - 1] = self.entries[next];
+        }
+        self.entries[self.len - 1] = None;
+        self.len -= 1;
+        true
+    }
+
     pub fn top(&self) -> Option<ModalEntry> {
         if self.len == 0 {
             None
@@ -233,6 +249,23 @@ mod tests {
             stack.push(i as u16, 0, 1);
         }
         assert!(!stack.push(99, 0, 1), "full stack rejects");
+    }
+
+    #[test]
+    fn modal_stack_removes_a_middle_entry() {
+        let mut stack = ModalStack::new();
+        assert!(stack.push(1, 10, 12));
+        assert!(stack.push(2, 20, 25));
+        assert!(stack.push(3, 30, 35));
+        assert!(stack.remove(2));
+        assert_eq!(stack.top().map(|e| e.widget), Some(3));
+        assert!(stack.contains(1) && !stack.contains(2) && stack.contains(3));
+        assert_eq!(stack.len(), 2);
+        assert!(!stack.remove(2));
+        assert_eq!(stack.pop().map(|e| e.widget), Some(3));
+        assert!(stack.remove(1));
+        assert!(stack.is_empty());
+        assert!(!stack.remove(1));
     }
 
     #[test]

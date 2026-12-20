@@ -276,7 +276,7 @@ impl Renderer2D {
 
         batch.build();
         let bytes = bytemuck::cast_slice(batch.instances());
-        let offset = u64::from(first_instance) * 160;
+        let offset = u64::from(first_instance) * core::mem::size_of::<QuadInstance>() as u64;
         self.ensure_instance_capacity(device, offset + bytes.len() as u64);
         queue.write_buffer(&self.instance_buffer, offset, bytes);
         let byte_len = bytes.len() as u64;
@@ -325,7 +325,9 @@ impl Renderer2D {
         if bytes <= self.instance_capacity {
             return;
         }
-        let capacity = bytes.next_power_of_two().max(160);
+        let capacity = bytes
+            .next_power_of_two()
+            .max(core::mem::size_of::<QuadInstance>() as u64);
         self.instance_buffer = create_instance_buffer(device, capacity);
         self.instance_capacity = capacity;
     }
@@ -334,7 +336,7 @@ impl Renderer2D {
 fn create_instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("mp-quad-instances"),
-        size: size.max(160),
+        size: size.max(core::mem::size_of::<QuadInstance>() as u64),
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })

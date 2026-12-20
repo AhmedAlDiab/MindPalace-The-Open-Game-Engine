@@ -9,6 +9,9 @@ use super::widgets::{SliderState, WidgetKind};
 pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) -> UINode {
     let index = *cursor;
     *cursor = cursor.saturating_add(1);
+    if let Some(name) = widget_name(def) {
+        widgets.register_name(name, index);
+    }
     match def {
         WidgetDef::Stack(stack) => {
             let mut style = match stack.direction {
@@ -32,6 +35,10 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
                                 | WidgetDef::Button(_)
                                 | WidgetDef::Toggle(_)
                                 | WidgetDef::Slider(_)
+                                | WidgetDef::ProgressBar(_)
+                                | WidgetDef::Gauge(_)
+                                | WidgetDef::Badge(_)
+                                | WidgetDef::RadialDial(_)
                         )
                         && node.style.width.is_none()
                         && node.style.flex_grow == 0.
@@ -80,10 +87,15 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             if let Some(widget) = widgets.push(WidgetKind::Slider, index)
                 && let Some(slot) = widgets.slot_mut(widget)
             {
-                slot.slider = SliderState {
+                let state = SliderState {
                     value: slider.value,
                     min: slider.min,
                     max: slider.max,
+                    detents: slider.detents,
+                };
+                slot.slider = SliderState {
+                    value: state.snap(state.value),
+                    ..state
                 };
             }
             let mut style =
@@ -141,5 +153,120 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             }
             UINode::with_children(UIStyle::column(), children)
         }
+        WidgetDef::ProgressBar(def) => {
+            if let Some(widget) = widgets.push(WidgetKind::ProgressBar, index)
+                && let Some(slot) = widgets.slot_mut(widget)
+            {
+                let state = SliderState {
+                    value: def.value,
+                    min: def.min,
+                    max: def.max,
+                    detents: 0,
+                };
+                slot.slider = SliderState {
+                    value: state.snap(state.value),
+                    ..state
+                };
+                slot.show_value = def.show_value;
+            }
+            let mut style = UIStyle::sized(def.width.unwrap_or(0.0), def.height.unwrap_or(28.0));
+            style.width = def.width;
+            UINode::new(style)
+        }
+        WidgetDef::Gauge(def) => {
+            if let Some(widget) = widgets.push(WidgetKind::Gauge, index)
+                && let Some(slot) = widgets.slot_mut(widget)
+            {
+                let state = SliderState {
+                    value: def.value,
+                    min: def.min,
+                    max: def.max,
+                    detents: 0,
+                };
+                slot.slider = SliderState {
+                    value: state.snap(state.value),
+                    ..state
+                };
+                slot.show_value = def.show_value;
+            }
+            let mut style = UIStyle::sized(def.width.unwrap_or(0.0), def.height.unwrap_or(120.0));
+            style.width = def.width;
+            UINode::new(style)
+        }
+        WidgetDef::Badge(def) => {
+            let label = widgets.authored_label(&def.label);
+            if let Some(widget) = widgets.push(WidgetKind::Badge, index)
+                && let Some(slot) = widgets.slot_mut(widget)
+            {
+                slot.label = label;
+            }
+            let mut style = UIStyle::sized(def.width.unwrap_or(0.0), def.height.unwrap_or(32.0));
+            style.width = def.width;
+            UINode::new(style)
+        }
+        WidgetDef::GridLayout(grid) => {
+            let mut style = UIStyle::column();
+            style.width = grid.width;
+            style.height = grid.height;
+            style.padding = grid.padding;
+            style.gap = grid.gap;
+            style.flex_grow = grid.grow;
+            let columns = grid.columns.max(1) as usize;
+            let mut rows = Vec::new();
+            for chunk in grid.children.chunks(columns) {
+                *cursor = cursor.saturating_add(1);
+                let mut row_style = UIStyle::row();
+                row_style.gap = grid.gap;
+                let row_children = chunk
+                    .iter()
+                    .map(|child| {
+                        let mut node = build(child, cursor, widgets);
+                        if node.style.width.is_none() && node.style.flex_grow == 0.0 {
+                            node.style.flex_grow = 1.0;
+                        }
+                        node
+                    })
+                    .collect();
+                rows.push(UINode::with_children(row_style, row_children));
+            }
+            UINode::with_children(style, rows)
+        }
+        WidgetDef::RadialDial(def) => {
+            if let Some(widget) = widgets.push(WidgetKind::RadialDial, index)
+                && let Some(slot) = widgets.slot_mut(widget)
+            {
+                let state = SliderState {
+                    value: def.value,
+                    min: def.min,
+                    max: def.max,
+                    detents: def.detents,
+                };
+                slot.slider = SliderState {
+                    value: state.snap(state.value),
+                    ..state
+                };
+                slot.show_value = def.show_value;
+            }
+            let mut style = UIStyle::sized(def.width.unwrap_or(0.0), def.height.unwrap_or(160.0));
+            style.width = def.width;
+            UINode::new(style)
+        }
+    }
+}
+
+fn widget_name(def: &WidgetDef) -> Option<&str> {
+    match def {
+        WidgetDef::Stack(d) => d.name.as_deref(),
+        WidgetDef::Text(d) => d.name.as_deref(),
+        WidgetDef::Button(d) => d.name.as_deref(),
+        WidgetDef::Toggle(d) => d.name.as_deref(),
+        WidgetDef::Slider(d) => d.name.as_deref(),
+        WidgetDef::Scroll(d) => d.name.as_deref(),
+        WidgetDef::Image(d) => d.name.as_deref(),
+        WidgetDef::Modal(d) => d.name.as_deref(),
+        WidgetDef::ProgressBar(d) | WidgetDef::Gauge(d) => d.name.as_deref(),
+        WidgetDef::Badge(d) => d.name.as_deref(),
+        WidgetDef::GridLayout(d) => d.name.as_deref(),
+        WidgetDef::RadialDial(d) => d.name.as_deref(),
     }
 }

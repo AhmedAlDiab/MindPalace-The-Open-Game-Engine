@@ -6,6 +6,10 @@
 //! type lives in. Grows staged per milestone; only items that already exist
 //! are re-exported.
 
+pub use crate::host_requests::{
+    ClipboardReply, ImeEvent, ImeEventKind, ImeRequest, MAX_CLIPBOARD_BYTES, MAX_IME_TEXT_BYTES,
+};
+pub use crate::runtime_assets::MAX_DATA_BYTES;
 pub use crate::viewport::{
     canvas_rect_to_physical, canvas_to_physical_scale, physical_to_canvas_scale,
 };
@@ -35,7 +39,8 @@ pub use mp_platform::{
     PlatformEvent, SafeAreaInsets, UiCommand, decode_ad_event,
 };
 pub use mp_schema::{
-    Collider2d, ColliderShape2d, Parent, ShapeKind, ShapeSdf, TextAlign, TextMsdf, Transform,
+    Collider2d, ColliderShape2d, Parent, ScreenSpace, ShapeKind, ShapeSdf, TextAlign, TextMsdf,
+    Transform,
 };
 
 pub use crate::anim_sm::{
@@ -52,10 +57,12 @@ pub use crate::timeline::{TimelineHandle, TimelinePool, TweenSpec, TweenTimeline
 pub use crate::transition::{SceneTransition, TransitionEvent, TransitionKind};
 pub use crate::tween::{TweenPool, TweenProperty};
 pub use crate::ui::{
-    ModalStack, Spotlight, ToastQueue, UiTheme, UiTree, WidgetEvent, WidgetEventSink, ui_tree_for,
+    ModalStack, Spotlight, ToastQueue, UiMutations, UiTheme, UiTree, WidgetEvent, WidgetEventSink,
+    ui_tree_for,
 };
 pub use crate::{FixedStage, GameApp, GamePlugin, TouchEvent, TouchPhase};
 pub use crate::{GestureConfig, GestureEvent, GestureKind, SwipeDir4, SwipeDir8};
+pub use crate::{StrokeConfig, StrokeEvent, SweepShape, SweepTarget};
 
 // `Arc` is part of the copy-paste `GamePlugin::audio_bank` signature, so the
 // prelude re-exports it: the skill pack's snippet must compile with one import.

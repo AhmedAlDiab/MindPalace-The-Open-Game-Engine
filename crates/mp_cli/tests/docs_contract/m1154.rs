@@ -75,8 +75,8 @@ fn release_metrics_and_host_contracts_stay_current() {
         "< 5,000,000 B (~4.77 MiB)",
         "MIT",
         "Apache",
-        "Skill pack v22",
-        "2529117f38b85996",
+        "Skill pack v23",
+        "eb3d63b45c4a98d9",
     ] {
         assert!(readme.contains(token), "README missing {token}");
     }
@@ -95,11 +95,11 @@ fn release_metrics_and_host_contracts_stay_current() {
         (
             "CLI_REFERENCE.md",
             &[
-                "Pack v22 identity is `2529117f38b85996`",
+                "Pack v23 identity is `eb3d63b45c4a98d9`",
                 "seven path/body",
                 "fixed order",
-                "Legacy v21 recognition requires",
-                "both version `21` and digest `64ebdba04971f259`",
+                "Legacy v22 recognition requires",
+                "both version `22` and digest `2529117f38b85996`",
                 "its version header alone is",
                 "insufficient",
             ][..],
@@ -112,7 +112,7 @@ fn release_metrics_and_host_contracts_stay_current() {
                 "take_consent_event",
                 "fresh status",
                 "PlayerHost alone",
-                "56 assigned IDs",
+                "61 assigned IDs",
             ][..],
         ),
         (

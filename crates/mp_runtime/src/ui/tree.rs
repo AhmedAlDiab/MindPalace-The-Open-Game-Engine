@@ -7,24 +7,28 @@ use mp_ui::{LayoutEngine, UILayout, UINode, UIRect};
 use super::build::build;
 use super::hit::{CanvasClip, HitMap, HitTarget};
 use super::overlays::{Spotlight, ToastQueue};
+use super::pins::{PinTable, pin_override};
 use super::set::WidgetSet;
 use super::widgets::{MAX_WIDGETS, WidgetEventSink, WidgetKind};
 use crate::TouchEvent;
 
 #[path = "capture.rs"]
 mod capture;
+#[path = "mutate.rs"]
+mod mutate;
 
 /// Root node plus cached layout, widgets and hit targets.
 pub struct UiTree {
     engine: LayoutEngine,
     root: UINode,
-    layout: UILayout,
+    pub(super) layout: UILayout,
     widgets: WidgetSet,
     hit: HitMap,
     toasts: ToastQueue,
     spotlight: Spotlight,
     captures: [Option<capture::Capture>; 10],
     scroll_clips: [Option<UIRect>; MAX_WIDGETS],
+    pub(super) pins: PinTable,
 }
 
 impl UiTree {
@@ -41,6 +45,7 @@ impl UiTree {
             spotlight: Spotlight::new(),
             captures: [None; 10],
             scroll_clips: [None; MAX_WIDGETS],
+            pins: PinTable::new(),
         }
     }
 
@@ -56,6 +61,7 @@ impl UiTree {
             spotlight: Spotlight::new(),
             captures: [None; 10],
             scroll_clips: [None; MAX_WIDGETS],
+            pins: PinTable::new(),
         }
     }
 
@@ -77,6 +83,7 @@ impl UiTree {
         self.hit.clear();
         self.captures.fill(None);
         self.scroll_clips.fill(None);
+        self.pins.clear();
         self.mark_dirty();
     }
 
@@ -138,6 +145,8 @@ impl UiTree {
             &mut index,
             None,
             0,
+            &self.pins,
+            [0.0; 2],
             &mut self.scroll_clips,
         );
         // A modal owns the touch surface: everything below its layer is
@@ -242,10 +251,23 @@ fn walk_hit(
     index: &mut usize,
     scroll: Option<(UIRect, f32)>,
     layer: u8,
+    pins: &PinTable,
+    pin: [f32; 2],
     scroll_clips: &mut [Option<UIRect>; MAX_WIDGETS],
 ) {
     let node_index = *index;
     *index += 1;
+    if node.hidden {
+        *index += node.node_count().saturating_sub(1);
+        return;
+    }
+    if u16::try_from(node_index)
+        .ok()
+        .is_some_and(|id| pins.get(id).is_some_and(|entry| entry.hidden))
+    {
+        *index += node.node_count().saturating_sub(1);
+        return;
+    }
     // The widget set addresses nodes with `u16`. A tree past 65,535 nodes cannot
     // be addressed, so stop registering hit targets instead of wrapping the cast
     // and aliasing an unrelated node. The walk keeps counting indices so the
@@ -264,27 +286,40 @@ fn walk_hit(
                 index,
                 scroll,
                 layer,
+                pins,
+                pin,
                 scroll_clips,
             );
         }
         return;
     };
     let raw = layout.get(node_index).unwrap_or_default();
-    let rect = match scroll {
-        Some((_, offset)) => UIRect {
-            y: raw.y - offset,
-            ..raw
-        },
-        None => raw,
-    };
     let widget = widgets.widget_for_node(node_id);
     let kind = widget.and_then(|w| widgets.slot(w)).map(|slot| slot.kind);
+    let inherited = if kind == Some(WidgetKind::Modal) {
+        [0.0, 0.0]
+    } else {
+        pin
+    };
+    let total = pin_override(pins, node_id, raw).unwrap_or(inherited);
+    let base = UIRect {
+        x: raw.x + total[0],
+        y: raw.y + total[1],
+        ..raw
+    };
+    let rect = match scroll {
+        Some((_, offset)) => UIRect {
+            y: base.y - offset,
+            ..base
+        },
+        None => base,
+    };
     if kind == Some(WidgetKind::Modal) && widget.is_some_and(|id| !widgets.modal_is_open(id)) {
         *index += node.node_count() - 1;
         return;
     }
     let (scroll, rect) = if kind == Some(WidgetKind::Modal) {
-        (None, raw)
+        (None, base)
     } else {
         (scroll, rect)
     };
@@ -321,6 +356,8 @@ fn walk_hit(
             index,
             child_scroll,
             layer,
+            pins,
+            total,
             scroll_clips,
         );
     }

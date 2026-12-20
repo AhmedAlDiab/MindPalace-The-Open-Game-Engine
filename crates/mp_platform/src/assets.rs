@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 
 mod containment;
 
+/// Default upper bound for gameplay data loaded through `load_data_bytes`.
+pub const MAX_DATA_ASSET_BYTES: usize = 4 * 1024 * 1024;
+
 /// Read-only source of baked asset bytes.
 ///
 /// Implementations must be safe to share between the game and renderer setup
@@ -18,6 +21,21 @@ mod containment;
 pub trait AssetSource: Send + Sync {
     /// Read an entire asset. `path` uses `/` separators on every platform.
     fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>>;
+
+    /// Read an asset while enforcing an upper bound of `max_bytes`.
+    fn read_bytes_limited(&self, path: &Path, max_bytes: usize) -> io::Result<Vec<u8>> {
+        let bytes = self.read_bytes(path)?;
+        if bytes.len() > max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "asset {} exceeds limit of {max_bytes} bytes",
+                    path.display()
+                ),
+            ));
+        }
+        Ok(bytes)
+    }
 
     /// Directory that `path` arguments are resolved against.
     ///
@@ -65,6 +83,43 @@ impl AssetSource for FsAssetSource {
     }
 
     fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
+        let canonical_path = self.resolve_canonical(path)?;
+        std::fs::read(canonical_path)
+    }
+
+    fn read_bytes_limited(&self, path: &Path, max_bytes: usize) -> io::Result<Vec<u8>> {
+        use std::io::Read;
+        let canonical_path = self.resolve_canonical(path)?;
+        let file = std::fs::File::open(&canonical_path)?;
+        let meta = file.metadata()?;
+        if meta.len() > max_bytes as u64 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "asset {} ({} bytes) exceeds limit of {max_bytes} bytes",
+                    path.display(),
+                    meta.len()
+                ),
+            ));
+        }
+        let mut bytes = Vec::new();
+        let limit = (max_bytes as u64).saturating_add(1);
+        file.take(limit).read_to_end(&mut bytes)?;
+        if bytes.len() > max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "asset {} exceeds limit of {max_bytes} bytes",
+                    path.display()
+                ),
+            ));
+        }
+        Ok(bytes)
+    }
+}
+
+impl FsAssetSource {
+    fn resolve_canonical(&self, path: &Path) -> io::Result<PathBuf> {
         // Defence in depth: `resolve_within` already rejects these, but a direct
         // `read_bytes` call must never escape the root either.
         if path.is_absolute()
@@ -101,7 +156,7 @@ impl AssetSource for FsAssetSource {
                 "asset symlink escapes its root",
             ));
         }
-        std::fs::read(canonical_path)
+        Ok(canonical_path)
     }
 }
 

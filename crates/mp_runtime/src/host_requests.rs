@@ -5,9 +5,14 @@ use mp_platform::{HapticKind, HapticPrimitive};
 
 use crate::GameApp;
 mod ads;
+mod input_bridge;
 mod screenshot;
 mod services;
 pub use ads::{AdRequest, AdState};
+pub use input_bridge::{
+    ClipboardReply, ImeEvent, ImeEventKind, ImeRequest, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_REPLIES,
+    MAX_CLIPBOARD_REQUESTS, MAX_IME_EVENTS, MAX_IME_REQUESTS, MAX_IME_TEXT_BYTES,
+};
 pub use screenshot::{
     MAX_SCREENSHOT_REPLIES, MAX_SCREENSHOT_REQUESTS, ScreenshotAction, ScreenshotCapture,
     ScreenshotReply, ScreenshotRequest,
@@ -122,6 +127,7 @@ pub(crate) struct HostRequests {
     consent_state: Option<mp_platform::ConsentReply>,
     pub(crate) services: services::ServiceQueues,
     pub(crate) screenshots: screenshot::ScreenshotQueues,
+    pub(crate) input_bridge: input_bridge::InputBridgeQueues,
     resumed: bool,
 }
 
@@ -138,12 +144,25 @@ impl HostRequests {
             consent_state: None,
             services: services::ServiceQueues::new(),
             screenshots: screenshot::ScreenshotQueues::new(),
+            input_bridge: input_bridge::InputBridgeQueues::new(),
             resumed: false,
         }
     }
 }
 
 impl GameApp {
+    /// Convert UI detent transitions queued for this tick into tactile ticks.
+    pub(crate) fn flush_ui_detent_haptics(&mut self) {
+        let ticks = self
+            .ui_events
+            .as_slice()
+            .iter()
+            .filter(|event| matches!(event, crate::ui::WidgetEvent::DetentTick { .. }))
+            .count() as u32;
+        for _ in 0..ticks {
+            self.request_haptic((HapticPrimitive::Tick, 1.0));
+        }
+    }
     /// Enqueue tactile feedback. A full queue rejects the request and counts it.
     pub fn request_haptic(&mut self, request: impl Into<HapticRequest>) -> bool {
         self.host_requests.haptics.push(request.into())

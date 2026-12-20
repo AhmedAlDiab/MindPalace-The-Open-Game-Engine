@@ -14,6 +14,7 @@ use crate::CliError;
 pub struct ScaffoldReport {
     pub project: String,
     pub template: String,
+    pub genre: Option<String>,
     pub android: bool,
     pub files_written: usize,
 }
@@ -21,24 +22,32 @@ pub struct ScaffoldReport {
 impl ScaffoldReport {
     /// `{"ok":true,"path":…,"project":…,"template":…,"android":…,"files_written":…}`.
     pub fn to_json(&self, path: &Path) -> Value {
-        json!({
+        let mut value = json!({
             "ok": true,
             "path": path.display().to_string(),
             "project": self.project,
             "template": self.template,
             "android": self.android,
             "files_written": self.files_written,
-        })
+        });
+        if let Some(genre) = &self.genre {
+            value["genre"] = json!(genre);
+        }
+        value
     }
 }
 
-/// Write a starter project using the requested template.
-pub fn scaffold_with_template(
+/// Write a starter project using the requested template and optional genre skeleton.
+pub fn scaffold_with_options(
     root: &Path,
     name: &str,
     template: Option<&str>,
+    genre: Option<&str>,
     engine_flag: Option<&Path>,
 ) -> Result<ScaffoldReport, CliError> {
+    let parsed_genre = genre
+        .map(crate::genre_templates::Genre::parse)
+        .transpose()?;
     let template = template.unwrap_or("empty");
     // Validate the derived package before creating the destination. In
     // particular, a project named `class` would derive
@@ -67,10 +76,14 @@ pub fn scaffold_with_template(
             )));
         }
     }
+    if let Some(selected) = parsed_genre {
+        crate::genre_templates::apply_genre(root, selected)?;
+    }
     crate::manifest::Manifest::load(root)?;
     Ok(ScaffoldReport {
         project: name.to_owned(),
         template: template.to_owned(),
+        genre: parsed_genre.map(|g| g.as_str().to_owned()),
         android: root.join("android").is_dir(),
         files_written: count_files(root),
     })
@@ -116,6 +129,7 @@ mod tests {
         let report = ScaffoldReport {
             project: "game".into(),
             template: "rust".into(),
+            genre: None,
             android: true,
             files_written: 7,
         };

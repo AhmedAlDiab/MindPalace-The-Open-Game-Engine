@@ -63,6 +63,7 @@ fn slider_maps_x_to_the_range() {
         value: 0.0,
         min: 0.0,
         max: 10.0,
+        detents: 0,
     };
     set.touch(slider, [50.0, 20.0], rect(), TouchPhase::Move, 0, &mut sink);
     assert_eq!(
@@ -95,6 +96,127 @@ fn scroll_clamps_and_shows_inertia() {
     set.step_scroll(1.0 / 60.0);
     assert!(set.scroll_offset(scroll) > before + 1.0);
     assert!(set.scroll_offset(scroll) <= 100.0);
+}
+
+#[test]
+fn stepped_slider_ticks_only_on_detent_transitions() {
+    let (mut set, mut sink) = (WidgetSet::new(), WidgetEventSink::new());
+    let slider = set.push(WidgetKind::Slider, 1).unwrap();
+    set.slot_mut(slider).unwrap().slider = SliderState {
+        value: 0.0,
+        min: 0.0,
+        max: 100.0,
+        detents: 3,
+    };
+    set.touch(slider, [40.0, 20.0], rect(), TouchPhase::Down, 0, &mut sink);
+    assert_eq!(
+        sink.as_slice(),
+        &[
+            WidgetEvent::SliderChanged {
+                widget: slider,
+                value: 50.0
+            },
+            WidgetEvent::DetentTick { widget: slider },
+        ]
+    );
+    sink.clear();
+    set.touch(slider, [45.0, 20.0], rect(), TouchPhase::Move, 0, &mut sink);
+    assert!(sink.is_empty());
+    set.touch(slider, [80.0, 20.0], rect(), TouchPhase::Move, 0, &mut sink);
+    assert_eq!(
+        sink.as_slice(),
+        &[
+            WidgetEvent::SliderChanged {
+                widget: slider,
+                value: 100.0
+            },
+            WidgetEvent::DetentTick { widget: slider },
+        ]
+    );
+    sink.clear();
+    for phase in [TouchPhase::Up, TouchPhase::Cancel] {
+        set.touch(slider, [10.0, 20.0], rect(), phase, 0, &mut sink);
+    }
+    assert!(sink.is_empty());
+    assert_eq!(set.slot(slider).unwrap().slider.value, 100.0);
+}
+
+#[test]
+fn continuous_slider_emits_no_detent_ticks() {
+    let (mut set, mut sink) = (WidgetSet::new(), WidgetEventSink::new());
+    let slider = set.push(WidgetKind::Slider, 1).unwrap();
+    set.slot_mut(slider).unwrap().slider = SliderState {
+        value: 0.0,
+        min: 0.0,
+        max: 10.0,
+        detents: 0,
+    };
+    set.touch(slider, [50.0, 20.0], rect(), TouchPhase::Down, 0, &mut sink);
+    assert_eq!(
+        sink.as_slice(),
+        &[WidgetEvent::SliderChanged {
+            widget: slider,
+            value: 5.0
+        }]
+    );
+}
+
+#[test]
+fn radial_dial_maps_angle_snaps_and_ticks_only_on_transitions() {
+    let (mut set, mut sink) = (WidgetSet::new(), WidgetEventSink::new());
+    let dial = set.push(WidgetKind::RadialDial, 1).unwrap();
+    set.slot_mut(dial).unwrap().slider = SliderState {
+        value: 0.0,
+        min: 0.0,
+        max: 100.0,
+        detents: 5,
+    };
+    let square = UIRect {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 100.0,
+    };
+    let state = set.slot(dial).unwrap().slider;
+    assert_eq!(state.value_at_angle(square, [50.0, 50.0]), None);
+    assert!((state.value_at_angle(square, [100.0, 50.0]).unwrap() - 25.0).abs() < 1e-4);
+    assert_eq!(state.value_at_angle(square, [50.0, 0.0]), Some(0.0));
+    assert!((state.value_at_angle(square, [50.0, 100.0]).unwrap() - 50.0).abs() < 1e-4);
+    assert!((state.value_at_angle(square, [0.0, 50.0]).unwrap() - 75.0).abs() < 1e-4);
+    set.touch(dial, [50.0, 50.0], square, TouchPhase::Down, 0, &mut sink);
+    assert!(sink.is_empty());
+    for (point, value) in [
+        ([100.0, 50.0], 25.0),
+        ([50.0, 100.0], 50.0),
+        ([50.0, 0.0], 0.0),
+    ] {
+        set.touch(dial, point, square, TouchPhase::Move, 0, &mut sink);
+        assert_eq!(
+            sink.as_slice(),
+            &[
+                WidgetEvent::SliderChanged {
+                    widget: dial,
+                    value
+                },
+                WidgetEvent::DetentTick { widget: dial },
+            ]
+        );
+        sink.clear();
+    }
+    for phase in [TouchPhase::Up, TouchPhase::Cancel] {
+        set.touch(dial, [50.0, 0.0], square, phase, 0, &mut sink);
+    }
+    assert!(sink.is_empty());
+    set.slot_mut(dial).unwrap().slider.detents = 0;
+    set.slot_mut(dial).unwrap().slider.value = 0.0;
+    set.touch(dial, [100.0, 50.0], square, TouchPhase::Down, 0, &mut sink);
+    assert_eq!(
+        sink.as_slice(),
+        &[WidgetEvent::SliderChanged {
+            widget: dial,
+            value: 25.0
+        }]
+    );
 }
 
 #[test]

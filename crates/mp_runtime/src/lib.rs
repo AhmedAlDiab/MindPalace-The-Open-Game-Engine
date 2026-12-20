@@ -22,7 +22,7 @@ use mp_render_2d::QUAD_FLAG_SDF;
 use mp_render_2d::{CameraView, QuadInstance, frame_uv, layout_text_into, nine_slice_insets};
 use mp_schema::assets::{AtlasFrame, AtlasMeta, MsdfFontMeta};
 use mp_schema::{
-    Camera2D, EntityDef, NineSlice, SNAPSHOT_SCHEMA_URL, Scene, ShapeKind, ShapeSdf,
+    Camera2D, EntityDef, NineSlice, SNAPSHOT_SCHEMA_URL, Scene, ScreenSpace, ShapeKind, ShapeSdf,
     SpriteRenderer, TextMsdf, Transform, WidgetDef,
 };
 use serde::de::DeserializeOwned;
@@ -48,6 +48,7 @@ pub use gestures::{
     GestureConfig, GestureEvent, GestureKind, GestureRecognizer, SwipeDir4, SwipeDir8,
 };
 pub use mp_schema::assign_ids;
+pub use stroke::{StrokeConfig, StrokeEvent, SweepShape, SweepTarget};
 pub use time_control::TimeControl;
 pub mod camera;
 pub use camera::{CameraBounds, CameraFollow, CameraRig, CameraShakeConfig, MAX_REASONABLE_ZOOM};
@@ -68,11 +69,14 @@ pub mod save;
 pub mod scenes;
 pub mod state_diff;
 pub mod storage;
+pub mod stroke;
+mod stroke_geom;
 pub mod timeline;
 pub mod transition;
 pub mod tween;
 pub mod ui;
 
+pub use runtime_assets::MAX_DATA_BYTES;
 pub use storage::MemoryStorage;
 pub use ui::{
     HitMap, HitTarget, UiTree, WidgetEvent, WidgetEventSink, WidgetKind, WidgetSet, WidgetSlot,
@@ -116,6 +120,7 @@ impl GamePlugin for DeclarativePlugin {
         app.register_component::<SpriteRenderer>("SpriteRenderer");
         app.register_component::<NineSlice>("NineSlice");
         app.register_component::<TextMsdf>("TextMsdf");
+        app.register_component::<ScreenSpace>("ScreenSpace");
     }
 }
 
@@ -362,8 +367,10 @@ pub struct GameApp {
     tick_touches: Vec<TouchEvent>,
     buffered_touches: touch_buffer::TouchBuffer,
     gestures: GestureRecognizer,
+    strokes: stroke::StrokeBuffer,
     collision_diagnostics: std::cell::RefCell<collision::CollisionWorld>,
     ui_events: ui::WidgetEventSink,
+    ui_mutations: ui::UiMutations,
     safe_area: SafeAreaInsets,
     surface_size: Option<[u32; 2]>,
     atlases: BTreeMap<String, AtlasAsset>,
@@ -474,8 +481,10 @@ impl GameApp {
             tick_touches: Vec::with_capacity(128),
             buffered_touches: touch_buffer::TouchBuffer::new(),
             gestures: GestureRecognizer::new(GestureConfig::default()),
+            strokes: stroke::StrokeBuffer::new(StrokeConfig::default()),
             collision_diagnostics: std::cell::RefCell::new(collision::CollisionWorld::new()),
             ui_events: ui::WidgetEventSink::new(),
+            ui_mutations: ui::UiMutations::new(),
             safe_area: SafeAreaInsets::ZERO,
             surface_size: None,
             atlases: BTreeMap::new(),
@@ -836,11 +845,40 @@ impl GameApp {
         self.gestures.set_config(config)
     }
 
+    /// Strokes recognized on the last positive simulation tick.
+    pub fn stroke_events(&self) -> &[StrokeEvent] {
+        self.strokes.events()
+    }
+
+    /// Number of stroke events discarded after the fixed event buffer filled.
+    pub fn dropped_stroke_events(&self) -> u32 {
+        self.strokes.dropped()
+    }
+
+    pub fn stroke_config(&self) -> StrokeConfig {
+        self.strokes.config()
+    }
+
+    pub fn set_stroke_config(&mut self, config: StrokeConfig) -> bool {
+        self.strokes.set_config(config)
+    }
+
+    /// Replace the sweep target table; returns how many valid targets were stored.
+    pub fn set_sweep_targets(&mut self, targets: &[SweepTarget]) -> usize {
+        self.strokes.set_sweep_targets(targets)
+    }
+
+    /// Simplified and grid-snapped path of the stroke drawn by `pointer_id`.
+    pub fn stroke_path(&self, pointer_id: u32) -> &[[f32; 2]] {
+        self.strokes.path(pointer_id)
+    }
+
     /// Discard input buffered only while hitstop freezes the world.
     /// The newest 64 samples are retained; the oldest are dropped.
     pub fn clear_buffered_touches(&mut self) {
         self.buffered_touches.clear();
         self.gestures.clear();
+        self.strokes.clear();
     }
 
     /// Widget events waiting for the next tick; readable by every fixed stage.
@@ -946,6 +984,7 @@ impl GameApp {
         let world_dt = self.world_dt();
         self.tick_touches.clear();
         self.gestures.clear_events();
+        self.strokes.clear_events();
         self.ingest_live_touches();
         self.apply_input(self.tick);
         for index in 0..self.unscaled_systems.len() {
@@ -960,6 +999,7 @@ impl GameApp {
             let deferred = self.tick_touches.len() - current;
             self.tick_touches.rotate_right(deferred);
             self.gestures.process(self.tick, &self.tick_touches);
+            self.strokes.process(&self.tick_touches);
             self.run_fixed_systems(FixedStage::PreUpdate, pre);
             self.run_fixed_systems(FixedStage::Update, update);
             if self.scene.demo_motion {
@@ -973,6 +1013,7 @@ impl GameApp {
         } else {
             self.buffered_touches.clear();
             self.gestures.clear();
+            self.strokes.clear();
         }
         // Auto-wired declarative effects (presentation-only; inert when the
         // scene declares none, so locked hashes are untouched).
@@ -982,6 +1023,9 @@ impl GameApp {
             self.transition_event = transition_event;
         }
         self.step_motion(world_dt);
+        if !self.time_control.buffering_touches() {
+            self.flush_ui_detent_haptics();
+        }
         self.apply_scene_requests(transition_event);
         // Keep the music ring ahead of the device. Inert without a stream.
         self.auto_pump_music();
@@ -1009,6 +1053,12 @@ impl GameApp {
     }
 
     fn load_entities(&mut self) -> Result<(), BuildError> {
+        let expanded =
+            mp_schema::expand_prefab_instances(&self.scene).map_err(BuildError::Asset)?;
+        if !expanded.is_empty() {
+            self.scene.root_entities.extend(expanded);
+            self.scene.instances.clear();
+        }
         check_hierarchy(&self.scene)?;
         if self
             .scene
@@ -1053,6 +1103,7 @@ impl GameApp {
         sync_component(&mut self.world, entity, &def.components.sprite_renderer);
         sync_component(&mut self.world, entity, &def.components.nine_slice);
         sync_component(&mut self.world, entity, &def.components.text_msdf);
+        sync_component(&mut self.world, entity, &def.components.screen_space);
         sync_component(&mut self.world, entity, &def.components.collider);
         if let Some(camera) = &def.components.camera_2d {
             self.camera = camera.clone();
@@ -1082,7 +1133,12 @@ impl GameApp {
     /// Successful reload clears queued input, gesture state, UI events, and the
     /// Back latch. Built-in components are replaced or removed per entity.
     /// Duplicate ids are rejected before any mutation.
-    pub fn reload_scene(&mut self, scene: Scene) -> Result<(), BuildError> {
+    pub fn reload_scene(&mut self, mut scene: Scene) -> Result<(), BuildError> {
+        let expanded = mp_schema::expand_prefab_instances(&scene).map_err(BuildError::Asset)?;
+        if !expanded.is_empty() {
+            scene.root_entities.extend(expanded);
+            scene.instances.clear();
+        }
         check_hierarchy(&scene)?;
         if scene
             .root_entities
@@ -1340,6 +1396,8 @@ impl GameApp {
             if transform.scale_x == 0.0 || transform.scale_y == 0.0 {
                 continue;
             }
+            let screen_space = self.world.world().get::<&ScreenSpace>(entity).is_ok();
+            let first = out.len();
             if let Some(shape) = shape
                 && (shape.fill[3] > 0.0 || (shape.border_width > 0.0 && shape.border[3] > 0.0))
             {
@@ -1418,6 +1476,11 @@ impl GameApp {
                                 sin * x + cos * y + if column == 3 { transform.y } else { 0. };
                         }
                     }
+                }
+            }
+            if screen_space {
+                for quad in &mut out[first..] {
+                    quad.set_screen_space(true);
                 }
             }
         }
@@ -1533,8 +1596,19 @@ fn collect_ui_atlas_refs(def: &WidgetDef, out: &mut BTreeSet<String>) {
                 collect_ui_atlas_refs(child, out);
             }
         }
-        WidgetDef::Text(_) | WidgetDef::Button(_) | WidgetDef::Toggle(_) | WidgetDef::Slider(_) => {
+        WidgetDef::GridLayout(grid) => {
+            for child in &grid.children {
+                collect_ui_atlas_refs(child, out);
+            }
         }
+        WidgetDef::Text(_)
+        | WidgetDef::Button(_)
+        | WidgetDef::Toggle(_)
+        | WidgetDef::Slider(_)
+        | WidgetDef::ProgressBar(_)
+        | WidgetDef::Gauge(_)
+        | WidgetDef::Badge(_)
+        | WidgetDef::RadialDial(_) => {}
     }
 }
 
@@ -1709,8 +1783,8 @@ fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
         ShapeKind::Circle => half_w.min(half_h),
         ShapeKind::RoundedRect => shape.corner_radius.min(half_w.min(half_h)),
     };
-    if shape.shadow_strength > 0.0 {
-        return QuadInstance::sdf_shadowed(
+    let mut quad = if shape.shadow_strength > 0.0 {
+        QuadInstance::sdf_shadowed(
             [transform.x, transform.y],
             [half_w, half_h],
             transform.rot,
@@ -1722,18 +1796,23 @@ fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
             shape.shadow_offset,
             shape.shadow_strength,
             shape.z_layer,
-        );
+        )
+    } else {
+        QuadInstance::sdf_with_layer(
+            [transform.x, transform.y],
+            [half_w, half_h],
+            transform.rot,
+            radius,
+            linear_rgba(shape.fill),
+            linear_rgba(shape.border),
+            shape.border_width.max(0.0),
+            shape.z_layer,
+        )
+    };
+    if let Some(rect) = shape.clip_rect {
+        quad.set_clip_rect(Some(rect));
     }
-    QuadInstance::sdf_with_layer(
-        [transform.x, transform.y],
-        [half_w, half_h],
-        transform.rot,
-        radius,
-        linear_rgba(shape.fill),
-        linear_rgba(shape.border),
-        shape.border_width.max(0.0),
-        shape.z_layer,
-    )
+    quad
 }
 
 fn linear_rgba(srgb: [f32; 4]) -> [f32; 4] {
@@ -1807,6 +1886,8 @@ mod tests {
             transitions: Vec::new(),
             particle_emitters: Vec::new(),
             flipbooks: Vec::new(),
+            prefabs: Default::default(),
+            instances: Vec::new(),
             canvas: Canvas {
                 width: 1080,
                 height: 2400,
@@ -1833,6 +1914,7 @@ mod tests {
                         shadow_feather: 0.0,
                         shadow_offset: [0.0, 0.0],
                         shadow_strength: 0.0,
+                        clip_rect: None,
                     }),
                     ..Components::default()
                 },
@@ -1979,6 +2061,8 @@ mod tests {
                 burst: 8,
             }],
             flipbooks: Vec::new(),
+            prefabs: Default::default(),
+            instances: Vec::new(),
             canvas: Canvas {
                 width: 400,
                 height: 400,
@@ -2232,6 +2316,8 @@ mod tests {
             transitions: Vec::new(),
             particle_emitters: Vec::new(),
             flipbooks: Vec::new(),
+            prefabs: Default::default(),
+            instances: Vec::new(),
             canvas: Canvas {
                 width: 1080,
                 height: 2400,
@@ -2259,6 +2345,7 @@ mod tests {
                             shadow_feather: 0.0,
                             shadow_offset: [0.0, 0.0],
                             shadow_strength: 0.0,
+                            clip_rect: None,
                         }),
                         ..Components::default()
                     },
@@ -2280,6 +2367,7 @@ mod tests {
                             shadow_feather: 0.0,
                             shadow_offset: [0.0, 0.0],
                             shadow_strength: 0.0,
+                            clip_rect: None,
                         }),
                         ..Components::default()
                     },
@@ -2301,6 +2389,7 @@ mod tests {
                             shadow_feather: 0.0,
                             shadow_offset: [0.0, 0.0],
                             shadow_strength: 0.0,
+                            clip_rect: None,
                         }),
                         ..Components::default()
                     },
@@ -2476,6 +2565,8 @@ mod tests {
                 transitions: Vec::new(),
                 particle_emitters: Vec::new(),
                 flipbooks: Vec::new(),
+                prefabs: Default::default(),
+                instances: Vec::new(),
                 canvas: Canvas {
                     width: 128,
                     height: 128,
@@ -2649,6 +2740,8 @@ mod tests {
                 transitions: Vec::new(),
                 particle_emitters: Vec::new(),
                 flipbooks: Vec::new(),
+                prefabs: Default::default(),
+                instances: Vec::new(),
                 canvas: Canvas {
                     width: 100,
                     height: 100,

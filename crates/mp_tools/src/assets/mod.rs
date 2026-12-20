@@ -140,6 +140,7 @@ fn collect_ui_images<'a>(
         mp_schema::WidgetDef::Stack(s) => s.children.as_slice(),
         mp_schema::WidgetDef::Scroll(s) => s.children.as_slice(),
         mp_schema::WidgetDef::Modal(m) => m.children.as_slice(),
+        mp_schema::WidgetDef::GridLayout(g) => g.children.as_slice(),
         _ => &[][..],
     };
     for (i, child) in children.iter().enumerate() {

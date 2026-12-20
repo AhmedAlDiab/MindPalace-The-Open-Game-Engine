@@ -30,16 +30,10 @@ fn my_system(app: &mut GameApp) {
 }
 ```
 
-- `app.spawn() -> (StableId, Entity)`, `app.spawn_with_id(id)`, `app.entity(id)`,
-  `app.find_named("player")`, `app.despawn(id)`.
-- Prelude exports scene components; `app.world().world().get::<&Transform>(entity)`.
-- `app.snapshot()` → `{tick, time_seconds, state_hash, entities}`;
-  `app.canonical_state_string()` for stable dumps.
-- Touch: `app.push_touch_event(TouchEvent { pointer_id: 0, x: 8.0, y: 4.0,
-  phase: TouchPhase::Down, timestamp_us: 1000 })`; `app.touch_events()` reads it.
-- Raw hecs: `insert_one(entity, component)`; drop query borrows before mutation.
-  Structural edits use `MpWorld`; `try_spawn()`/`StableIdAllocator::try_allocate()`
-  return None at reserved u64::MAX; `spawn()`/`allocate()` panic on exhaustion.
+- `app.spawn() -> (StableId, Entity)`, `spawn_with_id`, `entity`, `find_named`, `despawn`.
+- `app.world().world().get::<&Transform>(entity)`; `snapshot()` → `{tick,time_seconds,state_hash,entities}`.
+- Touch: `push_touch_event(TouchEvent { pointer_id, x, y, phase, timestamp_us })`; `touch_events()`.
+- Structural edits: `MpWorld`; `try_spawn()`/`try_allocate()` return None at `u64::MAX`.
 
 ```rust
 app.storage_mut().set("slot1", b"data")?;
@@ -49,13 +43,9 @@ let cfg: u32 = app.storage().load_versioned("cfg", 1)?;
 app.storage_mut().remove("slot1")?;
 ```
 
-`PlayerHost::new_with_plugin(&android_app, Arc::new(MyGame))` registers before
-load and installs audio once; `PlayerHost::new` is data-only.
-`app.request_haptic(HapticKind::Light)` queues allocation-free; hosts drain
-`take_haptics()`. `back_pressed()` lasts one tick only if UI did not consume Back.
-`request_storage(StorageRequest::{Read,Save,Delete,List,Flush})` queues host
-persistence (Android EngineShim, desktop FileStorage). Consume replies once with
-`take_storage_reply()`; check `dropped_storage_reply_count()`. Hosts flush on Pause.
+`PlayerHost::new_with_plugin(&android_app, Arc::new(MyGame))` (data-only: `new`).
+`request_haptic`, `back_pressed()`, `request_storage(StorageRequest::{Read,Save,Delete,List,Flush})`,
+`take_storage_reply()`, `dropped_storage_reply_count()`. Hosts flush on Pause.
 
 `Collider2d::new(ColliderShape2d::Circle { radius: 16.0 })` beside a `Transform`.
 `CollisionWorld::new()` allocates; `rebuild(app.world())`, `query_*`,
@@ -95,8 +85,12 @@ rotates screen↔world mapping. Preview minimum: 180×320.
 `GameApp::from_scene*` fails with `BuildError` (`InvalidHierarchy`,
 `DuplicateCamera`, `DuplicateId(u64)`, `Asset(String)`).
 
-Screenshots: `app.request_screenshot(ScreenshotRequest::save/share/capture(label))`
-(bounded queue, `hide_ui`, 0-alloc idle); poll `app.take_screenshot()` and
-`app.screenshot_replies()`. Desktop `F12` saves PNG. `GestureConfig::swipe_max_ticks`
-defaults to 36; `set_gesture_config` returns `bool`. `CameraRig::unshaken_view()`
-and `world_to_screen_unshaken()` ignore shake. `mp_runtime::MAX_SIM_TICKS = 1_000_000`.
+Screenshots: `request_screenshot(ScreenshotRequest::save/share/capture(label))`,
+`take_screenshot()`, `screenshot_replies()`. `F12` saves PNG.
+`GestureConfig::swipe_max_ticks` = 36; `set_gesture_config` returns `bool`.
+`CameraRig::unshaken_view()`/`world_to_screen_unshaken()` ignore shake.
+`MAX_SIM_TICKS = 1_000_000`. `load_data_bytes(ref)` reads contained data (<=4MiB).
+UI mutations: `ui_set_{label,toggle,slider,scroll_offset,modal_open,visible,disabled}(name,v)`.
+Stroke sweep: `StrokeBuffer`/`StrokeConfig`/`StrokeEvent`. Clipboard/IME (opt-in,
+0-alloc idle): `request_clipboard_read()`, `clipboard_replies()`, `request_ime_show/hide()`,
+`ime_events()`. Detent haptics: `WidgetEvent::DetentTick`.

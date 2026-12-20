@@ -1,7 +1,7 @@
 //! M9 capsule / line primitive: a stadium SDF with an optional soft glow.
 //!
 //! A capsule is the ideal primitive for radial ticks, dial needles, dashed
-//! waveforms and underlines: one 160-byte quad, no texture, razor sharp at any
+//! waveforms and underlines: one 176-byte quad, no texture, razor sharp at any
 //! DPI. It reuses the SDF slot map (see `shader.rs`):
 //!
 //! * `uv_min_max.x` — outer half length in canvas pixels (segment + cap).
@@ -146,7 +146,7 @@ mod tests {
         assert_eq!(quad.uv_min_max, [46.0, 6.0, 0.0, 0.0]);
         assert_eq!(quad.corner_radii[0], 6.0);
         assert_eq!(quad.params, [2.0, 0.0, 7.0, 0.0]);
-        assert_eq!(core::mem::size_of::<QuadInstance>(), 160);
+        assert_eq!(core::mem::size_of::<QuadInstance>(), 176);
     }
 
     #[test]

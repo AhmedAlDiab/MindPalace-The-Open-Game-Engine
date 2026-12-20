@@ -19,6 +19,7 @@ pub fn ui_tree_for(app: &GameApp) -> Option<UiTree> {
     let doc = app.scene().ui.as_ref()?;
     let mut tree = UiTree::from_doc(doc);
     resolve_images(&mut tree, app);
+    let _ = tree.apply_mutations(app.ui_mutations());
     Some(tree)
 }
 
@@ -205,6 +206,8 @@ mod tests {
             transitions: Vec::new(),
             particle_emitters: Vec::new(),
             flipbooks: Vec::new(),
+            prefabs: Default::default(),
+            instances: Vec::new(),
         };
         GameApp::from_scene_with_source(scene, 1, Arc::new(MemoryAssets), "scenes/img.scene.json")
             .expect("app builds")

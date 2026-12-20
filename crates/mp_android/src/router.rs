@@ -51,6 +51,8 @@ impl Router {
                 | PlatformEvent::AuthResult(_)
                 | PlatformEvent::OpResult(_)
                 | PlatformEvent::ScreenshotResult(_)
+                | PlatformEvent::ClipboardResult(_)
+                | PlatformEvent::ImeEvent(_)
         ) {
             let mut storage = self.storage.lock().unwrap_or_else(|e| e.into_inner());
             if storage.len() >= MAX_STORAGE_EVENTS {
@@ -185,5 +187,17 @@ mod tests {
         let ev = PlatformEvent::ScreenshotResult(br#"{"ok":true,"label":"shot1"}"#.to_vec());
         assert!(r.push(ev.clone()));
         assert_eq!(r.poll(), Some(ev));
+    }
+
+    #[test]
+    fn clipboard_and_ime_events_survive_sdk_queue_saturation() {
+        let r = full();
+        let clip = PlatformEvent::ClipboardResult(br#"{"ok":false,"error":"unfocused"}"#.to_vec());
+        let ime = PlatformEvent::ImeEvent(br#"{"kind":"submit","text":"ok"}"#.to_vec());
+        assert!(r.push(clip.clone()));
+        assert!(r.push(ime.clone()));
+        assert_eq!(r.poll(), Some(clip));
+        assert!(matches!(r.poll(), Some(PlatformEvent::Insets(_))));
+        assert_eq!(r.poll(), Some(ime));
     }
 }

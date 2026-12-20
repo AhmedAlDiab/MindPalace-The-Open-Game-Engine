@@ -22,6 +22,7 @@ public final class Drivers {
             case "playgames_responses_and_limits" -> playGamesResponsesAndLimits();
             case "ads_teardown_and_rewards" -> adsTeardownAndRewards();
             case "screenshot_save_and_share" -> screenshotSaveAndShare();
+            case "clipboard_and_ime_bridge" -> clipboardAndImeBridge();
             default -> throw new IllegalArgumentException("unknown scenario: " + name);
         }
     }
@@ -256,6 +257,59 @@ public final class Drivers {
         if (androidx.core.content.FileProvider.lastFile != null) {
             androidx.core.content.FileProvider.lastFile.delete();
         }
+        shim.onDestroy();
+    }
+
+    private static void clipboardAndImeBridge() {
+        Activity activity = new Activity();
+        EngineShim shim = readyShim(activity);
+        String secret = "TOP_SECRET_CLIP_TOKEN_9876";
+        android.content.ClipboardManager.nextClip =
+                new android.content.ClipData(new android.content.ClipData.Item(secret));
+        android.view.inputmethod.InputMethodManager.showCalls = 0;
+        android.view.inputmethod.InputMethodManager.hideCalls = 0;
+
+        // Unfocused activity must fail closed on Android 10+.
+        activity.hasFocus = false;
+        TestSink.clear();
+        shim.dispatch(EventIds.CLIPBOARD_READ, new byte[0]);
+        check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.CLIPBOARD_RESULT
+                        && e.text.contains("\"ok\":false") && e.text.contains("\"error\":\"unfocused\"")),
+                "unfocused clipboard read must fail closed");
+
+        // Focused read returns clipboard text and never writes it to Log.*.
+        activity.hasFocus = true;
+        TestSink.clear();
+        shim.dispatch(EventIds.CLIPBOARD_READ, new byte[0]);
+        check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.CLIPBOARD_RESULT
+                        && e.text.contains("\"ok\":true") && e.text.contains(secret)),
+                "focused clipboard read must return primary clip");
+        for (String line : TestSink.logs) {
+            check(!line.contains(secret), "clipboard text leaked to Log: " + line);
+        }
+
+        // Single-line IME show -> text -> submit -> hide.
+        TestSink.clear();
+        shim.dispatch(EventIds.IME_SHOW,
+                "{\"initial\":\"\",\"hint\":\"Name\",\"max_len\":16}".getBytes(StandardCharsets.UTF_8));
+        android.widget.EditText edit = android.widget.EditText.lastCreated;
+        check(edit != null && edit.singleLine, "IME EditText must be single-line");
+        check(android.view.inputmethod.InputMethodManager.showCalls == 1, "IMM showSoftInput expected");
+        edit.simulateType("Ada");
+        edit.simulateDone();
+        check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.IME_EVENT
+                        && e.text.contains("\"kind\":\"text\"") && e.text.contains("\"text\":\"Ada\"")),
+                "IME text event missing");
+        check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.IME_EVENT
+                        && e.text.contains("\"kind\":\"submit\"") && e.text.contains("\"text\":\"Ada\"")),
+                "IME submit event missing");
+        check(android.view.inputmethod.InputMethodManager.hideCalls >= 1, "IMM hideSoftInput expected");
+
+        TestSink.clear();
+        shim.dispatch(EventIds.IME_HIDE, new byte[0]);
+        check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.IME_EVENT
+                        && e.text.contains("\"kind\":\"cancel\"")),
+                "IME_HIDE must emit cancel");
         shim.onDestroy();
     }
 }

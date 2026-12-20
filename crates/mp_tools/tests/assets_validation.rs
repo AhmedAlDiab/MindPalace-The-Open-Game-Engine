@@ -22,6 +22,8 @@ fn scene_with(components: Components) -> Scene {
         transitions: Vec::new(),
         particle_emitters: Vec::new(),
         flipbooks: Vec::new(),
+        prefabs: Default::default(),
+        instances: Vec::new(),
         canvas: Canvas {
             width: 100,
             height: 100,

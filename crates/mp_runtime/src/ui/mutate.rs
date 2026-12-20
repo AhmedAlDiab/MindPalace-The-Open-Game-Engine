@@ -1,0 +1,201 @@
+//! Name-addressed mutation of the runtime UI tree.
+
+use crate::ui::mutations::{UiMutations, UiValue};
+
+use super::*;
+
+impl UiTree {
+    pub fn widget_by_name(&self, name: &str) -> Option<u16> {
+        self.widgets.widget_for_name(name)
+    }
+
+    pub fn node_by_name(&self, name: &str) -> Option<u16> {
+        self.widgets.node_for_name(name)
+    }
+
+    pub fn set_label(&mut self, name: &str, text: &str) -> bool {
+        let Some(widget) = self.widget_by_name(name) else {
+            return false;
+        };
+        self.widgets.set_label(widget, text)
+    }
+
+    pub fn set_toggle(&mut self, name: &str, on: bool) -> bool {
+        let Some(widget) = self.widget_by_name(name) else {
+            return false;
+        };
+        self.widgets.set_toggle(widget, on)
+    }
+
+    pub fn set_slider(&mut self, name: &str, value: f32) -> bool {
+        let Some(widget) = self.widget_by_name(name) else {
+            return false;
+        };
+        self.widgets.set_slider(widget, value)
+    }
+
+    pub fn set_scroll_offset(&mut self, name: &str, offset: f32) -> bool {
+        let Some(widget) = self.widget_by_name(name) else {
+            return false;
+        };
+        let ok = self.widgets.set_scroll_offset(widget, offset);
+        if self.widgets.take_scroll_dirty() {
+            self.rebuild_hit();
+        }
+        ok
+    }
+
+    pub fn set_modal_open(&mut self, name: &str, open: bool) -> bool {
+        let Some(widget) = self.widget_by_name(name) else {
+            return false;
+        };
+        let was = self.widgets.modal_is_open(widget);
+        let ok = self.widgets.set_modal(widget, open);
+        if ok && was != self.widgets.modal_is_open(widget) {
+            self.rebuild_hit();
+        }
+        ok
+    }
+
+    pub fn set_disabled(&mut self, name: &str, disabled: bool) -> bool {
+        let Some(start) = self.node_by_name(name) else {
+            return false;
+        };
+        let Some(end) = self.subtree_end(start) else {
+            return false;
+        };
+        self.widgets.set_disabled_range(start, end, disabled)
+    }
+
+    fn subtree_end(&self, target: u16) -> Option<u16> {
+        fn walk(node: &UINode, target: u16, index: &mut u16) -> Option<u16> {
+            let current = *index;
+            *index = index.saturating_add(1);
+            if current == target {
+                let count = u16::try_from(node.node_count()).unwrap_or(u16::MAX);
+                return Some(current.saturating_add(count));
+            }
+            for child in &node.children {
+                if let Some(end) = walk(child, target, index) {
+                    return Some(end);
+                }
+            }
+            None
+        }
+        let mut index = 0u16;
+        walk(&self.root, target, &mut index)
+    }
+
+    pub fn set_visible(&mut self, name: &str, visible: bool) -> bool {
+        let Some(node_id) = self.node_by_name(name) else {
+            return false;
+        };
+        let mut root = std::mem::take(&mut self.root);
+        let mut index = 0u16;
+        let found = find_mut(&mut root, node_id, &mut index);
+        let outcome = match found {
+            Some(node) if node.hidden != visible => Some(false),
+            Some(node) => {
+                node.hidden = !visible;
+                Some(true)
+            }
+            None => None,
+        };
+        self.root = root;
+        match outcome {
+            Some(changed) => {
+                if changed {
+                    self.mark_dirty();
+                    self.rebuild_hit();
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn apply_mutations(&mut self, mutations: &UiMutations) -> usize {
+        let mut applied = 0;
+        for entry in mutations.entries() {
+            let name = entry.name.as_str();
+            let ok = match entry.value {
+                UiValue::Label(text) => self.set_label(name, text.as_str()),
+                UiValue::Toggle(on) => self.set_toggle(name, on),
+                UiValue::Slider(value) => self.set_slider(name, value),
+                UiValue::ScrollOffset(offset) => self.set_scroll_offset(name, offset),
+                UiValue::ModalOpen(open) => self.set_modal_open(name, open),
+                UiValue::Visible(visible) => self.set_visible(name, visible),
+                UiValue::Disabled(disabled) => self.set_disabled(name, disabled),
+            };
+            if ok {
+                applied += 1;
+            }
+        }
+        applied
+    }
+
+    pub fn node_hidden(&self, node: u16) -> bool {
+        fn walk(node: &UINode, target: u16, index: &mut u16, inherited: bool) -> Option<bool> {
+            let current = *index;
+            *index = index.saturating_add(1);
+            let hidden = inherited || node.hidden;
+            if current == target {
+                return Some(hidden);
+            }
+            for child in &node.children {
+                if let Some(found) = walk(child, target, index, hidden) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        let mut index = 0u16;
+        walk(&self.root, node, &mut index, false).unwrap_or(false)
+    }
+
+    /// Return `true` when any strict ancestor of `target` is a closed modal.
+    pub fn inside_closed_modal(&self, target: u16) -> bool {
+        fn walk(
+            node: &UINode,
+            widgets: &WidgetSet,
+            target: u16,
+            index: &mut u16,
+            closed: bool,
+        ) -> Option<bool> {
+            let current = *index;
+            *index = index.saturating_add(1);
+            if current == target {
+                return Some(closed);
+            }
+            let next_closed = closed
+                || widgets
+                    .widget_for_node(current)
+                    .and_then(|w| widgets.slot(w).map(|s| (w, s.kind)))
+                    .is_some_and(|(w, kind)| {
+                        kind == WidgetKind::Modal && !widgets.modal_is_open(w)
+                    });
+            for child in &node.children {
+                if let Some(found) = walk(child, widgets, target, index, next_closed) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        let mut index = 0u16;
+        walk(&self.root, &self.widgets, target, &mut index, false).unwrap_or(false)
+    }
+}
+
+fn find_mut<'a>(node: &'a mut UINode, target: u16, index: &mut u16) -> Option<&'a mut UINode> {
+    let current = *index;
+    *index = index.saturating_add(1);
+    if current == target {
+        return Some(node);
+    }
+    for child in &mut node.children {
+        if let Some(found) = find_mut(child, target, index) {
+            return Some(found);
+        }
+    }
+    None
+}

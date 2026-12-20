@@ -200,6 +200,7 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
         validate_entity(file, &base, entity, report);
     }
     effects::validate_effects(file, scene, report);
+    crate::prefabs::validate_prefabs(file, scene, report);
     crate::hierarchy::validate(file, scene, report);
 }
 
@@ -470,6 +471,16 @@ fn validate_shape(file: &str, base: &str, shape: &ShapeSdf, report: &mut Validat
             );
         }
     }
+    if let Some(rect) = shape.clip_rect
+        && (!rect.iter().all(|v| v.is_finite()) || rect[2] < 0.0 || rect[3] < 0.0)
+    {
+        report.error(
+            file,
+            format!("{base}.clip_rect"),
+            "INVALID_CLIP_RECT",
+            "clip_rect values must be finite with non-negative width and height",
+        );
+    }
 }
 
 fn validate_sprite(file: &str, base: &str, sprite: &SpriteRenderer, report: &mut ValidationReport) {
@@ -725,6 +736,49 @@ mod tests {
             r#"{ "shape": "circle", "size": [100.0, 100.0], "shadow_feather": 12.0, "shadow_strength": 0.5, "shadow_offset": [4.0, -4.0] }"#,
         );
         assert!(validate_scene("scene.json", &ok).is_ok());
+    }
+
+    #[test]
+    fn clip_rect_must_be_finite_and_non_negative() {
+        let valid = base_scene(
+            r#"{ "shape": "rounded_rect", "size": [100.0, 100.0], "clip_rect": [10.0, 20.0, 30.0, 40.0] }"#,
+        );
+        assert!(validate_scene("scene.json", &valid).is_ok());
+
+        for rect in ["[10.0, 20.0, -1.0, 40.0]", "[10.0, 20.0, 30.0, -1.0]"] {
+            let json = base_scene(&format!(
+                r#"{{ "shape": "rounded_rect", "size": [100.0, 100.0], "clip_rect": {rect} }}"#
+            ));
+            let report = validate_scene("scene.json", &json).unwrap_err();
+            assert!(
+                report
+                    .errors
+                    .iter()
+                    .any(|error| error.code == "INVALID_CLIP_RECT"
+                        && error.path.ends_with("ShapeSdf.clip_rect")),
+                "{rect}: {:?}",
+                report.errors
+            );
+        }
+
+        let mut scene: Scene = serde_json::from_str(&valid).unwrap();
+        scene.root_entities[0]
+            .components
+            .shape_sdf
+            .as_mut()
+            .unwrap()
+            .clip_rect = Some([f32::NAN, 0.0, 10.0, 10.0]);
+        let mut report = ValidationReport::default();
+        validate_scene_semantics("scene.json", &scene, &mut report);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|error| error.code == "INVALID_CLIP_RECT"
+                    && error.path.ends_with("ShapeSdf.clip_rect")),
+            "{:?}",
+            report.errors
+        );
     }
 
     #[test]

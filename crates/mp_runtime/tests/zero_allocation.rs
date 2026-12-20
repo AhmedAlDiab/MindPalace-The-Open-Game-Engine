@@ -75,6 +75,8 @@ fn two_thousand_ticks_and_systems_do_not_allocate() {
         transitions: Vec::new(),
         particle_emitters: Vec::new(),
         flipbooks: Vec::new(),
+        prefabs: Default::default(),
+        instances: Vec::new(),
         canvas: Canvas {
             width: 1080,
             height: 2400,
@@ -186,6 +188,8 @@ fn auto_wired_fx_does_not_allocate_over_warm_frames() {
             looping: true,
             z_layer: 1.0,
         }],
+        prefabs: Default::default(),
+        instances: Vec::new(),
         canvas: Canvas {
             width: 1080,
             height: 2400,
@@ -253,4 +257,60 @@ fn gestures_do_not_allocate_over_warm_ticks() {
     }
     let after = end();
     assert_eq!(before, after, "gesture recognizer allocated");
+}
+
+#[test]
+fn strokes_do_not_allocate_over_warm_ticks() {
+    use mp_runtime::stroke::StrokeBuffer;
+    use mp_runtime::{StrokeConfig, SweepShape, SweepTarget, TouchEvent, TouchPhase};
+    let mut buffer = StrokeBuffer::new(StrokeConfig::default());
+    assert_eq!(
+        buffer.set_sweep_targets(&[
+            SweepTarget {
+                id: 1,
+                shape: SweepShape::Circle {
+                    center: [20.0, 0.0],
+                    radius: 6.0,
+                },
+            },
+            SweepTarget {
+                id: 2,
+                shape: SweepShape::Aabb {
+                    min: [40.0, -8.0],
+                    max: [56.0, 8.0],
+                },
+            },
+        ]),
+        2
+    );
+    let down = TouchEvent {
+        pointer_id: 0,
+        x: 0.,
+        y: 0.,
+        phase: TouchPhase::Down,
+        timestamp_us: 0,
+    };
+    let mid = TouchEvent {
+        pointer_id: 0,
+        x: 20.,
+        y: 0.,
+        phase: TouchPhase::Move,
+        timestamp_us: 1,
+    };
+    let up = TouchEvent {
+        pointer_id: 0,
+        x: 64.,
+        y: 0.,
+        phase: TouchPhase::Up,
+        timestamp_us: 2,
+    };
+    buffer.process(&[down, mid, up]);
+    let before = begin();
+    for _ in 0..2000 {
+        buffer.process(&[down, mid, up]);
+        std::hint::black_box(buffer.events());
+        std::hint::black_box(buffer.path(0));
+    }
+    let after = end();
+    assert_eq!(before, after, "stroke buffer allocated");
 }

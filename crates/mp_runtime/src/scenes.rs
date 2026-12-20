@@ -241,7 +241,9 @@ impl GameApp {
         self.tick_touches.clear();
         self.buffered_touches.clear();
         self.gestures.clear();
+        self.strokes.clear();
         self.ui_events.clear();
+        self.ui_mutations.clear();
         self.host_requests.back = false;
     }
 }

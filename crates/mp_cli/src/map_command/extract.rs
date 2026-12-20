@@ -82,6 +82,11 @@ pub(crate) fn walk_widget(widget: &mp_schema::WidgetDef, path: String, out: &mut
         WidgetDef::Scroll(scroll) => ("scroll", None, &scroll.children),
         WidgetDef::Image(image) => ("image", Some(image.sprite.clone()), &[]),
         WidgetDef::Modal(modal) => ("modal", None, &modal.children),
+        WidgetDef::ProgressBar(_) => ("progress_bar", None, &[]),
+        WidgetDef::Gauge(_) => ("gauge", None, &[]),
+        WidgetDef::Badge(badge) => ("badge", Some(badge.label.clone()), &[]),
+        WidgetDef::GridLayout(grid) => ("grid_layout", None, &grid.children),
+        WidgetDef::RadialDial(_) => ("radial_dial", None, &[]),
     };
     out.push(UiEntry {
         path: path.clone(),
@@ -166,6 +171,10 @@ pub(crate) fn asset_refs(
                 .iter()
                 .for_each(|child| collect_images(child, scene_dir, frames)),
             WidgetDef::Modal(modal) => modal
+                .children
+                .iter()
+                .for_each(|child| collect_images(child, scene_dir, frames)),
+            WidgetDef::GridLayout(grid) => grid
                 .children
                 .iter()
                 .for_each(|child| collect_images(child, scene_dir, frames)),

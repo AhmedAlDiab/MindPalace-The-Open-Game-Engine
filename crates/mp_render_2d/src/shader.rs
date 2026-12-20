@@ -35,6 +35,7 @@ struct InstanceIn {
     @location(7) border_color: vec4<f32>,
     @location(8) params: vec4<f32>,
     @location(9) flags: vec4<u32>,
+    @location(10) clip_rect: vec4<f32>,
 };
 
 struct VsOut {
@@ -47,6 +48,8 @@ struct VsOut {
     @location(5) params: vec4<f32>,
     @location(6) half_size: vec2<f32>,
     @location(7) @interpolate(flat) flags: vec4<u32>,
+    @location(8) screen_pos: vec2<f32>,
+    @location(9) @interpolate(flat) clip_rect: vec4<f32>,
 };
 
 @vertex
@@ -90,6 +93,8 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, instance: InstanceIn) -> Vs
         length(model[1].xyz),
     );
     out.flags = instance.flags;
+    out.screen_pos = centered + half_screen;
+    out.clip_rect = instance.clip_rect;
     return out;
 }
 
@@ -184,6 +189,13 @@ fn nine_slice_uv(input: VsOut) -> vec2<f32> {
 
 @fragment
 fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
+    if ((input.flags.w & 2u) != 0u) {
+        let lo = input.clip_rect.xy;
+        let hi = lo + input.clip_rect.zw;
+        if (input.screen_pos.x < lo.x || input.screen_pos.x >= hi.x || input.screen_pos.y < lo.y || input.screen_pos.y >= hi.y) {
+            discard;
+        }
+    }
     let mode = input.flags.x;
 
     if (mode == 0u) {
@@ -301,6 +313,9 @@ mod tests {
         assert!(DEFAULT_QUAD_SHADER.contains("params.w"));
         assert!(DEFAULT_QUAD_SHADER.contains("nine_slice_uv"));
         assert!(DEFAULT_QUAD_SHADER.contains("median3"));
+        assert!(DEFAULT_QUAD_SHADER.contains("clip_rect"));
+        assert!(DEFAULT_QUAD_SHADER.contains("discard"));
+        assert!(DEFAULT_QUAD_SHADER.contains("flags.w & 2u"));
     }
 
     #[test]

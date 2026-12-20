@@ -24,6 +24,7 @@ import android.view.View;
 public class TextView extends View {
     public TextView(Context c) {}
     public void setText(CharSequence t) {}
+    public CharSequence getText() { return ""; }
     public void setTextColor(int c) {}
     public void setTextSize(float s) {}
     public void setMaxLines(int m) {}
