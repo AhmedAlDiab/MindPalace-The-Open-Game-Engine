@@ -96,3 +96,7 @@ Stroke sweep: `StrokeBuffer`/`StrokeConfig`/`StrokeEvent`. Clipboard/IME (opt-in
 `ime_events()`. Detent haptics: `WidgetEvent::DetentTick`.
 Host: `mp_tools::{fuzz,png_ops,snap_matrix,snap_query,snap_perception}`;
 compiled runners support `snap --matrix/--query/--ascii/--dom/--crop` and `fuzz`.
+Opt-in `mp_mobile_kit` (0 KB unused, 0-alloc): `AppFlow`, `AdPacingPolicy`,
+`AutoResumeSlot`, `TutorialSequencer`, `Fsrs6` (21w `libm`), `GhostRecorder`,
+`MultiAgentTrail`, `encode_ghost_into`/`decode_ghost`, `DraftBag`, `UndoStack`,
+`HapticRamp`.

@@ -1454,6 +1454,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mp_mobile_kit"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "mp_core",
+ "mp_platform",
+ "mp_runtime",
+ "mp_ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mp_platform"
 version = "0.1.0"
 dependencies = [

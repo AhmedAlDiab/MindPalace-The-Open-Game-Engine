@@ -178,7 +178,7 @@ the checkout), an empty
 Rust Android scaffolds call `PlayerHost::new_with_plugin(&android_app,
 Arc::new(MyGame))`: registration precedes scene loading and `audio_bank()`
 installs once. Data-only games use `PlayerHost::new`.
-Pack v24 (`a7e93f2f29e51094`) documents M12.9 zero-vision matrix/query/perception/diff, fuzzing, compound pipelines, and UI/prefab/genre contracts.
+Pack v25 (`df437e6053a2f909`) documents opt-in `mp_mobile_kit`, M12.9 zero-vision matrix/query/perception/diff, fuzzing, compound pipelines, and UI/prefab/genre contracts.
 stroke sweep, `load_data_bytes`, clipboard/IME bridge, tabular prefabs,
 `mp new --genre`, and `mp snap --shots`. Systems read `app.back_pressed()` during the next
 fixed tick only when UI did not consume Back. Queue haptics
