@@ -682,6 +682,12 @@ fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         .and_then(|path| Path::new(path).parent().map(Path::to_path_buf))
         .into_iter()
         .collect();
+    let scripts_root = mp_platform::assets::project_root(&scene_path).join("scripts");
+    let script_dirs = if scripts_root.is_dir() {
+        vec![scripts_root]
+    } else {
+        Vec::new()
+    };
     mp_desktop::run(PreviewOptions {
         initial_window_size,
         title: format!("MindPalace — {}", scene.name),
@@ -697,6 +703,8 @@ fn preview<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         audio_bank,
         asset_dirs,
         shader_dirs,
+        script_dirs,
+        on_script_reload: None,
         overlays: mp_desktop::OverlayFlags::from_names(
             args.value("--overlays")
                 .unwrap_or_default()

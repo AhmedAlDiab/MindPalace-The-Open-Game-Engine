@@ -14,6 +14,7 @@ monetization-admob = ["mp_android/admob"]
 monetization-levelplay = ["mp_android/levelplay"]
 billing-googleplay = ["mp_android/play-billing"]
 play-games = ["mp_android/play-games"]
+scripting = ["mp_player_host/scripting"]
 
 [lib]
 # cdylib only, exactly like the examples: an rlib sibling would disable the

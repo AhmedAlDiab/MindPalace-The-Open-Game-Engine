@@ -250,11 +250,21 @@ mp_runner = {{ path = "{child_engine}/mp_runner" }}
     templates::write_android_shell(root, &namespace(name), &app_id(name), name, &package)
 }
 
-fn ident_for(name: &str) -> String {
-    let ident: String = name
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric())
-        .collect();
+pub(crate) fn ident_for(name: &str) -> String {
+    let mut ident = String::new();
+    let mut upper = true;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if upper {
+                ident.push(ch.to_ascii_uppercase());
+                upper = false;
+            } else {
+                ident.push(ch);
+            }
+        } else {
+            upper = true;
+        }
+    }
     if ident.is_empty() {
         "Game".to_owned()
     } else if needs_prefix(&ident) {
@@ -275,6 +285,6 @@ fn scaffold_names_are_valid_for_java_and_rust() {
         assert!(!needs_prefix(&ident_for(n)));
     }
 }
-fn io_error(error: std::io::Error) -> CliError {
+pub(crate) fn io_error(error: std::io::Error) -> CliError {
     CliError::asset(format!("I/O failed: {error}"))
 }

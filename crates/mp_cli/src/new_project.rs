@@ -70,9 +70,17 @@ pub fn scaffold_with_options(
             crate::project::scaffold(root, name)?;
             crate::scaffold::write_rust_project(root, name, &path)?;
         }
+        "luau" => {
+            let engine = crate::engine_path::resolve_engine_root(engine_flag)
+                .map_err(CliError::toolchain)?;
+            let path = std::path::absolute(engine.path)
+                .map_err(|error| CliError::asset(error.to_string()))?;
+            crate::project::scaffold(root, name)?;
+            crate::scaffold_luau::write_luau_project(root, name, &path)?;
+        }
         other => {
             return Err(CliError::asset(format!(
-                "unknown template `{other}`; expected `empty`, `2d-arcade` or `rust`"
+                "unknown template `{other}`; expected `empty`, `2d-arcade`, `rust` or `luau`"
             )));
         }
     }

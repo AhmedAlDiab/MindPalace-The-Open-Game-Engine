@@ -6,7 +6,9 @@
 
 use std::path::{Path, PathBuf};
 
-pub use mp_tools::manifest::{AndroidSection, FeaturesSection, GameSection, ProjectSection};
+pub use mp_tools::manifest::{
+    AndroidSection, FeaturesSection, GameSection, ProjectSection, ScriptingSection,
+};
 use serde::Deserialize;
 
 use crate::CliError;
@@ -18,11 +20,13 @@ pub const FEATURE_ADMOB: &str = "monetization-admob";
 pub const FEATURE_LEVELPLAY: &str = "monetization-levelplay";
 pub const FEATURE_BILLING: &str = "billing-googleplay";
 pub const FEATURE_PLAY_GAMES: &str = "play-games";
-pub const KNOWN_FEATURES: [&str; 4] = [
+pub const FEATURE_SCRIPTING: &str = "scripting";
+pub const KNOWN_FEATURES: [&str; 5] = [
     FEATURE_ADMOB,
     FEATURE_LEVELPLAY,
     FEATURE_BILLING,
     FEATURE_PLAY_GAMES,
+    FEATURE_SCRIPTING,
 ];
 
 #[derive(Debug, Default, Deserialize)]
@@ -31,6 +35,7 @@ pub struct Manifest {
     pub project: ProjectSection,
     pub game: GameSection,
     pub features: FeaturesSection,
+    pub scripting: ScriptingSection,
     pub android: AndroidSection,
     pub ads: mp_tools::manifest::AdsSection,
     pub window: Option<WindowSection>,
@@ -43,6 +48,7 @@ impl From<mp_tools::manifest::Manifest> for Manifest {
             project: value.project,
             game: value.game,
             features: value.features,
+            scripting: value.scripting,
             android: value.android,
             ads: value.ads,
             window: value.window,
@@ -81,6 +87,9 @@ impl FeatureMapping for FeaturesSection {
         }
         if self.play_games {
             out.push(FEATURE_PLAY_GAMES);
+        }
+        if self.scripting {
+            out.push(FEATURE_SCRIPTING);
         }
         Ok(out)
     }
@@ -234,6 +243,11 @@ impl Manifest {
         })?;
         if let Some(id) = manifest.game.id.as_deref() {
             validate_game_id(id)?;
+        }
+        if let Some(entry) = manifest.scripting.entry.as_deref() {
+            mp_platform::assets::resolve_within(root, root, entry).map_err(|error| {
+                CliError::validation(format!("invalid scripting.entry `{entry}`: {error}"))
+            })?;
         }
         for adapter in &manifest.ads.levelplay.adapters {
             if adapter != "unityads" {

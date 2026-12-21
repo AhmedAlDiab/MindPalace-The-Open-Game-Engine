@@ -96,3 +96,7 @@ M15.2 `mp_physics_2d` (opt-in, 0-alloc): `PhysicsWorld2D`, `PhysicsConfig`,
 `composite_body_properties`, `PinJoint2D`, `GravityWell2D` (`Falloff`), `dropped_contacts()`.
 M16.1 3D: `GamePlugin::render_stage` (`RenderStage`), `Vertex3D` (36B packed color),
 `Mesh3D::upload`, `Camera3D::orthographic`, `DepthOps3D`, `draw_frame_over`, `MPM1` `load_mesh_bytes`.
+M18.1 Luau (`mp_script`, opt-in `[features] scripting = true`): `--!strict`,
+`mp new --template luau`, `ScriptPlugin`; `on_{init,tick,gesture,ui}(state,...)`,
+flat `mp.*` (`entity`, `pos`/`set_pos`, `scale`, `rot`, `visible`, `ui_text`,
+`play_sfx`, `haptic`, `rng`, `sin`/`cos`); mid-play hot reload preserves `state`.

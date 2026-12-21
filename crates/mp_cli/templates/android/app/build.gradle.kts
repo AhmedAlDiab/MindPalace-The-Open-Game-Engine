@@ -94,7 +94,7 @@ val samplePlayGamesAppId = "123456789012"
 val admobAppId = (findProperty("admobAppId") as String?) ?: sampleAdmobAppId
 val levelplayAppKey = (findProperty("levelplayAppKey") as String?) ?: sampleLevelplayAppKey
 val playGamesAppId = (findProperty("playGamesAppId") as String?) ?: samplePlayGamesAppId
-require(mpFeatures.all { it in setOf("monetization-admob", "monetization-levelplay", "billing-googleplay", "play-games") }) { "unknown mpFeatures" }
+require(mpFeatures.all { it in setOf("monetization-admob", "monetization-levelplay", "billing-googleplay", "play-games", "scripting") }) { "unknown mpFeatures" }
 require(!("monetization-admob" in mpFeatures && "monetization-levelplay" in mpFeatures)) { "choose one ad provider" }
 if ("monetization-admob" in mpFeatures) require(admobAppId.matches(Regex("ca-app-pub-[0-9]+~[0-9]+"))) { "invalid admobAppId" }
 if ("monetization-levelplay" in mpFeatures) require(levelplayAppKey.matches(Regex("[A-Za-z0-9]{6,}"))) { "invalid levelplayAppKey" }
@@ -187,6 +187,11 @@ abstract class SyncGameAssetsTask : DefaultTask() {
     abstract val assetsDir: DirectoryProperty
 
     @get:Optional
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val scriptsDir: DirectoryProperty
+
+    @get:Optional
     @get:InputFile
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val hostFile: RegularFileProperty
@@ -218,6 +223,12 @@ abstract class SyncGameAssetsTask : DefaultTask() {
                     into("assets")
                 }
             }
+            if (scriptsDir.isPresent) {
+                from(scriptsDir) {
+                    include("**/*.luau")
+                    into("scripts")
+                }
+            }
             if (hostFile.isPresent) {
                 from(hostFile) {
                     include("mp_host.json")
@@ -234,6 +245,10 @@ val syncGameAssets = tasks.register("syncGameAssets", SyncGameAssetsTask::class.
     val assets = mpProjectRoot.resolve("assets")
     if (assets.isDirectory) {
         assetsDir.set(assets)
+    }
+    val scripts = mpProjectRoot.resolve("scripts")
+    if (scripts.isDirectory) {
+        scriptsDir.set(scripts)
     }
     val host = mpProjectRoot.resolve("mp_host.json")
     if (host.isFile) {

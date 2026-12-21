@@ -1,0 +1,226 @@
+//! Sandboxed Luau VM with memory ceiling and deterministic instruction watchdog.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use mlua::{FromLuaMulti, IntoLuaMulti, Lua, Table, Value, VmState};
+use mp_core::DeterministicRng;
+
+use crate::sandbox::install_sandbox;
+use crate::{INSTRUCTION_LIMIT_MARKER, ScriptConfig, ScriptError, map_mlua_error};
+
+/// Owns a sandboxed Luau [`Lua`] state, deterministic RNG, and watchdog counter.
+pub struct ScriptVm {
+    lua: Lua,
+    config: ScriptConfig,
+    instructions: Arc<AtomicU32>,
+    standalone_rng: Arc<Mutex<DeterministicRng>>,
+}
+
+impl ScriptVm {
+    /// Construct a new sandboxed Luau VM with memory and instruction limits.
+    pub fn new(config: ScriptConfig) -> Result<Self, ScriptError> {
+        let lua = Lua::new();
+        let instructions = Arc::new(AtomicU32::new(0));
+        let standalone_rng = Arc::new(Mutex::new(DeterministicRng::new(config.seed)));
+
+        let limit = config.instruction_limit_per_tick;
+        let counter = Arc::clone(&instructions);
+        lua.set_interrupt(move |_| {
+            let current = counter.fetch_add(1, Ordering::Relaxed);
+            if current >= limit {
+                return Err(mlua::Error::RuntimeError(
+                    INSTRUCTION_LIMIT_MARKER.to_owned(),
+                ));
+            }
+            Ok(VmState::Continue)
+        });
+
+        let _mp = install_sandbox(&lua, &config, Arc::clone(&standalone_rng))?;
+
+        Ok(Self {
+            lua,
+            config,
+            instructions,
+            standalone_rng,
+        })
+    }
+
+    /// Borrow the underlying `mlua::Lua` state.
+    pub fn lua(&self) -> &Lua {
+        &self.lua
+    }
+
+    /// Active resource and sandbox configuration.
+    pub fn config(&self) -> &ScriptConfig {
+        &self.config
+    }
+
+    /// Current memory allocated inside Luau's own C allocator (bytes).
+    pub fn used_memory(&self) -> usize {
+        self.lua.used_memory()
+    }
+
+    /// Reset the per-callback instruction watchdog counter to zero.
+    pub fn reset_watchdog(&self) {
+        self.instructions.store(0, Ordering::Relaxed);
+    }
+
+    /// Number of interrupt ticks consumed by the most recent callback.
+    pub fn last_instructions(&self) -> u32 {
+        self.instructions.load(Ordering::Relaxed)
+    }
+
+    /// Replace the standalone RNG seed (used when running without a `GameApp`).
+    pub fn reseed_rng(&self, seed: u64) {
+        if let Ok(mut rng) = self.standalone_rng.lock() {
+            *rng = DeterministicRng::new(seed);
+        }
+    }
+
+    /// Execute a full garbage collection cycle inside the Luau VM.
+    pub fn gc_collect(&self) -> Result<(), ScriptError> {
+        self.lua
+            .gc_collect()
+            .map_err(|err| map_mlua_error(err, "<gc>"))
+    }
+
+    /// Load and evaluate a Luau module chunk with the watchdog reset.
+    pub fn eval_chunk(&self, name: &str, source: &str) -> Result<Value, ScriptError> {
+        self.reset_watchdog();
+        self.lua
+            .load(source)
+            .set_name(name)
+            .eval::<Value>()
+            .map_err(|err| map_mlua_error(err, name))
+    }
+
+    /// Load a chunk expecting it to return a module table (or use globals).
+    pub fn load_module(&self, name: &str, source: &str) -> Result<Table, ScriptError> {
+        let value = self.eval_chunk(name, source)?;
+        match value {
+            Value::Table(table) => Ok(table),
+            Value::Nil => self
+                .lua
+                .create_table()
+                .map_err(|err| map_mlua_error(err, name)),
+            _ => Err(ScriptError::Runtime(format!(
+                "{name}: script module must return a table or nil"
+            ))),
+        }
+    }
+
+    /// Call a Lua function with the instruction watchdog reset.
+    pub fn call<A, R>(&self, func: &mlua::Function, args: A, file: &str) -> Result<R, ScriptError>
+    where
+        A: IntoLuaMulti,
+        R: FromLuaMulti,
+    {
+        self.reset_watchdog();
+        func.call::<R>(args)
+            .map_err(|err| map_mlua_error(err, file))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn infinite_loop_trips_instruction_watchdog() {
+        let cfg = ScriptConfig {
+            instruction_limit_per_tick: 5_000,
+            ..ScriptConfig::default()
+        };
+        let vm = ScriptVm::new(cfg).expect("vm init");
+        let err = vm
+            .eval_chunk("loop.luau", "--!strict\nwhile true do end\n")
+            .expect_err("must abort");
+        assert_eq!(err, ScriptError::InstructionLimit);
+    }
+
+    #[test]
+    fn memory_bomb_trips_memory_limit() {
+        let cfg = ScriptConfig {
+            memory_limit_bytes: 512 * 1024,
+            ..ScriptConfig::default()
+        };
+        let vm = ScriptVm::new(cfg).expect("vm init");
+        let err = vm
+            .eval_chunk(
+                "oom.luau",
+                "--!strict\nlocal t = {}\nlocal s = string.rep('a', 1024)\nfor i = 1, 2000 do t[i] = s .. tostring(i) end\n",
+            )
+            .expect_err("must hit memory limit");
+        assert_eq!(err, ScriptError::MemoryLimit);
+    }
+
+    #[test]
+    fn nondeterministic_and_unsafe_globals_are_blocked() {
+        let vm = ScriptVm::new(ScriptConfig::default()).expect("vm init");
+        let removed = vm
+            .eval_chunk(
+                "globals.luau",
+                "return { io = io == nil, debug = debug == nil, loadfile = loadfile == nil, dofile = dofile == nil }",
+            )
+            .expect("check removed");
+        let tbl = removed.as_table().expect("table");
+        for key in ["io", "debug", "loadfile", "dofile"] {
+            assert!(tbl.get::<bool>(key).expect("bool"), "{key} must be nil");
+        }
+        for expr in [
+            "math.random()",
+            "math.randomseed(1)",
+            "os.clock()",
+            "os.time()",
+            "os.date()",
+        ] {
+            let err = vm
+                .eval_chunk("banned.luau", &format!("return {expr}"))
+                .expect_err("must be blocked");
+            assert!(
+                matches!(err, ScriptError::SandboxViolation(_)),
+                "{expr} returned {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn require_rejects_escape_paths() {
+        let vm = ScriptVm::new(ScriptConfig {
+            root_dir: Some(std::env::temp_dir()),
+            ..ScriptConfig::default()
+        })
+        .expect("vm init");
+        for bad in ["../secret", "/etc/passwd", "\\windows\\a", "C:\\a\\b"] {
+            let err = vm
+                .eval_chunk("req.luau", &format!("return require({bad:?})"))
+                .expect_err("escape must fail");
+            assert!(
+                matches!(err, ScriptError::SandboxViolation(_)),
+                "{bad} returned {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn deterministic_math_and_rng_match_across_vms() {
+        let code = "return { mp.sin(0.75), mp.cos(0.75), mp.rng(), mp.rng_range(10, 20) }";
+        let vm_a = ScriptVm::new(ScriptConfig {
+            seed: 99,
+            ..ScriptConfig::default()
+        })
+        .expect("vm_a");
+        let vm_b = ScriptVm::new(ScriptConfig {
+            seed: 99,
+            ..ScriptConfig::default()
+        })
+        .expect("vm_b");
+        let a = vm_a.eval_chunk("det.luau", code).expect("eval a");
+        let b = vm_b.eval_chunk("det.luau", code).expect("eval b");
+        let (ta, tb) = (a.as_table().unwrap(), b.as_table().unwrap());
+        for i in 1..=4 {
+            assert_eq!(ta.get::<f64>(i).unwrap(), tb.get::<f64>(i).unwrap());
+        }
+    }
+}

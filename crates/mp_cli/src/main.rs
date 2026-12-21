@@ -48,9 +48,11 @@ mod rust_tools;
 mod scaffold;
 #[cfg(test)]
 mod scaffold_baseline;
+mod scaffold_luau;
 mod scaffold_paths;
 mod scene_command;
 mod schema_digest;
+mod script_check;
 mod signing;
 mod snap_diff;
 mod snap_matrix;
@@ -116,7 +118,7 @@ enum Command {
         #[arg(long)]
         name: Option<String>,
         /// Project template: `empty` (default), `2d-arcade` (arcade starter
-        /// scene) or `rust` (standalone Cargo project).
+        /// scene), `rust` (standalone Cargo project), or `luau` (scripted starter).
         #[arg(long)]
         template: Option<String>,
         /// Standalone genre starter skeleton: `arcade`, `puzzle`, `grid` or `card`.
@@ -2301,6 +2303,8 @@ fn cmd_preview_with(
         audio_bank: None,
         asset_dirs: Vec::new(),
         shader_dirs: Vec::new(),
+        script_dirs: Vec::new(),
+        on_script_reload: None,
         overlays: mp_desktop::OverlayFlags::from_names(overlays.iter().map(String::as_str)),
         screenshot_writer: Some(|path, w, h, rgba| mp_tools::write_png(path, w, h, rgba)),
     })
@@ -2559,6 +2563,7 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         "engine_source": engine_source,
         "engine_ok": engine_ok,
         "engine_error": engine_error,
+        "luau_analyze": if crate::script_check::luau_analyze_available() { "installed" } else { "not_installed" },
         "gpu": gpu,
     });
 

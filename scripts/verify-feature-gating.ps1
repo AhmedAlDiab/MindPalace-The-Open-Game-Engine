@@ -16,7 +16,7 @@ param(
     # base/dex/*.dex and the manifest is base/manifest/AndroidManifest.xml in
     # protobuf form (UTF-8 strings, not AXML/UTF-16LE).
     [string]$Aab = "",
-    [ValidateSet("none", "admob", "levelplay", "billing", "playgames")]
+    [ValidateSet("none", "admob", "levelplay", "billing", "playgames", "scripting")]
     [string]$Expect = "none"
 )
 
@@ -111,9 +111,11 @@ try {
     if ($Aab) {
         $dex = Get-EntryHaystack -Archive $archive -NamePattern "^base/dex/.*\.dex$"
         $manifest = Get-EntryHaystack -Archive $archive -NamePattern "^base/manifest/AndroidManifest\.xml$" -NeedUtf16
+        $native = Get-EntryHaystack -Archive $archive -NamePattern "^base/lib/.*/.*\.so$"
     } else {
         $dex = Get-EntryHaystack -Archive $archive -NamePattern "^classes.*\.dex$"
         $manifest = Get-EntryHaystack -Archive $archive -NamePattern "^AndroidManifest\.xml$" -NeedUtf16
+        $native = Get-EntryHaystack -Archive $archive -NamePattern "^lib/.*/.*\.so$"
     }
 } finally {
     $archive.Dispose()
@@ -155,6 +157,16 @@ foreach ($key in $manifestMarkers.Keys) {
     if ($hit) { $present[$key] = $true }
 }
 
+$scriptingHit = $false
+foreach ($marker in @("luau_", "mlua_", "lua_newstate")) {
+    if (Test-Marker -Haystack $native -Marker $marker) {
+        $scriptingHit = $true
+        break
+    }
+}
+Write-Host ("native   {0,-9} {1}" -f "scripting", $(if ($scriptingHit) { "PRESENT" } else { "absent" }))
+$present["scripting"] = $scriptingHit
+
 if ($Expect -eq "none") {
     foreach ($key in $present.Keys) {
         if ($present[$key]) {
@@ -163,7 +175,7 @@ if ($Expect -eq "none") {
         }
     }
     if (-not $failed) {
-        Write-Host "PASS: base APK contains no AdMob/LevelPlay/Billing/GPGS classes or manifest entries" -ForegroundColor Green
+        Write-Host "PASS: base APK contains no AdMob/LevelPlay/Billing/GPGS/Luau markers or manifest entries" -ForegroundColor Green
     }
 } else {
     if ($Expect -eq "admob" -or $Expect -eq "levelplay") {

@@ -51,6 +51,8 @@ pub struct HostSettings {
     pub seed: u64,
     /// When `true`, pressing Back without an open modal finishes the activity.
     pub quit_on_back: bool,
+    /// Optional project-relative Luau entry script (used when `scripting` feature is enabled).
+    pub script: Option<String>,
 }
 
 impl Default for HostSettings {
@@ -59,6 +61,7 @@ impl Default for HostSettings {
             scene: DEFAULT_SCENE.to_owned(),
             seed: DEFAULT_SEED,
             quit_on_back: false,
+            script: None,
         }
     }
 }
@@ -88,6 +91,18 @@ pub fn build_app(
     source: std::sync::Arc<dyn AssetSource>,
     scene_path: &str,
 ) -> Result<GameApp, String> {
+    #[cfg(feature = "scripting")]
+    if let Some(script_rel) = settings.script.as_deref() {
+        let script_src = source
+            .read_string(Path::new(script_rel))
+            .map_err(|error| format!("could not read script {script_rel}: {error}"))?;
+        let plugin = mp_script::ScriptPlugin::from_source(
+            script_rel,
+            script_src,
+            mp_script::ScriptConfig::default(),
+        );
+        return build_app_with_plugin(settings, source, scene_path, &plugin);
+    }
     struct DataOnly;
     impl GamePlugin for DataOnly {
         fn register(&self, _: &mut GameApp) {}

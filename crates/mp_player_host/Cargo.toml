@@ -8,10 +8,15 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[features]
+default = []
+scripting = ["dep:mp_script"]
+
 [dependencies]
 mp_platform = { path = "../mp_platform" }
 mp_runtime = { path = "../mp_runtime" }
 mp_schema = { path = "../mp_schema" }
+mp_script = { path = "../mp_script", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 

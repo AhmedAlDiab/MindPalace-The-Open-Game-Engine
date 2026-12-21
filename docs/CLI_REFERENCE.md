@@ -106,7 +106,7 @@ a note. `mp trace` marks missing entities with `absent: true` and trims its olde
 samples first to preserve the tail. Snap UI diagnostics report non-zero
 `dropped_gesture_count`.
 
-Pack v29 identity is `e0d4bf4326a7dd2b`. Its identity hashes seven path/body
+Pack v30 identity is `70aa7e5262779d4d`. Its identity hashes seven path/body
 entries in fixed order: the skill routing file, then references `rust-api.md`,
 `scene-and-ui.md`, `audio-and-fx.md`, `play-services.md`, `android-release.md`,
 and the generated root instructions. Bodies normalize CRLF/CR to LF and zero

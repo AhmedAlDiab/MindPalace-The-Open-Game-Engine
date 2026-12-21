@@ -9,6 +9,7 @@ pub struct Manifest {
     pub project: ProjectSection,
     pub game: GameSection,
     pub features: FeaturesSection,
+    pub scripting: ScriptingSection,
     pub android: AndroidSection,
     pub ads: AdsSection,
     pub window: Option<WindowSection>,
@@ -63,6 +64,13 @@ pub struct FeaturesSection {
     pub play_games: bool,
     pub audio: bool,
     pub complex_text: bool,
+    pub scripting: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScriptingSection {
+    pub entry: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
