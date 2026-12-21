@@ -18,6 +18,9 @@
 # Logs
 *.log
 
+# Local CLI undo snapshots
+.mindpalace/
+
 # OS noise
 .DS_Store
 Thumbs.db
@@ -36,7 +39,6 @@ ARCHITECTURE_PLAN.md
 Core_Idea.md
 ENGINE_INDEX.md
 Code_Indexer.md
-AGENTS.md
 Code_Review.md
 plan.md
 walkthrough.md

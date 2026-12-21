@@ -105,6 +105,11 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
     let spec_p = spec.to_str().unwrap();
     let dir_p = dir.to_str().unwrap();
 
+    assert_stable("capabilities", &["capabilities", "--json"]);
+    assert_stable(
+        "help_search",
+        &["help", "search", "atlas", "--limit", "3", "--json"],
+    );
     assert_stable("validate", &["validate", sp, "--json"]);
     assert_stable(
         "sim",

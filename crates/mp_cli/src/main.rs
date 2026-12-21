@@ -24,9 +24,11 @@ mod bisect_command;
 mod build;
 mod build_inputs;
 mod build_log;
+mod capabilities_command;
 mod cargo;
 mod cargo_manifest;
 mod check_command;
+mod command_catalog;
 mod diagnostic;
 mod diagnostic_json;
 mod diff;
@@ -35,6 +37,7 @@ mod engine_path;
 mod fuzz_command;
 mod gen_sfx_command;
 mod genre_templates;
+mod help_command;
 mod icons;
 mod manifest;
 mod map_command;
@@ -82,13 +85,16 @@ const EXIT_ASSET: u8 = 2;
 const EXIT_DIVERGENCE: u8 = 3;
 /// Exit code for a toolchain, GPU or render failure.
 const EXIT_TOOLCHAIN: u8 = 4;
+/// Exit code for a scene revision conflict (`--expect-rev` mismatch).
+const EXIT_CONFLICT: u8 = 5;
 
 #[derive(Parser)]
 #[command(
     name = "mp",
     version,
     about = "MindPalace: deterministic 2D game engine toolchain",
-    long_about = None
+    long_about = None,
+    disable_help_subcommand = true
 )]
 struct Cli {
     /// MindPalace engine checkout (overrides MINDPALACE_HOME and the
@@ -526,6 +532,20 @@ enum Command {
         #[command(subcommand)]
         command: BakeCommand,
     },
+    /// Emit the KV-cache-stable CLI manifest, limits, digests, and error codes.
+    Capabilities {
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Search mp commands by phrase, or print help for a subcommand.
+    Help {
+        #[command(subcommand)]
+        command: Option<HelpCommand>,
+    },
     /// Build a platform artifact through the project-local platform shell.
     Build {
         #[command(subcommand)]
@@ -549,6 +569,9 @@ enum SceneCommand {
         /// Complete JSON replacement value.
         #[arg(allow_hyphen_values = true)]
         value: String,
+        /// Abort with exit 5 if the current scene revision hash does not match.
+        #[arg(long = "expect-rev", value_name = "REV")]
+        expect_rev: Option<String>,
         /// Validate and report without writing.
         #[arg(long = "dry-run")]
         dry_run: bool,
@@ -569,6 +592,9 @@ enum SceneCommand {
         /// JSON array of patch operations.
         #[arg(allow_hyphen_values = true)]
         patch: String,
+        /// Abort with exit 5 if the current scene revision hash does not match.
+        #[arg(long = "expect-rev", value_name = "REV")]
+        expect_rev: Option<String>,
         /// Validate and report without writing.
         #[arg(long = "dry-run")]
         dry_run: bool,
@@ -581,6 +607,21 @@ enum SceneCommand {
         /// Write a parseable candidate even when schema or asset validation fails.
         #[arg(long = "allow-invalid")]
         allow_invalid: bool,
+    },
+    /// Restore the previous scene bytes from the single-step undo snapshot.
+    Undo {
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Report what would be restored without writing.
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
     },
 }
 
@@ -599,6 +640,27 @@ enum SchemaCommand {
         #[arg(long)]
         verbose: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum HelpCommand {
+    /// Rank mp commands matching a phrase and return their skill-pack reference paths.
+    Search {
+        /// Search phrase (for example "atlas" or "android release").
+        phrase: String,
+        /// Maximum number of ranked results to return.
+        #[arg(long, default_value_t = 5)]
+        limit: usize,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Fall back to standard clap help for any subcommand path.
+    #[command(external_subcommand)]
+    Topic(Vec<String>),
 }
 
 /// Platform build subcommands.
@@ -797,6 +859,15 @@ impl CliError {
     pub fn divergence(message: impl Into<String>) -> Self {
         Self {
             code: EXIT_DIVERGENCE,
+            message: message.into(),
+            report: None,
+            json_emitted: false,
+        }
+    }
+
+    pub fn conflict(message: impl Into<String>) -> Self {
+        Self {
+            code: EXIT_CONFLICT,
             message: message.into(),
             report: None,
             json_emitted: false,
@@ -1095,6 +1166,7 @@ fn main() -> ExitCode {
                 path,
                 target,
                 value,
+                expect_rev,
                 dry_run,
                 json,
                 verbose,
@@ -1103,6 +1175,7 @@ fn main() -> ExitCode {
                 &path,
                 &target,
                 &value,
+                expect_rev.as_deref(),
                 dry_run,
                 allow_invalid,
                 json,
@@ -1111,11 +1184,26 @@ fn main() -> ExitCode {
             SceneCommand::Patch {
                 path,
                 patch,
+                expect_rev,
                 dry_run,
                 json,
                 verbose,
                 allow_invalid,
-            } => scene_command::run_patch(&path, &patch, dry_run, allow_invalid, json, verbose),
+            } => scene_command::run_patch(
+                &path,
+                &patch,
+                expect_rev.as_deref(),
+                dry_run,
+                allow_invalid,
+                json,
+                verbose,
+            ),
+            SceneCommand::Undo {
+                path,
+                dry_run,
+                json,
+                verbose,
+            } => scene_command::run_undo(&path, dry_run, json, verbose),
         },
         Command::Schema { command } => match command {
             SchemaCommand::Digest {
@@ -1225,6 +1313,20 @@ fn main() -> ExitCode {
             engine_flag: cli.engine_path.as_deref(),
         }),
         Command::Bake { command } => cmd_bake(command),
+        Command::Capabilities { json, verbose } => capabilities_command::run(json, verbose),
+        Command::Help { command } => {
+            use clap::CommandFactory;
+            match command {
+                None => help_command::run_topic(Cli::command(), &[]),
+                Some(HelpCommand::Search {
+                    phrase,
+                    limit,
+                    json,
+                    verbose,
+                }) => help_command::run_search(&phrase, limit, json, verbose),
+                Some(HelpCommand::Topic(topic)) => help_command::run_topic(Cli::command(), &topic),
+            }
+        }
         Command::Build { command } => match command {
             BuildCommand::Android {
                 abi,
@@ -1408,6 +1510,7 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
                         &json!({
                             "ok": true,
                             "file": file,
+                            "rev": scene_command::scene_rev(text.as_bytes()),
                             "version": scene.version,
                             "entities": scene.entities.len(),
                             "warnings": Vec::<String>::new(),
@@ -1480,6 +1583,7 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
                     &json!({
                         "ok": true,
                         "file": file,
+                        "rev": scene_command::scene_rev(text.as_bytes()),
                         "version": scene.version,
                         "entities": scene.root_entities.len(),
                         "canvas": {
@@ -2749,4 +2853,59 @@ fn cmd_schema_digest(three_d: bool, json_output: bool, verbose: bool) -> Result<
         print!("{text}");
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod catalog_parity_tests {
+    use super::*;
+    use clap::CommandFactory;
+    use std::collections::BTreeSet;
+
+    fn collect_leaves(cmd: &clap::Command, prefix: &str, out: &mut BTreeSet<String>) {
+        let mut has_sub = false;
+        for sub in cmd.get_subcommands() {
+            let name = sub.get_name();
+            if name == "help" && !prefix.is_empty() {
+                continue;
+            }
+            has_sub = true;
+            let full = if prefix.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{prefix} {name}")
+            };
+            collect_leaves(sub, &full, out);
+        }
+        if !has_sub && !prefix.is_empty() {
+            out.insert(prefix.to_owned());
+        }
+    }
+
+    #[test]
+    fn cli_subcommands_match_command_catalog_and_pack_refs() {
+        let mut cli_leaves = BTreeSet::new();
+        collect_leaves(&Cli::command(), "", &mut cli_leaves);
+
+        let catalog_names: BTreeSet<String> = command_catalog::COMMAND_CATALOG
+            .iter()
+            .map(|m| m.name.to_owned())
+            .collect();
+        assert_eq!(
+            cli_leaves, catalog_names,
+            "Cli::command() leaf subcommands drifted from command_catalog::COMMAND_CATALOG"
+        );
+
+        let pack_paths: BTreeSet<&str> = agent_pack::pack_files()
+            .into_iter()
+            .map(|f| f.relative)
+            .collect();
+        for meta in command_catalog::COMMAND_CATALOG {
+            assert!(
+                pack_paths.contains(meta.reference),
+                "command `{}` references missing pack file `{}`",
+                meta.name,
+                meta.reference
+            );
+        }
+    }
 }

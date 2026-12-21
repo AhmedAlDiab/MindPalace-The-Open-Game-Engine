@@ -82,13 +82,14 @@ cargo run -p mp_cli --release -- build android --release --apk --allow-debug-sig
 
 ## Documentation
 
-Skill pack v28 has identity `7e0f2f099a6639f1`. It documents M15 procedural audio synth/ladders/`mp gen sfx` and opt-in `mp_physics_2d`, M14 2D geometry/CCD/steering, polygon/ribbon/plotter/blend/stencil/reveal rendering, custom `Material2d` WGSL shaders, M13 deterministic grids/graphs/polyominoes, batched ASCII `Tilemap`, `mp verify-levels`, opt-in `mp_mobile_kit`, M12.9 zero-vision matrix/query/perception/diff, fuzzing, compound pipelines, and UI mutations,
+Skill pack v29 has identity `e0d4bf4326a7dd2b`. It documents M16.1 3D `RenderStage`, `Vertex3D` packed color, `Mesh3D::upload`, `Camera3D::orthographic`, `mp bake mesh`, and `.scene3d.json`, Priority 5.5.1 `mp capabilities --json`, `mp help search`, `--expect-rev`, and `mp scene undo`, plus M15 procedural audio synth/ladders/`mp gen sfx` and opt-in `mp_physics_2d`, M14 2D geometry/CCD/steering, polygon/ribbon/plotter/blend/stencil/reveal rendering, custom `Material2d` WGSL shaders, M13 deterministic grids/graphs/polyominoes, batched ASCII `Tilemap`, `mp verify-levels`, opt-in `mp_mobile_kit`, M12.9 zero-vision matrix/query/perception/diff, fuzzing, compound pipelines, and UI mutations,
 rich widgets, world pins, stroke sweep, `load_data_bytes`, clipboard/IME,
 tabular prefabs, `mp new --genre`, and screenshot capture. Use
 `mp doctor --api-diff --json` to inspect a project's pack compatibility.
 
 | Document | Contents |
 |---|---|
+| [llms.txt](llms.txt) | Concise AI-agent entry point: install, first commands, hard gates, and rules |
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | Toolchain, host setup, zero-alloc suites, Android builds, troubleshooting |
 | [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md) | Every `mp` subcommand, flags, `--json` contract, exit codes, `mindpalace.toml` schema |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Crate map, determinism guarantees, render pipeline composition, lifecycle model |

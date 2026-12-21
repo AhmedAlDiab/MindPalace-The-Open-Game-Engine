@@ -2,18 +2,18 @@
 name: mindpalace
 description: Build and verify deterministic MindPalace games with the mp CLI and Rust APIs.
 ---
-<!-- mp_skill_pack: 28 pack_version: 28 api_digest: 7e0f2f099a6639f1 -->
+<!-- mp_skill_pack: 29 pack_version: 29 api_digest: e0d4bf4326a7dd2b -->
 
-Read one reference per task. APIs are verified against the engine.
+Call `mp capabilities --json` first; use nothing not listed. Read one reference per task.
 
 | Task intent | Read |
 |---|---|
-| Rust, ECS, plugins, storage, gestures, replay | `references/rust-api.md` |
-| Scenes, UI trees, themes, overlays, snap diagnostics | `references/scene-and-ui.md` |
-| Audio, springs, timelines, particles, animation | `references/audio-and-fx.md` |
+| Rust, ECS, plugins, storage, gestures, 3D/physics | `references/rust-api.md` |
+| Scenes, UI, snap audits, rev/undo, bake mesh, 3D schema | `references/scene-and-ui.md` |
+| Audio, synth, springs, timelines, particles, animation | `references/audio-and-fx.md` |
 | Ads, banners, consent, billing, Play Games, cloud saves | `references/play-services.md` |
 | Store metadata, icons, release builds, audit scripts | `references/android-release.md` |
 
 Loop: `mp map --json` → `mp check --json` → `mp sim --json` → `mp snap --json`
-→ fix (surgical `mp scene set|patch --dry-run --json`) →
+→ `mp scene set|patch --expect-rev R --dry-run --json` →
 `mp build android --release --apk --aab --json`. Never edit `android/`.
