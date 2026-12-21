@@ -1,7 +1,7 @@
 //! KV-cache stability tests: every `--json` CLI command must produce
 //! byte-for-byte identical stdout across back-to-back runs.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -27,6 +27,36 @@ fn assert_stable(label: &str, args: &[&str]) {
     assert_eq!(sa, sb, "{label}: stdout differed between back-to-back runs");
     serde_json::from_str::<serde_json::Value>(sa.trim())
         .unwrap_or_else(|e| panic!("{label}: stdout not single JSON ({e}): {sa:?}"));
+}
+
+/// Run `spec` twice in `dir` (`@input` expands to `input`) and compare stdout.
+fn assert_bake_stable(dir: &Path, label: &str, input: &Path, spec: &str) -> serde_json::Value {
+    let args: Vec<String> = spec
+        .split_whitespace()
+        .map(|token| match token {
+            "@input" => input.to_string_lossy().into_owned(),
+            other => other.to_owned(),
+        })
+        .collect();
+    let run = || {
+        Command::new(mp())
+            .current_dir(dir)
+            .args(&args)
+            .output()
+            .expect("run mp")
+    };
+    let (a, b) = (run(), run());
+    assert_eq!(
+        a.status.code(),
+        Some(0),
+        "{label}: {}",
+        String::from_utf8_lossy(&a.stderr)
+    );
+    assert_eq!(
+        a.stdout, b.stdout,
+        "{label}: stdout differed between back-to-back runs"
+    );
+    serde_json::from_slice(&a.stdout).expect("single JSON object")
 }
 
 #[test]
@@ -254,5 +284,26 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
         assert_eq!(a.stdout, b.stdout, "{label}: stdout differed");
     };
     run_mesh("bake_mesh");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+const SPINE_FIXTURE: &str = r#"{"skeleton":{"spine":"3.8.99"},"bones":[{"name":"root"},{"name":"head","parent":"root","y":40}],"slots":[{"name":"head_slot","bone":"head","attachment":"face"}],"animations":{"idle":{"bones":{"root":{"rotate":[{"time":0,"angle":0},{"time":0.2,"angle":30}]}}}}}"#;
+
+#[test]
+fn bake_spine_and_font_preset_chars_file_json_is_stable() {
+    let dir = fixture_dir();
+    let font = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/m2_arcade/assets/fonts/Silkscreen-Regular.ttf");
+    std::fs::write(dir.join("chars.txt"), "Café Привет مرحبا\n").unwrap();
+    let font_spec = "bake font @input --out assets/font --size 16 --px-range 2 --preset latin1 --chars-file chars.txt --json";
+    let font_json = assert_bake_stable(&dir, "bake_font_preset", &font, font_spec);
+    assert_eq!(font_json["ok"], true);
+    assert!(font_json["requested_chars"].as_u64().unwrap() >= 191);
+
+    let hero = dir.join("hero.json");
+    std::fs::write(&hero, SPINE_FIXTURE).unwrap();
+    let spine_spec = "bake spine @input --out assets/hero.spine.baked.json --fps 30 --json";
+    let spine_json = assert_bake_stable(&dir, "bake_spine", &hero, spine_spec);
+    assert_eq!(spine_json["ok"], true);
     std::fs::remove_dir_all(dir).unwrap();
 }

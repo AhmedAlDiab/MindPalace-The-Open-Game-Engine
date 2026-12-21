@@ -37,7 +37,7 @@ fn yaml_v21_and_legacy_headers_survive_normalized_checkouts() {
     let skill = pack.join("SKILL.md");
     let original = fs::read_to_string(&skill).unwrap().replace("\r\n", "\n");
     assert!(original.starts_with("---\nname: mindpalace\ndescription: "));
-    assert!(original.contains("\n---\n<!-- mp_skill_pack: 30"));
+    assert!(original.contains("\n---\n<!-- mp_skill_pack: 31"));
     assert!(original.replace('\n', "\r\n").len() <= pack_budget::SKILL_MD_MAX);
     let mut files = vec![root.join("AGENTS.md"), skill.clone()];
     files.extend(
@@ -50,8 +50,8 @@ fn yaml_v21_and_legacy_headers_survive_normalized_checkouts() {
         fs::write(path, text).unwrap();
     }
     let lf = diff(&root);
-    assert_eq!(lf["skill_pack_version"], 30);
-    assert_eq!(lf["project"]["digest"], "70aa7e5262779d4d");
+    assert_eq!(lf["skill_pack_version"], 31);
+    assert_eq!(lf["project"]["digest"], "35c62196fe5d401f");
     assert_eq!(lf["project"]["status"], "current");
     assert!(original.contains(lf["project"]["digest"].as_str().unwrap()));
     let mut references_crlf = 0;

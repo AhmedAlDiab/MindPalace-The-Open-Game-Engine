@@ -1,8 +1,10 @@
 # MindPalace
 
-MindPalace is a deterministic 60 Hz 2D/hybrid-3D game engine with a Rust runtime, strict JSON scenes, zero-allocation hot loops, and a single-CLI Android release pipeline (`mp`). Every simulation hash, UI audit, asset bake, and Android gate is reproducible from the command line without editing engine internals.
+MindPalace is a deterministic 60 Hz 2D/hybrid-3D game engine with a Rust runtime, strict JSON scenes, zero-allocation hot loops, and a single-CLI Android release pipeline (`mp`).
 
 ## Install
+
+Building `mp_cli` from source requires a C++17 host compiler (`g++`, `clang++` or MSVC).
 
 ```bash
 cargo install --path crates/mp_cli --locked --force
@@ -25,7 +27,8 @@ Call `mp capabilities --json` first; use nothing not listed.
 
 - Base `arm64-v8a` APK `< 5,000,000 B` (~4.77 MiB)
 - 16 KB ELF alignment (`4/4 LOAD` at `0x4000`, `zipalign -c -P 16 4`)
-- 0 Rust heap allocations across 12/12 `--release --locked` zero-allocation suites
+- 0 Rust heap allocations across 9/9 `--release --locked` zero-allocation suites at 0 heap bytes
+- Current Priority 5.5.3 verification target: 13 suites / 20 tests
 - Deterministic 60 Hz fixed-timestep simulation (`MAX_SIM_TICKS = 1_000_000`)
 
 ## Rule

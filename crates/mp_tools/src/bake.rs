@@ -82,7 +82,9 @@ pub struct BakeReport {
     /// Metadata JSON and runtime RGBA outputs, independent of `files` order.
     pub json_path: Option<PathBuf>,
     pub rgba_path: Option<PathBuf>,
+    pub requested_chars: usize,
     pub glyphs: usize,
+    pub no_ink: Vec<char>,
     pub missing: Vec<char>,
     pub width: u32,
     pub height: u32,
@@ -135,6 +137,7 @@ pub fn bake_font(
 
     let mut pending = Vec::with_capacity(options.charset.len());
     let mut missing = Vec::new();
+    let mut no_ink = Vec::new();
 
     for &ch in &options.charset {
         let Some(glyph_id) = face.glyph_index(ch) else {
@@ -145,6 +148,7 @@ pub fn bake_font(
         let (image, bbox) = match rasterize_glyph(&face, glyph_id, scale, px_range) {
             GlyphRaster::Image { image, bbox } => (image, bbox),
             GlyphRaster::NoInk => {
+                no_ink.push(ch);
                 pending.push(Pending {
                     ch,
                     advance: advance as f32,
@@ -258,11 +262,18 @@ pub fn bake_font(
     };
     write_json(&json_path, &meta)?;
 
+    no_ink.sort();
+    no_ink.dedup();
+    missing.sort();
+    missing.dedup();
+
     Ok(BakeReport {
         json_path: Some(json_path.clone()),
         rgba_path: Some(raw_path.clone()),
         files: vec![raw_path, json_path, png_path],
+        requested_chars: options.charset.len(),
         glyphs: drawable,
+        no_ink,
         missing,
         width,
         height,

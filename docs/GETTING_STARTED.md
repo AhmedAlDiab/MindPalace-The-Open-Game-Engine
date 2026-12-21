@@ -14,6 +14,8 @@
 
 ## Host setup
 
+Building `mp_cli` from source requires a C++17 host compiler (`g++`, `clang++` or MSVC).
+
 ```powershell
 rustup toolchain install stable
 rustup target add aarch64-linux-android x86_64-linux-android
