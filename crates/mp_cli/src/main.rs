@@ -32,6 +32,7 @@ mod diff;
 mod elf_align;
 mod engine_path;
 mod fuzz_command;
+mod gen_sfx_command;
 mod genre_templates;
 mod icons;
 mod manifest;
@@ -411,6 +412,11 @@ enum Command {
         /// Bypass the compact JSON cap.
         #[arg(long)]
         verbose: bool,
+    },
+    /// Generate deterministic assets (for example procedural SFX WAVs).
+    Gen {
+        #[command(subcommand)]
+        kind: GenKind,
     },
     /// Open the interactive desktop preview.
     Preview {
@@ -1140,6 +1146,23 @@ fn main() -> ExitCode {
             json_output: json,
             verbose,
         }),
+        Command::Gen { kind } => match kind {
+            GenKind::Sfx {
+                path,
+                preset,
+                seed,
+                out,
+                json,
+                verbose,
+            } => gen_sfx_command::run(gen_sfx_command::GenSfxOptions {
+                path,
+                presets: preset,
+                seed,
+                out,
+                json,
+                verbose,
+            }),
+        },
         Command::Preview {
             phone_frame,
             overlays,
@@ -1322,6 +1345,31 @@ fn validate_material_shaders_gpu(
             );
         }
     }
+}
+
+#[derive(Subcommand)]
+enum GenKind {
+    /// Generate deterministic procedural 48 kHz PCM16 stereo SFX WAV files.
+    Sfx {
+        /// Project directory (defaults to `.`).
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Comma-separated presets (click, pop, chime, win, fail, slice, impact, ping, pluck).
+        #[arg(long, value_delimiter = ',')]
+        preset: Vec<String>,
+        /// Deterministic generation seed.
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        /// Project-relative output directory.
+        #[arg(long, default_value = "assets/sfx")]
+        out: String,
+        /// Emit machine-readable JSON on stdout.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
+    },
 }
 
 fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, CliError> {

@@ -1,5 +1,6 @@
 //! Allocation-free, fixed-capacity stereo clip mixing.
 
+use crate::synth::{SynthNote, SynthVoiceState};
 use crate::{CHANNELS, ClipBank, ClipId, DEFAULT_SAMPLE_RATE, StereoFrame};
 use std::sync::Arc;
 
@@ -28,12 +29,20 @@ impl AudioBus {
 }
 
 #[derive(Clone, Copy, Debug)]
+enum VoiceSource {
+    Clip {
+        clip: ClipId,
+        position: f64,
+        step: f64,
+        looping: bool,
+    },
+    Synth(SynthVoiceState),
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Voice {
-    clip: ClipId,
-    position: f64,
-    step: f64,
+    source: VoiceSource,
     gain: GainRamp,
-    looping: bool,
     pub(crate) active: bool,
     bus: AudioBus,
     pitch: f32,
@@ -42,11 +51,13 @@ pub(crate) struct Voice {
 impl Default for Voice {
     fn default() -> Self {
         Self {
-            clip: ClipId(0),
-            position: 0.0,
-            step: 1.0,
+            source: VoiceSource::Clip {
+                clip: ClipId(0),
+                position: 0.0,
+                step: 1.0,
+                looping: false,
+            },
             gain: GainRamp::new(0.),
-            looping: false,
             active: false,
             bus: AudioBus::Sfx,
             pitch: 1.0,
@@ -58,8 +69,18 @@ impl Voice {
     /// Steal priority: non-looping first, then the largest fraction played (the
     /// voice closest to finishing, so the audible cut is shortest).
     pub(crate) fn steal_key(&self, bank: &ClipBank) -> (bool, f64) {
-        let frames = bank.get(self.clip).map_or(0, |c| c.frames());
-        (self.looping, -(self.position / frames.max(1) as f64))
+        match self.source {
+            VoiceSource::Clip {
+                clip,
+                position,
+                looping,
+                ..
+            } => {
+                let frames = bank.get(clip).map_or(0, |c| c.frames());
+                (looping, -(position / frames.max(1) as f64))
+            }
+            VoiceSource::Synth(synth) => (false, -synth.progress()),
+        }
     }
 
     pub(crate) fn start(
@@ -71,14 +92,29 @@ impl Voice {
         bus: AudioBus,
         pitch: f32,
     ) {
-        self.clip = clip;
-        self.position = 0.0;
-        self.pitch = crate::finite(pitch, 1.).clamp(0.25, 4.0);
-        self.step = f64::from(DEFAULT_SAMPLE_RATE) / f64::from(output_rate) * f64::from(self.pitch);
+        let pitch = crate::finite(pitch, 1.).clamp(0.25, 4.0);
+        let step = f64::from(DEFAULT_SAMPLE_RATE) / f64::from(output_rate) * f64::from(pitch);
+        self.source = VoiceSource::Clip {
+            clip,
+            position: 0.0,
+            step,
+            looping,
+        };
+        self.pitch = pitch;
         self.gain = GainRamp::new(0.);
         self.gain.set(gain);
-        self.looping = looping;
         self.active = true;
+        self.bus = bus;
+    }
+
+    pub(crate) fn start_note(&mut self, note: SynthNote, output_rate: u32, bus: AudioBus) {
+        let mut synth = SynthVoiceState::default();
+        synth.start(note, output_rate);
+        self.source = VoiceSource::Synth(synth);
+        self.pitch = 1.0;
+        self.gain = GainRamp::new(0.);
+        self.gain.set(1.0);
+        self.active = synth.is_active();
         self.bus = bus;
     }
 
@@ -95,38 +131,53 @@ impl Voice {
         if !self.active {
             return StereoFrame::SILENCE;
         }
-        let Some(clip) = bank.get(self.clip) else {
-            self.active = false;
-            return StereoFrame::SILENCE;
-        };
-        let samples = clip.samples();
-        let frames = clip.frames();
-        let index = self.position as usize;
-        if index >= frames {
-            self.active = false;
-            return StereoFrame::SILENCE;
-        }
-
-        let fraction = (self.position - index as f64) as f32;
-        let next = if self.looping {
-            (index + 1) % frames
-        } else {
-            (index + 1).min(frames - 1)
-        };
-        let offset = index * CHANNELS;
-        let next_offset = next * CHANNELS;
-        let left = samples[offset] + (samples[next_offset] - samples[offset]) * fraction;
-        let right =
-            samples[offset + 1] + (samples[next_offset + 1] - samples[offset + 1]) * fraction;
-
-        self.position += self.step;
-        if self.position >= frames as f64 {
-            if self.looping {
-                self.position %= frames as f64;
-            } else {
-                self.active = false;
+        let (left, right) = match &mut self.source {
+            VoiceSource::Clip {
+                clip,
+                position,
+                step,
+                looping,
+            } => {
+                let Some(clip) = bank.get(*clip) else {
+                    self.active = false;
+                    return StereoFrame::SILENCE;
+                };
+                let samples = clip.samples();
+                let frames = clip.frames();
+                let index = *position as usize;
+                if index >= frames {
+                    self.active = false;
+                    return StereoFrame::SILENCE;
+                }
+                let fraction = (*position - index as f64) as f32;
+                let next = if *looping {
+                    (index + 1) % frames
+                } else {
+                    (index + 1).min(frames - 1)
+                };
+                let offset = index * CHANNELS;
+                let next_offset = next * CHANNELS;
+                let l = samples[offset] + (samples[next_offset] - samples[offset]) * fraction;
+                let r = samples[offset + 1]
+                    + (samples[next_offset + 1] - samples[offset + 1]) * fraction;
+                *position += *step;
+                if *position >= frames as f64 {
+                    if *looping {
+                        *position %= frames as f64;
+                    } else {
+                        self.active = false;
+                    }
+                }
+                (l, r)
             }
-        }
+            VoiceSource::Synth(synth) => {
+                let s = synth.next_sample();
+                if !synth.is_active() {
+                    self.active = false;
+                }
+                (s, s)
+            }
+        };
 
         let gain = self.gain.next();
         if self.gain.remaining == 0 && self.gain.target == 0. {
@@ -237,7 +288,10 @@ impl Mixer {
         self.sample_rate = sample_rate;
         let base = f64::from(DEFAULT_SAMPLE_RATE) / f64::from(sample_rate);
         for voice in &mut self.voices {
-            voice.step = base * f64::from(voice.pitch);
+            match &mut voice.source {
+                VoiceSource::Clip { step, .. } => *step = base * f64::from(voice.pitch),
+                VoiceSource::Synth(synth) => synth.set_sample_rate(sample_rate),
+            }
         }
     }
 
@@ -264,9 +318,35 @@ impl Mixer {
     /// Test-only snapshot of one voice: `(clip, position, looping, active)`.
     #[cfg(test)]
     pub(crate) fn voice_state(&self, index: usize) -> Option<(ClipId, f64, bool, bool)> {
-        self.voices
-            .get(index)
-            .map(|voice| (voice.clip, voice.position, voice.looping, voice.active))
+        self.voices.get(index).map(|voice| match voice.source {
+            VoiceSource::Clip {
+                clip,
+                position,
+                looping,
+                ..
+            } => (clip, position, looping, voice.active),
+            VoiceSource::Synth(s) => (ClipId(u32::MAX), s.progress(), false, voice.active),
+        })
+    }
+
+    /// Starts a procedural synth note on `bus`, allocating no heap memory.
+    pub fn play_note(&mut self, note: SynthNote, bus: AudioBus) {
+        let slot = self
+            .voices
+            .iter()
+            .position(|voice| !voice.active)
+            .unwrap_or_else(|| {
+                self.voices
+                    .iter()
+                    .enumerate()
+                    .min_by(|(_, a), (_, b)| {
+                        a.steal_key(&self.bank)
+                            .partial_cmp(&b.steal_key(&self.bank))
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .map_or(0, |(index, _)| index)
+            });
+        self.voices[slot].start_note(note, self.sample_rate, bus);
     }
 
     /// Starts a clip, using a free voice or replacing the first active slot.
@@ -280,7 +360,9 @@ impl Mixer {
     /// Ramps every occurrence of a clip to a new gain.
     pub fn set_clip_gain(&mut self, clip: ClipId, gain: f32) {
         for voice in &mut self.voices {
-            if voice.active && voice.clip == clip {
+            if voice.active
+                && matches!(voice.source, VoiceSource::Clip { clip: c, .. } if c == clip)
+            {
                 voice.set_gain(gain);
             }
         }

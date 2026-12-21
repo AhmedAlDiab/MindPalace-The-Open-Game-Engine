@@ -6,6 +6,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M15.1)
+
+- Lock-free procedural audio synthesis in `mp_audio` (`synth.rs`, `synth_math.rs`): inline `Copy` `VoiceSource` inside the 32-voice `Mixer` (preserving voice-stealing priority for looping music beds), `Waveform::{Sine, Square, Triangle, Saw, Noise}`, `Adsr`, `SynthNote` (NaN/Inf/negative sanitization and `MAX_CLIP_FRAMES` cap), portable 12-TET `midi_to_hz`, `Scale`, `Chord`, `scale_midi`, `chord_midi`, `bake_synth_clip`, and `AudioClock`-synced `play_note` / `play_note_at_frame`.
+- Voice-budgeted `ComboPitchLadder` and `CooldownGate` (`mp_audio::ladder`, re-exported via `mp_runtime::prelude`) with ascending semitone clamping, timeout reset, cooldown throttling, and non-finite timestamp guards.
+- Nine deterministic procedural SFX presets (`SfxPreset::{Click, Pop, Chime, Win, Fail, Slice, Impact, Ping, Pluck}`), self-contained PCM16 RIFF/WAVE encoder (`encode_wav_pcm16`, round-tripping cleanly through `decode_wav`), and `mp gen sfx [PATH] --preset <csv> --seed <n> --out <dir> --json` with cross-platform path containment and KV-cache-stable project-relative JSON output (`0` `Cargo.lock` diff in Batch 1).
+
+### Added (M15.2)
+
+- Opt-in deterministic zero-allocation 2D rigid-body physics crate `crates/mp_physics_2d` (`0 KB` when unused; depends only on `mp_core` and workspace-pinned `libm = "=0.2.16"`):
+  - `ColliderShape::{Circle, Box, ConvexPolygon}` (`MAX_POLY_VERTS = 16`, CCW canonicalization, convexity/degeneracy rejection), `Material2D`, `MaterialPiece`, `composite_body_properties` (parallel-axis inertia), and `polygon_density_properties` (reusing `mp_core::geom::{density_weighted_centroid, signed_area}`).
+  - Deterministic SAT narrowphase (`Contact2D`, `ContactManifold`, `collide_bodies` across circle/box/convex pairs with coplanar resting tolerance) and sequential impulse solver (`solve_contact_velocity`, Coulomb friction, Baumgarte `solve_contact_position`, sorted `(BodyId, BodyId)` contacts).
+  - `PinJoint2D` (guarded 2x2 effective mass matrix), `GravityWell2D` (`Falloff::{InverseSquare, Linear}`, `MIN_SOFTENING_EPS`), fixed-capacity `PhysicsWorld2D` (`MAX_BODIES = 256`, `MAX_JOINTS = 128`, `MAX_WELLS = 32`, `MAX_CONTACTS = 512`, `state_hash()`), integration tests, and the 12th release zero-allocation suite `crates/mp_physics_2d/tests/zero_allocation.rs`.
+- Skill Pack bumped to v28 (`7e0f2f099a6639f1`), preserving `(27, "25175eb7158038ac")` in historical pack recognition.
+
+### Verification (M15)
+
+- Rust 1.96.0 and 1.100.1: `fmt` and workspace `clippy -D warnings` clean; debug workspace tests 1,210 passed / 0 failed / 0 ignored (150 suites); release workspace tests 1,209 passed / 0 failed / 0 ignored (150 suites) on both toolchains.
+- 12/12 release zero-allocation suites pass (19/19 tests, 0 observed Rust heap allocations on both toolchains, including expanded `mp_audio/zero_allocation` and the new 12th suite `mp_physics_2d/zero_allocation`); the three locked simulation hashes (`ed1947465865795a`, `f55156021c8928ca`, `04f1d8d81584f121`) are unchanged.
+- `mp schema digest` is 2,025 B (23 B headroom under 2,048 B, untouched); Skill Pack v28 `7e0f2f099a6639f1`: references 18,264 B CRLF (2,216 B headroom under 20,480 B), pack files 20,195 B CRLF (2,333 B headroom under 22,528 B).
+- Live `mp gen sfx` E2E: generated all 9 presets (`click`, `pop`, `chime`, `win`, `fail`, `slice`, `impact`, `ping`, `pluck`) with `--seed 42 --json`; verified 9/9 valid RIFF/WAV files and byte-identical repeat JSON output.
+- Android: `aarch64-linux-android` clippy clean (`mp_android`, `mp_player_host`, `mp_mobile_kit`, `mp_physics_2d`, `m2_arcade`, `m4_hybrid_3d`); `cargo tree` confirms 0 occurrences of `mp_physics_2d` in `m2_arcade` and `m4_hybrid_3d` (`0 KB` when disabled).
+- `m2_arcade` arm64 release APK: 4,677,242 B (< 5,000,000 B), 4/4 LOAD aligned `0x4000`, `zipalign -c -P 16 4`, `:app:verifyReleaseApk`, `:app:verifyApk`, `apksigner verify`, and base feature gating (`-Expect none`) PASS.
+- Runtime smoke check (`mp_api35_x86_64` fallback, no phone attached): `com.mindpalace.m2` (`app-x86_64-release.apk` 5,383,319 B) launched cleanly with PID `2100` alive before/after tap+swipe, `mWakefulness=Awake`, 12,952 B PNG, 0 `FATAL EXCEPTION`/`ANR`/`SIGSEGV`/`wgpu` errors.
+
 ### Added (M14.1)
 
 - Deterministic 2D computational geometry under `mp_core::geom` (`segment_intersection`, `point_in_polygon`, `signed_area`, `polygon_centroid`, `density_weighted_centroid`, `clip_polygon_sutherland_hodgman`, `slice_polygon_halfplane`, `polygons_overlap`, `rect_polygon_overlaps`, `triangulate_ear_clip`, `ArcLengthTable`, `catmull_rom_eval`, `cubic_bezier_eval`).

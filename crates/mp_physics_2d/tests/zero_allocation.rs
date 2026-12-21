@@ -1,0 +1,107 @@
+//! 12th release zero-allocation suite: `PhysicsWorld2D::step` allocates 0 bytes.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use mp_physics_2d::{
+    BodyId, ColliderShape, ConvexPolygon2D, Falloff, GravityWell2D, JointId, Material2D,
+    PhysicsConfig, PhysicsWorld2D, PinJoint2D, RigidBody2D, WellId,
+};
+
+static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+
+struct CountingAllocator;
+
+// SAFETY: forwards every call verbatim to System and only counts allocations.
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+#[test]
+fn warmed_physics_world_step_does_not_allocate() {
+    let mut world = PhysicsWorld2D::new(PhysicsConfig::default());
+    let mat = Material2D::default();
+    let anchor = world
+        .add_body(
+            RigidBody2D::new_static(
+                BodyId(0),
+                ColliderShape::Box {
+                    half_extents: [20.0, 1.0],
+                },
+                mat,
+                [0.0, -1.0],
+                0.0,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let b1 = world
+        .add_body(
+            RigidBody2D::new_dynamic(
+                BodyId(0),
+                ColliderShape::Circle { radius: 0.6 },
+                mat,
+                [0.0, 1.0],
+                0.0,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let poly = ConvexPolygon2D::new(&[[-0.5, -0.5], [0.5, -0.5], [0.0, 0.5]]).unwrap();
+    world
+        .add_body(
+            RigidBody2D::new_dynamic(
+                BodyId(0),
+                ColliderShape::ConvexPolygon(poly),
+                mat,
+                [0.4, 2.2],
+                0.2,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    world
+        .add_pin_joint(PinJoint2D::new(
+            JointId(0),
+            anchor,
+            b1,
+            [2.0, 4.0],
+            [-1.0, 0.0],
+        ))
+        .unwrap();
+    world
+        .add_gravity_well(GravityWell2D::new(
+            WellId(0),
+            [0.0, 2.0],
+            8.0,
+            0.1,
+            10.0,
+            Falloff::InverseSquare,
+        ))
+        .unwrap();
+
+    // Warm up before measuring.
+    for _ in 0..10 {
+        world.step(1.0 / 60.0);
+    }
+    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    for _ in 0..300 {
+        world.step(1.0 / 60.0);
+    }
+    let after = ALLOCATIONS.load(Ordering::Relaxed);
+    assert_eq!(after, before, "PhysicsWorld2D::step allocated on the heap");
+    assert!(world.state_hash() != 0);
+}

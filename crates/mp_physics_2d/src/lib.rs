@@ -1,0 +1,89 @@
+//! Opt-in deterministic zero-allocation 2D rigid-body physics (`0 KB` when disabled).
+
+pub mod body;
+pub mod joint;
+pub mod material;
+pub mod narrowphase;
+pub mod shape;
+pub mod solver;
+pub mod well;
+pub mod world;
+
+pub use body::{BodyId, BodyType, RigidBody2D};
+pub use joint::{JointId, PinJoint2D, solve_pin_joint};
+pub use material::{
+    CompositeProperties, Material2D, MaterialPiece, composite_body_properties,
+    polygon_density_properties,
+};
+pub use narrowphase::{Contact2D, ContactManifold, collide_bodies};
+pub use shape::{ColliderShape, ConvexPolygon2D, MAX_POLY_VERTS, ShapeError};
+pub use solver::{solve_contact_position, solve_contact_velocity, sort_contacts};
+pub use well::{Falloff, GravityWell2D, MIN_SOFTENING_EPS, WellId, apply_gravity_well};
+pub use world::{MAX_BODIES, MAX_CONTACTS, MAX_JOINTS, MAX_WELLS, PhysicsConfig, PhysicsWorld2D};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_shapes_canonicalizes_ccw_and_rejects_bad_inputs() {
+        assert!(matches!(
+            ColliderShape::Circle { radius: 0.0 }.validate(),
+            Err(ShapeError::NonPositive)
+        ));
+        assert!(matches!(
+            ColliderShape::Circle { radius: f32::NAN }.validate(),
+            Err(ShapeError::NonFinite)
+        ));
+        assert!(matches!(
+            ConvexPolygon2D::new(&[[0.0, 0.0], [1.0, 0.0]]),
+            Err(ShapeError::TooFewVertices)
+        ));
+        // CW triangle canonicalizes to CCW.
+        let tri = ConvexPolygon2D::new(&[[0.0, 0.0], [0.0, 2.0], [2.0, 0.0]]).unwrap();
+        assert!(mp_core::geom::signed_area(tri.vertices()) > 0.0);
+        // Concave L-shape is rejected.
+        let concave = [
+            [0.0, 0.0],
+            [4.0, 0.0],
+            [4.0, 1.0],
+            [1.0, 1.0],
+            [1.0, 4.0],
+            [0.0, 4.0],
+        ];
+        assert!(matches!(
+            ConvexPolygon2D::new(&concave),
+            Err(ShapeError::NonConvex)
+        ));
+    }
+
+    #[test]
+    fn composite_and_vertex_density_properties_compute_weighted_centroid() {
+        let heavy = MaterialPiece {
+            shape: ColliderShape::Box {
+                half_extents: [1.0, 1.0],
+            },
+            offset: [3.0, 0.0],
+            density: 3.0,
+        };
+        let light = MaterialPiece {
+            shape: ColliderShape::Box {
+                half_extents: [1.0, 1.0],
+            },
+            offset: [-1.0, 0.0],
+            density: 1.0,
+        };
+        let props = composite_body_properties(&[heavy, light]).unwrap();
+        assert!((props.mass - 16.0).abs() < 1e-4);
+        assert!((props.centroid[0] - 2.0).abs() < 1e-4);
+        assert!(props.inertia > 0.0);
+
+        let poly = ConvexPolygon2D::from_box(2.0, 1.0).unwrap();
+        let dp = polygon_density_properties(&poly, &[1.0, 4.0, 4.0, 1.0]).unwrap();
+        assert!(
+            dp.centroid[0] > 0.1 && dp.centroid[0] < 0.2,
+            "centroid shifts toward denser side: {:?}",
+            dp.centroid
+        );
+    }
+}

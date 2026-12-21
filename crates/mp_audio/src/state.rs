@@ -3,6 +3,7 @@
 use crate::clock::AudioClock;
 use crate::mixer::AudioBus;
 use crate::stream::StreamSink;
+use crate::synth::SynthNote;
 use crate::{ClipBank, ClipId, Mixer, StereoFrame};
 use rtrb::Consumer;
 use std::sync::Arc;
@@ -83,17 +84,33 @@ pub enum AudioCommand {
         looping: bool,
         at_frame: u64,
     },
+    /// Plays a procedural synth note immediately on `bus`.
+    PlayNote { note: SynthNote, bus: AudioBus },
+    /// Plays a procedural synth note once `at_frame` frames have rendered.
+    PlayNoteAt {
+        note: SynthNote,
+        bus: AudioBus,
+        at_frame: u64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PendingSource {
+    Clip {
+        clip: ClipId,
+        gain: f32,
+        pitch: f32,
+        looping: bool,
+    },
+    Note(SynthNote),
 }
 
 /// One play waiting for its start frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PendingPlay {
     at_frame: u64,
-    clip: ClipId,
     bus: AudioBus,
-    gain: f32,
-    pitch: f32,
-    looping: bool,
+    source: PendingSource,
 }
 
 /// State owned exclusively by the audio callback.
@@ -235,11 +252,23 @@ impl MixState {
                     at_frame,
                 } => self.schedule(PendingPlay {
                     at_frame,
-                    clip,
                     bus,
-                    gain,
-                    pitch,
-                    looping,
+                    source: PendingSource::Clip {
+                        clip,
+                        gain,
+                        pitch,
+                        looping,
+                    },
+                }),
+                AudioCommand::PlayNote { note, bus } => self.mixer.play_note(note, bus),
+                AudioCommand::PlayNoteAt {
+                    note,
+                    bus,
+                    at_frame,
+                } => self.schedule(PendingPlay {
+                    at_frame,
+                    bus,
+                    source: PendingSource::Note(note),
                 }),
             }
         }
@@ -266,8 +295,19 @@ impl MixState {
             if let Some(play) = *slot
                 && rendered >= play.at_frame
             {
-                self.mixer
-                    .play_on_bus(play.clip, play.bus, play.gain, play.pitch, play.looping);
+                match play.source {
+                    PendingSource::Clip {
+                        clip,
+                        gain,
+                        pitch,
+                        looping,
+                    } => {
+                        self.mixer.play_on_bus(clip, play.bus, gain, pitch, looping);
+                    }
+                    PendingSource::Note(note) => {
+                        self.mixer.play_note(note, play.bus);
+                    }
+                }
                 *slot = None;
             }
         }

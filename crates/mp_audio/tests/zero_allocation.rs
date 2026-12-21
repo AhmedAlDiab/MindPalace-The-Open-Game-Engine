@@ -1,6 +1,9 @@
 //! Integration guard for the callback's no-heap-allocation contract.
 
-use mp_audio::{AudioBus, AudioCommand, COMMAND_CAPACITY, ClipBank, DEFAULT_SAMPLE_RATE, MixState};
+use mp_audio::{
+    AudioBus, AudioCommand, COMMAND_CAPACITY, ClipBank, ComboLadderConfig, ComboPitchLadder,
+    DEFAULT_SAMPLE_RATE, MixState, SynthNote, Waveform,
+};
 use rtrb::RingBuffer;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Arc;
@@ -60,10 +63,22 @@ fn one_hundred_callbacks_do_not_allocate() {
     // Warm lazy CPU/library paths before taking the measurement. All buffers
     // used by the measured callbacks have fixed stack storage.
     let mut output = [0.0_f32; 256];
+    let mut ladder = ComboPitchLadder::new(ComboLadderConfig::default());
+    let note_tpl = SynthNote::new(Waveform::Triangle, 330.0, 0.08, 0.3);
     state.process_interleaved(&mut output);
     let before = ALLOCATIONS.load(Ordering::Relaxed);
 
     for callback in 0..100 {
+        if let Some(note) = ladder.trigger_note(
+            callback as f64 * 0.05,
+            state.mixer().active_voices(),
+            note_tpl,
+        ) {
+            let _ = producer.push(AudioCommand::PlayNote {
+                note,
+                bus: AudioBus::Sfx,
+            });
+        }
         if callback % 10 == 0 {
             producer
                 .push(AudioCommand::SetClipGain {
@@ -81,6 +96,26 @@ fn one_hundred_callbacks_do_not_allocate() {
                     looping: false,
                 })
                 .unwrap();
+            producer
+                .push(AudioCommand::PlayNote {
+                    note: SynthNote::new(
+                        Waveform::Triangle,
+                        330.0 + callback as f32 * 4.0,
+                        0.08,
+                        0.3,
+                    ),
+                    bus: AudioBus::Sfx,
+                })
+                .unwrap();
+            if callback % 25 == 0 {
+                producer
+                    .push(AudioCommand::PlayNoteAt {
+                        note: SynthNote::new(Waveform::Noise, 440.0, 0.03, 0.2),
+                        bus: AudioBus::Sfx,
+                        at_frame: state.clock().frames_rendered() + 64,
+                    })
+                    .unwrap();
+            }
             if callback % 20 == 0 {
                 producer
                     .push(AudioCommand::SetBusGain {

@@ -13,6 +13,7 @@ members = [
     "crates/mp_schema",
     "crates/mp_runtime",
     "crates/mp_mobile_kit",
+    "crates/mp_physics_2d",
     "crates/mp_runner",
     "crates/mp_desktop",
     "crates/mp_tools",

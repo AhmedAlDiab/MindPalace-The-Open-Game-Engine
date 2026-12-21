@@ -58,3 +58,8 @@ Snap reports nonzero `dropped_tweens`, `dropped_timelines`, `dropped_anim_events
 `app.particles_mut()`: `emit`, `emit_timed`, `emit_in_aabb`, `emit_into_layer`.
 Match emission history for hashes. `SceneTransition::new(kind,out,in)`:
 `begin()`, `update(dt)`; swap on `TransitionEvent::Swapped`; `alpha()`/`offset()`.
+
+M15.1 synth (0-alloc): `Waveform::{Sine,Square,Triangle,Saw,Noise}`, `Adsr`, `SynthNote`,
+`Scale`, `Chord`, `midi_to_hz`, `scale_midi`, `chord_midi`, `bake_synth_clip`,
+`play_note`/`play_note_at_frame`. `ComboPitchLadder`/`CooldownGate` throttle bursts.
+`mp gen sfx [PATH] --preset click,pop,chime,win,fail,slice,impact,ping,pluck --seed 42 --out assets/sfx --json`.

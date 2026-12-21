@@ -13,21 +13,34 @@ mod backend;
 mod bus;
 pub mod clip;
 pub mod clock;
+pub mod ladder;
 pub mod mixer;
 pub mod ogg;
 pub mod resample;
+pub mod sfx;
 pub mod state;
 pub mod stream;
+pub mod synth;
+mod synth_math;
 pub mod wav;
+pub mod wav_encode;
 
 pub use backend::BackendKind;
 pub use clip::{Clip, ClipBank, ClipError, ClipId, MAX_CLIP_FRAMES};
 pub use clock::AudioClock;
+pub use ladder::{ComboLadderConfig, ComboPitchLadder, CooldownGate};
 pub use mixer::{AudioBus, GAIN_RAMP_FRAMES, MAX_VOICES, Mixer};
 pub use ogg::{OggError, VorbisReader, decode_ogg, decode_ogg_clip};
+pub use sfx::{SfxPreset, bake_sfx_preset};
 pub use state::{AudioCommand, COMMAND_CAPACITY, MAX_PENDING_PLAYS, MixState};
 pub use stream::{MusicStream, STREAM_RING_FRAMES, StreamFeed, StreamSink};
+pub use synth::{
+    Adsr, Chord, MAX_ADSR_SECS, MAX_NOTE_SECS, MAX_SYNTH_FREQ_HZ, MIN_NOTE_SECS, MIN_SYNTH_FREQ_HZ,
+    Scale, SynthNote, SynthVoiceState, Waveform, bake_synth_clip, chord_midi, midi_to_hz,
+    scale_midi, semitone_ratio,
+};
 pub use wav::{WavError, decode_wav};
+pub use wav_encode::encode_wav_pcm16;
 
 use backend::{Backend, StreamFlags};
 use rtrb::{Producer, PushError, RingBuffer};
@@ -383,6 +396,25 @@ impl AudioHandle {
             gain,
             pitch: 1.0,
             looping,
+            at_frame,
+        })
+    }
+
+    /// Queues a procedural synth note on `bus`.
+    pub fn play_note(&mut self, note: SynthNote, bus: AudioBus) -> Result<(), AudioError> {
+        self.send(AudioCommand::PlayNote { note, bus })
+    }
+
+    /// Queues a procedural synth note to start once `at_frame` frames have rendered.
+    pub fn play_note_at_frame(
+        &mut self,
+        note: SynthNote,
+        bus: AudioBus,
+        at_frame: u64,
+    ) -> Result<(), AudioError> {
+        self.send(AudioCommand::PlayNoteAt {
+            note,
+            bus,
             at_frame,
         })
     }
