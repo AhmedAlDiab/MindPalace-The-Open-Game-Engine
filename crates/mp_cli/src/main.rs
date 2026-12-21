@@ -19,6 +19,7 @@ mod agent_pack;
 mod android_toolchain;
 mod api_diff;
 mod bake_mesh_command;
+mod bake_spine_command;
 mod batch_command;
 mod bisect_command;
 mod build;
@@ -727,6 +728,12 @@ enum BakeCommand {
         /// `ascii` for printable ASCII, or a literal string of characters.
         #[arg(long, default_value = "ascii")]
         charset: String,
+        /// Optional Unicode preset (`ascii`, `latin1`, `cyrillic`, `arabic-forms`).
+        #[arg(long)]
+        preset: Option<String>,
+        /// Relative UTF-8 text file whose unique characters are added to the charset.
+        #[arg(long = "chars-file")]
+        chars_file: Option<String>,
         /// Emit machine-readable JSON on stdout, including missing glyphs.
         #[arg(long)]
         json: bool,
@@ -773,6 +780,26 @@ enum BakeCommand {
         /// Relative output path prefix (or `.mesh` path).
         #[arg(long)]
         out: String,
+        /// Emit machine-readable JSON on stdout.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Flatten a Spine JSON (v3.8 & v4.x) skeleton into `.spine.baked.json`.
+    Spine {
+        /// Input Spine skeleton JSON file.
+        input: PathBuf,
+        /// Relative output path (e.g. `assets/hero.spine.baked.json`).
+        #[arg(long)]
+        out: String,
+        /// Sampling rate in frames per second (`1..=120`).
+        #[arg(long, default_value_t = 60)]
+        fps: u32,
+        /// Uniform coordinate scale factor (`> 0`).
+        #[arg(long, default_value_t = 1.0)]
+        scale: f32,
         /// Emit machine-readable JSON on stdout.
         #[arg(long)]
         json: bool,
@@ -2619,6 +2646,21 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
 
 fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
     match command {
+        BakeCommand::Spine {
+            input,
+            out,
+            fps,
+            scale,
+            json,
+            verbose,
+        } => bake_spine_command::run(bake_spine_command::BakeSpineCliOptions {
+            input,
+            out,
+            fps,
+            scale,
+            json,
+            verbose,
+        }),
         BakeCommand::Mesh {
             input,
             out,
@@ -2636,13 +2678,34 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             size,
             px_range,
             charset,
+            preset,
+            chars_file,
             json,
             verbose,
         } => {
+            let parsed_preset = preset
+                .as_deref()
+                .map(mp_tools::font_charset::CharsetPreset::parse)
+                .transpose()
+                .map_err(CliError::validation)?;
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let file_chars = match chars_file.as_deref() {
+                Some(rel) => Some(
+                    mp_tools::font_charset::extract_chars_from_file(&cwd, rel)
+                        .map_err(CliError::validation)?,
+                ),
+                None => None,
+            };
+            let resolved_charset = mp_tools::font_charset::merge_charsets(
+                parsed_preset,
+                file_chars.as_deref(),
+                &charset,
+            )
+            .map_err(CliError::validation)?;
             let options = mp_tools::FontBakeOptions {
                 size,
                 px_range,
-                charset: parse_charset(&charset),
+                charset: resolved_charset,
             };
             let report = mp_tools::bake_font(&input, &out, &options).map_err(CliError::asset)?;
             if json {
@@ -2653,7 +2716,9 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
                         "rgba_path": report.rgba_path.as_ref().map(|path| path.display().to_string()),
                         "width": report.width,
                         "height": report.height,
+                        "requested_chars": report.requested_chars,
                         "glyphs": report.glyphs,
+                        "no_ink": report.no_ink,
                         "missing": report.missing,
                     }),
                     verbose,
@@ -2767,14 +2832,6 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             }
             Ok(0)
         }
-    }
-}
-
-fn parse_charset(value: &str) -> Vec<char> {
-    match value {
-        "ascii" => mp_tools::ascii_charset(),
-        "" => mp_tools::ascii_charset(),
-        other => other.chars().collect(),
     }
 }
 

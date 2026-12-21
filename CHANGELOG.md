@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Priority 5.5.3)
+
+- `llms.txt`: 1,955 B; `mp schema digest`: 2,025 B (2,048 B ceiling, SHA-256 `ba06a37b1a18bb9ee24c7f713184d0505e9a77a76027fbd0b139ab7a214700e5`); `mp schema digest --3d`: 281 B.
+- Skill Pack v31 digest `35c62196fe5d401f`: CRLF `SKILL.md` 988 B, `AGENTS.md` 1,020 B; references `android-release` 2,546 B, `audio-and-fx` 2,832 B, `play-services` 3,168 B, `rust-api` 5,625 B, `scene-and-ui` 4,212 B (18,383/20,480 B total, 2,097 B headroom); pack total 20,391/22,528 B (2,137 B headroom).
+
+### Verification (Priority 5.5.3)
+
+- Pre-completed Rust gates: 1.96.0 `fmt`, Clippy, debug, and release; release workspace 173 suites, 1,286 passed, 0 failed/ignored. `+1.100.1` Clippy and debug; 173 suites / 1,286 tests.
+- Release zero-allocation: 13/13 suites, 20/20 tests on both toolchains; `mp_script::zero_allocation` reports `rust_allocs=0`, Lua memory 504,320 B → 504,320 B (0 B delta). Targeted gates: `docs_contract` 15/15, `m115_pack_contract` 2/2, `android_adapters` 36/36 (Java 21 compiled scenarios 7/7), `context_budget` 8/8, `token_benchmark` 1/1, `kv_cache_stability` 2/2, and `json_contract` 54/54. Locked hashes unchanged: `ed1947465865795a`, `f55156021c8928ca`, `04f1d8d81584f121`.
+- Deterministic E2E: Spine multi-bone (7 bones, 3 animations) 103,617 B, digest `cf7397aa4021bf79`; JSON and baked output identical on repeat. Latin-1 Silkscreen font: 191 chars / 189 glyphs / 0 missing, 784×784; font and JSON identical on repeat.
+- Android `arm64` Clippy exact requested gate passed with `-D warnings`.
+
 ### Added (M18.1 — Opt-In Luau `--!strict` Scripting)
 
 - New opt-in crate `crates/mp_script` (`mlua = "=0.11.6"` MIT, `luau` + `serialize` + `send`, no `luau-jit`; `luau0-src v0.18.3+luau709`, `mlua-sys v0.10.0`): sandboxed Luau VM with `16 MiB` heap ceiling, `1,000,000`-interrupt watchdog, stripped nondeterministic/unsafe globals (`io`, `debug`, `loadfile`, `dofile`, `math.random*`, `os.clock/time/date`), confined relative `require`, flat `u64` `StableId` `mp.*` handle bridge (entities, transforms, visibility, UI, SFX, haptics, RNG, trig, clock), lazy canonical `state_hash`/`mp diff` integration via zero-dependency `mp_runtime::RuntimeHook`, Stage 1 `--!strict`/purity/`require`/syntax checker, and state-preserving mid-play hot reload (`mp_desktop::HotReload` watches `scripts/*.luau`).

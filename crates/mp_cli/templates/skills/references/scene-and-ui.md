@@ -20,13 +20,13 @@
 }
 ```
 
-Unknown fields fail `mp validate` (with `hint`). Omit defaults.
-`ShapeSdf.z_layer` defaults to 0. `TextMsdf` baseline is `y + size * 0.33`.
+Unknown fields fail `mp validate` (`hint`). Omit defaults.
+`ShapeSdf.z_layer` defaults 0; `TextMsdf` baseline `y + size * 0.33`.
 
 `Collider2d`: `{"shape":{"Circle":{"radius":32}}}` (or `Aabb{half_extents}`),
 optional `offset`, `layer` (1), `mask`, `is_trigger`.
 
-## Effects blocks (top level, all optional)
+## Effects blocks (top level, optional)
 
 ```json
 {
@@ -37,7 +37,9 @@ optional `offset`, `layer` (1), `mask`, `is_trigger`.
 }
 ```
 
-Effects run at 60 Hz. `mp bake atlas <dir> --out assets/ui` packs PNGs.
+Effects run at 60 Hz. `mp bake atlas <dir|png> --out <p>` packs PNGs: `--padding 2`, `--extrude 1`, `--max-size 2048`, `--pot`, `--no-trim` (keep borders).
+`mp bake font <ttf|otf> --out <p>`: `--preset ascii|latin1|cyrillic|arabic-forms`, `--chars-file <rel>` merge into `--charset`.
+`mp bake spine <json> --out <path>`: `--fps 60`, `--scale 1`; flattens Spine v3.8/v4.x → `.spine.baked.json` tracks.
 
 ## UI tree
 
@@ -71,8 +73,8 @@ Effects run at 60 Hz. `mp bake atlas <dir> --out assets/ui` packs PNGs.
 ## Text-first diagnostics
 
 `mp snap --scene scenes/main.scene.json --json --out frame.png` reports
-widget rects, overflow warnings and non-zero `dropped_gesture_count`.
-Diff by `kind` + `rect`, not `widget`.
+widget rects, overflow warnings, non-zero `dropped_gesture_count`.
+Diff `kind` + `rect`, not `widget`.
 
 Seed: `--seed` → manifest → **42**. Edits: `mp scene set|patch <file> ... --dry-run --json`
 (atomic; `--allow-invalid` warns). `mp snap --shots spec.json --json` renders Play Store
@@ -81,7 +83,7 @@ presets with `safe_area` `[l,t,r,b]`, `hide_ui`, `input`, `ui`, `state_hash`.
 `mp new --genre arcade|puzzle|grid|card`. Widgets: `progress_bar`, `gauge`, `badge`,
 `radial_dial`, `grid`, `pin`. Components: `ScreenSpace`, `ShapeSdf.clip_rect`,
 `Tilemap:{atlas?,tile_size,z_layer?,legend:{ch:{frame?,color?,solid?,tag?}},rows:[s]}`
-(ASCII rows, `' '`/`.` air, <=512/axis, <=65536 cells). Prefabs: `prefabs` + `instances`.
+(ASCII, `' '`/`.` air, <=512/axis, <=65536 cells). Prefabs: `prefabs` + `instances`.
 `Material2d:{shader,params:[16]}` (64B uniform, `.wgsl` <=256KiB, `fn fs_material`;
 validated by `mp validate`, hot-reloaded by `mp preview`).
 Diagnostics reflect `ui_set_*` (`name`/`disabled`/`open`).

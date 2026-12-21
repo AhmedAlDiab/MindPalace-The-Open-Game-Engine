@@ -94,7 +94,7 @@ fn bake_font_json_reports_outputs_and_missing_glyphs() {
             "--out",
             out.to_str().unwrap(),
             "--charset",
-            "A\u{10ffff}",
+            " A\u{10ffff}",
             "--size",
             "16",
             "--json",
@@ -107,7 +107,9 @@ fn bake_font_json_reports_outputs_and_missing_glyphs() {
         assert_eq!(output.status.code(), Some(0), "{value}");
         assert!(output.stderr.is_empty(), "{:?}", output.stderr);
         assert_eq!(value["ok"], true);
+        assert_eq!(value["requested_chars"], 3);
         assert_eq!(value["glyphs"], 1);
+        assert_eq!(value["no_ink"], serde_json::json!([" "]));
         assert_eq!(value["missing"], serde_json::json!(["\u{10ffff}"]));
         assert!(value["width"].as_u64().unwrap() > 0);
         assert!(value["height"].as_u64().unwrap() > 0);
@@ -353,7 +355,8 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     assert_eq!(current_value["mode"], "api-diff");
     assert_eq!(current_value["project"]["status"], "current");
     assert_eq!(current_value["project"]["present"], 7);
-    assert_eq!(current_value["skill_pack_version"], 30);
+    assert_eq!(current_value["skill_pack_version"], 31);
+    assert_eq!(current_value["project"]["digest"], "35c62196fe5d401f");
 
     for selected in [&dir, &dir.join("scenes")] {
         let output = run(&["doctor", selected.to_str().unwrap(), "--api-diff", "--json"]);
@@ -368,7 +371,7 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     let root_text = std::fs::read_to_string(&root).unwrap();
     write(
         &skill,
-        &skill_text.replace("mp_skill_pack: 30", "mp_skill_pack: 12"),
+        &skill_text.replace("mp_skill_pack: 31", "mp_skill_pack: 12"),
     );
     std::fs::remove_file(&root).unwrap();
     let legacy = run_in(&dir, &["doctor", "--api-diff", "--json"]);

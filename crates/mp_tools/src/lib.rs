@@ -14,6 +14,8 @@ pub mod atlas_dir;
 pub mod atlas_pack;
 pub mod bake;
 pub mod bake_mesh;
+pub mod bake_spine;
+pub mod font_charset;
 pub mod fuzz;
 pub mod launch_defaults;
 pub mod manifest;

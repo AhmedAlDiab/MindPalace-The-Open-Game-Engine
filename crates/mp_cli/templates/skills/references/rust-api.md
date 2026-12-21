@@ -45,34 +45,34 @@ app.storage_mut().remove("slot1")?;
 
 `PlayerHost::new_with_plugin(&android_app, Arc::new(MyGame))` (data-only: `new`).
 `request_haptic`, `back_pressed()`, `request_storage(StorageRequest::{Read,Save,Delete,List,Flush})`,
-`take_storage_reply()`, `dropped_storage_reply_count()`. Hosts flush on Pause.
+`take_storage_reply()`, `dropped_storage_reply_count()`. Flush on Pause.
 
 `Collider2d::new(ColliderShape2d::Circle { radius: 16.0 })` beside `Transform`.
 `CollisionWorld::new()` allocates; `rebuild(app.world())`, `query_*`, `raycast`,
-`overlap_pairs` are 0-alloc, sorted by `StableId`. `dropped_colliders()` reports omissions.
+`overlap_pairs` 0-alloc, sorted by `StableId`. `dropped_colliders()` omissions.
 Ads/resume: play-services.md.
 
 UTC: `utc_date()`, `utc_day_index()`, `daily_seed(salt)`, `utc_timestamp_secs()`;
 `mp sim --time <i64>` (conflicts w/ `--date`, default 2026-01-01).
 `gesture_events()`: Tap, `LongPress{pos,held_ticks}`, Swipe, DragEnd;
-`dropped_gesture_count()` counts overflow. Pause discards touches; hitstop buffers;
+`dropped_gesture_count()`: overflow. Pause drops touches; hitstop buffers;
 unscaled systems run pause UI. `mp record` saves UI touches/seed/date/insets
 (CLI > replay > manifest > default). `mp bisect`, `mp trace --entity <id>`.
 
 `camera_rig_mut()`: follow (`CameraFollow::Entity(id)`), bounds, zoom, trauma;
 `screen_to_world`/`unshaken_view`/`world_to_screen_unshaken`. `fit_bounds`/`snap_to_bounds`
-are atomic; `set_zoom_limits`. `hitstop(n)`, `set_time_scale`, `world_dt()`,
+atomic; `set_zoom_limits`. `hitstop(n)`, `set_time_scale`, `world_dt()`,
 `add_unscaled_system`. `Parent{entity}` (<=16 links), `world_transform(id)`.
 `EntityPool::<32>`: `register/acquire/release/iter_active/clear`.
 
 `request_scene_swap(p)` (`TransitionEvent::Swapped`); `push_scene`/`pop_scene` (<=8).
-`load_font`/`load_atlas` keep stable slots; refresh UI on `scene_revision()`, textures
-on `asset_revision()`. Check `take_scene_error()`.
-`RenderPipeline::draw(&mut FrameContext)` (`LoadOp::Load`). `BuildError` reports bad scenes.
+`load_font`/`load_atlas` stable slots; refresh UI on `scene_revision()`, textures
+on `asset_revision()`; `take_scene_error()`.
+`RenderPipeline::draw(&mut FrameContext)` (`LoadOp::Load`). `BuildError` bad scenes.
 
-Screenshots: `request_screenshot(save/share/capture)`, `take_screenshot()`, `F12`.
+Shots: `request_screenshot(save/share/capture)`, `take_screenshot()`, `F12`.
 `GestureConfig::swipe_max_ticks`=36; `set_gesture_config`→`bool`.
-`MAX_SIM_TICKS=1_000_000`. `load_data_bytes(ref)` (<=4MiB).
+`MAX_SIM_TICKS=1_000_000`; `load_data_bytes(ref)` (<=4MiB).
 UI: `ui_set_{label,toggle,slider,scroll_offset,modal_open,visible,disabled}(name,v)`.
 `StrokeBuffer`, `WidgetEvent::DetentTick`, opt-in `request_clipboard_read()`,
 `request_ime_show/hide()`. Host: `mp_tools::{fuzz,png_ops,snap_matrix,snap_query,snap_perception}`.

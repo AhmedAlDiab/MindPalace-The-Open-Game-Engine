@@ -29,7 +29,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     },
     CommandMeta {
         name: "bake font",
-        args: "<INPUT> --out <PREFIX> [--size F] [--px-range F] [--charset S] [--json] [--verbose]",
+        args: "<INPUT> --out <PREFIX> [--size F] [--px-range F] [--charset S] [--preset P] [--chars-file F] [--json] [--verbose]",
         purpose: "Bake a TTF/OTF font into .msdf.rgba, .msdf.json, and .msdf.png.",
         exit_codes: &[0, 1, 2],
         reference: REF_SCENE,
@@ -42,6 +42,14 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
         exit_codes: &[0, 1, 2],
         reference: REF_RUST,
         keywords: &["mesh", "3d", "gltf", "glb", "mpm1", "model", "bake"],
+    },
+    CommandMeta {
+        name: "bake spine",
+        args: "<INPUT> --out <PATH> [--fps N] [--scale F] [--json] [--verbose]",
+        purpose: "Flatten a Spine JSON v3.8/v4.x skeleton into .spine.baked.json tracks.",
+        exit_codes: &[0, 1, 2],
+        reference: REF_SCENE,
+        keywords: &["spine", "skeleton", "animation", "bone", "slot", "bake"],
     },
     CommandMeta {
         name: "batch",
