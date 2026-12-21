@@ -30,6 +30,20 @@ struct StageResult {
 
 pub(crate) fn run(options: Options) -> Result<u8, CliError> {
     let mut stages = Vec::new();
+    let manifest_root = if options.path.is_file() {
+        options.path.parent().unwrap_or(Path::new("."))
+    } else {
+        options.path.as_path()
+    };
+    if let Ok(manifest) = crate::manifest::Manifest::load(manifest_root)
+        && manifest.features.scripting
+    {
+        let (ok, stage) = crate::script_check::run_script_stage(manifest_root, options.verbose);
+        stages.push(stage);
+        if !ok {
+            return finish(&options, stages, 1, None);
+        }
+    }
     if let Some(scope) = cargo_scope(&options.path) {
         for (name, args) in rust_stages(&scope) {
             let stage = run_cargo(&scope.root, &args);

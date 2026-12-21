@@ -106,6 +106,27 @@ pub enum FixedStage {
 /// A deterministic fixed-tick system. Registration order is execution order.
 pub type FixedSystem = fn(&mut GameApp);
 
+/// Optional zero-dependency runtime extension hook (used by opt-in scripting).
+///
+/// [`RuntimeHook::snapshot_state`] is invoked lazily only inside
+/// [`GameApp::snapshot`], never on the 60 Hz fixed-tick path.
+pub trait RuntimeHook: Send + 'static {
+    fn on_fixed_tick(&mut self, app: &mut GameApp);
+
+    fn snapshot_state(&self) -> Option<Value> {
+        None
+    }
+
+    fn used_memory(&self) -> usize {
+        0
+    }
+
+    /// Hot-reload script callbacks in place while preserving live state.
+    fn reload_script(&mut self, _name: &str, _source: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 /// A hook that registers components and systems before scene entities load.
 pub trait GamePlugin: Send + Sync + 'static {
     fn register(&self, app: &mut GameApp);
@@ -368,6 +389,9 @@ pub struct Snapshot {
     pub time_seconds: f64,
     pub state_hash: String,
     pub entities: Vec<SnapshotEntity>,
+    /// Lazily extracted script state; omitted when no scripting hook is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_state: Option<Value>,
 }
 
 fn snapshot_schema() -> &'static str {
@@ -432,6 +456,7 @@ pub struct GameApp {
     host_requests: host_requests::HostRequests,
     scene_manager: scenes::SceneManager,
     utc_timestamp_override: Option<i64>,
+    runtime_hook: Option<Box<dyn RuntimeHook>>,
 }
 
 impl GameApp {
@@ -543,6 +568,7 @@ impl GameApp {
             host_requests: host_requests::HostRequests::new(),
             scene_manager: scenes::SceneManager::new(),
             utc_timestamp_override: None,
+            runtime_hook: None,
         };
         DeclarativePlugin.register(&mut app);
         if let Some(plugin) = plugin {
@@ -942,9 +968,31 @@ impl GameApp {
     /// available to the M1 preview. Compiled games always receive typed
     /// [`TouchEvent`]s and own their steering.
     pub fn has_fixed_systems(&self) -> bool {
-        self.fixed_systems
-            .values()
-            .any(|systems| !systems.is_empty())
+        self.runtime_hook.is_some()
+            || self
+                .fixed_systems
+                .values()
+                .any(|systems| !systems.is_empty())
+    }
+
+    /// Install an optional [`RuntimeHook`] invoked during `FixedStage::Update`.
+    pub fn set_runtime_hook(&mut self, hook: Box<dyn RuntimeHook>) {
+        self.runtime_hook = Some(hook);
+    }
+
+    /// Memory currently reported by the installed [`RuntimeHook`], or `0`.
+    pub fn runtime_hook_used_memory(&self) -> usize {
+        self.runtime_hook
+            .as_deref()
+            .map_or(0, RuntimeHook::used_memory)
+    }
+
+    /// Hot-reload an active script hook without resetting ECS entities or state.
+    pub fn reload_script(&mut self, name: &str, source: &str) -> Result<(), String> {
+        match self.runtime_hook.as_deref_mut() {
+            Some(hook) => hook.reload_script(name, source),
+            None => Ok(()),
+        }
     }
 
     fn run_fixed_systems(&mut self, stage: FixedStage, len: usize) {
@@ -1042,6 +1090,10 @@ impl GameApp {
             self.strokes.process(&self.tick_touches);
             self.run_fixed_systems(FixedStage::PreUpdate, pre);
             self.run_fixed_systems(FixedStage::Update, update);
+            if let Some(mut hook) = self.runtime_hook.take() {
+                hook.on_fixed_tick(self);
+                self.runtime_hook = Some(hook);
+            }
             if self.scene.demo_motion {
                 self.demo_motion_tick();
             }
@@ -1378,19 +1430,34 @@ impl GameApp {
                 components: self.registry.snapshot_entity(self.world.world(), entity),
             });
         }
-        let state_hash = canonical_state_hash(self.tick, self.time_seconds(), &entities);
+        let script_state = self
+            .runtime_hook
+            .as_deref()
+            .and_then(RuntimeHook::snapshot_state);
+        let state_hash = canonical_state_hash(
+            self.tick,
+            self.time_seconds(),
+            &entities,
+            script_state.as_ref(),
+        );
         Snapshot {
             schema: SNAPSHOT_SCHEMA_URL,
             tick: self.tick,
             time_seconds: self.time_seconds(),
             state_hash,
             entities,
+            script_state,
         }
     }
 
     pub fn canonical_state_string(&self) -> String {
         let snapshot = self.snapshot();
-        let value = canonical_state_value(snapshot.tick, snapshot.time_seconds, &snapshot.entities);
+        let value = canonical_state_value(
+            snapshot.tick,
+            snapshot.time_seconds,
+            &snapshot.entities,
+            snapshot.script_state.as_ref(),
+        );
         serde_json::to_string(&value).expect("canonical state is serialisable")
     }
 
@@ -2004,7 +2071,12 @@ fn linear_rgba(srgb: [f32; 4]) -> [f32; 4] {
     Color::new(srgb[0], srgb[1], srgb[2], srgb[3]).to_linear()
 }
 
-fn canonical_state_value(tick: u64, time_seconds: f64, entities: &[SnapshotEntity]) -> Value {
+fn canonical_state_value(
+    tick: u64,
+    time_seconds: f64,
+    entities: &[SnapshotEntity],
+    script_state: Option<&Value>,
+) -> Value {
     let mut root = serde_json::Map::new();
     root.insert("tick".to_owned(), Value::from(tick));
     root.insert("time_seconds".to_owned(), Value::from(time_seconds));
@@ -2012,13 +2084,21 @@ fn canonical_state_value(tick: u64, time_seconds: f64, entities: &[SnapshotEntit
         "entities".to_owned(),
         serde_json::to_value(entities).expect("entities are serialisable"),
     );
+    if let Some(script_state) = script_state {
+        root.insert("script_state".to_owned(), script_state.clone());
+    }
     let mut value = Value::Object(root);
     canonicalize(&mut value);
     value
 }
 
-fn canonical_state_hash(tick: u64, time_seconds: f64, entities: &[SnapshotEntity]) -> String {
-    let value = canonical_state_value(tick, time_seconds, entities);
+fn canonical_state_hash(
+    tick: u64,
+    time_seconds: f64,
+    entities: &[SnapshotEntity],
+    script_state: Option<&Value>,
+) -> String {
+    let value = canonical_state_value(tick, time_seconds, entities, script_state);
     let bytes = serde_json::to_vec(&value).expect("canonical state is serialisable");
     format!("{:016x}", fnv1a64(&bytes))
 }

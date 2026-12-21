@@ -21,6 +21,7 @@ mp_render = { path = "../mp_render" }
 mp_render_2d = { path = "../mp_render_2d" }
 mp_runtime = { path = "../mp_runtime" }
 mp_schema = { path = "../mp_schema" }
+mp_script = { path = "../mp_script" }
 mp_tools = { path = "../mp_tools" }
 serde.workspace = true
 serde_json.workspace = true

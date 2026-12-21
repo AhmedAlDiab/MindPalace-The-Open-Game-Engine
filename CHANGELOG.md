@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M18.1 — Opt-In Luau `--!strict` Scripting)
+
+- New opt-in crate `crates/mp_script` (`mlua = "=0.11.6"` MIT, `luau` + `serialize` + `send`, no `luau-jit`; `luau0-src v0.18.3+luau709`, `mlua-sys v0.10.0`): sandboxed Luau VM with `16 MiB` heap ceiling, `1,000,000`-interrupt watchdog, stripped nondeterministic/unsafe globals (`io`, `debug`, `loadfile`, `dofile`, `math.random*`, `os.clock/time/date`), confined relative `require`, flat `u64` `StableId` `mp.*` handle bridge (entities, transforms, visibility, UI, SFX, haptics, RNG, trig, clock), lazy canonical `state_hash`/`mp diff` integration via zero-dependency `mp_runtime::RuntimeHook`, Stage 1 `--!strict`/purity/`require`/syntax checker, and state-preserving mid-play hot reload (`mp_desktop::HotReload` watches `scripts/*.luau`).
+- Feature gating & CLI: `[features] scripting = false` (default) and containment-checked `[scripting] entry` in `mindpalace.toml`, `HostSettings.script` in `mp_host.json`, optional `scripting` feature on `mp_player_host`/`mp_player`/`mp_runner`, Android `build.gradle.kts` `mpFeatures` + `scripts/` asset sync, `verify-feature-gating.ps1` (`luau_`/`mlua_`/`lua_newstate` check + `-Expect scripting`), Stage 1 gate in `mp check --json` (optional `luau-analyze` escalation), `mp new --template luau`, `mp doctor`/`mp capabilities` reporting, and UpperCamelCase `scaffold::ident_for`.
+- Skill Pack bumped to v30 (`70aa7e5262779d4d`, preserving `(29, "e0d4bf4326a7dd2b")` in `HISTORICAL_PACK_DIGESTS`; `SKILL.md` 998 B, `agents-root.md` 987 B, `references/*` 18,330 B CRLF / 2,150 B headroom under 20,480 B, pack total 20,315 B / cap 22,528 B).
+
+### Verification (M18.1)
+
+- Rust 1.96.0: `fmt` and workspace `clippy -D warnings` clean; debug workspace tests 1,276 passed / 0 failed / 0 ignored (170 suites, `MP_REQUIRE_JAVA=1`); release workspace tests 1,275 passed / 0 failed / 0 ignored (170 suites, `MP_REQUIRE_JAVA=1`).
+- Rust 1.100.1: workspace `clippy -D warnings` clean; debug workspace tests 1,276 passed / 0 failed / 0 ignored (170 suites, `MP_REQUIRE_JAVA=1`); all 13/13 release `zero_allocation` suites pass (20/20 tests).
+- 13/13 release `zero_allocation` suites pass on both toolchains, including `mp_script::zero_allocation` (600 ticks: **0 Rust heap allocations**, Luau VM memory `504,320 B` → `504,320 B`, **0 B delta**); locked simulation hashes (`ed1947465865795a`, `f55156021c8928ca`, `04f1d8d81584f121`) unchanged; `mp schema digest` = `2,025 B`, `--3d` = `281 B`.
+- Live `--template luau` E2E: `mp check --json` 7/7 stages PASS, repeat `mp sim --json --ticks 60 --seed 42` identical `state_hash` (`cdba48f3acbcbf0e`), `mp snap --dom` & `mp fuzz --ticks 300` PASS.
+- Android: `arm64-v8a` Clippy clean across all 8 crates (incl. `mp_script`); base `examples/m2_arcade` `arm64-v8a` release APK **4,683,386 B** (`< 5,000,000 B`, `verify-feature-gating -Expect none` **`native scripting absent`**); opt-in `scripting = true` `arm64-v8a` release APK **5,763,905 B**, `4/4 LOAD` at `0x4000`, `zipalign -c -P 16 4`, `apksigner verify`, `:app:verifyReleaseApk`, `verify-feature-gating -Expect scripting`, `DT_NEEDED` clean (**no `libc++_shared.so`**); `mp_api35_x86_64` emulator smoke check (`6,517,982 B`) PASS (live PID `2234` before/after tap+swipe, `Awake`, `320x640` PNG `7,631 B`, `0` logcat errors).
+
 ### Fixed (CI Java Gate, Docs Anti-Drift & Android Adapters)
 
 - **CI Java Gate (`.github/workflows/ci.yml`):** fail-closed JDK 21 configuration via runner-provided `JAVA_HOME_21_X64` (`javac -version` verified; no unpinned or guessed action SHAs) plus `MP_REQUIRE_JAVA: "1"` on the Linux and Windows `quality` test steps so the Java 21 bridge harness cannot silently skip in CI.

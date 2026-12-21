@@ -105,11 +105,20 @@ pub struct PreviewOptions {
     pub asset_dirs: Vec<PathBuf>,
     /// Directories containing hot-reloadable WGSL files.
     pub shader_dirs: Vec<PathBuf>,
+    /// Directories containing hot-reloadable `.luau` scripts.
+    pub script_dirs: Vec<PathBuf>,
+    /// Optional callback invoked when a `.luau` file changes during preview.
+    /// Defaults to calling `GameApp::reload_script`.
+    pub on_script_reload: Option<ScriptReloadCallback>,
     /// Debug overlays enabled at start. F1–F4 toggle them at runtime.
     pub overlays: OverlayFlags,
     /// Optional PNG writer callback (falls back to zero-dep stored-DEFLATE PNG).
     pub screenshot_writer: Option<screenshot::PngWriter>,
 }
+
+/// Callback invoked by the desktop hot-reload loop when a `.luau` script changes.
+pub type ScriptReloadCallback =
+    Arc<dyn Fn(&mut GameApp, &Path, &str) -> Result<(), String> + Send + Sync>;
 
 /// Open the preview window and block until it is closed.
 pub fn run(options: PreviewOptions) -> Result<(), DesktopError> {
@@ -250,6 +259,7 @@ struct PreviewState {
     /// Enabled debug overlays.
     overlays: OverlayFlags,
     screenshot_writer: Option<screenshot::PngWriter>,
+    on_script_reload: Option<ScriptReloadCallback>,
     /// Pauses the fixed-step loop; rendering and input keep running.
     paused: bool,
     /// Advance exactly one tick on the next frame.
@@ -505,6 +515,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             self.options.shader_path.as_deref(),
             &self.options.asset_dirs,
             &self.options.shader_dirs,
+            &self.options.script_dirs,
             move || {
                 let _ = proxy.send_event(UserEvent::Reload);
             },
@@ -541,6 +552,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             declarative_pointer: self.options.plugin.is_none(),
             overlays: self.options.overlays,
             screenshot_writer: self.options.screenshot_writer,
+            on_script_reload: self.options.on_script_reload.clone(),
             paused: false,
             step_once: false,
             timeline: FrameTimeline::new(),
@@ -1318,6 +1330,25 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
                     }
                 }
                 _ => eprintln!("[hot-reload] GPU unavailable"),
+            }
+        }
+        ReloadEvent::Script { path, source } => {
+            let label = path.to_string_lossy();
+            let result = match state.on_script_reload.as_ref() {
+                Some(cb) => cb(&mut state.app, &path, &source),
+                None => state.app.reload_script(&label, &source),
+            };
+            match result {
+                Ok(()) => {
+                    state.window.request_redraw();
+                    println!("[hot-reload] reloaded script {}", path.display());
+                }
+                Err(message) => {
+                    eprintln!(
+                        "[hot-reload] {}: script rejected; keeping previous callbacks ({message})",
+                        path.display()
+                    );
+                }
             }
         }
         ReloadEvent::Error { path, message } => {

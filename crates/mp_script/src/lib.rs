@@ -1,0 +1,141 @@
+//! Opt-in sandboxed Luau scripting runtime for deterministic gameplay.
+//!
+//! When a game does not depend on `mp_script` it adds zero bytes to the binary
+//! and zero overhead to the fixed tick.
+
+use std::fmt;
+use std::path::PathBuf;
+
+pub mod bridge;
+pub mod bridge_ui;
+pub mod check;
+pub mod plugin;
+pub mod reload;
+pub mod sandbox;
+pub mod state_sync;
+pub mod vm;
+
+pub use bridge::with_app_scope;
+pub use check::{ScriptDiagnostic, check_script_source};
+pub use plugin::ScriptPlugin;
+pub use reload::ReloadedCallbacks;
+pub use vm::ScriptVm;
+
+/// Default per-VM Luau heap ceiling (`16 MiB`).
+pub const DEFAULT_MEMORY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
+/// Default instruction/interrupt budget per callback invocation.
+pub const DEFAULT_INSTRUCTION_LIMIT: u32 = 1_000_000;
+/// Default seed used by standalone VMs when no host `GameApp` RNG is attached.
+pub const DEFAULT_SCRIPT_SEED: u64 = 0x5EED_CAFE_1234_5678;
+
+/// Sentinel error message emitted by the instruction watchdog interrupt.
+pub(crate) const INSTRUCTION_LIMIT_MARKER: &str = "MP_INSTRUCTION_LIMIT";
+
+/// Resource limits and containment configuration for a [`ScriptVm`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptConfig {
+    /// Hard ceiling enforced by Luau's allocator (`lua.set_memory_limit`).
+    pub memory_limit_bytes: usize,
+    /// Maximum interrupt ticks permitted within a single callback.
+    pub instruction_limit_per_tick: u32,
+    /// Optional project/script root that confines `require(...)`.
+    pub root_dir: Option<PathBuf>,
+    /// Seed for standalone `mp.rng()` calls outside a `GameApp` callback.
+    pub seed: u64,
+}
+
+impl Default for ScriptConfig {
+    fn default() -> Self {
+        Self {
+            memory_limit_bytes: DEFAULT_MEMORY_LIMIT_BYTES,
+            instruction_limit_per_tick: DEFAULT_INSTRUCTION_LIMIT,
+            root_dir: None,
+            seed: DEFAULT_SCRIPT_SEED,
+        }
+    }
+}
+
+/// Typed errors produced by compilation, sandboxing, execution, or snapshots.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScriptError {
+    /// The Luau VM exceeded `ScriptConfig::memory_limit_bytes`.
+    MemoryLimit,
+    /// A callback exceeded `ScriptConfig::instruction_limit_per_tick`.
+    InstructionLimit,
+    /// Compilation failed with a file and 1-based line number when available.
+    Syntax {
+        file: String,
+        line: u32,
+        message: String,
+    },
+    /// A script raised a runtime error.
+    Runtime(String),
+    /// A script attempted to escape the sandbox or use a forbidden API.
+    SandboxViolation(String),
+    /// State canonicalization failed (cycle, function, userdata, or thread).
+    Serialization(String),
+}
+
+impl fmt::Display for ScriptError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MemoryLimit => f.write_str("script exceeded memory limit"),
+            Self::InstructionLimit => f.write_str("script exceeded instruction limit"),
+            Self::Syntax {
+                file,
+                line,
+                message,
+            } => write!(f, "{file}:{line}: syntax error: {message}"),
+            Self::Runtime(msg) => write!(f, "script runtime error: {msg}"),
+            Self::SandboxViolation(msg) => write!(f, "script sandbox violation: {msg}"),
+            Self::Serialization(msg) => write!(f, "script serialization error: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for ScriptError {}
+
+/// Classify an `mlua::Error` into our typed [`ScriptError`].
+pub(crate) fn map_mlua_error(err: mlua::Error, file: &str) -> ScriptError {
+    match err {
+        mlua::Error::MemoryError(_) => ScriptError::MemoryLimit,
+        mlua::Error::SyntaxError { message, .. } => {
+            let line = parse_error_line(&message).unwrap_or(1);
+            ScriptError::Syntax {
+                file: file.to_owned(),
+                line,
+                message,
+            }
+        }
+        other => {
+            let msg = other.to_string();
+            if msg.contains(INSTRUCTION_LIMIT_MARKER) {
+                ScriptError::InstructionLimit
+            } else if msg.contains("MP_SANDBOX_VIOLATION:") {
+                let clean = msg
+                    .split_once("MP_SANDBOX_VIOLATION:")
+                    .map(|(_, rest)| rest.trim().to_owned())
+                    .unwrap_or(msg);
+                ScriptError::SandboxViolation(clean)
+            } else {
+                ScriptError::Runtime(msg)
+            }
+        }
+    }
+}
+
+/// Extract a 1-based line number from typical Luau error strings.
+pub(crate) fn parse_error_line(message: &str) -> Option<u32> {
+    // Luau formats syntax/runtime errors as `[string "..."]:LINE: ...` or `file:LINE: ...`.
+    for segment in message.split(':') {
+        let trimmed = segment.trim();
+        if !trimmed.is_empty()
+            && trimmed.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(line) = trimmed.parse::<u32>()
+            && line > 0
+        {
+            return Some(line);
+        }
+    }
+    None
+}

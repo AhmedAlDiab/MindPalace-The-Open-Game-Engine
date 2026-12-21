@@ -89,10 +89,12 @@ pub(crate) fn build_manifest() -> Value {
             { "kind": "opt_in_crate", "name": "mp_mobile_kit" },
             { "kind": "opt_in_crate", "name": "mp_physics_2d" },
             { "kind": "opt_in_crate", "name": "mp_render_3d" },
+            { "kind": "opt_in_crate", "name": "mp_script" },
             { "kind": "android_feature", "name": "admob" },
             { "kind": "android_feature", "name": "billing" },
             { "kind": "android_feature", "name": "levelplay" },
             { "kind": "android_feature", "name": "play_games" },
+            { "kind": "android_feature", "name": "scripting" },
         ],
         "limits": {
             "json_budget_bytes": mp_runtime::json_budget::STDOUT_JSON_CAP_BYTES,
