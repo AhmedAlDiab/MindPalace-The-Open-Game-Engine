@@ -41,8 +41,31 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
         });
         return;
     };
-    let result = mp_render::capture_offscreen_rgba(gpu, width, height, |ctx, enc, view, _fmt| {
-        mp_render::clear_color_pass(enc, view, clear);
+    let stage_clears = if let Some(stage) = host.render_stage.as_mut() {
+        stage.prepare(&host.app, width, height);
+        stage.clears_color()
+    } else {
+        false
+    };
+    let result = mp_render::capture_offscreen_rgba(gpu, width, height, |ctx, enc, view, fmt| {
+        if !stage_clears {
+            mp_render::clear_color_pass(enc, view, clear);
+        }
+        if let Some(stage) = host.render_stage.as_mut() {
+            let mut frame = mp_render::FrameContext {
+                gpu: ctx,
+                clear_this_pass: stage_clears,
+                clear_color: clear,
+                device: &ctx.device,
+                queue: &ctx.queue,
+                encoder: enc,
+                view,
+                format: fmt,
+                width,
+                height,
+            };
+            stage.draw(&mut frame);
+        }
         renderer2d.render_scissored_at(
             &ctx.device,
             &ctx.queue,

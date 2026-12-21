@@ -14,7 +14,7 @@ use crate::TouchPhase;
 pub use super::widgets::{MAX_WIDGETS, WidgetSlot};
 
 /// Maximum named UI nodes remembered per tree.
-pub const MAX_NAMED_NODES: usize = MAX_WIDGETS;
+pub const MAX_NAMED_NODES: usize = mp_schema::MAX_UI_NAMED_NODES;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NamedNode {

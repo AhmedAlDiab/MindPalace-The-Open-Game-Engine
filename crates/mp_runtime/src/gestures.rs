@@ -101,6 +101,10 @@ pub struct GestureConfig {
     /// Maximum ticks between pointer down and up for a gesture to qualify as a swipe.
     pub swipe_max_ticks: u64,
     pub long_press_ticks: u64,
+    /// When `false` (default), a second pointer cancels active drags and
+    /// suppresses gestures until all pointers lift. When `true`, up to
+    /// `MAX_GESTURE_POINTERS` pointers are tracked independently.
+    pub multi_touch: bool,
 }
 
 impl GestureConfig {
@@ -126,6 +130,7 @@ impl Default for GestureConfig {
             swipe_min_distance: 48.0,
             swipe_max_ticks: 36,
             long_press_ticks: 30,
+            multi_touch: false,
         }
     }
 }
@@ -246,13 +251,18 @@ impl GestureRecognizer {
         }
         let slot = existing.or_else(|| self.tracks.iter().position(|track| !track.active));
         let Some(index) = slot else {
-            self.suppressed = true;
+            if self.config.multi_touch {
+                self.dropped = self.dropped.saturating_add(1);
+            } else {
+                self.suppressed = true;
+            }
             return;
         };
-        if self
-            .tracks
-            .iter()
-            .any(|track| track.active && track.id != touch.pointer_id)
+        if !self.config.multi_touch
+            && self
+                .tracks
+                .iter()
+                .any(|track| track.active && track.id != touch.pointer_id)
         {
             self.suppressed = true;
             if let Some(active) = self

@@ -118,18 +118,25 @@ pub fn run(
             }
             Ok(0)
         }
-        Err(fail) => {
+        Err(mut fail) => {
+            let mut rollback_failed = false;
             if wrote_patch && atomic && !dry_run {
-                let _ = std::fs::write(&scene_path, &original_bytes);
+                rollback_failed =
+                    apply_rollback(&mut fail, &scene_path, &original_bytes, |p, b| {
+                        std::fs::write(p, b)
+                    });
             }
             if json_output {
-                let value = json!({
+                let mut value = json!({
                     "ok": false,
                     "failed_step": fail.step,
                     "exit_code": fail.exit_code,
                     "error": fail.error,
                     "hint": fail.hint,
                 });
+                if rollback_failed {
+                    value["rollback_failed"] = json!(true);
+                }
                 if verbose {
                     print_json_verbose(&value);
                 } else {
@@ -147,6 +154,20 @@ pub fn run(
             Ok(fail.exit_code)
         }
     }
+}
+
+fn apply_rollback(
+    fail: &mut StepFail,
+    scene_path: &Path,
+    original_bytes: &[u8],
+    writer: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+) -> bool {
+    if let Err(err) = writer(scene_path, original_bytes) {
+        fail.error = format!("{}; rollback failed: {err}", fail.error);
+        fail.exit_code = EXIT_ASSET;
+        return true;
+    }
+    false
 }
 
 fn execute(
@@ -289,4 +310,24 @@ fn execute(
 
     let count = step_names.len();
     Ok((state_hash, count, step_names))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rollback_failure_is_reported_and_upgrades_exit_code() {
+        let mut fail = StepFail::new("queries", EXIT_VALIDATION, "query failed", "fix");
+        let failed = apply_rollback(&mut fail, Path::new("scene.json"), b"{}", |_, _| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "read-only fs",
+            ))
+        });
+        assert!(failed);
+        assert_eq!(fail.exit_code, EXIT_ASSET);
+        assert!(fail.error.contains("query failed"));
+        assert!(fail.error.contains("rollback failed: read-only fs"));
+    }
 }

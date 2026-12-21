@@ -1,18 +1,21 @@
-//! Sequential impulse contact solver with Coulomb friction and Baumgarte bias.
+//! Accumulated sequential impulse solver with live rotational position solve.
 
 use crate::body::{BodyType, RigidBody2D};
 use crate::narrowphase::Contact2D;
 use crate::shape::{cross, dot, sub};
 
-/// Minimum relative closing speed before restitution applies (resting stability).
+/// Minimum closing speed before restitution bounce applies (resting stability).
 const RESTITUTION_THRESHOLD: f32 = 1.0;
-/// Penetration allowance before positional correction pushes bodies apart.
-const POSITION_SLOP: f32 = 0.01;
-/// Fraction of penetration resolved per position iteration.
-const POSITION_PERCENT: f32 = 0.4;
+/// Penetration allowance before positional correction separates bodies.
+const POSITION_SLOP: f32 = 0.005;
+/// Fraction of live penetration corrected per position iteration.
+const POSITION_PERCENT: f32 = 0.25;
+/// Maximum linear positional correction applied in one iteration.
+const MAX_POSITION_CORRECTION: f32 = 0.2;
 
-/// Solves normal restitution and tangent Coulomb friction impulses for one contact.
-pub fn solve_contact_velocity(a: &mut RigidBody2D, b: &mut RigidBody2D, c: &Contact2D) {
+/// Solves normal and Coulomb friction impulses using Erin Catto's accumulated
+/// impulse clamping across sequential solver iterations.
+pub fn solve_contact_velocity(a: &mut RigidBody2D, b: &mut RigidBody2D, c: &mut Contact2D) {
     if a.body_type != BodyType::Dynamic && b.body_type != BodyType::Dynamic {
         return;
     }
@@ -20,44 +23,42 @@ pub fn solve_contact_velocity(a: &mut RigidBody2D, b: &mut RigidBody2D, c: &Cont
     if !n[0].is_finite() || !n[1].is_finite() {
         return;
     }
-    let ra = sub(c.point, a.pos);
-    let rb = sub(c.point, b.pos);
+    let ra = sub(c.point, a.world_center_of_mass());
+    let rb = sub(c.point, b.world_center_of_mass());
     let rv = sub(b.velocity_at(c.point), a.velocity_at(c.point));
     let vel_along_normal = dot(rv, n);
-    if !vel_along_normal.is_finite() || vel_along_normal > 0.0 {
+    if !vel_along_normal.is_finite() {
         return;
     }
 
     let ra_cn = cross(ra, n);
     let rb_cn = cross(rb, n);
-    let inv_mass_sum =
+    let inv_mass_n =
         a.inv_mass + b.inv_mass + ra_cn * ra_cn * a.inv_inertia + rb_cn * rb_cn * b.inv_inertia;
-    if !inv_mass_sum.is_finite() || inv_mass_sum <= 1e-8 {
+    if !inv_mass_n.is_finite() || inv_mass_n <= 1e-8 {
         return;
     }
 
-    let e = if vel_along_normal < -RESTITUTION_THRESHOLD {
-        a.material.restitution.min(b.material.restitution)
+    // Restitution applies only on initial impact before normal impulse accumulates.
+    let bounce_bias = if c.normal_impulse == 0.0 && vel_along_normal < -RESTITUTION_THRESHOLD {
+        a.material.restitution.min(b.material.restitution) * vel_along_normal
     } else {
         0.0
     };
-    let j = -(1.0 + e) * vel_along_normal / inv_mass_sum;
-    if !j.is_finite() || j <= 0.0 {
-        return;
+    let dj = -(vel_along_normal + bounce_bias) / inv_mass_n;
+    let old_jn = c.normal_impulse;
+    let next_jn = (old_jn + dj).max(0.0);
+    let apply_n = next_jn - old_jn;
+    if apply_n.is_finite() && apply_n.abs() > 0.0 {
+        c.normal_impulse = next_jn;
+        let impulse = [n[0] * apply_n, n[1] * apply_n];
+        a.apply_impulse_at([-impulse[0], -impulse[1]], c.point);
+        b.apply_impulse_at(impulse, c.point);
     }
-    let impulse = [n[0] * j, n[1] * j];
-    a.apply_impulse_at([-impulse[0], -impulse[1]], c.point);
-    b.apply_impulse_at(impulse, c.point);
 
-    // Coulomb friction impulse along the contact tangent.
+    // Coulomb friction along fixed contact tangent, clamped by accumulated normal impulse.
+    let t = [-n[1], n[0]];
     let rv2 = sub(b.velocity_at(c.point), a.velocity_at(c.point));
-    let vn2 = dot(rv2, n);
-    let t_raw = [rv2[0] - n[0] * vn2, rv2[1] - n[1] * vn2];
-    let t_len = libm::hypotf(t_raw[0], t_raw[1]);
-    if !t_len.is_finite() || t_len <= 1e-6 {
-        return;
-    }
-    let t = [t_raw[0] / t_len, t_raw[1] / t_len];
     let ra_ct = cross(ra, t);
     let rb_ct = cross(rb, t);
     let inv_mass_t =
@@ -65,37 +66,62 @@ pub fn solve_contact_velocity(a: &mut RigidBody2D, b: &mut RigidBody2D, c: &Cont
     if !inv_mass_t.is_finite() || inv_mass_t <= 1e-8 {
         return;
     }
-    let jt_raw = -dot(rv2, t) / inv_mass_t;
+    let djt = -dot(rv2, t) / inv_mass_t;
     let mu = libm::sqrtf((a.material.friction * b.material.friction).max(0.0));
-    let max_jt = j * mu;
-    let jt = jt_raw.clamp(-max_jt, max_jt);
-    if !jt.is_finite() {
-        return;
+    let max_jt = c.normal_impulse * mu;
+    let old_jt = c.tangent_impulse;
+    let next_jt = (old_jt + djt).clamp(-max_jt, max_jt);
+    let apply_t = next_jt - old_jt;
+    if apply_t.is_finite() && apply_t.abs() > 0.0 {
+        c.tangent_impulse = next_jt;
+        let f_imp = [t[0] * apply_t, t[1] * apply_t];
+        a.apply_impulse_at([-f_imp[0], -f_imp[1]], c.point);
+        b.apply_impulse_at(f_imp, c.point);
     }
-    let f_imp = [t[0] * jt, t[1] * jt];
-    a.apply_impulse_at([-f_imp[0], -f_imp[1]], c.point);
-    b.apply_impulse_at(f_imp, c.point);
 }
 
-/// Applies Baumgarte positional correction to separate overlapping bodies.
+/// Applies one iteration of live rotational positional correction by recomputing
+/// separation from `local_a` / `local_b` instead of reusing stale `penetration`.
 pub fn solve_contact_position(a: &mut RigidBody2D, b: &mut RigidBody2D, c: &Contact2D) {
-    let inv_mass_sum = a.inv_mass + b.inv_mass;
-    if !inv_mass_sum.is_finite() || inv_mass_sum <= 1e-8 {
+    if a.body_type != BodyType::Dynamic && b.body_type != BodyType::Dynamic {
         return;
     }
-    let depth = (c.penetration - POSITION_SLOP).max(0.0);
-    if depth <= 0.0 || !depth.is_finite() {
+    let n = c.normal;
+    if !n[0].is_finite() || !n[1].is_finite() {
         return;
     }
-    let mag = depth / inv_mass_sum * POSITION_PERCENT;
-    let corr = [c.normal[0] * mag, c.normal[1] * mag];
+    let pa = a.world_point(c.local_a);
+    let pb = b.world_point(c.local_b);
+    let live_pen = dot(sub(pa, pb), n);
+    if !live_pen.is_finite() {
+        return;
+    }
+    let depth =
+        ((live_pen - POSITION_SLOP).max(0.0) * POSITION_PERCENT).min(MAX_POSITION_CORRECTION);
+    if depth <= 0.0 {
+        return;
+    }
+    let ra = sub(pa, a.world_center_of_mass());
+    let rb = sub(pb, b.world_center_of_mass());
+    let ra_cn = cross(ra, n);
+    let rb_cn = cross(rb, n);
+    let k = a.inv_mass + b.inv_mass + ra_cn * ra_cn * a.inv_inertia + rb_cn * rb_cn * b.inv_inertia;
+    if !k.is_finite() || k <= 1e-8 {
+        return;
+    }
+    let p = depth / k;
+    if !p.is_finite() {
+        return;
+    }
     if a.body_type == BodyType::Dynamic {
-        a.pos[0] -= corr[0] * a.inv_mass;
-        a.pos[1] -= corr[1] * a.inv_mass;
+        a.pos[0] -= n[0] * p * a.inv_mass;
+        a.pos[1] -= n[1] * p * a.inv_mass;
+        a.rot -= ra_cn * p * a.inv_inertia;
     }
     if b.body_type == BodyType::Dynamic {
-        b.pos[0] += corr[0] * b.inv_mass;
-        b.pos[1] += corr[1] * b.inv_mass;
+        b.pos[0] += n[0] * p * b.inv_mass;
+        b.pos[1] += n[1] * p * b.inv_mass;
+        b.rot += rb_cn * p * b.inv_inertia;
     }
 }
 
@@ -141,7 +167,7 @@ mod tests {
         let m = collide_bodies(&floor, &ball).expect("overlap");
         let mut buf = [Contact2D::default(); 2];
         assert!(m.push_into(&mut buf) >= 1);
-        solve_contact_velocity(&mut floor, &mut ball, &buf[0]);
+        solve_contact_velocity(&mut floor, &mut ball, &mut buf[0]);
         assert!(ball.vel[1] > 4.5, "elastic bounce: {:?}", ball.vel);
 
         let poly = ConvexPolygon2D::from_box(1.0, 1.0).unwrap();

@@ -1,0 +1,174 @@
+//! Stabilization proofs for `mp_physics_2d` (`P1`, `P3`, `P4`, `P5`, `P6`, `P8`, `SP1`–`SP4`).
+
+use mp_physics_2d::{
+    BodyId, ColliderShape, ConvexPolygon2D, MAX_CONTACTS, Material2D, MaterialPiece, PhysicsConfig,
+    PhysicsWorld2D, RigidBody2D, collide_bodies, composite_body_properties,
+    polygon_density_properties,
+};
+
+#[test]
+fn three_box_vertical_stack_settles_without_creep_or_explosion() {
+    let mut world = PhysicsWorld2D::new(PhysicsConfig::default());
+    let mat = Material2D {
+        density: 1.0,
+        restitution: 0.0,
+        friction: 0.6,
+    };
+    world
+        .add_body(
+            RigidBody2D::new_static(
+                BodyId(0),
+                ColliderShape::Box {
+                    half_extents: [20.0, 1.0],
+                },
+                mat,
+                [0.0, -1.0],
+                0.0,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+    let mut ids = Vec::new();
+    for i in 0..3 {
+        ids.push(
+            world
+                .add_body(
+                    RigidBody2D::new_dynamic(
+                        BodyId(0),
+                        ColliderShape::Box {
+                            half_extents: [0.5, 0.5],
+                        },
+                        mat,
+                        [0.0, 0.5 + i as f32 * 1.0],
+                        0.0,
+                    )
+                    .unwrap(),
+                )
+                .unwrap(),
+        );
+    }
+
+    for _ in 0..300 {
+        world.step(1.0 / 60.0);
+    }
+
+    for (i, id) in ids.iter().enumerate() {
+        let b = world.body(*id).unwrap();
+        let expected_y = 0.5 + i as f32 * 1.0;
+        assert!(
+            (b.pos[1] - expected_y).abs() < 0.08,
+            "box {i} drifted vertically: {:?} vs {expected_y}",
+            b.pos
+        );
+        assert!(
+            b.pos[0].abs() < 0.05,
+            "box {i} crept horizontally: {:?}",
+            b.pos
+        );
+        assert!(
+            b.vel[0].abs() < 0.05 && b.vel[1].abs() < 0.05,
+            "box {i} velocity {:?}",
+            b.vel
+        );
+        assert!(b.ang_vel.abs() < 0.05, "box {i} ang_vel {}", b.ang_vel);
+    }
+}
+
+#[test]
+fn off_center_composite_and_polygon_density_properties_match_analytical() {
+    let offset_tri = ConvexPolygon2D::new(&[[2.0, 0.0], [5.0, 0.0], [2.0, 3.0]]).unwrap();
+    let tri_c = offset_tri.centroid();
+    assert!((tri_c[0] - 3.0).abs() < 1e-5 && (tri_c[1] - 1.0).abs() < 1e-5);
+
+    let p = MaterialPiece {
+        shape: ColliderShape::ConvexPolygon(offset_tri),
+        offset: [0.0, 0.0],
+        density: 2.0,
+    };
+    let props = composite_body_properties(&[p]).unwrap();
+    assert!((props.mass - 9.0).abs() < 1e-4);
+    assert!((props.centroid[0] - 3.0).abs() < 1e-4);
+    assert!((props.centroid[1] - 1.0).abs() < 1e-4);
+
+    let uniform = polygon_density_properties(&offset_tri, &[2.0, 2.0, 2.0]).unwrap();
+    assert!((uniform.mass - props.mass).abs() < 1e-4);
+    assert!((uniform.inertia - props.inertia).abs() < 1e-3);
+}
+
+#[test]
+fn concentric_polygons_push_apart_along_outward_reference_normal() {
+    let mat = Material2D::default();
+    let box_shape = ColliderShape::Box {
+        half_extents: [1.0, 1.0],
+    };
+    let a = RigidBody2D::new_dynamic(BodyId(1), box_shape, mat, [0.0, 0.0], 0.0).unwrap();
+    let b = RigidBody2D::new_dynamic(BodyId(2), box_shape, mat, [0.0, 0.0], 0.0).unwrap();
+    let m = collide_bodies(&a, &b).expect("concentric overlap");
+    assert!(m.count >= 1);
+    let nlen = libm::hypotf(m.normal[0], m.normal[1]);
+    assert!((nlen - 1.0).abs() < 1e-5);
+    assert!(m.penetrations[0] > 0.0);
+}
+
+#[test]
+fn dense_contact_overflow_counts_dropped_without_half_manifolds() {
+    let mut world = PhysicsWorld2D::new(PhysicsConfig {
+        gravity: [0.0, 0.0],
+        ..Default::default()
+    });
+    let mat = Material2D::default();
+    for i in 0..40 {
+        world
+            .add_body(
+                RigidBody2D::new_dynamic(
+                    BodyId(0),
+                    ColliderShape::Circle { radius: 2.0 },
+                    mat,
+                    [(i % 5) as f32 * 0.1, (i / 5) as f32 * 0.1],
+                    0.0,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+    }
+    world.step(1.0 / 60.0);
+    assert!(world.contacts().len() <= MAX_CONTACTS);
+    assert!(
+        world.dropped_contacts() > 0,
+        "40 overlapping circles (780 pairs) must exceed MAX_CONTACTS=512"
+    );
+}
+
+#[test]
+fn state_hash_is_invariant_under_slot_reuse() {
+    let mat = Material2D::default();
+    let circle = ColliderShape::Circle { radius: 0.5 };
+
+    let mut w1 = PhysicsWorld2D::new(PhysicsConfig::default());
+    let a = w1
+        .add_body(RigidBody2D::new_dynamic(BodyId(0), circle, mat, [0.0, 0.0], 0.0).unwrap())
+        .unwrap();
+    let b = w1
+        .add_body(RigidBody2D::new_dynamic(BodyId(0), circle, mat, [2.0, 0.0], 0.0).unwrap())
+        .unwrap();
+    w1.remove_body(a);
+    let c = w1
+        .add_body(RigidBody2D::new_dynamic(BodyId(0), circle, mat, [5.0, 0.0], 0.0).unwrap())
+        .unwrap();
+
+    let mut w2 = PhysicsWorld2D::new(PhysicsConfig::default());
+    let dummy = w2
+        .add_body(RigidBody2D::new_dynamic(BodyId(0), circle, mat, [0.0, 0.0], 0.0).unwrap())
+        .unwrap();
+    let b2 = w2
+        .add_body(RigidBody2D::new_dynamic(BodyId(0), circle, mat, [2.0, 0.0], 0.0).unwrap())
+        .unwrap();
+    let c2 = w2
+        .add_body(RigidBody2D::new_dynamic(BodyId(0), circle, mat, [5.0, 0.0], 0.0).unwrap())
+        .unwrap();
+    w2.remove_body(dummy);
+
+    assert_eq!((b, c), (b2, c2));
+    assert_eq!(w1.state_hash(), w2.state_hash());
+}

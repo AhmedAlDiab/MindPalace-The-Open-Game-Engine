@@ -29,7 +29,9 @@ pub fn read_png(path: impl AsRef<Path>) -> Result<PngImage, String> {
     let file =
         File::open(path).map_err(|error| format!("could not open {}: {error}", path.display()))?;
     let mut decoder = png::Decoder::new(BufReader::new(file));
-    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+    decoder.set_transformations(
+        png::Transformations::EXPAND | png::Transformations::ALPHA | png::Transformations::STRIP_16,
+    );
     let mut reader = decoder
         .read_info()
         .map_err(|error| format!("invalid PNG {}: {error}", path.display()))?;
@@ -40,6 +42,13 @@ pub fn read_png(path: impl AsRef<Path>) -> Result<PngImage, String> {
     let info = reader
         .next_frame(&mut buf)
         .map_err(|error| format!("failed to decode PNG {}: {error}", path.display()))?;
+    if info.bit_depth != png::BitDepth::Eight {
+        return Err(format!(
+            "unsupported PNG bit depth {:?} in {} (expected 8-bit after STRIP_16)",
+            info.bit_depth,
+            path.display()
+        ));
+    }
     let bytes = &buf[..info.buffer_size()];
     let rgba = match info.color_type {
         png::ColorType::Rgba => bytes.to_vec(),
@@ -58,6 +67,14 @@ pub fn read_png(path: impl AsRef<Path>) -> Result<PngImage, String> {
         png::ColorType::Grayscale => bytes.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         other => return Err(format!("unsupported PNG color type {other:?}")),
     };
+    let expected = info.width as usize * info.height as usize * 4;
+    if rgba.len() != expected {
+        return Err(format!(
+            "decoded PNG {} length {} does not match expected {expected}",
+            path.display(),
+            rgba.len()
+        ));
+    }
     Ok(PngImage {
         width: info.width,
         height: info.height,
@@ -183,5 +200,56 @@ mod tests {
             rgba: vec![0u8; 16],
         };
         assert!(diff_rgba(&a, &c, 1).is_err());
+    }
+
+    #[test]
+    fn read_png_strips_16bit_rgb_and_rgba_to_rgba8() {
+        let dir = std::env::temp_dir().join(format!("mp-png16-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let rgba_path = dir.join("rgba16.png");
+        {
+            let file = File::create(&rgba_path).unwrap();
+            let mut enc = png::Encoder::new(file, 2, 1);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Sixteen);
+            let mut w = enc.write_header().unwrap();
+            let data: Vec<u8> = [
+                0xAA00u16, 0x5500, 0x1100, 0xFF00, 0x0000, 0xCC00, 0x3300, 0x8000,
+            ]
+            .into_iter()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+            w.write_image_data(&data).unwrap();
+        }
+        let img = read_png(&rgba_path).unwrap();
+        assert_eq!((img.width, img.height, img.rgba.len()), (2, 1, 8));
+        assert_eq!(
+            img.rgba,
+            vec![0xAA, 0x55, 0x11, 0xFF, 0x00, 0xCC, 0x33, 0x80]
+        );
+
+        let rgb_path = dir.join("rgb16.png");
+        {
+            let file = File::create(&rgb_path).unwrap();
+            let mut enc = png::Encoder::new(file, 2, 1);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Sixteen);
+            let mut w = enc.write_header().unwrap();
+            let data: Vec<u8> = [0xFF00u16, 0x8000, 0x0000, 0x1000, 0x2000, 0x3000]
+                .into_iter()
+                .flat_map(u16::to_be_bytes)
+                .collect();
+            w.write_image_data(&data).unwrap();
+        }
+        let img2 = read_png(&rgb_path).unwrap();
+        assert_eq!((img2.width, img2.height, img2.rgba.len()), (2, 1, 8));
+        assert_eq!(
+            img2.rgba,
+            vec![0xFF, 0x80, 0x00, 0xFF, 0x10, 0x20, 0x30, 0xFF]
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

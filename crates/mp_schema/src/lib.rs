@@ -16,6 +16,7 @@ pub mod material;
 pub use material::{MAX_MATERIAL_SHADER_BYTES, Material2d};
 pub mod prefabs;
 pub use prefabs::{InstanceTable, PrefabDef, expand_prefab_instances, validate_prefabs};
+pub mod scene3d;
 pub mod tilemap;
 pub use tilemap::{MAX_TILEMAP_CELLS, MAX_TILEMAP_DIM, TileDef, Tilemap};
 pub mod validate;
@@ -28,9 +29,9 @@ pub use effects::{
 };
 pub use validate::{MAX_ERRORS, ValidationError, ValidationReport, validate_scene};
 pub use widgets::{
-    BadgeDef, ButtonDef, GridLayoutDef, MAX_WIDGET_NAME_BYTES, ModalDef, ProgressBarDef,
-    RadialDialDef, ScrollDef, SliderDef, StackDef, StackDirection, TextDef, ToggleDef, UiDoc,
-    UiThemeDef, WidgetDef,
+    BadgeDef, ButtonDef, GridLayoutDef, MAX_UI_LABEL_BYTES, MAX_UI_NAMED_NODES, MAX_UI_TEXTS,
+    MAX_UI_WIDGETS, MAX_WIDGET_NAME_BYTES, ModalDef, ProgressBarDef, RadialDialDef, ScrollDef,
+    SliderDef, StackDef, StackDirection, TextDef, ToggleDef, UiDoc, UiThemeDef, WidgetDef,
 };
 
 /// URL embedded in every scene and snapshot for editor/agent tooling.

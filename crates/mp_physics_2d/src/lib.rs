@@ -1,13 +1,16 @@
 //! Opt-in deterministic zero-allocation 2D rigid-body physics (`0 KB` when disabled).
 
 pub mod body;
+mod clip;
 pub mod joint;
 pub mod material;
 pub mod narrowphase;
 pub mod shape;
 pub mod solver;
+mod vec2;
 pub mod well;
 pub mod world;
+mod world_hash;
 
 pub use body::{BodyId, BodyType, RigidBody2D};
 pub use joint::{JointId, PinJoint2D, solve_pin_joint};
@@ -85,5 +88,51 @@ mod tests {
             "centroid shifts toward denser side: {:?}",
             dp.centroid
         );
+    }
+
+    #[test]
+    fn translated_square_inertia_matches_origin_square_and_composite_parallel_axis() {
+        let centered = ConvexPolygon2D::from_box(0.5, 0.5).unwrap();
+        let translated =
+            ConvexPolygon2D::new(&[[9.5, -0.5], [10.5, -0.5], [10.5, 0.5], [9.5, 0.5]]).unwrap();
+        assert!((translated.centroid()[0] - 10.0).abs() < 1e-5);
+        assert!((translated.centroid()[1]).abs() < 1e-5);
+        assert!((centered.unit_inertia() - (1.0 / 6.0)).abs() < 1e-5);
+        assert!((translated.unit_inertia() - (1.0 / 6.0)).abs() < 1e-4);
+
+        let p1 = MaterialPiece {
+            shape: ColliderShape::ConvexPolygon(translated),
+            offset: [-10.0, 0.0], // brings piece CoM to (0, 0)
+            density: 2.0,
+        };
+        let p2 = MaterialPiece {
+            shape: ColliderShape::Box {
+                half_extents: [0.5, 0.5],
+            },
+            offset: [4.0, 0.0],
+            density: 2.0,
+        };
+        let props = composite_body_properties(&[p1, p2]).unwrap();
+        assert!((props.mass - 4.0).abs() < 1e-5);
+        assert!((props.centroid[0] - 2.0).abs() < 1e-5);
+        let expected_i = 2.0 * ((1.0 / 6.0) + 4.0) * 2.0;
+        assert!(
+            (props.inertia - expected_i).abs() < 1e-3,
+            "got {} expected {expected_i}",
+            props.inertia
+        );
+        let body = RigidBody2D::from_composite(
+            BodyId(1),
+            ColliderShape::Box {
+                half_extents: [0.5, 0.5],
+            },
+            Material2D::default(),
+            props,
+            [1.0, 2.0],
+            0.0,
+        )
+        .unwrap();
+        assert_eq!(body.local_centroid, props.centroid);
+        assert!((body.world_center_of_mass()[0] - 3.0).abs() < 1e-5);
     }
 }

@@ -132,13 +132,29 @@ impl HeadlessRenderer {
             &mut QuadBatch,
         ),
     {
+        self.render_with_clear(Some(clear), record);
+    }
+
+    /// Optionally clear the target, let `record` add passes into the same
+    /// encoder, then submit. Pass `clear = None` when the first recorded stage
+    /// clears the colour attachment itself.
+    pub fn render_with_clear<F>(&mut self, clear: Option<Color>, record: F)
+    where
+        F: FnOnce(
+            &GpuContext,
+            &mut wgpu::CommandEncoder,
+            &wgpu::TextureView,
+            &mut Renderer2D,
+            &mut QuadBatch,
+        ),
+    {
         let mut encoder = self
             .gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("mp-headless-encoder"),
             });
-        {
+        if let Some(clear) = clear {
             let _clear_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("mp-headless-clear"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {

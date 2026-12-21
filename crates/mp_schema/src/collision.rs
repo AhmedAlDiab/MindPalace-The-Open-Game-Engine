@@ -37,7 +37,7 @@ impl Default for ColliderShape2d {
 }
 
 /// A 2D collider attached to an entity.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Collider2d {
@@ -54,6 +54,12 @@ pub struct Collider2d {
     /// Overlap reported without a physical response.
     #[serde(default)]
     pub is_trigger: bool,
+}
+
+impl Default for Collider2d {
+    fn default() -> Self {
+        Self::new(ColliderShape2d::default())
+    }
 }
 
 impl Collider2d {
@@ -89,5 +95,14 @@ mod tests {
             r#"{"shape":{"Circle":{"radius":4.0}},"radius":2.0}"#,
         );
         assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn rust_default_matches_serde_wire_defaults() {
+        let from_json: Collider2d =
+            serde_json::from_str(r#"{"shape":{"Aabb":{"half_extents":[8.0,8.0]}}}"#).unwrap();
+        assert_eq!(Collider2d::default(), from_json);
+        assert_eq!(Collider2d::default().layer, 1);
+        assert_eq!(Collider2d::default().mask, u32::MAX);
     }
 }

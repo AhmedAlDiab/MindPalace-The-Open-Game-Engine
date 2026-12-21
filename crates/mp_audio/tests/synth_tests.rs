@@ -126,3 +126,30 @@ fn audio_handle_schedules_synth_notes_on_null_backend() {
     assert!(audio.render_null(&mut out));
     assert!(out.iter().any(|s| s.abs() > 0.05));
 }
+
+#[test]
+fn short_note_with_long_release_ramps_smoothly_from_zero() {
+    let note = SynthNote::new(Waveform::Square, 440.0, 0.02, 0.8).with_adsr(Adsr {
+        attack_s: 0.005,
+        decay_s: 0.05,
+        sustain: 0.6,
+        release_s: 0.05,
+    });
+    let clip = bake_synth_clip(note);
+    let data = clip.samples();
+    let first = data[0];
+    assert!(
+        first.abs() < 1e-4,
+        "sample 0 should start at 0.0 without a click, got {first}"
+    );
+    let last = data[data.len() - 2];
+    assert!(
+        last.abs() < 0.05,
+        "final sample should decay smoothly near 0.0, got {last}"
+    );
+    let max_amp = data.iter().copied().map(f32::abs).fold(0.0f32, f32::max);
+    assert!(
+        max_amp > 0.5,
+        "short note should still reach audible peak: {max_amp}"
+    );
+}

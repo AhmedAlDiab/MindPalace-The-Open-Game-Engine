@@ -18,6 +18,7 @@
 mod agent_pack;
 mod android_toolchain;
 mod api_diff;
+mod bake_mesh_command;
 mod batch_command;
 mod bisect_command;
 mod build;
@@ -586,8 +587,11 @@ enum SceneCommand {
 /// Scene-schema inspection subcommands.
 #[derive(Subcommand)]
 enum SchemaCommand {
-    /// Print a compact field reference for Scene v1.
+    /// Print a compact field reference for Scene v1 (or Scene3d with `--3d`).
     Digest {
+        /// Print the opt-in declarative Scene3d (`.scene3d.json`) digest.
+        #[arg(long = "3d")]
+        three_d: bool,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -695,6 +699,20 @@ enum BakeCommand {
         #[arg(long)]
         json: bool,
         /// Bypass the 32 KB `--json` stdout cap and list every frame.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Bake a glTF 2.0 `.glb`/`.gltf` into binary `MPM1` `.mesh` plus `.mesh.json`.
+    Mesh {
+        /// Input `.glb` or `.gltf` file.
+        input: PathBuf,
+        /// Relative output path prefix (or `.mesh` path).
+        #[arg(long)]
+        out: String,
+        /// Emit machine-readable JSON on stdout.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
         #[arg(long)]
         verbose: bool,
     },
@@ -1100,7 +1118,11 @@ fn main() -> ExitCode {
             } => scene_command::run_patch(&path, &patch, dry_run, allow_invalid, json, verbose),
         },
         Command::Schema { command } => match command {
-            SchemaCommand::Digest { json, verbose } => cmd_schema_digest(json, verbose),
+            SchemaCommand::Digest {
+                three_d,
+                json,
+                verbose,
+            } => cmd_schema_digest(three_d, json, verbose),
         },
         Command::Fuzz {
             path,
@@ -1378,6 +1400,52 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
         CliError::asset(format!("could not read {}: {error}", scene_path.display()))
     })?;
     let file = scene_path.display().to_string();
+    if file.ends_with(".scene3d.json") {
+        return match mp_schema::scene3d::validate_scene_3d(&file, &text) {
+            Ok(scene) => {
+                if json_output {
+                    print_json_with(
+                        &json!({
+                            "ok": true,
+                            "file": file,
+                            "version": scene.version,
+                            "entities": scene.entities.len(),
+                            "warnings": Vec::<String>::new(),
+                        }),
+                        verbose,
+                    );
+                } else {
+                    println!(
+                        "{file}: valid scene3d v{} ({} entities)",
+                        scene.version,
+                        scene.entities.len()
+                    );
+                }
+                Ok(0)
+            }
+            Err(mut report) => {
+                if json_output {
+                    let truncated = validate_hints::cap_for_json(&mut report);
+                    print_json_with(
+                        &json!({
+                            "ok": false,
+                            "exit_code": EXIT_VALIDATION,
+                            "error": "validation failed",
+                            "file": file,
+                            "errors": report.errors,
+                            "warnings": report.warnings,
+                            "truncated": truncated,
+                        }),
+                        verbose,
+                    );
+                } else {
+                    print_validation_text(&report);
+                    eprintln!("{file}: {} error(s)", report.errors.len());
+                }
+                Ok(EXIT_VALIDATION)
+            }
+        };
+    }
 
     match validate_scene(&file, &text) {
         Ok(scene) => {
@@ -2442,6 +2510,17 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
 
 fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
     match command {
+        BakeCommand::Mesh {
+            input,
+            out,
+            json,
+            verbose,
+        } => bake_mesh_command::run(bake_mesh_command::BakeMeshOptions {
+            input,
+            out,
+            json,
+            verbose,
+        }),
         BakeCommand::Font {
             input,
             out,
@@ -2649,13 +2728,25 @@ fn print_json_verbose(value: &Value) {
     );
 }
 
-fn cmd_schema_digest(json_output: bool, verbose: bool) -> Result<u8, CliError> {
-    let schema = mp_tools::scene_schema_value();
+fn cmd_schema_digest(three_d: bool, json_output: bool, verbose: bool) -> Result<u8, CliError> {
+    let schema = if three_d {
+        mp_tools::scene3d_schema_value()
+    } else {
+        mp_tools::scene_schema_value()
+    };
     let digest = schema_digest::digest(&schema);
     if json_output {
         print_json_with(&schema_digest::render_json(&digest), verbose);
     } else {
-        print!("{}", schema_digest::render_text(&digest));
+        let text = schema_digest::render_text(&digest);
+        if three_d && text.len() > schema_digest::MAX_DIGEST_3D_BYTES {
+            return Err(CliError::validation(format!(
+                "3D schema digest is {} B, exceeding ceiling {} B",
+                text.len(),
+                schema_digest::MAX_DIGEST_3D_BYTES
+            )));
+        }
+        print!("{text}");
     }
     Ok(0)
 }

@@ -5,7 +5,30 @@ use crate::camera::IDENTITY;
 use crate::mesh::{Mesh3D, cube};
 use crate::pipeline::Pipeline3D;
 use crate::shader::DEFAULT_3D_SHADER;
+use crate::textured::{DEFAULT_3D_TEXTURED_SHADER, Pipeline3DConfig, Texture3D};
 use crate::uniforms::{DirectionalLight, ObjectUniform, SceneUniform};
+
+/// Depth attachment load/store policy for a 3D render pass.
+#[derive(Clone, Copy, Debug)]
+pub struct DepthOps3D {
+    pub load: wgpu::LoadOp<f32>,
+    pub store: wgpu::StoreOp,
+}
+
+impl DepthOps3D {
+    pub const CLEAR_DISCARD: Self = Self {
+        load: wgpu::LoadOp::Clear(1.0),
+        store: wgpu::StoreOp::Discard,
+    };
+    pub const CLEAR_STORE: Self = Self {
+        load: wgpu::LoadOp::Clear(1.0),
+        store: wgpu::StoreOp::Store,
+    };
+    pub const LOAD_STORE: Self = Self {
+        load: wgpu::LoadOp::Load,
+        store: wgpu::StoreOp::Store,
+    };
+}
 
 pub(super) struct DepthTarget {
     pub(super) view: wgpu::TextureView,
@@ -15,11 +38,14 @@ pub(super) struct DepthTarget {
 /// Owns the 3D pipeline, uniforms, mesh and a resize-aware depth buffer.
 pub struct Renderer3D {
     pipeline: Pipeline3D,
+    config: Pipeline3DConfig,
     format: wgpu::TextureFormat,
     scene_buffer: wgpu::Buffer,
     object_buffer: wgpu::Buffer,
     scene_bind_group: wgpu::BindGroup,
     object_bind_group: wgpu::BindGroup,
+    default_texture: Option<Texture3D>,
+    texture_bind_group: Option<wgpu::BindGroup>,
     mesh: Mesh3D,
     scene: SceneUniform,
     object: ObjectUniform,
@@ -32,7 +58,31 @@ pub struct Renderer3D {
 impl Renderer3D {
     pub const DEFAULT_CLEAR_COLOR: Color = Color::rgb(0.15170372, 0.15170372, 0.24780053);
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Result<Self, String> {
-        let pipeline = Pipeline3D::new(device, format, DEFAULT_3D_SHADER)?;
+        Self::create(device, None, format, Pipeline3DConfig::default())
+    }
+
+    /// Create a renderer with optional texturing, alpha blending, or MSAA.
+    pub fn with_config(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        config: Pipeline3DConfig,
+    ) -> Result<Self, String> {
+        Self::create(device, Some(queue), format, config)
+    }
+
+    fn create(
+        device: &wgpu::Device,
+        queue: Option<&wgpu::Queue>,
+        format: wgpu::TextureFormat,
+        config: Pipeline3DConfig,
+    ) -> Result<Self, String> {
+        let shader = if config.textured {
+            DEFAULT_3D_TEXTURED_SHADER
+        } else {
+            DEFAULT_3D_SHADER
+        };
+        let pipeline = Pipeline3D::new_with_config(device, format, shader, config)?;
         let scene_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mp-3d-scene"),
             size: core::mem::size_of::<SceneUniform>() as u64,
@@ -47,6 +97,16 @@ impl Renderer3D {
         });
         let (scene_bind_group, object_bind_group) =
             Self::bind_groups(device, &pipeline, &scene_buffer, &object_buffer);
+        let default_texture = if config.textured {
+            queue.map(|q| Texture3D::white_1x1(device, q))
+        } else {
+            None
+        };
+        let texture_bind_group = match (pipeline.texture_layout.as_ref(), default_texture.as_ref())
+        {
+            (Some(layout), Some(tex)) => Some(Self::texture_bind_group(device, layout, tex)),
+            _ => None,
+        };
         let (vertices, indices) = cube(1.0);
         let mesh = Mesh3D::from_raw(device, &vertices, &indices);
         let scene = SceneUniform::new(
@@ -57,11 +117,14 @@ impl Renderer3D {
         let object = ObjectUniform::new(IDENTITY, [0.8, 0.8, 0.8, 1.0], 32.0, 0.5);
         Ok(Self {
             pipeline,
+            config,
             format,
             scene_buffer,
             object_buffer,
             scene_bind_group,
             object_bind_group,
+            default_texture,
+            texture_bind_group,
             mesh,
             scene,
             object,
@@ -70,6 +133,38 @@ impl Renderer3D {
             failed_format: None,
             pending_depth_check: None,
         })
+    }
+
+    fn texture_bind_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        texture: &Texture3D,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mp-3d-texture-bind-group"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&texture.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&texture.sampler),
+                },
+            ],
+        })
+    }
+
+    /// Bind a custom base-color texture (requires `config.textured == true`).
+    pub fn set_texture(&mut self, device: &wgpu::Device, texture: &Texture3D) {
+        if let Some(layout) = self.pipeline.texture_layout.as_ref() {
+            self.texture_bind_group = Some(Self::texture_bind_group(device, layout, texture));
+        }
+    }
+
+    pub(super) fn sample_count(&self) -> u32 {
+        self.config.sample_count
     }
 
     fn bind_groups(
@@ -103,12 +198,23 @@ impl Renderer3D {
         format: wgpu::TextureFormat,
     ) -> Result<(), String> {
         if self.format != format {
-            let pipeline =
-                Pipeline3D::new(device, format, DEFAULT_3D_SHADER).inspect_err(|_| {
+            let shader = if self.config.textured {
+                DEFAULT_3D_TEXTURED_SHADER
+            } else {
+                DEFAULT_3D_SHADER
+            };
+            let pipeline = Pipeline3D::new_with_config(device, format, shader, self.config)
+                .inspect_err(|_| {
                     self.failed_format = Some(format);
                 })?;
             (self.scene_bind_group, self.object_bind_group) =
                 Self::bind_groups(device, &pipeline, &self.scene_buffer, &self.object_buffer);
+            if let (Some(layout), Some(tex)) = (
+                pipeline.texture_layout.as_ref(),
+                self.default_texture.as_ref(),
+            ) {
+                self.texture_bind_group = Some(Self::texture_bind_group(device, layout, tex));
+            }
             self.pipeline = pipeline;
             self.format = format;
             self.failed_format = None;
@@ -153,6 +259,29 @@ impl Renderer3D {
         width: u32,
         height: u32,
         color_load: wgpu::LoadOp<wgpu::Color>,
+    ) {
+        self.draw_frame_over(
+            gpu,
+            encoder,
+            target,
+            width,
+            height,
+            color_load,
+            DepthOps3D::CLEAR_DISCARD,
+        );
+    }
+
+    /// Upload uniforms and draw the mesh with explicit color and depth ops.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_frame_over(
+        &mut self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        color_load: wgpu::LoadOp<wgpu::Color>,
+        depth_ops: DepthOps3D,
     ) {
         self.poll_depth_check(&gpu.device);
         let failed = self.failed_depth == Some((width.max(1), height.max(1)));
@@ -201,8 +330,8 @@ impl Renderer3D {
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &depth.view,
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Discard,
+                    load: depth_ops.load,
+                    store: depth_ops.store,
                 }),
                 stencil_ops: None,
             }),
@@ -213,6 +342,9 @@ impl Renderer3D {
         pass.set_pipeline(self.pipeline.pipeline());
         pass.set_bind_group(0, &self.scene_bind_group, &[]);
         pass.set_bind_group(1, &self.object_bind_group, &[]);
+        if let Some(tex_bg) = self.texture_bind_group.as_ref() {
+            pass.set_bind_group(2, tex_bg, &[]);
+        }
         pass.set_vertex_buffer(0, self.mesh.vertex_buffer.slice(..));
         pass.set_index_buffer(self.mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..self.mesh.index_count, 0, 0..1);

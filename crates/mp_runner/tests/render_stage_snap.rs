@@ -1,0 +1,227 @@
+//! Integration tests proving `GamePlugin::render_stage` executes ahead of the
+//! 2D sprite pass in `mp_runner` headless snapshots without being cleared over.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use mp_core::Color;
+use mp_runner::host::run_with_args;
+use mp_runtime::render::{FrameContext, GpuContext, to_wgpu_color, wgpu};
+use mp_runtime::{GameApp, GamePlugin, RenderStage};
+
+static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "mp_render_stage_snap_{tag}_{}_{n}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn minimal_scene_json() -> &'static str {
+    r#"{
+  "version": 1,
+  "name": "render_stage_snap",
+  "canvas": { "width": 64, "height": 64, "background": [0.05, 0.05, 0.08, 1.0] },
+  "root_entities": [
+    {
+      "id": 1,
+      "name": "box_2d",
+      "components": {
+        "Transform": { "x": 32.0, "y": 32.0, "rot": 0.0, "scale_x": 1.0, "scale_y": 1.0 },
+        "ShapeSdf": { "shape": "rounded_rect", "size": [16.0, 16.0], "corner_radius": 0.0, "fill": [1.0, 0.2, 0.2, 1.0] }
+      }
+    }
+  ]
+}"#
+}
+
+struct ClearTealStage;
+
+impl RenderStage for ClearTealStage {
+    fn name(&self) -> &'static str {
+        "clear-teal"
+    }
+
+    fn clears_color(&self) -> bool {
+        true
+    }
+
+    fn prepare(&mut self, _app: &GameApp, _width: u32, _height: u32) {}
+
+    fn draw(&mut self, frame: &mut FrameContext<'_>) {
+        let _pass = frame
+            .encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("test-teal-stage"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: frame.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(to_wgpu_color(Color::rgb(0.0, 0.5, 0.5))),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+    }
+}
+
+#[derive(Default)]
+struct ClearingStagePlugin;
+
+impl GamePlugin for ClearingStagePlugin {
+    fn register(&self, app: &mut GameApp) {
+        mp_runtime::DeclarativePlugin.register(app);
+    }
+
+    fn render_stage(
+        &self,
+        _gpu: &GpuContext,
+        _format: wgpu::TextureFormat,
+    ) -> Option<Box<dyn RenderStage>> {
+        Some(Box::new(ClearTealStage))
+    }
+}
+
+struct NonClearingStage {
+    saw_clear_flag: bool,
+}
+
+impl RenderStage for NonClearingStage {
+    fn name(&self) -> &'static str {
+        "non-clearing"
+    }
+
+    fn clears_color(&self) -> bool {
+        false
+    }
+
+    fn prepare(&mut self, _app: &GameApp, _width: u32, _height: u32) {}
+
+    fn draw(&mut self, frame: &mut FrameContext<'_>) {
+        self.saw_clear_flag = frame.clear_this_pass;
+    }
+}
+
+#[derive(Default)]
+struct NonClearingStagePlugin;
+
+impl GamePlugin for NonClearingStagePlugin {
+    fn register(&self, app: &mut GameApp) {
+        mp_runtime::DeclarativePlugin.register(app);
+    }
+
+    fn render_stage(
+        &self,
+        _gpu: &GpuContext,
+        _format: wgpu::TextureFormat,
+    ) -> Option<Box<dyn RenderStage>> {
+        Some(Box::new(NonClearingStage {
+            saw_clear_flag: true,
+        }))
+    }
+}
+
+#[test]
+fn clearing_render_stage_survives_under_2d_overlay_in_snap() {
+    let dir = temp_dir("clearing");
+    let scene = dir.join("scene.scene.json");
+    let out = dir.join("out.png");
+    fs::write(&scene, minimal_scene_json()).expect("write scene");
+
+    let args = vec![
+        "snap".to_owned(),
+        scene.display().to_string(),
+        "--width".to_owned(),
+        "64".to_owned(),
+        "--height".to_owned(),
+        "64".to_owned(),
+        "--out".to_owned(),
+        out.display().to_string(),
+    ];
+    let code = run_with_args::<ClearingStagePlugin>(&args);
+    assert_eq!(
+        code,
+        std::process::ExitCode::SUCCESS,
+        "runner snap should exit 0"
+    );
+
+    let img = mp_tools::png_ops::read_png(&out).expect("read png");
+    assert_eq!((img.width, img.height), (64, 64));
+    let px = |x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * img.width + x) * 4) as usize;
+        [
+            img.rgba[i],
+            img.rgba[i + 1],
+            img.rgba[i + 2],
+            img.rgba[i + 3],
+        ]
+    };
+    let corner = px(2, 2);
+    assert!(
+        corner[1] > 100 && corner[2] > 100 && corner[0] < 40,
+        "corner pixel should retain teal RenderStage clear, got {corner:?}"
+    );
+    let center = px(32, 32);
+    assert!(
+        center[0] > 200 && center[1] < 100 && center[2] < 100,
+        "center pixel should show red 2D quad composited over stage, got {center:?}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn non_clearing_render_stage_keeps_framework_clear_in_snap() {
+    let dir = temp_dir("non_clearing");
+    let scene = dir.join("scene.scene.json");
+    let out = dir.join("out.png");
+    fs::write(&scene, minimal_scene_json()).expect("write scene");
+
+    let args = vec![
+        "snap".to_owned(),
+        scene.display().to_string(),
+        "--width".to_owned(),
+        "64".to_owned(),
+        "--height".to_owned(),
+        "64".to_owned(),
+        "--out".to_owned(),
+        out.display().to_string(),
+    ];
+    let code = run_with_args::<NonClearingStagePlugin>(&args);
+    assert_eq!(
+        code,
+        std::process::ExitCode::SUCCESS,
+        "runner snap should exit 0"
+    );
+
+    let img = mp_tools::png_ops::read_png(&out).expect("read png");
+    let corner = [img.rgba[0], img.rgba[1], img.rgba[2], img.rgba[3]];
+    let center_i = ((32 * img.width + 32) * 4) as usize;
+    let center = [
+        img.rgba[center_i],
+        img.rgba[center_i + 1],
+        img.rgba[center_i + 2],
+        img.rgba[center_i + 3],
+    ];
+    assert!(
+        corner[0] < 80 && corner[1] < 80 && corner[2] < 100,
+        "corner pixel should reflect framework dark clear color, got {corner:?}"
+    );
+    assert!(
+        center[0] > 200,
+        "center pixel should show red 2D quad, got {center:?}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

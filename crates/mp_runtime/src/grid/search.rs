@@ -1,6 +1,6 @@
 //! Fixed-capacity zero-allocation BFS, A*, flood-fill, and connected components.
 
-use super::heap::{heap_pop, heap_push};
+use super::heap::{HEAP_NONE, indexed_pop, indexed_push_or_decrease};
 
 /// Weighted directed neighbor edge yielded to [`astar_path`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +26,7 @@ pub struct GridSearchScratch<const MAX_NODES: usize> {
     g_score: [u32; MAX_NODES],
     queue: [u32; MAX_NODES],
     heap: [(u32, u32, u32); MAX_NODES],
+    heap_pos: [u32; MAX_NODES],
     generation: u32,
 }
 
@@ -44,6 +45,7 @@ impl<const MAX_NODES: usize> GridSearchScratch<MAX_NODES> {
             g_score: [0; MAX_NODES],
             queue: [0; MAX_NODES],
             heap: [(0, 0, 0); MAX_NODES],
+            heap_pos: [HEAP_NONE; MAX_NODES],
             generation: 0,
         }
     }
@@ -52,6 +54,7 @@ impl<const MAX_NODES: usize> GridSearchScratch<MAX_NODES> {
         if self.generation == u32::MAX {
             self.visited_gen.fill(0);
             self.closed_gen.fill(0);
+            self.heap_pos.fill(HEAP_NONE);
             self.generation = 1;
         } else {
             self.generation += 1;
@@ -229,23 +232,27 @@ pub fn astar_path<const N: usize>(
     let stamp = scratch.next_gen();
     let mut heap_len = 0usize;
     scratch.visited_gen[start] = stamp;
+    scratch.heap_pos[start] = HEAP_NONE;
     scratch.g_score[start] = 0;
     scratch.came_from[start] = start as u32;
-    heap_push(
+    indexed_push_or_decrease(
         &mut scratch.heap,
+        &mut scratch.heap_pos,
         &mut heap_len,
         (heuristic_fn(start), 0, start as u32),
     );
-    while let Some((_, g, cur_u32)) = heap_pop(&mut scratch.heap, &mut heap_len) {
+    let mut result = None;
+    while let Some((_, g, cur_u32)) =
+        indexed_pop(&mut scratch.heap, &mut scratch.heap_pos, &mut heap_len)
+    {
         let cur = cur_u32 as usize;
         if scratch.closed_gen[cur] == stamp {
             continue;
         }
         if cur == goal {
-            return Some((
-                reconstruct_path(&scratch.came_from, start, goal, out_path)?,
-                g,
-            ));
+            result =
+                reconstruct_path(&scratch.came_from, start, goal, out_path).map(|len| (len, g));
+            break;
         }
         scratch.closed_gen[cur] = stamp;
         neighbors_fn(cur, &mut |edge| {
@@ -254,20 +261,29 @@ pub fn astar_path<const N: usize>(
                 return;
             }
             let tentative_g = g.saturating_add(edge.cost);
-            if scratch.visited_gen[next] != stamp || tentative_g < scratch.g_score[next] {
+            let first_visit = scratch.visited_gen[next] != stamp;
+            if first_visit || tentative_g < scratch.g_score[next] {
+                if first_visit {
+                    scratch.heap_pos[next] = HEAP_NONE;
+                }
                 scratch.visited_gen[next] = stamp;
                 scratch.g_score[next] = tentative_g;
                 scratch.came_from[next] = cur_u32;
                 let f = tentative_g.saturating_add(heuristic_fn(next));
-                heap_push(
+                let item = (f, tentative_g, next as u32);
+                indexed_push_or_decrease(
                     &mut scratch.heap,
+                    &mut scratch.heap_pos,
                     &mut heap_len,
-                    (f, tentative_g, next as u32),
+                    item,
                 );
             }
         });
     }
-    None
+    for &(_, _, n) in &scratch.heap[..heap_len] {
+        scratch.heap_pos[n as usize] = HEAP_NONE;
+    }
+    result
 }
 
 #[cfg(test)]

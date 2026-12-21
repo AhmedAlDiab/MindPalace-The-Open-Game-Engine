@@ -1,8 +1,8 @@
 //! Physical materials and multi-material composite mass/inertia composition.
 
-use mp_core::geom::{density_weighted_centroid, signed_area};
+use mp_core::geom::density_weighted_centroid;
 
-use crate::shape::{ColliderShape, ConvexPolygon2D, finite2};
+use crate::shape::{ColliderShape, ConvexPolygon2D, add, cross, dot, finite2, sub};
 
 /// Surface and density properties for a rigid body.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,8 +81,9 @@ pub fn composite_body_properties(pieces: &[MaterialPiece]) -> Option<CompositePr
             return None;
         }
         total_mass += m;
-        cx += m * p.offset[0];
-        cy += m * p.offset[1];
+        let piece_com = add(p.offset, p.shape.centroid());
+        cx += m * piece_com[0];
+        cy += m * piece_com[1];
     }
     if !total_mass.is_finite() || total_mass <= 0.0 {
         return None;
@@ -92,8 +93,9 @@ pub fn composite_body_properties(pieces: &[MaterialPiece]) -> Option<CompositePr
     for p in pieces {
         let m = p.shape.area() * p.density;
         let i_local = p.shape.unit_inertia() * p.density;
-        let dx = p.offset[0] - centroid[0];
-        let dy = p.offset[1] - centroid[1];
+        let piece_com = add(p.offset, p.shape.centroid());
+        let dx = piece_com[0] - centroid[0];
+        let dy = piece_com[1] - centroid[1];
         inertia += i_local + m * (dx * dx + dy * dy);
     }
     if !inertia.is_finite() || inertia <= 0.0 || !finite2(centroid) {
@@ -106,8 +108,8 @@ pub fn composite_body_properties(pieces: &[MaterialPiece]) -> Option<CompositePr
     })
 }
 
-/// Computes mass, inertia, and density-weighted centroid for a convex polygon
-/// reusing [`mp_core::geom::density_weighted_centroid`] and [`mp_core::geom::signed_area`].
+/// Computes mass, centroid-relative inertia, and density-weighted centroid for
+/// a convex polygon via per-triangle fan integration and the parallel-axis theorem.
 pub fn polygon_density_properties(
     poly: &ConvexPolygon2D,
     vertex_densities: &[f32],
@@ -119,10 +121,24 @@ pub fn polygon_density_properties(
         return None;
     }
     let centroid = density_weighted_centroid(verts, vertex_densities)?;
-    let area = signed_area(verts).abs();
-    let avg_density = vertex_densities.iter().copied().sum::<f32>() / verts.len() as f32;
-    let mass = area * avg_density;
-    let inertia = poly.unit_inertia() * mass;
+    let v0 = verts[0];
+    let d0 = vertex_densities[0];
+    let mut mass = 0.0_f32;
+    let mut inertia = 0.0_f32;
+    for i in 1..(verts.len() - 1) {
+        let (v1, v2) = (verts[i], verts[i + 1]);
+        let tri_area = 0.5 * cross(sub(v1, v0), sub(v2, v0)).abs();
+        let tri_density = (d0 + vertex_densities[i] + vertex_densities[i + 1]) / 3.0;
+        let m_t = tri_area * tri_density;
+        let tri_com = [(v0[0] + v1[0] + v2[0]) / 3.0, (v0[1] + v1[1] + v2[1]) / 3.0];
+        let r0 = sub(v0, tri_com);
+        let r1 = sub(v1, tri_com);
+        let r2 = sub(v2, tri_com);
+        let i_com_t = (m_t / 12.0) * (dot(r0, r0) + dot(r1, r1) + dot(r2, r2));
+        let d = sub(tri_com, centroid);
+        mass += m_t;
+        inertia += i_com_t + m_t * dot(d, d);
+    }
     if !mass.is_finite() || mass <= 0.0 || !inertia.is_finite() || inertia <= 0.0 {
         return None;
     }

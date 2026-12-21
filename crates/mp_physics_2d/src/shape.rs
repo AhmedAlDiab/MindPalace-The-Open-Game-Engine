@@ -17,35 +17,7 @@ pub enum ShapeError {
     NonConvex,
 }
 
-#[inline]
-pub(crate) fn finite2(v: [f32; 2]) -> bool {
-    v[0].is_finite() && v[1].is_finite()
-}
-
-#[inline]
-pub(crate) fn cross(a: [f32; 2], b: [f32; 2]) -> f32 {
-    a[0] * b[1] - a[1] * b[0]
-}
-
-#[inline]
-pub(crate) fn dot(a: [f32; 2], b: [f32; 2]) -> f32 {
-    a[0] * b[0] + a[1] * b[1]
-}
-
-#[inline]
-pub(crate) fn sub(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
-    [a[0] - b[0], a[1] - b[1]]
-}
-
-#[inline]
-pub(crate) fn add(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
-    [a[0] + b[0], a[1] + b[1]]
-}
-
-#[inline]
-pub(crate) fn rotate(v: [f32; 2], cos: f32, sin: f32) -> [f32; 2] {
-    [v[0] * cos - v[1] * sin, v[0] * sin + v[1] * cos]
-}
+pub(crate) use crate::vec2::{add, cross, dot, finite2, inv_rotate, rotate, sub};
 
 /// Fixed-capacity CCW-canonicalized convex polygon (`3..=16` vertices).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -132,20 +104,53 @@ impl ConvexPolygon2D {
         signed_area(self.vertices()).abs()
     }
 
-    /// Second moment of area about the origin for unit density (`density = 1`).
-    pub fn unit_inertia(&self) -> f32 {
+    /// Signed-area centroid of the polygon in local coordinates.
+    pub fn centroid(&self) -> [f32; 2] {
         let v = self.vertices();
         let n = v.len();
-        let mut num = 0.0_f32;
-        let mut den = 0.0_f32;
+        let mut two_area = 0.0_f32;
+        let mut cx = 0.0_f32;
+        let mut cy = 0.0_f32;
         for i in 0..n {
             let p0 = v[i];
             let p1 = v[(i + 1) % n];
-            let cr = cross(p0, p1).abs();
-            num += cr * (dot(p0, p0) + dot(p0, p1) + dot(p1, p1));
+            let cr = cross(p0, p1);
+            two_area += cr;
+            cx += (p0[0] + p1[0]) * cr;
+            cy += (p0[1] + p1[1]) * cr;
+        }
+        if two_area.abs() <= 1e-8 || !two_area.is_finite() {
+            let inv = 1.0 / n as f32;
+            let (mut sx, mut sy) = (0.0_f32, 0.0_f32);
+            for p in v {
+                sx += p[0];
+                sy += p[1];
+            }
+            return [sx * inv, sy * inv];
+        }
+        let inv = 1.0 / (3.0 * two_area);
+        [cx * inv, cy * inv]
+    }
+
+    /// Second moment of area per unit mass about the polygon's own centroid.
+    pub fn unit_inertia(&self) -> f32 {
+        let v = self.vertices();
+        let n = v.len();
+        let c = self.centroid();
+        let mut num = 0.0_f32;
+        let mut den = 0.0_f32;
+        for i in 0..n {
+            let q0 = sub(v[i], c);
+            let q1 = sub(v[(i + 1) % n], c);
+            let cr = cross(q0, q1);
+            num += cr * (dot(q0, q0) + dot(q0, q1) + dot(q1, q1));
             den += cr;
         }
-        if den <= 1e-8 { 0.0 } else { num / (6.0 * den) }
+        if den.abs() <= 1e-8 || !den.is_finite() {
+            0.0
+        } else {
+            (num / (6.0 * den)).max(0.0)
+        }
     }
 }
 
@@ -197,7 +202,15 @@ impl ColliderShape {
         }
     }
 
-    /// Rotational inertia per unit density (`I / density`) about the shape origin.
+    /// Local center of mass of the shape.
+    pub fn centroid(&self) -> [f32; 2] {
+        match *self {
+            Self::Circle { .. } | Self::Box { .. } => [0.0, 0.0],
+            Self::ConvexPolygon(poly) => poly.centroid(),
+        }
+    }
+
+    /// Rotational inertia per unit density (`I / density`) about the shape centroid.
     pub fn unit_inertia(&self) -> f32 {
         let a = self.area();
         match *self {

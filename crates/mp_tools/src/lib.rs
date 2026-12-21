@@ -13,6 +13,7 @@ pub mod assets;
 pub mod atlas_dir;
 pub mod atlas_pack;
 pub mod bake;
+pub mod bake_mesh;
 pub mod fuzz;
 pub mod launch_defaults;
 pub mod manifest;
@@ -111,6 +112,12 @@ pub fn pixel_stats_within(rgba: &[u8], background: [u8; 4], tolerance: u8) -> Pi
 pub fn scene_schema_value() -> serde_json::Value {
     let schema = schemars::schema_for!(mp_schema::Scene);
     serde_json::to_value(schema).expect("schema is serialisable")
+}
+
+/// JSON Schema for `Scene3d` (`.scene3d.json`), generated at host build time.
+pub fn scene3d_schema_value() -> serde_json::Value {
+    let schema = schemars::schema_for!(mp_schema::scene3d::Scene3d);
+    serde_json::to_value(schema).expect("3D schema is serialisable")
 }
 
 /// Write the scene schema as pretty JSON, creating parent directories.

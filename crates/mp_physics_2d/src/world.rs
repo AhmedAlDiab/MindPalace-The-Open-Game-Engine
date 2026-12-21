@@ -38,6 +38,7 @@ pub struct PhysicsWorld2D {
     wells: Box<[Option<GravityWell2D>; MAX_WELLS]>,
     contacts: Box<[Contact2D; MAX_CONTACTS]>,
     contact_count: usize,
+    dropped_contacts: u32,
     next_body_id: u32,
     next_joint_id: u32,
     next_well_id: u32,
@@ -52,6 +53,7 @@ impl PhysicsWorld2D {
             wells: Box::new([None; MAX_WELLS]),
             contacts: Box::new([Contact2D::default(); MAX_CONTACTS]),
             contact_count: 0,
+            dropped_contacts: 0,
             next_body_id: 1,
             next_joint_id: 1,
             next_well_id: 1,
@@ -107,16 +109,15 @@ impl PhysicsWorld2D {
     }
 
     pub fn remove_pin_joint(&mut self, id: JointId) -> bool {
-        if let Some(slot) = self
+        let Some(slot) = self
             .joints
             .iter_mut()
             .find(|s| s.is_some_and(|j| j.id == id))
-        {
-            *slot = None;
-            true
-        } else {
-            false
-        }
+        else {
+            return false;
+        };
+        *slot = None;
+        true
     }
 
     pub fn add_gravity_well(&mut self, mut well: GravityWell2D) -> Option<WellId> {
@@ -129,20 +130,25 @@ impl PhysicsWorld2D {
     }
 
     pub fn remove_gravity_well(&mut self, id: WellId) -> bool {
-        if let Some(slot) = self
+        let Some(slot) = self
             .wells
             .iter_mut()
             .find(|s| s.is_some_and(|w| w.id == id))
-        {
-            *slot = None;
-            true
-        } else {
-            false
-        }
+        else {
+            return false;
+        };
+        *slot = None;
+        true
     }
 
     pub fn contacts(&self) -> &[Contact2D] {
         &self.contacts[..self.contact_count]
+    }
+
+    /// Contacts dropped during the last `step` because `MAX_CONTACTS` was full.
+    /// Manifolds are never split in half.
+    pub fn dropped_contacts(&self) -> u32 {
+        self.dropped_contacts
     }
 
     /// Advances the simulation by `dt` seconds. Rejects non-finite or `<= 0` `dt`.
@@ -182,16 +188,19 @@ impl PhysicsWorld2D {
 
         // 2. Narrowphase contact detection into fixed pre-allocated buffer.
         self.contact_count = 0;
+        self.dropped_contacts = 0;
         for i in 0..MAX_BODIES {
             let Some(a) = self.bodies[i] else { continue };
             for j in (i + 1)..MAX_BODIES {
                 let Some(b) = self.bodies[j] else { continue };
-                if let Some(m) = collide_bodies(&a, &b) {
-                    let rem = MAX_CONTACTS - self.contact_count;
-                    if rem == 0 {
-                        break;
+                let (first, second) = if a.id <= b.id { (a, b) } else { (b, a) };
+                if let Some(m) = collide_bodies(&first, &second) {
+                    let needed = (m.count as usize).min(2);
+                    if self.contact_count + needed <= MAX_CONTACTS {
+                        self.contact_count += m.push_into(&mut self.contacts[self.contact_count..]);
+                    } else {
+                        self.dropped_contacts = self.dropped_contacts.saturating_add(needed as u32);
                     }
-                    self.contact_count += m.push_into(&mut self.contacts[self.contact_count..]);
                 }
             }
         }
@@ -201,13 +210,13 @@ impl PhysicsWorld2D {
         let vel_iters = self.config.velocity_iterations.max(1);
         for _ in 0..vel_iters {
             for ci in 0..self.contact_count {
-                let c = self.contacts[ci];
-                if let (Some(ia), Some(ib)) = (self.index_of(c.a), self.index_of(c.b))
+                let (a_id, b_id) = (self.contacts[ci].a, self.contacts[ci].b);
+                if let (Some(ia), Some(ib)) = (self.index_of(a_id), self.index_of(b_id))
                     && ia != ib
                 {
                     let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
                     if let (Some(ba), Some(bb)) = (a.as_mut(), b.as_mut()) {
-                        solve_contact_velocity(ba, bb, &c);
+                        solve_contact_velocity(ba, bb, &mut self.contacts[ci]);
                     }
                 }
             }
@@ -252,29 +261,9 @@ impl PhysicsWorld2D {
         }
     }
 
-    /// Deterministic FNV-1a state hash over active body kinematics in slot order.
+    /// Deterministic FNV-1a state hash over active body kinematics in canonical `BodyId` order.
     pub fn state_hash(&self) -> u64 {
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        let mix = |h: &mut u64, bytes: &[u8]| {
-            for &b in bytes {
-                *h ^= u64::from(b);
-                *h = h.wrapping_mul(0x0100_0000_01b3);
-            }
-        };
-        for body in self.bodies.iter().flatten() {
-            mix(&mut h, &body.id.0.to_le_bytes());
-            for v in [
-                body.pos[0],
-                body.pos[1],
-                body.rot,
-                body.vel[0],
-                body.vel[1],
-                body.ang_vel,
-            ] {
-                mix(&mut h, &v.to_bits().to_le_bytes());
-            }
-        }
-        h
+        crate::world_hash::hash_bodies(&self.bodies)
     }
 
     fn index_of(&self, id: BodyId) -> Option<usize> {

@@ -6,6 +6,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M16.1)
+
+- Zero-overhead `RenderStage` seam (`mp_render`, `mp_render_2d`, `mp_runtime`, `mp_player_host`, `mp_runner`) allowing 3D/custom render stages to run inside `PlayerHost` and `mp snap` without adding `mp_render_3d` to 2D games (`0` references in `m2_arcade`).
+- `mp_render_3d` ergonomics: 36-byte `Vertex3D` with packed `color: [u8; 4]`, `Mesh3D::upload`, `Camera3D::orthographic`, `DepthOps3D`, `draw_frame_over` compositing, and `ergonomics_pixels` GPU pixel proof.
+- Host-only zero-dependency `mp bake mesh` (`mp_tools::bake_mesh`, `mp_cli::bake_mesh_command`) converting GLB/glTF to binary `MPM1` `.mesh` + `.mesh.json` with textured 3D shading (`mesh_io.rs`, `textured.rs`, `textured_mesh_pixels.rs`, `bake_mesh.rs`, `kv_cache_stability.rs`).
+- Declarative 3D scene schema `mp_schema::scene3d::Scene3d` (`.scene3d.json`), `mp validate` routing, and `mp schema digest --3d` (281 B, leaving core 2D `mp schema digest` unchanged at 2,025 B).
+
+### Fixed (Review Stabilization)
+
+- Snapshot & component parity: registered `Collider2d` and `Material2d` in `DeclarativePlugin::register`, added `$serialize_error` canonicalization fallback, and aligned `Collider2d::default()` with serde defaults (`layer: 1`, `mask: u32::MAX`).
+- UI & gestures: shared `MAX_UI_WIDGETS` (64), `MAX_UI_TEXTS` (32), `MAX_UI_LABEL_BYTES` (96), and `MAX_UI_NAMED_NODES` (64) between `mp_schema::widgets` and `mp_runtime::ui` with repair hints; added opt-in `GestureConfig::multi_touch` (default `false`).
+- Grids & signals: replaced fixed-heap A* pushes with an indexed binary min-heap (`heap_pos`) in `mp_runtime::grid`, and drained saturated 0-delay cycles in `PulseRouter::advance_tick`.
+- CLI, tools, audio & mobile kit: reported `mp batch` / `mp verify --spec` rollback failures explicitly, enabled `STRIP_16` + 8-bit enforcement in `mp_tools::png_ops::read_png`, smoothed short-note ADSR envelopes in `mp_audio::synth`, and guarded `TutorialSequencer::restore` when empty.
+- `mp_physics_2d` overhaul: centroid-relative `ConvexPolygon2D::unit_inertia()`, `ColliderShape::centroid()`, per-triangle fan inertia in `polygon_density_properties` (fixed `m/12` centroid factor), `local_centroid` / `world_center_of_mass()` on `RigidBody2D`, Sutherland-Hodgman 2-plane SAT reference-face clipping (`clip.rs`), signed face-separation axis selection in `sat_min_axis`, accumulated normal/tangent impulses, live rotational positional correction, atomic manifold writes with `dropped_contacts()`, canonical `BodyId` pair order, and slot-reuse-invariant `state_hash()` (`world_hash.rs`).
+- Resolved Rust `1.100.1` `clippy::chunks_exact_to_as_chunks` lints in `mp_tools::bake_mesh` and `mp_render_3d` pixel tests.
+
+### Verification (M16.1 & Review Stabilization)
+
+- Rust 1.96.0 and 1.100.1: `fmt` and workspace `clippy -D warnings` clean; debug workspace tests 1,247 passed / 0 failed / 0 ignored (161 suites); release workspace tests 1,246 passed / 0 failed / 0 ignored (161 suites) on both toolchains (`MP_REQUIRE_JAVA=1`).
+- 12/12 release zero-allocation suites pass (19/19 tests, 0 observed Rust heap allocations on both toolchains); locked simulation hashes (`ed1947465865795a`, `f55156021c8928ca`, `04f1d8d81584f121`) are unchanged.
+- `mp schema digest` is 2,025 B (23 B headroom under 2,048 B); `mp schema digest --3d` is 281 B; Skill Pack v28 (`7e0f2f099a6639f1`) is untouched.
+- Android: `aarch64-linux-android` clippy clean (`mp_android`, `mp_player_host`, `mp_mobile_kit`, `mp_physics_2d`, `mp_render_3d`, `m2_arcade`, `m4_hybrid_3d`); `cargo tree -p m2_arcade` confirms 0 references to `mp_render_3d`, `mp_physics_2d`, and `mp_mobile_kit`.
+  - `m2_arcade` arm64 release APK: 4,683,258 B (< 5,000,000 B), 4/4 LOAD aligned `0x4000`, `zipalign -c -P 16 4`, `:app:verifyReleaseApk`, `:app:verifyApk`, `apksigner verify`, and base feature gating (`-Expect none`) PASS.
+  - `m4_hybrid_3d` arm64 release APK: 4,051,554 B (< 5,000,000 B), 4/4 LOAD aligned `0x4000`, `zipalign -c -P 16 4`, `:app:verifyReleaseApk`, `:app:verifyApk`, `apksigner verify`, and base feature gating (`-Expect none`) PASS.
+- Runtime smoke check (`mp_api35_x86_64` fallback, no phone attached, `-no-window -no-audio -no-boot-anim -gpu off`):
+  - `com.mindpalace.m2`: PID `2268` alive before/after tap+swipe, `mWakefulness=Awake`, 12,932 B PNG, 0 `FATAL EXCEPTION`/`ANR`/`SIGSEGV`/`wgpu` errors.
+  - `com.mindpalace.m4`: PID `3311` alive before/after tap+swipe, `mWakefulness=Awake`, 8,327 B PNG, 0 `FATAL EXCEPTION`/`ANR`/`SIGSEGV`/`wgpu` errors.
+
 ### Added (M15.1)
 
 - Lock-free procedural audio synthesis in `mp_audio` (`synth.rs`, `synth_math.rs`): inline `Copy` `VoiceSource` inside the 32-voice `Mixer` (preserving voice-stealing priority for looping music beds), `Waveform::{Sine, Square, Triangle, Saw, Noise}`, `Adsr`, `SynthNote` (NaN/Inf/negative sanitization and `MAX_CLIP_FRAMES` cap), portable 12-TET `midi_to_hz`, `Scale`, `Chord`, `scale_midi`, `chord_midi`, `bake_synth_clip`, and `AudioClock`-synced `play_note` / `play_note_at_frame`.

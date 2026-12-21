@@ -8,13 +8,13 @@ use mp_ui::UIRect;
 pub use mp_schema::MAX_WIDGET_NAME_BYTES;
 
 /// Maximum widgets per tree.
-pub const MAX_WIDGETS: usize = 64;
+pub const MAX_WIDGETS: usize = mp_schema::MAX_UI_WIDGETS;
 /// Maximum events buffered per frame.
 pub const MAX_WIDGET_EVENTS: usize = 64;
 /// Maximum label bytes kept per widget/text (build-time truncation).
-pub const MAX_LABEL_BYTES: usize = 96;
+pub const MAX_LABEL_BYTES: usize = mp_schema::MAX_UI_LABEL_BYTES;
 /// Maximum text nodes remembered for rendering.
-pub const MAX_TEXTS: usize = 32;
+pub const MAX_TEXTS: usize = mp_schema::MAX_UI_TEXTS;
 
 /// Fixed-capacity label stored at build time (never allocates per frame).
 #[derive(Clone, Copy, Debug, PartialEq)]
