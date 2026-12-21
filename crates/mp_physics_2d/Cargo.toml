@@ -1,0 +1,13 @@
+[package]
+name = "mp_physics_2d"
+description = "Opt-in deterministic zero-allocation 2D rigid-body physics (0 KB when disabled)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+libm.workspace = true
+mp_core = { path = "../mp_core" }

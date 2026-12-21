@@ -91,3 +91,6 @@ M14 `mp_render_2d`: `PolygonBatch`, `PolygonPipeline`, `push_{polyline,trail,tel
 `plot_{sparkline,waveform,radar}`, `BlendMode2D::{Alpha,Additive,Multiply}`,
 `StencilMaskTarget` (`Depth24PlusStencil8`), `RevealMaskPass`, `Material2dCache`.
 `Material2d`: `app.{material_shader_refs,entity_material,set_material_params}`.
+M15.2 `mp_physics_2d` (opt-in, 0 KB unused, 0-alloc): `PhysicsWorld2D`, `PhysicsConfig`,
+`RigidBody2D`, `ColliderShape::{Circle,Box,ConvexPolygon}`, `ConvexPolygon2D`, `Material2D`,
+`composite_body_properties`, `PinJoint2D`, `GravityWell2D` (`Falloff`).

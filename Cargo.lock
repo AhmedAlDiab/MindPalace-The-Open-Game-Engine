@@ -1467,6 +1467,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mp_physics_2d"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "mp_core",
+]
+
+[[package]]
 name = "mp_platform"
 version = "0.1.0"
 dependencies = [

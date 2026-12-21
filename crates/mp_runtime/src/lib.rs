@@ -69,6 +69,7 @@ pub mod motion;
 mod motion_app;
 pub mod music;
 pub mod particles;
+pub use mp_audio as audio;
 pub mod prelude;
 pub mod save;
 pub mod scenes;

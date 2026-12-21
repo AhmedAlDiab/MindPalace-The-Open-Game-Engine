@@ -201,5 +201,20 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
     assert_stable("verify", &["verify", "--spec", spec_p, "--json"]);
     assert_stable("batch", &["batch", spec_p, "--json"]);
     assert_stable("verify-levels", &["verify-levels", dir_p, "--json"]);
+    assert_stable(
+        "gen_sfx",
+        &[
+            "gen",
+            "sfx",
+            dir_p,
+            "--preset",
+            "click,pop",
+            "--seed",
+            "42",
+            "--out",
+            "assets/sfx",
+            "--json",
+        ],
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }

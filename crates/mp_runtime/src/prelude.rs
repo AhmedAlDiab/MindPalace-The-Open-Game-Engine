@@ -18,7 +18,10 @@ pub use crate::{
     ScreenshotRequest, StorageRequest,
 };
 pub use crate::{EntityPool, TimeControl};
-pub use mp_audio::{AudioBus, AudioHandle, ClipBank, ClipId};
+pub use mp_audio::{
+    Adsr, AudioBus, AudioHandle, Chord, ClipBank, ClipId, ComboLadderConfig, ComboPitchLadder,
+    CooldownGate, Scale, SynthNote, Waveform, bake_synth_clip, chord_midi, midi_to_hz, scale_midi,
+};
 pub use mp_core::geom::{
     ArcLengthTable, CircleSweepHit, SegmentHit, catmull_rom_eval, clip_polygon_sutherland_hodgman,
     cubic_bezier_eval, density_weighted_centroid, point_in_polygon, polygon_centroid,

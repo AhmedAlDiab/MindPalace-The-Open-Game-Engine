@@ -1,0 +1,128 @@
+//! Tests for procedural synth voices, scales, chords, AudioClock sync, and stealing.
+
+use mp_audio::{
+    Adsr, AudioBus, AudioCommand, AudioHandle, COMMAND_CAPACITY, Chord, ClipBank,
+    DEFAULT_SAMPLE_RATE, GAIN_RAMP_FRAMES, MAX_CLIP_FRAMES, MAX_VOICES, MixState, Mixer, Scale,
+    StereoFrame, SynthNote, Waveform, bake_synth_clip, chord_midi, midi_to_hz, scale_midi,
+};
+use rtrb::RingBuffer;
+
+#[test]
+fn midi_scales_and_chords_are_exact() {
+    assert!((midi_to_hz(69) - 440.0).abs() < 0.01);
+    assert!((midi_to_hz(81) - 880.0).abs() < 0.05);
+    assert!((midi_to_hz(57) - 220.0).abs() < 0.02);
+    assert_eq!(scale_midi(60, Scale::Major, 2), 64);
+    assert_eq!(scale_midi(60, Scale::Major, 7), 72);
+    assert_eq!(scale_midi(60, Scale::PentatonicMinor, 1), 63);
+    let mut out = [0u8; 4];
+    assert_eq!(chord_midi(60, Chord::Major, &mut out), 3);
+    assert_eq!(&out[..3], &[60, 64, 67]);
+    assert_eq!(chord_midi(60, Chord::Seventh, &mut out), 4);
+    assert_eq!(out, [60, 64, 67, 70]);
+}
+
+#[test]
+fn all_waveforms_and_adsr_stay_finite_and_clamped() {
+    for wf in [
+        Waveform::Sine,
+        Waveform::Square,
+        Waveform::Triangle,
+        Waveform::Saw,
+        Waveform::Noise,
+    ] {
+        let clip = bake_synth_clip(SynthNote::new(wf, 440.0, 0.05, 0.8).with_adsr(Adsr {
+            attack_s: 0.005,
+            decay_s: 0.01,
+            sustain: 0.5,
+            release_s: 0.01,
+        }));
+        assert!(clip.frames() > 100);
+        assert!(
+            clip.samples()
+                .iter()
+                .all(|s| s.is_finite() && (-1.0..=1.0).contains(s))
+        );
+        assert!(clip.samples().iter().any(|s| s.abs() > 0.1));
+    }
+}
+
+#[test]
+fn sanitizes_nan_inf_negative_and_caps_at_max_clip_frames() {
+    let dirty = SynthNote::new(Waveform::Sine, f32::NAN, f32::INFINITY, 9.0)
+        .with_slide(-50.0)
+        .with_adsr(Adsr {
+            attack_s: -1.0,
+            decay_s: f32::NAN,
+            sustain: 2.0,
+            release_s: f32::INFINITY,
+        });
+    let s = dirty.sanitized();
+    assert!(s.freq_hz.is_finite() && s.end_freq_hz >= 20.0);
+    assert_eq!(s.gain, 1.0);
+    assert_eq!(s.adsr.attack_s, 0.0);
+    assert_eq!(s.adsr.sustain, 1.0);
+
+    let clip = bake_synth_clip(SynthNote::new(Waveform::Sine, 440.0, 120.0, 0.5));
+    assert_eq!(clip.frames(), MAX_CLIP_FRAMES);
+}
+
+#[test]
+fn synth_honors_bus_gain_mute_and_audio_clock_scheduling() {
+    let bank = ClipBank::new().into_shared();
+    let (mut prod, cons) = RingBuffer::new(COMMAND_CAPACITY);
+    let mut state = MixState::new(cons, bank, DEFAULT_SAMPLE_RATE);
+    state.mixer_mut().set_master_gain(1.0);
+    let note = SynthNote::new(Waveform::Square, 440.0, 0.2, 0.8);
+    prod.push(AudioCommand::PlayNoteAt {
+        note,
+        bus: AudioBus::Sfx,
+        at_frame: 256,
+    })
+    .unwrap();
+    let mut buf = [StereoFrame::SILENCE; 256];
+    state.process(&mut buf);
+    assert!(buf.iter().all(|f| f.left == 0.0), "silent before at_frame");
+    state.process(&mut buf);
+    assert!(
+        buf.iter().any(|f| f.left.abs() > 0.1),
+        "audible at/after at_frame"
+    );
+
+    // Muting SFX bus ramps synth output to silence.
+    state.mixer_mut().set_bus_muted(AudioBus::Sfx, true);
+    state.process(&mut [StereoFrame::SILENCE; GAIN_RAMP_FRAMES + 2]);
+    let mut muted = [StereoFrame::SILENCE; 64];
+    state.process(&mut muted);
+    assert!(muted.iter().all(|f| f.left == 0.0));
+}
+
+#[test]
+fn voice_stealing_protects_looping_music_from_synth_bursts() {
+    let mut bank = ClipBank::new();
+    let bed = bank
+        .add_samples(vec![0.25; 4800].into_boxed_slice())
+        .unwrap();
+    let mut mixer = Mixer::new(DEFAULT_SAMPLE_RATE, bank.into_shared());
+    mixer.set_master_gain(1.0);
+    for _ in 0..MAX_VOICES {
+        mixer.play_on_bus(bed, AudioBus::Music, 0.5, 1.0, true);
+    }
+    assert_eq!(mixer.active_voices(), MAX_VOICES);
+    mixer.play_note(
+        SynthNote::new(Waveform::Sine, 880.0, 0.1, 0.5),
+        AudioBus::Sfx,
+    );
+    assert_eq!(mixer.active_voices(), MAX_VOICES);
+}
+
+#[test]
+fn audio_handle_schedules_synth_notes_on_null_backend() {
+    let mut audio = AudioHandle::null(ClipBank::new().into_shared());
+    let note = SynthNote::new(Waveform::Triangle, 523.25, 0.1, 0.7);
+    audio.play_note(note, AudioBus::Sfx).unwrap();
+    audio.play_note_at_frame(note, AudioBus::Sfx, 100).unwrap();
+    let mut out = [0.0f32; 512];
+    assert!(audio.render_null(&mut out));
+    assert!(out.iter().any(|s| s.abs() > 0.05));
+}

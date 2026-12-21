@@ -89,8 +89,15 @@ fn voice_steal_prefers_higher_normalized_progress() {
         m.play(long, 1., false);
     }
     m.play(short, 1., false);
-    m.voices[0].position = 300.;
-    m.voices[MAX_VOICES - 1].position = 90.;
+    if let VoiceSource::Clip { position, .. } = &mut m.voices[0].source {
+        *position = 300.;
+    }
+    if let VoiceSource::Clip { position, .. } = &mut m.voices[MAX_VOICES - 1].source {
+        *position = 90.;
+    }
     m.play(long, 1., false);
-    assert_eq!(m.voices[MAX_VOICES - 1].clip, long);
+    assert!(matches!(
+        m.voices[MAX_VOICES - 1].source,
+        VoiceSource::Clip { clip, .. } if clip == long
+    ));
 }
