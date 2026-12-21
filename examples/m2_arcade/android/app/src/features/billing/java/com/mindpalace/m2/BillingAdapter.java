@@ -24,9 +24,9 @@ import org.json.JSONObject;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Google Play Billing adapter on the Billing 8+ {@link ProductDetails} API
@@ -43,7 +43,7 @@ public final class BillingAdapter implements BillingBridge {
     private final Activity activity;
     private final EngineShim shim;
     private final BillingClient client;
-    private final Map<String, ProductOffer> productCache = new HashMap<>();
+    private final Map<String, ProductOffer> productCache = new ConcurrentHashMap<>();
     /** Non-purchase commands replayed when the service reconnects. */
     private final ArrayDeque<Runnable> pending = new ArrayDeque<>();
     private final Handler handler = new Handler(Looper.getMainLooper());

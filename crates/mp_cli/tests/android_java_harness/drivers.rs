@@ -23,6 +23,7 @@ public final class Drivers {
             case "ads_teardown_and_rewards" -> adsTeardownAndRewards();
             case "screenshot_save_and_share" -> screenshotSaveAndShare();
             case "clipboard_and_ime_bridge" -> clipboardAndImeBridge();
+            case "ad_mismatch_and_billing_concurrency" -> adMismatchAndBillingConcurrency();
             default -> throw new IllegalArgumentException("unknown scenario: " + name);
         }
     }
@@ -310,6 +311,55 @@ public final class Drivers {
         check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.IME_EVENT
                         && e.text.contains("\"kind\":\"cancel\"")),
                 "IME_HIDE must emit cancel");
+        shim.onDestroy();
+    }
+
+    private static void adMismatchAndBillingConcurrency() throws Exception {
+        Activity activity = new Activity();
+        EngineShim shim = readyShim(activity);
+        AdLifecycle lifecycle = new AdLifecycle(shim);
+
+        // AND-23: mismatched-placement completion must log and clear the pending load.
+        TestSink.clear();
+        check(lifecycle.beginLoad("rewarded", "home"), "initial load accepted");
+        lifecycle.event("loaded", "rewarded", "wrong_unit", null, 0);
+        check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.AD_EVENT
+                        && e.text.contains("\"load_error\"") && e.text.contains("placement_mismatch")),
+                "mismatched placement must emit load_error/placement_mismatch");
+        check(TestSink.logs.stream().anyMatch(line -> line.contains("placement mismatch")),
+                "mismatched placement must log warning");
+        check(lifecycle.beginLoad("rewarded", "home"), "subsequent load must not wedge after mismatch");
+
+        // AND-30: productCache must be ConcurrentHashMap and tolerate concurrent access.
+        BillingClient.nextQueryCode = 0;
+        BillingClient.nextProducts = List.of(new ProductDetails());
+        BillingAdapter billing = new BillingAdapter(activity, shim);
+        java.lang.reflect.Field cacheField = BillingAdapter.class.getDeclaredField("productCache");
+        cacheField.setAccessible(true);
+        Object cache = cacheField.get(billing);
+        check(cache instanceof java.util.concurrent.ConcurrentHashMap<?, ?>,
+                "productCache must be a ConcurrentHashMap");
+        java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread t1 = new Thread(() -> {
+            try {
+                for (int i = 0; i < 64; i++) billing.queryProducts("inapp", new String[]{"coins"});
+            } catch (Throwable t) {
+                failure.compareAndSet(null, t);
+            }
+        });
+        Thread t2 = new Thread(() -> {
+            try {
+                for (int i = 0; i < 64; i++) billing.purchase("inapp", "coins");
+            } catch (Throwable t) {
+                failure.compareAndSet(null, t);
+            }
+        });
+        t1.start();
+        t2.start();
+        t1.join();
+        t2.join();
+        check(failure.get() == null, "concurrent billing access failed: " + failure.get());
+        billing.destroy();
         shim.onDestroy();
     }
 }

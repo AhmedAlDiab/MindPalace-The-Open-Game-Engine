@@ -9,7 +9,7 @@
 | Android SDK | `compileSdk 36`, `targetSdk 36`, `minSdk 27` |
 | Android NDK | `28.2.13676358` (used via `cargo ndk --platform 27`) |
 | Gradle / AGP | Gradle `9.3.1` (wrapper-downloaded), AGP `9.1.1` |
-| Java | JDK 17+ (`JAVA_HOME` must point at it) |
+| Java | JDK 21 (`JAVA_HOME` must point at it) |
 | GPU stack | `wgpu 31.0.0` (Vulkan on Android/desktop, GLES3-safe limits) |
 
 ## Host setup
@@ -20,7 +20,7 @@ rustup target add aarch64-linux-android x86_64-linux-android
 cargo install cargo-ndk
 # Android SDK + NDK 28.2.13676358 installed; write sdk.dir=... into a local
 # local.properties next to an example's android/ directory (git-ignored).
-# Set $env:JAVA_HOME to a JDK 17+ installation.
+# Set $env:JAVA_HOME to a JDK 21 installation.
 ```
 
 On a Debian or Ubuntu host, install `libasound2-dev` and `pkg-config` for

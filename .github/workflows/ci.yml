@@ -79,7 +79,33 @@ jobs:
           ls -la /usr/share/vulkan/icd.d/ || true
           find /usr/share/vulkan -name '*.json' 2>/dev/null || true
 
+      - name: Configure JDK 21 (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if [[ -z "${JAVA_HOME_21_X64:-}" || ! -d "$JAVA_HOME_21_X64" ]]; then
+            echo "JAVA_HOME_21_X64 is not set or missing on this runner"
+            exit 1
+          fi
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          "$JAVA_HOME_21_X64/bin/javac" -version
+
+      - name: Configure JDK 21 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:JAVA_HOME_21_X64) -or -not (Test-Path -LiteralPath $env:JAVA_HOME_21_X64 -PathType Container)) {
+            throw "JAVA_HOME_21_X64 is not set or missing on this runner"
+          }
+          "JAVA_HOME=$($env:JAVA_HOME_21_X64)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $jdkBin = Join-Path $env:JAVA_HOME_21_X64 'bin'
+          $jdkBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & (Join-Path $jdkBin 'javac.exe') -version
+
       - name: Test
+        env:
+          MP_REQUIRE_JAVA: "1"
         run: cargo test --workspace --locked
 
   android-signing:

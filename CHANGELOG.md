@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (CI Java Gate, Docs Anti-Drift & Android Adapters)
+
+- **CI Java Gate (`.github/workflows/ci.yml`):** fail-closed JDK 21 configuration via runner-provided `JAVA_HOME_21_X64` (`javac -version` verified; no unpinned or guessed action SHAs) plus `MP_REQUIRE_JAVA: "1"` on the Linux and Windows `quality` test steps so the Java 21 bridge harness cannot silently skip in CI.
+- **Docs Anti-Drift:** synced `docs/CLI_REFERENCE.md` raw `mp schema digest` to `2,025 bytes` / SHA-256 `ba06a37b1a18bb9ee24c7f713184d0505e9a77a76027fbd0b139ab7a214700e5` (`--3d`: `281 bytes`), removed stale `Pack v25` reference, documented every top-level `COMMAND_CATALOG` subcommand, fixed the `docs/AI_AGENT_WORKFLOW.md` fragment and `mp snap --scene <file|dir>` description, updated `docs/GETTING_STARTED.md` to `JDK 21`, and added `cli_reference_matches_schema_digest_fixture` + `cli_reference_subcommands_cover_command_catalog` in `docs_contract`.
+- **Android Adapters (`AND-23`, `AND-26`, `AND-30`):** updated `AdLifecycle.java` (template + `examples/m2_arcade`) to remove pending loads before checking placement mismatches (emitting `load_error` / `placement_mismatch` with `Log.w` so subsequent loads cannot wedge) and to log JSON encoding failures instead of swallowing them; switched `BillingAdapter.productCache` to `ConcurrentHashMap`. Added compiled Java 21 regression scenario `ad_mismatch_and_billing_concurrency` (7/7 Java harness tests passing).
+
+### Verification (CI Java Gate, Docs Anti-Drift & Android Adapters)
+
+- Rust 1.96.0 and 1.100.1: `fmt` and workspace `clippy -D warnings` clean; debug workspace tests 1,257 passed / 0 failed / 0 ignored (163 suites); release workspace tests 1,256 passed / 0 failed / 0 ignored (163 suites) on both toolchains (`MP_REQUIRE_JAVA=1`).
+- 12/12 release zero-allocation suites pass (19/19 tests, 0 observed Rust heap allocations); 7/7 compiled Java 21 harness tests pass; 15/15 `docs_contract` tests pass; locked simulation hashes unchanged.
+- Android: `aarch64-linux-android` Clippy clean across all 7 crates (`-D warnings`); `examples/m2_arcade` `arm64-v8a` release APK **4,683,258 B** (`< 5,000,000 B`), `4/4 LOAD` at `0x4000`, `zipalign -c -P 16 4`, `:app:verifyReleaseApk`, `:app:verifyApk`, `apksigner verify`, and base feature gating (`-Expect none`) PASS.
+
 ### Added (Priority 5.5.1)
 
 - Shared compile-time command registry (`crates/mp_cli/src/command_catalog.rs`) paired with a `Cli::command()` ↔ `COMMAND_CATALOG` ↔ `agent_pack::PACK` 1:1 parity test and KV-cache-stable `mp capabilities --json` (14,288 B, sorted keys, zero timestamps or machine paths, reporting `schema_digest`, `schema_3d_digest`, `skill_pack`, `features`, `limits`, `exit_codes`, `error_codes`, and `commands`).

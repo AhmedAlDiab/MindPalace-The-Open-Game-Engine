@@ -1,5 +1,6 @@
 package __PACKAGE__;
 
+import android.util.Log;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.json.JSONObject;
@@ -70,9 +71,15 @@ final class AdLifecycle {
 
     void event(String event, String kind, String placement, String detail, int height) {
         if ("loaded".equals(event) || "load_error".equals(event)) {
-            String expected = loads.get(kind);
-            if (!text(placement, "default").equals(expected)) return;
-            loads.remove(kind);
+            String expected = loads.remove(kind);
+            if (expected == null) return;
+            String actual = text(placement, "default");
+            if (!actual.equals(expected)) {
+                Log.w("MindPalace", "ad load completion placement mismatch for " + kind
+                        + ": expected=" + expected + " actual=" + actual);
+                send("load_error", kind, expected, "placement_mismatch", 0);
+                return;
+            }
         }
         if (!"banner".equals(kind) && !"native".equals(kind) && ("shown".equals(event) || "closed".equals(event)
                 || "dismissed".equals(event) || "show_error".equals(event))) {
@@ -99,6 +106,8 @@ final class AdLifecycle {
             }
             if (detail != null) json.put("detail", detail);
             shim.emitEvent("banner".equals(kind) ? EventIds.BANNER_EVENT : EventIds.AD_EVENT, json.toString());
-        } catch (Exception ignored) { }
+        } catch (Exception err) {
+            Log.w("MindPalace", "ad event JSON encoding failed: " + err.getMessage());
+        }
     }
 }

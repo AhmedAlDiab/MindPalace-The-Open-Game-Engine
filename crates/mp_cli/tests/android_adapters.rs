@@ -282,3 +282,8 @@ fn post_ad_load_exception_releases_pending_kind() {
         assert!(provider.contains(r#"return lifecycle.cancelLoad(kind, "sdk_exception");"#));
     }
 }
+
+#[test]
+fn compiled_java_ad_mismatch_and_billing_concurrency() {
+    android_java_harness::run_scenario("ad_mismatch_and_billing_concurrency");
+}

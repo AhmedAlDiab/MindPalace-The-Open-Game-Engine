@@ -40,9 +40,11 @@ fn lifecycle_completions_release_loads_and_clear_fullscreen_state() {
         .nth(1)
         .unwrap();
     assert!(
-        completion.find("if (!text(placement").unwrap()
-            < completion.find("loads.remove(kind)").unwrap()
+        completion.find("loads.remove(kind)").unwrap()
+            < completion.find("if (!actual.equals(expected))").unwrap()
     );
+    assert!(completion.contains("placement_mismatch"));
+    assert!(source.contains("Log.w(\"MindPalace\", \"ad event JSON encoding failed:"));
     let finish = source
         .split("void finishShow(String reason)")
         .nth(1)

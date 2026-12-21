@@ -77,9 +77,7 @@ The authored UI is fixed-capacity: a screen may declare at most
 `text metrics unavailable: no font resolved` when a labelled screen has no font,
 so a broken screen never reports a silent all-clear.
 
-`mp snap --scene <file>` renders that scene directly. A project whose game
-defines a custom `GamePlugin` is dispatched to the game binary; point `--scene`
-at that project's scene file (or run the game binary itself) for custom frames.
+`mp snap --scene <file|dir>` renders one frame directly (or use `--shots <spec.json>` for a batch). A project whose game defines a custom `GamePlugin` is dispatched to the game binary; point `--scene` at that project's scene file (or project directory) for custom frames.
 `mp bench` timing gates (`1 ms` batch build, `16.6 ms` p95 frame) target a
 `--release` build; `--json` names the `profile` and a debug run says the gate
 does not apply instead of failing with exit `4`.
@@ -178,9 +176,7 @@ the checkout), an empty
 Rust Android scaffolds call `PlayerHost::new_with_plugin(&android_app,
 Arc::new(MyGame))`: registration precedes scene loading and `audio_bank()`
 installs once. Data-only games use `PlayerHost::new`.
-Pack v29 (`e0d4bf4326a7dd2b`) documents M16.1 3D `RenderStage`/`mp bake mesh`/`.scene3d.json`, Priority 5.5.1 `mp capabilities --json`, `mp help search`, `--expect-rev` (exit `5` conflict), and `mp scene undo`, M15 procedural audio synth/ladders/`mp gen sfx` and opt-in `mp_physics_2d`, M14 2D geometry/CCD/steering, polygon/ribbon/plotter/blend/stencil/reveal rendering, custom `Material2d` WGSL shaders, M13 deterministic grids/graphs/polyominoes, batched ASCII `Tilemap`, `mp verify-levels`, opt-in `mp_mobile_kit`, M12.9 zero-vision QA, fuzzing, compound pipelines, and UI/prefab/genre contracts.
-stroke sweep, `load_data_bytes`, clipboard/IME bridge, tabular prefabs,
-`mp new --genre`, and `mp snap --shots`. Systems read `app.back_pressed()` during the next
+Pack v29 (`e0d4bf4326a7dd2b`) documents M16.1 3D `RenderStage`/`mp bake mesh`/`.scene3d.json`, Priority 5.5.1 `mp capabilities --json`, `mp help search`, `--expect-rev` (exit `5` conflict), and `mp scene undo`, M15 procedural audio synth/ladders/`mp gen sfx` and opt-in `mp_physics_2d`, M14 2D geometry/CCD/steering, polygon/ribbon/plotter/blend/stencil/reveal rendering, custom `Material2d` WGSL shaders, M13 deterministic grids/graphs/polyominoes, batched ASCII `Tilemap`, `mp verify-levels`, opt-in `mp_mobile_kit`, M12.9 zero-vision QA, fuzzing, compound pipelines, and UI/prefab/genre contracts (including stroke sweep, `load_data_bytes`, clipboard/IME bridge, tabular prefabs, `mp new --genre`, and `mp snap --shots`). Systems read `app.back_pressed()` during the next
 fixed tick only when UI did not consume Back. Queue haptics
 with `request_haptic`, and persistence with `request_storage(StorageRequest)`;
 hosts drain after ticks into Android EngineShim or desktop FileStorage.
