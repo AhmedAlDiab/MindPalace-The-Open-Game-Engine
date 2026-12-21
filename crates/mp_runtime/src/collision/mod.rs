@@ -9,11 +9,15 @@ use mp_core::{Aabb2d, StableId};
 use mp_ecs::MpWorld;
 use mp_schema::{Collider2d, ColliderShape2d, Transform};
 
+mod ccd;
 mod diagnostics;
 mod grid;
 mod query;
+mod steering;
 
+pub use ccd::{BouncePoint, EntitySweepHit};
 pub use query::{EntityRayHit, OverlapPair};
+pub use steering::{SeparationConfig, WaypointFlowConfig, lane_flow_steering};
 
 /// Largest number of colliders a single world may hold.
 pub const MAX_COLLIDERS: usize = 1024;

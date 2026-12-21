@@ -83,3 +83,11 @@ M13 `mp_runtime::grid` (0-alloc): `SquareGrid`, `IsoGrid` (`iso_z_layer`, `iso_e
 `FixedGraph`/`PulseRouter`, `Polyomino`/`OccupancyBoard`, `EdgeSockets`/`build_door_graph`.
 `Tilemap`: `app.tilemap_{at,is_solid,query_aabb,raycast,resolve_aabb_move}`.
 Levels: `GamePlugin::{levels,solve_level}` (`LevelSpec`, `LevelSolveOutcome`).
+M14 `mp_core::geom` (0-alloc): `segment_intersection`, `point_in_polygon`, `signed_area`,
+`polygon_centroid`, `clip_polygon_sutherland_hodgman`, `slice_polygon_halfplane`,
+`triangulate_ear_clip`, `ArcLengthTable`, `sweep_circle_*`, `predict_bounce_path`,
+`separation_force`, `lane_flow_steering`.
+M14 `mp_render_2d`: `PolygonBatch`, `PolygonPipeline`, `push_{polyline,trail,telegraph_arrow,dashed_arc}`,
+`plot_{sparkline,waveform,radar}`, `BlendMode2D::{Alpha,Additive,Multiply}`,
+`StencilMaskTarget` (`Depth24PlusStencil8`), `RevealMaskPass`, `Material2dCache`.
+`Material2d`: `app.{material_shader_refs,entity_material,set_material_params}`.

@@ -178,7 +178,7 @@ the checkout), an empty
 Rust Android scaffolds call `PlayerHost::new_with_plugin(&android_app,
 Arc::new(MyGame))`: registration precedes scene loading and `audio_bank()`
 installs once. Data-only games use `PlayerHost::new`.
-Pack v26 (`f5df1ed2563de915`) documents M13 deterministic grids/graphs/polyominoes, batched ASCII `Tilemap`, `mp verify-levels`, opt-in `mp_mobile_kit`, M12.9 zero-vision QA, fuzzing, compound pipelines, and UI/prefab/genre contracts.
+Pack v27 (`25175eb7158038ac`) documents M14 2D geometry/CCD/steering, polygon/ribbon/plotter/blend/stencil/reveal rendering, custom `Material2d` WGSL shaders, M13 deterministic grids/graphs/polyominoes, batched ASCII `Tilemap`, `mp verify-levels`, opt-in `mp_mobile_kit`, M12.9 zero-vision QA, fuzzing, compound pipelines, and UI/prefab/genre contracts.
 stroke sweep, `load_data_bytes`, clipboard/IME bridge, tabular prefabs,
 `mp new --genre`, and `mp snap --shots`. Systems read `app.back_pressed()` during the next
 fixed tick only when UI did not consume Back. Queue haptics

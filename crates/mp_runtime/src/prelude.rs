@@ -19,6 +19,13 @@ pub use crate::{
 };
 pub use crate::{EntityPool, TimeControl};
 pub use mp_audio::{AudioBus, AudioHandle, ClipBank, ClipId};
+pub use mp_core::geom::{
+    ArcLengthTable, CircleSweepHit, SegmentHit, catmull_rom_eval, clip_polygon_sutherland_hodgman,
+    cubic_bezier_eval, density_weighted_centroid, point_in_polygon, polygon_centroid,
+    polygons_overlap, rect_polygon_overlaps, segment_intersection, signed_area,
+    slice_polygon_halfplane, sweep_circle_aabb, sweep_circle_circle, sweep_circle_segment,
+    triangulate_ear_clip,
+};
 pub use mp_core::{
     Aabb2d, Circle2d, Color, DeterministicRng, Easing, Ray2d, RayHit2d, Spring1d, Spring2d,
     SpringConfig, SpringError, StableId, Vec2, raycast_aabb, raycast_circle,
@@ -39,15 +46,18 @@ pub use mp_platform::{
     PlatformEvent, SafeAreaInsets, UiCommand, decode_ad_event,
 };
 pub use mp_schema::{
-    Collider2d, ColliderShape2d, Parent, ScreenSpace, ShapeKind, ShapeSdf, TextAlign, TextMsdf,
-    TileDef, Tilemap, Transform,
+    Collider2d, ColliderShape2d, Material2d, Parent, ScreenSpace, ShapeKind, ShapeSdf, TextAlign,
+    TextMsdf, TileDef, Tilemap, Transform,
 };
 
 pub use crate::anim_sm::{
     AnimEvent, AnimHandle, AnimSmPool, AnimState, AnimStateMachine, FrameMarker,
 };
 pub use crate::camera::{CameraBounds, CameraFollow, CameraRig, CameraShakeConfig};
-pub use crate::collision::{CollisionWorld, EntityRayHit, OverlapPair};
+pub use crate::collision::{
+    BouncePoint, CollisionWorld, EntityRayHit, EntitySweepHit, OverlapPair, SeparationConfig,
+    WaypointFlowConfig, lane_flow_steering,
+};
 pub use crate::flipbook::FlipbookPool;
 pub use crate::flipbook::{FlipbookClip, FlipbookClipId};
 pub use crate::grid::{

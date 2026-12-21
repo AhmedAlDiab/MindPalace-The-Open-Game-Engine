@@ -227,6 +227,7 @@ fn validate_entity(file: &str, base: &str, entity: &EntityDef, report: &mut Vali
         text_msdf,
         collider,
         tilemap: tm,
+        material_2d,
         ..
     } = &entity.components;
 
@@ -268,6 +269,14 @@ fn validate_entity(file: &str, base: &str, entity: &EntityDef, report: &mut Vali
     }
     if let Some(tm) = tm {
         tilemap::validate_tilemap(file, &format!("{base}.components.Tilemap"), tm, report);
+    }
+    if let Some(mat) = material_2d {
+        crate::material::validate_material(
+            file,
+            &format!("{base}.components.Material2d"),
+            mat,
+            report,
+        );
     }
 }
 

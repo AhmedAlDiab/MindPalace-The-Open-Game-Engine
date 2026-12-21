@@ -129,6 +129,14 @@ fn hint_for(path: &str, code: &str, message: &str) -> String {
         "UNKNOWN_TILE_CHAR" => {
             "define every row character in Tilemap.legend (or use ' ' / '.' for air)".to_owned()
         }
+        "INVALID_SHADER_PATH" => {
+            "set Material2d.shader to a relative .wgsl path inside the project root".to_owned()
+        }
+        "SHADER_TOO_LARGE" => "keep custom Material2d shaders under 256 KiB".to_owned(),
+        "INVALID_SHADER" => {
+            "define `fn fs_material(in: MaterialInput, u: MaterialUniform) -> vec4<f32>` with valid WGSL"
+                .to_owned()
+        }
         _ => String::new(),
     }
 }
@@ -245,9 +253,12 @@ fn valid_fields_for(path: &str) -> Vec<&'static str> {
         vec!["shape", "offset", "layer", "mask", "is_trigger"]
     } else if p.contains("components.tilemap") {
         vec!["atlas", "tile_size", "z_layer", "legend", "rows"]
+    } else if p.contains("components.material2d") {
+        vec!["shader", "params"]
     } else if p.contains("components") {
         vec![
             "Collider2d",
+            "Material2d",
             "Parent",
             "ScreenSpace",
             "Tilemap",

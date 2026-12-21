@@ -1125,6 +1125,7 @@ impl GameApp {
         sync_component(&mut self.world, entity, &def.components.screen_space);
         sync_component(&mut self.world, entity, &def.components.collider);
         sync_component(&mut self.world, entity, &def.components.tilemap);
+        sync_component(&mut self.world, entity, &def.components.material_2d);
         if let Some(camera) = &def.components.camera_2d {
             self.camera = camera.clone();
         }
@@ -1134,6 +1135,7 @@ impl GameApp {
             || def.components.text_msdf.is_some()
             || def.components.collider.is_some()
             || def.components.tilemap.is_some()
+            || def.components.material_2d.is_some()
         {
             self.ensure_transform(entity);
         }
@@ -1639,6 +1641,43 @@ impl GameApp {
             return ([0.0, 0.0], [false, false]);
         };
         tilemap::resolve_aabb_move(&tm, &tr, aabb, delta)
+    }
+
+    /// Unique `Material2d.shader` paths referenced by live entities, in sorted order.
+    pub fn material_shader_refs(&self) -> Vec<String> {
+        let mut refs = std::collections::BTreeSet::new();
+        for mat in self.world.world().query::<&mp_schema::Material2d>().iter() {
+            if !mat.shader.trim().is_empty() {
+                refs.insert(mat.shader.clone());
+            }
+        }
+        refs.into_iter().collect()
+    }
+
+    /// Read the [`mp_schema::Material2d`] attached to `id`, if any.
+    pub fn entity_material(&self, id: StableId) -> Option<mp_schema::Material2d> {
+        let entity = self.world.entity(id)?;
+        let mat = self
+            .world
+            .world()
+            .get::<&mp_schema::Material2d>(entity)
+            .ok()?;
+        Some((*mat).clone())
+    }
+
+    /// Update the 64-byte `params` array of entity `id`'s [`mp_schema::Material2d`].
+    pub fn set_material_params(&mut self, id: StableId, params: [f32; 16]) -> bool {
+        let Some(entity) = self.world.entity(id) else {
+            return false;
+        };
+        if !params.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let Ok(mut mat) = self.world.world().get::<&mut mp_schema::Material2d>(entity) else {
+            return false;
+        };
+        mat.params = params;
+        true
     }
 
     /// Live-preview convenience pointer movement, outside deterministic replay.

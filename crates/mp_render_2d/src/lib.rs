@@ -15,6 +15,7 @@
 
 pub mod atlas;
 pub mod batch;
+pub mod blend;
 mod camera_view;
 mod capsule;
 pub mod error;
@@ -23,10 +24,18 @@ mod font_emit;
 pub mod font_layout;
 pub mod headless;
 mod headless_layered;
+pub mod mask;
+pub mod material;
+pub mod material_cache;
 pub mod pipeline;
 pub mod pipeline_trait;
+pub mod plotter;
+pub mod polygon;
+pub mod polygon_pipeline;
 pub mod quad;
 pub mod renderer;
+pub mod reveal;
+pub mod ribbon;
 pub mod scissor;
 mod sdf_ext;
 pub mod shader;
@@ -35,22 +44,36 @@ pub mod ui;
 
 pub use atlas::{Atlas, Texture2D, frame_uv, nine_slice_insets};
 pub use batch::{DrawRange, QuadBatch};
+pub use blend::BlendMode2D;
 pub use error::AssetError;
 pub use font::{Font, glyph_for, glyph_uv, layout_text, layout_text_into, measure_text};
 pub use font_emit::layout_text_opts_into;
 pub use font_layout::{TextLayoutMetrics, TextLayoutOptions};
 pub use headless::HeadlessRenderer;
+pub use mask::{MaskMode, STENCIL_FORMAT, StencilMaskTarget};
+pub use material::{
+    MATERIAL_WGSL_HEADER, MAX_MATERIAL_SHADER_BYTES, MaterialUniform, check_material_source,
+    validate_material_wgsl, wrap_material_wgsl,
+};
+pub use material_cache::{Material2dCache, Material2dPipeline, MaterialQuadUniform};
 pub use pipeline::{
     CameraView, DEFAULT_SHADER, QuadPipeline, ViewportRect, ViewportUniform, fit_viewport,
     phone_viewport,
 };
 pub use pipeline_trait::RenderPipeline2D;
+pub use plotter::{PlotStyle, plot_radar, plot_sparkline, plot_waveform};
+pub use polygon::{PolygonBatch, PolygonVertex};
+pub use polygon_pipeline::{POLYGON_SHADER, PolygonPipeline};
 pub use quad::{
     QUAD_FLAG_MSDF_TEXT, QUAD_FLAG_SDF, QUAD_FLAG_SPRITE, QUAD_MODE_MSDF, QUAD_MODE_NINE_SLICE,
     QUAD_MODE_SDF, QUAD_MODE_SPRITE, QUAD_SDF_SHAPE_ARC, QUAD_SDF_SHAPE_BOX,
     QUAD_SDF_SHAPE_CAPSULE, QUAD_SDF_SHAPE_RING, QuadInstance,
 };
 pub use renderer::{Renderer2D, batch_from_slice};
+pub use reveal::RevealMaskPass;
+pub use ribbon::{
+    ArrowStyle, RibbonStyle, push_dashed_arc, push_polyline, push_telegraph_arrow, push_trail,
+};
 pub use scissor::ScissorRect;
 pub use shader::DEFAULT_QUAD_SHADER;
 pub use tilemap::emit_tilemap_quads;

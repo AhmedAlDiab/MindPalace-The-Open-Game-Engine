@@ -9,6 +9,7 @@ pub mod aabb;
 pub mod circle;
 pub mod color;
 pub mod easing;
+pub mod geom;
 pub mod id;
 pub mod ray2d;
 pub mod rng;

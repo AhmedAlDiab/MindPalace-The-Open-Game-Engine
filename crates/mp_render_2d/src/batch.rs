@@ -4,6 +4,7 @@
 //! vectors. Once warmed to the required capacity, [`QuadBatch::build`] performs
 //! no heap allocation. Equal sort keys retain submission order.
 
+use crate::blend::BlendMode2D;
 use crate::quad::QuadInstance;
 
 /// One contiguous instanced draw over a sorted [`QuadBatch`].
@@ -13,6 +14,7 @@ pub struct DrawRange {
     pub count: u32,
     pub atlas_id: u32,
     pub mode: u32,
+    pub blend: BlendMode2D,
 }
 
 /// A reusable, deterministically sorted instance list.
@@ -98,9 +100,13 @@ impl QuadBatch {
                 count: 1,
                 atlas_id: first.atlas_id(),
                 mode: first.mode(),
+                blend: first.blend_mode(),
             };
             for (index, quad) in iter {
-                if quad.atlas_id() == current.atlas_id && quad.mode() == current.mode {
+                if quad.atlas_id() == current.atlas_id
+                    && quad.mode() == current.mode
+                    && quad.blend_mode() == current.blend
+                {
                     current.count += 1;
                 } else {
                     self.ranges.push(current);
@@ -109,6 +115,7 @@ impl QuadBatch {
                         count: 1,
                         atlas_id: quad.atlas_id(),
                         mode: quad.mode(),
+                        blend: quad.blend_mode(),
                     };
                 }
             }
@@ -163,6 +170,7 @@ fn compare(a: &QuadInstance, b: &QuadInstance) -> std::cmp::Ordering {
         .total_cmp(&b.z_layer())
         .then_with(|| a.atlas_id().cmp(&b.atlas_id()))
         .then_with(|| a.mode().cmp(&b.mode()))
+        .then_with(|| a.blend_mode().cmp(&b.blend_mode()))
 }
 
 #[cfg(test)]

@@ -12,6 +12,8 @@ pub mod collision;
 pub mod effects;
 mod hierarchy;
 pub use hierarchy::{MAX_PARENT_DEPTH, Parent, assign_ids, validate_hierarchy};
+pub mod material;
+pub use material::{MAX_MATERIAL_SHADER_BYTES, Material2d};
 pub mod prefabs;
 pub use prefabs::{InstanceTable, PrefabDef, expand_prefab_instances, validate_prefabs};
 pub mod tilemap;
@@ -177,6 +179,12 @@ pub struct Components {
     pub collider: Option<Collider2d>,
     #[serde(rename = "Tilemap", default, skip_serializing_if = "Option::is_none")]
     pub tilemap: Option<Tilemap>,
+    #[serde(
+        rename = "Material2d",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub material_2d: Option<Material2d>,
 }
 
 /// 2D transform in canvas pixels, counter-clockwise rotation in radians.
