@@ -20,6 +20,10 @@ const DEFAULT_CAP: usize = 4;
 pub(crate) fn run(path: &Path, json_output: bool, verbose: bool) -> Result<u8, CliError> {
     let settings = crate::manifest::Manifest::for_input(path)?;
     let scene_path = crate::project::resolve_scene(path)?;
+    let scene_bytes = std::fs::read(&scene_path).map_err(|error| {
+        CliError::asset(format!("could not read {}: {error}", scene_path.display()))
+    })?;
+    let scene_rev = crate::scene_command::scene_rev(&scene_bytes);
     let scene = crate::project::load_scene(&scene_path)?;
     let abs_scene = mp_platform::assets::absolute(&scene_path);
     let root = mp_platform::assets::project_root(&abs_scene);
@@ -60,6 +64,7 @@ pub(crate) fn run(path: &Path, json_output: bool, verbose: bool) -> Result<u8, C
         "command": "map",
         "project": project_name,
         "scene": scene_rel,
+        "scene_rev": scene_rev,
         "canvas": { "width": scene.canvas.width, "height": scene.canvas.height },
         "features": features,
         "has_android": root.join("android").is_dir(),

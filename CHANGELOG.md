@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Priority 5.5.1)
+
+- Shared compile-time command registry (`crates/mp_cli/src/command_catalog.rs`) paired with a `Cli::command()` ↔ `COMMAND_CATALOG` ↔ `agent_pack::PACK` 1:1 parity test and KV-cache-stable `mp capabilities --json` (14,288 B, sorted keys, zero timestamps or machine paths, reporting `schema_digest`, `schema_3d_digest`, `skill_pack`, `features`, `limits`, `exit_codes`, `error_codes`, and `commands`).
+- Deterministic ranked command discovery via `mp help search "<phrase>" [--limit N] [--json]` (`help_command.rs`) with `disable_help_subcommand = true` and full clap help fallback (`mp help`, `mp --help`, `mp help sim`, `mp help scene`, `mp help scene patch`).
+- Content-derived LF-normalized 16-hex FNV-1a scene revision tokens (`rev` in `mp validate --json`, `scene_rev` in `mp map --json`, `prev_rev`/`rev` in `mp scene set|patch|undo --json`), optimistic concurrency guard `--expect-rev <REV>` returning exit `5` (`EXIT_CONFLICT`, `REV_MISMATCH`, structured `diff` when prior undo snapshot matches), and single-step atomic `mp scene undo [PATH] [--dry-run] [--json]` backed by `.mindpalace/undo/` (`.gitignore`d, untouched by `--dry-run`/no-ops, `NO_UNDO_SNAPSHOT` exit `2` when absent).
+- Repo-root `llms.txt` (1,918 B, `< 2,048 B`) and isolated `docs/AGENTS.public.md` (1,462 B, `< 1,500 B`) mapped to mirror-root `AGENTS.md` in `scripts/sync-public.sh` with exact `cmp -s` verification, `sync-wiki.sh` exclusion, and `docs_contract` leak/link checks.
+- Skill Pack bumped to v29 (`e0d4bf4326a7dd2b`), preserving `(28, "7e0f2f099a6639f1")` in `HISTORICAL_PACK_DIGESTS`, documenting M16.1 + Priority 5.5.1 with `"mp capabilities --json first; use nothing not listed"` (`SKILL.md` 998 B, `agents-root.md` 987 B, `references/*` 18,007 B CRLF / 2,473 B headroom under 20,480 B, pack total 19,992 B / cap 22,528 B).
+
+### Verification (Priority 5.5.1)
+
+- Rust 1.96.0 and 1.100.1: `fmt` and workspace `clippy -D warnings` clean; debug workspace tests 1,254 passed / 0 failed / 0 ignored (163 suites); release workspace tests 1,253 passed / 0 failed / 0 ignored (163 suites) on both toolchains (`MP_REQUIRE_JAVA=1`).
+- 12/12 release zero-allocation suites pass (19/19 tests, 0 observed Rust heap allocations on both toolchains); locked simulation hashes (`ed1947465865795a`, `f55156021c8928ca`, `04f1d8d81584f121`) unchanged.
+- `mp schema digest` is 2,025 B (23 B headroom under 2,048 B); `mp schema digest --3d` is 281 B; `mp capabilities --json` is 14,288 B (`< 32 KB`, byte-identical across repeat runs); `llms.txt` is 1,918 B (`< 2,048 B`); `token_benchmark`, `kv_cache_stability`, `context_budget`, `m115_pack_contract`, `docs_contract`, `json_contract`, `capabilities_and_help`, and `scene_rev_undo` all PASS.
+- Host Android `aarch64-linux-android` Clippy sanity check passed across all 7 crates (`mp_android`, `mp_player_host`, `mp_mobile_kit`, `mp_physics_2d`, `mp_render_3d`, `m2_arcade`, `m4_hybrid_3d`); Android APK rebuilds and emulator smoke checks skipped as unchanged (0 edits to Android, runtime, render, physics, mobile kit, or example crates).
+
 ### Added (M16.1)
 
 - Zero-overhead `RenderStage` seam (`mp_render`, `mp_render_2d`, `mp_runtime`, `mp_player_host`, `mp_runner`) allowing 3D/custom render stages to run inside `PlayerHost` and `mp snap` without adding `mp_render_3d` to 2D games (`0` references in `m2_arcade`).

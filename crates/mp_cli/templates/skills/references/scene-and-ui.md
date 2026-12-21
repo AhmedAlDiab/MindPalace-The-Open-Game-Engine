@@ -87,4 +87,6 @@ validated by `mp validate`, hot-reloaded by `mp preview`).
 Diagnostics reflect `ui_set_*` (`name`/`disabled`/`open`).
 M12.9/M13: `mp snap --matrix|--query E|--ascii|--dom|--crop W|x,y,w,h|--diff A B`;
 `mp fuzz --ticks N --repro-out f`; `mp verify --spec F` / `mp batch F`;
-`mp verify-levels [PATH] [--filter S] [--jobs N] --json`. Repair hints untruncated.
+`mp verify-levels [PATH] [--filter S] [--jobs N] --json`.
+M16.1/5.5.1: `mp bake mesh <glb|gltf> --out p`; `.scene3d.json` + `mp schema digest --3d`;
+`mp capabilities --json`; `mp help search "<q>" --json`; `--expect-rev R` (exit 5); `mp scene undo`.

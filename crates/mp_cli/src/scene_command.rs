@@ -12,9 +12,11 @@ use serde_json::{Value, json};
 use crate::CliError;
 
 mod target;
+mod undo;
 mod write;
 
 use target::{resolve_target, tokens_to_pointer};
+pub(crate) use undo::{run_undo, scene_rev};
 use write::write_atomically;
 
 struct LoadedScene {
@@ -23,16 +25,19 @@ struct LoadedScene {
     document: Value,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_set(
     path: &Path,
     target: &str,
     raw_value: &str,
+    expect_rev: Option<&str>,
     dry_run: bool,
     allow_invalid: bool,
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
     let loaded = load(path)?;
+    let actual_rev = check_expect_rev(&loaded, expect_rev, json_output, verbose)?;
     let value: Value = serde_json::from_str(raw_value)
         .map_err(|error| CliError::validation(format!("invalid JSON value: {error}")))?;
     let tokens = resolve_target(&loaded.document, target).map_err(CliError::validation)?;
@@ -43,6 +48,7 @@ pub(crate) fn run_set(
     finish(
         path,
         &loaded,
+        actual_rev,
         candidate,
         json!({"command": "scene set", "target": target, "pointer": pointer}),
         dry_run,
@@ -52,15 +58,18 @@ pub(crate) fn run_set(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_patch(
     path: &Path,
     raw_patch: &str,
+    expect_rev: Option<&str>,
     dry_run: bool,
     allow_invalid: bool,
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
     let loaded = load(path)?;
+    let actual_rev = check_expect_rev(&loaded, expect_rev, json_output, verbose)?;
     let patch: Value = serde_json::from_str(raw_patch)
         .map_err(|error| CliError::validation(format!("invalid JSON patch: {error}")))?;
     let operations = patch
@@ -72,6 +81,7 @@ pub(crate) fn run_patch(
     finish(
         path,
         &loaded,
+        actual_rev,
         candidate,
         json!({"command": "scene patch", "operations": operations}),
         dry_run,
@@ -79,6 +89,47 @@ pub(crate) fn run_patch(
         json_output,
         verbose,
     )
+}
+
+fn check_expect_rev(
+    loaded: &LoadedScene,
+    expect_rev: Option<&str>,
+    json_output: bool,
+    verbose: bool,
+) -> Result<String, CliError> {
+    let actual_rev = scene_rev(&loaded.bytes);
+    let Some(expected) = expect_rev.map(str::trim) else {
+        return Ok(actual_rev);
+    };
+    if expected.eq_ignore_ascii_case(&actual_rev) {
+        return Ok(actual_rev);
+    }
+    let diff = undo::load_undo_snapshot(&loaded.path)
+        .filter(|rec| rec.prev_rev.eq_ignore_ascii_case(expected))
+        .and_then(|rec| serde_json::from_str::<Value>(&rec.content).ok())
+        .map(|prev_doc| {
+            mp_runtime::state_diff::diff_values(&prev_doc, &loaded.document, 4)
+                .to_json("expected", "actual")
+        })
+        .unwrap_or(Value::Null);
+    let msg = format!("scene revision mismatch: expected {expected}, found {actual_rev}");
+    if json_output {
+        crate::print_json_with(
+            &json!({
+                "ok": false,
+                "exit_code": crate::EXIT_CONFLICT,
+                "error_code": "REV_MISMATCH",
+                "error": msg,
+                "file": loaded.path.display().to_string(),
+                "expected_rev": expected,
+                "actual_rev": actual_rev,
+                "diff": diff,
+                "hint": "re-read the scene with `mp map --json` or `mp validate --json` to get the current rev",
+            }),
+            verbose,
+        );
+    }
+    Err(CliError::conflict(msg).reported_if(json_output))
 }
 
 fn load(path: &Path) -> Result<LoadedScene, CliError> {
@@ -102,6 +153,7 @@ fn load(path: &Path) -> Result<LoadedScene, CliError> {
 fn finish(
     _input: &Path,
     loaded: &LoadedScene,
+    prev_rev: String,
     candidate: Value,
     mut meta: Value,
     dry_run: bool,
@@ -143,11 +195,16 @@ fn finish(
     } else {
         "updated"
     };
+    let mut next_rev = prev_rev.clone();
     if changed && !dry_run {
+        undo::save_undo_snapshot(scene_path, &loaded.bytes, candidate_text.as_bytes())?;
         write_atomically(scene_path, &loaded.bytes, candidate_text.as_bytes())?;
+        next_rev = scene_rev(candidate_text.as_bytes());
     }
     meta["ok"] = json!(true);
     meta["file"] = json!(scene_path.display().to_string());
+    meta["prev_rev"] = json!(prev_rev);
+    meta["rev"] = json!(next_rev);
     meta["dry_run"] = json!(dry_run);
     meta["changed"] = json!(changed && !dry_run);
     meta["would_change"] = json!(changed);

@@ -117,6 +117,9 @@ android/local.properties
 android/keystore.properties
 *.jks
 *.keystore
+
+# Local CLI undo snapshots
+.mindpalace/
 ";
 
 /// Read and validate a scene file.

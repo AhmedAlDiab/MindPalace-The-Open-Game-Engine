@@ -47,7 +47,12 @@ fn docs_pages() -> Vec<String> {
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
         .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("md"))
-        .filter(|path| path.file_name().and_then(|name| name.to_str()) != Some("README.public.md"))
+        .filter(|path| {
+            !matches!(
+                path.file_name().and_then(|name| name.to_str()),
+                Some("README.public.md" | "AGENTS.public.md")
+            )
+        })
         .filter_map(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
@@ -462,4 +467,76 @@ fn public_mirror_publishes_the_ci_workflow_and_security_policy() {
         security.contains("Reporting a vulnerability"),
         "SECURITY.md must explain how to report"
     );
+}
+
+#[test]
+fn llms_txt_and_public_agents_bootstrap_are_valid_and_leak_free() {
+    let root = repo_root();
+    let llms_path = root.join("llms.txt");
+    let llms = read(&llms_path);
+    assert!(llms.len() < 2_048, "llms.txt is {} B >= 2048 B", llms.len());
+    for needle in [
+        "cargo install --path crates/mp_cli --locked --force",
+        "mp doctor --record-engine-path",
+        "mp capabilities --json",
+        "mp validate",
+        "mp snap",
+        "--matrix --json",
+        "5,000,000 B",
+        "16 KB",
+        "Never edit engine sources",
+    ] {
+        assert!(llms.contains(needle), "llms.txt missing `{needle}`");
+    }
+
+    let pub_agents = if root.join("docs/AGENTS.public.md").is_file() {
+        root.join("docs/AGENTS.public.md")
+    } else {
+        root.join("AGENTS.md")
+    };
+    let agents = read(&pub_agents);
+    assert!(
+        agents.len() < 1_500,
+        "public AGENTS.md is {} B >= 1500 B",
+        agents.len()
+    );
+    for needle in [
+        "llms.txt",
+        "mp capabilities --json",
+        "use nothing not listed",
+        "Never edit engine sources",
+    ] {
+        assert!(
+            agents.contains(needle),
+            "public AGENTS.md missing `{needle}`"
+        );
+    }
+
+    // Fragments joined at runtime so the mirror leak scan never trips on this guard.
+    const FORBIDDEN: &[(&str, &str)] = &[
+        ("Dev-only ", "workspace rules"),
+        ("Code_", "Indexer.md"),
+        ("Code_", "Review.md"),
+        ("scripts/", "dk.sh"),
+        ("RK8W", "704S8DR"),
+        ("/ho", "me/"),
+    ];
+    for (label, text) in [("llms.txt", &llms), ("public AGENTS.md", &agents)] {
+        for (head, tail) in FORBIDDEN {
+            let forbidden = format!("{head}{tail}");
+            assert!(!text.contains(&forbidden), "{label} leaked `{forbidden}`");
+        }
+        for target in link_targets(text) {
+            if !is_relative(&target) {
+                continue;
+            }
+            let resolved = if target == "AGENTS.md" && root.join("docs/AGENTS.public.md").is_file()
+            {
+                root.join("docs/AGENTS.public.md")
+            } else {
+                root.join(target.split('#').next().unwrap_or(&target))
+            };
+            assert!(resolved.exists(), "{label}: broken link `{target}`");
+        }
+    }
 }
