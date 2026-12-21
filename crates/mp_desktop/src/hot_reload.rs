@@ -439,4 +439,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
         panic!("scene hot reload did not update the quad colour within 5s");
     }
+
+    #[test]
+    fn watcher_emits_shader_event_for_material_wgsl() {
+        let dir = temp_dir("material_shader");
+        let shaders = dir.join("shaders");
+        std::fs::create_dir_all(&shaders).unwrap();
+        let scene = dir.join("main.scene.json");
+        std::fs::write(&scene, scene_json("0.5, 0.5, 0.5, 1.0")).unwrap();
+        let wgsl = shaders.join("tint.wgsl");
+        let body =
+            "fn fs_material(in: MaterialInput, u: MaterialUniform) -> vec4<f32> { return u.p0; }";
+        std::fs::write(&wgsl, body).unwrap();
+
+        let mut hot_reload =
+            HotReload::new(&scene, None, &[], std::slice::from_ref(&shaders), || {}).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        std::fs::write(&wgsl, format!("{body}\n")).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            for event in hot_reload.poll(Instant::now()) {
+                if let ReloadEvent::Shader { path, source } = event
+                    && path.file_name().and_then(|n| n.to_str()) == Some("tint.wgsl")
+                    && source.contains("fn fs_material")
+                {
+                    let _ = std::fs::remove_dir_all(dir);
+                    return;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
+        panic!("material WGSL hot reload did not emit ReloadEvent::Shader within 5s");
+    }
 }

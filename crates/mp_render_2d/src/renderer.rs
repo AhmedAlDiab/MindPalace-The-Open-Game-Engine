@@ -308,6 +308,7 @@ impl Renderer2D {
         pass.set_pipeline(self.pipeline.pipeline());
         pass.set_vertex_buffer(0, self.instance_buffer.slice(offset..offset + byte_len));
 
+        let mut current_blend = None;
         for range in ranges {
             let Some(slot) = self.slots.get(&range.atlas_id) else {
                 log::warn!(
@@ -316,6 +317,10 @@ impl Renderer2D {
                 );
                 continue;
             };
+            if current_blend != Some(range.blend) {
+                pass.set_pipeline(self.pipeline.pipeline_for(range.blend));
+                current_blend = Some(range.blend);
+            }
             pass.set_bind_group(0, &slot.bind_group, &[]);
             pass.draw(0..6, range.start..range.start + range.count);
         }

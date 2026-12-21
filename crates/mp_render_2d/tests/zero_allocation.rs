@@ -117,3 +117,64 @@ fn quad_batch_build_does_not_allocate_after_warmup() {
     let after = ALLOCATIONS.load(Ordering::Relaxed);
     assert_eq!(before, after, "QuadBatch::build allocated on the heap");
 }
+
+#[test]
+fn polygon_ribbon_and_plotter_do_not_allocate_after_warmup() {
+    use mp_render_2d::{
+        ArrowStyle, PlotStyle, PolygonBatch, RibbonStyle, plot_radar, plot_sparkline,
+        plot_waveform, push_dashed_arc, push_polyline, push_telegraph_arrow, push_trail,
+    };
+
+    let mut batch = PolygonBatch::with_capacity(2048, 4096);
+    let poly = [
+        [0.0, 0.0],
+        [40.0, 0.0],
+        [40.0, 20.0],
+        [20.0, 20.0],
+        [20.0, 40.0],
+        [0.0, 40.0],
+    ];
+    let pts = [[0.0, 0.0], [20.0, 10.0], [40.0, 0.0], [60.0, 10.0]];
+    let samples = [0.2, 0.8, 0.4, 0.9, 0.1, 0.6];
+    let style = PlotStyle::default();
+    let rib = RibbonStyle {
+        width: 3.0,
+        color: [1.0; 4],
+    };
+    let arrow = ArrowStyle {
+        width: 3.0,
+        head_length: 10.0,
+        head_width: 12.0,
+        color: [1.0; 4],
+    };
+
+    // Warm once.
+    batch.push_polygon(&poly, [1.0; 4]);
+    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    for _ in 0..100 {
+        batch.clear();
+        batch.push_polygon(&poly, [1.0; 4]);
+        push_polyline(&mut batch, &pts, rib);
+        push_trail(&mut batch, &pts, 6.0, 1.0, [1.0; 4], [0.0; 4]);
+        push_telegraph_arrow(&mut batch, [0.0, 0.0], [50.0, 25.0], arrow);
+        push_dashed_arc(
+            &mut batch,
+            [0.0, 0.0],
+            30.0,
+            0.0,
+            core::f32::consts::PI,
+            6,
+            3.0,
+            [1.0; 4],
+        );
+        plot_sparkline(&mut batch, [0.0, 0.0, 80.0, 30.0], &samples, style);
+        plot_waveform(&mut batch, [0.0, 0.0, 80.0, 30.0], &samples, style);
+        plot_radar(&mut batch, [40.0, 40.0], 25.0, &samples, style);
+        std::hint::black_box(batch.indices().len());
+    }
+    let after = ALLOCATIONS.load(Ordering::Relaxed);
+    assert_eq!(
+        before, after,
+        "polygon/ribbon/plotter allocated on the heap"
+    );
+}

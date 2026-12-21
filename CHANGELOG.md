@@ -6,6 +6,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (M14.1)
+
+- Deterministic 2D computational geometry under `mp_core::geom` (`segment_intersection`, `point_in_polygon`, `signed_area`, `polygon_centroid`, `density_weighted_centroid`, `clip_polygon_sutherland_hodgman`, `slice_polygon_halfplane`, `polygons_overlap`, `rect_polygon_overlaps`, `triangulate_ear_clip`, `ArcLengthTable`, `catmull_rom_eval`, `cubic_bezier_eval`).
+- Swept circle CCD (`sweep_circle_circle`, `sweep_circle_aabb`, `sweep_circle_segment`) and `predict_bounce_path` with deterministic `StableId` tie-breaking in `CollisionWorld::sweep_circle`.
+- Zero-allocation `separation_force` and `lane_flow_steering` in `mp_runtime::collision::steering`, with `crates/mp_runtime/tests/zero_allocation_collision.rs` expanded to cover M14.1 geometry, CCD, bounce prediction, and steering.
+
+### Added (M14.2)
+
+- Zero-allocation indexed 2D polygon mesh batch (`PolygonVertex`, `PolygonBatch`, `PolygonPipeline`), ribbons/trails/telegraph arrows/dashed arcs (`push_polyline`, `push_trail`, `push_telegraph_arrow`, `push_dashed_arc`), and vector plotters (`plot_sparkline`, `plot_waveform`, `plot_radar`) in `mp_render_2d`.
+- GLES3-safe per-batch `BlendMode2D::{Alpha, Additive, Multiply}` in `QuadInstance`, `QuadBatch`, `QuadPipeline`, and `PolygonPipeline` (with multi-draw buffer sub-allocation offsets so multiple draws in one encoder never clobber), `Depth24PlusStencil8` `StencilMaskTarget` / `MaskMode`, and `Rgba8Unorm` `RevealMaskPass` (clear and persistent fog-of-war modes).
+- Added headless GPU pixel proofs `polygon_plotter_pixels.rs` and `blend_mask_reveal_pixels.rs` and expanded `mp_render_2d/tests/zero_allocation.rs`.
+
+### Added (M14.3)
+
+- Compact `Material2d { shader, params: [f32; 16] }` scene component (`mp_schema`, 64-byte uniform block), semantic validation, `mp_tools` containment/size/entry-point checks (`<= 256 KiB`, `fn fs_material`), and lazy GPU WGSL compile validation in `mp validate` (`INVALID_SHADER`, `INVALID_SHADER_PATH`, `SHADER_TOO_LARGE`).
+- GLES3-safe `Material2dPipeline` and `Material2dCache` (`mp_render_2d`, preserving the last valid pipeline on invalid reload), `mp_runtime` `Material2d` storage/accessors (`material_shader_refs`, `entity_material`, `set_material_params`), `mp_desktop` shader hot-reload integration, and `material_pixels.rs` / `material_validate.rs` tests.
+- Skill Pack bumped to v27 (`25175eb7158038ac`), preserving `(26, "f5df1ed2563de915")` in historical pack recognition.
+
+### Verification (M14)
+
+- Rust 1.96.0 and 1.100.1 (after `54ba60e`): `fmt` and workspace `clippy -D warnings` clean; debug workspace tests 1,191 passed / 0 failed / 0 ignored (144 suites); release workspace tests 1,190 passed / 0 failed / 0 ignored (144 suites) on both toolchains.
+- 11/11 release zero-allocation suites pass (18/18 tests, 0 observed Rust heap allocations, including expanded `mp_runtime/zero_allocation_collision` and `mp_render_2d/zero_allocation`); headless GPU pixel proofs (`polygon_plotter_pixels`, `blend_mask_reveal_pixels`, `material_pixels`) pass in debug and release; the three locked simulation hashes (`ed1947465865795a`, `f55156021c8928ca`, `04f1d8d81584f121`) are unchanged.
+- `mp schema digest` is 2,025 B (23 B headroom under 2,048 B; SHA-256 `ba06a37b1a18bb9ee24c7f713184d0505e9a77a76027fbd0b139ab7a214700e5`).
+- Skill Pack v27 `25175eb7158038ac`: references 17,634 B CRLF (2,846 B headroom under 20,480 B), pack files 19,565 B CRLF (2,963 B headroom under 22,528 B).
+- Android: `aarch64-linux-android` clippy clean (`mp_android`, `mp_player_host`, `mp_mobile_kit`, `m2_arcade`, `m4_hybrid_3d`).
+  - `m2_arcade` arm64 release APK: 4,674,298 B (< 5,000,000 B), 4/4 LOAD aligned `0x4000`, `zipalign -c -P 16 4`, `:app:verifyReleaseApk`, `:app:verifyApk`, `apksigner verify`, and base feature gating (`-Expect none`) PASS.
+  - `m4_hybrid_3d` arm64 release APK: 4,047,330 B (< 5,000,000 B), 4/4 LOAD aligned `0x4000`, `zipalign -c -P 16 4`, `:app:verifyReleaseApk`, `:app:verifyApk`, `apksigner verify`, and base feature gating (`-Expect none`) PASS.
+- Runtime smoke check (`mp_api35_x86_64` fallback, no phone attached):
+  - `com.mindpalace.m2` (`app-x86_64-release.apk` 5,378,199 B): PID `1920` alive before/after tap+swipe, `mWakefulness=Awake`, 12,632 B PNG, 0 `FATAL EXCEPTION`/`ANR`/`SIGSEGV`/`wgpu` errors.
+  - `com.mindpalace.m4` (`app-x86_64-release.apk` 4,589,695 B): PID `3169` alive before/after tap+swipe, `mWakefulness=Awake`, 8,481 B PNG, 0 `FATAL EXCEPTION`/`ANR`/`SIGSEGV`/`wgpu` errors.
+
 ### Added (M13.1)
 
 - Pure deterministic, zero-allocation grid and topology helpers under `mp_runtime::grid` (re-exported in `mp_runtime::prelude`):

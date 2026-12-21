@@ -122,3 +122,72 @@ fn collision_queries_do_not_allocate() {
     let after = end();
     assert_eq!(before, after, "collision hot loop allocated on the heap");
 }
+
+#[test]
+fn m14_geometry_ccd_and_steering_do_not_allocate() {
+    use mp_core::geom::{ArcLengthTable, slice_polygon_halfplane, triangulate_ear_clip};
+    use mp_runtime::collision::{
+        BouncePoint, SeparationConfig, WaypointFlowConfig, lane_flow_steering,
+    };
+
+    let world = scene_world();
+    let mut collisions = CollisionWorld::new();
+    collisions.rebuild(&world);
+
+    let poly = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+    let mut sliced = [[0.0; 2]; 8];
+    let mut work = [0usize; 4];
+    let mut tris = [[0usize; 3]; 2];
+    let bez = ArcLengthTable::<17>::build_cubic_bezier(
+        [0.0, 0.0],
+        [5.0, 10.0],
+        [15.0, 10.0],
+        [20.0, 0.0],
+    );
+    let mut bounces = [BouncePoint {
+        position: [0.0, 0.0],
+        normal: [0.0, 0.0],
+        entity: None,
+        remaining_distance: 0.0,
+    }; 4];
+    let waypoints = [[0.0, 0.0], [100.0, 0.0], [100.0, 100.0]];
+    let sep_cfg = SeparationConfig::default();
+    let flow_cfg = WaypointFlowConfig::default();
+    let moving = Circle2d::new([-100.0, 0.0], 8.0);
+
+    let before = begin();
+    for _ in 0..200 {
+        std::hint::black_box(slice_polygon_halfplane(
+            &poly,
+            [5.0, 0.0],
+            [1.0, 0.0],
+            &mut sliced,
+        ));
+        std::hint::black_box(triangulate_ear_clip(&poly, &mut work, &mut tris));
+        std::hint::black_box(bez.sample_distance(5.0));
+        std::hint::black_box(collisions.sweep_circle(moving, [1.0, 0.0], 500.0, u32::MAX, None));
+        std::hint::black_box(collisions.predict_bounce_path(
+            moving,
+            [1.0, 0.5],
+            500.0,
+            2,
+            u32::MAX,
+            None,
+            &mut bounces,
+        ));
+        std::hint::black_box(collisions.separation_force(
+            StableId::new(1),
+            [0.0, 0.0],
+            u32::MAX,
+            sep_cfg,
+        ));
+        std::hint::black_box(lane_flow_steering(
+            [20.0, 10.0],
+            [10.0, 0.0],
+            &waypoints,
+            flow_cfg,
+        ));
+    }
+    let after = end();
+    assert_eq!(before, after, "M14.1 hot path allocated on the heap");
+}

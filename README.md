@@ -82,7 +82,7 @@ cargo run -p mp_cli --release -- build android --release --apk --allow-debug-sig
 
 ## Documentation
 
-Skill pack v26 has identity `f5df1ed2563de915`. It documents M13 deterministic grids/graphs/polyominoes, batched ASCII `Tilemap`, `mp verify-levels`, opt-in `mp_mobile_kit`, M12.9 zero-vision matrix/query/perception/diff, fuzzing, compound pipelines, and UI mutations,
+Skill pack v27 has identity `25175eb7158038ac`. It documents M14 2D geometry/CCD/steering, polygon/ribbon/plotter/blend/stencil/reveal rendering, custom `Material2d` WGSL shaders, M13 deterministic grids/graphs/polyominoes, batched ASCII `Tilemap`, `mp verify-levels`, opt-in `mp_mobile_kit`, M12.9 zero-vision matrix/query/perception/diff, fuzzing, compound pipelines, and UI mutations,
 rich widgets, world pins, stroke sweep, `load_data_bytes`, clipboard/IME,
 tabular prefabs, `mp new --genre`, and screenshot capture. Use
 `mp doctor --api-diff --json` to inspect a project's pack compatibility.

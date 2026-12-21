@@ -271,6 +271,8 @@ struct PreviewGraphics {
     renderer2d: Renderer2D,
     /// Owning texture handles; slot ids match `GameApp` metadata.
     textures: BTreeMap<u32, Texture2D>,
+    /// Compiled custom `Material2d` pipelines keyed by normalized shader path.
+    materials: mp_render_2d::Material2dCache,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -311,9 +313,19 @@ impl PreviewGraphics {
             .map_err(|error| format!("2D pipeline creation failed: {error}"))?;
         apply_initial_shader(&mut renderer2d, gpu, shader)?;
         let textures = upload_preview_textures(app, &mut renderer2d, gpu, false)?;
+        let mut materials = mp_render_2d::Material2dCache::new(format);
+        for key in app.material_shader_refs() {
+            if let Ok(bytes) = app.load_data_bytes(&key)
+                && let Ok(src) = std::str::from_utf8(&bytes)
+                && let Err(err) = materials.load_or_reload(&gpu.device, &key, src)
+            {
+                eprintln!("[material] failed to compile `{key}`: {err}");
+            }
+        }
         Ok(Self {
             renderer2d,
             textures,
+            materials,
         })
     }
 }
@@ -1254,7 +1266,25 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
             Err(error) => eprintln!("[hot-reload] {}: {error}", path.display()),
         },
         ReloadEvent::Shader { path, source } => {
+            let is_material = source.contains("fn fs_material");
+            let key = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_owned();
             let accepted = match (state.renderer.gpu(), state.graphics.as_mut()) {
+                (Some(gpu), Some(graphics)) if is_material => {
+                    let matched_key = state
+                        .app
+                        .material_shader_refs()
+                        .into_iter()
+                        .find(|r| r == &key || r.ends_with(&format!("/{key}")))
+                        .unwrap_or(key);
+                    graphics
+                        .materials
+                        .load_or_reload(&gpu.device, &matched_key, &source)
+                        .is_ok()
+                }
                 (Some(gpu), Some(graphics)) => graphics.renderer2d.set_shader(&gpu.device, &source),
                 _ => false,
             };

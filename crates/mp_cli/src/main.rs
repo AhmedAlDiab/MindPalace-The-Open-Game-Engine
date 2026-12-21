@@ -1270,6 +1270,60 @@ fn cmd_new(
     Ok(0)
 }
 
+fn validate_material_shaders_gpu(
+    scene: &mp_schema::Scene,
+    scene_path: &Path,
+    file: &str,
+    report: &mut mp_schema::ValidationReport,
+) {
+    let mut shaders: Vec<(String, String)> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (i, entity) in scene.root_entities.iter().enumerate() {
+        if let Some(mat) = &entity.components.material_2d
+            && seen.insert(mat.shader.clone())
+        {
+            shaders.push((
+                format!("$.root_entities[{i}].components.Material2d.shader"),
+                mat.shader.clone(),
+            ));
+        }
+    }
+    if shaders.is_empty() {
+        return;
+    }
+    let renderer = match mp_render_2d::HeadlessRenderer::new(4, 4) {
+        Ok(r) => r,
+        Err(err) => {
+            report.warnings.push(mp_schema::ValidationError {
+                file: file.to_owned(),
+                path: "$".into(),
+                code: "SHADER_GPU_CHECK_SKIPPED".into(),
+                message: format!("skipped WGSL GPU validation: {err}"),
+                hint: String::new(),
+            });
+            return;
+        }
+    };
+    let root = mp_platform::assets::project_root(scene_path);
+    let base = mp_platform::assets::absolute(scene_path.parent().unwrap_or_else(|| Path::new(".")));
+    for (path, shader_ref) in shaders {
+        let Ok(resolved) = mp_platform::assets::resolve_within(&root, &base, &shader_ref) else {
+            continue;
+        };
+        let Ok(src) = std::fs::read_to_string(root.join(resolved)) else {
+            continue;
+        };
+        if let Err(err) = mp_render_2d::validate_material_wgsl(&renderer.gpu().device, &src) {
+            report.error(
+                file,
+                path,
+                "INVALID_SHADER",
+                format!("WGSL compile failed for `{shader_ref}`: {err}"),
+            );
+        }
+    }
+}
+
 fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, CliError> {
     let scene_path = project::resolve_scene(path)?;
     let text = std::fs::read_to_string(&scene_path).map_err(|error| {
@@ -1281,6 +1335,9 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
         Ok(scene) => {
             // Schema is valid; now verify every referenced atlas/font asset.
             let mut asset_report = mp_tools::validate_scene_assets(&scene, &scene_path);
+            if asset_report.errors.is_empty() {
+                validate_material_shaders_gpu(&scene, &scene_path, &file, &mut asset_report);
+            }
             if !asset_report.errors.is_empty() {
                 if json_output {
                     validate_hints::enrich(&mut asset_report);

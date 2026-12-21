@@ -83,7 +83,7 @@ impl QuadInstance {
     }
 
     /// Set or clear the clip rectangle `[x, y, width, height]` in canvas pixels.
-    /// Uses `flags[3]` bit 1; preserves the screen-space bit.
+    /// Uses `flags[3]` bit 1; preserves the screen-space bit and blend bits.
     pub fn set_clip_rect(&mut self, rect: Option<[f32; 4]>) {
         match rect {
             Some(rect) => {
@@ -95,6 +95,16 @@ impl QuadInstance {
                 self.flags[3] &= !2;
             }
         }
+    }
+
+    /// Set the per-batch blend mode stored in `flags[3]` bits `2..4`.
+    pub fn set_blend_mode(&mut self, blend: crate::blend::BlendMode2D) {
+        self.flags[3] = (self.flags[3] & !(0x3 << 2)) | ((blend as u32 & 0x3) << 2);
+    }
+
+    /// Read the per-batch blend mode stored in `flags[3]` bits `2..4`.
+    pub fn blend_mode(&self) -> crate::blend::BlendMode2D {
+        crate::blend::BlendMode2D::from_bits(self.flags[3] >> 2)
     }
     /// Build a centred SDF shape. `half_extent` is in canvas pixels; colours
     /// are straight-alpha linear RGBA.

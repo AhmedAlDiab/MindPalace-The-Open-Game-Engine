@@ -2,12 +2,13 @@ scene v1
 Camera2D{x:f?,y:f?,zoom:f?}
 Canvas{background:[f]?,height:i,width:i}
 Collider2d{is_trigger:b?,layer:i?,mask:i?,offset:[f]?,shape:ColliderShape2d}
-Components{Camera2D:Camera2D|null?,Collider2d:Collider2d|null?,NineSlice:NineSlice|null?,Parent:Parent|null?,ScreenSpace:ScreenSpace|null?,ShapeSdf:ShapeSdf|null?,SpriteRenderer:SpriteRenderer|null?,TextMsdf:TextMsdf|null?,Tilemap:Tilemap|null?,Transform:Transform|null?}
+Components{Camera2D:Camera2D|null?,Collider2d:Collider2d|null?,Material2d:Material2d|null?,NineSlice:NineSlice|null?,Parent:Parent|null?,ScreenSpace:ScreenSpace|null?,ShapeSdf:ShapeSdf|null?,SpriteRenderer:SpriteRenderer|null?,TextMsdf:TextMsdf|null?,Tilemap:Tilemap|null?,Transform:Transform|null?}
 EasingName=linear|ease_in_quad|ease_out_quad|ease_in_out_quad|ease_out_cubic|ease_out_back
 EmitterDef{burst:i?,end_color:[f]?,end_size:f?,entity:i,gravity:[f]?,lifetime:f?,rate:f?,speed:[f]?,start_color:[f]?,start_size:f?}
 EntityDef{components:??,id:??,name:??}
 FlipbookDef{atlas:s,entity:i,fps:f?,frames:[s],looping:b?,z_layer:f?}
 InstanceTable{fields:[s]?,prefab:s,rows:[[?]]}
+Material2d{params:[f]?,shader:s}
 NineSlice{atlas:s,border:[f],color:[f]?,frame:s,z_layer:f?}
 Parent{entity:i}
 PrefabDef{components:Components}

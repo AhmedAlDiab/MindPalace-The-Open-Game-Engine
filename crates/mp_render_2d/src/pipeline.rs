@@ -5,6 +5,7 @@
 //! is [`crate::QuadInstance::LAYOUT`], a 176-byte instanced vertex buffer. No
 //! storage buffers are used.
 
+use crate::blend::BlendMode2D;
 use crate::quad::QuadInstance;
 use crate::shader::DEFAULT_QUAD_SHADER;
 
@@ -39,9 +40,9 @@ impl ViewportUniform {
     }
 }
 
-/// A compiled quad pipeline plus the shared viewport uniform.
+/// A compiled quad pipeline set (`Alpha`, `Additive`, `Multiply`) plus shared viewport uniform.
 pub struct QuadPipeline {
-    pipeline: wgpu::RenderPipeline,
+    pipelines: [wgpu::RenderPipeline; 3],
     pub viewport_buffer: wgpu::Buffer,
     pub bind_group_layout: wgpu::BindGroupLayout,
     pub sampler: wgpu::Sampler,
@@ -113,41 +114,47 @@ impl QuadPipeline {
         });
 
         let buffers = [Some(QuadInstance::LAYOUT)];
-        let targets = [Some(wgpu::ColorTargetState {
-            format,
-            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-            write_mask: wgpu::ColorWrites::ALL,
-        })];
-
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("mp-quad-pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &buffers,
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                unclipped_depth: false,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                conservative: false,
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let make_pipeline = |blend: BlendMode2D| {
+            let targets = [Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(blend.wgpu_blend_state()),
+                write_mask: wgpu::ColorWrites::ALL,
+            })];
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("mp-quad-pipeline"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &buffers,
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    unclipped_depth: false,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &targets,
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipelines = [
+            make_pipeline(BlendMode2D::Alpha),
+            make_pipeline(BlendMode2D::Additive),
+            make_pipeline(BlendMode2D::Multiply),
+        ];
 
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(format!("{error:?}"));
@@ -172,7 +179,7 @@ impl QuadPipeline {
         });
 
         Ok(Self {
-            pipeline,
+            pipelines,
             viewport_buffer,
             bind_group_layout,
             sampler,
@@ -205,7 +212,11 @@ impl QuadPipeline {
     }
 
     pub fn pipeline(&self) -> &wgpu::RenderPipeline {
-        &self.pipeline
+        &self.pipelines[0]
+    }
+
+    pub fn pipeline_for(&self, blend: BlendMode2D) -> &wgpu::RenderPipeline {
+        &self.pipelines[blend.index()]
     }
 }
 

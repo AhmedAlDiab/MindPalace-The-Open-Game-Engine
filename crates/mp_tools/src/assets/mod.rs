@@ -97,6 +97,18 @@ pub fn validate_scene_assets(scene: &Scene, scene_path: &Path) -> ValidationRepo
                 &mut report,
             );
         }
+
+        if let Some(mat) = &entity.components.material_2d
+            && !mat.shader.trim().is_empty()
+        {
+            check_material_shader(
+                &file,
+                &format!("{base_path}.Material2d.shader"),
+                scope,
+                &mat.shader,
+                &mut report,
+            );
+        }
     }
 
     for (i, clip) in scene.flipbooks.iter().enumerate() {
@@ -165,5 +177,57 @@ fn collect_ui_images<'a>(
     };
     for (i, child) in children.iter().enumerate() {
         collect_ui_images(&format!("{path}.children[{i}]"), child, out);
+    }
+}
+
+fn check_material_shader(
+    file: &str,
+    path: &str,
+    scope: Scope<'_>,
+    shader_ref: &str,
+    report: &mut ValidationReport,
+) {
+    let resolved = match mp_platform::assets::resolve_within(scope.root, scope.base, shader_ref) {
+        Ok(p) => p,
+        Err(err) => {
+            report.error(
+                file,
+                path,
+                "ASSET_OUTSIDE_PROJECT",
+                format!("shader `{shader_ref}` rejected: {err}"),
+            );
+            return;
+        }
+    };
+    let physical = scope.root.join(&resolved);
+    let src = match std::fs::read_to_string(&physical) {
+        Ok(s) => s,
+        Err(err) => {
+            report.error(
+                file,
+                path,
+                "MISSING_ASSET",
+                format!("could not read shader `{shader_ref}`: {err}"),
+            );
+            return;
+        }
+    };
+    if src.len() > mp_schema::MAX_MATERIAL_SHADER_BYTES {
+        report.error(
+            file,
+            path,
+            "SHADER_TOO_LARGE",
+            format!(
+                "shader `{shader_ref}` exceeds {} bytes",
+                mp_schema::MAX_MATERIAL_SHADER_BYTES
+            ),
+        );
+    } else if src.trim().is_empty() || !src.contains("fn fs_material") {
+        report.error(
+            file,
+            path,
+            "INVALID_SHADER",
+            format!("shader `{shader_ref}` must define `fn fs_material`"),
+        );
     }
 }

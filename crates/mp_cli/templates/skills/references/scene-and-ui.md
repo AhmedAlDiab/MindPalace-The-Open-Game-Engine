@@ -82,6 +82,8 @@ presets with `safe_area` `[l,t,r,b]`, `hide_ui`, `input`, `ui`, `state_hash`.
 `radial_dial`, `grid`, `pin`. Components: `ScreenSpace`, `ShapeSdf.clip_rect`,
 `Tilemap:{atlas?,tile_size,z_layer?,legend:{ch:{frame?,color?,solid?,tag?}},rows:[s]}`
 (ASCII rows, `' '`/`.` air, <=512/axis, <=65536 cells). Prefabs: `prefabs` + `instances`.
+`Material2d:{shader,params:[16]}` (64B uniform, `.wgsl` <=256KiB, `fn fs_material`;
+validated by `mp validate`, hot-reloaded by `mp preview`).
 Diagnostics reflect `ui_set_*` (`name`/`disabled`/`open`).
 M12.9/M13: `mp snap --matrix|--query E|--ascii|--dom|--crop W|x,y,w,h|--diff A B`;
 `mp fuzz --ticks N --repro-out f`; `mp verify --spec F` / `mp batch F`;
