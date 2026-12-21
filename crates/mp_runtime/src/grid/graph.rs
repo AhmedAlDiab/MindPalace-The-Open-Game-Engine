@@ -282,6 +282,12 @@ impl<const MAX_PULSES: usize> PulseRouter<MAX_PULSES> {
                 }
             }
         }
+        if delivered == MAX_PULSES {
+            while self.len > 0 && self.heap[0].deliver_tick <= tick {
+                let _ = heap_pop(&mut self.heap, &mut self.len);
+                self.dropped = self.dropped.saturating_add(1);
+            }
+        }
         delivered
     }
 }

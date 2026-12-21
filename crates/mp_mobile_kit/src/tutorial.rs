@@ -74,7 +74,7 @@ impl<const N: usize> TutorialSequencer<N> {
 
     pub fn restore(&mut self, state: TutorialState) {
         self.state = state;
-        if (self.state.step_index as usize) >= self.len {
+        if self.len > 0 && (self.state.step_index as usize) >= self.len {
             self.state.completed = true;
         }
     }
@@ -185,5 +185,41 @@ mod tests {
         reloaded.sync_ad_pacing(&mut pacing);
         assert!(!spot.active());
         assert!(pacing.should_request_banner());
+    }
+
+    #[test]
+    fn restore_before_push_step_does_not_mark_tutorial_complete() {
+        let mut seq: TutorialSequencer<4> = TutorialSequencer::new();
+        seq.restore(TutorialState {
+            step_index: 1,
+            completed: false,
+        });
+        assert_eq!(seq.state().step_index, 1);
+        assert!(!seq.state().completed);
+
+        let rect = UIRect {
+            x: 0.0,
+            y: 0.0,
+            width: 50.0,
+            height: 50.0,
+        };
+        assert!(seq.push_step(TutorialStep {
+            id: 10,
+            target: rect
+        }));
+        assert!(seq.push_step(TutorialStep {
+            id: 20,
+            target: rect
+        }));
+        assert!(seq.active());
+        assert!(!seq.completed());
+        assert_eq!(seq.current_step().unwrap().id, 20);
+
+        seq.restore(TutorialState {
+            step_index: 2,
+            completed: false,
+        });
+        assert!(seq.completed());
+        assert!(!seq.active());
     }
 }

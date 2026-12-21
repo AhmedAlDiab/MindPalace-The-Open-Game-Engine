@@ -246,22 +246,39 @@ impl SynthVoiceState {
         finite(raw * env * self.gain, 0.0).clamp(-1.0, 1.0)
     }
 
-    fn envelope(&self) -> f32 {
-        let i = self.elapsed;
-        let sustain_end = self.total_frames.saturating_sub(self.release_frames);
-        if i >= sustain_end && self.release_frames > 0 {
-            let rem = self.total_frames.saturating_sub(i) as f32 / self.release_frames as f32;
-            return self.sustain * rem.clamp(0.0, 1.0);
+    fn ads_level(&self, frame: u64) -> f32 {
+        if self.attack_frames > 0 && frame < self.attack_frames {
+            return (frame as f32 / self.attack_frames as f32).clamp(0.0, 1.0);
         }
-        if self.attack_frames > 0 && i < self.attack_frames {
-            return (i as f32 / self.attack_frames as f32).clamp(0.0, 1.0);
-        }
-        let after_attack = i.saturating_sub(self.attack_frames);
+        let after_attack = frame.saturating_sub(self.attack_frames);
         if self.decay_frames > 0 && after_attack < self.decay_frames {
             let d = after_attack as f32 / self.decay_frames as f32;
             return 1.0 + (self.sustain - 1.0) * d.clamp(0.0, 1.0);
         }
         self.sustain
+    }
+
+    fn envelope(&self) -> f32 {
+        let i = self.elapsed;
+        let sustain_end = self.total_frames.saturating_sub(self.release_frames);
+        if self.release_frames == 0 || i < sustain_end {
+            return self.ads_level(i);
+        }
+        if sustain_end == 0 {
+            // Very short note (release >= duration): keep a smooth attack ramp
+            // followed by a linear release down to 0 so sample 0 never clicks.
+            let eff_attack = self.attack_frames.min(self.total_frames / 2);
+            if i < eff_attack {
+                return (i as f32 / eff_attack as f32).clamp(0.0, 1.0);
+            }
+            let rel_len = self.total_frames.saturating_sub(eff_attack).max(1);
+            let peak = if eff_attack > 0 { 1.0 } else { self.sustain };
+            let rem = self.total_frames.saturating_sub(i) as f32 / rel_len as f32;
+            return peak * rem.clamp(0.0, 1.0);
+        }
+        let start_level = self.ads_level(sustain_end);
+        let rem = self.total_frames.saturating_sub(i) as f32 / self.release_frames as f32;
+        start_level * rem.clamp(0.0, 1.0)
     }
 }
 

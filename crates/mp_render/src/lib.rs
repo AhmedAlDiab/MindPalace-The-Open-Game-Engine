@@ -33,6 +33,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use mp_core::Color;
+pub use wgpu;
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 
 /// Why the renderer could not be initialised.
@@ -441,25 +442,40 @@ impl RenderManager {
     where
         F: FnOnce(&mut FrameContext<'_>),
     {
+        self.render_frame_with_clear(true, record)
+    }
+
+    /// Acquire, optionally clear, let `record` draw into the frame, then present.
+    ///
+    /// Pass `clear_first = false` when the first recorded stage clears the
+    /// colour attachment itself (so subsequent stages composite with
+    /// [`wgpu::LoadOp::Load`] without an extra clear pass).
+    pub fn render_frame_with_clear<F>(&mut self, clear_first: bool, record: F) -> FrameStatus
+    where
+        F: FnOnce(&mut FrameContext<'_>),
+    {
         let clear_color = self.clear_color;
         let mut record = Some(record);
-        self.render_frame_inner(true, &mut |gpu, encoder, view, format, width, height| {
-            let mut context = FrameContext {
-                gpu,
-                clear_this_pass: false,
-                clear_color,
-                device: &gpu.device,
-                queue: &gpu.queue,
-                encoder,
-                view,
-                format,
-                width,
-                height,
-            };
-            if let Some(record) = record.take() {
-                record(&mut context);
-            }
-        })
+        self.render_frame_inner(
+            clear_first,
+            &mut |gpu, encoder, view, format, width, height| {
+                let mut context = FrameContext {
+                    gpu,
+                    clear_this_pass: !clear_first,
+                    clear_color,
+                    device: &gpu.device,
+                    queue: &gpu.queue,
+                    encoder,
+                    view,
+                    format,
+                    width,
+                    height,
+                };
+                if let Some(record) = record.take() {
+                    record(&mut context);
+                }
+            },
+        )
     }
 
     /// Acquire, clear unless the first pipeline owns the clear, run every

@@ -137,6 +137,18 @@ fn hint_for(path: &str, code: &str, message: &str) -> String {
             "define `fn fs_material(in: MaterialInput, u: MaterialUniform) -> vec4<f32>` with valid WGSL"
                 .to_owned()
         }
+        "TOO_MANY_WIDGETS" => {
+            "keep stateful UI widgets at or below 64 per scene (split into separate screens)".to_owned()
+        }
+        "TOO_MANY_TEXTS" => {
+            "keep UI text nodes at or below 32 per scene".to_owned()
+        }
+        "TOO_MANY_NAMED_NODES" => {
+            "keep named UI nodes at or below 64 per scene (drop unused name fields)".to_owned()
+        }
+        "LABEL_TOO_LONG" => {
+            "shorten UI label/text to at most 96 UTF-8 bytes".to_owned()
+        }
         _ => String::new(),
     }
 }

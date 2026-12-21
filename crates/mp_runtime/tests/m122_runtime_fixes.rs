@@ -161,6 +161,7 @@ fn invalid_gesture_config_is_rejected_and_active_gestures_keep_firing() {
         swipe_min_distance: 40.0,
         swipe_max_ticks: 30,
         long_press_ticks: 25,
+        multi_touch: false,
     };
     assert!(app.set_gesture_config(custom));
     assert_eq!(app.gesture_config(), custom);

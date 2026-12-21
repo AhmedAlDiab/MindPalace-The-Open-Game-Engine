@@ -13,6 +13,8 @@ pub use render::{render_json, render_text};
 
 /// Hard ceiling for the rendered text form.
 pub const MAX_DIGEST_BYTES: usize = 2048;
+/// Hard ceiling for the opt-in `Scene3d` (`--3d`) rendered text form.
+pub const MAX_DIGEST_3D_BYTES: usize = 1024;
 
 /// One component (or enum) from the scene schema.
 #[derive(Clone, Debug, PartialEq)]

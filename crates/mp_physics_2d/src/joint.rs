@@ -1,9 +1,7 @@
 //! Pin / revolute fulcrum joints solved via guarded 2x2 effective mass matrix.
 
-use mp_core::sin_cos_rad;
-
 use crate::body::{BodyId, BodyType, RigidBody2D};
-use crate::shape::{rotate, sub};
+use crate::shape::sub;
 
 /// Stable handle referencing a joint inside a [`crate::PhysicsWorld2D`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -50,12 +48,10 @@ pub fn solve_pin_joint(a: &mut RigidBody2D, b: &mut RigidBody2D, joint: &PinJoin
     if a.body_type != BodyType::Dynamic && b.body_type != BodyType::Dynamic {
         return;
     }
-    let (sa, ca) = sin_cos_rad(a.rot);
-    let (sb, cb) = sin_cos_rad(b.rot);
-    let ra = rotate(joint.local_anchor_a, ca, sa);
-    let rb = rotate(joint.local_anchor_b, cb, sb);
-    let pa = [a.pos[0] + ra[0], a.pos[1] + ra[1]];
-    let pb = [b.pos[0] + rb[0], b.pos[1] + rb[1]];
+    let pa = a.world_point(joint.local_anchor_a);
+    let pb = b.world_point(joint.local_anchor_b);
+    let ra = sub(pa, a.world_center_of_mass());
+    let rb = sub(pb, b.world_center_of_mass());
 
     let im_sum = a.inv_mass + b.inv_mass;
     let k00 = im_sum + a.inv_inertia * ra[1] * ra[1] + b.inv_inertia * rb[1] * rb[1];

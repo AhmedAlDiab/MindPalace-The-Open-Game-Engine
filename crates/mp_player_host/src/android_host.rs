@@ -14,7 +14,7 @@ use mp_render::{FrameStatus, RenderManager};
 use mp_render_2d::{Atlas, Font, QuadBatch, QuadInstance, Renderer2D, Texture2D};
 use mp_runtime::prelude::AudioHandle;
 use mp_runtime::ui::UiTheme;
-use mp_runtime::{GameApp, GamePlugin, TouchEvent, TouchPhase, UiTree};
+use mp_runtime::{GameApp, GamePlugin, RenderStage, TouchEvent, TouchPhase, UiTree};
 use mp_schema::assets::MsdfFontMeta;
 
 use crate::back::{BackAction, back_action};
@@ -28,6 +28,9 @@ pub struct PlayerHost {
     pub(crate) shim: EngineShim<AndroidPlatform>,
     renderer_failed: bool,
     pub(crate) renderer: Option<Renderer2D>,
+    pub(crate) plugin: Arc<dyn GamePlugin>,
+    pub(crate) render_stage: Option<Box<dyn RenderStage>>,
+    pub(crate) render_stage_format: Option<mp_render::wgpu::TextureFormat>,
     pub(crate) textures: BTreeMap<u32, Texture2D>,
     pub(crate) batch: QuadBatch,
     pub(crate) quads: Vec<QuadInstance>,
@@ -122,6 +125,9 @@ impl PlayerHost {
             shim: EngineShim::new(AndroidPlatform::new(android.clone())),
             renderer_failed: false,
             renderer: None,
+            plugin,
+            render_stage: None,
+            render_stage_format: None,
             textures: BTreeMap::new(),
             batch: QuadBatch::with_capacity(4096),
             quads: Vec::with_capacity(4096),
@@ -146,10 +152,16 @@ impl PlayerHost {
             return false;
         };
         if let Some(current) = self.renderer.as_mut() {
-            return current
+            let ok = current
                 .rebuild_for_format(&gpu.device, format)
                 .inspect_err(|e| log::error!("format rebuild failed: {e}"))
                 .is_ok();
+            if ok && self.render_stage_format != Some(format) {
+                self.render_stage = None;
+                self.render_stage = self.plugin.render_stage(gpu, format);
+                self.render_stage_format = Some(format);
+            }
+            return ok;
         }
         if self.renderer_failed {
             return false;
@@ -203,6 +215,8 @@ impl PlayerHost {
         }
         self.renderer_failed = false;
         self.renderer = Some(next);
+        self.render_stage = self.plugin.render_stage(gpu, format);
+        self.render_stage_format = Some(format);
         self.textures = textures;
         true
     }
@@ -264,6 +278,8 @@ impl Game for PlayerHost {
                 .map(|asset| (asset.meta.clone(), asset.reference.clone()));
             self.renderer_failed = false;
             self.renderer = None;
+            self.render_stage = None;
+            self.render_stage_format = None;
             self.textures.clear();
         }
         if let Some(error) = self.app.take_scene_error() {
@@ -285,6 +301,8 @@ impl Game for PlayerHost {
     fn on_device_lost(&mut self) {
         self.renderer_failed = false;
         self.renderer = None;
+        self.render_stage = None;
+        self.render_stage_format = None;
         self.textures.clear();
     }
 

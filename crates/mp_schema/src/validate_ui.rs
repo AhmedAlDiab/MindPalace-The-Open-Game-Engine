@@ -5,7 +5,51 @@ use crate::{UiDoc, WidgetDef};
 
 pub(super) fn validate_ui(file: &str, doc: &UiDoc, report: &mut ValidationReport) {
     let mut names: Vec<(String, String)> = Vec::new();
-    widget(file, "$.ui.root", &doc.root, report, &mut names);
+    let mut counts = (0usize, 0usize);
+    widget(
+        file,
+        "$.ui.root",
+        &doc.root,
+        report,
+        &mut names,
+        &mut counts,
+    );
+    if counts.0 > crate::MAX_UI_WIDGETS {
+        report.error(
+            file,
+            "$.ui.root",
+            "TOO_MANY_WIDGETS",
+            format!(
+                "UI has {} stateful widgets, exceeding runtime cap {}",
+                counts.0,
+                crate::MAX_UI_WIDGETS
+            ),
+        );
+    }
+    if counts.1 > crate::MAX_UI_TEXTS {
+        report.error(
+            file,
+            "$.ui.root",
+            "TOO_MANY_TEXTS",
+            format!(
+                "UI has {} text nodes, exceeding runtime cap {}",
+                counts.1,
+                crate::MAX_UI_TEXTS
+            ),
+        );
+    }
+    if names.len() > crate::MAX_UI_NAMED_NODES {
+        report.error(
+            file,
+            "$.ui.root",
+            "TOO_MANY_NAMED_NODES",
+            format!(
+                "UI has {} named nodes, exceeding runtime cap {}",
+                names.len(),
+                crate::MAX_UI_NAMED_NODES
+            ),
+        );
+    }
     if let Some(theme) = &doc.theme {
         for (name, value) in [
             ("spacing", theme.spacing),
@@ -74,13 +118,34 @@ fn nonnegative(file: &str, path: &str, value: f32, report: &mut ValidationReport
     }
 }
 
+fn check_label_len(file: &str, path: &str, value: &str, report: &mut ValidationReport) {
+    if value.len() > crate::MAX_UI_LABEL_BYTES {
+        report.error(
+            file,
+            path,
+            "LABEL_TOO_LONG",
+            format!(
+                "text is {} UTF-8 bytes, exceeding runtime cap {}",
+                value.len(),
+                crate::MAX_UI_LABEL_BYTES
+            ),
+        );
+    }
+}
+
 fn widget(
     file: &str,
     path: &str,
     def: &WidgetDef,
     report: &mut ValidationReport,
     names: &mut Vec<(String, String)>,
+    counts: &mut (usize, usize),
 ) {
+    if matches!(def, WidgetDef::Text(_)) {
+        counts.1 += 1;
+    } else if !matches!(def, WidgetDef::Stack(_) | WidgetDef::GridLayout(_)) {
+        counts.0 += 1;
+    }
     let (width, height, children, name) = match def {
         WidgetDef::Stack(stack) => {
             nonnegative(file, &format!("{path}.gap"), stack.gap, report);
@@ -96,6 +161,7 @@ fn widget(
             )
         }
         WidgetDef::Text(text) => {
+            check_label_len(file, &format!("{path}.text"), &text.text, report);
             if !text.size.is_finite() || text.size <= 0.0 || text.size > 4096.0 {
                 report.error(
                     file,
@@ -106,8 +172,14 @@ fn widget(
             }
             (text.width, text.height, &[][..], text.name.as_deref())
         }
-        WidgetDef::Button(button) => (button.width, button.height, &[][..], button.name.as_deref()),
-        WidgetDef::Toggle(toggle) => (toggle.width, toggle.height, &[][..], toggle.name.as_deref()),
+        WidgetDef::Button(button) => {
+            check_label_len(file, &format!("{path}.label"), &button.label, report);
+            (button.width, button.height, &[][..], button.name.as_deref())
+        }
+        WidgetDef::Toggle(toggle) => {
+            check_label_len(file, &format!("{path}.label"), &toggle.label, report);
+            (toggle.width, toggle.height, &[][..], toggle.name.as_deref())
+        }
         WidgetDef::Slider(slider) => {
             if !slider.min.is_finite() || !slider.max.is_finite() || slider.min >= slider.max {
                 report.error(
@@ -193,7 +265,10 @@ fn widget(
             }
             (d.width, d.height, &[][..], d.name.as_deref())
         }
-        WidgetDef::Badge(badge) => (badge.width, badge.height, &[][..], badge.name.as_deref()),
+        WidgetDef::Badge(badge) => {
+            check_label_len(file, &format!("{path}.label"), &badge.label, report);
+            (badge.width, badge.height, &[][..], badge.name.as_deref())
+        }
         WidgetDef::GridLayout(grid) => {
             if grid.columns == 0 {
                 report.error(
@@ -281,7 +356,14 @@ fn widget(
         }
     }
     for (i, child) in children.iter().enumerate() {
-        widget(file, &format!("{path}.children[{i}]"), child, report, names);
+        widget(
+            file,
+            &format!("{path}.children[{i}]"),
+            child,
+            report,
+            names,
+            counts,
+        );
     }
 }
 

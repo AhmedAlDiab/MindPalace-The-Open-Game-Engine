@@ -10,7 +10,14 @@ pub const IDENTITY: Mat4 = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-/// A perspective camera looking from `eye` at `target`.
+/// Projection mode for [`Camera3D`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Projection3D {
+    Perspective { fov_y_radians: f32 },
+    Orthographic { half_height: f32 },
+}
+
+/// A camera looking from `eye` at `target`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera3D {
     pub eye: [f32; 3],
@@ -19,6 +26,7 @@ pub struct Camera3D {
     pub fov_y_radians: f32,
     pub near: f32,
     pub far: f32,
+    pub projection: Projection3D,
 }
 
 impl Camera3D {
@@ -37,25 +45,65 @@ impl Camera3D {
             fov_y_radians,
             near,
             far,
+            projection: Projection3D::Perspective { fov_y_radians },
+        }
+    }
+
+    pub fn orthographic(
+        eye: [f32; 3],
+        target: [f32; 3],
+        up: [f32; 3],
+        half_height: f32,
+        near: f32,
+        far: f32,
+    ) -> Self {
+        Self {
+            eye,
+            target,
+            up,
+            fov_y_radians: 0.0,
+            near,
+            far,
+            projection: Projection3D::Orthographic { half_height },
         }
     }
 
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
         let view = look_at(self.eye, self.target, self.up);
-        let proj = perspective(self.fov_y_radians, aspect, self.near, self.far);
+        let proj = match self.projection {
+            Projection3D::Perspective { fov_y_radians } => {
+                perspective(fov_y_radians, aspect, self.near, self.far)
+            }
+            Projection3D::Orthographic { half_height } => {
+                let hh = if half_height.is_finite() && half_height > 0.0 {
+                    half_height
+                } else {
+                    1.0
+                };
+                let aspect = if aspect.is_finite() && aspect > 1e-4 {
+                    aspect
+                } else {
+                    1.0
+                };
+                let hw = hh * aspect;
+                orthographic(-hw, hw, -hh, hh, self.near, self.far)
+            }
+        };
         mat_mul(&proj, &view)
     }
 }
 
 impl Default for Camera3D {
     fn default() -> Self {
+        let fov_y_radians = 60.0_f32.to_radians();
         Self {
             eye: [0.0, 2.0, 6.0],
             target: [0.0; 3],
             up: [0.0, 1.0, 0.0],
-            fov_y_radians: 60.0_f32.to_radians(),
+            fov_y_radians,
             near: 0.1,
             far: 100.0,
+            projection: Projection3D::Perspective { fov_y_radians },
         }
     }
 }
@@ -97,6 +145,27 @@ pub fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
         [0.0, f, 0.0, 0.0],
         [0.0, 0.0, far / range, -1.0],
         [0.0, 0.0, near * far / range, 0.0],
+    ]
+}
+
+/// Right-handed orthographic projection mapping view-space `z` in
+/// `[-near, -far]` to clip depth `[0, 1]`.
+pub fn orthographic(left: f32, right: f32, bottom: f32, top: f32, near: f32, far: f32) -> Mat4 {
+    let finite = [left, right, bottom, top, near, far]
+        .iter()
+        .all(|v| v.is_finite());
+    if !finite || (right - left).abs() < 1e-6 || (top - bottom).abs() < 1e-6 || (far - near) <= 1e-6
+    {
+        return IDENTITY;
+    }
+    let rl = right - left;
+    let tb = top - bottom;
+    let nf = near - far;
+    [
+        [2.0 / rl, 0.0, 0.0, 0.0],
+        [0.0, 2.0 / tb, 0.0, 0.0],
+        [0.0, 0.0, 1.0 / nf, 0.0],
+        [-(right + left) / rl, -(top + bottom) / tb, near / nf, 1.0],
     ]
 }
 

@@ -1,7 +1,8 @@
-//! Deterministic SAT narrowphase for circle, box, and convex polygon pairs.
+//! Deterministic SAT narrowphase with reference-face clipping for 2D shapes.
 
 use crate::body::{BodyId, BodyType, RigidBody2D};
-use crate::shape::{ColliderShape, MAX_POLY_VERTS, add, dot, sub};
+use crate::clip::clip_poly_poly;
+use crate::shape::{ColliderShape, MAX_POLY_VERTS, dot, sub};
 
 /// One flattened contact point (normal points from `a` toward `b`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -10,7 +11,11 @@ pub struct Contact2D {
     pub b: BodyId,
     pub normal: [f32; 2],
     pub point: [f32; 2],
+    pub local_a: [f32; 2],
+    pub local_b: [f32; 2],
     pub penetration: f32,
+    pub normal_impulse: f32,
+    pub tangent_impulse: f32,
 }
 
 /// Up to two contact points sharing a single collision normal.
@@ -20,46 +25,65 @@ pub struct ContactManifold {
     pub b: BodyId,
     pub normal: [f32; 2],
     pub points: [[f32; 2]; 2],
+    pub local_a: [[f32; 2]; 2],
+    pub local_b: [[f32; 2]; 2],
     pub penetrations: [f32; 2],
     pub count: u8,
 }
 
 impl ContactManifold {
-    fn single(a: BodyId, b: BodyId, normal: [f32; 2], point: [f32; 2], pen: f32) -> Option<Self> {
+    fn single(
+        a: &RigidBody2D,
+        b: &RigidBody2D,
+        normal: [f32; 2],
+        pt_a: [f32; 2],
+        pt_b: [f32; 2],
+        pen: f32,
+    ) -> Option<Self> {
         let nlen = libm::sqrtf(normal[0] * normal[0] + normal[1] * normal[1]);
         if !nlen.is_finite() || nlen <= 1e-6 || !pen.is_finite() || pen <= 0.0 {
             return None;
         }
         let n = [normal[0] / nlen, normal[1] / nlen];
-        if !point[0].is_finite() || !point[1].is_finite() {
+        if !pt_a[0].is_finite()
+            || !pt_a[1].is_finite()
+            || !pt_b[0].is_finite()
+            || !pt_b[1].is_finite()
+        {
             return None;
         }
+        let point = [(pt_a[0] + pt_b[0]) * 0.5, (pt_a[1] + pt_b[1]) * 0.5];
         Some(Self {
-            a,
-            b,
+            a: a.id,
+            b: b.id,
             normal: n,
             points: [point, [0.0, 0.0]],
+            local_a: [a.local_point(pt_a), [0.0, 0.0]],
+            local_b: [b.local_point(pt_b), [0.0, 0.0]],
             penetrations: [pen, 0.0],
             count: 1,
         })
     }
 
     pub fn push_into(&self, out: &mut [Contact2D]) -> usize {
-        let mut written = 0;
-        for i in 0..(self.count as usize).min(2) {
-            if written >= out.len() {
-                break;
-            }
-            out[written] = Contact2D {
+        let needed = (self.count as usize).min(2);
+        if out.len() < needed {
+            return 0;
+        }
+        for (i, dst) in out.iter_mut().enumerate().take(needed) {
+            *dst = Contact2D {
                 a: self.a,
                 b: self.b,
                 normal: self.normal,
                 point: self.points[i],
+                local_a: self.local_a[i],
+                local_b: self.local_b[i],
                 penetration: self.penetrations[i],
+                normal_impulse: 0.0,
+                tangent_impulse: 0.0,
             };
-            written += 1;
         }
-        written
+        needed
     }
 }
 
@@ -91,18 +115,16 @@ fn circle_circle(a: &RigidBody2D, ra: f32, b: &RigidBody2D, rb: f32) -> Option<C
     } else {
         ([1.0, 0.0], r_sum)
     };
-    let pt = [
-        a.pos[0] + normal[0] * (ra - pen * 0.5),
-        a.pos[1] + normal[1] * (ra - pen * 0.5),
-    ];
-    ContactManifold::single(a.id, b.id, normal, pt, pen)
+    let pt_a = [a.pos[0] + normal[0] * ra, a.pos[1] + normal[1] * ra];
+    let pt_b = [b.pos[0] - normal[0] * rb, b.pos[1] - normal[1] * rb];
+    ContactManifold::single(a, b, normal, pt_a, pt_b, pen)
 }
 
 fn circle_poly(
     circle: &RigidBody2D,
     radius: f32,
     poly_body: &RigidBody2D,
-    flip_ids: bool,
+    poly_is_a: bool,
 ) -> Option<ContactManifold> {
     let mut verts = [[0.0_f32; 2]; MAX_POLY_VERTS];
     let n = poly_body
@@ -134,7 +156,7 @@ fn circle_poly(
             closest = proj;
         }
         let len = libm::sqrtf(len_sq);
-        let en = [edge[1] / len, -edge[0] / len]; // outward CCW normal
+        let en = [edge[1] / len, -edge[0] / len];
         let sep = dot(sub(circle.pos, p0), en);
         if sep > 0.0 {
             inside = false;
@@ -144,13 +166,13 @@ fn circle_poly(
         }
     }
 
-    let (normal_poly_to_circle, pen, point) = if inside {
+    let (n_p2c, pen, pt_poly) = if inside {
         (
             inside_normal,
             min_pen + radius,
             [
-                circle.pos[0] - inside_normal[0] * radius,
-                circle.pos[1] - inside_normal[1] * radius,
+                circle.pos[0] + inside_normal[0] * min_pen,
+                circle.pos[1] + inside_normal[1] * min_pen,
             ],
         )
     } else {
@@ -166,14 +188,15 @@ fn circle_poly(
         };
         (nrm, radius - dist, closest)
     };
-
-    if flip_ids {
-        // Original order was (poly_body, circle): normal already points poly -> circle.
-        ContactManifold::single(poly_body.id, circle.id, normal_poly_to_circle, point, pen)
+    let pt_circle = [
+        circle.pos[0] - n_p2c[0] * radius,
+        circle.pos[1] - n_p2c[1] * radius,
+    ];
+    if poly_is_a {
+        ContactManifold::single(poly_body, circle, n_p2c, pt_poly, pt_circle, pen)
     } else {
-        // Original order was (circle, poly_body): invert to point circle -> poly.
-        let inv = [-normal_poly_to_circle[0], -normal_poly_to_circle[1]];
-        ContactManifold::single(circle.id, poly_body.id, inv, point, pen)
+        let inv = [-n_p2c[0], -n_p2c[1]];
+        ContactManifold::single(circle, poly_body, inv, pt_circle, pt_poly, pen)
     }
 }
 
@@ -187,98 +210,64 @@ fn poly_poly(a: &RigidBody2D, b: &RigidBody2D) -> Option<ContactManifold> {
     }
     let (pen_a, axis_a, ref_a) = sat_min_axis(&va[..na], &vb[..nb])?;
     let (pen_b, axis_b, ref_b) = sat_min_axis(&vb[..nb], &va[..na])?;
-    let (mut pen, mut normal, inc_verts) = if pen_a <= pen_b {
-        (pen_a, axis_a, &vb[..nb])
+    // Small bias favors A's reference face for deterministic resting stacks.
+    let (normal, clipped, count) = if pen_a <= pen_b + 1e-4 {
+        clip_poly_poly(&va[..na], &vb[..nb], ref_a, axis_a, true)?
     } else {
-        (pen_b, [-axis_b[0], -axis_b[1]], &va[..na])
+        clip_poly_poly(&va[..na], &vb[..nb], ref_b, axis_b, false)?
     };
-    let _ = (ref_a, ref_b);
-    if dot(sub(b.pos, a.pos), normal) < 0.0 {
-        normal = [-normal[0], -normal[1]];
+    let mut points = [[0.0_f32; 2]; 2];
+    let mut local_a = [[0.0_f32; 2]; 2];
+    let mut local_b = [[0.0_f32; 2]; 2];
+    let mut penetrations = [0.0_f32; 2];
+    for i in 0..count as usize {
+        let cp = clipped[i];
+        points[i] = [
+            (cp.pt_a[0] + cp.pt_b[0]) * 0.5,
+            (cp.pt_a[1] + cp.pt_b[1]) * 0.5,
+        ];
+        local_a[i] = a.local_point(cp.pt_a);
+        local_b[i] = b.local_point(cp.pt_b);
+        penetrations[i] = cp.pen;
     }
-    if !pen.is_finite() || pen <= 0.0 {
-        return None;
-    }
-    // Deepest support vertex on the incident polygon along -normal (or +normal).
-    let dir = if pen_a <= pen_b {
-        [-normal[0], -normal[1]]
-    } else {
-        normal
-    };
-    let mut best = inc_verts[0];
-    let mut best_proj = dot(best, dir);
-    let mut second = None;
-    for &v in &inc_verts[1..] {
-        let p = dot(v, dir);
-        if p > best_proj + 1e-4 {
-            best = v;
-            best_proj = p;
-            second = None;
-        } else if (p - best_proj).abs() <= 2e-2 && second.is_none() {
-            second = Some(v);
-        }
-    }
-    if let Some(s) = second {
-        pen = pen.max(0.0);
-        let nlen = libm::sqrtf(dot(normal, normal));
-        if nlen <= 1e-6 || !nlen.is_finite() {
-            return None;
-        }
-        let n = [normal[0] / nlen, normal[1] / nlen];
-        let _ = add(best, s);
-        Some(ContactManifold {
-            a: a.id,
-            b: b.id,
-            normal: n,
-            points: [best, s],
-            penetrations: [pen, pen],
-            count: 2,
-        })
-    } else {
-        ContactManifold::single(a.id, b.id, normal, best, pen)
-    }
+    Some(ContactManifold {
+        a: a.id,
+        b: b.id,
+        normal,
+        points,
+        local_a,
+        local_b,
+        penetrations,
+        count,
+    })
 }
 
 fn sat_min_axis(a: &[[f32; 2]], b: &[[f32; 2]]) -> Option<(f32, [f32; 2], usize)> {
-    let mut min_overlap = f32::INFINITY;
+    let mut best_sep = f32::NEG_INFINITY;
     let mut best_axis = [0.0_f32, 1.0];
     let mut best_edge = 0usize;
-    let n = a.len();
-    for i in 0..n {
+    for i in 0..a.len() {
         let p0 = a[i];
-        let p1 = a[(i + 1) % n];
+        let p1 = a[(i + 1) % a.len()];
         let edge = sub(p1, p0);
         let len = libm::hypotf(edge[0], edge[1]);
         if len <= 1e-6 || !len.is_finite() {
             continue;
         }
         let axis = [edge[1] / len, -edge[0] / len];
-        let (min_a, max_a) = project(a, axis);
-        let (min_b, max_b) = project(b, axis);
-        let overlap = max_a.min(max_b) - min_a.max(min_b);
-        if overlap <= 0.0 {
+        let face_d = dot(p0, axis);
+        let min_b = b.iter().fold(f32::INFINITY, |m, &v| m.min(dot(v, axis)));
+        let sep = min_b - face_d;
+        if sep >= 0.0 {
             return None;
         }
-        if overlap < min_overlap {
-            min_overlap = overlap;
+        if sep > best_sep {
+            best_sep = sep;
             best_axis = axis;
             best_edge = i;
         }
     }
-    if min_overlap.is_finite() {
-        Some((min_overlap, best_axis, best_edge))
-    } else {
-        None
-    }
-}
-
-fn project(verts: &[[f32; 2]], axis: [f32; 2]) -> (f32, f32) {
-    let mut min = dot(verts[0], axis);
-    let mut max = min;
-    for &v in &verts[1..] {
-        let p = dot(v, axis);
-        min = min.min(p);
-        max = max.max(p);
-    }
-    (min, max)
+    best_sep
+        .is_finite()
+        .then_some((-best_sep, best_axis, best_edge))
 }

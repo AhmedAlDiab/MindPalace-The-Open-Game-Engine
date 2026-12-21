@@ -7,12 +7,40 @@ pub struct Vertex3D {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub uv: [f32; 2],
+    /// Packed RGBA vertex color (normalized `[0, 1]` in the shader).
+    /// Defaults to opaque white `[255, 255, 255, 255]`.
+    pub color: [u8; 4],
 }
 
-const _: () = assert!(core::mem::size_of::<Vertex3D>() == 32);
+const _: () = assert!(core::mem::size_of::<Vertex3D>() == 36);
 
 impl Vertex3D {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
+    pub const WHITE: [u8; 4] = [255, 255, 255, 255];
+
+    pub const fn new(position: [f32; 3], normal: [f32; 3], uv: [f32; 2]) -> Self {
+        Self {
+            position,
+            normal,
+            uv,
+            color: Self::WHITE,
+        }
+    }
+
+    pub const fn with_color(
+        position: [f32; 3],
+        normal: [f32; 3],
+        uv: [f32; 2],
+        color: [u8; 4],
+    ) -> Self {
+        Self {
+            position,
+            normal,
+            uv,
+            color,
+        }
+    }
+
+    const ATTRIBUTES: [wgpu::VertexAttribute; 4] = [
         wgpu::VertexAttribute {
             format: wgpu::VertexFormat::Float32x3,
             offset: 0,
@@ -28,10 +56,15 @@ impl Vertex3D {
             offset: 24,
             shader_location: 2,
         },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Unorm8x4,
+            offset: 32,
+            shader_location: 3,
+        },
     ];
 
     pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-        array_stride: 32,
+        array_stride: 36,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &Self::ATTRIBUTES,
     };
@@ -41,7 +74,10 @@ impl Vertex3D {
 pub struct Mesh3D {
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
+    pub vertex_count: u32,
     pub index_count: u32,
+    vertex_cap: usize,
+    index_cap: usize,
 }
 
 impl Mesh3D {
@@ -49,18 +85,72 @@ impl Mesh3D {
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mp-3d-vertices"),
             contents: bytemuck::cast_slice(vertices),
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mp-3d-indices"),
             contents: bytemuck::cast_slice(indices),
-            usage: wgpu::BufferUsages::INDEX,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
         });
         Self {
             vertex_buffer,
             index_buffer,
+            vertex_count: vertices.len() as u32,
             index_count: indices.len() as u32,
+            vertex_cap: vertices.len(),
+            index_cap: indices.len(),
         }
+    }
+
+    /// Replace mesh geometry in place, growing GPU buffers by powers of two
+    /// only when the incoming slice exceeds current capacity.
+    pub fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vertices: &[Vertex3D],
+        indices: &[u32],
+    ) -> Result<(), String> {
+        if vertices.is_empty() || indices.is_empty() {
+            return Err("mesh upload requires non-empty vertices and indices".to_owned());
+        }
+        let vlen = vertices.len();
+        if indices.iter().any(|&idx| idx as usize >= vlen) {
+            return Err("mesh upload index out of bounds".to_owned());
+        }
+        if vlen > self.vertex_cap {
+            let next_cap = vlen.next_power_of_two();
+            self.vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("mp-3d-vertices"),
+                size: (next_cap * core::mem::size_of::<Vertex3D>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.vertex_cap = next_cap;
+        }
+        if indices.len() > self.index_cap {
+            let next_cap = indices.len().next_power_of_two();
+            self.index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("mp-3d-indices"),
+                size: (next_cap * core::mem::size_of::<u32>()) as u64,
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.index_cap = next_cap;
+        }
+        queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(vertices));
+        queue.write_buffer(&self.index_buffer, 0, bytemuck::cast_slice(indices));
+        self.vertex_count = vlen as u32;
+        self.index_count = indices.len() as u32;
+        Ok(())
+    }
+
+    pub fn vertex_capacity(&self) -> usize {
+        self.vertex_cap
+    }
+
+    pub fn index_capacity(&self) -> usize {
+        self.index_cap
     }
 }
 
@@ -92,11 +182,7 @@ pub fn cube(half_extent: f32) -> (Vec<Vertex3D>, Vec<u32>) {
                 (normal[1] + su * u[1] + sv * v[1]) * h,
                 (normal[2] + su * u[2] + sv * v[2]) * h,
             ];
-            vertices.push(Vertex3D {
-                position,
-                normal,
-                uv,
-            });
+            vertices.push(Vertex3D::new(position, normal, uv));
         }
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
@@ -117,7 +203,7 @@ mod tests {
             let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
             assert!((len - 1.0).abs() < 1e-6);
         }
-        assert_eq!(core::mem::size_of::<Vertex3D>(), 32);
+        assert_eq!(core::mem::size_of::<Vertex3D>(), 36);
     }
 
     #[test]

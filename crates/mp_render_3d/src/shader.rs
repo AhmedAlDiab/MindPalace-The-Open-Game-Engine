@@ -25,6 +25,7 @@ struct VsIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    @location(3) color: vec4<f32>,
 };
 
 struct VsOut {
@@ -32,6 +33,7 @@ struct VsOut {
     @location(0) world_pos: vec3<f32>,
     @location(1) world_normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    @location(3) color: vec4<f32>,
 };
 
 @vertex
@@ -45,6 +47,7 @@ fn vs_main(in: VsIn) -> VsOut {
         + n.y * object.normal_col1.xyz
         + n.z * object.normal_col2.xyz;
     out.uv = in.uv;
+    out.color = in.color;
     return out;
 }
 
@@ -67,10 +70,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (diffuse > 0.0) {
         spec = pow(max(dot(n, h), 0.0), object.params.x) * object.params.y;
     }
-    let base = object.base_color.rgb;
+    let tint = object.base_color * in.color;
+    let base = tint.rgb;
     let lit = base * scene.ambient.rgb
         + base * scene.light_color.rgb * diffuse
         + scene.light_color.rgb * spec;
-    return vec4<f32>(lit, object.base_color.a);
+    return vec4<f32>(lit, tint.a);
 }
 "#;

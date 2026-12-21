@@ -44,6 +44,12 @@ pub(crate) fn present_player(
         .and_then(|(_, reference)| host.app.font_asset(reference))
         .map(|asset| asset.texture_slot_id);
 
+    let stage_clears = if let (Some(stage), Some((w, h))) = (host.render_stage.as_mut(), target) {
+        stage.prepare(&host.app, w, h);
+        stage.clears_color()
+    } else {
+        false
+    };
     let PlayerHost {
         ui,
         ui_theme,
@@ -53,6 +59,7 @@ pub(crate) fn present_player(
         ui_overlay,
         batch,
         renderer: renderer2d,
+        render_stage,
         ..
     } = host;
     let renderer2d = renderer2d.as_mut().expect("renderer initialized");
@@ -77,7 +84,10 @@ pub(crate) fn present_player(
         emit_top(tree, ui_theme, font, canvas_f, insets, ui_overlay);
     }
     let ui_ref = ui.as_ref();
-    Some(renderer.render_frame_with(|ctx| {
+    Some(renderer.render_frame_with_clear(!stage_clears, |ctx| {
+        if let Some(stage) = render_stage.as_mut() {
+            stage.draw(ctx);
+        }
         renderer2d.render(
             ctx.device,
             ctx.queue,

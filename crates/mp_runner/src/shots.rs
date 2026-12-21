@@ -61,6 +61,8 @@ pub(crate) fn run_shots<G: GamePlugin + Default>(
     let cli_date = args.value("--date");
 
     let mut renderer: Option<(u32, u32, HeadlessRenderer)> = None;
+    let mut stage: Option<Box<dyn mp_runtime::RenderStage>> = None;
+    let plugin = G::default();
     let mut entries = Vec::with_capacity(shots.len());
     let mut any_blank = false;
 
@@ -109,6 +111,10 @@ pub(crate) fn run_shots<G: GamePlugin + Default>(
         if needs_new {
             let created = HeadlessRenderer::new(shot.width, shot.height)
                 .map_err(|e| RunnerError::toolchain(e.to_string()))?;
+            stage = plugin.render_stage(
+                created.gpu(),
+                mp_runtime::render::wgpu::TextureFormat::Rgba8UnormSrgb,
+            );
             renderer = Some((shot.width, shot.height, created));
         }
         let (_, _, r) = renderer.as_mut().expect("renderer initialized");
@@ -120,13 +126,50 @@ pub(crate) fn run_shots<G: GamePlugin + Default>(
             shot.height,
             canvas.0 as f32 / canvas.1 as f32,
         ));
-        r.render(
-            app.clear_color(),
-            &quads,
-            canvas,
-            app.camera_view(),
-            viewport,
-        );
+        if let Some(stage) = stage.as_mut() {
+            stage.prepare(&app, shot.width, shot.height);
+            let stage_clears = stage.clears_color();
+            let camera = app.camera_view();
+            let clear = app.clear_color();
+            r.render_with_clear(
+                (!stage_clears).then_some(clear),
+                |gpu, enc, view, r2d, batch| {
+                    let mut ctx = mp_runtime::render::FrameContext {
+                        gpu,
+                        clear_this_pass: stage_clears,
+                        clear_color: clear,
+                        device: &gpu.device,
+                        queue: &gpu.queue,
+                        encoder: enc,
+                        view,
+                        format: mp_runtime::render::wgpu::TextureFormat::Rgba8UnormSrgb,
+                        width: shot.width,
+                        height: shot.height,
+                    };
+                    stage.draw(&mut ctx);
+                    batch.clear();
+                    batch.extend(quads.iter().copied());
+                    r2d.render(
+                        &gpu.device,
+                        &gpu.queue,
+                        enc,
+                        view,
+                        canvas,
+                        camera,
+                        viewport,
+                        batch,
+                    );
+                },
+            );
+        } else {
+            r.render(
+                app.clear_color(),
+                &quads,
+                canvas,
+                app.camera_view(),
+                viewport,
+            );
+        }
         let mut ui_diag = None;
         if !shot.hide_ui
             && let Some((mut tree, theme, font)) = mp_runtime::ui::styled_ui_for(&app)

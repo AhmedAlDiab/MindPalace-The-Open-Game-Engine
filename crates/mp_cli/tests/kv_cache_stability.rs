@@ -180,6 +180,7 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
     assert_stable("diff", &["diff", da, db, "--json"]);
     assert_stable("map", &["map", sp, "--json"]);
     assert_stable("schema_digest", &["schema", "digest", "--json"]);
+    assert_stable("schema_digest_3d", &["schema", "digest", "--3d", "--json"]);
     assert_stable(
         "doctor_api_diff",
         &["doctor", dir_p, "--api-diff", "--json"],
@@ -216,5 +217,37 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
             "--json",
         ],
     );
+    let mut bin = Vec::new();
+    for p in [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+        for f in p {
+            bin.extend_from_slice(&f.to_le_bytes());
+        }
+    }
+    for i in [0u16, 1, 2] {
+        bin.extend_from_slice(&i.to_le_bytes());
+    }
+    bin.extend_from_slice(&[0, 0]);
+    let gltf_json = format!(
+        r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{},"uri":"tri.bin"}}],"bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}},{{"buffer":0,"byteOffset":36,"byteLength":6}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}},{{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"indices":1}}]}}]}}"#,
+        bin.len()
+    );
+    std::fs::write(dir.join("tri.bin"), &bin).unwrap();
+    std::fs::write(dir.join("tri.gltf"), gltf_json).unwrap();
+    let run_mesh = |label: &str| {
+        let a = Command::new(mp())
+            .current_dir(&dir)
+            .args(["bake", "mesh", "tri.gltf", "--out", "assets/tri", "--json"])
+            .output()
+            .unwrap();
+        let b = Command::new(mp())
+            .current_dir(&dir)
+            .args(["bake", "mesh", "tri.gltf", "--out", "assets/tri", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(a.status.code(), Some(0), "{label}");
+        assert_eq!(a.status.code(), b.status.code(), "{label}");
+        assert_eq!(a.stdout, b.stdout, "{label}: stdout differed");
+    };
+    run_mesh("bake_mesh");
     std::fs::remove_dir_all(dir).unwrap();
 }

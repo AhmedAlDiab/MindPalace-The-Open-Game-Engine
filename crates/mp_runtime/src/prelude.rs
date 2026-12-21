@@ -80,7 +80,7 @@ pub use crate::ui::{
     ModalStack, Spotlight, ToastQueue, UiMutations, UiTheme, UiTree, WidgetEvent, WidgetEventSink,
     ui_tree_for,
 };
-pub use crate::{FixedStage, GameApp, GamePlugin, TouchEvent, TouchPhase};
+pub use crate::{FixedStage, GameApp, GamePlugin, RenderStage, TouchEvent, TouchPhase};
 pub use crate::{GestureConfig, GestureEvent, GestureKind, SwipeDir4, SwipeDir8};
 pub use crate::{LevelFailure, LevelSolveOutcome, LevelSpec};
 pub use crate::{StrokeConfig, StrokeEvent, SweepShape, SweepTarget};

@@ -70,7 +70,10 @@ mod motion_app;
 pub mod music;
 pub mod particles;
 pub use mp_audio as audio;
+pub use mp_render as render;
 pub mod prelude;
+pub mod render_stage;
+pub use render_stage::RenderStage;
 pub mod save;
 pub mod scenes;
 pub mod state_diff;
@@ -124,6 +127,18 @@ pub trait GamePlugin: Send + Sync + 'static {
             reason: "no level solver implemented".to_owned(),
         }
     }
+
+    /// Optional custom render stage executed before the 2D sprite and UI passes.
+    ///
+    /// Returning `None` (the default) keeps pure 2D games free of any 3D or
+    /// custom pipeline overhead.
+    fn render_stage(
+        &self,
+        _gpu: &mp_render::GpuContext,
+        _format: mp_render::wgpu::TextureFormat,
+    ) -> Option<Box<dyn RenderStage>> {
+        None
+    }
 }
 
 /// Built-in declarative scene components.
@@ -140,7 +155,9 @@ impl GamePlugin for DeclarativePlugin {
         app.register_component::<NineSlice>("NineSlice");
         app.register_component::<TextMsdf>("TextMsdf");
         app.register_component::<ScreenSpace>("ScreenSpace");
+        app.register_component::<mp_schema::Collider2d>("Collider2d");
         app.register_component::<Tilemap>("Tilemap");
+        app.register_component::<mp_schema::Material2d>("Material2d");
     }
 }
 
@@ -323,14 +340,17 @@ where
     T: Serialize + Send + Sync + 'static,
 {
     let component = world.get::<&T>(entity).ok()?;
-    // `serde_json` collapses NaN and infinity to `null`, which would hide a
-    // diverging component from the state hash. Keep them tagged instead.
-    Some(canonical_json::to_value(&*component).unwrap_or_else(|_| {
-        let mut marker = serde_json::Map::new();
-        marker.insert(
-            "$non_finite".to_owned(),
+    // `canonical_json` tags NaN/+Infinity/-Infinity per field; this fallback
+    // only fires if `Serialize::serialize` itself returns an error.
+    Some(canonical_json::to_value(&*component).unwrap_or_else(|err| {
+        let mut info = serde_json::Map::new();
+        info.insert(
+            "type".to_owned(),
             Value::String(std::any::type_name::<T>().to_owned()),
         );
+        info.insert("error".to_owned(), Value::String(err.to_string()));
+        let mut marker = serde_json::Map::new();
+        marker.insert("$serialize_error".to_owned(), Value::Object(info));
         Value::Object(marker)
     }))
 }

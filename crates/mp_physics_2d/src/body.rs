@@ -3,7 +3,7 @@
 use mp_core::sin_cos_rad;
 
 use crate::material::{CompositeProperties, Material2D};
-use crate::shape::{ColliderShape, add, cross, finite2, rotate, sub};
+use crate::shape::{ColliderShape, add, cross, finite2, inv_rotate, rotate, sub};
 
 /// Stable handle referencing a body inside a physics world.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -27,6 +27,8 @@ pub struct RigidBody2D {
     pub material: Material2D,
     pub pos: [f32; 2],
     pub rot: f32,
+    /// Center of mass in body-local coordinates (`[0, 0]` for symmetric shapes).
+    pub local_centroid: [f32; 2],
     pub vel: [f32; 2],
     pub ang_vel: f32,
     pub force: [f32; 2],
@@ -66,6 +68,7 @@ impl RigidBody2D {
             material,
             pos,
             rot,
+            local_centroid: shape.centroid(),
             vel: [0.0, 0.0],
             ang_vel: 0.0,
             force: [0.0, 0.0],
@@ -94,9 +97,11 @@ impl RigidBody2D {
             || props.mass <= 0.0
             || !props.inertia.is_finite()
             || props.inertia <= 0.0
+            || !finite2(props.centroid)
         {
             return None;
         }
+        body.local_centroid = props.centroid;
         body.mass = props.mass;
         body.inv_mass = 1.0 / props.mass;
         body.inertia = props.inertia;
@@ -124,6 +129,7 @@ impl RigidBody2D {
             material,
             pos,
             rot,
+            local_centroid: shape.centroid(),
             vel: [0.0, 0.0],
             ang_vel: 0.0,
             force: [0.0, 0.0],
@@ -167,7 +173,7 @@ impl RigidBody2D {
         if self.body_type != BodyType::Dynamic || !finite2(impulse) || !finite2(world_point) {
             return;
         }
-        let r = sub(world_point, self.pos);
+        let r = sub(world_point, self.world_center_of_mass());
         self.vel[0] += impulse[0] * self.inv_mass;
         self.vel[1] += impulse[1] * self.inv_mass;
         self.ang_vel += cross(r, impulse) * self.inv_inertia;
@@ -183,8 +189,17 @@ impl RigidBody2D {
         add(self.pos, rotate(local, cos, sin))
     }
 
+    pub fn local_point(&self, world: [f32; 2]) -> [f32; 2] {
+        let (sin, cos) = sin_cos_rad(self.rot);
+        inv_rotate(sub(world, self.pos), cos, sin)
+    }
+
+    pub fn world_center_of_mass(&self) -> [f32; 2] {
+        self.world_point(self.local_centroid)
+    }
+
     pub fn velocity_at(&self, world_point: [f32; 2]) -> [f32; 2] {
-        let r = sub(world_point, self.pos);
+        let r = sub(world_point, self.world_center_of_mass());
         [
             self.vel[0] - self.ang_vel * r[1],
             self.vel[1] + self.ang_vel * r[0],

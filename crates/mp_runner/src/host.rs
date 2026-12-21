@@ -75,18 +75,22 @@ impl RunnerError {
 /// success, `1` validation/args, `2` asset/IO, `3` simulation divergence,
 /// `4` toolchain/GPU).
 pub fn run<G: GamePlugin + Default>() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    let Some(command) = args.next() else {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    run_with_args::<G>(&args)
+}
+
+/// Run the compiled game host using an explicit argument slice.
+pub fn run_with_args<G: GamePlugin + Default>(raw: &[String]) -> ExitCode {
+    let Some((command, args)) = raw.split_first() else {
         eprintln!("{}", usage());
         return ExitCode::from(EXIT_VALIDATION);
     };
-    let args: Vec<String> = args.collect();
     let result = match command.as_str() {
-        "sim" => sim::<G>(&args),
-        "snap" => snap::<G>(&args),
-        "preview" => preview::<G>(&args),
-        "fuzz" => crate::fuzz::run_fuzz::<G>(&args),
-        "verify-levels" => crate::levels::run_verify_levels::<G>(&args),
+        "sim" => sim::<G>(args),
+        "snap" => snap::<G>(args),
+        "preview" => preview::<G>(args),
+        "fuzz" => crate::fuzz::run_fuzz::<G>(args),
+        "verify-levels" => crate::levels::run_verify_levels::<G>(args),
         _ => {
             eprintln!("{}", usage());
             return ExitCode::from(EXIT_VALIDATION);
@@ -475,13 +479,54 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         height,
         canvas.0 as f32 / canvas.1 as f32,
     ));
-    renderer.render(
-        app.clear_color(),
-        &quads,
-        canvas,
-        app.camera_view(),
-        viewport,
+    let mut stage = G::default().render_stage(
+        renderer.gpu(),
+        mp_runtime::render::wgpu::TextureFormat::Rgba8UnormSrgb,
     );
+    if let Some(stage) = stage.as_mut() {
+        stage.prepare(&app, width, height);
+        let stage_clears = stage.clears_color();
+        let camera = app.camera_view();
+        let clear = app.clear_color();
+        renderer.render_with_clear(
+            (!stage_clears).then_some(clear),
+            |gpu, enc, view, r2d, batch| {
+                let mut ctx = mp_runtime::render::FrameContext {
+                    gpu,
+                    clear_this_pass: stage_clears,
+                    clear_color: clear,
+                    device: &gpu.device,
+                    queue: &gpu.queue,
+                    encoder: enc,
+                    view,
+                    format: mp_runtime::render::wgpu::TextureFormat::Rgba8UnormSrgb,
+                    width,
+                    height,
+                };
+                stage.draw(&mut ctx);
+                batch.clear();
+                batch.extend(quads.iter().copied());
+                r2d.render(
+                    &gpu.device,
+                    &gpu.queue,
+                    enc,
+                    view,
+                    canvas,
+                    camera,
+                    viewport,
+                    batch,
+                );
+            },
+        );
+    } else {
+        renderer.render(
+            app.clear_color(),
+            &quads,
+            canvas,
+            app.camera_view(),
+            viewport,
+        );
+    }
     // Styled UI passes (parity with `mp snap` in the CLI).
     let mut ui_diag = None;
     if let Some((mut tree, theme, font)) = mp_runtime::ui::styled_ui_for(&app) {
