@@ -1,13 +1,15 @@
 //! Sandbox policy and deterministic standard-library overrides for Luau.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use mlua::{Function, Lua, Table, Value};
 use mp_core::DeterministicRng;
 use mp_platform::assets::resolve_within;
 
-use crate::bridge::install_bridge;
+use crate::bridge::{LogRing, install_bridge_with_log_ring};
 use crate::bridge_ui::install_ui_bridge;
 use crate::{ScriptConfig, ScriptError};
 
@@ -23,6 +25,22 @@ pub fn install_sandbox(
     lua: &Lua,
     config: &ScriptConfig,
     standalone_rng: Arc<Mutex<DeterministicRng>>,
+) -> Result<Table, ScriptError> {
+    install_sandbox_with_log_ring(
+        lua,
+        config,
+        standalone_rng,
+        Arc::new(AtomicU32::new(0)),
+        Arc::new(Mutex::new(LogRing::new())),
+    )
+}
+
+pub(crate) fn install_sandbox_with_log_ring(
+    lua: &Lua,
+    config: &ScriptConfig,
+    standalone_rng: Arc<Mutex<DeterministicRng>>,
+    instructions: Arc<AtomicU32>,
+    log_ring: Arc<Mutex<LogRing>>,
 ) -> Result<Table, ScriptError> {
     lua.set_memory_limit(config.memory_limit_bytes)
         .map_err(|err| crate::map_mlua_error(err, "<sandbox>"))?;
@@ -40,13 +58,13 @@ pub fn install_sandbox(
     let mp = lua
         .create_table()
         .map_err(|err| crate::map_mlua_error(err, "<sandbox>"))?;
-    install_bridge(lua, &mp, standalone_rng)?;
+    install_bridge_with_log_ring(lua, &mp, standalone_rng, log_ring)?;
     install_ui_bridge(lua, &mp)?;
     globals
         .set("mp", mp.clone())
         .map_err(|err| crate::map_mlua_error(err, "<sandbox>"))?;
 
-    install_require(lua, &globals, config.root_dir.clone())?;
+    install_require(lua, &globals, config.root_dir.clone(), instructions)?;
 
     // Enable Luau read-only globals / safeenv sandboxing after installing `mp`.
     lua.sandbox(true)
@@ -82,7 +100,10 @@ fn install_require(
     lua: &Lua,
     globals: &Table,
     root_dir: Option<PathBuf>,
+    instructions: Arc<AtomicU32>,
 ) -> Result<(), ScriptError> {
+    let cache = Arc::new(Mutex::new(HashMap::<String, Value>::new()));
+    let active = Arc::new(Mutex::new(std::collections::HashSet::<String>::new()));
     let require_fn = lua
         .create_function(move |lua, req: String| {
             let Some(root) = root_dir.as_deref() else {
@@ -90,13 +111,46 @@ fn install_require(
                     "MP_SANDBOX_VIOLATION: require is disabled without root_dir".to_owned(),
                 ));
             };
-            let rel = validate_require_path(&req)?;
+            let rel = normalize_require_path(validate_require_path(&req)?);
             let resolved = resolve_within(root, root, &rel)
                 .map_err(|err| mlua::Error::RuntimeError(format!("MP_SANDBOX_VIOLATION: {err}")))?;
-            let source = std::fs::read_to_string(&resolved).map_err(|err| {
+            if let Some(value) = cache
+                .lock()
+                .map_err(|_| mlua::Error::RuntimeError("require cache poisoned".to_owned()))?
+                .get(&rel)
+                .cloned()
+            {
+                return Ok(value);
+            }
+            {
+                let mut loading = active
+                    .lock()
+                    .map_err(|_| mlua::Error::RuntimeError("require state poisoned".to_owned()))?;
+                if !loading.insert(rel.clone()) {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "MP_REQUIRE_CYCLE: {rel}"
+                    )));
+                }
+            }
+            let source = std::fs::read_to_string(root.join(&resolved)).map_err(|err| {
                 mlua::Error::RuntimeError(format!("MP_SANDBOX_VIOLATION: cannot read {rel}: {err}"))
-            })?;
-            lua.load(&source).set_name(rel).eval::<Value>()
+            });
+            instructions.store(0, Ordering::Relaxed);
+            let result = match source {
+                Ok(source) => lua.load(&source).set_name(rel.as_str()).eval::<Value>(),
+                Err(err) => Err(err),
+            };
+            if let Ok(mut loading) = active.lock() {
+                loading.remove(&rel);
+            }
+            let value = result
+                .map_err(|err| crate::map_mlua_error(err, &rel))
+                .map_err(|err| mlua::Error::RuntimeError(format!("{rel}: {err}")))?;
+            cache
+                .lock()
+                .map_err(|_| mlua::Error::RuntimeError("require cache poisoned".to_owned()))?
+                .insert(rel, value.clone());
+            Ok(value)
         })
         .map_err(|err| crate::map_mlua_error(err, "<sandbox>"))?;
     globals
@@ -125,6 +179,19 @@ pub fn validate_require_path(raw: &str) -> mlua::Result<String> {
         Ok(normalized)
     } else {
         Ok(format!("{normalized}.luau"))
+    }
+}
+
+fn normalize_require_path(path: String) -> String {
+    let normalized = path
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .collect::<Vec<_>>()
+        .join("/");
+    if normalized.ends_with(".luau") {
+        normalized
+    } else {
+        format!("{normalized}.luau")
     }
 }
 

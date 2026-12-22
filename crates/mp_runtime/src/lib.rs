@@ -121,6 +121,13 @@ pub trait RuntimeHook: Send + 'static {
         0
     }
 
+    /// Drain optional fixed-capacity host log records into caller-owned buffers.
+    /// Returns copied record count and fills `record_lengths[..count]` with byte
+    /// lengths in `bytes`; implementations may retain whole records that do not fit.
+    fn drain_logs(&mut self, _bytes: &mut [u8], _record_lengths: &mut [usize]) -> usize {
+        0
+    }
+
     /// Hot-reload script callbacks in place while preserving live state.
     fn reload_script(&mut self, _name: &str, _source: &str) -> Result<(), String> {
         Ok(())
@@ -985,6 +992,21 @@ impl GameApp {
         self.runtime_hook
             .as_deref()
             .map_or(0, RuntimeHook::used_memory)
+    }
+
+    /// Drain records from the installed runtime hook into caller-owned storage.
+    /// Returns the number of records copied; record byte lengths are written to
+    /// `record_lengths[..count]`. Hooks without log support return zero. The
+    /// scripting hook uses a 64-record ring of 256-byte entries: writes truncate
+    /// oversized records and overflow discards the oldest record.
+    pub fn drain_runtime_hook_logs(
+        &mut self,
+        bytes: &mut [u8],
+        record_lengths: &mut [usize],
+    ) -> usize {
+        self.runtime_hook
+            .as_deref_mut()
+            .map_or(0, |hook| hook.drain_logs(bytes, record_lengths))
     }
 
     /// Hot-reload an active script hook without resetting ECS entities or state.

@@ -4,7 +4,7 @@ use mp_core::StableId;
 use mp_platform::HapticPrimitive;
 use mp_runtime::{GameApp, HapticRequest};
 use mp_schema::{Canvas, Components, EntityDef, Scene, ShapeKind, ShapeSdf, Transform};
-use mp_script::{ScriptConfig, ScriptVm, with_app_scope};
+use mp_script::{ScriptConfig, ScriptPlugin, ScriptVm, with_app_scope};
 
 fn test_scene() -> Scene {
     Scene {
@@ -23,33 +23,49 @@ fn test_scene() -> Scene {
             height: 2400,
             background: [0.0, 0.0, 0.0, 1.0],
         },
-        root_entities: vec![EntityDef {
-            id: Some(7),
-            name: Some("player".to_owned()),
-            components: Components {
-                transform: Some(Transform {
-                    x: 10.0,
-                    y: 20.0,
-                    rot: 0.25,
-                    scale_x: 1.0,
-                    scale_y: 2.0,
-                }),
-                shape_sdf: Some(ShapeSdf {
-                    z_layer: 0.0,
-                    shape: ShapeKind::Circle,
-                    size: [64.0, 64.0],
-                    corner_radius: 0.0,
-                    fill: [1.0, 0.5, 0.25, 1.0],
-                    border: [1.0, 1.0, 1.0, 1.0],
-                    border_width: 0.0,
-                    shadow_feather: 0.0,
-                    shadow_offset: [0.0, 0.0],
-                    shadow_strength: 0.0,
-                    clip_rect: None,
-                }),
-                ..Components::default()
+        root_entities: vec![
+            EntityDef {
+                id: Some(7),
+                name: Some("player".to_owned()),
+                components: Components {
+                    transform: Some(Transform {
+                        x: 10.0,
+                        y: 20.0,
+                        rot: 0.25,
+                        scale_x: 1.0,
+                        scale_y: 2.0,
+                    }),
+                    shape_sdf: Some(ShapeSdf {
+                        z_layer: 0.0,
+                        shape: ShapeKind::Circle,
+                        size: [64.0, 64.0],
+                        corner_radius: 0.0,
+                        fill: [1.0, 0.5, 0.25, 1.0],
+                        border: [1.0, 1.0, 1.0, 1.0],
+                        border_width: 0.0,
+                        shadow_feather: 0.0,
+                        shadow_offset: [0.0, 0.0],
+                        shadow_strength: 0.0,
+                        clip_rect: None,
+                    }),
+                    ..Components::default()
+                },
             },
-        }],
+            EntityDef {
+                id: Some(8),
+                name: Some("no-visual".to_owned()),
+                components: Components {
+                    transform: Some(Transform {
+                        x: 0.0,
+                        y: 0.0,
+                        rot: 0.0,
+                        scale_x: 1.0,
+                        scale_y: 1.0,
+                    }),
+                    ..Components::default()
+                },
+            },
+        ],
     }
 }
 
@@ -130,12 +146,21 @@ assert(not mp.set_pos(id, 1, inf))
 assert(not mp.set_scale(id, -inf, 1))
 assert(not mp.set_rot(id, nan))
 assert(not mp.play_sfx(0, nan))
+assert(mp.pos("bad") == nil)
+assert(not mp.set_pos("bad", 1, 2))
+assert(not mp.play_sfx("bad", 1))
+assert(not mp.ui_text(1, "text"))
 
 assert(mp.entity("missing") == nil)
 assert(mp.pos(9999) == nil)
 assert(mp.scale(9999) == nil)
 assert(mp.rot(9999) == nil)
 assert(mp.visible(9999) == nil)
+assert(mp.visible(8) == nil)
+assert(mp.visible("bad") == nil)
+assert(mp.visible(id) == true)
+assert(mp.set_visible(id, false))
+assert(mp.visible(id) == false)
 assert(not mp.set_pos(9999, 1, 2))
 assert(not mp.set_visible(9999, true))
 assert(not mp.despawn(9999))
@@ -159,4 +184,118 @@ return true
     });
     assert!(despawn.is_ok(), "despawn failed: {despawn:?}");
     assert!(app.world().entity(StableId(7)).is_none());
+}
+
+#[test]
+fn world_bridges_require_scope_while_pure_helpers_and_standalone_rng_work() {
+    let vm = ScriptVm::new(ScriptConfig::default()).expect("vm");
+    for call in [
+        "mp.entity('player')",
+        "mp.pos(7)",
+        "mp.set_pos(7, 1, 2)",
+        "mp.scale(7)",
+        "mp.set_scale(7, 1, 1)",
+        "mp.rot(7)",
+        "mp.set_rot(7, 1)",
+        "mp.visible(7)",
+        "mp.set_visible(7, true)",
+        "mp.despawn(7)",
+        "mp.tick()",
+        "mp.dt()",
+        "mp.utc_secs()",
+        "mp.tick('bad')",
+        "mp.dt({})",
+        "mp.utc_secs(1, 'extra')",
+        "mp.ui_text('x', 'y')",
+        "mp.ui_visible('x', true)",
+        "mp.set_pos(7, 0 / 0, 1)",
+        "mp.set_scale(7, 1, 1 / 0)",
+        "mp.set_rot(7, 0 / 0)",
+        "mp.play_sfx(1, 0 / 0)",
+        "mp.set_pos('bad', 1, 2)",
+        "mp.play_sfx('bad', 1)",
+        "mp.ui_text(1, 'y')",
+        "mp.haptic('unknown_kind')",
+        "mp.play_sfx(1)",
+        "mp.haptic('tick')",
+    ] {
+        let err = vm
+            .eval_chunk("no-scope.luau", &format!("return {call}"))
+            .expect_err("world bridge must require callback scope");
+        assert_eq!(err, mp_script::ScriptError::NoScope, "{call}: {err:?}");
+    }
+    let pure = vm
+        .eval_chunk(
+            "standalone.luau",
+            "return {mp.sin(0), mp.cos(0), mp.rng(), mp.rng_range(2, 4)}",
+        )
+        .expect("pure helpers and standalone RNG");
+    let values = pure.as_table().expect("table");
+    assert_eq!(values.get::<f32>(1).unwrap(), 0.0);
+    assert_eq!(values.get::<f32>(2).unwrap(), 1.0);
+    assert!((0.0..1.0).contains(&values.get::<f32>(3).unwrap()));
+    assert!((2..=4).contains(&values.get::<i64>(4).unwrap()));
+}
+
+#[test]
+fn log_rings_are_vm_local_and_move_with_the_vm() {
+    let vm_a = ScriptVm::new(ScriptConfig::default()).expect("vm a");
+    let vm_b = ScriptVm::new(ScriptConfig::default()).expect("vm b");
+    vm_a.eval_chunk("a.luau", "mp.log('a1')").unwrap();
+    vm_b.eval_chunk("b.luau", "mp.log('b1')").unwrap();
+    vm_a.eval_chunk("a.luau", "mp.log('a2')").unwrap();
+    vm_b.eval_chunk("b.luau", "mp.log('b2')").unwrap();
+
+    let mut bytes = [0; 4];
+    let mut lengths = [0; 2];
+    // Neither a short byte buffer nor a short lengths buffer consumes the tail.
+    assert_eq!(vm_a.drain_logs(&mut bytes[..1], &mut lengths), 0);
+    assert_eq!(vm_a.drain_logs(&mut bytes, &mut lengths[..1]), 1);
+    assert_eq!(lengths[0], 2);
+    assert_eq!(&bytes[..2], b"a1");
+
+    std::thread::spawn(move || {
+        // Pending logs and the callback's destination travel with their VM.
+        vm_a.eval_chunk("a.luau", "mp.log('a3')").unwrap();
+        assert_eq!(vm_a.drain_logs(&mut bytes, &mut lengths), 2);
+        assert_eq!(lengths, [2, 2]);
+        assert_eq!(&bytes, b"a2a3");
+        assert_eq!(vm_a.drain_logs(&mut bytes, &mut lengths), 0);
+        assert_eq!(vm_b.drain_logs(&mut bytes, &mut lengths), 2);
+        assert_eq!(lengths, [2, 2]);
+        assert_eq!(&bytes, b"b1b2");
+        assert_eq!(vm_b.drain_logs(&mut bytes, &mut lengths), 0);
+    })
+    .join()
+    .expect("VMs remain Send with isolated logs");
+}
+
+#[test]
+fn runtime_hook_log_drains_do_not_consume_other_hooks_records() {
+    let plugin_a = ScriptPlugin::from_source(
+        "a.luau",
+        "return { on_tick = function() mp.log('a') end }",
+        ScriptConfig::default(),
+    );
+    let plugin_b = ScriptPlugin::from_source(
+        "b.luau",
+        "return { on_tick = function() mp.log('b') end }",
+        ScriptConfig::default(),
+    );
+    let mut app_a = GameApp::from_scene_with_plugin(test_scene(), 42, &plugin_a).unwrap();
+    let mut app_b = GameApp::from_scene_with_plugin(test_scene(), 42, &plugin_b).unwrap();
+    app_a.run_ticks(1);
+    app_b.run_ticks(1);
+    app_a.run_ticks(1);
+
+    let mut bytes = [0; 4];
+    let mut lengths = [0; 4];
+    assert_eq!(app_a.drain_runtime_hook_logs(&mut bytes, &mut lengths), 2);
+    assert_eq!(&lengths[..2], &[1, 1]);
+    assert_eq!(&bytes[..2], b"aa");
+    assert_eq!(app_a.drain_runtime_hook_logs(&mut bytes, &mut lengths), 0);
+    assert_eq!(app_b.drain_runtime_hook_logs(&mut bytes, &mut lengths), 1);
+    assert_eq!(lengths[0], 1);
+    assert_eq!(&bytes[..1], b"b");
+    assert_eq!(app_b.drain_runtime_hook_logs(&mut bytes, &mut lengths), 0);
 }

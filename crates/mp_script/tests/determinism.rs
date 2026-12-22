@@ -155,3 +155,56 @@ fn canonical_json_tags_non_finite_and_rejects_cycles_and_functions() {
         Err(ScriptError::Serialization(_))
     ));
 }
+
+#[test]
+fn canonical_json_rejects_integer_string_key_collision_and_normalizes_integer_numbers() {
+    let vm = ScriptVm::new(ScriptConfig::default()).expect("vm");
+    let collision = vm
+        .eval_chunk(
+            "collision.luau",
+            "local t = {[1] = 'int', ['1'] = 'str'} return t",
+        )
+        .expect("eval");
+    assert!(matches!(
+        lua_value_to_canonical_json(&collision),
+        Err(ScriptError::Serialization(message))
+            if message.contains("colliding canonical table key: 1")
+    ));
+
+    let values = vm
+        .eval_chunk("numbers.luau", "return {integer = 1, float = 1.0}")
+        .expect("eval");
+    let canonical = lua_value_to_canonical_json(&values).expect("canonical JSON");
+    assert_eq!(canonical["integer"], canonical["float"]);
+
+    let large_collision = vm
+        .eval_chunk(
+            "large-collision.luau",
+            "return {[9223372036854775808] = 'int', ['9223372036854776000'] = 'str'}",
+        )
+        .expect("large collision eval");
+    assert!(matches!(
+        lua_value_to_canonical_json(&large_collision),
+        Err(ScriptError::Serialization(message))
+            if message.contains("colliding canonical table key: 9223372036854776000")
+    ));
+}
+
+#[test]
+fn failed_snapshot_serialization_keeps_last_good_state_and_reports_error_metadata() {
+    let plugin = ScriptPlugin::from_source(
+        "state-error.luau",
+        "--!strict\nlocal M = {}\nfunction M.on_init(state) state.value = 12 end\nfunction M.on_tick(state) state.ticks = (state.ticks or 0) + 1; if state.ticks == 2 then state.bad = function() end end end\nreturn M",
+        ScriptConfig::default(),
+    );
+    let mut app = GameApp::from_scene_with_plugin(test_scene(), 42, &plugin).expect("app");
+    app.run_ticks(1);
+    let initial = app.snapshot();
+    assert_eq!(initial.script_state.as_ref().unwrap()["value"], 12);
+
+    app.run_ticks(1);
+    let failed = app.snapshot();
+    let state = failed.script_state.as_ref().unwrap();
+    assert!(state["$script_state_error"].as_str().is_some());
+    assert_eq!(state["$last_good"]["value"], 12);
+}

@@ -1,5 +1,8 @@
 //! `GamePlugin` implementation that mounts a sandboxed Luau script onto `GameApp`.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use mlua::{Function, Table, Value};
 use mp_runtime::{GameApp, GamePlugin, GestureKind, RuntimeHook, WidgetEvent};
 use serde_json::{Value as JsonValue, json};
@@ -12,7 +15,7 @@ use crate::{ScriptConfig, ScriptError, ScriptVm};
 ///
 /// The script module may return a table exposing optional callbacks:
 /// `on_init(state)`, `on_tick(state, dt)`, `on_gesture(state, kind, x, y, dx, dy)`,
-/// and `on_ui(state, widget_id, kind)`.
+/// `on_ui(state, widget_id, kind)`, and `on_reload(state)` for pure state migration.
 #[derive(Clone, Debug)]
 pub struct ScriptPlugin {
     name: String,
@@ -57,11 +60,14 @@ impl ScriptPlugin {
 
 impl GamePlugin for ScriptPlugin {
     fn register(&self, app: &mut GameApp) {
-        let hook = ScriptRuntimeHook::new(&self.name, &self.source, self.config.clone())
-            .unwrap_or_else(|err| {
-                panic!("failed to initialize ScriptPlugin '{}': {err}", self.name)
-            });
-        app.set_runtime_hook(Box::new(hook));
+        let hook: Box<dyn RuntimeHook> =
+            match ScriptRuntimeHook::new(&self.name, &self.source, self.config.clone()) {
+                Ok(hook) => Box::new(hook),
+                Err(err) => Box::new(FailedRuntimeHook {
+                    last_error: err.to_string(),
+                }),
+            };
+        app.set_runtime_hook(hook);
     }
 }
 
@@ -75,6 +81,7 @@ struct ScriptRuntimeHook {
     on_ui: Option<Function>,
     initialized: bool,
     last_error: Option<String>,
+    last_good_state: RefCell<Option<JsonValue>>,
 }
 
 impl ScriptRuntimeHook {
@@ -85,10 +92,10 @@ impl ScriptRuntimeHook {
             .lua()
             .create_table()
             .map_err(|err| crate::map_mlua_error(err, name))?;
-        let on_init = optional_fn(&module, "on_init");
-        let on_tick = optional_fn(&module, "on_tick");
-        let on_gesture = optional_fn(&module, "on_gesture");
-        let on_ui = optional_fn(&module, "on_ui");
+        let on_init = optional_fn(&module, "on_init")?;
+        let on_tick = optional_fn(&module, "on_tick")?;
+        let on_gesture = optional_fn(&module, "on_gesture")?;
+        let on_ui = optional_fn(&module, "on_ui")?;
         Ok(Self {
             name: name.to_owned(),
             vm,
@@ -99,6 +106,7 @@ impl ScriptRuntimeHook {
             on_ui,
             initialized: false,
             last_error: None,
+            last_good_state: RefCell::new(Some(json!({}))),
         })
     }
 
@@ -209,13 +217,23 @@ impl RuntimeHook for ScriptRuntimeHook {
             return Some(json!({ "$script_error": err }));
         }
         match lua_value_to_canonical_json(&Value::Table(self.state.clone())) {
-            Ok(val) => Some(val),
-            Err(err) => Some(json!({ "$script_state_error": err.to_string() })),
+            Ok(val) => {
+                *self.last_good_state.borrow_mut() = Some(val.clone());
+                Some(val)
+            }
+            Err(err) => Some(json!({
+                "$script_state_error": err.to_string(),
+                "$last_good": self.last_good_state.borrow().clone()
+            })),
         }
     }
 
     fn used_memory(&self) -> usize {
         self.vm.used_memory()
+    }
+
+    fn drain_logs(&mut self, bytes: &mut [u8], record_lengths: &mut [usize]) -> usize {
+        self.vm.drain_logs(bytes, record_lengths)
     }
 
     fn reload_script(&mut self, name: &str, source: &str) -> Result<(), String> {
@@ -224,12 +242,19 @@ impl RuntimeHook for ScriptRuntimeHook {
         } else {
             name
         };
-        let callbacks = self.vm.hot_reload(label, source).map_err(|diag| {
+        let mut callbacks = self.vm.hot_reload(label, source).map_err(|diag| {
             format!(
                 "{}:{}: {}: {}",
                 diag.file, diag.line, diag.code, diag.message
             )
         })?;
+        if let Some(migrate) = callbacks.on_reload.take() {
+            let candidate = clone_table(&self.vm, &self.state, label).map_err(|e| e.to_string())?;
+            self.vm
+                .call::<_, ()>(&migrate, &candidate, label)
+                .map_err(|e| e.to_string())?;
+            self.state = candidate;
+        }
         self.on_tick = callbacks.on_tick;
         self.on_gesture = callbacks.on_gesture;
         self.on_ui = callbacks.on_ui;
@@ -238,6 +263,69 @@ impl RuntimeHook for ScriptRuntimeHook {
     }
 }
 
-fn optional_fn(module: &Table, key: &str) -> Option<Function> {
-    module.get::<Option<Function>>(key).ok().flatten()
+struct FailedRuntimeHook {
+    last_error: String,
+}
+impl RuntimeHook for FailedRuntimeHook {
+    fn on_fixed_tick(&mut self, _: &mut GameApp) {}
+    fn snapshot_state(&self) -> Option<JsonValue> {
+        Some(json!({ "$script_error": self.last_error }))
+    }
+}
+
+fn optional_fn(module: &Table, key: &str) -> Result<Option<Function>, ScriptError> {
+    let value: Value = module
+        .get(key)
+        .map_err(|err| crate::map_mlua_error(err, "<module>"))?;
+    match value {
+        Value::Nil => Ok(None),
+        Value::Function(function) => Ok(Some(function)),
+        other => Err(ScriptError::Runtime(format!(
+            "module field '{key}' must be a function or nil, got {}",
+            other.type_name()
+        ))),
+    }
+}
+
+fn clone_table(vm: &ScriptVm, table: &Table, name: &str) -> Result<Table, ScriptError> {
+    let mut memo = HashMap::new();
+    clone_table_inner(vm, table, name, &mut memo)
+}
+
+fn clone_table_inner(
+    vm: &ScriptVm,
+    table: &Table,
+    name: &str,
+    memo: &mut HashMap<usize, Table>,
+) -> Result<Table, ScriptError> {
+    let ptr = table.to_pointer() as usize;
+    if let Some(cloned) = memo.get(&ptr) {
+        return Ok(cloned.clone());
+    }
+    let cloned = vm
+        .lua()
+        .create_table()
+        .map_err(|e| crate::map_mlua_error(e, name))?;
+    memo.insert(ptr, cloned.clone());
+    for pair in table.pairs::<Value, Value>() {
+        let (key, value) = pair.map_err(|e| crate::map_mlua_error(e, name))?;
+        let key = clone_table_value(vm, key, name, memo)?;
+        let value = clone_table_value(vm, value, name, memo)?;
+        cloned
+            .set(key, value)
+            .map_err(|e| crate::map_mlua_error(e, name))?;
+    }
+    Ok(cloned)
+}
+
+fn clone_table_value(
+    vm: &ScriptVm,
+    value: Value,
+    name: &str,
+    memo: &mut HashMap<usize, Table>,
+) -> Result<Value, ScriptError> {
+    match value {
+        Value::Table(table) => Ok(Value::Table(clone_table_inner(vm, &table, name, memo)?)),
+        other => Ok(other),
+    }
 }

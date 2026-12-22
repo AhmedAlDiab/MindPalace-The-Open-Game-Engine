@@ -132,10 +132,29 @@ pub(super) fn save_undo_snapshot(
     Ok(undo_path)
 }
 
+enum UndoLoad {
+    Missing,
+    Loaded(UndoRecord),
+    Corrupt(String),
+}
+
 pub(super) fn load_undo_snapshot(scene_path: &Path) -> Option<UndoRecord> {
     let (undo_path, _) = undo_path_for(scene_path).ok()?;
-    let bytes = std::fs::read(&undo_path).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    match load_undo_record(&undo_path) {
+        UndoLoad::Loaded(record) => Some(record),
+        UndoLoad::Missing | UndoLoad::Corrupt(_) => None,
+    }
+}
+
+fn load_undo_record(undo_path: &Path) -> UndoLoad {
+    match std::fs::read(undo_path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(record) => UndoLoad::Loaded(record),
+            Err(err) => UndoLoad::Corrupt(err.to_string()),
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => UndoLoad::Missing,
+        Err(err) => UndoLoad::Corrupt(err.to_string()),
+    }
 }
 
 pub(crate) fn run_undo(
@@ -145,34 +164,101 @@ pub(crate) fn run_undo(
     verbose: bool,
 ) -> Result<u8, CliError> {
     let scene_path = crate::project::resolve_scene(path)?;
-    let (undo_path, _) = undo_path_for(&scene_path)?;
-    let Some(record) = load_undo_snapshot(&scene_path) else {
-        let msg = format!("no undo snapshot found for {}", scene_path.display());
+    let (undo_path, rel) = undo_path_for(&scene_path)?;
+    let record = match load_undo_record(&undo_path) {
+        UndoLoad::Loaded(record) => record,
+        UndoLoad::Missing => {
+            let msg = format!("no undo snapshot found for {}", scene_path.display());
+            if json_output {
+                crate::print_json_with(
+                    &json!({
+                        "ok": false,
+                        "exit_code": crate::EXIT_ASSET,
+                        "error_code": "NO_UNDO_SNAPSHOT",
+                        "error": msg,
+                        "file": scene_path.display().to_string(),
+                    }),
+                    verbose,
+                );
+            }
+            return Err(CliError::asset(msg).reported_if(json_output));
+        }
+        UndoLoad::Corrupt(detail) => {
+            let msg = format!(
+                "corrupt undo snapshot for {}: {detail}",
+                scene_path.display()
+            );
+            if json_output {
+                crate::print_json_with(
+                    &json!({
+                        "ok": false,
+                        "exit_code": crate::EXIT_VALIDATION,
+                        "error_code": "CORRUPT_UNDO_SNAPSHOT",
+                        "error": msg,
+                        "file": scene_path.display().to_string(),
+                    }),
+                    verbose,
+                );
+            }
+            return Err(CliError::validation(msg).reported_if(json_output));
+        }
+    };
+    if record.scene != rel {
+        let msg = format!(
+            "undo snapshot belongs to '{}' instead of '{}'",
+            record.scene, rel
+        );
         if json_output {
             crate::print_json_with(
                 &json!({
                     "ok": false,
-                    "exit_code": crate::EXIT_ASSET,
-                    "error_code": "NO_UNDO_SNAPSHOT",
+                    "exit_code": crate::EXIT_CONFLICT,
+                    "error_code": "REV_MISMATCH",
                     "error": msg,
                     "file": scene_path.display().to_string(),
                 }),
                 verbose,
             );
         }
-        return Err(CliError::asset(msg).reported_if(json_output));
-    };
+        return Err(CliError::conflict(msg).reported_if(json_output));
+    }
     let current = std::fs::read(&scene_path).map_err(|error| {
         CliError::asset(format!("could not read {}: {error}", scene_path.display()))
     })?;
     let current_rev = scene_rev(&current);
+    if current_rev != record.written_rev {
+        let msg = format!(
+            "scene modified since last edit (expected rev {}, found {})",
+            record.written_rev, current_rev
+        );
+        if json_output {
+            crate::print_json_with(
+                &json!({
+                    "ok": false,
+                    "exit_code": crate::EXIT_CONFLICT,
+                    "error_code": "REV_MISMATCH",
+                    "error": msg,
+                    "file": scene_path.display().to_string(),
+                    "expected_rev": record.written_rev,
+                    "actual_rev": current_rev,
+                }),
+                verbose,
+            );
+        }
+        return Err(CliError::conflict(msg).reported_if(json_output));
+    }
     let restored_rev = scene_rev(record.content.as_bytes());
     let changed = current != record.content.as_bytes();
     if changed && !dry_run {
         write_atomically(&scene_path, &current, record.content.as_bytes())?;
     }
     if !dry_run {
-        let _ = std::fs::remove_file(&undo_path);
+        std::fs::remove_file(&undo_path).map_err(|error| {
+            CliError::asset(format!(
+                "could not remove undo snapshot {}: {error}",
+                undo_path.display()
+            ))
+        })?;
     }
     let status = if !changed {
         "unchanged"

@@ -28,7 +28,8 @@ pub(crate) fn hash_bodies(bodies: &[Option<RigidBody2D>; MAX_BODIES]) -> u64 {
         };
         mix(&mut h, &b.id.0.to_le_bytes());
         for v in [b.pos[0], b.pos[1], b.rot, b.vel[0], b.vel[1], b.ang_vel] {
-            mix(&mut h, &v.to_bits().to_le_bytes());
+            let canon = if v == 0.0 { 0.0_f32 } else { v };
+            mix(&mut h, &canon.to_bits().to_le_bytes());
         }
     }
     h

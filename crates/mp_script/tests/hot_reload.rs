@@ -139,3 +139,125 @@ fn broken_hot_reload_preserves_previous_callbacks_and_returns_diagnostic() {
         "old working on_tick must continue after rejected reloads"
     );
 }
+
+#[test]
+fn plugin_registration_reports_initialization_errors_without_panicking() {
+    let plugin = ScriptPlugin::from_source(
+        "bad-init.luau",
+        "--!strict\nerror('initial load failed')\nreturn {}",
+        ScriptConfig::default(),
+    );
+    let mut app = GameApp::from_scene_with_plugin(test_scene(), 42, &plugin).expect("app builds");
+    app.run_ticks(1);
+    let state = app.snapshot().script_state.expect("script error metadata");
+    assert!(
+        state["$script_error"]
+            .as_str()
+            .unwrap()
+            .contains("bad-init.luau")
+    );
+}
+
+#[test]
+fn non_function_callbacks_are_rejected_during_initial_load_and_reload() {
+    let bad_plugin = ScriptPlugin::from_source(
+        "initial.luau",
+        "return { on_tick = 1 }",
+        ScriptConfig::default(),
+    );
+    let mut rejected = GameApp::from_scene_with_plugin(test_scene(), 42, &bad_plugin)
+        .expect("registration captures invalid callback error");
+    rejected.run_ticks(1);
+    let rejected_state = rejected
+        .snapshot()
+        .script_state
+        .expect("callback error metadata");
+    assert!(
+        rejected_state["$script_error"]
+            .as_str()
+            .unwrap()
+            .contains("on_tick")
+    );
+
+    let plugin = ScriptPlugin::from_source("game.luau", SCRIPT_V1, ScriptConfig::default());
+    let mut app = GameApp::from_scene_with_plugin(test_scene(), 42, &plugin).expect("app");
+    app.run_ticks(2);
+    assert!(
+        app.reload_script("game.luau", "return { on_tick = false }")
+            .is_err()
+    );
+    app.run_ticks(1);
+    assert_eq!(app.snapshot().script_state.as_ref().unwrap()["score"], 3);
+}
+
+#[test]
+fn on_reload_migrates_state_and_failed_migration_keeps_old_state_and_callbacks() {
+    let plugin = ScriptPlugin::from_source("game.luau", SCRIPT_V1, ScriptConfig::default());
+    let mut app = GameApp::from_scene_with_plugin(test_scene(), 42, &plugin).expect("app");
+    app.run_ticks(3);
+    let migrated = r#"--!strict
+local M = {}
+function M.on_reload(state) state.score += 100 end
+function M.on_tick(state, _dt) state.score += 10 end
+return M
+"#;
+    app.reload_script("game.luau", migrated).expect("migration");
+    app.run_ticks(1);
+    assert_eq!(app.snapshot().script_state.as_ref().unwrap()["score"], 113);
+
+    let failing = r#"--!strict
+local M = {}
+function M.on_reload(state) state.score = -1 error('migration failed') end
+function M.on_tick(state, _dt) state.score += 1000 end
+return M
+"#;
+    assert!(app.reload_script("game.luau", failing).is_err());
+    app.run_ticks(1);
+    assert_eq!(app.snapshot().script_state.as_ref().unwrap()["score"], 123);
+}
+
+#[test]
+fn reload_clones_cyclic_aliased_tables_and_discards_failed_migration_mutations() {
+    let initial = r#"--!strict
+local M = {}
+function M.on_init(state)
+    local shared = { value = 0, parent = state }
+    local key = { owner = state }
+    state.self = state
+    state.first = shared
+    state.second = shared
+    state.lookup_key = key
+    state[key] = shared
+end
+return M
+"#;
+    let plugin = ScriptPlugin::from_source("graph.luau", initial, ScriptConfig::default());
+    let mut app = GameApp::from_scene_with_plugin(test_scene(), 42, &plugin).expect("app");
+    app.run_ticks(1);
+
+    let failed = r#"--!strict
+local M = {}
+function M.on_reload(state)
+    state.first.value = 99
+    error('reject migration')
+end
+return M
+"#;
+    assert!(app.reload_script("graph.luau", failed).is_err());
+
+    let successful = r#"--!strict
+local M = {}
+function M.on_reload(state)
+    assert(state.self == state)
+    assert(state.first == state.second)
+    assert(state.first.parent == state)
+    assert(state[state.lookup_key] == state.first)
+    assert(state.lookup_key.owner == state)
+    assert(state.first.value == 0)
+    state.first.value = 1
+end
+return M
+"#;
+    app.reload_script("graph.luau", successful)
+        .expect("cycle-safe migration with cloned table keys");
+}

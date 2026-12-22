@@ -38,8 +38,11 @@ pub(crate) fn is_safe_relative_uri(raw: &str) -> bool {
 }
 
 fn read_u32(bytes: &[u8], off: usize) -> Result<u32, String> {
+    let end = off
+        .checked_add(4)
+        .ok_or_else(|| "GLB offset overflow".to_owned())?;
     let s = bytes
-        .get(off..off + 4)
+        .get(off..end)
         .ok_or_else(|| "GLB truncated".to_owned())?;
     Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
 }

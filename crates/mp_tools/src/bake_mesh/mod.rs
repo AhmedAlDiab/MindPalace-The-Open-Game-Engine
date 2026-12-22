@@ -44,9 +44,9 @@ pub struct MeshBakeReport {
 /// Convert a `.glb` or `.gltf` asset into an `MPM1` binary + `.mesh.json`.
 pub fn bake_mesh(input: &Path, out_prefix: &Path) -> Result<MeshBakeReport, String> {
     let doc = load_gltf(input)?;
-    let (positions, normals, uvs, colors, indices) = extract_first_primitive(&doc)?;
+    let (positions, normals, uvs, colors, indices, material_index) = extract_first_primitive(&doc)?;
     let (bounds_min, bounds_max) = compute_bounds(&positions);
-    let (base_color, base_color_texture) = extract_material(&doc);
+    let (base_color, base_color_texture) = extract_material(&doc, material_index);
     let binary = encode_mpm1(&positions, &normals, &uvs, &colors, &indices);
 
     let (mesh_path, meta_path) = resolve_output_paths(out_prefix);
@@ -106,18 +106,34 @@ type PrimData = (
     Vec<[f32; 2]>,
     Vec<[u8; 4]>,
     Vec<u32>,
+    Option<usize>,
 );
 
 fn extract_first_primitive(doc: &GltfDoc) -> Result<PrimData, String> {
-    let prim = doc
+    let meshes = doc
         .json
         .get("meshes")
         .and_then(Value::as_array)
-        .and_then(|m| m.first())
+        .ok_or_else(|| "glTF contains no mesh primitives".to_owned())?;
+    let prims = meshes
+        .first()
         .and_then(|m| m.get("primitives"))
         .and_then(Value::as_array)
-        .and_then(|p| p.first())
         .ok_or_else(|| "glTF contains no mesh primitives".to_owned())?;
+    if meshes.len() > 1 || prims.len() > 1 {
+        return Err(format!(
+            "multi-mesh/multi-primitive glTF is not supported (meshes={}, primitives={})",
+            meshes.len(),
+            prims.len()
+        ));
+    }
+    let prim = prims
+        .first()
+        .ok_or_else(|| "glTF contains no mesh primitives".to_owned())?;
+    let material_index = prim
+        .get("material")
+        .and_then(Value::as_u64)
+        .map(|i| i as usize);
     let mode = prim.get("mode").and_then(Value::as_u64).unwrap_or(4);
     if mode != 4 {
         return Err(format!(
@@ -181,7 +197,7 @@ fn extract_first_primitive(doc: &GltfDoc) -> Result<PrimData, String> {
     } else {
         vec![[255, 255, 255, 255]; vcount]
     };
-    Ok((positions, normals, uvs, colors, indices))
+    Ok((positions, normals, uvs, colors, indices, material_index))
 }
 
 fn encode_mpm1(

@@ -131,12 +131,16 @@ pub(super) fn compute_bounds(positions: &[[f32; 3]]) -> ([f32; 3], [f32; 3]) {
     (min, max)
 }
 
-pub(super) fn extract_material(doc: &GltfDoc) -> ([f32; 4], Option<String>) {
-    let mat = doc
-        .json
-        .get("materials")
-        .and_then(Value::as_array)
-        .and_then(|m| m.first());
+pub(super) fn extract_material(
+    doc: &GltfDoc,
+    material_index: Option<usize>,
+) -> ([f32; 4], Option<String>) {
+    let mat = material_index.and_then(|idx| {
+        doc.json
+            .get("materials")
+            .and_then(Value::as_array)
+            .and_then(|m| m.get(idx))
+    });
     let pbr = mat.and_then(|m| m.get("pbrMetallicRoughness"));
     let base_color = pbr
         .and_then(|p| p.get("baseColorFactor"))

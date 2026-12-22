@@ -14,6 +14,7 @@ pub struct ReloadedCallbacks {
     pub on_tick: Option<Function>,
     pub on_gesture: Option<Function>,
     pub on_ui: Option<Function>,
+    pub on_reload: Option<Function>,
 }
 
 impl ScriptVm {
@@ -39,14 +40,31 @@ impl ScriptVm {
                 message,
             }
         })?;
-        Ok(ReloadedCallbacks {
-            on_tick: optional_fn(&module, "on_tick"),
-            on_gesture: optional_fn(&module, "on_gesture"),
-            on_ui: optional_fn(&module, "on_ui"),
+        let callbacks = (|| {
+            Ok(ReloadedCallbacks {
+                on_tick: optional_fn(&module, "on_tick")?,
+                on_gesture: optional_fn(&module, "on_gesture")?,
+                on_ui: optional_fn(&module, "on_ui")?,
+                on_reload: optional_fn(&module, "on_reload")?,
+            })
+        })();
+        callbacks.map_err(|message: String| ScriptDiagnostic {
+            file: name.to_owned(),
+            line: 1,
+            code: "MP_SCRIPT_RELOAD_ERROR".to_owned(),
+            message,
         })
     }
 }
 
-fn optional_fn(module: &Table, key: &str) -> Option<Function> {
-    module.get::<Option<Function>>(key).ok().flatten()
+fn optional_fn(module: &Table, key: &str) -> Result<Option<Function>, String> {
+    let value: mlua::Value = module.get(key).map_err(|err| err.to_string())?;
+    match value {
+        mlua::Value::Nil => Ok(None),
+        mlua::Value::Function(function) => Ok(Some(function)),
+        other => Err(format!(
+            "module field '{key}' must be a function or nil, got {}",
+            other.type_name()
+        )),
+    }
 }
