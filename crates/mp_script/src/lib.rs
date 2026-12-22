@@ -23,7 +23,7 @@ pub use vm::ScriptVm;
 
 /// Default per-VM Luau heap ceiling (`16 MiB`).
 pub const DEFAULT_MEMORY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
-/// Default instruction/interrupt budget per callback invocation.
+/// Default budget measured in Luau interrupt callbacks per invocation.
 pub const DEFAULT_INSTRUCTION_LIMIT: u32 = 1_000_000;
 /// Default seed used by standalone VMs when no host `GameApp` RNG is attached.
 pub const DEFAULT_SCRIPT_SEED: u64 = 0x5EED_CAFE_1234_5678;
@@ -36,7 +36,8 @@ pub(crate) const INSTRUCTION_LIMIT_MARKER: &str = "MP_INSTRUCTION_LIMIT";
 pub struct ScriptConfig {
     /// Hard ceiling enforced by Luau's allocator (`lua.set_memory_limit`).
     pub memory_limit_bytes: usize,
-    /// Maximum interrupt ticks permitted within a single callback.
+    /// Maximum Luau interrupt callbacks permitted within one script invocation. The watchdog
+    /// resets before each module evaluation and callback, including each fixed-tick callback.
     pub instruction_limit_per_tick: u32,
     /// Optional project/script root that confines `require(...)`.
     pub root_dir: Option<PathBuf>,
@@ -72,6 +73,8 @@ pub enum ScriptError {
     Runtime(String),
     /// A script attempted to escape the sandbox or use a forbidden API.
     SandboxViolation(String),
+    /// A world bridge was called without an active `GameApp` callback scope.
+    NoScope,
     /// State canonicalization failed (cycle, function, userdata, or thread).
     Serialization(String),
 }
@@ -88,6 +91,9 @@ impl fmt::Display for ScriptError {
             } => write!(f, "{file}:{line}: syntax error: {message}"),
             Self::Runtime(msg) => write!(f, "script runtime error: {msg}"),
             Self::SandboxViolation(msg) => write!(f, "script sandbox violation: {msg}"),
+            Self::NoScope => {
+                f.write_str("MP_SCRIPT_NO_SCOPE: world bridge requires an active GameApp callback")
+            }
             Self::Serialization(msg) => write!(f, "script serialization error: {msg}"),
         }
     }
@@ -117,6 +123,8 @@ pub(crate) fn map_mlua_error(err: mlua::Error, file: &str) -> ScriptError {
                     .map(|(_, rest)| rest.trim().to_owned())
                     .unwrap_or(msg);
                 ScriptError::SandboxViolation(clean)
+            } else if msg.contains("MP_SCRIPT_NO_SCOPE") {
+                ScriptError::NoScope
             } else {
                 ScriptError::Runtime(msg)
             }

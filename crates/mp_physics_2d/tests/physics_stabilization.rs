@@ -172,3 +172,50 @@ fn state_hash_is_invariant_under_slot_reuse() {
     assert_eq!((b, c), (b2, c2));
     assert_eq!(w1.state_hash(), w2.state_hash());
 }
+
+#[test]
+fn world_hash_canonicalizes_negative_zero() {
+    let mut w_pos = PhysicsWorld2D::new(PhysicsConfig::default());
+    let mut w_neg = PhysicsWorld2D::new(PhysicsConfig::default());
+    let shape = ColliderShape::Box {
+        half_extents: [0.5, 0.5],
+    };
+    let mat = Material2D::default();
+
+    let mut b_pos = RigidBody2D::new_dynamic(BodyId(0), shape, mat, [0.0, 0.0], 0.0).expect("pos");
+    b_pos.vel = [0.0, 0.0];
+    b_pos.ang_vel = 0.0;
+    let mut b_neg =
+        RigidBody2D::new_dynamic(BodyId(0), shape, mat, [-0.0, -0.0], -0.0).expect("neg");
+    b_neg.vel = [-0.0, -0.0];
+    b_neg.ang_vel = -0.0;
+
+    w_pos.add_body(b_pos).expect("add pos");
+    w_neg.add_body(b_neg).expect("add neg");
+    assert_eq!(w_pos.state_hash(), w_neg.state_hash());
+}
+
+#[test]
+fn adjacent_sliding_boxes_with_exact_touch_do_not_collide() {
+    let mut world = PhysicsWorld2D::new(PhysicsConfig {
+        gravity: [0.0, 0.0],
+        ..PhysicsConfig::default()
+    });
+    let shape = ColliderShape::Box {
+        half_extents: [0.5, 0.5],
+    };
+    let mat = Material2D::default();
+    let left = RigidBody2D::new_dynamic(BodyId(0), shape, mat, [0.0, 0.0], 0.0).expect("left");
+    let mut right =
+        RigidBody2D::new_dynamic(BodyId(0), shape, mat, [1.0, 0.0], 0.0).expect("right");
+    right.vel = [0.0, 1.0];
+    world.add_body(left).expect("add left");
+    world.add_body(right).expect("add right");
+
+    world.step(1.0 / 60.0);
+    assert!(
+        world.contacts().is_empty(),
+        "flush touching boxes with sep == 0.0 must not generate a contact: {:?}",
+        world.contacts()
+    );
+}

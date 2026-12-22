@@ -1165,9 +1165,13 @@ fn main() -> ExitCode {
                 }
             } else {
                 let out = out.unwrap_or_else(|| PathBuf::from("snap.png"));
-                match scene {
-                    Some(scene) => cmd_snap(
-                        &scene,
+                let target_scene = match scene {
+                    Some(scene) => Ok(scene),
+                    None => project::resolve_scene(Path::new(".")),
+                };
+                match target_scene {
+                    Ok(target_scene) => cmd_snap(
+                        &target_scene,
                         tick,
                         seed,
                         date.as_deref(),
@@ -1177,9 +1181,7 @@ fn main() -> ExitCode {
                         verbose,
                         json,
                     ),
-                    None => Err(CliError::validation(
-                        "snap requires --scene FILE or --shots SPEC.json",
-                    )),
+                    Err(err) => Err(err),
                 }
             }
         }
@@ -1534,6 +1536,59 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
     if file.ends_with(".scene3d.json") {
         return match mp_schema::scene3d::validate_scene_3d(&file, &text) {
             Ok(scene) => {
+                let root = mp_platform::assets::project_root(&scene_path);
+                let base_dir = scene_path.parent().unwrap_or(&root);
+                let mut asset_report = mp_schema::ValidationReport::default();
+                for (i, entity) in scene.entities.iter().enumerate() {
+                    for (field, src) in [
+                        (
+                            format!("entities[{i}].mesh.src"),
+                            Some(entity.mesh.src.as_str()),
+                        ),
+                        (
+                            format!("entities[{i}].mesh.texture"),
+                            entity.mesh.texture.as_deref(),
+                        ),
+                    ] {
+                        if let Some(reference) = src {
+                            let ok =
+                                mp_platform::assets::resolve_within(&root, base_dir, reference)
+                                    .map(|rel| root.join(rel).is_file())
+                                    .unwrap_or(false);
+                            if !ok {
+                                asset_report.errors.push(mp_schema::ValidationError {
+                                    code: "MISSING_ASSET".to_owned(),
+                                    file: file.clone(),
+                                    path: field,
+                                    message: format!("referenced 3D asset not found: {reference}"),
+                                    hint: String::new(),
+                                });
+                            }
+                        }
+                    }
+                }
+                if !asset_report.errors.is_empty() {
+                    if json_output {
+                        validate_hints::enrich(&mut asset_report);
+                        let truncated = validate_hints::cap_for_json(&mut asset_report);
+                        print_json_with(
+                            &json!({
+                                "ok": false,
+                                "exit_code": EXIT_VALIDATION,
+                                "error": "validation failed",
+                                "file": file,
+                                "errors": asset_report.errors,
+                                "warnings": asset_report.warnings,
+                                "truncated": truncated,
+                            }),
+                            verbose,
+                        );
+                    } else {
+                        print_validation_text(&asset_report);
+                        eprintln!("{file}: {} error(s)", asset_report.errors.len());
+                    }
+                    return Ok(EXIT_VALIDATION);
+                }
                 if json_output {
                     print_json_with(
                         &json!({
@@ -1557,6 +1612,7 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
             }
             Err(mut report) => {
                 if json_output {
+                    validate_hints::enrich(&mut report);
                     let truncated = validate_hints::cap_for_json(&mut report);
                     print_json_with(
                         &json!({

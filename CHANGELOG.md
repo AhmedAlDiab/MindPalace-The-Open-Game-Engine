@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (5ef0fef Stabilization Pass)
+
+- **Scripting (`mp_script`, `mp_runtime`):** Cached and cycle-guarded relative `require(...)` (reading `root.join(&resolved)`), fail-safe `ScriptPlugin` initialization (`FailedRuntimeHook`), strict non-coercing string decoding in `bridge_ui`, fixed-tuple decoding in `pos`/`set_pos` to preserve 0 Rust heap allocations per tick, VM-local bounded `LogRing` draining, and canonical `state_hash` serialization (`4b16c4e`).
+- **Physics (`mp_physics_2d`):** Canonicalized `-0.0` to `0.0` in `world_hash`, verified canonical `BodyId` pair ordering and `sep >= 0.0` separation filtering, and added regression tests for `-0.0` hashing and flush-touching sliding boxes (`4eea7d2`).
+- **CLI & Tools (`mp_cli`, `mp_tools`):** Hardened `mp scene undo` (`written_rev` exit-`5` conflict check, `record.scene` verification, missing vs. corrupt sidecar distinction, propagated removal errors), defaulted bare `mp snap` to the project scene, validated `.scene3d.json` `mesh.src`/`mesh.texture` assets via `resolve_within(root, base_dir, ...)` with `validate_hints::enrich`, and hardened `bake_mesh` against multi-mesh/multi-primitive inputs, wrong material indices, and `read_u32` offset overflow (`d0cc541`).
+
+### Verification (5ef0fef Stabilization Pass)
+
+- Rust 1.96.0: `fmt --check` and workspace Clippy (`-D warnings`) clean; debug workspace tests 174 suites, 1,300 passed, 0 failed/ignored (`MP_REQUIRE_JAVA=1`); release workspace tests 174 suites, 1,299 passed, 0 failed/ignored (`MP_REQUIRE_JAVA=1`).
+- Host Android `arm64-v8a` Clippy across 8 crates (`mp_android`, `mp_player_host`, `mp_mobile_kit`, `mp_physics_2d`, `mp_render_3d`, `mp_script`, `m2_arcade`, `m4_hybrid_3d`) passed with `-D warnings`.
+- `mp_script` release `zero_allocation`: `rust_allocs=0`, Lua memory `504,320 B` -> `504,320 B` (`0 B` delta). `mp schema digest`: `2,025 B` (`--3d`: `281 B`). Skill Pack v31 (`35c62196fe5d401f`) untouched.
+
 ### Added (Priority 5.5.3)
 
 - `llms.txt`: 1,955 B; `mp schema digest`: 2,025 B (2,048 B ceiling, SHA-256 `ba06a37b1a18bb9ee24c7f713184d0505e9a77a76027fbd0b139ab7a214700e5`); `mp schema digest --3d`: 281 B.

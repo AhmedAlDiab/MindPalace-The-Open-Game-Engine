@@ -23,6 +23,14 @@ fn convert(value: &Value, active_tables: &mut Vec<usize>) -> Result<JsonValue, S
         Value::Nil => Ok(JsonValue::Null),
         Value::Boolean(b) => Ok(JsonValue::Bool(*b)),
         Value::Integer(i) => Ok(JsonValue::from(*i)),
+        Value::Number(n)
+            if n.is_finite()
+                && n.fract() == 0.0
+                && *n >= i64::MIN as f64
+                && *n < i64::MAX as f64 =>
+        {
+            Ok(JsonValue::from(*n as i64))
+        }
         Value::Number(n) => Ok(number_to_json(*n)),
         Value::String(s) => {
             let text = s
@@ -96,14 +104,19 @@ fn convert_table_inner(
         match k {
             Value::Integer(i) if i >= 1 && all_positive_ints => {
                 int_keys.push((i, json_v.clone()));
-                entries.insert(i.to_string(), json_v);
+                insert_unique(&mut entries, i.to_string(), json_v)?;
             }
             Value::Number(n)
                 if n.is_finite() && n.fract() == 0.0 && n >= 1.0 && all_positive_ints =>
             {
+                if n >= i64::MAX as f64 {
+                    all_positive_ints = false;
+                    insert_unique(&mut entries, format_number_key(n), json_v)?;
+                    continue;
+                }
                 let i = n as i64;
                 int_keys.push((i, json_v.clone()));
-                entries.insert(i.to_string(), json_v);
+                insert_unique(&mut entries, i.to_string(), json_v)?;
             }
             Value::String(s) => {
                 all_positive_ints = false;
@@ -111,19 +124,19 @@ fn convert_table_inner(
                     .to_str()
                     .map_err(|err| ScriptError::Serialization(format!("non-utf8 key: {err}")))?
                     .to_owned();
-                entries.insert(key, json_v);
+                insert_unique(&mut entries, key, json_v)?;
             }
             Value::Integer(i) => {
                 all_positive_ints = false;
-                entries.insert(i.to_string(), json_v);
+                insert_unique(&mut entries, i.to_string(), json_v)?;
             }
             Value::Number(n) => {
                 all_positive_ints = false;
-                entries.insert(format!("{n}"), json_v);
+                insert_unique(&mut entries, format_number_key(n), json_v)?;
             }
             Value::Boolean(b) => {
                 all_positive_ints = false;
-                entries.insert(b.to_string(), json_v);
+                insert_unique(&mut entries, b.to_string(), json_v)?;
             }
             other => {
                 return Err(ScriptError::Serialization(format!(
@@ -152,4 +165,31 @@ fn convert_table_inner(
         map.insert(k, v);
     }
     Ok(JsonValue::Object(map))
+}
+
+fn insert_unique(
+    entries: &mut BTreeMap<String, JsonValue>,
+    key: String,
+    value: JsonValue,
+) -> Result<(), ScriptError> {
+    if entries.insert(key.clone(), value).is_some() {
+        return Err(ScriptError::Serialization(format!(
+            "colliding canonical table key: {key}"
+        )));
+    }
+    Ok(())
+}
+
+fn format_number_key(n: f64) -> String {
+    if n.is_nan() {
+        "nan".to_owned()
+    } else if n == f64::INFINITY {
+        "inf".to_owned()
+    } else if n == f64::NEG_INFINITY {
+        "-inf".to_owned()
+    } else if n == 0.0 {
+        "0".to_owned()
+    } else {
+        n.to_string()
+    }
 }

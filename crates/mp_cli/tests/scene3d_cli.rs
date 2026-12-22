@@ -56,6 +56,9 @@ fn validate_routes_scene3d_json_cleanly() {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
 
+    fs::create_dir_all(dir.join("assets")).unwrap();
+    fs::write(dir.join("assets/hero.mesh"), b"MPM1").unwrap();
+
     let good = dir.join("level.scene3d.json");
     fs::write(
         &good,

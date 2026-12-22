@@ -6,15 +6,17 @@ use std::sync::{Arc, Mutex};
 use mlua::{FromLuaMulti, IntoLuaMulti, Lua, Table, Value, VmState};
 use mp_core::DeterministicRng;
 
-use crate::sandbox::install_sandbox;
+use crate::bridge::LogRing;
+use crate::sandbox::install_sandbox_with_log_ring;
 use crate::{INSTRUCTION_LIMIT_MARKER, ScriptConfig, ScriptError, map_mlua_error};
 
-/// Owns a sandboxed Luau [`Lua`] state, deterministic RNG, and watchdog counter.
+/// Owns a sandboxed Luau [`Lua`] state, RNG, watchdog, and isolated log ring.
 pub struct ScriptVm {
     lua: Lua,
     config: ScriptConfig,
     instructions: Arc<AtomicU32>,
     standalone_rng: Arc<Mutex<DeterministicRng>>,
+    log_ring: Arc<Mutex<LogRing>>,
 }
 
 impl ScriptVm {
@@ -23,6 +25,7 @@ impl ScriptVm {
         let lua = Lua::new();
         let instructions = Arc::new(AtomicU32::new(0));
         let standalone_rng = Arc::new(Mutex::new(DeterministicRng::new(config.seed)));
+        let log_ring = Arc::new(Mutex::new(LogRing::new()));
 
         let limit = config.instruction_limit_per_tick;
         let counter = Arc::clone(&instructions);
@@ -36,13 +39,20 @@ impl ScriptVm {
             Ok(VmState::Continue)
         });
 
-        let _mp = install_sandbox(&lua, &config, Arc::clone(&standalone_rng))?;
+        let _mp = install_sandbox_with_log_ring(
+            &lua,
+            &config,
+            Arc::clone(&standalone_rng),
+            Arc::clone(&instructions),
+            Arc::clone(&log_ring),
+        )?;
 
         Ok(Self {
             lua,
             config,
             instructions,
             standalone_rng,
+            log_ring,
         })
     }
 
@@ -61,14 +71,27 @@ impl ScriptVm {
         self.lua.used_memory()
     }
 
-    /// Reset the per-callback instruction watchdog counter to zero.
+    /// Reset the per-invocation instruction watchdog counter to zero.
     pub fn reset_watchdog(&self) {
         self.instructions.store(0, Ordering::Relaxed);
     }
 
-    /// Number of interrupt ticks consumed by the most recent callback.
+    /// Number of interrupt callbacks consumed by the most recent invocation.
     pub fn last_instructions(&self) -> u32 {
         self.instructions.load(Ordering::Relaxed)
+    }
+
+    /// Drain only this VM's `mp.log` records into caller-owned buffers without allocating.
+    ///
+    /// `record_lengths[..count]` contains each record's byte length in `bytes`.
+    /// Records are drained FIFO and only whole records are copied; if the next
+    /// record does not fit, it remains queued. The fixed 64-record ring drops
+    /// the oldest record on overflow, and each record is truncated to 256 bytes.
+    pub fn drain_logs(&self, bytes: &mut [u8], record_lengths: &mut [usize]) -> usize {
+        self.log_ring
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .drain(bytes, record_lengths)
     }
 
     /// Replace the standalone RNG seed (used when running without a `GameApp`).
