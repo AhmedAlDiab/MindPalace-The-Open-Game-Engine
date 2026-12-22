@@ -6,47 +6,18 @@
 //! `MixState::process_interleaved` with a [`StreamSink`] attached, a
 //! [`AudioClock`] counting frames, and scheduled plays firing mid-buffer.
 //!
-//! It is one test on purpose: the counter is process-global, so two tests would
-//! race and report each other's allocations.
+//! The test drives the callback inline, so the test thread's counter covers
+//! the stop command, mixing, clock reads and final direct pulls.
+
+mod support;
 
 use mp_audio::{
     AudioBus, AudioClock, AudioCommand, COMMAND_CAPACITY, ClipBank, DEFAULT_SAMPLE_RATE, MixState,
     STREAM_RING_FRAMES, StereoFrame, StreamSink,
 };
 use rtrb::RingBuffer;
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
-
-struct CountingAllocator;
-
-// SAFETY: this wrapper delegates every operation to System with the original
-// layout and only adds a relaxed atomic increment on allocation.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: the caller upholds GlobalAlloc::alloc's layout contract.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: ptr and layout are forwarded unchanged from a matching
-        // allocation, as required by GlobalAlloc::dealloc.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: all arguments are forwarded unchanged and meet realloc's
-        // contract by virtue of the original caller.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
+use support::ALLOCATIONS;
 
 fn bank_with_clip() -> (Arc<ClipBank>, mp_audio::ClipId) {
     let mut bank = ClipBank::new();
@@ -107,7 +78,8 @@ fn streamed_audio_callbacks_do_not_allocate() {
             .unwrap();
     }
 
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    ALLOCATIONS.with(|_| {});
+    let before = ALLOCATIONS.get();
     // The previous track ends ahead of the 576 warmed/consumed frames. Its tail
     // must be discarded inside the measured callback without allocation.
     commands
@@ -148,7 +120,7 @@ fn streamed_audio_callbacks_do_not_allocate() {
             *frame = state.next_frame();
         }
     }
-    let after = ALLOCATIONS.load(Ordering::Relaxed);
+    let after = ALLOCATIONS.get();
 
     assert_eq!(after, before, "streamed audio callbacks allocated");
     assert!(state.clock().frames_rendered() >= base + 12 * 256);

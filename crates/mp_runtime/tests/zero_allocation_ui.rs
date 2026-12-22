@@ -4,9 +4,9 @@
 //! modals + Back, toasts, spotlight routing, Base/Scroll/Overlay emission
 //! and MSDF wrap/auto-fit — allocates zero heap bytes.
 
-use std::alloc::{GlobalAlloc, Layout, System};
+mod support;
+
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mp_platform::SafeAreaInsets;
 use mp_render_2d::{QuadBatch, TextLayoutOptions, layout_text_opts_into};
@@ -18,39 +18,6 @@ use mp_runtime::{GameApp, TouchEvent, TouchPhase};
 use mp_schema::assets::{MsdfFontMeta, MsdfGlyph};
 use mp_schema::{UiDoc, WidgetDef};
 use mp_ui::UIRect;
-
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
-thread_local! {
-    static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-fn count_allocation(bytes: usize) {
-    if COUNTING.try_with(|flag| flag.get()).unwrap_or(false) {
-        ALLOCATIONS.fetch_add(bytes, Ordering::Relaxed);
-    }
-}
-struct CountingAllocator;
-
-// SAFETY: all operations delegate to System with unchanged layouts/pointers.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count_allocation(layout.size());
-        // SAFETY: forwarded under the original allocation contract.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: forwarded from a matching allocation.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        count_allocation(new_size);
-        // SAFETY: forwarded under the original reallocation contract.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 fn font_meta() -> MsdfFontMeta {
     let glyph = |advance: f32, w: u32, h: u32| MsdfGlyph {
@@ -219,8 +186,7 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
         );
     }
 
-    COUNTING.with(|flag| flag.set(true));
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let before = support::begin();
     for frame in 0..120u64 {
         tree.update(canvas, insets);
         tree.update_world_pins(&app);
@@ -304,8 +270,7 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
         );
         sink.clear();
     }
-    let after = ALLOCATIONS.load(Ordering::Relaxed);
-    COUNTING.with(|flag| flag.set(false));
+    let after = support::end();
     assert_eq!(
         before, after,
         "styled UI frame allocated on the heap (before={before}, after={after})"

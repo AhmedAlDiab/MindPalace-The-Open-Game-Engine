@@ -1,28 +1,34 @@
 //! 12th release zero-allocation suite: `PhysicsWorld2D::step` allocates 0 bytes.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use mp_physics_2d::{
     BodyId, ColliderShape, ConvexPolygon2D, Falloff, GravityWell2D, JointId, Material2D,
     PhysicsConfig, PhysicsWorld2D, PinJoint2D, RigidBody2D, WellId,
 };
 
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn count_allocation() {
+    let _ = ALLOCATIONS.try_with(|n| n.set(n.get().wrapping_add(1)));
+}
 
 struct CountingAllocator;
 
 // SAFETY: forwards every call verbatim to System and only counts allocations.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        count_allocation();
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        count_allocation();
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -97,11 +103,12 @@ fn warmed_physics_world_step_does_not_allocate() {
     for _ in 0..10 {
         world.step(1.0 / 60.0);
     }
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    ALLOCATIONS.with(|_| {});
+    let before = ALLOCATIONS.get();
     for _ in 0..300 {
         world.step(1.0 / 60.0);
     }
-    let after = ALLOCATIONS.load(Ordering::Relaxed);
+    let after = ALLOCATIONS.get();
     assert_eq!(after, before, "PhysicsWorld2D::step allocated on the heap");
     assert!(world.state_hash() != 0);
 }

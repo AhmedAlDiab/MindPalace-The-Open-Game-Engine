@@ -1,17 +1,24 @@
 //! Allocation guard for reusable quad build/sort/draw-range generation.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use mp_render_2d::{QuadBatch, QuadInstance};
 
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn count_allocation() {
+    let _ = ALLOCATIONS.try_with(|n| n.set(n.get().wrapping_add(1)));
+}
+
 struct CountingAllocator;
 
 // SAFETY: all operations delegate to System with unchanged layouts/pointers.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        count_allocation();
         // SAFETY: forwarded under the original allocation contract.
         unsafe { System.alloc(layout) }
     }
@@ -20,7 +27,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        count_allocation();
         // SAFETY: forwarded under the original reallocation contract.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
@@ -71,7 +78,8 @@ fn quad_batch_build_does_not_allocate_after_warmup() {
         3.0,
     ));
     batch.build();
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    ALLOCATIONS.with(|_| {});
+    let before = ALLOCATIONS.get();
 
     for frame in 0..100 {
         batch.clear();
@@ -114,7 +122,7 @@ fn quad_batch_build_does_not_allocate_after_warmup() {
         assert!(!batch.draw_ranges().is_empty());
     }
 
-    let after = ALLOCATIONS.load(Ordering::Relaxed);
+    let after = ALLOCATIONS.get();
     assert_eq!(before, after, "QuadBatch::build allocated on the heap");
 }
 
@@ -148,9 +156,10 @@ fn polygon_ribbon_and_plotter_do_not_allocate_after_warmup() {
         color: [1.0; 4],
     };
 
-    // Warm once.
+    // Warm only the polygon; the first ribbon and plot calls are measured.
     batch.push_polygon(&poly, [1.0; 4]);
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    ALLOCATIONS.with(|_| {});
+    let before = ALLOCATIONS.get();
     for _ in 0..100 {
         batch.clear();
         batch.push_polygon(&poly, [1.0; 4]);
@@ -172,7 +181,7 @@ fn polygon_ribbon_and_plotter_do_not_allocate_after_warmup() {
         plot_radar(&mut batch, [40.0, 40.0], 25.0, &samples, style);
         std::hint::black_box(batch.indices().len());
     }
-    let after = ALLOCATIONS.load(Ordering::Relaxed);
+    let after = ALLOCATIONS.get();
     assert_eq!(
         before, after,
         "polygon/ribbon/plotter allocated on the heap"

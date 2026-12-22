@@ -1,43 +1,14 @@
 //! Integration guard for the callback's no-heap-allocation contract.
 
+mod support;
+
 use mp_audio::{
     AudioBus, AudioCommand, COMMAND_CAPACITY, ClipBank, ComboLadderConfig, ComboPitchLadder,
     DEFAULT_SAMPLE_RATE, MixState, SynthNote, Waveform,
 };
 use rtrb::RingBuffer;
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
-
-struct CountingAllocator;
-
-// SAFETY: this wrapper delegates every operation to System with the original
-// layout and only adds a relaxed atomic increment on allocation.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: the caller upholds GlobalAlloc::alloc's layout contract.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: ptr and layout are forwarded unchanged from a matching
-        // allocation, as required by GlobalAlloc::dealloc.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: all arguments are forwarded unchanged and meet realloc's
-        // contract by virtue of the original caller.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
+use support::ALLOCATIONS;
 
 #[test]
 fn one_hundred_callbacks_do_not_allocate() {
@@ -66,7 +37,8 @@ fn one_hundred_callbacks_do_not_allocate() {
     let mut ladder = ComboPitchLadder::new(ComboLadderConfig::default());
     let note_tpl = SynthNote::new(Waveform::Triangle, 330.0, 0.08, 0.3);
     state.process_interleaved(&mut output);
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    ALLOCATIONS.with(|_| {});
+    let before = ALLOCATIONS.get();
 
     for callback in 0..100 {
         if let Some(note) = ladder.trigger_note(
@@ -144,7 +116,7 @@ fn one_hundred_callbacks_do_not_allocate() {
         state.process_interleaved(&mut output);
     }
 
-    let after = ALLOCATIONS.load(Ordering::Relaxed);
+    let after = ALLOCATIONS.get();
     assert_eq!(after, before, "audio callbacks allocated on the heap");
     assert!(output.iter().any(|sample| *sample != 0.0));
 }

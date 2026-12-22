@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (Parallel Zero-Allocation Tests)
+
+- **Test isolation:** Nine shared allocation counters are now thread-local, so unrelated allocations on parallel `libtest` threads no longer count. Tests still assert zero allocation events or zero requested bytes on the measured thread. Production code and CI are unchanged.
+- **Verification:** On each of Rust `1.96.0` and `1.100.1`, all 13 suites (20 tests) passed once in debug with default parallelism and 10 times in release with four threads. Both `mp_render_2d` tests passed 20 additional four-thread release runs per compiler. **520/520** test executions passed in total. All 22 `mp_script` measurements recorded 0 Rust allocations and 0 B of Lua memory growth.
+- **Determinism:** The 2×2 compiler/profile matrix passed **20/20** locked hash checks. Direct release runs of `m2_arcade` passed **4/4** hash checks.
+
 ### Fixed (R26 — Overlapping Touches)
 
 - **Gestures (`mp_runtime`):** A second touch no longer cancels an active drag. With `multi_touch = false` (still the default), the original pointer keeps sending `DragMove` events. Overlap blocks new gestures until the last pointer lifts, so pinch-like motion before a drag starts produces no gesture. Explicit `multi_touch = true` still tracks pointers independently.

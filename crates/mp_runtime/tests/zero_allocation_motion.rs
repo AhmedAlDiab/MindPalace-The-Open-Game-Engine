@@ -1,29 +1,7 @@
+mod support;
+
 use mp_runtime::prelude::*;
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
-thread_local! { static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-static BYTES: AtomicUsize = AtomicUsize::new(0);
-struct Allocator;
-// SAFETY: requests retain System's allocation contract.
-unsafe impl GlobalAlloc for Allocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNTING.try_with(|c| c.get()).unwrap_or(false) {
-            BYTES.fetch_add(layout.size(), Ordering::Relaxed);
-        }
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(ptr, layout) }
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        if COUNTING.try_with(|c| c.get()).unwrap_or(false) {
-            BYTES.fetch_add(size, Ordering::Relaxed);
-        }
-        unsafe { System.realloc(ptr, layout, size) }
-    }
-}
-#[global_allocator]
-static ALLOCATOR: Allocator = Allocator;
+
 struct Assets;
 impl mp_platform::AssetSource for Assets {
     fn read_bytes(&self, _: &std::path::Path) -> std::io::Result<Vec<u8>> {
@@ -64,7 +42,7 @@ fn choreography_allocates_zero_heap_bytes() {
         33,
         "managed playback must emit real atlas quads"
     );
-    COUNTING.with(|c| c.set(true));
+    support::begin();
     for tick in 0..2000 {
         app.anim_sms_mut().set_state(handle, 0).unwrap();
         app.anim_sms_mut().trigger(handle, 1).unwrap();
@@ -100,11 +78,7 @@ fn choreography_allocates_zero_heap_bytes() {
         std::hint::black_box(app.completed_timeline_tags());
         std::hint::black_box(app.anim_events());
     }
-    COUNTING.with(|c| c.set(false));
+    let bytes = support::end();
     assert!(app.dropped_anim_events() > 0);
-    assert_eq!(
-        BYTES.load(Ordering::Relaxed),
-        0,
-        "motion allocated heap bytes"
-    );
+    assert_eq!(bytes, 0, "motion allocated heap bytes");
 }

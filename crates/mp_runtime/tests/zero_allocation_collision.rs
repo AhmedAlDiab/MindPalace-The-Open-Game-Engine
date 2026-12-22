@@ -5,33 +5,19 @@
 //! bytes across hundreds of cycles.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use mp_core::{Aabb2d, Circle2d, Ray2d, StableId};
 use mp_ecs::MpWorld;
 use mp_runtime::collision::{CollisionWorld, OverlapPair};
 use mp_schema::{Collider2d, ColliderShape2d, Transform};
 
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
-
 thread_local! {
-    /// Set only by the thread that is measuring, so allocations from the
-    /// libtest output thread can never enter a measurement window.
-    static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
 }
 
-fn counting() -> bool {
-    COUNTING.try_with(|flag| flag.get()).unwrap_or(false)
-}
-
-fn begin() -> usize {
-    COUNTING.with(|flag| flag.set(true));
-    ALLOCATIONS.load(Ordering::Relaxed)
-}
-
-fn end() -> usize {
-    COUNTING.with(|flag| flag.set(false));
-    ALLOCATIONS.load(Ordering::Relaxed)
+fn count_allocation() {
+    let _ = ALLOCATIONS.try_with(|n| n.set(n.get().wrapping_add(1)));
 }
 
 struct CountingAllocator;
@@ -39,9 +25,7 @@ struct CountingAllocator;
 // SAFETY: all operations delegate to System with unchanged layouts/pointers.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if counting() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
+        count_allocation();
         // SAFETY: forwarded under the original allocation contract.
         unsafe { System.alloc(layout) }
     }
@@ -50,9 +34,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if counting() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
+        count_allocation();
         // SAFETY: forwarded under the original reallocation contract.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
@@ -110,7 +92,8 @@ fn collision_queries_do_not_allocate() {
     collisions.overlap_pairs(&mut pairs);
     assert!(!pairs.is_empty(), "the fixture must produce overlaps");
 
-    let before = begin();
+    ALLOCATIONS.with(|_| {});
+    let before = ALLOCATIONS.get();
     for _ in 0..500 {
         collisions.rebuild(&world);
         collisions.query_point([0.0, 0.0], u32::MAX, &mut ids);
@@ -119,7 +102,7 @@ fn collision_queries_do_not_allocate() {
         collisions.overlap_pairs(&mut pairs);
         let _ = collisions.raycast(&ray, u32::MAX);
     }
-    let after = end();
+    let after = ALLOCATIONS.get();
     assert_eq!(before, after, "collision hot loop allocated on the heap");
 }
 
@@ -155,7 +138,8 @@ fn m14_geometry_ccd_and_steering_do_not_allocate() {
     let flow_cfg = WaypointFlowConfig::default();
     let moving = Circle2d::new([-100.0, 0.0], 8.0);
 
-    let before = begin();
+    ALLOCATIONS.with(|_| {});
+    let before = ALLOCATIONS.get();
     for _ in 0..200 {
         std::hint::black_box(slice_polygon_halfplane(
             &poly,
@@ -188,6 +172,6 @@ fn m14_geometry_ccd_and_steering_do_not_allocate() {
             flow_cfg,
         ));
     }
-    let after = end();
+    let after = ALLOCATIONS.get();
     assert_eq!(before, after, "M14.1 hot path allocated on the heap");
 }
