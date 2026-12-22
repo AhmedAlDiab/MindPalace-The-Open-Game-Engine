@@ -208,3 +208,37 @@ fn failed_snapshot_serialization_keeps_last_good_state_and_reports_error_metadat
     assert!(state["$script_state_error"].as_str().is_some());
     assert_eq!(state["$last_good"]["value"], 12);
 }
+
+#[test]
+fn locked_600_tick_luau_state_hash_is_compiler_and_profile_invariant() {
+    let source = r#"--!strict
+local M = {}
+
+function M.on_init(state)
+    state.ticks = 0
+    state.acc = 0.0
+    state.player = mp.entity("player")
+end
+
+function M.on_tick(state, dt)
+    state.ticks += 1
+    state.acc += mp.rng() * 0.01 + dt
+    local id = state.player
+    if id then
+        local x, y = mp.pos(id)
+        local angle = state.ticks * 0.05
+        mp.set_pos(id, x + mp.cos(angle) * 0.5, y + mp.sin(angle) * 0.5)
+    end
+end
+
+return M
+"#;
+    let plugin = ScriptPlugin::from_source("locked.luau", source, ScriptConfig::default());
+    let mut app = GameApp::from_scene_with_plugin(test_scene(), 42, &plugin).expect("app");
+    app.run_ticks(600);
+    let actual = app.snapshot().state_hash;
+    assert_eq!(
+        actual, "a323325b725f8342",
+        "locked 600-tick mp_script Luau state_hash diverged"
+    );
+}

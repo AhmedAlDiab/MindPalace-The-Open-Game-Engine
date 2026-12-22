@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Priority 5.5.4 — Compiler-Matrix Determinism)
+
+- Locked 600-tick cross-compiler/profile determinism hash tests: `mp_physics_2d::physics_integration::locked_600_tick_world_hash_is_compiler_and_profile_invariant` (`7b0025d3cffb17d5`) and `mp_script::determinism::locked_600_tick_luau_state_hash_is_compiler_and_profile_invariant` (`a323325b725f8342`) (`d0da068`).
+- Added `scripts/verify-determinism-matrix.sh` verifying all 5 locked hashes (`ed1947465865795a`, `f55156021c8928ca`, `04f1d8d81584f121`, `7b0025d3cffb17d5`, `a323325b725f8342`) across the 2×2 `1.96.0`/`1.100.1` × `debug`/`release` matrix (`8a12388`).
+- Expanded `.github/workflows/ci.yml` `determinism` job to `os: [ubuntu-24.04, windows-latest]` × `toolchain: ["1.96.0", "1.100.1"]` covering both `debug` and `release` profiles, locked by `docs_contract` (`fcccfe2`).
+
+### Verification (Priority 5.5.4)
+
+- `./scripts/verify-determinism-matrix.sh`: PASS across all 4 cells (`1.96.0`/`1.100.1` × `debug`/`release`) and all 5 locked hashes.
+- Dual-toolchain `fmt --check`, workspace Clippy (`1.96.0` & `+1.100.1`, `-D warnings`), and Host Android `arm64-v8a` Clippy (8 crates): PASS.
+- Protected paths (`Cargo.toml`, `Cargo.lock`, `crates/mp_schema/`, Skill Pack v31 `35c62196fe5d401f`, `llms.txt`, `docs/CLI_REFERENCE.md`, dev `AGENTS.md`): `0 B` diff.
+
 ### Fixed (5ef0fef Stabilization Pass)
 
 - **Scripting (`mp_script`, `mp_runtime`):** Cached and cycle-guarded relative `require(...)` (reading `root.join(&resolved)`), fail-safe `ScriptPlugin` initialization (`FailedRuntimeHook`), strict non-coercing string decoding in `bridge_ui`, fixed-tuple decoding in `pos`/`set_pos` to preserve 0 Rust heap allocations per tick, VM-local bounded `LogRing` draining, and canonical `state_hash` serialization (`4b16c4e`).

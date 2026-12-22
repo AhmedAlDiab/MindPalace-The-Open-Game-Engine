@@ -167,3 +167,58 @@ fn gravity_well_deflects_and_has_no_singularity_at_zero_distance() {
         o.pos
     );
 }
+
+#[test]
+fn locked_600_tick_world_hash_is_compiler_and_profile_invariant() {
+    let mut w = build_demo_world();
+    let mat = Material2D::default();
+    let anchor = w
+        .add_body(
+            RigidBody2D::new_static(
+                BodyId(0),
+                ColliderShape::Circle { radius: 0.1 },
+                mat,
+                [-4.0, 5.0],
+                0.0,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let bob = w
+        .add_body(
+            RigidBody2D::new_dynamic(
+                BodyId(0),
+                ColliderShape::Circle { radius: 0.4 },
+                mat,
+                [-2.0, 5.0],
+                0.0,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    w.add_pin_joint(PinJoint2D::new(
+        JointId(0),
+        anchor,
+        bob,
+        [0.0, 0.0],
+        [-2.0, 0.0],
+    ))
+    .unwrap();
+    w.add_gravity_well(GravityWell2D::new(
+        WellId(0),
+        [0.0, 2.0],
+        5.0,
+        0.5,
+        0.0,
+        Falloff::InverseSquare,
+    ))
+    .unwrap();
+    for _ in 0..600 {
+        w.step(1.0 / 60.0);
+    }
+    let actual = format!("{:016x}", w.state_hash());
+    assert_eq!(
+        actual, "7b0025d3cffb17d5",
+        "locked 600-tick mp_physics_2d world_hash diverged"
+    );
+}
