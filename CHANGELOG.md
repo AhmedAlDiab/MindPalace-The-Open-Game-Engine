@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (R26 — Overlapping Touches)
+
+- **Gestures (`mp_runtime`):** A second touch no longer cancels an active drag. With `multi_touch = false` (still the default), the original pointer keeps sending `DragMove` events. Overlap blocks new gestures until the last pointer lifts, so pinch-like motion before a drag starts produces no gesture. Explicit `multi_touch = true` still tracks pointers independently.
+- **Drag completion:** On `Up`, a qualifying `Swipe` precedes `DragEnd { cancelled: false }`. `Cancel` emits one `DragEnd { cancelled: true }` without a swipe or handoff. Warmed zero-allocation tests now cover both release orders, pinch-like motion and cancellation.
+
+### Changed (Documentation)
+
+- **README:** Reorganized around how to verify the engine’s claims, documented current limitations and identified `v0.15.0` as upcoming, not shipped.
+
+### Verification (R26)
+
+- `fmt` passed on Rust `1.96.0`. Workspace Clippy (`--all-targets`, `-D warnings`) passed on Rust `1.96.0` and `1.100.1`.
+- Workspace tests: **1,345** passed in debug on each compiler; **1,344** passed in release on `1.96.0` only. Each run covered 174 harnesses (151 nonempty), with 0 failed or ignored tests. Java 21 passed 7/7 distinct scenarios across 9 invocations per run, with no skips.
+- Release `zero_allocation` on each compiler: **13/13 suites, 20/20 tests** passed. `mp_script` reported `rust_allocs=0` and Lua memory `504,320 B` → `504,320 B` (`0 B` delta). These measurements apply only to the tested workloads.
+- Determinism: **20/20** checks passed across 4/4 compiler/profile combinations (2 compilers × debug/release × 5 locked hashes), plus 4/4 direct release checks for `m2_arcade`.
+- Host Android NDK Clippy (API 27, `arm64-v8a`, base crates only): 8/8 passed.
+
 ### Fixed (Audit-84be80b Hardening Pass)
 
 - **Audio & Android (`mp_audio`, `mp_android`):** Documented the 48 kHz (`DEFAULT_SAMPLE_RATE`) clip normalization invariant on `Mixer::set_sample_rate` (already called on Android reopen), routed `init_window_surface` failures through a single bounded `reset_device` retry, and emitted `value_too_large` for oversized storage values while keeping `bad_payload` for invalid keys (`68165bb`).

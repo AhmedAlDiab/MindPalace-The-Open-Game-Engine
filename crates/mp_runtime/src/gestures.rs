@@ -101,9 +101,9 @@ pub struct GestureConfig {
     /// Maximum ticks between pointer down and up for a gesture to qualify as a swipe.
     pub swipe_max_ticks: u64,
     pub long_press_ticks: u64,
-    /// When `false` (default), a second pointer cancels active drags and
-    /// suppresses gestures until all pointers lift. When `true`, up to
-    /// `MAX_GESTURE_POINTERS` pointers are tracked independently.
+    /// When `false` (default), a second pointer preserves an established drag
+    /// but suppresses new gestures until all tracked pointers lift or cancel.
+    /// When `true`, up to `MAX_GESTURE_POINTERS` pointers act independently.
     pub multi_touch: bool,
 }
 
@@ -264,21 +264,8 @@ impl GestureRecognizer {
                 .iter()
                 .any(|track| track.active && track.id != touch.pointer_id)
         {
+            // Gate new gestures only. The existing drag keeps its pointer and history.
             self.suppressed = true;
-            if let Some(active) = self
-                .tracks
-                .iter()
-                .position(|track| track.active && track.id != touch.pointer_id && track.drag)
-            {
-                let track = self.tracks[active];
-                self.emit(GestureEvent {
-                    pointer_id: track.id,
-                    kind: GestureKind::DragEnd { cancelled: true },
-                    start: track.start,
-                    end: track.last,
-                });
-                self.tracks[active].drag = false;
-            }
         }
         self.tracks[index] = PointerTrack {
             id: touch.pointer_id,
@@ -328,7 +315,7 @@ impl GestureRecognizer {
                 start: track.start,
                 end: [touch.x, touch.y],
             });
-        } else if track.drag && !self.suppressed {
+        } else if track.drag {
             self.emit(GestureEvent {
                 pointer_id: track.id,
                 kind: GestureKind::DragMove,
@@ -354,7 +341,7 @@ impl GestureRecognizer {
                     end: [touch.x, touch.y],
                 });
             }
-        } else if track.drag && !self.suppressed {
+        } else if track.drag {
             let dx = touch.x - track.start[0];
             let dy = touch.y - track.start[1];
             let distance_sq = dx * dx + dy * dy;
@@ -583,47 +570,33 @@ mod tests {
     }
 
     #[test]
-    fn second_pointer_cancels_drag_and_suppresses_until_clear() {
-        let mut recognizer = GestureRecognizer::new(GestureConfig::default());
-        recognizer.process(
-            1,
-            &[
-                event(0, TouchPhase::Down, 0., 0.),
-                event(0, TouchPhase::Move, 20., 0.),
-            ],
-        );
-        recognizer.process(2, &[event(1, TouchPhase::Down, 5., 5.)]);
-        assert_eq!(
-            recognizer.events()[0].kind,
-            GestureKind::DragEnd { cancelled: true }
-        );
-        recognizer.process(3, &[event(0, TouchPhase::Move, 80., 0.)]);
-        assert!(
-            recognizer.events().is_empty(),
-            "cancelled drag stays suppressed"
-        );
-        recognizer.process(4, &[event(1, TouchPhase::Up, 5., 5.)]);
-        recognizer.process(5, &[event(0, TouchPhase::Move, 100., 0.)]);
-        assert!(
-            recognizer.events().is_empty(),
-            "suppression survives second finger release"
-        );
-        recognizer.process(
-            6,
-            &[
-                event(0, TouchPhase::Up, 60., 0.),
-                event(1, TouchPhase::Up, 5., 5.),
-            ],
-        );
-        assert!(recognizer.events().is_empty());
-        recognizer.process(
-            7,
-            &[
-                event(0, TouchPhase::Down, 0., 0.),
-                event(0, TouchPhase::Up, 0., 0.),
-            ],
-        );
-        assert_eq!(recognizer.events()[0].kind, GestureKind::Tap);
+    fn second_pointer_preserves_drag_until_clear_or_duplicate_down() {
+        for clear in [true, false] {
+            let mut recognizer = GestureRecognizer::new(GestureConfig::default());
+            recognizer.process(0, &[event(0, TouchPhase::Down, 0., 0.)]);
+            recognizer.process(1, &[event(0, TouchPhase::Move, 20., 0.)]);
+            assert_eq!(recognizer.events()[0].kind, GestureKind::DragStart);
+            recognizer.process(2, &[event(1, TouchPhase::Down, 5., 5.)]);
+            assert!(recognizer.events().is_empty());
+            recognizer.process(3, &[event(0, TouchPhase::Move, 80., 0.)]);
+            assert_eq!(recognizer.events()[0].kind, GestureKind::DragMove);
+            if clear {
+                recognizer.clear();
+            } else {
+                recognizer.process(4, &[event(0, TouchPhase::Down, 10., 0.)]);
+            }
+            assert_eq!(
+                recognizer.events(),
+                &[GestureEvent {
+                    pointer_id: 0,
+                    kind: GestureKind::DragEnd { cancelled: true },
+                    start: [0., 0.],
+                    end: [80., 0.],
+                }]
+            );
+            recognizer.process(5, &[event(0, TouchPhase::Up, 10., 0.)]);
+            assert!(recognizer.events().is_empty());
+        }
     }
 
     #[test]

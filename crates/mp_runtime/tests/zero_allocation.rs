@@ -226,34 +226,40 @@ fn auto_wired_fx_does_not_allocate_over_warm_frames() {
 
 #[test]
 fn gestures_do_not_allocate_over_warm_ticks() {
-    use mp_runtime::{GestureConfig, GestureRecognizer, TouchEvent, TouchPhase};
+    use mp_runtime::TouchPhase::{Cancel, Down, Move, Up};
+    use mp_runtime::{GestureConfig, GestureRecognizer, TouchEvent};
     let mut recognizer = GestureRecognizer::new(GestureConfig::default());
-    let down = TouchEvent {
-        pointer_id: 0,
-        x: 0.,
+    let touch = |pointer_id, phase, x, timestamp_us| TouchEvent {
+        pointer_id,
+        x,
         y: 0.,
-        phase: TouchPhase::Down,
-        timestamp_us: 0,
+        phase,
+        timestamp_us,
     };
-    let move_event = TouchEvent {
-        pointer_id: 0,
-        x: 20.,
-        y: 0.,
-        phase: TouchPhase::Move,
-        timestamp_us: 1,
-    };
-    let up = TouchEvent {
-        pointer_id: 0,
-        x: 64.,
-        y: 0.,
-        phase: TouchPhase::Up,
-        timestamp_us: 2,
-    };
-    recognizer.process(1, &[down, move_event, up]);
+    let down = touch(0, Down, 0., 0);
+    let drag = touch(0, Move, 20., 1);
+    let motion = touch(0, Move, 50., 2);
+    let up = touch(0, Up, 64., 2);
+    let cancel = touch(0, Cancel, 64., 2);
+    let second = touch(1, Down, 120., 1);
+    let opposing = touch(1, Move, 60., 2);
+    let lift = touch(1, Up, 60., 2);
+    let samples: &[&[TouchEvent]] = &[
+        &[down, drag, up],
+        &[down, drag, second, motion, up, opposing, lift],
+        &[down, drag, second, opposing, lift, motion, up],
+        &[down, second, drag, opposing, up, lift],
+        &[down, drag, second, motion, cancel, lift],
+    ];
+    for sample in samples {
+        recognizer.process(1, sample);
+    }
     let before = begin();
     for tick in 2..2000 {
-        recognizer.process(tick, &[down, move_event, up]);
-        std::hint::black_box(recognizer.events());
+        for sample in samples {
+            recognizer.process(tick, sample);
+            std::hint::black_box(recognizer.events());
+        }
     }
     let after = end();
     assert_eq!(before, after, "gesture recognizer allocated");

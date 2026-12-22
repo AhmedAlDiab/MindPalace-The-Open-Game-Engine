@@ -1,6 +1,10 @@
-//! Integration tests for opt-in `GestureConfig::multi_touch` (`R26`).
+//! Default drag ownership and opt-in independent pointers (`R26`).
 
-use mp_runtime::{GestureConfig, GestureKind, GestureRecognizer, TouchEvent, TouchPhase};
+use mp_runtime::TouchPhase::{Cancel, Down, Move, Up};
+use mp_runtime::{
+    GestureConfig, GestureEvent, GestureKind, GestureRecognizer, SwipeDir4, SwipeDir8, TouchEvent,
+    TouchPhase,
+};
 
 fn ev(id: u32, phase: TouchPhase, x: f32, y: f32) -> TouchEvent {
     TouchEvent {
@@ -10,6 +14,121 @@ fn ev(id: u32, phase: TouchPhase, x: f32, y: f32) -> TouchEvent {
         phase,
         timestamp_us: 0,
     }
+}
+
+fn owner_event(kind: GestureKind, x: f32) -> GestureEvent {
+    GestureEvent {
+        pointer_id: 7,
+        kind,
+        start: [10., 20.],
+        end: [x, 20.],
+    }
+}
+
+#[test]
+fn default_drag_survives_muted_second_tap() {
+    let mut rec = GestureRecognizer::new(GestureConfig::default());
+    assert!(!rec.config().multi_touch);
+    rec.process(0, &[ev(7, Down, 10., 20.), ev(7, Move, 24., 20.)]);
+    assert_eq!(rec.events(), &[owner_event(GestureKind::DragStart, 24.)]);
+    rec.process(1, &[ev(2, Down, 90., 40.)]);
+    assert!(rec.events().is_empty());
+    rec.process(2, &[ev(7, Move, 30., 20.), ev(2, Up, 90., 40.)]);
+    assert_eq!(rec.events(), &[owner_event(GestureKind::DragMove, 30.)]);
+    rec.process(3, &[ev(7, Move, 36., 20.), ev(7, Up, 40., 20.)]);
+    assert_eq!(
+        rec.events(),
+        &[
+            owner_event(GestureKind::DragMove, 36.),
+            owner_event(GestureKind::DragEnd { cancelled: false }, 40.),
+        ]
+    );
+}
+
+#[test]
+fn default_owner_swipes_before_end_and_mutes_remaining_pointer() {
+    let mut rec = GestureRecognizer::new(GestureConfig::default());
+    rec.process(
+        0,
+        &[
+            ev(7, Down, 10., 20.),
+            ev(7, Move, 24., 20.),
+            ev(2, Down, 150., 40.),
+            ev(7, Move, 50., 20.),
+            ev(7, Up, 80., 20.),
+        ],
+    );
+    let swipe = GestureKind::Swipe {
+        dir4: SwipeDir4::Right,
+        dir8: SwipeDir8::Right,
+    };
+    assert_eq!(
+        rec.events(),
+        &[
+            owner_event(GestureKind::DragStart, 24.),
+            owner_event(GestureKind::DragMove, 50.),
+            owner_event(swipe, 80.),
+            owner_event(GestureKind::DragEnd { cancelled: false }, 80.),
+        ]
+    );
+    let held = rec.config().long_press_ticks;
+    rec.process(held, &[]);
+    assert!(rec.events().is_empty());
+    rec.process(
+        held + 1,
+        &[
+            ev(2, Move, 70., 40.),
+            ev(2, Up, 70., 40.),
+            ev(7, Down, 10., 20.),
+            ev(7, Up, 10., 20.),
+        ],
+    );
+    assert_eq!(rec.events(), &[owner_event(GestureKind::Tap, 10.)]);
+}
+
+#[test]
+fn default_pre_drag_opposing_motion_stays_muted_until_last_up() {
+    let mut rec = GestureRecognizer::new(GestureConfig::default());
+    rec.process(
+        0,
+        &[
+            ev(7, Down, 100., 20.),
+            ev(7, Move, 96., 20.),
+            ev(2, Down, 120., 20.),
+            ev(7, Move, 40., 20.),
+            ev(2, Move, 180., 20.),
+        ],
+    );
+    assert!(rec.events().is_empty());
+    rec.process(1, &[ev(2, Up, 180., 20.), ev(7, Move, 30., 20.)]);
+    assert!(rec.events().is_empty());
+    rec.process(2, &[ev(7, Up, 30., 20.)]);
+    assert!(rec.events().is_empty());
+    rec.process(3, &[ev(7, Down, 10., 20.), ev(7, Move, 30., 20.)]);
+    assert_eq!(rec.events(), &[owner_event(GestureKind::DragStart, 30.)]);
+}
+
+#[test]
+fn default_owner_cancel_ends_once_without_swipe_or_handoff() {
+    let mut rec = GestureRecognizer::new(GestureConfig::default());
+    rec.process(0, &[ev(7, Down, 10., 20.), ev(7, Move, 24., 20.)]);
+    assert_eq!(rec.events(), &[owner_event(GestureKind::DragStart, 24.)]);
+    rec.process(1, &[ev(2, Down, 90., 40.), ev(2, Move, 20., 40.)]);
+    assert!(rec.events().is_empty());
+    rec.process(2, &[ev(7, Cancel, 80., 20.)]);
+    assert_eq!(
+        rec.events(),
+        &[owner_event(GestureKind::DragEnd { cancelled: true }, 80.)]
+    );
+    rec.process(
+        3,
+        &[
+            ev(7, Up, 80., 20.),
+            ev(2, Move, 10., 40.),
+            ev(2, Up, 10., 40.),
+        ],
+    );
+    assert!(rec.events().is_empty());
 }
 
 #[test]

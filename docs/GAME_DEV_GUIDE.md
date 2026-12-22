@@ -201,8 +201,12 @@ use `mp schema digest` when you only need the component/field shapes.
 Use `app.set_gesture_config(GestureConfig::default())` and inspect
 `app.gesture_events()` in fixed systems after recognition. Events cover Tap,
 `LongPress { pos, held_ticks }`, Swipe and drag. LongPress fires once within slop and suppresses Tap;
-a fast Down/Move/Move/Up flick emits Swipe plus an uncancelled DragEnd even
-after drag starts. Pinch cancellation suppresses drag until release.
+a fast Down/Move/Move/Up flick emits Swipe before an uncancelled DragEnd.
+By default (`multi_touch: false`), a second touch leaves an active drag with
+its original pointer, which can keep moving, release or cancel. Overlap blocks
+new gestures until all tracked pointers lift or cancel. If two fingers touch
+before either starts dragging, pinch-like motion produces no gestures.
+Set `multi_touch: true` to recognize gestures independently per pointer.
 `dropped_gesture_count()` reports fixed-capacity overflow without allocating.
 Release under slop still emits Tap after `tap_max_ticks` if LongPress has not fired.
 Moving outside slop cancels LongPress for that touch; returning inside slop before
