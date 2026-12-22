@@ -239,3 +239,83 @@ fn rejects_escaping_bin_uris_and_out_paths() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn rejects_multi_primitive_and_honors_declared_material_index() {
+    let dir = temp_dir("multi_mat");
+    let bin = tri_bin();
+
+    // Multi-primitive glTF fails closed naming both counts.
+    let multi = format!(
+        r#"{{
+  "asset": {{ "version": "2.0" }},
+  "buffers": [ {{ "byteLength": {} }} ],
+  "bufferViews": [
+    {{ "buffer": 0, "byteOffset": 0, "byteLength": 36 }},
+    {{ "buffer": 0, "byteOffset": 36, "byteLength": 6 }}
+  ],
+  "accessors": [
+    {{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" }},
+    {{ "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" }}
+  ],
+  "meshes": [
+    {{ "primitives": [
+      {{ "attributes": {{ "POSITION": 0 }}, "indices": 1 }},
+      {{ "attributes": {{ "POSITION": 0 }}, "indices": 1 }}
+    ] }}
+  ]
+}}"#,
+        bin.len()
+    );
+    let multi_path = dir.join("multi.glb");
+    fs::write(&multi_path, build_glb(&multi, &bin)).unwrap();
+    let out = Command::new(mp())
+        .current_dir(&dir)
+        .args(["bake", "mesh", "multi.glb", "--out", "out/multi", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let v: Value = serde_json::from_slice(&out.stdout).expect("single json");
+    let err = v["error"].as_str().unwrap_or("");
+    assert!(
+        err.contains("meshes=1") && err.contains("primitives=2"),
+        "expected both counts in error: {err}"
+    );
+
+    // Primitive referencing material index 1 uses material[1], not material[0].
+    let mat1 = format!(
+        r#"{{
+  "asset": {{ "version": "2.0" }},
+  "buffers": [ {{ "byteLength": {} }} ],
+  "bufferViews": [
+    {{ "buffer": 0, "byteOffset": 0, "byteLength": 36 }},
+    {{ "buffer": 0, "byteOffset": 36, "byteLength": 6 }}
+  ],
+  "accessors": [
+    {{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" }},
+    {{ "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" }}
+  ],
+  "materials": [
+    {{ "pbrMetallicRoughness": {{ "baseColorFactor": [1.0, 0.0, 0.0, 1.0] }} }},
+    {{ "pbrMetallicRoughness": {{ "baseColorFactor": [0.0, 0.0, 1.0, 1.0] }} }}
+  ],
+  "meshes": [
+    {{ "primitives": [ {{ "attributes": {{ "POSITION": 0 }}, "indices": 1, "material": 1 }} ] }}
+  ]
+}}"#,
+        bin.len()
+    );
+    let mat1_path = dir.join("mat1.glb");
+    fs::write(&mat1_path, build_glb(&mat1, &bin)).unwrap();
+    let out_mat = Command::new(mp())
+        .current_dir(&dir)
+        .args(["bake", "mesh", "mat1.glb", "--out", "out/mat1", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out_mat.status.code(), Some(0));
+    let meta: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("out/mat1.mesh.json")).unwrap()).unwrap();
+    assert_eq!(meta["base_color"], serde_json::json!([0.0, 0.0, 1.0, 1.0]));
+
+    let _ = fs::remove_dir_all(&dir);
+}

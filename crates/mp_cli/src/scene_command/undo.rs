@@ -160,6 +160,7 @@ fn load_undo_record(undo_path: &Path) -> UndoLoad {
 pub(crate) fn run_undo(
     path: &Path,
     dry_run: bool,
+    force: bool,
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
@@ -226,7 +227,7 @@ pub(crate) fn run_undo(
         CliError::asset(format!("could not read {}: {error}", scene_path.display()))
     })?;
     let current_rev = scene_rev(&current);
-    if current_rev != record.written_rev {
+    if !force && current_rev != record.written_rev {
         let msg = format!(
             "scene modified since last edit (expected rev {}, found {})",
             record.written_rev, current_rev

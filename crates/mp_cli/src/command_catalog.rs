@@ -213,9 +213,9 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     },
     CommandMeta {
         name: "scene undo",
-        args: "[PATH] [--dry-run] [--json] [--verbose]",
+        args: "[PATH] [--dry-run] [--force] [--json] [--verbose]",
         purpose: "Restore the previous scene bytes from the single-step atomic undo snapshot.",
-        exit_codes: &[0, 1, 2],
+        exit_codes: &[0, 1, 2, 5],
         reference: REF_SCENE,
         keywords: &["scene", "undo", "revert", "restore", "rollback", "backup"],
     },
