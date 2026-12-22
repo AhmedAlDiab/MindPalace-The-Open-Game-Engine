@@ -179,13 +179,14 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked --message-format=short -- -D warnings
 
   determinism:
-    name: locked determinism hashes (${{ matrix.os }})
+    name: locked determinism hashes (${{ matrix.os }}, ${{ matrix.toolchain }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-latest]
+        toolchain: ["1.96.0", "1.100.1"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -198,31 +199,57 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          toolchain: ${{ env.CI_TOOLCHAIN }}
+          toolchain: ${{ matrix.toolchain }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: m2_arcade hash is unchanged
+      - name: m2_arcade hash is unchanged (debug)
+        shell: pwsh
+        run: |
+          cargo run -q -p mp_cli --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "m2_arcade debug determinism diverged (exit $LASTEXITCODE)" }
+
+      - name: m2_arcade hash is unchanged (release)
         shell: pwsh
         run: |
           cargo run -q -p mp_cli --release --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "m2_arcade determinism diverged (exit $LASTEXITCODE)" }
+          if ($LASTEXITCODE -ne 0) { throw "m2_arcade release determinism diverged (exit $LASTEXITCODE)" }
 
-      - name: m2_arcade snapshot state without replay input is unchanged
+      - name: m2_arcade snapshot state without replay input is unchanged (debug)
+        shell: pwsh
+        run: |
+          cargo run -q -p mp_cli --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --expect f55156021c8928ca --json | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "snapshot state debug diverged (exit $LASTEXITCODE)" }
+
+      - name: m2_arcade snapshot state without replay input is unchanged (release)
         shell: pwsh
         run: |
           cargo run -q -p mp_cli --release --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --expect f55156021c8928ca --json | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "snapshot state diverged (exit $LASTEXITCODE)" }
+          if ($LASTEXITCODE -ne 0) { throw "snapshot state release diverged (exit $LASTEXITCODE)" }
 
-      - name: fresh 2d-arcade scaffold hash is unchanged
+      - name: fresh 2d-arcade scaffold hash is unchanged (debug + release)
         shell: pwsh
         run: |
           $project = Join-Path $env:RUNNER_TEMP "mp-ci-scaffold"
           Remove-Item $project -Recurse -Force -ErrorAction SilentlyContinue
           cargo run -q -p mp_cli --release --locked -- new $project --template 2d-arcade --json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "mp new failed (exit $LASTEXITCODE)" }
+          cargo run -q -p mp_cli --locked -- sim $project --ticks 600 --seed 42 --date 2026-01-01 --expect 04f1d8d81584f121 --json | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "scaffold debug determinism diverged (exit $LASTEXITCODE)" }
           cargo run -q -p mp_cli --release --locked -- sim $project --ticks 600 --seed 42 --date 2026-01-01 --expect 04f1d8d81584f121 --json | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "scaffold determinism diverged (exit $LASTEXITCODE)" }
+          if ($LASTEXITCODE -ne 0) { throw "scaffold release determinism diverged (exit $LASTEXITCODE)" }
+
+      - name: Physics and Luau locked hashes (debug + release)
+        shell: pwsh
+        run: |
+          cargo test -p mp_physics_2d --test physics_integration --locked
+          if ($LASTEXITCODE -ne 0) { throw "mp_physics_2d debug determinism diverged" }
+          cargo test -p mp_physics_2d --release --test physics_integration --locked
+          if ($LASTEXITCODE -ne 0) { throw "mp_physics_2d release determinism diverged" }
+          cargo test -p mp_script --test determinism --locked
+          if ($LASTEXITCODE -ne 0) { throw "mp_script debug determinism diverged" }
+          cargo test -p mp_script --release --test determinism --locked
+          if ($LASTEXITCODE -ne 0) { throw "mp_script release determinism diverged" }
 
   android-ndk-check:
     name: Android Rust cross-check (arm64-v8a)

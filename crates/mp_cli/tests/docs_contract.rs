@@ -400,6 +400,9 @@ fn ci_workflow_runs_the_documented_gates() {
         "ed1947465865795a",
         "f55156021c8928ca",
         "04f1d8d81584f121",
+        "toolchain: [\"1.96.0\", \"1.100.1\"]",
+        "cargo test -p mp_physics_2d --test physics_integration --locked",
+        "cargo test -p mp_script --test determinism --locked",
         "JAVA_HOME_21_X64",
         "MP_REQUIRE_JAVA: \"1\"",
     ] {

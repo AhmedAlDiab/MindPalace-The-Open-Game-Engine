@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Verify bit-identical determinism hashes across the 2x2 compiler x profile matrix:
+#   Toolchains: 1.96.0 (MSRV), 1.100.1 (CI)
+#   Profiles:   debug, release
+# Runs targeted builds only (no full fat-LTO workspace release rebuild).
+
+set -euo pipefail
+
+export CARGO_INCREMENTAL=0
+export CXX="${CXX:-g++}"
+
+WORK_ROOT=$(mktemp -d /tmp/mp-det-XXXXXX)
+cleanup() {
+  rm -rf "$WORK_ROOT" /tmp/mp-det-*
+}
+trap cleanup EXIT
+
+TOOLCHAINS=(1.96.0 1.100.1)
+PROFILES=(debug release)
+
+M2_INPUT_HASH="ed1947465865795a"
+M2_NOINPUT_HASH="f55156021c8928ca"
+SCAFFOLD_HASH="04f1d8d81584f121"
+PHYSICS_HASH="7b0025d3cffb17d5"
+SCRIPT_HASH="a323325b725f8342"
+
+printf "%-10s %-8s %-18s %-18s %-18s %-18s %-18s\n" \
+  "Toolchain" "Profile" "m2_input" "m2_no_input" "scaffold" "mp_physics_2d" "mp_script"
+printf "%-10s %-8s %-18s %-18s %-18s %-18s %-18s\n" \
+  "---------" "-------" "----------------" "----------------" "----------------" "----------------" "----------------"
+
+for tc in "${TOOLCHAINS[@]}"; do
+  for prof in "${PROFILES[@]}"; do
+    prof_flag=""
+    if [[ "$prof" == "release" ]]; then
+      prof_flag="--release"
+    fi
+
+    # 1. m2_arcade with test-input.json
+    cargo +"$tc" run -q -j 1 -p mp_cli $prof_flag --locked -- \
+      sim examples/m2_arcade --ticks 600 --seed 42 \
+      --input examples/m2_arcade/test-input.json \
+      --expect "$M2_INPUT_HASH" --json >/dev/null
+
+    # 2. m2_arcade without replay input
+    cargo +"$tc" run -q -j 1 -p mp_cli $prof_flag --locked -- \
+      sim examples/m2_arcade --ticks 600 --seed 42 \
+      --expect "$M2_NOINPUT_HASH" --json >/dev/null
+
+    # 3. Fresh 2d-arcade scaffold
+    scaffold_dir="$WORK_ROOT/scaffold-${tc}-${prof}"
+    cargo +"$tc" run -q -j 1 -p mp_cli $prof_flag --locked -- \
+      new "$scaffold_dir" --template 2d-arcade --json >/dev/null
+    cargo +"$tc" run -q -j 1 -p mp_cli $prof_flag --locked -- \
+      sim "$scaffold_dir" --ticks 600 --seed 42 --date 2026-01-01 \
+      --expect "$SCAFFOLD_HASH" --json >/dev/null
+
+    # 4. mp_physics_2d locked 600-tick world_hash
+    cargo +"$tc" test -q -j 1 $prof_flag -p mp_physics_2d \
+      --test physics_integration locked_600_tick --locked -- --test-threads=1 >/dev/null
+
+    # 5. mp_script locked 600-tick Luau state_hash
+    cargo +"$tc" test -q -j 1 $prof_flag -p mp_script \
+      --test determinism locked_600_tick --locked -- --test-threads=1 >/dev/null
+
+    printf "%-10s %-8s %-18s %-18s %-18s %-18s %-18s\n" \
+      "$tc" "$prof" "$M2_INPUT_HASH" "$M2_NOINPUT_HASH" "$SCAFFOLD_HASH" "$PHYSICS_HASH" "$SCRIPT_HASH"
+  done
+done
+
+echo "PASS: all 4 compiler x profile cells match all 5 locked determinism hashes."
