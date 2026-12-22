@@ -159,7 +159,10 @@ impl MemoryStorage {
             self.rejected_writes = self.rejected_writes.saturating_add(1);
             return Err(StorageError::Io(message));
         }
-        self.total_bytes = self.total_bytes - old_len + new_len;
+        self.total_bytes = self
+            .total_bytes
+            .saturating_sub(old_len)
+            .saturating_add(new_len);
         self.entries.insert(key.to_owned(), value.to_vec());
         Ok(())
     }

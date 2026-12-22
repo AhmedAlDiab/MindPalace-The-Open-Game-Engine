@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (Audit-84be80b Hardening Pass)
+
+- **Audio & Android (`mp_audio`, `mp_android`):** Documented the 48 kHz (`DEFAULT_SAMPLE_RATE`) clip normalization invariant on `Mixer::set_sample_rate` (already called on Android reopen), routed `init_window_surface` failures through a single bounded `reset_device` retry, and emitted `value_too_large` for oversized storage values while keeping `bad_payload` for invalid keys (`68165bb`).
+- **Performance & 3D (`mp_physics_2d`, `mp_render_2d`, `mp_render_3d`):** Replaced all-pairs narrowphase in `PhysicsWorld2D::step` with a zero-alloc 1D sort-and-sweep broadphase over `ColliderShape::aabb()`, replaced quadratic `iter_mut().take(end).skip(start)` in `QuadBatch::stable_sort` with `&mut instances[start..end]`, and exposed `Renderer3D::depth_failed()` (`b370379`).
+- **Runtime & Core (`mp_runtime`, `mp_core`):** Replaced unchecked subtraction/addition in `MemoryStorage::set` with `saturating_sub`/`saturating_add`, and added order-independent `DeterministicRng::for_entity(seed, tick, entity_id)` while preserving `04f1d8d81584f121` (`2d5fd81`).
+- **Docs & CI (`docs`, `mp_cli`, `ci.yml`):** Documented that the `arabic-forms` font preset covers Unicode presentation glyphs only (no RTL bidi/contextual shaping), and added the full `mp_player` Android feature matrix (`monetization-admob`, `monetization-levelplay`, `billing-googleplay`, `play-games`, `scripting`) to `android-ndk-check` in `.github/workflows/ci.yml` (`83b030d`).
+
+### Verification (Audit-84be80b Hardening Pass)
+
+- `./scripts/verify-determinism-matrix.sh`: PASS across all 4 cells (`1.96.0`/`1.100.1` × `debug`/`release`) and all 5 locked hashes (`ed1947465865795a`, `f55156021c8928ca`, `04f1d8d81584f121`, `7b0025d3cffb17d5`, `a323325b725f8342`).
+- Host Android `arm64-v8a` Clippy (8 crates) and all 5 `mp_player` features (`monetization-admob`, `monetization-levelplay`, `billing-googleplay`, `play-games`, `scripting`): PASS.
+- Targeted suites: `mp_android` `28/28`, `mp_audio` `66+6+7+1+1`, `mp_render` `10+3`, `mp_physics_2d` `4+4+7+1` (plus release `zero_allocation`), `mp_render_2d` & `mp_render_3d` green, `mp_core` `44/44`, `mp_runtime` `180/180`. Protected paths (`Cargo.toml`, `Cargo.lock`, `crates/mp_schema/`, Skill Pack v31 `35c62196fe5d401f`, `llms.txt`, dev `AGENTS.md`): `0 B` diff.
+
 ### Added (Priority 5.5.4 — Compiler-Matrix Determinism)
 
 - Locked 600-tick cross-compiler/profile determinism hash tests: `mp_physics_2d::physics_integration::locked_600_tick_world_hash_is_compiler_and_profile_invariant` (`7b0025d3cffb17d5`) and `mp_script::determinism::locked_600_tick_luau_state_hash_is_compiler_and_profile_invariant` (`a323325b725f8342`) (`d0da068`).

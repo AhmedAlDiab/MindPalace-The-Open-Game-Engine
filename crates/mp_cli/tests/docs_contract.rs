@@ -403,6 +403,7 @@ fn ci_workflow_runs_the_documented_gates() {
         "toolchain: [\"1.96.0\", \"1.100.1\"]",
         "cargo test -p mp_physics_2d --test physics_integration --locked",
         "cargo test -p mp_script --test determinism --locked",
+        "cargo ndk -t arm64-v8a --platform 27 check --locked -p mp_player --features",
         "JAVA_HOME_21_X64",
         "MP_REQUIRE_JAVA: \"1\"",
     ] {

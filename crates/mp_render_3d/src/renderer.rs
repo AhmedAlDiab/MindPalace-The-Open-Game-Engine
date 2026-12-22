@@ -57,6 +57,11 @@ pub struct Renderer3D {
 
 impl Renderer3D {
     pub const DEFAULT_CLEAR_COLOR: Color = Color::rgb(0.15170372, 0.15170372, 0.24780053);
+
+    /// Whether the most recent depth-target allocation or validation failed.
+    pub fn depth_failed(&self) -> bool {
+        self.failed_depth.is_some()
+    }
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Result<Self, String> {
         Self::create(device, None, format, Pipeline3DConfig::default())
     }

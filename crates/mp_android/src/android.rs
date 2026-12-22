@@ -416,9 +416,23 @@ fn init_window_surface<G: Game>(
     if let Some(window) = app.native_window() {
         let (w, h) = (window.width(), window.height());
         if w > 0 && h > 0 {
-            match renderer.init_surface(SurfaceWindow::new(window), w as u32, h as u32) {
+            match renderer.init_surface(SurfaceWindow::new(window.clone()), w as u32, h as u32) {
                 Ok(()) => return None,
-                Err(error) => log::error!("surface initialisation failed: {error}"),
+                Err(error) => {
+                    log::error!("surface initialisation failed: {error}");
+                    if !reset_device {
+                        // Retry once through the existing device-reset path so an
+                        // incompatible retained GPU does not wedge surface creation.
+                        game.on_device_lost();
+                        renderer.reset_device();
+                        if renderer
+                            .init_surface(SurfaceWindow::new(window), w as u32, h as u32)
+                            .is_ok()
+                        {
+                            return None;
+                        }
+                    }
+                }
             }
         }
     } else {
@@ -486,9 +500,9 @@ impl AndroidPlatform {
 impl AndroidPlatform {
     /// A key rejected before dispatch must still get a `StorageEvent` reply:
     /// returning silently leaves the caller waiting forever.
-    fn reject_storage_key(&self, operation: &str, key: &str) {
-        log::warn!("storage {operation} rejected: invalid payload for key {key:?}");
-        let reply = serde_json::json!({ "key": key, "error": "bad_payload" }).to_string();
+    fn reject_storage_key(&self, operation: &str, key: &str, code: &str) {
+        log::warn!("storage {operation} rejected ({code}) for key {key:?}");
+        let reply = serde_json::json!({ "key": key, "error": code }).to_string();
         if !crate::jni::push_event(PlatformEvent::StorageEvent(reply.into_bytes())) {
             log::warn!("storage {operation} rejection dropped: event queue full");
         }
@@ -635,15 +649,19 @@ impl StorageService for AndroidPlatform {
 
     fn read(&self, key: &str) {
         if validate_key(key).is_err() {
-            self.reject_storage_key("read", key);
+            self.reject_storage_key("read", key, "bad_payload");
             return;
         }
         self.dispatch_wire(MessageId::STORAGE_READ, &services::storage_key_payload(key));
     }
 
     fn save(&self, key: &str, value: &[u8]) {
+        if validate_key(key).is_err() {
+            self.reject_storage_key("save", key, "bad_payload");
+            return;
+        }
         if !services::storage_value_fits(key, value.len()) {
-            self.reject_storage_key("save", key);
+            self.reject_storage_key("save", key, "value_too_large");
             return;
         }
         // A successful write replaces the ciphertext, so a key that failed to
@@ -657,7 +675,7 @@ impl StorageService for AndroidPlatform {
 
     fn delete(&self, key: &str) {
         if validate_key(key).is_err() {
-            self.reject_storage_key("delete", key);
+            self.reject_storage_key("delete", key, "bad_payload");
             return;
         }
         self.storage_state().clear(key);

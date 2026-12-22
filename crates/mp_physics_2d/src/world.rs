@@ -186,12 +186,32 @@ impl PhysicsWorld2D {
             }
         }
 
-        // 2. Narrowphase contact detection into fixed pre-allocated buffer.
+        // 2. Zero-alloc 1D sort-and-sweep broadphase + narrowphase contact detection.
         self.contact_count = 0;
         self.dropped_contacts = 0;
+        let mut sweep = [(0usize, [0.0f32; 2], [0.0f32; 2]); MAX_BODIES];
+        let mut live = 0usize;
         for i in 0..MAX_BODIES {
+            let Some(body) = self.bodies[i] else { continue };
+            let aabb = body.shape.aabb(body.pos, body.rot);
+            let mut k = live;
+            while k > 0 && sweep[k - 1].1[0] > aabb.min[0] {
+                sweep[k] = sweep[k - 1];
+                k -= 1;
+            }
+            sweep[k] = (i, aabb.min, aabb.max);
+            live += 1;
+        }
+        for s_i in 0..live {
+            let (i, a_min, a_max) = sweep[s_i];
             let Some(a) = self.bodies[i] else { continue };
-            for j in (i + 1)..MAX_BODIES {
+            for &(j, b_min, b_max) in &sweep[(s_i + 1)..live] {
+                if b_min[0] > a_max[0] {
+                    break;
+                }
+                if b_max[1] < a_min[1] || b_min[1] > a_max[1] {
+                    continue;
+                }
                 let Some(b) = self.bodies[j] else { continue };
                 let (first, second) = if a.id <= b.id { (a, b) } else { (b, a) };
                 if let Some(m) = collide_bodies(&first, &second) {
