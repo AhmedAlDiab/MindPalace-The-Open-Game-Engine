@@ -11,9 +11,9 @@ mod plugin;
 mod systems;
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mp_audio::AudioHandle;
 use mp_platform::FsAssetSource;
@@ -21,15 +21,21 @@ use mp_render_2d::QuadInstance;
 use mp_runtime::{GameApp, GamePlugin, InputScript};
 use mp_schema::validate_scene;
 
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn count_allocation() {
+    let _ = ALLOCATIONS.try_with(|n| n.set(n.get().wrapping_add(1)));
+}
 
 struct CountingAllocator;
 
 // SAFETY: every operation delegates to `System` with the caller's original
-// layout and pointer; `ALLOCATIONS` is only bumped with relaxed ordering.
+// layout and pointer; the counter is local to the calling thread.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        count_allocation();
         // SAFETY: caller upholds `GlobalAlloc::alloc`'s non-zero size/alignment contract.
         unsafe { System.alloc(layout) }
     }
@@ -40,7 +46,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        count_allocation();
         // SAFETY: caller upholds `GlobalAlloc::realloc` invariants for `ptr`/`layout`.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
@@ -70,12 +76,13 @@ fn star_sweeper_steady_state_ticks_and_quads_do_not_allocate() {
     app.run_ticks(2);
     app.quads_into(&mut quads);
 
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    ALLOCATIONS.with(|_| {});
+    let before = ALLOCATIONS.get();
     for _ in 0..600 {
         app.step();
         app.quads_into(&mut quads);
     }
-    let after = ALLOCATIONS.load(Ordering::Relaxed);
+    let after = ALLOCATIONS.get();
     assert_eq!(
         after, before,
         "Star Sweeper fixed ticks or quad emission allocated on the heap"
