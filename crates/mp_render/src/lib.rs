@@ -108,6 +108,7 @@ pub struct GpuContext {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     device_lost: Arc<AtomicBool>,
+    depth_failed: AtomicBool,
 }
 
 impl GpuContext {
@@ -185,7 +186,18 @@ impl GpuContext {
             device,
             queue,
             device_lost,
+            depth_failed: AtomicBool::new(false),
         })
+    }
+
+    /// Record a failed depth attachment without changing interactive rendering.
+    pub fn mark_depth_failed(&self) {
+        self.depth_failed.store(true, Ordering::Relaxed);
+    }
+
+    /// Consume failures on this context. Take before and after recording a snapshot.
+    pub fn take_depth_failed(&self) -> bool {
+        self.depth_failed.swap(false, Ordering::Relaxed)
     }
 
     fn is_lost(&self) -> bool {

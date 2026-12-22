@@ -1,5 +1,6 @@
 //! Scene replacement and paused additive overlays share systems, audio and storage.
-use crate::{AtlasAsset, CameraRig, FontAsset, GameApp, fx::FxState, transition::TransitionEvent};
+use crate::transition::{TransitionEvent, TransitionState};
+use crate::{AtlasAsset, CameraRig, FontAsset, GameApp, fx::FxState};
 use mp_core::StableId;
 use mp_ecs::MpWorld;
 use mp_render_2d::QuadInstance;
@@ -73,6 +74,7 @@ pub(crate) struct SceneManager {
 
 impl SceneManager {
     pub(crate) fn reloaded(&mut self) {
+        self.pending_swap = None;
         self.scene_revision = self.scene_revision.wrapping_add(1);
         self.assets_changed();
     }
@@ -93,6 +95,11 @@ impl SceneManager {
         for (_, quads) in &self.stack {
             out.extend_from_slice(quads);
         }
+    }
+    pub(super) fn stacked_slots(&self) -> impl Iterator<Item = u32> + '_ {
+        self.stack
+            .iter()
+            .flat_map(|(state, _)| crate::runtime_assets::asset_slots(&state.atlases, &state.fonts))
     }
 }
 
@@ -161,7 +168,7 @@ impl GameApp {
         };
         let mut next = GameApp::from_scene_with_source(scene, self.seed, source, scene_path)
             .map_err(|error| error.to_string())?;
-        let mut next_slots = self.texture_slots;
+        let mut next_slots = self.texture_slots.clone();
         for asset in next.atlases.values_mut() {
             asset.texture_slot_id = next_slots.allocate().map_err(|error| error.to_string())?;
         }
@@ -195,6 +202,28 @@ impl GameApp {
     }
 
     pub(crate) fn apply_scene_requests(&mut self, event: TransitionEvent) {
+        // Only this step's event can authorize a swap. A reset can strand the
+        // request in Idle, but an ordinary pause leaves the Out phase intact.
+        if event == TransitionEvent::Swapped {
+            if let Some(path) = self.scene_manager.pending_swap.take() {
+                match self.load_next_scene(&path, false) {
+                    Ok(mut next) => {
+                        self.scene_manager.stack.clear();
+                        let transition = self.fx.transition();
+                        next.exchange(self);
+                        self.fx.set_transition(transition);
+                        self.sync_live_texture_slots();
+                        self.scene_changed();
+                    }
+                    Err(error) => self.scene_manager.error = Some(error),
+                }
+                return;
+            }
+        } else if self.scene_manager.pending_swap.is_some()
+            && self.fx.transition().state() == TransitionState::Idle
+        {
+            self.scene_manager.pending_swap = None;
+        }
         let request = self.scene_manager.pending_stack.take();
         let result = match request {
             Some(StackRequest::Push(path)) => self.load_next_scene(&path, true).map(|mut next| {
@@ -207,6 +236,7 @@ impl GameApp {
             Some(StackRequest::Pop) => {
                 if let Some((mut previous, _)) = self.scene_manager.stack.pop() {
                     previous.exchange(self);
+                    self.sync_live_texture_slots();
                     self.scene_changed();
                 }
                 Ok(())
@@ -215,20 +245,6 @@ impl GameApp {
         };
         if let Err(error) = result {
             self.scene_manager.error = Some(error);
-        }
-        if event == TransitionEvent::Swapped
-            && let Some(path) = self.scene_manager.pending_swap.take()
-        {
-            match self.load_next_scene(&path, false) {
-                Ok(mut next) => {
-                    self.scene_manager.stack.clear();
-                    let transition = self.fx.transition();
-                    next.exchange(self);
-                    self.fx.set_transition(transition);
-                    self.scene_changed();
-                }
-                Err(error) => self.scene_manager.error = Some(error),
-            }
         }
     }
 
@@ -246,4 +262,30 @@ impl GameApp {
         self.ui_mutations.clear();
         self.host_requests.back = false;
     }
+}
+
+#[cfg(test)]
+#[test]
+fn idle_reset_cancels_orphan_but_fresh_midpoint_wins() {
+    let scene = serde_json::from_str(
+        r#"{"version":1,"name":"base","canvas":{"width":200,"height":400},"root_entities":[]}"#,
+    )
+    .unwrap();
+    let mut app = GameApp::from_scene(scene, 42).unwrap();
+    app.request_scene_swap("orphan.json");
+    app.transition_event = TransitionEvent::Swapped;
+    app.fx.set_transition(Default::default());
+    app.step();
+    assert!(app.take_scene_error().is_none());
+    assert_eq!(app.take_transition_event(), TransitionEvent::Swapped);
+    assert!(app.push_scene("overlay.json"));
+
+    app.request_scene_swap("fresh.json");
+    app.fx.set_transition(Default::default());
+    app.apply_scene_requests(TransitionEvent::Swapped);
+    // No source: one attempted load is observable, never a second one.
+    assert!(app.take_scene_error().is_some());
+    app.apply_scene_requests(TransitionEvent::Swapped);
+    assert!(app.take_scene_error().is_none());
+    assert_eq!(app.take_transition_event(), TransitionEvent::None);
 }

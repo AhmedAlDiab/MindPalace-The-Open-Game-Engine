@@ -1,33 +1,175 @@
 //! Explicit runtime metadata loading, using the scene's contained asset source.
 use crate::{AtlasAsset, BuildError, FontAsset, GameApp, read_json, resolve_reference};
 use mp_schema::assets::{AtlasMeta, MsdfFontMeta};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Maximum byte size permitted by [`GameApp::load_data_bytes`].
 pub const MAX_DATA_BYTES: usize = mp_platform::assets::MAX_DATA_ASSET_BYTES;
 
-/// Monotonic texture slot allocator shared across initial load, hot reload,
-/// runtime loading, and scene pushes/swaps so retired slot IDs are never reused.
-#[derive(Clone, Copy, Debug)]
+/// Between retirements, every positive id below `next` is occupied.
+#[derive(Clone, Debug)]
 pub(crate) struct TextureSlotAllocator {
     next: u32,
+    generation: u64,
+    occupied: BTreeMap<u32, u64>,
 }
 
 impl TextureSlotAllocator {
     pub(crate) const fn new() -> Self {
-        Self { next: 1 }
+        Self {
+            next: 1,
+            generation: 0,
+            occupied: BTreeMap::new(),
+        }
     }
 
     pub(crate) fn allocate(&mut self) -> Result<u32, BuildError> {
-        let slot = self.next;
-        self.next = slot
-            .checked_add(1)
-            .ok_or_else(|| BuildError::Asset("texture slot ids exhausted".into()))?;
-        Ok(slot)
+        let mut slot = self.next;
+        loop {
+            let next = slot
+                .checked_add(1)
+                .ok_or_else(|| BuildError::Asset("texture slot ids exhausted".into()))?;
+            if !self.occupied.contains_key(&slot) {
+                self.next = next;
+                return Ok(self.refresh(slot));
+            }
+            slot = next;
+        }
+    }
+
+    // Changing even a surviving active texture invalidates its cached pixels.
+    pub(super) fn refresh(&mut self, slot: u32) -> u32 {
+        self.generation = self.generation.wrapping_add(1);
+        self.occupied.insert(slot, self.generation);
+        slot
     }
 }
 
+/// One committed CPU texture description. A generation is local to this app;
+/// it survives a push but changes on active reload and numeric slot reuse.
+pub struct TextureUpload<'a> {
+    pub slot: u32,
+    pub generation: u64,
+    pub frozen: bool,
+    source: &'a dyn mp_platform::AssetSource,
+    image: &'a Path,
+    width: u32,
+    height: u32,
+    srgb: bool,
+}
+
+impl TextureUpload<'_> {
+    /// Read only the resolved RGBA image, never newer metadata than the UVs.
+    pub fn load(&self, gpu: &mp_render::GpuContext) -> Result<mp_render_2d::Texture2D, String> {
+        let bytes = self
+            .source
+            .read_bytes(self.image)
+            .map_err(|error| format!("could not read {}: {error}", self.image.display()))?;
+        mp_render_2d::Texture2D::from_rgba8(
+            &gpu.device,
+            &gpu.queue,
+            self.width,
+            self.height,
+            &bytes,
+            self.srgb,
+            if self.srgb {
+                "mp-atlas"
+            } else {
+                "mp-msdf-font"
+            },
+        )
+        .map_err(|error| format!("{}: {error}", self.image.display()))
+    }
+}
+
+pub(super) fn asset_slots<'a>(
+    atlases: &'a BTreeMap<String, AtlasAsset>,
+    fonts: &'a BTreeMap<String, FontAsset>,
+) -> impl Iterator<Item = u32> + 'a {
+    atlases
+        .values()
+        .map(|asset| asset.texture_slot_id)
+        .chain(fonts.values().map(|asset| asset.texture_slot_id))
+}
+
+pub(super) fn check_active_reference(reference: &str) -> Result<(), BuildError> {
+    if reference.starts_with("@background/") {
+        return Err(BuildError::Asset(
+            "reserved background texture alias".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn background_assets<T: Clone>(assets: &BTreeMap<String, T>) -> BTreeMap<String, T> {
+    assets
+        .iter()
+        .filter(|(key, _)| key.starts_with("@background/"))
+        .map(|(key, asset)| (key.clone(), asset.clone()))
+        .collect()
+}
+
+// A paused scene can have the same original reference as the active one.
+pub(super) fn active_first<T>(assets: &BTreeMap<String, T>) -> impl Iterator<Item = &T> {
+    let entries = assets.iter();
+    entries
+        .clone()
+        .filter(|(key, _)| !key.starts_with("@background/"))
+        .chain(entries.filter(|(key, _)| key.starts_with("@background/")))
+        .map(|(_, asset)| asset)
+}
+
 impl GameApp {
+    /// Enumerate active and frozen images using the metadata that produced the quads.
+    pub fn texture_uploads(&self) -> impl Iterator<Item = TextureUpload<'_>> {
+        let atlases = self.atlases.iter().map(|(key, a)| {
+            (
+                key,
+                a.texture_slot_id,
+                &a.image_path,
+                a.meta.width,
+                a.meta.height,
+                true,
+            )
+        });
+        let fonts = self.fonts.iter().map(|(key, f)| {
+            (
+                key,
+                f.texture_slot_id,
+                &f.image_path,
+                f.meta.width,
+                f.meta.height,
+                false,
+            )
+        });
+        atlases
+            .chain(fonts)
+            .filter_map(move |(key, slot, image, width, height, srgb)| {
+                Some(TextureUpload {
+                    slot,
+                    generation: self.texture_slots.occupied[&slot],
+                    frozen: key.starts_with("@background/"),
+                    source: self.asset_source.as_deref()?,
+                    image,
+                    width,
+                    height,
+                    srgb,
+                })
+            })
+    }
+
+    /// Rebuild only at a committed retirement boundary, never on a warmed tick.
+    pub(super) fn sync_live_texture_slots(&mut self) {
+        let live: BTreeSet<_> = asset_slots(&self.atlases, &self.fonts)
+            .chain(self.scene_manager.stacked_slots())
+            .collect();
+        self.texture_slots
+            .occupied
+            .retain(|slot, _| live.contains(slot));
+        self.texture_slots.next = 1;
+    }
+
     pub fn particles(&self) -> &crate::particles::ParticlePool {
         self.fx.particles()
     }
@@ -38,6 +180,7 @@ impl GameApp {
     /// Load an atlas relative to the current scene; hosts upload it on the next frame.
     /// Existing references retain their slot and do not trigger another upload.
     pub fn load_atlas(&mut self, reference: &str) -> Result<u32, BuildError> {
+        check_active_reference(reference)?;
         if let Some(asset) = self.atlases.get(reference) {
             return Ok(asset.texture_slot_id);
         }
@@ -70,6 +213,7 @@ impl GameApp {
 
     /// Load MSDF font metadata relative to the current scene, preserving existing slots.
     pub fn load_font(&mut self, reference: &str) -> Result<u32, BuildError> {
+        check_active_reference(reference)?;
         if let Some(asset) = self.fonts.get(reference) {
             return Ok(asset.texture_slot_id);
         }
@@ -126,4 +270,15 @@ impl GameApp {
             .read_bytes_limited(&resolved, cap)
             .map_err(|error| BuildError::Asset(format!("{}: {error}", resolved.display())))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn exhausted_allocator_does_not_wrap_or_commit_a_partial_scan() {
+    let mut slots = TextureSlotAllocator::new();
+    slots.next = u32::MAX - 1;
+    slots.refresh(slots.next);
+    assert!(slots.allocate().is_err());
+    assert_eq!(slots.next, u32::MAX - 1);
+    assert_eq!(slots.occupied, BTreeMap::from([(u32::MAX - 1, 1)]));
 }

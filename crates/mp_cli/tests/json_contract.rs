@@ -31,6 +31,8 @@ mod snap_perception;
 mod snap_query;
 #[path = "json_contract/snap_shots.rs"]
 mod snap_shots;
+#[path = "json_contract/transitions.rs"]
+mod transitions;
 
 #[test]
 fn schema_digest_raw_bytes_are_locked() {
@@ -1002,12 +1004,30 @@ fn diff_json_reports_ok_false_on_exit_3() {
 
 #[test]
 fn bench_json_reports_the_build_profile() {
-    let output = run(&["bench", "--quads", "16", "--frames", "2", "--json"]);
+    // A standalone renderer benchmark must not resolve even an invalid engine override.
+    let dir = fixture_dir("standalone-bench");
+    let output = run_in(
+        &dir,
+        &[
+            "--engine-path",
+            ".",
+            "bench",
+            "--quads",
+            "16",
+            "--frames",
+            "2",
+            "--json",
+        ],
+    );
     assert_bench_report(&output);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 fn assert_bench_report(output: &Output) {
     let value = stdout_json(output);
+    assert!(value.get("physics_step").is_none());
+    assert_eq!(value["quads"], 16);
+    assert_eq!(value["frames"], 2);
     let debug = cfg!(debug_assertions);
     assert_eq!(value["profile"], if debug { "debug" } else { "release" });
     assert_eq!(value["timing_gate_applies"], !debug);
@@ -1019,6 +1039,56 @@ fn assert_bench_report(output: &Output) {
     let passes = value["measured_ok"].as_bool().unwrap() || debug;
     assert_eq!(value["ok"], passes);
     assert_eq!(output.status.code(), Some(if passes { 0 } else { 4 }));
+}
+
+#[test]
+fn physics_bench_validates_frames_before_engine_lookup() {
+    let dir = fixture_dir("physics-bench");
+    for (frames, code, hint) in [("0", 1, "--frames"), ("1", 4, "--engine-path")] {
+        let args = [
+            "bench",
+            "--physics",
+            "--frames",
+            frames,
+            "--engine-path",
+            ".",
+        ];
+        let text = run_in(&dir, &args);
+        assert_eq!(text.status.code(), Some(code));
+        assert!(text.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&text.stderr).contains(hint));
+
+        let mut args = args.to_vec();
+        args.push("--json");
+        let output = run_in(&dir, &args);
+        let value = stdout_json(&output);
+        assert_eq!(output.status.code(), Some(code), "{value}");
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["exit_code"], code);
+        assert!(value["error"].as_str().unwrap().contains(hint));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn physics_bench_missing_cargo_is_one_toolchain_error() {
+    let dir = fixture_dir("no-cargo");
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new(mp())
+        .current_dir(&dir)
+        .env("PATH", &dir)
+        .arg("--engine-path")
+        .arg(engine)
+        .args(["bench", "--physics", "--json"])
+        .output()
+        .unwrap();
+    let value = stdout_json(&output);
+    assert_eq!(output.status.code(), Some(4), "{value}");
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["exit_code"], 4);
+    assert!(value["error"].as_str().unwrap().contains("cargo"));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

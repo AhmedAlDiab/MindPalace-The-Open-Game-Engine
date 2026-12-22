@@ -19,6 +19,23 @@ use crate::transition::{SceneTransition, TransitionEvent, TransitionKind, Transi
 use crate::tween::{MAX_TWEENS, TweenPool, TweenProperty, TweenWrite};
 use crate::{AtlasAsset, StableId};
 
+/// Report the runtime's first-transition-only behavior after semantic validation.
+pub fn append_transition_warnings(
+    file: &str,
+    scene: &Scene,
+    report: &mut mp_schema::ValidationReport,
+) {
+    if scene.transitions.len() > 1 {
+        report.warnings.push(mp_schema::ValidationError {
+            file: file.to_owned(),
+            path: "$.transitions[1]".into(),
+            code: "IGNORED_TRANSITIONS".into(),
+            message: "Only the first transition is used; later transitions are ignored.".into(),
+            hint: "Keep only the transition you want to use at index 0.".into(),
+        });
+    }
+}
+
 #[derive(Clone, Debug)]
 struct EmitterState {
     spec: EmitterSpec,

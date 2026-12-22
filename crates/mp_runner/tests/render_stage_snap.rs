@@ -95,6 +95,7 @@ impl GamePlugin for ClearingStagePlugin {
 
 struct NonClearingStage {
     saw_clear_flag: bool,
+    fail_depth: bool,
 }
 
 impl RenderStage for NonClearingStage {
@@ -110,26 +111,61 @@ impl RenderStage for NonClearingStage {
 
     fn draw(&mut self, frame: &mut FrameContext<'_>) {
         self.saw_clear_flag = frame.clear_this_pass;
+        if self.fail_depth {
+            frame.gpu.mark_depth_failed();
+        }
     }
 }
 
 #[derive(Default)]
-struct NonClearingStagePlugin;
+struct NonClearingStagePlugin<const FAIL_DEPTH: bool = false>;
 
-impl GamePlugin for NonClearingStagePlugin {
+impl<const FAIL_DEPTH: bool> GamePlugin for NonClearingStagePlugin<FAIL_DEPTH> {
     fn register(&self, app: &mut GameApp) {
         mp_runtime::DeclarativePlugin.register(app);
     }
 
     fn render_stage(
         &self,
-        _gpu: &GpuContext,
+        gpu: &GpuContext,
         _format: wgpu::TextureFormat,
     ) -> Option<Box<dyn RenderStage>> {
+        // A diagnostic from setup must not taint the recorded frame.
+        gpu.mark_depth_failed();
         Some(Box::new(NonClearingStage {
             saw_clear_flag: true,
+            fail_depth: FAIL_DEPTH,
         }))
     }
+}
+
+#[test]
+fn depth_failure_stops_snap_and_shots_before_png() {
+    let dir = temp_dir("depth");
+    let scene = dir.join("scene.scene.json");
+    let spec = dir.join("shots.json");
+    let out = dir.join("out.png");
+    fs::write(&scene, minimal_scene_json()).unwrap();
+    fs::write(
+        &spec,
+        r#"{"scene":"scene.scene.json","out_dir":"shots","shots":[{"name":"frame","width":64,"height":64}]}"#,
+    )
+    .unwrap();
+    for (flag, path) in [("--out", &out), ("--shots", &spec)] {
+        let args = [
+            "snap".to_owned(),
+            "--json".to_owned(),
+            "--scene".to_owned(),
+            scene.display().to_string(),
+            flag.to_owned(),
+            path.display().to_string(),
+        ];
+        let code = run_with_args::<NonClearingStagePlugin<true>>(&args);
+        assert_eq!(code, std::process::ExitCode::from(4));
+        assert!(!out.exists());
+        assert!(!dir.join("shots/frame.png").exists());
+    }
+    let _ = fs::remove_dir_all(dir);
 }
 
 #[test]

@@ -61,11 +61,19 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     },
     CommandMeta {
         name: "bench",
-        args: "[--quads N] [--frames N] [--json] [--verbose]",
-        purpose: "Measure reusable quad batching and headless rendering throughput.",
+        args: "[--quads N|--physics] [--frames N] [--json] [--verbose]",
+        purpose: "Measure quad batching and headless rendering or CPU-only 2D physics steps.",
         exit_codes: &[0, 1, 4],
         reference: REF_RUST,
-        keywords: &["bench", "benchmark", "perf", "quads", "fps", "render"],
+        keywords: &[
+            "bench",
+            "benchmark",
+            "perf",
+            "quads",
+            "fps",
+            "render",
+            "physics",
+        ],
     },
     CommandMeta {
         name: "bisect",

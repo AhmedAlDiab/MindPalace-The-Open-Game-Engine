@@ -86,7 +86,7 @@ pub mod transition;
 pub mod tween;
 pub mod ui;
 
-pub use runtime_assets::MAX_DATA_BYTES;
+pub use runtime_assets::{MAX_DATA_BYTES, TextureUpload};
 pub use storage::MemoryStorage;
 pub use ui::{
     HitMap, HitTarget, UiTree, WidgetEvent, WidgetEventSink, WidgetKind, WidgetSet, WidgetSlot,
@@ -1279,7 +1279,7 @@ impl GameApp {
         }
 
         // Prepare fallible metadata before changing the live world.
-        let mut next_slots = self.texture_slots;
+        let mut next_slots = self.texture_slots.clone();
         let assets = if let Some(source) = self.asset_source.as_ref() {
             let base = self.scene_path.parent().unwrap_or(Path::new("."));
             Some(load_asset_metadata(
@@ -1326,6 +1326,7 @@ impl GameApp {
             self.atlases = atlases;
             self.fonts = fonts;
             self.texture_slots = next_slots;
+            self.sync_live_texture_slots();
         }
         Ok(())
     }
@@ -1346,7 +1347,7 @@ impl GameApp {
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
-        let mut next_slots = self.texture_slots;
+        let mut next_slots = self.texture_slots.clone();
         let (atlases, fonts) = load_asset_metadata(
             &self.scene,
             &self.asset_root,
@@ -1358,15 +1359,17 @@ impl GameApp {
         self.atlases = atlases;
         self.fonts = fonts;
         self.texture_slots = next_slots;
+        // Initial load can also replace metadata preloaded by a plugin.
+        self.sync_live_texture_slots();
         Ok(())
     }
 
     pub fn atlas_assets(&self) -> impl Iterator<Item = &AtlasAsset> {
-        self.atlases.values()
+        runtime_assets::active_first(&self.atlases)
     }
 
     pub fn font_assets(&self) -> impl Iterator<Item = &FontAsset> {
-        self.fonts.values()
+        runtime_assets::active_first(&self.fonts)
     }
 
     pub fn asset_source(&self) -> Option<&Arc<dyn AssetSource>> {
@@ -1913,14 +1916,13 @@ fn load_asset_metadata(
         collect_ui_atlas_refs(&ui.root, &mut atlas_refs);
     }
 
-    // Slots already uploaded to the GPU must keep their ids: the desktop hot
-    // reload replaces textures *by slot*, and an id shift would paint an atlas
-    // with another asset's pixels. Newly referenced assets receive strictly
-    // monotonic ids so retired slots are never silently reused.
-    let mut atlases = BTreeMap::new();
+    // Frozen quads still need their original metadata and slots. Only reload
+    // active references, reserving all old ids until the preparation succeeds.
+    let mut atlases = runtime_assets::background_assets(previous_atlases);
     for reference in atlas_refs {
+        runtime_assets::check_active_reference(&reference)?;
         let texture_slot_id = match previous_atlases.get(&reference) {
-            Some(asset) => asset.texture_slot_id,
+            Some(asset) => slots.refresh(asset.texture_slot_id),
             None => slots.allocate()?,
         };
         let meta_path = resolve_reference(root, base, &reference)?;
@@ -1941,10 +1943,11 @@ fn load_asset_metadata(
             },
         );
     }
-    let mut fonts = BTreeMap::new();
+    let mut fonts = runtime_assets::background_assets(previous_fonts);
     for reference in font_refs {
+        runtime_assets::check_active_reference(&reference)?;
         let texture_slot_id = match previous_fonts.get(&reference) {
-            Some(asset) => asset.texture_slot_id,
+            Some(asset) => slots.refresh(asset.texture_slot_id),
             None => slots.allocate()?,
         };
         let meta_path = resolve_reference(root, base, &reference)?;

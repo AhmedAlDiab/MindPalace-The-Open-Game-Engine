@@ -127,6 +127,7 @@ pub(crate) fn run_shots<G: GamePlugin + Default>(
             canvas.0 as f32 / canvas.1 as f32,
         ));
         if let Some(stage) = stage.as_mut() {
+            r.gpu().take_depth_failed();
             stage.prepare(&app, shot.width, shot.height);
             let stage_clears = stage.clears_color();
             let camera = app.camera_view();
@@ -161,6 +162,7 @@ pub(crate) fn run_shots<G: GamePlugin + Default>(
                     );
                 },
             );
+            crate::host::check_frame_depth(r, args)?;
         } else {
             r.render(
                 app.clear_color(),

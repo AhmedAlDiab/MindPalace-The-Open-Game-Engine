@@ -85,7 +85,8 @@ pub struct GameDirector {
     pub displayed_score: u32,
     pub displayed_hp: u8,
     pub displayed_game_over: bool,
-    /// Pre-allocated bullet entities in ascending [`StableId`] order.
+    /// Derived caches, not run state: even an initialized director needs these
+    /// rebuilt from live components after deserialization. IDs are ascending.
     #[serde(skip, default = "empty_bullet_pool")]
     pub bullet_pool: [StableId; MAX_BULLETS],
     #[serde(skip)]
