@@ -10,13 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Scripting (`mp_script`, `mp_runtime`):** Cached and cycle-guarded relative `require(...)` (reading `root.join(&resolved)`), fail-safe `ScriptPlugin` initialization (`FailedRuntimeHook`), strict non-coercing string decoding in `bridge_ui`, fixed-tuple decoding in `pos`/`set_pos` to preserve 0 Rust heap allocations per tick, VM-local bounded `LogRing` draining, and canonical `state_hash` serialization (`4b16c4e`).
 - **Physics (`mp_physics_2d`):** Canonicalized `-0.0` to `0.0` in `world_hash`, verified canonical `BodyId` pair ordering and `sep >= 0.0` separation filtering, and added regression tests for `-0.0` hashing and flush-touching sliding boxes (`4eea7d2`).
-- **CLI & Tools (`mp_cli`, `mp_tools`):** Hardened `mp scene undo` (`written_rev` exit-`5` conflict check, `record.scene` verification, missing vs. corrupt sidecar distinction, propagated removal errors), defaulted bare `mp snap` to the project scene, validated `.scene3d.json` `mesh.src`/`mesh.texture` assets via `resolve_within(root, base_dir, ...)` with `validate_hints::enrich`, and hardened `bake_mesh` against multi-mesh/multi-primitive inputs, wrong material indices, and `read_u32` offset overflow (`d0cc541`).
+- **CLI & Tools (`mp_cli`, `mp_tools`):** Hardened `mp scene undo` (`written_rev` exit-`5` conflict check, `--force` override, `record.scene` verification, missing vs. corrupt sidecar distinction, propagated removal errors), defaulted bare `mp snap` to the project scene, validated `.scene3d.json` `mesh.src`/`mesh.texture` assets via `resolve_within(root, base_dir, ...)` with populated hints, and hardened `bake_mesh` against multi-mesh/multi-primitive inputs, wrong material indices, and `read_u32` offset overflow (`d0cc541`, `dde4016`).
 
 ### Verification (5ef0fef Stabilization Pass)
 
-- Rust 1.96.0: `fmt --check` and workspace Clippy (`-D warnings`) clean; debug workspace tests 174 suites, 1,300 passed, 0 failed/ignored (`MP_REQUIRE_JAVA=1`); release workspace tests 174 suites, 1,299 passed, 0 failed/ignored (`MP_REQUIRE_JAVA=1`).
+- Rust 1.96.0: `fmt --check` and workspace Clippy (`-D warnings`) clean; debug workspace tests 174 suites, 1,300 passed, 0 failed/ignored (`MP_REQUIRE_JAVA=1`, `android_adapters` 36/36); release workspace tests 174 suites, 1,299 passed, 0 failed/ignored (`MP_REQUIRE_JAVA=1`).
+- Rust `+1.100.1`: workspace Clippy (`-D warnings`) clean; debug workspace tests 174 suites, 1,302 passed, 0 failed/ignored (`MP_REQUIRE_JAVA=1`).
+- Release `zero_allocation`: **13/13 suites, 20/20 tests** on BOTH `1.96.0` and `+1.100.1`; `mp_script::zero_allocation` reports `rust_allocs=0`, Lua memory `504,320 B` -> `504,320 B` (`0 B` delta) on both toolchains.
 - Host Android `arm64-v8a` Clippy across 8 crates (`mp_android`, `mp_player_host`, `mp_mobile_kit`, `mp_physics_2d`, `mp_render_3d`, `mp_script`, `m2_arcade`, `m4_hybrid_3d`) passed with `-D warnings`.
-- `mp_script` release `zero_allocation`: `rust_allocs=0`, Lua memory `504,320 B` -> `504,320 B` (`0 B` delta). `mp schema digest`: `2,025 B` (`--3d`: `281 B`). Skill Pack v31 (`35c62196fe5d401f`) untouched.
+- Locked hashes unchanged: `ed1947465865795a`, `f55156021c8928ca`, `04f1d8d81584f121`. `mp schema digest`: `2,025 B` (`--3d`: `281 B`). Skill Pack v31 (`35c62196fe5d401f`) untouched.
 
 ### Added (Priority 5.5.3)
 

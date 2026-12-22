@@ -619,6 +619,9 @@ enum SceneCommand {
         /// Report what would be restored without writing.
         #[arg(long = "dry-run")]
         dry_run: bool,
+        /// Restore even if the scene changed after the snapshot was written.
+        #[arg(long)]
+        force: bool,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -1232,9 +1235,10 @@ fn main() -> ExitCode {
             SceneCommand::Undo {
                 path,
                 dry_run,
+                force,
                 json,
                 verbose,
-            } => scene_command::run_undo(&path, dry_run, json, verbose),
+            } => scene_command::run_undo(&path, dry_run, force, json, verbose),
         },
         Command::Schema { command } => match command {
             SchemaCommand::Digest {
@@ -1561,7 +1565,8 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
                                     file: file.clone(),
                                     path: field,
                                     message: format!("referenced 3D asset not found: {reference}"),
-                                    hint: String::new(),
+                                    hint: "run `mp bake mesh` or check the relative asset path"
+                                        .to_owned(),
                                 });
                             }
                         }

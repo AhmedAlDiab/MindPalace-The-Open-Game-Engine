@@ -184,3 +184,63 @@ fn undo_restores_previous_bytes_and_ignores_dry_run_or_noop() {
     assert!(dir.join(".mindpalace").join("undo").is_dir());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn undo_detects_conflict_force_corrupt_and_wrong_scene() {
+    let dir = fixture_dir();
+    let scene = dir.join("scene.json");
+    std::fs::write(&scene, SCENE_LF).unwrap();
+    let sp = scene.to_str().unwrap();
+
+    // Mutate once to create a valid undo snapshot.
+    let (c1, s1) = run_json(&["scene", "set", sp, "canvas.width", "720", "--json"]);
+    assert_eq!(c1, Some(0));
+    let written_rev = s1["rev"].as_str().unwrap().to_owned();
+
+    // External modification triggers exit 5 conflict unless --force is passed.
+    let external = std::fs::read_to_string(&scene)
+        .unwrap()
+        .replace("720", "800");
+    std::fs::write(&scene, &external).unwrap();
+    let (cc, conflict) = run_json(&["scene", "undo", sp, "--json"]);
+    assert_eq!(cc, Some(5));
+    assert_eq!(conflict["error_code"], "REV_MISMATCH");
+    assert_eq!(conflict["expected_rev"], written_rev);
+    assert!(conflict["actual_rev"].as_str().is_some());
+    assert_eq!(std::fs::read_to_string(&scene).unwrap(), external);
+
+    // --force overrides the conflict and restores SCENE_LF.
+    let (cf, forced) = run_json(&["scene", "undo", sp, "--force", "--json"]);
+    assert_eq!(cf, Some(0));
+    assert_eq!(forced["status"], "restored");
+    assert_eq!(std::fs::read_to_string(&scene).unwrap(), SCENE_LF);
+
+    // Corrupt sidecar returns CORRUPT_UNDO_SNAPSHOT (distinct from missing).
+    let (c2, _) = run_json(&["scene", "set", sp, "canvas.width", "640", "--json"]);
+    assert_eq!(c2, Some(0));
+    let undo_dir = dir.join(".mindpalace").join("undo");
+    let sidecar = std::fs::read_dir(&undo_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::write(&sidecar, b"{not-valid-json").unwrap();
+    let (cb, bad) = run_json(&["scene", "undo", sp, "--json"]);
+    assert_eq!(cb, Some(1));
+    assert_eq!(bad["error_code"], "CORRUPT_UNDO_SNAPSHOT");
+
+    // Wrong record.scene returns REV_MISMATCH.
+    let wrong = serde_json::json!({
+        "scene": "other.json",
+        "prev_rev": "0000000000000000",
+        "written_rev": written_rev,
+        "content": SCENE_LF,
+    });
+    std::fs::write(&sidecar, serde_json::to_vec(&wrong).unwrap()).unwrap();
+    let (cw, wrong_err) = run_json(&["scene", "undo", sp, "--force", "--json"]);
+    assert_eq!(cw, Some(5));
+    assert_eq!(wrong_err["error_code"], "REV_MISMATCH");
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

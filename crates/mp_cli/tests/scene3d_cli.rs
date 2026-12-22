@@ -88,5 +88,23 @@ fn validate_routes_scene3d_json_cleanly() {
     let vb: Value = serde_json::from_slice(&out_bad.stdout).expect("json");
     assert_eq!(vb["ok"], false);
 
+    let missing = dir.join("missing.scene3d.json");
+    fs::write(
+        &missing,
+        r#"{"version":1,"camera":{"eye":[0,2,6],"target":[0,0,0]},"entities":[{"id":"m","mesh":{"src":"assets/nope.mesh"}}]}"#,
+    )
+    .unwrap();
+    let out_missing = Command::new(mp())
+        .args(["validate", missing.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out_missing.status.code(), Some(1));
+    let vm: Value = serde_json::from_slice(&out_missing.stdout).expect("json");
+    assert_eq!(vm["errors"][0]["code"], "MISSING_ASSET");
+    assert!(
+        vm["errors"][0]["hint"].as_str().is_some(),
+        "expected hint field on 3D MISSING_ASSET error: {vm}"
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
