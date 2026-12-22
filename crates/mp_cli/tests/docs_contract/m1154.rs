@@ -14,18 +14,41 @@ fn section_text(text: &str, heading: &str) -> String {
 fn release_metrics_and_host_contracts_stay_current() {
     let readme = read(&public_readme().unwrap());
     let metrics = section_text(&readme, "## Verified benchmarks & metrics");
-    for row in [
-        "`cargo test --workspace --locked` (M12.1, default profile) | **946 passed, 0 failed** on each of Rust `1.96.0` and `1.100.1` |",
-        "`cargo test --workspace --locked --release` (M12.1) | **945 passed, 0 failed** on each of Rust `1.96.0` and `1.100.1` |",
-        "`cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings` | M12.1 passed on Rust `1.96.0` and `1.100.1` |",
-        "zero-allocation suites (M12.1, release) | **9/9 ok, 12 tests passed, 0 allocations**",
-        "| Android | M11.5.9 release signing | Both builds reported `release_signing=debug-fallback`. Locally debug-signed artifacts are unsuitable for publishing. |",
-        "| Android | M11.5.9 `arm64-v8a` APK alignment | Both APKs passed `zipalign -c -P 16 4` with `4/4` ELF `LOAD` segments at `0x4000`. |",
-        "| `m2_arcade` | M11.5.9 `arm64-v8a` APK / AAB / symbols | 4,572,370 B / 9,003,116 B / 4,005,710 B |",
-        "| `m4_hybrid_3d` | M11.5.9 `arm64-v8a` APK / AAB / symbols | 4,030,266 B / 7,823,234 B / 3,423,728 B |",
+    for claim in [
+        "`cargo test --workspace --locked` (add `--release` for release builds)",
+        "Each run covered 174 harnesses, 151 nonempty",
+        "| Rust | Workspace profile | Harnesses | Passed | Failed | Ignored |",
+        "| `1.96.0` | debug | 174 | 1,345 | 0 | 0 |",
+        "| `1.96.0` | release | 174 | 1,344 | 0 | 0 |",
+        "| `1.100.1` | debug | 174 | 1,345 | 0 | 0 |",
+        "No full release workspace run on Rust `1.100.1`",
+        "Each workspace run passed 7/7 distinct Java 21 scenarios",
+        "`cargo fmt --all -- --check` passed on Rust `1.96.0`",
+        "`cargo clippy --workspace --all-targets --locked -- -D warnings` passed on both compilers",
+        "On each compiler, 13/13 release zero-allocation suites passed (20/20 tests)",
+        "zero Rust heap allocations after warm-up",
+        "`mp_script` recorded `rust_allocs=0` and a 0 B Lua memory delta over 600 ticks",
+        "2×2 matrix of Rust `1.96.0` and `1.100.1` × debug and release (20/20 checks)",
+        "Four additional direct checks of optimized Star Sweeper builds also passed",
+        "| Star Sweeper, replay | `ed1947465865795a` |",
+        "| Star Sweeper, no input | `f55156021c8928ca` |",
+        "| Fresh `2d-arcade` scaffold | `04f1d8d81584f121` |",
+        "| 2D physics world | `7b0025d3cffb17d5` |",
+        "| Luau state | `a323325b725f8342` |",
+        "`mp bench --physics` run averaged **0.27 ms/step** at 256 bodies",
+        "`arm64-v8a` example APKs (M18.1)",
+        "| Base `m2_arcade` | 4,683,386 B (4.68 MB) | Enforced: `< 5,000,000 B (~4.77 MiB)` |",
+        "| Opt-in scripting | 5,763,905 B (5.76 MB) | Measured separately: `< 6 MB`, not a size gate |",
+        "The scripting APK passed `zipalign -c -P 16 4` with `4/4 LOAD` segments aligned to `0x4000`",
+        "`--allow-debug-signing` for local checks",
+        "Never publish an artifact marked `release_signing=debug-fallback`",
     ] {
-        assert!(metrics.contains(row), "README missing {row}");
+        assert!(metrics.contains(claim), "README missing {claim}");
     }
+    assert!(
+        !metrics.contains("| `1.100.1` | release |"),
+        "targeted release checks are not a full Rust 1.100.1 workspace run"
+    );
     let verification = section_text(
         &read(&repo_root().join("CHANGELOG.md")),
         "### Verification (M11.5.9)",
@@ -67,17 +90,7 @@ fn release_metrics_and_host_contracts_stay_current() {
     ] {
         assert!(hot_loops.contains(claim), "Architecture missing {claim}");
     }
-    for token in [
-        "9 automated",
-        "ed1947465865795a",
-        "f55156021c8928ca",
-        "04f1d8d81584f121",
-        "< 5,000,000 B (~4.77 MiB)",
-        "MIT",
-        "Apache",
-        "Skill pack v31",
-        "35c62196fe5d401f",
-    ] {
+    for token in ["MIT", "Apache", "Skill pack v31", "35c62196fe5d401f"] {
         assert!(readme.contains(token), "README missing {token}");
     }
     for page in docs_pages() {
