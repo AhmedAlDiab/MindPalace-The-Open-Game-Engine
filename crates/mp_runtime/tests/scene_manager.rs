@@ -125,6 +125,86 @@ fn unconsumed_swapped_notification_cannot_apply_new_request() {
 }
 
 #[test]
+fn successful_reload_cancels_pending_swap_and_unblocks_stack() {
+    let mut app = app();
+    app.request_scene_swap("stale.json");
+    app.step();
+    let mut replacement = app.scene().clone();
+    replacement.transitions = serde_json::from_str(r#"[{"kind":"fade"}]"#).unwrap();
+    app.reload_scene(replacement).unwrap();
+    assert!(app.push_scene("overlay.json"));
+    app.step();
+    assert!(app.pop_scene());
+    app.step();
+    for _ in 0..60 {
+        app.step();
+        assert_ne!(app.take_transition_event(), TransitionEvent::Swapped);
+    }
+    assert_eq!(app.scene().name, "base");
+    app.request_scene_swap("fresh.json");
+    app.run_ticks(60);
+    assert_eq!(app.scene().name, "fresh");
+    assert_eq!(app.scene_revision(), 4);
+}
+
+#[test]
+fn failed_reload_keeps_pending_swap_until_unscaled_completion() {
+    let mut app = app();
+    app.set_time_scale(0.0);
+    app.request_scene_swap("next.json");
+    app.step();
+    let mut invalid = app.scene().clone();
+    invalid.root_entities.push(invalid.root_entities[0].clone());
+    assert!(app.reload_scene(invalid).is_err());
+    app.reload_assets().unwrap();
+    assert!(!app.push_scene("blocked.json"));
+    let mut events = Vec::new();
+    for _ in 0..60 {
+        app.step();
+        let event = app.take_transition_event();
+        if event != TransitionEvent::None {
+            events.push(event);
+        }
+    }
+    assert_eq!(
+        events,
+        [TransitionEvent::Swapped, TransitionEvent::Finished]
+    );
+    assert_eq!(app.scene().name, "next");
+    assert_eq!(app.scene_revision(), 1);
+    assert!(app.push_scene("overlay.json"));
+    app.step();
+    assert_eq!(app.scene_depth(), 2);
+}
+
+#[test]
+fn extra_transitions_warn_once_and_only_the_first_controls_timing() {
+    let mut app = app();
+    let mut scene = app.scene().clone();
+    let mut report = mp_schema::ValidationReport::default();
+    let warn = mp_runtime::fx::append_transition_warnings;
+    warn("base.json", &scene, &mut report);
+    scene.transitions = serde_json::from_str(r#"[{"out_seconds":0,"in_seconds":1}]"#).unwrap();
+    warn("base.json", &scene, &mut report);
+    assert!(report.warnings.is_empty());
+    scene.transitions.extend([
+        serde_json::from_str::<mp_schema::TransitionDef>(r#"{"out_seconds":2}"#).unwrap(),
+        serde_json::from_str(r#"{"kind":"slide_up"}"#).unwrap(),
+    ]);
+    warn("base.json", &scene, &mut report);
+    assert!(report.is_ok());
+    assert_eq!(report.warnings.len(), 1);
+    assert_eq!(report.warnings[0].file, "base.json");
+    assert_eq!(report.warnings[0].code, "IGNORED_TRANSITIONS");
+    assert_eq!(report.warnings[0].path, "$.transitions[1]");
+    app.reload_scene(scene).unwrap();
+    app.request_scene_swap("next.json");
+    app.step();
+    assert_eq!(app.take_transition_event(), TransitionEvent::Swapped);
+    assert_eq!(app.scene().name, "next");
+}
+
+#[test]
 fn failed_scene_load_preserves_current_motion() {
     let mut app = app();
     let h = animate(&mut app, true);

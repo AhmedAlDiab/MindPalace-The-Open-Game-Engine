@@ -4,11 +4,12 @@ use std::fmt::Write as _;
 
 use mp_core::{DeterministicRng, StableId};
 use mp_runtime::{GameApp, TouchPhase};
-use mp_schema::{ShapeKind, ShapeSdf, SpriteRenderer, TextMsdf, Transform};
+use mp_schema::{ShapeSdf, SpriteRenderer, TextMsdf, Transform};
 
-use crate::components::{
-    Asteroid, Bullet, GameDirector, MAX_ASTEROIDS, MAX_BULLETS, Player, Pulse,
-};
+use crate::components::{Asteroid, Bullet, GameDirector, Player, Pulse};
+
+#[path = "systems/pools.rs"]
+mod pools;
 
 pub const ATLAS_REFERENCE: &str = "../assets/textures/star_sweeper.atlas.json";
 const PLAYER_MIN_Y: f32 = 1660.0;
@@ -88,176 +89,7 @@ pub fn initialize(app: &mut GameApp) {
             .world_mut()
             .insert_one(player, Player::default());
     }
-    if let Some(entity) = app.find_named("asteroid").and_then(|id| app.entity(id))
-        && app.world().world().get::<&Asteroid>(entity).is_err()
-    {
-        let _ = app.world_mut().world_mut().insert_one(
-            entity,
-            Asteroid {
-                velocity_x: 0.8,
-                velocity_y: 3.2,
-                radius: 58.0,
-                hp: 3,
-                active: true,
-            },
-        );
-    }
-
-    let (mut bullet_pool, mut bullet_len, mut asteroid_pool, mut asteroid_len, mut pulse_id) = {
-        let world = app.world().world();
-        let Ok(director) = world.get::<&GameDirector>(director_entity) else {
-            return;
-        };
-        (
-            director.bullet_pool,
-            director.bullet_pool_len,
-            director.asteroid_pool,
-            director.asteroid_pool_len,
-            director.pulse_id,
-        )
-    };
-
-    // Fast path: once every pool slot exists in the world, steady-state ticks
-    // touch zero heap allocations.
-    let bullets_ok = bullet_len == MAX_BULLETS
-        && bullet_pool[..bullet_len]
-            .iter()
-            .all(|id| app.entity(*id).is_some());
-    let asteroids_ok = asteroid_len == MAX_ASTEROIDS
-        && asteroid_pool[..asteroid_len]
-            .iter()
-            .all(|id| app.entity(*id).is_some());
-    let pulse_ok = pulse_id.is_some_and(|id| app.entity(id).is_some());
-    if bullets_ok && asteroids_ok && pulse_ok {
-        return;
-    }
-
-    if !bullets_ok {
-        let mut kept = 0_usize;
-        for index in 0..bullet_len {
-            let id = bullet_pool[index];
-            if app.entity(id).is_some() {
-                bullet_pool[kept] = id;
-                kept += 1;
-            }
-        }
-        bullet_len = kept;
-        while bullet_len < MAX_BULLETS {
-            let (id, entity) = app.spawn();
-            let _ = app.world_mut().world_mut().insert(
-                entity,
-                (
-                    Transform {
-                        x: PARKED_POS,
-                        y: PARKED_POS,
-                        rot: 0.0,
-                        scale_x: 0.0,
-                        scale_y: 0.0,
-                    },
-                    sprite("bullet", 4.0),
-                    Bullet {
-                        velocity_y: -20.0,
-                        radius: 10.0,
-                        active: false,
-                    },
-                ),
-            );
-            bullet_pool[bullet_len] = id;
-            bullet_len += 1;
-        }
-        bullet_pool[..bullet_len].sort();
-    }
-
-    if !asteroids_ok {
-        let mut kept = 0_usize;
-        for index in 0..asteroid_len {
-            let id = asteroid_pool[index];
-            if app.entity(id).is_some() {
-                asteroid_pool[kept] = id;
-                kept += 1;
-            }
-        }
-        asteroid_len = kept;
-        if let Some(scene_asteroid_id) = app.find_named("asteroid")
-            && !asteroid_pool[..asteroid_len].contains(&scene_asteroid_id)
-            && asteroid_len < MAX_ASTEROIDS
-        {
-            asteroid_pool[asteroid_len] = scene_asteroid_id;
-            asteroid_len += 1;
-        }
-        while asteroid_len < MAX_ASTEROIDS {
-            let (id, entity) = app.spawn();
-            let _ = app.world_mut().world_mut().insert(
-                entity,
-                (
-                    Transform {
-                        x: PARKED_POS,
-                        y: PARKED_POS,
-                        rot: 0.0,
-                        scale_x: 0.0,
-                        scale_y: 0.0,
-                    },
-                    sprite("asteroid", 2.0),
-                    Asteroid {
-                        velocity_x: 0.0,
-                        velocity_y: 0.0,
-                        radius: 0.0,
-                        hp: 0,
-                        active: false,
-                    },
-                ),
-            );
-            asteroid_pool[asteroid_len] = id;
-            asteroid_len += 1;
-        }
-        asteroid_pool[..asteroid_len].sort();
-    }
-
-    if !pulse_ok {
-        let (id, entity) = app.spawn();
-        let _ = app.world_mut().world_mut().insert(
-            entity,
-            (
-                Transform {
-                    x: 540.0,
-                    y: 1200.0,
-                    rot: 0.0,
-                    scale_x: 0.0,
-                    scale_y: 0.0,
-                },
-                ShapeSdf {
-                    z_layer: 0.0,
-                    shape: ShapeKind::Circle,
-                    size: [720.0, 720.0],
-                    corner_radius: PULSE_RADIUS,
-                    fill: [0.12, 0.75, 1.0, 0.0],
-                    border: [0.45, 0.95, 1.0, 0.0],
-                    border_width: 14.0,
-                    shadow_feather: 0.0,
-                    shadow_offset: [0.0, 0.0],
-                    shadow_strength: 0.0,
-                    clip_rect: None,
-                },
-                Pulse {
-                    remaining_ticks: 0,
-                    active: false,
-                },
-            ),
-        );
-        pulse_id = Some(id);
-    }
-
-    if let Ok(mut director) = app
-        .world_mut()
-        .world_mut()
-        .get::<&mut GameDirector>(director_entity)
-    {
-        director.bullet_pool = bullet_pool;
-        director.bullet_pool_len = bullet_len;
-        director.asteroid_pool = asteroid_pool;
-        director.asteroid_pool_len = asteroid_len;
-        director.pulse_id = pulse_id;
-    }
+    pools::repair(app, director_entity);
 }
 
 fn reserve_text_capacity(app: &mut GameApp, name: &str, min_capacity: usize) {

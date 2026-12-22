@@ -5,6 +5,8 @@ use mp_schema::{Scene, ShapeSdf, Transform};
 use crate::StarSweeper;
 use crate::components::{Asteroid, GameDirector, Player, Pulse};
 
+mod pools;
+
 fn app() -> GameApp {
     let scene: Scene = serde_json::from_str(include_str!("../scenes/game.scene.json")).unwrap();
     GameApp::from_scene_with_plugin(scene, 0x5eed_cafe, &StarSweeper).unwrap()

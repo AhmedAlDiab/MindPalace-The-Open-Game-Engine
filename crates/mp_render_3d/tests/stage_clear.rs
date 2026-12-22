@@ -89,6 +89,17 @@ fn valid_3d_frame_leaves_no_gpu_error() {
         )
     });
     assert!(mp_render::take_gpu_error().is_none());
+    assert!(!h.gpu().take_depth_failed());
+}
+
+#[test]
+fn depth_failure_is_scoped_to_one_gpu_context() {
+    let a = HeadlessRenderer::new(8, 8).unwrap();
+    let b = HeadlessRenderer::new(8, 8).unwrap();
+    a.gpu().mark_depth_failed();
+    assert!(!b.gpu().take_depth_failed());
+    assert!(a.gpu().take_depth_failed());
+    assert!(!a.gpu().take_depth_failed());
 }
 
 #[test]
@@ -103,5 +114,12 @@ fn failed_depth_clears_first_stage_and_preserves_overlay() {
             r.draw_frame(gpu, encoder, view, u32::MAX, 8, load)
         });
         assert_eq!(&h.read_rgba().unwrap()[..4], &expected);
+        assert!(r.depth_failed());
+        assert!(h.gpu().take_depth_failed());
     }
+    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
+        r.draw_frame(gpu, encoder, view, 8, 8, wgpu::LoadOp::Load)
+    });
+    assert!(!r.depth_failed());
+    assert!(!h.gpu().take_depth_failed());
 }

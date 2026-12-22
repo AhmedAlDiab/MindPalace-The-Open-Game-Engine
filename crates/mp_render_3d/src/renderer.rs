@@ -297,6 +297,9 @@ impl Renderer3D {
                 .is_err()
             || self.depth.is_none()
         {
+            if self.depth_failed() {
+                gpu.mark_depth_failed();
+            }
             if let wgpu::LoadOp::Clear(_) = color_load {
                 let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("mp-3d-fallback-clear"),

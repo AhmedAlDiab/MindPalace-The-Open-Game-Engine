@@ -91,6 +91,39 @@ fn sparse_register_and_retain_keeps_high_slots_and_skips_gaps() {
 }
 
 #[test]
+fn reused_slot_rebinds_pixels_and_empty_retention_keeps_only_white() {
+    let mut headless = HeadlessRenderer::new(4, 4).unwrap();
+    let red = solid_texture(&headless, [255, 0, 0, 255]);
+    let blue = solid_texture(&headless, [0, 0, 255, 255]);
+    let quad = QuadInstance::sprite(
+        [2.0, 2.0],
+        [4.0, 4.0],
+        0.0,
+        [0.0, 0.0, 1.0, 1.0],
+        [1.0; 4],
+        2,
+        0.0,
+    );
+    headless.register_texture_at(7, &red.view);
+    for (texture, expected) in [(&red, [255, 0, 0, 255]), (&blue, [0, 0, 255, 255])] {
+        headless.register_texture_at(2, &texture.view);
+        headless.renderer_mut().retain_texture_slots(|id| id == 2);
+        assert!(!headless.renderer().has_texture(7));
+        headless.render(
+            Color::BLACK,
+            std::slice::from_ref(&quad),
+            (4, 4),
+            CameraView::centered_on((4, 4)),
+            None,
+        );
+        assert_eq!(pixel(&headless.read_rgba().unwrap(), 4, 2, 2), expected);
+    }
+    headless.renderer_mut().retain_texture_slots(|_| false);
+    assert!(headless.renderer().has_texture(0));
+    assert!(!headless.renderer().has_texture(2));
+}
+
+#[test]
 fn register_texture_at_leaves_gaps_empty_and_protects_slot_zero() {
     let mut headless = HeadlessRenderer::new(8, 8).unwrap();
     let red = solid_texture(&headless, [255, 0, 0, 255]);

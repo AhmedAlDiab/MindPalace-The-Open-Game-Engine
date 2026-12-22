@@ -16,8 +16,26 @@ fn ui_batches_clear_when_scene_has_no_ui() {
 }
 #[test]
 fn preview_revision_rebuild_preserves_custom_shader() {
-    let s = include_str!("../../mp_desktop/src/lib.rs");
-    assert!(s.contains("PreviewGraphics::new(&state.app, &state.renderer, shader)"));
+    let source = include_str!("../../mp_desktop/src/lib.rs");
+    let redraw = source
+        .split_once("fn redraw(")
+        .unwrap()
+        .1
+        .split_once("fn reconcile_format(")
+        .unwrap()
+        .0
+        .split_whitespace()
+        .collect::<String>();
+    let (setup, arguments) = redraw.split_once("PreviewGraphics::new(").unwrap();
+    let shader = setup.rsplit_once("letshader=").unwrap().1;
+    assert!(
+        shader
+            .split_once(';')
+            .unwrap()
+            .0
+            .contains(".renderer2d.shader_source()")
+    );
+    assert!(arguments.starts_with("&state.app,&state.renderer,shader,"));
 }
 #[test]
 fn preview_startup_failure_returns_error_and_skips_recording() {

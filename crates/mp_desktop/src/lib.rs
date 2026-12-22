@@ -14,6 +14,8 @@
 mod hot_reload;
 mod input;
 pub mod overlay;
+mod preview_loop;
+mod preview_textures;
 pub mod screenshot;
 pub mod storage;
 mod ui_preview;
@@ -25,18 +27,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use std::collections::BTreeMap;
-
 use mp_audio::{AudioHandle, ClipBank};
 use mp_core::{Aabb2d, Color, FixedClock};
 use mp_platform::{AssetSource, SafeAreaInsets};
 use mp_render::{FrameStatus, RenderManager};
 use mp_render_2d::{
-    Atlas, CameraView, DEFAULT_QUAD_SHADER, Font, QuadBatch, QuadInstance, Renderer2D, Texture2D,
-    ViewportRect, fit_viewport, phone_viewport,
+    CameraView, DEFAULT_QUAD_SHADER, QuadBatch, QuadInstance, Renderer2D, ViewportRect,
+    fit_viewport, phone_viewport,
 };
 use mp_runtime::{GameApp, GamePlugin, InputEvent, InputScript};
 
+use crate::preview_loop::{PreviewCadence, pump_ime};
+use crate::preview_textures::{PreviewTextures, revisions, upload_preview_textures};
 use crate::ui_preview::UiPreview;
 use mp_schema::Scene;
 use winit::application::ApplicationHandler;
@@ -133,7 +135,7 @@ pub fn run(options: PreviewOptions) -> Result<(), DesktopError> {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .map_err(|error| DesktopError::EventLoop(error.to_string()))?;
-    event_loop.set_control_flow(ControlFlow::Poll);
+    event_loop.set_control_flow(ControlFlow::Wait);
     let mut app = PreviewApp {
         startup_error: None,
         options,
@@ -246,6 +248,7 @@ struct PreviewState {
     app: GameApp,
     clock: FixedClock,
     last_frame: Instant,
+    cadence: PreviewCadence,
     pointer: PointerState,
     phone_frame: bool,
     canvas: (u32, u32),
@@ -277,10 +280,33 @@ struct PreviewState {
     recording_enabled: bool,
 }
 
+impl PreviewState {
+    fn textures_current(&self) -> bool {
+        self.graphics
+            .as_ref()
+            .is_some_and(|graphics| graphics.textures.matches(&self.app))
+    }
+
+    fn refresh_textures(&mut self) -> Result<(), String> {
+        let gpu = self.renderer.gpu().ok_or("GPU unavailable")?;
+        let graphics = self
+            .graphics
+            .as_mut()
+            .ok_or("preview graphics unavailable")?;
+        graphics.textures = upload_preview_textures(
+            &self.app,
+            &mut graphics.renderer2d,
+            gpu,
+            Some(&graphics.textures),
+        )?;
+        Ok(())
+    }
+}
+
 struct PreviewGraphics {
     renderer2d: Renderer2D,
     /// Owning texture handles; slot ids match `GameApp` metadata.
-    textures: BTreeMap<u32, Texture2D>,
+    textures: PreviewTextures,
     /// Compiled custom `Material2d` pipelines keyed by normalized shader path.
     materials: mp_render_2d::Material2dCache,
 }
@@ -314,7 +340,12 @@ fn apply_initial_shader(
 }
 
 impl PreviewGraphics {
-    fn new(app: &GameApp, renderer: &RenderManager, shader: Option<&str>) -> Result<Self, String> {
+    fn new(
+        app: &GameApp,
+        renderer: &RenderManager,
+        shader: Option<&str>,
+        previous: Option<&PreviewTextures>,
+    ) -> Result<Self, String> {
         let format = renderer
             .surface_format()
             .ok_or("surface format unavailable")?;
@@ -322,7 +353,7 @@ impl PreviewGraphics {
         let mut renderer2d = Renderer2D::new(&gpu.device, &gpu.queue, format)
             .map_err(|error| format!("2D pipeline creation failed: {error}"))?;
         apply_initial_shader(&mut renderer2d, gpu, shader)?;
-        let textures = upload_preview_textures(app, &mut renderer2d, gpu, false)?;
+        let textures = upload_preview_textures(app, &mut renderer2d, gpu, previous)?;
         let mut materials = mp_render_2d::Material2dCache::new(format);
         for key in app.material_shader_refs() {
             if let Ok(bytes) = app.load_data_bytes(&key)
@@ -415,6 +446,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                 let _ = audio.resume();
             }
             state.last_frame = Instant::now();
+            state.cadence = PreviewCadence::new(state.last_frame);
             state.window.request_redraw();
             return;
         }
@@ -489,16 +521,20 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
         }
 
         let (canvas_w, canvas_h) = app.canvas_size();
-        let graphics =
-            match PreviewGraphics::new(&app, &renderer, self.initial_shader.take().as_deref()) {
-                Ok(graphics) => graphics,
-                Err(error) => {
-                    eprintln!("preview rendering setup failed: {error}");
-                    self.startup_error = Some(DesktopError::Startup(error.to_string()));
-                    event_loop.exit();
-                    return;
-                }
-            };
+        let graphics = match PreviewGraphics::new(
+            &app,
+            &renderer,
+            self.initial_shader.take().as_deref(),
+            None,
+        ) {
+            Ok(graphics) => graphics,
+            Err(error) => {
+                eprintln!("preview rendering setup failed: {error}");
+                self.startup_error = Some(DesktopError::Startup(error.to_string()));
+                event_loop.exit();
+                return;
+            }
+        };
 
         let camera = app.camera_view();
         let clear = app.clear_color();
@@ -528,6 +564,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
         };
 
         window.request_redraw();
+        let now = Instant::now();
         self.state = Some(PreviewState {
             persistent_storage: storage::FileStorage::new(
                 mp_platform::assets::project_root(&self.options.scene_path)
@@ -541,7 +578,8 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             quads: Vec::with_capacity(4096),
             app,
             clock: FixedClock::new(),
-            last_frame: Instant::now(),
+            last_frame: now,
+            cadence: PreviewCadence::new(now),
             pointer: PointerState::default(),
             phone_frame: self.options.phone_frame,
             canvas: (canvas_w, canvas_h),
@@ -707,11 +745,14 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(state) = self.state.as_ref() {
-            // Keep the preview animated and polling hot reload even when the
-            // pointer is still. `ControlFlow::Poll` keeps this loop running.
-            state.window.request_redraw();
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(state) = self.state.as_mut() {
+            // Host replies must progress even when paused or no frame is drawn.
+            pump_ime(&mut state.app);
+            if state.cadence.take_due(Instant::now()) {
+                state.window.request_redraw();
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(state.cadence.deadline()));
         }
     }
 }
@@ -727,6 +768,7 @@ impl PreviewApp {
         }
 
         let now = Instant::now();
+        let before_reload = revisions(&state.app);
         let reload_events = match state.hot_reload.as_mut() {
             Some(hot_reload) => hot_reload.poll(now),
             None => Vec::new(),
@@ -738,11 +780,11 @@ impl PreviewApp {
         let delta = now.duration_since(state.last_frame).as_secs_f64();
         state.last_frame = now;
         state.timeline.push((delta * 1000.0) as f32);
-        let scene_revision = state.app.scene_revision();
-        let asset_revision = state.app.asset_revision();
+        let before_ticks = revisions(&state.app);
         if state.paused {
             if state.step_once {
                 state.app.step();
+                pump_ime(&mut state.app);
                 mp_runtime::host_requests::drain_storage(&mut state.app, &state.persistent_storage);
                 capture_recorded_input(state);
                 state.ui_preview.step(mp_core::FIXED_TIMESTEP_SECS as f32);
@@ -752,28 +794,41 @@ impl PreviewApp {
             let steps = state.clock.advance(delta);
             for _ in 0..steps {
                 state.app.step();
+                pump_ime(&mut state.app);
                 mp_runtime::host_requests::drain_storage(&mut state.app, &state.persistent_storage);
                 capture_recorded_input(state);
             }
             state.ui_preview.step(delta as f32);
         }
-        if scene_revision != state.app.scene_revision() {
+        let current = revisions(&state.app);
+        // An unchanged UI document can still contain resolved image slots and
+        // UVs from before a hot reload or an asset change during simulation.
+        if before_reload != current {
             state.ui_preview = UiPreview::new();
         }
-        if scene_revision != state.app.scene_revision()
-            || asset_revision != state.app.asset_revision()
-        {
-            let shader = state
-                .graphics
-                .as_ref()
-                .map(|g| g.renderer2d.shader_source());
-            match PreviewGraphics::new(&state.app, &state.renderer, shader) {
+        // Attempt once per change, not on every frame of a failed revision.
+        if before_ticks != current {
+            let previous = state.graphics.as_ref();
+            let shader = previous.map(|g| g.renderer2d.shader_source());
+            match PreviewGraphics::new(
+                &state.app,
+                &state.renderer,
+                shader,
+                previous.map(|g| &g.textures),
+            ) {
                 Ok(graphics) => state.graphics = Some(graphics),
                 Err(error) => eprintln!("scene rendering setup failed: {error}"),
             }
+        } else if before_reload != current
+            && let Err(error) = state.refresh_textures()
+        {
+            eprintln!("[hot-reload] texture upload failed: {error}");
         }
         if let Some(error) = state.app.take_scene_error() {
             eprintln!("scene request failed: {error}");
+        }
+        if !state.textures_current() {
+            return;
         }
 
         // Keep the swapchain in sync with the real window even if a resize event
@@ -945,7 +1000,6 @@ impl PreviewApp {
                     error: Some("clipboard_unavailable".into()),
                 });
         }
-        while state.app.take_ime_request().is_some() {}
         if let Some(req) = state.app.take_screenshot_request() {
             let PreviewState {
                 renderer,
@@ -1103,7 +1157,7 @@ fn recover_preview_device(
         .renderer
         .init_surface(state.window.clone(), size.width, size.height)
         .map_err(|error| error.to_string())
-        .and_then(|()| PreviewGraphics::new(&state.app, &state.renderer, shader.as_deref()));
+        .and_then(|()| PreviewGraphics::new(&state.app, &state.renderer, shader.as_deref(), None));
     match rebuilt {
         Ok(graphics) => {
             state.graphics = Some(graphics);
@@ -1139,7 +1193,9 @@ fn restore_preview_on_resume(state: &mut PreviewState) -> Result<(), String> {
             .init_surface(state.window.clone(), size.width, size.height)
             .map_err(|error| format!("surface recreation failed: {error}"))?;
     }
-    let graphics = PreviewGraphics::new(&state.app, &state.renderer, shader.as_deref())?;
+    // Surface suspension retains the device, unlike recover_preview_device.
+    let previous = state.graphics.as_ref().map(|graphics| &graphics.textures);
+    let graphics = PreviewGraphics::new(&state.app, &state.renderer, shader.as_deref(), previous)?;
     state.graphics = Some(graphics);
     Ok(())
 }
@@ -1253,27 +1309,7 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
                 state.clear = state.app.clear_color();
                 state.camera = state.app.camera_view();
                 state.renderer.set_clear_color(state.clear);
-                match (state.renderer.gpu(), state.graphics.as_mut()) {
-                    (Some(gpu), Some(graphics)) => {
-                        match upload_preview_textures(
-                            &state.app,
-                            &mut graphics.renderer2d,
-                            gpu,
-                            true,
-                        ) {
-                            Ok(textures) => {
-                                graphics
-                                    .renderer2d
-                                    .retain_texture_slots(|slot| textures.contains_key(&slot));
-                                graphics.textures = textures;
-                            }
-                            Err(error) => eprintln!("[hot-reload] texture upload failed: {error}"),
-                        }
-                    }
-                    _ => eprintln!("[hot-reload] GPU unavailable for texture upload"),
-                }
-                state.window.request_redraw();
-                println!("[hot-reload] reloaded {}", path.display());
+                println!("[hot-reload] reloaded scene metadata {}", path.display());
             }
             Err(error) => eprintln!("[hot-reload] {}: {error}", path.display()),
         },
@@ -1313,23 +1349,6 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
         ReloadEvent::Asset { path } => {
             if let Err(error) = state.app.reload_assets() {
                 eprintln!("[hot-reload] {}: {error}", path.display());
-                return;
-            }
-            match (state.renderer.gpu(), state.graphics.as_mut()) {
-                (Some(gpu), Some(graphics)) => {
-                    match upload_preview_textures(&state.app, &mut graphics.renderer2d, gpu, true) {
-                        Ok(textures) => {
-                            graphics
-                                .renderer2d
-                                .retain_texture_slots(|slot| textures.contains_key(&slot));
-                            graphics.textures = textures;
-                            state.window.request_redraw();
-                            println!("[hot-reload] re-uploaded textures after {}", path.display());
-                        }
-                        Err(error) => eprintln!("[hot-reload] {}: {error}", path.display()),
-                    }
-                }
-                _ => eprintln!("[hot-reload] GPU unavailable"),
             }
         }
         ReloadEvent::Script { path, source } => {
@@ -1355,50 +1374,6 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
             eprintln!("[hot-reload] {}: {message}", path.display());
         }
     }
-}
-
-/// Upload or replace all baked textures in deterministic slot order.
-fn upload_preview_textures(
-    app: &GameApp,
-    renderer: &mut Renderer2D,
-    gpu: &mp_render::GpuContext,
-    _replace: bool,
-) -> Result<BTreeMap<u32, Texture2D>, String> {
-    let Some(source) = app.asset_source() else {
-        return Ok(BTreeMap::new());
-    };
-    let mut textures = BTreeMap::new();
-    for asset in app.atlas_assets() {
-        let atlas =
-            Atlas::load_from_source(&gpu.device, &gpu.queue, source.as_ref(), &asset.meta_path)
-                .map_err(|error| error.to_string())?;
-        renderer.register_texture_at(&gpu.device, asset.texture_slot_id, &atlas.texture.view);
-        if textures
-            .insert(asset.texture_slot_id, atlas.texture)
-            .is_some()
-        {
-            log::warn!(
-                "replacing occupied preview texture slot {}",
-                asset.texture_slot_id
-            );
-        }
-    }
-    for asset in app.font_assets() {
-        let font =
-            Font::load_from_source(&gpu.device, &gpu.queue, source.as_ref(), &asset.meta_path)
-                .map_err(|error| error.to_string())?;
-        renderer.register_texture_at(&gpu.device, asset.texture_slot_id, &font.texture.view);
-        if textures
-            .insert(asset.texture_slot_id, font.texture)
-            .is_some()
-        {
-            log::warn!(
-                "replacing occupied preview texture slot {}",
-                asset.texture_slot_id
-            );
-        }
-    }
-    Ok(textures)
 }
 
 fn load_shader(path: &Path) -> Result<String, DesktopError> {

@@ -6,8 +6,8 @@
 //! starts. It caches a `Global<JObject>` for the shim, the `dispatch(I[B)V`
 //! method ID, and registers `nativeOnEvent(I[B)V` with `RegisterNatives` so the
 //! Java package name is never hardcoded in Rust. JVM callbacks enter a
-//! process-static router: critical signals are latched, storage completions use
-//! a dedicated FIFO, and ordinary SDK events use a fixed-capacity queue drained
+//! process-static router: critical signals are latched, service completions share
+//! a bounded FIFO, and ordinary SDK events use a fixed-capacity queue drained
 //! by the game thread at tick start. There is no Choreographer polling and no
 //! `FindClass` from the game thread.
 
@@ -19,6 +19,11 @@ pub fn rejected_payloads() -> u32 {
 }
 pub fn dropped_events() -> u32 {
     router().dropped_events()
+}
+/// Storage replies (including local rejections) lost to completion FIFO overflow
+/// in the current session. These also contribute to [`dropped_events`].
+pub fn dropped_storage_events() -> u32 {
+    router().dropped_storage_events()
 }
 pub(crate) struct Session(u64);
 pub(crate) fn teardown(session: Session) {

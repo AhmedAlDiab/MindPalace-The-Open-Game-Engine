@@ -52,6 +52,7 @@ pub fn run(path: &Path, width: u32, height: u32) -> ExitCode {
     };
 
     let clear = scene::CLEAR;
+    headless.gpu().take_depth_failed();
     headless.render_with(clear, |gpu, encoder, view, renderer2d, batch| {
         renderer3d.draw_frame(gpu, encoder, view, width, height, wgpu::LoadOp::Load);
         batch.clear();
@@ -68,6 +69,9 @@ pub fn run(path: &Path, width: u32, height: u32) -> ExitCode {
         );
     });
 
+    if headless.gpu().take_depth_failed() {
+        return fail("3D depth target failed", 4);
+    }
     let rgba = match headless.read_rgba() {
         Ok(rgba) => rgba,
         Err(error) => return fail(error, 4),

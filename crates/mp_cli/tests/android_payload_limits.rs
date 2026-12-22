@@ -192,25 +192,37 @@ fn save_rejects_before_clearing_state_or_building_hex_payload() {
         .unwrap()
         .split("fn delete(")
         .next()
+        .unwrap()
+        .split_whitespace()
+        .collect::<String>();
+    let bad_key = save
+        .find(r#"ifvalidate_key(key).is_err(){self.reject_storage_key("save",key,"bad_payload");return;}"#)
         .unwrap();
-    let check = save
-        .find("!services::storage_value_fits(key, value.len())")
+    let too_large = save
+        .find(r#"if!services::storage_value_fits(key,value.len()){self.reject_storage_key("save",key,"value_too_large");return;}"#)
         .unwrap();
-    assert!(check < save.find("self.storage_state().clear(key)").unwrap());
+    assert!(bad_key < too_large);
+    assert!(too_large < save.find("self.storage_state().clear(key)").unwrap());
     assert!(
-        check
+        too_large
             < save
-                .find("services::storage_value_payload(key, value)")
+                .find("services::storage_value_payload(key,value)")
                 .unwrap()
     );
-    assert!(save.contains("self.reject_storage_key(\"save\", key);\n            return;"));
     let rejection = android
         .split("fn reject_storage_key(")
         .nth(1)
         .unwrap()
         .split("fn dispatch_wire(")
         .next()
-        .unwrap();
-    assert!(rejection.contains(r#""key": key, "error": "bad_payload""#));
-    assert!(rejection.contains("crate::jni::push_event(PlatformEvent::StorageEvent("));
+        .unwrap()
+        .split_whitespace()
+        .collect::<String>();
+    assert!(
+        rejection.contains(r#"letreply=serde_json::json!({"key":key,"error":code}).to_string();"#)
+    );
+    assert!(
+        rejection
+            .contains("crate::jni::push_event(PlatformEvent::StorageEvent(reply.into_bytes()))")
+    );
 }

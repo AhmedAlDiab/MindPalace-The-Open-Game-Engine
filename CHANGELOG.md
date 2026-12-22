@@ -12,12 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Performance & 3D (`mp_physics_2d`, `mp_render_2d`, `mp_render_3d`):** Replaced all-pairs narrowphase in `PhysicsWorld2D::step` with a zero-alloc 1D sort-and-sweep broadphase over `ColliderShape::aabb()`, replaced quadratic `iter_mut().take(end).skip(start)` in `QuadBatch::stable_sort` with `&mut instances[start..end]`, and exposed `Renderer3D::depth_failed()` (`b370379`).
 - **Runtime & Core (`mp_runtime`, `mp_core`):** Replaced unchecked subtraction/addition in `MemoryStorage::set` with `saturating_sub`/`saturating_add`, and added order-independent `DeterministicRng::for_entity(seed, tick, entity_id)` while preserving `04f1d8d81584f121` (`2d5fd81`).
 - **Docs & CI (`docs`, `mp_cli`, `ci.yml`):** Documented that the `arabic-forms` font preset covers Unicode presentation glyphs only (no RTL bidi/contextual shaping), and added the full `mp_player` Android feature matrix (`monetization-admob`, `monetization-levelplay`, `billing-googleplay`, `play-games`, `scripting`) to `android-ndk-check` in `.github/workflows/ci.yml` (`83b030d`).
+- **Scenes & validation:** Retire and reuse texture slots after committed scene changes without disturbing paused scenes. Cancel orphaned scene swaps on reload or reset. `mp validate` now warns when a 2D scene declares extra transitions the runtime ignores (`37e9f3d`).
+- **Game & platform hosts:** Restore Star Sweeper’s entity pools without losing active objects. Android now counts dropped storage replies per session but does not guarantee delivery. When IME is unavailable, desktop preview queues cancellations as reply space permits and maintains redraw cadence across early wakes (`c4d6841`).
+- **Snapshots & benchmarks:** Compiled `mp snap` (including `--shots`) and the hybrid example’s `--snapshot` now exit `4` before reading back a frame with a failed 3D depth target. Opt-in `mp bench --physics` measures CPU steps without a GPU; the default renderer benchmark is unchanged (`5e8a87f`).
 
 ### Verification (Audit-84be80b Hardening Pass)
 
-- `./scripts/verify-determinism-matrix.sh`: PASS across all 4 cells (`1.96.0`/`1.100.1` × `debug`/`release`) and all 5 locked hashes (`ed1947465865795a`, `f55156021c8928ca`, `04f1d8d81584f121`, `7b0025d3cffb17d5`, `a323325b725f8342`).
-- Host Android `arm64-v8a` Clippy (8 crates) and all 5 `mp_player` features (`monetization-admob`, `monetization-levelplay`, `billing-googleplay`, `play-games`, `scripting`): PASS.
-- Targeted suites: `mp_android` `28/28`, `mp_audio` `66+6+7+1+1`, `mp_render` `10+3`, `mp_physics_2d` `4+4+7+1` (plus release `zero_allocation`), `mp_render_2d` & `mp_render_3d` green, `mp_core` `44/44`, `mp_runtime` `180/180`. Protected paths (`Cargo.toml`, `Cargo.lock`, `crates/mp_schema/`, Skill Pack v31 `35c62196fe5d401f`, `llms.txt`, dev `AGENTS.md`): `0 B` diff.
+- Determinism: **20/20** checks passed (Rust `1.96.0` and `1.100.1` × debug/release × 5 locked hashes).
+- Rust `1.96.0`: `fmt` and workspace Clippy (`-D warnings`) clean; workspace tests passed in debug (1,341) and fat-LTO release (1,340).
+- Rust `+1.100.1`: workspace Clippy (`-D warnings`) clean; 1,341 debug workspace tests passed. No full release workspace run on this compiler.
+- Each workspace run: 174 harnesses (151 nonempty), 0 failed or ignored tests, and 7/7 distinct Java 21 scenarios passed.
+- Dedicated release `zero_allocation` on each compiler: **13/13 suites, 20/20 tests** passed. `mp_script` reported `rust_allocs=0` and Lua memory `504,320 B` → `504,320 B` (`0 B` delta).
+- Host Android Clippy (Rust `1.96.0`, API 27, `arm64-v8a`): 8/8 base crates and 5/5 individually enabled `mp_player` features passed.
+- Release `mp bench --physics` (1,000 frames per workload): `avg_step_ms` was `0.030465069`, `0.074218236`, `0.19105579` and `0.27264677` for 50, 100, 200 and 256 bodies respectively. Informational only; no timing gate.
 
 ### Added (Priority 5.5.4 — Compiler-Matrix Determinism)
 

@@ -45,7 +45,7 @@ segment must be a valid Java identifier and cannot be a Java keyword.
 | `mp schema digest` | `--3d`, `--json`, `--verbose` | Print a compact, name-sorted component/field digest of Scene v1 (or `Scene3d` with `--3d`); `--verbose` lifts the 32 KB stdout cap |
 | `mp preview [path]` | `--overlays <safe-area,collisions,fps,ui>`, `--phone-frame`, `--shader <file.wgsl>` | Interactive `winit` desktop preview at fixed 60 Hz with live scene/shader hot reload; `F1`–`F4` toggle overlays, `Space` pauses, `Period` steps one tick. Debug overlays draw above the styled UI, `--phone-frame` defaults to portrait insets (`top:48`, `bottom:34`) when the host reports no safe area, presses on the letterbox are ignored, drags clamp to the canvas, minimized windows skip the frame, and `F12` saves a PNG to `screenshots/<label>_<tick>.png` |
 | `mp record [path]` | `--out <replay.json>` (required), `--seed`, `--date <YYYY-MM-DD>`, `--phone-frame` | Record gameplay touches in the desktop preview using the `mp sim`/`mp check` replay schema; the file is written on normal preview exit, with deterministic seed/date defaults. `--phone-frame` records the same default portrait insets it previews, so replay reproduces the layout |
-| `mp bench` | `--quads <N=2000>`, `--frames <N=600>`, `--json`, `--verbose` | Measure reusable quad-batch build + headless frame times; `--json` reports `profile` (`debug` / `release`). Timing gates (`1 ms` batch, `16.6 ms` p95 frame) target `--release` builds, so a debug run reports `timing_gate_applies: false` and a note instead of exit `4` |
+| `mp bench` | `--quads <N=2000>` or `--physics`, `--frames <N=600>`, `--json`, `--verbose` | Measure reusable quad-batch build + headless frame times by default; `--json` reports `profile` (`debug` / `release`). Renderer timing gates (`1 ms` batch, `16.6 ms` p95 frame) target `--release` builds, so a debug run reports `timing_gate_applies: false` and a note instead of exit `4`. `--physics` selects an informational CPU-only benchmark instead. |
 | `mp doctor [path]` | `--record-engine-path <dir>`, `--api-diff`, `--repair-shell`, `--dry-run`, `--force`, `--json`, `--verbose` | Check the Rust toolchain and GPU adapter; `--record-engine-path` records a fallback checkout. `--api-diff` is read-only and skips GPU/toolchain probing: it resolves `[path]` upward to the project root (default `.`), fingerprints the seven skill-pack files including normalized root agent instructions, and compares the project and engine checkout with this binary. Missing project packs exit `2`; drift exits `4`. `--repair-shell` plans shell repairs (`--dry-run` previews; user edits need `--force`) |
 | `mp bake font <ttf\|otf>` | `--out <prefix>`, `--size <px=48>`, `--px-range <px=4>`, `--charset <ascii\|literal>`, `--preset <ascii\|latin1\|cyrillic\|arabic-forms>`, `--chars-file <rel>`, `--json`, `--verbose` | Bake a font to `.msdf.rgba` + `.msdf.json` (+ host-only `.msdf.png`); `--preset` and `--chars-file` (relative UTF-8 file) merge into `--charset` (`arabic-forms` covers Unicode presentation glyphs only; no RTL bidi or contextual shaping); JSON reports `ok`, `font_path`, `rgba_path`, `width`, `height`, `requested_chars`, `glyphs`, `no_ink` and `missing` glyphs |
 | `mp bake atlas <png\|dir>` | `--out <prefix>`, `--frames <map.json>`, `--padding <px=2>`, `--extrude <px=1>`, `--max-size <px=2048>`, `--pot`, `--no-trim`, `--json`, `--verbose` | Bake one PNG (raw `.rgba` + `.atlas.json`) or pack every PNG under a directory into one trimmed sheet; `--padding` sets spacing, `--extrude` bleeds edge texels, `--max-size` caps the side, `--pot` snaps to powers of two, `--no-trim` keeps transparent borders; JSON reports `atlas_path`, `rgba_path`, `width`, `height`, `frame_count`, `occupancy`, `trimmed` and `padding` (`--verbose` adds `frames`) |
@@ -68,6 +68,23 @@ and atlas frame bounds, caching metadata per pass. The validation library holds 
 `TOO_MANY_ERRORS` occupies the last slot. `mp validate --json` shows at most
 50 errors and marks truncated output. Directory atlas baking rejects paths outside the root and directory
 depths above 64, and skips directories already visited.
+
+### CPU physics benchmark
+
+`mp bench --physics` requires Cargo and a **trusted engine checkout**: it runs
+the checkout's `mp_physics_2d` example `physics_step` with `--locked` in the
+CLI's build profile. Use a release CLI for representative timings. No GPU or
+game project is needed. The default renderer benchmark does not look up a
+checkout or invoke Cargo.
+
+Each workload has one static floor and enough dynamic circles to reach 50,
+100, 200 or 256 total bodies, in that order. After 60 warm-up steps, it times
+`--frames` calls to `PhysicsWorld2D::step` at a fixed 1/60 s timestep, excluding
+build and setup. Text lists mean milliseconds per step. `--json` returns one
+object with `ok`, `profile`, `frames`, `timing_gate_applies: false` and a
+`physics_step` array of `{bodies, frames, avg_step_ms}` rows. Neither profile
+has a physics timing gate. Zero frames exit `1`; missing tools, checkout or
+helper, a failed run or invalid helper output exit `4`.
 
 ### M11.4 input and build options
 
@@ -165,6 +182,7 @@ mp snap --shots store-shots.json --scene examples/m2_arcade --json
 mp preview examples/m2_arcade --phone-frame   # F12 saves screenshots/preview_<tick>.png
 mp preview examples/m2_arcade --overlays safe-area,collisions,fps,ui
 mp bench --quads 2000 --frames 600 --json
+mp --engine-path . bench --physics --frames 1000 --json
 mp bake font Silkscreen-Regular.ttf --out assets/fonts/silkscreen --size 48 --px-range 4
 mp bake atlas art.png --out assets/textures/ui --frames frames.json
 mp bake atlas assets/sprites --out assets/textures/ui --max-size 2048 --pot
@@ -229,6 +247,10 @@ scalar string is shortened until it fits. Re-run with `--verbose` for the whole
 payload. `mp snap` compares rendered pixels against `clear_color` (±1 sRGB unit)
 so uniform non-clear frames pass (`exit 0`), while clear-only frames still write
 `--out` as evidence and exit `1`.
+If a compiled game's 3D depth target fails, `mp snap` (including `--shots`)
+exits `4` before reading back or writing the affected frame. `--json` emits
+one `{"ok":false,"exit_code":4,"error":"3D depth target failed","depth_failed":true}`
+object. Pending depth validation alone is not a failure.
 `mp diff` reports the first `--limit` divergent fields (`"truncated": true` when
 capped) rather than both whole files, and `mp schema digest` renders a few
 hundred bytes of component/field names instead of the full JSON schema.
@@ -236,7 +258,7 @@ When snapshots differ, the single `mp diff --json` object includes `ok: false`
 and `exit_code: 3`, with `error: "canonical state dumps differ"`.
 
 Engine resolution for standalone installs (`mp doctor`, `mp build android`,
-Rust scaffolds): `--engine-path <dir>` → `MINDPALACE_HOME` → recorded root →
+`mp bench --physics`, Rust scaffolds): `--engine-path <dir>` → `MINDPALACE_HOME` → recorded root →
 the checkout used to compile the CLI. The marker is `crates/mp_player/Cargo.toml`.
 Record a checkout with `mp doctor --record-engine-path <dir>`.
 

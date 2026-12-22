@@ -21,6 +21,7 @@ mod api_diff;
 mod bake_mesh_command;
 mod bake_spine_command;
 mod batch_command;
+mod bench_physics;
 mod bisect_command;
 mod build;
 mod build_inputs;
@@ -75,7 +76,7 @@ use std::time::Instant;
 use clap::{Parser, Subcommand};
 use mp_core::Color;
 use mp_platform::FsAssetSource;
-use mp_render_2d::{Atlas, Font, HeadlessRenderer, Texture2D, fit_viewport};
+use mp_render_2d::{HeadlessRenderer, Texture2D, fit_viewport};
 use mp_schema::assets::AtlasFrame;
 use mp_schema::{ValidationReport, validate_scene};
 use serde_json::{Value, json};
@@ -461,8 +462,11 @@ enum Command {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
-    /// Measure reusable quad batching and headless rendering.
+    /// Measure reusable quad batching and headless rendering, or CPU physics steps.
     Bench {
+        /// Run only the CPU physics benchmark (requires Cargo and a trusted engine checkout).
+        #[arg(long, conflicts_with = "quads")]
+        physics: bool,
         /// Number of quads emitted per frame.
         #[arg(long, default_value_t = 2000)]
         quads: usize,
@@ -1322,11 +1326,18 @@ fn main() -> ExitCode {
             path,
         } => cmd_record(&path, &out, seed, date.as_deref(), phone_frame),
         Command::Bench {
+            physics,
             quads,
             frames,
             json,
             verbose,
-        } => cmd_bench(quads, frames, json, verbose),
+        } => {
+            if physics {
+                bench_physics::run(cli.engine_path.as_deref(), frames, json, verbose)
+            } else {
+                cmd_bench(quads, frames, json, verbose)
+            }
+        }
         Command::Doctor {
             path,
             json,
@@ -1644,6 +1655,7 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
         Ok(scene) => {
             // Schema is valid; now verify every referenced atlas/font asset.
             let mut asset_report = mp_tools::validate_scene_assets(&scene, &scene_path);
+            mp_runtime::fx::append_transition_warnings(&file, &scene, &mut asset_report);
             if asset_report.errors.is_empty() {
                 validate_material_shaders_gpu(&scene, &scene_path, &file, &mut asset_report);
             }
@@ -1669,21 +1681,23 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
             }
 
             if json_output {
-                print_json_with(
-                    &json!({
-                        "ok": true,
-                        "file": file,
-                        "rev": scene_command::scene_rev(text.as_bytes()),
-                        "version": scene.version,
-                        "entities": scene.root_entities.len(),
-                        "canvas": {
-                            "width": scene.canvas.width,
-                            "height": scene.canvas.height,
-                        },
-                    }),
-                    verbose,
-                );
+                let mut output = json!({
+                    "ok": true,
+                    "file": file,
+                    "rev": scene_command::scene_rev(text.as_bytes()),
+                    "version": scene.version,
+                    "entities": scene.root_entities.len(),
+                    "canvas": {
+                        "width": scene.canvas.width,
+                        "height": scene.canvas.height,
+                    },
+                });
+                if !asset_report.warnings.is_empty() {
+                    output["warnings"] = json!(asset_report.warnings);
+                }
+                print_json_with(&output, verbose);
             } else {
+                print_validation_text(&asset_report);
                 println!(
                     "{file}: ok ({} entities, {}x{})",
                     scene.root_entities.len(),
@@ -2246,33 +2260,18 @@ fn upload_headless_assets(
     app: &mp_runtime::GameApp,
     renderer: &mut HeadlessRenderer,
 ) -> Result<Vec<Texture2D>, CliError> {
-    let Some(source) = app.asset_source() else {
-        return Ok(Vec::new());
-    };
-    let device = renderer.gpu().device.clone();
-    let queue = renderer.gpu().queue.clone();
-    let mut textures = Vec::new();
-    for asset in app.atlas_assets() {
-        let atlas = Atlas::load_from_source(&device, &queue, source.as_ref(), &asset.meta_path)
-            .map_err(|error| CliError::asset(error.to_string()))?;
-        renderer.renderer_mut().register_texture_at(
-            &device,
-            asset.texture_slot_id,
-            &atlas.texture.view,
-        );
-        textures.push(atlas.texture);
+    let gpu = renderer.gpu();
+    let mut textures = BTreeMap::new();
+    for upload in app.texture_uploads() {
+        textures.insert(upload.slot, upload.load(gpu).map_err(CliError::asset)?);
     }
-    for asset in app.font_assets() {
-        let font = Font::load_from_source(&device, &queue, source.as_ref(), &asset.meta_path)
-            .map_err(|error| CliError::asset(error.to_string()))?;
-        renderer.renderer_mut().register_texture_at(
-            &device,
-            asset.texture_slot_id,
-            &font.texture.view,
-        );
-        textures.push(font.texture);
+    for (&slot, texture) in &textures {
+        renderer.register_texture_at(slot, &texture.view);
     }
-    Ok(textures)
+    renderer
+        .renderer_mut()
+        .retain_texture_slots(|slot| textures.contains_key(&slot));
+    Ok(textures.into_values().collect())
 }
 
 fn cmd_preview(

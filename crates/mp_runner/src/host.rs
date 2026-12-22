@@ -12,7 +12,7 @@ use std::time::Instant;
 use mp_audio::AudioHandle;
 use mp_desktop::PreviewOptions;
 use mp_platform::{AssetSource, FsAssetSource};
-use mp_render_2d::{Atlas, Font, HeadlessRenderer, Texture2D, fit_viewport};
+use mp_render_2d::{HeadlessRenderer, Texture2D, fit_viewport};
 use mp_runtime::replay::run_replay as run_sim_replay;
 use mp_runtime::{GameApp, GamePlugin, InputScript};
 use mp_schema::{Scene, validate_scene};
@@ -415,6 +415,28 @@ pub(crate) fn read_input_script(input: &str) -> Result<InputScript, RunnerError>
         .map_err(|error| RunnerError::asset(format!("invalid input script {input}: {error}")))
 }
 
+pub(crate) fn check_frame_depth(
+    renderer: &HeadlessRenderer,
+    args: &Args,
+) -> Result<(), RunnerError> {
+    if !renderer.gpu().take_depth_failed() {
+        return Ok(());
+    }
+    let (error, report) = depth_failure();
+    if args.flag("--json") {
+        print_json(&report);
+    }
+    Err(error)
+}
+
+fn depth_failure() -> (RunnerError, Value) {
+    let error = RunnerError::toolchain("3D depth target failed");
+    let report = json!({
+        "ok": false, "exit_code": error.code, "error": error.message, "depth_failed": true
+    });
+    (error, report)
+}
+
 fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let args = Args::parse("snap", raw)?;
     if let Some(spec) = args.value("--shots") {
@@ -484,6 +506,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         mp_runtime::render::wgpu::TextureFormat::Rgba8UnormSrgb,
     );
     if let Some(stage) = stage.as_mut() {
+        renderer.gpu().take_depth_failed();
         stage.prepare(&app, width, height);
         let stage_clears = stage.clears_color();
         let camera = app.camera_view();
@@ -518,6 +541,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
                 );
             },
         );
+        check_frame_depth(&renderer, &args)?;
     } else {
         renderer.render(
             app.clear_color(),
@@ -851,33 +875,19 @@ pub(crate) fn upload_assets(
     app: &GameApp,
     renderer: &mut HeadlessRenderer,
 ) -> Result<Vec<Texture2D>, RunnerError> {
-    let Some(source) = app.asset_source() else {
-        return Ok(Vec::new());
-    };
-    let device = renderer.gpu().device.clone();
-    let queue = renderer.gpu().queue.clone();
-    let mut textures = Vec::new();
-    for asset in app.atlas_assets() {
-        let atlas = Atlas::load_from_source(&device, &queue, source.as_ref(), &asset.meta_path)
-            .map_err(|error| RunnerError::asset(error.to_string()))?;
-        renderer.renderer_mut().register_texture_at(
-            &device,
-            asset.texture_slot_id,
-            &atlas.texture.view,
-        );
-        textures.push(atlas.texture);
+    let gpu = renderer.gpu();
+    let mut textures = std::collections::BTreeMap::new();
+    for upload in app.texture_uploads() {
+        textures.insert(upload.slot, upload.load(gpu).map_err(RunnerError::asset)?);
     }
-    for asset in app.font_assets() {
-        let font = Font::load_from_source(&device, &queue, source.as_ref(), &asset.meta_path)
-            .map_err(|error| RunnerError::asset(error.to_string()))?;
-        renderer.renderer_mut().register_texture_at(
-            &device,
-            asset.texture_slot_id,
-            &font.texture.view,
-        );
-        textures.push(font.texture);
+    // Finish all fallible loads before replacing even one reused binding.
+    for (&slot, texture) in &textures {
+        renderer.register_texture_at(slot, &texture.view);
     }
-    Ok(textures)
+    renderer
+        .renderer_mut()
+        .retain_texture_slots(|slot| textures.contains_key(&slot));
+    Ok(textures.into_values().collect())
 }
 
 /// Print a payload, capped at 32 KB unless the caller asked for `--verbose`.
@@ -896,6 +906,16 @@ pub(crate) fn print_json(value: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn depth_failure_reports_toolchain_verdict() {
+        let (error, report) = depth_failure();
+        assert_eq!(error, RunnerError::toolchain("3D depth target failed"));
+        assert_eq!(
+            report,
+            json!({"ok": false, "exit_code": 4, "error": "3D depth target failed", "depth_failed": true})
+        );
+    }
 
     #[derive(Default)]
     struct EmptyPlugin;

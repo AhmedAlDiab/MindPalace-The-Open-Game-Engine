@@ -36,7 +36,7 @@ pub use android::{AndroidPlatform, init_logging, run};
 #[cfg(target_os = "android")]
 pub use assets::AndroidAssetSource;
 #[cfg(target_os = "android")]
-pub use jni::{dropped_events, on_create, rejected_payloads};
+pub use jni::{dropped_events, dropped_storage_events, on_create, rejected_payloads};
 #[cfg(any(test, target_os = "android"))]
 mod session;
 

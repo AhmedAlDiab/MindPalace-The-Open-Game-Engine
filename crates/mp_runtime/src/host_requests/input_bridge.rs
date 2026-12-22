@@ -66,6 +66,8 @@ pub enum ImeRequest {
 pub enum ImeEventKind {
     Text,
     Submit,
+    /// Desktop preview replies to each Show or Hide with Cancel and the
+    /// sentinel text `ime_unavailable` when no soft keyboard is available.
     Cancel,
 }
 
@@ -176,6 +178,11 @@ impl GameApp {
     /// Consume the next pending IME command on the host side.
     pub fn take_ime_request(&mut self) -> Option<ImeRequest> {
         self.host_requests.input_bridge.ime_requests.pop()
+    }
+
+    /// Hosts can defer consuming an IME request until its reply will fit.
+    pub fn ime_event_slots_remaining(&self) -> usize {
+        MAX_IME_EVENTS - self.host_requests.input_bridge.ime_events.len
     }
 
     /// Push a platform IME event into the bounded event queue.
