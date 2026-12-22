@@ -289,3 +289,6 @@ jobs:
           for feature in play-billing play-games admob levelplay; do
             cargo ndk -t arm64-v8a --platform 27 check --locked -p mp_android --features "$feature"
           done
+          for feature in monetization-admob monetization-levelplay billing-googleplay play-games scripting; do
+            cargo ndk -t arm64-v8a --platform 27 check --locked -p mp_player --features "$feature"
+          done

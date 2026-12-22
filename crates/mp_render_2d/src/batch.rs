@@ -147,7 +147,7 @@ fn stable_sort(instances: &mut [QuadInstance], scratch: &mut Vec<QuadInstance>) 
             let middle = (start + width).min(len);
             let end = (start + width.saturating_mul(2)).min(len);
             let (mut left, mut right) = (start, middle);
-            for output in instances.iter_mut().take(end).skip(start) {
+            for output in &mut instances[start..end] {
                 let take_left = right >= end
                     || (left < middle && compare(&scratch[left], &scratch[right]).is_le());
                 if take_left {

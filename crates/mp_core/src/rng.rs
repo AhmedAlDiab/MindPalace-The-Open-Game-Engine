@@ -22,6 +22,16 @@ impl DeterministicRng {
         Self { state }
     }
 
+    /// Derive an order-independent stream for a specific `(seed, tick, entity_id)` tuple.
+    pub fn for_entity(seed: u64, tick: u64, entity_id: u64) -> Self {
+        let mut s = seed;
+        let a = splitmix64(&mut s);
+        s = a ^ tick.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let b = splitmix64(&mut s);
+        s = b ^ entity_id.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        Self::new(splitmix64(&mut s))
+    }
+
     /// Restore a generator from a previously saved state (e.g. a save file).
     ///
     /// An all-zero state is the one Xoshiro256++ state that can never advance

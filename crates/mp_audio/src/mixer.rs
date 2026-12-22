@@ -283,6 +283,10 @@ impl Mixer {
     }
 
     /// Changes the output rate and updates resampling steps for active voices.
+    ///
+    /// Clip assets are normalized to [`DEFAULT_SAMPLE_RATE`] (48 kHz) at load
+    /// time, so each active clip voice rescales its phase step relative to that
+    /// canonical rate while synth voices update their oscillator increment.
     pub fn set_sample_rate(&mut self, sample_rate: u32) {
         let sample_rate = sanitize_sample_rate(sample_rate);
         self.sample_rate = sample_rate;

@@ -731,7 +731,7 @@ enum BakeCommand {
         /// `ascii` for printable ASCII, or a literal string of characters.
         #[arg(long, default_value = "ascii")]
         charset: String,
-        /// Optional Unicode preset (`ascii`, `latin1`, `cyrillic`, `arabic-forms`).
+        /// Optional Unicode preset (`ascii`, `latin1`, `cyrillic`, `arabic-forms`: glyph coverage only, no RTL bidi/shaping).
         #[arg(long)]
         preset: Option<String>,
         /// Relative UTF-8 text file whose unique characters are added to the charset.
