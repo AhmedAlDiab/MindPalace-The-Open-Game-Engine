@@ -95,7 +95,6 @@ pub(crate) fn run_shots(
         )?;
 
         let scene = project::load_scene(&shot.scene)?;
-        let (canvas_w, canvas_h) = (scene.canvas.width.max(1), scene.canvas.height.max(1));
         let source: Arc<dyn mp_platform::AssetSource> = Arc::new(FsAssetSource::new(
             mp_platform::assets::project_root(&shot.scene),
         ));
@@ -111,7 +110,8 @@ pub(crate) fn run_shots(
                 bottom: insets[3].round().max(0.0) as u32,
             });
         }
-        diagnostic::run_replay(&mut app, script, shot.tick);
+        let ui = mp_runtime::replay::run_replay_with_ui(&mut app, script, shot.tick);
+        let (canvas_w, canvas_h) = app.canvas_size();
 
         let needs_new = !matches!(renderer, Some((w, h, _)) if w == shot.width && h == shot.height);
         if needs_new {
@@ -135,9 +135,9 @@ pub(crate) fn run_shots(
         );
         let mut ui_diag = None;
         if !shot.hide_ui
-            && let Some((mut tree, theme, font)) = mp_runtime::ui::styled_ui_for(&app)
+            && let Some(tree) = ui
         {
-            mp_runtime::ui::prepare_ui(&mut tree, &app, (canvas_w, canvas_h));
+            let (theme, font) = mp_runtime::ui::ui_style_for(&app);
             let mut diagnostics = mp_runtime::ui::ui_diagnostics_for(
                 &tree,
                 &theme,

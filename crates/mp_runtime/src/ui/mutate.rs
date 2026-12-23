@@ -20,6 +20,29 @@ impl UiTree {
         self.widgets.set_label(widget, text)
     }
 
+    /// Text nodes are render-only and have no widget ID.
+    pub fn set_text(&mut self, name: &str, text: &str) -> bool {
+        let Some(node) = self.node_by_name(name) else {
+            return false;
+        };
+        self.widgets.set_text(node, text)
+    }
+
+    /// Tint an Image without changing its resolution, frame or size.
+    pub fn set_color(&mut self, name: &str, rgba: [f32; 4]) -> bool {
+        let Some(widget) = self.widget_by_name(name) else {
+            return false;
+        };
+        let Some(slot) = self.widgets.slot_mut(widget) else {
+            return false;
+        };
+        if slot.kind != WidgetKind::Image || !crate::ui::mutations::valid_color(rgba) {
+            return false;
+        }
+        slot.image.tint = rgba;
+        true
+    }
+
     pub fn set_toggle(&mut self, name: &str, on: bool) -> bool {
         let Some(widget) = self.widget_by_name(name) else {
             return false;
@@ -68,6 +91,9 @@ impl UiTree {
     }
 
     fn subtree_end(&self, target: u16) -> Option<u16> {
+        if self.badge_index(target).is_some() {
+            return target.checked_add(1);
+        }
         fn walk(node: &UINode, target: u16, index: &mut u16) -> Option<u16> {
             let current = *index;
             *index = index.saturating_add(1);
@@ -90,6 +116,10 @@ impl UiTree {
         let Some(node_id) = self.node_by_name(name) else {
             return false;
         };
+        if let Some(i) = self.badge_index(node_id) {
+            self.badges[i].hidden = !visible;
+            return true;
+        }
         let mut root = std::mem::take(&mut self.root);
         let mut index = 0u16;
         let found = find_mut(&mut root, node_id, &mut index);
@@ -119,13 +149,16 @@ impl UiTree {
         for entry in mutations.entries() {
             let name = entry.name.as_str();
             let ok = match entry.value {
-                UiValue::Label(text) => self.set_label(name, text.as_str()),
+                UiValue::Label(text) => {
+                    self.set_label(name, text.as_str()) || self.set_text(name, text.as_str())
+                }
                 UiValue::Toggle(on) => self.set_toggle(name, on),
                 UiValue::Slider(value) => self.set_slider(name, value),
                 UiValue::ScrollOffset(offset) => self.set_scroll_offset(name, offset),
                 UiValue::ModalOpen(open) => self.set_modal_open(name, open),
                 UiValue::Visible(visible) => self.set_visible(name, visible),
                 UiValue::Disabled(disabled) => self.set_disabled(name, disabled),
+                UiValue::Color(rgba) => self.set_color(name, rgba),
             };
             if ok {
                 applied += 1;
@@ -135,6 +168,9 @@ impl UiTree {
     }
 
     pub fn node_hidden(&self, node: u16) -> bool {
+        if let Some(i) = self.badge_index(node) {
+            return self.badges[i].hidden;
+        }
         fn walk(node: &UINode, target: u16, index: &mut u16, inherited: bool) -> Option<bool> {
             let current = *index;
             *index = index.saturating_add(1);

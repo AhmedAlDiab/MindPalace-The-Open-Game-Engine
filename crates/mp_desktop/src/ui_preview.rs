@@ -1,25 +1,16 @@
-//! Desktop-preview styled UI: owns the preview `UiTree`, theme, font cache
+//! Desktop-preview styled UI: owns the preview `UiTree`
 //! and per-pass batches so `lib.rs` only calls `sync/touch/step/prepare`.
 //! Mirrors the Android player host's Base/Scroll/Overlay submission.
 
 use mp_platform::SafeAreaInsets;
 use mp_render_2d::{QuadBatch, ScissorRect, ViewportRect};
 use mp_runtime::ui::{
-    FontRef, MAX_WIDGETS, UiPass, UiTheme, emit_middle, emit_top, emit_ui_pass, middle_passes,
+    MAX_WIDGETS, UiPass, emit_middle, emit_top, emit_ui_pass, middle_passes, ui_style_for,
 };
 use mp_runtime::{GameApp, TouchEvent, UiTree};
-use mp_schema::UiDoc;
-use mp_schema::assets::MsdfFontMeta;
 
 pub struct UiPreview {
     tree: Option<UiTree>,
-    theme: UiTheme,
-    font: Option<(MsdfFontMeta, String)>,
-    last_doc: Option<UiDoc>,
-    last_asset_revision: u64,
-    canvas_f: [f32; 2],
-    insets: SafeAreaInsets,
-    layout_valid: bool,
     scroll_batch: QuadBatch,
     overlay_batch: QuadBatch,
     scroll_passes: [(UiPass, Option<ScissorRect>); MAX_WIDGETS + 1],
@@ -30,13 +21,6 @@ impl UiPreview {
     pub fn new() -> Self {
         Self {
             tree: None,
-            theme: UiTheme::default(),
-            font: None,
-            last_doc: None,
-            last_asset_revision: 0,
-            canvas_f: [0.0, 0.0],
-            insets: SafeAreaInsets::ZERO,
-            layout_valid: false,
             scroll_batch: QuadBatch::with_capacity(1024),
             overlay_batch: QuadBatch::with_capacity(1024),
             scroll_passes: [(UiPass::Base, None); MAX_WIDGETS + 1],
@@ -44,33 +28,14 @@ impl UiPreview {
         }
     }
 
-    /// Rebuild the tree/theme when the scene's UI document changed, and
-    /// re-resolve the font when asset contents changed.
+    /// Reconcile structural changes before input, without draining writes.
     pub fn sync(&mut self, app: &GameApp) {
-        let doc = app.scene().ui.as_ref();
-        let asset_revision = app.asset_revision();
-        let doc_changed = doc != self.last_doc.as_ref();
-        let assets_changed = asset_revision != self.last_asset_revision;
-        if !doc_changed && !assets_changed {
-            return;
+        if app.sync_ui(&mut self.tree)
+            && let Some(tree) = &mut self.tree
+        {
+            let (w, h) = app.canvas_size();
+            tree.update([w as f32, h as f32], app.safe_area());
         }
-        if doc_changed {
-            self.last_doc = doc.cloned();
-            self.tree = if doc.is_some() {
-                mp_runtime::ui::ui_tree_for(app)
-            } else {
-                None
-            };
-            self.theme = doc
-                .and_then(|doc| doc.theme.as_ref())
-                .map(UiTheme::from_def)
-                .unwrap_or_default();
-            self.layout_valid = false;
-        }
-        self.last_asset_revision = asset_revision;
-        self.font = app
-            .first_font()
-            .map(|asset| (asset.meta.clone(), asset.reference.clone()));
     }
 
     /// Current laid-out rectangles, if a UI tree exists.
@@ -79,18 +44,10 @@ impl UiPreview {
     }
 
     /// Route a canvas-space touch. Returns true when a widget consumed it.
-    ///
-    /// The hit map is only rebuilt by [`UiPreview::prepare`]; a touch that
-    /// arrives before the next frame (or right after a resize) would otherwise
-    /// be tested against stale rectangles. Re-layout first when it is stale.
     pub fn touch(&mut self, app: &mut GameApp, event: TouchEvent) -> bool {
         self.sync(app);
         match &mut self.tree {
             Some(tree) => {
-                if !self.layout_valid {
-                    tree.update(self.canvas_f, self.insets);
-                    self.layout_valid = true;
-                }
                 tree.update_world_pins(app);
                 tree.apply_touch(event, app.ui_events_mut())
             }
@@ -119,44 +76,28 @@ impl UiPreview {
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
-        app: &GameApp,
+        app: &mut GameApp,
         canvas: (u32, u32),
         target: (u32, u32),
         viewport: Option<ViewportRect>,
         insets: SafeAreaInsets,
         base: &mut QuadBatch,
     ) {
-        self.sync(app);
+        app.present_ui(&mut self.tree);
         self.scroll_count = 0;
         self.overlay_batch.clear();
         self.scroll_batch.clear();
         let canvas_f = [canvas.0 as f32, canvas.1 as f32];
-        let font = self.font.as_ref().and_then(|(meta, reference)| {
-            app.font_asset(reference).map(|asset| FontRef {
-                meta,
-                slot: asset.texture_slot_id,
-            })
-        });
-        self.canvas_f = canvas_f;
-        self.insets = insets;
-        self.layout_valid = true;
         let Some(tree) = &mut self.tree else {
             return;
         };
+        let (theme, font) = ui_style_for(app);
         tree.update(canvas_f, insets);
         tree.update_world_pins(app);
-        emit_ui_pass(
-            tree,
-            &self.theme,
-            font,
-            canvas_f,
-            insets,
-            UiPass::Base,
-            base,
-        );
+        emit_ui_pass(tree, &theme, font, canvas_f, insets, UiPass::Base, base);
         emit_top(
             tree,
-            &self.theme,
+            &theme,
             font,
             canvas_f,
             insets,
@@ -194,20 +135,8 @@ impl UiPreview {
     ) {
         self.scroll_batch.clear();
         if let Some(tree) = &self.tree {
-            let font = self.font.as_ref().and_then(|(meta, reference)| {
-                app.font_asset(reference).map(|asset| FontRef {
-                    meta,
-                    slot: asset.texture_slot_id,
-                })
-            });
-            emit_middle(
-                tree,
-                &self.theme,
-                font,
-                canvas,
-                pass,
-                &mut self.scroll_batch,
-            );
+            let (theme, font) = ui_style_for(app);
+            emit_middle(tree, &theme, font, canvas, pass, &mut self.scroll_batch);
         }
     }
 
@@ -243,7 +172,7 @@ mod tests {
         let mut preview = UiPreview::new();
         let mut base = QuadBatch::with_capacity(16);
         preview.prepare(
-            &app,
+            &mut app,
             (200, 200),
             (200, 200),
             None,
@@ -259,7 +188,7 @@ mod tests {
         next.ui = None;
         app.reload_scene(next).unwrap();
         preview.prepare(
-            &app,
+            &mut app,
             (200, 200),
             (200, 200),
             None,
@@ -274,11 +203,11 @@ mod tests {
 
     #[test]
     fn layout_is_available_after_prepare() {
-        let app = GameApp::from_scene(scene("preview layout", 320, 480), 1).unwrap();
+        let mut app = GameApp::from_scene(scene("preview layout", 320, 480), 1).unwrap();
         let mut preview = UiPreview::new();
         let mut base = QuadBatch::with_capacity(16);
         preview.prepare(
-            &app,
+            &mut app,
             (320, 480),
             (320, 480),
             None,
@@ -288,5 +217,57 @@ mod tests {
         let root = preview.layout().and_then(|layout| layout.root()).unwrap();
         assert!((root.width - 320.0).abs() < 0.5);
         assert!((root.height - 480.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn preview_consumes_once_and_keeps_input_across_badge_edits() {
+        use mp_runtime::TouchPhase;
+
+        let doc = mp_schema::validate_scene(
+            "live.scene.json",
+            r#"{"name":"live","canvas":{"width":200,"height":200},
+                "ui":{"root":{"type":"toggle","name":"sound","label":"Sound","height":60}}}"#,
+        )
+        .unwrap();
+        let mut app = GameApp::from_scene(doc, 1).unwrap();
+        let mut preview = UiPreview::new();
+        let mut base = QuadBatch::with_capacity(16);
+        let mut draw = |preview: &mut UiPreview, app: &mut GameApp| {
+            base.clear();
+            preview.prepare(
+                app,
+                (200, 200),
+                (200, 200),
+                None,
+                SafeAreaInsets::ZERO,
+                &mut base,
+            );
+            assert!(app.ui_mutations().is_empty());
+            let widgets = preview.tree.as_ref().unwrap().widgets();
+            widgets.slot(0).unwrap().toggle.on
+        };
+        assert!(app.ui_set_toggle("sound", true));
+        preview.sync(&app);
+        assert_eq!(app.ui_mutations().len(), 1);
+        assert!(draw(&mut preview, &mut app));
+        let touch = |phase| TouchEvent {
+            pointer_id: 1,
+            x: 100.,
+            y: 12.,
+            phase,
+            timestamp_us: 0,
+        };
+        assert!(preview.touch(&mut app, touch(TouchPhase::Down)));
+        let handle = app.ui_create_badge("tag", "live").unwrap();
+        assert!(draw(&mut preview, &mut app));
+        assert_eq!(preview.overlay_batch.len(), 1);
+        assert!(preview.touch(&mut app, touch(TouchPhase::Up)));
+        assert!(app.ui_remove(handle));
+        assert!(!draw(&mut preview, &mut app));
+        assert_eq!(preview.overlay_batch.len(), 0);
+        assert!(app.ui_set_toggle("sound", true));
+        assert!(draw(&mut preview, &mut app));
+        app.reload_scene(app.scene().clone()).unwrap();
+        assert!(!draw(&mut preview, &mut app));
     }
 }

@@ -1,4 +1,6 @@
 //! App-owned motion, stepped after declarative effects.
+use mp_schema::{ShapeSdf, SpriteRenderer, Transform};
+
 use crate::motion::MotionClock;
 use crate::timeline::TimelinePool;
 use crate::tween::{MAX_TWEENS, TweenPool, TweenProperty, TweenWrite};
@@ -26,6 +28,69 @@ impl Default for MotionState {
     }
 }
 impl GameApp {
+    /// Select a frame in the sprite's active atlas without loading assets. Only
+    /// a name longer than the existing string capacity needs a cold allocation.
+    pub fn set_sprite_frame(&mut self, id: StableId, frame: &str) -> bool {
+        let Some(entity) = self.entity(id) else {
+            return false;
+        };
+        let Ok(mut sprite) = self.world.world().get::<&mut SpriteRenderer>(entity) else {
+            return false;
+        };
+        if frame.trim().is_empty() || self.require_active_frame(&sprite.atlas, frame).is_none() {
+            return false;
+        }
+        sprite.frame.clear();
+        sprite.frame.push_str(frame);
+        true
+    }
+
+    /// Set sRGB colour on each supported visual, including border-only shapes.
+    /// As with colour tweens this replaces RGBA, not just the alpha channel.
+    pub fn set_tint(&mut self, id: StableId, rgba: [f32; 4]) -> bool {
+        if !rgba.iter().all(|v| (0.0..=1.0).contains(v)) {
+            return false;
+        }
+        let Some(entity) = self.entity(id) else {
+            return false;
+        };
+        let world = self.world.world_mut();
+        let mut changed = false;
+        if let Ok(mut sprite) = world.get::<&mut SpriteRenderer>(entity) {
+            sprite.color = rgba;
+            changed = true;
+        }
+        if let Ok(mut shape) = world.get::<&mut ShapeSdf>(entity) {
+            shape.fill = rgba;
+            shape.border = rgba;
+            changed = true;
+        }
+        changed
+    }
+
+    /// Start or retarget the script position tween from the current transform.
+    /// Zero seconds finishes on the next positive motion step, even below epsilon.
+    pub fn tween_script_position(&mut self, id: StableId, x: f32, y: f32, seconds: f32) -> bool {
+        let Some(entity) = self.entity(id) else {
+            return false;
+        };
+        let Ok(tr) = self.world.world().get::<&Transform>(entity) else {
+            return false;
+        };
+        self.motion
+            .tweens
+            .replace_script_position(id, [tr.x, tr.y], [x, y], seconds)
+    }
+
+    /// Cancel only this live transform's script tween, without jumping to its end.
+    pub fn stop_script_tween(&mut self, id: StableId) -> bool {
+        let Some(entity) = self.entity(id) else {
+            return false;
+        };
+        self.world.world().get::<&Transform>(entity).is_ok()
+            && self.motion.tweens.stop_script_position(id)
+    }
+
     pub fn tweens_mut(&mut self) -> &mut TweenPool {
         &mut self.motion.tweens
     }

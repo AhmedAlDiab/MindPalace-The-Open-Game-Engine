@@ -1,5 +1,5 @@
-//! Pending name-addressed UI mutations queued on the app and applied when a
-//! tree is built.
+//! A successful write reserves or replaces a queue entry. Target names and
+//! widget kinds are resolved only when a tree applies the queue.
 
 use crate::GameApp;
 
@@ -15,6 +15,7 @@ pub enum UiValue {
     ModalOpen(bool),
     Visible(bool),
     Disabled(bool),
+    Color([f32; 4]),
 }
 
 impl Default for UiValue {
@@ -37,6 +38,7 @@ pub struct UiMutations {
     entries: [UiMutation; MAX_WIDGETS],
     len: usize,
     dropped: u32,
+    revision: u64,
 }
 
 impl Default for UiMutations {
@@ -51,12 +53,28 @@ impl UiMutations {
             entries: [UiMutation::default(); MAX_WIDGETS],
             len: 0,
             dropped: 0,
+            revision: 0,
         }
     }
 
     pub fn clear(&mut self) {
         self.len = 0;
         self.dropped = 0;
+    }
+
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub(super) fn forget(&mut self, name: &str) {
+        let mut kept = 0;
+        for i in 0..self.len {
+            if self.entries[i].name.as_str() != name {
+                self.entries[kept] = self.entries[i];
+                kept += 1;
+            }
+        }
+        self.len = kept;
     }
 
     pub fn len(&self) -> usize {
@@ -84,6 +102,7 @@ impl UiMutations {
             entry.name.as_str() == name && std::mem::discriminant(&entry.value) == kind
         }) {
             existing.value = value;
+            self.revision = self.revision.wrapping_add(1);
             return true;
         }
         if self.len >= MAX_WIDGETS {
@@ -97,9 +116,11 @@ impl UiMutations {
             value,
         };
         self.len += 1;
+        self.revision = self.revision.wrapping_add(1);
         true
     }
 
+    /// Queue a widget label or Text string, truncating at a UTF-8 boundary.
     pub fn set_label(&mut self, name: &str, text: &str) -> bool {
         let mut label = LabelBuf::default();
         label.set(text);
@@ -135,6 +156,15 @@ impl UiMutations {
     pub fn set_disabled(&mut self, name: &str, disabled: bool) -> bool {
         self.record(name, UiValue::Disabled(disabled))
     }
+
+    /// Queue a unit RGBA tint. Only Image widgets can apply it.
+    pub fn set_color(&mut self, name: &str, rgba: [f32; 4]) -> bool {
+        valid_color(rgba) && self.record(name, UiValue::Color(rgba))
+    }
+}
+
+pub(super) fn valid_color(rgba: [f32; 4]) -> bool {
+    rgba.iter().all(|channel| (0.0..=1.0).contains(channel))
 }
 
 impl GameApp {
@@ -172,5 +202,9 @@ impl GameApp {
 
     pub fn ui_set_disabled(&mut self, name: &str, disabled: bool) -> bool {
         self.ui_mutations.set_disabled(name, disabled)
+    }
+
+    pub fn ui_set_color(&mut self, name: &str, rgba: [f32; 4]) -> bool {
+        self.ui_mutations.set_color(name, rgba)
     }
 }

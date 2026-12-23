@@ -88,6 +88,26 @@ fn component_round_trip_through_stable_ids() {
 }
 
 #[test]
+fn bounded_spawn_uses_the_monotonic_cursor_without_consuming_rejected_ids() {
+    let mut world = MpWorld::new();
+    assert!(world.try_spawn_bounded(0).is_none());
+    assert_eq!(world.try_spawn_bounded(1).unwrap().0, StableId(1));
+    world.spawn_with_id(StableId(50)).unwrap();
+    assert!(world.despawn(StableId(50)));
+    assert!(world.try_spawn_bounded(50).is_none());
+    assert_eq!(world.len(), 1);
+    let (id, entity) = world.try_spawn_bounded(51).unwrap();
+    assert_eq!(id, StableId(51));
+    assert_eq!(world.id_of(entity), Some(id));
+    world.clear();
+    assert!(world.try_spawn_bounded(51).is_none());
+    assert_eq!(world.spawn().0, StableId(52));
+    world.reserve_through(StableId(u64::MAX - 1));
+    assert!(world.try_spawn_bounded(u64::MAX).is_none());
+    world.debug_assert_consistent();
+}
+
+#[test]
 fn exhaustion_and_clear_never_recycle_ids() {
     let mut world = MpWorld::new();
     assert!(world.spawn_with_id(StableId(u64::MAX)).is_none());

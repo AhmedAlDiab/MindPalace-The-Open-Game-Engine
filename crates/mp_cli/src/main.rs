@@ -2112,10 +2112,12 @@ fn cmd_snap(
     // Styled UI passes on top of the entity frame (text-first diagnostics
     // land in --json below; the PNG shows the same layered result).
     let mut ui_diag = None;
-    if let Some((mut tree, theme, font)) = mp_runtime::ui::styled_ui_for(&app) {
-        mp_runtime::ui::prepare_ui(&mut tree, &app, (canvas_width, canvas_height));
+    let mut ui = None;
+    app.present_headless_ui(&mut ui);
+    if let Some(tree) = ui.as_ref() {
+        let (theme, font) = mp_runtime::ui::ui_style_for(&app);
         let mut diagnostics = mp_runtime::ui::ui_diagnostics_for(
-            &tree,
+            tree,
             &theme,
             font,
             [canvas_width as f32, canvas_height as f32],
@@ -2128,7 +2130,7 @@ fn cmd_snap(
         ui_diag = Some(diagnostics);
         mp_runtime::ui::render_headless_ui(
             &mut renderer,
-            &tree,
+            tree,
             &theme,
             font,
             (canvas_width, canvas_height),

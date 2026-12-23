@@ -1,0 +1,164 @@
+//! Flat, scoped script storage shares the app's bounded RAM store.
+
+use mp_runtime::GameApp;
+use mp_schema::Scene;
+use mp_script::{ScriptConfig, ScriptPlugin, ScriptVm, with_app_scope};
+
+fn scene() -> Scene {
+    serde_json::from_str(r#"{"name":"storage","canvas":{"width":320,"height":240}}"#).unwrap()
+}
+
+fn eval(app: &mut GameApp, source: &str) {
+    let vm = ScriptVm::new(ScriptConfig::default()).unwrap();
+    with_app_scope(app, || vm.eval_chunk("storage.luau", source)).unwrap();
+}
+
+#[test]
+fn exact_byte_bounds_namespace_and_host_preloads() {
+    let mut app = GameApp::from_scene(scene(), 42).unwrap();
+    let store = app.storage_mut();
+    store.set("x", b"native").unwrap();
+    store.set("script.raw", &[0xff]).unwrap();
+    store.set("script.big", &[b'z'; 4097]).unwrap();
+    store.set("script.host", b"a\0b").unwrap();
+    eval(
+        &mut app,
+        r#"
+        local get, set = mp.storage_get, mp.storage_set
+        assert(get('x') == nil and get('raw') == nil and get('big') == nil)
+        assert(get('host') == 'a\0b')
+        assert(set('x', '') == true and get('x') == '')
+        assert(set('script.x', 'nested') == true and get('x') == '')
+        assert(get('script.x') == 'nested')
+        local key = 'A_9-.' .. string.rep('k', 52)
+        local value = string.rep('界', 1365) .. '\0'
+        assert(#key == 57 and #value == 4096)
+        assert(set(key, value) == true)
+        assert(set(key, value .. 'x') == false)
+        assert(set(key .. 'k', 'bad') == false and get(key .. 'k') == nil)
+        assert(get(key) == value)
+        "#,
+    );
+    let store = app.storage();
+    assert_eq!(store.get("x").unwrap(), b"native");
+    assert_eq!(store.get("script.x").unwrap(), b"");
+    assert_eq!(store.get("script.script.x").unwrap(), b"nested");
+    let key = format!("script.A_9-.{}", "k".repeat(52));
+    assert_eq!(
+        store.get(&key).unwrap(),
+        ("界".repeat(1365) + "\0").as_bytes()
+    );
+    assert_eq!(store.len(), 7);
+}
+
+#[test]
+fn malformed_arguments_never_coerce_or_overwrite() {
+    let mut app = GameApp::from_scene(scene(), 42).unwrap();
+    eval(
+        &mut app,
+        r#"
+        local get, set = mp.storage_get, mp.storage_set
+        assert(set('1', 'good') == true)
+        assert(get() == nil and get(nil) == nil and get('1', nil) == nil)
+        assert(set() == false and set(nil, 'x') == false)
+        assert(set('1') == false and set('1', nil) == false)
+        assert(set('1', 'bad', nil) == false)
+        for _, key in ipairs({'', '.hidden', 'a..b', 'a/b', 'a\\b', 'a b', '界',
+                              '1\0', string.char(255), 1, false, {}, get}) do
+            assert(get(key) == nil and set(key, 'bad') == false)
+        end
+        for _, value in ipairs({1, false, {}, set, string.char(255)}) do
+            assert(set('1', value) == false)
+        end
+        assert(get('1') == 'good')
+        "#,
+    );
+    assert_eq!(app.storage().len(), 1);
+    assert_eq!(app.storage().total_bytes(), 4);
+    assert_eq!(app.storage().rejected_writes(), 0);
+}
+
+#[test]
+fn shared_key_cap_allows_overwrite_even_for_empty_values() {
+    let mut app = GameApp::from_scene(scene(), 42).unwrap();
+    for i in 0..255 {
+        app.storage_mut().set(&format!("native{i}"), b"").unwrap();
+    }
+    eval(
+        &mut app,
+        r#"
+        assert(mp.storage_set('last', '') == true)
+        assert(mp.storage_set('extra', 'x') == false)
+        assert(mp.storage_get('extra') == nil and mp.storage_get('last') == '')
+        assert(mp.storage_set('last', 'new') == true)
+        assert(mp.storage_get('last') == 'new')
+        "#,
+    );
+    assert_eq!(app.storage().len(), 256);
+    assert_eq!(app.storage().total_bytes(), 3);
+    assert_eq!(app.storage().rejected_writes(), 1);
+}
+
+#[test]
+fn shared_byte_cap_rejects_growth_atomically() {
+    let mut app = GameApp::from_scene(scene(), 42).unwrap();
+    let mib = vec![0; 1 << 20];
+    for i in 0..15 {
+        app.storage_mut().set(&format!("native{i}"), &mib).unwrap();
+    }
+    app.storage_mut().set("tail", &mib[1..]).unwrap();
+    eval(
+        &mut app,
+        r#"
+        assert(mp.storage_set('k', 'a') == true)
+        assert(mp.storage_set('k', 'ab') == false and mp.storage_get('k') == 'a')
+        assert(mp.storage_set('k', 'b') == true and mp.storage_get('k') == 'b')
+        "#,
+    );
+    assert_eq!(app.storage().total_bytes(), 16 << 20);
+    assert_eq!(app.storage().rejected_writes(), 1);
+}
+
+#[test]
+fn app_ram_survives_reload_without_automatic_snapshot_state() {
+    let plugin =
+        ScriptPlugin::from_source("game.luau", "--!strict\nreturn {}", ScriptConfig::default());
+    let mut app = GameApp::from_scene_with_plugin(scene(), 42, &plugin).unwrap();
+    let before = app.snapshot();
+    eval(&mut app, "assert(mp.storage_set('slot', 'saved'))");
+    let after = app.snapshot();
+    assert_eq!(after.state_hash, before.state_hash);
+    assert_eq!(after.script_state, before.script_state);
+    app.reload_script(
+        "game.luau",
+        "--!strict\nreturn {on_tick = function(s) s.read = mp.storage_get('slot') end}",
+    )
+    .unwrap();
+    app.run_ticks(1);
+    assert_eq!(app.snapshot().script_state.unwrap()["read"], "saved");
+    let mut next = scene();
+    next.name = "next".to_owned();
+    app.reload_scene(next).unwrap();
+    eval(&mut app, "assert(mp.storage_get('slot') == 'saved')");
+    let mut fresh = GameApp::from_scene(scene(), 42).unwrap();
+    eval(&mut fresh, "assert(mp.storage_get('slot') == nil)");
+    assert!(fresh.storage().is_empty());
+}
+
+#[test]
+fn output_memory_failure_releases_scope_and_preserves_value() {
+    let mut app = GameApp::from_scene(scene(), 42).unwrap();
+    app.storage_mut().set("script.slot", &[b'q'; 4096]).unwrap();
+    let vm = ScriptVm::new(ScriptConfig::default()).unwrap();
+    let mp = vm.load_module("storage.luau", "return mp").unwrap();
+    let get: mlua::Function = mp.get("storage_get").unwrap();
+    let key = vm.lua().create_string("slot").unwrap();
+    vm.gc_collect().unwrap();
+    let old = vm.lua().set_memory_limit(vm.used_memory() + 1024).unwrap();
+    let failed = with_app_scope(&mut app, || get.call::<mlua::String>(&key));
+    vm.lua().set_memory_limit(old).unwrap();
+    assert!(failed.is_err());
+    assert!(get.call::<mlua::String>(&key).is_err());
+    let value = with_app_scope(&mut app, || get.call::<mlua::String>(&key)).unwrap();
+    assert_eq!(&*value.as_bytes(), &[b'q'; 4096]);
+}

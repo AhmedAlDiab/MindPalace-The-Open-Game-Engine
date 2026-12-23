@@ -1,26 +1,20 @@
-//! Shared authored-UI construction: `doc` -> laid-out [`UiTree`] with every
-//! `Image` widget resolved against the app's baked atlases.
-//!
-//! Every real host (headless `mp snap`, the desktop preview and the Android
-//! player) builds its tree through [`ui_tree_for`], so an image frame always
-//! resolves the same way and only one code path can drift.
+//! Snapshot construction and shared `Image` resolution for live hosts and
+//! headless rendering, using the app's baked atlases.
 
 use mp_render_2d::{QuadBatch, QuadInstance};
 use mp_ui::{UINode, UIRect};
 
-use super::set::WidgetSet;
 use super::tree::UiTree;
 use super::widgets::WidgetKind;
 use crate::GameApp;
 
-/// Build `app`'s authored UI tree, resolving `Image` widgets, or `None` when
-/// the scene has no `ui` document.
+/// Read-only snapshot of the authored UI and live badges, including pending
+/// writes. Interactive hosts should use [`GameApp::present_ui`] instead.
 pub fn ui_tree_for(app: &GameApp) -> Option<UiTree> {
-    let doc = app.scene().ui.as_ref()?;
-    let mut tree = UiTree::from_doc(doc);
-    resolve_images(&mut tree, app);
-    let _ = tree.apply_mutations(app.ui_mutations());
-    Some(tree)
+    let mut tree = None;
+    app.sync_ui(&mut tree);
+    tree.as_mut()?.apply_pending(app);
+    tree
 }
 
 /// Emit one resolved image as a sprite quad. Unresolved images draw nothing,
@@ -46,41 +40,34 @@ pub(super) fn emit_image(
 
 /// Resolve every `Image` slot against the app's atlases, then auto-size any
 /// image whose authored width or height was left at `0`.
-fn resolve_images(tree: &mut UiTree, app: &GameApp) {
-    let widget_count = tree.widgets().len();
-    for id in 0..widget_count as u16 {
-        let Some(slot) = tree.widgets().slot(id) else {
+pub(super) fn resolve_images(tree: &mut UiTree, app: &GameApp) {
+    for id in 0..tree.widgets().len() as u16 {
+        let Some(slot) = tree.widgets_mut().slot_mut(id) else {
             continue;
         };
-        if slot.kind != WidgetKind::Image || slot.image.sprite.is_empty() {
+        if slot.kind != WidgetKind::Image {
             continue;
         }
-        let sprite = slot.image.sprite;
-        let atlas = slot.image.atlas;
-        let Some((uv, texture_slot, size)) = find_frame(app, atlas.as_str(), sprite.as_str())
-        else {
-            continue;
-        };
-        if let Some(slot) = tree.widgets_mut().slot_mut(id) {
-            slot.image.uv = uv;
-            slot.image.slot = texture_slot;
-            slot.image.size = size;
-            slot.image.resolved = true;
-        }
+        // Replace only metadata. A removed frame must not draw its old slot,
+        // and neither an authored nor a live tint belongs to the atlas.
+        let image = &mut slot.image;
+        let frame = find_frame(app, image.atlas.as_str(), image.sprite.as_str());
+        image.resolved = frame.is_some();
+        (image.uv, image.slot, image.size) = frame.unwrap_or_default();
     }
 
-    // Auto-size in a second pass: the mutable root and the immutable widget
-    // table cannot be borrowed at the same time, so take the root out.
+    // Taking the root via root_mut also invalidates the cached layout.
     let mut root = std::mem::take(tree.root_mut());
-    let mut index = 0usize;
-    let mut cursor = 0usize;
-    apply_auto_size(&mut root, &mut index, &mut cursor, tree.widgets());
+    apply_auto_size(&mut root, &mut 0, &mut 0, tree);
     *tree.root_mut() = root;
 }
 
 /// Find `sprite` in `atlas_name`, or in every loaded atlas in `BTreeMap` order
 /// when `atlas_name` is empty.
 fn find_frame(app: &GameApp, atlas_name: &str, sprite: &str) -> Option<([f32; 4], u32, [f32; 2])> {
+    if sprite.is_empty() {
+        return None;
+    }
     for asset in app.atlas_assets() {
         if !atlas_name.is_empty() && asset.reference != atlas_name {
             continue;
@@ -101,36 +88,43 @@ fn find_frame(app: &GameApp, atlas_name: &str, sprite: &str) -> Option<([f32; 4]
     None
 }
 
-/// Pre-order walk: give a resolved `Image` its frame size when the authored
-/// width/height were `0` (the build step's "unspecified" sentinel).
+/// Remember auto-sized axes before replacing the build step's zero sentinels.
+/// An explicit dimension can equal the old frame size and must stay fixed.
 ///
 /// `cursor` walks the widget slots, which are pushed in the same pre-order and
 /// therefore ascending by node. That makes the whole pass O(nodes + widgets)
 /// instead of one linear scan per node, and it allocates nothing.
-fn apply_auto_size(node: &mut UINode, index: &mut usize, cursor: &mut usize, widgets: &WidgetSet) {
+fn apply_auto_size(node: &mut UINode, index: &mut usize, cursor: &mut usize, tree: &mut UiTree) {
     let node_index = *index as u16;
     *index += 1;
+    let widgets = tree.widgets();
     while widgets
         .slot(*cursor as u16)
         .is_some_and(|slot| slot.node < node_index)
     {
         *cursor += 1;
     }
-    if let Some(slot) = widgets
+    if let Some(size) = widgets
         .slot(*cursor as u16)
-        .filter(|slot| slot.node == node_index)
-        && slot.kind == WidgetKind::Image
-        && slot.image.resolved
+        .filter(|slot| slot.node == node_index && slot.kind == WidgetKind::Image)
+        .map(|slot| slot.image.size)
     {
-        if node.style.width.is_some_and(|w| w <= 0.0) {
-            node.style.width = Some(slot.image.size[0]);
+        let auto = &mut tree.image_auto_size[*cursor];
+        if tree.asset_revision.is_none() {
+            *auto = [
+                node.style.width.is_some_and(|w| w <= 0.0),
+                node.style.height.is_some_and(|h| h <= 0.0),
+            ];
         }
-        if node.style.height.is_some_and(|h| h <= 0.0) {
-            node.style.height = Some(slot.image.size[1]);
+        if auto[0] {
+            node.style.width = Some(size[0]);
+        }
+        if auto[1] {
+            node.style.height = Some(size[1]);
         }
     }
     for child in &mut node.children {
-        apply_auto_size(child, index, cursor, widgets);
+        apply_auto_size(child, index, cursor, tree);
     }
 }
 

@@ -6,6 +6,9 @@ use mp_runtime::{GameApp, HapticRequest};
 use mp_schema::{Canvas, Components, EntityDef, Scene, ShapeKind, ShapeSdf, Transform};
 use mp_script::{ScriptConfig, ScriptPlugin, ScriptVm, with_app_scope};
 
+#[path = "bridge/contract.rs"]
+mod contract;
+
 fn test_scene() -> Scene {
     Scene {
         version: 1,
@@ -184,57 +187,6 @@ return true
     });
     assert!(despawn.is_ok(), "despawn failed: {despawn:?}");
     assert!(app.world().entity(StableId(7)).is_none());
-}
-
-#[test]
-fn world_bridges_require_scope_while_pure_helpers_and_standalone_rng_work() {
-    let vm = ScriptVm::new(ScriptConfig::default()).expect("vm");
-    for call in [
-        "mp.entity('player')",
-        "mp.pos(7)",
-        "mp.set_pos(7, 1, 2)",
-        "mp.scale(7)",
-        "mp.set_scale(7, 1, 1)",
-        "mp.rot(7)",
-        "mp.set_rot(7, 1)",
-        "mp.visible(7)",
-        "mp.set_visible(7, true)",
-        "mp.despawn(7)",
-        "mp.tick()",
-        "mp.dt()",
-        "mp.utc_secs()",
-        "mp.tick('bad')",
-        "mp.dt({})",
-        "mp.utc_secs(1, 'extra')",
-        "mp.ui_text('x', 'y')",
-        "mp.ui_visible('x', true)",
-        "mp.set_pos(7, 0 / 0, 1)",
-        "mp.set_scale(7, 1, 1 / 0)",
-        "mp.set_rot(7, 0 / 0)",
-        "mp.play_sfx(1, 0 / 0)",
-        "mp.set_pos('bad', 1, 2)",
-        "mp.play_sfx('bad', 1)",
-        "mp.ui_text(1, 'y')",
-        "mp.haptic('unknown_kind')",
-        "mp.play_sfx(1)",
-        "mp.haptic('tick')",
-    ] {
-        let err = vm
-            .eval_chunk("no-scope.luau", &format!("return {call}"))
-            .expect_err("world bridge must require callback scope");
-        assert_eq!(err, mp_script::ScriptError::NoScope, "{call}: {err:?}");
-    }
-    let pure = vm
-        .eval_chunk(
-            "standalone.luau",
-            "return {mp.sin(0), mp.cos(0), mp.rng(), mp.rng_range(2, 4)}",
-        )
-        .expect("pure helpers and standalone RNG");
-    let values = pure.as_table().expect("table");
-    assert_eq!(values.get::<f32>(1).unwrap(), 0.0);
-    assert_eq!(values.get::<f32>(2).unwrap(), 1.0);
-    assert!((0.0..1.0).contains(&values.get::<f32>(3).unwrap()));
-    assert!((2..=4).contains(&values.get::<i64>(4).unwrap()));
 }
 
 #[test]

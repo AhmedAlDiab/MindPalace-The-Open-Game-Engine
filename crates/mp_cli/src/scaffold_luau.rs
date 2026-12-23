@@ -6,7 +6,7 @@ use crate::CliError;
 use crate::manifest::DEFAULT_SCENE;
 use crate::scaffold::{ident_for, io_error, package_name, write_rust_project};
 
-const STARTER_LUAU: &str = r#"--!strict
+pub(crate) const STARTER_LUAU: &str = r#"--!strict
 local M = {}
 
 function M.on_init(state: any)

@@ -9,7 +9,6 @@ pub const MAX_SIM_TICKS: u64 = 1_000_000;
 pub struct Replay {
     script: Option<InputScript>,
     tree: Option<UiTree>,
-    revision: u64,
 }
 
 impl Replay {
@@ -17,25 +16,31 @@ impl Replay {
         if let Some(insets) = script.as_ref().and_then(|script| script.insets) {
             app.set_safe_area(insets);
         }
-        let tree = script.as_ref().and_then(|_| crate::ui::ui_tree_for(app));
-        Self {
-            script,
-            tree,
-            revision: app.scene_revision(),
+        let mut tree = None;
+        if script.is_some() {
+            // The first input targets the initial presentation, not an empty hit map.
+            app.present_headless_ui(&mut tree);
         }
+        Self { script, tree }
     }
 
     pub fn step(&mut self, app: &mut GameApp) {
-        if self.script.is_some() && self.revision != app.scene_revision() {
-            self.tree = crate::ui::ui_tree_for(app);
-            self.revision = app.scene_revision();
-        }
-        if let Some(tree) = self.tree.as_mut() {
-            crate::ui::prepare_ui(tree, app, app.canvas_size());
-        }
         let tick = app.tick() + 1;
         if let Some(script) = &self.script {
-            for event in script.events.iter().filter(|event| event.tick == tick) {
+            let mut events = script
+                .events
+                .iter()
+                .filter(|event| event.tick == tick)
+                .peekable();
+            if events.peek().is_some() {
+                app.sync_ui(&mut self.tree);
+                if let Some(tree) = &mut self.tree {
+                    let (w, h) = app.canvas_size();
+                    tree.update([w as f32, h as f32], app.safe_area());
+                    tree.update_world_pins(app);
+                }
+            }
+            for event in events {
                 let touch = TouchEvent {
                     pointer_id: event.pointer_id,
                     x: event.x,
@@ -59,12 +64,34 @@ impl Replay {
         if let Some(tree) = self.tree.as_mut() {
             tree.step(mp_core::FIXED_TIMESTEP_SECS as f32);
         }
+        if self.script.is_some() {
+            app.present_headless_ui(&mut self.tree);
+        }
     }
 }
 
 pub fn run_replay(app: &mut GameApp, script: Option<InputScript>, ticks: u64) {
+    run(app, script, ticks);
+}
+
+/// Preserve the final interactive tree for a shot. Rebuilding from the scene
+/// would discard consumed writes and the results of routed touches.
+pub fn run_replay_with_ui(
+    app: &mut GameApp,
+    script: Option<InputScript>,
+    ticks: u64,
+) -> Option<UiTree> {
+    let mut replay = run(app, script, ticks);
+    if replay.script.is_none() {
+        app.present_headless_ui(&mut replay.tree);
+    }
+    replay.tree
+}
+
+fn run(app: &mut GameApp, script: Option<InputScript>, ticks: u64) -> Replay {
     let mut replay = Replay::new(app, script);
     for _ in 0..ticks {
         replay.step(app);
     }
+    replay
 }

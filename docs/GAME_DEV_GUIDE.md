@@ -103,14 +103,15 @@ mp doctor --record-engine-path <path-to-engine-checkout>
 ```powershell
 mp new my-game --name "My Game"                 # data-only (JSON scenes)
 mp new my-game --name "My Game" --template rust # compiled Rust game
+mp new tap-game --name "Tap Game" --template luau # compiled game with Luau gameplay
 ```
 
-Every project gets a lean root `AGENTS.md` (22 lines) plus an on-demand
+Every project gets short root instructions plus an on-demand
 skill pack under `.agents/skills/mindpalace/`:
 
 | Need | Read |
 |---|---|
-| Rust gameplay code | `references/rust-api.md` |
+| Rust gameplay or Luau `mp.*` | `references/rust-api.md` |
 | Scenes & UI | `references/scene-and-ui.md` |
 | Audio & effects | `references/audio-and-fx.md` |
 | Ads, billing, Play Games | `references/play-services.md` |
@@ -118,9 +119,282 @@ skill pack under `.agents/skills/mindpalace/`:
 
 Rust games start from one import: `use mp_runtime::prelude::*;`
 
+### Luau: start with a tap
+
+`mp capabilities --json` lists CLI commands, not the script API. The `luau`
+template generates a Cargo project with `[features] scripting = true`,
+`[scripting] entry = "scripts/main.luau"` and a `script` field in `mp_host.json`.
+Its core plugin embeds the entry with `include_str!` and registers `ScriptPlugin`
+for the compiled runner and Android player. A manifest flag alone does not add
+that plugin to an arbitrary game. Rebuild to ship edits. For a first experiment,
+replace `tap-game/scripts/main.luau` with this module:
+
+```luau
+--!strict
+local M = {}
+
+function M.on_init(state: any)
+    state.taps = 0
+    state.badge = mp.ui_create_badge("tap_count", "Taps: 0")
+end
+
+function M.on_gesture(state: any, kind: string, x: number, y: number, _dx: number, _dy: number)
+    if kind ~= "tap" then return end
+    state.taps += 1
+    if state.badge then
+        mp.ui_text("tap_count", "Taps: " .. tostring(state.taps))
+    end
+    local player = mp.entity("player")
+    if player then
+        mp.set_tint(player, 1, 0.6, 0.2, 1)
+        mp.tween_pos(player, x, y, 0.2)
+    end
+    mp.haptic("tick")
+end
+
+return M
+```
+
+```powershell
+mp check tap-game --json
+mp sim tap-game --ticks 600 --seed 42 --json
+mp preview tap-game
+```
+
+Tap in preview. The example assumes canvas and world positions coincide and
+uses one scene. An input-free simulation won't generate taps; supply a recorded
+`--input` replay to exercise them. The compiled desktop preview can hot reload
+scripts. Successful mid-play reload keeps `state`; use optional `on_reload(state)`
+for pure migration, not world access. Don't rely on a device watching files.
+
+#### Checking versus running
+
+With scripting enabled, `mp check` first scans regular `.luau` files under
+`scripts/`. Stage 1 checks `--!strict` on the first nonempty line, syntax,
+forbidden APIs and literal `require` paths. It does **not** check types.
+For type errors install the official `luau-analyze` 0.751 on `PATH` and check
+the `script` stage's `luau_analyze` status. `not_installed` means Stage 1 only.
+After a successful probe, analysis errors fail the check.
+
+The CLI analyzes temporary copies with a typed local `mp` declaration and
+maps errors back to the original files. It adapts common literal imports like
+`require("lib/clock")` to resolve `scripts/lib/clock.luau` from the scripts
+root, even in nested modules. Don't assume dynamic imports are understood.
+No dummy binding runs in the VM and there is no embedded type checker.
+Runtime `require` needs a host-configured filesystem `ScriptConfig.root_dir`;
+the generated plugin uses the default `None`. Keep the starter self-contained.
+Analyzing a module does not package it or make it loadable on Android.
+
+#### Callback and value rules
+
+Return a table of optional functions. On the first fixed update `on_init(state)`
+runs once; gestures, UI events and `on_tick(state, dt)` follow in that order.
+`on_gesture(state, kind, x, y, dx, dy)` receives the end point and displacement.
+`on_ui(state, widget_id, kind)` receives a numeric widget ID and event name,
+not a badge handle or the control's value. Keep `state` serializable for
+snapshots. A callback error stops further dispatch; inspect `$script_error`.
+Defaults are a 16 MiB VM limit and a watchdog counting up to 1,000,000 Luau
+interrupts per invocation, not a wall-clock timeout.
+
+Call flat functions with a dot, not a colon. World operations require a scoped
+app callback; using them at module load raises `MP_SCRIPT_NO_SCOPE`. Use
+`mp.tick()`, `mp.dt()` (scaled world seconds) and `mp.utc_secs()` with no
+arguments. Use `mp.rng()` or `mp.rng_range(min,max)` (inclusive integers) in
+callbacks for the app's seeded stream, and `mp.sin(radians)`/`mp.cos(radians)`.
+`mp.log(message)` buffers 64 records per VM, up to 256 bytes each, oldest dropped.
+
+For the following ten groups, use actual UTF-8 strings, booleans and finite
+numbers, not numeric strings or truthy substitutes. Values narrowed to `f32`
+must stay finite. IDs and handles are integral numbers in `0..2^53-1` inclusive;
+don't author larger IDs for scripts. Invalid new reads and creation return
+`nil`; rejected writes return `false`. A queue accepting a command is not proof
+that the target exists or the effect happened.
+
+#### 1. Entities and prefabs
+
+`mp.entity(name)` returns a numeric ID or `nil`; a number as `name` is converted
+to a name, not looked up as an ID. `mp.pos(id)` and `mp.scale(id)` return two
+optional numbers; `mp.rot(id)` returns optional radians. Use `mp.set_pos(id,x,y)`,
+`mp.set_scale(id,sx,sy)` and `mp.set_rot(id,radians)` to change a live transform.
+`mp.visible(id)` distinguishes hidden (`false`) from missing (`nil`);
+`mp.set_visible(id,visible)` sets alpha to 1 or 0 on supported visuals.
+
+`mp.spawn(prefab,x,y)` is a cold operation. It validates a scene prefab and
+returns an unnamed runtime-owned copy's ID, replacing position but keeping
+rotation and scale. Failure consumes no ID. Supported components are `Transform`,
+`ShapeSdf`, `ScreenSpace`, `Collider2d`, `SpriteRenderer`, `NineSlice` and
+`TextMsdf`. Frames and fonts must already be active. No asset loading, camera,
+parent hierarchy, tilemap or custom material. The existing `mp.despawn(id)`
+requires a live exact ID; it isn't restricted to script-created entities.
+
+For example, merge this `prefabs` field into a scene:
+
+```json
+{"prefabs":{"orb":{"components":{"Transform":{},"ShapeSdf":{"shape":"circle","size":[24,24]}}}}}
+```
+
+Then, inside a callback:
+
+```luau
+local orb = mp.spawn("orb", 60, 80)
+if orb then
+    mp.set_tint(orb, 0.2, 0.8, 1, 1)
+    mp.tween_pos(orb, 240, 80, 0.5)
+end
+```
+
+#### 2. Sprite frames and tint
+
+`mp.set_frame(id,frame)` selects a nonblank, valid frame in the sprite's
+already loaded atlas. It doesn't switch atlases or read files. `mp.set_tint(id,r,g,b,a)`
+replaces sprite color and `ShapeSdf` fill and border, not text or nine-slice
+color. All four channels must be in `0..1`.
+
+#### 3. Position tweens
+
+`mp.tween_pos(id,x,y,seconds)` linearly retargets from the current transform in
+scaled world time. Duration must be nonnegative; zero finishes on the next
+positive motion step. Invalid interpolation, clock overflow or no free slot
+can reject a start. The 256 slots are shared with native tweens; retargeting
+reuses the entity's script slot. `mp.stop_tween(id)` cancels only its script
+position tween without jumping to the endpoint or cancelling authored effects,
+native tweens or timelines.
+
+#### 4. Scene-local badges
+
+`mp.ui_create_badge(name,label)` returns an optional numeric handle. Use a
+unique name (1–32 bytes) and label of at most 96 bytes. A badge is an
+input-transparent decoration, not a button. It consumes one of 64 widget slots
+and one of 64 named-node slots, shared with authored UI; Text has a separate
+32-entry table. `mp.ui_remove(handle)` removes only a live badge in the active
+scene. Creation and removal discard stale queued writes to that name. A pushed
+scene has separate badges; pop restores the previous ones. Reload or replacement
+retires old handles.
+
+#### 5. Named HUD writes
+
+Pass a **name**, not an ID. Up to 64 pending entries coalesce by name and
+operation, last value wins. `true` means queued. Names (1–32 bytes) and kinds
+are matched when applying the queue; presentation drains even unmatched writes.
+
+| Call | Target and value |
+|---|---|
+| `mp.ui_text(name,text)` | Button, Toggle, Badge or Text; truncates UTF-8 at a character boundary within 96 bytes |
+| `mp.ui_toggle(name,on)` | Toggle; boolean |
+| `mp.ui_slider(name,value)` | Slider, ProgressBar, Gauge or RadialDial; finite number snapped to control settings |
+| `mp.ui_color(name,r,g,b,a)` | Image only; each channel 0–1 |
+| `mp.ui_visible(name,visible)` | Named subtree or badge; pass a boolean (legacy runtime uses truthiness) |
+| `mp.ui_disabled(name,disabled)` | Boolean; affects buttons, toggles, sliders, scroll containers, radial dials, progress bars, gauges and badges in the subtree |
+
+#### 6. Camera
+
+`mp.camera_follow(id)` needs a resolvable finite world position.
+`mp.camera_set_position(x,y)` clears follow. `mp.camera_set_zoom(zoom)` rejects
+values outside the rig's configured limits (default 0.01–1024).
+`mp.camera_shake(amount)` adds trauma in `0..1`. Camera changes are presentation,
+not simulation snapshot state. Configure framing, smoothing and bounds in Rust.
+
+#### 7. Live tiles
+
+`mp.tile_get(id,col,row)` returns an optional **numeric** ASCII byte.
+`mp.tile_set(id,col,row,ascii)` changes one existing cell, not the source JSON.
+Use zero-based integer coordinates within that particular row; rows may be
+ragged. Codes 32–126 must be in the legend, except implicit space/dot air.
+No resizing. Collision queries and drawing use the live map immediately.
+
+```luau
+local map = mp.entity("board")
+if map and mp.tile_get(map, 2, 0) == 87 then -- W
+    mp.tile_set(map, 2, 0, 32) -- space
+end
+```
+
+#### 8. Session storage
+
+`mp.storage_set(key,value)` and `mp.storage_get(key)` take exactly two and one
+strings respectively. Keys are 1–57 ASCII bytes from letters, digits, `_`, `-`
+and `.`; no leading dot or `..`. The bridge adds `script.` automatically.
+Values are UTF-8 strings up to 4096 bytes, including empty strings. Missing,
+oversized or non-UTF-8 host values read as `nil`. Quota failure leaves old data
+intact. The shared `MemoryStorage` defaults to 256 keys and 16 MiB total value
+bytes across native and script keys; the native 1 MiB per-value limit does not
+raise the script limit.
+
+```luau
+if mp.storage_set("level.last", "3") then
+    state.lastLevel = mp.storage_get("level.last") -- native key: script.level.last
+end
+```
+
+This is app-session RAM across scene and script reloads, **not** host save I/O
+or automatic snapshot state. A new app doesn't recover it. Keep replay-relevant
+values in `state` and provide identical inputs to each run.
+
+#### 9. One-shot audio and haptics
+
+- `mp.play_sfx(clip,gain?,pitch?,bus?)`: prefer a numeric `u32` clip ID. The
+  legacy one/two-argument form still accepts numeric strings and truncates
+  the clip toward zero before checking `u32` range. With three/four arguments
+  the clip must be an exact `u32` and numeric options cannot be strings. Finite
+  gain clamps to 0–2 in both forms. Pitch must be 0.25–4.
+- `mp.play_note(wave,hz,seconds,gain?,bus?)`: `sine`, `square`, `triangle`, `saw`
+  or `noise`; 20–20000 Hz, 0.001–30 seconds, gain 0–1. Out-of-range values fail.
+- Omit optional arguments or pass `nil`. Gain and SFX pitch default to 1;
+  bus is `"sfx"` (default) or `"music"`. For example, `mp.play_sfx(0,0.8,1.25,"sfx")`
+  and `mp.play_note("triangle",440,0.12,0.5,"music")`.
+
+Both calls need an installed audio handle. Stock generated scripting supplies
+no bank. To enable notes, add this method to the core `impl GamePlugin` with
+`mp_runtime::prelude::*` in scope; add clips before sharing for sampled sound:
+
+```rust
+fn audio_bank(&self) -> Option<Arc<ClipBank>> {
+    Some(ClipBank::new().into_shared())
+}
+```
+
+An explicit empty bank suffices for synthesis. The compiled headless runner
+uses a silent handle with a supplied bank. No handle or a full 256-command ring
+returns `false`. `true` means queued, not audible: even a missing clip can queue
+and play silence. The mixer has 32 voices. `mp.haptic(kind)` accepts `tick`,
+`click`, `low_tick`, `thud` or `heavy_impact`. Never drive simulation or hashed
+state from audio or haptic results.
+
+#### 10. Scene requests
+
+`mp.scene_load(path)` and `mp.scene_push(path)` take one string and require a
+configured asset source. Use asset-root-relative slash paths such as
+`"scenes/shop.scene.json"` (UTF-8, at most 1024 bytes, lowercase `.json`).
+No absolute paths, empty components, `.` or `..` segments, colons, backslashes
+or NUL. Filesystem containment is checked at request and commit. `mp.scene_pop()`
+takes no arguments.
+
+`true` means **accepted, not completed**. Push and pop reject pending scene
+work, a push beyond depth 8 (including the active scene), or a pop at the base.
+Push pauses the previous world; pop restores it. An accepted load supersedes
+pending stack work or a previous load, restarts the outgoing transition and
+replaces the stack only on successful swap at the transition midpoint. Issue
+requests once per event, not every tick. Deferred file, validation or asset
+failures leave the current world and paused stack intact; Rust hosts can read
+`take_scene_error()`. The VM and `state` survive; `on_init` isn't a per-scene
+hook. Re-resolve names after changes, even if numeric IDs repeat.
+
+```luau
+-- Inside a callback, request once; don't access shop entities here.
+if not mp.scene_push("scenes/shop.scene.json") then
+    mp.log("Shop request rejected")
+end
+```
+
+**Allocation boundary.** Repeated ordinary transform, HUD, camera, tile and
+storage-read calls can run without allocations after warm-up. This isn't a
+blanket guarantee for scripts. Structural operations (spawn, despawn, badge
+edits), storage writes, asset and scene work, growing frame strings, new Luau
+strings and queue processing can allocate. Keep cold work out of tight loops.
+
 ### Camera, game feel and reusable entities
 
-Configure the Rust-only rig through `app.camera_rig_mut()`. For example,
+In Rust, configure the full rig through `app.camera_rig_mut()`. For example,
 `set_follow(Some(CameraFollow::Entity(player)))`, `set_smoothing(0.15)`,
 `set_deadzone(Some([12.0, 20.0]))`, `set_zoom(1.5)` and `add_trauma(0.4)`.
 `CameraBounds` names `min_x`, `max_x`, `min_y`, `max_y`; the rig clamps the

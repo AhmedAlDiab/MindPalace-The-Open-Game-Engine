@@ -14,20 +14,40 @@ use super::tree::UiTree;
 
 use crate::GameApp;
 
-/// Build `(tree, theme, font)` for `app`'s authored UI, if it has one.
+impl GameApp {
+    /// Advance a persistent headless presentation, including layout and pins.
+    /// Unlike read-only diagnostic snapshots this consumes the pending queue.
+    pub fn present_headless_ui(&mut self, tree: &mut Option<UiTree>) {
+        self.present_ui(tree);
+        if let Some(tree) = tree {
+            let (w, h) = self.canvas_size();
+            tree.update([w as f32, h as f32], self.safe_area());
+            tree.update_world_pins(self);
+        }
+    }
+}
+
+/// Build a read-only `(tree, theme, font)` snapshot, including badge-only HUDs.
 pub fn styled_ui_for(app: &GameApp) -> Option<(UiTree, UiTheme, Option<FontRef<'_>>)> {
-    let doc = app.scene().ui.as_ref()?;
     let tree = super::image::ui_tree_for(app)?;
-    let theme = doc
-        .theme
+    let (theme, font) = ui_style_for(app);
+    Some((tree, theme, font))
+}
+
+/// Resolve the current theme and font without replacing a live host tree.
+pub fn ui_style_for(app: &GameApp) -> (UiTheme, Option<FontRef<'_>>) {
+    let theme = app
+        .scene()
+        .ui
         .as_ref()
+        .and_then(|doc| doc.theme.as_ref())
         .map(UiTheme::from_def)
         .unwrap_or_default();
     let font = app.first_font().map(|asset| FontRef {
         meta: &asset.meta,
         slot: asset.texture_slot_id,
     });
-    Some((tree, theme, font))
+    (theme, font)
 }
 
 /// Diagnostics for `app`'s UI at `canvas` size (tree layout must be fresh:
@@ -43,7 +63,7 @@ pub fn ui_diagnostics_for(
 
 /// Lay the tree out for a headless frame (mutations, canvas, scene safe area).
 pub fn prepare_ui(tree: &mut UiTree, app: &GameApp, canvas: (u32, u32)) {
-    tree.apply_mutations(app.ui_mutations());
+    tree.prepare_snapshot(app);
     tree.update([canvas.0 as f32, canvas.1 as f32], app.safe_area());
     tree.update_world_pins(app);
 }

@@ -863,7 +863,7 @@ impl PreviewApp {
         state.batch.extend(state.quads.iter().copied());
         // Lay the UI out first so overlays can reuse its rectangles.
         state.ui_preview.prepare(
-            &state.app,
+            &mut state.app,
             canvas,
             (width, height),
             state.viewport,

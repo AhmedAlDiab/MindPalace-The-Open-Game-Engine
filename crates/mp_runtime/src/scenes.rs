@@ -19,6 +19,7 @@ struct SceneState {
     camera: Camera2D,
     camera_rig: CameraRig,
     motion: Box<crate::motion_app::MotionState>,
+    ui_badges: Vec<crate::ui::Badge>,
     fx: FxState,
     atlases: BTreeMap<String, AtlasAsset>,
     fonts: BTreeMap<String, FontAsset>,
@@ -36,6 +37,7 @@ impl SceneState {
             camera,
             camera_rig,
             motion,
+            ui_badges,
             fx,
             atlases,
             fonts
@@ -51,6 +53,7 @@ impl SceneState {
             camera: app.camera,
             camera_rig: app.camera_rig,
             motion: app.motion,
+            ui_badges: app.ui_badges,
             fx: app.fx,
             atlases: app.atlases,
             fonts: app.fonts,

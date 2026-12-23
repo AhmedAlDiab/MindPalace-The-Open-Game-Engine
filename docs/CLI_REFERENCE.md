@@ -22,10 +22,10 @@ segment must be a valid Java identifier and cannot be a Java keyword.
 
 | Command | Flags | Description |
 |---|---|---|
-| `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade\|rust\|luau`, `--genre arcade\|puzzle\|grid\|card`, `--json`, `--verbose` | Scaffold a project: scene JSON, JSON schema, `AGENTS.md`, `mindpalace.toml`, `mp_host.json` and a buildable `android/` Gradle shell (wrapper included); `--json` prints `{ok, path, project, template, android, files_written}` |
+| `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade\|rust\|luau`, `--genre arcade\|puzzle\|grid\|card`, `--json`, `--verbose` | Scaffold a project: scene JSON, JSON schema, root agent instructions, `mindpalace.toml`, `mp_host.json` and a buildable `android/` Gradle shell (wrapper included); `--json` prints `{ok, path, project, template, android, files_written}` |
 | `mp validate [path]` | `--json`, `--verbose` | Validate a project manifest + main scene (strict `deny_unknown_fields`) and referenced assets; `path` may be a project dir or a scene file; media references that are absolute, climb out of the project root or resolve through an escaping symlink are reported as `ASSET_OUTSIDE_PROJECT` and never read; `--verbose` lifts the 32 KB stdout cap |
 | `mp test [path]` | `--clippy`, `--filter <EXPR>`, `--release`, `--json`, `--verbose` | Run the owning Cargo scope's tests (root/core/host for a Rust scaffold, only the game package inside the engine checkout) with a compact structured summary: libtest counts, ≤2 compiler/Clippy diagnostics by default (all with `--verbose`), exit `1` for compiler/lint/test failures and `4` for toolchain failures; `--filter` is a literal libtest substring (leading dashes are passed literally); an existing workspace lockfile is honored with `--locked`, a fresh scaffold generates its first lock |
-| `mp check [path]` | `--ticks <N=600>`, `--seed <N>`, `--date <YYYY-MM-DD>`, `--input <replay.json>`, `--expect <hash>`, `--expect-state <file>`, `--skip-snap`, `--json`, `--verbose` | One composite gate: Rust stages `fmt → clippy → test` (skipped for data-only projects), then the existing `validate`, `sim` (compiled games dispatch to their host binary; `--expect-state` uses JSON equality) and `snap` stages in order, preserving the first failing stage's exit code; reports `ui_problems: null` when snap is skipped or the scene has no UI |
+| `mp check [path]` | `--ticks <N=600>`, `--seed <N>`, `--date <YYYY-MM-DD>`, `--input <replay.json>`, `--expect <hash>`, `--expect-state <file>`, `--skip-snap`, `--json`, `--verbose` | One composite gate: `script` when scripting is enabled, Rust stages `fmt → clippy → test` (skipped for data-only projects), then `validate`, `sim` (compiled games dispatch to their host binary; `--expect-state` uses JSON equality) and `snap` in order, preserving the first failing stage's exit code; reports `ui_problems: null` when snap is skipped or the scene has no UI |
 | `mp map [path]` | `--json`, `--verbose` | Project index limited to the scene, referenced assets and owning Cargo packages: normalized scene path, canvas, features, sorted effective-id entities with component names, flattened UI kinds, normalized asset atlas/font/frame references, and Cargo-scoped `src/` package/file/symbol summaries with exact omission counts. Default output stays under 2 KB; `--verbose` lists every entry |
 | `mp capabilities` | `--json`, `--verbose` | Emit the KV-cache-stable CLI manifest: `schema_version`, `schema_digest`, `schema_3d_digest`, `skill_pack`, `features`, `limits`, `exit_codes`, `error_codes`, and `commands` |
 | `mp help search <phrase>` | `--limit <N=5>`, `--json`, `--verbose` | Rank `mp` commands by phrase and return matching args, exit codes, and skill-pack reference paths; `mp help [subcommand...]` keeps standard clap help |
@@ -124,7 +124,7 @@ a note. `mp trace` marks missing entities with `absent: true` and trims its olde
 samples first to preserve the tail. Snap UI diagnostics report non-zero
 `dropped_gesture_count`.
 
-Pack v31 identity is `35c62196fe5d401f`. Its identity hashes seven path/body
+Pack v32 identity is `2c5b4205d6194c68`. Its identity hashes seven path/body
 entries in fixed order: the skill routing file, then references `rust-api.md`,
 `scene-and-ui.md`, `audio-and-fx.md`, `play-services.md`, `android-release.md`,
 and the generated root instructions. Bodies normalize CRLF/CR to LF and zero
@@ -146,12 +146,35 @@ the checkout and `PlayerHost::new_with_plugin` loads the plugin.
 | `empty` (default) | Starter scene with a card, a draggable orb and a `player` circle | Data-only: `mp build android` compiles the workspace `mp_player` crate and packages `scenes/`, `assets/` and `mp_host.json` |
 | `2d-arcade` | Same project layout; the starter scene is the `04f1d8d81584f121` baseline | Data-only, as above |
 | `rust` | Standalone Cargo project (`cdylib` + host binary) with relative engine dependency paths, an empty `[workspace]` and a copied 16 KB `.cargo/config.toml` | Compiled: its own directory is the Gradle `mpRepoRoot` and the project package is built |
+| `luau` | Compiled scaffold with `scripts/main.luau`, `[features] scripting = true` and a core plugin registering `ScriptPlugin` | Compiled as above; the plugin embeds the entry source, so rebuild to ship edits |
 
 `mp_host.json` selects the scene and seed the player runs:
 
 ```json
 { "scene": "scenes/main.scene.json", "seed": 42 }
 ```
+
+### Checking Luau
+
+Run `mp check <project> --json` with the project directory. When scripting is enabled,
+the first stage checks regular `scripts/**/*.luau` files without following
+symlinks. Stage 1 checks the `--!strict` header, syntax, forbidden APIs and
+literal import paths without executing scripts. It is **not** a type checker.
+
+For type diagnostics put the official `luau-analyze` (0.751) on `PATH`.
+`mp doctor --json` reports availability, not version compatibility. A failed
+`--help` probe yields `luau_analyze: "not_installed"`; Stage 1 still runs.
+After a successful probe, analyzer failures fail the script stage (exit `1`).
+Inspect `files_checked`, `diagnostic_count`, `diagnostics` (first eight, or
+`--verbose` for all) and `luau_analyze` (`ok`, `diagnostics`, `error` or
+`not_installed`). Type errors use `MP_SCRIPT_TYPE` and original file/line locations.
+
+Strict analysis uses temporary copies with a typed local `mp` and rewrites
+common literal script-root imports such as `require("lib/clock")` for the analyzer.
+It neither edits game files nor installs a runtime stub or module loader.
+`mp capabilities --json` describes CLI commands. For flat `mp.*` functions and
+host requirements see `references/rust-api.md` in the pack and the
+[game development guide](GAME_DEV_GUIDE.md).
 
 ### Examples
 
@@ -162,6 +185,8 @@ agree for scenes that do not read live UTC. If a scene calls `utc_date()` or
 ```powershell
 mp new my-game --name "My Game" --template 2d-arcade
 mp new my-game-rs --name "My Game" --template rust
+mp new my-game-luau --name "My Game" --template luau
+mp check my-game-luau --json
 mp validate examples/m2_arcade --json
 mp map examples/m2_arcade --json
 mp test examples/m2_arcade --json
