@@ -6,6 +6,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Track 2 Step 1 — Luau Authoring Verbs)
+
+- **Bridge validation:** Added safe validation for authoring inputs and handles; invalid handles or inputs fail safely, with allocation boundaries kept explicit.
+- **Prefab lifecycle:** Added verbs to spawn and despawn prefabs.
+- **Visuals and motion:** Added visual controls and tween authoring verbs.
+- **Scene UI and HUD:** Added scene UI and HUD authoring verbs.
+- **Camera and tiles:** Added camera controls and tile authoring verbs.
+- **Session storage:** Added session-scoped storage with keys of 1–57 bytes and UTF-8 values up to 4,096 bytes; writes do not auto-save and storage does not provide snapshots.
+- **Audio and synth:** Added audio and synth authoring verbs; queued audio is not playback, and generated script projects do not include an audio bank.
+- **Scene transitions:** Added transition verbs for `.json` scene paths up to 1,024 bytes and a stack limited to 8 entries.
+- **Typed analyzer-only API:** Added typed Luau authoring declarations for analysis only; they do not add runtime APIs.
+- **Skill pack and docs:** Updated the skill pack to v32 (digest `2c5b4205d6194c68`) and documented the authoring surface. CRLF references: 17,658/20,480 B (2,822 B reserve); template: 19,561/22,528 B.
+
+### Verification (Track 2 Step 1 — Luau Authoring Verbs)
+
+- C9 analyzer suite: **12/12**, including real strict checks **6/6** with Luau `0.751`.
+- Determinism matrix: **20/20**; optimized `m2_arcade`: **4/4**.
+- Rust `1.96.0`: `fmt` and Clippy passed; debug **1,424**, release **1,423**; Java **7/7**. Rust `1.100.1`: Clippy passed, debug **1,424**, Java **7/7**; no full release workspace result claimed.
+- Release zero-allocation: **13 suites / 20 tests** on each toolchain; `rust_allocs=0` and Lua memory delta **0 B**.
+- Android NDK Clippy: **9 crates**, `arm64-v8a`, API 27.
+
 ### Fixed (Parallel Zero-Allocation Tests)
 
 - **Test isolation:** Nine shared allocation counters are now thread-local, so unrelated allocations on parallel `libtest` threads no longer count. Tests still assert zero allocation events or zero requested bytes on the measured thread. Production code and CI are unchanged.
