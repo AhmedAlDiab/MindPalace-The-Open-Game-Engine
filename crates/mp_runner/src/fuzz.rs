@@ -181,7 +181,8 @@ fn run_with_detectors(
     ticks: u64,
     max_modal_stall: u64,
 ) -> Option<FuzzFault> {
-    let mut tree: Option<UiTree> = styled_ui_for(app).map(|(t, _, _)| t);
+    let mut tree: Option<UiTree> = None;
+    app.present_headless_ui(&mut tree);
     let mut modal_stall = 0u64;
     for t in 1..=ticks {
         for s in steps.iter().filter(|s| s.tick == t) {
@@ -240,8 +241,8 @@ fn run_with_detectors(
                 });
             }
         }
-        if let Some(tr) = tree.as_mut() {
-            prepare_ui(tr, app, app.canvas_size());
+        app.present_headless_ui(&mut tree);
+        if let Some(tr) = tree.as_ref() {
             modal_stall = if tr.has_open_modal() {
                 modal_stall + 1
             } else {
@@ -254,6 +255,8 @@ fn run_with_detectors(
                     message: format!("modal stayed open for {modal_stall} consecutive ticks"),
                 });
             }
+        } else {
+            modal_stall = 0;
         }
     }
     None

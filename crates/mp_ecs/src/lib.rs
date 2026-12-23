@@ -89,17 +89,22 @@ impl MpWorld {
 
     /// Spawn unless the monotonic allocator has reached reserved u64::MAX.
     pub fn try_spawn(&mut self) -> Option<(StableId, Entity)> {
-        loop {
-            let id = StableId(self.next_id);
-            self.next_id = self.next_id.checked_add(1)?;
-            if self.by_id.contains_key(&id) {
-                continue;
+        self.try_spawn_bounded(u64::MAX)
+    }
+
+    /// Spawn with the next automatic ID only if it is at most `max_id`.
+    /// Rejection leaves both indexes and the allocator unchanged. `u64::MAX`
+    /// remains reserved even when the caller supplies it as the bound.
+    pub fn try_spawn_bounded(&mut self, max_id: u64) -> Option<(StableId, Entity)> {
+        let mut candidate = self.next_id;
+        while candidate <= max_id {
+            let id = StableId(candidate);
+            if let Some(entity) = self.spawn_with_id(id) {
+                return Some((id, entity));
             }
-            let entity = self.world.spawn(());
-            self.by_id.insert(id, entity);
-            self.by_entity.insert(entity, id);
-            return Some((id, entity));
+            candidate = candidate.checked_add(1)?;
         }
+        None
     }
 
     /// Despawn by stable id, returning whether it existed.

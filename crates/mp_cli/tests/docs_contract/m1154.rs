@@ -90,7 +90,7 @@ fn release_metrics_and_host_contracts_stay_current() {
     ] {
         assert!(hot_loops.contains(claim), "Architecture missing {claim}");
     }
-    for token in ["MIT", "Apache", "Skill pack v31", "35c62196fe5d401f"] {
+    for token in ["MIT", "Apache", "Skill pack v32", "2c5b4205d6194c68"] {
         assert!(readme.contains(token), "README missing {token}");
     }
     for page in docs_pages() {
@@ -108,7 +108,7 @@ fn release_metrics_and_host_contracts_stay_current() {
         (
             "CLI_REFERENCE.md",
             &[
-                "Pack v31 identity is `35c62196fe5d401f`",
+                "Pack v32 identity is `2c5b4205d6194c68`",
                 "seven path/body",
                 "fixed order",
                 "Legacy v22 recognition requires",
@@ -134,7 +134,27 @@ fn release_metrics_and_host_contracts_stay_current() {
         ),
         (
             "GAME_DEV_GUIDE.md",
-            &["128-unit", "8,192", "dropped_colliders"][..],
+            &[
+                "128-unit",
+                "8,192",
+                "dropped_colliders",
+                "mp.spawn(prefab,x,y)",
+                "mp.set_frame(id,frame)",
+                "mp.tween_pos(id,x,y,seconds)",
+                "mp.ui_create_badge(name,label)",
+                "mp.ui_color(name,r,g,b,a)",
+                "mp.camera_set_position(x,y)",
+                "mp.tile_set(id,col,row,ascii)",
+                "mp.storage_set(key,value)",
+                "mp.play_sfx(clip,gain?,pitch?,bus?)",
+                "mp.play_note(wave,hz,seconds,gain?,bus?)",
+                "mp.scene_push(path)",
+                "luau-analyze",
+            ][..],
+        ),
+        (
+            "AI_AGENT_WORKFLOW.md",
+            &["Pack v32 (`2c5b4205d6194c68`)", "references/rust-api.md"][..],
         ),
     ] {
         let text = read(&repo_root().join("docs").join(page));

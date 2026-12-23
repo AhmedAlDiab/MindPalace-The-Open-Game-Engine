@@ -1,5 +1,15 @@
-//! Stage 1 Luau script gate for `mp check` and optional `luau-analyze` probe.
+//! Built-in script checks followed by optional strict analysis of private copies.
 
+mod analyzer;
+mod diagnostics;
+mod imports;
+mod lex;
+mod staging;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -9,7 +19,7 @@ use serde_json::{Value, json};
 /// Return `true` if `luau-analyze` is available on `PATH`.
 pub(crate) fn luau_analyze_available() -> bool {
     Command::new("luau-analyze")
-        .arg("--version")
+        .arg("--help")
         .output()
         .is_ok_and(|out| out.status.success())
 }
@@ -21,35 +31,60 @@ pub(crate) fn luau_analyze_available() -> bool {
 pub(crate) fn run_script_stage(root: &Path, verbose: bool) -> (bool, Value) {
     let scripts_dir = root.join("scripts");
     let mut files = Vec::new();
-    collect_luau_files(&scripts_dir, &mut files);
+    let mut diagnostics = Vec::new();
+    if let Err(error) = collect_luau_files(&scripts_dir, &mut files) {
+        diagnostics.push(io_error("scripts", error));
+    }
     files.sort();
 
-    let mut diagnostics: Vec<ScriptDiagnostic> = Vec::new();
+    let mut sources = BTreeMap::new();
+    let mut conflicts = false;
     for file in &files {
-        let rel = file
-            .strip_prefix(root)
-            .unwrap_or(file)
-            .to_string_lossy()
-            .replace('\\', "/");
-        match std::fs::read_to_string(file) {
+        let relative = file.strip_prefix(root).expect("discovered under project");
+        let Some(name) = relative
+            .to_str()
+            .filter(|name| !name.contains(['\n', '\r']) && (cfg!(windows) || !name.contains('\\')))
+        else {
+            diagnostics.push(io_error("scripts", std::io::ErrorKind::InvalidData.into()));
+            continue;
+        };
+        let rel = name.replace('\\', "/");
+        match fs::read_to_string(file) {
             Ok(source) => {
-                diagnostics.extend(check_script_source(&rel, &source));
+                diagnostics.extend(check_script_source(&rel, &source).into_iter().filter(|d| {
+                    d.code != "MP_SCRIPT_REQUIRE_ESCAPE" || !imports::escaped_separator(&d.message)
+                }));
+                match lex::trivia(&source, 0) {
+                    Ok(first) => {
+                        sources.insert(rel, (source, first));
+                    }
+                    Err(line) => {
+                        conflicts = true;
+                        diagnostics.push(ScriptDiagnostic {
+                            file: rel,
+                            line,
+                            code: "MP_SCRIPT_STRICT_CONFLICT".to_owned(),
+                            message: "script directives must not disable strict checking"
+                                .to_owned(),
+                        });
+                    }
+                }
             }
-            Err(error) => diagnostics.push(ScriptDiagnostic {
-                file: rel,
-                line: 1,
-                code: "MP_SCRIPT_IO".to_owned(),
-                message: error.to_string(),
-            }),
+            Err(error) => diagnostics.push(io_error(&rel, error)),
         }
     }
 
-    let analyze_status = if luau_analyze_available() && !files.is_empty() {
-        run_luau_analyze(root, &files, &mut diagnostics)
-    } else if luau_analyze_available() {
+    let available = luau_analyze_available();
+    let analyze_status = if !available {
+        "not_installed"
+    } else if diagnostics.iter().any(|d| d.code == "MP_SCRIPT_IO") {
+        "error"
+    } else if conflicts {
+        "diagnostics"
+    } else if sources.is_empty() {
         "ok"
     } else {
-        "not_installed"
+        analyzer::run(&sources, &mut diagnostics)
     };
 
     let ok = diagnostics.is_empty();
@@ -70,49 +105,31 @@ pub(crate) fn run_script_stage(root: &Path, verbose: bool) -> (bool, Value) {
     (ok, stage)
 }
 
-fn collect_luau_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_luau_files(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "luau") {
-            out.push(path);
-        }
+fn io_error(file: &str, error: std::io::Error) -> ScriptDiagnostic {
+    ScriptDiagnostic {
+        file: file.to_owned(),
+        line: 1,
+        code: "MP_SCRIPT_IO".to_owned(),
+        message: error.to_string(),
     }
 }
 
-fn run_luau_analyze(
-    root: &Path,
-    files: &[PathBuf],
-    out: &mut Vec<ScriptDiagnostic>,
-) -> &'static str {
-    let Ok(output) = Command::new("luau-analyze").args(files).output() else {
-        return "error";
+fn collect_luau_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    match fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+        Ok(meta) if !meta.is_dir() => return Ok(()),
+        Ok(_) => {}
     };
-    if output.status.success() {
-        return "ok";
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let combined = format!("{stdout}\n{stderr}");
-    for line in combined.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let path = entry.path();
+        if kind.is_dir() {
+            collect_luau_files(&path, out)?;
+        } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "luau") {
+            out.push(path);
         }
-        let rel = trimmed
-            .strip_prefix(&root.display().to_string())
-            .map(|s| s.trim_start_matches(['/', '\\']))
-            .unwrap_or(trimmed);
-        out.push(ScriptDiagnostic {
-            file: rel.to_owned(),
-            line: 1,
-            code: "MP_SCRIPT_TYPE".to_owned(),
-            message: trimmed.to_owned(),
-        });
     }
-    "diagnostics"
+    Ok(())
 }

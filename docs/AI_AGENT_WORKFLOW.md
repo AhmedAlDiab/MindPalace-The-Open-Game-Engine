@@ -7,6 +7,16 @@ structured report, not runtime surprises.
 
 ## The headless verification loop
 
+Start with `mp capabilities --json` for CLI commands and `mp help search "<phrase>" --json`
+for task routing. Pack v32 (`2c5b4205d6194c68`) routes Rust and Luau to
+`.agents/skills/mindpalace/references/rust-api.md`. The CLI manifest is not a
+list of Luau `mp.*` functions. For HUD targets and audio limits follow the links
+to `scene-and-ui.md` and `audio-and-fx.md`.
+
+For scene edits, pass the latest revision with `--expect-rev` (exit `5` on
+conflict). Re-read before retrying; `mp scene undo` reverts one edit. Use
+`mp verify-levels` for puzzle checks and `mp snap --shots` for batch captures.
+
 For animation frames with a shared origin, bake the directory with
 `mp bake atlas sprites --out assets/actors --no-trim --json` to retain
 transparent borders. If validation reports `BAD_TEXTURE_DIMENSIONS`, check
@@ -21,10 +31,10 @@ mp map my-game --json
 mp scene set my-game/scenes/main.scene.json player.Transform.x 42 --dry-run --json
 mp scene patch my-game/scenes/main.scene.json '[{"op":"test","path":"/name","value":"My Game"}]' --dry-run --json
 
-# 2. The composite gate (Rust fmt/clippy/test for Rust projects, then
+# 2. The composite gate (script if enabled, fmt/clippy/test for Cargo projects, then
 #    validate/sim/snap) preserves the first failure.
 mp check my-game --json
-mp test my-game --json  # Cargo test applies to projects made with --template rust
+# For a compiled rust or luau project, mp test <project> --json runs Cargo tests.
 
 # 3. Deterministic replay with a hash assertion (exit 3 on divergence)
 mp sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json
@@ -45,7 +55,7 @@ mp build android --release --apk --json my-game
 ```
 
 Every command prints pure JSON on stdout with `--json` — exactly one object for
-every exit code `0`-`4`, so an agent can `json.loads` the result directly. Build
+every exit code `0`-`5`, so an agent can `json.loads` the result directly. Build
 failures stay compact:
 `{ok:false, error_class, log_path, error_excerpt}` (≤20 root-cause lines, ANSI
 codes stripped) instead of a
@@ -61,8 +71,8 @@ warnings) unless `--verbose` is passed, which also lifts the 32 KB stdout cap;
 prints a few hundred bytes of component/field names instead of the whole JSON
 schema. `mp map --json` stays under 2 KB by default (exact omission counts;
 `--verbose` lists everything) and `mp test --json` returns structured diagnostics
-for projects made with `--template rust`
-diagnostics instead of raw Cargo output. Use `--verbose` to lift the cap on
+for `--template rust` and `--template luau` instead of raw Cargo output.
+Use `--verbose` to lift the cap on
 `mp new`, `mp validate`, `mp test`, `mp check`, `mp map`, `mp scene set`,
 `mp scene patch`, `mp sim`, `mp snap`, `mp diff`, `mp bench`, `mp doctor`,
 `mp schema digest`, `mp bake atlas`, and `mp bake font`. Check skill-pack
@@ -156,8 +166,8 @@ mp build android --release --apk --json my-game || exit "$?"
 ## Scaffolding notes
 
 `mp new` writes `scenes/main.scene.json`, a JSON schema for the scene format,
-an `AGENTS.md` describing this workflow, `mindpalace.toml`, `mp_host.json` and
-a complete `android/` Gradle shell (wrapper included). The project is
+root instructions describing this workflow, `mindpalace.toml`, `mp_host.json` and
+a complete `android/` Gradle shell (wrapper included). The default project is
 **data-only**: `mp build android` compiles the workspace `mp_player` crate,
 which loads `mp_host.json` and renders the packaged scene, so no Rust build is
 required in the project itself.
@@ -171,12 +181,27 @@ the checkout), an empty
 `[workspace]`, and the 16 KB `.cargo/config.toml`. That directory is the Gradle
 `mpRepoRoot`, so custom Rust systems build in place.
 
+`mp new my-script --template luau` generates a compiled game with `mp_script`,
+`[features] scripting = true` and `scripts/main.luau`. Keep `--!strict` first.
+Run `mp check my-script --json` and inspect the `script` stage before relying on
+simulation results. Stage 1 checks syntax and policy, not types. For strict type
+checking install the official `luau-analyze` 0.751 on `PATH`; `not_installed`
+means no external analysis ran. Analyze the project, not an isolated file: the
+CLI supplies typed `mp` signatures on temporary copies. See the
+[CLI reference](CLI_REFERENCE.md) and [Luau examples](GAME_DEV_GUIDE.md).
+
+Use `mp sim my-script --ticks 600 --seed 42 --json` to establish the game's own
+baseline. Never branch simulation on device audio or haptic results. The generated
+plugin installs no audio bank. Script storage is session RAM, not a host save.
+After a scene request, resolve entity IDs in the active scene rather than assuming
+that a true return means the new scene has loaded.
+
 ## Back press and saves
 
 Rust Android scaffolds call `PlayerHost::new_with_plugin(&android_app,
 Arc::new(MyGame))`: registration precedes scene loading and `audio_bank()`
 installs once. Data-only games use `PlayerHost::new`.
-Pack v31 (`35c62196fe5d401f`) documents M18.1 opt-in Luau `--!strict` scripting (`mp_script`, `[features] scripting = true`, `mp new --template luau`, mid-play hot reload), M16.1 3D `RenderStage`/`mp bake mesh`/`.scene3d.json`, Priority 5.5.1 `mp capabilities --json`, `mp help search`, `--expect-rev` (exit `5` conflict), and `mp scene undo`, M15 procedural audio synth/ladders/`mp gen sfx` and opt-in `mp_physics_2d`, M14 2D geometry/CCD/steering, polygon/ribbon/plotter/blend/stencil/reveal rendering, custom `Material2d` WGSL shaders, M13 deterministic grids/graphs/polyominoes, batched ASCII `Tilemap`, `mp verify-levels`, opt-in `mp_mobile_kit`, M12.9 zero-vision QA, fuzzing, compound pipelines, and UI/prefab/genre contracts (including stroke sweep, `load_data_bytes`, clipboard/IME bridge, tabular prefabs, `mp new --genre`, and `mp snap --shots`). Systems read `app.back_pressed()` during the next
+Systems read `app.back_pressed()` during the next
 fixed tick only when UI did not consume Back. Queue haptics
 with `request_haptic`, and persistence with `request_storage(StorageRequest)`;
 hosts drain after ticks into Android EngineShim or desktop FileStorage.

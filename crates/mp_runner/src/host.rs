@@ -491,6 +491,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let mut app = load_app_from_scene::<G>(scene_path.clone(), scene, seed)?;
     app.set_utc_date_override(Some(date));
     app.run_ticks(tick);
+    let canvas = app.canvas_size();
     let mut renderer = HeadlessRenderer::new(width, height)
         .map_err(|error| RunnerError::toolchain(error.to_string()))?;
     let _textures = upload_assets(&app, &mut renderer)?;
@@ -553,10 +554,12 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     }
     // Styled UI passes (parity with `mp snap` in the CLI).
     let mut ui_diag = None;
-    if let Some((mut tree, theme, font)) = mp_runtime::ui::styled_ui_for(&app) {
-        mp_runtime::ui::prepare_ui(&mut tree, &app, canvas);
+    let mut ui = None;
+    app.present_headless_ui(&mut ui);
+    if let Some(tree) = ui.as_ref() {
+        let (theme, font) = mp_runtime::ui::ui_style_for(&app);
         let mut diagnostics = mp_runtime::ui::ui_diagnostics_for(
-            &tree,
+            tree,
             &theme,
             font,
             [canvas.0 as f32, canvas.1 as f32],
@@ -569,7 +572,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         ui_diag = Some(diagnostics);
         mp_runtime::ui::render_headless_ui(
             &mut renderer,
-            &tree,
+            tree,
             &theme,
             font,
             canvas,

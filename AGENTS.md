@@ -1,14 +1,14 @@
-# AGENTS.md — Building Games with MindPalace
+# Building Games with MindPalace
 
 Read [llms.txt](llms.txt) first. This file is for AI agents building games on MindPalace.
 
 ## First Step
 
-Call `mp capabilities --json` first; use nothing not listed. For task-specific discovery, run `mp help search "<phrase>" --json` and open only the returned `.agents/skills/mindpalace/references/*.md` file.
+For CLI commands call `mp capabilities --json` first; use nothing not listed. Search with `mp help search "<phrase>" --json`. Luau `mp.*`: `.agents/skills/mindpalace/references/rust-api.md`.
 
 ## Workflow
 
-1. Scaffold with `mp new <dir> --name <N> [--template empty|2d-arcade|rust] [--genre arcade|puzzle|grid|card]`.
+1. Scaffold with `mp new <dir> --name <N> [--template empty|2d-arcade|rust|luau] [--genre arcade|puzzle|grid|card]`.
 2. Inspect with `mp map <dir> --json` and `mp validate <dir> --json` (record `rev`).
 3. Edit scenes surgically with `mp scene set|patch <file> ... --expect-rev <rev> --dry-run --json` (exit `5` on stale rev; revert one step with `mp scene undo <file> --json`).
 4. Verify with `mp check <dir> --json`, `mp sim <dir> --json`, and `mp snap --scene scenes/main.scene.json --matrix --json`.

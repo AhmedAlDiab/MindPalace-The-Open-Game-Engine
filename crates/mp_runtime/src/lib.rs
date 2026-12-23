@@ -71,11 +71,13 @@ pub mod music;
 pub mod particles;
 pub use mp_audio as audio;
 pub use mp_render as render;
+mod prefab_spawn;
 pub mod prelude;
 pub mod render_stage;
 pub use render_stage::RenderStage;
 pub mod save;
 pub mod scenes;
+mod script_scenes;
 pub mod state_diff;
 pub mod storage;
 pub mod stroke;
@@ -441,7 +443,9 @@ pub struct GameApp {
     strokes: stroke::StrokeBuffer,
     collision_diagnostics: std::cell::RefCell<collision::CollisionWorld>,
     ui_events: ui::WidgetEventSink,
-    ui_mutations: ui::UiMutations,
+    ui_mutations: Box<ui::UiMutations>,
+    ui_badges: Vec<ui::Badge>,
+    next_badge_handle: u64,
     safe_area: SafeAreaInsets,
     surface_size: Option<[u32; 2]>,
     atlases: BTreeMap<String, AtlasAsset>,
@@ -556,7 +560,9 @@ impl GameApp {
             strokes: stroke::StrokeBuffer::new(StrokeConfig::default()),
             collision_diagnostics: std::cell::RefCell::new(collision::CollisionWorld::new()),
             ui_events: ui::WidgetEventSink::new(),
-            ui_mutations: ui::UiMutations::new(),
+            ui_mutations: Box::default(),
+            ui_badges: Vec::new(),
+            next_badge_handle: u64::from(u16::MAX) + 1,
             safe_area: SafeAreaInsets::ZERO,
             surface_size: None,
             atlases: BTreeMap::new(),
@@ -1320,6 +1326,7 @@ impl GameApp {
         self.fx = fx::FxState::from_scene(&scene, self.seed);
         self.camera_rig.reload(&self.camera, self.seed);
         self.scene = scene;
+        self.ui_badges.clear();
         self.scene_manager.reloaded();
         self.clear_scene_input();
         if let Some((atlases, fonts)) = assets {

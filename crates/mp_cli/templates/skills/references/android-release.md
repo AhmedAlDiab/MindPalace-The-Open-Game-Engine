@@ -1,47 +1,33 @@
-# Android release reference
-
-## Store metadata (`mindpalace.toml`)
+# Android release (`mindpalace.toml`)
 
 ```toml
 [android]
-app_name = "My Game"          # launcher label (falls back to [game]/project name)
-version_code = 7              # integer >= 1 (Play increments)
+app_name = "My Game" # default [game]/project name
+version_code = 7 # >=1; increment for Play
 version_name = "1.2.0"
-orientation = "landscape"     # portrait | landscape | sensor (default: [game] or portrait)
-icon_foreground = "assets/icon_fg.png"   # >= 48x48 PNG (512x512 recommended)
-icon_background = "#1B1E28"              # #RRGGBB or a PNG path
+orientation = "landscape" # or sensor; default [game] or portrait
+icon_foreground = "assets/icon_fg.png" # PNG >=48x48; prefer 512x512
+icon_background = "#1B1E28" # #RRGGBB or PNG path
 ```
 
-`mp build android` syncs icons (defaults if unset), validates scenes pre-
-Gradle. `--abi arm64-v8a|x86_64|all` sets ABIs; `--aab` requires `all`.
-`:app:verifyApk` gates packaged `.so` ELF; assets keep `assets/` prefix.
+Build syncs icons (defaults if unset), validates scenes before Gradle.
+`--abi arm64-v8a|x86_64|all`; `--aab` needs `all`.
+`:app:verifyApk` gates `.so` ELF; keep `assets/` prefix.
 
-Bare `mp doctor PATH` rejected; use `--api-diff` or `--repair-shell`.
-`--repair-shell --dry-run` lists changes. Fingerprints allow unedited upgrades;
-`upgraded`/`user_modified` list paths; edits need `--force`.
-namespace, keystore, icons preserved.
+`mp doctor PATH` needs `--api-diff` or `--repair-shell` (`--dry-run` previews
+`upgraded`/`user_modified`). Edits need `--force`; namespace, keystore, icons stay.
 
-## Signing
-
-Release signing uses complete `android/keystore.properties` or
+Sign via complete `android/keystore.properties` or
 `MP_KEYSTORE_PATH`, `MP_KEYSTORE_PASSWORD`, `MP_KEY_ALIAS`, `MP_KEY_PASSWORD`
-env vars. Missing keys fail with exit `4` (`signing`); local tests
-may use debug key via `--allow-debug-signing`.
-
-## Build + upload artifacts
+env vars. Missing: exit `4` (`signing`); `--allow-debug-signing` for local tests only.
 
 ```powershell
 mp build android --release --apk --aab --json .
-# -> { ok, apk_path, aab_bytes, symbols_path, version_code, version_name, ... }
+# ok, apk_path, aab_bytes, symbols_path, version_code, version_name
 ```
 
-- Upload `.aab` (`outputs/bundle/release/`) to Play Console.
-- Also upload `outputs/native-debug-symbols/release/native-debug-symbols.zip`
-  (same page) for crash symbolication.
-- On failure, stdout carries `{ok:false, log_path, error_excerpt}` — read
-  excerpt first, full log if needed.
-
-## Pre-flight audit (before uploading)
+Failure: `{ok:false, log_path, error_excerpt}` on stdout. Audit before Play upload
+of `.aab` (`outputs/bundle/release/`) and `outputs/native-debug-symbols/release/native-debug-symbols.zip`:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-16kb.ps1 -Apk <apk> -Aab <aab>
@@ -51,7 +37,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-release-artif
 
 `verify-release-artifacts` checks badging, signatures, symbols. Engine:
 `mp doctor --record-engine-path <checkout>` or `MINDPALACE_HOME`.
-`host.json` adds `quit_on_back` (default `false`, background on root Back).
-Screenshots use scoped `MediaStore` (API 29+) and `FileProvider` share
-with zero storage/network permissions. `play_games` declares `INTERNET` +
-`ACCESS_NETWORK_STATE` in its feature manifest only.
+`host.json`: `quit_on_back=false` backgrounds on root Back (default).
+Screenshots: `MediaStore` (API 29+), `FileProvider` share; no storage/network
+permissions. `play_games` feature manifest: `INTERNET` + `ACCESS_NETWORK_STATE`.

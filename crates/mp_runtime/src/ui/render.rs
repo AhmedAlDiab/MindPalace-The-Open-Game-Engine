@@ -81,7 +81,7 @@ pub fn emit_ui_pass(
     }
 }
 
-/// Emit the final toast batch after all clipped modal content.
+/// Emit decorative badges and toasts after all clipped modal content.
 pub fn emit_top(
     tree: &UiTree,
     theme: &UiTheme,
@@ -91,6 +91,21 @@ pub fn emit_top(
     out: &mut QuadBatch,
 ) {
     let first = out.len();
+    let ctx = Ctx {
+        tree,
+        theme,
+        font,
+        pass: UiPass::Overlay,
+    };
+    for node in tree.badge_nodes() {
+        if let Some(rect) = tree.effective_rect(node)
+            && rect.width > 0.0
+            && rect.height > 0.0
+            && let Some(widget) = tree.widgets().widget_for_node(node)
+        {
+            emit_node(&ctx, rect, node, tree.widgets().slot(widget), out);
+        }
+    }
     render_overlays::emit_toasts_pass(tree, theme, font, canvas, insets, out);
     stamp(out, first, 220.);
 }

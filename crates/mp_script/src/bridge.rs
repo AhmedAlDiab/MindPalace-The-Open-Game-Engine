@@ -4,13 +4,24 @@
 //! call operates on flat `u64` `StableId` values through a scoped thread-local
 //! pointer cleared unconditionally when the callback exits.
 
+pub(crate) mod args;
+mod audio;
+mod entities;
+mod math;
+mod scenes;
+mod stack;
+mod storage;
+mod visuals;
+mod world;
+
+pub(crate) use stack::{bind_audio, bind_hud};
+
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 
-use mlua::{FromLua, Lua, MultiValue, Table, Value};
-use mp_core::{DeterministicRng, StableId, sin_cos_rad};
+use mlua::{Lua, Table};
+use mp_core::DeterministicRng;
 use mp_runtime::GameApp;
-use mp_schema::Transform;
 
 use crate::{ScriptError, map_mlua_error};
 
@@ -73,12 +84,8 @@ impl LogRing {
     }
 }
 
-pub(crate) fn no_scope() -> mlua::Error {
+fn no_scope() -> mlua::Error {
     mlua::Error::RuntimeError("MP_SCRIPT_NO_SCOPE".to_owned())
-}
-
-pub(crate) fn next_arg<T: FromLua>(lua: &Lua, args: &mut impl Iterator<Item = Value>) -> Option<T> {
-    T::from_lua(args.next().unwrap_or(Value::Nil), lua).ok()
 }
 
 struct ScopeGuard(*mut GameApp);
@@ -91,28 +98,27 @@ impl Drop for ScopeGuard {
 
 /// Bind `app` for the duration of `f` so `mp.*` callbacks can access it safely.
 pub fn with_app_scope<R>(app: &mut GameApp, f: impl FnOnce() -> R) -> R {
-    let prev = ACTIVE_APP.with(|slot| {
-        let old = slot.get();
-        slot.set(std::ptr::from_mut(app));
-        old
-    });
+    let prev = ACTIVE_APP.with(|slot| slot.replace(std::ptr::from_mut(app)));
     let _guard = ScopeGuard(prev);
     f()
 }
 
-/// Execute `f` with the active scoped `&mut GameApp`, if one is installed.
-pub(crate) fn with_current_app<R>(f: impl FnOnce(&mut GameApp) -> R) -> Option<R> {
-    let ptr = ACTIVE_APP.with(Cell::get);
+/// Hide the app during host work, including any reentry from component destructors.
+fn with_current_app<R>(f: impl FnOnce(&mut GameApp) -> R) -> Option<R> {
+    let ptr = ACTIVE_APP.with(|slot| slot.replace(std::ptr::null_mut()));
     if ptr.is_null() {
         return None;
     }
-    // SAFETY: `ptr` is set exclusively by `with_app_scope` for the synchronous
-    // duration of its closure on this thread and restored on drop (even on unwind).
+    let _guard = ScopeGuard(ptr);
+    // SAFETY: `with_app_scope` holds the exclusive borrow for this synchronous
+    // thread-local scope. Removing the pointer before dereferencing it prevents
+    // reentrant callbacks from aliasing the borrow. The reference cannot escape
+    // `f`, and the guard restores the pointer only after `f` returns or unwinds.
     let app = unsafe { &mut *ptr };
     Some(f(app))
 }
 
-/// Install core entity, transform, math, RNG, clock, and log bindings.
+/// Install entity, transform, camera, tilemap, scene, storage, math, RNG, clock and log bindings.
 pub fn install_bridge(
     lua: &Lua,
     mp: &Table,
@@ -132,8 +138,13 @@ pub(crate) fn install_bridge_with_log_ring(
     standalone_rng: Arc<Mutex<DeterministicRng>>,
     log_ring: Arc<Mutex<LogRing>>,
 ) -> Result<(), ScriptError> {
-    bind_math_rng_clock(lua, mp, standalone_rng)?;
-    bind_entities(lua, mp)?;
+    math::bind_math_rng_clock(lua, mp, standalone_rng)
+        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
+    entities::bind_entities(lua, mp).map_err(|err| map_mlua_error(err, "<bridge>"))?;
+    visuals::bind_visuals(lua, mp).map_err(|err| map_mlua_error(err, "<bridge>"))?;
+    world::bind_world(lua, mp).map_err(|err| map_mlua_error(err, "<bridge>"))?;
+    scenes::bind_scenes(lua, mp).map_err(|err| map_mlua_error(err, "<bridge>"))?;
+    storage::bind_storage(lua, mp).map_err(|err| map_mlua_error(err, "<bridge>"))?;
 
     let log_fn = lua
         .create_function(move |_, msg: mlua::String| {
@@ -150,282 +161,24 @@ pub(crate) fn install_bridge_with_log_ring(
     Ok(())
 }
 
-fn bind_math_rng_clock(
-    lua: &Lua,
-    mp: &Table,
-    standalone_rng: Arc<Mutex<DeterministicRng>>,
-) -> Result<(), ScriptError> {
-    let sin_fn = lua
-        .create_function(|_, rad: f32| Ok(sin_cos_rad(rad).0))
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("sin", sin_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
+#[test]
+fn app_borrow_unwind_and_nested_scopes_restore_access() {
+    let scene: mp_schema::Scene =
+        serde_json::from_str(r#"{"name":"scope","canvas":{"width":640,"height":480}}"#)
+            .expect("scene");
+    let mut outer = GameApp::from_scene(scene.clone(), 42).expect("outer app");
+    let mut inner = GameApp::from_scene(scene, 43).expect("inner app");
+    inner.run_ticks(1);
 
-    let cos_fn = lua
-        .create_function(|_, rad: f32| Ok(sin_cos_rad(rad).1))
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("cos", cos_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-
-    let rng_ref = Arc::clone(&standalone_rng);
-    let rng_fn = lua
-        .create_function(move |_, ()| {
-            if let Some(val) = with_current_app(|app| app.rng_mut().next_f32()) {
-                return Ok(val);
-            }
-            let val = rng_ref
-                .lock()
-                .map_err(|_| mlua::Error::RuntimeError("rng lock poisoned".to_owned()))?
-                .next_f32();
-            Ok(val)
-        })
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("rng", rng_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-
-    let rng_range_fn = lua
-        .create_function(move |_, (min, max): (i64, i64)| {
-            if max < min {
-                return Ok(min);
-            }
-            let raw = match with_current_app(|app| app.rng_mut().next_u64()) {
-                Some(v) => v,
-                None => standalone_rng
-                    .lock()
-                    .map_err(|_| mlua::Error::RuntimeError("rng lock poisoned".to_owned()))?
-                    .next_u64(),
-            };
-            let span = (max as i128 - min as i128 + 1) as u64;
-            let offset = if span == 0 { 0 } else { raw % span };
-            Ok(min.wrapping_add(offset as i64))
-        })
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("rng_range", rng_range_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-
-    let tick_fn = lua
-        .create_function(|_, args: MultiValue| {
-            with_current_app(|app| {
-                if !args.is_empty() {
-                    return Err(mlua::Error::RuntimeError(
-                        "expected no arguments".to_owned(),
-                    ));
-                }
-                Ok(app.tick())
-            })
-            .ok_or_else(no_scope)?
-        })
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("tick", tick_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-
-    let dt_fn = lua
-        .create_function(|_, args: MultiValue| {
-            with_current_app(|app| {
-                if !args.is_empty() {
-                    return Err(mlua::Error::RuntimeError(
-                        "expected no arguments".to_owned(),
-                    ));
-                }
-                Ok(app.world_dt())
-            })
-            .ok_or_else(no_scope)?
-        })
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("dt", dt_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-
-    let utc_fn = lua
-        .create_function(|_, args: MultiValue| {
-            with_current_app(|app| {
-                if !args.is_empty() {
-                    return Err(mlua::Error::RuntimeError(
-                        "expected no arguments".to_owned(),
-                    ));
-                }
-                Ok(app.utc_timestamp_secs())
-            })
-            .ok_or_else(no_scope)?
-        })
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("utc_secs", utc_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-
-    Ok(())
-}
-
-fn bind_entities(lua: &Lua, mp: &Table) -> Result<(), ScriptError> {
-    let entity_fn = lua
-        .create_function(|lua, args: MultiValue| {
-            let result = with_current_app(|app| {
-                let mut args = args.into_iter();
-                let name = next_arg::<mlua::String>(lua, &mut args)?;
-                let Ok(borrowed) = name.to_str() else {
-                    return None;
-                };
-                app.find_named(&borrowed).map(StableId::raw)
-            })
-            .ok_or_else(no_scope)?;
-            Ok(result)
-        })
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("entity", entity_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-
-    let pos_fn = lua
-        .create_function(|lua, id: Value| {
-            let res = with_current_app(|app| {
-                let id = u64::from_lua(id, lua).ok()?;
-                let entity = app.world().entity(StableId(id))?;
-                let tr = app.world().world().get::<&Transform>(entity).ok()?;
-                Some((tr.x, tr.y))
-            })
-            .ok_or_else(no_scope)?;
-            Ok(match res {
-                Some((x, y)) => (Some(x), Some(y)),
-                None => (None, None),
-            })
-        })
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("pos", pos_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-
-    let set_pos_fn = lua
-        .create_function(|lua, (id, x, y): (Value, Value, Value)| {
-            with_current_app(|app| {
-                let (Ok(id), Ok(x), Ok(y)) = (
-                    u64::from_lua(id, lua),
-                    f32::from_lua(x, lua),
-                    f32::from_lua(y, lua),
-                ) else {
-                    return false;
-                };
-                if !x.is_finite() || !y.is_finite() {
-                    return false;
-                }
-                let Some(entity) = app.world().entity(StableId(id)) else {
-                    return false;
-                };
-                if let Ok(mut tr) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
-                    tr.x = x;
-                    tr.y = y;
-                    true
-                } else {
-                    false
-                }
-            })
-            .ok_or_else(no_scope)
-        })
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("set_pos", set_pos_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-
-    let scale_fn = lua
-        .create_function(|lua, args: MultiValue| {
-            let res = with_current_app(|app| {
-                let mut args = args.into_iter();
-                let id = next_arg::<u64>(lua, &mut args)?;
-                let entity = app.world().entity(StableId(id))?;
-                let tr = app.world().world().get::<&Transform>(entity).ok()?;
-                Some((tr.scale_x, tr.scale_y))
-            })
-            .ok_or_else(no_scope)?;
-            Ok(match res {
-                Some((sx, sy)) => (Some(sx), Some(sy)),
-                None => (None, None),
-            })
-        })
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("scale", scale_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-
-    let set_scale_fn = lua
-        .create_function(|lua, args: MultiValue| {
-            with_current_app(|app| {
-                let mut args = args.into_iter();
-                let (Some(id), Some(sx), Some(sy)) = (
-                    next_arg::<u64>(lua, &mut args),
-                    next_arg::<f32>(lua, &mut args),
-                    next_arg::<f32>(lua, &mut args),
-                ) else {
-                    return false;
-                };
-                if !sx.is_finite() || !sy.is_finite() {
-                    return false;
-                }
-                let Some(entity) = app.world().entity(StableId(id)) else {
-                    return false;
-                };
-                if let Ok(mut tr) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
-                    tr.scale_x = sx;
-                    tr.scale_y = sy;
-                    true
-                } else {
-                    false
-                }
-            })
-            .ok_or_else(no_scope)
-        })
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("set_scale", set_scale_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-
-    let rot_fn = lua
-        .create_function(|lua, args: MultiValue| {
-            let res = with_current_app(|app| {
-                let mut args = args.into_iter();
-                let id = next_arg::<u64>(lua, &mut args)?;
-                let entity = app.world().entity(StableId(id))?;
-                let tr = app.world().world().get::<&Transform>(entity).ok()?;
-                Some(tr.rot)
-            })
-            .ok_or_else(no_scope)?;
-            Ok(res)
-        })
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("rot", rot_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-
-    let set_rot_fn = lua
-        .create_function(|lua, args: MultiValue| {
-            with_current_app(|app| {
-                let mut args = args.into_iter();
-                let (Some(id), Some(r)) = (
-                    next_arg::<u64>(lua, &mut args),
-                    next_arg::<f32>(lua, &mut args),
-                ) else {
-                    return false;
-                };
-                if !r.is_finite() {
-                    return false;
-                }
-                let Some(entity) = app.world().entity(StableId(id)) else {
-                    return false;
-                };
-                if let Ok(mut tr) = app.world_mut().world_mut().get::<&mut Transform>(entity) {
-                    tr.rot = r;
-                    true
-                } else {
-                    false
-                }
-            })
-            .ok_or_else(no_scope)
-        })
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("set_rot", set_rot_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-
-    let despawn_fn = lua
-        .create_function(|lua, args: MultiValue| {
-            with_current_app(|app| {
-                let mut args = args.into_iter();
-                next_arg::<u64>(lua, &mut args).is_some_and(|id| app.despawn(StableId(id)))
-            })
-            .ok_or_else(no_scope)
-        })
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-    mp.set("despawn", despawn_fn)
-        .map_err(|err| map_mlua_error(err, "<bridge>"))?;
-
-    Ok(())
+    with_app_scope(&mut outer, || {
+        with_app_scope(&mut inner, || {
+            let result = std::panic::catch_unwind(|| {
+                with_current_app::<()>(|_| panic!("host callback failed"))
+            });
+            assert!(result.is_err());
+            assert_eq!(with_current_app(|app| app.tick()), Some(1));
+        });
+        assert_eq!(with_current_app(|app| app.tick()), Some(0));
+    });
+    assert!(with_current_app(|_| ()).is_none());
 }

@@ -13,9 +13,7 @@ use mp_platform::{AssetSource, EngineShim, HapticKind, LifecycleEvent, PlatformE
 use mp_render::{FrameStatus, RenderManager};
 use mp_render_2d::{Atlas, Font, QuadBatch, QuadInstance, Renderer2D, Texture2D};
 use mp_runtime::prelude::AudioHandle;
-use mp_runtime::ui::UiTheme;
 use mp_runtime::{GameApp, GamePlugin, RenderStage, TouchEvent, TouchPhase, UiTree};
-use mp_schema::assets::MsdfFontMeta;
 
 use crate::back::{BackAction, back_action};
 use crate::{DEFAULT_SCENE, HOST_FILE, HostSettings, build_app_with_plugin, fallback_scene};
@@ -35,11 +33,8 @@ pub struct PlayerHost {
     pub(crate) batch: QuadBatch,
     pub(crate) quads: Vec<QuadInstance>,
     pub(crate) clock: FixedClock,
-    /// Authored screen tree, when the scene declares one.
+    /// Live authored UI and any scene-local badges.
     pub(crate) ui: Option<UiTree>,
-    pub(crate) ui_theme: UiTheme,
-    /// Cached UI font (meta cloned once at startup; slot resolved per frame).
-    pub(crate) ui_font: Option<(MsdfFontMeta, String)>,
     pub(crate) ui_base: QuadBatch,
     pub(crate) ui_scroll: QuadBatch,
     pub(crate) ui_overlay: QuadBatch,
@@ -105,17 +100,6 @@ impl PlayerHost {
         }) {
             log::error!("audio initialization failed: {error}");
         }
-        let ui = mp_runtime::ui::ui_tree_for(&app);
-        let ui_theme = app
-            .scene()
-            .ui
-            .as_ref()
-            .and_then(|doc| doc.theme.as_ref())
-            .map(UiTheme::from_def)
-            .unwrap_or_default();
-        let ui_font = app
-            .first_font()
-            .map(|asset| (asset.meta.clone(), asset.reference.clone()));
         Self {
             // Java reports focus only after Android grants it. Until then,
             // lifecycle resume must keep AAudio paused.
@@ -132,9 +116,7 @@ impl PlayerHost {
             batch: QuadBatch::with_capacity(4096),
             quads: Vec::with_capacity(4096),
             clock: FixedClock::new(),
-            ui,
-            ui_theme,
-            ui_font,
+            ui: None,
             ui_base: QuadBatch::with_capacity(1024),
             ui_scroll: QuadBatch::with_capacity(1024),
             ui_overlay: QuadBatch::with_capacity(1024),
@@ -260,22 +242,7 @@ impl Game for PlayerHost {
             crate::services::drain_platform(&mut self.app, &self.shim);
             crate::services::drain_ads(&mut self.app, self.shim.ads());
         }
-        if revision != self.app.scene_revision() {
-            self.ui = mp_runtime::ui::ui_tree_for(&self.app);
-        }
         if revision != self.app.scene_revision() || assets != self.app.asset_revision() {
-            self.ui_theme = self
-                .app
-                .scene()
-                .ui
-                .as_ref()
-                .and_then(|doc| doc.theme.as_ref())
-                .map(UiTheme::from_def)
-                .unwrap_or_default();
-            self.ui_font = self
-                .app
-                .first_font()
-                .map(|asset| (asset.meta.clone(), asset.reference.clone()));
             self.renderer_failed = false;
             self.renderer = None;
             self.render_stage = None;
@@ -285,6 +252,7 @@ impl Game for PlayerHost {
         if let Some(error) = self.app.take_scene_error() {
             log::error!("scene request failed: {error}");
         }
+        self.app.sync_ui(&mut self.ui);
         if let Some(ui) = &mut self.ui {
             ui.step(delta_seconds);
         }
@@ -311,7 +279,11 @@ impl Game for PlayerHost {
     }
 
     fn push_touch_event(&mut self, event: TouchEvent) {
+        self.app.sync_ui(&mut self.ui);
         if let Some(ui) = &mut self.ui {
+            // Insets can change between the last surface presentation and input.
+            let (w, h) = self.app.canvas_size();
+            ui.update([w as f32, h as f32], self.app.safe_area());
             ui.update_world_pins(&self.app);
             if ui.apply_touch(event, self.app.ui_events_mut()) {
                 return;
@@ -375,6 +347,7 @@ impl Game for PlayerHost {
                 }
             }
             PlatformEvent::BackPress => {
+                self.app.sync_ui(&mut self.ui);
                 match back_action(
                     self.ui.as_ref().is_some_and(UiTree::has_open_modal),
                     self.quit_on_back,

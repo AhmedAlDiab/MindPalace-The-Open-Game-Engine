@@ -11,9 +11,7 @@ use mp_tools::snap_perception::{
 };
 use serde_json::json;
 
-use crate::host::{
-    Args, RunnerError, load_app, load_scene, print_json_capped, upload_assets, validate_ticks,
-};
+use crate::host::{Args, RunnerError, load_app, print_json_capped, upload_assets, validate_ticks};
 
 pub(crate) fn run_perception<G: GamePlugin + Default>(args: &Args) -> Result<(), RunnerError> {
     let scene_path = args
@@ -21,9 +19,6 @@ pub(crate) fn run_perception<G: GamePlugin + Default>(args: &Args) -> Result<(),
         .map(Path::new)
         .or_else(|| args.positional.as_deref().map(Path::new))
         .ok_or_else(|| RunnerError::validation("snap requires --scene FILE"))?;
-    let scene = load_scene(scene_path)?;
-    let canvas = (scene.canvas.width.max(1), scene.canvas.height.max(1));
-    let canvas_f = [canvas.0 as f32, canvas.1 as f32];
     let tick = validate_ticks("--tick", args.number("--tick", 0u64)?)?;
     let defaults = mp_tools::launch_defaults::LaunchDefaults::load(scene_path)
         .map_err(RunnerError::validation)?;
@@ -43,6 +38,8 @@ pub(crate) fn run_perception<G: GamePlugin + Default>(args: &Args) -> Result<(),
         app.set_utc_date_override(Some(date));
     }
     app.run_ticks(tick);
+    let canvas = app.canvas_size();
+    let canvas_f = [canvas.0 as f32, canvas.1 as f32];
 
     let boxes = crate::query::collect_spatial_boxes(&app, canvas);
     let mut payload = json!({
@@ -108,11 +105,13 @@ pub(crate) fn run_perception<G: GamePlugin + Default>(args: &Args) -> Result<(),
             app.camera_view(),
             viewport,
         );
-        if let Some((mut tree, theme, font)) = mp_runtime::ui::styled_ui_for(&app) {
-            mp_runtime::ui::prepare_ui(&mut tree, &app, canvas);
+        let mut ui = None;
+        app.present_headless_ui(&mut ui);
+        if let Some(tree) = ui.as_ref() {
+            let (theme, font) = mp_runtime::ui::ui_style_for(&app);
             mp_runtime::ui::render_headless_ui(
                 &mut renderer,
-                &tree,
+                tree,
                 &theme,
                 font,
                 canvas,

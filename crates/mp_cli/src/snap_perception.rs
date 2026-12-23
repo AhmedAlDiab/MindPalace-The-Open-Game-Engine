@@ -79,7 +79,7 @@ pub fn run_perception(opts: PerceptionOptions<'_>) -> Result<u8, CliError> {
         return crate::run_compiled(&root, &package, "snap", args);
     }
 
-    let app = crate::load_snap_app(scene_path, opts.tick, opts.seed, opts.date)?;
+    let mut app = crate::load_snap_app(scene_path, opts.tick, opts.seed, opts.date)?;
     let canvas = (
         app.scene().canvas.width.max(1),
         app.scene().canvas.height.max(1),
@@ -152,11 +152,13 @@ pub fn run_perception(opts: PerceptionOptions<'_>) -> Result<u8, CliError> {
             app.camera_view(),
             viewport,
         );
-        if let Some((mut tree, theme, font)) = mp_runtime::ui::styled_ui_for(&app) {
-            mp_runtime::ui::prepare_ui(&mut tree, &app, canvas);
+        let mut ui = None;
+        app.present_headless_ui(&mut ui);
+        if let Some(tree) = ui.as_ref() {
+            let (theme, font) = mp_runtime::ui::ui_style_for(&app);
             mp_runtime::ui::render_headless_ui(
                 &mut renderer,
-                &tree,
+                tree,
                 &theme,
                 font,
                 canvas,

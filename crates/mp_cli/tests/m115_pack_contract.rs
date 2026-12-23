@@ -37,7 +37,9 @@ fn yaml_v21_and_legacy_headers_survive_normalized_checkouts() {
     let skill = pack.join("SKILL.md");
     let original = fs::read_to_string(&skill).unwrap().replace("\r\n", "\n");
     assert!(original.starts_with("---\nname: mindpalace\ndescription: "));
-    assert!(original.contains("\n---\n<!-- mp_skill_pack: 31"));
+    assert!(original.contains("\n---\n<!-- mp_skill_pack: 32 pack_version: 32"));
+    let route = original.lines().find(|s| s.contains("rust-api.md"));
+    assert!(route.is_some_and(|s| s.contains("Luau")));
     assert!(original.replace('\n', "\r\n").len() <= pack_budget::SKILL_MD_MAX);
     let mut files = vec![root.join("AGENTS.md"), skill.clone()];
     files.extend(
@@ -50,8 +52,9 @@ fn yaml_v21_and_legacy_headers_survive_normalized_checkouts() {
         fs::write(path, text).unwrap();
     }
     let lf = diff(&root);
-    assert_eq!(lf["skill_pack_version"], 31);
-    assert_eq!(lf["project"]["digest"], "35c62196fe5d401f");
+    assert_eq!(lf["skill_pack_version"], 32);
+    assert_eq!(lf["project"]["version"], 32);
+    assert_eq!(lf["project"]["digest"], "2c5b4205d6194c68");
     assert_eq!(lf["project"]["status"], "current");
     assert!(original.contains(lf["project"]["digest"].as_str().unwrap()));
     let mut references_crlf = 0;
@@ -68,6 +71,8 @@ fn yaml_v21_and_legacy_headers_survive_normalized_checkouts() {
         references_crlf < pack_budget::REFERENCES_TOTAL_MAX,
         "{references_crlf} reference bytes"
     );
+    let reserve = pack_budget::REFERENCES_TOTAL_MAX - references_crlf;
+    assert!(reserve >= pack_budget::MIN_REFERENCES_CRLF_HEADROOM);
     assert!(
         pack_crlf < pack_budget::PACK_TOTAL_MAX,
         "{pack_crlf} pack bytes"
@@ -114,6 +119,14 @@ fn yaml_v21_and_legacy_headers_survive_normalized_checkouts() {
     .unwrap();
     let previous = diff(&root);
     assert_eq!(previous["project"]["version"], 20);
+    assert_eq!(previous["project"]["status"], "different");
+    fs::write(
+        &skill,
+        "<!-- mp_skill_pack: 31 pack_version: 31 api_digest: 35c62196fe5d401f -->\n",
+    )
+    .unwrap();
+    let previous = diff(&root);
+    assert_eq!(previous["project"]["version"], 31);
     assert_eq!(previous["project"]["status"], "different");
     fs::remove_dir_all(root).unwrap();
 }

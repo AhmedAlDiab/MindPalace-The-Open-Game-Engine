@@ -1,18 +1,18 @@
 ---
 name: mindpalace
-description: Build and verify deterministic MindPalace games with the mp CLI and Rust APIs.
+description: Build and verify MindPalace games with mp, Rust and Luau.
 ---
-<!-- mp_skill_pack: 31 pack_version: 31 api_digest: 35c62196fe5d401f -->
+<!-- mp_skill_pack: 32 pack_version: 32 api_digest: 2c5b4205d6194c68 -->
 
-Call `mp capabilities --json` first; use nothing not listed. Read one reference per task.
+Call `mp capabilities --json` first for CLI commands, not Luau `mp.*`.
 
 | Task intent | Read |
 |---|---|
-| Rust, ECS, plugins, storage, gestures, 3D/physics | `references/rust-api.md` |
-| Scenes, UI, snap audits, rev/undo, bake mesh, 3D schema | `references/scene-and-ui.md` |
-| Audio, synth, springs, timelines, particles, animation | `references/audio-and-fx.md` |
-| Ads, banners, consent, billing, Play Games, cloud saves | `references/play-services.md` |
-| Store metadata, icons, release builds, audit scripts | `references/android-release.md` |
+| Luau, Rust, ECS, plugins, storage, gestures, 3D/physics | `references/rust-api.md` |
+| Scenes, UI, grid, snap, rev/undo, bake mesh, 3D schema | `references/scene-and-ui.md` |
+| Audio, synth, motion, particles, animation, geometry | `references/audio-and-fx.md` |
+| Ads, consent, billing, Play Games, cloud saves | `references/play-services.md` |
+| Store metadata, icons, release, audits | `references/android-release.md` |
 
 Loop: `mp map --json` → `mp check --json` → `mp sim --json` → `mp snap --json`
 → `mp scene set|patch --expect-rev R --dry-run --json` →

@@ -50,6 +50,13 @@ impl UiTree {
         if self.pins.is_empty() {
             return (false, [0.0, 0.0]);
         }
+        if self.badge_index(node).is_some() {
+            let raw = self.layout.get(node as usize).unwrap_or_default();
+            return (
+                self.pin_hidden(node),
+                self.pin_override(node, raw).unwrap_or_default(),
+            );
+        }
         let mut index = 0u16;
         walk(self, self.root(), &mut index, node, [0.0, 0.0]).unwrap_or((false, [0.0, 0.0]))
     }

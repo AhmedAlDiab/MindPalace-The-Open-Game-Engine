@@ -4,7 +4,7 @@
 
 use mp_render::{FrameStatus, RenderManager};
 use mp_render_2d::{CameraView, ScissorRect, ViewportRect, fit_viewport};
-use mp_runtime::ui::{FontRef, UiPass, emit_middle, emit_top, emit_ui_pass, middle_passes};
+use mp_runtime::ui::{UiPass, emit_middle, emit_top, emit_ui_pass, middle_passes, ui_style_for};
 
 use crate::android_host::PlayerHost;
 pub(crate) fn present_player(
@@ -22,12 +22,11 @@ pub(crate) fn present_player(
     // Surface loss during rotation retains the last non-empty inset conversion.
     host.app.set_safe_area(host.insets.canvas_area(canvas));
     let insets = host.app.safe_area();
+    host.app.present_ui(&mut host.ui);
     if let Some(ui) = &mut host.ui {
-        ui.apply_mutations(host.app.ui_mutations());
         ui.update(canvas_f, insets);
         ui.update_world_pins(&host.app);
     }
-    host.app.ui_mutations_mut().clear();
     let camera: CameraView = host.app.camera_view();
     let viewport: Option<ViewportRect> = target.map(|(width, height)| {
         fit_viewport(width, height, canvas.0 as f32 / canvas.1.max(1) as f32)
@@ -37,13 +36,6 @@ pub(crate) fn present_player(
     host.batch.clear();
     host.batch.extend(host.quads.iter().copied());
 
-    // Resolve the UI font slot live (textures may have been re-uploaded).
-    let font_slot = host
-        .ui_font
-        .as_ref()
-        .and_then(|(_, reference)| host.app.font_asset(reference))
-        .map(|asset| asset.texture_slot_id);
-
     let stage_clears = if let (Some(stage), Some((w, h))) = (host.render_stage.as_mut(), target) {
         stage.prepare(&host.app, w, h);
         stage.clears_color()
@@ -51,9 +43,8 @@ pub(crate) fn present_player(
         false
     };
     let PlayerHost {
+        app,
         ui,
-        ui_theme,
-        ui_font,
         ui_base,
         ui_scroll,
         ui_overlay,
@@ -63,17 +54,14 @@ pub(crate) fn present_player(
         ..
     } = host;
     let renderer2d = renderer2d.as_mut().expect("renderer initialized");
-    let font = match (ui_font.as_ref(), font_slot) {
-        (Some((meta, _)), Some(slot)) => Some(FontRef { meta, slot }),
-        _ => None,
-    };
+    let (ui_theme, font) = ui_style_for(app);
     ui_base.clear();
     ui_scroll.clear();
     ui_overlay.clear();
     if let Some(tree) = ui.as_ref() {
         emit_ui_pass(
             tree,
-            ui_theme,
+            &ui_theme,
             font,
             canvas_f,
             insets,
@@ -81,7 +69,7 @@ pub(crate) fn present_player(
             ui_base,
         );
 
-        emit_top(tree, ui_theme, font, canvas_f, insets, ui_overlay);
+        emit_top(tree, &ui_theme, font, canvas_f, insets, ui_overlay);
     }
     let ui_ref = ui.as_ref();
     Some(renderer.render_frame_with_clear(!stage_clears, |ctx| {
@@ -125,7 +113,7 @@ pub(crate) fn present_player(
                     _ => None,
                 };
                 ui_scroll.clear();
-                emit_middle(tree, ui_theme, font, canvas_f, pass, ui_scroll);
+                emit_middle(tree, &ui_theme, font, canvas_f, pass, ui_scroll);
                 renderer2d.render_scissored_at(
                     ctx.device,
                     ctx.queue,

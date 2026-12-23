@@ -21,6 +21,9 @@ pub use plugin::ScriptPlugin;
 pub use reload::ReloadedCallbacks;
 pub use vm::ScriptVm;
 
+/// Analysis-only Luau prelude. Never execute it or install it in a script VM.
+pub const MP_API_DECLARATION: &str = include_str!("mp_api.luau");
+
 /// Default per-VM Luau heap ceiling (`16 MiB`).
 pub const DEFAULT_MEMORY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
 /// Default budget measured in Luau interrupt callbacks per invocation.

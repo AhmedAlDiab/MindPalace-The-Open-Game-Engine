@@ -19,6 +19,11 @@ mod mutate;
 
 /// Root node plus cached layout, widgets and hit targets.
 pub struct UiTree {
+    pub(super) scene_revision: Option<u64>,
+    pub(super) asset_revision: Option<u64>,
+    pub(super) image_auto_size: [[bool; 2]; MAX_WIDGETS],
+    pub(super) applied_revision: Option<u64>,
+    pub(super) badges: Vec<super::badges::LiveBadge>,
     engine: LayoutEngine,
     root: UINode,
     pub(super) layout: UILayout,
@@ -36,6 +41,11 @@ impl UiTree {
     pub fn new(root: UINode) -> Self {
         let nodes = root.node_count();
         Self {
+            scene_revision: None,
+            asset_revision: None,
+            image_auto_size: [[false; 2]; MAX_WIDGETS],
+            applied_revision: None,
+            badges: Vec::new(),
             engine: LayoutEngine::with_capacity(nodes),
             root,
             layout: UILayout::default(),
@@ -52,6 +62,11 @@ impl UiTree {
     /// Create an empty tree; call [`UiTree::set_root`] before layout.
     pub fn empty() -> Self {
         Self {
+            scene_revision: None,
+            asset_revision: None,
+            image_auto_size: [[false; 2]; MAX_WIDGETS],
+            applied_revision: None,
+            badges: Vec::new(),
             engine: LayoutEngine::new(),
             root: UINode::default(),
             layout: UILayout::default(),
@@ -78,6 +93,10 @@ impl UiTree {
     /// Replace the tree. Widgets and hit targets are dropped because node
     /// indices no longer match.
     pub fn set_root(&mut self, root: UINode) {
+        self.scene_revision = None;
+        self.asset_revision = None;
+        self.applied_revision = None;
+        self.badges.clear();
         self.root = root;
         self.widgets.clear();
         self.hit.clear();
@@ -126,6 +145,7 @@ impl UiTree {
     pub fn update(&mut self, viewport: [f32; 2], insets: SafeAreaInsets) {
         self.engine
             .compute_into(&self.root, viewport, insets, &mut self.layout);
+        self.layout_badges(viewport, insets);
         self.rebuild_hit();
     }
 

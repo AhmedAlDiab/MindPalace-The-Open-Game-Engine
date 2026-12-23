@@ -136,7 +136,15 @@ impl WidgetSet {
         }
     }
 
-    /// Authored string for a `Text` node, if remembered.
+    pub(super) fn set_text(&mut self, node: u16, text: &str) -> bool {
+        let Some(i) = self.texts().iter().position(|slot| slot.node == node) else {
+            return false;
+        };
+        self.texts[i].text = self.authored_label(text);
+        true
+    }
+
+    /// Current string for a `Text` node, if remembered.
     pub fn text_for_node(&self, node: u16) -> Option<&str> {
         self.texts[..self.texts_len]
             .iter()
@@ -203,6 +211,29 @@ impl WidgetSet {
 
     pub fn dropped_names(&self) -> usize {
         self.dropped_names
+    }
+
+    pub(super) fn fits_badges(&self, count: usize) -> bool {
+        self.len + count <= MAX_WIDGETS
+            && self.named_len + count <= MAX_NAMED_NODES
+            && self.dropped_names == 0
+    }
+
+    /// Dynamic badges are a named, non-interactive suffix of both tables.
+    /// No drag, capture, modal or authored index can refer into this suffix.
+    pub(super) fn remove_badge(&mut self, from_end: usize) {
+        let widget = self.len - from_end;
+        let name = self.named_len - from_end;
+        self.slots.copy_within(widget + 1..self.len, widget);
+        self.named.copy_within(name + 1..self.named_len, name);
+        self.len -= 1;
+        self.named_len -= 1;
+        for slot in &mut self.slots[widget..self.len] {
+            slot.node -= 1;
+        }
+        for entry in &mut self.named[name..self.named_len] {
+            entry.node -= 1;
+        }
     }
 
     pub(super) fn set_label(&mut self, widget: u16, text: &str) -> bool {

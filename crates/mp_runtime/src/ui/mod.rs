@@ -5,6 +5,7 @@
 //! calling [`UiTree::update`] each frame performs no heap allocation once the
 //! tree is warm (proven by `tests/zero_allocation_ui.rs`).
 
+mod badges;
 mod build;
 pub mod card_layout;
 pub mod diagnostics;
@@ -17,6 +18,7 @@ pub mod overlays;
 mod pin_subtree;
 mod pin_table;
 pub mod pins;
+mod presentation;
 pub mod render;
 pub mod render_overlays;
 pub mod set;
@@ -24,12 +26,15 @@ pub mod theme;
 pub mod tree;
 pub mod widgets;
 
+pub(crate) use badges::Badge;
 pub use card_layout::{CardTransform, card_fan_transforms, card_rack_transforms};
 pub use diagnostics::{
     MAX_PROBLEMS, MAX_SUMMARY_WARNINGS, UiDiagnostics, UiSummary, UiWidgetDiag, diagnose_ui,
 };
 pub use format::{format_compact, format_compact_into};
-pub use headless_ui::{prepare_ui, render_headless_ui, styled_ui_for, ui_diagnostics_for};
+pub use headless_ui::{
+    prepare_ui, render_headless_ui, styled_ui_for, ui_diagnostics_for, ui_style_for,
+};
 pub use hit::{HitMap, HitTarget, MAX_HIT_TARGETS};
 pub use image::ui_tree_for;
 pub use mp_ui::{PinAnchor, anchored_rect, clamp_rect_inside};
