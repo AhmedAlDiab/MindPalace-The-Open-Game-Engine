@@ -1,7 +1,8 @@
 use mp_schema::validate::validate_scene_semantics;
 use mp_schema::{
-    Canvas, Components, EasingName, EmitterDef, EntityDef, FlipbookDef, SCENE_VERSION, Scene,
-    TransitionDef, TransitionKindName, TweenDef, TweenPropertyName, ValidationReport,
+    Canvas, Components, EasingName, EmitterDef, EntityDef, FlipbookDef, InstanceTable, PrefabDef,
+    SCENE_VERSION, Scene, TransitionDef, TransitionKindName, TweenDef, TweenPropertyName,
+    ValidationReport,
 };
 
 fn base_scene(entities: Vec<EntityDef>) -> Scene {
@@ -184,4 +185,36 @@ fn emitter_and_transition_reject_invalid_bounds() {
     assert!(codes.contains(&("$.transitions[0]", "INVALID_TRANSITION")));
     assert!(codes.contains(&("$.transitions[1].out_seconds", "INVALID_TRANSITION")));
     assert!(codes.contains(&("$.transitions[1].in_seconds", "INVALID_TRANSITION")));
+}
+
+#[test]
+fn effects_accept_targets_from_expanded_prefab_instances() {
+    let mut scene = base_scene(vec![entity(Some(1))]);
+    scene.prefabs.insert(
+        "t".to_owned(),
+        PrefabDef {
+            components: Components::default(),
+        },
+    );
+    scene.instances.push(InstanceTable {
+        prefab: "t".to_owned(),
+        fields: vec!["id".to_owned()],
+        rows: vec![vec![serde_json::json!(42)]],
+    });
+    scene.tweens.push(valid_tween(42));
+    scene.particle_emitters.push(valid_emitter(42));
+    scene.flipbooks.push(valid_flipbook(42));
+    let report = check(&scene);
+    assert!(report.is_ok(), "{:?}", report.errors);
+
+    scene.tweens.push(valid_tween(43));
+    let report = check(&scene);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.code == "MISSING_ENTITY" && e.path == "$.tweens[1].entity"),
+        "{:?}",
+        report.errors
+    );
 }

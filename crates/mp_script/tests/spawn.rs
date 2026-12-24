@@ -6,7 +6,7 @@ use mp_schema::validate_scene;
 use mp_script::{ScriptConfig, ScriptVm, with_app_scope};
 
 fn spawn_app() -> GameApp {
-    let scene = validate_scene(
+    let mut scene = validate_scene(
         "spawn.json",
         r#"{
             "name":"spawn", "canvas":{"width":320,"height":480},
@@ -17,12 +17,18 @@ fn spawn_app() -> GameApp {
                     "ShapeSdf":{"shape":"circle","size":[8,8]}
                 }},
                 "7":{"components":{}},
-                "camera":{"components":{"Camera2D":{}}},
-                "broken":{"components":{"Transform":{"scale_x":0}}}
+                "camera":{"components":{"Camera2D":{}}}
             }
         }"#,
     )
     .unwrap();
+    // Inject a malformed typed prefab after scene validation so the runtime
+    // still rejects it independently of the scene validator.
+    let broken: mp_schema::PrefabDef = serde_json::from_value(serde_json::json!({
+        "components":{"Transform":{"scale_x":0}}
+    }))
+    .unwrap();
+    scene.prefabs.insert("broken".into(), broken);
     GameApp::from_scene(scene, 42).unwrap()
 }
 

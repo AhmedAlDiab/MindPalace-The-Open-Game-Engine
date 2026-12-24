@@ -32,6 +32,10 @@ pub struct Renderer2D {
     next_slot: u32,
     instance_buffer: wgpu::Buffer,
     instance_capacity: u64,
+    viewport_buffer: wgpu::Buffer,
+    viewport_capacity: u32,
+    viewport_next: u32,
+    viewport_stride: u64,
 }
 
 impl Renderer2D {
@@ -43,7 +47,14 @@ impl Renderer2D {
     ) -> Result<Self, String> {
         let pipeline = QuadPipeline::new(device, format, DEFAULT_QUAD_SHADER)?;
         let white = Texture2D::white(device, queue).map_err(|e| e.to_string())?;
-        let white_bind_group = pipeline.create_bind_group(device, &white.view);
+        let viewport_stride = align_up(
+            core::mem::size_of::<ViewportUniform>() as u64,
+            device.limits().min_uniform_buffer_offset_alignment as u64,
+        );
+        let viewport_capacity = 64_u32;
+        let viewport_buffer =
+            create_viewport_buffer(device, u64::from(viewport_capacity) * viewport_stride);
+        let white_bind_group = pipeline.create_bind_group(device, &viewport_buffer, &white.view);
         let mut slots = BTreeMap::new();
         slots.insert(
             0,
@@ -60,6 +71,10 @@ impl Renderer2D {
             next_slot: 1,
             instance_buffer: create_instance_buffer(device, 0),
             instance_capacity: 0,
+            viewport_buffer,
+            viewport_capacity,
+            viewport_next: 0,
+            viewport_stride,
         })
     }
 
@@ -75,7 +90,9 @@ impl Renderer2D {
             id = id.checked_add(1).expect("texture slot id exhausted");
         }
         self.next_slot = id.checked_add(1).expect("texture slot id exhausted");
-        let bind_group = self.pipeline.create_bind_group(device, view);
+        let bind_group = self
+            .pipeline
+            .create_bind_group(device, &self.viewport_buffer, view);
         self.slots.insert(
             id,
             TextureSlot {
@@ -98,7 +115,9 @@ impl Renderer2D {
             log::warn!("ignoring register_texture_at for reserved white slot 0");
             return;
         }
-        let bind_group = self.pipeline.create_bind_group(device, view);
+        let bind_group = self
+            .pipeline
+            .create_bind_group(device, &self.viewport_buffer, view);
         self.slots.insert(
             slot,
             TextureSlot {
@@ -126,7 +145,9 @@ impl Renderer2D {
             return false;
         };
         entry.view = view.clone();
-        entry.bind_group = self.pipeline.create_bind_group(device, view);
+        entry.bind_group = self
+            .pipeline
+            .create_bind_group(device, &self.viewport_buffer, view);
         true
     }
 
@@ -176,10 +197,20 @@ impl Renderer2D {
     }
 
     fn install_pipeline(&mut self, device: &wgpu::Device, pipeline: QuadPipeline) {
+        let viewport_buffer = &self.viewport_buffer;
         for slot in self.slots.values_mut() {
-            slot.bind_group = pipeline.create_bind_group(device, &slot.view);
+            slot.bind_group = pipeline.create_bind_group(device, viewport_buffer, &slot.view);
         }
         self.pipeline = pipeline;
+    }
+
+    /// Reset the per-pass viewport ring for a new submission. Call once at the
+    /// start of each new frame after the previous frame's command buffer has
+    /// been submitted; queue operations are ordered so reused slots are written
+    /// only after earlier submissions execute, and capacity stays bounded by the
+    /// maximum passes in one submission.
+    pub fn begin_frame(&mut self) {
+        self.viewport_next = 0;
     }
     /// Replace only target-dependent state. Existing texture slot IDs remain valid.
     pub fn rebuild_for_format(
@@ -268,9 +299,10 @@ impl Renderer2D {
         }
 
         let uniform = ViewportUniform::new(canvas, camera);
+        let viewport_offset = self.alloc_viewport(device);
         queue.write_buffer(
-            &self.pipeline.viewport_buffer,
-            0,
+            &self.viewport_buffer,
+            viewport_offset,
             bytemuck::bytes_of(&uniform),
         );
 
@@ -321,9 +353,27 @@ impl Renderer2D {
                 pass.set_pipeline(self.pipeline.pipeline_for(range.blend));
                 current_blend = Some(range.blend);
             }
-            pass.set_bind_group(0, &slot.bind_group, &[]);
+            pass.set_bind_group(0, &slot.bind_group, &[viewport_offset as u32]);
             pass.draw(0..6, range.start..range.start + range.count);
         }
+    }
+
+    fn alloc_viewport(&mut self, device: &wgpu::Device) -> u64 {
+        if self.viewport_next >= self.viewport_capacity {
+            let capacity = self.viewport_capacity.saturating_mul(2).max(64);
+            let buffer = create_viewport_buffer(device, u64::from(capacity) * self.viewport_stride);
+            self.viewport_buffer = buffer;
+            self.viewport_capacity = capacity;
+            self.viewport_next = 0;
+            let pipeline = &self.pipeline;
+            let viewport_buffer = &self.viewport_buffer;
+            for slot in self.slots.values_mut() {
+                slot.bind_group = pipeline.create_bind_group(device, viewport_buffer, &slot.view);
+            }
+        }
+        let offset = u64::from(self.viewport_next) * self.viewport_stride;
+        self.viewport_next += 1;
+        offset
     }
 
     fn ensure_instance_capacity(&mut self, device: &wgpu::Device, bytes: u64) {
@@ -336,6 +386,25 @@ impl Renderer2D {
         self.instance_buffer = create_instance_buffer(device, capacity);
         self.instance_capacity = capacity;
     }
+}
+
+fn align_up(value: u64, alignment: u64) -> u64 {
+    let alignment = alignment.max(1);
+    let rem = value % alignment;
+    if rem == 0 {
+        value
+    } else {
+        value + (alignment - rem)
+    }
+}
+
+fn create_viewport_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("mp-quad-viewports"),
+        size: size.max(core::mem::size_of::<ViewportUniform>() as u64),
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 fn create_instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
@@ -366,6 +435,53 @@ mod tests {
         ];
         let batch = batch_from_slice(&quads);
         assert_eq!(batch.len(), 2);
+    }
+
+    #[test]
+    fn begin_frame_reuses_viewport_ring_slots() {
+        let h = crate::HeadlessRenderer::new(8, 8).unwrap();
+        let d = &h.gpu().device;
+        let mut r =
+            Renderer2D::new(d, &h.gpu().queue, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+        while r.viewport_next < r.viewport_capacity {
+            let _ = r.alloc_viewport(d);
+        }
+        assert_eq!(r.viewport_capacity, 64);
+        r.begin_frame();
+        assert_eq!(r.viewport_next, 0);
+        assert_eq!(r.alloc_viewport(d), 0);
+        assert_eq!(r.viewport_capacity, 64);
+    }
+
+    #[test]
+    fn pipeline_trait_draw_resets_viewport_ring() {
+        use mp_render::{FrameContext, RenderPipeline};
+        let mut h = crate::HeadlessRenderer::new(8, 8).unwrap();
+        let mut r = Renderer2D::new(
+            &h.gpu().device,
+            &h.gpu().queue,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        )
+        .unwrap();
+        r.viewport_next = 7;
+        let mut empty = QuadBatch::default();
+        h.render_with(mp_core::Color::BLACK, |gpu, encoder, view, _, _| {
+            crate::RenderPipeline2D::new(&mut r, &mut empty, CameraView::default(), None).draw(
+                &mut FrameContext {
+                    gpu,
+                    device: &gpu.device,
+                    queue: &gpu.queue,
+                    encoder,
+                    view,
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    width: 8,
+                    height: 8,
+                    clear_this_pass: false,
+                    clear_color: mp_core::Color::BLACK,
+                },
+            );
+        });
+        assert_eq!(r.viewport_next, 0);
     }
 }
 

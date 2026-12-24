@@ -246,4 +246,55 @@ mod tests {
             assert_eq!(ta.get::<f64>(i).unwrap(), tb.get::<f64>(i).unwrap());
         }
     }
+
+    #[test]
+    fn watchdog_resets_between_eval_and_call_after_limit_errors() {
+        const LIMIT: u32 = 5_000;
+        let vm = ScriptVm::new(ScriptConfig {
+            instruction_limit_per_tick: LIMIT,
+            ..ScriptConfig::default()
+        })
+        .expect("vm");
+        let trip = vm
+            .eval_chunk("loop.luau", "--!strict\nwhile true do end\n")
+            .expect_err("eval must trip");
+        assert_eq!(trip, ScriptError::InstructionLimit);
+        assert!(vm.last_instructions() >= LIMIT);
+        assert!(
+            vm.eval_chunk(
+                "reset.luau",
+                "local s = 0 for i = 1, 200 do s += i end return s",
+            )
+            .is_ok(),
+            "eval_chunk must reset the watchdog"
+        );
+        assert!(vm.last_instructions() < LIMIT);
+
+        let loop_fn = match vm
+            .eval_chunk("fn.luau", "return function() while true do end end")
+            .expect("loop function")
+        {
+            Value::Function(function) => function,
+            _ => panic!("expected function"),
+        };
+        assert_eq!(
+            vm.call::<_, ()>(&loop_fn, (), "loop.luau").unwrap_err(),
+            ScriptError::InstructionLimit
+        );
+        assert!(vm.last_instructions() >= LIMIT);
+        let ok_fn = match vm
+            .eval_chunk(
+                "ok.luau",
+                "return function() local s = 0 for i = 1, 200 do s += i end return s end",
+            )
+            .expect("ok function")
+        {
+            Value::Function(function) => function,
+            _ => panic!("expected function"),
+        };
+        let _: Value = vm
+            .call(&ok_fn, (), "ok.luau")
+            .expect("call must reset the watchdog");
+        assert!(vm.last_instructions() < LIMIT);
+    }
 }

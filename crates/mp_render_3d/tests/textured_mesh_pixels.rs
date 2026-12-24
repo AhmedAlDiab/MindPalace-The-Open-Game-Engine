@@ -5,7 +5,7 @@ use mp_core::Color;
 use mp_render_2d::HeadlessRenderer;
 use mp_render_3d::camera::IDENTITY;
 use mp_render_3d::{
-    Camera3D, DepthOps3D, DirectionalLight, MESH_MAGIC, MESH_VERSION, ObjectUniform,
+    Camera3D, DepthOps3D, DirectionalLight, MESH_MAGIC, MESH_VERSION, Mesh3D, ObjectUniform,
     Pipeline3DConfig, Renderer3D, SceneUniform, Texture3D, cube, encode_mesh_bytes,
     load_mesh_bytes, parse_mesh_bytes,
 };
@@ -106,6 +106,72 @@ fn load_mesh_bytes_and_textured_checkerboard_render_distinct_texels() {
         }
     }
     assert!(saw_red && saw_green, "expected both red and green texels");
+}
+
+#[test]
+fn format_rebuild_retains_custom_texture_binding() {
+    let mut h = HeadlessRenderer::new(64, 64).expect("headless");
+    let cfg = Pipeline3DConfig {
+        alpha_blend: false,
+        sample_count: 1,
+        textured: true,
+    };
+    let mut r = Renderer3D::with_config(
+        &h.gpu().device,
+        &h.gpu().queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        cfg,
+    )
+    .expect("textured 3d");
+    let checker: [u8; 16] = [
+        255, 0, 0, 255, 0, 255, 0, 255, //
+        0, 255, 0, 255, 255, 0, 0, 255, //
+    ];
+    let tex = Texture3D::from_rgba(&h.gpu().device, &h.gpu().queue, 2, 2, &checker).expect("tex");
+    r.set_texture(&h.gpu().device, &tex);
+    let (verts, indices) = cube(1.0);
+    r.set_mesh(Mesh3D::from_raw(&h.gpu().device, &verts, &indices));
+
+    let cam = Camera3D::new([0.0, 0.0, 3.0], [0.0; 3], [0.0, 1.0, 0.0], 0.9, 0.1, 20.0);
+    let light = DirectionalLight::new([0.0, 0.0, -1.0], [1.0, 1.0, 1.0], [0.3, 0.3, 0.3]);
+    r.set_scene_uniform(SceneUniform::new(&cam, 1.0, &light));
+    r.set_object_uniform(ObjectUniform::new(
+        IDENTITY,
+        [1.0, 1.0, 1.0, 1.0],
+        16.0,
+        0.0,
+    ));
+
+    r.rebuild_for_format(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb)
+        .expect("format rebuild");
+    assert_eq!(r.format(), wgpu::TextureFormat::Rgba8UnormSrgb);
+
+    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
+        r.draw_frame_over(
+            gpu,
+            encoder,
+            view,
+            64,
+            64,
+            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            DepthOps3D::CLEAR_DISCARD,
+        );
+    });
+    let px = h.read_rgba().expect("read rgba");
+    let mut saw_red = false;
+    let mut saw_green = false;
+    for p in px.as_chunks::<4>().0 {
+        if p[0] > 180 && p[1] < 40 {
+            saw_red = true;
+        }
+        if p[1] > 180 && p[0] < 40 {
+            saw_green = true;
+        }
+    }
+    assert!(
+        saw_red && saw_green,
+        "custom texture should survive format rebuild"
+    );
 }
 
 #[test]

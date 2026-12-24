@@ -50,9 +50,9 @@ fn valid_solid_and_atlas_tilemaps_round_trip() {
   "tile_size": [32, 32],
   "legend": {
     "W": { "frame": "wall", "solid": true },
-    ".": { "frame": "floor", "solid": false }
+    "F": { "frame": "floor", "solid": false }
   },
-  "rows": ["WWW", "W.W"]
+  "rows": ["WWW", "WFW"]
 }"#,
     );
     assert!(validate_scene("atlas.scene.json", &atlas).is_ok());
@@ -108,4 +108,27 @@ fn rejects_bad_keys_missing_atlas_unmapped_chars_and_bounds() {
         )))
         .contains(&"INVALID_TILEMAP".to_owned())
     );
+}
+
+#[test]
+fn reserved_legend_keys_are_rejected_while_implicit_empty_cells_remain_valid() {
+    let reserved = wrap(r#"{"tile_size":[16,16],"legend":{" ":{}, ".":{}},"rows":[" "]}"#);
+    let report = validate_scene("reserved.scene.json", &reserved).unwrap_err();
+    let errors: Vec<&mp_schema::ValidationError> = report
+        .errors
+        .iter()
+        .filter(|e| e.code == "RESERVED_TILE_KEY")
+        .collect();
+    assert_eq!(errors.len(), 2, "{:?}", report.errors);
+    assert_eq!(
+        errors[0].path,
+        "$.root_entities[0].components.Tilemap.legend. "
+    );
+    assert_eq!(
+        errors[1].path,
+        "$.root_entities[0].components.Tilemap.legend.."
+    );
+
+    let implicit = wrap(r#"{"tile_size":[16,16],"legend":{},"rows":[" ."]}"#);
+    assert!(validate_scene("implicit.scene.json", &implicit).is_ok());
 }

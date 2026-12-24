@@ -13,16 +13,18 @@ pub use splice::splice_document;
 
 use helpers::{get_mut, get_ref, numbers_equal, parse_index, unescape_token};
 
-/// Apply a whole patch in order. The caller owns rollback: pass a clone when
-/// a failed patch must leave the document untouched.
+/// Apply a whole patch in order atomically; on failure the document is left
+/// untouched (no caller clone is required).
 pub fn apply_patch(document: &mut Value, patch: &Value) -> Result<(), String> {
     let operations = patch
         .as_array()
         .ok_or_else(|| "patch must be a JSON array of operations".to_owned())?;
+    let mut working = document.clone();
     for (index, operation) in operations.iter().enumerate() {
-        apply_operation(document, operation)
+        apply_operation(&mut working, operation)
             .map_err(|error| format!("patch operation {index} failed: {error}"))?;
     }
+    *document = working;
     Ok(())
 }
 

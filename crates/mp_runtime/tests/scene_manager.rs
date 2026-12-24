@@ -290,3 +290,75 @@ fn first_font_skips_background_fonts_and_swap_clears_stack() {
 fn zero_capacity_entity_pool_never_acquires() {
     assert_eq!(mp_runtime::EntityPool::<0>::new().acquire(), None);
 }
+
+#[test]
+fn push_freeze_includes_fx_and_styled_hud_then_pop_restores_frame() {
+    const ATLAS: &str = r#"{"image":"icons.rgba","width":16,"height":16,"frames":{"a":{"x":0,"y":0,"w":8,"h":8},"b":{"x":8,"y":0,"w":8,"h":8}}}"#;
+    const OVERLAY: &str = r#"{"version":1,"name":"overlay","canvas":{"width":200,"height":400},"root_entities":[{"id":1,"components":{"Transform":{},"ShapeSdf":{"shape":"circle","size":[10,10]}}}]}"#;
+    const FRAME: &str = r#"{
+        "version":1,
+        "name":"frame",
+        "canvas":{"width":200,"height":400},
+        "root_entities":[
+            {"id":1,"components":{"Transform":{},"ShapeSdf":{"shape":"circle","size":[10,10]}}},
+            {"id":2,"components":{"Transform":{"x":80,"y":90},"SpriteRenderer":{"atlas":"icons.json","frame":"a"}}}
+        ],
+        "particle_emitters":[{
+            "entity":1,"lifetime":1.0,"speed":[10,20],"gravity":[0,0],
+            "start_size":8,"end_size":0,"start_color":[1,1,1,1],"end_color":[1,1,1,0],
+            "rate":0,"burst":2
+        }],
+        "flipbooks":[{
+            "entity":2,"atlas":"icons.json","frames":["a","b"],
+            "fps":12.0,"looping":true,"z_layer":1.0
+        }],
+        "ui":{"root":{"type":"button","name":"play","label":"Play","width":100,"height":48}}
+    }"#;
+    struct StackFrameScenes;
+    impl AssetSource for StackFrameScenes {
+        fn read_bytes(&self, path: &Path) -> Result<Vec<u8>, std::io::Error> {
+            let stem = path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned());
+            let text = if path.ends_with("icons.json") {
+                ATLAS
+            } else if stem.as_deref() == Some("overlay") {
+                OVERLAY
+            } else {
+                FRAME
+            };
+            Ok(text.as_bytes().to_vec())
+        }
+    }
+    let source: Arc<dyn AssetSource> = Arc::new(StackFrameScenes);
+    let scene = serde_json::from_str(FRAME).unwrap();
+    let mut app = GameApp::from_scene_with_source(scene, 9, source, "frame.json").unwrap();
+    app.step();
+    let base = app.quads();
+    assert_eq!(base.len(), 5);
+    assert!(base.iter().all(|quad| quad.flags[3] & 1 == 0));
+
+    assert!(app.push_scene("overlay.json"));
+    app.step();
+    let pushed = app.quads();
+    assert_eq!(pushed.len(), base.len() + 2);
+    assert!(
+        pushed
+            .iter()
+            .any(|quad| quad.flags[3] & 1 != 0 && quad.z_layer() >= 100.0)
+    );
+    assert_eq!(
+        pushed
+            .iter()
+            .filter(|quad| quad.mode() == mp_render_2d::QUAD_MODE_SPRITE)
+            .count(),
+        2
+    );
+
+    assert!(app.pop_scene());
+    app.step();
+    assert_eq!(app.scene_depth(), 1);
+    let restored = app.quads();
+    assert_eq!(restored.len(), base.len());
+    assert!(restored.iter().all(|quad| quad.flags[3] & 1 == 0));
+}

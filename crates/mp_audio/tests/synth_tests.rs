@@ -153,3 +153,60 @@ fn short_note_with_long_release_ramps_smoothly_from_zero() {
         "short note should still reach audible peak: {max_amp}"
     );
 }
+
+#[test]
+fn thirty_two_full_scale_voices_saturate_without_poison() {
+    for (sample, expected) in [
+        (1.0_f32, StereoFrame::new(1.0, 1.0)),
+        (-1.0_f32, StereoFrame::new(-1.0, -1.0)),
+    ] {
+        let mut bank = ClipBank::new();
+        let clip = bank
+            .add_samples(vec![sample; 128].into_boxed_slice())
+            .unwrap();
+        let mut mixer = Mixer::new(DEFAULT_SAMPLE_RATE, bank.into_shared());
+        mixer.set_master_gain(1.0);
+        for _ in 0..MAX_VOICES + 4 {
+            mixer.play(clip, 1.0, true);
+        }
+        assert_eq!(mixer.active_voices(), MAX_VOICES);
+        mixer.mix(&mut [StereoFrame::SILENCE; GAIN_RAMP_FRAMES + 1]);
+        let frame = mixer.next_frame();
+        assert_eq!(frame, expected);
+        assert!(frame.left.is_finite() && frame.right.is_finite());
+        assert_eq!(mixer.next_frame(), expected);
+        assert_eq!(mixer.next_frame(), expected);
+    }
+}
+
+#[test]
+fn non_finite_source_samples_cannot_poison_other_voices() {
+    let mut bank = ClipBank::new();
+    let mut dirty = [0.0_f32; 64];
+    for (i, s) in dirty.iter_mut().enumerate() {
+        *s = match i % 3 {
+            0 => f32::NAN,
+            1 => f32::INFINITY,
+            _ => f32::NEG_INFINITY,
+        };
+    }
+    let poison = bank.add_samples(dirty.to_vec().into_boxed_slice()).unwrap();
+    let clean = bank
+        .add_samples(vec![0.5_f32; 64].into_boxed_slice())
+        .unwrap();
+    let mut mixer = Mixer::new(DEFAULT_SAMPLE_RATE, bank.into_shared());
+    mixer.set_master_gain(1.0);
+    mixer.play(poison, 1.0, true);
+    mixer.play(clean, 1.0, true);
+    assert_eq!(mixer.active_voices(), 2);
+    let frames: Vec<StereoFrame> = (0..GAIN_RAMP_FRAMES + 1 + 128)
+        .map(|_| mixer.next_frame())
+        .collect();
+    assert!(frames.iter().all(|f| {
+        f.left.is_finite()
+            && f.right.is_finite()
+            && (-1.0..=1.0).contains(&f.left)
+            && (-1.0..=1.0).contains(&f.right)
+    }));
+    assert!(frames.iter().any(|f| f.left > 0.0 && f.right > 0.0));
+}

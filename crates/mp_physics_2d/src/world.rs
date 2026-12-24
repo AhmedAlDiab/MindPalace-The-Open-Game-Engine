@@ -225,13 +225,14 @@ impl PhysicsWorld2D {
             }
         }
         sort_contacts(&mut self.contacts[..self.contact_count]);
+        let index = BodyIndex::build(&self.bodies);
 
         // 3. Sequential impulse velocity iterations (contacts + pin joints).
         let vel_iters = self.config.velocity_iterations.max(1);
         for _ in 0..vel_iters {
             for ci in 0..self.contact_count {
                 let (a_id, b_id) = (self.contacts[ci].a, self.contacts[ci].b);
-                if let (Some(ia), Some(ib)) = (self.index_of(a_id), self.index_of(b_id))
+                if let (Some(ia), Some(ib)) = (index.get(a_id.0), index.get(b_id.0))
                     && ia != ib
                 {
                     let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
@@ -243,7 +244,7 @@ impl PhysicsWorld2D {
             for ji in 0..MAX_JOINTS {
                 if let Some(joint) = self.joints[ji]
                     && let (Some(ia), Some(ib)) =
-                        (self.index_of(joint.body_a), self.index_of(joint.body_b))
+                        (index.get(joint.body_a.0), index.get(joint.body_b.0))
                     && ia != ib
                 {
                     let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
@@ -269,7 +270,7 @@ impl PhysicsWorld2D {
         for _ in 0..pos_iters {
             for ci in 0..self.contact_count {
                 let c = self.contacts[ci];
-                if let (Some(ia), Some(ib)) = (self.index_of(c.a), self.index_of(c.b))
+                if let (Some(ia), Some(ib)) = (index.get(c.a.0), index.get(c.b.0))
                     && ia != ib
                 {
                     let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
@@ -285,11 +286,46 @@ impl PhysicsWorld2D {
     pub fn state_hash(&self) -> u64 {
         crate::world_hash::hash_bodies(&self.bodies)
     }
+}
 
-    fn index_of(&self, id: BodyId) -> Option<usize> {
-        self.bodies
-            .iter()
-            .position(|s| s.is_some_and(|b| b.id == id))
+const BODY_INDEX_CAPACITY: usize = MAX_BODIES * 2;
+
+#[derive(Clone, Copy)]
+struct BodyIndex {
+    entries: [Option<(u32, u16)>; BODY_INDEX_CAPACITY],
+}
+
+impl BodyIndex {
+    fn build(bodies: &[Option<RigidBody2D>; MAX_BODIES]) -> Self {
+        let mut index = Self {
+            entries: [None; BODY_INDEX_CAPACITY],
+        };
+        for (slot, body) in bodies.iter().enumerate() {
+            let Some(body) = body else { continue };
+            let key = body.id.0;
+            let mut i = Self::hash(key);
+            while index.entries[i].is_some_and(|(k, _)| k != key) {
+                i = (i + 1) & (BODY_INDEX_CAPACITY - 1);
+            }
+            index.entries[i] = Some((key, slot as u16));
+        }
+        index
+    }
+
+    fn get(&self, id: u32) -> Option<usize> {
+        let mut i = Self::hash(id);
+        for _ in 0..BODY_INDEX_CAPACITY {
+            match self.entries[i] {
+                Some((key, slot)) if key == id => return Some(slot as usize),
+                None => return None,
+                Some(_) => i = (i + 1) & (BODY_INDEX_CAPACITY - 1),
+            }
+        }
+        None
+    }
+
+    fn hash(id: u32) -> usize {
+        (id.wrapping_mul(0x9E37_79B1) as usize) & (BODY_INDEX_CAPACITY - 1)
     }
 }
 

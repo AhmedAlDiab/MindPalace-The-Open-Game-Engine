@@ -56,6 +56,15 @@ pub(super) fn validate_tilemap(
             );
             continue;
         }
+        if bytes[0] == b' ' || bytes[0] == b'.' {
+            report.error(
+                file,
+                key_path,
+                "RESERVED_TILE_KEY",
+                format!("tilemap legend key `{key}` is reserved for implicit empty cells"),
+            );
+            continue;
+        }
         known_bytes[bytes[0] as usize] = true;
         if let Some(frame) = &def.frame {
             if frame.trim().is_empty() {

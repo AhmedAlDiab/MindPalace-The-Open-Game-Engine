@@ -1,6 +1,6 @@
 //! Validation and deterministic expansion tests for tabular prefab instancing.
 
-use mp_schema::{expand_prefab_instances, validate_scene};
+use mp_schema::{expand_prefab_instances, expand_prefab_instances_with_paths, validate_scene};
 
 fn codes(json: &str) -> Vec<String> {
     let report = validate_scene("prefab.scene.json", json).expect_err("expected validation error");
@@ -88,4 +88,232 @@ fn validates_unknown_prefab_arity_fields_duplicates_and_ids() {
         "instances": [{ "prefab": "t", "fields": ["id", "x"], "rows": [[5, 1.0]] }]
     }"#;
     assert!(codes(dup_id).contains(&"DUPLICATE_ID".to_owned()));
+}
+
+#[test]
+fn prefab_definition_components_are_validated_with_prefab_paths() {
+    let json = r#"{
+        "version": 1, "name": "p", "canvas": { "width": 64, "height": 64 },
+        "prefabs": {
+            "bad": {
+                "components": {
+                    "ShapeSdf": { "shape": "rounded_rect", "size": [10.0, 10.0], "corner_radius": 20.0 }
+                }
+            }
+        }
+    }"#;
+    let report = validate_scene("prefab.scene.json", json).unwrap_err();
+    assert!(
+        report.errors.iter().any(|e| {
+            e.code == "INVALID_CORNER_RADIUS"
+                && e.path == "$.prefabs.bad.components.ShapeSdf.corner_radius"
+        }),
+        "{:?}",
+        report.errors
+    );
+}
+
+#[test]
+fn expanded_instance_cells_are_validated_with_row_paths() {
+    let json = r#"{
+        "version": 1, "name": "p", "canvas": { "width": 64, "height": 64 },
+        "prefabs": {
+            "t": {
+                "components": {
+                    "ShapeSdf": { "shape": "rounded_rect", "size": [16.0, 16.0] }
+                }
+            }
+        },
+        "instances": [{
+            "prefab": "t",
+            "fields": ["fill"],
+            "rows": [[[1.5, 0.0, 0.0, 1.0]]]
+        }]
+    }"#;
+    let report = validate_scene("prefab.scene.json", json).unwrap_err();
+    assert!(
+        report.errors.iter().any(|e| {
+            e.code == "INVALID_COLOR"
+                && e.path == "$.instances[0].rows[0].components.ShapeSdf.fill[0]"
+        }),
+        "{:?}",
+        report.errors
+    );
+}
+
+#[test]
+fn instance_duplicate_ids_names_and_reserved_ids_use_row_paths() {
+    let dup = r#"{
+        "version": 1, "name": "p", "canvas": { "width": 64, "height": 64 },
+        "root_entities": [{ "id": 5, "name": "shared", "components": {} }],
+        "prefabs": { "t": { "components": { "Transform": {} } } },
+        "instances": [{
+            "prefab": "t",
+            "fields": ["id", "name", "x"],
+            "rows": [
+                [5, "first", 1.0],
+                [5, "shared", 2.0],
+                [6, "shared", 3.0]
+            ]
+        }]
+    }"#;
+    let report = validate_scene("prefab.scene.json", dup).unwrap_err();
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.code == "DUPLICATE_ID" && e.path == "$.instances[0].rows[0].id"),
+        "{:?}",
+        report.errors
+    );
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.code == "DUPLICATE_ID" && e.path == "$.instances[0].rows[1].id"),
+        "{:?}",
+        report.errors
+    );
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.code == "DUPLICATE_NAME" && e.path == "$.instances[0].rows[1].name"),
+        "{:?}",
+        report.errors
+    );
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.code == "DUPLICATE_NAME" && e.path == "$.instances[0].rows[2].name"),
+        "{:?}",
+        report.errors
+    );
+
+    let reserved = format!(
+        r#"{{
+            "version": 1, "name": "p", "canvas": {{ "width": 64, "height": 64 }},
+            "prefabs": {{ "t": {{ "components": {{ "Transform": {{}} }} }} }},
+            "instances": [{{
+                "prefab": "t",
+                "fields": ["id"],
+                "rows": [[{}]]
+            }}]
+        }}"#,
+        u64::MAX
+    );
+    let report = validate_scene("prefab.scene.json", &reserved).unwrap_err();
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.code == "ID_RESERVED" && e.path == "$.instances[0].rows[0].id"),
+        "{:?}",
+        report.errors
+    );
+    assert!(
+        report
+            .errors
+            .iter()
+            .all(|e| e.code != "INVALID_INSTANCE_VALUE"),
+        "{:?}",
+        report.errors
+    );
+}
+
+#[test]
+fn effects_and_parents_can_target_instance_ids_and_missing_targets_use_row_paths() {
+    let ok = r#"{
+        "version": 1,
+        "name": "deps",
+        "canvas": { "width": 64, "height": 64 },
+        "root_entities": [{
+            "id": 1,
+            "components": { "Parent": { "entity": 10 } }
+        }],
+        "prefabs": {
+            "t": { "components": { "Transform": {} } }
+        },
+        "instances": [{
+            "prefab": "t",
+            "fields": ["id", "x"],
+            "rows": [[10, 1.0]]
+        }],
+        "tweens": [{
+            "entity": 10,
+            "property": "position",
+            "from": [0.0, 0.0, 0.0, 0.0],
+            "to": [1.0, 1.0, 0.0, 0.0],
+            "seconds": 1.0,
+            "easing": "linear"
+        }],
+        "flipbooks": [{
+            "entity": 10,
+            "atlas": "fx.atlas.json",
+            "frames": ["f0"],
+            "fps": 12.0,
+            "looping": true
+        }],
+        "particle_emitters": [{ "entity": 10 }]
+    }"#;
+    assert!(
+        validate_scene("deps.scene.json", ok).is_ok(),
+        "instance-provided id should satisfy effects and parents"
+    );
+
+    let missing = r#"{
+        "version": 1,
+        "name": "deps",
+        "canvas": { "width": 64, "height": 64 },
+        "prefabs": {
+            "t": {
+                "components": {
+                    "Transform": {},
+                    "Parent": { "entity": 99 }
+                }
+            }
+        },
+        "instances": [{
+            "prefab": "t",
+            "fields": ["id"],
+            "rows": [[7]]
+        }],
+        "tweens": [{
+            "entity": 99,
+            "property": "position",
+            "seconds": 1.0
+        }]
+    }"#;
+    let report = validate_scene("deps.scene.json", missing).unwrap_err();
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.code == "MISSING_ENTITY" && e.path == "$.tweens[0].entity"),
+        "{:?}",
+        report.errors
+    );
+    assert!(
+        report.errors.iter().any(|e| {
+            e.code == "PARENT_MISSING"
+                && e.path == "$.instances[0].rows[0].components.Parent.entity"
+        }),
+        "{:?}",
+        report.errors
+    );
+}
+
+#[test]
+fn path_aware_expansion_pairs_rows_with_paths() {
+    let json = r#"{
+        "version": 1, "name": "p", "canvas": { "width": 64, "height": 64 },
+        "prefabs": { "t": { "components": { "Transform": {} } } },
+        "instances": [{ "prefab": "t", "fields": ["x"], "rows": [[2.0]] }]
+    }"#;
+    let scene = validate_scene("prefab.scene.json", json).expect("valid scene");
+    let rows = expand_prefab_instances_with_paths(&scene).expect("expands");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, "$.instances[0].rows[0]");
+    assert_eq!(rows[0].1.components.transform.as_ref().unwrap().x, 2.0);
 }

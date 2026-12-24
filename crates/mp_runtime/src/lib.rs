@@ -20,7 +20,8 @@ use mp_platform::{AssetSource, SafeAreaInsets};
 #[cfg(test)]
 use mp_render_2d::QUAD_FLAG_SDF;
 use mp_render_2d::{
-    CameraView, QuadInstance, emit_tilemap_quads, frame_uv, layout_text_into, nine_slice_insets,
+    CameraView, QuadBatch, QuadInstance, emit_tilemap_quads, frame_uv, layout_text_into,
+    nine_slice_insets,
 };
 use mp_schema::assets::{AtlasFrame, AtlasMeta, MsdfFontMeta};
 use mp_schema::{
@@ -1661,6 +1662,59 @@ impl GameApp {
                 }
             }
         }
+    }
+
+    /// Append the active scene's full frame (entities, effects and styled HUD)
+    /// without already-stacked backgrounds. Used to freeze a base frame under
+    /// an additive overlay.
+    pub(crate) fn render_quads_into(&self, out: &mut Vec<QuadInstance>) {
+        self.entity_quads_into(out);
+        let canvas = [
+            self.scene.canvas.width.max(1) as f32,
+            self.scene.canvas.height.max(1) as f32,
+        ];
+        self.fx
+            .emit_quads_into(&self.world, &self.atlases, canvas, out);
+        self.ui_quads_into(out);
+    }
+
+    fn ui_quads_into(&self, out: &mut Vec<QuadInstance>) {
+        let Some(mut tree) = crate::ui::ui_tree_for(self) else {
+            return;
+        };
+        let (w, h) = self.canvas_size();
+        let canvas = [w as f32, h as f32];
+        tree.update(canvas, self.safe_area());
+        tree.update_world_pins(self);
+        let (theme, font) = crate::ui::ui_style_for(self);
+        let mut batch = QuadBatch::with_capacity(256);
+        crate::ui::emit_middle(
+            &tree,
+            &theme,
+            font,
+            canvas,
+            crate::ui::UiPass::Base,
+            &mut batch,
+        );
+        out.extend_from_slice(batch.instances());
+        for pass in crate::ui::middle_passes(&tree) {
+            batch.clear();
+            crate::ui::emit_middle(&tree, &theme, font, canvas, pass, &mut batch);
+            let first = out.len();
+            out.extend_from_slice(batch.instances());
+            if let crate::ui::UiPass::Scroll(id) = pass {
+                let clip = tree
+                    .scroll_clip(id)
+                    .map(|r| [r.x, r.y, r.width, r.height])
+                    .unwrap_or([0.0; 4]);
+                for quad in &mut out[first..] {
+                    quad.set_clip_rect(Some(clip));
+                }
+            }
+        }
+        batch.clear();
+        crate::ui::emit_top(&tree, &theme, font, canvas, self.safe_area(), &mut batch);
+        out.extend_from_slice(batch.instances());
     }
 
     pub fn camera_view(&self) -> CameraView {

@@ -131,6 +131,29 @@ pub fn build_app_with_plugin(
     .map_err(|error| format!("could not build {scene_path}: {error}"))
 }
 
+/// Bounded transition logger: logs the first failure of a streak only.
+#[cfg(any(target_os = "android", test))]
+#[derive(Debug, Default)]
+pub(crate) struct FailureLog {
+    logged: bool,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl FailureLog {
+    pub(crate) fn should_log(&mut self) -> bool {
+        if self.logged {
+            false
+        } else {
+            self.logged = true;
+            true
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.logged = false;
+    }
+}
+
 /// Last-resort scene drawn when the packaged project cannot be loaded.
 ///
 /// One dark-red square on the default canvas: no atlas, font or audio
@@ -238,5 +261,15 @@ mod tests {
                 .unwrap()
                 .quit_on_back
         );
+    }
+
+    #[test]
+    fn renderer_failure_log_is_bounded_until_reset() {
+        let mut log = FailureLog::default();
+        assert!(log.should_log());
+        assert!(!log.should_log());
+        assert!(!log.should_log());
+        log.reset();
+        assert!(log.should_log());
     }
 }

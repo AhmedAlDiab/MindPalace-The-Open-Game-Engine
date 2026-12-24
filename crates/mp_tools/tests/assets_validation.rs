@@ -8,7 +8,8 @@ use std::path::Path;
 
 use mp_schema::assets::{AtlasFrame, AtlasMeta, MsdfFontMeta};
 use mp_schema::{
-    Canvas, Components, EntityDef, NineSlice, SCENE_VERSION, Scene, SpriteRenderer, TextMsdf,
+    Canvas, Components, EntityDef, InstanceTable, NineSlice, PrefabDef, SCENE_VERSION, Scene,
+    SpriteRenderer, TextMsdf,
 };
 use mp_tools::assets::validate_scene_assets;
 
@@ -332,6 +333,64 @@ fn out_of_bounds_atlas_frame_and_invalid_font_line_height_are_rejected() {
     let report = validate_scene_assets(&fscene, &dir.join("main.scene.json"));
     assert!(
         report.errors.iter().any(|e| e.code == "INVALID_FONT_META"),
+        "{:?}",
+        report.errors
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn scene_with_instance(components: Components, frame: &str) -> Scene {
+    let mut scene = scene_with(Components::default());
+    scene
+        .prefabs
+        .insert("s".to_owned(), PrefabDef { components });
+    scene.instances.push(InstanceTable {
+        prefab: "s".to_owned(),
+        fields: vec!["frame".to_owned()],
+        rows: vec![vec![serde_json::json!(frame)]],
+    });
+    scene
+}
+
+#[test]
+fn prefab_instance_rows_validate_assets_with_instance_paths() {
+    let dir = std::env::temp_dir().join(format!("mp-assets-instance-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_atlas(&dir, "button");
+
+    let sprite = |atlas: &str, frame: &str| Components {
+        sprite_renderer: Some(SpriteRenderer {
+            atlas: atlas.to_owned(),
+            frame: frame.to_owned(),
+            color: [1.0; 4],
+            z_layer: 0.0,
+        }),
+        ..Components::default()
+    };
+
+    let valid = scene_with_instance(sprite("ui.atlas.json", "button"), "button");
+    let report = validate_scene_assets(&valid, &dir.join("main.scene.json"));
+    assert!(report.is_ok(), "{:?}", report.errors);
+
+    let missing = scene_with_instance(sprite("ui.atlas.json", "button"), "missing");
+    let report = validate_scene_assets(&missing, &dir.join("main.scene.json"));
+    assert!(
+        report.errors.iter().any(|e| {
+            e.code == "MISSING_ATLAS_FRAME"
+                && e.path == "$.instances[0].rows[0].components.SpriteRenderer.frame"
+        }),
+        "{:?}",
+        report.errors
+    );
+
+    let escaping = scene_with_instance(sprite("../../escape.atlas.json", "button"), "button");
+    let report = validate_scene_assets(&escaping, &dir.join("main.scene.json"));
+    assert!(
+        report.errors.iter().any(|e| {
+            e.code == "ASSET_OUTSIDE_PROJECT"
+                && e.path == "$.instances[0].rows[0].components.SpriteRenderer"
+        }),
         "{:?}",
         report.errors
     );

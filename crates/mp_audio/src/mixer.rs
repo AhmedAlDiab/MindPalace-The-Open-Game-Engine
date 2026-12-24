@@ -28,6 +28,15 @@ impl AudioBus {
     }
 }
 
+#[inline]
+fn bounded_sample(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum VoiceSource {
     Clip {
@@ -157,9 +166,12 @@ impl Voice {
                 };
                 let offset = index * CHANNELS;
                 let next_offset = next * CHANNELS;
-                let l = samples[offset] + (samples[next_offset] - samples[offset]) * fraction;
-                let r = samples[offset + 1]
-                    + (samples[next_offset + 1] - samples[offset + 1]) * fraction;
+                let l0 = bounded_sample(samples[offset]);
+                let l1 = bounded_sample(samples[next_offset]);
+                let r0 = bounded_sample(samples[offset + 1]);
+                let r1 = bounded_sample(samples[next_offset + 1]);
+                let l = l0 + (l1 - l0) * fraction;
+                let r = r0 + (r1 - r0) * fraction;
                 *position += *step;
                 if *position >= frames as f64 {
                     if *looping {
@@ -171,7 +183,7 @@ impl Voice {
                 (l, r)
             }
             VoiceSource::Synth(synth) => {
-                let s = synth.next_sample();
+                let s = bounded_sample(synth.next_sample());
                 if !synth.is_active() {
                     self.active = false;
                 }
@@ -393,7 +405,10 @@ impl Mixer {
     pub(crate) fn mix_frame(&mut self, music: StereoFrame) -> StereoFrame {
         let bus_gains = [self.bus_ramps[0].next(), self.bus_ramps[1].next()];
         let g = bus_gains[AudioBus::Music.index()];
-        let mut mixed = StereoFrame::new(music.left * g, music.right * g);
+        let mut mixed = StereoFrame::new(
+            bounded_sample(music.left) * g,
+            bounded_sample(music.right) * g,
+        );
         for voice in &mut self.voices {
             let sample = voice.next(&self.bank);
             let bus_gain = bus_gains[voice.bus.index()];

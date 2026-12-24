@@ -175,11 +175,102 @@ fn apply_column(entity: &mut EntityDef, col: &str, value: &Value) -> Result<(), 
     Ok(())
 }
 
+/// Build one expanded instance row, enforcing row arity and column conversions.
+fn build_instance_entity(
+    prefab: &PrefabDef,
+    table: &InstanceTable,
+    row: &[Value],
+) -> Result<EntityDef, String> {
+    if row.len() != table.fields.len() {
+        return Err(format!(
+            "prefab `{}` row has {} values, expected {}",
+            table.prefab,
+            row.len(),
+            table.fields.len()
+        ));
+    }
+    let mut entity = EntityDef {
+        id: None,
+        name: None,
+        components: prefab.components.clone(),
+    };
+    for (col, cell) in table.fields.iter().zip(row.iter()) {
+        apply_column(&mut entity, col, cell)?;
+    }
+    Ok(entity)
+}
+
+/// Like [`expand_prefab_instances`], paired with per-row JSON paths.
+pub fn expand_prefab_instances_with_paths(
+    scene: &Scene,
+) -> Result<Vec<(String, EntityDef)>, String> {
+    if scene.instances.is_empty() {
+        return Ok(Vec::new());
+    }
+    let prefabs: &BTreeMap<String, PrefabDef> = &scene.prefabs;
+    let mut out = Vec::new();
+    for (t_idx, table) in scene.instances.iter().enumerate() {
+        let prefab = prefabs
+            .get(&table.prefab)
+            .ok_or_else(|| format!("unknown prefab `{}`", table.prefab))?;
+        for (r_idx, row) in table.rows.iter().enumerate() {
+            let entity = build_instance_entity(prefab, table, row)?;
+            out.push((format!("$.instances[{t_idx}].rows[{r_idx}]"), entity));
+        }
+    }
+    Ok(out)
+}
+
+/// Best-effort expanded instance entities used for cross-table validation.
+pub(crate) fn instance_entities_for_validation(scene: &Scene) -> Vec<(String, EntityDef)> {
+    let mut out = Vec::new();
+    for (t_idx, table) in scene.instances.iter().enumerate() {
+        let Some(prefab) = scene.prefabs.get(&table.prefab) else {
+            continue;
+        };
+        let mut seen_cols = BTreeSet::new();
+        let mut bad_header = false;
+        for col in &table.fields {
+            if !VALID_COLUMNS.contains(&col.as_str()) || !seen_cols.insert(col.as_str()) {
+                bad_header = true;
+                break;
+            }
+        }
+        if bad_header {
+            continue;
+        }
+        for (r_idx, row) in table.rows.iter().enumerate() {
+            if row.len() != table.fields.len() {
+                continue;
+            }
+            let mut entity = EntityDef {
+                id: None,
+                name: None,
+                components: prefab.components.clone(),
+            };
+            for (col, cell) in table.fields.iter().zip(row.iter()) {
+                let _ = apply_column(&mut entity, col, cell);
+            }
+            out.push((format!("$.instances[{t_idx}].rows[{r_idx}]"), entity));
+        }
+    }
+    out
+}
+
 /// Validate [`Scene::prefabs`] and [`Scene::instances`] into `report`.
 pub fn validate_prefabs(file: &str, scene: &Scene, report: &mut ValidationReport) {
     let mut seen_ids: BTreeSet<u64> = scene.root_entities.iter().filter_map(|e| e.id).collect();
+    let mut seen_names: BTreeSet<String> = scene
+        .root_entities
+        .iter()
+        .filter_map(|e| e.name.clone())
+        .collect();
+    let mut seen_camera = scene
+        .root_entities
+        .iter()
+        .any(|e| e.components.camera_2d.is_some());
     let mut seen_rows: BTreeSet<(String, String)> = BTreeSet::new();
-    for name in scene.prefabs.keys() {
+    for (name, prefab) in &scene.prefabs {
         if name.trim().is_empty() {
             report.error(
                 file,
@@ -188,6 +279,12 @@ pub fn validate_prefabs(file: &str, scene: &Scene, report: &mut ValidationReport
                 "prefab name must not be empty",
             );
         }
+        let definition = EntityDef {
+            id: None,
+            name: None,
+            components: prefab.components.clone(),
+        };
+        crate::validate::validate_entity(file, &format!("$.prefabs.{name}"), &definition, report);
     }
     for (t_idx, table) in scene.instances.iter().enumerate() {
         let base = format!("$.instances[{t_idx}]");
@@ -258,6 +355,18 @@ pub fn validate_prefabs(file: &str, scene: &Scene, report: &mut ValidationReport
                 components: prefab.components.clone(),
             };
             for (c_idx, (col, cell)) in table.fields.iter().zip(row.iter()).enumerate() {
+                if col == "id" && cell.as_u64() == Some(u64::MAX) {
+                    report.error(
+                        file,
+                        format!("{r_path}.id"),
+                        "ID_RESERVED",
+                        format!(
+                            "entity id {} is reserved by the automatic id allocator",
+                            u64::MAX
+                        ),
+                    );
+                    continue;
+                }
                 if let Err(msg) = apply_column(&mut entity, col, cell) {
                     report.error(
                         file,
@@ -267,14 +376,44 @@ pub fn validate_prefabs(file: &str, scene: &Scene, report: &mut ValidationReport
                     );
                 }
             }
+            crate::validate::validate_entity(file, &r_path, &entity, report);
+            if entity.id == Some(u64::MAX) {
+                report.error(
+                    file,
+                    format!("{r_path}.id"),
+                    "ID_RESERVED",
+                    format!(
+                        "entity id {} is reserved by the automatic id allocator",
+                        u64::MAX
+                    ),
+                );
+            }
             if let Some(id) = entity.id
                 && !seen_ids.insert(id)
             {
                 report.error(
                     file,
-                    r_path,
+                    format!("{r_path}.id"),
                     "DUPLICATE_ID",
                     format!("entity id {id} is used more than once"),
+                );
+            }
+            if entity.components.camera_2d.is_some() && std::mem::replace(&mut seen_camera, true) {
+                report.error(
+                    file,
+                    format!("{r_path}.components.Camera2D"),
+                    "DUPLICATE_CAMERA",
+                    "at most one Camera2D is allowed",
+                );
+            }
+            if let Some(name) = &entity.name
+                && !seen_names.insert(name.clone())
+            {
+                report.error(
+                    file,
+                    format!("{r_path}.name"),
+                    "DUPLICATE_NAME",
+                    format!("entity name {name:?} is used more than once"),
                 );
             }
         }
@@ -283,34 +422,8 @@ pub fn validate_prefabs(file: &str, scene: &Scene, report: &mut ValidationReport
 
 /// Deterministically expand [`Scene::instances`] into [`EntityDef`] rows.
 pub fn expand_prefab_instances(scene: &Scene) -> Result<Vec<EntityDef>, String> {
-    if scene.instances.is_empty() {
-        return Ok(Vec::new());
-    }
-    let prefabs: &BTreeMap<String, PrefabDef> = &scene.prefabs;
-    let mut out = Vec::new();
-    for table in &scene.instances {
-        let prefab = prefabs
-            .get(&table.prefab)
-            .ok_or_else(|| format!("unknown prefab `{}`", table.prefab))?;
-        for row in &table.rows {
-            if row.len() != table.fields.len() {
-                return Err(format!(
-                    "prefab `{}` row has {} values, expected {}",
-                    table.prefab,
-                    row.len(),
-                    table.fields.len()
-                ));
-            }
-            let mut entity = EntityDef {
-                id: None,
-                name: None,
-                components: prefab.components.clone(),
-            };
-            for (col, cell) in table.fields.iter().zip(row.iter()) {
-                apply_column(&mut entity, col, cell)?;
-            }
-            out.push(entity);
-        }
-    }
-    Ok(out)
+    Ok(expand_prefab_instances_with_paths(scene)?
+        .into_iter()
+        .map(|(_, entity)| entity)
+        .collect())
 }

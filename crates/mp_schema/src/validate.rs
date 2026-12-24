@@ -206,7 +206,12 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
     crate::hierarchy::validate(file, scene, report);
 }
 
-fn validate_entity(file: &str, base: &str, entity: &EntityDef, report: &mut ValidationReport) {
+pub(crate) fn validate_entity(
+    file: &str,
+    base: &str,
+    entity: &EntityDef,
+    report: &mut ValidationReport,
+) {
     if let Some(name) = &entity.name
         && name.trim().is_empty()
     {

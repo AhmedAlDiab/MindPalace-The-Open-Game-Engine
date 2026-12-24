@@ -7,7 +7,8 @@ use super::{ValidationReport, check_color};
 use crate::Scene;
 
 pub(super) fn validate_effects(file: &str, scene: &Scene, report: &mut ValidationReport) {
-    let assigned_ids: BTreeSet<u64> = crate::hierarchy::assign_ids(&scene.root_entities)
+    let assigned_ids: BTreeSet<u64> = crate::hierarchy::assigned_scene_ids(scene)
+        .0
         .into_iter()
         .collect();
 
@@ -18,7 +19,7 @@ pub(super) fn validate_effects(file: &str, scene: &Scene, report: &mut Validatio
                 file,
                 format!("{base}.entity"),
                 "MISSING_ENTITY",
-                format!("entity id {} does not exist in root_entities", clip.entity),
+                format!("entity id {} does not exist in scene entities", clip.entity),
             );
         }
         if clip.atlas.trim().is_empty() {
@@ -73,7 +74,7 @@ pub(super) fn validate_effects(file: &str, scene: &Scene, report: &mut Validatio
                 file,
                 format!("{base}.entity"),
                 "MISSING_ENTITY",
-                format!("entity id {} does not exist in root_entities", t.entity),
+                format!("entity id {} does not exist in scene entities", t.entity),
             );
         }
         for (field, valid) in [
@@ -100,7 +101,7 @@ pub(super) fn validate_effects(file: &str, scene: &Scene, report: &mut Validatio
                 format!("{base}.entity"),
                 "MISSING_ENTITY",
                 format!(
-                    "entity id {} does not exist in root_entities",
+                    "entity id {} does not exist in scene entities",
                     emitter.entity
                 ),
             );

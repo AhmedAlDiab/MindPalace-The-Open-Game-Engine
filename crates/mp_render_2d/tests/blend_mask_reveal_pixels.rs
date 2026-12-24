@@ -224,3 +224,56 @@ fn reveal_mask_pass_supports_clear_and_persistent_fog() {
     );
     assert!(px(&f2, 100, 100)[0] > 200, "spot2 must be revealed");
 }
+
+#[test]
+fn reveal_mask_begin_frame_repeats_and_rebuild_for_format() {
+    let mut h = HeadlessRenderer::new(128, 128).expect("headless");
+    let mut reveal = RevealMaskPass::new(
+        &h.gpu().device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        128,
+        128,
+    )
+    .expect("reveal");
+    let mut spot = PolygonBatch::with_capacity(8, 12);
+    spot.push_convex_fan(
+        &[[10.0, 10.0], [50.0, 10.0], [50.0, 50.0], [10.0, 50.0]],
+        [1.0; 4],
+    );
+    let draw = |h: &mut HeadlessRenderer, reveal: &mut RevealMaskPass| {
+        h.render_with(Color::new(1.0, 1.0, 1.0, 1.0), |gpu, enc, view, _, _| {
+            reveal.draw_reveal_shapes(&gpu.device, &gpu.queue, enc, (128, 128), cam(), &spot, true);
+            reveal.composite_fog(&gpu.queue, enc, view, [0.0, 0.0, 0.0, 1.0]);
+        });
+    };
+    for _ in 0..3 {
+        reveal.begin_frame();
+        draw(&mut h, &mut reveal);
+        let frame = h.read_rgba().expect("read");
+        assert!(px(&frame, 30, 30)[0] > 200, "spot must be revealed");
+        assert!(px(&frame, 100, 100)[0] < 20, "outside must be fogged");
+    }
+    assert!(
+        reveal
+            .rebuild_for_format(&h.gpu().device, wgpu::TextureFormat::Depth24Plus)
+            .is_err()
+    );
+    assert_eq!(reveal.format(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    assert!(
+        reveal
+            .rebuild_for_format(&h.gpu().device, wgpu::TextureFormat::Rgba8Unorm)
+            .is_ok()
+    );
+    assert_eq!(reveal.format(), wgpu::TextureFormat::Rgba8Unorm);
+    assert!(
+        reveal
+            .rebuild_for_format(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb)
+            .is_ok()
+    );
+    assert_eq!(reveal.format(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    reveal.begin_frame();
+    draw(&mut h, &mut reveal);
+    let frame = h.read_rgba().expect("read after rebuild");
+    assert!(px(&frame, 30, 30)[0] > 200, "spot must stay revealed");
+    assert!(px(&frame, 100, 100)[0] < 20, "fog must stay intact");
+}

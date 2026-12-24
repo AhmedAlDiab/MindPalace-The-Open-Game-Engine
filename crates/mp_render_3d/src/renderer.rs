@@ -45,6 +45,7 @@ pub struct Renderer3D {
     scene_bind_group: wgpu::BindGroup,
     object_bind_group: wgpu::BindGroup,
     default_texture: Option<Texture3D>,
+    custom_texture: Option<(wgpu::TextureView, wgpu::Sampler)>,
     texture_bind_group: Option<wgpu::BindGroup>,
     mesh: Mesh3D,
     scene: SceneUniform,
@@ -109,7 +110,12 @@ impl Renderer3D {
         };
         let texture_bind_group = match (pipeline.texture_layout.as_ref(), default_texture.as_ref())
         {
-            (Some(layout), Some(tex)) => Some(Self::texture_bind_group(device, layout, tex)),
+            (Some(layout), Some(tex)) => Some(Self::texture_bind_group(
+                device,
+                layout,
+                &tex.view,
+                &tex.sampler,
+            )),
             _ => None,
         };
         let (vertices, indices) = cube(1.0);
@@ -129,6 +135,7 @@ impl Renderer3D {
             scene_bind_group,
             object_bind_group,
             default_texture,
+            custom_texture: None,
             texture_bind_group,
             mesh,
             scene,
@@ -143,7 +150,8 @@ impl Renderer3D {
     fn texture_bind_group(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
-        texture: &Texture3D,
+        view: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("mp-3d-texture-bind-group"),
@@ -151,11 +159,11 @@ impl Renderer3D {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&texture.view),
+                    resource: wgpu::BindingResource::TextureView(view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&texture.sampler),
+                    resource: wgpu::BindingResource::Sampler(sampler),
                 },
             ],
         })
@@ -164,7 +172,16 @@ impl Renderer3D {
     /// Bind a custom base-color texture (requires `config.textured == true`).
     pub fn set_texture(&mut self, device: &wgpu::Device, texture: &Texture3D) {
         if let Some(layout) = self.pipeline.texture_layout.as_ref() {
-            self.texture_bind_group = Some(Self::texture_bind_group(device, layout, texture));
+            self.custom_texture = Some((texture.view.clone(), texture.sampler.clone()));
+            self.texture_bind_group = Some(Self::texture_bind_group(
+                device,
+                layout,
+                &texture.view,
+                &texture.sampler,
+            ));
+        } else {
+            self.custom_texture = None;
+            self.texture_bind_group = None;
         }
     }
 
@@ -214,12 +231,21 @@ impl Renderer3D {
                 })?;
             (self.scene_bind_group, self.object_bind_group) =
                 Self::bind_groups(device, &pipeline, &self.scene_buffer, &self.object_buffer);
-            if let (Some(layout), Some(tex)) = (
-                pipeline.texture_layout.as_ref(),
-                self.default_texture.as_ref(),
-            ) {
-                self.texture_bind_group = Some(Self::texture_bind_group(device, layout, tex));
-            }
+            self.texture_bind_group = match pipeline.texture_layout.as_ref() {
+                Some(layout) => {
+                    if let Some((view, sampler)) = self.custom_texture.as_ref() {
+                        Some(Self::texture_bind_group(device, layout, view, sampler))
+                    } else {
+                        self.default_texture.as_ref().map(|tex| {
+                            Self::texture_bind_group(device, layout, &tex.view, &tex.sampler)
+                        })
+                    }
+                }
+                None => {
+                    self.custom_texture = None;
+                    None
+                }
+            };
             self.pipeline = pipeline;
             self.format = format;
             self.failed_format = None;

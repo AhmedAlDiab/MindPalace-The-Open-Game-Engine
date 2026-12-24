@@ -215,20 +215,26 @@ impl PolygonPipeline {
         let ibytes = bytemuck::cast_slice(batch.indices());
         let vlen = vbytes.len() as u64;
         let ilen = ibytes.len() as u64;
-        if vlen > self.vertex_cap {
-            let (b, cap) = alloc_buf(device, "mp-poly-vb", wgpu::BufferUsages::VERTEX, vlen);
+        if self.v_offset.saturating_add(vlen) > self.vertex_cap {
+            let (b, cap) = alloc_buf(
+                device,
+                "mp-poly-vb",
+                wgpu::BufferUsages::VERTEX,
+                self.vertex_cap.saturating_mul(2).max(vlen),
+            );
             self.vertex_buffer = b;
             self.vertex_cap = cap;
             self.v_offset = 0;
-        } else if self.v_offset + vlen > self.vertex_cap {
-            self.v_offset = 0;
         }
-        if ilen > self.index_cap {
-            let (b, cap) = alloc_buf(device, "mp-poly-ib", wgpu::BufferUsages::INDEX, ilen);
+        if self.i_offset.saturating_add(ilen) > self.index_cap {
+            let (b, cap) = alloc_buf(
+                device,
+                "mp-poly-ib",
+                wgpu::BufferUsages::INDEX,
+                self.index_cap.saturating_mul(2).max(ilen),
+            );
             self.index_buffer = b;
             self.index_cap = cap;
-            self.i_offset = 0;
-        } else if self.i_offset + ilen > self.index_cap {
             self.i_offset = 0;
         }
         let vo = self.v_offset;

@@ -172,7 +172,13 @@ fn clean_screen_summary_is_empty() {
     assert_eq!(summary.widget_count, 1);
     assert_eq!(summary.problem_count, 0);
     let json = serde_json::to_value(&summary).unwrap();
-    for key in ["truncated_labels", "dropped_widgets", "dropped_events"] {
+    for key in [
+        "truncated_labels",
+        "dropped_widgets",
+        "dropped_names",
+        "dropped_pins",
+        "dropped_events",
+    ] {
         assert!(json.get(key).is_none());
     }
     assert!(summary.problems.is_empty());

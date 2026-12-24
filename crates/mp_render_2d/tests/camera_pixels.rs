@@ -103,3 +103,65 @@ fn fit_design_keeps_pillarbox_margins_clear() {
     assert_eq!(pixel(8, 64), [0, 0, 0, 255]);
     assert_eq!(pixel(184, 64), [0, 0, 0, 255]);
 }
+
+#[test]
+fn distinct_cameras_in_one_encoder_keep_their_viewport_uniforms() {
+    let mut h = HeadlessRenderer::new(64, 64).unwrap();
+    let mut b1 = QuadBatch::new();
+    b1.push(QuadInstance::circle([0.0, 0.0], 6.0, [1.0, 0.0, 0.0, 1.0]));
+    let mut b2 = QuadBatch::new();
+    b2.push(QuadInstance::circle([0.0, 0.0], 6.0, [0.0, 1.0, 0.0, 1.0]));
+    let cam1 = CameraView {
+        x: 0.0,
+        y: 0.0,
+        zoom: 1.0,
+        rotation_rad: 0.0,
+    };
+    let cam2 = CameraView {
+        x: 16.0,
+        y: 0.0,
+        zoom: 1.0,
+        rotation_rad: 0.0,
+    };
+    h.render_with(Color::BLACK, |gpu, encoder, view, renderer, _| {
+        renderer.render_scissored_at(
+            &gpu.device,
+            &gpu.queue,
+            encoder,
+            view,
+            (64, 64),
+            cam1,
+            None,
+            &mut b1,
+            None,
+            0,
+        );
+        renderer.render_scissored_at(
+            &gpu.device,
+            &gpu.queue,
+            encoder,
+            view,
+            (64, 64),
+            cam2,
+            None,
+            &mut b2,
+            None,
+            1,
+        );
+    });
+    let pixels = h.read_rgba().unwrap();
+    let px = |x: usize, y: usize| {
+        let i = (y * 64 + x) * 4;
+        [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+    };
+    let red = px(32, 32);
+    let green = px(16, 32);
+    assert!(
+        red[0] > 200 && red[1] < 30 && red[2] < 30,
+        "first camera quad must be red at the centre: {red:?}"
+    );
+    assert!(
+        green[0] < 30 && green[1] > 200 && green[2] < 30,
+        "second camera quad must be green at x=16: {green:?}"
+    );
+}

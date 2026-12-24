@@ -902,9 +902,11 @@ impl PreviewApp {
         let Some(graphics) = graphics.as_mut() else {
             return;
         };
-        let renderer2d = &mut graphics.renderer2d;
         let (canvas, camera, viewport) = (*canvas, *camera, *viewport);
         match renderer.render_frame_with(|ctx| {
+            graphics.renderer2d.begin_frame();
+            graphics.materials.begin_frame();
+            let renderer2d = &mut graphics.renderer2d;
             renderer2d.render(
                 ctx.device,
                 ctx.queue,
@@ -1015,6 +1017,7 @@ impl PreviewApp {
                 ..
             } = state;
             if let (Some(gpu), Some(graphics)) = (renderer.gpu(), graphics.as_mut()) {
+                graphics.materials.begin_frame();
                 let renderer2d = &mut graphics.renderer2d;
                 let (canvas, camera, viewport, clear_color) = (*canvas, *camera, *viewport, *clear);
                 let result = mp_render::capture_offscreen_rgba(
@@ -1022,6 +1025,7 @@ impl PreviewApp {
                     width,
                     height,
                     |ctx, enc, view, _fmt| {
+                        renderer2d.begin_frame();
                         mp_render::clear_color_pass(enc, view, clear_color);
                         renderer2d.render_scissored_at(
                             &ctx.device,
@@ -1128,6 +1132,21 @@ impl PreviewApp {
     }
 }
 
+fn rebuild_graphics_state(
+    device: &mp_render::wgpu::Device,
+    format: mp_render::wgpu::TextureFormat,
+    renderer2d: &mut Renderer2D,
+    materials: &mut mp_render_2d::Material2dCache,
+) -> Result<(), String> {
+    let old = renderer2d.format();
+    materials.rebuild_for_format(device, format)?;
+    if let Err(error) = renderer2d.rebuild_for_format(device, format) {
+        let _ = materials.rebuild_for_format(device, old);
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn reconcile_format(state: &mut PreviewState) -> Result<(), String> {
     let format = state
         .renderer
@@ -1138,7 +1157,12 @@ fn reconcile_format(state: &mut PreviewState) -> Result<(), String> {
         .graphics
         .as_mut()
         .ok_or("preview graphics unavailable")?;
-    graphics.renderer2d.rebuild_for_format(&gpu.device, format)
+    rebuild_graphics_state(
+        &gpu.device,
+        format,
+        &mut graphics.renderer2d,
+        &mut graphics.materials,
+    )
 }
 
 fn recover_preview_device(
@@ -1386,8 +1410,8 @@ fn load_shader(path: &Path) -> Result<String, DesktopError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        PreviewResumePlan, TouchPhase, phone_frame_insets, preview_resume_plan, recorded_input,
-        resolve_canvas_point,
+        PreviewResumePlan, Renderer2D, TouchPhase, phone_frame_insets, preview_resume_plan,
+        rebuild_graphics_state, recorded_input, resolve_canvas_point,
     };
     use mp_platform::SafeAreaInsets;
 
@@ -1468,6 +1492,52 @@ mod tests {
         );
         let real = SafeAreaInsets::new(3, 24, 5, 66);
         assert_eq!(phone_frame_insets(real), real);
+    }
+
+    #[test]
+    fn format_reconcile_rebuilds_renderer_and_materials() {
+        let h = mp_render_2d::HeadlessRenderer::new(8, 8).unwrap();
+        let gpu = h.gpu();
+        let initial = h.renderer().format();
+        let mut renderer2d = Renderer2D::new(&gpu.device, &gpu.queue, initial).unwrap();
+        let mut materials = mp_render_2d::Material2dCache::new(initial);
+        materials
+            .load_or_reload(
+                &gpu.device,
+                "tint.wgsl",
+                "fn fs_material(in: MaterialInput, u: MaterialUniform) -> vec4<f32> { return in.color * u.p0; }",
+            )
+            .unwrap();
+
+        assert!(
+            rebuild_graphics_state(
+                &gpu.device,
+                mp_render::wgpu::TextureFormat::Depth24Plus,
+                &mut renderer2d,
+                &mut materials,
+            )
+            .is_err()
+        );
+        assert_eq!(renderer2d.format(), initial);
+        assert_eq!(materials.format(), initial);
+
+        assert!(
+            rebuild_graphics_state(
+                &gpu.device,
+                mp_render::wgpu::TextureFormat::Rgba8Unorm,
+                &mut renderer2d,
+                &mut materials,
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            renderer2d.format(),
+            mp_render::wgpu::TextureFormat::Rgba8Unorm
+        );
+        assert_eq!(
+            materials.format(),
+            mp_render::wgpu::TextureFormat::Rgba8Unorm
+        );
     }
 }
 

@@ -46,68 +46,27 @@ pub fn validate_scene_assets(scene: &Scene, scene_path: &Path) -> ValidationRepo
             return report;
         }
         let base_path = format!("$.root_entities[{index}].components");
+        check_entity_assets(&file, &base_path, entity, scope, &mut cache, &mut report);
+    }
 
-        if let Some(sprite) = &entity.components.sprite_renderer {
-            let path = format!("{base_path}.SpriteRenderer");
-            check_atlas(
-                &file,
-                &path,
-                scope,
-                &sprite.atlas,
-                Frames::Single(&sprite.frame, None),
-                &mut cache,
-                &mut report,
-            );
+    match mp_schema::expand_prefab_instances_with_paths(scene) {
+        Ok(rows) => {
+            for (row_path, entity) in rows {
+                if report.truncated() {
+                    break;
+                }
+                check_entity_assets(
+                    &file,
+                    &format!("{row_path}.components"),
+                    &entity,
+                    scope,
+                    &mut cache,
+                    &mut report,
+                );
+            }
         }
-
-        if let Some(nine) = &entity.components.nine_slice {
-            let path = format!("{base_path}.NineSlice");
-            check_atlas(
-                &file,
-                &path,
-                scope,
-                &nine.atlas,
-                Frames::Single(&nine.frame, Some(nine.border)),
-                &mut cache,
-                &mut report,
-            );
-        }
-
-        if let Some(text) = &entity.components.text_msdf {
-            let path = format!("{base_path}.TextMsdf");
-            check_font(&file, &path, scope, &text.font, &text.text, &mut report);
-        }
-
-        if let Some(tm) = &entity.components.tilemap
-            && let Some(atlas) = tm.atlas.as_deref()
-            && !atlas.trim().is_empty()
-        {
-            let frames: Vec<(&str, &str)> = tm
-                .legend
-                .iter()
-                .filter_map(|(k, d)| d.frame.as_deref().map(|f| (k.as_str(), f)))
-                .collect();
-            check_atlas(
-                &file,
-                &format!("{base_path}.Tilemap"),
-                scope,
-                atlas,
-                Frames::Tilemap(&frames),
-                &mut cache,
-                &mut report,
-            );
-        }
-
-        if let Some(mat) = &entity.components.material_2d
-            && !mat.shader.trim().is_empty()
-        {
-            check_material_shader(
-                &file,
-                &format!("{base_path}.Material2d.shader"),
-                scope,
-                &mat.shader,
-                &mut report,
-            );
+        Err(error) => {
+            report.error(&file, "$.instances", "INVALID_PREFAB_INSTANCE", error);
         }
     }
 
@@ -157,6 +116,78 @@ pub fn validate_scene_assets(scene: &Scene, scene_path: &Path) -> ValidationRepo
         }
     }
     report
+}
+
+fn check_entity_assets(
+    file: &str,
+    base_path: &str,
+    entity: &mp_schema::EntityDef,
+    scope: Scope<'_>,
+    cache: &mut AtlasCache,
+    report: &mut ValidationReport,
+) {
+    if let Some(sprite) = &entity.components.sprite_renderer {
+        let path = format!("{base_path}.SpriteRenderer");
+        check_atlas(
+            file,
+            &path,
+            scope,
+            &sprite.atlas,
+            Frames::Single(&sprite.frame, None),
+            cache,
+            report,
+        );
+    }
+
+    if let Some(nine) = &entity.components.nine_slice {
+        let path = format!("{base_path}.NineSlice");
+        check_atlas(
+            file,
+            &path,
+            scope,
+            &nine.atlas,
+            Frames::Single(&nine.frame, Some(nine.border)),
+            cache,
+            report,
+        );
+    }
+
+    if let Some(text) = &entity.components.text_msdf {
+        let path = format!("{base_path}.TextMsdf");
+        check_font(file, &path, scope, &text.font, &text.text, report);
+    }
+
+    if let Some(tm) = &entity.components.tilemap
+        && let Some(atlas) = tm.atlas.as_deref()
+        && !atlas.trim().is_empty()
+    {
+        let frames: Vec<(&str, &str)> = tm
+            .legend
+            .iter()
+            .filter_map(|(k, d)| d.frame.as_deref().map(|f| (k.as_str(), f)))
+            .collect();
+        check_atlas(
+            file,
+            &format!("{base_path}.Tilemap"),
+            scope,
+            atlas,
+            Frames::Tilemap(&frames),
+            cache,
+            report,
+        );
+    }
+
+    if let Some(mat) = &entity.components.material_2d
+        && !mat.shader.trim().is_empty()
+    {
+        check_material_shader(
+            file,
+            &format!("{base_path}.Material2d.shader"),
+            scope,
+            &mat.shader,
+            report,
+        );
+    }
 }
 
 fn collect_ui_images<'a>(
