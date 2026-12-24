@@ -40,10 +40,10 @@ impl ViewportUniform {
     }
 }
 
-/// A compiled quad pipeline set (`Alpha`, `Additive`, `Multiply`) plus shared viewport uniform.
+/// A compiled quad pipeline set (`Alpha`, `Additive`, `Multiply`) with
+/// caller-owned dynamic offset viewport uniform slots.
 pub struct QuadPipeline {
     pipelines: [wgpu::RenderPipeline; 3],
-    pub viewport_buffer: wgpu::Buffer,
     pub bind_group_layout: wgpu::BindGroupLayout,
     pub sampler: wgpu::Sampler,
 }
@@ -81,7 +81,7 @@ impl QuadPipeline {
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
+                        has_dynamic_offset: true,
                         min_binding_size: wgpu::BufferSize::new(
                             core::mem::size_of::<ViewportUniform>() as u64,
                         ),
@@ -160,13 +160,6 @@ impl QuadPipeline {
             return Err(format!("{error:?}"));
         }
 
-        let viewport_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("mp-quad-viewport"),
-            size: core::mem::size_of::<ViewportUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("mp-quad-sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -180,7 +173,6 @@ impl QuadPipeline {
 
         Ok(Self {
             pipelines,
-            viewport_buffer,
             bind_group_layout,
             sampler,
         })
@@ -189,6 +181,7 @@ impl QuadPipeline {
     pub fn create_bind_group(
         &self,
         device: &wgpu::Device,
+        viewport_buffer: &wgpu::Buffer,
         view: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -197,7 +190,11 @@ impl QuadPipeline {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: self.viewport_buffer.as_entire_binding(),
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: viewport_buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(core::mem::size_of::<ViewportUniform>() as u64),
+                    }),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,

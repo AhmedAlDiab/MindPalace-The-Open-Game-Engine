@@ -35,6 +35,8 @@ pub struct RevealMaskPass {
     composite_pipeline: wgpu::RenderPipeline,
     composite_bgl: wgpu::BindGroupLayout,
     composite_bg: wgpu::BindGroup,
+    composite_module: wgpu::ShaderModule,
+    target_format: wgpu::TextureFormat,
     fog_buffer: wgpu::Buffer,
     sampler: wgpu::Sampler,
 }
@@ -52,10 +54,13 @@ impl RevealMaskPass {
         let poly_pipeline = PolygonPipeline::new(device, MASK_FORMAT)?;
 
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let composite_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mp-reveal-composite-shader"),
             source: wgpu::ShaderSource::Wgsl(REVEAL_COMPOSITE_SHADER.into()),
         });
+        if let Some(err) = pollster::block_on(scope.pop()) {
+            return Err(format!("{err:?}"));
+        }
         let bgl_entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -87,40 +92,8 @@ impl RevealMaskPass {
                 ),
             ],
         });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("mp-reveal-layout"),
-            bind_group_layouts: &[Some(&composite_bgl)],
-            immediate_size: 0,
-        });
-        let targets = [Some(wgpu::ColorTargetState {
-            format: target_format,
-            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-            write_mask: wgpu::ColorWrites::ALL,
-        })];
-        let composite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("mp-reveal-composite"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        if let Some(err) = pollster::block_on(scope.pop()) {
-            return Err(format!("{err:?}"));
-        }
+        let composite_pipeline =
+            build_composite_pipeline(device, &composite_bgl, &composite_module, target_format)?;
         let fog_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mp-reveal-fog-uniform"),
             size: 16,
@@ -142,9 +115,36 @@ impl RevealMaskPass {
             composite_pipeline,
             composite_bgl,
             composite_bg,
+            composite_module,
+            target_format,
             fog_buffer,
             sampler,
         })
+    }
+
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.target_format
+    }
+
+    /// Rebuild only the format-dependent composite pipeline; on validation
+    /// failure the previous pipeline and format remain active.
+    pub fn rebuild_for_format(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> Result<(), String> {
+        if self.target_format == format {
+            return Ok(());
+        }
+        let pipeline =
+            build_composite_pipeline(device, &self.composite_bgl, &self.composite_module, format)?;
+        self.composite_pipeline = pipeline;
+        self.target_format = format;
+        Ok(())
+    }
+
+    pub fn begin_frame(&mut self) {
+        self.poly_pipeline.begin_frame();
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
@@ -247,6 +247,50 @@ impl RevealMaskPass {
     pub fn mask_texture(&self) -> &wgpu::Texture {
         &self.mask_tex
     }
+}
+
+fn build_composite_pipeline(
+    device: &wgpu::Device,
+    bgl: &wgpu::BindGroupLayout,
+    module: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> Result<wgpu::RenderPipeline, String> {
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("mp-reveal-layout"),
+        bind_group_layouts: &[Some(bgl)],
+        immediate_size: 0,
+    });
+    let targets = [Some(wgpu::ColorTargetState {
+        format,
+        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+        write_mask: wgpu::ColorWrites::ALL,
+    })];
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("mp-reveal-composite"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    if let Some(err) = pollster::block_on(scope.pop()) {
+        return Err(format!("{err:?}"));
+    }
+    Ok(pipeline)
 }
 
 fn create_mask_tex(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {

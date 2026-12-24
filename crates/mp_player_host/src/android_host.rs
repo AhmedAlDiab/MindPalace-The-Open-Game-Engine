@@ -24,7 +24,7 @@ pub struct PlayerHost {
     quit_on_back: bool,
     pub(crate) app: GameApp,
     pub(crate) shim: EngineShim<AndroidPlatform>,
-    renderer_failed: bool,
+    pub(crate) renderer_failures: crate::FailureLog,
     pub(crate) renderer: Option<Renderer2D>,
     pub(crate) plugin: Arc<dyn GamePlugin>,
     pub(crate) render_stage: Option<Box<dyn RenderStage>>,
@@ -41,6 +41,10 @@ pub struct PlayerHost {
     /// The launch gate writes one key on the first resume.
     pub(crate) storage_probed: bool,
     pub(crate) insets: crate::insets::HostInsets,
+    pub(crate) screenshot_write_tx: std::sync::mpsc::Sender<crate::screenshot::ScreenshotWriteDone>,
+    pub(crate) screenshot_write_rx:
+        std::sync::mpsc::Receiver<crate::screenshot::ScreenshotWriteDone>,
+    pub(crate) screenshot_writes_in_flight: usize,
 }
 
 /// Build the app from the packaged scene, falling back to a built-in scene
@@ -100,6 +104,7 @@ impl PlayerHost {
         }) {
             log::error!("audio initialization failed: {error}");
         }
+        let (screenshot_write_tx, screenshot_write_rx) = std::sync::mpsc::channel();
         Self {
             // Java reports focus only after Android grants it. Until then,
             // lifecycle resume must keep AAudio paused.
@@ -107,7 +112,7 @@ impl PlayerHost {
             quit_on_back: settings.quit_on_back,
             app,
             shim: EngineShim::new(AndroidPlatform::new(android.clone())),
-            renderer_failed: false,
+            renderer_failures: crate::FailureLog::default(),
             renderer: None,
             plugin,
             render_stage: None,
@@ -122,6 +127,9 @@ impl PlayerHost {
             ui_overlay: QuadBatch::with_capacity(1024),
             storage_probed: false,
             insets: crate::insets::HostInsets::default(),
+            screenshot_write_tx,
+            screenshot_write_rx,
+            screenshot_writes_in_flight: 0,
         }
     }
 
@@ -134,74 +142,66 @@ impl PlayerHost {
             return false;
         };
         if let Some(current) = self.renderer.as_mut() {
-            let ok = current
-                .rebuild_for_format(&gpu.device, format)
-                .inspect_err(|e| log::error!("format rebuild failed: {e}"))
-                .is_ok();
-            if ok && self.render_stage_format != Some(format) {
+            if let Err(error) = current.rebuild_for_format(&gpu.device, format) {
+                if self.renderer_failures.should_log() {
+                    log::error!("format rebuild failed: {error}");
+                }
+                return false;
+            }
+            self.renderer_failures.reset();
+            if self.render_stage_format != Some(format) {
                 self.render_stage = None;
                 self.render_stage = self.plugin.render_stage(gpu, format);
                 self.render_stage_format = Some(format);
             }
-            return ok;
+            return true;
         }
-        if self.renderer_failed {
-            return false;
-        }
-        self.renderer_failed = true;
-        let Some(source) = self.app.asset_source().cloned() else {
-            return false;
-        };
-        let mut textures = BTreeMap::new();
-        for asset in self.app.atlas_assets() {
-            let atlas = match Atlas::load_from_source(
-                &gpu.device,
-                &gpu.queue,
-                source.as_ref(),
-                &asset.meta_path,
-            ) {
-                Ok(atlas) => atlas,
-                Err(error) => {
-                    log::error!("atlas upload failed: {error}");
-                    return false;
-                }
-            };
-            let slot = asset.texture_slot_id;
-            textures.insert(slot, atlas.texture);
-        }
-        for asset in self.app.font_assets() {
-            let font = match Font::load_from_source(
-                &gpu.device,
-                &gpu.queue,
-                source.as_ref(),
-                &asset.meta_path,
-            ) {
-                Ok(font) => font,
-                Err(error) => {
-                    log::error!("font upload failed: {error}");
-                    return false;
-                }
-            };
-            let slot = asset.texture_slot_id;
-            textures.insert(slot, font.texture);
-        }
-        let mut next = match Renderer2D::new(&gpu.device, &gpu.queue, format) {
-            Ok(renderer) => renderer,
-            Err(error) => {
-                log::error!("2D pipeline creation failed: {error}");
-                return false;
+        match build_renderer(&self.app, &gpu.device, &gpu.queue, format) {
+            Ok((next, textures)) => {
+                self.renderer_failures.reset();
+                self.renderer = Some(next);
+                self.render_stage = self.plugin.render_stage(gpu, format);
+                self.render_stage_format = Some(format);
+                self.textures = textures;
+                true
             }
-        };
-        for (&slot, texture) in &textures {
-            next.register_texture_at(&gpu.device, slot, &texture.view);
+            Err(error) => {
+                if self.renderer_failures.should_log() {
+                    log::error!("{error}");
+                }
+                false
+            }
         }
-        self.renderer_failed = false;
-        self.renderer = Some(next);
-        self.render_stage = self.plugin.render_stage(gpu, format);
-        self.render_stage_format = Some(format);
-        self.textures = textures;
-        true
     }
+}
+
+fn build_renderer(
+    app: &GameApp,
+    device: &mp_render::wgpu::Device,
+    queue: &mp_render::wgpu::Queue,
+    format: mp_render::wgpu::TextureFormat,
+) -> Result<(Renderer2D, BTreeMap<u32, Texture2D>), String> {
+    let source = app
+        .asset_source()
+        .cloned()
+        .ok_or_else(|| "asset source unavailable".to_owned())?;
+    let mut textures = BTreeMap::new();
+    for asset in app.atlas_assets() {
+        let atlas = Atlas::load_from_source(device, queue, source.as_ref(), &asset.meta_path)
+            .map_err(|error| format!("atlas upload failed: {error}"))?;
+        textures.insert(asset.texture_slot_id, atlas.texture);
+    }
+    for asset in app.font_assets() {
+        let font = Font::load_from_source(device, queue, source.as_ref(), &asset.meta_path)
+            .map_err(|error| format!("font upload failed: {error}"))?;
+        textures.insert(asset.texture_slot_id, font.texture);
+    }
+    let mut next = Renderer2D::new(device, queue, format)
+        .map_err(|error| format!("2D pipeline creation failed: {error}"))?;
+    for (&slot, texture) in &textures {
+        next.register_texture_at(device, slot, &texture.view);
+    }
+    Ok((next, textures))
 }
 
 impl Game for PlayerHost {
@@ -213,6 +213,7 @@ impl Game for PlayerHost {
     }
     fn on_lifecycle(&mut self, event: LifecycleEvent) {
         if matches!(event, LifecycleEvent::Resume) {
+            self.renderer_failures.reset();
             self.app.push_host_resumed();
         }
         self.app.set_surface_size(self.insets.surface_size());
@@ -243,7 +244,7 @@ impl Game for PlayerHost {
             crate::services::drain_ads(&mut self.app, self.shim.ads());
         }
         if revision != self.app.scene_revision() || assets != self.app.asset_revision() {
-            self.renderer_failed = false;
+            self.renderer_failures.reset();
             self.renderer = None;
             self.render_stage = None;
             self.render_stage_format = None;
@@ -267,7 +268,7 @@ impl Game for PlayerHost {
     }
 
     fn on_device_lost(&mut self) {
-        self.renderer_failed = false;
+        self.renderer_failures.reset();
         self.renderer = None;
         self.render_stage = None;
         self.render_stage_format = None;

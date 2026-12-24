@@ -26,9 +26,6 @@ fn prefab_scene() -> Scene {
                 "empty":{"components":{}},
                 "camera":{"components":{"Camera2D":{}}},
                 "child":{"components":{"Parent":{"entity":7}}},
-                "flat":{"components":{"Transform":{"scale_y":0}}},
-                "broken":{"components":{"ShapeSdf":{"shape":"circle","size":[5,8]}}},
-                "bad_hit":{"components":{"Collider2d":{"shape":{"Circle":{"radius":0}}}}},
                 "sprite":{"components":{"SpriteRenderer":{"atlas":"a.json","frame":"idle"}}},
                 "bad_frame":{"components":{"SpriteRenderer":{"atlas":"a.json","frame":"missing"}}},
                 "bad_rect":{"components":{"SpriteRenderer":{"atlas":"a.json","frame":"outside"}}},
@@ -41,7 +38,7 @@ fn prefab_scene() -> Scene {
             }
         }"#,
     )
-    .expect("unused templates are validated when instantiated")
+    .expect("valid prefab scene")
 }
 
 #[test]
@@ -78,6 +75,25 @@ fn spawned_copies_are_independent_and_survive_scene_reload() {
 #[test]
 fn invalid_templates_and_coordinates_leave_world_and_cursor_untouched() {
     let mut scene = prefab_scene();
+    // Test runtime rejection independently by adding invalid prefabs after scene validation.
+    for (name, components) in [
+        ("flat", json!({"Transform": {"scale_y": 0}})),
+        (
+            "broken",
+            json!({"ShapeSdf": {"shape": "circle", "size": [5, 8]}}),
+        ),
+        (
+            "bad_hit",
+            json!({"Collider2d": {"shape": {"Circle": {"radius": 0}}}}),
+        ),
+    ] {
+        scene.prefabs.insert(
+            name.into(),
+            mp_schema::PrefabDef {
+                components: serde_json::from_value(components).unwrap(),
+            },
+        );
+    }
     let mut bad_layer = scene.prefabs["ball"].clone();
     bad_layer.components.shape_sdf.as_mut().unwrap().z_layer = f32::NAN;
     scene.prefabs.insert("bad_layer".into(), bad_layer);

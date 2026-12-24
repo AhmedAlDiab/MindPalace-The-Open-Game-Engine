@@ -75,6 +75,18 @@ fn strict_pointers_reject_bad_escapes_indices_and_ops() {
 }
 
 #[test]
+fn failed_multi_operation_patch_rolls_back_atomically() {
+    let mut value = doc();
+    let patch = json!([
+        { "op": "replace", "path": "/name", "value": "mutated" },
+        { "op": "add", "path": "/root_entities/-", "value": { "id": 3, "name": "temp", "components": {} } },
+        { "op": "test", "path": "/name", "value": "wrong" }
+    ]);
+    assert!(apply_patch(&mut value, &patch).is_err());
+    assert_eq!(value, doc());
+}
+
+#[test]
 fn set_value_upserts_objects_and_appends_arrays() {
     let mut value = doc();
     set_value(

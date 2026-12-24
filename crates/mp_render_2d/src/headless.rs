@@ -148,6 +148,7 @@ impl HeadlessRenderer {
             &mut QuadBatch,
         ),
     {
+        self.renderer.begin_frame();
         let mut encoder = self
             .gpu
             .device

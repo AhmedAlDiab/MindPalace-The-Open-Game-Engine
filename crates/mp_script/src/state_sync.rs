@@ -2,8 +2,8 @@
 //!
 //! Invoked only inside `GameApp::snapshot()`, never on the 60 Hz tick path.
 //! Sorts object keys deterministically, tags non-finite floats distinctly
-//! (`nan` / `inf` / `-inf`), rejects cyclic tables, and rejects non-data
-//! Lua values (functions, threads, userdata).
+//! (`nan` / `inf` / `-inf`), rejects cyclic tables, bounds recursive nesting,
+//! and rejects non-data Lua values (functions, threads, userdata).
 
 use std::collections::BTreeMap;
 
@@ -12,13 +12,20 @@ use serde_json::{Map, Number, Value as JsonValue};
 
 use crate::ScriptError;
 
+/// Maximum table nesting depth accepted while serializing script state.
+pub const MAX_STATE_DEPTH: usize = 64;
+
 /// Convert a Lua [`Value`] into canonical deterministic JSON.
 pub fn lua_value_to_canonical_json(value: &Value) -> Result<JsonValue, ScriptError> {
     let mut active_tables = Vec::new();
-    convert(value, &mut active_tables)
+    convert(value, &mut active_tables, 0)
 }
 
-fn convert(value: &Value, active_tables: &mut Vec<usize>) -> Result<JsonValue, ScriptError> {
+fn convert(
+    value: &Value,
+    active_tables: &mut Vec<usize>,
+    depth: usize,
+) -> Result<JsonValue, ScriptError> {
     match value {
         Value::Nil => Ok(JsonValue::Null),
         Value::Boolean(b) => Ok(JsonValue::Bool(*b)),
@@ -38,7 +45,7 @@ fn convert(value: &Value, active_tables: &mut Vec<usize>) -> Result<JsonValue, S
                 .map_err(|err| ScriptError::Serialization(format!("non-utf8 string: {err}")))?;
             Ok(JsonValue::String(text.to_owned()))
         }
-        Value::Table(table) => convert_table(table, active_tables),
+        Value::Table(table) => convert_table(table, active_tables, depth),
         Value::Function(_) => Err(ScriptError::Serialization(
             "cannot serialize Lua function in state".to_owned(),
         )),
@@ -74,15 +81,24 @@ fn non_finite_tag(kind: &str) -> JsonValue {
     JsonValue::Object(map)
 }
 
-fn convert_table(table: &Table, active_tables: &mut Vec<usize>) -> Result<JsonValue, ScriptError> {
+fn convert_table(
+    table: &Table,
+    active_tables: &mut Vec<usize>,
+    depth: usize,
+) -> Result<JsonValue, ScriptError> {
     let ptr = table.to_pointer() as usize;
     if active_tables.contains(&ptr) {
         return Err(ScriptError::Serialization(
             "cyclic table detected in state".to_owned(),
         ));
     }
+    if depth >= MAX_STATE_DEPTH {
+        return Err(ScriptError::Serialization(format!(
+            "state nesting exceeds maximum depth of {MAX_STATE_DEPTH}"
+        )));
+    }
     active_tables.push(ptr);
-    let result = convert_table_inner(table, active_tables);
+    let result = convert_table_inner(table, active_tables, depth + 1);
     active_tables.pop();
     result
 }
@@ -90,6 +106,7 @@ fn convert_table(table: &Table, active_tables: &mut Vec<usize>) -> Result<JsonVa
 fn convert_table_inner(
     table: &Table,
     active_tables: &mut Vec<usize>,
+    depth: usize,
 ) -> Result<JsonValue, ScriptError> {
     let mut entries = BTreeMap::<String, JsonValue>::new();
     let mut int_keys = Vec::<(i64, JsonValue)>::new();
@@ -99,7 +116,7 @@ fn convert_table_inner(
     for pair in table.pairs::<Value, Value>() {
         let (k, v) =
             pair.map_err(|err| ScriptError::Serialization(format!("table iteration: {err}")))?;
-        let json_v = convert(&v, active_tables)?;
+        let json_v = convert(&v, active_tables, depth)?;
         count += 1;
         match k {
             Value::Integer(i) if i >= 1 && all_positive_ints => {
@@ -191,5 +208,40 @@ fn format_number_key(n: f64) -> String {
         "0".to_owned()
     } else {
         n.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ScriptConfig, ScriptVm};
+
+    fn nested_json(tables: usize, close_cycle: bool) -> Result<JsonValue, ScriptError> {
+        let vm = ScriptVm::new(ScriptConfig::default()).expect("vm");
+        let source = format!(
+            "local root = {{}} local cur = root for i = 2, {tables} do cur.child = {{}} cur = cur.child end {} return root",
+            if close_cycle { "cur.child = root" } else { "" }
+        );
+        let value = vm.eval_chunk("state.luau", &source).expect("eval");
+        lua_value_to_canonical_json(&value)
+    }
+
+    #[test]
+    fn deep_acyclic_state_is_bounded_by_deterministic_depth_limit() {
+        assert!(nested_json(MAX_STATE_DEPTH, false).is_ok());
+        assert!(matches!(
+            nested_json(MAX_STATE_DEPTH + 1, false),
+            Err(ScriptError::Serialization(message))
+                if message == format!("state nesting exceeds maximum depth of {MAX_STATE_DEPTH}")
+        ));
+    }
+
+    #[test]
+    fn cycle_detection_wins_over_depth_limit() {
+        assert!(matches!(
+            nested_json(MAX_STATE_DEPTH, true),
+            Err(ScriptError::Serialization(message))
+                if message == "cyclic table detected in state"
+        ));
     }
 }

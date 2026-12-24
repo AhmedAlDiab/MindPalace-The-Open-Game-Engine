@@ -137,3 +137,76 @@ fn concave_polygon_trail_arrow_arc_and_plotters_render_expected_pixels() {
         "expected plotted primitives to light >500 pixels, got {lit}"
     );
 }
+
+#[test]
+fn polygon_pipeline_overflow_mid_frame_preserves_prior_pass() {
+    let mut headless = HeadlessRenderer::new(160, 120).expect("headless");
+    let mut poly =
+        PolygonPipeline::new(&headless.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb)
+            .expect("pipe");
+    let cam = CameraView {
+        x: 80.0,
+        y: 60.0,
+        zoom: 1.0,
+        rotation_rad: 0.0,
+    };
+    let mut first = PolygonBatch::with_capacity(512, 512);
+    first.push_convex_fan(
+        &[[10.0, 10.0], [50.0, 10.0], [50.0, 50.0], [10.0, 50.0]],
+        [1.0, 0.0, 0.0, 1.0],
+    );
+    for _ in 0..59 {
+        first.push_convex_fan(
+            &[[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1]],
+            [1.0, 0.0, 0.0, 1.0],
+        );
+    }
+    let mut second = PolygonBatch::with_capacity(512, 512);
+    second.push_convex_fan(
+        &[[90.0, 10.0], [130.0, 10.0], [130.0, 50.0], [90.0, 50.0]],
+        [0.0, 0.0, 1.0, 1.0],
+    );
+    for _ in 0..29 {
+        second.push_convex_fan(
+            &[[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1]],
+            [0.0, 0.0, 1.0, 1.0],
+        );
+    }
+    headless.render_with(
+        Color::new(0.0, 0.0, 0.0, 1.0),
+        |gpu, encoder, view, _, _| {
+            poly.begin_frame();
+            poly.render(
+                &gpu.device,
+                &gpu.queue,
+                encoder,
+                view,
+                (160, 120),
+                cam,
+                None,
+                &first,
+            );
+            poly.render(
+                &gpu.device,
+                &gpu.queue,
+                encoder,
+                view,
+                (160, 120),
+                cam,
+                None,
+                &second,
+            );
+        },
+    );
+    let pixels = headless.read_rgba().expect("read");
+    let red = px(&pixels, 20, 20);
+    let blue = px(&pixels, 100, 20);
+    assert!(
+        red[0] > 200 && red[1] < 30 && red[2] < 30,
+        "first pass must stay red after overflow: {red:?}"
+    );
+    assert!(
+        blue[0] < 30 && blue[1] < 30 && blue[2] > 200,
+        "second pass must be blue after overflow: {blue:?}"
+    );
+}

@@ -4,13 +4,71 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use mp_platform::UiCommand;
 use mp_render::RenderManager;
+use mp_render_2d::fit_viewport;
 use mp_runtime::{ScreenshotCapture, ScreenshotReply};
 
 use crate::android_host::PlayerHost;
+use crate::ui_present::draw_ui_passes;
 
 static NEXT_CAPTURE: AtomicU64 = AtomicU64::new(0);
+const MAX_PENDING_SCREENSHOT_WRITES: usize = 4;
+
+pub(crate) enum ScreenshotWriteDone {
+    Saved {
+        file: String,
+        width: u32,
+        height: u32,
+        label: String,
+        action: String,
+        rgba: Vec<u8>,
+    },
+    Failed {
+        label: String,
+        error: String,
+    },
+}
+
+/// Apply completed background `.rgba` writes before accepting a new request.
+fn drain_screenshot_writes(host: &mut PlayerHost) {
+    while let Ok(done) = host.screenshot_write_rx.try_recv() {
+        host.screenshot_writes_in_flight = host.screenshot_writes_in_flight.saturating_sub(1);
+        match done {
+            ScreenshotWriteDone::Saved {
+                file,
+                width,
+                height,
+                label,
+                action,
+                rgba,
+            } => {
+                host.shim.dispatch(UiCommand::HandleScreenshot {
+                    file,
+                    width,
+                    height,
+                    label: label.clone(),
+                    action,
+                });
+                host.app.push_screenshot_capture(ScreenshotCapture {
+                    width,
+                    height,
+                    rgba,
+                    label,
+                });
+            }
+            ScreenshotWriteDone::Failed { label, error } => {
+                host.app.apply_screenshot_reply(ScreenshotReply {
+                    ok: false,
+                    label,
+                    path: None,
+                    error: Some(error),
+                });
+            }
+        }
+    }
+}
 
 pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManager) {
+    drain_screenshot_writes(host);
     let Some(req) = host.app.take_screenshot_request() else {
         return;
     };
@@ -29,10 +87,16 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
     let canvas = (width, height);
     let clear = host.app.clear_color();
     let camera = host.app.camera_view();
+    let insets = host.app.safe_area();
+    let viewport = Some(fit_viewport(
+        width,
+        height,
+        canvas.0 as f32 / canvas.1.max(1) as f32,
+    ));
     host.app.quads_into(&mut host.quads);
     host.batch.clear();
     host.batch.extend(host.quads.iter().copied());
-    let Some(renderer2d) = host.renderer.as_mut() else {
+    if host.renderer.is_none() {
         host.app.apply_screenshot_reply(ScreenshotReply {
             ok: false,
             label: req.label,
@@ -40,49 +104,97 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
             error: Some("renderer unavailable".to_owned()),
         });
         return;
-    };
+    }
     let stage_clears = if let Some(stage) = host.render_stage.as_mut() {
         stage.prepare(&host.app, width, height);
         stage.clears_color()
     } else {
         false
     };
-    let result = mp_render::capture_offscreen_rgba(gpu, width, height, |ctx, enc, view, fmt| {
-        if !stage_clears {
-            mp_render::clear_color_pass(enc, view, clear);
-        }
-        if let Some(stage) = host.render_stage.as_mut() {
-            let mut frame = mp_render::FrameContext {
-                gpu: ctx,
-                clear_this_pass: stage_clears,
-                clear_color: clear,
-                device: &ctx.device,
-                queue: &ctx.queue,
-                encoder: enc,
+    let hide_ui = req.hide_ui;
+    let result = {
+        let PlayerHost {
+            app,
+            ui,
+            ui_base,
+            ui_scroll,
+            ui_overlay,
+            batch,
+            renderer: renderer2d,
+            render_stage,
+            ..
+        } = host;
+        let renderer2d = renderer2d.as_mut().expect("renderer checked");
+        mp_render::capture_offscreen_rgba(gpu, width, height, |ctx, enc, view, fmt| {
+            renderer2d.begin_frame();
+            if !stage_clears {
+                mp_render::clear_color_pass(enc, view, clear);
+            }
+            if let Some(stage) = render_stage.as_mut() {
+                let mut frame = mp_render::FrameContext {
+                    gpu: ctx,
+                    clear_this_pass: stage_clears,
+                    clear_color: clear,
+                    device: &ctx.device,
+                    queue: &ctx.queue,
+                    encoder: enc,
+                    view,
+                    format: fmt,
+                    width,
+                    height,
+                };
+                stage.draw(&mut frame);
+            }
+            renderer2d.render(
+                &ctx.device,
+                &ctx.queue,
+                enc,
                 view,
-                format: fmt,
-                width,
-                height,
-            };
-            stage.draw(&mut frame);
-        }
-        renderer2d.render_scissored_at(
-            &ctx.device,
-            &ctx.queue,
-            enc,
-            view,
-            canvas,
-            camera,
-            None,
-            &mut host.batch,
-            None,
-            0,
-        );
-    });
+                canvas,
+                camera,
+                viewport,
+                batch,
+            );
+            if hide_ui {
+                ui_base.clear();
+                ui_scroll.clear();
+                ui_overlay.clear();
+            } else {
+                let first_instance = batch.len() as u32;
+                draw_ui_passes(
+                    app,
+                    ui.as_ref(),
+                    canvas,
+                    (width, height),
+                    camera,
+                    viewport,
+                    insets,
+                    &ctx.device,
+                    &ctx.queue,
+                    enc,
+                    view,
+                    renderer2d,
+                    first_instance,
+                    ui_base,
+                    ui_scroll,
+                    ui_overlay,
+                );
+            }
+        })
+    };
     match result {
         Ok(rgba) => {
             let needs_host = req.action.wants_save() || req.action.wants_share();
             if needs_host {
+                if host.screenshot_writes_in_flight >= MAX_PENDING_SCREENSHOT_WRITES {
+                    host.app.apply_screenshot_reply(ScreenshotReply {
+                        ok: false,
+                        label: req.label,
+                        path: None,
+                        error: Some("screenshot save queue full".to_owned()),
+                    });
+                    return;
+                }
                 let Some(dir) = host.shim.storage().internal_data_dir() else {
                     host.app.apply_screenshot_reply(ScreenshotReply {
                         ok: false,
@@ -94,22 +206,42 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
                 };
                 let seq = NEXT_CAPTURE.fetch_add(1, Ordering::Relaxed);
                 let file = dir.join(format!("mp_capture_{seq}.rgba"));
-                if let Err(err) = std::fs::write(&file, &rgba) {
+                let file_display = file.display().to_string();
+                let action = req.action.as_str().to_owned();
+                let label_for_thread = req.label.clone();
+                let tx = host.screenshot_write_tx.clone();
+                host.screenshot_writes_in_flight += 1;
+                let spawned = std::thread::Builder::new()
+                    .name("mp-screenshot-write".into())
+                    .spawn(move || {
+                        if let Err(error) = std::fs::write(&file, &rgba) {
+                            let _ = std::fs::remove_file(&file);
+                            let _ = tx.send(ScreenshotWriteDone::Failed {
+                                label: label_for_thread,
+                                error: error.to_string(),
+                            });
+                        } else {
+                            let _ = tx.send(ScreenshotWriteDone::Saved {
+                                file: file_display,
+                                width,
+                                height,
+                                label: label_for_thread,
+                                action,
+                                rgba,
+                            });
+                        }
+                    });
+                if let Err(error) = spawned {
+                    host.screenshot_writes_in_flight =
+                        host.screenshot_writes_in_flight.saturating_sub(1);
                     host.app.apply_screenshot_reply(ScreenshotReply {
                         ok: false,
                         label: req.label,
                         path: None,
-                        error: Some(err.to_string()),
+                        error: Some(error.to_string()),
                     });
-                    return;
                 }
-                host.shim.dispatch(UiCommand::HandleScreenshot {
-                    file: file.display().to_string(),
-                    width,
-                    height,
-                    label: req.label.clone(),
-                    action: req.action.as_str().to_owned(),
-                });
+                return;
             }
             host.app.push_screenshot_capture(ScreenshotCapture {
                 width,

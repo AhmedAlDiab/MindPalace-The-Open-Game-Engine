@@ -8,7 +8,7 @@ use mp_runtime::{GameApp, GamePlugin, GestureKind, RuntimeHook, WidgetEvent};
 use serde_json::{Value as JsonValue, json};
 
 use crate::bridge::with_app_scope;
-use crate::state_sync::lua_value_to_canonical_json;
+use crate::state_sync::{MAX_STATE_DEPTH, lua_value_to_canonical_json};
 use crate::{ScriptConfig, ScriptError, ScriptVm};
 
 /// Runs a sandboxed Luau module as a deterministic [`GamePlugin`].
@@ -60,14 +60,79 @@ impl ScriptPlugin {
 
 impl GamePlugin for ScriptPlugin {
     fn register(&self, app: &mut GameApp) {
-        let hook: Box<dyn RuntimeHook> =
-            match ScriptRuntimeHook::new(&self.name, &self.source, self.config.clone()) {
-                Ok(hook) => Box::new(hook),
-                Err(err) => Box::new(FailedRuntimeHook {
-                    last_error: err.to_string(),
-                }),
-            };
-        app.set_runtime_hook(hook);
+        let hook = match ScriptRuntimeHook::new(&self.name, &self.source, self.config.clone()) {
+            Ok(hook) => ScriptHook::Loaded(Box::new(hook)),
+            Err(err) => ScriptHook::Failed(FailedRuntimeHook::new(
+                self.name.clone(),
+                self.config.clone(),
+                err.to_string(),
+            )),
+        };
+        app.set_runtime_hook(Box::new(hook));
+    }
+}
+
+enum ScriptHook {
+    Loaded(Box<ScriptRuntimeHook>),
+    Failed(FailedRuntimeHook),
+}
+
+impl RuntimeHook for ScriptHook {
+    fn on_fixed_tick(&mut self, app: &mut GameApp) {
+        if let ScriptHook::Loaded(hook) = self {
+            hook.on_fixed_tick(app);
+        }
+    }
+
+    fn snapshot_state(&self) -> Option<JsonValue> {
+        match self {
+            ScriptHook::Loaded(hook) => hook.snapshot_state(),
+            ScriptHook::Failed(failed) => Some(json!({ "$script_error": failed.last_error })),
+        }
+    }
+
+    fn used_memory(&self) -> usize {
+        match self {
+            ScriptHook::Loaded(hook) => hook.used_memory(),
+            ScriptHook::Failed(_) => 0,
+        }
+    }
+
+    fn drain_logs(&mut self, bytes: &mut [u8], record_lengths: &mut [usize]) -> usize {
+        match self {
+            ScriptHook::Loaded(hook) => hook.drain_logs(bytes, record_lengths),
+            ScriptHook::Failed(_) => 0,
+        }
+    }
+
+    fn reload_script(&mut self, name: &str, source: &str) -> Result<(), String> {
+        if let ScriptHook::Loaded(hook) = self {
+            return hook.reload_script(name, source);
+        }
+        let (label, config) = match self {
+            ScriptHook::Failed(failed) => (
+                if name.is_empty() {
+                    failed.name.clone()
+                } else {
+                    name.to_owned()
+                },
+                failed.config.clone(),
+            ),
+            ScriptHook::Loaded(_) => unreachable!(),
+        };
+        match ScriptRuntimeHook::new(&label, source, config) {
+            Ok(hook) => {
+                *self = ScriptHook::Loaded(Box::new(hook));
+                Ok(())
+            }
+            Err(err) => {
+                let message = err.to_string();
+                if let ScriptHook::Failed(failed) = self {
+                    failed.last_error = message.clone();
+                }
+                Err(message)
+            }
+        }
     }
 }
 
@@ -80,6 +145,7 @@ struct ScriptRuntimeHook {
     on_gesture: Option<Function>,
     on_ui: Option<Function>,
     initialized: bool,
+    init_failed: bool,
     last_error: Option<String>,
     last_good_state: RefCell<Option<JsonValue>>,
 }
@@ -105,6 +171,7 @@ impl ScriptRuntimeHook {
             on_gesture,
             on_ui,
             initialized: false,
+            init_failed: false,
             last_error: None,
             last_good_state: RefCell::new(Some(json!({}))),
         })
@@ -177,20 +244,22 @@ impl ScriptRuntimeHook {
 
 impl RuntimeHook for ScriptRuntimeHook {
     fn on_fixed_tick(&mut self, app: &mut GameApp) {
-        if self.last_error.is_some() {
+        if self.last_error.is_some() || self.init_failed {
             return;
         }
         if !self.initialized {
-            self.initialized = true;
-            if let Some(on_init) = self.on_init.take() {
+            if let Some(on_init) = self.on_init.clone() {
                 let res = with_app_scope(app, || {
                     self.vm.call::<_, ()>(&on_init, &self.state, &self.name)
                 });
                 if let Err(err) = res {
+                    self.init_failed = true;
                     self.last_error = Some(err.to_string());
                     return;
                 }
             }
+            self.initialized = true;
+            self.on_init = None;
         }
         self.dispatch_gestures(app);
         if self.last_error.is_some() {
@@ -214,17 +283,24 @@ impl RuntimeHook for ScriptRuntimeHook {
 
     fn snapshot_state(&self) -> Option<JsonValue> {
         if let Some(err) = &self.last_error {
-            return Some(json!({ "$script_error": err }));
+            let last_good = (*self.last_good_state.borrow()).clone();
+            return Some(json!({
+                "$script_error": err,
+                "$last_good": last_good
+            }));
         }
         match lua_value_to_canonical_json(&Value::Table(self.state.clone())) {
             Ok(val) => {
                 *self.last_good_state.borrow_mut() = Some(val.clone());
                 Some(val)
             }
-            Err(err) => Some(json!({
-                "$script_state_error": err.to_string(),
-                "$last_good": self.last_good_state.borrow().clone()
-            })),
+            Err(err) => {
+                let last_good = (*self.last_good_state.borrow()).clone();
+                Some(json!({
+                    "$script_state_error": err.to_string(),
+                    "$last_good": last_good
+                }))
+            }
         }
     }
 
@@ -255,17 +331,37 @@ impl RuntimeHook for ScriptRuntimeHook {
                 .map_err(|e| e.to_string())?;
             self.state = candidate;
         }
+        let rerun_init = !self.initialized || self.init_failed;
         self.on_tick = callbacks.on_tick;
         self.on_gesture = callbacks.on_gesture;
         self.on_ui = callbacks.on_ui;
+        if rerun_init {
+            self.on_init = callbacks.on_init;
+            self.initialized = false;
+            self.init_failed = false;
+        }
         self.last_error = None;
         Ok(())
     }
 }
 
 struct FailedRuntimeHook {
+    name: String,
+    config: ScriptConfig,
     last_error: String,
 }
+
+impl FailedRuntimeHook {
+    fn new(name: String, config: ScriptConfig, last_error: String) -> Self {
+        eprintln!("mp_script: failed to load script '{name}': {last_error}");
+        Self {
+            name,
+            config,
+            last_error,
+        }
+    }
+}
+
 impl RuntimeHook for FailedRuntimeHook {
     fn on_fixed_tick(&mut self, _: &mut GameApp) {}
     fn snapshot_state(&self) -> Option<JsonValue> {
@@ -289,7 +385,8 @@ fn optional_fn(module: &Table, key: &str) -> Result<Option<Function>, ScriptErro
 
 fn clone_table(vm: &ScriptVm, table: &Table, name: &str) -> Result<Table, ScriptError> {
     let mut memo = HashMap::new();
-    clone_table_inner(vm, table, name, &mut memo)
+    let mut active = Vec::new();
+    clone_table_inner(vm, table, name, &mut memo, &mut active, 0)
 }
 
 fn clone_table_inner(
@@ -297,8 +394,20 @@ fn clone_table_inner(
     table: &Table,
     name: &str,
     memo: &mut HashMap<usize, Table>,
+    active: &mut Vec<usize>,
+    depth: usize,
 ) -> Result<Table, ScriptError> {
     let ptr = table.to_pointer() as usize;
+    if active.contains(&ptr)
+        && let Some(cloned) = memo.get(&ptr)
+    {
+        return Ok(cloned.clone());
+    }
+    if depth >= MAX_STATE_DEPTH {
+        return Err(ScriptError::Serialization(format!(
+            "state nesting exceeds maximum depth of {MAX_STATE_DEPTH}"
+        )));
+    }
     if let Some(cloned) = memo.get(&ptr) {
         return Ok(cloned.clone());
     }
@@ -307,14 +416,20 @@ fn clone_table_inner(
         .create_table()
         .map_err(|e| crate::map_mlua_error(e, name))?;
     memo.insert(ptr, cloned.clone());
-    for pair in table.pairs::<Value, Value>() {
-        let (key, value) = pair.map_err(|e| crate::map_mlua_error(e, name))?;
-        let key = clone_table_value(vm, key, name, memo)?;
-        let value = clone_table_value(vm, value, name, memo)?;
-        cloned
-            .set(key, value)
-            .map_err(|e| crate::map_mlua_error(e, name))?;
-    }
+    active.push(ptr);
+    let result: Result<(), ScriptError> = (|| {
+        for pair in table.pairs::<Value, Value>() {
+            let (key, value) = pair.map_err(|e| crate::map_mlua_error(e, name))?;
+            let key = clone_table_value(vm, key, name, memo, active, depth)?;
+            let value = clone_table_value(vm, value, name, memo, active, depth)?;
+            cloned
+                .set(key, value)
+                .map_err(|e| crate::map_mlua_error(e, name))?;
+        }
+        Ok(())
+    })();
+    active.pop();
+    result?;
     Ok(cloned)
 }
 
@@ -323,9 +438,18 @@ fn clone_table_value(
     value: Value,
     name: &str,
     memo: &mut HashMap<usize, Table>,
+    active: &mut Vec<usize>,
+    depth: usize,
 ) -> Result<Value, ScriptError> {
     match value {
-        Value::Table(table) => Ok(Value::Table(clone_table_inner(vm, &table, name, memo)?)),
+        Value::Table(table) => Ok(Value::Table(clone_table_inner(
+            vm,
+            &table,
+            name,
+            memo,
+            active,
+            depth + 1,
+        )?)),
         other => Ok(other),
     }
 }

@@ -36,6 +36,7 @@ impl RenderPipeline for RenderPipeline2D<'_> {
     }
 
     fn draw(&mut self, frame: &mut FrameContext<'_>) {
+        self.renderer.begin_frame();
         if self.renderer.format() != frame.format
             && let Err(error) = self.renderer.rebuild_for_format(frame.device, frame.format)
         {

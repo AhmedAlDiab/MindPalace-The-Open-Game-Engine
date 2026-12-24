@@ -46,10 +46,14 @@ pub(super) fn bind_world(lua: &Lua, mp: &Table) -> mlua::Result<()> {
             || strict_finite_f64(value),
             |app, zoom| {
                 let limits = app.camera_rig().zoom_limits();
-                if zoom < f64::from(limits[0]) || zoom > f64::from(limits[1]) {
+                if !(zoom >= f64::from(limits[0]) && zoom <= f64::from(limits[1])) {
                     return false;
                 }
-                app.camera_rig_mut().set_zoom(zoom as f32);
+                let zoom = zoom as f32;
+                if !zoom.is_finite() {
+                    return false;
+                }
+                app.camera_rig_mut().set_zoom(zoom);
                 true
             },
         )

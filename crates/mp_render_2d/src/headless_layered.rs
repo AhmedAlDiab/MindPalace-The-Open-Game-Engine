@@ -23,6 +23,7 @@ impl HeadlessRenderer {
     ) {
         self.batch.clear();
         self.batch.extend(instances.iter().copied());
+        self.renderer.begin_frame();
 
         let mut encoder = self
             .gpu

@@ -52,6 +52,10 @@ pub struct UiDiagnostics {
     #[serde(skip_serializing_if = "is_zero")]
     pub dropped_widgets: usize,
     #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_names: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_pins: u32,
+    #[serde(skip_serializing_if = "is_zero")]
     pub dropped_events: u32,
     #[serde(skip_serializing_if = "is_zero")]
     pub dropped_texts: usize,
@@ -94,6 +98,10 @@ pub struct UiSummary {
     pub widget_count: usize,
     #[serde(skip_serializing_if = "is_zero")]
     pub dropped_widgets: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_names: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_pins: u32,
     #[serde(skip_serializing_if = "is_zero")]
     pub dropped_events: u32,
     #[serde(skip_serializing_if = "is_zero")]
@@ -147,6 +155,8 @@ impl UiDiagnostics {
             dropped_gesture_count: self.dropped_gesture_count,
             widget_count: self.widgets.len(),
             dropped_widgets: self.dropped_widgets,
+            dropped_names: self.dropped_names,
+            dropped_pins: self.dropped_pins,
             dropped_events: self.dropped_events,
             dropped_texts: self.dropped_texts,
             dropped_hit_targets: self.dropped_hit_targets,
@@ -193,6 +203,8 @@ pub fn diagnose_ui(
 ) -> UiDiagnostics {
     let mut diag = UiDiagnostics {
         dropped_widgets: tree.widgets().dropped_widgets(),
+        dropped_names: tree.widgets().dropped_names(),
+        dropped_pins: tree.pins().dropped(),
         dropped_events: tree.widgets().dropped_events(),
         dropped_texts: tree.widgets().dropped_texts(),
         dropped_hit_targets: tree.hit_map().dropped(),
@@ -283,7 +295,7 @@ pub fn diagnose_ui(
             warn(&mut diag, format!("widget {widget} ({kind}) pin offscreen"));
             continue;
         }
-        let rect = tree.effective_rect(slot.node).unwrap_or_default();
+        let rect = tree.display_rect(slot.node).unwrap_or_default();
         let (mut truncated, mut overflowed) = (false, false);
         if let Some(font) = font {
             let mut compact = LabelBuf::default();
@@ -375,7 +387,7 @@ pub fn diagnose_ui(
             if tree.pin_state(text_slot.node).0 {
                 continue;
             }
-            let rect = tree.effective_rect(text_slot.node).unwrap_or_default();
+            let rect = tree.display_rect(text_slot.node).unwrap_or_default();
             let size = (tree
                 .widgets()
                 .text_size(text_slot.node)

@@ -11,6 +11,7 @@ use crate::{ScriptVm, parse_error_line};
 
 /// Callback table extracted from a freshly compiled Luau module chunk.
 pub struct ReloadedCallbacks {
+    pub on_init: Option<Function>,
     pub on_tick: Option<Function>,
     pub on_gesture: Option<Function>,
     pub on_ui: Option<Function>,
@@ -21,7 +22,8 @@ impl ScriptVm {
     /// Validate and compile `new_source` in isolation without disturbing live callbacks.
     ///
     /// Returns a structured [`ScriptDiagnostic`] on any Stage 1, syntax, sandbox,
-    /// or module-evaluation failure. `on_init` is intentionally not re-run.
+    /// or module-evaluation failure. A successful reload returns `on_init` for
+    /// failed-initialization recovery without re-running it during normal reloads.
     pub fn hot_reload(
         &self,
         name: &str,
@@ -42,6 +44,7 @@ impl ScriptVm {
         })?;
         let callbacks = (|| {
             Ok(ReloadedCallbacks {
+                on_init: optional_fn(&module, "on_init")?,
                 on_tick: optional_fn(&module, "on_tick")?,
                 on_gesture: optional_fn(&module, "on_gesture")?,
                 on_ui: optional_fn(&module, "on_ui")?,

@@ -1,9 +1,9 @@
 //! Stabilization proofs for `mp_physics_2d` (`P1`, `P3`, `P4`, `P5`, `P6`, `P8`, `SP1`–`SP4`).
 
 use mp_physics_2d::{
-    BodyId, ColliderShape, ConvexPolygon2D, MAX_CONTACTS, Material2D, MaterialPiece, PhysicsConfig,
-    PhysicsWorld2D, RigidBody2D, collide_bodies, composite_body_properties,
-    polygon_density_properties,
+    BodyId, ColliderShape, ConvexPolygon2D, JointId, MAX_CONTACTS, Material2D, MaterialPiece,
+    PhysicsConfig, PhysicsWorld2D, PinJoint2D, RigidBody2D, collide_bodies,
+    composite_body_properties, polygon_density_properties,
 };
 
 #[test]
@@ -218,4 +218,111 @@ fn adjacent_sliding_boxes_with_exact_touch_do_not_collide() {
         "flush touching boxes with sep == 0.0 must not generate a contact: {:?}",
         world.contacts()
     );
+}
+
+fn build_indexed_world() -> (PhysicsWorld2D, BodyId) {
+    let mut w = PhysicsWorld2D::new(PhysicsConfig {
+        gravity: [0.0, -1.0],
+        ..Default::default()
+    });
+    let mat = Material2D::default();
+    let boxed = ColliderShape::Box {
+        half_extents: [0.8, 0.8],
+    };
+    let dynamic =
+        |pos: [f32; 2]| RigidBody2D::new_dynamic(BodyId(0), boxed, mat, pos, 0.0).unwrap();
+    let anchor_body = RigidBody2D::new_static(BodyId(0), boxed, mat, [0.0, 0.0], 0.0).unwrap();
+    let anchor = w.add_body(anchor_body).unwrap();
+    let _early = w.add_body(dynamic([0.3, 0.3])).unwrap();
+    // Advance next_body_id so the next live id probe-collides with `_early`.
+    for _ in 0..511 {
+        let dummy = w.add_body(dynamic([50.0, 50.0])).unwrap();
+        w.remove_body(dummy);
+    }
+    let target = w.add_body(dynamic([0.6, 0.1])).unwrap();
+    for i in 0..8 {
+        let pos = [(i % 4) as f32 * 0.35, (i / 4) as f32 * 0.35];
+        w.add_body(dynamic(pos)).unwrap();
+    }
+    let bob_shape = ColliderShape::Circle { radius: 0.4 };
+    let bob_body = RigidBody2D::new_dynamic(BodyId(0), bob_shape, mat, [0.8, 1.5], 0.0).unwrap();
+    let bob = w.add_body(bob_body).unwrap();
+    w.add_pin_joint(PinJoint2D::new(
+        JointId(0),
+        anchor,
+        bob,
+        [0.0, 0.0],
+        [-0.8, -1.5],
+    ))
+    .unwrap();
+    (w, target)
+}
+
+fn contact_hash(world: &PhysicsWorld2D) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    for c in world.contacts() {
+        let fields = [
+            u64::from(c.a.0),
+            u64::from(c.b.0),
+            u64::from(c.point[0].to_bits()),
+            u64::from(c.point[1].to_bits()),
+            u64::from(c.normal[0].to_bits()),
+            u64::from(c.normal[1].to_bits()),
+            u64::from(c.penetration.to_bits()),
+        ];
+        for f in fields {
+            h = (h ^ f).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h
+}
+
+#[test]
+fn fixed_body_index_matches_deterministic_dense_world() {
+    let (mut a, target_a) = build_indexed_world();
+    let (mut b, target_b) = build_indexed_world();
+    assert_eq!(target_a, target_b);
+    let mut saw_contacts = false;
+    for tick in 0..30 {
+        if tick == 10 {
+            assert!(a.remove_body(target_a));
+            assert!(b.remove_body(target_b));
+            let circle = ColliderShape::Circle { radius: 0.4 };
+            let mat = Material2D::default();
+            let body = RigidBody2D::new_dynamic(BodyId(0), circle, mat, [0.1, 0.2], 0.0).unwrap();
+            a.add_body(body).unwrap();
+            b.add_body(body).unwrap();
+        }
+        a.step(1.0 / 60.0);
+        b.step(1.0 / 60.0);
+        assert_eq!(a.state_hash(), b.state_hash());
+        assert_eq!(a.contacts().len(), b.contacts().len());
+        assert_eq!(contact_hash(&a), contact_hash(&b));
+        saw_contacts |= !a.contacts().is_empty();
+    }
+    assert!(
+        saw_contacts,
+        "dense overlapping bodies must generate contacts"
+    );
+}
+
+#[test]
+fn polygon_poly_contacts_stay_unique_and_finite() {
+    let shape = ColliderShape::ConvexPolygon(ConvexPolygon2D::from_box(1.0, 1.0).unwrap());
+    let mat = Material2D::default();
+    for pos in [[1.5, 0.0], [1.95, 1.95], [1.95, 0.0]] {
+        let a = RigidBody2D::new_dynamic(BodyId(1), shape, mat, [0.0, 0.0], 0.0).unwrap();
+        let b = RigidBody2D::new_dynamic(BodyId(2), shape, mat, pos, 0.0).unwrap();
+        let m = collide_bodies(&a, &b).expect("overlap manifold");
+        assert!((1..=2).contains(&m.count));
+        let nlen = libm::hypotf(m.normal[0], m.normal[1]);
+        assert!(nlen.is_finite() && (nlen - 1.0).abs() < 1e-5);
+        for (i, point) in m.points[..m.count as usize].iter().enumerate() {
+            assert!(m.penetrations[i].is_finite() && m.penetrations[i] > 0.0);
+            assert!(point[0].is_finite() && point[1].is_finite());
+            assert!(m.points[..i].iter().all(|prev| {
+                (point[0] - prev[0]).abs() > 1e-5 || (point[1] - prev[1]).abs() > 1e-5
+            }));
+        }
+    }
 }

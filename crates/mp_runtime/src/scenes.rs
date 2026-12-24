@@ -231,7 +231,7 @@ impl GameApp {
         let result = match request {
             Some(StackRequest::Push(path)) => self.load_next_scene(&path, true).map(|mut next| {
                 let mut quads = Vec::new();
-                self.entity_quads_into(&mut quads);
+                self.render_quads_into(&mut quads);
                 next.exchange(self);
                 self.scene_manager.stack.push((next, quads));
                 self.scene_changed();

@@ -217,6 +217,35 @@ return M
 }
 
 #[test]
+fn watchdog_error_recovers_after_reload_without_rerunning_on_init() {
+    let config = ScriptConfig {
+        instruction_limit_per_tick: 5_000,
+        ..ScriptConfig::default()
+    };
+    let plugin = ScriptPlugin::from_source(
+        "spin.luau",
+        "--!strict\nlocal M = {}\nfunction M.on_init(state) state.score = 1 end\nfunction M.on_tick(state) while true do end end\nreturn M\n",
+        config,
+    );
+    let mut app = GameApp::from_scene_with_plugin(test_scene(), 42, &plugin).expect("app");
+    app.run_ticks(1);
+    let state = app.snapshot().script_state.expect("watchdog error state");
+    assert!(
+        state["$script_error"]
+            .as_str()
+            .unwrap()
+            .contains("instruction")
+    );
+    let fixed = "--!strict\nlocal M = {}\nfunction M.on_init(state) state.score = 999 end\nfunction M.on_tick(state) state.score += 10 end\nreturn M\n";
+    app.reload_script("spin.luau", fixed)
+        .expect("reload after watchdog");
+    app.run_ticks(1);
+    let state = app.snapshot().script_state.expect("recovered state");
+    assert_eq!(state["score"], 11);
+    assert!(state.get("$script_error").is_none());
+}
+
+#[test]
 fn reload_clones_cyclic_aliased_tables_and_discards_failed_migration_mutations() {
     let initial = r#"--!strict
 local M = {}

@@ -1,7 +1,11 @@
 //! Diagnostics tests verifying dynamic `GameApp` UI mutations appear in `prepare_ui` + `ui_diagnostics_for`.
 
+use mp_platform::SafeAreaInsets;
 use mp_runtime::GameApp;
-use mp_runtime::ui::{prepare_ui, styled_ui_for, ui_diagnostics_for};
+use mp_runtime::ui::{
+    MAX_PINS, MAX_WIDGET_NAME_BYTES, UiDiagnostics, UiTheme, UiTree, diagnose_ui, prepare_ui,
+    styled_ui_for, ui_diagnostics_for,
+};
 use mp_schema::{Canvas, Scene, UiDoc};
 
 fn scene_with_ui() -> Scene {
@@ -57,14 +61,25 @@ fn scene_with_ui() -> Scene {
     }
 }
 
+fn rect_for(diag: &UiDiagnostics, name: &str) -> [f32; 4] {
+    diag.widgets
+        .iter()
+        .find(|w| w.name.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("missing widget {name}"))
+        .rect
+}
+
 #[test]
-fn diagnostics_reflect_visibility_disabled_modal_open_scroll_and_names() {
+fn diagnostics_reflect_isolated_scroll_and_ui_mutations() {
     let mut app = GameApp::from_scene(scene_with_ui(), 1).unwrap();
+    let diagnostics = |app: &GameApp| {
+        let (mut tree, theme, font) = styled_ui_for(app).unwrap();
+        prepare_ui(&mut tree, app, (320, 480));
+        ui_diagnostics_for(&tree, &theme, font, [320.0, 480.0])
+    };
 
     // Baseline: closed modal hides `resume_btn`; `secret_btn` is visible.
-    let (mut tree, theme, font) = styled_ui_for(&app).unwrap();
-    prepare_ui(&mut tree, &app, (320, 480));
-    let before = ui_diagnostics_for(&tree, &theme, font, [320.0, 480.0]);
+    let before = diagnostics(&app);
     let before_names: Vec<_> = before
         .widgets
         .iter()
@@ -73,23 +88,26 @@ fn diagnostics_reflect_visibility_disabled_modal_open_scroll_and_names() {
     assert!(before_names.contains(&"play_btn"));
     assert!(before_names.contains(&"secret_btn"));
     assert!(!before_names.contains(&"resume_btn"));
-    let row_y_before = before
-        .widgets
-        .iter()
-        .find(|w| w.name.as_deref() == Some("row_btn"))
-        .unwrap()
-        .rect[1];
+    let row_before = rect_for(&before, "row_btn");
 
-    // Mutate live UI state through GameApp.
+    // Scroll offset alone shifts the row rect by exactly -30, no sibling hidden.
+    assert!(app.ui_set_scroll_offset("list", 30.0));
+    let scrolled = diagnostics(&app);
+    let row_scrolled = rect_for(&scrolled, "row_btn");
+    assert!((row_scrolled[0] - row_before[0]).abs() < 1e-4);
+    assert!((row_scrolled[2] - row_before[2]).abs() < 1e-4);
+    assert!((row_scrolled[3] - row_before[3]).abs() < 1e-4);
+    assert!(
+        (row_scrolled[1] - (row_before[1] - 30.0)).abs() < 1e-4,
+        "scroll offset must shift row y by -30: {row_before:?} -> {row_scrolled:?}"
+    );
+
+    // Mutate remaining live UI state through GameApp.
     assert!(app.ui_set_visible("secret_btn", false));
     assert!(app.ui_set_disabled("play_btn", true));
     assert!(app.ui_set_modal_open("pause_modal", true));
-    assert!(app.ui_set_scroll_offset("list", 30.0));
     assert!(app.ui_set_label("play_btn", "Paused"));
-
-    let (mut tree2, theme2, font2) = styled_ui_for(&app).unwrap();
-    prepare_ui(&mut tree2, &app, (320, 480));
-    let after = ui_diagnostics_for(&tree2, &theme2, font2, [320.0, 480.0]);
+    let after = diagnostics(&app);
     let after_names: Vec<_> = after
         .widgets
         .iter()
@@ -114,14 +132,104 @@ fn diagnostics_reflect_visibility_disabled_modal_open_scroll_and_names() {
             .open,
         Some(true)
     );
-    let row_y_after = after
-        .widgets
-        .iter()
-        .find(|w| w.name.as_deref() == Some("row_btn"))
-        .unwrap()
-        .rect[1];
-    assert!(
-        row_y_after < row_y_before,
-        "scroll offset must shift row rect"
-    );
+}
+
+#[test]
+fn summary_exposes_dropped_names_and_dropped_pins_only_when_nonzero() {
+    let clean: UiDoc = serde_json::from_value(serde_json::json!({
+        "root": {"type": "button", "name": "play", "label": "Play", "width": 100, "height": 48}
+    }))
+    .unwrap();
+    let mut tree = UiTree::from_doc(&clean);
+    tree.update([320.0, 480.0], SafeAreaInsets::ZERO);
+    let clean_summary =
+        serde_json::to_value(diagnose_ui(&tree, &UiTheme::DARK, None, [320.0, 480.0]).summary())
+            .unwrap();
+    assert!(clean_summary.get("dropped_names").is_none());
+    assert!(clean_summary.get("dropped_pins").is_none());
+
+    let mut children: Vec<_> = (0..=MAX_PINS)
+        .map(|i| {
+            serde_json::json!({
+                "type": "button",
+                "name": format!("pin_{i}"),
+                "label": "B",
+                "width": 100,
+                "height": 20
+            })
+        })
+        .collect();
+    children.push(serde_json::json!({
+        "type": "button",
+        "name": "x".repeat(MAX_WIDGET_NAME_BYTES + 1),
+        "label": "B",
+        "width": 100,
+        "height": 20
+    }));
+    let dirty: UiDoc = serde_json::from_value(serde_json::json!({
+        "root": {"type": "stack", "children": children}
+    }))
+    .unwrap();
+    let mut tree = UiTree::from_doc(&dirty);
+    tree.update([320.0, 480.0], SafeAreaInsets::ZERO);
+    for i in 0..MAX_PINS {
+        assert!(tree.set_pin_point(&format!("pin_{i}"), [10.0, 10.0]));
+    }
+    assert!(!tree.set_pin_point(&format!("pin_{MAX_PINS}"), [10.0, 10.0]));
+
+    let diag = diagnose_ui(&tree, &UiTheme::DARK, None, [320.0, 480.0]);
+    assert_eq!(diag.dropped_names, 1);
+    assert_eq!(diag.dropped_pins, 1);
+    let summary = serde_json::to_value(diag.summary()).unwrap();
+    assert_eq!(summary["dropped_names"], 1);
+    assert_eq!(summary["dropped_pins"], 1);
+}
+
+#[test]
+fn modal_in_scrolled_container_ignores_inherited_scroll_offset() {
+    let doc: UiDoc = serde_json::from_str(
+        r#"{
+            "root": {
+                "type": "scroll",
+                "name": "list",
+                "width": 200,
+                "height": 120,
+                "max_offset": 120,
+                "children": [
+                    { "type": "button", "name": "row", "label": "Row", "width": 180, "height": 40 },
+                    {
+                        "type": "modal",
+                        "name": "popup",
+                        "open": true,
+                        "children": [
+                            { "type": "button", "name": "inside", "label": "Inside", "width": 100, "height": 40 }
+                        ]
+                    }
+                ]
+            }
+        }"#,
+    )
+    .expect("ui parses");
+    let mut tree = UiTree::from_doc(&doc);
+    tree.update([320.0, 480.0], SafeAreaInsets::ZERO);
+    assert!(tree.set_scroll_offset("list", 30.0));
+    let row = tree.node_by_name("row").expect("row node");
+    let popup = tree.node_by_name("popup").expect("popup node");
+    let inside = tree.node_by_name("inside").expect("inside node");
+
+    // Ordinary scroll child inherits the container's 30px scroll offset.
+    assert!((tree.scroll_offset_for(row) - 30.0).abs() < 1e-4);
+    let row_raw = tree.rect(row as usize).expect("row layout");
+    let row_display = tree.display_rect(row).expect("row display");
+    assert!((row_display.y - (row_raw.y - 30.0)).abs() < 1e-4);
+
+    // Modal and its descendants detach from ancestor scroll (raw layout rects).
+    assert_eq!(tree.scroll_offset_for(popup), 0.0);
+    assert_eq!(tree.scroll_offset_for(inside), 0.0);
+    let popup_raw = tree.rect(popup as usize).expect("popup layout");
+    let popup_display = tree.display_rect(popup).expect("popup display");
+    assert!((popup_display.y - popup_raw.y).abs() < 1e-4);
+    let inside_raw = tree.rect(inside as usize).expect("inside layout");
+    let inside_display = tree.display_rect(inside).expect("inside display");
+    assert!((inside_display.y - inside_raw.y).abs() < 1e-4);
 }

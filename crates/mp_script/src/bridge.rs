@@ -64,18 +64,20 @@ impl LogRing {
 
     /// Copy whole FIFO records into caller-owned storage without allocating.
     pub(crate) fn drain(&mut self, bytes: &mut [u8], record_lengths: &mut [usize]) -> usize {
-        let mut bytes_written = 0;
+        let mut bytes_written: usize = 0;
         let mut records_written = 0;
         while records_written < self.len && records_written < record_lengths.len() {
             let slot = (self.head + records_written) % LOG_RING_CAPACITY;
             let record_len = self.lengths[slot] as usize;
-            if bytes_written + record_len > bytes.len() {
+            let Some(end) = bytes_written.checked_add(record_len) else {
+                break;
+            };
+            if end > bytes.len() {
                 break;
             }
-            bytes[bytes_written..bytes_written + record_len]
-                .copy_from_slice(&self.bytes[slot][..record_len]);
+            bytes[bytes_written..end].copy_from_slice(&self.bytes[slot][..record_len]);
             record_lengths[records_written] = record_len;
-            bytes_written += record_len;
+            bytes_written = end;
             records_written += 1;
         }
         self.head = (self.head + records_written) % LOG_RING_CAPACITY;
@@ -181,4 +183,50 @@ fn app_borrow_unwind_and_nested_scopes_restore_access() {
         assert_eq!(with_current_app(|app| app.tick()), Some(0));
     });
     assert!(with_current_app(|_| ()).is_none());
+}
+
+#[cfg(test)]
+mod log_ring_tests {
+    use super::*;
+
+    #[test]
+    fn log_ring_drops_oldest_truncates_and_retains_short_buffers() {
+        let mut ring = LogRing::new();
+        for i in 1..=70 {
+            ring.push(i.to_string().as_bytes());
+        }
+        let mut bytes = [0u8; 256];
+        let mut lengths = [0usize; LOG_RING_CAPACITY];
+        assert_eq!(ring.drain(&mut bytes, &mut lengths), LOG_RING_CAPACITY);
+        assert_eq!(lengths[0], 1);
+        assert_eq!(&bytes[..1], b"7");
+        assert_eq!(lengths[3], 2);
+        assert_eq!(&bytes[3..5], b"10");
+        assert_eq!(lengths[LOG_RING_CAPACITY - 1], 2);
+        assert_eq!(&bytes[123..125], b"70");
+        assert_eq!(ring.drain(&mut bytes, &mut lengths), 0);
+
+        let long = [b'x'; LOG_ENTRY_CAPACITY + 64];
+        ring.push(&long);
+        assert_eq!(ring.drain(&mut bytes, &mut lengths), 1);
+        assert_eq!(lengths[0], LOG_ENTRY_CAPACITY);
+        assert!(bytes[..LOG_ENTRY_CAPACITY].iter().all(|&b| b == b'x'));
+
+        ring.push(b"ab");
+        let mut short_bytes = [0u8; 1];
+        let mut short_lengths = [0usize; 1];
+        assert_eq!(ring.drain(&mut short_bytes, &mut short_lengths), 0);
+        assert_eq!(ring.drain(&mut bytes[..2], &mut lengths[..0]), 0);
+        assert_eq!(ring.drain(&mut bytes[..2], &mut short_lengths), 1);
+        assert_eq!(short_lengths[0], 2);
+        assert_eq!(&bytes[..2], b"ab");
+
+        let mut other = LogRing::new();
+        other.push(b"other");
+        ring.push(b"mine");
+        assert_eq!(ring.drain(&mut bytes, &mut lengths), 1);
+        assert_eq!(&bytes[..4], b"mine");
+        assert_eq!(other.drain(&mut bytes, &mut lengths), 1);
+        assert_eq!(&bytes[..5], b"other");
+    }
 }

@@ -251,3 +251,39 @@ fn runtime_hook_log_drains_do_not_consume_other_hooks_records() {
     assert_eq!(&bytes[..1], b"b");
     assert_eq!(app_b.drain_runtime_hook_logs(&mut bytes, &mut lengths), 0);
 }
+
+#[test]
+fn set_visible_restores_authored_alpha_rgb_and_defaults() {
+    let mut scene = test_scene();
+    let mut faded = scene.root_entities[0].clone();
+    faded.id = Some(9);
+    faded.name = Some("faded".to_owned());
+    faded.components.shape_sdf.as_mut().expect("shape").fill = [0.1, 0.2, 0.3, 0.0];
+    scene.root_entities.push(faded);
+    let mut app = GameApp::from_scene(scene, 42).expect("app");
+    {
+        let mut shape = app
+            .world()
+            .get::<&mut ShapeSdf>(StableId(7))
+            .expect("shape");
+        shape.fill[3] = 0.35;
+    }
+    let vm = ScriptVm::new(ScriptConfig::default()).expect("vm");
+    let script = r#"--!strict
+assert(mp.set_visible(7, false) and mp.visible(7) == false)
+assert(mp.set_visible(7, false))
+assert(mp.set_visible(7, true) and mp.visible(7) == true)
+assert(mp.set_visible(7, true))
+assert(mp.set_visible(9, true) and mp.visible(9) == true)
+"#;
+    with_app_scope(&mut app, || vm.eval_chunk("visibility.luau", script)).expect("visibility");
+    let fill = |id: u64| {
+        app.world()
+            .world()
+            .get::<&ShapeSdf>(app.entity(StableId(id)).expect("entity"))
+            .expect("shape")
+            .fill
+    };
+    assert_eq!(fill(7), [1.0, 0.5, 0.25, 0.35]);
+    assert_eq!(fill(9), [0.1, 0.2, 0.3, 1.0]);
+}

@@ -15,7 +15,10 @@ pub use hierarchy::{MAX_PARENT_DEPTH, Parent, assign_ids, validate_hierarchy};
 pub mod material;
 pub use material::{MAX_MATERIAL_SHADER_BYTES, Material2d};
 pub mod prefabs;
-pub use prefabs::{InstanceTable, PrefabDef, expand_prefab_instances, validate_prefabs};
+pub use prefabs::{
+    InstanceTable, PrefabDef, expand_prefab_instances, expand_prefab_instances_with_paths,
+    validate_prefabs,
+};
 pub mod scene3d;
 pub mod tilemap;
 pub use tilemap::{MAX_TILEMAP_CELLS, MAX_TILEMAP_DIM, TileDef, Tilemap};

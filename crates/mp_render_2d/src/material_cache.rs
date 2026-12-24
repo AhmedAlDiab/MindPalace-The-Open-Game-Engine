@@ -1,6 +1,7 @@
 //! Format-keyed GPU pipeline cache for custom `Material2d` fragment shaders.
 
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 use crate::material::{MaterialUniform, validate_material_wgsl};
 use crate::pipeline::{CameraView, ViewportRect, ViewportUniform};
@@ -16,15 +17,30 @@ pub struct MaterialQuadUniform {
 
 const _: () = assert!(core::mem::size_of::<MaterialQuadUniform>() == 48);
 
+/// One generation of ring-allocated viewport/material/quad uniform buffers.
+struct MaterialUniformGen {
+    viewport: wgpu::Buffer,
+    material: wgpu::Buffer,
+    quad: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+}
+
+/// Growable dynamic-offset uniform ring; the current generation is replaced
+/// immediately on growth because recorded commands retain their own refs.
+struct MaterialUniformRing {
+    current: MaterialUniformGen,
+    stride: u64,
+    capacity: u32,
+    next: u32,
+}
+
 /// Compiled custom 2D material pipeline retaining its source for format rebuilds.
 pub struct Material2dPipeline {
     source: String,
     pipeline: wgpu::RenderPipeline,
     bgl: wgpu::BindGroupLayout,
-    viewport_buf: wgpu::Buffer,
-    mat_buf: wgpu::Buffer,
-    quad_buf: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
+    device: wgpu::Device,
+    uniforms: Mutex<MaterialUniformRing>,
     format: wgpu::TextureFormat,
 }
 
@@ -36,52 +52,17 @@ impl Material2dPipeline {
     ) -> Result<Self, String> {
         let wrapped = validate_material_wgsl(device, user_src)?;
         let (pipeline, bgl) = build_pipeline(device, format, &wrapped)?;
-        let mk_buf = |label, size| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let viewport_buf = mk_buf(
-            "mp-mat-viewport",
-            core::mem::size_of::<ViewportUniform>() as u64,
-        );
-        let mat_buf = mk_buf(
-            "mp-mat-params",
+        let stride = align_up(
             core::mem::size_of::<MaterialUniform>() as u64,
+            device.limits().min_uniform_buffer_offset_alignment as u64,
         );
-        let quad_buf = mk_buf(
-            "mp-mat-quad",
-            core::mem::size_of::<MaterialQuadUniform>() as u64,
-        );
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mp-mat-bg"),
-            layout: &bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: viewport_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: mat_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: quad_buf.as_entire_binding(),
-                },
-            ],
-        });
+        let uniforms = Mutex::new(MaterialUniformRing::new(device, &bgl, stride, 64));
         Ok(Self {
             source: user_src.to_owned(),
             pipeline,
             bgl,
-            viewport_buf,
-            mat_buf,
-            quad_buf,
-            bind_group,
+            device: device.clone(),
+            uniforms,
             format,
         })
     }
@@ -92,6 +73,13 @@ impl Material2dPipeline {
 
     pub fn source(&self) -> &str {
         &self.source
+    }
+
+    /// Reset dynamic uniform ring slots for a new submission. Call once per new
+    /// frame after the previous frame's command buffer has been submitted.
+    pub fn begin_frame(&self) {
+        let mut ring = self.uniforms.lock().unwrap_or_else(|e| e.into_inner());
+        ring.begin_frame();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -107,9 +95,11 @@ impl Material2dPipeline {
         params: MaterialUniform,
     ) {
         let vp = ViewportUniform::new(canvas, camera);
-        queue.write_buffer(&self.viewport_buf, 0, bytemuck::bytes_of(&vp));
-        queue.write_buffer(&self.mat_buf, 0, bytemuck::bytes_of(&params));
-        queue.write_buffer(&self.quad_buf, 0, bytemuck::bytes_of(&quad));
+        let mut ring = self.uniforms.lock().unwrap_or_else(|e| e.into_inner());
+        let offset = ring.alloc(&self.device, &self.bgl);
+        queue.write_buffer(&ring.current.viewport, offset, bytemuck::bytes_of(&vp));
+        queue.write_buffer(&ring.current.material, offset, bytemuck::bytes_of(&params));
+        queue.write_buffer(&ring.current.quad, offset, bytemuck::bytes_of(&quad));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("mp-mat-pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -130,7 +120,8 @@ impl Material2dPipeline {
             pass.set_viewport(r.x, r.y, r.width, r.height, 0.0, 1.0);
         }
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.bind_group, &[]);
+        let offsets = [offset as u32; 3];
+        pass.set_bind_group(0, &ring.current.bind_group, &offsets);
         pass.draw(0..6, 0..1);
     }
 
@@ -144,10 +135,108 @@ impl Material2dPipeline {
         }
         let wrapped = validate_material_wgsl(device, &self.source)?;
         let (pipeline, bgl) = build_pipeline(device, format, &wrapped)?;
+        let mut ring = self.uniforms.lock().unwrap_or_else(|e| e.into_inner());
+        let bind_group = make_uniform_bind_group(
+            device,
+            &bgl,
+            &ring.current.viewport,
+            &ring.current.material,
+            &ring.current.quad,
+        );
+        ring.current.bind_group = bind_group;
         self.pipeline = pipeline;
         self.bgl = bgl;
         self.format = format;
         Ok(())
+    }
+}
+
+fn align_up(value: u64, alignment: u64) -> u64 {
+    let alignment = alignment.max(1);
+    let rem = value % alignment;
+    if rem == 0 {
+        value
+    } else {
+        value + (alignment - rem)
+    }
+}
+
+fn make_uniform_bind_group(
+    device: &wgpu::Device,
+    bgl: &wgpu::BindGroupLayout,
+    viewport: &wgpu::Buffer,
+    material: &wgpu::Buffer,
+    quad: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    let entry = |binding, buffer, size| wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+            buffer,
+            offset: 0,
+            size: wgpu::BufferSize::new(size),
+        }),
+    };
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("mp-mat-bg"),
+        layout: bgl,
+        entries: &[
+            entry(0, viewport, core::mem::size_of::<ViewportUniform>() as u64),
+            entry(1, material, core::mem::size_of::<MaterialUniform>() as u64),
+            entry(2, quad, core::mem::size_of::<MaterialQuadUniform>() as u64),
+        ],
+    })
+}
+
+impl MaterialUniformGen {
+    fn new(device: &wgpu::Device, bgl: &wgpu::BindGroupLayout, stride: u64, capacity: u32) -> Self {
+        let size = stride * u64::from(capacity);
+        let mk_buf = |label| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let viewport = mk_buf("mp-mat-viewport");
+        let material = mk_buf("mp-mat-params");
+        let quad = mk_buf("mp-mat-quad");
+        let bind_group = make_uniform_bind_group(device, bgl, &viewport, &material, &quad);
+        Self {
+            viewport,
+            material,
+            quad,
+            bind_group,
+        }
+    }
+}
+
+impl MaterialUniformRing {
+    fn new(device: &wgpu::Device, bgl: &wgpu::BindGroupLayout, stride: u64, capacity: u32) -> Self {
+        Self {
+            current: MaterialUniformGen::new(device, bgl, stride, capacity),
+            stride,
+            capacity,
+            next: 0,
+        }
+    }
+
+    /// Reuse ring slots for a new submitted frame; capacity stays bounded by
+    /// the maximum draws in one frame.
+    fn begin_frame(&mut self) {
+        self.next = 0;
+    }
+
+    fn alloc(&mut self, device: &wgpu::Device, bgl: &wgpu::BindGroupLayout) -> u64 {
+        if self.next >= self.capacity {
+            let capacity = self.capacity.saturating_mul(2).max(64);
+            self.current = MaterialUniformGen::new(device, bgl, self.stride, capacity);
+            self.capacity = capacity;
+            self.next = 0;
+        }
+        let offset = u64::from(self.next) * self.stride;
+        self.next += 1;
+        offset
     }
 }
 
@@ -208,6 +297,13 @@ impl Material2dCache {
         self.format = format;
         Ok(())
     }
+
+    /// Reset each material's dynamic uniform ring for a new submitted frame.
+    pub fn begin_frame(&mut self) {
+        for pipe in self.pipelines.values() {
+            pipe.begin_frame();
+        }
+    }
 }
 
 fn build_pipeline(
@@ -225,7 +321,7 @@ fn build_pipeline(
         visibility: vis,
         ty: wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
+            has_dynamic_offset: true,
             min_binding_size: wgpu::BufferSize::new(size),
         },
         count: None,
@@ -285,4 +381,29 @@ fn build_pipeline(
         return Err(format!("{err:?}"));
     }
     Ok((pipeline, bgl))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn material_ring_begin_frame_reuses_slots() {
+        let h = crate::HeadlessRenderer::new(8, 8).unwrap();
+        let d = &h.gpu().device;
+        let src = "fn fs_material(in: MaterialInput, u: MaterialUniform) -> vec4<f32> { return in.color * u.p0; }";
+        let pipe =
+            Material2dPipeline::compile(d, wgpu::TextureFormat::Rgba8UnormSrgb, src).unwrap();
+        let Material2dPipeline { uniforms, bgl, .. } = &pipe;
+        let mut ring = uniforms.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(ring.alloc(d, bgl), 0);
+        while ring.next < ring.capacity {
+            let _ = ring.alloc(d, bgl);
+        }
+        assert_eq!(ring.capacity, 64);
+        ring.begin_frame();
+        assert_eq!(ring.next, 0);
+        assert_eq!(ring.alloc(d, bgl), 0);
+        assert_eq!(ring.capacity, 64);
+    }
 }

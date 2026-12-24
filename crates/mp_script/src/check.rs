@@ -61,36 +61,44 @@ fn check_strict_header(file: &str, source: &str, out: &mut Vec<ScriptDiagnostic>
 }
 
 fn check_purity_and_requires(file: &str, source: &str, out: &mut Vec<ScriptDiagnostic>) {
-    for (idx, raw_line) in source.lines().enumerate() {
+    let sanitized = sanitize(source);
+    for (idx, raw_line) in sanitized.code.split('\n').enumerate() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         let line_no = (idx + 1) as u32;
-        let code = strip_line_comment(raw_line);
-        if code.trim().is_empty() {
-            continue;
-        }
-        for (needle, hint) in BANNED_APIS {
-            if let Some(pos) = code.find(needle)
-                && is_word_boundary_before(code, pos)
-            {
-                out.push(ScriptDiagnostic {
-                    file: file.to_owned(),
-                    line: line_no,
-                    code: "MP_SCRIPT_PURITY".to_owned(),
-                    message: format!("forbidden API '{needle}': {hint}"),
-                });
-                break;
-            }
-        }
-        for req in extract_require_literals(code) {
-            if let Err(err) = validate_require_path(req) {
-                out.push(ScriptDiagnostic {
-                    file: file.to_owned(),
-                    line: line_no,
-                    code: "MP_SCRIPT_REQUIRE_ESCAPE".to_owned(),
-                    message: err.to_string(),
-                });
+        if !line.trim().is_empty() {
+            for &(needle, hint) in BANNED_APIS {
+                if let Some(pos) = line.find(needle)
+                    && is_word_boundary_before(line, pos)
+                {
+                    out.push(ScriptDiagnostic {
+                        file: file.to_owned(),
+                        line: line_no,
+                        code: "MP_SCRIPT_PURITY".to_owned(),
+                        message: format!("forbidden API '{needle}': {hint}"),
+                    });
+                    break;
+                }
             }
         }
     }
+    for (offset, req) in extract_require_literals(&sanitized.code, &sanitized.literals) {
+        if let Err(err) = validate_require_path(req) {
+            out.push(ScriptDiagnostic {
+                file: file.to_owned(),
+                line: line_number_at(source, offset),
+                code: "MP_SCRIPT_REQUIRE_ESCAPE".to_owned(),
+                message: err.to_string(),
+            });
+        }
+    }
+}
+
+fn line_number_at(source: &str, offset: usize) -> u32 {
+    source.as_bytes()[..offset]
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count() as u32
+        + 1
 }
 
 fn check_syntax(file: &str, source: &str, out: &mut Vec<ScriptDiagnostic>) {
@@ -107,30 +115,234 @@ fn check_syntax(file: &str, source: &str, out: &mut Vec<ScriptDiagnostic>) {
     }
 }
 
-fn strip_line_comment(line: &str) -> &str {
-    let mut in_quote: Option<char> = None;
-    let mut escaped = false;
-    let bytes = line.as_bytes();
-    for (i, ch) in line.char_indices() {
-        if let Some(q) = in_quote {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == q {
-                in_quote = None;
+struct StringLiteral {
+    start: usize,
+    content: String,
+}
+
+struct Sanitized {
+    code: String,
+    literals: Vec<StringLiteral>,
+}
+
+fn sanitize(source: &str) -> Sanitized {
+    let bytes = source.as_bytes();
+    let mut out = bytes.to_vec();
+    let mut literals = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
+            i = scan_comment(bytes, i, &mut out);
+            continue;
+        }
+        if let Some((level, content_start)) = long_bracket_open(bytes, i) {
+            i = scan_long_literal(
+                source,
+                bytes,
+                i,
+                level,
+                content_start,
+                &mut out,
+                &mut literals,
+            );
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            i = scan_quoted(source, bytes, i, &mut out, &mut literals);
+            continue;
+        }
+        if b == b'`' {
+            i = scan_backtick(source, bytes, i, &mut out, &mut literals);
+            continue;
+        }
+        i += 1;
+    }
+    Sanitized {
+        code: String::from_utf8(out).unwrap_or_default(),
+        literals,
+    }
+}
+
+fn scan_comment(bytes: &[u8], start: usize, out: &mut [u8]) -> usize {
+    if let Some((level, content_start)) = long_bracket_open(bytes, start + 2) {
+        let end =
+            long_bracket_close(bytes, content_start, level).map_or(bytes.len(), |(_, end)| end);
+        blank(&mut out[start..end]);
+        return end;
+    }
+    let mut end = start + 2;
+    while end < bytes.len() && bytes[end] != b'\n' {
+        end += 1;
+    }
+    blank(&mut out[start..end]);
+    end
+}
+
+fn scan_long_literal(
+    source: &str,
+    bytes: &[u8],
+    start: usize,
+    level: usize,
+    content_start: usize,
+    out: &mut [u8],
+    literals: &mut Vec<StringLiteral>,
+) -> usize {
+    let (content_end, end) =
+        long_bracket_close(bytes, content_start, level).unwrap_or((bytes.len(), bytes.len()));
+    literals.push(StringLiteral {
+        start,
+        content: source[content_start..content_end].to_owned(),
+    });
+    blank(&mut out[start..end]);
+    end
+}
+
+fn scan_quoted(
+    source: &str,
+    bytes: &[u8],
+    start: usize,
+    out: &mut [u8],
+    literals: &mut Vec<StringLiteral>,
+) -> usize {
+    let quote = bytes[start];
+    let mut j = start + 1;
+    let mut content_end = None;
+    while j < bytes.len() {
+        match bytes[j] {
+            b'\\' => {
+                j += 1;
+                if j < bytes.len() {
+                    j += 1;
+                }
             }
-            continue;
-        }
-        if ch == '"' || ch == '\'' {
-            in_quote = Some(ch);
-            continue;
-        }
-        if ch == '-' && bytes.get(i + 1) == Some(&b'-') {
-            return &line[..i];
+            c if c == quote => {
+                content_end = Some(j);
+                j += 1;
+                break;
+            }
+            _ => j += 1,
         }
     }
-    line
+    let end = j;
+    let content_end = content_end.unwrap_or(end);
+    literals.push(StringLiteral {
+        start,
+        content: source[start + 1..content_end].to_owned(),
+    });
+    blank(&mut out[start..end]);
+    end
+}
+
+fn scan_backtick(
+    source: &str,
+    bytes: &[u8],
+    start: usize,
+    out: &mut [u8],
+    literals: &mut Vec<StringLiteral>,
+) -> usize {
+    let len = bytes.len();
+    let mut segment_start = start;
+    let mut i = start + 1;
+    while i < len {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                if i < len {
+                    i += 1;
+                }
+            }
+            b'`' => {
+                blank(&mut out[segment_start..i + 1]);
+                return i + 1;
+            }
+            b'{' => {
+                blank(&mut out[segment_start..i]);
+                let after = scan_interpolation(source, bytes, i + 1, out, literals);
+                segment_start = after;
+                i = after;
+            }
+            _ => i += 1,
+        }
+    }
+    blank(&mut out[segment_start..len]);
+    len
+}
+
+fn scan_interpolation(
+    source: &str,
+    bytes: &[u8],
+    start: usize,
+    out: &mut [u8],
+    literals: &mut Vec<StringLiteral>,
+) -> usize {
+    let len = bytes.len();
+    let mut depth = 1usize;
+    let mut i = start;
+    while i < len {
+        let b = bytes[i];
+        if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
+            i = scan_comment(bytes, i, out);
+            continue;
+        }
+        if let Some((level, content_start)) = long_bracket_open(bytes, i) {
+            i = scan_long_literal(source, bytes, i, level, content_start, out, literals);
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => i = scan_quoted(source, bytes, i, out, literals),
+            b'`' => i = scan_backtick(source, bytes, i, out, literals),
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                i += 1;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    len
+}
+
+fn long_bracket_open(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
+    if bytes.get(pos) != Some(&b'[') {
+        return None;
+    }
+    let mut j = pos + 1;
+    while bytes.get(j) == Some(&b'=') {
+        j += 1;
+    }
+    (bytes.get(j) == Some(&b'[')).then_some((j - pos - 1, j + 1))
+}
+
+fn long_bracket_close(bytes: &[u8], start: usize, level: usize) -> Option<(usize, usize)> {
+    for j in start..bytes.len() {
+        if bytes[j] != b']' {
+            continue;
+        }
+        let close = j.checked_add(1).and_then(|n| n.checked_add(level))?;
+
+        if close < bytes.len()
+            && bytes[close] == b']'
+            && bytes[j + 1..close].iter().all(|&b| b == b'=')
+        {
+            return Some((j, close + 1));
+        }
+    }
+    None
+}
+
+fn blank(slice: &mut [u8]) {
+    for byte in slice {
+        if *byte != b'\n' && *byte != b'\r' {
+            *byte = b' ';
+        }
+    }
 }
 
 fn is_word_boundary_before(text: &str, pos: usize) -> bool {
@@ -141,23 +353,44 @@ fn is_word_boundary_before(text: &str, pos: usize) -> bool {
     !prev.is_ascii_alphanumeric() && prev != '_' && prev != '.'
 }
 
-fn extract_require_literals(line: &str) -> Vec<&str> {
+fn is_identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+fn extract_require_literals<'a>(
+    sanitized: &str,
+    literals: &'a [StringLiteral],
+) -> Vec<(usize, &'a str)> {
+    let bytes = sanitized.as_bytes();
     let mut out = Vec::new();
-    let mut rest = line;
-    while let Some(idx) = rest.find("require") {
-        let after = rest[idx + "require".len()..].trim_start();
-        if let Some(inner) = after.strip_prefix('(') {
-            let inner = inner.trim_start();
-            if let Some(q) = inner.chars().next().filter(|c| *c == '"' || *c == '\'') {
-                let tail = &inner[q.len_utf8()..];
-                if let Some(end) = tail.find(q) {
-                    out.push(&tail[..end]);
-                    rest = &tail[end + q.len_utf8()..];
-                    continue;
+    let mut offset = 0usize;
+    while let Some(rel) = sanitized[offset..].find("require") {
+        let idx = offset + rel;
+        let after = idx + "require".len();
+        if is_word_boundary_before(sanitized, idx)
+            && (after >= bytes.len() || !is_identifier_byte(bytes[after]))
+        {
+            let mut pos = after;
+            while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+                pos += 1;
+            }
+            if pos < bytes.len() && bytes[pos] == b'(' {
+                let paren_end = pos + 1;
+                let literal = literals
+                    .iter()
+                    .filter(|lit| {
+                        lit.start >= paren_end
+                            && bytes[paren_end..lit.start]
+                                .iter()
+                                .all(|b| b.is_ascii_whitespace())
+                    })
+                    .min_by_key(|lit| lit.start);
+                if let Some(literal) = literal {
+                    out.push((literal.start, literal.content.as_str()));
                 }
             }
         }
-        rest = &rest[idx + "require".len()..];
+        offset = after;
     }
     out
 }
