@@ -37,6 +37,8 @@ fn verify_levels_declarative_and_jobs_zero_guard() {
     );
     let v: serde_json::Value = serde_json::from_slice(&ok.stdout).unwrap();
     assert_eq!(v["ok"], true);
+    assert_eq!(v["skipped"], true);
+    assert_eq!(v["reason"], "no compiled solver");
     assert_eq!(v["total"], 0);
     assert_eq!(v["passed"], 0);
     assert_eq!(v["failed"], 0);

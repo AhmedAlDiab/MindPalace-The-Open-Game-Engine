@@ -79,7 +79,7 @@ pub fn scaffold_with_options(
             crate::scaffold_luau::write_luau_project(root, name, &path)?;
         }
         other => {
-            return Err(CliError::asset(format!(
+            return Err(CliError::validation(format!(
                 "unknown template `{other}`; expected `empty`, `2d-arcade`, `rust` or `luau`"
             )));
         }

@@ -3,8 +3,7 @@
 use std::collections::BTreeMap;
 use std::process::Command;
 
-use mp_script::ScriptDiagnostic;
-
+use super::ScriptDiagnostic;
 use super::diagnostics::{failure, parse};
 use super::staging::Stage;
 use super::{imports, lex};
@@ -33,6 +32,7 @@ pub(super) fn run(
                     diagnostics.push(ScriptDiagnostic {
                         file: file.clone(),
                         line,
+                        col: None,
                         code: code.to_owned(),
                         message: message.to_owned(),
                     });

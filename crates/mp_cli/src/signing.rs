@@ -73,23 +73,41 @@ pub fn detect_with(root: &Path, env: impl Fn(&str) -> Option<String>) -> Signing
                     .any(|(name, value)| name == key && !value.is_empty())
             }) =>
         {
-            SigningSource::Keystore
-        }
-        _ => {
-            let complete = [
-                "MP_KEYSTORE_PATH",
-                "MP_KEYSTORE_PASSWORD",
-                "MP_KEY_ALIAS",
-                "MP_KEY_PASSWORD",
-            ]
-            .iter()
-            .all(|name| env(name).is_some_and(|value| !value.trim().is_empty()));
-            if complete {
-                SigningSource::Env
+            if properties
+                .iter()
+                .find(|(name, _)| name == "storeFile")
+                .is_some_and(|(_, path)| {
+                    let path = Path::new(path);
+                    let path = if path.is_absolute() {
+                        path.to_path_buf()
+                    } else {
+                        root.join("android").join(path)
+                    };
+                    path.is_file()
+                })
+            {
+                SigningSource::Keystore
             } else {
-                SigningSource::DebugFallback
+                fallback_source(&env)
             }
         }
+        _ => fallback_source(&env),
+    }
+}
+
+fn fallback_source(env: &impl Fn(&str) -> Option<String>) -> SigningSource {
+    let complete = [
+        "MP_KEYSTORE_PATH",
+        "MP_KEYSTORE_PASSWORD",
+        "MP_KEY_ALIAS",
+        "MP_KEY_PASSWORD",
+    ]
+    .iter()
+    .all(|name| env(name).is_some_and(|value| !value.trim().is_empty()));
+    if complete {
+        SigningSource::Env
+    } else {
+        SigningSource::DebugFallback
     }
 }
 
@@ -134,6 +152,7 @@ mod tests {
             "storeFile=release.jks\nstorePassword=a\nkeyAlias=b\nkeyPassword=c\n",
         )
         .unwrap();
+        std::fs::write(dir.join("android/release.jks"), b"keystore").unwrap();
         assert_eq!(detect_with(&dir, no_env), SigningSource::Keystore);
         let _ = std::fs::remove_dir_all(&dir);
     }

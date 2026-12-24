@@ -100,6 +100,7 @@ pub(crate) fn build_manifest() -> Value {
             "json_budget_bytes": mp_runtime::json_budget::STDOUT_JSON_CAP_BYTES,
             "max_digest_3d_bytes": schema_digest::MAX_DIGEST_3D_BYTES,
             "max_digest_bytes": schema_digest::MAX_DIGEST_BYTES,
+            "max_diagnostic_ticks": crate::diagnostic::MAX_DIAGNOSTIC_TICKS,
             "max_sim_ticks": mp_runtime::MAX_SIM_TICKS,
             "max_ui_label_bytes": mp_schema::MAX_UI_LABEL_BYTES,
             "max_ui_named_nodes": mp_schema::MAX_UI_NAMED_NODES,

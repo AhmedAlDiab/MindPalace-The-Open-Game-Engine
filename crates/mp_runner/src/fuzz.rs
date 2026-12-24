@@ -175,6 +175,17 @@ fn generate_steps(
     steps
 }
 
+fn steps_at_tick<'a>(remaining: &mut &'a [MonkeyStep], tick: u64) -> &'a [MonkeyStep] {
+    // Generation and ddmin preserve nondecreasing ticks, so matches are contiguous.
+    while remaining.first().is_some_and(|s| s.tick < tick) {
+        *remaining = &remaining[1..];
+    }
+    let count = remaining.iter().take_while(|s| s.tick == tick).count();
+    let (matching, tail) = remaining.split_at(count);
+    *remaining = tail;
+    matching
+}
+
 fn run_with_detectors(
     app: &mut GameApp,
     steps: &[MonkeyStep],
@@ -184,8 +195,9 @@ fn run_with_detectors(
     let mut tree: Option<UiTree> = None;
     app.present_headless_ui(&mut tree);
     let mut modal_stall = 0u64;
+    let mut remaining = steps;
     for t in 1..=ticks {
-        for s in steps.iter().filter(|s| s.tick == t) {
+        for s in steps_at_tick(&mut remaining, t) {
             if s.back {
                 app.push_back_press();
             }
@@ -205,11 +217,16 @@ fn run_with_detectors(
                 }
             }
         }
-        if catch_unwind(AssertUnwindSafe(|| app.step())).is_err() {
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| app.step())) {
             return Some(FuzzFault {
                 kind: FuzzFaultKind::Panic,
                 tick: t,
-                message: "simulation panicked".into(),
+                message: payload
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| payload.downcast_ref::<&str>().copied())
+                    .unwrap_or("simulation panicked")
+                    .to_owned(),
             });
         }
         let cam = app.camera_view();
@@ -224,10 +241,8 @@ fn run_with_detectors(
                 message: "non-finite camera view".into(),
             });
         }
-        for def in &app.scene().root_entities {
-            if let Some(name) = def.name.as_deref()
-                && let Some(e) = app.find_named(name)
-                && let Some(tr) = app.world_transform(e)
+        for id in app.world().ids() {
+            if let Some(tr) = app.world_transform(id)
                 && (!tr.x.is_finite()
                     || !tr.y.is_finite()
                     || !tr.rot.is_finite()
@@ -237,7 +252,16 @@ fn run_with_detectors(
                 return Some(FuzzFault {
                     kind: FuzzFaultKind::NanTransform,
                     tick: t,
-                    message: format!("non-finite Transform on `{name}`"),
+                    message: app
+                        .scene()
+                        .root_entities
+                        .iter()
+                        .filter_map(|def| def.name.as_deref())
+                        .find(|name| app.find_named(name) == Some(id))
+                        .map_or_else(
+                            || format!("non-finite Transform on entity StableId {}", id.raw()),
+                            |name| format!("non-finite Transform on `{name}`"),
+                        ),
                 });
             }
         }

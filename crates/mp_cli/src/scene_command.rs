@@ -197,8 +197,21 @@ fn finish(
     };
     let mut next_rev = prev_rev.clone();
     if changed && !dry_run {
-        undo::save_undo_snapshot(scene_path, &loaded.bytes, candidate_text.as_bytes())?;
         write_atomically(scene_path, &loaded.bytes, candidate_text.as_bytes())?;
+        if let Err(error) =
+            undo::save_undo_snapshot(scene_path, &loaded.bytes, candidate_text.as_bytes())
+        {
+            // Roll back only our own revision; never overwrite a concurrent edit.
+            write_atomically(scene_path, candidate_text.as_bytes(), &loaded.bytes).map_err(
+                |rollback| {
+                    CliError::asset(format!(
+                        "{}; could not restore scene: {}",
+                        error.message, rollback.message
+                    ))
+                },
+            )?;
+            return Err(error);
+        }
         next_rev = scene_rev(candidate_text.as_bytes());
     }
     meta["ok"] = json!(true);
@@ -227,4 +240,58 @@ fn finish(
         println!("scene {status} {}", scene_path.display());
     }
     Ok(0)
+}
+
+#[test]
+fn stale_scene_write_keeps_previous_undo_and_current_bytes() {
+    let dir = std::env::temp_dir().join(format!("mp-stale-edit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("scene.json");
+    let original =
+        br#"{"version":1,"name":"one","canvas":{"width":64,"height":64},"root_entities":[]}"#;
+    std::fs::write(&path, original).unwrap();
+    let loaded = load(&path).unwrap();
+    let mut candidate = loaded.document.clone();
+    candidate["name"] = json!("two");
+    let edit = || {
+        finish(
+            &path,
+            &loaded,
+            scene_rev(original),
+            candidate.clone(),
+            json!({}),
+            false,
+            false,
+            false,
+            false,
+        )
+    };
+    edit().unwrap();
+    let current = std::fs::read(&path).unwrap();
+    let (undo_path, _) = undo::undo_path_for(&path).unwrap();
+    let previous = std::fs::read(&undo_path).unwrap();
+    let mut stale = loaded.document.clone();
+    stale["name"] = json!("three");
+    let error = finish(
+        &path,
+        &loaded,
+        scene_rev(original),
+        stale,
+        json!({}),
+        false,
+        false,
+        false,
+        false,
+    )
+    .unwrap_err();
+    assert!(error.message.contains("changed on disk"));
+    assert_eq!(std::fs::read(&path).unwrap(), current);
+    assert_eq!(std::fs::read(&undo_path).unwrap(), previous);
+    run_undo(&path, false, false, false, false).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    std::fs::create_dir(&undo_path).unwrap();
+    assert!(edit().is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    std::fs::remove_dir_all(dir).unwrap();
 }

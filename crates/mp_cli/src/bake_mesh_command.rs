@@ -14,23 +14,24 @@ pub struct BakeMeshOptions {
 }
 
 pub fn run(opts: BakeMeshOptions) -> Result<u8, CliError> {
-    let rel_out = match validate_rel_out(&opts.out) {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let root = mp_platform::assets::find_project_root(&cwd).unwrap_or(cwd);
+    let rel_out = match validate_rel_out(&root, &opts.out) {
         Ok(p) => p,
         Err(msg) => return fail(&opts, msg),
     };
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let out_abs = cwd.join(&rel_out);
+    let out_abs = root.join(&rel_out);
     let report = match mp_tools::bake_mesh::bake_mesh(&opts.input, &out_abs) {
         Ok(r) => r,
         Err(msg) => return fail(&opts, msg),
     };
     let rel_mesh = report
         .mesh_path
-        .strip_prefix(&cwd)
+        .strip_prefix(&root)
         .unwrap_or(&report.mesh_path);
     let rel_meta = report
         .meta_path
-        .strip_prefix(&cwd)
+        .strip_prefix(&root)
         .unwrap_or(&report.meta_path);
     let mesh_str = to_forward_slash(rel_mesh);
     let meta_str = to_forward_slash(rel_meta);
@@ -75,7 +76,7 @@ fn fail(opts: &BakeMeshOptions, msg: impl Into<String>) -> Result<u8, CliError> 
     }
 }
 
-fn validate_rel_out(raw: &str) -> Result<PathBuf, String> {
+fn validate_rel_out(root: &Path, raw: &str) -> Result<PathBuf, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("output path must not be empty".to_owned());
@@ -91,15 +92,19 @@ fn validate_rel_out(raw: &str) -> Result<PathBuf, String> {
     {
         return Err(format!("output path must be relative: {trimmed}"));
     }
-    if path.components().any(|c| {
-        matches!(
-            c,
-            Component::ParentDir | Component::RootDir | Component::Prefix(_)
-        )
-    }) {
+    if trimmed.split(['/', '\\']).any(|part| part == "..") {
         return Err(format!("output path must not escape workspace: {trimmed}"));
     }
-    Ok(path.to_path_buf())
+    // The baker appends both suffixes, so check the actual output files too.
+    let stem = trimmed.strip_suffix(".mesh").unwrap_or(trimmed);
+    let mesh = format!("{stem}.mesh");
+    let resolve = |name: &str| {
+        mp_platform::assets::resolve_within(root, root, name)
+            .map_err(|error| format!("output path escapes project root: {error}"))
+    };
+    resolve(trimmed)?;
+    resolve(&format!("{mesh}.json"))?;
+    resolve(&mesh)
 }
 
 fn to_forward_slash(path: &Path) -> String {

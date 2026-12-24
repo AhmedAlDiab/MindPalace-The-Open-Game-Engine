@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use mp_core::DeterministicRng;
@@ -115,11 +116,11 @@ pub(super) fn run_with_detectors(
                 }
             }
         }
-        if catch_unwind(AssertUnwindSafe(|| app.step())).is_err() {
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| app.step())) {
             return Some(FuzzFault {
                 kind: FuzzFaultKind::Panic,
                 tick: t,
-                message: "simulation panicked".into(),
+                message: panic_message(payload.as_ref()),
             });
         }
         if let Some(fault) = check_non_finite(app, t) {
@@ -159,10 +160,8 @@ fn check_non_finite(app: &GameApp, tick: u64) -> Option<FuzzFault> {
             message: "non-finite camera view".into(),
         });
     }
-    for def in &app.scene().root_entities {
-        if let Some(name) = def.name.as_deref()
-            && let Some(e) = app.find_named(name)
-            && let Some(tr) = app.world_transform(e)
+    for id in app.world().ids() {
+        if let Some(tr) = app.world_transform(id)
             && (!tr.x.is_finite()
                 || !tr.y.is_finite()
                 || !tr.rot.is_finite()
@@ -172,9 +171,76 @@ fn check_non_finite(app: &GameApp, tick: u64) -> Option<FuzzFault> {
             return Some(FuzzFault {
                 kind: FuzzFaultKind::NanTransform,
                 tick,
-                message: format!("non-finite Transform on entity `{name}`"),
+                message: app
+                    .scene()
+                    .root_entities
+                    .iter()
+                    .filter_map(|def| def.name.as_deref())
+                    .find(|name| app.find_named(name) == Some(id))
+                    .map_or_else(
+                        || format!("non-finite Transform on entity StableId {}", id.raw()),
+                        |name| format!("non-finite Transform on entity `{name}`"),
+                    ),
             });
         }
     }
     None
+}
+
+fn panic_message(payload: &dyn Any) -> String {
+    payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or("simulation panicked")
+        .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_app() -> GameApp {
+        let scene = serde_json::from_str(
+            r#"{"version":1,"name":"fuzz","canvas":{"width":64,"height":64},"root_entities":[]}"#,
+        )
+        .unwrap();
+        GameApp::from_scene(scene, 1).unwrap()
+    }
+
+    #[test]
+    fn detectors_report_spawned_unnamed_transform() {
+        let mut app = empty_app();
+        app.spawn();
+        let (id, entity) = app.spawn();
+        app.world_mut()
+            .world_mut()
+            .insert_one(
+                entity,
+                mp_schema::Transform {
+                    scale_y: f32::INFINITY,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let fault = run_with_detectors(&mut app, &[], 1, 300).unwrap();
+        assert_eq!(fault.kind, FuzzFaultKind::NanTransform);
+        assert!(fault.message.contains(&format!("StableId {}", id.raw())));
+    }
+
+    #[test]
+    fn detectors_preserve_string_panics_and_handle_other_payloads() {
+        let cases: [(mp_runtime::FixedSystem, &str); 3] = [
+            (|_| panic!("borrowed"), "borrowed"),
+            (|_| std::panic::panic_any(String::from("owned")), "owned"),
+            (|_| std::panic::panic_any(42_u32), "simulation panicked"),
+        ];
+        for (system, message) in cases {
+            let mut app = empty_app();
+            app.add_fixed_system(mp_runtime::FixedStage::Update, system);
+            let fault = run_with_detectors(&mut app, &[], 1, 300).unwrap();
+            assert_eq!(fault.kind, FuzzFaultKind::Panic);
+            assert_eq!(fault.message, message);
+        }
+    }
 }

@@ -2,15 +2,16 @@
 
 use std::path::{Path, PathBuf};
 
-use mp_render_2d::{HeadlessRenderer, fit_viewport};
+use mp_render_2d::HeadlessRenderer;
 use mp_runtime::GamePlugin;
 use mp_runtime::replay::run_replay_with_ui;
 use mp_tools::shots::load_shots_spec;
-use serde_json::json;
+use serde_json::{Value, json};
 
+use crate::host::render::{new_stage, render_frame};
 use crate::host::{
     Args, EXIT_VALIDATION, RunnerError, SIM_DEFAULT_DATE, create_output_parent,
-    load_app_from_scene, load_scene, print_json, read_input_script, upload_assets,
+    load_app_with_plugin, load_scene, print_json_capped, read_input_script,
 };
 
 fn project_root_for_spec(spec_path: &Path, scene_hint: Option<&Path>) -> PathBuf {
@@ -62,6 +63,7 @@ pub(crate) fn run_shots<G: GamePlugin + Default>(
 
     let mut renderer: Option<(u32, u32, HeadlessRenderer)> = None;
     let mut stage: Option<Box<dyn mp_runtime::RenderStage>> = None;
+    let mut stage_scene = None;
     let plugin = G::default();
     let mut entries = Vec::with_capacity(shots.len());
     let mut any_blank = false;
@@ -94,7 +96,7 @@ pub(crate) fn run_shots<G: GamePlugin + Default>(
         };
 
         let scene = load_scene(&shot.scene)?;
-        let mut app = load_app_from_scene::<G>(shot.scene.clone(), scene, seed)?;
+        let mut app = load_app_with_plugin(shot.scene.clone(), scene, seed, &plugin)?;
         app.set_utc_date_override(Some(date));
         if let Some(insets) = shot.safe_area {
             app.set_safe_area(mp_platform::SafeAreaInsets {
@@ -105,104 +107,26 @@ pub(crate) fn run_shots<G: GamePlugin + Default>(
             });
         }
         let ui = run_replay_with_ui(&mut app, script, shot.tick);
-        let canvas = app.canvas_size();
 
         let needs_new = !matches!(renderer, Some((w, h, _)) if w == shot.width && h == shot.height);
         if needs_new {
             let created = HeadlessRenderer::new(shot.width, shot.height)
                 .map_err(|e| RunnerError::toolchain(e.to_string()))?;
-            stage = plugin.render_stage(
-                created.gpu(),
-                mp_runtime::render::wgpu::TextureFormat::Rgba8UnormSrgb,
-            );
             renderer = Some((shot.width, shot.height, created));
         }
         let (_, _, r) = renderer.as_mut().expect("renderer initialized");
-        let _textures = upload_assets(&app, r)?;
-        let mut quads = Vec::with_capacity(4096);
-        app.quads_into(&mut quads);
-        let viewport = Some(fit_viewport(
-            shot.width,
-            shot.height,
-            canvas.0 as f32 / canvas.1 as f32,
-        ));
-        if let Some(stage) = stage.as_mut() {
-            r.gpu().take_depth_failed();
-            stage.prepare(&app, shot.width, shot.height);
-            let stage_clears = stage.clears_color();
-            let camera = app.camera_view();
-            let clear = app.clear_color();
-            r.render_with_clear(
-                (!stage_clears).then_some(clear),
-                |gpu, enc, view, r2d, batch| {
-                    let mut ctx = mp_runtime::render::FrameContext {
-                        gpu,
-                        clear_this_pass: stage_clears,
-                        clear_color: clear,
-                        device: &gpu.device,
-                        queue: &gpu.queue,
-                        encoder: enc,
-                        view,
-                        format: mp_runtime::render::wgpu::TextureFormat::Rgba8UnormSrgb,
-                        width: shot.width,
-                        height: shot.height,
-                    };
-                    stage.draw(&mut ctx);
-                    batch.clear();
-                    batch.extend(quads.iter().copied());
-                    r2d.render(
-                        &gpu.device,
-                        &gpu.queue,
-                        enc,
-                        view,
-                        canvas,
-                        camera,
-                        viewport,
-                        batch,
-                    );
-                },
-            );
-            crate::host::check_frame_depth(r, args)?;
-        } else {
-            r.render(
-                app.clear_color(),
-                &quads,
-                canvas,
-                app.camera_view(),
-                viewport,
-            );
+        if needs_new || stage_scene != Some(shot.scene.as_path()) {
+            stage = new_stage(&plugin, r);
+            stage_scene = Some(shot.scene.as_path());
         }
-        let mut ui_diag = None;
-        if !shot.hide_ui
-            && let Some(tree) = ui
-        {
-            let (theme, font) = mp_runtime::ui::ui_style_for(&app);
-            let mut diagnostics = mp_runtime::ui::ui_diagnostics_for(
-                &tree,
-                &theme,
-                font,
-                [canvas.0 as f32, canvas.1 as f32],
-            );
-            diagnostics.dropped_gesture_count = app.dropped_gesture_count();
-            diagnostics.dropped_colliders = app.dropped_colliders();
-            diagnostics.dropped_tweens = app.dropped_tweens();
-            diagnostics.dropped_timelines = app.dropped_timelines();
-            diagnostics.dropped_anim_events = app.dropped_anim_events();
-            ui_diag = Some(diagnostics);
-            mp_runtime::ui::render_headless_ui(
-                r,
-                &tree,
-                &theme,
-                font,
-                canvas,
-                app.camera_view(),
-                viewport,
-                app.safe_area(),
-            );
-        }
-        let rgba = r
-            .read_rgba()
-            .map_err(|e| RunnerError::toolchain(e.to_string()))?;
+        let (rgba, ui_diag) = render_frame(
+            &mut app,
+            args,
+            r,
+            &mut stage,
+            (shot.width, shot.height),
+            |_| ui.filter(|_| !shot.hide_ui),
+        )?;
         let stats = mp_tools::pixel_stats_within(&rgba, app.background_srgb8(), 1);
         create_output_parent(&shot.out_path)?;
         mp_tools::write_png(&shot.out_path, shot.width, shot.height, &rgba).map_err(|e| {
@@ -236,7 +160,20 @@ pub(crate) fn run_shots<G: GamePlugin + Default>(
         entries.push(entry);
     }
 
-    let ok = !any_blank;
+    emit_shots_report(args, spec_path, entries, !any_blank, print_json_capped);
+    if any_blank {
+        return Err(RunnerError::validation("one or more shots rendered blank"));
+    }
+    Ok(())
+}
+
+fn emit_shots_report(
+    args: &Args,
+    spec_path: &Path,
+    entries: Vec<Value>,
+    ok: bool,
+    emit: impl FnOnce(&Value, bool),
+) {
     if args.flag("--json") {
         let mut envelope = json!({
             "ok": ok,
@@ -248,10 +185,68 @@ pub(crate) fn run_shots<G: GamePlugin + Default>(
             envelope["exit_code"] = json!(EXIT_VALIDATION);
             envelope["error"] = json!("one or more shots rendered blank");
         }
-        print_json(&envelope);
+        emit(&envelope, args.flag("--verbose"));
     }
-    if any_blank {
-        return Err(RunnerError::validation("one or more shots rendered blank"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::serialize_json_capped;
+    use mp_runtime::json_budget::STDOUT_JSON_CAP_BYTES;
+
+    #[test]
+    fn oversized_shots_report_is_capped_unless_verbose() {
+        let spec = "shots.json";
+        let entries: Vec<_> = (0..160)
+            .map(|index| {
+                json!({
+                    "name": format!("frame_{index:03}"),
+                    "scene": "scenes/main.scene.json",
+                    "out": format!("shots/frame_{index:03}.png"),
+                    "width": 64,
+                    "height": 64,
+                    "tick": index,
+                    "hide_ui": false,
+                    "non_background_pixels": 256,
+                    "distinct_colours": 2,
+                    "blank": false,
+                    "state_hash": "ed1947465865795a",
+                })
+            })
+            .collect();
+        let serialize_report = |raw: &[String]| {
+            let args = Args::parse("snap", raw).unwrap();
+            let mut output = None;
+            emit_shots_report(
+                &args,
+                Path::new(spec),
+                entries.clone(),
+                true,
+                |value, verbose| output = Some(serialize_json_capped(value, verbose)),
+            );
+            output.expect("expected a shots JSON report")
+        };
+
+        let mut raw = ["--shots", spec, "--json"].map(str::to_owned).to_vec();
+        let capped_text = serialize_report(&raw);
+        raw.push("--verbose".to_owned());
+        let full_text = serialize_report(&raw);
+
+        assert!(capped_text.len() <= STDOUT_JSON_CAP_BYTES);
+        let capped: Value = serde_json::from_str(&capped_text).unwrap();
+        assert_eq!(capped["ok"], json!(true));
+        assert_eq!(capped["spec"], json!(spec));
+        assert_eq!(capped["count"], json!(entries.len()));
+        assert_eq!(capped["payload_truncated"], json!(true));
+        assert!(capped["omitted_bytes"].as_u64().unwrap() > 0);
+        assert!(capped.get("shots").is_none());
+
+        assert!(full_text.len() > STDOUT_JSON_CAP_BYTES);
+        let full: Value = serde_json::from_str(&full_text).unwrap();
+        assert_eq!(
+            full,
+            json!({"ok": true, "spec": spec, "count": entries.len(), "shots": entries})
+        );
     }
-    Ok(())
 }

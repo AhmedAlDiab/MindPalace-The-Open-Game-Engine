@@ -165,6 +165,17 @@ pub fn sync_icons(
     ) {
         "@drawable/ic_launcher_background"
     } else {
+        // A previous PNG configuration removed the color referenced below.
+        let color = values_dir.join("ic_launcher_background.xml");
+        if background.is_none() && !color.exists() {
+            write_file(
+                &color,
+                include_bytes!(
+                    "../templates/android/app/src/main/res/values/ic_launcher_background.xml"
+                ),
+            )?;
+        }
+        remove_if_present(&res_dir.join("drawable/ic_launcher_background.png"));
         "@color/ic_launcher_background"
     };
     let anydpi = res_dir.join("mipmap-anydpi-v26");
@@ -268,6 +279,13 @@ mod tests {
         }
         assert!(res.join("drawable/ic_launcher_background.png").is_file());
         assert!(!res.join("values/ic_launcher_background.xml").exists());
+        sync_icons(&res, &project, Some("assets/fg.png"), None).unwrap();
+        assert!(!res.join("drawable/ic_launcher_background.png").exists());
+        assert!(res.join("values/ic_launcher_background.xml").is_file());
+        for file in ["ic_launcher.xml", "ic_launcher_round.xml"] {
+            let xml = std::fs::read_to_string(res.join("mipmap-anydpi-v26").join(file)).unwrap();
+            assert!(xml.contains("@color/ic_launcher_background"));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -49,6 +49,8 @@ pub fn run(opts: VerifyLevelsOptions<'_>) -> Result<u8, CliError> {
         "failures": [],
         "ok": true,
         "passed": 0,
+        "skipped": true,
+        "reason": "no compiled solver",
         "total": 0,
     });
     if opts.json_output {

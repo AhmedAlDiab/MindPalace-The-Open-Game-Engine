@@ -4,12 +4,12 @@
 //! `mp_runner` binary, so `mp sim`/`snap`/`preview` delegate to `cargo run`.
 //! Two properties matter and both live here:
 //!
-//! * The child's exit code is mapped into the documented `0–4` range, because
+//! * The child's exit code is mapped into the documented `0–5` range, because
 //!   cargo reports its own build failures as `101` and a signal-terminated
 //!   child has no code at all.
 //! * Under `--json`, stdout must carry exactly one JSON object. Both streams
-//!   are captured and forwarded byte-for-byte, and a child with invalid stdout
-//!   hands the envelope back to `main` instead of leaving stdout empty.
+//!   are captured; only manifest fallback metadata requires re-encoding a
+//!   valid report. Invalid stdout hands the envelope back to `main`.
 
 use std::io::Write;
 use std::path::Path;
@@ -17,22 +17,21 @@ use std::process::Command as CargoCommand;
 
 use crate::{CliError, EXIT_TOOLCHAIN};
 
-/// Fold a child exit status into the documented `0–4` range.
+/// Fold a child exit status into the documented `0–5` range.
 ///
-/// Anything outside it (`5`, cargo's `101`, a killed child's `None`) becomes
+/// Anything outside it (`6`, cargo's `101`, a killed child's `None`) becomes
 /// [`EXIT_TOOLCHAIN`], so a caller never has to understand cargo's conventions.
 fn map_exit_code(code: Option<i32>) -> u8 {
     match code {
-        Some(code) if (0..=EXIT_TOOLCHAIN as i32).contains(&code) => code as u8,
+        Some(code) if (0..=5).contains(&code) => code as u8,
         _ => EXIT_TOOLCHAIN,
     }
 }
 
 /// Run `cargo run --quiet --package <package> -- <command> <args>` in `root`.
 ///
-/// Returns the mapped exit code. Under `--json` the child's streams are
-/// forwarded verbatim; when the child failed without printing an object the
-/// returned error asks `main` to emit the fallback envelope.
+/// Returns the mapped exit code. When the child failed without printing an
+/// object the returned error asks `main` to emit the fallback envelope.
 pub fn run(
     root: &Path,
     package: &str,
@@ -61,7 +60,7 @@ pub fn run(
 
     let output = cargo.output().map_err(launch)?;
     let code = map_exit_code(output.status.code());
-    if !valid_report(&output.stdout) {
+    let Some(report) = valid_report(&output.stdout) else {
         forward(&[], &output.stderr);
         let code = if code == 0 { EXIT_TOOLCHAIN } else { code };
         // A build failure or panic leaves stdout empty: the child owns no
@@ -69,28 +68,120 @@ pub fn run(
         return Err(CliError {
             code,
             message: format!(
-                "{program} run exited {} (mapped to exit {code}) without writing a JSON report containing exactly one object",
+                "{program} run exited {} (mapped to exit {code}) without writing a JSON report containing exactly one object{}",
                 output
                     .status
                     .code()
-                    .map_or_else(|| "without status".to_owned(), |raw| raw.to_string())
+                    .map_or_else(|| "without status".to_owned(), |raw| raw.to_string()),
+                stderr_excerpt(&output.stderr, root),
             ),
             report: None,
             json_emitted: false,
         });
+    };
+    if crate::manifest::defaults_used() {
+        crate::print_json_with(&report, args.iter().any(|arg| arg == "--verbose"));
+        forward(&[], &output.stderr);
+    } else {
+        forward(&output.stdout, &output.stderr);
     }
-    forward(&output.stdout, &output.stderr);
     Ok(code)
 }
-fn valid_report(stdout: &[u8]) -> bool {
-    serde_json::from_slice::<serde_json::Value>(stdout).is_ok_and(|v| v.is_object())
+
+fn valid_report(stdout: &[u8]) -> Option<serde_json::Value> {
+    serde_json::from_slice(stdout)
+        .ok()
+        .filter(serde_json::Value::is_object)
+}
+
+/// Keep the build error and its cause, not the full environment or command line.
+fn stderr_excerpt(stderr: &[u8], root: &Path) -> String {
+    let mut errors = Vec::new();
+    let mut tail = std::collections::VecDeque::new();
+    for raw in String::from_utf8_lossy(stderr).lines() {
+        let clean = crate::build_log::sanitize_line(raw);
+        let line = clean.trim();
+        let lower = line.to_ascii_lowercase();
+        if line.is_empty()
+            || line.contains(" | ")
+            || line.starts_with('|')
+            || line.starts_with("cargo:")
+            || line.starts_with("---")
+            || line.starts_with("process didn't exit successfully:")
+            || line.contains("`rustc ")
+            || [
+                "password",
+                "secret",
+                "token",
+                "authorization",
+                "api_key",
+                "private_key",
+                "credential",
+                "://",
+            ]
+            .iter()
+            .any(|key| lower.contains(key))
+        {
+            continue;
+        }
+        let line = if root.is_absolute() {
+            line.replace(root.to_string_lossy().as_ref(), "<project>")
+        } else {
+            line.to_owned()
+        };
+        let text: String = line
+            .split_whitespace()
+            .map(|word| {
+                if word.contains(['/', '\\']) {
+                    "<path>"
+                } else {
+                    word
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(300)
+            .collect();
+        if errors.contains(&text) || tail.contains(&text) {
+            continue;
+        }
+        // A build script's actual prerequisite is often plain text following
+        // Cargo's generic error header. Reserve room for both ends of the log.
+        if errors.len() < 3
+            && [
+                "error",
+                "failed",
+                "not found",
+                "missing",
+                "required",
+                "install",
+                "help:",
+            ]
+            .iter()
+            .any(|pattern| lower.contains(pattern))
+        {
+            errors.push(text);
+        } else {
+            if tail.len() == 3 {
+                tail.pop_front();
+            }
+            tail.push_back(text);
+        }
+    }
+    errors.extend(tail);
+    if errors.is_empty() {
+        String::new()
+    } else {
+        format!("; stderr: {}", errors.join("; "))
+    }
 }
 #[test]
 fn delegated_stdout_requires_one_object() {
     for s in ["", "log {}", "{} {}", "[]", "null", "{bad"] {
-        assert!(!valid_report(s.as_bytes()));
+        assert!(valid_report(s.as_bytes()).is_none());
     }
-    assert!(valid_report(b" {}\n"));
+    assert!(valid_report(b" {}\n").is_some());
 }
 
 /// Copy the child's captured streams to ours, byte for byte.
@@ -108,8 +199,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn child_stderr_is_actionable_bounded_and_sanitized() {
+        let log = format!(
+            "noise\n\x1b[31merror: build failed\x1b[0m\n  missing g++ at /private/bin/compiler\nTOKEN=hidden\n{}",
+            "error: λ".repeat(500)
+        );
+        let excerpt = stderr_excerpt(log.as_bytes(), Path::new("."));
+        assert!(excerpt.contains("error: build failed"));
+        assert!(excerpt.contains("missing g++"));
+        assert!(!excerpt.contains(['\x1b', '/']));
+        assert!(!excerpt.contains("hidden"));
+        assert!(excerpt.chars().count() < 400);
+        assert!(stderr_excerpt(b"", Path::new(".")).is_empty());
+        let log = b"error: failed to run custom build command\n--- stderr\nset CXX to g++";
+        let excerpt = stderr_excerpt(log, Path::new("."));
+        assert!(excerpt.contains("set CXX to g++"));
+    }
+
+    #[test]
     fn documented_codes_pass_through_untouched() {
-        for code in 0..=EXIT_TOOLCHAIN as i32 {
+        for code in 0..=5_i32 {
             assert_eq!(
                 map_exit_code(Some(code)),
                 code as u8,
@@ -121,7 +230,7 @@ mod tests {
     #[test]
     fn cargo_failures_and_signals_become_exit_4() {
         // 101 is cargo's own build failure; `None` is a killed child.
-        for code in [Some(5), Some(101), Some(255), Some(-1), None] {
+        for code in [Some(6), Some(101), Some(255), Some(-1), None] {
             assert_eq!(
                 map_exit_code(code),
                 EXIT_TOOLCHAIN,

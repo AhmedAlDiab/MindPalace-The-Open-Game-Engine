@@ -10,18 +10,20 @@
 
 use mp_schema::ValidationReport;
 
-/// Maximum errors kept in `validate --json` output.
+/// Per-list limit for errors and warnings in `validate --json` output.
 pub const MAX_JSON_ERRORS: usize = 50;
 
 /// Alphabetically sorted catalog of stable machine-readable error codes.
 pub const ERROR_CODES: &[&str] = &[
     "ATLAS_FRAME_OUT_OF_BOUNDS",
     "CIRCLE_NOT_SQUARE",
+    "CORRUPT_UNDO_SNAPSHOT",
     "DUPLICATE_CAMERA",
     "DUPLICATE_ID",
     "DUPLICATE_INSTANCE_FIELD",
     "DUPLICATE_INSTANCE_ROW",
     "EMPTY_ASSET_PATH",
+    "EMPTY_ATLAS_FRAME",
     "EMPTY_FRAME",
     "EMPTY_FRAMES",
     "EMPTY_NAME",
@@ -53,6 +55,7 @@ pub const ERROR_CODES: &[&str] = &[
     "INVALID_VALUE",
     "INVALID_ZOOM",
     "LABEL_TOO_LONG",
+    "MISSING_ASSET",
     "MISSING_ATLAS_FRAME",
     "MISSING_ENTITY",
     "MISSING_FIELD",
@@ -88,14 +91,13 @@ pub fn enrich(report: &mut ValidationReport) {
     }
 }
 
-/// Cap a report's errors for machine output. Returns true when truncated.
+/// Cap both diagnostic lists and report whether either lost entries.
 pub fn cap_for_json(report: &mut ValidationReport) -> bool {
-    if report.errors.len() > MAX_JSON_ERRORS {
-        report.errors.truncate(MAX_JSON_ERRORS);
-        true
-    } else {
-        false
-    }
+    let truncated =
+        report.errors.len() > MAX_JSON_ERRORS || report.warnings.len() > MAX_JSON_ERRORS;
+    report.errors.truncate(MAX_JSON_ERRORS);
+    report.warnings.truncate(MAX_JSON_ERRORS);
+    truncated
 }
 
 fn hint_for(path: &str, code: &str, message: &str) -> String {
@@ -514,5 +516,24 @@ mod tests {
         }
         assert!(cap_for_json(&mut report));
         assert_eq!(report.errors.len(), 50);
+    }
+
+    #[test]
+    fn warning_overflow_marks_truncation_with_or_without_errors() {
+        for errors in [0, MAX_JSON_ERRORS + 3] {
+            let mut report = ValidationReport {
+                errors: (0..errors)
+                    .map(|_| err("$", "INVALID_SIZE", "size"))
+                    .collect(),
+                warnings: (0..=MAX_JSON_ERRORS)
+                    .map(|i| err("$", "SHADER_GPU_CHECK_SKIPPED", &i.to_string()))
+                    .collect(),
+            };
+            assert!(cap_for_json(&mut report));
+            assert_eq!(report.errors.len(), errors.min(MAX_JSON_ERRORS));
+            assert_eq!(report.warnings.len(), MAX_JSON_ERRORS);
+            assert_eq!(report.warnings[0].message, "0");
+            assert!(!cap_for_json(&mut report));
+        }
     }
 }

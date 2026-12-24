@@ -223,13 +223,31 @@ fn is_admob_app_id(id: &str) -> bool {
 
 pub use mp_tools::launch_defaults::{SimSection, WindowSection};
 
+// The CLI dispatches one command on the calling thread. A report can cover
+// several lookups (e.g. --shots); a later hit must not hide an earlier miss.
+thread_local! {
+    static DEFAULTS_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn defaults_used() -> bool {
+    DEFAULTS_USED.get()
+}
+
+/// Start a new dispatch even if the preceding command emitted no report.
+pub(super) fn begin_command() {
+    DEFAULTS_USED.set(false);
+}
+
 impl Manifest {
     /// The nearest project boundary owns launch defaults; never inherit an
     /// outer project's settings through a nearer Cargo-only boundary.
     pub fn for_input(input: &Path) -> Result<Self, CliError> {
         match mp_platform::assets::find_project_root(input) {
             Some(root) if root.join("mindpalace.toml").is_file() => Self::load(&root),
-            _ => Ok(Self::default()),
+            _ => {
+                DEFAULTS_USED.set(true);
+                Ok(Self::default())
+            }
         }
     }
     /// Read `mindpalace.toml` from a project root.
@@ -401,6 +419,14 @@ fn is_java_package_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_fallback_is_scoped_to_one_command() {
+        DEFAULTS_USED.set(true);
+        assert!(defaults_used());
+        begin_command();
+        assert!(!defaults_used());
+    }
 
     #[test]
     fn defaults_match_design_notes_e4() {

@@ -227,7 +227,14 @@ fn execute(
             Ok(scene) => scene,
             Err(mut report) => {
                 crate::validate_hints::enrich(&mut report);
-                let first = &report.errors[0];
+                let Some(first) = report.errors.first() else {
+                    return Err(StepFail::new(
+                        "validate",
+                        EXIT_VALIDATION,
+                        "scene validation failed without an error detail",
+                        "fix scene schema",
+                    ));
+                };
                 return Err(StepFail::new(
                     "validate",
                     EXIT_VALIDATION,
@@ -252,7 +259,7 @@ fn execute(
             "sim",
             EXIT_VALIDATION,
             format!("ticks {} exceeds maximum of {MAX_SIM_TICKS}", sim.ticks),
-            "reduce sim.ticks to <= 1000000",
+            format!("reduce sim.ticks to <= {MAX_SIM_TICKS}"),
         ));
     }
     let seed = sim_spec.and_then(|s| s.seed).unwrap_or(42);

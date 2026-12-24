@@ -193,6 +193,44 @@ fn bakes_glb_and_gltf_bin_and_base64_into_valid_mpm1() {
 }
 
 #[test]
+fn nested_mesh_output_is_project_relative() {
+    let root = temp_dir("project");
+    let nested = root.join("models");
+    fs::create_dir(&nested).unwrap();
+    fs::write(root.join("mindpalace.toml"), "[project]\nname='demo'\n").unwrap();
+    let bin = tri_bin();
+    fs::write(
+        nested.join("tri.glb"),
+        build_glb(&gltf_json(bin.len(), None), &bin),
+    )
+    .unwrap();
+    let run = || {
+        Command::new(mp())
+            .current_dir(&nested)
+            .args(["bake", "mesh", "tri.glb", "--out", "out/tri", "--json"])
+            .output()
+            .unwrap()
+    };
+    let out = run();
+    assert!(out.status.success());
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["mesh_path"], "out/tri.mesh");
+    assert_eq!(value["meta_path"], "out/tri.mesh.json");
+    assert!(root.join("out/tri.mesh").is_file());
+    assert!(root.join("out/tri.mesh.json").is_file());
+    assert!(!nested.join("out").exists());
+    #[cfg(unix)]
+    {
+        let meta = root.join("out/tri.mesh.json");
+        fs::remove_file(&meta).unwrap();
+        std::os::unix::fs::symlink("missing", meta).unwrap();
+        assert_eq!(run().status.code(), Some(1));
+        assert!(!root.join("out/missing").exists());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn rejects_escaping_bin_uris_and_out_paths() {
     let dir = temp_dir("escape");
     let bin = tri_bin();
