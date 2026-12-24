@@ -7,13 +7,14 @@
 //! APK hard-fails with exit code 4 at `>= 5,000,000 B` or `>= 5.0 MiB`.
 
 use std::fs::{self, File};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, Stdio};
 
 use serde_json::{Value, json};
 
 use crate::CliError;
+use crate::build_inputs::Abi;
 use crate::manifest::{AndroidValidation, FeatureMapping, Manifest};
 
 /// Decimal byte ceiling for the base arm64 release APK.
@@ -296,7 +297,12 @@ pub fn cmd_build_android(
         }
         let task = args.last().map(String::as_str).unwrap_or_default();
         let message = format!("Gradle {task} failed with exit code {:?}", status.code());
-        Err(report_failure(ErrorClass::Gradle, message))
+        let class = if task == ":app:verifyApk" {
+            verify_apk_failure_class()
+        } else {
+            ErrorClass::Gradle
+        };
+        Err(report_failure(class, message))
     };
     // APKs are built with ABI splits enabled (one APK per ABI). AGP forbids
     // split APKs when building an app bundle, so bundleRelease runs in its own
@@ -320,8 +326,21 @@ pub fn cmd_build_android(
         apk_dir.as_deref(),
         bundle_dir.as_deref(),
         symbols_dir.as_deref(),
-    )?;
+    )
+    .map_err(|error| {
+        if error.code == crate::EXIT_TOOLCHAIN {
+            report_failure(ErrorClass::Toolchain, error.message)
+        } else {
+            error
+        }
+    })?;
     artifacts.sort_by(|a, b| a.path.cmp(&b.path));
+    if aab && !artifacts.iter().any(|artifact| artifact.kind == "aab") {
+        return Err(report_failure(
+            ErrorClass::Gradle,
+            "Gradle completed without emitting the requested AAB".to_owned(),
+        ));
+    }
 
     let requires_arm64 = requires_arm64_gate(is_base, aab, options.abi);
     let (size_gate, size_failure) = if release {
@@ -333,14 +352,20 @@ pub fn cmd_build_android(
     // Report a missing split even when the build produced no native files to
     // check for alignment. With a split present, keep the alignment gate first.
     if release && size_failure != Some(SizeGateFailure::MissingArm64) {
-        sixteen_kb = verify_16kb(
+        sixteen_kb = match verify_16kb(
             &android_dir,
             &library,
-            build_type,
+            options.abi,
             &artifacts,
             json_output,
             apk,
-        )?;
+        ) {
+            Ok(report) => report,
+            Err(error) => {
+                let class = verify_16kb_failure_class(&error.message);
+                return Err(report_failure(class, error.message));
+            }
+        };
         if sixteen_kb["passed"].as_bool() != Some(true) {
             let message =
                 "16 KB page-size verification failed: a packaged .so has a LOAD segment not \
@@ -412,7 +437,12 @@ pub fn cmd_build_android(
                 .iter()
                 .find(|a| a.kind == kind && abi.is_none_or(|want| a.abi.as_deref() == Some(want)))
         };
-        let apk_artifact = primary("apk", Some("arm64-v8a")).or_else(|| primary("apk", None));
+        let apk_artifact = if release {
+            largest_arm64_apk(&artifacts)
+        } else {
+            primary("apk", Some("arm64-v8a"))
+        }
+        .or_else(|| primary("apk", None));
         let aab_artifact = primary("aab", None);
         let symbols_artifact = primary("symbols", None);
         print_json(&json!({
@@ -485,6 +515,51 @@ pub fn cmd_build_android(
         );
     }
     Ok(0)
+}
+
+fn verify_16kb_failure_class(message: &str) -> ErrorClass {
+    let alignment = if let Some(launch) = message.strip_prefix("could not run ") {
+        let executable = launch.split_once(": ").map_or(launch, |(path, _)| path);
+        matches!(
+            executable.rsplit(['/', '\\']).next(),
+            Some("llvm-readelf" | "llvm-readelf.exe")
+        )
+    } else {
+        message.contains("no LOAD segments") || message.contains("zipalign not found")
+    };
+    if alignment {
+        ErrorClass::AlignmentGate
+    } else {
+        ErrorClass::Toolchain
+    }
+}
+
+fn verify_apk_failure_class() -> ErrorClass {
+    let Some(path) = crate::build_log::take() else {
+        return ErrorClass::Gradle;
+    };
+    let log = fs::read_to_string(&path).unwrap_or_default();
+    crate::build_log::remember(path);
+    // The log also includes prerequisite tasks, transfer sizes and cache limits.
+    // Match the verifier's diagnostics, not an earlier task banner plus a size.
+    let structural = [
+        "corrupt ELF",
+        "truncated section headers",
+        "PT_LOAD",
+        "exact 1 MiB truncation",
+        "no APK files",
+        "no .so entries",
+    ];
+    if log.lines().any(|line| {
+        structural.iter().any(|marker| line.contains(marker))
+            || ((line.contains("1048576") || line.contains("1 MiB"))
+                && line.contains("truncat")
+                && (line.contains(".so:") || line.contains("ELF") || line.contains("verifyApk:")))
+    }) {
+        ErrorClass::AlignmentGate
+    } else {
+        ErrorClass::Gradle
+    }
 }
 
 struct GameIdentity {
@@ -738,11 +813,15 @@ fn collect_artifacts(
                 continue;
             }
             let abi = if kind == "apk" {
-                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                ["arm64-v8a", "x86_64", "armeabi-v7a", "x86"]
-                    .iter()
-                    .find(|abi| name.contains(**abi))
-                    .map(|abi| abi.to_string())
+                apk_abi_from_entries(&path)?.or_else(|| {
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    let matches: Vec<_> = ["arm64-v8a", "x86_64", "armeabi-v7a", "x86"]
+                        .into_iter()
+                        .filter(|abi| name.contains(abi))
+                        .filter(|abi| *abi != "x86" || !name.contains("x86_64"))
+                        .collect();
+                    (matches.len() == 1).then(|| matches[0].to_owned())
+                })
             } else {
                 None
             };
@@ -758,6 +837,181 @@ fn collect_artifacts(
         collect_symbols(dir, &mut artifacts)?;
     }
     Ok(artifacts)
+}
+
+// Use the Android JDK in source-file mode, once per archive pass. Only the
+// trusted source goes on the class path. NUL framing preserves literal names
+// (including newlines); only numeric ordinals are ever used as output paths.
+const ZIP_READER: &str = r#"
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.zip.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+class MpZipReader {
+    public static void main(String[] args) throws IOException {
+        boolean bundle = args[1].equals("aab");
+        boolean list = args[1].equals("list");
+        Set<String> seen = new HashSet<>();
+        byte[] buffer = new byte[65536];
+        long remaining = 2L << 30;
+        int listing = 0;
+        Path listingFile = Path.of(args[2], "members.bin");
+        try (ZipFile zip = new ZipFile(args[0]);
+             OutputStream names = new BufferedOutputStream(
+                 Files.newOutputStream(listingFile, StandardOpenOption.CREATE_NEW))) {
+            for (var entries = zip.entries(); entries.hasMoreElements();) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                int start = bundle ? name.indexOf('/') + 1 : 0;
+                if ((bundle && start == 0) || !name.startsWith("lib/", start)
+                        || !name.endsWith(".so")) continue;
+                byte[] encoded = name.getBytes(UTF_8);
+                listing += encoded.length + 1;
+                if (listing > (16 << 20) || seen.size() >= 65535 || name.indexOf(0) >= 0
+                        || !seen.add(name)) throw new IOException("invalid or duplicate entry: " + name);
+                if (!list) {
+                    long limit = Math.min(512L << 20, remaining);
+                    if (entry.getSize() < 0 || entry.getSize() > limit)
+                        throw new IOException("native entry exceeds staging limit: " + name);
+                    Path file = Path.of(args[2], (seen.size() - 1) + ".so");
+                    CRC32 crc = new CRC32();
+                    long size = 0;
+                    try (InputStream in = zip.getInputStream(entry);
+                         OutputStream out = Files.newOutputStream(file, StandardOpenOption.CREATE_NEW)) {
+                        for (int n; (n = in.read(buffer)) != -1;) {
+                            size += n;
+                            if (size > entry.getSize()) throw new IOException("invalid size");
+                            crc.update(buffer, 0, n);
+                            out.write(buffer, 0, n);
+                        }
+                    } catch (IOException error) {
+                        throw new IOException("cannot extract " + name, error);
+                    }
+                    if (size != entry.getSize() || crc.getValue() != entry.getCrc())
+                        throw new IOException("invalid size or CRC: " + name);
+                    remaining -= size;
+                }
+                names.write(encoded);
+                names.write(0);
+            }
+        }
+    }
+}
+"#;
+
+/// Own the private source and any numbered libraries until inspection finishes.
+struct ZipStage {
+    dir: PathBuf,
+    names: String,
+}
+
+impl Drop for ZipStage {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl ZipStage {
+    fn create() -> std::io::Result<Self> {
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        for attempt in 0..128 {
+            let dir = std::env::temp_dir().join(format!("mp-zip-{}-{attempt}", std::process::id()));
+            match builder.create(&dir) {
+                Ok(()) => {
+                    return Ok(Self {
+                        dir,
+                        names: String::new(),
+                    });
+                }
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(ErrorKind::AlreadyExists.into())
+    }
+
+    fn open(path: &Path, mode: &str) -> Result<Self, CliError> {
+        Self::open_with_jvm_args(path, mode, &[])
+    }
+
+    fn open_with_jvm_args(path: &Path, mode: &str, args: &[&str]) -> Result<Self, CliError> {
+        const MAX_LISTING: u64 = 16 << 20;
+        let failure = |error: std::io::Error| {
+            CliError::toolchain(format!(
+                "could not inspect {} with Java: {error}",
+                path.display()
+            ))
+        };
+        let mut stage = Self::create().map_err(failure)?;
+        let source = stage.dir.join("MpZipReader.java");
+        File::create_new(&source)
+            .and_then(|mut file| file.write_all(ZIP_READER.as_bytes()))
+            .map_err(failure)?;
+        let java = std::env::var_os("JAVA_HOME")
+            .filter(|home| !home.is_empty())
+            .map(|home| PathBuf::from(home).join("bin").join("java"))
+            .unwrap_or_else(|| PathBuf::from("java"));
+        // Synchronous output waits for the JDK even on a rejected member; no
+        // live child holds files when the stage is dropped on an early return.
+        let output = ProcessCommand::new(java)
+            .env_remove("JAVA_TOOL_OPTIONS")
+            .env_remove("JDK_JAVA_OPTIONS")
+            .env_remove("_JAVA_OPTIONS")
+            .args(args)
+            .args(["-Xmx128m", "--class-path"])
+            .arg(&stage.dir)
+            .arg(source)
+            .arg(std::path::absolute(path).map_err(failure)?)
+            .arg(mode)
+            .arg(&stage.dir)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(failure)?;
+        if !output.status.success() {
+            return Err(CliError::toolchain(format!(
+                "could not read ZIP {} with the Android JDK ({}): {}",
+                path.display(),
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        // JVM startup messages can appear on stdout even on success. Only the
+        // closed, private listing contains the NUL-framed UTF-8 member names.
+        File::open(stage.dir.join("members.bin"))
+            .and_then(|file| file.take(MAX_LISTING + 1).read_to_string(&mut stage.names))
+            .map_err(failure)?;
+        if stage.names.len() as u64 > MAX_LISTING
+            || (!stage.names.is_empty() && !stage.names.ends_with('\0'))
+        {
+            return Err(CliError::toolchain(format!(
+                "invalid or oversized ZIP member listing for {}",
+                path.display()
+            )));
+        }
+        Ok(stage)
+    }
+}
+
+fn apk_abi_from_entries(path: &Path) -> Result<Option<String>, CliError> {
+    let mut abis = ZipStage::open(path, "list")?
+        .names
+        .split_terminator('\0')
+        .filter_map(|entry| {
+            let mut parts = entry.split('/');
+            (parts.next() == Some("lib"))
+                .then(|| parts.next())
+                .flatten()
+                .filter(|_| parts.next().is_some_and(|name| name.ends_with(".so")))
+                .map(str::to_owned)
+        })
+        .collect::<Vec<_>>();
+    abis.sort();
+    abis.dedup();
+    Ok((abis.len() == 1).then(|| abis.remove(0)))
 }
 
 fn collect_symbols(dir: &Path, artifacts: &mut Vec<Artifact>) -> Result<(), CliError> {
@@ -795,7 +1049,6 @@ fn artifacts_json(artifacts: &[Artifact]) -> Value {
     )
 }
 
-/// 16 KB verification on release builds: every packaged `.so` must have all
 /// Reject old shells before Gradle can package a stale shared library.
 fn require_generated_jni_layout(android_dir: &Path) -> Result<(), String> {
     let script = fs::read_to_string(android_dir.join("app/build.gradle.kts")).unwrap_or_default();
@@ -819,63 +1072,111 @@ fn contains_shared_library(directory: &Path) -> bool {
     })
 }
 
+/// Only the locked, cleared package outputs establish provenance. Gradle may
+/// legitimately reuse native intermediates older than every package.
+fn visit_packaged_libraries(
+    artifacts: &[Artifact],
+    package: &str,
+    selection: Abi,
+    require_apk: bool,
+    mut inspect: impl FnMut(&str, &str, &Path) -> Result<(), CliError>,
+) -> Result<(), CliError> {
+    let abis: &[&str] = match selection {
+        Abi::All => &["arm64-v8a", "x86_64"],
+        Abi::Arm64V8a => &["arm64-v8a"],
+        Abi::X86_64 => &["x86_64"],
+    };
+    // A bundle cannot stand in for a missing APK split, or vice versa.
+    let mut missing_splits = abis.to_vec();
+    let expected = format!("lib{package}.so");
+    let mut saw_bundle = false;
+    for artifact in artifacts {
+        let path = &artifact.path;
+        let split = match artifact.kind {
+            "apk" => Some(artifact.abi.as_deref().ok_or_else(|| {
+                CliError::toolchain(format!("unknown APK split ABI in {}", path.display()))
+            })?),
+            "aab" => {
+                saw_bundle = true;
+                None
+            }
+            _ => continue,
+        };
+        let mut missing = split.map_or_else(|| abis.to_vec(), |abi| vec![abi]);
+        let stage = ZipStage::open(path, artifact.kind)?;
+        for (index, entry) in stage.names.split_terminator('\0').enumerate() {
+            let (module, relative) = if split.is_some() {
+                ("base", entry)
+            } else if let Some(parts) = entry.split_once('/') {
+                parts
+            } else {
+                continue;
+            };
+            let Some(native) = relative.strip_prefix("lib/") else {
+                continue;
+            };
+            let (abi, name) = native.split_once('/').unwrap_or_default();
+            if module.is_empty()
+                || abi.is_empty()
+                || name.is_empty()
+                || name.contains('/')
+                || split.is_some_and(|want| want != abi)
+            {
+                return Err(CliError::toolchain(format!(
+                    "invalid or ambiguous native entry {}!{entry}",
+                    path.display()
+                )));
+            }
+            if module == "base" && name == expected {
+                missing.retain(|want| *want != abi);
+            }
+            let label = format!("{}!{entry}", path.display());
+            inspect(abi, &label, &stage.dir.join(format!("{index}.so")))?;
+        }
+        if let Some(abi) = missing.first() {
+            return Err(CliError::toolchain(format!(
+                "missing {expected} for {abi} in {}",
+                path.display()
+            )));
+        }
+        if let Some(abi) = split {
+            missing_splits.retain(|want| *want != abi);
+        }
+    }
+    if require_apk && let Some(abi) = missing_splits.first() {
+        return Err(CliError::toolchain(format!("missing {abi} APK split")));
+    }
+    if !require_apk && !saw_bundle {
+        return Err(CliError::toolchain("missing release bundle"));
+    }
+    Ok(())
+}
+
 /// LOAD segments must align to a power-of-two multiple of `0x4000`, and every
 /// APK must pass `zipalign -c -P 16 4`; missing tools fail closed.
 fn verify_16kb(
     android_dir: &Path,
     package: &str,
-    variant: &str,
+    selection: Abi,
     artifacts: &[Artifact],
     json_output: bool,
     require_zipalign: bool,
 ) -> Result<Value, CliError> {
-    // Native outputs are variant-scoped. Never inspect the old source-set path:
-    // a stale ignored `.so` there must not be certifiable or packageable.
-    let jni_libs = android_dir
-        .join("app/build/generated/mpJniLibs")
-        .join(variant);
-    let expected = format!("lib{package}.so");
-    let mut sos = Vec::new();
-    if jni_libs.is_dir() {
-        for abi_entry in std::fs::read_dir(&jni_libs).map_err(|error| {
-            CliError::asset(format!("could not read {}: {error}", jni_libs.display()))
-        })? {
-            let abi_entry =
-                abi_entry.map_err(|error| CliError::asset(format!("I/O failed: {error}")))?;
-            let abi_path = abi_entry.path();
-            if !abi_path.is_dir() {
-                continue;
-            }
-            let abi = abi_entry.file_name().to_string_lossy().into_owned();
-            for so_entry in std::fs::read_dir(&abi_path).map_err(|error| {
-                CliError::asset(format!("could not read {}: {error}", abi_path.display()))
-            })? {
-                let so_entry =
-                    so_entry.map_err(|error| CliError::asset(format!("I/O failed: {error}")))?;
-                let so_path = so_entry.path();
-                if so_path.extension().and_then(|ext| ext.to_str()) == Some("so") {
-                    sos.push((abi.clone(), so_path));
-                }
-            }
-        }
-    }
-    if sos.is_empty() {
+    if !artifacts.iter().any(|a| matches!(a.kind, "apk" | "aab")) {
         if require_generated_jni_layout(android_dir).is_err()
             || contains_shared_library(&android_dir.join("app/src/main/jniLibs"))
         {
             return Err(CliError::toolchain(legacy_jni_message()));
         }
         return Err(CliError::toolchain(format!(
-            "no .so files under {} (expected {expected}); the cargo-ndk build did not run",
-            jni_libs.display()
+            "no packaged .so files (expected lib{package}.so); the cargo-ndk build did not run"
         )));
     }
-    sos.sort_by(|a, b| a.1.cmp(&b.1));
 
     let readelf = locate_llvm_readelf()?;
     let mut passed = true;
     let mut details = Vec::new();
-    for (abi, so) in &sos {
+    let inspect = |abi: &str, label: &str, so: &Path| {
         let output = ProcessCommand::new(&readelf)
             .args(["-lW"])
             .arg(so)
@@ -883,14 +1184,11 @@ fn verify_16kb(
             .map_err(|error| {
                 CliError::toolchain(format!("could not run {}: {error}", readelf.display()))
             })?;
-        check_readelf_status(output.status.success(), &output.stderr, so)?;
+        check_readelf_status(output.status.success(), &output.stderr, label)?;
         let text = String::from_utf8_lossy(&output.stdout);
         let alignments = crate::elf_align::load_segment_alignments(&text);
         if alignments.is_empty() {
-            return Err(CliError::toolchain(format!(
-                "no LOAD segments in {}",
-                so.display()
-            )));
+            return Err(CliError::toolchain(format!("no LOAD segments in {label}")));
         }
         let abi_ok = crate::elf_align::all_load_segments_aligned(&text);
         if !json_output {
@@ -906,12 +1204,14 @@ fn verify_16kb(
         }
         details.push(json!({
             "abi": abi,
-            "so": so.display().to_string(),
+            "so": label,
             "load_segments": alignments.len(),
             "load_aligns": alignments.iter().map(|align| align.map(|v| format!("0x{v:x}"))).collect::<Vec<_>>(),
             "aligned_0x4000": abi_ok,
         }));
-    }
+        Ok(())
+    };
+    visit_packaged_libraries(artifacts, package, selection, require_zipalign, inspect)?;
 
     let mut zipalign_ok = true;
     let mut zipalign_details = Vec::new();
@@ -1031,14 +1331,13 @@ fn locate_zipalign_with(
     })
 }
 
-fn check_readelf_status(success: bool, stderr: &[u8], so: &Path) -> Result<(), CliError> {
+fn check_readelf_status(success: bool, stderr: &[u8], so: &str) -> Result<(), CliError> {
     if success {
         return Ok(());
     }
     let detail = String::from_utf8_lossy(stderr).trim().to_owned();
     Err(CliError::toolchain(format!(
-        "llvm-readelf failed for {}{}",
-        so.display(),
+        "llvm-readelf failed for {so}{}",
         if detail.is_empty() {
             String::new()
         } else {
@@ -1077,6 +1376,14 @@ enum SizeGateFailure {
     TooLarge(u64),
 }
 
+/// Use the same worst-case split for the size gate and primary release report.
+fn largest_arm64_apk(artifacts: &[Artifact]) -> Option<&Artifact> {
+    artifacts
+        .iter()
+        .filter(|a| a.kind == "apk" && a.abi.as_deref() == Some("arm64-v8a"))
+        .min_by_key(|a| std::cmp::Reverse(a.bytes))
+}
+
 /// A base release APK request must produce an arm64 split below both ceilings.
 /// Other release requests report the size if a split is available.
 fn size_gate_report(
@@ -1086,10 +1393,7 @@ fn size_gate_report(
     if !requires_arm64_apk {
         return (json!({ "applied": false, "passed": true }), None);
     }
-    let arm64_bytes = artifacts
-        .iter()
-        .find(|a| a.kind == "apk" && a.abi.as_deref() == Some("arm64-v8a"))
-        .map(|a| a.bytes);
+    let arm64_bytes = largest_arm64_apk(artifacts).map(|a| a.bytes);
     // Both ceilings are enforced explicitly: 5,000,000 B (decimal) is the
     // stricter one, 5.0 MiB (5,242,880 B) is the traditional check.
     let passed = arm64_bytes.is_some_and(|bytes| {
@@ -1127,11 +1431,288 @@ mod tests {
 
     #[test]
     fn readelf_failure_returns_stderr_instead_of_parsing_empty_stdout() {
-        let error = check_readelf_status(false, b"invalid ELF header", Path::new("libgame.so"))
-            .unwrap_err();
+        let error = check_readelf_status(false, b"invalid ELF header", "libgame.so").unwrap_err();
         assert_eq!(error.code, crate::EXIT_TOOLCHAIN);
         assert!(error.message.contains("libgame.so"));
         assert!(error.message.contains("invalid ELF header"));
+    }
+
+    // Small stored ZIP fixtures with real CRCs, readable by both -Z1 and -p.
+    fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
+        write_zip_encoded(path, entries, None);
+    }
+
+    fn write_zip_encoded(path: &Path, entries: &[(&str, &[u8])], deflated: Option<&[u8]>) {
+        let mut zip = Vec::new();
+        let mut central = Vec::new();
+        for &(name, bytes) in entries {
+            let method = if deflated.is_some() { 8 } else { 0 };
+            let payload = deflated.unwrap_or(bytes);
+            let offset = zip.len() as u32;
+            let mut crc = u32::MAX;
+            for &byte in bytes {
+                crc ^= u32::from(byte);
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ if crc & 1 == 1 { 0xedb8_8320 } else { 0 };
+                }
+            }
+            zip.extend_from_slice(b"PK\x03\x04");
+            central.extend_from_slice(b"PK\x01\x02\x14\x00");
+            for header in [&mut zip, &mut central] {
+                header.extend_from_slice(&[20, 0, 0, 0, method, 0, 0, 0, 33, 0]);
+                header.extend_from_slice(&(!crc).to_le_bytes());
+                header.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+                header.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+                header.extend_from_slice(&(name.len() as u16).to_le_bytes());
+                header.extend_from_slice(&[0; 2]);
+            }
+            zip.extend_from_slice(name.as_bytes());
+            zip.extend_from_slice(payload);
+            central.extend_from_slice(&[0; 10]);
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(name.as_bytes());
+        }
+        let offset = zip.len() as u32;
+        zip.extend_from_slice(&central);
+        zip.extend_from_slice(b"PK\x05\x06");
+        zip.extend_from_slice(&[0; 4]);
+        zip.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&(central.len() as u32).to_le_bytes());
+        zip.extend_from_slice(&offset.to_le_bytes());
+        zip.extend_from_slice(&[0; 2]);
+        fs::write(path, zip).unwrap();
+    }
+
+    #[test]
+    fn jvm_stdout_does_not_prefix_first_native_member() {
+        let root = ZipStage::create().unwrap();
+        let apk = root.dir.join("game.apk");
+        let first = "lib/arm64-v8a/libgame.so";
+        write_zip(&apk, &[(first, b"game")]);
+        // Enable JVM startup logging on this child only, not the test process.
+        let stage = ZipStage::open_with_jvm_args(&apk, "apk", &["-Xlog:gc=info:stdout"]).unwrap();
+        assert_eq!(stage.names, format!("{first}\0"));
+        assert_eq!(fs::read(stage.dir.join("0.so")).unwrap(), b"game");
+    }
+
+    #[test]
+    fn deflated_native_members_keep_literal_names_and_clean_up() {
+        let root = ZipStage::create().unwrap();
+        let apk = root.dir.join("game [debug].apk");
+        let sdk = "lib/x86_64/lib extra[*]?\n.so";
+        // Raw DEFLATE stream for "hello" (ZIP method 8, no zlib wrapper).
+        write_zip_encoded(
+            &apk,
+            &[("lib/x86_64/libgame.so", b"hello"), (sdk, b"hello")],
+            Some(&[0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00]),
+        );
+        let artifacts = collect_artifacts(Some(&root.dir), None, None).unwrap();
+        assert_eq!(artifacts[0].abi.as_deref(), Some("x86_64"));
+        let mut paths = Vec::new();
+        let inspect = |_: &str, label: &str, file: &Path| {
+            assert_eq!(fs::read(file).unwrap(), b"hello");
+            paths.push(file.to_owned());
+            if label.ends_with(sdk) {
+                return Err(CliError::toolchain("literal SDK member"));
+            }
+            Ok(())
+        };
+        let error =
+            visit_packaged_libraries(&artifacts, "game", Abi::X86_64, true, inspect).unwrap_err();
+        assert_eq!(error.message, "literal SDK member");
+        assert_eq!(paths.len(), 2);
+        assert_ne!(paths[0], paths[1]);
+        assert!(paths.iter().all(|path| !path.parent().unwrap().exists()));
+    }
+
+    #[test]
+    fn ambiguous_apk_filename_does_not_guess_abi() {
+        let root = std::env::temp_dir().join(format!("mp-abi-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let apk = root.join("game-arm64-v8a-x86_64.apk");
+        let collect = || collect_artifacts(Some(&root), None, None).unwrap();
+        write_zip(&apk, &[("classes.dex", b"dex")]);
+        let artifacts = collect();
+        assert_eq!(artifacts.len(), 1);
+        assert_eq!(artifacts[0].abi, None);
+        write_zip(&apk, &[("lib/x86_64/libgame.so", b"game")]);
+        assert_eq!(collect()[0].abi.as_deref(), Some("x86_64"));
+        fs::remove_file(apk).unwrap();
+        write_zip(&root.join("game-x86_64.apk"), &[("classes.dex", b"dex")]);
+        assert_eq!(collect()[0].abi.as_deref(), Some("x86_64"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn packaged_libraries_ignore_old_intermediates_and_check_every_so() {
+        let root = std::env::temp_dir().join(format!("mp-packaged-{}", std::process::id()));
+        let generated = root.join("app/build/generated/mpJniLibs/release");
+        for abi in ["arm64-v8a", "x86_64"] {
+            fs::create_dir_all(generated.join(abi)).unwrap();
+            let so = generated.join(abi).join("libgame.so");
+            fs::write(&so, b"old").unwrap();
+            File::options()
+                .write(true)
+                .open(so)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH)
+                .unwrap();
+        }
+        let dir = root.join("app/build/outputs/apk/release");
+        fs::create_dir_all(&dir).unwrap();
+        let apk = dir.join("app-arm64-v8a.apk");
+        write_zip(
+            &apk,
+            &[
+                ("lib/arm64-v8a/libgame.so", b"packaged"),
+                ("lib/arm64-v8a/libsdk.so", b"sdk"),
+                ("assets/unused.so", b"unused"),
+            ],
+        );
+        let artifacts = collect_artifacts(Some(&dir), None, None).unwrap();
+        let mut checked = Vec::new();
+        let inspect = |abi: &str, _: &str, so: &Path| {
+            assert_eq!(abi, "arm64-v8a");
+            checked.push(fs::read_to_string(so).unwrap());
+            Ok(())
+        };
+        visit_packaged_libraries(&artifacts, "game", Abi::Arm64V8a, true, inspect).unwrap();
+        assert_eq!(checked, ["packaged", "sdk"]);
+        let check_all =
+            || visit_packaged_libraries(&artifacts, "game", Abi::All, true, |_, _, _| Ok(()));
+        let error = check_all().unwrap_err();
+        assert!(error.message.contains("missing x86_64 APK split"));
+        let reject_sdk = |_: &str, label: &str, _: &Path| {
+            if label.ends_with("libsdk.so") {
+                return Err(CliError::toolchain("bad SDK library"));
+            }
+            Ok(())
+        };
+        let error = visit_packaged_libraries(&artifacts, "game", Abi::Arm64V8a, true, reject_sdk)
+            .unwrap_err();
+        assert_eq!(error.message, "bad SDK library");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+
+        // A readable listing is not enough: corrupt the payload, not the CRC.
+        let mut bytes = fs::read(&apk).unwrap();
+        let index = bytes.windows(8).position(|w| w == b"packaged").unwrap();
+        bytes[index] ^= 1;
+        fs::write(&apk, bytes).unwrap();
+        let error = check_all().unwrap_err();
+        assert!(error.message.contains("lib/arm64-v8a/libgame.so"));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bundle_and_splits_require_independent_game_library_coverage() {
+        let root = std::env::temp_dir().join(format!("mp-coverage-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let bundle = root.join("app.aab");
+        let arm = root.join("app-arm64-v8a.apk");
+        let x86 = root.join("app-x86_64.apk");
+        let check = |apk: bool| {
+            let artifacts = collect_artifacts(apk.then_some(root.as_path()), Some(&root), None)?;
+            visit_packaged_libraries(&artifacts, "game", Abi::All, apk, |_, _, _| Ok(()))
+        };
+        write_zip(
+            &bundle,
+            &[
+                ("base/lib/arm64-v8a/libgame.so", b"arm"),
+                ("base/lib/x86_64/libsdk.so", b"sdk"),
+            ],
+        );
+        let error = check(false).unwrap_err();
+        assert!(error.message.contains("libgame.so for x86_64"));
+        write_zip(
+            &bundle,
+            &[
+                ("base/lib/arm64-v8a/libgame.so", b"arm"),
+                ("base/lib/x86_64/libgame.so", b"x86"),
+            ],
+        );
+        check(false).unwrap();
+        write_zip(&arm, &[("lib/arm64-v8a/libgame.so", b"arm")]);
+        let error = check(true).unwrap_err();
+        assert!(error.message.contains("missing x86_64 APK"));
+        write_zip(&x86, &[("lib/x86_64/libsdk.so", b"sdk")]);
+        let error = check(true).unwrap_err();
+        assert!(error.message.contains("libgame.so for x86_64"));
+        write_zip(&x86, &[("lib/x86_64/libgame.so", b"x86")]);
+        check(true).unwrap();
+        fs::write(&bundle, b"not a ZIP").unwrap();
+        assert!(check(true).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn verify_apk_structural_markers_are_alignment_failures() {
+        let root = std::env::temp_dir().join(format!("mp-apk-marker-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let log_path = root.join("gradle.log");
+        let classify = |log: &str| {
+            fs::write(&log_path, log).unwrap();
+            crate::build_log::remember(log_path.clone());
+            let class = verify_apk_failure_class();
+            assert_eq!(crate::build_log::take().as_ref(), Some(&log_path));
+            class
+        };
+        for marker in [
+            "corrupt ELF",
+            "truncated section headers",
+            "PT_LOAD",
+            "PT_LOAD segment out of bounds",
+            "no PT_LOAD segments",
+            "exact 1 MiB truncation",
+            "lib/arm64-v8a/libgame.so: truncated at 1048576 bytes",
+            "no APK files",
+            "no .so entries",
+            "no .so entries under lib/",
+        ] {
+            let log = format!("Execution failed for task ':app:verifyApk'.\n> {marker}");
+            assert_eq!(classify(&log), ErrorClass::AlignmentGate, "{marker}");
+        }
+        for diagnostic in [
+            "Could not resolve dependency",
+            "Download failed after 1048576 bytes",
+            "Cache limit exceeded: 1 MiB",
+            "Gradle log truncated at 1 MiB (1048576 bytes)",
+        ] {
+            let log = format!(
+                "> Task :app:verifyApk UP-TO-DATE\n> Task :app:compile FAILED\n{diagnostic}"
+            );
+            assert_eq!(classify(&log), ErrorClass::Gradle, "{diagnostic}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bare_alignment_errors_have_json_class_and_hint() {
+        let manifest = Manifest::default();
+        let report_for = |message: &str| {
+            let class = verify_16kb_failure_class(message);
+            build_failure_json(class, message, &[], true, "debug", &manifest)
+        };
+        for message in [
+            "no LOAD segments",
+            "could not run llvm-readelf",
+            "could not run llvm-readelf: permission denied",
+            "could not run /Android SDK/ndk/bin/llvm-readelf: permission denied",
+            r"could not run C:\Android SDK\ndk\bin\llvm-readelf.exe: access denied",
+            "zipalign not found",
+        ] {
+            let report = report_for(message);
+            assert_eq!(report["error_class"], "alignment_gate");
+            assert_eq!(report["hint"], ErrorClass::AlignmentGate.hint());
+            assert!(!report["hint"].as_str().unwrap().is_empty());
+        }
+        for message in [
+            "could not run llvm-readelf-wrapper: permission denied",
+            "could not run /Android SDK/bin/clang: llvm-readelf unavailable",
+        ] {
+            assert_eq!(report_for(message)["error_class"], "toolchain");
+        }
     }
 
     #[test]
@@ -1196,14 +1777,14 @@ mod tests {
         assert!(message.contains("legacy Android JNI layout"));
         assert!(message.contains("upgrade"));
         assert!(!message.contains("the cargo-ndk build did not run"));
-        let error = verify_16kb(&root, "demo", "release", &[], true, true).unwrap_err();
+        let error = verify_16kb(&root, "demo", Abi::All, &[], true, true).unwrap_err();
         assert_eq!(error.message, message);
         fs::write(root.join("app/build.gradle.kts"), "// generated/mpJniLibs").unwrap();
-        let error = verify_16kb(&root, "demo", "release", &[], true, true).unwrap_err();
+        let error = verify_16kb(&root, "demo", Abi::All, &[], true, true).unwrap_err();
         assert!(error.message.contains("the cargo-ndk build did not run"));
         fs::create_dir_all(root.join("app/src/main/jniLibs/arm64-v8a")).unwrap();
         fs::write(root.join("app/src/main/jniLibs/arm64-v8a/libdemo.so"), []).unwrap();
-        let error = verify_16kb(&root, "demo", "release", &[], true, true).unwrap_err();
+        let error = verify_16kb(&root, "demo", Abi::All, &[], true, true).unwrap_err();
         assert_eq!(error.message, message);
         fs::remove_dir_all(root).unwrap();
     }
@@ -1223,7 +1804,7 @@ mod tests {
         let arm64 = apk_dir.join("app-arm64-v8a-release.apk");
         fs::create_dir_all(&apk_dir).unwrap();
         fs::create_dir_all(&bundle_dir).unwrap();
-        fs::write(&arm64, b"stale APK").unwrap();
+        write_zip(&arm64, &[("lib/arm64-v8a/libgame.so", b"stale")]);
         fs::write(bundle_dir.join("app-release.aab"), b"stale bundle").unwrap();
 
         let before = collect_artifacts(Some(&apk_dir), Some(&bundle_dir), None).unwrap();
@@ -1233,7 +1814,10 @@ mod tests {
         clear_output_dir(&apk_dir).unwrap();
         clear_output_dir(&bundle_dir).unwrap();
         fs::create_dir_all(&apk_dir).unwrap();
-        fs::write(apk_dir.join("app-x86_64-release.apk"), b"fresh APK").unwrap();
+        write_zip(
+            &apk_dir.join("app-x86_64-release.apk"),
+            &[("lib/x86_64/libgame.so", b"fresh")],
+        );
         let after = collect_artifacts(Some(&apk_dir), Some(&bundle_dir), None).unwrap();
         fs::remove_dir_all(&root).unwrap();
 
@@ -1290,6 +1874,34 @@ mod tests {
     }
 
     #[test]
+    fn largest_arm64_split_controls_release_size_and_path_in_either_order() {
+        let root = ZipStage::create().unwrap();
+        let small = root.dir.join("a.apk");
+        let large = root.dir.join("app-arm64-v8a-release.apk");
+        let game = "lib/arm64-v8a/libgame.so";
+        write_zip(&small, &[(game, b"game")]);
+        write_zip(&large, &[(game, &vec![0; SIZE_CEILING_BYTES as usize])]);
+        let bytes = fs::metadata(&large).unwrap().len();
+        let mut artifacts = collect_artifacts(Some(&root.dir), None, None).unwrap();
+        artifacts.sort_by(|a, b| a.path.cmp(&b.path));
+        assert_eq!(artifacts.len(), 2);
+        assert_eq!(artifacts[0].path, small);
+        assert_eq!(artifacts[0].abi.as_deref(), Some("arm64-v8a"));
+        assert!(artifacts[0].bytes < SIZE_CEILING_BYTES);
+        assert!(bytes > SIZE_CEILING_BYTES);
+        for _ in 0..2 {
+            let primary = largest_arm64_apk(&artifacts).unwrap();
+            assert_eq!(primary.path, large);
+            assert_eq!(primary.bytes, bytes);
+            let (report, failure) = size_gate_report(&artifacts, true);
+            assert_eq!(report["arm64_bytes"], bytes);
+            assert_eq!(report["passed"], false);
+            assert_eq!(failure, Some(SizeGateFailure::TooLarge(bytes)));
+            artifacts.reverse();
+        }
+    }
+
+    #[test]
     fn base_release_apk_size_gate_enforces_strict_ceiling() {
         let mut artifacts = [Artifact {
             path: "app-arm64-v8a-release.apk".into(),
@@ -1330,7 +1942,6 @@ mod tests {
 
     #[test]
     fn requires_arm64_gate_covers_every_reachable_selection() {
-        use crate::build_inputs::Abi;
         assert!(requires_arm64_gate(true, false, Abi::All));
         assert!(requires_arm64_gate(true, false, Abi::Arm64V8a));
         assert!(!requires_arm64_gate(true, false, Abi::X86_64));

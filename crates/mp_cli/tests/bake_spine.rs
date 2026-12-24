@@ -71,6 +71,27 @@ fn bake_spine_is_deterministic_and_rejects_escaping_out() {
     assert_eq!(ja["digest"], jb["digest"]);
     assert_eq!(ja["bone_count"], 2);
     assert_eq!(ja["slot_count"], 1);
+    std::fs::write(dir.join("mindpalace.toml"), "[project]\nname='demo'\n").unwrap();
+    let nested = dir.join("models");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::copy(&src, nested.join("hero.json")).unwrap();
+    let output = Command::new(mp_bin())
+        .current_dir(&nested)
+        .args([
+            "bake",
+            "spine",
+            "hero.json",
+            "--out",
+            "out/hero.spine.baked.json",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["out"], "out/hero.spine.baked.json");
+    assert!(dir.join("out/hero.spine.baked.json").is_file());
+    assert!(!nested.join("out").exists());
     assert_eq!(
         std::fs::read(dir.join("assets/hero_a.spine.baked.json")).unwrap(),
         std::fs::read(dir.join("assets/hero_b.spine.baked.json")).unwrap()

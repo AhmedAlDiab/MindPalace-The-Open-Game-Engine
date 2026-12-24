@@ -54,6 +54,8 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                 return finish(&options, stages, code, None);
             }
         }
+    } else {
+        stages.push(json!({"name":"cargo", "skipped":true, "reason":"no Cargo project"}));
     }
 
     let mut validate_args = vec!["validate".to_owned(), "--json".to_owned()];
@@ -188,7 +190,7 @@ fn run_cli_stage(name: &str, args: &[String]) -> Result<StageResult, CliError> {
         .output()
         .map_err(|error| CliError::toolchain(format!("could not run {name}: {error}")))?;
     let code = match output.status.code() {
-        Some(code @ 0..=4) => code as u8,
+        Some(code @ 0..=5) => code as u8,
         _ => 4,
     };
     let value = serde_json::from_slice::<Value>(&output.stdout).unwrap_or_else(|error| {

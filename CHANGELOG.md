@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (Track 1 Wave 1A — CLI and Compiled Runner)
+
+- **Determinism:** `verify-determinism-matrix.sh` cleans up only its own working files and requires an explicit pass for each exact physics and Luau test name. A filter matching no tests no longer counts as success.
+- **CLI automation:** Compiled runs receive absolute paths and `mp sim` honors `--time`. Delegated JSON must contain one object; documented exits `0`–`5` pass through, including revision conflicts (`5`). `mp batch` and `mp verify --spec` enforce the simulation tick limit and reject blank captures.
+- **Android packages:** `mp build android` checks native libraries in the APKs and AAB rather than stale intermediates, requires game libraries for the selected ABIs and applies the base release size gate to the largest eligible arm64 APK. Diagnostics distinguish obsolete JNI layouts, missing outputs and alignment tool failures.
+- **Checks and diffs:** `mp check` reports skipped Cargo checks on data-only projects, and `mp verify-levels` reports when no compiled solver is available. Luau analyzer diagnostics map back to original lines and columns. Snapshot diffs count each added or removed entity once in stable-ID order.
+- **Project tools:** `mp capabilities --json` lists the diagnostic tick limit and asset and undo errors. `mp map` includes materials, screen-space components and tilemaps. `mp new` validates the game ID and template before writing; mesh and Spine bake outputs resolve relative to the project root.
+- **Compiled snapshots:** Full frames, `--crop` and `--shots` share the registered plugin’s render path. A depth failure exits `4` before writing the affected PNG. Shots reuse a render stage only while scene and size match. `mp snap --shots <spec> --json` respects the default 32 KB cap; use `--verbose` for the full report. Conflicting snap modes are rejected; `--query` remains repeatable.
+- **Spatial queries:** `mp snap --query` addresses unnamed drawables by live stable ID (`#<id.raw()>`). Bounds combine emitted shapes, sprites, nine-slices, glyphs and tilemap cells per entity. World geometry follows the camera; screen-space geometry bypasses it.
+- **Fuzzing:** The compiled runner processes replay steps in one pass, preserving order within each tick. Detectors now catch non-finite transforms on unnamed entities and retain panic messages. `mp fuzz` exits `1` on a detected fault. Save a repro with `--repro-out <file>` and replay it with `mp sim --input <file>`.
+
+### Verification (Track 1 Wave 1A)
+
+- **Linux:** `fmt` passed on Rust `1.96.0`; workspace Clippy (`--all-targets`, `-D warnings`) passed on `1.96.0` and `1.100.1`. Workspace tests passed in debug on each compiler (**1,471**) and in release on `1.96.0` (**1,470**), each run covering 185 suites with 0 failed, ignored or filtered tests. Rust `1.100.1` also passed 15 focused gesture checks; release checks on that compiler were targeted only.
+- **Java on each compiler:** With `MP_REQUIRE_JAVA=1` and OpenJDK/javac `21.0.13.1`, **49 tests across 3 suites** passed, including 7 `compiled_java_*` scenarios. The separate policy test also passed. No skips.
+- **Release zero-allocation on each compiler:** **20/20 tests** passed across 13 binaries. `mp_script` reported `rust_allocs=0` and Luau memory `512,584 B` → `512,584 B` (`0 B` delta).
+- **Determinism:** **20/20** checks passed across **4/4** compiler/profile combinations (5 per combination, including 8 exact named test passes across the matrix). **4/4** direct optimized `m2_arcade` simulations at seed 42, tick 600 matched replay `ed1947465865795a` and no-input `f55156021c8928ca`. Other baselines unchanged: scaffold `04f1d8d81584f121`, physics `7b0025d3cffb17d5`, Luau `a323325b725f8342`.
+
 ### Added (Track 2 Step 1 — Luau Authoring Verbs)
 
 - **Bridge validation:** Added safe validation for authoring inputs and handles; invalid handles or inputs fail safely, with allocation boundaries kept explicit.

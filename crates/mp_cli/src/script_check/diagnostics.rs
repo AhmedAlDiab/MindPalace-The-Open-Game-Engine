@@ -3,29 +3,37 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use mp_script::ScriptDiagnostic;
-
+use super::ScriptDiagnostic;
 use super::staging::LineMap;
 
 pub(super) fn failure(file: &str, message: &str) -> ScriptDiagnostic {
     ScriptDiagnostic {
         file: file.to_owned(),
         line: 1,
+        col: None,
         code: "MP_SCRIPT_TYPE".to_owned(),
         message: message.to_owned(),
     }
 }
 
-fn location(text: &str) -> Option<(&str, u32)> {
+fn location(text: &str) -> Option<(&str, u32, u32)> {
+    // Split from the right: module paths can contain parentheses or a drive prefix.
+    if let Some(location) = text.strip_suffix(')') {
+        let (path, start) = location.rsplit_once('(')?;
+        let (line, col) = start.split_once(',')?;
+        let line = line.trim().parse::<u32>().ok()?;
+        let col = col.trim().parse::<u32>().ok()?;
+        return (line > 0).then_some((path.trim_end(), line, col));
+    }
     let (path, range) = text.rsplit_once(':')?;
     let (start, end) = range.split_once('-')?;
     let (line, column) = start.split_once('.')?;
     let (last, finish) = end.split_once('.')?;
-    column.parse::<u32>().ok()?;
+    let col = column.parse::<u32>().ok()?;
     last.parse::<u32>().ok()?;
     finish.parse::<u32>().ok()?;
     let line = line.parse::<u32>().ok()?;
-    (line > 0).then_some((path, line))
+    (line > 0).then_some((path, line, col))
 }
 
 fn clean_message(message: &str, root: &str) -> String {
@@ -52,7 +60,7 @@ pub(super) fn parse(
         let Some((prefix, message)) = line.trim().split_once(": ") else {
             continue;
         };
-        let Some((path, number)) = location(prefix) else {
+        let Some((path, number, col)) = location(prefix) else {
             continue;
         };
         // Lints (notably LocalUnused for the injected local) aren't type errors.
@@ -73,13 +81,18 @@ pub(super) fn parse(
             continue;
         };
         let mut diagnostic = failure(file, &clean_message(message, &root));
+        diagnostic.col = Some(map.original_column(number, col));
         if let Some(original) = map.original(number) {
             diagnostic.line = original;
         } else {
+            // No original source line exists for the injected declaration.
+            diagnostic.line = number;
             diagnostic.message = format!("mp API declaration: {}", diagnostic.message);
         }
         found.push(diagnostic);
     }
-    found.sort_by(|a, b| (&a.file, a.line, &a.message).cmp(&(&b.file, b.line, &b.message)));
+    found.sort_by(|a, b| {
+        (&a.file, a.line, a.col, &a.message).cmp(&(&b.file, b.line, b.col, &b.message))
+    });
     found
 }

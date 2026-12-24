@@ -17,12 +17,13 @@ pub struct BakeSpineCliOptions {
 }
 
 pub fn run(opts: BakeSpineCliOptions) -> Result<u8, CliError> {
-    let rel_out = match validate_rel_out(&opts.out) {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let root = mp_platform::assets::find_project_root(&cwd).unwrap_or(cwd);
+    let rel_out = match validate_rel_out(&root, &opts.out) {
         Ok(p) => p,
         Err(msg) => return fail(&opts, msg),
     };
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let out_abs = cwd.join(&rel_out);
+    let out_abs = root.join(&rel_out);
     let report = match bake_spine(
         &opts.input,
         &out_abs,
@@ -36,7 +37,7 @@ pub fn run(opts: BakeSpineCliOptions) -> Result<u8, CliError> {
     };
     let rel = report
         .out_path
-        .strip_prefix(&cwd)
+        .strip_prefix(&root)
         .unwrap_or(&report.out_path);
     let out_str = to_forward_slash(rel);
     if opts.json {
@@ -84,7 +85,7 @@ fn fail(opts: &BakeSpineCliOptions, msg: impl Into<String>) -> Result<u8, CliErr
     }
 }
 
-fn validate_rel_out(raw: &str) -> Result<PathBuf, String> {
+fn validate_rel_out(root: &Path, raw: &str) -> Result<PathBuf, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("output path must not be empty".to_owned());
@@ -100,15 +101,11 @@ fn validate_rel_out(raw: &str) -> Result<PathBuf, String> {
     {
         return Err(format!("output path must be relative: {trimmed}"));
     }
-    if path.components().any(|c| {
-        matches!(
-            c,
-            Component::ParentDir | Component::RootDir | Component::Prefix(_)
-        )
-    }) {
+    if trimmed.split(['/', '\\']).any(|part| part == "..") {
         return Err(format!("output path must not escape workspace: {trimmed}"));
     }
-    Ok(path.to_path_buf())
+    mp_platform::assets::resolve_within(root, root, trimmed)
+        .map_err(|error| format!("output path escapes project root: {error}"))
 }
 
 fn to_forward_slash(path: &Path) -> String {

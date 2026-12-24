@@ -1,4 +1,4 @@
-use super::{fixture_dir, run, stdout_json, write};
+use super::{fixture_dir, run_in, stdout_json, write};
 
 fn perception_scene() -> &'static str {
     r#"{
@@ -40,26 +40,25 @@ fn perception_scene() -> &'static str {
 #[test]
 fn snap_ascii_and_dom_run_cpu_only_without_writing_png() {
     let dir = fixture_dir("snap-perception-cpu");
-    let scene = dir.join("scene.json");
+    let scene = std::path::absolute(dir.join("scene.json")).unwrap();
     write(&scene, perception_scene());
-    let out = run(&[
-        "snap",
-        "--scene",
-        scene.to_str().unwrap(),
-        "--ascii",
-        "--dom",
-        "--json",
-    ]);
-    let json = stdout_json(&out);
-    assert_eq!(out.status.code(), Some(0), "{json}");
-    assert_eq!(json["ok"], true);
-    assert_eq!(json["ascii"]["width"], 40);
-    assert_eq!(json["ascii"]["height"], 24);
-    assert_eq!(json["ascii"]["rows"].as_array().unwrap().len(), 24);
-    let legend = json["ascii"]["legend"].as_array().unwrap();
+    let scene = scene.to_str().unwrap();
+    let ascii_out = run_in(&dir, &["snap", "--scene", scene, "--ascii", "--json"]);
+    let ascii_json = stdout_json(&ascii_out);
+    assert_eq!(ascii_out.status.code(), Some(0), "{ascii_json}");
+    assert_eq!(ascii_json["ok"], true);
+    assert_eq!(ascii_json["ascii"]["width"], 40);
+    assert_eq!(ascii_json["ascii"]["height"], 24);
+    assert_eq!(ascii_json["ascii"]["rows"].as_array().unwrap().len(), 24);
+    let legend = ascii_json["ascii"]["legend"].as_array().unwrap();
     assert!(legend.iter().any(|e| e["name"] == "play_btn"));
     assert!(legend.iter().all(|e| e["name"] != "secret_btn"));
-    let dom = json["dom"].as_array().unwrap();
+    assert!(!dir.join("snap.png").exists());
+    let dom_out = run_in(&dir, &["snap", "--scene", scene, "--dom", "--json"]);
+    let dom_json = stdout_json(&dom_out);
+    assert_eq!(dom_out.status.code(), Some(0), "{dom_json}");
+    assert_eq!(dom_json["ok"], true);
+    let dom = dom_json["dom"].as_array().unwrap();
     assert!(
         dom.iter()
             .any(|n| n["name"] == "secret_btn" && n["visible"] == false)
@@ -71,63 +70,44 @@ fn snap_ascii_and_dom_run_cpu_only_without_writing_png() {
 #[test]
 fn snap_crop_writes_exact_dimensions_for_rect_and_widget() {
     let dir = fixture_dir("snap-perception-crop");
-    let scene = dir.join("scene.json");
+    let scene = std::path::absolute(dir.join("scene.json")).unwrap();
     write(&scene, perception_scene());
+    let scene = scene.to_str().unwrap();
 
-    let out_rect = dir.join("crop_rect.png");
-    let res_rect = run(&[
-        "snap",
-        "--scene",
-        scene.to_str().unwrap(),
-        "--crop",
-        "10,20,50,30",
-        "--out",
-        out_rect.to_str().unwrap(),
-        "--json",
-    ]);
-    let j_rect = stdout_json(&res_rect);
-    assert_eq!(res_rect.status.code(), Some(0), "{j_rect}");
-    let img_rect = mp_tools::png_ops::read_png(&out_rect).unwrap();
-    assert_eq!((img_rect.width, img_rect.height), (50, 30));
-
-    let out_widget = dir.join("crop_widget.png");
-    let res_widget = run(&[
-        "snap",
-        "--scene",
-        scene.to_str().unwrap(),
-        "--crop",
-        "play_btn",
-        "--out",
-        out_widget.to_str().unwrap(),
-        "--json",
-    ]);
-    let j_widget = stdout_json(&res_widget);
-    assert_eq!(res_widget.status.code(), Some(0), "{j_widget}");
-    let img_widget = mp_tools::png_ops::read_png(&out_widget).unwrap();
-    assert_eq!((img_widget.width, img_widget.height), (80, 40));
+    for (crop, width, height) in [("10,20,50,30", 50, 30), ("play_btn", 80, 40)] {
+        let out = run_in(&dir, &["snap", "--scene", scene, "--crop", crop, "--json"]);
+        let json = stdout_json(&out);
+        assert_eq!(out.status.code(), Some(0), "{crop}: {json}");
+        assert_eq!(json["ok"], true);
+        assert_eq!(json["width"], width);
+        assert_eq!(json["height"], height);
+        let png = mp_tools::png_ops::read_png(dir.join("snap.png")).unwrap();
+        assert_eq!((png.width, png.height), (width, height), "{crop}");
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn snap_crop_rejects_empty_unknown_and_out_of_bounds() {
     let dir = fixture_dir("snap-perception-crop-err");
-    let scene = dir.join("scene.json");
+    let scene = std::path::absolute(dir.join("scene.json")).unwrap();
     write(&scene, perception_scene());
-    for bad in ["10,10,0,20", "missing_widget", "500,500,20,20"] {
-        let out = run(&[
-            "snap",
-            "--scene",
-            scene.to_str().unwrap(),
-            "--crop",
-            bad,
-            "--out",
-            dir.join("never.png").to_str().unwrap(),
-            "--json",
-        ]);
+    let scene = scene.to_str().unwrap();
+    for (bad, expected) in [
+        ("10,10,0,20", "must have positive width/height"),
+        ("missing_widget", "unknown crop target `missing_widget`"),
+        ("500,500,20,20", "is outside 200x200"),
+    ] {
+        let out = run_in(&dir, &["snap", "--scene", scene, "--crop", bad, "--json"]);
         let json = stdout_json(&out);
         assert_eq!(out.status.code(), Some(1), "{bad}: {json}");
         assert_eq!(json["ok"], false, "{bad}: {json}");
         assert_eq!(json["exit_code"], 1, "{bad}: {json}");
+        assert!(
+            json["error"].as_str().is_some_and(|s| s.contains(expected)),
+            "{bad}: {json}"
+        );
+        assert!(!dir.join("snap.png").exists(), "{bad} wrote a PNG");
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

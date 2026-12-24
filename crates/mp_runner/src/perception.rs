@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use mp_render_2d::{HeadlessRenderer, fit_viewport};
+use mp_render_2d::HeadlessRenderer;
 use mp_runtime::GamePlugin;
 use mp_runtime::viewport::canvas_rect_to_physical;
 use mp_tools::png_ops::crop_rgba;
@@ -11,7 +11,11 @@ use mp_tools::snap_perception::{
 };
 use serde_json::json;
 
-use crate::host::{Args, RunnerError, load_app, print_json_capped, upload_assets, validate_ticks};
+use crate::host::render::render_snapshot;
+use crate::host::{
+    Args, RunnerError, SIM_DEFAULT_DATE, create_output_parent, load_app_with_plugin, load_scene,
+    print_json_capped, validate_ticks,
+};
 
 pub(crate) fn run_perception<G: GamePlugin + Default>(args: &Args) -> Result<(), RunnerError> {
     let scene_path = args
@@ -26,7 +30,9 @@ pub(crate) fn run_perception<G: GamePlugin + Default>(args: &Args) -> Result<(),
         "--seed",
         mp_tools::launch_defaults::effective_seed(None, defaults.sim.as_ref()),
     )?;
-    let mut app = load_app::<G>(scene_path, seed)?;
+    let scene = load_scene(scene_path)?;
+    let plugin = G::default();
+    let mut app = load_app_with_plugin(scene_path.to_path_buf(), scene, seed, &plugin)?;
     if let Some(text) = args.value("--date").or_else(|| {
         defaults
             .sim
@@ -36,6 +42,8 @@ pub(crate) fn run_perception<G: GamePlugin + Default>(args: &Args) -> Result<(),
         let date = mp_runtime::calendar::parse_utc_date(text)
             .ok_or_else(|| RunnerError::validation(format!("invalid --date value: {text}")))?;
         app.set_utc_date_override(Some(date));
+    } else if args.value("--crop").is_some() {
+        app.set_utc_date_override(Some(SIM_DEFAULT_DATE));
     }
     app.run_ticks(tick);
     let canvas = app.canvas_size();
@@ -96,35 +104,10 @@ pub(crate) fn run_perception<G: GamePlugin + Default>(args: &Args) -> Result<(),
         let out_path = Path::new(args.value("--out").unwrap_or("snap.png"));
         let mut renderer = HeadlessRenderer::new(width, height)
             .map_err(|error| RunnerError::toolchain(error.to_string()))?;
-        let _textures = upload_assets(&app, &mut renderer)?;
-        let viewport = Some(fit_viewport(width, height, canvas_f[0] / canvas_f[1]));
-        renderer.render(
-            app.clear_color(),
-            &app.quads(),
-            canvas,
-            app.camera_view(),
-            viewport,
-        );
-        let mut ui = None;
-        app.present_headless_ui(&mut ui);
-        if let Some(tree) = ui.as_ref() {
-            let (theme, font) = mp_runtime::ui::ui_style_for(&app);
-            mp_runtime::ui::render_headless_ui(
-                &mut renderer,
-                tree,
-                &theme,
-                font,
-                canvas,
-                app.camera_view(),
-                viewport,
-                app.safe_area(),
-            );
-        }
-        let rgba = renderer
-            .read_rgba()
-            .map_err(|error| RunnerError::toolchain(error.to_string()))?;
+        let (rgba, _) = render_snapshot(&mut app, &plugin, args, &mut renderer, (width, height))?;
         let (cw, ch, cropped) =
             crop_rgba(&rgba, width, height, phys_rect).map_err(RunnerError::validation)?;
+        create_output_parent(out_path)?;
         mp_tools::write_png(out_path, cw, ch, &cropped).map_err(|e| {
             RunnerError::asset(format!("could not write {}: {e}", out_path.display()))
         })?;

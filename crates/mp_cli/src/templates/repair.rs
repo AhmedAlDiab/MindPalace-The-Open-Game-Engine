@@ -25,6 +25,7 @@ pub fn repair_android_shell(
         .clone()
         .unwrap_or_else(|| crate::scaffold::app_id(name));
     let label = manifest.android.app_name.as_deref().unwrap_or(name);
+    let package = existing_java_package(&root)?.unwrap_or_else(|| crate::scaffold::namespace(name));
     let gradle_namespace = std::fs::read_to_string(root.join("android/app/build.gradle.kts"))
         .ok()
         .and_then(|text| {
@@ -36,10 +37,13 @@ pub fn repair_android_shell(
                 })
                 .map(str::to_owned)
         })
-        .unwrap_or_else(|| crate::scaffold::namespace(name));
-    // Java source packages and directories remain at the scaffold's stable
-    // default; only Gradle's Android namespace is user-preserved metadata.
-    let package = crate::scaffold::namespace(name);
+        .unwrap_or_else(|| package.clone());
+    let package_path = package.replace('.', "/");
+    for (_, destination) in super::FEATURE_FILES {
+        let target = destination.replace("__PACKAGE_PATH__", &package_path);
+        mp_platform::assets::resolve_within(&root, &root, &format!("android/{target}"))
+            .map_err(|err| CliError::validation(format!("invalid feature path: {err}")))?;
+    }
     let project = crate::scaffold::package_name(name);
     let report = super::write_shell(
         &root,
@@ -91,8 +95,80 @@ pub fn repair_android_shell(
     Ok(0)
 }
 
+fn existing_java_package(root: &Path) -> Result<Option<String>, CliError> {
+    let relative = mp_platform::assets::resolve_within(root, root, "android/app/src/main/java")
+        .map_err(|err| CliError::validation(format!("invalid Java source root: {err}")))?;
+    let java_root = root.join(relative);
+    if !java_root.try_exists().map_err(crate::scaffold::io_error)? {
+        return Ok(None);
+    }
+    let mut found = None;
+    let mut pending = vec![java_root.clone()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).map_err(crate::scaffold::io_error)? {
+            let entry = entry.map_err(crate::scaffold::io_error)?;
+            let kind = entry.file_type().map_err(crate::scaffold::io_error)?;
+            if kind.is_symlink() {
+                return Err(CliError::validation("symlink in Java source tree"));
+            }
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file() && entry.file_name() == "MainActivity.java" {
+                if found.is_some() {
+                    return Err(CliError::validation("multiple MainActivity.java packages"));
+                }
+                let relative = dir
+                    .strip_prefix(&java_root)
+                    .map_err(|_| CliError::validation("Java package outside source root"))?;
+                let package = relative
+                    .iter()
+                    .map(|part| part.to_str().unwrap_or_default())
+                    .collect::<Vec<_>>()
+                    .join(".");
+                crate::manifest::validate_game_id(&package)?;
+                if Path::new(&package.replace('.', "/")) != relative {
+                    return Err(CliError::validation("invalid Java package directory"));
+                }
+                found = Some(package);
+            }
+        }
+    }
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn renamed_shell_reuses_original_activity_directory() {
+        let root = std::env::temp_dir().join(format!("mp-renamed-shell-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let manifest = root.join("mindpalace.toml");
+        std::fs::write(&manifest, "[project]\nname='original'\n").unwrap();
+        assert_eq!(
+            super::repair_android_shell(&root, false, false, false, false).unwrap(),
+            0
+        );
+        let java = root.join("android/app/src/main/java/com/mindpalace");
+        let shim = java.join("original/EngineShim.java");
+        std::fs::remove_file(&shim).unwrap();
+        std::fs::write(&manifest, "[project]\nname='renamed'\n").unwrap();
+        assert_eq!(
+            super::repair_android_shell(&root, false, false, false, true).unwrap(),
+            0
+        );
+        assert!(
+            std::fs::read_to_string(shim)
+                .unwrap()
+                .contains("package com.mindpalace.original;")
+        );
+        assert!(!java.join("renamed").exists());
+        std::fs::create_dir_all(java.join("other")).unwrap();
+        std::fs::write(java.join("other/MainActivity.java"), "").unwrap();
+        assert!(super::repair_android_shell(&root, false, false, false, true).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn repair_preserves_signing_and_custom_icons() {
         let root = std::env::temp_dir().join(format!("mp-repair-shell-{}", std::process::id()));

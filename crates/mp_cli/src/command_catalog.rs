@@ -144,7 +144,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
         name: "fuzz",
         args: "[PATH] [--ticks N] [--seed N] [--max-modal-stall N] [--date YYYY-MM-DD] [--repro-out FILE] [--json] [--verbose]",
         purpose: "Run deterministic headless monkey fuzzing with ddmin delta-shrinking.",
-        exit_codes: &[0, 1, 2, 3, 4],
+        exit_codes: &[0, 1, 2, 4],
         reference: REF_SCENE,
         keywords: &["fuzz", "monkey", "repro", "shrink", "modal", "nan", "crash"],
     },
@@ -245,9 +245,9 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     },
     CommandMeta {
         name: "snap",
-        args: "[--scene FILE] [--shots FILE] [--tick N] [--seed N] [--date YYYY-MM-DD] [--out PNG] [--width N] [--height N] [--matrix] [--query EXPR]... [--ascii] [--dom] [--crop SPEC] [--diff A B] [--verbose] [--json]",
+        args: "[--scene FILE] [--shots FILE] [--tick N] [--seed N] [--date YYYY-MM-DD] [--out PNG] [--width N] [--height N] [--matrix] [--query EXPR]... [--ascii] [--dom] [--crop SPEC] [--diff A B [--fail-on-change]] [--verbose] [--json]",
         purpose: "Render frames, store shots, PNG diffs, or run matrix/query/ASCII/DOM UI audits.",
-        exit_codes: &[0, 1, 2, 4],
+        exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_SCENE,
         keywords: &[
             "snap",
@@ -258,6 +258,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
             "dom",
             "crop",
             "diff",
+            "fail-on-change",
             "ui",
         ],
     },

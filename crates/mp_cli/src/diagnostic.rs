@@ -1,10 +1,10 @@
 //! Shared headless timeline, entity selection and compact JSON helpers.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use mp_platform::FsAssetSource;
-use mp_runtime::{GameApp, InputScript, Snapshot, replay::Replay};
+use mp_runtime::{GameApp, InputScript, Snapshot, SnapshotEntity, replay::Replay};
 use serde_json::{Map, Value, json};
 
 use crate::CliError;
@@ -13,7 +13,7 @@ pub use crate::diagnostic_json::print_json;
 pub use mp_runtime::replay::run_replay;
 
 pub const DEFAULT_DATE: (i32, u32, u32) = (2026, 1, 1);
-const MAX_DIAGNOSTIC_TICKS: u64 = 20_000;
+pub(crate) const MAX_DIAGNOSTIC_TICKS: u64 = 20_000;
 
 #[cfg(test)]
 #[path = "diagnostic_tests.rs"]
@@ -228,39 +228,74 @@ pub struct FirstDiff {
     pub actual: Value,
 }
 
+/// Ordered snapshots need only a linear scan and constant extra space. Indexing
+/// an unordered input costs O(n log n) time and O(n) space. First duplicate wins.
+fn ordered_entities(
+    entities: &[SnapshotEntity],
+) -> Box<dyn Iterator<Item = (u64, &SnapshotEntity)> + '_> {
+    if entities.windows(2).all(|pair| pair[0].id <= pair[1].id) {
+        // A duplicate must skip only that record, not end the merge stream.
+        return Box::new(
+            entities
+                .chunk_by(|a, b| a.id == b.id)
+                .map(|group| (group[0].id, &group[0])),
+        );
+    }
+    let mut index: BTreeMap<u64, &SnapshotEntity> = BTreeMap::new();
+    for entity in entities {
+        index.entry(entity.id).or_insert(entity);
+    }
+    Box::new(index.into_iter())
+}
+
+/// Merge two ordered, unique key streams in O(n + m), including either tail.
+fn merge_ordered<K: Ord + Copy, V>(
+    left: impl Iterator<Item = (K, V)>,
+    right: impl Iterator<Item = (K, V)>,
+) -> impl Iterator<Item = (K, Option<V>, Option<V>)> {
+    let mut left = left.peekable();
+    let mut right = right.peekable();
+    std::iter::from_fn(move || {
+        let key = match (left.peek(), right.peek()) {
+            (Some((a, _)), Some((b, _))) => std::cmp::min(*a, *b),
+            (Some((key, _)), None) | (None, Some((key, _))) => *key,
+            (None, None) => return None,
+        };
+        let a = left.next_if(|(k, _)| *k == key).map(|(_, v)| v);
+        let b = right.next_if(|(k, _)| *k == key).map(|(_, v)| v);
+        Some((key, a, b))
+    })
+}
+
 pub fn diff_snapshots(expected: &Snapshot, actual: &Snapshot) -> SnapshotDiff {
-    let mut ids = BTreeSet::new();
-    ids.extend(expected.entities.iter().map(|entity| entity.id));
-    ids.extend(actual.entities.iter().map(|entity| entity.id));
+    let expected = ordered_entities(&expected.entities);
+    let actual = ordered_entities(&actual.entities);
     let mut total = 0;
     let mut first = None;
-    for id in ids {
-        let left = expected.entities.iter().find(|entity| entity.id == id);
-        let right = actual.entities.iter().find(|entity| entity.id == id);
+    for (id, left, right) in merge_ordered(expected, actual) {
         let name = right
-            .and_then(|entity| entity.name.clone())
-            .or_else(|| left.and_then(|entity| entity.name.clone()));
-        if left.is_none() != right.is_none() {
+            .and_then(|entity| entity.name.as_ref())
+            .or_else(|| left.and_then(|entity| entity.name.as_ref()));
+        let (Some(left), Some(right)) = (left, right) else {
             total += 1;
             if first.is_none() {
                 first = Some(FirstDiff {
                     entity_id: id,
-                    name: name.clone(),
+                    name: name.cloned(),
                     component: "<entity>".to_owned(),
                     field: "present".to_owned(),
                     expected: json!(left.is_some()),
                     actual: json!(right.is_some()),
                 });
             }
-        }
-        if let (Some(left), Some(right)) = (left, right)
-            && left.name != right.name
-        {
+            continue;
+        };
+        if left.name != right.name {
             total += 1;
             if first.is_none() {
                 first = Some(FirstDiff {
                     entity_id: id,
-                    name: name.clone(),
+                    name: name.cloned(),
                     component: "<entity>".to_owned(),
                     field: "name".to_owned(),
                     expected: json!(left.name),
@@ -268,20 +303,9 @@ pub fn diff_snapshots(expected: &Snapshot, actual: &Snapshot) -> SnapshotDiff {
                 });
             }
         }
-        let mut components = BTreeSet::new();
-        if let Some(entity) = left {
-            components.extend(entity.components.keys().cloned());
-        }
-        if let Some(entity) = right {
-            components.extend(entity.components.keys().cloned());
-        }
-        for component in components {
-            let expected_value = left
-                .and_then(|entity| entity.components.get(&component))
-                .unwrap_or(&Value::Null);
-            let actual_value = right
-                .and_then(|entity| entity.components.get(&component))
-                .unwrap_or(&Value::Null);
+        for (component, a, b) in merge_ordered(left.components.iter(), right.components.iter()) {
+            let expected_value = a.unwrap_or(&Value::Null);
+            let actual_value = b.unwrap_or(&Value::Null);
             let mut paths = Vec::new();
             diff_values("", expected_value, actual_value, &mut paths);
             total += paths.len();
@@ -290,7 +314,7 @@ pub fn diff_snapshots(expected: &Snapshot, actual: &Snapshot) -> SnapshotDiff {
             {
                 first = Some(FirstDiff {
                     entity_id: id,
-                    name: name.clone(),
+                    name: name.cloned(),
                     component: component.clone(),
                     field,
                     expected,

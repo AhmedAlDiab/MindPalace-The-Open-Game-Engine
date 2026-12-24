@@ -1,5 +1,29 @@
 use super::*;
 
+#[test]
+fn cursor_preserves_sparse_and_same_tick_steps() {
+    let steps = [(0, false), (2, true), (2, false), (9, true)].map(|(tick, back)| MonkeyStep {
+        tick,
+        back,
+        events: Vec::new(),
+    });
+    let mut remaining = steps.as_slice();
+    assert!(steps_at_tick(&mut remaining, 1).is_empty());
+    assert_eq!(remaining.len(), 3);
+    let pair = steps_at_tick(&mut remaining, 2);
+    assert_eq!(pair.len(), 2);
+    assert!(pair[0].back);
+    assert!(!pair[1].back);
+    for tick in 3..9 {
+        assert!(steps_at_tick(&mut remaining, tick).is_empty());
+    }
+    let last = steps_at_tick(&mut remaining, 9);
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].tick, 9);
+    assert!(remaining.is_empty());
+    assert!(steps_at_tick(&mut remaining, 10).is_empty());
+}
+
 struct PanicPlugin;
 impl GamePlugin for PanicPlugin {
     fn register(&self, app: &mut GameApp) {
@@ -35,4 +59,28 @@ fn detector_catches_panic_plugin() {
     let fault = run_with_detectors(&mut app, &[], 10, 300).expect("must catch panic");
     assert_eq!(fault.kind, FuzzFaultKind::Panic);
     assert_eq!(fault.tick, 2);
+    assert_eq!(fault.message, "boom");
+}
+
+#[test]
+fn detector_checks_unnamed_runtime_entities() {
+    let scene = serde_json::from_str(
+        r#"{"version":1,"name":"fuzz","canvas":{"width":64,"height":64},"root_entities":[]}"#,
+    )
+    .unwrap();
+    let mut app = GameApp::from_scene(scene, 1).unwrap();
+    let (id, entity) = app.spawn();
+    app.world_mut()
+        .world_mut()
+        .insert_one(
+            entity,
+            mp_schema::Transform {
+                x: f32::NAN,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let fault = run_with_detectors(&mut app, &[], 1, 300).unwrap();
+    assert_eq!(fault.kind, FuzzFaultKind::NanTransform);
+    assert!(fault.message.contains(&format!("StableId {}", id.raw())));
 }

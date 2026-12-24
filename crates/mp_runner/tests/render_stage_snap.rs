@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use mp_core::Color;
 use mp_runner::host::run_with_args;
@@ -76,19 +76,27 @@ impl RenderStage for ClearTealStage {
     }
 }
 
+thread_local! {
+    static STAGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Default)]
-struct ClearingStagePlugin;
+struct ClearingStagePlugin(AtomicBool);
 
 impl GamePlugin for ClearingStagePlugin {
     fn register(&self, app: &mut GameApp) {
         mp_runtime::DeclarativePlugin.register(app);
+        self.0.store(true, Ordering::Relaxed);
     }
 
     fn render_stage(
         &self,
         _gpu: &GpuContext,
-        _format: wgpu::TextureFormat,
+        format: wgpu::TextureFormat,
     ) -> Option<Box<dyn RenderStage>> {
+        assert!(self.0.swap(false, Ordering::Relaxed), "unregistered plugin");
+        assert_eq!(format, wgpu::TextureFormat::Rgba8UnormSrgb);
+        STAGES.set(STAGES.get() + 1);
         Some(Box::new(ClearTealStage))
     }
 }
@@ -151,8 +159,12 @@ fn depth_failure_stops_snap_and_shots_before_png() {
         r#"{"scene":"scene.scene.json","out_dir":"shots","shots":[{"name":"frame","width":64,"height":64}]}"#,
     )
     .unwrap();
-    for (flag, path) in [("--out", &out), ("--shots", &spec)] {
-        let args = [
+    for (flag, path, crop) in [
+        ("--out", &out, false),
+        ("--out", &out, true),
+        ("--shots", &spec, false),
+    ] {
+        let mut args = vec![
             "snap".to_owned(),
             "--json".to_owned(),
             "--scene".to_owned(),
@@ -160,6 +172,9 @@ fn depth_failure_stops_snap_and_shots_before_png() {
             flag.to_owned(),
             path.display().to_string(),
         ];
+        if crop {
+            args.extend(["--crop", "4,4,16,16"].map(str::to_owned));
+        }
         let code = run_with_args::<NonClearingStagePlugin<true>>(&args);
         assert_eq!(code, std::process::ExitCode::from(4));
         assert!(!out.exists());
@@ -175,13 +190,9 @@ fn clearing_render_stage_survives_under_2d_overlay_in_snap() {
     let out = dir.join("out.png");
     fs::write(&scene, minimal_scene_json()).expect("write scene");
 
-    let args = vec![
+    let mut args = vec![
         "snap".to_owned(),
         scene.display().to_string(),
-        "--width".to_owned(),
-        "64".to_owned(),
-        "--height".to_owned(),
-        "64".to_owned(),
         "--out".to_owned(),
         out.display().to_string(),
     ];
@@ -194,14 +205,9 @@ fn clearing_render_stage_survives_under_2d_overlay_in_snap() {
 
     let img = mp_tools::png_ops::read_png(&out).expect("read png");
     assert_eq!((img.width, img.height), (64, 64));
-    let px = |x: u32, y: u32| -> [u8; 4] {
+    let px = |x: u32, y: u32| {
         let i = ((y * img.width + x) * 4) as usize;
-        [
-            img.rgba[i],
-            img.rgba[i + 1],
-            img.rgba[i + 2],
-            img.rgba[i + 3],
-        ]
+        &img.rgba[i..i + 4]
     };
     let corner = px(2, 2);
     assert!(
@@ -214,7 +220,42 @@ fn clearing_render_stage_survives_under_2d_overlay_in_snap() {
         "center pixel should show red 2D quad composited over stage, got {center:?}"
     );
 
+    fs::remove_file(&out).unwrap();
+    args.extend(["--crop", "8,12,36,32"].map(str::to_owned));
+    let code = run_with_args::<ClearingStagePlugin>(&args);
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
+    let crop = mp_tools::png_ops::read_png(&out).unwrap();
+    let expected = mp_tools::png_ops::crop_rgba(&img.rgba, 64, 64, [8, 12, 36, 32]).unwrap();
+    assert_eq!((crop.width, crop.height, crop.rgba), expected);
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn shots_reuse_stage_only_for_matching_scene_and_size() {
+    let dir = temp_dir("batch");
+    let scene = dir.join("a.scene.json");
+    let spec = dir.join("shots.json");
+    fs::write(&scene, minimal_scene_json()).unwrap();
+    fs::write(dir.join("b.scene.json"), minimal_scene_json()).unwrap();
+    let batch = r#"{"scene":"a.scene.json","out_dir":"shots","shots":[
+        {"name":"first","width":64,"height":64},
+        {"name":"same","width":64,"height":64},
+        {"name":"other","scene":"b.scene.json","width":64,"height":64},
+        {"name":"resize","scene":"b.scene.json","width":96,"height":64}
+    ]}"#;
+    fs::write(&spec, batch).unwrap();
+    let args = [
+        "snap".to_owned(),
+        "--scene".to_owned(),
+        scene.display().to_string(),
+        "--shots".to_owned(),
+        spec.display().to_string(),
+    ];
+    STAGES.set(0);
+    let code = run_with_args::<ClearingStagePlugin>(&args);
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
+    assert_eq!(STAGES.get(), 3);
+    let _ = fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -224,13 +265,9 @@ fn non_clearing_render_stage_keeps_framework_clear_in_snap() {
     let out = dir.join("out.png");
     fs::write(&scene, minimal_scene_json()).expect("write scene");
 
-    let args = vec![
+    let args = [
         "snap".to_owned(),
         scene.display().to_string(),
-        "--width".to_owned(),
-        "64".to_owned(),
-        "--height".to_owned(),
-        "64".to_owned(),
         "--out".to_owned(),
         out.display().to_string(),
     ];
@@ -242,14 +279,9 @@ fn non_clearing_render_stage_keeps_framework_clear_in_snap() {
     );
 
     let img = mp_tools::png_ops::read_png(&out).expect("read png");
-    let corner = [img.rgba[0], img.rgba[1], img.rgba[2], img.rgba[3]];
+    let corner = &img.rgba[..4];
     let center_i = ((32 * img.width + 32) * 4) as usize;
-    let center = [
-        img.rgba[center_i],
-        img.rgba[center_i + 1],
-        img.rgba[center_i + 2],
-        img.rgba[center_i + 3],
-    ];
+    let center = &img.rgba[center_i..center_i + 4];
     assert!(
         corner[0] < 80 && corner[1] < 80 && corner[2] < 100,
         "corner pixel should reflect framework dark clear color, got {corner:?}"

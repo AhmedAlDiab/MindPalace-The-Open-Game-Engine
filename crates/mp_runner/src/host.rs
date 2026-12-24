@@ -12,11 +12,13 @@ use std::time::Instant;
 use mp_audio::AudioHandle;
 use mp_desktop::PreviewOptions;
 use mp_platform::{AssetSource, FsAssetSource};
-use mp_render_2d::{HeadlessRenderer, Texture2D, fit_viewport};
+use mp_render_2d::{HeadlessRenderer, Texture2D};
 use mp_runtime::replay::run_replay as run_sim_replay;
 use mp_runtime::{GameApp, GamePlugin, InputScript};
 use mp_schema::{Scene, validate_scene};
 use serde_json::{Value, json};
+
+pub(crate) mod render;
 
 pub(crate) const EXIT_VALIDATION: u8 = 1;
 const EXIT_ASSET: u8 = 2;
@@ -209,7 +211,24 @@ impl Args {
             parsed.values.push((key.clone(), value.clone()));
             index += 2;
         }
+        if command == "snap" {
+            parsed.validate_snap_modes()?;
+        }
         Ok(parsed)
+    }
+
+    fn validate_snap_modes(&self) -> Result<(), RunnerError> {
+        let mut modes = [
+            "--shots", "--matrix", "--query", "--ascii", "--dom", "--crop",
+        ]
+        .into_iter()
+        .filter(|key| self.flag(key) || self.value(key).is_some());
+        if let (Some(first), Some(second)) = (modes.next(), modes.next()) {
+            return Err(RunnerError::validation(format!(
+                "{first} cannot be combined with {second}"
+            )));
+        }
+        Ok(())
     }
 
     pub(crate) fn value(&self, key: &str) -> Option<&str> {
@@ -488,102 +507,14 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     };
     let out = args.value("--out").unwrap_or("snap.png");
 
-    let mut app = load_app_from_scene::<G>(scene_path.clone(), scene, seed)?;
+    let plugin = G::default();
+    let mut app = load_app_with_plugin(scene_path.clone(), scene, seed, &plugin)?;
     app.set_utc_date_override(Some(date));
     app.run_ticks(tick);
-    let canvas = app.canvas_size();
     let mut renderer = HeadlessRenderer::new(width, height)
         .map_err(|error| RunnerError::toolchain(error.to_string()))?;
-    let _textures = upload_assets(&app, &mut renderer)?;
-    let mut quads = Vec::with_capacity(4096);
-    app.quads_into(&mut quads);
-    let viewport = Some(fit_viewport(
-        width,
-        height,
-        canvas.0 as f32 / canvas.1 as f32,
-    ));
-    let mut stage = G::default().render_stage(
-        renderer.gpu(),
-        mp_runtime::render::wgpu::TextureFormat::Rgba8UnormSrgb,
-    );
-    if let Some(stage) = stage.as_mut() {
-        renderer.gpu().take_depth_failed();
-        stage.prepare(&app, width, height);
-        let stage_clears = stage.clears_color();
-        let camera = app.camera_view();
-        let clear = app.clear_color();
-        renderer.render_with_clear(
-            (!stage_clears).then_some(clear),
-            |gpu, enc, view, r2d, batch| {
-                let mut ctx = mp_runtime::render::FrameContext {
-                    gpu,
-                    clear_this_pass: stage_clears,
-                    clear_color: clear,
-                    device: &gpu.device,
-                    queue: &gpu.queue,
-                    encoder: enc,
-                    view,
-                    format: mp_runtime::render::wgpu::TextureFormat::Rgba8UnormSrgb,
-                    width,
-                    height,
-                };
-                stage.draw(&mut ctx);
-                batch.clear();
-                batch.extend(quads.iter().copied());
-                r2d.render(
-                    &gpu.device,
-                    &gpu.queue,
-                    enc,
-                    view,
-                    canvas,
-                    camera,
-                    viewport,
-                    batch,
-                );
-            },
-        );
-        check_frame_depth(&renderer, &args)?;
-    } else {
-        renderer.render(
-            app.clear_color(),
-            &quads,
-            canvas,
-            app.camera_view(),
-            viewport,
-        );
-    }
-    // Styled UI passes (parity with `mp snap` in the CLI).
-    let mut ui_diag = None;
-    let mut ui = None;
-    app.present_headless_ui(&mut ui);
-    if let Some(tree) = ui.as_ref() {
-        let (theme, font) = mp_runtime::ui::ui_style_for(&app);
-        let mut diagnostics = mp_runtime::ui::ui_diagnostics_for(
-            tree,
-            &theme,
-            font,
-            [canvas.0 as f32, canvas.1 as f32],
-        );
-        diagnostics.dropped_gesture_count = app.dropped_gesture_count();
-        diagnostics.dropped_colliders = app.dropped_colliders();
-        diagnostics.dropped_tweens = app.dropped_tweens();
-        diagnostics.dropped_timelines = app.dropped_timelines();
-        diagnostics.dropped_anim_events = app.dropped_anim_events();
-        ui_diag = Some(diagnostics);
-        mp_runtime::ui::render_headless_ui(
-            &mut renderer,
-            tree,
-            &theme,
-            font,
-            canvas,
-            app.camera_view(),
-            viewport,
-            app.safe_area(),
-        );
-    }
-    let rgba = renderer
-        .read_rgba()
-        .map_err(|error| RunnerError::toolchain(error.to_string()))?;
+    let (rgba, ui_diag) =
+        render::render_snapshot(&mut app, &plugin, &args, &mut renderer, (width, height))?;
     let background = app.background_srgb8();
     let stats = mp_tools::pixel_stats_within(&rgba, background, 1);
     // Always write the frame first: a blank snapshot is still evidence the
@@ -844,13 +775,21 @@ pub(crate) fn load_app_from_scene<G: GamePlugin + Default>(
     scene: Scene,
     seed: u64,
 ) -> Result<GameApp, RunnerError> {
+    load_app_with_plugin(scene_path, scene, seed, &G::default())
+}
+
+pub(crate) fn load_app_with_plugin<G: GamePlugin>(
+    scene_path: PathBuf,
+    scene: Scene,
+    seed: u64,
+    plugin: &G,
+) -> Result<GameApp, RunnerError> {
     let source: Arc<dyn AssetSource> = Arc::new(FsAssetSource::new(
         mp_platform::assets::project_root(&scene_path),
     ));
-    let plugin = G::default();
     let bank = plugin.audio_bank();
     let mut app =
-        GameApp::from_scene_with_source_and_plugin(scene, seed, source, scene_path, &plugin)
+        GameApp::from_scene_with_source_and_plugin(scene, seed, source, scene_path, plugin)
             .map_err(|error| RunnerError::validation(error.to_string()))?;
     if let Some(bank) = bank {
         app.set_audio(AudioHandle::null(bank));
@@ -895,15 +834,20 @@ pub(crate) fn upload_assets(
 
 /// Print a payload, capped at 32 KB unless the caller asked for `--verbose`.
 pub(crate) fn print_json_capped(value: &Value, verbose: bool) {
+    println!("{}", serialize_json_capped(value, verbose));
+}
+
+pub(crate) fn serialize_json_capped(value: &Value, verbose: bool) -> String {
     let budget = mp_runtime::json_budget::enforce(value.clone(), verbose);
-    print_json(&budget.value);
+    serialize_json(&budget.value)
 }
 
 pub(crate) fn print_json(value: &Value) {
-    println!(
-        "{}",
-        serde_json::to_string_pretty(value).expect("JSON values are serialisable")
-    );
+    println!("{}", serialize_json(value));
+}
+
+fn serialize_json(value: &Value) -> String {
+    serde_json::to_string_pretty(value).expect("JSON values are serialisable")
 }
 
 #[cfg(test)]
@@ -951,6 +895,48 @@ mod tests {
         let raw = vec!["one".to_owned(), "two".to_owned()];
         let err = Args::parse("sim", &raw).unwrap_err();
         assert_eq!(err.code, EXIT_VALIDATION);
+    }
+
+    #[test]
+    fn snap_rejects_every_pair_of_modes_before_dispatch() {
+        let modes = [
+            "--shots shots.json",
+            "--matrix",
+            "--query box",
+            "--ascii",
+            "--dom",
+            "--crop 0,0,8,8",
+        ];
+        for (i, first) in modes.iter().enumerate() {
+            for second in &modes[i + 1..] {
+                let raw = format!("{first} {second}")
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                let error = snap::<EmptyPlugin>(&raw).unwrap_err();
+                assert_eq!(error.code, EXIT_VALIDATION);
+                assert!(error.message.contains(&raw[0]));
+                let second_flag = second.split_whitespace().next().unwrap();
+                assert!(error.message.contains(second_flag));
+            }
+        }
+    }
+
+    #[test]
+    fn snap_accepts_repeated_queries_with_modifiers() {
+        let raw = [
+            "--query",
+            "a",
+            "--json",
+            "--tick",
+            "3",
+            "--query",
+            "b",
+            "--verbose",
+        ]
+        .map(str::to_owned);
+        let args = Args::parse("snap", &raw).unwrap();
+        assert_eq!(args.values_all("--query"), ["a", "b"]);
     }
 
     #[test]

@@ -172,6 +172,21 @@ const MINIMAL_SCENE: &str = r#"{
 }"#;
 
 #[test]
+fn successful_validation_warning_output_does_not_spuriously_truncate() {
+    let dir = fixture_dir("validate-warning");
+    let mut scene: serde_json::Value = serde_json::from_str(MINIMAL_SCENE).unwrap();
+    scene["transitions"] = serde_json::json!([{}, {}]);
+    write(&dir.join("main.scene.json"), &scene.to_string());
+    let output = run_in(&dir, &["validate", "--json", "main.scene.json"]);
+    std::fs::remove_dir_all(dir).unwrap();
+    let value = stdout_json(&output);
+    assert_eq!(output.status.code(), Some(0), "{value}");
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["warnings"][0]["code"], "IGNORED_TRANSITIONS");
+    assert!(value.get("truncated").is_none());
+}
+
+#[test]
 fn validate_json_is_single_compact_object() {
     let dir = fixture_dir("validate-ok");
     let scene = dir.join("main.scene.json");
@@ -220,9 +235,19 @@ fn check_json_is_compact_and_skip_snap_reports_null_ui_problems() {
     assert_eq!(output.status.code(), Some(0), "{value}");
     assert_eq!(value["ok"], true);
     assert_eq!(value["ui_problems"], serde_json::Value::Null);
-    assert_eq!(value["stages"][0]["name"], "validate");
-    assert_eq!(value["stages"][1]["name"], "sim");
-    assert_eq!(value["stages"][2]["skipped"], true);
+    assert_eq!(value["stages"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        value["stages"][0],
+        serde_json::json!({
+            "name": "cargo",
+            "skipped": true,
+            "reason": "no Cargo project"
+        })
+    );
+    assert_eq!(value["stages"][1]["name"], "validate");
+    assert_eq!(value["stages"][2]["name"], "sim");
+    assert_eq!(value["stages"][3]["name"], "snap");
+    assert_eq!(value["stages"][3]["skipped"], true);
     assert!(output.stdout.len() < 1_024, "{} bytes", output.stdout.len());
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -67,6 +67,15 @@ fn component_names(components: &mp_schema::Components) -> Vec<&'static str> {
     if components.collider.is_some() {
         names.push("Collider2d");
     }
+    if components.material_2d.is_some() {
+        names.push("Material2d");
+    }
+    if components.screen_space.is_some() {
+        names.push("ScreenSpace");
+    }
+    if components.tilemap.is_some() {
+        names.push("Tilemap");
+    }
     names.sort_unstable();
     names
 }
@@ -264,23 +273,16 @@ fn parse_symbol(line: &str) -> Option<(&'static str, String)> {
     if trimmed.starts_with("//") {
         return None;
     }
+    let trimmed = strip_pub_visibility(trimmed)?;
     for (prefix, kind) in [
-        ("pub unsafe fn ", "fn"),
-        ("pub async fn ", "fn"),
-        ("pub fn ", "fn"),
-        ("pub const fn ", "fn"),
+        ("const fn ", "fn"),
         ("unsafe fn ", "fn"),
         ("async fn ", "fn"),
         ("fn ", "fn"),
-        ("pub struct ", "struct"),
         ("struct ", "struct"),
-        ("pub enum ", "enum"),
         ("enum ", "enum"),
-        ("pub trait ", "trait"),
         ("trait ", "trait"),
-        ("pub type ", "type"),
         ("type ", "type"),
-        ("pub const ", "const"),
         ("const ", "const"),
     ] {
         if let Some(rest) = trimmed.strip_prefix(prefix) {
@@ -296,6 +298,28 @@ fn parse_symbol(line: &str) -> Option<(&'static str, String)> {
     None
 }
 
+fn strip_pub_visibility(text: &str) -> Option<&str> {
+    let Some(rest) = text.strip_prefix("pub") else {
+        return Some(text);
+    };
+    if !rest.chars().next().is_some_and(char::is_whitespace) && !rest.starts_with('(') {
+        return Some(text);
+    }
+    let rest = rest.trim_start();
+    let Some(restricted) = rest.strip_prefix('(') else {
+        return Some(rest);
+    };
+    let (scope, item) = restricted.split_once(')')?;
+    let scope = scope.trim();
+    let scoped_path = scope
+        .strip_prefix("in")
+        .is_some_and(|path| path.chars().next().is_some_and(char::is_whitespace));
+    if !matches!(scope, "crate" | "super" | "self") && !scoped_path {
+        return None;
+    }
+    Some(item.trim_start())
+}
+
 pub(crate) fn relative_path(root: &Path, path: &Path) -> String {
     let shown: PathBuf = match path.strip_prefix(root) {
         Ok(relative) => relative.to_path_buf(),
@@ -305,4 +329,46 @@ pub(crate) fn relative_path(root: &Path, path: &Path) -> String {
             .unwrap_or_else(|| path.to_path_buf()),
     };
     shown.to_string_lossy().replace('\\', "/")
+}
+
+#[test]
+fn entity_inventory_includes_material_screen_space_and_tilemap() {
+    let scene = serde_json::from_value(json!({
+        "version": 1, "name": "map", "canvas": {"width": 64, "height": 64},
+        "root_entities": [{"components": {
+            "Tilemap": {"tile_size": [8, 8], "legend": {}, "rows": ["."]},
+            "Material2d": {"shader": "test.wgsl"}, "ScreenSpace": {}, "Transform": {}
+        }}]
+    }))
+    .unwrap();
+    assert_eq!(
+        entity_entries(&scene)[0]["components"],
+        json!(["Material2d", "ScreenSpace", "Tilemap", "Transform"])
+    );
+}
+
+#[test]
+fn restricted_visibility_keeps_item_kind_and_name() {
+    for (line, kind, name) in [
+        ("    pub(crate) const fn size()", "fn", "size"),
+        ("pub(super) struct Entry;", "struct", "Entry"),
+        ("pub(in crate::map) async fn read()", "fn", "read"),
+        ("pub (crate) fn spaced()", "fn", "spaced"),
+        ("pub\t(super)\tfn tabbed()", "fn", "tabbed"),
+        (
+            "pub (in crate::map) fn spaced_scope()",
+            "fn",
+            "spaced_scope",
+        ),
+        ("pub\t( in\tcrate::map )\ttrait Read {}", "trait", "Read"),
+        ("pub\t( super ) type Id = u64;", "type", "Id"),
+        ("pub\tfn exported()", "fn", "exported"),
+        ("pub const LIMIT: usize = 1;", "const", "LIMIT"),
+        ("fn private()", "fn", "private"),
+    ] {
+        assert_eq!(parse_symbol(line), Some((kind, name.to_owned())), "{line}");
+    }
+    assert!(parse_symbol("pubfn not_public()").is_none());
+    assert!(parse_symbol("pub(inside) fn invalid()").is_none());
+    assert!(parse_symbol("// pub(crate) fn ignored()").is_none());
 }

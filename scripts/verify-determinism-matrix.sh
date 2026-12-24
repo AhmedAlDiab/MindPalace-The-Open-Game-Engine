@@ -11,7 +11,7 @@ export CXX="${CXX:-g++}"
 
 WORK_ROOT=$(mktemp -d /tmp/mp-det-XXXXXX)
 cleanup() {
-  rm -rf "$WORK_ROOT" /tmp/mp-det-*
+  rm -rf "$WORK_ROOT"
 }
 trap cleanup EXIT
 
@@ -56,12 +56,16 @@ for tc in "${TOOLCHAINS[@]}"; do
       --expect "$SCAFFOLD_HASH" --json >/dev/null
 
     # 4. mp_physics_2d locked 600-tick world_hash
-    cargo +"$tc" test -q -j 1 $prof_flag -p mp_physics_2d \
-      --test physics_integration locked_600_tick --locked -- --test-threads=1 >/dev/null
+    physics_output=$(cargo +"$tc" test -j 1 $prof_flag -p mp_physics_2d \
+      --test physics_integration locked_600_tick --locked -- --test-threads=1 --format pretty --color never)
+    physics_count=$(printf '%s\n' "$physics_output" | grep -Fxc 'test locked_600_tick_world_hash_is_compiler_and_profile_invariant ... ok' || true)
+    [[ "$physics_count" -eq 1 ]] || { printf 'FAIL: expected exactly one physics locked_600_tick success, got %s\n' "$physics_count" >&2; exit 1; }
 
     # 5. mp_script locked 600-tick Luau state_hash
-    cargo +"$tc" test -q -j 1 $prof_flag -p mp_script \
-      --test determinism locked_600_tick --locked -- --test-threads=1 >/dev/null
+    script_output=$(cargo +"$tc" test -j 1 $prof_flag -p mp_script \
+      --test determinism locked_600_tick --locked -- --test-threads=1 --format pretty --color never)
+    script_count=$(printf '%s\n' "$script_output" | grep -Fxc 'test locked_600_tick_luau_state_hash_is_compiler_and_profile_invariant ... ok' || true)
+    [[ "$script_count" -eq 1 ]] || { printf 'FAIL: expected exactly one script locked_600_tick success, got %s\n' "$script_count" >&2; exit 1; }
 
     printf "%-10s %-8s %-18s %-18s %-18s %-18s %-18s\n" \
       "$tc" "$prof" "$M2_INPUT_HASH" "$M2_NOINPUT_HASH" "$SCAFFOLD_HASH" "$PHYSICS_HASH" "$SCRIPT_HASH"

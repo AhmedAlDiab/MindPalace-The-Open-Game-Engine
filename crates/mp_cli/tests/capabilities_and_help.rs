@@ -54,6 +54,10 @@ fn capabilities_json_is_complete_bounded_and_sorted() {
     assert_eq!(codes, sorted_codes, "error_codes must be sorted");
     assert!(codes.contains(&"REV_MISMATCH"));
     assert!(codes.contains(&"NO_UNDO_SNAPSHOT"));
+    assert!(codes.contains(&"CORRUPT_UNDO_SNAPSHOT"));
+    assert!(codes.contains(&"EMPTY_ATLAS_FRAME"));
+    assert!(codes.contains(&"MISSING_ASSET"));
+    assert_eq!(value["limits"]["max_diagnostic_ticks"], 20_000);
 }
 
 #[test]

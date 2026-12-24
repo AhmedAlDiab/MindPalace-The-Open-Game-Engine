@@ -62,6 +62,52 @@ fn private_copy_splits_after_comments_and_maps_original_lines() {
 }
 
 #[test]
+fn analyzer_columns_restore_only_removed_first_line_trivia() {
+    let file = "scripts/indented.luau";
+    for prefix in ["--!strict\n    ", "--!strict\r\n--[[comment\r\nends]]    "] {
+        let stage = Stage::create().unwrap();
+        let source = format!("{prefix}local first_value = 1\n  return first_value\n");
+        let first = lex::trivia(&source, 0).unwrap();
+        let map = stage.write(file, &source, first).unwrap();
+        let maps = BTreeMap::from([(file, map)]);
+        let copy = fs::read_to_string(stage.0.join(file)).unwrap();
+        let (index, statement) = copy
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains("local first_value"))
+            .unwrap();
+        let body = index as u32 + 1;
+        let staged_col = statement.find("local").unwrap() as u32 + 1;
+        let original = prefix.lines().count() as u32;
+        let original_col = prefix.rsplit('\n').next().unwrap().len() as u32 + 1;
+        for (line, col, expected) in [
+            (body, staged_col, (original, original_col)),
+            (body + 1, 3, (original + 1, 3)),
+            (body - 1, 2, (body - 1, 2)),
+        ] {
+            for position in [
+                format!("{file}:{line}.{col}-{line}.{}", col + 1),
+                format!("{file}({line},{col})"),
+            ] {
+                let output = format!("{position}: TypeError: wrong type");
+                let errors = diagnostics::parse(&output, &stage.0, &maps);
+                assert_eq!(errors.len(), 1, "{output}");
+                let error = &errors[0];
+                assert_eq!(
+                    (error.line, error.col),
+                    (expected.0, Some(expected.1)),
+                    "{output}"
+                );
+                assert_eq!(
+                    error.message.starts_with("mp API declaration:"),
+                    line < body
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn gnu_errors_distinguish_declaration_from_body_and_redact_paths() {
     let stage = Stage::create().unwrap();
     let file = "scripts/sub/a.luau";
@@ -75,19 +121,31 @@ fn gnu_errors_distinguish_declaration_from_body_and_redact_paths() {
     let body = MP_API_DECLARATION.lines().count() + 2;
     let warning = format!("{path}:3.7-3.8: LocalUnused: unused mp");
     assert!(diagnostics::parse(&warning, &stage.0, &maps).is_empty());
+    let parens = format!("{path}({body}, 6): TypeError: wrong type");
+    let parsed = diagnostics::parse(&parens, &stage.0, &maps);
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].file, file);
+    assert_eq!((parsed[0].line, parsed[0].col), (2, Some(6)));
+    assert_eq!(parsed[0].to_json()["col"], 6);
+    assert!(!parsed[0].to_json().to_string().contains("mp-luau-"));
     let output = format!(
-        "{warning}\n{path}:{body}.1-{body}.8: TypeError: Expected number in {path}\n\
-         ./{file}:3.1-3.5: SyntaxError: bad declaration\n\
+        "{warning}\n{path}:{body}.7-{body}.8: TypeError: Expected number in {path}\n\
+         ./{file}:3.4-3.5: SyntaxError: bad declaration\n\
          {file}:{body}.1-{body}.8: TypeError: see '/private/other/module.luau'"
     );
     let errors = diagnostics::parse(&output, &stage.0, &maps);
     assert_eq!(errors.len(), 3);
     assert!(
-        errors[0]
+        errors[2]
             .message
             .starts_with("mp API declaration: SyntaxError")
     );
-    assert!(errors[1..].iter().all(|d| d.file == file && d.line == 2));
+    assert!(errors.iter().all(|d| d.file == file));
+    assert_eq!((errors[0].line, errors[0].col), (2, Some(1)));
+    assert_eq!((errors[1].line, errors[1].col), (2, Some(7)));
+    assert_eq!((errors[2].line, errors[2].col), (3, Some(4)));
+    assert_eq!(errors[1].to_json()["line"], 2);
+    assert_eq!(errors[1].to_json()["col"], 7);
     assert!(errors.iter().any(|d| d.message.contains("Expected number")));
     for error in errors {
         assert!(!error.message.contains("mp-luau-"));

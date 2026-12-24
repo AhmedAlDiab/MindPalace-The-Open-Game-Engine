@@ -14,6 +14,7 @@
 //! | 2 | missing or unreadable asset |
 //! | 3 | simulation divergence |
 //! | 4 | toolchain, GPU or render failure |
+//! | 5 | scene revision conflict |
 
 mod agent_pack;
 mod android_toolchain;
@@ -304,7 +305,7 @@ enum Command {
         #[arg(long)]
         scene: Option<PathBuf>,
         /// Batch store screenshot specification JSON.
-        #[arg(long, value_name = "FILE")]
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["diff", "matrix", "queries", "ascii", "dom", "crop", "out", "width", "height"])]
         shots: Option<PathBuf>,
         /// Tick to simulate before rendering.
         #[arg(long, default_value_t = 0)]
@@ -316,32 +317,35 @@ enum Command {
         #[arg(long, value_name = "YYYY-MM-DD")]
         date: Option<String>,
         /// Output PNG path (defaults to `snap.png` when rendering; unused by CPU-only modes).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "matrix")]
         out: Option<PathBuf>,
         /// Output width in pixels. Defaults to the scene canvas width.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "matrix")]
         width: Option<u32>,
         /// Output height in pixels. Defaults to the scene canvas height.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "matrix")]
         height: Option<u32>,
         /// Audit UI across phone aspect ratios, font scale, banner safe area, and WCAG contrast.
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["shots", "diff", "queries", "ascii", "dom", "crop", "out", "width", "height"])]
         matrix: bool,
         /// Repeatable deterministic spatial assertion (`<a> <op> <b>` or `<name> <pred>`).
-        #[arg(long = "query", value_name = "EXPR")]
+        #[arg(long = "query", value_name = "EXPR", conflicts_with_all = ["shots", "diff", "matrix", "ascii", "dom", "crop", "out", "width", "height"])]
         queries: Vec<String>,
         /// Emit a CPU-only 40x24 ASCII layout map and legend.
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "dom", "crop", "out", "width", "height"])]
         ascii: bool,
         /// Emit a CPU-only indexed semantic DOM list.
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "crop", "out", "width", "height"])]
         dom: bool,
         /// Crop the rendered frame to `<widget>` or `x,y,w,h`.
-        #[arg(long, value_name = "SPEC")]
+        #[arg(long, value_name = "SPEC", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "out", "width", "height"])]
         crop: Option<String>,
         /// Compare two PNG files and report pixel delta, dirty bbox, and optional affected entities.
-        #[arg(long, num_args = 2, value_names = ["A", "B"])]
+        #[arg(long, num_args = 2, value_names = ["A", "B"], conflicts_with_all = ["shots", "matrix", "queries", "ascii", "dom", "crop", "out", "width", "height"])]
         diff: Vec<PathBuf>,
+        /// Exit 3 when the two PNGs differ, retaining the pixel report.
+        #[arg(long, requires = "diff")]
+        fail_on_change: bool,
         /// Emit the full per-widget diagnostics instead of the summary.
         #[arg(long)]
         verbose: bool,
@@ -934,6 +938,7 @@ fn run_compiled(
 }
 
 fn main() -> ExitCode {
+    manifest::begin_command();
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
@@ -1090,6 +1095,11 @@ fn main() -> ExitCode {
             json,
             verbose,
         }),
+        Command::Snap { diff, .. } if !diff.is_empty() && diff.len() != 2 => {
+            Err(CliError::validation(
+                "snap --diff requires exactly two PNG paths; specify --diff only once",
+            ))
+        }
         Command::Snap {
             scene,
             shots,
@@ -1105,10 +1115,15 @@ fn main() -> ExitCode {
             dom,
             crop,
             diff,
+            fail_on_change,
             verbose,
             json,
         } => {
-            if let Some(spec) = shots {
+            if matrix && (out.is_some() || width.is_some() || height.is_some()) {
+                Err(CliError::validation(
+                    "snap --matrix cannot be combined with --out, --width or --height",
+                ))
+            } else if let Some(spec) = shots {
                 snap_shots::run_shots(
                     &spec,
                     scene.as_deref(),
@@ -1121,6 +1136,7 @@ fn main() -> ExitCode {
                 snap_diff::run_diff(snap_diff::DiffOptions {
                     a_path: &diff[0],
                     b_path: &diff[1],
+                    fail_on_change,
                     scene_path: scene.as_deref(),
                     tick,
                     seed,
@@ -1542,6 +1558,46 @@ enum GenKind {
     },
 }
 
+fn validation_success_json(mut output: Value, mut report: ValidationReport) -> Value {
+    if validate_hints::cap_for_json(&mut report) {
+        output["truncated"] = json!(true);
+    }
+    if !report.warnings.is_empty() {
+        output["warnings"] = json!(report.warnings);
+    }
+    output
+}
+
+#[test]
+fn successful_validation_caps_warnings_only_above_limit() {
+    let limit = validate_hints::MAX_JSON_ERRORS;
+    for count in [0, limit, limit + 1] {
+        let mut report = ValidationReport::default();
+        for index in 0..count {
+            report.warnings.push(mp_schema::ValidationError {
+                code: "IGNORED_TRANSITIONS".into(),
+                file: "main.scene.json".into(),
+                path: format!("$.transitions[{index}]"),
+                message: "ignored".into(),
+                hint: String::new(),
+            });
+        }
+        let output = validation_success_json(json!({"ok": true, "entities": 1}), report);
+        assert_eq!(output["ok"], true);
+        assert_eq!(output["entities"], 1);
+        assert_eq!(
+            output.get("truncated"),
+            (count > limit).then_some(&Value::Bool(true))
+        );
+        if count == 0 {
+            assert!(output.get("warnings").is_none());
+        } else {
+            assert_eq!(output["warnings"].as_array().unwrap().len(), limit);
+            assert_eq!(output["warnings"][0]["path"], "$.transitions[0]");
+        }
+    }
+}
+
 fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, CliError> {
     let scene_path = project::resolve_scene(path)?;
     let text = std::fs::read_to_string(&scene_path).map_err(|error| {
@@ -1606,17 +1662,15 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
                     return Ok(EXIT_VALIDATION);
                 }
                 if json_output {
-                    print_json_with(
-                        &json!({
-                            "ok": true,
-                            "file": file,
-                            "rev": scene_command::scene_rev(text.as_bytes()),
-                            "version": scene.version,
-                            "entities": scene.entities.len(),
-                            "warnings": Vec::<String>::new(),
-                        }),
-                        verbose,
-                    );
+                    let output = json!({
+                        "ok": true,
+                        "file": file,
+                        "rev": scene_command::scene_rev(text.as_bytes()),
+                        "version": scene.version,
+                        "entities": scene.entities.len(),
+                        "warnings": [],
+                    });
+                    print_json_with(&validation_success_json(output, asset_report), verbose);
                 } else {
                     println!(
                         "{file}: valid scene3d v{} ({} entities)",
@@ -1681,7 +1735,7 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
             }
 
             if json_output {
-                let mut output = json!({
+                let output = json!({
                     "ok": true,
                     "file": file,
                     "rev": scene_command::scene_rev(text.as_bytes()),
@@ -1692,10 +1746,7 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
                         "height": scene.canvas.height,
                     },
                 });
-                if !asset_report.warnings.is_empty() {
-                    output["warnings"] = json!(asset_report.warnings);
-                }
-                print_json_with(&output, verbose);
+                print_json_with(&validation_success_json(output, asset_report), verbose);
             } else {
                 print_validation_text(&asset_report);
                 println!(
@@ -1776,14 +1827,18 @@ fn cmd_sim(
         seed.or_else(|| script.as_ref().and_then(|script| script.seed)),
         settings.sim.as_ref(),
     );
-    let date = sim_date(
-        output.date.as_deref(),
-        script.as_ref().and_then(|script| script.date.as_deref()),
-        settings
-            .sim
-            .as_ref()
-            .and_then(|sim| sim.default_date.as_deref()),
-    )?;
+    let date = if output.time.is_some() {
+        (2026, 1, 1)
+    } else {
+        sim_date(
+            output.date.as_deref(),
+            script.as_ref().and_then(|script| script.date.as_deref()),
+            settings
+                .sim
+                .as_ref()
+                .and_then(|sim| sim.default_date.as_deref()),
+        )?
+    };
     if let Some((root, package)) = project::compiled_runner(path) {
         let mut args = Vec::new();
         if path.is_file() {
@@ -1792,7 +1847,10 @@ fn cmd_sim(
                 absolute_path(path)?.display().to_string(),
             ]);
         } else {
-            args.extend(["--path".to_owned(), ".".to_owned()]);
+            args.extend([
+                "--path".to_owned(),
+                absolute_path(path)?.display().to_string(),
+            ]);
         }
         args.extend([
             "--ticks".to_owned(),
@@ -2357,7 +2415,10 @@ fn cmd_preview_with(
                 absolute_path(path)?.display().to_string(),
             ]);
         } else {
-            args.extend(["--path".to_owned(), ".".to_owned()]);
+            args.extend([
+                "--path".to_owned(),
+                absolute_path(path)?.display().to_string(),
+            ]);
         }
         if phone_frame {
             args.push("--phone-frame".to_owned());
@@ -2418,6 +2479,19 @@ fn bench_gate_failure_has_complete_json_envelope() {
     assert_eq!(report["exit_code"], 4);
     assert_eq!(report["error"], "benchmark timing gate failed");
     assert_eq!(report["frames"], 20);
+}
+
+#[test]
+fn snap_modes_reject_direct_conflicts() {
+    use clap::CommandFactory;
+    let command = Cli::command();
+    for args in [
+        vec!["mp", "snap", "--shots", "shots.json", "--matrix"],
+        vec!["mp", "snap", "--ascii", "--dom"],
+        vec!["mp", "snap", "--matrix", "--width", "320"],
+    ] {
+        assert!(command.clone().try_get_matches_from(args).is_err());
+    }
 }
 fn bench_status(report: &mut Value, pass: bool) {
     if !pass {
@@ -2625,7 +2699,7 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         Err(error) => json!({ "error": error.to_string() }),
     };
 
-    let ok = gpu.get("error").is_none() && rustc.is_some();
+    let ok = gpu.get("error").is_none() && rustc.is_some() && cargo.is_some();
     let engine = crate::engine_path::resolve_engine_root(engine_flag);
     let (engine_root, engine_source, engine_ok, engine_error) = match &engine {
         Ok(root) => (
@@ -2637,6 +2711,20 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         Err(message) => (None, None, false, Some(message.clone())),
     };
 
+    let mut warnings = Vec::new();
+    if rustc.is_none() {
+        warnings.push("rustc is not installed".to_owned());
+    }
+    if cargo.is_none() {
+        warnings.push("cargo is not installed".to_owned());
+    }
+    if !engine_ok {
+        warnings.push(
+            engine_error
+                .clone()
+                .unwrap_or_else(|| "engine checkout is unavailable".to_owned()),
+        );
+    }
     let mut report = json!({
         "ok": ok,
         "mp_version": env!("CARGO_PKG_VERSION"),
@@ -2652,6 +2740,7 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         "engine_source": engine_source,
         "engine_ok": engine_ok,
         "engine_error": engine_error,
+        "warnings": warnings,
         "luau_analyze": if crate::script_check::luau_analyze_available() { "installed" } else { "not_installed" },
         "gpu": gpu,
     });
@@ -2676,6 +2765,12 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         );
         println!("rustc       {}", rustc.as_deref().unwrap_or("NOT FOUND"));
         println!("cargo       {}", cargo.as_deref().unwrap_or("NOT FOUND"));
+        println!("engine_ok   {engine_ok}");
+        for warning in report["warnings"].as_array().into_iter().flatten() {
+            if let Some(warning) = warning.as_str() {
+                println!("warning     {warning}");
+            }
+        }
         println!(
             "android sdk {}",
             android_home.as_deref().unwrap_or("not configured")
@@ -2944,16 +3039,20 @@ fn print_json(value: &Value) {
 pub(crate) fn print_json_with(value: &Value, verbose: bool) {
     // Every `--json` payload is capped unless the command opted into
     // `--verbose`, so a runaway array can never blow an agent's context.
-    let budget = mp_runtime::json_budget::enforce(value.clone(), verbose);
-    print_json_verbose(&budget.value);
-}
-
-/// Print `value` verbatim, bypassing the 32 KB stdout cap.
-fn print_json_verbose(value: &Value) {
+    let mut report = value.clone();
+    if manifest::defaults_used() && report.is_object() {
+        report["manifest_defaults"] = json!(true);
+    }
+    let budget = mp_runtime::json_budget::enforce(report, verbose);
     println!(
         "{}",
-        serde_json::to_string_pretty(value).expect("JSON values are serialisable")
+        serde_json::to_string_pretty(&budget.value).expect("JSON values are serialisable")
     );
+}
+
+/// Include command metadata but bypass the 32 KB stdout cap.
+fn print_json_verbose(value: &Value) {
+    print_json_with(value, true);
 }
 
 fn cmd_schema_digest(three_d: bool, json_output: bool, verbose: bool) -> Result<u8, CliError> {

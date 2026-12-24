@@ -186,6 +186,15 @@ pub(super) fn render_snap(
     let rgba = renderer
         .read_rgba()
         .map_err(|e| StepFail::new("snap", 4, e.to_string(), "check GPU readback"))?;
+    let stats = mp_tools::pixel_stats_within(&rgba, app.background_srgb8(), 1);
+    if stats.non_background == 0 {
+        return Err(StepFail::new(
+            "snap",
+            EXIT_VALIDATION,
+            format!("rendered frame is blank ({width}x{height})"),
+            "check scene rendering and referenced assets",
+        ));
+    }
     mp_tools::write_png(out_path, width, height, &rgba)
         .map_err(|e| StepFail::new("snap", EXIT_ASSET, e, "ensure snap output path is writable"))?;
     Ok(())

@@ -178,6 +178,11 @@ pub fn run_perception(opts: PerceptionOptions<'_>) -> Result<u8, CliError> {
         payload["width"] = json!(cw);
         payload["height"] = json!(ch);
         payload["crop_rect"] = json!(phys_rect);
+        if opts.json_output {
+            let stats = mp_tools::pixel_stats_within(&cropped, app.background_srgb8(), 1);
+            payload["non_background_pixels"] = json!(stats.non_background);
+            payload["blank"] = json!(stats.non_background == 0);
+        }
     }
 
     if opts.json_output {

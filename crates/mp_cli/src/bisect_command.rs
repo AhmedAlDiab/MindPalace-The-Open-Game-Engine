@@ -23,6 +23,15 @@ pub struct Options {
 }
 
 pub fn run(options: Options) -> Result<u8, CliError> {
+    if options.input.is_some()
+        && options.baseline_seed.is_none()
+        && options.baseline_input.is_none()
+        && options.expect_state.is_none()
+    {
+        return Err(CliError::validation(
+            "bisect --input would compare the replay with itself; supply --baseline-seed, --baseline-input or --expect-state",
+        ));
+    }
     let scene_path = crate::project::resolve_scene(&options.path)?;
     let seed = options.seed;
     let baseline_seed = options.baseline_seed.or(seed);
@@ -116,8 +125,7 @@ pub fn run(options: Options) -> Result<u8, CliError> {
     let expected_hash = expected_state
         .as_ref()
         .map(|snapshot| snapshot.state_hash.as_str())
-        .filter(|hash| !hash.is_empty())
-        .unwrap_or(baseline_final);
+        .filter(|hash| !hash.is_empty());
     let mut value = json!({
         "ok": first_tick.is_none(),
         "scene": scene_path.display().to_string(),
@@ -143,7 +151,11 @@ pub fn run(options: Options) -> Result<u8, CliError> {
         print_json(value, options.verbose, None, 1024);
     } else if let Some(tick) = first_tick {
         println!("first divergence tick {tick}");
-        println!("expected_hash {baseline_final}");
+        if let Some(hash) = expected_hash {
+            println!("expected_hash {hash}");
+        } else {
+            println!("baseline_hash {baseline_final}");
+        }
         println!("actual_hash   {actual_final}");
         println!("total_diffs_at_tick {total}");
     } else {
@@ -162,6 +174,25 @@ fn prefix_diverged(baseline: &[String], actual: &[String], tick: u64) -> bool {
         .iter()
         .zip(&actual[..=tick as usize])
         .any(|(expected, actual)| expected != actual)
+}
+
+#[test]
+fn input_alone_rejects_self_comparison_before_loading_files() {
+    let error = run(Options {
+        path: PathBuf::new(),
+        ticks: 1,
+        seed: Some(42),
+        input: Some("replay.json".into()),
+        baseline_seed: None,
+        baseline_input: None,
+        expect_state: None,
+        date: None,
+        json: true,
+        verbose: false,
+    })
+    .unwrap_err();
+    assert_eq!(error.code, crate::EXIT_VALIDATION);
+    assert!(error.message.contains("--baseline-input"));
 }
 
 fn first_diff_json(diff: &crate::diagnostic::FirstDiff) -> Value {

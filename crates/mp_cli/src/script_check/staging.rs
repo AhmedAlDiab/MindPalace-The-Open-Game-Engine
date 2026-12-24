@@ -60,6 +60,9 @@ impl Stage {
             original: line,
             injected: line + u32::from(split),
             body: line + u32::from(split) + declaration.lines().count() as u32,
+            // Ordinary indentation was copied back above. Only a split after
+            // an inline comment removes bytes before the first body token.
+            first_body_offset: if split { (first - start) as u32 } else { 0 },
         })
     }
 }
@@ -74,9 +77,18 @@ pub(super) struct LineMap {
     original: u32,
     injected: u32,
     body: u32,
+    first_body_offset: u32,
 }
 
 impl LineMap {
+    pub(super) fn original_column(&self, staged_line: u32, col: u32) -> u32 {
+        if staged_line == self.body {
+            col.saturating_add(self.first_body_offset)
+        } else {
+            col
+        }
+    }
+
     /// None denotes the engine declaration, never a user source line.
     pub(super) fn original(&self, line: u32) -> Option<u32> {
         if line < self.injected {
