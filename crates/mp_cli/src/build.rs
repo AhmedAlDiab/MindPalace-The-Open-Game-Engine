@@ -915,9 +915,15 @@ impl Drop for ZipStage {
 
 impl ZipStage {
     fn create() -> std::io::Result<Self> {
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        let builder = {
+            use std::os::unix::fs::DirBuilderExt;
+            let mut b = fs::DirBuilder::new();
+            b.mode(0o700);
+            b
+        };
+        #[cfg(not(unix))]
+        let builder = fs::DirBuilder::new();
         for attempt in 0..128 {
             let dir = std::env::temp_dir().join(format!("mp-zip-{}-{attempt}", std::process::id()));
             match builder.create(&dir) {
