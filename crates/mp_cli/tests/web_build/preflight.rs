@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::helpers::{
     BASE_MANIFEST, TempDir, assert_failure, base_project, remove_file, replace_in_file, run,
-    write_file,
+    run_with_env, write_file,
 };
 
 #[test]
@@ -136,24 +136,44 @@ fn project_preflight_rejects_missing_or_bad_cargo_lock_package_scene_and_id() {
 fn unsafe_out_and_reserved_main_scene_are_path_errors() {
     let temp = TempDir::new();
 
+    let empty_bin = temp.join("empty-bin");
+    std::fs::create_dir_all(&empty_bin).expect("create empty bin");
+    let empty_path = [("PATH", empty_bin.as_os_str().to_os_string())];
+
     let root_project = temp.join("root-out");
     base_project(&root_project);
     let root_arg = root_project.to_str().unwrap();
-    let output = run(&["build", "web", root_arg, "--out", root_arg, "--json"]);
+    let output = run_with_env(
+        &["build", "web", root_arg, "--out", root_arg, "--json"],
+        &empty_path,
+    );
     assert_failure(&output, 1, "build web", "paths");
 
     let parent_project = temp.join("parent-out");
     base_project(&parent_project);
     let parent_arg = parent_project.parent().unwrap().to_str().unwrap();
-    let output = run(&[
-        "build",
-        "web",
-        parent_project.to_str().unwrap(),
-        "--out",
-        parent_arg,
-        "--json",
-    ]);
+    let output = run_with_env(
+        &[
+            "build",
+            "web",
+            parent_project.to_str().unwrap(),
+            "--out",
+            parent_arg,
+            "--json",
+        ],
+        &empty_path,
+    );
     assert_failure(&output, 1, "build web", "paths");
+
+    for rel_out in [".", ".."] {
+        let output = std::process::Command::new(super::helpers::mp())
+            .current_dir(&root_project)
+            .env("PATH", empty_bin.as_os_str())
+            .args(["build", "web", ".", "--out", rel_out, "--json"])
+            .output()
+            .expect("mp runs");
+        assert_failure(&output, 1, "build web", "paths");
+    }
 
     let file_project = temp.join("file-out");
     base_project(&file_project);
