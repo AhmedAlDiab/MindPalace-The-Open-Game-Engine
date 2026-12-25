@@ -68,6 +68,7 @@ pub(crate) async fn run(
     plugin: Option<Box<dyn GamePlugin>>,
     options: WebOptions,
 ) -> Result<(), WebError> {
+    dom::mark_loading(&window, &options.canvas_id);
     let loaded = fetch::load_bundle(&options).await?;
     let LoadedBundle {
         manifest,
@@ -96,6 +97,7 @@ pub(crate) async fn run(
 
     let backend = crate::backend::selected_backend(&options, &manifest);
     let canvas = dom::ensure_canvas(&window, &options.canvas_id)?;
+    dom::mark_loading(&window, &options.canvas_id);
     let mut physical = physical_size(&window, &canvas)?;
     let mut render =
         RenderHost::new(canvas.clone(), physical[0], physical[1], &app, backend).await?;
@@ -110,6 +112,7 @@ pub(crate) async fn run(
 
     let mut frame = FrameState::new();
     let mut scratch = Vec::new();
+    let mut presented_frames: u64 = 0;
     loop {
         let timestamp = next_frame(&window).await?;
         let delta = frame.begin_frame(timestamp);
@@ -146,7 +149,10 @@ pub(crate) async fn run(
         }
         platform::drain_platform(&mut app, &platform)?;
         audio::pump_audio(&mut app, &bridge, delta, &mut scratch);
-        render.render_frame(&canvas, physical, &mut app).await?;
+        if render.render_frame(&canvas, physical, &mut app).await? {
+            presented_frames = presented_frames.saturating_add(1);
+            dom::mark_ready(&canvas, render.active_backend(), presented_frames);
+        }
     }
 }
 

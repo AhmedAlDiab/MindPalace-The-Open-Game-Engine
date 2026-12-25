@@ -189,6 +189,19 @@ impl GpuContext {
                         RenderError::AdapterRequest(format!("{first:?}; fallback: {second:?}"))
                     })?
             }
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            Err(first) => instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    force_fallback_adapter: true,
+                    compatible_surface,
+                    apply_limit_buckets: false,
+                })
+                .await
+                .map_err(|second| {
+                    RenderError::AdapterRequest(format!("{first:?}; fallback: {second:?}"))
+                })?,
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             Err(error) => return Err(RenderError::AdapterRequest(format!("{error:?}"))),
         };
 

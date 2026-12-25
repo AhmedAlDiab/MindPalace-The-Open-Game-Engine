@@ -420,16 +420,16 @@ jobs:
           };
 
           const cases = [
-            { name: "m2_arcade", backend: "webgpu" },
-            { name: "m2_arcade", backend: "webgl2" },
-            { name: "m4_hybrid_3d", backend: "webgpu" },
-            { name: "m4_hybrid_3d", backend: "webgl2" },
+            { name: "m2_arcade", backend: "webgpu", expectedBackend: "webgpu" },
+            { name: "m2_arcade", backend: "webgl2", expectedBackend: "webgl" },
+            { name: "m4_hybrid_3d", backend: "webgpu", expectedBackend: "webgpu" },
+            { name: "m4_hybrid_3d", backend: "webgl2", expectedBackend: "webgl" },
           ];
 
           const tmpRoot = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, "mp-smoke-"));
-          const shots = [];
+          const results = [];
 
-          for (const { name, backend } of cases) {
+          for (const { name, backend, expectedBackend } of cases) {
             const src = path.resolve("examples", name, "dist", "web");
             const dir = path.join(tmpRoot, `${name}-${backend}`);
             fs.cpSync(src, dir, { recursive: true });
@@ -454,19 +454,31 @@ jobs:
             const { port } = server.address();
             const origin = `http://127.0.0.1:${port}`;
 
-            const args = [
-              "--use-gl=angle",
-              "--use-angle=swiftshader",
-              "--enable-webgl",
-              "--ignore-gpu-blocklist",
-            ];
-            if (backend === "webgpu") {
-              args.push("--enable-unsafe-webgpu");
-            }
+            const args = backend === "webgpu"
+              ? [
+                  "--no-sandbox",
+                  "--disable-setuid-sandbox",
+                  "--enable-unsafe-webgpu",
+                  "--enable-features=Vulkan",
+                  "--use-angle=vulkan",
+                  "--use-vulkan=swiftshader",
+                  "--ignore-gpu-blocklist",
+                ]
+              : [
+                  "--no-sandbox",
+                  "--disable-setuid-sandbox",
+                  "--use-gl=angle",
+                  "--use-angle=swiftshader",
+                  "--enable-webgl",
+                  "--ignore-gpu-blocklist",
+                ];
 
-            const browser = await chromium.launch({ headless: true, args });
+            const browser = await chromium.launch({ channel: "chromium", headless: true, args });
             const errors = [];
             const external = [];
+            const shot = path.join(tmpRoot, `${name}-${backend}.png`);
+            let telemetry = { state: null, backend: null, frames: 0, width: 0, height: 0, bodyText: "" };
+            let waitError = null;
             try {
               const context = await browser.newContext({ viewport: { width: 540, height: 960 } });
               const page = await context.newPage();
@@ -488,57 +500,64 @@ jobs:
 
               await page.goto(`${origin}/`, { waitUntil: "domcontentloaded", timeout: 30000 });
               await page.waitForSelector("#mindpalace-canvas", { timeout: 15000 });
-              await page.waitForFunction(() => {
-                const canvas = document.querySelector("#mindpalace-canvas");
-                const ready = canvas && canvas.width > 0 && canvas.height > 0;
-                const errored = document.body.innerText.trim().length > 0;
-                return ready || errored;
-              }, { timeout: 15000 });
-              await page.evaluate(() => new Promise((resolve) => {
-                let count = 0;
-                const tick = () => {
-                  count += 1;
-                  if (count >= 15) resolve();
-                  else requestAnimationFrame(tick);
-                };
-                requestAnimationFrame(tick);
-              }));
+              try {
+                await page.waitForFunction(() => {
+                  const canvas = document.querySelector("#mindpalace-canvas");
+                  const root = document.documentElement;
+                  const state = (canvas && canvas.getAttribute("data-mp-state")) || root.getAttribute("data-mp-state") || "";
+                  const frames = Number((canvas && canvas.getAttribute("data-mp-frames")) || root.getAttribute("data-mp-frames") || "0");
+                  const errored = state === "error" || document.body.innerText.trim().length > 0;
+                  return errored || (state === "ready" && frames >= 15);
+                }, { timeout: 30000 });
+              } catch (err) {
+                waitError = String(err);
+              }
 
-              const bodyText = await page.evaluate(() => document.body.innerText.trim());
-              const size = await page.locator("#mindpalace-canvas").boundingBox();
-              if (!size || size.width <= 0 || size.height <= 0) {
-                throw new Error(`${name}/${backend}: invalid canvas bounds ${JSON.stringify(size)}`);
-              }
-              if (bodyText.length > 0) {
-                throw new Error(`${name}/${backend}: unexpected overlay text: ${bodyText}`);
-              }
-              if (external.length > 0) {
-                throw new Error(`${name}/${backend}: external requests blocked: ${external.join(", ")}`);
-              }
-              if (errors.length > 0) {
-                throw new Error(`${name}/${backend}: runtime errors: ${errors.join(" | ")}`);
-              }
-              const shot = path.join(tmpRoot, `${name}-${backend}.png`);
+              telemetry = await page.evaluate(() => {
+                const canvas = document.querySelector("#mindpalace-canvas");
+                const root = document.documentElement;
+                return {
+                  state: (canvas && canvas.getAttribute("data-mp-state")) || root.getAttribute("data-mp-state"),
+                  backend: (canvas && canvas.getAttribute("data-mp-backend")) || root.getAttribute("data-mp-backend"),
+                  frames: Number((canvas && canvas.getAttribute("data-mp-frames")) || root.getAttribute("data-mp-frames") || "0"),
+                  width: canvas ? canvas.width : 0,
+                  height: canvas ? canvas.height : 0,
+                  bodyText: document.body.innerText.trim(),
+                };
+              });
               await page.locator("#mindpalace-canvas").screenshot({ path: shot });
-              shots.push(shot);
-              console.log(`SMOKE_CAPTURED ${name} (${backend}) -> ${shot}`);
+            } catch (err) {
+              errors.push(`smoke exception: ${err.message}`);
             } finally {
               await browser.close();
               server.close();
             }
+
+            const failures = [];
+            if (waitError) failures.push(`wait timeout: ${waitError}`);
+            if (telemetry.state !== "ready") failures.push(`state=${telemetry.state}`);
+            if (telemetry.backend !== expectedBackend) failures.push(`backend=${telemetry.backend} expected=${expectedBackend}`);
+            if (telemetry.frames < 15) failures.push(`frames=${telemetry.frames} < 15`);
+            if (telemetry.width <= 0 || telemetry.height <= 0) failures.push(`canvas=${telemetry.width}x${telemetry.height}`);
+            if (telemetry.bodyText.length > 0) failures.push(`overlay=${telemetry.bodyText}`);
+            if (external.length > 0) failures.push(`external=${external.join(",")}`);
+            if (errors.length > 0) failures.push(`errors=${errors.join(" | ")}`);
+            console.log(`SMOKE_CASE ${name}/${backend}: state=${telemetry.state} backend=${telemetry.backend} frames=${telemetry.frames} canvas=${telemetry.width}x${telemetry.height} failures=${failures.length}`);
+            results.push({ name, backend, expectedBackend, shot, telemetry, errors, external, failures });
           }
 
-          fs.writeFileSync(path.join(tmpRoot, "shots.json"), JSON.stringify(shots));
-          console.log(`SHOTS_JSON=${path.join(tmpRoot, "shots.json")}`);
+          const resultsPath = path.join(tmpRoot, "results.json");
+          fs.writeFileSync(resultsPath, JSON.stringify(results, null, 2));
+          console.log(`RESULTS_JSON=${resultsPath}`);
           JS
           set -euo pipefail
           NODE_PATH="$RUNNER_TEMP/web-smoke/node_modules" node "$RUNNER_TEMP/web-smoke/smoke.mjs" | tee "$RUNNER_TEMP/web-smoke/run.log"
           python3 - <<'PY'
-          import json, pathlib, struct, zlib
+          import json, os, pathlib, struct, sys, zlib
 
-          log = pathlib.Path(f"{__import__('os').environ['RUNNER_TEMP']}/web-smoke/run.log").read_text("utf-8")
-          shots_line = [l for l in log.splitlines() if l.startswith("SHOTS_JSON=")][-1]
-          shots = json.loads(pathlib.Path(shots_line.split("=", 1)[1]).read_text("utf-8"))
+          log = pathlib.Path(f"{os.environ['RUNNER_TEMP']}/web-smoke/run.log").read_text("utf-8")
+          results_line = [l for l in log.splitlines() if l.startswith("RESULTS_JSON=")][-1]
+          results = json.loads(pathlib.Path(results_line.split("=", 1)[1]).read_text("utf-8"))
 
           def decode_png_pixels(path):
               data = pathlib.Path(path).read_bytes()
@@ -587,16 +606,36 @@ jobs:
                   rows.append(row)
               return bpp, rows
 
-          for shot in shots:
-              bpp, rows = decode_png_pixels(shot)
-              colors = set()
+          failed = False
+          for item in results:
+              shot = pathlib.Path(item["shot"])
+              failures = list(item["failures"])
+              distinct = 0
               non_black = 0
-              for row in rows[::4]:
-                  for x in range(0, len(row), bpp * 4):
-                      rgb = (row[x], row[x+1], row[x+2])
-                      colors.add(rgb)
-                      if rgb != (0, 0, 0):
-                          non_black += 1
-              assert non_black > 0 and len(colors) >= 2, f"{shot}: blank frame (colors={len(colors)}, non_black={non_black})"
-              print(f"FRAME_OK {pathlib.Path(shot).name}: distinct_colors={len(colors)} non_black_samples={non_black}")
+              if shot.is_file():
+                  bpp, rows = decode_png_pixels(shot)
+                  colors = set()
+                  for row in rows[::4]:
+                      for x in range(0, len(row), bpp * 4):
+                          rgb = (row[x], row[x+1], row[x+2])
+                          colors.add(rgb)
+                          if rgb != (0, 0, 0):
+                              non_black += 1
+                  distinct = len(colors)
+                  if non_black <= 0 or distinct < 2:
+                      failures.append(f"blank frame (colors={distinct}, non_black={non_black})")
+              else:
+                  failures.append("missing screenshot")
+              t = item["telemetry"]
+              print(
+                  f"{'FAIL' if failures else 'PASS'} {item['name']}/{item['backend']}: "
+                  f"state={t['state']} backend={t['backend']} frames={t['frames']} "
+                  f"canvas={t['width']}x{t['height']} colors={distinct} non_black={non_black}"
+              )
+              if failures:
+                  failed = True
+                  for f in failures:
+                      print(f"  - {f}")
+          if failed:
+              sys.exit(1)
           PY

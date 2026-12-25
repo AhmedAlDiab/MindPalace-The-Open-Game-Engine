@@ -63,6 +63,9 @@ async fn build_resources(
         .await
         .map_err(|error| WebError::new(format!("2D renderer initialization failed: {error}")))?;
     let textures = load_uploads(app, gpu, &mut renderer, None).await?;
+    if let Some(error) = mp_render::take_gpu_error() {
+        return Err(WebError::new(format!("gpu validation error: {error}")));
+    }
     Ok(Resources {
         manager,
         renderer,
@@ -96,33 +99,53 @@ impl RenderHost {
         })
     }
 
+    /// Active backend label reported in readiness telemetry.
+    pub(crate) fn active_backend(&self) -> &'static str {
+        self.manager
+            .gpu()
+            .map(|gpu| crate::dom::backend_label(gpu.adapter.get_info().backend, self.backend))
+            .unwrap_or_else(|| self.backend.as_str())
+    }
+
     /// Resize the swapchain; zero inputs clamp to one pixel inside `RenderManager`.
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
         self.manager.resize(width, height);
     }
 
     /// Sync assets, draw the 2D scene and HUD, and handle presentation failures.
+    /// Returns `Ok(true)` only when a frame was submitted and presented cleanly.
     pub(crate) async fn render_frame(
         &mut self,
         canvas: &HtmlCanvasElement,
         physical: [u32; 2],
         app: &mut GameApp,
-    ) -> Result<(), WebError> {
+    ) -> Result<bool, WebError> {
+        if let Some(error) = mp_render::take_gpu_error() {
+            return Err(WebError::new(format!("gpu validation error: {error}")));
+        }
         self.reconcile_format().await?;
         self.sync_assets(app).await?;
         let status = self.present(app);
+        if let Some(error) = mp_render::take_gpu_error() {
+            return Err(WebError::new(format!("gpu validation error: {error}")));
+        }
         match status {
-            FrameStatus::Presented | FrameStatus::Skipped | FrameStatus::Reconfigured => Ok(()),
-            FrameStatus::FormatChanged(format) => self.rebuild_format(format).await,
+            FrameStatus::Presented => Ok(true),
+            FrameStatus::Skipped | FrameStatus::Reconfigured => Ok(false),
+            FrameStatus::FormatChanged(format) => {
+                self.rebuild_format(format).await?;
+                Ok(false)
+            }
             FrameStatus::Lost | FrameStatus::DeviceLost | FrameStatus::NoDevice => {
-                self.rebuild(canvas, physical, app).await
+                self.rebuild(canvas, physical, app).await?;
+                Ok(false)
             }
             FrameStatus::NoSurface => {
                 let zero = physical[0] == 0 || physical[1] == 0;
                 if self.manager.gpu().is_none() || !zero {
                     self.rebuild(canvas, physical, app).await?;
                 }
-                Ok(())
+                Ok(false)
             }
         }
     }

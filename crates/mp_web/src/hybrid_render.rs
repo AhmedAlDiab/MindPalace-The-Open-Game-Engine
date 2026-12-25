@@ -61,6 +61,9 @@ async fn build_resources(
         .await
         .map_err(|error| WebError::new(format!("font load failed for {font_path:?}: {error}")))?;
     let font_slot = renderer2d.register_texture(&gpu.device, &font.texture.view);
+    if let Some(error) = mp_render::take_gpu_error() {
+        return Err(WebError::new(format!("gpu validation error: {error}")));
+    }
     Ok(HybridResources {
         manager,
         renderer2d,
@@ -107,6 +110,13 @@ impl HybridRenderHost {
         })
     }
 
+    pub(crate) fn active_backend(&self) -> &'static str {
+        self.manager
+            .gpu()
+            .map(|gpu| crate::dom::backend_label(gpu.adapter.get_info().backend, self.backend))
+            .unwrap_or_else(|| self.backend.as_str())
+    }
+
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
         self.manager.resize(width, height);
     }
@@ -120,10 +130,13 @@ impl HybridRenderHost {
         font_path: &str,
         delta_seconds: f32,
         frame_cb: &mut F,
-    ) -> Result<(), WebError>
+    ) -> Result<bool, WebError>
     where
         F: for<'a> FnMut(&Hybrid3DView<'a>, &mut Vec<QuadInstance>) -> Hybrid3DFrame,
     {
+        if let Some(error) = self.visible_failure() {
+            return Err(error);
+        }
         self.reconcile_format().await?;
         let (width, height) = self
             .manager
@@ -134,10 +147,16 @@ impl HybridRenderHost {
             return Err(error);
         }
         match status {
-            FrameStatus::Presented | FrameStatus::Skipped | FrameStatus::Reconfigured => Ok(()),
-            FrameStatus::FormatChanged(format) => self.rebuild_format(format).await,
+            FrameStatus::Presented => Ok(true),
+            FrameStatus::Skipped | FrameStatus::Reconfigured => Ok(false),
+            FrameStatus::FormatChanged(format) => {
+                self.rebuild_format(format).await?;
+                Ok(false)
+            }
             FrameStatus::Lost | FrameStatus::DeviceLost | FrameStatus::NoDevice => {
-                self.rebuild_all(canvas, physical, source, font_path).await
+                self.rebuild_all(canvas, physical, source, font_path)
+                    .await?;
+                Ok(false)
             }
             FrameStatus::NoSurface => {
                 let zero = physical[0] == 0 || physical[1] == 0;
@@ -145,7 +164,7 @@ impl HybridRenderHost {
                     self.rebuild_all(canvas, physical, source, font_path)
                         .await?;
                 }
-                Ok(())
+                Ok(false)
             }
         }
     }
@@ -216,6 +235,9 @@ impl HybridRenderHost {
     }
 
     fn visible_failure(&self) -> Option<WebError> {
+        if let Some(error) = mp_render::take_gpu_error() {
+            return Some(WebError::new(format!("gpu validation error: {error}")));
+        }
         if let Some(format) = self.renderer3d.failed_format() {
             return Some(WebError::new(format!(
                 "3D format {format:?} is unsupported by the browser host"
