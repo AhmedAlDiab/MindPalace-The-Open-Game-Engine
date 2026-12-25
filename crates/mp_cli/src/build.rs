@@ -629,8 +629,7 @@ fn locate_gradle(android_dir: &Path) -> Result<PathBuf, CliError> {
     } else {
         "gradle"
     };
-    let found = ProcessCommand::new(probe)
-        .arg("--version")
+    let found = gradle_probe_command(Path::new(probe))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -643,6 +642,23 @@ fn locate_gradle(android_dir: &Path) -> Result<PathBuf, CliError> {
             "no Gradle wrapper at {} and no `gradle` on PATH",
             wrapper.display()
         )))
+    }
+}
+
+fn gradle_probe_command(probe: &Path) -> ProcessCommand {
+    #[cfg(windows)]
+    {
+        let mut command = ProcessCommand::new("cmd.exe");
+        command
+            .args(["/d", "/s", "/c"])
+            .arg(format!("\"{}\" --version", probe.display()));
+        command
+    }
+    #[cfg(not(windows))]
+    {
+        let mut command = ProcessCommand::new(probe);
+        command.arg("--version");
+        command
     }
 }
 
@@ -688,16 +704,12 @@ fn run_gradle(
     // The APK and AAB run separately; a launch failure must not show a log
     // from the preceding invocation.
     let _ = crate::build_log::take();
-    let mut command = ProcessCommand::new(gradle);
+    let mut command = gradle_command(gradle, args);
     // `--no-daemon` is required: on Windows the Gradle daemon inherits the
     // client's stdout/stderr handles, so redirection pipes stay open after the
     // build completes and the caller (and any capturing shell) hangs forever
     // even though Gradle already printed BUILD SUCCESSFUL.
-    command
-        .arg("--no-daemon")
-        .args(args)
-        .current_dir(android_dir)
-        .stderr(Stdio::inherit());
+    command.current_dir(android_dir).stderr(Stdio::inherit());
     // Gradle needs the SDK location; derive the conventional per-user path when
     // ANDROID_HOME is not already exported (same fallback as scripts/*.ps1).
     if std::env::var_os("ANDROID_HOME").is_none()
@@ -746,6 +758,35 @@ fn run_gradle(
             CliError::toolchain(format!("could not launch {}: {error}", gradle.display()))
         })
     }
+}
+
+fn gradle_command(gradle: &Path, args: &[String]) -> ProcessCommand {
+    #[cfg(windows)]
+    {
+        let mut command = ProcessCommand::new("cmd.exe");
+        let mut invocation = format!("\"{}\" --no-daemon", gradle.display());
+        for arg in args {
+            invocation.push(' ');
+            invocation.push_str(&cmd_quote_argument(arg));
+        }
+        command
+            .args(["/d", "/s", "/c"])
+            .arg(format!("\"{invocation}\""));
+        command
+    }
+    #[cfg(not(windows))]
+    {
+        let mut command = ProcessCommand::new(gradle);
+        command.arg("--no-daemon").args(args);
+        command
+    }
+}
+
+#[cfg(windows)]
+fn cmd_quote_argument(arg: &str) -> String {
+    // cmd.exe applies batch percent expansion even to quoted arguments. A
+    // doubled percent survives that pass as a literal percent for Gradle.
+    format!("\"{}\"", arg.replace('%', "%%").replace('"', "\\\""))
 }
 
 fn lock_build_outputs(android_dir: &Path) -> Result<File, CliError> {
@@ -1212,7 +1253,10 @@ fn verify_16kb(
             "abi": abi,
             "so": label,
             "load_segments": alignments.len(),
-            "load_aligns": alignments.iter().map(|align| align.map(|v| format!("0x{v:x}"))).collect::<Vec<_>>(),
+            "load_aligns": alignments
+                .iter()
+                .map(|align| align.map(|v| format!("0x{v:x}")))
+                .collect::<Vec<_>>(),
             "aligned_0x4000": abi_ok,
         }));
         Ok(())
@@ -1434,6 +1478,38 @@ fn print_json(value: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn gradle_batch_command_uses_cmd_and_preserves_spaced_arguments() {
+        let command = gradle_command(
+            Path::new(r"C:\Android SDK\gradlew.bat"),
+            &[
+                "-PmpProjectRoot=C:\\Games\\My Game".to_owned(),
+                "-PmpValue=%NAME%".to_owned(),
+                ":app:verifyApk".to_owned(),
+            ],
+        );
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(command.get_program(), "cmd.exe");
+        assert_eq!(&args[..3], ["/d", "/s", "/c"]);
+        assert!(args[3].contains(r#"C:\Android SDK\gradlew.bat"#));
+        assert!(args[3].contains(r#""-PmpProjectRoot=C:\Games\My Game""#));
+        assert!(args[3].contains(r#""-PmpValue=%%NAME%%""#));
+        assert!(args[3].contains(":app:verifyApk"));
+
+        let probe = gradle_probe_command(Path::new("gradle.bat"));
+        let probe_args: Vec<_> = probe
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(probe.get_program(), "cmd.exe");
+        assert_eq!(&probe_args[..3], ["/d", "/s", "/c"]);
+        assert_eq!(probe_args[3], "\\\"gradle.bat\\\" --version");
+    }
 
     #[test]
     fn readelf_failure_returns_stderr_instead_of_parsing_empty_stdout() {
