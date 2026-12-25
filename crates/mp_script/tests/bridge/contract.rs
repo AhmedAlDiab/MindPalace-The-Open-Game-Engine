@@ -5,19 +5,20 @@ use mp_script::{MP_API_DECLARATION, ScriptConfig, ScriptError, ScriptVm, with_ap
 
 use super::test_scene;
 
-#[test]
-fn vm_registers_exactly_the_expected_mp_functions() {
-    let vm = ScriptVm::new(ScriptConfig::default()).expect("vm");
-    let mp = vm.load_module("inventory.luau", "return mp").expect("mp");
-    let mut names: Vec<_> = mp
-        .pairs::<String, mlua::Function>()
-        .map(|entry| entry.expect("named function").0)
-        .collect();
-    names.sort_unstable();
-    let fields = MP_API_DECLARATION
-        .strip_prefix("local mp: {\n")
-        .and_then(|s| s.strip_suffix("} = nil :: any\n"))
+fn declared_function_names(declaration: &str) -> Vec<&str> {
+    let declaration = declaration.trim();
+    let declaration = declaration
+        .get(
+            declaration
+                .find("local mp: {")
+                .expect("analysis-only mp binding")..,
+        )
+        .expect("declaration starts on a character boundary");
+    let fields = declaration
+        .strip_prefix("local mp: {")
+        .and_then(|s| s.trim_end().strip_suffix("} = nil :: any"))
         .expect("analysis-only mp binding with an inline table type");
+    let fields = fields.trim_matches(['\r', '\n']);
     let mut declared: Vec<_> = fields
         .lines()
         .map(|line| {
@@ -26,8 +27,26 @@ fn vm_registers_exactly_the_expected_mp_functions() {
             key
         })
         .collect();
-    // Compare sorted lists, not sets: duplicate declarations must fail too.
     declared.sort_unstable();
+    declared
+}
+
+fn registered_function_names() -> Vec<String> {
+    let vm = ScriptVm::new(ScriptConfig::default()).expect("vm");
+    let mp = vm.load_module("inventory.luau", "return mp").expect("mp");
+    let mut names: Vec<_> = mp
+        .pairs::<String, mlua::Function>()
+        .map(|entry| entry.expect("named function").0)
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+#[test]
+fn vm_registers_exactly_the_expected_mp_functions() {
+    let names = registered_function_names();
+    let declared = declared_function_names(MP_API_DECLARATION);
+    // Compare sorted lists, not sets: duplicate declarations must fail too.
     assert_eq!(names, declared);
     assert_eq!(
         names,
@@ -79,6 +98,14 @@ fn vm_registers_exactly_the_expected_mp_functions() {
             "visible",
         ]
     );
+}
+
+#[test]
+fn crlf_declaration_preserves_the_registered_function_inventory() {
+    let crlf = MP_API_DECLARATION.replace('\n', "\r\n");
+    let expected = declared_function_names(MP_API_DECLARATION);
+    assert_eq!(expected, declared_function_names(&crlf));
+    assert_eq!(registered_function_names(), expected);
 }
 
 #[test]
