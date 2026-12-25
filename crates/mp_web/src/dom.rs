@@ -72,6 +72,50 @@ pub(crate) fn sync_physical_size(
     Ok((width, height))
 }
 
+/// Record loading state before async bundle/GPU initialization completes.
+pub(crate) fn mark_loading(window: &Window, canvas_id: &str) {
+    if let Some(document) = window.document() {
+        if let Some(root) = document.document_element() {
+            let _ = root.set_attribute("data-mp-state", "loading");
+            let _ = root.set_attribute("data-mp-frames", "0");
+            let _ = root.remove_attribute("data-mp-backend");
+        }
+        if let Some(canvas) = document.get_element_by_id(canvas_id) {
+            let _ = canvas.set_attribute("data-mp-state", "loading");
+            let _ = canvas.set_attribute("data-mp-frames", "0");
+            let _ = canvas.remove_attribute("data-mp-backend");
+        }
+    }
+}
+
+/// Record ready state only after a frame is submitted and presented.
+pub(crate) fn mark_ready(canvas: &HtmlCanvasElement, backend: &str, frames: u64) {
+    let frames_text = frames.to_string();
+    let _ = canvas.set_attribute("data-mp-state", "ready");
+    let _ = canvas.set_attribute("data-mp-backend", backend);
+    let _ = canvas.set_attribute("data-mp-frames", &frames_text);
+    if let Some(window) = web_sys::window()
+        && let Some(document) = window.document()
+        && let Some(root) = document.document_element()
+    {
+        let _ = root.set_attribute("data-mp-state", "ready");
+        let _ = root.set_attribute("data-mp-backend", backend);
+        let _ = root.set_attribute("data-mp-frames", &frames_text);
+    }
+}
+
+/// Map the active `wgpu::Backend` to the public telemetry label.
+pub(crate) fn backend_label(
+    backend: mp_render::wgpu::Backend,
+    fallback: crate::WebBackend,
+) -> &'static str {
+    match backend {
+        mp_render::wgpu::Backend::BrowserWebGpu => "webgpu",
+        mp_render::wgpu::Backend::Gl => "webgl",
+        _ => fallback.as_str(),
+    }
+}
+
 /// Show a readable error overlay and report the message to the console.
 pub(crate) fn show_error(message: &str) {
     web_sys::console::error_1(&JsValue::from_str(message));
@@ -82,6 +126,12 @@ pub(crate) fn show_error(message: &str) {
     let Some(document) = window.document() else {
         return;
     };
+    if let Some(root) = document.document_element() {
+        let _ = root.set_attribute("data-mp-state", "error");
+    }
+    if let Some(canvas) = document.get_element_by_id(crate::DEFAULT_CANVAS_ID) {
+        let _ = canvas.set_attribute("data-mp-state", "error");
+    }
     let Ok(element) = document.create_element("pre") else {
         return;
     };

@@ -63,6 +63,7 @@ async fn run<F>(
 where
     F: for<'a> FnMut(&Hybrid3DView<'a>, &mut Vec<QuadInstance>) -> Hybrid3DFrame,
 {
+    dom::mark_loading(&window, &options.canvas_id);
     validate_bundle_path(&font_path)
         .map_err(|error| WebError::new(format!("invalid font path {font_path:?}: {error}")))?;
     let loaded = fetch::load_bundle(&options).await?;
@@ -75,6 +76,7 @@ where
     }
     let backend = selected_backend(&options, &manifest);
     let canvas = dom::ensure_canvas(&window, &options.canvas_id)?;
+    dom::mark_loading(&window, &options.canvas_id);
     let mut physical = host::physical_size(&window, &canvas)?;
     let mut render = HybridRenderHost::new(
         canvas.clone(),
@@ -86,6 +88,7 @@ where
     )
     .await?;
     let mut frame = host::FrameState::new();
+    let mut presented_frames: u64 = 0;
     loop {
         let timestamp = host::next_frame(&window).await?;
         let delta = frame.begin_frame(timestamp);
@@ -94,7 +97,7 @@ where
             physical = next_physical;
             render.resize(physical[0], physical[1]);
         }
-        render
+        if render
             .render_frame(
                 &canvas,
                 physical,
@@ -103,6 +106,10 @@ where
                 delta as f32,
                 &mut frame_cb,
             )
-            .await?;
+            .await?
+        {
+            presented_frames = presented_frames.saturating_add(1);
+            dom::mark_ready(&canvas, render.active_backend(), presented_frames);
+        }
     }
 }
