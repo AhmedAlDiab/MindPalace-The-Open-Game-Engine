@@ -99,7 +99,10 @@ pub enum AudioError {
     /// A native AAudio operation returned this result code.
     BackendCode(i32),
     /// The host selected a sample format this crate does not support.
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(
+        target_os = "android",
+        all(target_arch = "wasm32", target_os = "unknown")
+    )))]
     UnsupportedSampleFormat(cpal::SampleFormat),
 }
 
@@ -110,7 +113,10 @@ impl std::fmt::Display for AudioError {
             Self::CommandQueueFull => f.write_str("audio command queue is full"),
             Self::Backend(message) => write!(f, "audio backend error: {message}"),
             Self::BackendCode(code) => write!(f, "AAudio error code {code}"),
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(
+                target_os = "android",
+                all(target_arch = "wasm32", target_os = "unknown")
+            )))]
             Self::UnsupportedSampleFormat(format) => {
                 write!(f, "unsupported audio sample format: {format:?}")
             }
@@ -154,8 +160,9 @@ pub struct AudioHandle {
 impl AudioHandle {
     /// Opens the platform output and starts playback.
     ///
-    /// Android uses direct AAudio FFI; other targets use the host's default
-    /// `cpal` output at its actual sample rate and sample format.
+    /// Android uses direct AAudio FFI; other native targets use the host's
+    /// default `cpal` output at its actual sample rate and sample format.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn new(bank: Arc<ClipBank>) -> Result<Self, AudioError> {
         let (producer, consumer) = RingBuffer::new(COMMAND_CAPACITY);
         let discard_through = Arc::new(AtomicU64::new(0));
@@ -227,6 +234,14 @@ impl AudioHandle {
             handle
         };
         Ok(handle)
+    }
+
+    /// Returns [`AudioError::NoOutputDevice`] on the browser target.
+    /// Use [`Self::null`] and [`Self::render_null`] for externally driven output.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    pub fn new(bank: Arc<ClipBank>) -> Result<Self, AudioError> {
+        drop(bank);
+        Err(AudioError::NoOutputDevice)
     }
 
     /// Creates a headless handle with no operating-system audio stream.

@@ -142,6 +142,29 @@ The M11.1 Star Sweeper base arm64 release APK measured **4,511,490 B**
 API 36.1 AVD passed launch, gameplay, swipe, encrypted storage and Back checks;
 the task-started AVDs were shut down and the temporary AVD was deleted.
 
+## Building Web bundles (Phase A)
+
+Install the `wasm32-unknown-unknown` target and the exact `wasm-bindgen-cli`
+version pinned in `Cargo.lock` (`0.2.130`):
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+mp doctor --web examples/m2_arcade --json
+mp build web --release --json examples/m2_arcade
+mp build web --release --json examples/m4_hybrid_3d
+```
+
+Bundles are written atomically to `<project>/dist/web/` for scriptless projects
+with no ads, billing, or Play Games features enabled. Serve over local loopback
+HTTP (never `file://`):
+
+```sh
+python3 -m http.server 8080 --bind 127.0.0.1 --directory examples/m2_arcade/dist/web
+```
+
+Then open `http://127.0.0.1:8080/` in a WebGPU- or WebGL2-capable browser.
+
 ## Troubleshooting
 
 - **Windows desktop preview pauses while dragging the title bar / resizing.**

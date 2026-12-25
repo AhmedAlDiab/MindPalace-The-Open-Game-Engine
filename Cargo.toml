@@ -21,6 +21,7 @@ members = [
     "crates/mp_cli",
     "crates/mp_player",
     "crates/mp_player_host",
+    "crates/mp_web",
     "examples/m0_surface",
     "examples/m2_arcade",
     "examples/m4_hybrid_3d",

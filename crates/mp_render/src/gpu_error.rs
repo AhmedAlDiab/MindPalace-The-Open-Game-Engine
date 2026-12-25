@@ -43,10 +43,22 @@ pub fn take_gpu_error() -> Option<String> {
 /// The created value is returned even when validation reports an error so
 /// callers keep deterministic control flow. A clean scope leaves the latch
 /// untouched.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub fn capture_validation<T>(device: &wgpu::Device, label: &str, create: impl FnOnce() -> T) -> T {
+    pollster::block_on(capture_validation_async(device, label, create))
+}
+
+/// Run a synchronous operation in a validation scope, then await its verdict.
+/// Returns the created value and latches failures just like the native helper.
+pub async fn capture_validation_async<T>(
+    device: &wgpu::Device,
+    label: &str,
+    create: impl FnOnce() -> T,
+) -> T {
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let value = create();
-    if let Some(error) = pollster::block_on(scope.pop()) {
+    let pending = scope.pop();
+    if let Some(error) = pending.await {
         store_gpu_error(format!("{label}: {error}"));
     }
     value

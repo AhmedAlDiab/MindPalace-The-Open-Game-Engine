@@ -115,13 +115,14 @@ fn sd_round_box(p: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
 /// 1 ring (annulus, `inner_r` px), 2 arc (round-capped sector, start/sweep).
 fn sdf_shape_distance(p: vec2<f32>, half_size: vec2<f32>, radius: f32, kind: u32,
                       inner_r: f32, start_rad: f32, sweep_rad: f32) -> f32 {
+    var d = sd_round_box(p, half_size, radius);
     if (kind == 1u || kind == 2u) {
         let outer_r = half_size.x;
         let inner = clamp(inner_r, 0.0, outer_r);
         let mid = (outer_r + inner) * 0.5;
         let half_t = (outer_r - inner) * 0.5;
         let r = length(p);
-        var d = abs(r - mid) - half_t;
+        d = abs(r - mid) - half_t;
         if (kind == 2u) {
             let sweep = clamp(sweep_rad, 0.0, 6.2831853);
             var rel = atan2(p.y, p.x) - start_rad;
@@ -133,9 +134,8 @@ fn sdf_shape_distance(p: vec2<f32>, half_size: vec2<f32>, radius: f32, kind: u32
                 d = max(d, d_cap);
             }
         }
-        return d;
     }
-    return sd_round_box(p, half_size, radius);
+    return d;
 }
 
 fn nine_slice_uv(input: VsOut) -> vec2<f32> {
@@ -189,32 +189,14 @@ fn nine_slice_uv(input: VsOut) -> vec2<f32> {
 
 @fragment
 fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
-    if ((input.flags.w & 2u) != 0u) {
-        let lo = input.clip_rect.xy;
-        let hi = lo + input.clip_rect.zw;
-        if (input.screen_pos.x < lo.x || input.screen_pos.x >= hi.x || input.screen_pos.y < lo.y || input.screen_pos.y >= hi.y) {
-            discard;
-        }
-    }
+    // Hoist textureSample and fwidth calls into uniform control flow before
+    // any non-uniform clip discard or mode branch (required by strict WGSL).
     let mode = input.flags.x;
-
-    if (mode == 0u) {
-        let uv = mix(input.uv_rect.xy, input.uv_rect.zw, input.local * 0.5 + 0.5);
-        return sample_atlas(uv) * input.color_rgba;
-    }
-
-    if (mode == 2u) {
-        return sample_atlas(nine_slice_uv(input)) * input.color_rgba;
-    }
-
-    if (mode == 3u) {
-        let uv = mix(input.uv_rect.xy, input.uv_rect.zw, input.local * 0.5 + 0.5);
-        let sample = sample_atlas(uv);
-        let sd = median3(sample.r, sample.g, sample.b) - 0.5;
-        let aa = max(fwidth(sd), 0.0001);
-        let alpha = smoothstep(-aa, aa, sd);
-        return vec4<f32>(input.color_rgba.rgb, input.color_rgba.a * alpha);
-    }
+    let linear_uv = mix(input.uv_rect.xy, input.uv_rect.zw, input.local * 0.5 + 0.5);
+    let sample_uv = select(linear_uv, nine_slice_uv(input), mode == 2u);
+    let sampled = sample_atlas(sample_uv);
+    let msdf_sd = median3(sampled.r, sampled.g, sampled.b) - 0.5;
+    let msdf_aa = max(fwidth(msdf_sd), 0.0001);
 
     // Mode 1: procedural SDF shape (unknown modes fall through to SDF).
     // flags.z selects box (0) / ring (1) / arc (2) / capsule (3). Shadow
@@ -249,7 +231,30 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     } else {
         distance = sdf_shape_distance(p, half_size, radius, shape_kind, inner_r, start_rad, sweep_rad);
     }
-    let aa = max(fwidth(distance), 0.0001);
+    let sdf_aa = max(fwidth(distance), 0.0001);
+
+    if ((input.flags.w & 2u) != 0u) {
+        let lo = input.clip_rect.xy;
+        let hi = lo + input.clip_rect.zw;
+        if (input.screen_pos.x < lo.x || input.screen_pos.x >= hi.x || input.screen_pos.y < lo.y || input.screen_pos.y >= hi.y) {
+            discard;
+        }
+    }
+
+    if (mode == 0u) {
+        return sampled * input.color_rgba;
+    }
+
+    if (mode == 2u) {
+        return sampled * input.color_rgba;
+    }
+
+    if (mode == 3u) {
+        let alpha = smoothstep(-msdf_aa, msdf_aa, msdf_sd);
+        return vec4<f32>(input.color_rgba.rgb, input.color_rgba.a * alpha);
+    }
+
+    let aa = sdf_aa;
     let outer = 1.0 - smoothstep(-aa, aa, distance);
 
     var colour = input.color_rgba;
@@ -340,5 +345,26 @@ mod tests {
         assert_eq!(QUAD_MODE_SDF, 1);
         assert_eq!(QUAD_MODE_NINE_SLICE, 2);
         assert_eq!(QUAD_MODE_MSDF, 3);
+    }
+
+    #[test]
+    fn fs_main_keeps_texture_sample_and_fwidth_before_discard_and_mode_branches() {
+        let fs = DEFAULT_QUAD_SHADER
+            .split("fn fs_main")
+            .nth(1)
+            .expect("fs_main exists");
+        let discard_pos = fs.find("discard;").expect("discard exists in fs_main");
+        let mode_branch_pos = fs
+            .find("if (mode == 0u)")
+            .expect("mode branch exists in fs_main");
+        let boundary = discard_pos.min(mode_branch_pos);
+        for token in ["sample_atlas(", "textureSample(", "fwidth("] {
+            for (pos, _) in fs.match_indices(token) {
+                assert!(
+                    pos < boundary,
+                    "{token} must appear before discard/mode branches (pos {pos} >= {boundary})"
+                );
+            }
+        }
     }
 }

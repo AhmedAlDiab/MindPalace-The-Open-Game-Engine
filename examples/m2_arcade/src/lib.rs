@@ -17,6 +17,9 @@ mod plugin;
 #[cfg(target_os = "android")]
 mod android_host;
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod web;
+
 #[cfg(test)]
 mod tests;
 

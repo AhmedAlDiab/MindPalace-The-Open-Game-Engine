@@ -5,8 +5,10 @@
 //! the raw bytes. The same metadata types (`mp_schema::assets::AtlasMeta`) are
 //! used by the host-side validator, so the two sides cannot drift.
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use std::path::Path;
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use mp_platform::{AssetSource, normalize_asset_path};
 use mp_schema::assets::{AtlasFrame, AtlasMeta};
 
@@ -26,7 +28,23 @@ impl Texture2D {
     ///
     /// `srgb` is true for colour art and false for data textures such as MSDF
     /// distance fields, where the stored bytes are not colours.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn from_rgba8(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        srgb: bool,
+        label: &str,
+    ) -> Result<Self, AssetError> {
+        pollster::block_on(Self::from_rgba8_async(
+            device, queue, width, height, rgba, srgb, label,
+        ))
+    }
+
+    /// Upload tightly packed RGBA8 and await validation of the full upload.
+    pub async fn from_rgba8_async(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         width: u32,
@@ -57,7 +75,7 @@ impl Texture2D {
             wgpu::TextureFormat::Rgba8Unorm
         };
 
-        let texture = mp_render::create_texture_checked(
+        let texture = mp_render::create_texture_checked_async(
             device,
             &wgpu::TextureDescriptor {
                 label: Some(label),
@@ -75,7 +93,9 @@ impl Texture2D {
                 texture_binding_view_dimension: None,
             },
         )
+        .await
         .map_err(AssetError::Texture)?;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &texture,
@@ -108,6 +128,10 @@ impl Texture2D {
             ..Default::default()
         });
 
+        let pending = scope.pop();
+        if let Some(error) = pending.await {
+            return Err(AssetError::Texture(error.to_string()));
+        }
         Ok(Self {
             texture,
             view,
@@ -118,8 +142,17 @@ impl Texture2D {
     }
 
     /// A 1x1 white texture, used by the SDF mode which samples no atlas.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn white(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, AssetError> {
-        Self::from_rgba8(
+        pollster::block_on(Self::white_async(device, queue))
+    }
+
+    /// Upload the white texture reserved for untextured quads.
+    pub async fn white_async(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<Self, AssetError> {
+        Self::from_rgba8_async(
             device,
             queue,
             1,
@@ -128,6 +161,7 @@ impl Texture2D {
             false,
             "mp-white",
         )
+        .await
     }
 }
 
@@ -139,6 +173,7 @@ pub struct Atlas {
 
 impl Atlas {
     /// Load `<path>.atlas.json` and the raw image it names.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn load(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -158,6 +193,7 @@ impl Atlas {
     ///
     /// This is the Android-compatible path: no filesystem API is required and
     /// no PNG decoder is involved. The metadata path may be scene-relative.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn load_from_source(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -180,6 +216,7 @@ impl Atlas {
 
     /// Build an atlas from already-parsed metadata and a directory that
     /// contains the raw image.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn from_meta(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -194,13 +231,24 @@ impl Atlas {
     }
 
     /// Build an atlas from metadata plus in-memory raw RGBA8 bytes.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn from_raw(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         meta: AtlasMeta,
         bytes: &[u8],
     ) -> Result<Self, AssetError> {
-        let texture = Texture2D::from_rgba8(
+        pollster::block_on(Self::from_raw_async(device, queue, meta, bytes))
+    }
+
+    /// Build an atlas from decoded metadata and in-memory RGBA8 pixels.
+    pub async fn from_raw_async(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        meta: AtlasMeta,
+        bytes: &[u8],
+    ) -> Result<Self, AssetError> {
+        let texture = Texture2D::from_rgba8_async(
             device,
             queue,
             meta.width,
@@ -208,7 +256,8 @@ impl Atlas {
             bytes,
             true,
             "mp-atlas",
-        )?;
+        )
+        .await?;
         Ok(Self { meta, texture })
     }
 

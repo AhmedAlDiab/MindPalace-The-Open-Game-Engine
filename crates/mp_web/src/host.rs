@@ -1,0 +1,178 @@
+//! Async browser host: bundle loading, app/platform setup, and the RAF loop.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use js_sys::{Function, Promise};
+use mp_audio::{AudioHandle, ClipBank};
+use mp_render_2d::fit_viewport;
+use mp_runtime::{GameApp, GamePlugin};
+use wasm_bindgen::JsValue;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{HtmlCanvasElement, Window};
+
+use crate::audio;
+use crate::bundle::WebOptions;
+use crate::dom;
+use crate::error::WebError;
+use crate::fetch::{self, LoadedBundle};
+use crate::input::{CanvasMapping, InputBindings, InputState};
+use crate::platform::{self, BrowserPlatform};
+use crate::render::RenderHost;
+
+pub(crate) const MAX_CANVAS_DIM: u32 = 8192;
+const FIXED_DELTA: f64 = 1.0 / 60.0;
+const MAX_FRAME_DELTA: f64 = 0.25;
+const IDLE_GAP: f64 = 1.0;
+
+pub(crate) struct FrameState {
+    last_timestamp_ms: Option<f64>,
+    accumulator: f64,
+}
+
+impl FrameState {
+    pub(crate) fn new() -> Self {
+        Self {
+            last_timestamp_ms: None,
+            accumulator: 0.0,
+        }
+    }
+
+    /// Return the clamped frame delta and clear the accumulator after idle gaps.
+    pub(crate) fn begin_frame(&mut self, timestamp_ms: f64) -> f64 {
+        let timestamp_ok = timestamp_ms.is_finite();
+        let raw = match self.last_timestamp_ms {
+            Some(previous) if timestamp_ok && timestamp_ms > previous => {
+                (timestamp_ms - previous) / 1000.0
+            }
+            _ => 0.0,
+        };
+        if timestamp_ok {
+            self.last_timestamp_ms = Some(timestamp_ms);
+        }
+        if !raw.is_finite() || raw <= 0.0 {
+            return 0.0;
+        }
+        if raw > IDLE_GAP {
+            self.accumulator = 0.0;
+            return 0.0;
+        }
+        raw.min(MAX_FRAME_DELTA)
+    }
+}
+
+/// Load the bundle, build the app and render host, then run until a fatal error.
+pub(crate) async fn run(
+    window: Window,
+    plugin: Option<Box<dyn GamePlugin>>,
+    options: WebOptions,
+) -> Result<(), WebError> {
+    dom::mark_loading(&window, &options.canvas_id);
+    let loaded = fetch::load_bundle(&options).await?;
+    let LoadedBundle {
+        manifest,
+        source,
+        scene,
+    } = loaded;
+    let bank = plugin
+        .as_deref()
+        .and_then(|plugin| plugin.audio_bank())
+        .unwrap_or_else(|| ClipBank::new().into_shared());
+    let scene_path = PathBuf::from(&manifest.scene);
+    let mut app = match plugin.as_deref() {
+        Some(plugin) => GameApp::from_scene_with_source_and_plugin(
+            scene,
+            manifest.seed,
+            source,
+            scene_path,
+            plugin,
+        ),
+        None => GameApp::from_scene_with_source(scene, manifest.seed, source, scene_path),
+    }
+    .map_err(|error| WebError::new(format!("game initialization failed: {error}")))?;
+    app.set_audio(AudioHandle::null(bank));
+    let platform = BrowserPlatform::new(manifest.project_id.clone());
+    drop(plugin);
+
+    let backend = crate::backend::selected_backend(&options, &manifest);
+    let canvas = dom::ensure_canvas(&window, &options.canvas_id)?;
+    dom::mark_loading(&window, &options.canvas_id);
+    let mut physical = physical_size(&window, &canvas)?;
+    let mut render =
+        RenderHost::new(canvas.clone(), physical[0], physical[1], &app, backend).await?;
+
+    let bridge = audio::create_bridge()?;
+    let unlock_bridge = Rc::clone(&bridge);
+    let unlock_audio: Rc<dyn Fn()> = Rc::new(move || {
+        let _ = unlock_bridge.unlock();
+    });
+    let input_state = Rc::new(RefCell::new(InputState::new()));
+    let _bindings = InputBindings::new(&window, &canvas, Rc::clone(&input_state), unlock_audio)?;
+
+    let mut frame = FrameState::new();
+    let mut scratch = Vec::new();
+    let mut presented_frames: u64 = 0;
+    loop {
+        let timestamp = next_frame(&window).await?;
+        let delta = frame.begin_frame(timestamp);
+
+        let next_physical = physical_size(&window, &canvas)?;
+        if next_physical != physical {
+            physical = next_physical;
+            render.resize(physical[0], physical[1]);
+        }
+
+        let (canvas_width, canvas_height) = app.canvas_size();
+        let aspect = canvas_width as f32 / canvas_height.max(1) as f32;
+        let viewport = fit_viewport(physical[0], physical[1], aspect);
+        let mapping = CanvasMapping::new(
+            physical,
+            viewport,
+            [canvas_width as f32, canvas_height as f32],
+        );
+        let touches = input_state.borrow_mut().take_touches(&mapping);
+        for touch in touches {
+            app.push_touch_event(touch);
+        }
+
+        frame.accumulator += delta;
+        let max_ticks = options.max_ticks_per_frame as usize;
+        let mut steps = 0usize;
+        while frame.accumulator >= FIXED_DELTA && steps < max_ticks {
+            app.step();
+            frame.accumulator -= FIXED_DELTA;
+            steps += 1;
+        }
+        if frame.accumulator >= FIXED_DELTA {
+            frame.accumulator = 0.0;
+        }
+        platform::drain_platform(&mut app, &platform)?;
+        audio::pump_audio(&mut app, &bridge, delta, &mut scratch);
+        if render.render_frame(&canvas, physical, &mut app).await? {
+            presented_frames = presented_frames.saturating_add(1);
+            dom::mark_ready(&canvas, render.active_backend(), presented_frames);
+        }
+    }
+}
+
+pub(crate) fn physical_size(
+    window: &Window,
+    canvas: &HtmlCanvasElement,
+) -> Result<[u32; 2], WebError> {
+    let (width, height) = dom::sync_physical_size(window, canvas, MAX_CANVAS_DIM)?;
+    Ok([width.max(1), height.max(1)])
+}
+
+pub(crate) async fn next_frame(window: &Window) -> Result<f64, WebError> {
+    let target = window.clone();
+    let promise = Promise::new(&mut move |resolve: Function, reject: Function| {
+        if let Err(error) = target.request_animation_frame(&resolve) {
+            let _ = reject.call1(&JsValue::UNDEFINED, &error);
+        }
+    });
+    let value = JsFuture::from(promise).await.map_err(|error| {
+        WebError::new(format!("animation frame failed: {}", dom::js_error(&error)))
+    })?;
+    Ok(value.as_f64().unwrap_or(0.0))
+}

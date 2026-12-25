@@ -26,6 +26,7 @@ pub struct Font {
 
 impl Font {
     /// Load `<path>.msdf.json` and the raw image it names.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn load(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -42,8 +43,8 @@ impl Font {
     }
 
     /// Load a font and its raw distance field through an [`AssetSource`].
-    /// No TTF/OTF parser or PNG decoder is used.
-    pub fn load_from_source(
+    /// No TTF/OTF parser or PNG decoder is used. Browser callers await this.
+    pub async fn load_from_source_async(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         source: &dyn AssetSource,
@@ -60,11 +61,24 @@ impl Font {
         let bytes = source.read_bytes(&image_path).map_err(|error| {
             AssetError::Io(format!("could not read {}: {error}", image_path.display()))
         })?;
-        Self::from_raw(device, queue, meta, &bytes)
+        Self::from_raw_async(device, queue, meta, &bytes).await
+    }
+
+    /// Load a font and its raw distance field through an [`AssetSource`].
+    /// No TTF/OTF parser or PNG decoder is used.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn load_from_source(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        source: &dyn AssetSource,
+        path: impl AsRef<Path>,
+    ) -> Result<Self, AssetError> {
+        pollster::block_on(Self::load_from_source_async(device, queue, source, path))
     }
 
     /// Build a font from parsed metadata and a directory containing the raw
     /// `.msdf.rgba` image.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn from_meta(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -79,7 +93,18 @@ impl Font {
     }
 
     /// Build a font from metadata plus in-memory raw RGBA8 bytes.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn from_raw(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        meta: MsdfFontMeta,
+        bytes: &[u8],
+    ) -> Result<Self, AssetError> {
+        pollster::block_on(Self::from_raw_async(device, queue, meta, bytes))
+    }
+
+    /// Build a font from decoded metadata and in-memory MSDF pixels.
+    pub async fn from_raw_async(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         meta: MsdfFontMeta,
@@ -87,7 +112,7 @@ impl Font {
     ) -> Result<Self, AssetError> {
         // MSDF data is not colour: keep it in a linear (non-sRGB) texture so
         // the distance values round-trip exactly.
-        let texture = Texture2D::from_rgba8(
+        let texture = Texture2D::from_rgba8_async(
             device,
             queue,
             meta.width,
@@ -95,7 +120,8 @@ impl Font {
             bytes,
             false,
             "mp-msdf-font",
-        )?;
+        )
+        .await?;
         Ok(Self { meta, texture })
     }
 

@@ -5,7 +5,9 @@
 //! explicitly requested, so idle frames pay zero memory or bandwidth cost and
 //! swapchain usage flags never need `COPY_SRC`.
 
-use crate::{Color, GpuContext, RenderError, to_wgpu_color};
+use crate::{Color, to_wgpu_color};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use crate::{GpuContext, RenderError};
 
 /// Clear `view` to `color` using a standalone render pass.
 pub fn clear_color_pass(
@@ -33,6 +35,7 @@ pub fn clear_color_pass(
 
 /// Render into a temporary offscreen `Rgba8UnormSrgb` texture and return
 /// tightly packed RGBA8 bytes (`width * height * 4`).
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub fn capture_offscreen_rgba<F>(
     gpu: &GpuContext,
     width: u32,
@@ -139,7 +142,7 @@ where
     Ok(pixels)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
 mod tests {
     use super::*;
 
