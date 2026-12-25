@@ -34,6 +34,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use mp_core::Color;
 pub use wgpu;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 
 /// Why the renderer could not be initialised.
@@ -42,6 +43,7 @@ pub enum RenderError {
     SurfaceCreation(String),
     AdapterRequest(String),
     DeviceRequest(String),
+    BackendUnavailable(String),
     NoCompatibleFormat,
     Shader(String),
     Readback(String),
@@ -53,6 +55,9 @@ impl fmt::Display for RenderError {
             RenderError::SurfaceCreation(error) => write!(f, "surface creation failed: {error}"),
             RenderError::AdapterRequest(error) => write!(f, "adapter request failed: {error}"),
             RenderError::DeviceRequest(error) => write!(f, "device request failed: {error}"),
+            RenderError::BackendUnavailable(error) => {
+                write!(f, "browser backend unavailable: {error}")
+            }
             RenderError::NoCompatibleFormat => {
                 f.write_str("surface reports no compatible texture format")
             }
@@ -63,6 +68,34 @@ impl fmt::Display for RenderError {
 }
 
 impl std::error::Error for RenderError {}
+
+/// Requested browser rendering backend.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BrowserBackend {
+    /// Prefer WebGPU when detected, otherwise fall back to WebGL2.
+    #[default]
+    Auto,
+    /// Require a WebGPU adapter.
+    WebGpu,
+    /// Require a WebGL2/GL adapter.
+    WebGl2,
+}
+
+impl BrowserBackend {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::WebGpu => "webgpu",
+            Self::WebGl2 => "webgl2",
+        }
+    }
+}
+
+impl fmt::Display for BrowserBackend {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReconfigureOutcome {
@@ -118,47 +151,59 @@ impl GpuContext {
     /// offscreen rendering (headless snapshots and tests). The requested
     /// limits start from the WebGL2 downlevel set so a desktop build cannot
     /// accidentally depend on features Android GLES3 does not expose.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn request(
         instance: &wgpu::Instance,
         compatible_surface: Option<&wgpu::Surface<'_>>,
     ) -> Result<Self, RenderError> {
-        let adapter =
-            match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        pollster::block_on(Self::request_async(instance, compatible_surface))
+    }
+
+    /// Request an adapter and device without blocking the calling thread.
+    pub async fn request_async(
+        instance: &wgpu::Instance,
+        compatible_surface: Option<&wgpu::Surface<'_>>,
+    ) -> Result<Self, RenderError> {
+        let adapter = match instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
                 force_fallback_adapter: false,
                 compatible_surface,
                 apply_limit_buckets: false,
-            })) {
-                Ok(adapter) => adapter,
-                Err(first) if compatible_surface.is_none() => {
-                    // Headless tools (CI, `mp snap`, `mp doctor`) may run on a
-                    // machine without a discrete adapter. Fall back to a software
-                    // adapter before giving up.
-                    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            })
+            .await
+        {
+            Ok(adapter) => adapter,
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            Err(first) if compatible_surface.is_none() => {
+                // Headless tools can fall back to a software adapter.
+                instance
+                    .request_adapter(&wgpu::RequestAdapterOptions {
                         power_preference: wgpu::PowerPreference::LowPower,
                         force_fallback_adapter: true,
                         compatible_surface: None,
                         apply_limit_buckets: false,
-                    }))
+                    })
+                    .await
                     .map_err(|second| {
                         RenderError::AdapterRequest(format!("{first:?}; fallback: {second:?}"))
                     })?
-                }
-                Err(error) => {
-                    return Err(RenderError::AdapterRequest(format!("{error:?}")));
-                }
-            };
+            }
+            Err(error) => return Err(RenderError::AdapterRequest(format!("{error:?}"))),
+        };
 
         let required_limits =
             wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
 
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("MindPalace"),
-            required_features: wgpu::Features::empty(),
-            required_limits,
-            ..Default::default()
-        }))
-        .map_err(|error| RenderError::DeviceRequest(format!("{error:?}")))?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("MindPalace"),
+                required_features: wgpu::Features::empty(),
+                required_limits,
+                ..Default::default()
+            })
+            .await
+            .map_err(|error| RenderError::DeviceRequest(format!("{error:?}")))?;
         let device_lost = Arc::new(AtomicBool::new(false));
         let lost = Arc::clone(&device_lost);
         device.set_device_lost_callback(move |reason, message| {
@@ -277,20 +322,44 @@ pub struct RenderManager {
     surface: Option<SurfaceState>,
     pipelines: PipelineCache,
     clear_color: Color,
+    browser_backend: BrowserBackend,
 }
 
 impl RenderManager {
     /// Create the instance eagerly; the device is created on the first surface.
     pub fn new() -> Self {
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        let instance = web::browser_instance_sync();
         Self {
             instance,
             gpu: None,
             surface: None,
             pipelines: PipelineCache::default(),
             clear_color: Color::new(0.03, 0.03, 0.05, 1.0),
+            browser_backend: BrowserBackend::Auto,
         }
+    }
+
+    /// Create a browser render manager with an explicit backend request.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    pub async fn new_browser(backend: BrowserBackend) -> Self {
+        let instance = web::browser_instance(backend).await;
+        Self {
+            instance,
+            gpu: None,
+            surface: None,
+            pipelines: PipelineCache::default(),
+            clear_color: Color::new(0.03, 0.03, 0.05, 1.0),
+            browser_backend: backend,
+        }
+    }
+
+    /// The browser backend requested before adapter acquisition.
+    pub fn requested_browser_backend(&self) -> BrowserBackend {
+        self.browser_backend
     }
 
     /// Create or replace the surface for `window`.
@@ -302,6 +371,7 @@ impl RenderManager {
     ///
     /// `width`/`height` are physical pixels. Zero values are clamped to one so
     /// a transiently empty content rect cannot panic `Surface::configure`.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn init_surface<W>(&mut self, window: W, width: u32, height: u32) -> Result<(), RenderError>
     where
         W: HasWindowHandle + HasDisplayHandle + Send + Sync + 'static,
@@ -318,7 +388,15 @@ impl RenderManager {
         if self.gpu.is_none() {
             self.gpu = Some(GpuContext::request(&self.instance, Some(&surface))?);
         }
+        self.attach_surface(surface, width, height)
+    }
 
+    fn attach_surface(
+        &mut self,
+        surface: wgpu::Surface<'static>,
+        width: u32,
+        height: u32,
+    ) -> Result<(), RenderError> {
         let gpu = self.gpu.as_ref().expect("gpu initialised above");
         let config = configure_surface(&surface, gpu, width, height, None)?;
 
@@ -810,6 +888,16 @@ mod tests {
     }
 
     #[test]
+    fn browser_backend_default_and_names() {
+        let backend = BrowserBackend::default();
+        assert_eq!(backend, BrowserBackend::Auto);
+        assert_eq!(BrowserBackend::Auto.as_str(), "auto");
+        assert_eq!(BrowserBackend::WebGpu.as_str(), "webgpu");
+        assert_eq!(BrowserBackend::WebGl2.as_str(), "webgl2");
+        assert_eq!(BrowserBackend::WebGpu.to_string(), "webgpu");
+    }
+
+    #[test]
     fn srgb_formats_are_detected() {
         assert!(is_srgb(wgpu::TextureFormat::Rgba8UnormSrgb));
         assert!(is_srgb(wgpu::TextureFormat::Bgra8UnormSrgb));
@@ -830,13 +918,22 @@ mod tests {
 }
 
 mod gpu_error;
-pub use gpu_error::{capture_validation, first_gpu_error, take_gpu_error};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use gpu_error::capture_validation;
+pub use gpu_error::{capture_validation_async, first_gpu_error, take_gpu_error};
 
 mod capture;
-pub use capture::{capture_offscreen_rgba, clear_color_pass};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use capture::capture_offscreen_rgba;
+pub use capture::clear_color_pass;
 
 mod texture;
-pub use texture::{create_texture, create_texture_checked};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use texture::create_texture_checked;
+pub use texture::{create_texture, create_texture_checked_async};
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod web;
 #[test]
 fn reconfigure_preserves_current_supported_surface_format() {
     use wgpu::TextureFormat::*;

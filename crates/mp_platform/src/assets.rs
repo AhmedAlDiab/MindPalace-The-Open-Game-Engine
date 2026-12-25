@@ -9,6 +9,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 mod containment;
+mod memory;
+
+pub use memory::MemoryAssetSource;
 
 /// Default upper bound for gameplay data loaded through `load_data_bytes`.
 pub const MAX_DATA_ASSET_BYTES: usize = 4 * 1024 * 1024;

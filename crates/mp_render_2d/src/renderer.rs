@@ -2,7 +2,7 @@
 //!
 //! [`Renderer2D`] owns the compiled pipeline, one bind group per texture slot,
 //! and a **single reused GPU instance buffer**. It never creates a device or a
-//! surface; the caller (a desktop window or [`crate::HeadlessRenderer`]) does
+//! surface; the caller (a window, browser canvas, or native headless host) does
 //! that through `mp_render` and hands in the encoder and target view.
 //!
 //! Texture slot `0` is always a 1x1 white texture so SDF quads (which sample no
@@ -40,13 +40,26 @@ pub struct Renderer2D {
 
 impl Renderer2D {
     /// Build a renderer for `format`. Slot `0` is a white texture.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
     ) -> Result<Self, String> {
-        let pipeline = QuadPipeline::new(device, format, DEFAULT_QUAD_SHADER)?;
-        let white = Texture2D::white(device, queue).map_err(|e| e.to_string())?;
+        pollster::block_on(Self::new_async(device, queue, format))
+    }
+
+    /// Build and validate a renderer for `format`, including its white slot.
+    pub async fn new_async(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, String> {
+        let pipeline = QuadPipeline::new_async(device, format, DEFAULT_QUAD_SHADER).await?;
+        let white = Texture2D::white_async(device, queue)
+            .await
+            .map_err(|error| error.to_string())?;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let viewport_stride = align_up(
             core::mem::size_of::<ViewportUniform>() as u64,
             device.limits().min_uniform_buffer_offset_alignment as u64,
@@ -63,7 +76,7 @@ impl Renderer2D {
                 bind_group: white_bind_group,
             },
         );
-        Ok(Self {
+        let candidate = Self {
             pipeline,
             shader_source: DEFAULT_QUAD_SHADER.to_owned(),
             format,
@@ -75,7 +88,12 @@ impl Renderer2D {
             viewport_capacity,
             viewport_next: 0,
             viewport_stride,
-        })
+        };
+        let pending = scope.pop();
+        if let Some(error) = pending.await {
+            return Err(error.to_string());
+        }
+        Ok(candidate)
     }
 
     pub fn format(&self) -> wgpu::TextureFormat {
@@ -83,7 +101,7 @@ impl Renderer2D {
     }
 
     /// Register a texture view and return its monotonic slot id. Slot `0` is
-    /// the white texture created by [`Renderer2D::new`].
+    /// the white texture created at initialization.
     pub fn register_texture(&mut self, device: &wgpu::Device, view: &wgpu::TextureView) -> u32 {
         let mut id = self.next_slot.max(1);
         while self.slots.contains_key(&id) {
@@ -183,25 +201,48 @@ impl Renderer2D {
 
     /// Replace the WGSL source. Returns `false` and keeps the previous pipeline
     /// when validation fails, which is what the preview's hot reload expects.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn set_shader(&mut self, device: &wgpu::Device, source: &str) -> bool {
-        let pipeline = match QuadPipeline::new(device, self.format, source) {
-            Ok(pipeline) => pipeline,
-            Err(error) => {
-                log::error!("shader reload rejected: {error}");
-                return false;
-            }
-        };
-        self.install_pipeline(device, pipeline);
-        self.shader_source = source.to_owned();
+        if let Err(error) = pollster::block_on(self.set_shader_async(device, source)) {
+            log::error!("shader reload rejected: {error}");
+            return false;
+        }
         true
     }
 
-    fn install_pipeline(&mut self, device: &wgpu::Device, pipeline: QuadPipeline) {
+    /// Replace the shader only after its pipeline and bindings validate.
+    pub async fn set_shader_async(
+        &mut self,
+        device: &wgpu::Device,
+        source: &str,
+    ) -> Result<(), String> {
+        let pipeline = QuadPipeline::new_async(device, self.format, source).await?;
+        self.install_pipeline(device, pipeline).await?;
+        self.shader_source = source.to_owned();
+        Ok(())
+    }
+
+    async fn install_pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        pipeline: QuadPipeline,
+    ) -> Result<(), String> {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let viewport_buffer = &self.viewport_buffer;
-        for slot in self.slots.values_mut() {
-            slot.bind_group = pipeline.create_bind_group(device, viewport_buffer, &slot.view);
+        let bindings: Vec<_> = self
+            .slots
+            .values()
+            .map(|slot| pipeline.create_bind_group(device, viewport_buffer, &slot.view))
+            .collect();
+        let pending = scope.pop();
+        if let Some(error) = pending.await {
+            return Err(error.to_string());
+        }
+        for (slot, bind_group) in self.slots.values_mut().zip(bindings) {
+            slot.bind_group = bind_group;
         }
         self.pipeline = pipeline;
+        Ok(())
     }
 
     /// Reset the per-pass viewport ring for a new submission. Call once at the
@@ -212,15 +253,26 @@ impl Renderer2D {
     pub fn begin_frame(&mut self) {
         self.viewport_next = 0;
     }
+
     /// Replace only target-dependent state. Existing texture slot IDs remain valid.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn rebuild_for_format(
         &mut self,
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
     ) -> Result<(), String> {
+        pollster::block_on(self.rebuild_for_format_async(device, format))
+    }
+
+    /// Validate the new format and slot bindings before replacing live state.
+    pub async fn rebuild_for_format_async(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> Result<(), String> {
         if self.format != format {
-            let pipeline = QuadPipeline::new(device, format, &self.shader_source)?;
-            self.install_pipeline(device, pipeline);
+            let pipeline = QuadPipeline::new_async(device, format, &self.shader_source).await?;
+            self.install_pipeline(device, pipeline).await?;
             self.format = format;
         }
         Ok(())
@@ -437,6 +489,7 @@ mod tests {
         assert_eq!(batch.len(), 2);
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     #[test]
     fn begin_frame_reuses_viewport_ring_slots() {
         let h = crate::HeadlessRenderer::new(8, 8).unwrap();
@@ -453,6 +506,7 @@ mod tests {
         assert_eq!(r.viewport_capacity, 64);
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     #[test]
     fn pipeline_trait_draw_resets_viewport_ring() {
         use mp_render::{FrameContext, RenderPipeline};
@@ -485,6 +539,7 @@ mod tests {
     }
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[test]
 fn format_rebuild_retains_shader_and_texture_slots() {
     let h = crate::HeadlessRenderer::new(8, 8).unwrap();
@@ -499,13 +554,22 @@ fn format_rebuild_retains_shader_and_texture_slots() {
     assert_eq!(r.shader_source(), source);
     assert_eq!(r.slots[&slot].view, view);
     assert!(r.has_texture(slot));
+    let pipeline = r.pipeline.pipeline().clone();
+    let white = r.slots[&0].bind_group.clone();
+    let binding = r.slots[&slot].bind_group.clone();
+    r.rebuild_for_format(d, r.format()).unwrap();
     assert!(
         r.rebuild_for_format(d, wgpu::TextureFormat::Depth24Plus)
             .is_err()
     );
     assert_eq!(r.format(), wgpu::TextureFormat::Rgba8Unorm);
+    assert_eq!(r.pipeline.pipeline(), &pipeline);
+    assert_eq!(r.slots[&0].bind_group, white);
+    assert_eq!(r.slots[&slot].bind_group, binding);
+    assert_eq!(r.shader_source(), source);
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[test]
 fn matching_draw_keeps_pipeline_and_texture_bindings() {
     use mp_render::{FrameContext, RenderPipeline};

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use crate::material::{MaterialUniform, validate_material_wgsl};
+use crate::material::{MaterialUniform, validate_material_wgsl_async};
 use crate::pipeline::{CameraView, ViewportRect, ViewportUniform};
 
 /// Per-draw quad transform/tint uniform matching `MaterialQuad` in WGSL (48 bytes).
@@ -45,18 +45,33 @@ pub struct Material2dPipeline {
 }
 
 impl Material2dPipeline {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn compile(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         user_src: &str,
     ) -> Result<Self, String> {
-        let wrapped = validate_material_wgsl(device, user_src)?;
-        let (pipeline, bgl) = build_pipeline(device, format, &wrapped)?;
+        pollster::block_on(Self::compile_async(device, format, user_src))
+    }
+
+    /// Compile the material and validate its initial uniform bindings.
+    pub async fn compile_async(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        user_src: &str,
+    ) -> Result<Self, String> {
+        let wrapped = validate_material_wgsl_async(device, user_src).await?;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let (pipeline, bgl) = build_pipeline(device, format, &wrapped);
         let stride = align_up(
             core::mem::size_of::<MaterialUniform>() as u64,
             device.limits().min_uniform_buffer_offset_alignment as u64,
         );
         let uniforms = Mutex::new(MaterialUniformRing::new(device, &bgl, stride, 64));
+        let pending = scope.pop();
+        if let Some(err) = pending.await {
+            return Err(format!("{err:?}"));
+        }
         Ok(Self {
             source: user_src.to_owned(),
             pipeline,
@@ -125,7 +140,17 @@ impl Material2dPipeline {
         pass.draw(0..6, 0..1);
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn rebuild_for_format(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> Result<(), String> {
+        pollster::block_on(self.rebuild_for_format_async(device, format))
+    }
+
+    /// Rebuild the pipeline and bind group without changing its uniform ring.
+    pub async fn rebuild_for_format_async(
         &mut self,
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
@@ -133,9 +158,10 @@ impl Material2dPipeline {
         if self.format == format {
             return Ok(());
         }
-        let wrapped = validate_material_wgsl(device, &self.source)?;
-        let (pipeline, bgl) = build_pipeline(device, format, &wrapped)?;
-        let mut ring = self.uniforms.lock().unwrap_or_else(|e| e.into_inner());
+        let wrapped = validate_material_wgsl_async(device, &self.source).await?;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let (pipeline, bgl) = build_pipeline(device, format, &wrapped);
+        let ring = self.uniforms.get_mut().unwrap_or_else(|e| e.into_inner());
         let bind_group = make_uniform_bind_group(
             device,
             &bgl,
@@ -143,6 +169,10 @@ impl Material2dPipeline {
             &ring.current.material,
             &ring.current.quad,
         );
+        let pending = scope.pop();
+        if let Some(err) = pending.await {
+            return Err(format!("{err:?}"));
+        }
         ring.current.bind_group = bind_group;
         self.pipeline = pipeline;
         self.bgl = bgl;
@@ -272,18 +302,39 @@ impl Material2dCache {
 
     /// Compile and store `user_src` under `key`; on failure, preserves any
     /// previously valid pipeline for `key`.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn load_or_reload(
         &mut self,
         device: &wgpu::Device,
         key: &str,
         user_src: &str,
     ) -> Result<(), String> {
-        let compiled = Material2dPipeline::compile(device, self.format, user_src)?;
+        pollster::block_on(self.load_or_reload_async(device, key, user_src))
+    }
+
+    /// Await validation before replacing the material stored under `key`.
+    pub async fn load_or_reload_async(
+        &mut self,
+        device: &wgpu::Device,
+        key: &str,
+        user_src: &str,
+    ) -> Result<(), String> {
+        let compiled = Material2dPipeline::compile_async(device, self.format, user_src).await?;
         self.pipelines.insert(key.to_owned(), compiled);
         Ok(())
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn rebuild_for_format(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> Result<(), String> {
+        pollster::block_on(self.rebuild_for_format_async(device, format))
+    }
+
+    /// Revalidate materials for a new target format in cache key order.
+    pub async fn rebuild_for_format_async(
         &mut self,
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
@@ -292,7 +343,7 @@ impl Material2dCache {
             return Ok(());
         }
         for pipe in self.pipelines.values_mut() {
-            pipe.rebuild_for_format(device, format)?;
+            pipe.rebuild_for_format_async(device, format).await?;
         }
         self.format = format;
         Ok(())
@@ -310,8 +361,7 @@ fn build_pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     wrapped_wgsl: &str,
-) -> Result<(wgpu::RenderPipeline, wgpu::BindGroupLayout), String> {
-    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("mp-mat-module"),
         source: wgpu::ShaderSource::Wgsl(wrapped_wgsl.into()),
@@ -377,13 +427,10 @@ fn build_pipeline(
         multiview_mask: None,
         cache: None,
     });
-    if let Some(err) = pollster::block_on(scope.pop()) {
-        return Err(format!("{err:?}"));
-    }
-    Ok((pipeline, bgl))
+    (pipeline, bgl)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
 mod tests {
     use super::*;
 

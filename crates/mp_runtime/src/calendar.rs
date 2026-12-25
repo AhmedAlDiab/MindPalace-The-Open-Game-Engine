@@ -18,13 +18,20 @@ const SECONDS_PER_DAY: i64 = 86_400;
 
 /// Today's date in UTC.
 ///
-/// A clock before the Unix epoch (or an unreadable one) reports 1970-01-01
-/// rather than panicking: a game should still start.
+/// Uses the live wall clock, independently of any game simulation override.
 pub fn live_utc_date() -> UtcDate {
     let seconds = live_utc_timestamp_secs();
     civil_from_days(seconds.div_euclid(SECONDS_PER_DAY))
 }
 
+/// Whole seconds since the Unix epoch, truncated toward zero.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub fn live_utc_timestamp_secs() -> i64 {
+    (js_sys::Date::now() / 1_000.0) as i64
+}
+
+/// Whole seconds since the Unix epoch, truncated toward zero.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub fn live_utc_timestamp_secs() -> i64 {
     match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
         Ok(elapsed) => elapsed.as_secs().min(i64::MAX as u64) as i64,

@@ -13,8 +13,13 @@ mp_core = { path = "../mp_core" }
 bytemuck.workspace = true
 log.workspace = true
 mp_render = { path = "../mp_render" }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 pollster.workspace = true
 wgpu.workspace = true
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+wgpu = { version = "31.0.0", default-features = false, features = ["std", "wgsl", "webgpu", "webgl"] }
 
 [dev-dependencies]
 mp_render_2d = { path = "../mp_render_2d" }

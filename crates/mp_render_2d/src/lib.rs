@@ -11,7 +11,7 @@
 //! * [`Atlas`] and [`Font`] load only raw `.rgba` data plus JSON metadata.
 //! * [`compute_layout`] lays out a [`UINode`] tree with `taffy`, inset by the
 //!   platform's safe area.
-//! * [`Renderer2D`] and [`HeadlessRenderer`] record the actual draws.
+//! * [`Renderer2D`] records the actual draws on native and browser targets.
 
 pub mod atlas;
 pub mod batch;
@@ -22,7 +22,10 @@ pub mod error;
 pub mod font;
 mod font_emit;
 pub mod font_layout;
+/// Native offscreen rendering and blocking readback.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod headless;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod headless_layered;
 pub mod mask;
 pub mod material;
@@ -49,11 +52,14 @@ pub use error::AssetError;
 pub use font::{Font, glyph_for, glyph_uv, layout_text, layout_text_into, measure_text};
 pub use font_emit::layout_text_opts_into;
 pub use font_layout::{TextLayoutMetrics, TextLayoutOptions};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use headless::HeadlessRenderer;
 pub use mask::{MaskMode, STENCIL_FORMAT, StencilMaskTarget};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use material::validate_material_wgsl;
 pub use material::{
     MATERIAL_WGSL_HEADER, MAX_MATERIAL_SHADER_BYTES, MaterialUniform, check_material_source,
-    validate_material_wgsl, wrap_material_wgsl,
+    validate_material_wgsl_async, wrap_material_wgsl,
 };
 pub use material_cache::{Material2dCache, Material2dPipeline, MaterialQuadUniform};
 pub use pipeline::{
