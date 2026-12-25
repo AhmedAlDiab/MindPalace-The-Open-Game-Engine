@@ -292,3 +292,350 @@ jobs:
           for feature in monetization-admob monetization-levelplay billing-googleplay play-games scripting; do
             cargo ndk -t arm64-v8a --platform 27 check --locked -p mp_player --features "$feature"
           done
+
+  web-wasm:
+    name: Web Wasm & Chromium smoke (${{ matrix.toolchain }})
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ["1.96.0", "1.100.1"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux audio and software-Vulkan dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config mesa-vulkan-drivers
+
+      - name: Install Rust and wasm32 target
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ matrix.toolchain }}
+          components: clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Install pinned wasm-bindgen-cli
+        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+
+      - name: Verify wasm-bindgen-cli version
+        run: |
+          version="$(wasm-bindgen --version)"
+          echo "$version"
+          test "$version" = "wasm-bindgen 0.2.130"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Clippy wasm32 browser crates
+        run: |
+          cargo clippy --target wasm32-unknown-unknown --locked --lib --message-format=short \
+            -p mp_core -p mp_platform -p mp_audio -p mp_ecs -p mp_schema -p mp_ui \
+            -p mp_render -p mp_render_2d -p mp_render_3d -p mp_runtime \
+            -p mp_mobile_kit -p mp_physics_2d -p mp_web -p m2_arcade -p m4_hybrid_3d \
+            -- -D warnings
+
+      - name: Build and verify release web bundles
+        run: |
+          cargo build -q -p mp_cli --bin mp --locked
+          ./target/debug/mp doctor --web examples/m2_arcade --json
+          ./target/debug/mp doctor --web examples/m4_hybrid_3d --json
+          ./target/debug/mp build web --release --json examples/m2_arcade
+          ./target/debug/mp build web --release --json examples/m4_hybrid_3d
+          python3 - <<'PY'
+          import functools, gzip, http.server, json, pathlib, threading, urllib.request
+
+          RAW_LIMIT = 8 * 1024 * 1024
+          GZIP_LIMIT = 3 * 1024 * 1024
+
+          class QuietHandler(http.server.SimpleHTTPRequestHandler):
+              def log_message(self, format, *args):
+                  pass
+          QuietHandler.extensions_map[".wasm"] = "application/wasm"
+
+          for name in ("m2_arcade", "m4_hybrid_3d"):
+              bundle = pathlib.Path("examples") / name / "dist" / "web"
+              manifest = json.loads((bundle / "mp_web.json").read_text("utf-8"))
+              assert manifest["format"] == 1, manifest
+              for flag in ("scripting", "ads", "billing", "play_games"):
+                  assert manifest[flag] is False, f"{name}: {flag} must be false"
+              assert manifest["backend"] == "auto", manifest
+              for asset in manifest["assets"]:
+                  assert (bundle / asset).is_file(), f"{name}: missing asset {asset}"
+              wasm_bytes = (bundle / f"{name}_bg.wasm").read_bytes()
+              assert wasm_bytes[:4] == b"\x00asm", f"{name}: bad wasm magic"
+              gz_bytes = gzip.compress(wasm_bytes, compresslevel=9, mtime=0)
+              total_bytes = sum(p.stat().st_size for p in bundle.rglob("*") if p.is_file())
+              assert len(wasm_bytes) <= RAW_LIMIT, f"{name}: raw wasm {len(wasm_bytes)} > {RAW_LIMIT}"
+              assert len(gz_bytes) <= GZIP_LIMIT, f"{name}: gzip wasm {len(gz_bytes)} > {GZIP_LIMIT}"
+              print(f"{name}: raw={len(wasm_bytes)} gzip={len(gz_bytes)} bundle={total_bytes}")
+
+              handler = functools.partial(QuietHandler, directory=str(bundle))
+              server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+              port = server.server_address[1]
+              thread = threading.Thread(target=server.serve_forever, daemon=True)
+              thread.start()
+              try:
+                  for route, expected_mime in [
+                      ("/", "text/html"),
+                      ("/mp_web.json", "application/json"),
+                      (f"/{name}.js", "javascript"),
+                      (f"/{name}_bg.wasm", "application/wasm"),
+                  ]:
+                      with urllib.request.urlopen(f"http://127.0.0.1:{port}{route}", timeout=10) as resp:
+                          ctype = resp.headers.get("Content-Type", "")
+                          assert resp.status == 200, f"{route}: HTTP {resp.status}"
+                          assert expected_mime in ctype, f"{route}: {ctype!r}"
+                          _ = resp.read()
+              finally:
+                  server.shutdown()
+                  server.server_close()
+          PY
+
+      - name: Install pinned headless Chromium for Web smoke
+        run: |
+          mkdir -p "$RUNNER_TEMP/web-smoke"
+          npm --prefix "$RUNNER_TEMP/web-smoke" install --no-save playwright-core@1.52.0
+          npx --prefix "$RUNNER_TEMP/web-smoke" playwright-core install --with-deps chromium
+
+      - name: Headless Chromium smoke (WebGPU + forced WebGL2, isolated network)
+        run: |
+          cat > "$RUNNER_TEMP/web-smoke/smoke.mjs" <<'JS'
+          import fs from "node:fs";
+          import http from "node:http";
+          import path from "node:path";
+          import { chromium } from "playwright-core";
+
+          const MIME = {
+            ".html": "text/html; charset=utf-8",
+            ".js": "application/javascript; charset=utf-8",
+            ".mjs": "application/javascript; charset=utf-8",
+            ".json": "application/json; charset=utf-8",
+            ".wasm": "application/wasm",
+            ".png": "image/png",
+            ".txt": "text/plain; charset=utf-8",
+            ".ttf": "font/ttf",
+          };
+
+          const cases = [
+            { name: "m2_arcade", backend: "webgpu", expectedBackend: "webgpu" },
+            { name: "m2_arcade", backend: "webgl2", expectedBackend: "webgl" },
+            { name: "m4_hybrid_3d", backend: "webgpu", expectedBackend: "webgpu" },
+            { name: "m4_hybrid_3d", backend: "webgl2", expectedBackend: "webgl" },
+          ];
+
+          const tmpRoot = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, "mp-smoke-"));
+          const results = [];
+
+          for (const { name, backend, expectedBackend } of cases) {
+            const src = path.resolve("examples", name, "dist", "web");
+            const dir = path.join(tmpRoot, `${name}-${backend}`);
+            fs.cpSync(src, dir, { recursive: true });
+            const manifestPath = path.join(dir, "mp_web.json");
+            const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+            manifest.backend = backend;
+            fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+
+            const server = http.createServer((req, res) => {
+              const reqPath = decodeURIComponent((req.url || "/").split("?")[0]);
+              const rel = reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "");
+              const filePath = path.resolve(dir, rel);
+              if (!filePath.startsWith(dir + path.sep) || !fs.existsSync(filePath)) {
+                res.writeHead(404);
+                res.end("not found");
+                return;
+              }
+              res.writeHead(200, { "Content-Type": MIME[path.extname(filePath)] || "application/octet-stream" });
+              fs.createReadStream(filePath).pipe(res);
+            });
+            await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+            const { port } = server.address();
+            const origin = `http://127.0.0.1:${port}`;
+
+            const args = backend === "webgpu"
+              ? [
+                  "--no-sandbox",
+                  "--disable-setuid-sandbox",
+                  "--enable-unsafe-webgpu",
+                  "--enable-features=Vulkan",
+                  "--use-angle=vulkan",
+                  "--use-vulkan=swiftshader",
+                  "--ignore-gpu-blocklist",
+                ]
+              : [
+                  "--no-sandbox",
+                  "--disable-setuid-sandbox",
+                  "--use-gl=angle",
+                  "--use-angle=swiftshader",
+                  "--enable-webgl",
+                  "--ignore-gpu-blocklist",
+                ];
+
+            const browser = await chromium.launch({ channel: "chromium", headless: true, args });
+            const errors = [];
+            const external = [];
+            const shot = path.join(tmpRoot, `${name}-${backend}.png`);
+            let telemetry = { state: null, backend: null, frames: 0, width: 0, height: 0, bodyText: "" };
+            let waitError = null;
+            try {
+              const context = await browser.newContext({ viewport: { width: 540, height: 960 } });
+              const page = await context.newPage();
+              await page.route("**/*", (route) => {
+                const url = route.request().url();
+                if (url.startsWith(origin) || url.startsWith("data:") || url.startsWith("blob:")) {
+                  return route.continue();
+                }
+                external.push(url);
+                return route.abort();
+              });
+              page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+              page.on("console", (msg) => {
+                if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
+              });
+              page.on("response", (resp) => {
+                if (resp.status() >= 400) errors.push(`HTTP ${resp.status()}: ${resp.url()}`);
+              });
+
+              await page.goto(`${origin}/`, { waitUntil: "domcontentloaded", timeout: 30000 });
+              await page.waitForSelector("#mindpalace-canvas", { timeout: 15000 });
+              try {
+                await page.waitForFunction(() => {
+                  const canvas = document.querySelector("#mindpalace-canvas");
+                  const root = document.documentElement;
+                  const state = (canvas && canvas.getAttribute("data-mp-state")) || root.getAttribute("data-mp-state") || "";
+                  const frames = Number((canvas && canvas.getAttribute("data-mp-frames")) || root.getAttribute("data-mp-frames") || "0");
+                  const errored = state === "error" || document.body.innerText.trim().length > 0;
+                  return errored || (state === "ready" && frames >= 15);
+                }, { timeout: 30000 });
+              } catch (err) {
+                waitError = String(err);
+              }
+
+              telemetry = await page.evaluate(() => {
+                const canvas = document.querySelector("#mindpalace-canvas");
+                const root = document.documentElement;
+                return {
+                  state: (canvas && canvas.getAttribute("data-mp-state")) || root.getAttribute("data-mp-state"),
+                  backend: (canvas && canvas.getAttribute("data-mp-backend")) || root.getAttribute("data-mp-backend"),
+                  frames: Number((canvas && canvas.getAttribute("data-mp-frames")) || root.getAttribute("data-mp-frames") || "0"),
+                  width: canvas ? canvas.width : 0,
+                  height: canvas ? canvas.height : 0,
+                  bodyText: document.body.innerText.trim(),
+                };
+              });
+              await page.locator("#mindpalace-canvas").screenshot({ path: shot });
+            } catch (err) {
+              errors.push(`smoke exception: ${err.message}`);
+            } finally {
+              await browser.close();
+              server.close();
+            }
+
+            const failures = [];
+            if (waitError) failures.push(`wait timeout: ${waitError}`);
+            if (telemetry.state !== "ready") failures.push(`state=${telemetry.state}`);
+            if (telemetry.backend !== expectedBackend) failures.push(`backend=${telemetry.backend} expected=${expectedBackend}`);
+            if (telemetry.frames < 15) failures.push(`frames=${telemetry.frames} < 15`);
+            if (telemetry.width <= 0 || telemetry.height <= 0) failures.push(`canvas=${telemetry.width}x${telemetry.height}`);
+            if (telemetry.bodyText.length > 0) failures.push(`overlay=${telemetry.bodyText}`);
+            if (external.length > 0) failures.push(`external=${external.join(",")}`);
+            if (errors.length > 0) failures.push(`errors=${errors.join(" | ")}`);
+            console.log(`SMOKE_CASE ${name}/${backend}: state=${telemetry.state} backend=${telemetry.backend} frames=${telemetry.frames} canvas=${telemetry.width}x${telemetry.height} failures=${failures.length}`);
+            results.push({ name, backend, expectedBackend, shot, telemetry, errors, external, failures });
+          }
+
+          const resultsPath = path.join(tmpRoot, "results.json");
+          fs.writeFileSync(resultsPath, JSON.stringify(results, null, 2));
+          console.log(`RESULTS_JSON=${resultsPath}`);
+          JS
+          set -euo pipefail
+          NODE_PATH="$RUNNER_TEMP/web-smoke/node_modules" node "$RUNNER_TEMP/web-smoke/smoke.mjs" | tee "$RUNNER_TEMP/web-smoke/run.log"
+          python3 - <<'PY'
+          import json, os, pathlib, struct, sys, zlib
+
+          log = pathlib.Path(f"{os.environ['RUNNER_TEMP']}/web-smoke/run.log").read_text("utf-8")
+          results_line = [l for l in log.splitlines() if l.startswith("RESULTS_JSON=")][-1]
+          results = json.loads(pathlib.Path(results_line.split("=", 1)[1]).read_text("utf-8"))
+
+          def decode_png_pixels(path):
+              data = pathlib.Path(path).read_bytes()
+              assert data[:8] == b"\x89PNG\r\n\x1a\n"
+              pos = 8
+              idat = bytearray()
+              width = height = bit_depth = color_type = None
+              while pos < len(data):
+                  length = struct.unpack(">I", data[pos:pos+4])[0]
+                  ctype = data[pos+4:pos+8]
+                  payload = data[pos+8:pos+8+length]
+                  pos += 12 + length
+                  if ctype == b"IHDR":
+                      width, height, bit_depth, color_type, *_ = struct.unpack(">IIBBBBB", payload)
+                  elif ctype == b"IDAT":
+                      idat.extend(payload)
+                  elif ctype == b"IEND":
+                      break
+              assert bit_depth == 8 and color_type in (2, 6), (bit_depth, color_type)
+              bpp = 4 if color_type == 6 else 3
+              stride = width * bpp
+              raw = zlib.decompress(bytes(idat))
+              rows = []
+              i = 0
+              for y in range(height):
+                  ft = raw[i]; i += 1
+                  row = bytearray(raw[i:i+stride]); i += stride
+                  prev = rows[-1] if rows else bytes(stride)
+                  if ft == 1:
+                      for x in range(bpp, stride): row[x] = (row[x] + row[x - bpp]) & 0xFF
+                  elif ft == 2:
+                      for x in range(stride): row[x] = (row[x] + prev[x]) & 0xFF
+                  elif ft == 3:
+                      for x in range(stride):
+                          a = row[x - bpp] if x >= bpp else 0
+                          row[x] = (row[x] + ((a + prev[x]) >> 1)) & 0xFF
+                  elif ft == 4:
+                      for x in range(stride):
+                          a = row[x - bpp] if x >= bpp else 0
+                          b = prev[x]
+                          c = prev[x - bpp] if x >= bpp else 0
+                          p = a + b - c
+                          pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                          pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                          row[x] = (row[x] + pr) & 0xFF
+                  rows.append(row)
+              return bpp, rows
+
+          failed = False
+          for item in results:
+              shot = pathlib.Path(item["shot"])
+              failures = list(item["failures"])
+              distinct = 0
+              non_black = 0
+              if shot.is_file():
+                  bpp, rows = decode_png_pixels(shot)
+                  colors = set()
+                  for row in rows[::4]:
+                      for x in range(0, len(row), bpp * 4):
+                          rgb = (row[x], row[x+1], row[x+2])
+                          colors.add(rgb)
+                          if rgb != (0, 0, 0):
+                              non_black += 1
+                  distinct = len(colors)
+                  if non_black <= 0 or distinct < 2:
+                      failures.append(f"blank frame (colors={distinct}, non_black={non_black})")
+              else:
+                  failures.append("missing screenshot")
+              t = item["telemetry"]
+              print(
+                  f"{'FAIL' if failures else 'PASS'} {item['name']}/{item['backend']}: "
+                  f"state={t['state']} backend={t['backend']} frames={t['frames']} "
+                  f"canvas={t['width']}x{t['height']} colors={distinct} non_black={non_black}"
+              )
+              if failures:
+                  failed = True
+                  for f in failures:
+                      print(f"  - {f}")
+          if failed:
+              sys.exit(1)
+          PY

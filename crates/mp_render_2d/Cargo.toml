@@ -16,7 +16,12 @@ mp_platform = { path = "../mp_platform" }
 mp_render = { path = "../mp_render" }
 mp_schema = { path = "../mp_schema" }
 mp_ui = { path = "../mp_ui" }
-pollster.workspace = true
 serde_json.workspace = true
 taffy.workspace = true
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+pollster.workspace = true
 wgpu.workspace = true
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+wgpu = { version = "31.0.0", default-features = false, features = ["std", "wgsl", "webgpu", "webgl"] }

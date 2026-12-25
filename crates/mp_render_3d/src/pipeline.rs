@@ -30,23 +30,48 @@ fn uniform_layout(device: &wgpu::Device, label: &str, size: u64) -> wgpu::BindGr
 }
 
 impl Pipeline3D {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         shader_source: &str,
     ) -> Result<Self, String> {
-        Self::new_with_config(device, format, shader_source, Pipeline3DConfig::default())
+        pollster::block_on(Self::new_async(device, format, shader_source))
     }
 
+    pub async fn new_async(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        shader_source: &str,
+    ) -> Result<Self, String> {
+        Self::new_with_config_async(device, format, shader_source, Pipeline3DConfig::default())
+            .await
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn new_with_config(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         shader_source: &str,
         config: Pipeline3DConfig,
     ) -> Result<Self, String> {
-        if config.sample_count != 1 && config.sample_count != 4 {
+        pollster::block_on(Self::new_with_config_async(
+            device,
+            format,
+            shader_source,
+            config,
+        ))
+    }
+
+    pub async fn new_with_config_async(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        shader_source: &str,
+        config: Pipeline3DConfig,
+    ) -> Result<Self, String> {
+        if config.sample_count != 1 {
             return Err(format!(
-                "unsupported 3D sample_count {} (expected 1 or 4)",
+                "unsupported 3D sample_count {} (MSAA rendering is not implemented; only 1 is supported)",
                 config.sample_count
             ));
         }
@@ -56,7 +81,7 @@ impl Pipeline3D {
             label: Some("mp-3d-shader"),
             source: wgpu::ShaderSource::Wgsl(shader_source.into()),
         });
-        let compilation = pollster::block_on(module.get_compilation_info());
+        let compilation = module.get_compilation_info().await;
         let errors: Vec<String> = compilation
             .messages
             .iter()
@@ -64,7 +89,7 @@ impl Pipeline3D {
             .map(|message| message.message.clone())
             .collect();
         if !errors.is_empty() {
-            let _ = pollster::block_on(scope.pop());
+            let _ = scope.pop().await;
             return Err(errors.join("\n"));
         }
 
@@ -164,7 +189,7 @@ impl Pipeline3D {
             cache: None,
         });
 
-        if let Some(error) = pollster::block_on(scope.pop()) {
+        if let Some(error) = scope.pop().await {
             return Err(format!("{error:?}"));
         }
 

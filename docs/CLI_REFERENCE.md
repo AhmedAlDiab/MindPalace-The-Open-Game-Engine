@@ -46,12 +46,13 @@ segment must be a valid Java identifier and cannot be a Java keyword.
 | `mp preview [path]` | `--overlays <safe-area,collisions,fps,ui>`, `--phone-frame`, `--shader <file.wgsl>` | Interactive `winit` desktop preview at fixed 60 Hz with live scene/shader hot reload; `F1`–`F4` toggle overlays, `Space` pauses, `Period` steps one tick. Debug overlays draw above the styled UI, `--phone-frame` defaults to portrait insets (`top:48`, `bottom:34`) when the host reports no safe area, presses on the letterbox are ignored, drags clamp to the canvas, minimized windows skip the frame, and `F12` saves a PNG to `screenshots/<label>_<tick>.png` |
 | `mp record [path]` | `--out <replay.json>` (required), `--seed`, `--date <YYYY-MM-DD>`, `--phone-frame` | Record gameplay touches in the desktop preview using the `mp sim`/`mp check` replay schema; the file is written on normal preview exit, with deterministic seed/date defaults. `--phone-frame` records the same default portrait insets it previews, so replay reproduces the layout |
 | `mp bench` | `--quads <N=2000>` or `--physics`, `--frames <N=600>`, `--json`, `--verbose` | Measure reusable quad-batch build + headless frame times by default; `--json` reports `profile` (`debug` / `release`). Renderer timing gates (`1 ms` batch, `16.6 ms` p95 frame) target `--release` builds, so a debug run reports `timing_gate_applies: false` and a note instead of exit `4`. `--physics` selects an informational CPU-only benchmark instead. |
-| `mp doctor [path]` | `--record-engine-path <dir>`, `--api-diff`, `--repair-shell`, `--dry-run`, `--force`, `--json`, `--verbose` | Check the Rust toolchain and GPU adapter; `--record-engine-path` records a fallback checkout. `--api-diff` is read-only and skips GPU/toolchain probing: it resolves `[path]` upward to the project root (default `.`), fingerprints the seven skill-pack files including normalized root agent instructions, and compares the project and engine checkout with this binary. Missing project packs exit `2`; drift exits `4`. `--repair-shell` plans shell repairs (`--dry-run` previews; user edits need `--force`) |
+| `mp doctor [path]` | `--web`, `--record-engine-path <dir>`, `--api-diff`, `--repair-shell`, `--dry-run`, `--force`, `--json`, `--verbose` | Check the Rust toolchain and GPU adapter; `--web` checks WebAssembly web-build prerequisites (`rustc`, `cargo`, `wasm32-unknown-unknown`, `wasm-bindgen-cli`, and optional project preflight); `--record-engine-path` records a fallback checkout. `--api-diff` is read-only and skips GPU/toolchain probing: it resolves `[path]` upward to the project root (default `.`), fingerprints the seven skill-pack files including normalized root agent instructions, and compares the project and engine checkout with this binary. Missing project packs exit `2`; drift exits `4`. `--repair-shell` plans shell repairs (`--dry-run` previews; user edits need `--force`) |
 | `mp bake font <ttf\|otf>` | `--out <prefix>`, `--size <px=48>`, `--px-range <px=4>`, `--charset <ascii\|literal>`, `--preset <ascii\|latin1\|cyrillic\|arabic-forms>`, `--chars-file <rel>`, `--json`, `--verbose` | Bake a font to `.msdf.rgba` + `.msdf.json` (+ host-only `.msdf.png`); `--preset` and `--chars-file` (relative UTF-8 file) merge into `--charset` (`arabic-forms` covers Unicode presentation glyphs only; no RTL bidi or contextual shaping); JSON reports `ok`, `font_path`, `rgba_path`, `width`, `height`, `requested_chars`, `glyphs`, `no_ink` and `missing` glyphs |
 | `mp bake atlas <png\|dir>` | `--out <prefix>`, `--frames <map.json>`, `--padding <px=2>`, `--extrude <px=1>`, `--max-size <px=2048>`, `--pot`, `--no-trim`, `--json`, `--verbose` | Bake one PNG (raw `.rgba` + `.atlas.json`) or pack every PNG under a directory into one trimmed sheet; `--padding` sets spacing, `--extrude` bleeds edge texels, `--max-size` caps the side, `--pot` snaps to powers of two, `--no-trim` keeps transparent borders; JSON reports `atlas_path`, `rgba_path`, `width`, `height`, `frame_count`, `occupancy`, `trimmed` and `padding` (`--verbose` adds `frames`) |
 | `mp bake mesh <glb\|gltf>` | `--out <prefix>`, `--json`, `--verbose` | Bake a glTF 2.0 `.glb`/`.gltf` into binary `MPM1` `.mesh` plus `.mesh.json` |
 | `mp bake spine <json>` | `--out <path>`, `--fps <N=60>`, `--scale <F=1>`, `--json`, `--verbose` | Flatten a Spine JSON v3.8/v4.x skeleton into relative-output `.spine.baked.json` tracks; JSON reports `skeleton`, `fps`, `animations`, `bone_count`, `slot_count`, `warnings`, `out`, `bytes` and `digest` |
 | `mp build android [path]` | `--abi arm64-v8a\|x86_64\|all`, `--release`, `--apk` (default), `--aab` (implies `--release`), `--allow-debug-signing`, `--features <csv>`, `--json` | Build APK/AAB through the project-local `android/` Gradle shell; release runs the Rust 16 KB alignment gate and `:app:verifyApk` structural ELF checks. A base release APK must include an `arm64-v8a` split below the size ceiling unless `--abi x86_64` exempts it; a base `--aab` assembles the measured companion APK (`size_gate.applied: true`), while feature builds report `size_gate.applied: false`. A release with no configured keystore fails with exit `4` and `error_class: "signing"`; `--allow-debug-signing` passes `-PmpAllowDebugSigning=true` to Gradle for local, non-published artifacts |
+| `mp build web [path]` | `--out <dir>`, `--release`, `--json`, `--verbose` | Build a scriptless offline WebAssembly bundle (`<project>/dist/web` by default; relative `--out` resolves against cwd): locked `wasm32-unknown-unknown` build, exact `Cargo.lock`-pinned `wasm-bindgen-cli`, sorted contained asset inventory, `mp_web.json`, `index.html`, and atomic publish. Fails closed on enabled scripting or Play SDKs |
 
 Compiled-game runners reject repeated value flags with exit `1`, including
 duplicate `--ticks`, `--out` or `--shader` arguments.
@@ -214,6 +215,10 @@ mp bake atlas assets/sprites --out assets/textures/ui --max-size 2048 --pot
 mp bake atlas assets/sprites --out assets/textures/untrimmed --no-trim
 mp build android --release --apk examples/m2_arcade
 mp build android --release --aab --json examples/m2_arcade
+mp doctor --web examples/m2_arcade --json
+mp build web --release --json examples/m2_arcade
+mp build web --release --json examples/m4_hybrid_3d
+python3 -m http.server 8080 --bind 127.0.0.1 --directory examples/m2_arcade/dist/web
 ```
 
 ## `--json` contract
@@ -298,6 +303,39 @@ Engine resolution for standalone installs (`mp doctor`, `mp build android`,
 `mp bench --physics`, Rust scaffolds): `--engine-path <dir>` → `MINDPALACE_HOME` → recorded root →
 the checkout used to compile the CLI. The marker is `crates/mp_player/Cargo.toml`.
 Record a checkout with `mp doctor --record-engine-path <dir>`.
+
+### Web builds (`mp build web` and `mp doctor --web`)
+
+`mp build web --json` emits a single success object with `ok: true`,
+`exit_code: 0`, `command: "build web"`, `mode: "web"`, `release`, `out_dir`,
+`wasm_bytes`, `cargo_wasm_bytes`, `assets`, `bundle_bytes`, `bundle_file_count`,
+and `wasm_bindgen_version`. `mp doctor --web [path] --json` reports `ok`,
+`exit_code`, `command: "doctor"`, `mode: "web"`, `rustc`, `cargo`,
+`wasm_target`, `wasm_bindgen`, `project`, and `warnings` (adding `error`,
+`error_class`, and `hint` on failure). `--web` cannot be combined with
+`--record-engine-path`, `--api-diff`, `--repair-shell`, `--dry-run`, or
+`--force`.
+
+Failures emit `ok: false`, `exit_code`, `command`, `mode: "web"`, `error`,
+`error_class`, `hint`, and an optional bounded `error_excerpt` (at most 20
+sanitized lines):
+
+| Exit | `error_class` | Meaning |
+|---:|---|---|
+| `0` | — | Success |
+| `1` | `usage`, `project`, `paths` | Invalid flags, manifest/`Cargo.toml`/`cdylib`/`Cargo.lock`/scene errors, enabled `scripting`/`ads`/`billing`/`play_games`, `scripting.entry`, `ads.levelplay.adapters`, `.lua`/`.luau` scripts, root/ancestor/symlink/non-dir `--out`, or reserved bundle filename collisions |
+| `2` | `assets` | Symlinks, invalid bundle paths, special files, `> 1024` assets, or path + payload bytes over the bundle cap |
+| `4` | `toolchain`, `cargo`, `artifact`, `bindgen`, `publish` | Missing `rustc`/`cargo`/`wasm32-unknown-unknown`/`wasm-bindgen-cli`, Cargo build error, wrong cdylib artifact selection, `wasm-bindgen-cli` version mismatch vs `Cargo.lock` or bindgen failure, or publish error |
+
+Serve built bundles over local loopback HTTP (never `file://`):
+
+```sh
+python3 -m http.server 8080 --bind 127.0.0.1 --directory <out_dir>
+```
+
+Then open `http://127.0.0.1:8080/` in a WebGPU- or WebGL2-capable browser. Both
+`examples/m2_arcade` (2D) and `examples/m4_hybrid_3d` (hybrid 3D + 2D HUD)
+produce scriptless offline bundles.
 
 ### `mp snap` UI diagnostics (text-first)
 

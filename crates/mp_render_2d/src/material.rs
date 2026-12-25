@@ -137,7 +137,16 @@ pub fn check_material_source(user_src: &str) -> Result<(), String> {
 }
 
 /// Validate and wrap a custom 2D material shader on `device` via wgpu validation scope.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub fn validate_material_wgsl(device: &wgpu::Device, user_src: &str) -> Result<String, String> {
+    pollster::block_on(validate_material_wgsl_async(device, user_src))
+}
+
+/// Wrap a custom material and await its shader validation verdict.
+pub async fn validate_material_wgsl_async(
+    device: &wgpu::Device,
+    user_src: &str,
+) -> Result<String, String> {
     check_material_source(user_src)?;
     let wrapped = wrap_material_wgsl(user_src);
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -145,7 +154,8 @@ pub fn validate_material_wgsl(device: &wgpu::Device, user_src: &str) -> Result<S
         label: Some("mp-material-2d-validate"),
         source: wgpu::ShaderSource::Wgsl(wrapped.as_str().into()),
     });
-    if let Some(err) = pollster::block_on(scope.pop()) {
+    let pending = scope.pop();
+    if let Some(err) = pending.await {
         return Err(format!("{err:?}"));
     }
     Ok(wrapped)

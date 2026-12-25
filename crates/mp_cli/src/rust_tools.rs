@@ -64,12 +64,12 @@ impl CargoScope {
     }
 }
 
-fn has_workspace_lockfile(root: &Path) -> bool {
+pub(crate) fn owning_lockfile(root: &Path) -> Option<PathBuf> {
     // A package member does not own its nearest Cargo.toml's lockfile: the
     // owning workspace does. Conversely, an unrelated ancestor workspace
     // must not make a nested standalone package appear locked.
     if root.join("Cargo.lock").is_file() {
-        return true;
+        return Some(root.join("Cargo.lock"));
     }
     let mut ancestor = root.parent();
     while let Some(directory) = ancestor {
@@ -102,11 +102,16 @@ fn has_workspace_lockfile(root: &Path) -> bool {
                 })
             });
         if is_member {
-            return directory.join("Cargo.lock").is_file();
+            let lockfile = directory.join("Cargo.lock");
+            return lockfile.is_file().then_some(lockfile);
         }
         ancestor = directory.parent();
     }
-    false
+    None
+}
+
+fn has_workspace_lockfile(root: &Path) -> bool {
+    owning_lockfile(root).is_some()
 }
 
 pub(crate) fn cargo_scope(input: &Path) -> Option<CargoScope> {

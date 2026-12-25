@@ -64,7 +64,16 @@ pub struct PolygonPipeline {
 }
 
 impl PolygonPipeline {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Result<Self, String> {
+        pollster::block_on(Self::new_async(device, format))
+    }
+
+    /// Validate the default polygon pipeline and initial buffers and bindings.
+    pub async fn new_async(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, String> {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mp-polygon-shader"),
@@ -98,9 +107,6 @@ impl PolygonPipeline {
             BlendMode2D::Alpha,
             MaskMode::None,
         );
-        if let Some(err) = pollster::block_on(scope.pop()) {
-            return Err(format!("{err:?}"));
-        }
         let mut pipelines: [[Option<wgpu::RenderPipeline>; 4]; 3] = Default::default();
         pipelines[BlendMode2D::Alpha.index()][MaskMode::None.index()] = Some(default_pipe);
         let viewport_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -121,6 +127,10 @@ impl PolygonPipeline {
             alloc_buf(device, "mp-poly-vb", wgpu::BufferUsages::VERTEX, 256 * 32);
         let (index_buffer, index_cap) =
             alloc_buf(device, "mp-poly-ib", wgpu::BufferUsages::INDEX, 512 * 4);
+        let pending = scope.pop();
+        if let Some(err) = pending.await {
+            return Err(format!("{err:?}"));
+        }
         Ok(Self {
             module,
             layout,

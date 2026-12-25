@@ -1,0 +1,115 @@
+//! Async browser host loop for hybrid 3D scenes with a 2D HUD overlay.
+
+use mp_render_2d::QuadInstance;
+use web_sys::Window;
+
+use crate::backend::selected_backend;
+use crate::bundle::{WebOptions, validate_bundle_path};
+use crate::dom;
+use crate::error::WebError;
+use crate::fetch;
+use crate::host;
+use crate::hybrid_render::HybridRenderHost;
+
+/// Per-frame callback view of the hybrid renderer.
+pub struct Hybrid3DView<'a> {
+    pub font: &'a mp_render_2d::Font,
+    pub font_slot: u32,
+    pub width: u32,
+    pub height: u32,
+    pub delta_seconds: f32,
+}
+
+/// Uniforms and clear colour returned by a hybrid 3D frame callback.
+pub struct Hybrid3DFrame {
+    pub scene: mp_render_3d::SceneUniform,
+    pub object: mp_render_3d::ObjectUniform,
+    pub clear_color: mp_render::Color,
+}
+
+/// Start the hybrid 3D browser host with default options.
+pub fn start_hybrid_3d<F>(font_path: &str, frame: F) -> Result<(), wasm_bindgen::JsValue>
+where
+    F: for<'a> FnMut(&Hybrid3DView<'a>, &mut Vec<QuadInstance>) -> Hybrid3DFrame + 'static,
+{
+    start_hybrid_3d_with_options(font_path, WebOptions::default(), frame)
+}
+
+/// Start the hybrid 3D browser host with explicit host options.
+pub fn start_hybrid_3d_with_options<F>(
+    font_path: &str,
+    options: WebOptions,
+    frame: F,
+) -> Result<(), wasm_bindgen::JsValue>
+where
+    F: for<'a> FnMut(&Hybrid3DView<'a>, &mut Vec<QuadInstance>) -> Hybrid3DFrame + 'static,
+{
+    let window = dom::window().map_err(|error| wasm_bindgen::JsValue::from_str(error.message()))?;
+    let font_path = font_path.to_owned();
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(error) = run(window, font_path, options, frame).await {
+            dom::show_error(&error.to_string());
+        }
+    });
+    Ok(())
+}
+
+async fn run<F>(
+    window: Window,
+    font_path: String,
+    options: WebOptions,
+    mut frame_cb: F,
+) -> Result<(), WebError>
+where
+    F: for<'a> FnMut(&Hybrid3DView<'a>, &mut Vec<QuadInstance>) -> Hybrid3DFrame,
+{
+    dom::mark_loading(&window, &options.canvas_id);
+    validate_bundle_path(&font_path)
+        .map_err(|error| WebError::new(format!("invalid font path {font_path:?}: {error}")))?;
+    let loaded = fetch::load_bundle(&options).await?;
+    let manifest = loaded.manifest;
+    let source = loaded.source;
+    if !manifest.assets.iter().any(|asset| asset == &font_path) {
+        return Err(WebError::new(format!(
+            "font path {font_path:?} is not listed in manifest assets"
+        )));
+    }
+    let backend = selected_backend(&options, &manifest);
+    let canvas = dom::ensure_canvas(&window, &options.canvas_id)?;
+    dom::mark_loading(&window, &options.canvas_id);
+    let mut physical = host::physical_size(&window, &canvas)?;
+    let mut render = HybridRenderHost::new(
+        canvas.clone(),
+        physical[0],
+        physical[1],
+        backend,
+        &*source,
+        &font_path,
+    )
+    .await?;
+    let mut frame = host::FrameState::new();
+    let mut presented_frames: u64 = 0;
+    loop {
+        let timestamp = host::next_frame(&window).await?;
+        let delta = frame.begin_frame(timestamp);
+        let next_physical = host::physical_size(&window, &canvas)?;
+        if next_physical != physical {
+            physical = next_physical;
+            render.resize(physical[0], physical[1]);
+        }
+        if render
+            .render_frame(
+                &canvas,
+                physical,
+                &*source,
+                &font_path,
+                delta as f32,
+                &mut frame_cb,
+            )
+            .await?
+        {
+            presented_frames = presented_frames.saturating_add(1);
+            dom::mark_ready(&canvas, render.active_backend(), presented_frames);
+        }
+    }
+}

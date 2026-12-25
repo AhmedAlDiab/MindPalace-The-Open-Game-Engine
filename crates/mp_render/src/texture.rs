@@ -20,7 +20,16 @@ pub fn create_texture(
 }
 
 /// Initialization only. Wait for validation before accepting asset textures.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub fn create_texture_checked(
+    device: &wgpu::Device,
+    desc: &wgpu::TextureDescriptor<'_>,
+) -> Result<wgpu::Texture, String> {
+    pollster::block_on(create_texture_checked_async(device, desc))
+}
+
+/// Await validation before returning the texture to an asset loader.
+pub async fn create_texture_checked_async(
     device: &wgpu::Device,
     desc: &wgpu::TextureDescriptor<'_>,
 ) -> Result<wgpu::Texture, String> {
@@ -31,7 +40,8 @@ pub fn create_texture_checked(
     )?;
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let texture = device.create_texture(desc);
-    if let Some(err) = pollster::block_on(scope.pop()) {
+    let pending = scope.pop();
+    if let Some(err) = pending.await {
         return Err(err.to_string());
     }
     Ok(texture)

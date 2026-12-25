@@ -23,6 +23,7 @@ mp_runtime = { path = "../mp_runtime" }
 mp_schema = { path = "../mp_schema" }
 mp_script = { path = "../mp_script" }
 mp_tools = { path = "../mp_tools" }
+mp_web = { path = "../mp_web" }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

@@ -11,5 +11,11 @@ homepage.workspace = true
 [dependencies]
 log.workspace = true
 mp_core = { path = "../mp_core" }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 pollster.workspace = true
 wgpu.workspace = true
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+wgpu = { version = "31.0.0", default-features = false, features = ["std", "wgsl", "webgpu", "webgl"] }
+web-sys = { version = "0.3.107", features = ["HtmlCanvasElement"] }
