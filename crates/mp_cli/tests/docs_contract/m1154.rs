@@ -1,3 +1,8 @@
+use mp_runtime::collision::{
+    CELL_SIZE, GRID_TABLE_SIZE, MAX_CELL_ENTRIES, MAX_CELLS_PER_COLLIDER, MAX_COLLIDERS,
+    MAX_OVERFLOW,
+};
+
 use super::*;
 
 fn section_text(text: &str, heading: &str) -> String {
@@ -16,11 +21,11 @@ fn release_metrics_and_host_contracts_stay_current() {
     let metrics = section_text(&readme, "## Verified benchmarks & metrics");
     for claim in [
         "`cargo test --workspace --locked` (add `--release` for release builds)",
-        "Each run covered 174 harnesses, 151 nonempty",
+        "Each measured Rust `1.96.0` run covered 188 harnesses, 165 nonempty, with 0 failed or ignored",
         "| Rust | Workspace profile | Harnesses | Passed | Failed | Ignored |",
-        "| `1.96.0` | debug | 174 | 1,345 | 0 | 0 |",
-        "| `1.96.0` | release | 174 | 1,344 | 0 | 0 |",
-        "| `1.100.1` | debug | 174 | 1,345 | 0 | 0 |",
+        "| `1.96.0` | debug | 188 | 1,519 | 0 | 0 |",
+        "| `1.96.0` | release | 188 | 1,518 | 0 | 0 |",
+        "| `1.100.1` | debug | — | 1,519 | — | — |",
         "No full release workspace run on Rust `1.100.1`",
         "Each workspace run passed 7/7 distinct Java 21 scenarios",
         "`cargo fmt --all -- --check` passed on Rust `1.96.0`",
@@ -48,6 +53,14 @@ fn release_metrics_and_host_contracts_stay_current() {
     assert!(
         !metrics.contains("| `1.100.1` | release |"),
         "targeted release checks are not a full Rust 1.100.1 workspace run"
+    );
+    assert!(
+        !metrics.contains("174 harnesses") && !metrics.contains("151 nonempty"),
+        "README still claims stale harness counts"
+    );
+    assert!(
+        !metrics.contains("| `1.100.1` | debug | 188 |"),
+        "unmeasured Rust 1.100.1 harness count must not be copied from 1.96.0"
     );
     let verification = section_text(
         &read(&repo_root().join("CHANGELOG.md")),
@@ -81,12 +94,16 @@ fn release_metrics_and_host_contracts_stay_current() {
         "## Zero-allocation hot loops",
     );
     for claim in [
-        "Nine integration suites run 12 tests",
+        "13 integration suites run 20 tests",
         "observed zero Rust heap allocations in the measured warmed paths",
         "motion (`zero_allocation_motion`)",
         "collision (`zero_allocation_collision`)",
         "graphics resource reuse",
         "do not measure allocations during rendering or on the GPU",
+        "`zero_allocation_grid`",
+        "warmed `PhysicsWorld2D::step`",
+        "`mp_mobile_kit`",
+        "`mp_script`",
     ] {
         assert!(hot_loops.contains(claim), "Architecture missing {claim}");
     }
@@ -115,6 +132,12 @@ fn release_metrics_and_host_contracts_stay_current() {
                 "both version `22` and digest `2529117f38b85996`",
                 "its version header alone is",
                 "insufficient",
+                "174 runtime entities (30 authored)",
+                "`:app:verifyApk`",
+                "`llvm-readelf`",
+                "`zipalign -c -P 16 4`",
+                "Scene revision conflict (`REV_MISMATCH`)",
+                "`0`-`5`",
             ][..],
         ),
         (
@@ -126,17 +149,20 @@ fn release_metrics_and_host_contracts_stay_current() {
                 "fresh status",
                 "PlayerHost alone",
                 "61 assigned IDs",
+                "isMusicActive()",
             ][..],
         ),
         (
             "ARCHITECTURE.md",
-            &["Determinism & `state_hash` Boundary", "resume latches"][..],
+            &[
+                "Determinism & `state_hash` Boundary",
+                "resume latches",
+                "0x0001–0x004E",
+            ][..],
         ),
         (
             "GAME_DEV_GUIDE.md",
             &[
-                "128-unit",
-                "8,192",
                 "dropped_colliders",
                 "mp.spawn(prefab,x,y)",
                 "mp.set_frame(id,frame)",
@@ -150,11 +176,19 @@ fn release_metrics_and_host_contracts_stay_current() {
                 "mp.play_note(wave,hz,seconds,gain?,bus?)",
                 "mp.scene_push(path)",
                 "luau-analyze",
+                "decode_ad_event",
+                "app.safe_area()",
+                "isMusicActive()",
             ][..],
         ),
         (
             "AI_AGENT_WORKFLOW.md",
-            &["Pack v32 (`2c5b4205d6194c68`)", "references/rust-api.md"][..],
+            &[
+                "Pack v32 (`2c5b4205d6194c68`)",
+                "references/rust-api.md",
+                "`0`-`5`",
+                "REV_MISMATCH",
+            ][..],
         ),
     ] {
         let text = read(&repo_root().join("docs").join(page));
@@ -162,11 +196,65 @@ fn release_metrics_and_host_contracts_stay_current() {
             assert!(text.contains(token), "{page} missing {token}");
         }
     }
+    let collision = section_text(
+        &read(&repo_root().join("docs/GAME_DEV_GUIDE.md")),
+        "## Collision broadphase limits",
+    );
+    for claim in [
+        "`CollisionWorld` (in `mp_runtime`)".to_owned(),
+        format!("{CELL_SIZE}-unit cells"),
+        format!("{} hash buckets", comma_usize(GRID_TABLE_SIZE)),
+        format!("{} grid entries", comma_usize(MAX_CELL_ENTRIES)),
+        format!("{} collider slots", comma_usize(MAX_COLLIDERS)),
+        format!("more than {MAX_CELLS_PER_COLLIDER} cells"),
+        format!("{MAX_OVERFLOW}-slot overflow list"),
+        "grid entry capacity is exhausted".to_owned(),
+    ] {
+        assert!(
+            collision.contains(claim.as_str()),
+            "GAME_DEV_GUIDE.md collision limits missing `{claim}`"
+        );
+    }
     let workflow = read(&repo_root().join(".github/workflows/ci.yml"));
     assert!(workflow.contains("cargo ndk -t arm64-v8a --platform 27 clippy --locked"));
     assert!(workflow.contains("toolchain: \"1.96.0\""));
     let contributing = read(&repo_root().join("CONTRIBUTING.md"));
-    assert!(contributing.contains("nine zero-allocation suites"));
-    assert!(contributing.contains("--test zero_allocation_motion"));
-    assert!(contributing.contains("< 5,000,000 B (~4.77 MiB)"));
+    for claim in [
+        "13 zero-allocation suites",
+        "13/13 suites, 20/20 tests",
+        "--test zero_allocation_motion",
+        "mp_mobile_kit/tests/zero_allocation.rs",
+        "mp_physics_2d/tests/zero_allocation.rs",
+        "mp_runtime/tests/zero_allocation_grid.rs",
+        "mp_script/tests/zero_allocation.rs",
+        "< 5,000,000 B (~4.77 MiB)",
+    ] {
+        assert!(
+            contributing.contains(claim),
+            "CONTRIBUTING.md missing `{claim}`"
+        );
+    }
+    let getting_started = read(&repo_root().join("docs/GETTING_STARTED.md"));
+    for claim in [
+        "13/13 suites, 20/20 tests",
+        "mp_mobile_kit/tests/zero_allocation.rs",
+        "mp_physics_2d/tests/zero_allocation.rs",
+        "mp_runtime/tests/zero_allocation_grid.rs",
+        "mp_script/tests/zero_allocation.rs",
+        "1,519 debug",
+        "1,518 release",
+    ] {
+        assert!(
+            getting_started.contains(claim),
+            "GETTING_STARTED.md missing `{claim}`"
+        );
+    }
+    let llms = read(&repo_root().join("llms.txt"));
+    assert!(
+        !llms.contains("Priority 5.5.3"),
+        "llms.txt contains stale planning target"
+    );
+    for claim in ["13/13", "20/20"] {
+        assert!(llms.contains(claim), "llms.txt missing `{claim}`");
+    }
 }

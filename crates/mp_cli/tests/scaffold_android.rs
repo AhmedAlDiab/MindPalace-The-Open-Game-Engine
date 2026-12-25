@@ -181,24 +181,39 @@ fn arcade_scaffold_ships_a_gradle_properties() {
 
 #[test]
 fn rust_scaffold_uses_the_selected_checkout_for_dependencies_and_config() {
+    struct Cleanup(PathBuf);
+
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     let n = DIRS.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("mp-selected-root-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let engine = dir.join("engine checkout");
-    std::fs::create_dir_all(engine.join("crates/mp_player")).unwrap();
-    for name in [
-        "mp_runtime",
-        "mp_runner",
-        "mp_player_host",
-        "mp_android",
-        "mp_schema",
-    ] {
-        std::fs::create_dir_all(engine.join("crates").join(name)).unwrap();
-    }
-    std::fs::write(engine.join("crates/mp_player/Cargo.toml"), "[package]\n").unwrap();
-    std::fs::create_dir_all(engine.join(".cargo")).unwrap();
-    let config = "# selected engine config\n";
-    std::fs::write(engine.join(".cargo/config.toml"), config).unwrap();
+    let _cleanup = Cleanup(dir.clone());
+    let recorded = dir.join("engine checkout");
+    let selected_env = dir.join("env checkout");
+    let write_stub = |root: &Path, config: &str| {
+        for name in [
+            "mp_player",
+            "mp_runtime",
+            "mp_runner",
+            "mp_player_host",
+            "mp_android",
+            "mp_schema",
+        ] {
+            std::fs::create_dir_all(root.join("crates").join(name)).unwrap();
+        }
+        std::fs::write(root.join("crates/mp_player/Cargo.toml"), "[package]\n").unwrap();
+        std::fs::create_dir_all(root.join(".cargo")).unwrap();
+        std::fs::write(root.join(".cargo/config.toml"), config).unwrap();
+    };
+    let recorded_config = "# selected engine config\n";
+    let env_config = "# selected env config\n";
+    write_stub(&recorded, recorded_config);
+    write_stub(&selected_env, env_config);
     let scoped_command = || {
         let mut cmd = Command::new(mp());
         cmd.env_remove("MINDPALACE_HOME")
@@ -209,20 +224,25 @@ fn rust_scaffold_uses_the_selected_checkout_for_dependencies_and_config() {
     };
     let record = scoped_command()
         .args(["doctor", "--record-engine-path"])
-        .arg(&engine)
+        .arg(&recorded)
         .output()
         .unwrap();
     assert!(record.status.success());
-    for source in ["recorded", "env", "flag"] {
+    for (source, expected, expected_config) in [
+        ("recorded", &recorded, recorded_config),
+        ("env", &selected_env, env_config),
+        ("flag", &recorded, recorded_config),
+    ] {
+        let expected_root = expected.canonicalize().unwrap();
         let mut cmd = scoped_command();
         match source {
             "flag" => {
-                cmd.env("MINDPALACE_HOME", dir.join("invalid"))
+                cmd.env("MINDPALACE_HOME", &selected_env)
                     .arg("--engine-path")
-                    .arg(&engine);
+                    .arg(&recorded);
             }
             "env" => {
-                cmd.env("MINDPALACE_HOME", &engine);
+                cmd.env("MINDPALACE_HOME", &selected_env);
             }
             _ => {}
         }
@@ -242,24 +262,47 @@ fn rust_scaffold_uses_the_selected_checkout_for_dependencies_and_config() {
             let manifest_path = project.join(manifest);
             let text = read(&manifest_path);
             let parsed: toml::Value = toml::from_str(&text).unwrap();
-            for dependency in parsed["dependencies"].as_table().unwrap().values() {
-                if let Some(path) = dependency.get("path").and_then(toml::Value::as_str) {
-                    let resolved = manifest_path.parent().unwrap().join(path);
-                    if path.contains("engine checkout") {
-                        assert!(
-                            resolved
-                                .canonicalize()
-                                .unwrap()
-                                .starts_with(engine.canonicalize().unwrap())
-                        );
-                        assert!(!Path::new(path).is_absolute());
-                    }
+            let tables = [
+                parsed.get("dependencies").and_then(toml::Value::as_table),
+                parsed
+                    .get("target")
+                    .and_then(|target| target.get("cfg(target_os = \"android\")"))
+                    .and_then(|target| target.get("dependencies"))
+                    .and_then(toml::Value::as_table),
+            ];
+            let mut selected = 0;
+            for (name, dependency) in tables.into_iter().flatten().flat_map(|table| table.iter()) {
+                let Some(path) = dependency.get("path").and_then(toml::Value::as_str) else {
+                    continue;
+                };
+                if matches!(path, "core" | "../core") {
+                    continue;
                 }
+                selected += 1;
+                let resolved = manifest_path.parent().unwrap().join(path);
+                assert!(
+                    Path::new(path).is_relative(),
+                    "{source}: {manifest} {name} path must stay relative: {path}"
+                );
+                assert!(
+                    resolved.canonicalize().unwrap().starts_with(&expected_root),
+                    "{source}: {manifest} {name} selected {} instead of {}",
+                    resolved.display(),
+                    expected.display()
+                );
             }
+            let expected_count = if manifest == "Cargo.toml" { 4 } else { 1 };
+            assert_eq!(
+                selected, expected_count,
+                "{source}: {manifest} engine dependency count"
+            );
         }
-        assert_eq!(read(&project.join(".cargo/config.toml")), config);
+        assert_eq!(
+            read(&project.join(".cargo/config.toml")),
+            expected_config,
+            "{source}: cargo config did not come from the selected checkout"
+        );
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

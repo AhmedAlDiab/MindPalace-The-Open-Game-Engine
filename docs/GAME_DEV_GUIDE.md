@@ -523,6 +523,15 @@ Automatic pumping during `GameApp::step` records a failure in `music_error()`
 and prints it once per stream, then stops automatic pumping for that stream.
 Manual `pump_music()` calls return errors directly; callers handle those results.
 
+On Android, `EngineShim` keeps game audio paused when external media is already
+active at launch: on native readiness at launch, resume and window focus, it
+checks `AudioManager.isMusicActive()` before requesting audio focus. While that
+is true the host does not request audio focus, emits `FOCUS_LOSS`, and leaves
+game audio paused (AAudio paused) instead of stealing playback. If audio focus
+is not held, window focus schedules one delayed 250 ms recheck; it is not a
+continuous monitor and does not guarantee audio resumes automatically whenever
+external playback stops.
+
 Cloud-save commits support `MostRecentlyModified` and `LongestPlaytime`.
 Manual commits report `manual_conflict_resolution_unsupported`; unknown
 non-null wire policies report `unknown_conflict_policy`, both before snapshot
@@ -645,16 +654,51 @@ rather than falling back to Google's sample ids (which show test ads only).
 For local verification, `--allow-debug-signing` also permits Google AdMob and
 Play Games sample IDs. Store releases and LevelPlay still reject sample IDs.
 
-Base builds contain **zero** SDK classes. Banners report their rendered
-height (`height_px` via `decode_banner_reply`) so your HUD clears them
-automatically. All service replies decode through typed Rust enums — see
+Base builds contain **zero** SDK classes. Banner `Shown` `height_px` from
+`decode_ad_event` is the total occupied bottom-container height in physical
+pixels, including the navigation/system bottom inset, not just the rendered
+banner size. `PlayerHost` combines that height with the system bottom inset
+using a `max` rather than adding them, and updates `app.safe_area()` when a
+banner is `Shown`, so your HUD clears it automatically. Custom hosts and custom
+HUDs must relayout whenever `height_px`, the safe area or surface geometry
+changes, without adding the banner height a second time. All service replies
+decode through typed Rust enums — see
 `.agents/skills/mindpalace/references/play-services.md`.
+
+Ads are explicit and opt-in through feature gating: with `ads` disabled (the
+default), base builds carry no ad SDK dependencies or SDK manifest permissions.
+The game owns consent order: on launch or session start, before the first ad
+load, request consent info with `AdRequest::RequestConsent`, let UMP present
+any required form, and drain `take_consent_event()` for the fresh typed
+`ConsentReply::Status` after that request/form flow (not only an early pre-form
+status). Load or show ads only when the latest `can_request_ads` is `true`; a
+missing status, `false`, or an error keeps ads off until eligibility is
+established. Expose `AdRequest::ShowPrivacyOptions` when
+`privacy_options_required` is true. Neither startup nor the engine requests
+consent automatically, and adapters do not enforce this gate at runtime. Ad
+SDKs initialize lazily on the first explicit ad or banner load, and no ads load
+or show on their own.
+
+Distribution is project policy, not an engine-imposed store/channel check: keep
+itch.io APKs and web builds ad-free by leaving the `ads` feature disabled for
+those and other non-Google-Play builds, and use AdMob only on Google Play
+builds. Do not describe Play SDK-enabled builds as offline, since enabled SDKs
+add network dependencies and manifest permissions. The ad-free base default
+does not configure child-directed or under-age treatment, content rating or
+audience/declaration flags, and opting into `ads` sets none of them; a UMP
+result does not confer compliance. Before shipping, review Play Console target
+audience and declarations plus the applicable current Google Play Families,
+consent, SDK and ad-treatment requirements for child and mixed audiences,
+keeping ads off unless those checks and configuration are in place. Verify
+current Play policies; this is not legal advice.
 
 ## Collision broadphase limits
 
-`CollisionWorld` uses 128-unit cells, 8,192 grid nodes and 1,024 collider slots.
-Colliders touching more than 256 cells use a 64-slot overflow list. Queries
-return stable-ID order without hot-loop allocation. Read
-`GameApp::dropped_colliders()` after scene changes; nonzero means capacity was
-exceeded and collision results may omit colliders. `mp sim`/`mp snap --json`
-include `dropped_colliders` in diagnostics only when nonzero.
+`CollisionWorld` (in `mp_runtime`) uses 128-unit cells, 8,192 hash buckets,
+8,192 grid entries and 1,024 collider slots. Colliders touching more than 256
+cells use a 64-slot overflow list; overflow may also occur when the grid entry
+capacity is exhausted. Queries return stable-ID order without hot-loop
+allocation. Read `GameApp::dropped_colliders()` after scene changes; nonzero
+means capacity was exceeded and collision results may omit colliders.
+`mp sim`/`mp snap --json` include `dropped_colliders` in diagnostics only when
+nonzero.

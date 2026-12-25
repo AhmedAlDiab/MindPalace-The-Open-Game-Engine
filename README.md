@@ -1,9 +1,20 @@
 # The game engine your agent can verify
 
-**MindPalace** is an open-source Rust engine for 2D and hybrid 3D Android games.
-Its deterministic simulation lets you replay ten seconds of gameplay after a
-change and check the result without opening a window. You and your coding agent
-use the same `mp` commands, JSON reports, and exit codes.
+**MindPalace** is an open-source Rust engine for 2D and hybrid 3D Android games,
+built to ship to Google Play under a strict byte budget. Base `arm64-v8a` APKs
+must stay below `5,000,000 B` (~4.77 MiB) and keep 16 KB page alignment (`4/4`
+`LOAD` segments at `0x4000`, `zipalign -c -P 16 4`); the measured base example is
+4.68 MB, while opt-in scripting is a separate 5.76 MB measurement, not a size
+gate. Ads, billing, and Play Games are fail-closed opt-in SDKs compiled out of
+the base APK by default. Play SDK opt-ins are not offline features and do not
+gate consent automatically: a connected build must request consent and wait for
+a permitting status before loading ads.
+
+The core edit, validate, replay, and check workflow is offline once dependencies
+are cached and needs no Android SDK, device, MindPalace account, or visual
+editor. Edit JSON scenes, Rust, or Luau, then use the same `mp` commands, JSON
+reports, structured exit codes `0`–`5`, and repair hints; replay ten seconds of
+gameplay after a change and check the result without opening a window.
 
 **v0.15.0 (upcoming)** is not yet published. The Cargo workspace and `mp --version` still report `0.1.0`.
 
@@ -16,24 +27,32 @@ use the same `mp` commands, JSON reports, and exit codes.
 ## Quickstart: verify Star Sweeper
 
 From the repository root, with Rust 1.96+, Cargo, and a C++17 compiler installed
-([host setup](docs/GETTING_STARTED.md)), run:
+([host setup](docs/GETTING_STARTED.md)); on Debian or Ubuntu, install
+`libasound2-dev` and `pkg-config` for Linux `cpal`/`alsa-sys` first. Run:
 
 ```sh
-cargo install --path crates/mp_cli --locked
+cargo install --path crates/mp_cli --locked --force
 mp doctor --record-engine-path . --json
 mp capabilities --json
 mp validate examples/m2_arcade --json
 mp sim examples/m2_arcade --ticks 600 --seed 42 --date 2026-01-01 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json
 ```
 
+For an optional faster first CLI build, run
+`cargo build --profile fast -p mp_cli --bin mp --locked` and invoke
+`target/fast/mp` directly. It is not auto-installed; the `cargo install`
+command above remains the installed workflow, and shipping Android releases
+keep the unchanged size-optimized `release` profile.
+
 At 60 Hz, 600 ticks cover ten seconds. The replay should return `state_hash`
 `ed1947465865795a` and exit `0`. Try removing just `--input` and its filename:
 the ship now gets no touches, the hash changes to `f55156021c8928ca`, and the
 same assertion exits `3`.
 
-No Android SDK, device, or MindPalace account is required for this replay.
-Once the toolchain and project dependencies are cached, you can validate and
-simulate offline. Initial builds may download dependencies.
+Core validate, simulate, and replay workflows need no Android SDK, device,
+MindPalace account, or visual editor. Once the toolchain and project
+dependencies are cached, you can validate and simulate offline. Initial builds
+may download dependencies.
 
 ## Build your own game
 
@@ -48,7 +67,7 @@ mp preview ../my-game --phone-frame
 
 - **2D:** Build an arcade shooter, tile puzzle, or card game with sprites, touch controls, UI widgets, and procedural sound. Use `--template rust` for custom systems or `--template luau` for sandboxed scripts.
 - **Hybrid 3D:** Bake meshes with `mp bake mesh` and overlay a 2D HUD. Render the cube example with `cargo run --locked -p m4_hybrid_3d --release -- --snapshot hybrid-3d.png`. Snapshots need a graphics adapter or software renderer.
-- **Android:** After [Android setup](docs/ANDROID_AND_MONETIZATION.md), run `mp build android --release --apk --abi arm64-v8a ../my-game` with a release key. Ads, billing, and Play Games are opt-in.
+- **Android:** After [Android setup](docs/ANDROID_AND_MONETIZATION.md), run `mp build android --release --apk --abi arm64-v8a ../my-game` with a release key; build a Play bundle with `mp build android --release --aab --abi all ../my-game`. Ads, billing, and Play Games are fail-closed opt-in features: all SDK code is compiled out of the base APK, each enabled SDK requires its manifest IDs, and AdMob and LevelPlay are mutually exclusive. Play SDK opt-ins require network access and do not gate consent automatically; request consent and wait for `can_request_ads: true` before loading ads.
 
 ## Verify a change
 
@@ -61,14 +80,14 @@ For automation, start with `mp capabilities --json`. Budgeted commands such as
 limit. If `payload_truncated` is true, request `--verbose` for more detail.
 Other commands can have different limits. Branch on exit codes **0–5**:
 
-| Exit code | Meaning |
-|---:|---|
-| 0 | Success |
-| 1 | Validation or usage error, including missing atlases or fonts referenced by a scene during `mp validate` |
-| 2 | Missing or unreadable direct input (such as the scene file itself) or other I/O error |
-| 3 | Simulation divergence |
-| 4 | Toolchain, GPU, or rendering failure |
-| 5 | Scene revision conflict: revalidate before retrying the edit |
+| Exit code | Meaning | Repair hint |
+|---:|---|---|
+| 0 | Success | Continue; JSON reports may carry bounded warnings. |
+| 1 | Validation or usage error, including missing atlases or fonts referenced by a scene during `mp validate` | Fix the scene JSON, asset references, or flags using the report's `hint` and bounded errors. |
+| 2 | Missing or unreadable direct input (such as the scene file itself) or other I/O error | Restore or fix the input path and permissions. |
+| 3 | Simulation divergence | Inspect the diffed state (`--dump-state`, then `mp diff`) for the first changed field. |
+| 4 | Toolchain, GPU, or rendering failure | Fix the toolchain, GPU, or renderer setup; for Android builds also check signing and the base APK `< 5,000,000 B` / 16 KB gates. |
+| 5 | Scene revision conflict: revalidate before retrying the edit | Re-read the scene with `mp validate` and retry with the latest `rev`; pass `--force` to `mp scene undo` only deliberately. |
 
 ## What MindPalace does not do yet
 
@@ -81,13 +100,13 @@ Other commands can have different limits. Branch on exit codes **0–5**:
 
 ## Verified benchmarks & metrics
 
-**Host tests.** Results for `cargo test --workspace --locked` (add `--release` for release builds). Each run covered 174 harnesses, 151 nonempty.
+**Host tests.** Results for `cargo test --workspace --locked` (add `--release` for release builds). Each measured Rust `1.96.0` run covered 188 harnesses, 165 nonempty, with 0 failed or ignored.
 
 | Rust | Workspace profile | Harnesses | Passed | Failed | Ignored |
 |---|---|---:|---:|---:|---:|
-| `1.96.0` | debug | 174 | 1,345 | 0 | 0 |
-| `1.96.0` | release | 174 | 1,344 | 0 | 0 |
-| `1.100.1` | debug | 174 | 1,345 | 0 | 0 |
+| `1.96.0` | debug | 188 | 1,519 | 0 | 0 |
+| `1.96.0` | release | 188 | 1,518 | 0 | 0 |
+| `1.100.1` | debug | — | 1,519 | — | — |
 
 No full release workspace run on Rust `1.100.1`. Each workspace run passed
 7/7 distinct Java 21 scenarios. `cargo fmt --all -- --check` passed on Rust
@@ -127,6 +146,21 @@ The scripting APK passed `zipalign -c -P 16 4` with `4/4 LOAD` segments aligned
 to `0x4000` (16 KB). Release builds without a release key fail unless you pass
 `--allow-debug-signing` for local checks. Never publish an artifact marked
 `release_signing=debug-fallback`.
+
+## Structural reading footprint
+
+This measures bytes read along a structural documentation path to the first
+actionable line; it is not a runtime performance measurement or a total
+documentation-size claim.
+
+| Path | Bytes to first line | Ratio |
+|---|---:|---:|
+| MindPalace measured path | 28,161 B | 1.0× |
+| Godot 4.8 baseline | 80,245–160,021 B | ~2.9×–5.7× larger |
+
+The Godot 4.8 baseline is ~2.9×–5.7× larger (MindPalace uses ~2.9×–5.7× fewer
+bytes on this path). The Skill Pack is a +5.9 KB routing layer over the bare
+CLI; it does not reduce raw documentation bytes.
 
 ## Documentation
 
