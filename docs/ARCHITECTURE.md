@@ -10,7 +10,7 @@ of the Android target.
 | Layer | Crate | Purpose |
 |---|---|---|
 | Core & Math | `crates/mp_core` | `FixedClock` (`FIXED_TIMESTEP_SECS = 1/60`), Xoshiro256++ `DeterministicRng`, `StableId`, color conversion |
-| Platform & Assets | `crates/mp_platform` | Lifecycle vocabulary, `SafeAreaInsets`, `AssetSource`, platform service traits + locked JNI `MessageId` wire IDs (`0x0001–0x003F`) |
+| Platform & Assets | `crates/mp_platform` | Lifecycle vocabulary, `SafeAreaInsets`, `AssetSource`, platform service traits + locked JNI `MessageId` wire IDs (`0x0001–0x004E`, 61 assigned IDs) |
 | Render | `crates/mp_render` | Lazy `wgpu` adapter/device/queue (`GpuContext`), lifecycle-safe swapchain (`RenderManager`), `RenderPipeline` composition seam |
 | Render / 2D | `crates/mp_render_2d` | 4-mode instanced quad pipeline (sprite / SDF / 9-slice / MSDF), atlases, MSDF fonts, zero-alloc `QuadBatch`, headless renderer; keeps `mp_render_2d::{UINode, UIStyle, LayoutEngine, compute_layout}` as thin re-exports of `mp_ui`, which stays the owner |
 | UI layout | `crates/mp_ui` | GPU-free `taffy` flexbox: `UINode`/`UIStyle` in physical pixels and the reusable `LayoutEngine` (cached, warmed layout allocates nothing) |
@@ -191,20 +191,25 @@ requires `--abi all`, and the base `arm64-v8a` APK ceiling remains
 
 ## Zero-allocation hot loops
 
-Nine integration suites run 12 tests with a counting `#[global_allocator]`.
+13 integration suites run 20 tests with a counting `#[global_allocator]`.
 They observed zero Rust heap allocations in the measured warmed paths,
-including motion (`zero_allocation_motion`), collision (`zero_allocation_collision`)
-and graphics resource reuse. These tests do not measure allocations during
-rendering or on the GPU.
+including motion (`zero_allocation_motion`), collision (`zero_allocation_collision`),
+grid paths (`zero_allocation_grid`), physics world stepping, mobile-kit
+helpers, Luau scripting and graphics resource reuse. These tests do not
+measure allocations during rendering or on the GPU.
 
 The tests also cover 100 audio mixer callbacks (incl. pitched bus voices and
 bus gain/mute ramps), a warmed `StreamSink::pull` while `MusicStream` refills
 the ring (`zero_allocation_stream`), 2,000-quad warmed
 `QuadBatch::build` ×100 (incl. ring/arc/shadow and capsule constructors), 2,000 fixed runtime ticks + `quads_into`, 600 Star
-Sweeper ticks + `quads_into`, 1,000 per-frame 3D uniform constructions, and
+Sweeper ticks + `quads_into`, 1,000 per-frame 3D uniform constructions,
 120 warmed styled-UI frames (layout + touch + scroll + modal stack +
 toasts + spotlight + 3-pass emission + MSDF wrap/auto-fit + image quads in
-`zero_allocation_ui`), plus auto-wired FX over 120 ticks.
+`zero_allocation_ui`), auto-wired FX over 120 ticks, warmed `PhysicsWorld2D::step`
+iterations (`mp_physics_2d`), mobile-kit pacing, FSRS, ghost-trail and
+tutorial helpers (`mp_mobile_kit`), grid search, graph, pulse and polyomino
+paths (`zero_allocation_grid`), and 600 Luau script ticks (`mp_script`, 0 Rust
+heap allocations with 0 B net Lua heap growth).
 
 `mp_ui::LayoutEngine` owns one `TaffyTree`. A frame whose styles, viewport and
 insets did not change returns the cached rectangles; `taffy` allocates a few

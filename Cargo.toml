@@ -93,3 +93,9 @@ opt-level = 3
 
 [profile.release.package.mp_audio]
 opt-level = 3
+
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+opt-level = 2

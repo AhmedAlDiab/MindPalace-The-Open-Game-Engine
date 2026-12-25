@@ -125,6 +125,7 @@ Reference hashes (verified 2026-12-12):
 | `2` | asset / IO error (missing scene file or unreadable IO) | fix the input file or IO permissions; a missing referenced atlas/font is validation exit `1` |
 | `3` | `--expect` hash divergence or `mp diff` mismatch | determinism regression — inspect the diffed state (`--dump-state`, then `mp diff`) |
 | `4` | toolchain / GPU / APK size-gate failure | fix environment, or meet `< 5,000,000 B (~4.77 MiB)` for the base APK |
+| `5` | scene revision conflict (`REV_MISMATCH`) | re-read the scene and retry with the latest `--expect-rev` value (or pass `--force` to `mp scene undo` deliberately) |
 
 ### Pipeline snippet (PowerShell)
 
@@ -135,9 +136,11 @@ if ($LASTEXITCODE -eq 1) { throw "schema bug: see validate --json report" }
 mp sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json | Out-Null
 switch ($LASTEXITCODE) {
     0 { Write-Host "determinism OK" }
+    1 { throw "validation / usage error: see JSON report" }
     2 { throw "missing scene file or unreadable IO" }
     3 { throw "DETERMINISM REGRESSION: state_hash moved" }
     4 { throw "toolchain failure" }
+    5 { throw "scene revision conflict (REV_MISMATCH)" }
 }
 
 mp snap --scene my-game/scenes/main.scene.json --tick 600 --out frame.png --json | Out-Null

@@ -25,14 +25,22 @@ cargo install cargo-ndk
 # Set $env:JAVA_HOME to a JDK 21 installation.
 ```
 
-On a Debian or Ubuntu host, install `libasound2-dev` and `pkg-config` for
-`cpal`'s ALSA backend. On headless Linux, also install `mesa-vulkan-drivers`:
-`mp bench` and `mp snap` need the Lavapipe software Vulkan driver on runners
-without a GPU.
+On a Debian or Ubuntu host, install `libasound2-dev` and `pkg-config` first for
+Linux `cpal`/`alsa-sys` (the ALSA backend), e.g.
+`sudo apt-get install libasound2-dev pkg-config`. On headless Linux, also install
+`mesa-vulkan-drivers`: `mp bench` and `mp snap` need the Lavapipe software Vulkan
+driver on runners without a GPU.
 
 On Fedora or Nobara, install `alsa-lib-devel` and `pkgconf-pkg-config`
 (`sudo dnf install alsa-lib-devel pkgconf-pkg-config`). Headless Vulkan also
 needs `mesa-vulkan-drivers`.
+
+For an optional faster first CLI build on the host, run
+`cargo build --profile fast -p mp_cli --bin mp --locked` and invoke
+`target/fast/mp` directly; it is not auto-installed. The existing
+`cargo install --path crates/mp_cli --locked --force` workflow remains available,
+and shipping Android releases keep the unchanged size-optimized `release`
+profile.
 
 `mp doctor` discovers the highest numeric installed NDK under
 `$ANDROID_HOME/ndk` (or `$ANDROID_SDK_ROOT/ndk`) when no explicit
@@ -45,18 +53,28 @@ cargo test --workspace --locked
 cargo run -p mp_cli -- doctor                                 # toolchain + GPU adapter
 cargo run -p mp_cli -- doctor --json                          # machine-readable
 
-# Run the nine release suites that measure Rust heap allocations after warm-up.
+# Run the 13 release suites (13/13 suites, 20/20 tests) that measure Rust heap allocations after warm-up.
 cargo test --release --locked -p mp_render_3d --test zero_allocation
 cargo test --release --locked -p mp_audio --test zero_allocation --test zero_allocation_stream
 cargo test --release --locked -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
 cargo test --release --locked -p mp_runtime --test zero_allocation_ui --test zero_allocation_collision
 cargo test --release --locked -p mp_runtime --test zero_allocation_motion
+# mp_mobile_kit/tests/zero_allocation.rs
+cargo test --release --locked -p mp_mobile_kit --test zero_allocation
+# mp_physics_2d/tests/zero_allocation.rs
+cargo test --release --locked -p mp_physics_2d --test zero_allocation
+# mp_runtime/tests/zero_allocation_grid.rs
+cargo test --release --locked -p mp_runtime --test zero_allocation_grid
+# mp_script/tests/zero_allocation.rs
+cargo test --release --locked -p mp_script --test zero_allocation
 ```
 
-**M11.5.9** passed **926 debug** and **925 release** workspace tests on each
-of Rust `1.96.0` and `1.100.1`. All 12 release tests across nine suites
-observed zero Rust heap allocations in the measured paths after warm-up.
-These paths include graphics-resource reuse, UI Image drawing, and camera,
+**Track 1 Wave 1B** passed **1,519 debug** and **1,518 release** workspace tests
+on Rust `1.96.0`, and **1,519 debug** tests on Rust `1.100.1` (no full release
+workspace run on that compiler). All 20 release tests across 13/13
+zero-allocation suites observed zero Rust heap allocations in the measured
+paths after warm-up. These paths include graphics-resource reuse, UI Image
+drawing, physics, mobile-kit helpers, grid paths, Luau scripting, and camera,
 hierarchy, time and pool updates.
 
 **Historical M11.3 results** recorded **637 passed, 0 failed** across the

@@ -22,8 +22,8 @@ PowerShell 5.1 redirection can change the encoding and line endings.
 2. **Zero hot-loop heap allocations.** The fixed simulation tick, warmed
    `QuadBatch::build`/`draw_ranges`, `GameApp::quads_into`, touch ingestion, the
    audio mixer/AAudio callback (including `StreamSink::pull`) and the 3D uniform
-   path must allocate **0 heap bytes**, proven by the 9 `#[global_allocator]`
-   integration suites.
+   path must allocate **0 heap bytes**, proven by the 13 `#[global_allocator]`
+   integration suites (13/13 suites, 20/20 tests).
 3. **Packaging ceiling.** Base `arm64-v8a` release APK strictly
    `< 5,000,000 B (~4.77 MiB)`, `4/4` ELF `LOAD` segments at `0x4000`
    (16 KB), `zipalign -c -P 16 4` clean, `cdylib`-only Android library with
@@ -44,11 +44,19 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 
-# The nine zero-allocation suites:
+# The 13 zero-allocation suites (13/13 suites, 20/20 tests):
 cargo test --release --locked -p mp_render_3d --test zero_allocation
 cargo test --release --locked -p mp_audio --test zero_allocation --test zero_allocation_stream
 cargo test --release --locked -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
 cargo test --release --locked -p mp_runtime --test zero_allocation_ui --test zero_allocation_collision --test zero_allocation_motion
+# mp_mobile_kit/tests/zero_allocation.rs
+cargo test --release --locked -p mp_mobile_kit --test zero_allocation
+# mp_physics_2d/tests/zero_allocation.rs
+cargo test --release --locked -p mp_physics_2d --test zero_allocation
+# mp_runtime/tests/zero_allocation_grid.rs
+cargo test --release --locked -p mp_runtime --test zero_allocation_grid
+# mp_script/tests/zero_allocation.rs
+cargo test --release --locked -p mp_script --test zero_allocation
 
 # Determinism:
 cargo run -p mp_cli -- sim --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json examples/m2_arcade

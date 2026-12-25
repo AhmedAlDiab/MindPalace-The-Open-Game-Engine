@@ -134,6 +134,11 @@ deprecated with a warning.
 Switches live in `mindpalace.toml [features]` and map to Cargo features; the
 base build compiles **all** SDK code out (`default = []`):
 
+Ads and other services are strictly opt-in. With `[features] ads = false`
+(the default), the base build has no ad SDK code, SDK dependencies, SDK classes
+or SDK manifest permissions (for example, ad overlay `INTERNET`/network
+permissions are merged only for an enabled ad provider):
+
 | Manifest switch | Cargo feature | SDK dependency |
 |---|---|---|
 | `ads = true, ad_provider = "admob"` | `monetization-admob` (+ UMP consent) | `com.google.android.gms:play-services-ads:25.5.0` |
@@ -167,15 +172,40 @@ only the table above is a current, dated measurement.
   both debug class descriptors and R8-minified release strings.
 - Feature Java sources, manifest overlays and ProGuard keeps live under
   `examples/m2_arcade/android/app/src/features/<flag>/` and are wired in only
-  when the matching `-PmpFeatures` flag is set by `mp build android`. The base build installs a no-op `ConsentBridge`; the real
+  when the matching `-PmpFeatures` flag is set by `mp build android`. The base
+  build installs a no-op `ConsentBridge`; the real
   Google UMP adapter is compiled in only with an ad provider, so consent calls
   are safe in every build.
-- AdMob and LevelPlay initialize on the first ad or banner load. Request consent
-  and wait for `ConsentReply::Status { can_request_ads: true, .. }` before
-  issuing that load; constructing an adapter does not initialize its ad SDK.
-  LevelPlay holds loads until its asynchronous initialization succeeds;
-  destroying a banner cancels its pending load. The game controls when consent
-  permits loading ads.
+- **Consent is game-driven.** On launch or session start, before the first ad
+  load, the game requests consent info with `AdRequest::RequestConsent`. UMP
+  presents any required form, and the game drains `take_consent_event()` and
+  awaits the fresh typed `ConsentReply::Status` emitted after that request/form
+  flow (not just the earlier pre-form status). Only load or show ads while the
+  latest `ConsentReply::Status { can_request_ads: true, .. }` permits it; a
+  missing status, `can_request_ads: false`, or an error keeps ads off until
+  eligibility is established. When `privacy_options_required` is true, expose
+  `AdRequest::ShowPrivacyOptions`. Neither startup nor the engine requests
+  consent automatically, and adapters do not enforce this policy at runtime.
+  The game controls when consent permits loading ads.
+- **No automatic SDK startup or ads.** AdMob and LevelPlay initialize on the
+  first ad or banner load. Initialization is lazy and explicit: constructing an
+  adapter does not initialize its ad SDK, and no ad loads or shows run
+  automatically. LevelPlay holds loads until its asynchronous initialization
+  succeeds; destroying a banner cancels its pending load.
+- **Distribution policy.** Keep itch.io APKs and web builds ad-free by leaving
+  the `ads` feature disabled for those and other non-Google-Play builds; use
+  AdMob only on Google Play builds. This is project policy, not an
+  engine-imposed store/channel check (the engine does not detect the
+  distribution channel). Do not describe Play SDK-enabled builds as offline:
+  enabled SDKs add their network dependencies and manifest permissions.
+- **Play Families and audience.** Base builds are ad-free by default, but
+  opting into `ads` does not set child-directed or under-age treatment, content
+  rating or audience/declaration flags, and a UMP result does not confer
+  compliance. Before shipping, review Play Console target audience and
+  declarations plus the applicable current Google Play Families, consent, SDK
+  and ad-treatment requirements for child and mixed audiences; keep ads off
+  unless those checks and configuration are in place. Verify current Play
+  policies; this is not legal advice.
 
 ## Banners & typed service replies (M8)
 
@@ -235,7 +265,9 @@ reports its destruction once. LevelPlay ignores native hide requests silently.
 - **Unified replies**: `decode_ad_event(&event)` handles both `AdEvent` and
   `BannerEvent`, returning `AdEventReply` with typed `AdKind` and `AdEventKind`.
   It preserves placement, failure reason/detail, reward type/amount and banner
-  height. Legacy `dismissed` maps to `Closed`; load/show errors map to `Failed`.
+  `height_px` (total occupied bottom-container height in physical pixels,
+  including the navigation/system bottom inset). Legacy `dismissed` maps to
+  `Closed`; load/show errors map to `Failed`.
   Existing `decode_ad_reply` and `decode_banner_reply` remain available.
 - **PlayerHost ad API**: queue `AdRequest::Load { kind, placement }` and
   `Show { kind, placement }` with the shared `AdKind`. Consent uses
@@ -251,7 +283,11 @@ reports its destruction once. LevelPlay ignores native hide requests silently.
   Failures carry non-empty placement and reason. LevelPlay's unsupported formats
   fail with `unsupported_format`; unsupported hideNative remains silent.
   UMP emits initial status/error and a fresh status after the form closes.
-  Gate ads on `can_request_ads`, including the post-form status.
+  Gate ads on `can_request_ads`, including the post-form status. Request
+  consent on launch/session start before the first ad load and await that fresh
+  typed `ConsentReply::Status`; missing, false or error status keeps ads off
+  until eligibility is established, and `privacy_options_required` calls for
+  exposing privacy options.
 - **Resume and layout**: `take_host_resumed()` consumes the host foreground latch;
   use it to decide when to show App Open. `surface_size()` retains the last valid
   nonzero dimensions through teardown. PlayerHost alone reserves banner clearance;
@@ -260,12 +296,15 @@ reports its destruction once. LevelPlay ignores native hide requests silently.
   with placement = ad unit id. AdMob uses an anchored adaptive banner
   (width converted to dp); LevelPlay sets an adaptive size with a BANNER fallback.
   Both containers anchor at bottom center and pad above system bars/gestures.
-  `BANNER_EVENT.height_px` (physical pixels) reports live visible container height:
+  `BANNER_EVENT.height_px` (physical pixels, also surfaced as `height_px` by
+  `decode_ad_event`) reports live visible bottom-container height: rendered
   banner + bottom system inset, with an ad-size fallback before layout. Hidden
   loads report zero; `shown` updates after layout/inset changes; hide/destroy
   release the occupancy. PlayerHost and custom hosts must use
-  `safe_insets.bottom.max(banner_height_px)`, never add the two; retain raw system
-  insets separately so hiding the banner restores navigation clearance.
+  `safe_insets.bottom.max(banner_height_px)`, never add the two; custom HUDs
+  must relayout on `height_px`/safe-area changes without adding height twice.
+  Retain raw system insets separately so hiding the banner restores navigation
+  clearance.
 - **One banner vocabulary** across both providers: `loaded`, `load_error`,
   `shown`, `show_error`, `hidden`, `destroyed`, `clicked`. LevelPlay's
   display failure maps to `show_error` (it loaded but could not be presented);
@@ -349,7 +388,14 @@ Shared between Rust (`mp_platform::MessageId`) and Java (`EventIds.java`):
 
 Back presses coalesce while pending. Audio focus keeps the latest state,
 including temporary loss with ducking. The host requests focus only while
-resumed. Storage replies use a separate FIFO so a burst of SDK callbacks
+resumed. On native readiness at launch, resume and window focus, `EngineShim`
+checks `AudioManager.isMusicActive()` before requesting audio focus: when
+external media is active (for example YouTube or Spotify), it does not request
+focus, emits `FOCUS_LOSS`, and keeps game audio paused (AAudio paused) instead
+of stealing playback. If audio focus is not held, window focus schedules one
+delayed 250 ms recheck; it is not a continuous monitor and does not guarantee
+audio resumes automatically whenever external playback stops. Storage replies
+use a separate FIFO so a burst of SDK callbacks
 cannot evict a completion. File operations are serialized across instances.
 Handle `io` separately from `corrupted` so a temporary read failure does
 not cause a saved game to be discarded.

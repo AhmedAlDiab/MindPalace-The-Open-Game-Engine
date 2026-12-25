@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (Track 1 Closeout Run 3)
+
+- **User-facing contract and docs:** Aligned the public README, getting-started guide, `llms.txt`, and public agent bootstrap with current behavior: structured exits `0`–`5`, the 32,768 B default JSON payload limit, the offline core workflow, fail-closed SDK and consent requirements, current engine limits, unpublished `v0.15.0` status, and base APK `< 5,000,000 B` / 16 KB alignment gates.
+- **Community docs and templates:** Added contributor-facing conduct, security, contribution, issue/PR template, and onboarding guidance covering private vulnerability reporting, the Luau sandbox and host-only asset-parser scope, accountable human review, AI/agent disclosure, verification disclosure, and privacy rules.
+- **Host build setup:** Documented the opt-in `fast` Cargo profile (`cargo build --profile fast -p mp_cli --bin mp --locked` writes `target/fast/mp`, not auto-installed) and Linux `cpal`/`alsa-sys` prerequisites (`libasound2-dev` and `pkg-config` on Debian/Ubuntu; `alsa-lib-devel` and `pkgconf-pkg-config` on Fedora/Nobara). The size-optimized `release` profile and `Cargo.lock` are unchanged.
+
+### Verification (Track 1 Closeout Run 3)
+
+- **Determinism:** **20/20** comparisons matched all five locked hashes (`ed1947465865795a`, `f55156021c8928ca`, `04f1d8d81584f121`, `7b0025d3cffb17d5`, `a323325b725f8342`) across the 2×2 Rust `1.96.0` and `1.100.1` × debug/release matrix; **4/4** direct optimized `m2_arcade` checks passed across both toolchains.
+- **Workspace tests:** Rust `1.96.0` passed **1,519** debug and **1,518** release workspace tests; Rust `1.100.1` passed **1,519** debug workspace tests only (no full release workspace run or claim for that compiler). The Rust `1.96.0` workspace runs covered **188** harnesses (**165** nonempty); each measured workspace run passed **7/7** Java scenarios with **0** failed or ignored tests. Workspace Clippy (`--all-targets`, `-D warnings`) passed on both toolchains and `fmt` passed on Rust `1.96.0`.
+- **Zero allocation:** On each toolchain, **13/13** release zero-allocation suites and **20/20** tests passed with zero heap allocation.
+
 ### Fixed (Track 1 Wave 1B — Engine Hardening)
 
 - **C1 — Script checker, recovery and visibility (`mp_script`):** Stage 1 checking now scans comments, long brackets, escaped quotes, backtick literals and code inside unescaped `{ ... }` interpolations (nested braces, strings, comments and backticks), and finds full-source multiline `require`s with accurate line numbers. Reload retries failed initial loads and `on_init`, keeps `$last_good` snapshots on runtime errors, and bounds migration cloning while rejecting cycles and deep shared aliases. Per-VM `VisibilityMemory` preserves authored alpha/RGB with bounded slots; scoped bridge calls reject malformed arguments and coercions without mutating state.
@@ -677,7 +689,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   JDK 21 `MP_REQUIRE_JAVA=1` Java harness suites (`51` tests), `m2_arcade`
   (`4,571,394 B` arm64 APK, `4/4 LOAD` at `0x4000`, `zipalign -c -P 16 4`,
   `:app:verifyReleaseApk`, `apksigner verify`, `verify-feature-gating.ps1 -Expect none`),
-  `m4_hybrid_3d` (`4,027,114 B` arm64 APK), and physical device `RK8W704S8DR`
+  `m4_hybrid_3d` (`4,027,114 B` arm64 APK), and a physical Android device
   smoke test (live PID `26514`, clean `logcat`, non-blank `screencap`).
 
 ### Fixed (M12.2)
