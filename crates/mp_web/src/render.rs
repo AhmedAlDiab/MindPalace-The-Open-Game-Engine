@@ -1,0 +1,246 @@
+//! Async browser WebGPU render host for the 2D scene and HUD.
+
+use mp_render::wgpu::TextureFormat;
+use mp_render::{FrameStatus, RenderManager};
+use mp_render_2d::{QuadBatch, QuadInstance, Renderer2D, fit_viewport};
+use mp_runtime::GameApp;
+use web_sys::HtmlCanvasElement;
+
+use crate::WebBackend;
+use crate::WebError;
+use crate::render_texture::{TextureCache, load_uploads};
+use crate::ui_draw::draw_ui_passes;
+
+const SCENE_CAPACITY: usize = 4096;
+const UI_CAPACITY: usize = 1024;
+
+/// Owns the browser canvas surface, 2D renderer, retained textures, and HUD.
+pub(crate) struct RenderHost {
+    manager: RenderManager,
+    renderer: Renderer2D,
+    format: TextureFormat,
+    backend: WebBackend,
+    textures: TextureCache,
+    ui: Option<mp_runtime::UiTree>,
+    batch: QuadBatch,
+    quads: Vec<QuadInstance>,
+    ui_base: QuadBatch,
+    ui_scroll: QuadBatch,
+    ui_overlay: QuadBatch,
+}
+
+struct Resources {
+    manager: RenderManager,
+    renderer: Renderer2D,
+    format: TextureFormat,
+    textures: TextureCache,
+}
+
+async fn build_resources(
+    canvas: HtmlCanvasElement,
+    width: u32,
+    height: u32,
+    app: &GameApp,
+    backend: WebBackend,
+) -> Result<Resources, WebError> {
+    let mut manager = RenderManager::new_browser(backend.into()).await;
+    manager
+        .init_canvas(canvas, width, height)
+        .await
+        .map_err(|error| {
+            WebError::new(format!(
+                "webgpu canvas initialization failed for backend {}: {error}",
+                backend.as_str()
+            ))
+        })?;
+    let format = manager
+        .surface_format()
+        .ok_or_else(|| WebError::new("webgpu surface has no configured format"))?;
+    let gpu = manager
+        .gpu()
+        .ok_or_else(|| WebError::new("webgpu device unavailable after canvas initialization"))?;
+    let mut renderer = Renderer2D::new_async(&gpu.device, &gpu.queue, format)
+        .await
+        .map_err(|error| WebError::new(format!("2D renderer initialization failed: {error}")))?;
+    let textures = load_uploads(app, gpu, &mut renderer, None).await?;
+    Ok(Resources {
+        manager,
+        renderer,
+        format,
+        textures,
+    })
+}
+
+impl RenderHost {
+    /// Create a host, initialize its WebGPU canvas, and load all current uploads.
+    pub(crate) async fn new(
+        canvas: HtmlCanvasElement,
+        width: u32,
+        height: u32,
+        app: &GameApp,
+        backend: WebBackend,
+    ) -> Result<Self, WebError> {
+        let resources = build_resources(canvas, width, height, app, backend).await?;
+        Ok(Self {
+            manager: resources.manager,
+            renderer: resources.renderer,
+            format: resources.format,
+            backend,
+            textures: resources.textures,
+            ui: None,
+            batch: QuadBatch::with_capacity(SCENE_CAPACITY),
+            quads: Vec::with_capacity(SCENE_CAPACITY),
+            ui_base: QuadBatch::with_capacity(UI_CAPACITY),
+            ui_scroll: QuadBatch::with_capacity(UI_CAPACITY),
+            ui_overlay: QuadBatch::with_capacity(UI_CAPACITY),
+        })
+    }
+
+    /// Resize the swapchain; zero inputs clamp to one pixel inside `RenderManager`.
+    pub(crate) fn resize(&mut self, width: u32, height: u32) {
+        self.manager.resize(width, height);
+    }
+
+    /// Sync assets, draw the 2D scene and HUD, and handle presentation failures.
+    pub(crate) async fn render_frame(
+        &mut self,
+        canvas: &HtmlCanvasElement,
+        physical: [u32; 2],
+        app: &mut GameApp,
+    ) -> Result<(), WebError> {
+        self.reconcile_format().await?;
+        self.sync_assets(app).await?;
+        let status = self.present(app);
+        match status {
+            FrameStatus::Presented | FrameStatus::Skipped | FrameStatus::Reconfigured => Ok(()),
+            FrameStatus::FormatChanged(format) => self.rebuild_format(format).await,
+            FrameStatus::Lost | FrameStatus::DeviceLost | FrameStatus::NoDevice => {
+                self.rebuild(canvas, physical, app).await
+            }
+            FrameStatus::NoSurface => {
+                let zero = physical[0] == 0 || physical[1] == 0;
+                if self.manager.gpu().is_none() || !zero {
+                    self.rebuild(canvas, physical, app).await?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    async fn reconcile_format(&mut self) -> Result<(), WebError> {
+        if let Some(format) = self.manager.surface_format()
+            && format != self.format
+        {
+            self.rebuild_format(format).await?;
+        }
+        if self.renderer.format() != self.format {
+            self.rebuild_format(self.format).await?;
+        }
+        Ok(())
+    }
+
+    async fn rebuild_format(&mut self, format: TextureFormat) -> Result<(), WebError> {
+        let device = self
+            .manager
+            .gpu()
+            .ok_or_else(|| WebError::new("webgpu device unavailable for format rebuild"))?
+            .device
+            .clone();
+        self.renderer
+            .rebuild_for_format_async(&device, format)
+            .await
+            .map_err(|error| WebError::new(format!("2D format rebuild failed: {error}")))?;
+        self.format = format;
+        Ok(())
+    }
+
+    async fn sync_assets(&mut self, app: &GameApp) -> Result<(), WebError> {
+        let gpu = self
+            .manager
+            .gpu()
+            .ok_or_else(|| WebError::new("webgpu device unavailable for texture upload"))?;
+        let textures = load_uploads(app, gpu, &mut self.renderer, Some(&self.textures)).await?;
+        self.textures = textures;
+        Ok(())
+    }
+
+    async fn rebuild(
+        &mut self,
+        canvas: &HtmlCanvasElement,
+        physical: [u32; 2],
+        app: &GameApp,
+    ) -> Result<(), WebError> {
+        let resources =
+            build_resources(canvas.clone(), physical[0], physical[1], app, self.backend).await?;
+        self.manager = resources.manager;
+        self.renderer = resources.renderer;
+        self.format = resources.format;
+        self.textures = resources.textures;
+        Ok(())
+    }
+
+    fn present(&mut self, app: &mut GameApp) -> FrameStatus {
+        let target = self.manager.size();
+        app.set_surface_size(target.map(|(width, height)| [width, height]));
+        let canvas = app.canvas_size();
+        let canvas_f = [canvas.0 as f32, canvas.1 as f32];
+        let insets = app.safe_area();
+        app.present_ui(&mut self.ui);
+        if let Some(ui) = &mut self.ui {
+            ui.update(canvas_f, insets);
+            ui.update_world_pins(app);
+        }
+        let camera = app.camera_view();
+        let viewport = target.map(|(width, height)| {
+            fit_viewport(width, height, canvas.0 as f32 / canvas.1.max(1) as f32)
+        });
+        self.manager.set_clear_color(app.clear_color());
+        app.quads_into(&mut self.quads);
+        self.batch.clear();
+        self.batch.extend(self.quads.iter().copied());
+
+        let RenderHost {
+            manager,
+            renderer,
+            ui,
+            batch,
+            ui_base,
+            ui_scroll,
+            ui_overlay,
+            ..
+        } = self;
+        let app_view: &GameApp = app;
+        manager.render_frame_with_clear(true, |ctx| {
+            renderer.begin_frame();
+            renderer.render(
+                ctx.device,
+                ctx.queue,
+                ctx.encoder,
+                ctx.view,
+                canvas,
+                camera,
+                viewport,
+                batch,
+            );
+            let first_instance = batch.len() as u32;
+            draw_ui_passes(
+                app_view,
+                ui.as_ref(),
+                canvas,
+                (ctx.width, ctx.height),
+                camera,
+                viewport,
+                insets,
+                ctx.device,
+                ctx.queue,
+                ctx.encoder,
+                ctx.view,
+                renderer,
+                first_instance,
+                ui_base,
+                ui_scroll,
+                ui_overlay,
+            );
+        })
+    }
+}

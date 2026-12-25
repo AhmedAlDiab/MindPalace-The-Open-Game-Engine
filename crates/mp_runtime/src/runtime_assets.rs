@@ -61,11 +61,9 @@ pub struct TextureUpload<'a> {
 
 impl TextureUpload<'_> {
     /// Read only the resolved RGBA image, never newer metadata than the UVs.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn load(&self, gpu: &mp_render::GpuContext) -> Result<mp_render_2d::Texture2D, String> {
-        let bytes = self
-            .source
-            .read_bytes(self.image)
-            .map_err(|error| format!("could not read {}: {error}", self.image.display()))?;
+        let bytes = self.read_image()?;
         mp_render_2d::Texture2D::from_rgba8(
             &gpu.device,
             &gpu.queue,
@@ -73,13 +71,42 @@ impl TextureUpload<'_> {
             self.height,
             &bytes,
             self.srgb,
-            if self.srgb {
-                "mp-atlas"
-            } else {
-                "mp-msdf-font"
-            },
+            self.label(),
         )
         .map_err(|error| format!("{}: {error}", self.image.display()))
+    }
+
+    /// Read and validate an upload using the committed image and color space.
+    pub async fn load_async(
+        &self,
+        gpu: &mp_render::GpuContext,
+    ) -> Result<mp_render_2d::Texture2D, String> {
+        let bytes = self.read_image()?;
+        mp_render_2d::Texture2D::from_rgba8_async(
+            &gpu.device,
+            &gpu.queue,
+            self.width,
+            self.height,
+            &bytes,
+            self.srgb,
+            self.label(),
+        )
+        .await
+        .map_err(|error| format!("{}: {error}", self.image.display()))
+    }
+
+    fn read_image(&self) -> Result<Vec<u8>, String> {
+        self.source
+            .read_bytes(self.image)
+            .map_err(|error| format!("could not read {}: {error}", self.image.display()))
+    }
+
+    fn label(&self) -> &'static str {
+        if self.srgb {
+            "mp-atlas"
+        } else {
+            "mp-msdf-font"
+        }
     }
 }
 

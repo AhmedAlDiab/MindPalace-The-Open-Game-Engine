@@ -94,6 +94,14 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
         ],
     },
     CommandMeta {
+        name: "build web",
+        args: "[PATH] [--out DIR] [--release] [--json] [--verbose]",
+        purpose: "Build a scriptless offline WebAssembly bundle with JSON report and atomic publish.",
+        exit_codes: &[0, 1, 2, 4],
+        reference: REF_RUST,
+        keywords: &["browser", "build", "bundle", "wasm", "web", "webassembly"],
+    },
+    CommandMeta {
         name: "capabilities",
         args: "[--json] [--verbose]",
         purpose: "Emit the KV-cache-stable CLI manifest, limits, digests, and error codes.",
@@ -126,14 +134,16 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     },
     CommandMeta {
         name: "doctor",
-        args: "[PATH] [--record-engine-path DIR] [--api-diff] [--repair-shell] [--dry-run] [--force] [--json] [--verbose]",
-        purpose: "Check toolchain/GPU, record engine root, diff skill pack, or repair android/.",
+        args: "[PATH] [--web] [--record-engine-path DIR] [--api-diff] [--repair-shell] [--dry-run] [--force] [--json] [--verbose]",
+        purpose: "Check toolchain/GPU or web WebAssembly prerequisites, record engine root, diff skill pack, or repair android/.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_ANDROID,
         keywords: &[
             "doctor",
             "toolchain",
             "gpu",
+            "web",
+            "wasm",
             "api-diff",
             "repair",
             "shell",

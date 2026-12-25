@@ -49,7 +49,17 @@ pub struct QuadPipeline {
 }
 
 impl QuadPipeline {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        shader_source: &str,
+    ) -> Result<Self, String> {
+        pollster::block_on(Self::new_async(device, format, shader_source))
+    }
+
+    /// Compile the shader and validate the format-specific pipelines.
+    pub async fn new_async(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         shader_source: &str,
@@ -61,18 +71,36 @@ impl QuadPipeline {
             source: wgpu::ShaderSource::Wgsl(shader_source.into()),
         });
 
-        let compilation = pollster::block_on(module.get_compilation_info());
+        let pending = scope.pop();
+        let compilation = module.get_compilation_info().await;
         let errors: Vec<String> = compilation
             .messages
             .iter()
             .filter(|message| message.message_type == wgpu::CompilationMessageType::Error)
             .map(|message| message.message.clone())
             .collect();
+        let shader_error = pending.await;
         if !errors.is_empty() {
-            let _ = pollster::block_on(scope.pop());
             return Err(errors.join("\n"));
         }
+        if let Some(error) = shader_error {
+            return Err(format!("{error:?}"));
+        }
 
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let candidate = Self::create(device, format, &module);
+        let pending = scope.pop();
+        if let Some(error) = pending.await {
+            return Err(format!("{error:?}"));
+        }
+        Ok(candidate)
+    }
+
+    fn create(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        module: &wgpu::ShaderModule,
+    ) -> Self {
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mp-quad-bind-group-layout"),
             entries: &[
@@ -124,7 +152,7 @@ impl QuadPipeline {
                 label: Some("mp-quad-pipeline"),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
-                    module: &module,
+                    module,
                     entry_point: Some("vs_main"),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     buffers: &buffers,
@@ -141,7 +169,7 @@ impl QuadPipeline {
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
-                    module: &module,
+                    module,
                     entry_point: Some("fs_main"),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     targets: &targets,
@@ -156,10 +184,6 @@ impl QuadPipeline {
             make_pipeline(BlendMode2D::Multiply),
         ];
 
-        if let Some(error) = pollster::block_on(scope.pop()) {
-            return Err(format!("{error:?}"));
-        }
-
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("mp-quad-sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -171,11 +195,11 @@ impl QuadPipeline {
             ..Default::default()
         });
 
-        Ok(Self {
+        Self {
             pipelines,
             bind_group_layout,
             sampler,
-        })
+        }
     }
 
     pub fn create_bind_group(

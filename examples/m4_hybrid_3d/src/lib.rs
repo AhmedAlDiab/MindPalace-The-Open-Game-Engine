@@ -9,8 +9,14 @@ pub mod scene;
 #[cfg(target_os = "android")]
 mod android_host;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(
+    target_os = "android",
+    all(target_arch = "wasm32", target_os = "unknown")
+)))]
 pub mod snapshot;
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod web;
 
 #[cfg(target_os = "android")]
 // SAFETY: `android-activity`'s GameActivity native glue looks up the unmangled

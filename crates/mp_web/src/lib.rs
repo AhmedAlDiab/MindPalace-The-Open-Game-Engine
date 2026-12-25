@@ -1,0 +1,93 @@
+//! Browser host foundation for MindPalace web builds.
+//!
+//! Bundle parsing/validation is portable and testable natively. Fetching and
+//! platform services are compiled only for `wasm32-unknown-unknown`.
+
+mod backend;
+mod bundle;
+mod error;
+
+pub use backend::WebBackend;
+pub use bundle::{
+    BundleManifest, DEFAULT_CANVAS_ID, DEFAULT_MANIFEST_PATH, MANIFEST_FORMAT, WebOptions,
+    validate_bundle_path,
+};
+pub use error::WebError;
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[allow(dead_code)]
+mod audio;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[allow(dead_code)]
+mod dom;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod fetch;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod host;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod hybrid;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod hybrid_render;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[allow(dead_code)]
+mod input;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub mod platform;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod platform_storage;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[allow(dead_code)]
+mod render;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[allow(dead_code)]
+mod render_texture;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[allow(dead_code)]
+mod ui_draw;
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub use hybrid::{Hybrid3DFrame, Hybrid3DView, start_hybrid_3d, start_hybrid_3d_with_options};
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use mp_runtime::GamePlugin;
+
+/// Start the default declarative scene with the default host options.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub fn start_scene() -> Result<(), wasm_bindgen::JsValue> {
+    start_scene_with_options(WebOptions::default())
+}
+
+/// Start the default declarative scene with explicit host options.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub fn start_scene_with_options(options: WebOptions) -> Result<(), wasm_bindgen::JsValue> {
+    spawn_host(None, options)
+}
+
+/// Start a 2D game plugin with the default host options.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub fn start_2d<P: GamePlugin + 'static>(plugin: P) -> Result<(), wasm_bindgen::JsValue> {
+    start_2d_with_options(plugin, WebOptions::default())
+}
+
+/// Start a 2D game plugin with explicit host options.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub fn start_2d_with_options<P: GamePlugin + 'static>(
+    plugin: P,
+    options: WebOptions,
+) -> Result<(), wasm_bindgen::JsValue> {
+    spawn_host(Some(Box::new(plugin)), options)
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn spawn_host(
+    plugin: Option<Box<dyn GamePlugin>>,
+    options: WebOptions,
+) -> Result<(), wasm_bindgen::JsValue> {
+    let window = dom::window().map_err(|error| wasm_bindgen::JsValue::from_str(error.message()))?;
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(error) = host::run(window, plugin, options).await {
+            dom::show_error(&error.to_string());
+        }
+    });
+    Ok(())
+}

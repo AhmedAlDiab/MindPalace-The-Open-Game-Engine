@@ -1,0 +1,18 @@
+//! Integration tests for `mp build web` and `mp doctor --web`.
+
+#[path = "web_build/doctor.rs"]
+mod doctor;
+#[path = "web_build/helpers.rs"]
+mod helpers;
+#[path = "web_build/preflight.rs"]
+mod preflight;
+
+#[cfg(unix)]
+#[path = "web_build/failures.rs"]
+mod failures;
+#[cfg(unix)]
+#[path = "web_build/fake_tools.rs"]
+mod fake_tools;
+#[cfg(unix)]
+#[path = "web_build/toolchain.rs"]
+mod toolchain;

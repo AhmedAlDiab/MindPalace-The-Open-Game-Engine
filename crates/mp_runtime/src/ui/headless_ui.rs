@@ -4,11 +4,15 @@
 //! Base / scissored-Scroll / Overlay passes into a `HeadlessRenderer` after
 //! the entity pass.
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use mp_platform::SafeAreaInsets;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use mp_render_2d::{CameraView, HeadlessRenderer, QuadBatch, ScissorRect, ViewportRect};
 
 use super::diagnostics::UiDiagnostics;
-use super::render::{FontRef, UiPass, emit_middle, emit_top, emit_ui_pass, middle_passes};
+use super::render::FontRef;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use super::render::{UiPass, emit_middle, emit_top, emit_ui_pass, middle_passes};
 use super::theme::UiTheme;
 use super::tree::UiTree;
 
@@ -69,6 +73,7 @@ pub fn prepare_ui(tree: &mut UiTree, app: &GameApp, canvas: (u32, u32)) {
 }
 
 /// Record Base, per-scroll scissored, and Overlay passes (no clear).
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[allow(clippy::too_many_arguments)]
 pub fn render_headless_ui(
     renderer: &mut HeadlessRenderer,

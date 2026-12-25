@@ -1,14 +1,23 @@
 //! Host snapshot binary: renders the hybrid 3D scene offscreen to a PNG.
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(
+    target_os = "android",
+    all(target_arch = "wasm32", target_os = "unknown")
+)))]
 #[allow(dead_code)] // the Android host uses items the snapshot does not
 #[path = "scene.rs"]
 mod scene;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(
+    target_os = "android",
+    all(target_arch = "wasm32", target_os = "unknown")
+)))]
 #[path = "snapshot.rs"]
 mod snapshot;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(
+    target_os = "android",
+    all(target_arch = "wasm32", target_os = "unknown")
+)))]
 fn main() -> std::process::ExitCode {
     use std::path::PathBuf;
     use std::process::ExitCode;
@@ -44,11 +53,17 @@ fn main() -> std::process::ExitCode {
     snapshot::run(&path, width, height)
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(
+    target_os = "android",
+    all(target_arch = "wasm32", target_os = "unknown")
+)))]
 fn usage_error(message: &str) -> std::process::ExitCode {
     eprintln!("error: {message}");
     std::process::ExitCode::from(1)
 }
 
 #[cfg(target_os = "android")]
+fn main() {}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 fn main() {}

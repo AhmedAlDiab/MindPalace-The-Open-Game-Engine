@@ -13,5 +13,5 @@ lewton = "0.10"
 log.workspace = true
 rtrb = "0.4.1"
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(not(any(target_os = "android", all(target_arch = "wasm32", target_os = "unknown"))))'.dependencies]
 cpal = { version = "0.18.2", default-features = false }

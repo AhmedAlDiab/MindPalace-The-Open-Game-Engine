@@ -63,21 +63,47 @@ impl Renderer3D {
     pub fn depth_failed(&self) -> bool {
         self.failed_depth.is_some()
     }
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Result<Self, String> {
-        Self::create(device, None, format, Pipeline3DConfig::default())
+
+    /// The last target format whose rebuild failed, if any.
+    pub fn failed_format(&self) -> Option<wgpu::TextureFormat> {
+        self.failed_format
     }
 
-    /// Create a renderer with optional texturing, alpha blending, or MSAA.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Result<Self, String> {
+        pollster::block_on(Self::new_async(device, format))
+    }
+
+    /// Create a renderer asynchronously for the given target format.
+    pub async fn new_async(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, String> {
+        Self::create_async(device, None, format, Pipeline3DConfig::default()).await
+    }
+
+    /// Create a renderer with optional texturing or alpha blending.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn with_config(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         config: Pipeline3DConfig,
     ) -> Result<Self, String> {
-        Self::create(device, Some(queue), format, config)
+        pollster::block_on(Self::with_config_async(device, queue, format, config))
     }
 
-    fn create(
+    /// Create a configured renderer asynchronously.
+    pub async fn with_config_async(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        config: Pipeline3DConfig,
+    ) -> Result<Self, String> {
+        Self::create_async(device, Some(queue), format, config).await
+    }
+
+    async fn create_async(
         device: &wgpu::Device,
         queue: Option<&wgpu::Queue>,
         format: wgpu::TextureFormat,
@@ -88,7 +114,7 @@ impl Renderer3D {
         } else {
             DEFAULT_3D_SHADER
         };
-        let pipeline = Pipeline3D::new_with_config(device, format, shader, config)?;
+        let pipeline = Pipeline3D::new_with_config_async(device, format, shader, config).await?;
         let scene_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mp-3d-scene"),
             size: core::mem::size_of::<SceneUniform>() as u64,
@@ -214,42 +240,69 @@ impl Renderer3D {
         (scene_bind_group, object_bind_group)
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn rebuild_for_format(
         &mut self,
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
     ) -> Result<(), String> {
-        if self.format != format {
-            let shader = if self.config.textured {
-                DEFAULT_3D_TEXTURED_SHADER
-            } else {
-                DEFAULT_3D_SHADER
-            };
-            let pipeline = Pipeline3D::new_with_config(device, format, shader, self.config)
-                .inspect_err(|_| {
-                    self.failed_format = Some(format);
-                })?;
-            (self.scene_bind_group, self.object_bind_group) =
-                Self::bind_groups(device, &pipeline, &self.scene_buffer, &self.object_buffer);
-            self.texture_bind_group = match pipeline.texture_layout.as_ref() {
-                Some(layout) => {
-                    if let Some((view, sampler)) = self.custom_texture.as_ref() {
-                        Some(Self::texture_bind_group(device, layout, view, sampler))
-                    } else {
-                        self.default_texture.as_ref().map(|tex| {
-                            Self::texture_bind_group(device, layout, &tex.view, &tex.sampler)
-                        })
-                    }
-                }
-                None => {
-                    self.custom_texture = None;
-                    None
-                }
-            };
-            self.pipeline = pipeline;
-            self.format = format;
-            self.failed_format = None;
+        if self.format == format {
+            return Ok(());
         }
+        pollster::block_on(self.rebuild_for_format_async(device, format))
+    }
+
+    /// Build and validate a candidate pipeline and bindings before replacing
+    /// live state. A rejected format keeps the previous pipeline, uniforms,
+    /// depth buffer, and texture bindings intact.
+    pub async fn rebuild_for_format_async(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> Result<(), String> {
+        if self.format == format {
+            return Ok(());
+        }
+        let shader = if self.config.textured {
+            DEFAULT_3D_TEXTURED_SHADER
+        } else {
+            DEFAULT_3D_SHADER
+        };
+        let pipeline =
+            match Pipeline3D::new_with_config_async(device, format, shader, self.config).await {
+                Ok(pipeline) => pipeline,
+                Err(error) => {
+                    self.failed_format = Some(format);
+                    return Err(error);
+                }
+            };
+        let (scene_bind_group, object_bind_group) =
+            Self::bind_groups(device, &pipeline, &self.scene_buffer, &self.object_buffer);
+        let mut clear_custom_texture = false;
+        let texture_bind_group = match pipeline.texture_layout.as_ref() {
+            Some(layout) => {
+                if let Some((view, sampler)) = self.custom_texture.as_ref() {
+                    Some(Self::texture_bind_group(device, layout, view, sampler))
+                } else {
+                    self.default_texture.as_ref().map(|tex| {
+                        Self::texture_bind_group(device, layout, &tex.view, &tex.sampler)
+                    })
+                }
+            }
+            None => {
+                clear_custom_texture = true;
+                None
+            }
+        };
+        self.scene_bind_group = scene_bind_group;
+        self.object_bind_group = object_bind_group;
+        self.texture_bind_group = texture_bind_group;
+        if clear_custom_texture {
+            self.custom_texture = None;
+        }
+        self.pipeline = pipeline;
+        self.format = format;
+        self.failed_format = None;
         Ok(())
     }
 
@@ -396,50 +449,64 @@ impl RenderPipeline for Renderer3D {
 
     fn draw(&mut self, frame: &mut FrameContext<'_>) {
         if self.format() != frame.format {
-            if self.failed_format == Some(frame.format) {
-                if frame.clear_this_pass {
-                    let _clear = frame
-                        .encoder
-                        .begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label: Some("mp-3d-format-fallback-clear"),
-                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                view: frame.view,
-                                depth_slice: None,
-                                resolve_target: None,
-                                ops: wgpu::Operations {
-                                    load: wgpu::LoadOp::Clear(mp_render::to_wgpu_color(
-                                        frame.clear_color,
-                                    )),
-                                    store: wgpu::StoreOp::Store,
-                                },
-                            })],
-                            ..Default::default()
-                        });
-                }
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            {
+                self.failed_format = Some(frame.format);
+                log::error!(
+                    "Synchronous 3D format rebuild is unsupported in browsers; \
+                     browser hosts must await Renderer3D::rebuild_for_format_async \
+                     before drawing to {:?}",
+                    frame.format
+                );
                 return;
             }
-            if let Err(error) = self.rebuild_for_format(frame.device, frame.format) {
-                log::error!("3D format rebuild: {error}");
-                if frame.clear_this_pass {
-                    let _clear = frame
-                        .encoder
-                        .begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label: Some("mp-3d-format-fallback-clear"),
-                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                view: frame.view,
-                                depth_slice: None,
-                                resolve_target: None,
-                                ops: wgpu::Operations {
-                                    load: wgpu::LoadOp::Clear(mp_render::to_wgpu_color(
-                                        frame.clear_color,
-                                    )),
-                                    store: wgpu::StoreOp::Store,
-                                },
-                            })],
-                            ..Default::default()
-                        });
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            {
+                if self.failed_format == Some(frame.format) {
+                    if frame.clear_this_pass {
+                        let _clear = frame
+                            .encoder
+                            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                                label: Some("mp-3d-format-fallback-clear"),
+                                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                    view: frame.view,
+                                    depth_slice: None,
+                                    resolve_target: None,
+                                    ops: wgpu::Operations {
+                                        load: wgpu::LoadOp::Clear(mp_render::to_wgpu_color(
+                                            frame.clear_color,
+                                        )),
+                                        store: wgpu::StoreOp::Store,
+                                    },
+                                })],
+                                ..Default::default()
+                            });
+                    }
+                    return;
                 }
-                return;
+                if let Err(error) = self.rebuild_for_format(frame.device, frame.format) {
+                    log::error!("3D format rebuild: {error}");
+                    if frame.clear_this_pass {
+                        let _clear = frame
+                            .encoder
+                            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                                label: Some("mp-3d-format-fallback-clear"),
+                                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                    view: frame.view,
+                                    depth_slice: None,
+                                    resolve_target: None,
+                                    ops: wgpu::Operations {
+                                        load: wgpu::LoadOp::Clear(mp_render::to_wgpu_color(
+                                            frame.clear_color,
+                                        )),
+                                        store: wgpu::StoreOp::Store,
+                                    },
+                                })],
+                                ..Default::default()
+                            });
+                    }
+                    return;
+                }
             }
         }
         let load = if frame.clear_this_pass {

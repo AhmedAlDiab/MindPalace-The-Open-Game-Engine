@@ -1,0 +1,214 @@
+//! Wasm32 Cargo compilation and compiler-artifact selection for web builds.
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+
+use super::error::{ErrorClass, Failure, excerpt_from};
+use super::project::ProjectPlan;
+
+pub(crate) struct CargoArtifact {
+    pub(crate) path: PathBuf,
+    pub(crate) cargo_wasm_bytes: u64,
+}
+
+pub(crate) fn build_wasm(plan: &ProjectPlan, release: bool) -> Result<CargoArtifact, Failure> {
+    let mut command = Command::new("cargo");
+    command
+        .current_dir(&plan.root)
+        .arg("build")
+        .arg("--locked")
+        .arg("--target")
+        .arg("wasm32-unknown-unknown")
+        .arg("--lib")
+        .arg("--message-format=json-render-diagnostics")
+        .arg("--package")
+        .arg(&plan.package);
+    if release {
+        command.arg("--release");
+    }
+    let output = command.output().map_err(|error| {
+        Failure::new(
+            ErrorClass::Toolchain,
+            format!("could not launch cargo for wasm32-unknown-unknown: {error}"),
+        )
+    })?;
+    if !output.status.success() {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let log = cargo_failure_log(&stdout, &stderr);
+        return Err(Failure::new(
+            ErrorClass::Cargo,
+            format!("cargo build failed for package `{}`", plan.package),
+        )
+        .with_excerpt(excerpt_from(&log)));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    select_artifact(plan, &stdout)
+}
+
+fn cargo_failure_log(stdout: &str, stderr: &str) -> String {
+    let mut log = String::new();
+    for line in stdout.lines() {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if value.get("reason").and_then(Value::as_str) != Some("compiler-message") {
+            continue;
+        }
+        let message = &value["message"];
+        if let Some(rendered) = message.get("rendered").and_then(Value::as_str)
+            && !rendered.trim().is_empty()
+        {
+            log.push_str(rendered);
+            if !rendered.ends_with('\n') {
+                log.push('\n');
+            }
+        } else if let Some(text) = message.get("message").and_then(Value::as_str)
+            && !text.trim().is_empty()
+        {
+            log.push_str(text);
+            log.push('\n');
+        }
+    }
+    log.push_str(stderr);
+    log
+}
+
+fn select_artifact(plan: &ProjectPlan, stdout: &str) -> Result<CargoArtifact, Failure> {
+    let manifest = plan.root.join("Cargo.toml");
+    let expected_manifest = fs::canonicalize(&manifest).map_err(|error| {
+        Failure::new(
+            ErrorClass::Artifact,
+            format!("could not resolve {}: {error}", manifest.display()),
+        )
+    })?;
+    let mut matches = Vec::new();
+    for line in stdout.lines() {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if value.get("reason").and_then(Value::as_str) != Some("compiler-artifact") {
+            continue;
+        }
+        let Some(manifest_path) = value.get("manifest_path").and_then(Value::as_str) else {
+            continue;
+        };
+        let raw_manifest = Path::new(manifest_path);
+        let resolved_manifest = if raw_manifest.is_absolute() {
+            raw_manifest.to_path_buf()
+        } else {
+            plan.root.join(raw_manifest)
+        };
+        if fs::canonicalize(&resolved_manifest).ok().as_deref() != Some(expected_manifest.as_path())
+        {
+            continue;
+        }
+        let target = &value["target"];
+        let has_cdylib = |key: &str| {
+            target
+                .get(key)
+                .and_then(Value::as_array)
+                .is_some_and(|items| items.iter().any(|item| item.as_str() == Some("cdylib")))
+        };
+        if has_cdylib("crate_types") || has_cdylib("kind") {
+            matches.push(value);
+        }
+    }
+    if matches.len() != 1 {
+        return Err(Failure::new(
+            ErrorClass::Artifact,
+            format!(
+                "expected exactly one cdylib wasm artifact for {}, found {}",
+                manifest.display(),
+                matches.len()
+            ),
+        ));
+    }
+    let artifact = &matches[0];
+    let filenames = artifact.get("filenames").and_then(Value::as_array);
+    let filename = match filenames {
+        Some(files) if files.len() == 1 => files[0].as_str(),
+        _ => None,
+    };
+    let Some(filename) = filename else {
+        return Err(Failure::new(
+            ErrorClass::Artifact,
+            "cargo artifact must list exactly one wasm filename",
+        ));
+    };
+    let raw_path = Path::new(filename);
+    let path = if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else {
+        plan.root.join(raw_path)
+    };
+    let meta = fs::symlink_metadata(&path).map_err(|error| {
+        Failure::new(
+            ErrorClass::Artifact,
+            format!("cargo wasm artifact {} is missing: {error}", path.display()),
+        )
+    })?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(Failure::new(
+            ErrorClass::Artifact,
+            format!(
+                "cargo wasm artifact {} is not a regular file",
+                path.display()
+            ),
+        ));
+    }
+    if meta.len() < 4 {
+        return Err(Failure::new(
+            ErrorClass::Artifact,
+            format!(
+                "cargo wasm artifact {} is too small to be WebAssembly",
+                path.display()
+            ),
+        ));
+    }
+    let mut file = fs::File::open(&path).map_err(|error| {
+        Failure::new(
+            ErrorClass::Artifact,
+            format!(
+                "could not open cargo wasm artifact {}: {error}",
+                path.display()
+            ),
+        )
+    })?;
+    let mut magic = [0u8; 4];
+    file.read_exact(&mut magic).map_err(|error| {
+        Failure::new(
+            ErrorClass::Artifact,
+            format!(
+                "could not read cargo wasm artifact {}: {error}",
+                path.display()
+            ),
+        )
+    })?;
+    if &magic != b"\0asm" {
+        return Err(Failure::new(
+            ErrorClass::Artifact,
+            format!(
+                "cargo wasm artifact {} does not start with the WebAssembly magic header",
+                path.display()
+            ),
+        ));
+    }
+    let canonical = fs::canonicalize(&path).map_err(|error| {
+        Failure::new(
+            ErrorClass::Artifact,
+            format!(
+                "could not canonicalize cargo wasm artifact {}: {error}",
+                path.display()
+            ),
+        )
+    })?;
+    Ok(CargoArtifact {
+        path: canonical,
+        cargo_wasm_bytes: meta.len(),
+    })
+}

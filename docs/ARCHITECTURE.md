@@ -119,6 +119,41 @@ target a single-ABI selection (`--abi arm64-v8a|x86_64`); `--aab` still
 requires `--abi all`, and the base `arm64-v8a` APK ceiling remains
 `< 5,000,000 B (~4.77 MiB)`.
 
+## Browser / Wasm host
+
+- **Backend selection**: The browser render manager creates its `wgpu` instance
+  asynchronously. `auto` uses WebGPU detection with a WebGL2 fallback; forced
+  `webgpu` or `webgl2` requests reject a mismatched adapter with a visible error
+  instead of silently rendering on the other backend. Browser host options and
+  the `mp_web.json` manifest both accept a `backend` field with values `"auto"`,
+  `"webgpu"`, or `"webgl2"`. Unknown values are rejected, and a conflicting
+  explicit option/manifest pair fails validation.
+- **Baseline 3D capabilities**: Before creating the hybrid 3D pipeline or
+  rebuilding it for a new surface format, the host validates that the chosen
+  colour format supports render attachment and sample count `1`, that alpha
+  blending is supported when enabled, and that `Depth24Plus` supports render
+  attachment and sample count `1`. A textured pipeline additionally requires
+  `TEXTURE_BINDING` and `FILTERABLE` on `Rgba8UnormSrgb`. Non-1/MSAA sample
+  count requests (including `4x`) are rejected visibly because a multisampled
+  colour resolve path is not implemented. Unsupported combinations fail visibly
+  instead of leaving a blank canvas.
+- **Async construction and format rebuilds**: 3D pipeline creation awaits shader
+  diagnostics. Format rebuilds are transactional: a candidate pipeline and its
+  bind groups are built before live state is replaced, so a rejected format
+  keeps the previous pipeline, uniforms, depth target, and texture bindings and
+  reports the failed format. Browser hosts await the async rebuild before
+  drawing; the WASM build performs no blocking format rebuild.
+- **Hybrid 3D draw order**: The 3D stage owns the colour clear for each frame
+  and draws its depth-tested mesh first. The 2D HUD then records with
+  `LoadOp::Load`, compositing over the 3D image without touching depth.
+- **Device recovery**: On surface loss, device loss, or a missing device, the
+  browser hybrid host rebuilds every device-owned resource asynchronously — the
+  render manager, both renderers, and the font texture and slot — while
+  application callback state survives replacement.
+- **Qualification**: Native and WASM compile checks do not claim browser pixel
+  correctness. Real Chromium WebGPU/WebGL2 pixel qualification is a separate CI
+  gate.
+
 ## Visual polish, styled UI and audio ergonomics (M7)
 
 - **SDF extensions** (`mp_render_2d`): the 160-byte `QuadInstance` gained

@@ -67,6 +67,7 @@ mod test_command;
 mod trace_command;
 mod validate_hints;
 mod verify_levels_command;
+mod web_build;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -520,22 +521,25 @@ enum Command {
         /// Bypass the 32 KB `--json` stdout cap.
         #[arg(long)]
         verbose: bool,
+        /// Build/doctor WebAssembly prerequisites.
+        #[arg(long)]
+        web: bool,
         /// Validate and record an engine checkout as the fallback root
         /// (%LOCALAPPDATA%\MindPalace\engine-root.txt).
         #[arg(long = "record-engine-path")]
         record_engine_path: Option<PathBuf>,
         /// Read-only skill-pack drift report: compare the project-local pack
         /// and the engine checkout templates against this binary's pack.
-        #[arg(long = "api-diff", conflicts_with = "record_engine_path")]
+        #[arg(long = "api-diff")]
         api_diff: bool,
         /// Repair the generated Android shell without replacing keystore or launcher icons.
-        #[arg(long = "repair-shell", conflicts_with_all = ["record_engine_path", "api_diff"])]
+        #[arg(long = "repair-shell")]
         repair_shell: bool,
         /// Report the shell changes without writing them.
-        #[arg(long, requires = "repair_shell")]
+        #[arg(long)]
         dry_run: bool,
         /// Allow replacing modified engine-managed files.
-        #[arg(long, requires = "repair_shell")]
+        #[arg(long)]
         force: bool,
     },
     /// Bake host assets into raw formats the Android runtime can load.
@@ -717,6 +721,21 @@ enum BuildCommand {
         /// Project directory containing mindpalace.toml and android/.
         #[arg(default_value = ".")]
         path: PathBuf,
+    },
+    /// Build an offline WebAssembly web bundle.
+    Web {
+        /// Project directory.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Output directory (defaults to <project>/dist/web; relative explicit paths resolve against cwd).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        release: bool,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        verbose: bool,
     },
 }
 
@@ -1358,6 +1377,7 @@ fn main() -> ExitCode {
             path,
             json,
             verbose,
+            web,
             record_engine_path,
             api_diff,
             repair_shell,
@@ -1367,6 +1387,7 @@ fn main() -> ExitCode {
             path: path.as_deref(),
             json_output: json,
             verbose,
+            web,
             record_engine_path: record_engine_path.as_deref(),
             api_diff,
             repair_shell,
@@ -1412,6 +1433,13 @@ fn main() -> ExitCode {
                 features.as_deref(),
                 cli.engine_path.as_deref(),
             ),
+            BuildCommand::Web {
+                path,
+                out,
+                release,
+                json,
+                verbose,
+            } => web_build::cmd_build_web(&path, out.as_deref(), release, json, verbose),
         },
     };
 
@@ -2595,6 +2623,7 @@ struct DoctorOptions<'a> {
     path: Option<&'a Path>,
     json_output: bool,
     verbose: bool,
+    web: bool,
     record_engine_path: Option<&'a Path>,
     api_diff: bool,
     repair_shell: bool,
@@ -2608,6 +2637,7 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         path,
         json_output,
         verbose,
+        web,
         record_engine_path,
         api_diff,
         repair_shell,
@@ -2615,6 +2645,26 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         force,
         engine_flag,
     } = options;
+    if web {
+        if record_engine_path.is_some() || api_diff || repair_shell || dry_run || force {
+            return web_build::doctor_usage(
+                "--web cannot be combined with --record-engine-path, --api-diff, --repair-shell, --dry-run, or --force",
+                json_output,
+                verbose,
+            );
+        }
+        return web_build::cmd_doctor_web(path, json_output, verbose);
+    }
+    if api_diff && repair_shell {
+        return Err(CliError::validation(
+            "--api-diff cannot be combined with --repair-shell",
+        ));
+    }
+    if (dry_run || force) && !repair_shell {
+        return Err(CliError::validation(
+            "--dry-run and --force require --repair-shell",
+        ));
+    }
     if (api_diff || repair_shell) && record_engine_path.is_some() {
         return Err(CliError::validation(
             "--record-engine-path cannot be combined with --api-diff or --repair-shell",

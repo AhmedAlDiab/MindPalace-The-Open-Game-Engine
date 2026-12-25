@@ -1,11 +1,12 @@
-//! Textured, alpha-blended, and MSAA configuration for [`crate::Pipeline3D`].
+//! Textured and alpha-blended configuration for [`crate::Pipeline3D`].
 
 /// Configuration knobs for creating a [`crate::Pipeline3D`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pipeline3DConfig {
     /// Enable standard source-alpha blending for translucent meshes.
     pub alpha_blend: bool,
-    /// Multisample count (`1` or `4`).
+    /// Sample count. Only `1` is currently supported; non-1/MSAA requests
+    /// are rejected because a multisampled color resolve path is not implemented.
     pub sample_count: u32,
     /// Bind a base-color texture + sampler at `@group(2)`.
     pub textured: bool,

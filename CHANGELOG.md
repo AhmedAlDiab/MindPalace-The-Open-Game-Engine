@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Track 2 M1 — `mp build web` Phase A, target `v0.16.0`)
+
+- **Browser host and renderer (`mp_web`, `mp_render`, `mp_render_2d`, `mp_render_3d`):** Added the `mp_web` browser host crate with strict `mp_web.json` manifest validation, bounded same-origin streaming fetches, async WebGPU initialization with explicit WebGL2 fallback and backend selection (`auto`/`webgpu`/`webgl2`), DPR-clamped canvas sizing, pointer input mapping, gesture-unlocked Web Audio PCM pumping, namespaced `localStorage`, and hybrid 3D + 2D HUD composition (`57b5e58`, `7149fee`, `48fd135`).
+- **Web CLI (`mp build web`, `mp doctor --web`):** Added `mp build web [PATH] [--out DIR] [--release] [--json] [--verbose]` and `mp doctor --web [PATH] [--json] [--verbose]` with locked `wasm32-unknown-unknown` builds, exact `Cargo.lock`-pinned `wasm-bindgen-cli` checks, sorted contained asset inventories, atomic `dist/web` publishing, bounded JSON failure excerpts, exits `0`/`1`/`2`/`4`, and fail-closed rejection of scripting, `.lua`/`.luau` trees, and Play SDK features (`df625bd`).
+- **CI and docs:** Added the `web-wasm` job to `.github/workflows/ci.yml` across Rust `1.96.0` and `1.100.1` (`wasm32` Clippy `-D warnings`, release `m2_arcade` and `m4_hybrid_3d` bundles, `<= 8 MiB` raw / `<= 3 MiB` gzip `.wasm` ceilings, loopback MIME checks, and pinned `playwright-core@1.52.0` headless Chromium smoke for WebGPU and forced-WebGL2 with isolated network and non-blank frame decoding). Documented the workflow in `docs/CLI_REFERENCE.md`, `docs/GETTING_STARTED.md`, and `docs/README.public.md` without altering `llms.txt` or embedded Skill Pack v32.
+
+### Verification (Track 2 M1 — `mp build web` Phase A)
+
+- **Release web bundles (locked, `wasm-bindgen 0.2.130`, container Rust `1.100.1`):**
+  - `examples/m2_arcade`: raw `.wasm` **2,933,744 B**, gzip `-9` `.wasm` **1,101,245 B**, total bundle **4,318,501 B** (`15` files, `10` assets).
+  - `examples/m4_hybrid_3d`: raw `.wasm` **2,435,844 B**, gzip `-9` `.wasm` **903,316 B**, total bundle **3,349,700 B** (`9` files, `4` assets).
+  - Both passed manifest, `\0asm` magic, zero external HTML URLs, and 4/4 loopback HTTP MIME checks (`text/html`, `application/json`, `javascript`, `application/wasm`). Fail-closed rejection verified for `scripting`, `ads`, `billing`, `play_games`, and `.luau` files (exit `1`, `error_class: "project"`).
+- **Wasm & CLI gates:** `wasm32-unknown-unknown` Clippy (`-D warnings`) and builds passed on Rust `1.96.0` and `1.100.1` (fixed `arc_with_non_send_sync` in `mp_web/src/render_texture.rs` by switching `Arc` to `Rc`). Contract suites passed: `web_build` **14/14**, `capabilities_and_help` **2/2**, `docs_contract` **15/15**, `m115_pack_contract` **2/2**, `context_budget` **8/8**.
+- **CI-only browser pixel smoke:** Live Chromium WebGPU and forced-WebGL2 pixel qualification executes in `stage` CI (no browser installed locally).
+
 ### Changed (Track 1 Closeout Run 3)
 
 - **User-facing contract and docs:** Aligned the public README, getting-started guide, `llms.txt`, and public agent bootstrap with current behavior: structured exits `0`–`5`, the 32,768 B default JSON payload limit, the offline core workflow, fail-closed SDK and consent requirements, current engine limits, unpublished `v0.15.0` status, and base APK `< 5,000,000 B` / 16 KB alignment gates.

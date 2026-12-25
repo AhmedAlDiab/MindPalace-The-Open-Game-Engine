@@ -68,6 +68,7 @@ mp preview ../my-game --phone-frame
 - **2D:** Build an arcade shooter, tile puzzle, or card game with sprites, touch controls, UI widgets, and procedural sound. Use `--template rust` for custom systems or `--template luau` for sandboxed scripts.
 - **Hybrid 3D:** Bake meshes with `mp bake mesh` and overlay a 2D HUD. Render the cube example with `cargo run --locked -p m4_hybrid_3d --release -- --snapshot hybrid-3d.png`. Snapshots need a graphics adapter or software renderer.
 - **Android:** After [Android setup](docs/ANDROID_AND_MONETIZATION.md), run `mp build android --release --apk --abi arm64-v8a ../my-game` with a release key; build a Play bundle with `mp build android --release --aab --abi all ../my-game`. Ads, billing, and Play Games are fail-closed opt-in features: all SDK code is compiled out of the base APK, each enabled SDK requires its manifest IDs, and AdMob and LevelPlay are mutually exclusive. Play SDK opt-ins require network access and do not gate consent automatically; request consent and wait for `can_request_ads: true` before loading ads.
+- **Web (Phase A):** With `wasm32-unknown-unknown` and exact `wasm-bindgen-cli 0.2.130` installed, run `mp doctor --web examples/m2_arcade --json` and `mp build web --release examples/m2_arcade` (or `examples/m4_hybrid_3d`). Output lands in `dist/web/` as a scriptless offline bundle (WebGPU with WebGL2 fallback, no Play SDKs). Preview locally over loopback HTTP (never `file://`): `python3 -m http.server 8080 --bind 127.0.0.1 --directory examples/m2_arcade/dist/web`.
 
 ## Verify a change
 
@@ -91,7 +92,7 @@ Other commands can have different limits. Branch on exit codes **0–5**:
 
 ## What MindPalace does not do yet
 
-- **Shipping:** Android only. Web is next but has not shipped. The desktop preview is for development only.
+- **Shipping:** Android ships APK/AAB builds. Web (Phase A) builds scriptless 2D and hybrid 3D bundles for HTTP(S) hosting without Luau scripting, Play SDKs, or `file://` launch; live Chromium WebGPU and forced-WebGL2 pixel smoke runs in CI. The desktop preview is for development only.
 - **3D:** Basic hybrid rendering, without shadows or rigged characters.
 - **2D physics:** Up to 256 rigid bodies, without continuous collision detection (CCD) or sensors in the rigid-body solver.
 - **Networking:** No built-in online play or multiplayer.
