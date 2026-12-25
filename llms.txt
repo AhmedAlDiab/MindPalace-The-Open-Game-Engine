@@ -1,36 +1,36 @@
 # MindPalace
 
-MindPalace is a deterministic 60 Hz 2D/hybrid-3D Rust game engine with strict JSON scenes, zero-alloc hot loops, and a single-CLI Android release pipeline (`mp`).
+MindPalace: deterministic 60 Hz 2D/hybrid-3D Rust game engine with strict JSON scenes, zero-alloc loops, and single-CLI Android releases (`mp`).
 
 ## Install
 
-Building `mp_cli` requires a C++17 host compiler (`g++`, `clang++` or MSVC); on Debian/Ubuntu install `libasound2-dev` and `pkg-config` for Linux `cpal`/`alsa-sys`.
+Build `mp_cli` with a C++17 host (`g++`, `clang++` or MSVC); Debian/Ubuntu needs `libasound2-dev` and `pkg-config` for Linux `cpal`/`alsa-sys`.
 
 ```bash
 cargo install --path crates/mp_cli --locked --force
 mp doctor --record-engine-path . --json
 ```
 
-Optional faster first CLI build: `cargo build --profile fast -p mp_cli --bin mp --locked` writes `target/fast/mp` (not auto-installed). Shipping Android releases keep the unchanged `release` profile.
+Optional: `cargo build --profile fast -p mp_cli --bin mp --locked` writes `target/fast/mp` (not auto-installed). Android releases retain unchanged `release` profile.
 
 ## First Commands
 
-Call `mp capabilities --json` first; use nothing not listed.
+Use `mp capabilities --json`; use only listed commands.
 
-- `mp capabilities --json` — stable manifest of commands, exit codes, limits, and schema digests
-- `mp help search "<phrase>" --json` — ranked command discovery with skill-pack paths
-- `mp validate [PATH] --json` — strict `.scene.json`/`.scene3d.json` and asset/WGSL validation (returns `rev`)
-- `mp snap --scene scenes/main.scene.json --matrix --json` — CPU/GPU zero-vision UI audit across phone ratios
-- `mp schema digest [--3d]` — compact digests (`2,025 B` 2D / `281 B` 3D)
-- `mp scene set|patch <PATH> ... --expect-rev <REV> --dry-run --json` — atomic edits (`exit 5` on conflict)
-- `mp scene undo [PATH] --json` — single-step restore from `.mindpalace/undo/`
+- `mp capabilities --json` - manifest: commands, exit codes, limits, schema digests
+- `mp help search "<phrase>" --json` - ranked discovery with skill-pack paths
+- `mp validate [PATH] --json` - strict `.scene.json`/`.scene3d.json` and asset/WGSL validation (returns `rev`)
+- `mp snap --scene scenes/main.scene.json --matrix --json` - CPU/GPU zero-vision UI audit over phone ratios
+- `mp schema digest [--3d]` - digests (`2,025 B` 2D, `281 B` 3D)
+- `mp scene set|patch <PATH> ... --expect-rev <REV> --dry-run --json` - atomic edits (`exit 5` on conflict)
+- `mp scene undo [PATH] --json` - one-step restore from `.mindpalace/undo/`
 
 ## Hard Gates
 
 - Base `arm64-v8a` APK `< 5,000,000 B` (~4.77 MiB)
-- 16 KB ELF alignment (`4/4 LOAD` at `0x4000`, `zipalign -c -P 16 4`)
+- 16 KB ELF alignment (`4/4 LOAD` at `0x4000`; `zipalign -c -P 16 4`)
 - 0 Rust heap allocations in 13/13 `--release --locked` zero-allocation suites (20/20 tests)
-- 60 Hz fixed-timestep simulation (`MAX_SIM_TICKS = 1_000_000`)
+- 60 Hz fixed-timestep simulation (`MAX_SIM_TICKS=1_000_000`)
 
 ## Rule
 
