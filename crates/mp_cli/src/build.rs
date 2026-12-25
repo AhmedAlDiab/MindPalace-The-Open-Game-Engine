@@ -689,15 +689,12 @@ fn run_gradle(
     // from the preceding invocation.
     let _ = crate::build_log::take();
     let mut command = ProcessCommand::new(gradle);
+    command.arg("--no-daemon").args(args);
     // `--no-daemon` is required: on Windows the Gradle daemon inherits the
     // client's stdout/stderr handles, so redirection pipes stay open after the
     // build completes and the caller (and any capturing shell) hangs forever
     // even though Gradle already printed BUILD SUCCESSFUL.
-    command
-        .arg("--no-daemon")
-        .args(args)
-        .current_dir(android_dir)
-        .stderr(Stdio::inherit());
+    command.current_dir(android_dir).stderr(Stdio::inherit());
     // Gradle needs the SDK location; derive the conventional per-user path when
     // ANDROID_HOME is not already exported (same fallback as scripts/*.ps1).
     if std::env::var_os("ANDROID_HOME").is_none()
@@ -1212,7 +1209,10 @@ fn verify_16kb(
             "abi": abi,
             "so": label,
             "load_segments": alignments.len(),
-            "load_aligns": alignments.iter().map(|align| align.map(|v| format!("0x{v:x}"))).collect::<Vec<_>>(),
+            "load_aligns": alignments
+                .iter()
+                .map(|align| align.map(|v| format!("0x{v:x}")))
+                .collect::<Vec<_>>(),
             "aligned_0x4000": abi_ok,
         }));
         Ok(())
