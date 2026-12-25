@@ -481,6 +481,11 @@ fn llms_txt_and_public_agents_bootstrap_are_valid_and_leak_free() {
     let llms_path = root.join("llms.txt");
     let llms = read(&llms_path);
     assert!(llms.len() < 2_048, "llms.txt is {} B >= 2048 B", llms.len());
+    let crlf_len = llms.replace("\r\n", "\n").replace('\n', "\r\n").len();
+    assert!(
+        crlf_len < 2_048,
+        "llms.txt CRLF-normalized size is {crlf_len} B >= 2048 B"
+    );
     for needle in [
         "cargo install --path crates/mp_cli --locked --force",
         "mp doctor --record-engine-path",
