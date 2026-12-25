@@ -117,7 +117,6 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
             ),
         ));
     }
-    let required_bindgen = super::bindgen_resolve::resolve_required_version(&root)?;
 
     let project_id = manifest.game.id.clone().ok_or_else(|| {
         Failure::new(
@@ -229,6 +228,7 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
             format!("generated web manifest is invalid: {error}"),
         ));
     }
+    let required_bindgen = super::bindgen_resolve::resolve_required_version(&root)?;
     Ok(ProjectPlan {
         root,
         package,

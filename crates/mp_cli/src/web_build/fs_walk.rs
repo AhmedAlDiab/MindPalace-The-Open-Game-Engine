@@ -139,3 +139,27 @@ pub(crate) fn join_segments(base: &Path, relative: &str) -> PathBuf {
     }
     path
 }
+
+/// Canonicalize the longest existing prefix of `path` and re-append any missing tail.
+/// Ensures verbatim/8.3 differences on Windows do not bypass root/ancestor checks.
+pub(crate) fn canonicalize_existing_prefix(path: &Path) -> PathBuf {
+    let mut tail = Vec::new();
+    let mut cursor = path;
+    loop {
+        if let Ok(canonical) = fs::canonicalize(cursor) {
+            let mut result = canonical;
+            for part in tail.into_iter().rev() {
+                result.push(part);
+            }
+            return result;
+        }
+        let Some(name) = cursor.file_name() else {
+            return path.to_path_buf();
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = cursor.parent() else {
+            return path.to_path_buf();
+        };
+        cursor = parent;
+    }
+}

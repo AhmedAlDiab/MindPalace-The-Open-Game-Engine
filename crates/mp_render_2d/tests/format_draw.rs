@@ -23,9 +23,10 @@ fn mismatched_draw_retains_shader_and_texture() {
     .unwrap();
     let slot = r.register_texture(&h.gpu().device, &texture.view);
     let source = r.shader_source().replace(
-        "return sample_atlas(uv) * input.color_rgba;",
-        "return sample_atlas(uv).bgra * input.color_rgba;",
+        "return sampled * input.color_rgba;",
+        "return sampled.bgra * input.color_rgba;",
     );
+    assert_ne!(source, r.shader_source(), "shader replacement must apply");
     assert!(r.set_shader(&h.gpu().device, &source));
     h.render_with(Color::BLACK, |gpu, encoder, view, _, batch| {
         batch.clear();

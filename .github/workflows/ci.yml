@@ -488,6 +488,12 @@ jobs:
 
               await page.goto(`${origin}/`, { waitUntil: "domcontentloaded", timeout: 30000 });
               await page.waitForSelector("#mindpalace-canvas", { timeout: 15000 });
+              await page.waitForFunction(() => {
+                const canvas = document.querySelector("#mindpalace-canvas");
+                const ready = canvas && canvas.width > 0 && canvas.height > 0;
+                const errored = document.body.innerText.trim().length > 0;
+                return ready || errored;
+              }, { timeout: 15000 });
               await page.evaluate(() => new Promise((resolve) => {
                 let count = 0;
                 const tick = () => {
@@ -525,6 +531,7 @@ jobs:
           fs.writeFileSync(path.join(tmpRoot, "shots.json"), JSON.stringify(shots));
           console.log(`SHOTS_JSON=${path.join(tmpRoot, "shots.json")}`);
           JS
+          set -euo pipefail
           NODE_PATH="$RUNNER_TEMP/web-smoke/node_modules" node "$RUNNER_TEMP/web-smoke/smoke.mjs" | tee "$RUNNER_TEMP/web-smoke/run.log"
           python3 - <<'PY'
           import json, pathlib, struct, zlib

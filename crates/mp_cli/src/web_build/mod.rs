@@ -64,7 +64,14 @@ fn resolve_out(root: &Path, out: Option<&Path>) -> Result<OutTarget, Failure> {
             format!("output directory {} is not absolute", target.display()),
         ));
     }
-    if target == root || root.starts_with(&target) {
+    check_output_path(&target)?;
+    let canonical_root = fs_walk::canonicalize_existing_prefix(&root);
+    let canonical_target = fs_walk::canonicalize_existing_prefix(&target);
+    if target == root
+        || root.starts_with(&target)
+        || canonical_target == canonical_root
+        || canonical_root.starts_with(&canonical_target)
+    {
         return Err(Failure::new(
             ErrorClass::Paths,
             format!(
@@ -73,7 +80,6 @@ fn resolve_out(root: &Path, out: Option<&Path>) -> Result<OutTarget, Failure> {
             ),
         ));
     }
-    check_output_path(&target)?;
     let parent = target
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
