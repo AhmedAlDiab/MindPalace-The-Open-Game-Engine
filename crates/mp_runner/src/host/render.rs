@@ -1,19 +1,19 @@
 //! Shared offscreen path for compiled snapshots, crops and shot batches.
 
 use mp_render_2d::{HeadlessRenderer, fit_viewport};
-use mp_runtime::render::{FrameContext, wgpu};
+use mp_runtime::render::{FrameContext, TextureFormat};
 use mp_runtime::ui::{UiDiagnostics, UiTree, render_headless_ui, ui_diagnostics_for, ui_style_for};
 use mp_runtime::{GameApp, GamePlugin, RenderStage};
 
 use super::{Args, RunnerError, check_frame_depth, upload_assets};
 
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
 pub(crate) fn new_stage<G: GamePlugin>(
     plugin: &G,
-    renderer: &HeadlessRenderer,
+    renderer: &mut HeadlessRenderer,
 ) -> Option<Box<dyn RenderStage>> {
-    plugin.render_stage(renderer.gpu(), FORMAT)
+    plugin.render_stage(renderer.backend_mut(), FORMAT)
 }
 
 pub(crate) fn render_snapshot<G: GamePlugin>(
@@ -57,31 +57,20 @@ pub(crate) fn render_frame(
         let clear = app.clear_color();
         renderer.render_with_clear(
             (!stage_clears).then_some(clear),
-            |gpu, enc, view, r2d, batch| {
+            |backend, cmd, target_ref, r2d, batch| {
                 stage.draw(&mut FrameContext {
-                    gpu,
-                    clear_this_pass: stage_clears,
-                    clear_color: clear,
-                    device: &gpu.device,
-                    queue: &gpu.queue,
-                    encoder: enc,
-                    view,
+                    backend,
+                    cmd,
+                    target: target_ref,
                     format: FORMAT,
                     width,
                     height,
+                    clear_this_pass: stage_clears,
+                    clear_color: clear,
                 });
                 batch.clear();
                 batch.extend(quads.iter().copied());
-                r2d.render(
-                    &gpu.device,
-                    &gpu.queue,
-                    enc,
-                    view,
-                    canvas,
-                    camera,
-                    viewport,
-                    batch,
-                );
+                r2d.record(backend, cmd, target_ref, canvas, camera, viewport, batch);
             },
         );
         check_frame_depth(renderer, args)?;

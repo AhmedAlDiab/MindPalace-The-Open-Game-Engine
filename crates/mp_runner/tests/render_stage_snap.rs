@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use mp_core::Color;
 use mp_runner::host::run_with_args;
-use mp_runtime::render::{FrameContext, GpuContext, to_wgpu_color, wgpu};
+use mp_runtime::render::{FrameContext, GpuBackend, TextureFormat};
 use mp_runtime::{GameApp, GamePlugin, RenderStage};
 
 static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
@@ -55,24 +55,9 @@ impl RenderStage for ClearTealStage {
     fn prepare(&mut self, _app: &GameApp, _width: u32, _height: u32) {}
 
     fn draw(&mut self, frame: &mut FrameContext<'_>) {
-        let _pass = frame
-            .encoder
-            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("test-teal-stage"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: frame.view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(to_wgpu_color(Color::rgb(0.0, 0.5, 0.5))),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+        frame
+            .cmd
+            .clear_color(frame.target, Color::rgb(0.0, 0.5, 0.5));
     }
 }
 
@@ -91,11 +76,11 @@ impl GamePlugin for ClearingStagePlugin {
 
     fn render_stage(
         &self,
-        _gpu: &GpuContext,
-        format: wgpu::TextureFormat,
+        _backend: &mut dyn GpuBackend,
+        format: TextureFormat,
     ) -> Option<Box<dyn RenderStage>> {
         assert!(self.0.swap(false, Ordering::Relaxed), "unregistered plugin");
-        assert_eq!(format, wgpu::TextureFormat::Rgba8UnormSrgb);
+        assert_eq!(format, TextureFormat::Rgba8UnormSrgb);
         STAGES.set(STAGES.get() + 1);
         Some(Box::new(ClearTealStage))
     }
@@ -120,7 +105,7 @@ impl RenderStage for NonClearingStage {
     fn draw(&mut self, frame: &mut FrameContext<'_>) {
         self.saw_clear_flag = frame.clear_this_pass;
         if self.fail_depth {
-            frame.gpu.mark_depth_failed();
+            frame.backend.mark_depth_failed();
         }
     }
 }
@@ -135,11 +120,11 @@ impl<const FAIL_DEPTH: bool> GamePlugin for NonClearingStagePlugin<FAIL_DEPTH> {
 
     fn render_stage(
         &self,
-        gpu: &GpuContext,
-        _format: wgpu::TextureFormat,
+        backend: &mut dyn GpuBackend,
+        _format: TextureFormat,
     ) -> Option<Box<dyn RenderStage>> {
         // A diagnostic from setup must not taint the recorded frame.
-        gpu.mark_depth_failed();
+        backend.mark_depth_failed();
         Some(Box::new(NonClearingStage {
             saw_clear_flag: true,
             fail_depth: FAIL_DEPTH,

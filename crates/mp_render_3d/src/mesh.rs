@@ -1,5 +1,8 @@
 use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt;
+use mp_render::{
+    BufferDesc, BufferId, BufferUsage, GpuBackend, VertexAttributeDesc, VertexBufferLayoutDesc,
+    VertexFormat, VertexStepMode,
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -40,40 +43,40 @@ impl Vertex3D {
         }
     }
 
-    const ATTRIBUTES: [wgpu::VertexAttribute; 4] = [
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x3,
+    const ATTRIBUTES: [VertexAttributeDesc; 4] = [
+        VertexAttributeDesc {
+            format: VertexFormat::Float32x3,
             offset: 0,
             shader_location: 0,
         },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x3,
+        VertexAttributeDesc {
+            format: VertexFormat::Float32x3,
             offset: 12,
             shader_location: 1,
         },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x2,
+        VertexAttributeDesc {
+            format: VertexFormat::Float32x2,
             offset: 24,
             shader_location: 2,
         },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Unorm8x4,
+        VertexAttributeDesc {
+            format: VertexFormat::Unorm8x4,
             offset: 32,
             shader_location: 3,
         },
     ];
 
-    pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    pub const VERTEX_LAYOUT: VertexBufferLayoutDesc<'static> = VertexBufferLayoutDesc {
         array_stride: 36,
-        step_mode: wgpu::VertexStepMode::Vertex,
+        step_mode: VertexStepMode::Vertex,
         attributes: &Self::ATTRIBUTES,
     };
 }
 
 /// GPU vertex + index buffers for an indexed triangle list.
 pub struct Mesh3D {
-    pub vertex_buffer: wgpu::Buffer,
-    pub index_buffer: wgpu::Buffer,
+    pub vertex_buffer: BufferId,
+    pub index_buffer: BufferId,
     pub vertex_count: u32,
     pub index_count: u32,
     vertex_cap: usize,
@@ -81,17 +84,33 @@ pub struct Mesh3D {
 }
 
 impl Mesh3D {
-    pub fn from_raw(device: &wgpu::Device, vertices: &[Vertex3D], indices: &[u32]) -> Self {
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("mp-3d-vertices"),
-            contents: bytemuck::cast_slice(vertices),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        });
-        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("mp-3d-indices"),
-            contents: bytemuck::cast_slice(indices),
-            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-        });
+    pub fn from_raw(backend: &mut dyn GpuBackend, vertices: &[Vertex3D], indices: &[u32]) -> Self {
+        let vbytes = bytemuck::cast_slice(vertices);
+        let ibytes = bytemuck::cast_slice(indices);
+        let vertex_buffer = backend
+            .create_buffer(&BufferDesc {
+                label: "mp-3d-vertices",
+                size: (vbytes.len() as u64).max(4),
+                usage: BufferUsage::VERTEX | BufferUsage::COPY_DST,
+            })
+            .expect("3D vertex buffer creation");
+        if !vbytes.is_empty() {
+            backend
+                .write_buffer_immediate(vertex_buffer, 0, vbytes)
+                .expect("3D vertex upload");
+        }
+        let index_buffer = backend
+            .create_buffer(&BufferDesc {
+                label: "mp-3d-indices",
+                size: (ibytes.len() as u64).max(4),
+                usage: BufferUsage::INDEX | BufferUsage::COPY_DST,
+            })
+            .expect("3D index buffer creation");
+        if !ibytes.is_empty() {
+            backend
+                .write_buffer_immediate(index_buffer, 0, ibytes)
+                .expect("3D index upload");
+        }
         Self {
             vertex_buffer,
             index_buffer,
@@ -106,8 +125,7 @@ impl Mesh3D {
     /// only when the incoming slice exceeds current capacity.
     pub fn upload(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        backend: &mut dyn GpuBackend,
         vertices: &[Vertex3D],
         indices: &[u32],
     ) -> Result<(), String> {
@@ -120,26 +138,36 @@ impl Mesh3D {
         }
         if vlen > self.vertex_cap {
             let next_cap = vlen.next_power_of_two();
-            self.vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("mp-3d-vertices"),
-                size: (next_cap * core::mem::size_of::<Vertex3D>()) as u64,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
+            let buf = backend
+                .create_buffer(&BufferDesc {
+                    label: "mp-3d-vertices",
+                    size: (next_cap * core::mem::size_of::<Vertex3D>()) as u64,
+                    usage: BufferUsage::VERTEX | BufferUsage::COPY_DST,
+                })
+                .map_err(|e| e.to_string())?;
+            let old = core::mem::replace(&mut self.vertex_buffer, buf);
+            backend.destroy_buffer(old);
             self.vertex_cap = next_cap;
         }
         if indices.len() > self.index_cap {
             let next_cap = indices.len().next_power_of_two();
-            self.index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("mp-3d-indices"),
-                size: (next_cap * core::mem::size_of::<u32>()) as u64,
-                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
+            let buf = backend
+                .create_buffer(&BufferDesc {
+                    label: "mp-3d-indices",
+                    size: (next_cap * core::mem::size_of::<u32>()) as u64,
+                    usage: BufferUsage::INDEX | BufferUsage::COPY_DST,
+                })
+                .map_err(|e| e.to_string())?;
+            let old = core::mem::replace(&mut self.index_buffer, buf);
+            backend.destroy_buffer(old);
             self.index_cap = next_cap;
         }
-        queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(vertices));
-        queue.write_buffer(&self.index_buffer, 0, bytemuck::cast_slice(indices));
+        backend
+            .write_buffer_immediate(self.vertex_buffer, 0, bytemuck::cast_slice(vertices))
+            .map_err(|e| e.to_string())?;
+        backend
+            .write_buffer_immediate(self.index_buffer, 0, bytemuck::cast_slice(indices))
+            .map_err(|e| e.to_string())?;
         self.vertex_count = vlen as u32;
         self.index_count = indices.len() as u32;
         Ok(())
@@ -152,6 +180,32 @@ impl Mesh3D {
     pub fn index_capacity(&self) -> usize {
         self.index_cap
     }
+
+    /// Borrow a lightweight `Copy` draw handle for [`crate::DrawList3D`].
+    pub const fn slice(&self) -> MeshSlice3D {
+        MeshSlice3D {
+            vertex_buffer: self.vertex_buffer,
+            index_buffer: self.index_buffer,
+            vertex_count: self.vertex_count,
+            index_count: self.index_count,
+            mesh_id: self.vertex_buffer.index() as u16,
+        }
+    }
+
+    pub fn destroy(self, backend: &mut dyn GpuBackend) {
+        backend.destroy_buffer(self.vertex_buffer);
+        backend.destroy_buffer(self.index_buffer);
+    }
+}
+
+/// Lightweight zero-allocation draw handle extracted from [`Mesh3D::slice`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshSlice3D {
+    pub vertex_buffer: BufferId,
+    pub index_buffer: BufferId,
+    pub vertex_count: u32,
+    pub index_count: u32,
+    pub mesh_id: u16,
 }
 
 /// Procedural cube: 24 vertices (per-face normals), 36 indices, CCW outward.

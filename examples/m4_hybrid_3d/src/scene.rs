@@ -12,9 +12,9 @@ pub const FONT_PATH: &str = "assets/fonts/silkscreen.msdf.json";
 pub const CLEAR: mp_core::Color = mp_render_3d::Renderer3D::DEFAULT_CLEAR_COLOR;
 
 /// Procedural unit cube (24 vertices / 36 indices).
-pub fn cube_mesh(device: &wgpu::Device) -> Mesh3D {
+pub fn cube_mesh(backend: &mut dyn mp_render::GpuBackend) -> Mesh3D {
     let (vertices, indices) = cube(1.0);
-    Mesh3D::from_raw(device, &vertices, &indices)
+    Mesh3D::from_raw(backend, &vertices, &indices)
 }
 
 /// Fixed three-quarter view; far enough back that a portrait frustum never

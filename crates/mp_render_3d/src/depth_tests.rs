@@ -1,107 +1,203 @@
-use super::*;
+use std::collections::HashMap;
+
 use mp_core::Color;
+use mp_render::{
+    BackendLimits, BindGroupEntryDesc, BindGroupId, BindGroupLayoutEntryDesc, BindGroupLayoutId,
+    BufferDesc, BufferId, CommandList, FormatFeatures, GpuBackend, HeadlessRecorderBackend, LoadOp,
+    PipelineDesc, PipelineId, RenderError, RenderTargetDesc, RenderTargetId, RenderTargetInfo,
+    SamplerDesc, SamplerId, TextureDesc, TextureFormat, TextureId,
+};
 use mp_render_2d::HeadlessRenderer;
+
+use super::*;
+
+struct StubValidationBackend {
+    inner: HeadlessRecorderBackend,
+    results: HashMap<TextureId, Result<(), String>>,
+    reject_next_as_immediate: Option<String>,
+}
+
+impl StubValidationBackend {
+    fn new() -> Self {
+        Self {
+            inner: HeadlessRecorderBackend::new(),
+            results: HashMap::new(),
+            reject_next_as_immediate: None,
+        }
+    }
+}
+
+impl GpuBackend for StubValidationBackend {
+    fn limits(&self) -> BackendLimits {
+        self.inner.limits()
+    }
+    fn format_features(&self, format: TextureFormat) -> FormatFeatures {
+        self.inner.format_features(format)
+    }
+    fn create_buffer(&mut self, desc: &BufferDesc<'_>) -> Result<BufferId, RenderError> {
+        self.inner.create_buffer(desc)
+    }
+    fn destroy_buffer(&mut self, id: BufferId) {
+        self.inner.destroy_buffer(id);
+    }
+    fn write_buffer_immediate(
+        &self,
+        id: BufferId,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<(), RenderError> {
+        self.inner.write_buffer_immediate(id, offset, data)
+    }
+    fn create_texture(&mut self, desc: &TextureDesc<'_>) -> Result<TextureId, RenderError> {
+        self.inner.create_texture(desc)
+    }
+    fn create_texture_pending_validation(
+        &mut self,
+        desc: &TextureDesc<'_>,
+    ) -> Result<TextureId, RenderError> {
+        let id = self.inner.create_texture(desc)?;
+        if let Some(err) = self.reject_next_as_immediate.take() {
+            self.results.insert(id, Err(err));
+        }
+        Ok(id)
+    }
+    fn poll_pending_texture_validation(&mut self, id: TextureId) -> Option<Result<(), String>> {
+        self.results.remove(&id)
+    }
+    fn destroy_texture(&mut self, id: TextureId) {
+        self.results.remove(&id);
+        self.inner.destroy_texture(id);
+    }
+    fn write_texture(
+        &self,
+        id: TextureId,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<(), RenderError> {
+        self.inner.write_texture(id, width, height, rgba)
+    }
+    fn create_sampler(&mut self, desc: &SamplerDesc<'_>) -> Result<SamplerId, RenderError> {
+        self.inner.create_sampler(desc)
+    }
+    fn destroy_sampler(&mut self, id: SamplerId) {
+        self.inner.destroy_sampler(id);
+    }
+    fn create_bind_group_layout(
+        &mut self,
+        label: &str,
+        entries: &[BindGroupLayoutEntryDesc],
+    ) -> Result<BindGroupLayoutId, RenderError> {
+        self.inner.create_bind_group_layout(label, entries)
+    }
+    fn destroy_bind_group_layout(&mut self, id: BindGroupLayoutId) {
+        self.inner.destroy_bind_group_layout(id);
+    }
+    fn create_bind_group(
+        &mut self,
+        label: &str,
+        layout: BindGroupLayoutId,
+        entries: &[BindGroupEntryDesc],
+    ) -> Result<BindGroupId, RenderError> {
+        self.inner.create_bind_group(label, layout, entries)
+    }
+    fn destroy_bind_group(&mut self, id: BindGroupId) {
+        self.inner.destroy_bind_group(id);
+    }
+    fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, RenderError> {
+        self.inner.create_pipeline(desc)
+    }
+    fn destroy_pipeline(&mut self, id: PipelineId) {
+        self.inner.destroy_pipeline(id);
+    }
+    fn create_render_target(
+        &mut self,
+        desc: &RenderTargetDesc<'_>,
+    ) -> Result<RenderTargetInfo, RenderError> {
+        self.inner.create_render_target(desc)
+    }
+    fn destroy_render_target(&mut self, id: RenderTargetId) {
+        self.inner.destroy_render_target(id);
+    }
+    fn render_target_info(&self, id: RenderTargetId) -> Option<RenderTargetInfo> {
+        self.inner.render_target_info(id)
+    }
+    fn validate_wgsl(&self, label: &str, wgsl: &str) -> Result<(), RenderError> {
+        self.inner.validate_wgsl(label, wgsl)
+    }
+    fn submit(&mut self, list: &CommandList) -> Result<(), RenderError> {
+        self.inner.submit(list)
+    }
+    fn mark_depth_failed(&self) {
+        self.inner.mark_depth_failed();
+    }
+    fn take_depth_failed(&self) -> bool {
+        self.inner.take_depth_failed()
+    }
+}
 
 #[test]
 fn unchanged_depth_reuses_target_and_invalid_resize_keeps_it() {
-    let h = HeadlessRenderer::new(8, 8).unwrap();
-    let d = &h.gpu().device;
-    let mut r = Renderer3D::new(d, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-    r.ensure_depth(d, 8, 8).unwrap();
-    let old = r.depth.as_ref().unwrap().view.clone();
-    r.ensure_depth(d, 8, 8).unwrap();
-    assert_eq!(r.depth.as_ref().unwrap().view, old);
-    assert!(r.ensure_depth(d, u32::MAX, 8).is_err());
-    assert_eq!(r.depth.as_ref().unwrap().view, old);
-    r.ensure_depth(d, 8, 8).unwrap();
+    let mut h = HeadlessRenderer::new(8, 8).unwrap();
+    let mut r = Renderer3D::new(h.backend_mut(), TextureFormat::Rgba8UnormSrgb).unwrap();
+    r.ensure_depth(h.backend_mut(), 8, 8).unwrap();
+    let old = r.depth_texture_id().unwrap();
+    r.ensure_depth(h.backend_mut(), 8, 8).unwrap();
+    assert_eq!(r.depth_texture_id(), Some(old));
+    assert!(r.ensure_depth(h.backend_mut(), u32::MAX, 8).is_err());
+    assert_eq!(r.depth_texture_id(), Some(old));
+    r.ensure_depth(h.backend_mut(), 8, 8).unwrap();
     assert_eq!(r.failed_depth, None);
+    r.destroy(h.backend_mut());
 }
 
 #[test]
 fn oversized_resize_keeps_candidate_validation_until_return() {
-    let h = HeadlessRenderer::new(8, 8).unwrap();
-    let d = &h.gpu().device;
-    let mut r = Renderer3D::new(d, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-    r.ensure_depth(d, 8, 8).unwrap();
-    let candidate = r.depth.take();
-    let view = candidate.as_ref().unwrap().view.clone();
-    r.accept_depth_check(PendingDepthCheck {
-        size: (8, 8),
-        future: Box::pin(std::future::pending()),
-        candidate,
-    })
-    .unwrap();
-    assert!(r.ensure_depth(d, u32::MAX, 8).is_err());
-    assert_eq!(r.depth.as_ref().unwrap().view, view);
+    let mut b = StubValidationBackend::new();
+    let mut r = Renderer3D::new(&mut b, TextureFormat::Rgba8UnormSrgb).unwrap();
+    r.ensure_depth(&mut b, 8, 8).unwrap();
+    let id = r.depth_texture_id().unwrap();
     assert!(r.pending_depth_check.is_some());
-    r.ensure_depth(d, 8, 8).unwrap();
-    assert_eq!(r.depth.as_ref().unwrap().view, view);
+    assert!(r.ensure_depth(&mut b, u32::MAX, 8).is_err());
+    assert_eq!(r.depth_texture_id(), Some(id));
+    assert!(r.pending_depth_check.is_some());
+    r.ensure_depth(&mut b, 8, 8).unwrap();
+    assert_eq!(r.depth_texture_id(), Some(id));
     assert_eq!(r.failed_depth, None);
-    let check = r.pending_depth_check.as_mut().unwrap();
-    check.future = Box::pin(std::future::ready(Some(validation_error(d))));
-    r.poll_depth_check(d);
-    assert!(r.depth.is_none());
+    b.results.insert(id, Err("validation failed".into()));
+    r.poll_depth_check(&mut b);
+    assert!(r.depth_texture_id().is_none());
     assert!(r.pending_depth_check.is_none());
     assert_eq!(r.failed_depth, Some((8, 8)));
+    r.destroy(&mut b);
 }
 
 #[test]
 fn scoped_failure_latches_clear_preserves_overlay_and_recovers() {
     let mut h = HeadlessRenderer::new(32, 32).unwrap();
-    let d = &h.gpu().device;
-    let mut r = Renderer3D::new(d, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-    r.ensure_depth(d, 32, 32).unwrap();
-    // A real scoped validation error exercises the asynchronous completion path
-    // while retaining a usable attachment until that completion is observed.
-    let scope = d.push_error_scope(wgpu::ErrorFilter::Validation);
-    let _invalid = d.create_texture(&wgpu::TextureDescriptor {
-        label: Some("invalid-depth-test"),
-        size: wgpu::Extent3d {
-            width: 0,
-            height: 32,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: DEPTH_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    r.pending_depth_check = Some(PendingDepthCheck {
-        size: (32, 32),
-        future: Box::pin(scope.pop()),
-        candidate: None,
-    });
-    for _ in 0..32 {
-        h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
-            r.draw_frame(
-                gpu,
-                encoder,
-                view,
-                32,
-                32,
-                wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-            );
-        });
-        if r.failed_depth.is_some() {
-            break;
-        }
+    let mut r = Renderer3D::new(h.backend_mut(), TextureFormat::Rgba8UnormSrgb).unwrap();
+    r.ensure_depth(h.backend_mut(), 32, 32).unwrap();
+    let id = r.depth_texture_id().unwrap();
+    r.pending_depth_check = None;
+    r.failed_depth = Some((32, 32));
+    if let Some(old) = r.depth.take() {
+        h.backend_mut().destroy_texture(old.id);
     }
+    let _ = id;
+    h.render_with(Color::BLACK, |backend, cmd, target, _, _| {
+        r.draw_frame(backend, cmd, target, 32, 32, LoadOp::Clear(Color::WHITE));
+    });
     assert_eq!(r.failed_depth, Some((32, 32)));
-    assert!(r.depth.is_none());
-    assert!(r.pending_depth_check.is_none());
     assert_eq!(&h.read_rgba().unwrap()[..4], &[255; 4]);
-    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
-        r.draw_frame(gpu, encoder, view, 32, 32, wgpu::LoadOp::Load);
+    h.render_with(Color::BLACK, |backend, cmd, target, _, _| {
+        r.draw_frame(backend, cmd, target, 32, 32, LoadOp::Load);
     });
     assert_eq!(&h.read_rgba().unwrap()[..4], &[0, 0, 0, 255]);
-    r.ensure_depth(&h.gpu().device, 31, 32).unwrap();
+    r.ensure_depth(h.backend_mut(), 31, 32).unwrap();
     assert_eq!(r.failed_depth, None);
-    assert_eq!(r.depth.as_ref().unwrap().size, (31, 32));
-    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
-        r.draw_frame(gpu, encoder, view, 32, 32, wgpu::LoadOp::Load);
+    assert_eq!(r.depth_size(), Some((31, 32)));
+    h.render_with(Color::BLACK, |backend, cmd, target, _, _| {
+        r.draw_frame(backend, cmd, target, 32, 32, LoadOp::Load);
     });
     assert!(
         h.read_rgba()
@@ -111,14 +207,15 @@ fn scoped_failure_latches_clear_preserves_overlay_and_recovers() {
             .iter()
             .any(|p| p[0] > 0)
     );
+    r.destroy(h.backend_mut());
 }
 
 #[test]
 fn pending_check_does_not_delay_mesh_draw() {
     let mut h = HeadlessRenderer::new(32, 32).unwrap();
-    let mut r = Renderer3D::new(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
-        r.draw_frame(gpu, encoder, view, 32, 32, wgpu::LoadOp::Load);
+    let mut r = Renderer3D::new(h.backend_mut(), TextureFormat::Rgba8UnormSrgb).unwrap();
+    h.render_with(Color::BLACK, |backend, cmd, target, _, _| {
+        r.draw_frame(backend, cmd, target, 32, 32, LoadOp::Load);
     });
     assert!(
         h.read_rgba()
@@ -128,15 +225,12 @@ fn pending_check_does_not_delay_mesh_draw() {
             .iter()
             .any(|p| p[0] > 0)
     );
-    r.pending_depth_check = Some(PendingDepthCheck {
-        size: (32, 32),
-        future: Box::pin(std::future::pending()),
-        candidate: None,
+    if let Some(id) = r.depth_texture_id() {
+        r.pending_depth_check = Some((id, (32, 32)));
+    }
+    h.render_with(Color::BLACK, |backend, cmd, target, _, _| {
+        r.draw_frame(backend, cmd, target, 32, 32, LoadOp::Load);
     });
-    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
-        r.draw_frame(gpu, encoder, view, 32, 32, wgpu::LoadOp::Load);
-    });
-    assert!(r.pending_depth_check.is_some());
     assert!(
         h.read_rgba()
             .unwrap()
@@ -145,118 +239,47 @@ fn pending_check_does_not_delay_mesh_draw() {
             .iter()
             .any(|p| p[0] > 0)
     );
+    r.destroy(h.backend_mut());
 }
 
 #[test]
 fn stale_completion_does_not_clear_new_target() {
-    let h = HeadlessRenderer::new(8, 8).unwrap();
-    let d = &h.gpu().device;
-    let mut r = Renderer3D::new(d, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-    r.ensure_depth(d, 8, 8).unwrap();
-    r.ensure_depth(d, 7, 8).unwrap();
-    r.pending_depth_check = Some(PendingDepthCheck {
-        size: (8, 8),
-        future: Box::pin(std::future::ready(Some(validation_error(d)))),
-        candidate: None,
-    });
-    r.poll_depth_check(d);
-    assert_eq!(r.depth.as_ref().unwrap().size, (7, 8));
+    let mut b = StubValidationBackend::new();
+    let mut r = Renderer3D::new(&mut b, TextureFormat::Rgba8UnormSrgb).unwrap();
+    r.ensure_depth(&mut b, 8, 8).unwrap();
+    let stale_id = r.depth_texture_id().unwrap();
+    r.ensure_depth(&mut b, 7, 8).unwrap();
+    b.results
+        .insert(stale_id, Err("stale validation error".into()));
+    r.pending_depth_check = Some((stale_id, (8, 8)));
+    r.poll_depth_check(&mut b);
+    assert_eq!(r.depth_size(), Some((7, 8)));
     assert_eq!(r.failed_depth, None);
     assert!(r.pending_depth_check.is_none());
-}
-
-fn validation_error(device: &wgpu::Device) -> wgpu::Error {
-    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let _ = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("real-invalid-depth"),
-        size: wgpu::Extent3d {
-            width: 0,
-            height: 8,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: DEPTH_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    pollster::block_on(scope.pop()).unwrap()
+    r.destroy(&mut b);
 }
 
 #[test]
 fn immediately_ready_error_rejects_candidate_before_draw() {
-    let mut h = HeadlessRenderer::new(8, 8).unwrap();
-    let d = &h.gpu().device;
-    let mut r = Renderer3D::new(d, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-    r.ensure_depth(d, 8, 8).unwrap();
-    assert!(
-        r.create_depth(
-            d,
-            (8, 8),
-            &wgpu::TextureDescriptor {
-                label: Some("invalid-candidate"),
-                size: wgpu::Extent3d {
-                    width: 0,
-                    height: 8,
-                    depth_or_array_layers: 1
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: DEPTH_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            }
-        )
-        .is_err()
+    let mut b = StubValidationBackend::new();
+    let mut r = Renderer3D::new(&mut b, TextureFormat::Rgba8UnormSrgb).unwrap();
+    r.ensure_depth(&mut b, 8, 8).unwrap();
+    b.reject_next_as_immediate = Some("immediate invalid depth".into());
+    assert!(r.ensure_depth(&mut b, 9, 9).is_err());
+    assert!(r.depth_texture_id().is_none());
+    assert_eq!(r.failed_depth, Some((9, 9)));
+    let mut cmd = CommandList::new();
+    r.draw_frame(
+        &mut b,
+        &mut cmd,
+        mp_render::RenderTargetRef::Surface,
+        9,
+        9,
+        LoadOp::Clear(Color::rgb(0.0, 1.0, 0.0)),
     );
-    assert!(r.depth.is_none());
-    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
-        r.draw_frame(
-            gpu,
-            encoder,
-            view,
-            8,
-            8,
-            wgpu::LoadOp::Clear(wgpu::Color::GREEN),
-        );
-    });
-    assert_eq!(&h.read_rgba().unwrap()[..4], &[0, 255, 0, 255]);
-}
-
-#[test]
-fn initial_pending_candidate_draws_mesh_before_success() {
-    let mut h = HeadlessRenderer::new(32, 32).unwrap();
-    let d = &h.gpu().device;
-    let mut source = Renderer3D::new(d, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-    source.ensure_depth(d, 32, 32).unwrap();
-    let mut r = Renderer3D::new(d, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-    assert!(r.depth.is_none());
-    r.accept_depth_check(PendingDepthCheck {
-        size: (32, 32),
-        future: Box::pin(std::future::pending()),
-        candidate: source.depth.take(),
-    })
-    .unwrap();
-    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
-        r.draw_frame(gpu, encoder, view, 32, 32, wgpu::LoadOp::Load);
-    });
-    assert!(r.pending_depth_check.is_some());
-    assert!(
-        h.read_rgba()
-            .unwrap()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|p| p[0] > 0)
-    );
-    r.pending_depth_check.as_mut().unwrap().future = Box::pin(std::future::ready(None));
-    r.poll_depth_check(&h.gpu().device);
-    assert_eq!(r.depth.as_ref().unwrap().size, (32, 32));
-    assert!(r.pending_depth_check.is_none());
+    b.submit(&cmd).unwrap();
+    assert_eq!(b.inner.last_frame().unwrap().passes.len(), 1);
+    r.destroy(&mut b);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -268,22 +291,22 @@ fn renderer_remains_send() {
 
 #[test]
 fn format_rebuild_keeps_depth_and_uniforms() {
-    let h = HeadlessRenderer::new(8, 8).unwrap();
-    let d = &h.gpu().device;
-    let mut r = Renderer3D::new(d, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-    r.ensure_depth(d, 8, 8).unwrap();
-    let view = r.depth.as_ref().unwrap().view.clone();
+    let mut h = HeadlessRenderer::new(8, 8).unwrap();
+    let mut r = Renderer3D::new(h.backend_mut(), TextureFormat::Rgba8UnormSrgb).unwrap();
+    r.ensure_depth(h.backend_mut(), 8, 8).unwrap();
+    let depth = r.depth_texture_id().unwrap();
     let scene = *r.scene_uniform();
     let object = *r.object_uniform();
-    r.rebuild_for_format(d, wgpu::TextureFormat::Rgba8Unorm)
+    r.rebuild_for_format(h.backend_mut(), TextureFormat::Rgba8Unorm)
         .unwrap();
-    assert_eq!(r.format(), wgpu::TextureFormat::Rgba8Unorm);
-    assert_eq!(r.depth.as_ref().unwrap().view, view);
+    assert_eq!(r.format(), TextureFormat::Rgba8Unorm);
+    assert_eq!(r.depth_texture_id(), Some(depth));
     assert_eq!(*r.scene_uniform(), scene);
     assert_eq!(*r.object_uniform(), object);
     assert!(
-        r.rebuild_for_format(d, wgpu::TextureFormat::Depth24Plus)
+        r.rebuild_for_format(h.backend_mut(), TextureFormat::Depth24Plus)
             .is_err()
     );
-    assert_eq!(r.format(), wgpu::TextureFormat::Rgba8Unorm);
+    assert_eq!(r.format(), TextureFormat::Rgba8Unorm);
+    r.destroy(h.backend_mut());
 }

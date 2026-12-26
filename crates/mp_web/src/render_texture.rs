@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use mp_render::GpuContext;
+use mp_render::WgpuBackend;
 use mp_render_2d::{Renderer2D, Texture2D};
 use mp_runtime::GameApp;
 
@@ -24,7 +24,7 @@ pub(crate) type TextureCache = BTreeMap<u32, CachedTexture>;
 /// Load any new or changed uploads and register the complete staged set.
 pub(crate) async fn load_uploads(
     app: &GameApp,
-    gpu: &GpuContext,
+    backend: &mut WgpuBackend,
     renderer: &mut Renderer2D,
     previous: Option<&TextureCache>,
 ) -> Result<TextureCache, WebError> {
@@ -51,7 +51,7 @@ pub(crate) async fn load_uploads(
             .map(|entry| Rc::clone(&entry.texture));
         let texture = match cached {
             Some(texture) => texture,
-            None => Rc::new(upload.load_async(gpu).await.map_err(|error| {
+            None => Rc::new(upload.load_async(backend).await.map_err(|error| {
                 WebError::new(format!(
                     "texture upload failed for slot {} generation {}: {error}",
                     upload.slot, upload.generation
@@ -78,9 +78,9 @@ pub(crate) async fn load_uploads(
     });
     if !unchanged {
         for (&slot, binding) in &staged {
-            renderer.register_texture_at(&gpu.device, slot, &binding.texture.view);
+            renderer.register_texture_at(backend, slot, binding.texture.id);
         }
-        renderer.retain_texture_slots(|slot| staged.contains_key(&slot));
+        renderer.retain_texture_slots(backend, |slot| staged.contains_key(&slot));
     }
     Ok(staged)
 }

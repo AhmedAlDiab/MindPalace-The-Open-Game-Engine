@@ -1,7 +1,12 @@
 //! GLES3-safe `Depth24PlusStencil8` stencil clip masks for 2D rendering.
 
+use mp_render::{
+    CompareFunc, DepthStencilDesc, GpuBackend, StencilFaceDesc, StencilOp, StencilStateDesc,
+    TextureDesc, TextureFormat, TextureId, TextureUsage,
+};
+
 /// Stencil format universally supported on Android GLES3, WebGL2 downlevel, and desktop.
-pub const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
+pub const STENCIL_FORMAT: TextureFormat = TextureFormat::Depth24PlusStencil8;
 
 /// Stencil test/write mode for masked 2D draw passes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -30,30 +35,24 @@ impl MaskMode {
         }
     }
 
-    pub fn depth_stencil_state(self) -> Option<wgpu::DepthStencilState> {
+    pub const fn depth_stencil_desc(self) -> Option<DepthStencilDesc> {
         let (compare, pass_op) = match self {
             Self::None => return None,
-            Self::WriteMask => (
-                wgpu::CompareFunction::Always,
-                wgpu::StencilOperation::Replace,
-            ),
-            Self::DrawInsideMask => (wgpu::CompareFunction::Equal, wgpu::StencilOperation::Keep),
-            Self::DrawOutsideMask => (
-                wgpu::CompareFunction::NotEqual,
-                wgpu::StencilOperation::Keep,
-            ),
+            Self::WriteMask => (CompareFunc::Always, StencilOp::Replace),
+            Self::DrawInsideMask => (CompareFunc::Equal, StencilOp::Keep),
+            Self::DrawOutsideMask => (CompareFunc::NotEqual, StencilOp::Keep),
         };
-        let face = wgpu::StencilFaceState {
+        let face = StencilFaceDesc {
             compare,
-            fail_op: wgpu::StencilOperation::Keep,
-            depth_fail_op: wgpu::StencilOperation::Keep,
+            fail_op: StencilOp::Keep,
+            depth_fail_op: StencilOp::Keep,
             pass_op,
         };
-        Some(wgpu::DepthStencilState {
+        Some(DepthStencilDesc {
             format: STENCIL_FORMAT,
-            depth_write_enabled: Some(false),
-            depth_compare: Some(wgpu::CompareFunction::Always),
-            stencil: wgpu::StencilState {
+            depth_write_enabled: false,
+            depth_compare: CompareFunc::Always,
+            stencil: StencilStateDesc {
                 front: face,
                 back: face,
                 read_mask: 0xFF,
@@ -63,79 +62,66 @@ impl MaskMode {
                     0x00
                 },
             },
-            bias: wgpu::DepthBiasState::default(),
+            bias: mp_render::DepthBiasDesc::NONE,
         })
     }
 }
 
 /// Reusable `Depth24PlusStencil8` attachment resized lazily on target change.
 pub struct StencilMaskTarget {
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
+    texture: TextureId,
     width: u32,
     height: u32,
 }
 
 impl StencilMaskTarget {
-    pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+    pub fn new(backend: &mut impl GpuBackend, width: u32, height: u32) -> Self {
         let width = width.max(1);
         let height = height.max(1);
-        let (texture, view) = create_stencil_tex(device, width, height);
+        let texture = create_stencil_tex(backend, width, height);
         Self {
             texture,
-            view,
             width,
             height,
         }
     }
 
     /// Resize the stencil texture only if dimensions changed.
-    pub fn ensure(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+    pub fn ensure(&mut self, backend: &mut impl GpuBackend, width: u32, height: u32) {
         let width = width.max(1);
         let height = height.max(1);
         if self.width == width && self.height == height {
             return;
         }
-        let (texture, view) = create_stencil_tex(device, width, height);
-        self.texture = texture;
-        self.view = view;
+        let next = create_stencil_tex(backend, width, height);
+        backend.destroy_texture(self.texture);
+        self.texture = next;
         self.width = width;
         self.height = height;
     }
 
-    pub fn view(&self) -> &wgpu::TextureView {
-        &self.view
+    pub fn texture_id(&self) -> TextureId {
+        self.texture
     }
 
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
 
-    pub fn texture(&self) -> &wgpu::Texture {
-        &self.texture
+    pub fn destroy(self, backend: &mut impl GpuBackend) {
+        backend.destroy_texture(self.texture);
     }
 }
 
-fn create_stencil_tex(
-    device: &wgpu::Device,
-    width: u32,
-    height: u32,
-) -> (wgpu::Texture, wgpu::TextureView) {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("mp-stencil-mask"),
-        size: wgpu::Extent3d {
+fn create_stencil_tex(backend: &mut impl GpuBackend, width: u32, height: u32) -> TextureId {
+    backend
+        .create_texture(&TextureDesc {
+            label: "mp-stencil-mask",
             width,
             height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: STENCIL_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    (texture, view)
+            format: STENCIL_FORMAT,
+            usage: TextureUsage::RENDER_ATTACHMENT,
+            sample_count: 1,
+        })
+        .expect("stencil mask texture creation")
 }

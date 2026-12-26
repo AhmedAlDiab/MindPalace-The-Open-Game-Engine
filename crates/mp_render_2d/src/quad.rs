@@ -273,67 +273,68 @@ impl QuadInstance {
         }
     }
 
-    pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-        array_stride: core::mem::size_of::<QuadInstance>() as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &[
-            wgpu::VertexAttribute {
-                offset: 0,
-                shader_location: 0,
-                format: wgpu::VertexFormat::Float32x4,
-            },
-            wgpu::VertexAttribute {
-                offset: 16,
-                shader_location: 1,
-                format: wgpu::VertexFormat::Float32x4,
-            },
-            wgpu::VertexAttribute {
-                offset: 32,
-                shader_location: 2,
-                format: wgpu::VertexFormat::Float32x4,
-            },
-            wgpu::VertexAttribute {
-                offset: 48,
-                shader_location: 3,
-                format: wgpu::VertexFormat::Float32x4,
-            },
-            wgpu::VertexAttribute {
-                offset: 64,
-                shader_location: 4,
-                format: wgpu::VertexFormat::Float32x4,
-            },
-            wgpu::VertexAttribute {
-                offset: 80,
-                shader_location: 5,
-                format: wgpu::VertexFormat::Float32x4,
-            },
-            wgpu::VertexAttribute {
-                offset: 96,
-                shader_location: 6,
-                format: wgpu::VertexFormat::Float32x4,
-            },
-            wgpu::VertexAttribute {
-                offset: 112,
-                shader_location: 7,
-                format: wgpu::VertexFormat::Float32x4,
-            },
-            wgpu::VertexAttribute {
-                offset: 128,
-                shader_location: 8,
-                format: wgpu::VertexFormat::Float32x4,
-            },
-            wgpu::VertexAttribute {
-                offset: 144,
-                shader_location: 9,
-                format: wgpu::VertexFormat::Uint32x4,
-            },
-            wgpu::VertexAttribute {
-                offset: 160,
-                shader_location: 10,
-                format: wgpu::VertexFormat::Float32x4,
-            },
-        ],
-    };
+    pub const VERTEX_LAYOUT: mp_render::VertexBufferLayoutDesc<'static> =
+        mp_render::VertexBufferLayoutDesc {
+            array_stride: core::mem::size_of::<QuadInstance>() as u64,
+            step_mode: mp_render::VertexStepMode::Instance,
+            attributes: &[
+                mp_render::VertexAttributeDesc {
+                    offset: 0,
+                    shader_location: 0,
+                    format: mp_render::VertexFormat::Float32x4,
+                },
+                mp_render::VertexAttributeDesc {
+                    offset: 16,
+                    shader_location: 1,
+                    format: mp_render::VertexFormat::Float32x4,
+                },
+                mp_render::VertexAttributeDesc {
+                    offset: 32,
+                    shader_location: 2,
+                    format: mp_render::VertexFormat::Float32x4,
+                },
+                mp_render::VertexAttributeDesc {
+                    offset: 48,
+                    shader_location: 3,
+                    format: mp_render::VertexFormat::Float32x4,
+                },
+                mp_render::VertexAttributeDesc {
+                    offset: 64,
+                    shader_location: 4,
+                    format: mp_render::VertexFormat::Float32x4,
+                },
+                mp_render::VertexAttributeDesc {
+                    offset: 80,
+                    shader_location: 5,
+                    format: mp_render::VertexFormat::Float32x4,
+                },
+                mp_render::VertexAttributeDesc {
+                    offset: 96,
+                    shader_location: 6,
+                    format: mp_render::VertexFormat::Float32x4,
+                },
+                mp_render::VertexAttributeDesc {
+                    offset: 112,
+                    shader_location: 7,
+                    format: mp_render::VertexFormat::Float32x4,
+                },
+                mp_render::VertexAttributeDesc {
+                    offset: 128,
+                    shader_location: 8,
+                    format: mp_render::VertexFormat::Float32x4,
+                },
+                mp_render::VertexAttributeDesc {
+                    offset: 144,
+                    shader_location: 9,
+                    format: mp_render::VertexFormat::Uint32x4,
+                },
+                mp_render::VertexAttributeDesc {
+                    offset: 160,
+                    shader_location: 10,
+                    format: mp_render::VertexFormat::Float32x4,
+                },
+            ],
+        };
 }
 
 fn half_size(size: [f32; 2]) -> [f32; 2] {
@@ -375,12 +376,12 @@ mod tests {
 
     #[test]
     fn vertex_layout_covers_every_byte() {
-        let attributes = QuadInstance::LAYOUT.attributes;
+        let attributes = QuadInstance::VERTEX_LAYOUT.attributes;
         assert_eq!(attributes.len(), 11);
         let mut seen = [false; 176];
         for attribute in attributes {
             let size = match attribute.format {
-                wgpu::VertexFormat::Float32x4 | wgpu::VertexFormat::Uint32x4 => 16,
+                mp_render::VertexFormat::Float32x4 | mp_render::VertexFormat::Uint32x4 => 16,
                 other => panic!("unexpected format {other:?}"),
             };
             let start = attribute.offset as usize;

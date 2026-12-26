@@ -188,7 +188,10 @@ pub fn encode_mesh_bytes(vertices: &[Vertex3D], indices: &[u32]) -> Result<Vec<u
 }
 
 /// Decode binary `MPM1` bytes and upload them directly to a [`Mesh3D`].
-pub fn load_mesh_bytes(device: &wgpu::Device, bytes: &[u8]) -> Result<Mesh3D, String> {
+pub fn load_mesh_bytes(
+    backend: &mut dyn mp_render::GpuBackend,
+    bytes: &[u8],
+) -> Result<Mesh3D, String> {
     let data = parse_mesh_bytes(bytes)?;
-    Ok(Mesh3D::from_raw(device, &data.vertices, &data.indices))
+    Ok(Mesh3D::from_raw(backend, &data.vertices, &data.indices))
 }

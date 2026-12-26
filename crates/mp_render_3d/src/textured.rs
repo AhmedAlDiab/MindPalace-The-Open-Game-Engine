@@ -1,5 +1,10 @@
 //! Textured and alpha-blended configuration for [`crate::Pipeline3D`].
 
+use mp_render::{
+    AddressMode, FilterMode, GpuBackend, SamplerDesc, SamplerId, TextureDesc, TextureFormat,
+    TextureId, TextureUsage,
+};
+
 /// Configuration knobs for creating a [`crate::Pipeline3D`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pipeline3DConfig {
@@ -24,9 +29,8 @@ impl Default for Pipeline3DConfig {
 
 /// GLES3-safe RGBA8 3D texture plus linear-filtering sampler (`@group(2)`).
 pub struct Texture3D {
-    pub texture: wgpu::Texture,
-    pub view: wgpu::TextureView,
-    pub sampler: wgpu::Sampler,
+    pub id: TextureId,
+    pub sampler: SamplerId,
     pub width: u32,
     pub height: u32,
 }
@@ -34,8 +38,7 @@ pub struct Texture3D {
 impl Texture3D {
     /// Upload tightly packed RGBA8 pixels into a GPU texture with repeat sampling.
     pub fn from_rgba(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        backend: &mut dyn GpuBackend,
         width: u32,
         height: u32,
         rgba: &[u8],
@@ -53,60 +56,41 @@ impl Texture3D {
                 rgba.len()
             ));
         }
-        let limit = device.limits().max_texture_dimension_2d;
+        let limit = backend.limits().max_texture_dimension_2d;
         if width.max(height) > limit {
             return Err(format!(
                 "texture dimensions {width}x{height} exceed limit {limit}"
             ));
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("mp-3d-texture"),
-            size: wgpu::Extent3d {
+        let id = backend
+            .create_texture(&TextureDesc {
+                label: "mp-3d-texture",
                 width,
                 height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            rgba,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("mp-3d-sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
-            ..Default::default()
-        });
+                format: TextureFormat::Rgba8UnormSrgb,
+                usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+                sample_count: 1,
+            })
+            .map_err(|e| e.to_string())?;
+        if let Err(error) = backend.write_texture(id, width, height, rgba) {
+            backend.destroy_texture(id);
+            return Err(error.to_string());
+        }
+        let sampler = backend
+            .create_sampler(&SamplerDesc {
+                label: "mp-3d-sampler",
+                address_u: AddressMode::Repeat,
+                address_v: AddressMode::Repeat,
+                mag_filter: FilterMode::Nearest,
+                min_filter: FilterMode::Linear,
+                compare: None,
+            })
+            .map_err(|e| {
+                backend.destroy_texture(id);
+                e.to_string()
+            })?;
         Ok(Self {
-            texture,
-            view,
+            id,
             sampler,
             width,
             height,
@@ -114,9 +98,14 @@ impl Texture3D {
     }
 
     /// Fallback 1×1 opaque white texture.
-    pub fn white_1x1(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        Self::from_rgba(device, queue, 1, 1, &[255, 255, 255, 255])
+    pub fn white_1x1(backend: &mut dyn GpuBackend) -> Self {
+        Self::from_rgba(backend, 1, 1, &[255, 255, 255, 255])
             .expect("1x1 white texture must always succeed")
+    }
+
+    pub fn destroy(self, backend: &mut dyn GpuBackend) {
+        backend.destroy_sampler(self.sampler);
+        backend.destroy_texture(self.id);
     }
 }
 

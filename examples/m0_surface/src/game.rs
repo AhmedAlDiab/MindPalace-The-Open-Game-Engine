@@ -39,7 +39,7 @@ impl Game for M0Game {
         renderer.set_clear_color(Color::hsv(self.hue, 0.55, 0.85));
 
         self.frames = self.frames.wrapping_add(1);
-        if self.frames % 600 == 0 {
+        if self.frames.is_multiple_of(600) {
             log::info!(
                 "m0 frame {} hue={:.3} size={:?}",
                 self.frames,

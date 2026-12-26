@@ -2,6 +2,7 @@
 //! alpha-blended 3D rendering.
 
 use mp_core::Color;
+use mp_render::{LoadOp, TextureFormat};
 use mp_render_2d::HeadlessRenderer;
 use mp_render_3d::camera::IDENTITY;
 use mp_render_3d::{
@@ -28,18 +29,15 @@ fn parse_mesh_bytes_rejects_corrupt_and_out_of_bounds_inputs() {
     assert_eq!(round_trip.vertices, verts);
     assert_eq!(round_trip.indices, indices);
 
-    // Truncated & trailing bytes
     assert!(parse_mesh_bytes(&valid[..valid.len() - 1]).is_err());
     valid.push(0xAA);
     assert!(parse_mesh_bytes(&valid).is_err());
     valid.pop();
 
-    // Non-finite vertex float
     let mut nan_bytes = valid.clone();
     nan_bytes[16..20].copy_from_slice(&f32::NAN.to_le_bytes());
     assert!(parse_mesh_bytes(&nan_bytes).is_err());
 
-    // Out-of-bounds index
     let mut oob_bytes = valid;
     let last_idx = oob_bytes.len() - 4;
     oob_bytes[last_idx..].copy_from_slice(&999u32.to_le_bytes());
@@ -51,27 +49,22 @@ fn load_mesh_bytes_and_textured_checkerboard_render_distinct_texels() {
     let mut h = HeadlessRenderer::new(64, 64).expect("headless");
     let (verts, indices) = cube(1.0);
     let mpm = encode_mesh_bytes(&verts, &indices).expect("encode");
-    let mesh = load_mesh_bytes(&h.gpu().device, &mpm).expect("load gpu mesh");
+    let mesh = load_mesh_bytes(h.backend_mut(), &mpm).expect("load gpu mesh");
 
     let cfg = Pipeline3DConfig {
         alpha_blend: false,
         sample_count: 1,
         textured: true,
     };
-    let mut r = Renderer3D::with_config(
-        &h.gpu().device,
-        &h.gpu().queue,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-        cfg,
-    )
-    .expect("textured 3d");
+    let mut r = Renderer3D::with_config(h.backend_mut(), TextureFormat::Rgba8UnormSrgb, cfg)
+        .expect("textured 3d");
     let checker: [u8; 16] = [
         255, 0, 0, 255, 0, 255, 0, 255, //
         0, 255, 0, 255, 255, 0, 0, 255, //
     ];
-    let tex = Texture3D::from_rgba(&h.gpu().device, &h.gpu().queue, 2, 2, &checker).expect("tex");
-    r.set_texture(&h.gpu().device, &tex);
-    r.set_mesh(mesh);
+    let tex = Texture3D::from_rgba(h.backend_mut(), 2, 2, &checker).expect("tex");
+    r.set_texture(h.backend_mut(), &tex);
+    r.set_mesh(h.backend_mut(), mesh);
 
     let cam = Camera3D::new([0.0, 0.0, 3.0], [0.0; 3], [0.0, 1.0, 0.0], 0.9, 0.1, 20.0);
     let light = DirectionalLight::new([0.0, 0.0, -1.0], [1.0, 1.0, 1.0], [0.3, 0.3, 0.3]);
@@ -83,14 +76,15 @@ fn load_mesh_bytes_and_textured_checkerboard_render_distinct_texels() {
         0.0,
     ));
 
-    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
+    h.render_with(Color::BLACK, |backend, cmd, target, _, _| {
+        r.begin_frame();
         r.draw_frame_over(
-            gpu,
-            encoder,
-            view,
+            backend,
+            cmd,
+            target,
             64,
             64,
-            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            LoadOp::Clear(Color::BLACK),
             DepthOps3D::CLEAR_DISCARD,
         );
     });
@@ -106,6 +100,8 @@ fn load_mesh_bytes_and_textured_checkerboard_render_distinct_texels() {
         }
     }
     assert!(saw_red && saw_green, "expected both red and green texels");
+    tex.destroy(h.backend_mut());
+    r.destroy(h.backend_mut());
 }
 
 #[test]
@@ -116,21 +112,17 @@ fn format_rebuild_retains_custom_texture_binding() {
         sample_count: 1,
         textured: true,
     };
-    let mut r = Renderer3D::with_config(
-        &h.gpu().device,
-        &h.gpu().queue,
-        wgpu::TextureFormat::Rgba8Unorm,
-        cfg,
-    )
-    .expect("textured 3d");
+    let mut r = Renderer3D::with_config(h.backend_mut(), TextureFormat::Rgba8Unorm, cfg)
+        .expect("textured 3d");
     let checker: [u8; 16] = [
         255, 0, 0, 255, 0, 255, 0, 255, //
         0, 255, 0, 255, 255, 0, 0, 255, //
     ];
-    let tex = Texture3D::from_rgba(&h.gpu().device, &h.gpu().queue, 2, 2, &checker).expect("tex");
-    r.set_texture(&h.gpu().device, &tex);
+    let tex = Texture3D::from_rgba(h.backend_mut(), 2, 2, &checker).expect("tex");
+    r.set_texture(h.backend_mut(), &tex);
     let (verts, indices) = cube(1.0);
-    r.set_mesh(Mesh3D::from_raw(&h.gpu().device, &verts, &indices));
+    let mesh = Mesh3D::from_raw(h.backend_mut(), &verts, &indices);
+    r.set_mesh(h.backend_mut(), mesh);
 
     let cam = Camera3D::new([0.0, 0.0, 3.0], [0.0; 3], [0.0, 1.0, 0.0], 0.9, 0.1, 20.0);
     let light = DirectionalLight::new([0.0, 0.0, -1.0], [1.0, 1.0, 1.0], [0.3, 0.3, 0.3]);
@@ -142,18 +134,19 @@ fn format_rebuild_retains_custom_texture_binding() {
         0.0,
     ));
 
-    r.rebuild_for_format(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb)
+    r.rebuild_for_format(h.backend_mut(), TextureFormat::Rgba8UnormSrgb)
         .expect("format rebuild");
-    assert_eq!(r.format(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    assert_eq!(r.format(), TextureFormat::Rgba8UnormSrgb);
 
-    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
+    h.render_with(Color::BLACK, |backend, cmd, target, _, _| {
+        r.begin_frame();
         r.draw_frame_over(
-            gpu,
-            encoder,
-            view,
+            backend,
+            cmd,
+            target,
             64,
             64,
-            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            LoadOp::Clear(Color::BLACK),
             DepthOps3D::CLEAR_DISCARD,
         );
     });
@@ -172,6 +165,8 @@ fn format_rebuild_retains_custom_texture_binding() {
         saw_red && saw_green,
         "custom texture should survive format rebuild"
     );
+    tex.destroy(h.backend_mut());
+    r.destroy(h.backend_mut());
 }
 
 #[test]
@@ -182,13 +177,8 @@ fn alpha_blend_blends_3d_cube_over_background() {
         sample_count: 1,
         textured: false,
     };
-    let mut r = Renderer3D::with_config(
-        &h.gpu().device,
-        &h.gpu().queue,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-        cfg,
-    )
-    .expect("alpha 3d");
+    let mut r = Renderer3D::with_config(h.backend_mut(), TextureFormat::Rgba8UnormSrgb, cfg)
+        .expect("alpha 3d");
     let cam = Camera3D::new([0.0, 0.0, 3.0], [0.0; 3], [0.0, 1.0, 0.0], 0.9, 0.1, 20.0);
     let light = DirectionalLight::new([0.0, 0.0, -1.0], [1.0, 1.0, 1.0], [0.5, 0.5, 0.5]);
     r.set_scene_uniform(SceneUniform::new(&cam, 1.0, &light));
@@ -199,14 +189,15 @@ fn alpha_blend_blends_3d_cube_over_background() {
         0.0,
     ));
 
-    h.render_with(Color::rgb(0.0, 0.0, 1.0), |gpu, encoder, view, _, _| {
+    h.render_with(Color::rgb(0.0, 0.0, 1.0), |backend, cmd, target, _, _| {
+        r.begin_frame();
         r.draw_frame_over(
-            gpu,
-            encoder,
-            view,
+            backend,
+            cmd,
+            target,
             64,
             64,
-            wgpu::LoadOp::Load,
+            LoadOp::Load,
             DepthOps3D::CLEAR_DISCARD,
         );
     });
@@ -217,4 +208,5 @@ fn alpha_blend_blends_3d_cube_over_background() {
         "center pixel should blend red cube over blue background, got {:?}",
         &px[i..i + 4]
     );
+    r.destroy(h.backend_mut());
 }

@@ -1,7 +1,6 @@
 //! Async browser WebGPU render host for the 2D scene and HUD.
 
-use mp_render::wgpu::TextureFormat;
-use mp_render::{FrameStatus, RenderManager};
+use mp_render::{CommandList, FrameStatus, RenderManager, RenderTargetRef, TextureFormat};
 use mp_render_2d::{QuadBatch, QuadInstance, Renderer2D, fit_viewport};
 use mp_runtime::GameApp;
 use web_sys::HtmlCanvasElement;
@@ -54,15 +53,15 @@ async fn build_resources(
             ))
         })?;
     let format = manager
-        .surface_format()
+        .surface_texture_format()
         .ok_or_else(|| WebError::new("webgpu surface has no configured format"))?;
-    let gpu = manager
-        .gpu()
-        .ok_or_else(|| WebError::new("webgpu device unavailable after canvas initialization"))?;
-    let mut renderer = Renderer2D::new_async(&gpu.device, &gpu.queue, format)
+    let mut backend = manager
+        .backend()
+        .ok_or_else(|| WebError::new("webgpu backend unavailable after canvas initialization"))?;
+    let mut renderer = Renderer2D::new_async(&mut backend, format)
         .await
         .map_err(|error| WebError::new(format!("2D renderer initialization failed: {error}")))?;
-    let textures = load_uploads(app, gpu, &mut renderer, None).await?;
+    let textures = load_uploads(app, &mut backend, &mut renderer, None).await?;
     if let Some(error) = mp_render::take_gpu_error() {
         return Err(WebError::new(format!("gpu validation error: {error}")));
     }
@@ -133,7 +132,23 @@ impl RenderHost {
             FrameStatus::Presented => Ok(true),
             FrameStatus::Skipped | FrameStatus::Reconfigured => Ok(false),
             FrameStatus::FormatChanged(format) => {
-                self.rebuild_format(format).await?;
+                let target_format = self
+                    .manager
+                    .surface_texture_format()
+                    .unwrap_or(match format {
+                        mp_render::wgpu::TextureFormat::Rgba8UnormSrgb => {
+                            TextureFormat::Rgba8UnormSrgb
+                        }
+                        mp_render::wgpu::TextureFormat::Bgra8UnormSrgb => {
+                            TextureFormat::Bgra8UnormSrgb
+                        }
+                        mp_render::wgpu::TextureFormat::Rgba8Unorm => TextureFormat::Rgba8Unorm,
+                        mp_render::wgpu::TextureFormat::Bgra8Unorm => TextureFormat::Bgra8Unorm,
+                        mp_render::wgpu::TextureFormat::Rgba16Float => TextureFormat::Rgba16Float,
+                        mp_render::wgpu::TextureFormat::Rgb10a2Unorm => TextureFormat::Rgb10a2Unorm,
+                        _ => self.format,
+                    });
+                self.rebuild_format(target_format).await?;
                 Ok(false)
             }
             FrameStatus::Lost | FrameStatus::DeviceLost | FrameStatus::NoDevice => {
@@ -151,7 +166,7 @@ impl RenderHost {
     }
 
     async fn reconcile_format(&mut self) -> Result<(), WebError> {
-        if let Some(format) = self.manager.surface_format()
+        if let Some(format) = self.manager.surface_texture_format()
             && format != self.format
         {
             self.rebuild_format(format).await?;
@@ -163,14 +178,12 @@ impl RenderHost {
     }
 
     async fn rebuild_format(&mut self, format: TextureFormat) -> Result<(), WebError> {
-        let device = self
+        let mut backend = self
             .manager
-            .gpu()
-            .ok_or_else(|| WebError::new("webgpu device unavailable for format rebuild"))?
-            .device
-            .clone();
+            .backend()
+            .ok_or_else(|| WebError::new("webgpu backend unavailable for format rebuild"))?;
         self.renderer
-            .rebuild_for_format_async(&device, format)
+            .rebuild_for_format_async(&mut backend, format)
             .await
             .map_err(|error| WebError::new(format!("2D format rebuild failed: {error}")))?;
         self.format = format;
@@ -178,11 +191,12 @@ impl RenderHost {
     }
 
     async fn sync_assets(&mut self, app: &GameApp) -> Result<(), WebError> {
-        let gpu = self
+        let mut backend = self
             .manager
-            .gpu()
-            .ok_or_else(|| WebError::new("webgpu device unavailable for texture upload"))?;
-        let textures = load_uploads(app, gpu, &mut self.renderer, Some(&self.textures)).await?;
+            .backend()
+            .ok_or_else(|| WebError::new("webgpu backend unavailable for texture upload"))?;
+        let textures =
+            load_uploads(app, &mut backend, &mut self.renderer, Some(&self.textures)).await?;
         self.textures = textures;
         Ok(())
     }
@@ -232,38 +246,45 @@ impl RenderHost {
             ui_overlay,
             ..
         } = self;
+        let Some(mut backend) = manager.backend() else {
+            return FrameStatus::NoDevice;
+        };
+        let target_size = target.unwrap_or((canvas.0.max(1), canvas.1.max(1)));
         let app_view: &GameApp = app;
-        manager.render_frame_with_clear(true, |ctx| {
-            renderer.begin_frame();
-            renderer.render(
-                ctx.device,
-                ctx.queue,
-                ctx.encoder,
-                ctx.view,
-                canvas,
-                camera,
-                viewport,
-                batch,
-            );
-            let first_instance = batch.len() as u32;
-            draw_ui_passes(
-                app_view,
-                ui.as_ref(),
-                canvas,
-                (ctx.width, ctx.height),
-                camera,
-                viewport,
-                insets,
-                ctx.device,
-                ctx.queue,
-                ctx.encoder,
-                ctx.view,
-                renderer,
-                first_instance,
-                ui_base,
-                ui_scroll,
-                ui_overlay,
-            );
-        })
+        let mut cmd = CommandList::new();
+        renderer.begin_frame();
+        cmd.clear_target(
+            "mp-web-clear",
+            RenderTargetRef::Surface,
+            app_view.clear_color(),
+        );
+        renderer.record(
+            &mut backend,
+            &mut cmd,
+            RenderTargetRef::Surface,
+            canvas,
+            camera,
+            viewport,
+            batch,
+        );
+        let first_instance = batch.len() as u32;
+        draw_ui_passes(
+            app_view,
+            ui.as_ref(),
+            canvas,
+            target_size,
+            camera,
+            viewport,
+            insets,
+            &mut backend,
+            &mut cmd,
+            RenderTargetRef::Surface,
+            renderer,
+            first_instance,
+            ui_base,
+            ui_scroll,
+            ui_overlay,
+        );
+        manager.render_command_list(&cmd)
     }
 }

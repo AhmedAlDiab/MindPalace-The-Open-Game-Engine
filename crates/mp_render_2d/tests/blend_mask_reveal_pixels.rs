@@ -75,9 +75,9 @@ fn additive_and_multiply_blend_modes_match_expected_pixels() {
 #[test]
 fn stencil_mask_clips_inside_and_outside_cleanly() {
     let mut h = HeadlessRenderer::new(128, 128).expect("headless");
-    let mut poly =
-        PolygonPipeline::new(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb).expect("pipe");
-    let stencil = StencilMaskTarget::new(&h.gpu().device, 128, 128);
+    let mut poly = PolygonPipeline::new(h.backend_mut(), mp_render::TextureFormat::Rgba8UnormSrgb)
+        .expect("pipe");
+    let stencil = StencilMaskTarget::new(h.backend_mut(), 128, 128);
     let mut mask_shape = PolygonBatch::with_capacity(8, 12);
     mask_shape.push_convex_fan(
         &[[32.0, 32.0], [96.0, 32.0], [96.0, 96.0], [32.0, 96.0]],
@@ -94,67 +94,63 @@ fn stencil_mask_clips_inside_and_outside_cleanly() {
         [0.0, 0.0, 1.0, 1.0],
     );
 
-    h.render_with(Color::new(0.0, 0.0, 0.0, 1.0), |gpu, enc, view, _, _| {
-        {
-            let _clr = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("clear-stencil"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: stencil.view(),
-                    depth_ops: None,
-                    stencil_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0),
-                        store: wgpu::StoreOp::Store,
-                    }),
+    h.render_with(
+        Color::new(0.0, 0.0, 0.0, 1.0),
+        |backend, cmd, target, _, _| {
+            poly.begin_frame();
+            cmd.begin_pass(mp_render::RenderPassDesc {
+                label: "clear-stencil",
+                color: Some(mp_render::ColorAttachmentDesc::load(target)),
+                depth_stencil: Some(mp_render::DepthStencilAttachmentDesc {
+                    texture: stencil.texture_id(),
+                    depth_load: None,
+                    depth_store: None,
+                    stencil_load: Some(mp_render::LoadOp::Clear(0)),
+                    stencil_store: Some(mp_render::StoreOp::Store),
                 }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-        }
-        poly.render_ex(
-            &gpu.device,
-            &gpu.queue,
-            enc,
-            view,
-            (128, 128),
-            cam(),
-            None,
-            &mask_shape,
-            BlendMode2D::Alpha,
-            MaskMode::WriteMask,
-            Some(stencil.view()),
-            1,
-        );
-        poly.render_ex(
-            &gpu.device,
-            &gpu.queue,
-            enc,
-            view,
-            (128, 128),
-            cam(),
-            None,
-            &fill_red,
-            BlendMode2D::Alpha,
-            MaskMode::DrawInsideMask,
-            Some(stencil.view()),
-            1,
-        );
-        poly.render_ex(
-            &gpu.device,
-            &gpu.queue,
-            enc,
-            view,
-            (128, 128),
-            cam(),
-            None,
-            &fill_blue,
-            BlendMode2D::Alpha,
-            MaskMode::DrawOutsideMask,
-            Some(stencil.view()),
-            1,
-        );
-    });
+            })
+            .finish();
+            poly.record_ex(
+                backend,
+                cmd,
+                target,
+                (128, 128),
+                cam(),
+                None,
+                &mask_shape,
+                BlendMode2D::Alpha,
+                MaskMode::WriteMask,
+                Some(stencil.texture_id()),
+                1,
+            );
+            poly.record_ex(
+                backend,
+                cmd,
+                target,
+                (128, 128),
+                cam(),
+                None,
+                &fill_red,
+                BlendMode2D::Alpha,
+                MaskMode::DrawInsideMask,
+                Some(stencil.texture_id()),
+                1,
+            );
+            poly.record_ex(
+                backend,
+                cmd,
+                target,
+                (128, 128),
+                cam(),
+                None,
+                &fill_blue,
+                BlendMode2D::Alpha,
+                MaskMode::DrawOutsideMask,
+                Some(stencil.texture_id()),
+                1,
+            );
+        },
+    );
     let pixels = h.read_rgba().expect("read");
     assert!(
         px(&pixels, 64, 64)[0] > 200 && px(&pixels, 64, 64)[2] < 20,
@@ -170,8 +166,8 @@ fn stencil_mask_clips_inside_and_outside_cleanly() {
 fn reveal_mask_pass_supports_clear_and_persistent_fog() {
     let mut h = HeadlessRenderer::new(128, 128).expect("headless");
     let mut reveal = RevealMaskPass::new(
-        &h.gpu().device,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
+        h.backend_mut(),
+        mp_render::TextureFormat::Rgba8UnormSrgb,
         128,
         128,
     )
@@ -188,35 +184,25 @@ fn reveal_mask_pass_supports_clear_and_persistent_fog() {
     );
 
     // Frame 1: clear mask + reveal spot1.
-    h.render_with(Color::new(1.0, 1.0, 1.0, 1.0), |gpu, enc, view, _, _| {
-        reveal.draw_reveal_shapes(
-            &gpu.device,
-            &gpu.queue,
-            enc,
-            (128, 128),
-            cam(),
-            &spot1,
-            true,
-        );
-        reveal.composite_fog(&gpu.queue, enc, view, [0.0, 0.0, 0.0, 1.0]);
-    });
+    h.render_with(
+        Color::new(1.0, 1.0, 1.0, 1.0),
+        |backend, cmd, target, _, _| {
+            reveal.draw_reveal_shapes(backend, cmd, (128, 128), cam(), &spot1, true);
+            reveal.composite_fog(cmd, target, [0.0, 0.0, 0.0, 1.0]);
+        },
+    );
     let f1 = h.read_rgba().expect("f1");
     assert!(px(&f1, 30, 30)[0] > 200, "spot1 revealed");
     assert!(px(&f1, 100, 100)[0] < 20, "spot2 fogged");
 
     // Frame 2: persistent mode (clear_mask = false) + reveal spot2 -> BOTH visible.
-    h.render_with(Color::new(1.0, 1.0, 1.0, 1.0), |gpu, enc, view, _, _| {
-        reveal.draw_reveal_shapes(
-            &gpu.device,
-            &gpu.queue,
-            enc,
-            (128, 128),
-            cam(),
-            &spot2,
-            false,
-        );
-        reveal.composite_fog(&gpu.queue, enc, view, [0.0, 0.0, 0.0, 1.0]);
-    });
+    h.render_with(
+        Color::new(1.0, 1.0, 1.0, 1.0),
+        |backend, cmd, target, _, _| {
+            reveal.draw_reveal_shapes(backend, cmd, (128, 128), cam(), &spot2, false);
+            reveal.composite_fog(cmd, target, [0.0, 0.0, 0.0, 1.0]);
+        },
+    );
     let f2 = h.read_rgba().expect("f2");
     assert!(
         px(&f2, 30, 30)[0] > 200,
@@ -229,8 +215,8 @@ fn reveal_mask_pass_supports_clear_and_persistent_fog() {
 fn reveal_mask_begin_frame_repeats_and_rebuild_for_format() {
     let mut h = HeadlessRenderer::new(128, 128).expect("headless");
     let mut reveal = RevealMaskPass::new(
-        &h.gpu().device,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
+        h.backend_mut(),
+        mp_render::TextureFormat::Rgba8UnormSrgb,
         128,
         128,
     )
@@ -241,10 +227,13 @@ fn reveal_mask_begin_frame_repeats_and_rebuild_for_format() {
         [1.0; 4],
     );
     let draw = |h: &mut HeadlessRenderer, reveal: &mut RevealMaskPass| {
-        h.render_with(Color::new(1.0, 1.0, 1.0, 1.0), |gpu, enc, view, _, _| {
-            reveal.draw_reveal_shapes(&gpu.device, &gpu.queue, enc, (128, 128), cam(), &spot, true);
-            reveal.composite_fog(&gpu.queue, enc, view, [0.0, 0.0, 0.0, 1.0]);
-        });
+        h.render_with(
+            Color::new(1.0, 1.0, 1.0, 1.0),
+            |backend, cmd, target, _, _| {
+                reveal.draw_reveal_shapes(backend, cmd, (128, 128), cam(), &spot, true);
+                reveal.composite_fog(cmd, target, [0.0, 0.0, 0.0, 1.0]);
+            },
+        );
     };
     for _ in 0..3 {
         reveal.begin_frame();
@@ -255,22 +244,22 @@ fn reveal_mask_begin_frame_repeats_and_rebuild_for_format() {
     }
     assert!(
         reveal
-            .rebuild_for_format(&h.gpu().device, wgpu::TextureFormat::Depth24Plus)
+            .rebuild_for_format(h.backend_mut(), mp_render::TextureFormat::Depth24Plus)
             .is_err()
     );
-    assert_eq!(reveal.format(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    assert_eq!(reveal.format(), mp_render::TextureFormat::Rgba8UnormSrgb);
     assert!(
         reveal
-            .rebuild_for_format(&h.gpu().device, wgpu::TextureFormat::Rgba8Unorm)
+            .rebuild_for_format(h.backend_mut(), mp_render::TextureFormat::Rgba8Unorm)
             .is_ok()
     );
-    assert_eq!(reveal.format(), wgpu::TextureFormat::Rgba8Unorm);
+    assert_eq!(reveal.format(), mp_render::TextureFormat::Rgba8Unorm);
     assert!(
         reveal
-            .rebuild_for_format(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb)
+            .rebuild_for_format(h.backend_mut(), mp_render::TextureFormat::Rgba8UnormSrgb)
             .is_ok()
     );
-    assert_eq!(reveal.format(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    assert_eq!(reveal.format(), mp_render::TextureFormat::Rgba8UnormSrgb);
     reveal.begin_frame();
     draw(&mut h, &mut reveal);
     let frame = h.read_rgba().expect("read after rebuild");

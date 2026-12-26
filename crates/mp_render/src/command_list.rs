@@ -1,0 +1,318 @@
+//! Zero-allocation per-frame command list and pass recorder.
+
+use std::ops::Range;
+
+use mp_core::Color;
+
+use crate::handles::{BindGroupId, BufferId, PipelineId, RenderTargetRef};
+use crate::types::{ColorAttachmentDesc, IndexFormat, RenderPassDesc, Scissor, Viewport};
+
+/// Maximum dynamic uniform offsets carried inline per `SetBindGroup` command.
+pub const MAX_DYNAMIC_OFFSETS: usize = 4;
+
+/// Deferred buffer write staged in [`CommandList::upload_data`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BufferUpload {
+    pub buffer: BufferId,
+    pub dst_offset: u64,
+    pub data_start: u32,
+    pub data_len: u32,
+}
+
+/// One backend-agnostic draw or state command inside a recorded render pass.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DrawCmd {
+    SetViewport(Viewport),
+    SetScissor(Scissor),
+    SetPipeline(PipelineId),
+    SetStencilReference(u32),
+    SetBindGroup {
+        slot: u32,
+        group: BindGroupId,
+        dynamic_offsets: [u32; MAX_DYNAMIC_OFFSETS],
+        dynamic_offset_count: u8,
+    },
+    SetVertexBuffer {
+        slot: u32,
+        buffer: BufferId,
+        offset: u64,
+        size: u64,
+    },
+    SetIndexBuffer {
+        buffer: BufferId,
+        offset: u64,
+        size: u64,
+        format: IndexFormat,
+    },
+    Draw {
+        vertices_start: u32,
+        vertices_end: u32,
+        instances_start: u32,
+        instances_end: u32,
+    },
+    DrawIndexed {
+        indices_start: u32,
+        indices_end: u32,
+        base_vertex: i32,
+        instances_start: u32,
+        instances_end: u32,
+    },
+}
+
+/// Recorded pass metadata pointing into [`CommandList::cmds`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RecordedPass {
+    pub desc: RenderPassDesc,
+    pub cmd_start: u32,
+    pub cmd_count: u32,
+}
+
+/// Reusable frame command list. Calling [`CommandList::reset`] clears all
+/// staging arenas in place without releasing heap capacity.
+#[derive(Clone, Debug, Default)]
+pub struct CommandList {
+    upload_data: Vec<u8>,
+    uploads: Vec<BufferUpload>,
+    passes: Vec<RecordedPass>,
+    cmds: Vec<DrawCmd>,
+}
+
+impl CommandList {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_capacity(upload_bytes: usize, uploads: usize, passes: usize, cmds: usize) -> Self {
+        Self {
+            upload_data: Vec::with_capacity(upload_bytes),
+            uploads: Vec::with_capacity(uploads),
+            passes: Vec::with_capacity(passes),
+            cmds: Vec::with_capacity(cmds),
+        }
+    }
+
+    /// Clear all recorded uploads, passes, and commands while retaining capacity.
+    pub fn reset(&mut self) {
+        self.upload_data.clear();
+        self.uploads.clear();
+        self.passes.clear();
+        self.cmds.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.uploads.is_empty() && self.passes.is_empty()
+    }
+
+    /// Stage `bytes` for upload to `buffer` at `dst_offset` before pass execution.
+    pub fn upload_buffer(&mut self, buffer: BufferId, dst_offset: u64, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let data_start = u32::try_from(self.upload_data.len()).expect("upload staging overflow");
+        let data_len = u32::try_from(bytes.len()).expect("upload slice overflow");
+        self.upload_data.extend_from_slice(bytes);
+        self.uploads.push(BufferUpload {
+            buffer,
+            dst_offset,
+            data_start,
+            data_len,
+        });
+    }
+
+    /// Record a standalone clear pass on `target`.
+    pub fn clear_target(&mut self, label: &'static str, target: RenderTargetRef, color: Color) {
+        let pass = self.begin_pass(RenderPassDesc {
+            label,
+            color: Some(ColorAttachmentDesc::clear(target, color)),
+            depth_stencil: None,
+        });
+        pass.finish();
+    }
+
+    /// Record a standalone clear pass on `target` with the default label.
+    pub fn clear_color(&mut self, target: RenderTargetRef, color: Color) {
+        self.clear_target("mp-clear", target, color);
+    }
+
+    /// Begin recording commands for a render pass. The pass is committed when
+    /// [`PassRecorder::finish`] is called or the guard drops.
+    pub fn begin_pass(&mut self, desc: RenderPassDesc) -> PassRecorder<'_> {
+        let cmd_start = u32::try_from(self.cmds.len()).expect("command buffer overflow");
+        let pass_index = self.passes.len();
+        self.passes.push(RecordedPass {
+            desc,
+            cmd_start,
+            cmd_count: 0,
+        });
+        PassRecorder {
+            list: self,
+            pass_index,
+            cmd_start,
+        }
+    }
+
+    pub fn uploads(&self) -> &[BufferUpload] {
+        &self.uploads
+    }
+
+    pub fn upload_bytes(&self, upload: &BufferUpload) -> &[u8] {
+        let start = upload.data_start as usize;
+        let end = start + upload.data_len as usize;
+        &self.upload_data[start..end]
+    }
+
+    pub fn passes(&self) -> &[RecordedPass] {
+        &self.passes
+    }
+
+    pub fn pass_cmds(&self, pass: &RecordedPass) -> &[DrawCmd] {
+        let start = pass.cmd_start as usize;
+        let end = start + pass.cmd_count as usize;
+        &self.cmds[start..end]
+    }
+
+    pub(crate) fn append_with_overrides(
+        &mut self,
+        src: &CommandList,
+        target: RenderTargetRef,
+        viewport: Option<Viewport>,
+        scissor: Option<Scissor>,
+        resolve_target: Option<RenderTargetRef>,
+        depth_stencil: Option<crate::types::DepthStencilAttachmentDesc>,
+    ) {
+        let base_data = self.upload_data.len() as u32;
+        self.upload_data.extend_from_slice(&src.upload_data);
+        for upload in &src.uploads {
+            self.uploads.push(BufferUpload {
+                buffer: upload.buffer,
+                dst_offset: upload.dst_offset,
+                data_start: base_data + upload.data_start,
+                data_len: upload.data_len,
+            });
+        }
+        for pass in &src.passes {
+            let mut desc = pass.desc;
+            let matches_target = desc.color.is_some_and(|c| c.target == target);
+            if matches_target {
+                if let Some(ref mut color) = desc.color
+                    && resolve_target.is_some()
+                {
+                    color.resolve_target = resolve_target;
+                }
+                if depth_stencil.is_some() && desc.depth_stencil.is_none() {
+                    desc.depth_stencil = depth_stencil;
+                }
+            }
+            let cmd_start = self.cmds.len() as u32;
+            if matches_target {
+                if let Some(vp) = viewport {
+                    self.cmds.push(DrawCmd::SetViewport(vp));
+                }
+                if let Some(sc) = scissor {
+                    self.cmds.push(DrawCmd::SetScissor(sc));
+                }
+            }
+            self.cmds.extend_from_slice(src.pass_cmds(pass));
+            let cmd_count = self.cmds.len() as u32 - cmd_start;
+            self.passes.push(RecordedPass {
+                desc,
+                cmd_start,
+                cmd_count,
+            });
+        }
+    }
+}
+
+/// RAII command recorder scoped to one render pass.
+pub struct PassRecorder<'a> {
+    list: &'a mut CommandList,
+    pass_index: usize,
+    cmd_start: u32,
+}
+
+impl PassRecorder<'_> {
+    pub fn set_viewport(&mut self, viewport: Viewport) {
+        self.list.cmds.push(DrawCmd::SetViewport(viewport));
+    }
+
+    pub fn set_scissor(&mut self, scissor: Scissor) {
+        self.list.cmds.push(DrawCmd::SetScissor(scissor));
+    }
+
+    pub fn set_pipeline(&mut self, pipeline: PipelineId) {
+        self.list.cmds.push(DrawCmd::SetPipeline(pipeline));
+    }
+
+    pub fn set_stencil_reference(&mut self, reference: u32) {
+        self.list.cmds.push(DrawCmd::SetStencilReference(reference));
+    }
+
+    pub fn set_bind_group(&mut self, slot: u32, group: BindGroupId, offsets: &[u32]) {
+        assert!(
+            offsets.len() <= MAX_DYNAMIC_OFFSETS,
+            "bind group dynamic offsets exceed MAX_DYNAMIC_OFFSETS ({MAX_DYNAMIC_OFFSETS})"
+        );
+        let mut dynamic_offsets = [0_u32; MAX_DYNAMIC_OFFSETS];
+        dynamic_offsets[..offsets.len()].copy_from_slice(offsets);
+        self.list.cmds.push(DrawCmd::SetBindGroup {
+            slot,
+            group,
+            dynamic_offsets,
+            dynamic_offset_count: offsets.len() as u8,
+        });
+    }
+
+    pub fn set_vertex_buffer(&mut self, slot: u32, buffer: BufferId, offset: u64, size: u64) {
+        self.list.cmds.push(DrawCmd::SetVertexBuffer {
+            slot,
+            buffer,
+            offset,
+            size,
+        });
+    }
+
+    pub fn set_index_buffer(
+        &mut self,
+        buffer: BufferId,
+        offset: u64,
+        size: u64,
+        format: IndexFormat,
+    ) {
+        self.list.cmds.push(DrawCmd::SetIndexBuffer {
+            buffer,
+            offset,
+            size,
+            format,
+        });
+    }
+
+    pub fn draw(&mut self, vertices: Range<u32>, instances: Range<u32>) {
+        self.list.cmds.push(DrawCmd::Draw {
+            vertices_start: vertices.start,
+            vertices_end: vertices.end,
+            instances_start: instances.start,
+            instances_end: instances.end,
+        });
+    }
+
+    pub fn draw_indexed(&mut self, indices: Range<u32>, base_vertex: i32, instances: Range<u32>) {
+        self.list.cmds.push(DrawCmd::DrawIndexed {
+            indices_start: indices.start,
+            indices_end: indices.end,
+            base_vertex,
+            instances_start: instances.start,
+            instances_end: instances.end,
+        });
+    }
+
+    pub fn finish(self) {
+        drop(self);
+    }
+}
+
+impl Drop for PassRecorder<'_> {
+    fn drop(&mut self) {
+        let count = self.list.cmds.len() as u32 - self.cmd_start;
+        self.list.passes[self.pass_index].cmd_count = count;
+    }
+}

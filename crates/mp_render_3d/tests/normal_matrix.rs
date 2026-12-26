@@ -257,7 +257,7 @@ fn uniform_size_is_144() {
 fn gpu_render_under_non_uniform_and_degenerate_scale_has_no_validation_errors() {
     let _ = mp_render::take_gpu_error();
     let mut h = HeadlessRenderer::new(64, 64).unwrap();
-    let mut r = Renderer3D::new(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+    let mut r = Renderer3D::new(h.backend_mut(), mp_render::TextureFormat::Rgba8UnormSrgb).unwrap();
     for (case, scale_values) in [
         ("non-uniform", [4.0, 0.5, 1.0]),
         ("rank-2", [0.0, 1.0, 1.0]),
@@ -268,19 +268,21 @@ fn gpu_render_under_non_uniform_and_degenerate_scale_has_no_validation_errors() 
         object.base_color = [1.0, 0.6, 0.2, 1.0];
         assert_eq!(object.normal_matrix, normal_matrix_from_model(object.model));
         r.set_object_uniform(object);
-        h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
+        h.render_with(Color::BLACK, |backend, cmd, target, _, _| {
+            r.begin_frame();
             r.draw_frame(
-                gpu,
-                encoder,
-                view,
+                backend,
+                cmd,
+                target,
                 64,
                 64,
-                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                mp_render::LoadOp::Clear(Color::BLACK),
             );
         });
+        let gpu_err = mp_render::take_gpu_error();
         assert!(
-            mp_render::take_gpu_error().is_none(),
-            "wgpu validation error for {case} scale {scale_values:?}"
+            gpu_err.is_none(),
+            "wgpu validation error for {case} scale {scale_values:?}: {gpu_err:?}"
         );
         let pixels = h.read_rgba().expect("headless readback");
         assert_eq!(pixels.len(), 64 * 64 * 4);
@@ -296,4 +298,5 @@ fn gpu_render_under_non_uniform_and_degenerate_scale_has_no_validation_errors() 
             assert!(lit > 0, "scaled cube must light visible pixels ({case})");
         }
     }
+    r.destroy(h.backend_mut());
 }

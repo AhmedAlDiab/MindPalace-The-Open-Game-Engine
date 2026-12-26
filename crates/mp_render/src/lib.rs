@@ -152,12 +152,13 @@ pub enum FrameStatus {
 }
 
 /// Adapter, device and queue. Kept alive across surface teardown.
+#[derive(Clone)]
 pub struct GpuContext {
     pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     device_lost: Arc<AtomicBool>,
-    depth_failed: AtomicBool,
+    depth_failed: Arc<AtomicBool>,
 }
 
 impl GpuContext {
@@ -260,7 +261,7 @@ impl GpuContext {
             device,
             queue,
             device_lost,
-            depth_failed: AtomicBool::new(false),
+            depth_failed: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -286,22 +287,20 @@ pub struct SurfaceState {
 }
 
 /// The resources a frame recorder may use.
+/// Per-frame drawing context handed to `RenderPipeline::draw` and `RenderStage::draw`.
 ///
-/// `mp_render_2d` records its own render pass into `encoder`; the framework
-/// has already cleared the colour attachment, so the pass must use
-/// [`wgpu::LoadOp::Load`].
+/// Higher layers record backend-agnostic commands into [`Self::cmd`] targeting
+/// [`Self::target`] without touching `wgpu` directly.
 pub struct FrameContext<'a> {
-    pub gpu: &'a GpuContext,
+    pub backend: &'a mut dyn GpuBackend,
+    pub cmd: &'a mut CommandList,
+    pub target: RenderTargetRef,
+    pub format: TextureFormat,
+    pub width: u32,
+    pub height: u32,
     /// Only the first owning pipeline may clear the color attachment.
     pub clear_this_pass: bool,
     pub clear_color: Color,
-    pub device: &'a wgpu::Device,
-    pub queue: &'a wgpu::Queue,
-    pub encoder: &'a mut wgpu::CommandEncoder,
-    pub view: &'a wgpu::TextureView,
-    pub format: wgpu::TextureFormat,
-    pub width: u32,
-    pub height: u32,
 }
 
 /// A composable draw stage that records into the framework's single
@@ -348,6 +347,8 @@ impl PipelineCache {
 pub struct RenderManager {
     instance: wgpu::Instance,
     gpu: Option<GpuContext>,
+    backend: Option<WgpuBackend>,
+    frame_cmd: CommandList,
     surface: Option<SurfaceState>,
     pipelines: PipelineCache,
     clear_color: Color,
@@ -367,6 +368,8 @@ impl RenderManager {
         Self {
             instance,
             gpu: None,
+            backend: None,
+            frame_cmd: CommandList::new(),
             surface: None,
             pipelines: PipelineCache::default(),
             clear_color: Color::new(0.03, 0.03, 0.05, 1.0),
@@ -383,6 +386,8 @@ impl RenderManager {
         Self {
             instance,
             gpu: None,
+            backend: None,
+            frame_cmd: CommandList::new(),
             surface: None,
             pipelines: PipelineCache::default(),
             clear_color: Color::new(0.03, 0.03, 0.05, 1.0),
@@ -420,7 +425,9 @@ impl RenderManager {
             .map_err(|error| RenderError::SurfaceCreation(format!("{error:?}")))?;
 
         if self.gpu.is_none() {
-            self.gpu = Some(GpuContext::request(&self.instance, Some(&surface))?);
+            let gpu = GpuContext::request(&self.instance, Some(&surface))?;
+            self.backend = Some(WgpuBackend::new(gpu.clone()));
+            self.gpu = Some(gpu);
         }
         self.attach_surface(surface, width, height)
     }
@@ -466,6 +473,7 @@ impl RenderManager {
     pub fn reset_device(&mut self) {
         self.surface = None;
         self.gpu = None;
+        self.backend = None;
         self.pipelines.clear();
     }
 
@@ -560,12 +568,6 @@ impl RenderManager {
     }
 
     /// Acquire, clear, let `record` draw into the frame, then present.
-    ///
-    /// The closure runs inside the frame lifetime and receives the device,
-    /// queue, encoder, colour view, format and physical size. It must record a
-    /// render pass with [`wgpu::LoadOp::Load`]; the framework has already
-    /// cleared the attachment. This is the seam `mp_render_2d` uses, so this
-    /// crate never needs to know about quads, atlases or shaders.
     pub fn render_frame_with<F>(&mut self, record: F) -> FrameStatus
     where
         F: FnOnce(&mut FrameContext<'_>),
@@ -577,50 +579,43 @@ impl RenderManager {
     ///
     /// Pass `clear_first = false` when the first recorded stage clears the
     /// colour attachment itself (so subsequent stages composite with
-    /// [`wgpu::LoadOp::Load`] without an extra clear pass).
+    /// [`LoadOp::Load`] without an extra clear pass).
     pub fn render_frame_with_clear<F>(&mut self, clear_first: bool, record: F) -> FrameStatus
     where
         F: FnOnce(&mut FrameContext<'_>),
     {
         let clear_color = self.clear_color;
         let mut record = Some(record);
-        self.render_frame_inner(
-            clear_first,
-            &mut |gpu, encoder, view, format, width, height| {
-                let mut context = FrameContext {
-                    gpu,
-                    clear_this_pass: !clear_first,
-                    clear_color,
-                    device: &gpu.device,
-                    queue: &gpu.queue,
-                    encoder,
-                    view,
-                    format,
-                    width,
-                    height,
-                };
-                if let Some(record) = record.take() {
-                    record(&mut context);
-                }
-            },
-        )
+        self.render_frame_inner(clear_first, &mut |backend, cmd, format, width, height| {
+            let mut context = FrameContext {
+                backend,
+                cmd,
+                target: RenderTargetRef::Surface,
+                format,
+                width,
+                height,
+                clear_this_pass: !clear_first,
+                clear_color,
+            };
+            if let Some(record) = record.take() {
+                record(&mut context);
+            }
+        })
     }
 
     /// Acquire, clear unless the first pipeline owns the clear, run every
-    /// pipeline in slice order into the same command encoder, submit, and present.
+    /// pipeline in slice order into the same command list, submit, and present.
     pub fn render_frame_with_pipelines(
         &mut self,
         pipelines: &mut [&mut dyn RenderPipeline],
     ) -> FrameStatus {
         let clear_color = self.clear_color;
-        self.render_frame_inner(false, &mut |gpu, encoder, view, format, width, height| {
+        self.render_frame_inner(false, &mut |backend, cmd, format, width, height| {
             record_pipeline_list(
                 &mut FrameContext {
-                    gpu,
-                    device: &gpu.device,
-                    queue: &gpu.queue,
-                    encoder,
-                    view,
+                    backend,
+                    cmd,
+                    target: RenderTargetRef::Surface,
                     format,
                     width,
                     height,
@@ -637,14 +632,7 @@ impl RenderManager {
     fn render_frame_inner(
         &mut self,
         clear_first: bool,
-        record: &mut dyn FnMut(
-            &GpuContext,
-            &mut wgpu::CommandEncoder,
-            &wgpu::TextureView,
-            wgpu::TextureFormat,
-            u32,
-            u32,
-        ),
+        record: &mut dyn FnMut(&mut dyn GpuBackend, &mut CommandList, TextureFormat, u32, u32),
     ) -> FrameStatus {
         if self.device_lost() {
             return FrameStatus::DeviceLost;
@@ -653,6 +641,9 @@ impl RenderManager {
             return FrameStatus::NoSurface;
         };
         let Some(gpu) = self.gpu.as_ref() else {
+            return FrameStatus::NoDevice;
+        };
+        let Some(backend) = self.backend.as_mut() else {
             return FrameStatus::NoDevice;
         };
         let acquisition = surface_state.surface.get_current_texture();
@@ -676,38 +667,19 @@ impl RenderManager {
         };
 
         let config = &surface_state.config;
+        let format = backend_wgpu_convert::from_wgpu_format(config.format);
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("mp-frame-encoder"),
-            });
+        self.frame_cmd.reset();
         if clear_first {
-            let _clear_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("mp-clear-pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(to_wgpu_color(self.clear_color)),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            self.frame_cmd
+                .clear_color(RenderTargetRef::Surface, self.clear_color);
         }
-
         record(
-            gpu,
-            &mut encoder,
-            &view,
-            config.format,
+            backend,
+            &mut self.frame_cmd,
+            format,
             config.width,
             config.height,
         );
@@ -715,11 +687,13 @@ impl RenderManager {
         if gpu.is_lost() {
             return FrameStatus::DeviceLost;
         }
-        let commands = encoder.finish();
+        if let Err(error) = backend.submit_with_surface(&self.frame_cmd, &view) {
+            log::error!("surface command list submit failed: {error}");
+            return FrameStatus::Skipped;
+        }
         if gpu.is_lost() {
             return FrameStatus::DeviceLost;
         }
-        gpu.queue.submit(Some(commands));
         // Non-blocking poll: drives callbacks without stalling the frame.
         if let Err(error) = gpu.device.poll(wgpu::PollType::Poll) {
             log::warn!("device poll failed: {error}");
@@ -740,6 +714,84 @@ impl RenderManager {
         }
         FrameStatus::Presented
     }
+    /// Cloneable handle to the active `WgpuBackend`, created lazily alongside `GpuContext`.
+    pub fn backend(&self) -> Option<WgpuBackend> {
+        self.backend.clone()
+    }
+
+    /// Current surface format in backend-agnostic representation.
+    pub fn surface_texture_format(&self) -> Option<TextureFormat> {
+        self.surface
+            .as_ref()
+            .map(|state| backend_wgpu_convert::from_wgpu_format(state.config.format))
+    }
+
+    /// Acquire the swapchain frame, submit a recorded [`CommandList`] resolving
+    /// [`RenderTargetRef::Surface`] internally, and present.
+    pub fn render_command_list(&mut self, list: &CommandList) -> FrameStatus {
+        if self.device_lost() {
+            return FrameStatus::DeviceLost;
+        }
+        let Some(surface_state) = self.surface.as_ref() else {
+            return FrameStatus::NoSurface;
+        };
+        let Some(gpu) = self.gpu.as_ref() else {
+            return FrameStatus::NoDevice;
+        };
+        let Some(backend) = self.backend.as_mut() else {
+            return FrameStatus::NoDevice;
+        };
+        let acquisition = surface_state.surface.get_current_texture();
+        if gpu.is_lost() {
+            return FrameStatus::DeviceLost;
+        }
+        let (frame, suboptimal) = match acquisition {
+            wgpu::CurrentSurfaceTexture::Success(texture) => (texture, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => (texture, true),
+            wgpu::CurrentSurfaceTexture::Timeout => return FrameStatus::Skipped,
+            wgpu::CurrentSurfaceTexture::Occluded => return FrameStatus::Skipped,
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                return map_reconfigure_outcome(self.reconfigure_checked());
+            }
+            wgpu::CurrentSurfaceTexture::Lost => return FrameStatus::Lost,
+            wgpu::CurrentSurfaceTexture::Validation => {
+                log::error!("surface validation error while acquiring frame");
+                return FrameStatus::Skipped;
+            }
+        };
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        if let Err(error) = backend.submit_with_surface(list, &view) {
+            log::error!("command list submission failed: {error}");
+            return FrameStatus::Skipped;
+        }
+        if gpu.is_lost() {
+            return FrameStatus::DeviceLost;
+        }
+        let _ = gpu.device.poll(wgpu::PollType::Poll);
+        gpu.queue.present(frame);
+        if gpu.is_lost() {
+            return FrameStatus::DeviceLost;
+        }
+        if suboptimal && let Some(format) = self.reconfigure() {
+            return FrameStatus::FormatChanged(format);
+        }
+        FrameStatus::Presented
+    }
+
+    /// Compile a [`RenderGraph`] and submit it against the swapchain surface.
+    pub fn render_graph(&mut self, graph: &mut RenderGraph) -> FrameStatus {
+        let cmd = match graph.compile() {
+            Ok(cmd) => cmd,
+            Err(error) => {
+                log::error!("render graph compile failed: {error}");
+                return FrameStatus::Skipped;
+            }
+        };
+        self.render_command_list(cmd)
+    }
+
     pub fn gpu(&self) -> Option<&GpuContext> {
         self.gpu.as_ref()
     }
@@ -850,24 +902,7 @@ pub fn record_pipeline_list(
     frame.clear_color = clear_color;
     let clear_first = needs_initial_clear(pipelines);
     if clear_first {
-        let _pass = frame
-            .encoder
-            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("mp-list-clear"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: frame.view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(to_wgpu_color(clear_color)),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+        frame.cmd.clear_color(frame.target, clear_color);
     }
     for (index, pipeline) in pipelines.iter_mut().enumerate() {
         frame.clear_this_pass = index == 0 && !clear_first;
@@ -991,6 +1026,41 @@ mod tests {
         assert!(cache.formats().is_empty());
     }
 }
+
+pub mod backend;
+pub mod backend_headless;
+pub mod backend_wgpu;
+mod backend_wgpu_async;
+mod backend_wgpu_convert;
+mod backend_wgpu_encode;
+pub mod command_list;
+pub mod handles;
+pub mod render_graph;
+pub mod types;
+
+pub use backend::{AsyncGpuBackend, GpuBackend};
+pub use backend_headless::{
+    HeadlessRecorderBackend, RecordedBindGroup, RecordedDraw, RecordedDrawKind, RecordedFrame,
+    RecordedPassTrace, RecordedUpload,
+};
+pub use backend_wgpu::WgpuBackend;
+pub use command_list::{
+    BufferUpload, CommandList, DrawCmd, MAX_DYNAMIC_OFFSETS, PassRecorder, RecordedPass,
+};
+pub use handles::{
+    BindGroupId, BindGroupLayoutId, BufferId, NodeId, PipelineId, RenderTargetId, RenderTargetRef,
+    SamplerId, TextureId,
+};
+pub use render_graph::{RenderGraph, RenderGraphError, ViewportNodeDesc};
+pub use types::{
+    AdapterInfo, AddressMode, BackendLimits, BindGroupEntryDesc, BindGroupLayoutEntryDesc,
+    BindingType, BlendModeDesc, BufferDesc, BufferUsage, ColorAttachmentDesc, ColorWriteMask,
+    CompareFunc, CullMode, DepthBiasDesc, DepthStencilAttachmentDesc, DepthStencilDesc, FilterMode,
+    FormatFeatures, IndexFormat, LoadOp, PipelineDesc, RenderPassDesc, RenderTargetDesc,
+    RenderTargetInfo, SamplerDesc, Scissor, ShaderStage, StencilFaceDesc, StencilOp,
+    StencilStateDesc, StoreOp, TextureDesc, TextureFormat, TextureUsage, VertexAttributeDesc,
+    VertexBufferLayoutDesc, VertexFormat, VertexStepMode, Viewport,
+};
 
 mod gpu_error;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
