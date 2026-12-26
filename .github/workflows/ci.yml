@@ -327,6 +327,17 @@ jobs:
           echo "$version"
           test "$version" = "wasm-bindgen 0.2.130"
 
+      - name: Install pinned wasi-sdk 34.0 for scripted Luau web builds
+        run: |
+          WASI_URL="https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz"
+          WASI_SHA="b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4"
+          curl -fsSL "$WASI_URL" -o "$RUNNER_TEMP/wasi-sdk.tar.gz"
+          echo "$WASI_SHA  $RUNNER_TEMP/wasi-sdk.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/wasi-sdk"
+          tar -xzf "$RUNNER_TEMP/wasi-sdk.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/wasi-sdk"
+          rm -f "$RUNNER_TEMP/wasi-sdk.tar.gz"
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
+
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Clippy wasm32 browser crates
@@ -336,6 +347,18 @@ jobs:
             -p mp_render -p mp_render_2d -p mp_render_3d -p mp_runtime \
             -p mp_mobile_kit -p mp_physics_2d -p mp_web -p m2_arcade -p m4_hybrid_3d \
             -- -D warnings
+          SYSROOT="$WASI_SDK_PATH/share/wasi-sysroot"
+          export CC_wasm32_unknown_unknown="$WASI_SDK_PATH/bin/clang"
+          export CXX_wasm32_unknown_unknown="$WASI_SDK_PATH/bin/clang++"
+          export AR_wasm32_unknown_unknown="$WASI_SDK_PATH/bin/llvm-ar"
+          export CXXSTDLIB_wasm32_unknown_unknown="c++"
+          export CFLAGS_wasm32_unknown_unknown="--target=wasm32-wasip1 --sysroot=$SYSROOT"
+          export LUAU_CXXFLAGS="--target=wasm32-wasip1 --sysroot=$SYSROOT -fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -include stdlib.h"
+          export CXXFLAGS_wasm32_unknown_unknown="$LUAU_CXXFLAGS"
+          cargo clippy --target wasm32-unknown-unknown --locked --lib --message-format=short \
+            -p mp_script -- -D warnings
+          cargo clippy --target wasm32-unknown-unknown --locked --lib --message-format=short \
+            -p mp_web --features scripting -- -D warnings
 
       - name: Build and verify release web bundles
         run: |
@@ -394,6 +417,128 @@ jobs:
                   server.server_close()
           PY
 
+      - name: Build and verify scripted Luau release web bundle
+        run: |
+          SCRIPT_DIR="$RUNNER_TEMP/luau_web_smoke"
+          rm -rf "$SCRIPT_DIR"
+          ./target/debug/mp new "$SCRIPT_DIR" --template luau --engine-path "$PWD" --json
+          cp Cargo.lock "$SCRIPT_DIR/Cargo.lock"
+          cat > "$SCRIPT_DIR/scripts/helper.luau" <<'LUAU'
+          --!strict
+          return { radius = 160 }
+          LUAU
+          cat > "$SCRIPT_DIR/scripts/main.luau" <<'LUAU'
+          --!strict
+          local helper = require("helper")
+          local M = {}
+
+          function M.on_init(state: any)
+              local ok, err = pcall(function()
+                  error("probe_caught")
+              end)
+              assert(not ok and string.find(tostring(err), "probe_caught", 1, true) ~= nil, "pcall failed")
+              state.ticks = 0
+              state.taps = 0
+              state.player = mp.entity("player")
+          end
+
+          function M.on_gesture(state: any, kind: string, _x: number, _y: number, _dx: number, _dy: number)
+              if kind == "tap" then
+                  state.taps += 1
+              end
+          end
+
+          function M.on_tick(state: any, _dt: number)
+              state.ticks += 1
+              local id = state.player
+              if id then
+                  local t = state.ticks * 0.04
+                  local r = helper.radius + state.taps * 4
+                  mp.set_pos(id, 540 + mp.cos(t) * r, 1200 + mp.sin(t) * r)
+              end
+          end
+
+          return M
+          LUAU
+          ./target/debug/mp doctor --web "$SCRIPT_DIR" --json
+          ./target/debug/mp build web --release --json "$SCRIPT_DIR"
+          SCRIPT_DIR="$SCRIPT_DIR" python3 - <<'PY'
+          import functools, gzip, http.server, json, os, pathlib, threading, urllib.request
+
+          RAW_LIMIT = 10 * 1024 * 1024
+          GZIP_LIMIT = 4 * 1024 * 1024
+          bundle = pathlib.Path(os.environ["SCRIPT_DIR"]) / "dist" / "web"
+          manifest = json.loads((bundle / "mp_web.json").read_text("utf-8"))
+          assert manifest["format"] == 1, manifest
+          assert manifest["scripting"] is True, manifest
+          assert manifest["script_entry"] == "scripts/main.luau", manifest
+          for flag in ("ads", "billing", "play_games"):
+              assert manifest[flag] is False, manifest
+          for rel in ("scripts/main.luau", "scripts/helper.luau"):
+              assert rel in manifest["assets"], manifest["assets"]
+              assert (bundle / rel).is_file(), rel
+
+          wasm_files = list(bundle.glob("*_bg.wasm"))
+          assert len(wasm_files) == 1, wasm_files
+          wasm_bytes = wasm_files[0].read_bytes()
+          assert wasm_bytes[:8] == b"\x00asm\x01\x00\x00\x00"
+          gz_bytes = gzip.compress(wasm_bytes, compresslevel=9, mtime=0)
+          assert len(wasm_bytes) <= RAW_LIMIT, f"raw {len(wasm_bytes)} > {RAW_LIMIT}"
+          assert len(gz_bytes) <= GZIP_LIMIT, f"gzip {len(gz_bytes)} > {GZIP_LIMIT}"
+
+          pos = 8
+          def uleb():
+              global pos
+              r = s = 0
+              while True:
+                  b = wasm_bytes[pos]; pos += 1
+                  r |= (b & 0x7f) << s
+                  if not (b & 0x80): return r
+                  s += 7
+          def read_str():
+              global pos
+              n = uleb()
+              v = wasm_bytes[pos:pos+n].decode("utf-8", "replace")
+              pos += n
+              return v
+          wasi_mods = []
+          while pos < len(wasm_bytes):
+              sec = wasm_bytes[pos]; pos += 1
+              sz = uleb()
+              end = pos + sz
+              if sec == 2:
+                  cnt = uleb()
+                  for _ in range(cnt):
+                      mod = read_str(); _ = read_str(); kind = wasm_bytes[pos]; pos += 1
+                      if kind == 0: uleb()
+                      elif kind == 1: pos += 1; fl = uleb(); uleb(); (uleb() if fl & 1 else None)
+                      elif kind == 2: fl = uleb(); uleb(); (uleb() if fl & 1 else None)
+                      elif kind == 3: pos += 2
+                      elif kind == 4: pos += 1; uleb()
+                      if "wasi" in mod.lower():
+                          wasi_mods.append(mod)
+              pos = end
+          assert not wasi_mods, f"Unexpected WASI imports: {wasi_mods}"
+          print(f"luau_web_smoke: raw={len(wasm_bytes)} gzip={len(gz_bytes)} wasi_imports=0")
+
+          class QuietHandler(http.server.SimpleHTTPRequestHandler):
+              def log_message(self, format, *args):
+                  pass
+          QuietHandler.extensions_map[".wasm"] = "application/wasm"
+          handler = functools.partial(QuietHandler, directory=str(bundle))
+          server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+          port = server.server_address[1]
+          thread = threading.Thread(target=server.serve_forever, daemon=True)
+          thread.start()
+          try:
+              with urllib.request.urlopen(f"http://127.0.0.1:{port}/scripts/main.luau", timeout=10) as resp:
+                  assert resp.status == 200
+                  _ = resp.read()
+          finally:
+              server.shutdown()
+              server.server_close()
+          PY
+
       - name: Install pinned headless Chromium for Web smoke
         run: |
           mkdir -p "$RUNNER_TEMP/web-smoke"
@@ -420,17 +565,18 @@ jobs:
           };
 
           const cases = [
-            { name: "m2_arcade", backend: "webgpu", expectedBackend: "webgpu" },
-            { name: "m2_arcade", backend: "webgl2", expectedBackend: "webgl" },
-            { name: "m4_hybrid_3d", backend: "webgpu", expectedBackend: "webgpu" },
-            { name: "m4_hybrid_3d", backend: "webgl2", expectedBackend: "webgl" },
+            { name: "m2_arcade", src: path.resolve("examples", "m2_arcade", "dist", "web"), backend: "webgpu", expectedBackend: "webgpu", tap: false },
+            { name: "m2_arcade", src: path.resolve("examples", "m2_arcade", "dist", "web"), backend: "webgl2", expectedBackend: "webgl", tap: false },
+            { name: "m4_hybrid_3d", src: path.resolve("examples", "m4_hybrid_3d", "dist", "web"), backend: "webgpu", expectedBackend: "webgpu", tap: false },
+            { name: "m4_hybrid_3d", src: path.resolve("examples", "m4_hybrid_3d", "dist", "web"), backend: "webgl2", expectedBackend: "webgl", tap: false },
+            { name: "luau_web_smoke", src: path.join(process.env.RUNNER_TEMP, "luau_web_smoke", "dist", "web"), backend: "webgpu", expectedBackend: "webgpu", tap: true },
+            { name: "luau_web_smoke", src: path.join(process.env.RUNNER_TEMP, "luau_web_smoke", "dist", "web"), backend: "webgl2", expectedBackend: "webgl", tap: true },
           ];
 
           const tmpRoot = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, "mp-smoke-"));
           const results = [];
 
-          for (const { name, backend, expectedBackend } of cases) {
-            const src = path.resolve("examples", name, "dist", "web");
+          for (const { name, src, backend, expectedBackend, tap } of cases) {
             const dir = path.join(tmpRoot, `${name}-${backend}`);
             fs.cpSync(src, dir, { recursive: true });
             const manifestPath = path.join(dir, "mp_web.json");
@@ -513,6 +659,10 @@ jobs:
                 waitError = String(err);
               }
 
+              if (tap) {
+                await page.mouse.click(270, 480);
+                await page.waitForTimeout(250);
+              }
               telemetry = await page.evaluate(() => {
                 const canvas = document.querySelector("#mindpalace-canvas");
                 const root = document.documentElement;
@@ -544,6 +694,50 @@ jobs:
             if (errors.length > 0) failures.push(`errors=${errors.join(" | ")}`);
             console.log(`SMOKE_CASE ${name}/${backend}: state=${telemetry.state} backend=${telemetry.backend} frames=${telemetry.frames} canvas=${telemetry.width}x${telemetry.height} failures=${failures.length}`);
             results.push({ name, backend, expectedBackend, shot, telemetry, errors, external, failures });
+          }
+
+          // Verify uncaught Luau runtime error surfaces visibly in #mp-web-error.
+          {
+            const errDir = path.join(tmpRoot, "luau-error-smoke");
+            fs.cpSync(path.join(process.env.RUNNER_TEMP, "luau_web_smoke", "dist", "web"), errDir, { recursive: true });
+            const errManifestPath = path.join(errDir, "mp_web.json");
+            const errManifest = JSON.parse(fs.readFileSync(errManifestPath, "utf8"));
+            errManifest.backend = "webgl2";
+            fs.writeFileSync(errManifestPath, JSON.stringify(errManifest, null, 2) + "\n");
+            fs.writeFileSync(path.join(errDir, "scripts", "main.luau"), "--!strict\nerror(\"forced_web_error\")\n");
+            const errServer = http.createServer((req, res) => {
+              const reqPath = decodeURIComponent((req.url || "/").split("?")[0]);
+              const rel = reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "");
+              const filePath = path.resolve(errDir, rel);
+              if (!filePath.startsWith(errDir + path.sep) || !fs.existsSync(filePath)) {
+                res.writeHead(404); res.end("not found"); return;
+              }
+              res.writeHead(200, { "Content-Type": MIME[path.extname(filePath)] || "application/octet-stream" });
+              fs.createReadStream(filePath).pipe(res);
+            });
+            await new Promise((resolve) => errServer.listen(0, "127.0.0.1", resolve));
+            const errOrigin = `http://127.0.0.1:${errServer.address().port}`;
+            const errBrowser = await chromium.launch({
+              channel: "chromium",
+              headless: true,
+              args: ["--no-sandbox", "--disable-setuid-sandbox", "--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"],
+            });
+            try {
+              const page = await (await errBrowser.newContext({ viewport: { width: 540, height: 960 } })).newPage();
+              await page.goto(`${errOrigin}/`, { waitUntil: "domcontentloaded", timeout: 30000 });
+              await page.waitForSelector("#mp-web-error", { timeout: 15000 });
+              const errState = await page.evaluate(() => ({
+                state: document.documentElement.getAttribute("data-mp-state"),
+                text: document.querySelector("#mp-web-error")?.textContent || "",
+              }));
+              if (errState.state !== "error" || !errState.text.includes("forced_web_error")) {
+                throw new Error(`Expected visible forced_web_error overlay, got ${JSON.stringify(errState)}`);
+              }
+              console.log(`PASS luau_error_overlay: state=${errState.state}`);
+            } finally {
+              await errBrowser.close();
+              errServer.close();
+            }
           }
 
           const resultsPath = path.join(tmpRoot, "results.json");

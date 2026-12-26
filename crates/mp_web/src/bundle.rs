@@ -65,6 +65,8 @@ pub struct BundleManifest {
     pub seed: u64,
     #[serde(default)]
     pub scripting: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_entry: Option<String>,
     #[serde(default)]
     pub ads: bool,
     #[serde(default)]
@@ -87,7 +89,6 @@ impl BundleManifest {
         }
         validate_project_id(&self.project_id)?;
         for (field, enabled) in [
-            ("scripting", self.scripting),
             ("ads", self.ads),
             ("billing", self.billing),
             ("play_games", self.play_games),
@@ -95,6 +96,21 @@ impl BundleManifest {
             if enabled {
                 return Err(format!(
                     "manifest field `{field}` is true, but the web host does not support it"
+                ));
+            }
+        }
+        if !self.scripting && self.script_entry.is_some() {
+            return Err("manifest sets `script_entry` while `scripting` is false".to_owned());
+        }
+        if self.scripting {
+            let entry = self
+                .script_entry
+                .as_deref()
+                .ok_or_else(|| "manifest enables `scripting` without `script_entry`".to_owned())?;
+            validate_bundle_path(entry).map_err(|error| format!("script_entry path: {error}"))?;
+            if !entry.starts_with("scripts/") || !entry.ends_with(".luau") {
+                return Err(format!(
+                    "script_entry `{entry}` must live under scripts/ and end with .luau"
                 ));
             }
         }
@@ -140,6 +156,14 @@ impl BundleManifest {
             return Err(format!(
                 "manifest scene {:?} is not listed in assets",
                 self.scene
+            ));
+        }
+        if self.scripting
+            && let Some(entry) = self.script_entry.as_deref()
+            && !seen.contains(entry)
+        {
+            return Err(format!(
+                "manifest script_entry {entry:?} is not listed in assets"
             ));
         }
         Ok(())

@@ -72,11 +72,7 @@ fn stderr(output: &Output) -> String {
 fn zip_apk(apk: &Path, entries: &[(&str, &Path)]) {
     let mut command = Command::new("python3");
     command.arg("-c").arg(
-        "import sys, zipfile\n\
-         z = zipfile.ZipFile(sys.argv[1], 'w')\n\
-         for i in range(2, len(sys.argv), 2):\n\
-             z.write(sys.argv[i + 1], sys.argv[i])\n\
-         z.close()\n",
+        "import sys, zipfile\nz = zipfile.ZipFile(sys.argv[1], 'w')\nfor i in range(2, len(sys.argv), 2):\n    z.write(sys.argv[i + 1], sys.argv[i])\nz.close()\n",
     );
     command.arg(apk);
     for (name, path) in entries {

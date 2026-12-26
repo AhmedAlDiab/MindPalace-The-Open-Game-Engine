@@ -55,7 +55,7 @@ impl ErrorClass {
                 "remove symlinks, Lua scripts, invalid or reserved paths, and excess or oversized assets"
             }
             Self::Toolchain => {
-                "install rustc, cargo, the wasm32-unknown-unknown target, and wasm-bindgen-cli matching Cargo.lock"
+                "install rustc, cargo, the wasm32-unknown-unknown target, wasm-bindgen-cli matching Cargo.lock, and (for scripted web builds) wasi-sdk 34+ via WASI_SDK_PATH"
             }
             Self::Cargo => "fix the Rust compile errors shown in error_excerpt",
             Self::Artifact => "build exactly one cdylib wasm library artifact for this Cargo.toml",

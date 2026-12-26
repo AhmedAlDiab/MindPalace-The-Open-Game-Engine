@@ -83,7 +83,7 @@ pub(super) fn printable_ascii(value: Value) -> Option<u8> {
     ((32.0..=126.0).contains(&n) && n.fract() == 0.0).then_some(n as u8)
 }
 
-pub(crate) fn strict_str(value: &Value) -> Option<mlua::BorrowedStr<'_>> {
+pub(crate) fn strict_str(value: &Value) -> Option<mlua::BorrowedStr> {
     let Value::String(text) = value else {
         return None;
     };

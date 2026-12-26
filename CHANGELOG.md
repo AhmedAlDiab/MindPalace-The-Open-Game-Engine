@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (Track 2 M1 — `mp build web` Phase B: Luau Scripting on WASM, target `v0.16.0`)
+
+- **Luau on `wasm32-unknown-unknown` (`mp_script`, `mlua 0.12.3`):** Upgraded `mlua` from `0.11.6` to `0.12.3` (`luau0-src 0.24.1+luau748`, `mlua-sys 0.14.0`, `maybe-dangling 0.1.2`) and added `crates/mp_script/src/wasm_shim.rs` using pinned SHA-256-verified `wasi-sdk-34.0` C++17 Wasm exception handling (`-fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false`), unified Rust-allocator `malloc`/`calloc`/`realloc`/`free`/`aligned_alloc`/`memalign`/`posix_memalign` overrides with a 16-byte header, `init_cpp_runtime()` (`std::sync::Once` over `__wasm_call_ctors`), and zero-import `__wasi_*` stubs (`4e8272f`).
+- **Opt-in scripting in `mp_web` and runtime error surfacing (`mp_web`, `mp_runtime`):** Added the `scripting = ["dep:mp_script"]` Cargo feature on `mp_web` (leaving scriptless Phase A builds with `0` Luau crates), optional `script_entry` on `mp_web.json` (`skip_serializing_if = "Option::is_none"`), project-relative `dist/web/scripts/**/*.luau` loading, and defaulted `RuntimeHook::last_error()` / `GameApp::script_error()` (`603b283`).
+- **Scripted web CLI and CI (`mp_cli`, `.github/workflows/ci.yml`):** Added `crates/mp_cli/src/web_build/toolchain.rs` (`probe_wasi_sdk()`), Stage 1 `mp_script::check_script_source` preflight, scripted `scripts/**/*.luau` collection, `web_scripting` diagnostics in `mp doctor --web` (exit `4` when `wasi-sdk` is missing for scripted projects), and `--template luau` web scaffolding (`ce475f9`). Extended CI `web-wasm` with pinned `wasi-sdk-34.0`, `mp_script` and `mp_web --features scripting` `wasm32` Clippy, scripted `--template luau` release builds (`<= 10 MiB` raw / `<= 4 MiB` gzip ceilings, `0` WASI imports), and Chromium WebGPU/WebGL2 + uncaught-error overlay checks.
+
+### Verification (Track 2 M1 — `mp build web` Phase B)
+
+- **P0 V8 Wasm-EH probe (`wasi-sdk-34.0`, `mlua 0.12.3`, `wasm-bindgen 0.2.130`, Node `v22.21.1`):** Passed on both Rust `1.96.0` (`2,036,863 B`) and `1.100.1` (`2,045,104 B`) with `0` `wasi_snapshot_preview1` imports, `pcall(error)` recovery, uncaught `error()` propagation, instruction-limit watchdog trip, `16 MiB` OOM catch, and locked 600-tick hash `a323325b725f8342`.
+- **Release web bundles (locked, `wasm-bindgen 0.2.130`, Rust `1.96.0`):**
+  - Phase A `examples/m2_arcade`: `scripting: false`, raw `.wasm` **2,955,009 B**, gzip `-9` **1,101,913 B**, total **4,340,158 B** (`15` files, `10` assets), `0` Luau crates in `cargo tree`.
+  - Phase A `examples/m4_hybrid_3d`: `scripting: false`, raw `.wasm` **2,459,163 B**, gzip `-9` **904,038 B**, total **3,373,411 B** (`9` files, `4` assets), `0` Luau crates in `cargo tree`.
+  - Phase B `--template luau` (`phaseb_luau_smoke`): `scripting: true`, `script_entry: "scripts/main.luau"`, raw `.wasm` **4,104,580 B** (`<= 10 MiB`), gzip `-9` **1,478,582 B** (`<= 4 MiB`), total **4,243,458 B** (`8` files, `scripts/helper.luau` + `scripts/main.luau`), `0` `wasi_snapshot_preview1` imports.
+
 ### Added (Track 2 M1 — `mp build web` Phase A, target `v0.16.0`)
 
 - **Browser host and renderer (`mp_web`, `mp_render`, `mp_render_2d`, `mp_render_3d`):** Added the `mp_web` browser host crate with strict `mp_web.json` manifest validation, bounded same-origin streaming fetches, async WebGPU initialization with explicit WebGL2 fallback and backend selection (`auto`/`webgpu`/`webgl2`), DPR-clamped canvas sizing, pointer input mapping, gesture-unlocked Web Audio PCM pumping, namespaced `localStorage`, and hybrid 3D + 2D HUD composition (`57b5e58`, `7149fee`, `48fd135`).
