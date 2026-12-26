@@ -251,14 +251,29 @@ fn gestures_do_not_allocate_over_warm_ticks() {
         &[down, second, drag, opposing, up, lift],
         &[down, drag, second, motion, cancel, lift],
     ];
+    let mut multi = GestureRecognizer::new(GestureConfig {
+        multi_touch: true,
+        ..GestureConfig::default()
+    });
+    let multi_samples: &[&[TouchEvent]] = &[
+        &[down, second, opposing, lift, up],
+        &[down, second, up, touch(1, Up, 120., 2)],
+    ];
     for sample in samples {
         recognizer.process(1, sample);
+    }
+    for sample in multi_samples {
+        multi.process(1, sample);
     }
     let before = begin();
     for tick in 2..2000 {
         for sample in samples {
             recognizer.process(tick, sample);
             std::hint::black_box(recognizer.events());
+        }
+        for sample in multi_samples {
+            multi.process(tick, sample);
+            std::hint::black_box(multi.events());
         }
     }
     let after = end();

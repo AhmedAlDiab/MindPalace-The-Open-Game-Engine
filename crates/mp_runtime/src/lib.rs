@@ -2615,7 +2615,7 @@ mod tests {
             .components
             .get("Broken")
             .expect("non-finite component stays in the snapshot");
-        assert_eq!(broken["value"], Value::String("NaN".to_owned()));
+        assert_eq!(broken["value"], serde_json::json!({ "$non_finite": "nan" }));
 
         assert_ne!(nan_snapshot.state_hash, zero.snapshot().state_hash);
         assert_ne!(nan_snapshot.state_hash, plain.snapshot().state_hash);

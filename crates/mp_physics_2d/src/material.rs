@@ -45,6 +45,134 @@ impl Material2D {
     }
 }
 
+/// Symmetric combine rule for pairwise friction and restitution (`P13`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CombineRule {
+    #[default]
+    Average,
+    Min,
+    Max,
+    Multiply,
+    GeometricMean,
+}
+
+impl CombineRule {
+    /// Order-independent rule resolution (`resolve(a, b) == resolve(b, a)`).
+    ///
+    /// Higher-priority rules override lower-priority ones:
+    /// `Max > Multiply > Min > GeometricMean > Average`.
+    pub const fn resolve(a: Self, b: Self) -> Self {
+        const fn rank(r: CombineRule) -> u8 {
+            match r {
+                CombineRule::Average => 0,
+                CombineRule::GeometricMean => 1,
+                CombineRule::Min => 2,
+                CombineRule::Multiply => 3,
+                CombineRule::Max => 4,
+            }
+        }
+        if rank(a) >= rank(b) { a } else { b }
+    }
+
+    /// Combines two finite scalar properties using this rule.
+    pub fn combine(self, a: f32, b: f32) -> f32 {
+        let va = if a.is_finite() { a.max(0.0) } else { 0.0 };
+        let vb = if b.is_finite() { b.max(0.0) } else { 0.0 };
+        let out = match self {
+            Self::Average => (va + vb) * 0.5,
+            Self::Min => va.min(vb),
+            Self::Max => va.max(vb),
+            Self::Multiply => va * vb,
+            Self::GeometricMean => libm::sqrtf((va * vb).max(0.0)),
+        };
+        if out.is_finite() { out } else { 0.0 }
+    }
+}
+
+/// Stable handle referencing a shared material slot inside [`MaterialTable`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MaterialId(pub u16);
+
+/// Maximum shared materials stored inside a [`MaterialTable`].
+pub const MAX_MATERIALS: usize = 64;
+
+/// Shared physical material paired with explicit combine rules.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SharedMaterial {
+    pub material: Material2D,
+    pub friction_combine: CombineRule,
+    pub restitution_combine: CombineRule,
+}
+
+impl From<Material2D> for SharedMaterial {
+    fn from(material: Material2D) -> Self {
+        Self {
+            material,
+            friction_combine: CombineRule::GeometricMean,
+            restitution_combine: CombineRule::Min,
+        }
+    }
+}
+
+impl SharedMaterial {
+    pub fn sanitized(self) -> Option<Self> {
+        Some(Self {
+            material: self.material.sanitized()?,
+            friction_combine: self.friction_combine,
+            restitution_combine: self.restitution_combine,
+        })
+    }
+}
+
+/// Fixed-capacity shared material table (`0` heap allocations).
+#[derive(Clone, Copy, Debug)]
+pub struct MaterialTable {
+    slots: [Option<SharedMaterial>; MAX_MATERIALS],
+}
+
+impl Default for MaterialTable {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MaterialTable {
+    pub const fn new() -> Self {
+        Self {
+            slots: [None; MAX_MATERIALS],
+        }
+    }
+
+    pub fn add(&mut self, material: SharedMaterial) -> Option<MaterialId> {
+        let sanitized = material.sanitized()?;
+        let idx = self.slots.iter().position(Option::is_none)?;
+        self.slots[idx] = Some(sanitized);
+        Some(MaterialId(idx as u16))
+    }
+
+    pub fn set(&mut self, id: MaterialId, material: SharedMaterial) -> bool {
+        let Some(sanitized) = material.sanitized() else {
+            return false;
+        };
+        let Some(slot) = self.slots.get_mut(id.0 as usize) else {
+            return false;
+        };
+        *slot = Some(sanitized);
+        true
+    }
+
+    pub fn get(&self, id: MaterialId) -> Option<SharedMaterial> {
+        self.slots.get(id.0 as usize).copied().flatten()
+    }
+
+    pub fn remove(&mut self, id: MaterialId) -> bool {
+        let Some(slot) = self.slots.get_mut(id.0 as usize) else {
+            return false;
+        };
+        slot.take().is_some()
+    }
+}
+
 /// One sub-shape contribution for [`composite_body_properties`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MaterialPiece {

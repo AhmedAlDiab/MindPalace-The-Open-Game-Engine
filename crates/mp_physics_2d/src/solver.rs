@@ -1,6 +1,7 @@
 //! Accumulated sequential impulse solver with live rotational position solve.
 
 use crate::body::{BodyType, RigidBody2D};
+use crate::material::{CombineRule, SharedMaterial};
 use crate::narrowphase::Contact2D;
 use crate::shape::{cross, dot, sub};
 
@@ -13,9 +14,54 @@ const POSITION_PERCENT: f32 = 0.25;
 /// Maximum linear positional correction applied in one iteration.
 const MAX_POSITION_CORRECTION: f32 = 0.2;
 
-/// Solves normal and Coulomb friction impulses using Erin Catto's accumulated
-/// impulse clamping across sequential solver iterations.
+/// Applies cached normal and tangent impulses before sequential velocity solves (`SP2`).
+pub fn warm_start_contact(a: &mut RigidBody2D, b: &mut RigidBody2D, c: &Contact2D) {
+    if a.body_type != BodyType::Dynamic && b.body_type != BodyType::Dynamic {
+        return;
+    }
+    let n = c.normal;
+    if !n[0].is_finite()
+        || !n[1].is_finite()
+        || !c.normal_impulse.is_finite()
+        || !c.tangent_impulse.is_finite()
+    {
+        return;
+    }
+    if c.normal_impulse == 0.0 && c.tangent_impulse == 0.0 {
+        return;
+    }
+    let t = [-n[1], n[0]];
+    let impulse = [
+        n[0] * c.normal_impulse + t[0] * c.tangent_impulse,
+        n[1] * c.normal_impulse + t[1] * c.tangent_impulse,
+    ];
+    if impulse[0].is_finite() && impulse[1].is_finite() {
+        a.apply_impulse_at([-impulse[0], -impulse[1]], c.point);
+        b.apply_impulse_at(impulse, c.point);
+    }
+}
+
+/// Solves normal and Coulomb friction impulses using each body's inline material
+/// with default combine rules (`Min` restitution, `GeometricMean` friction).
 pub fn solve_contact_velocity(a: &mut RigidBody2D, b: &mut RigidBody2D, c: &mut Contact2D) {
+    solve_contact_velocity_with_materials(
+        a,
+        b,
+        c,
+        SharedMaterial::from(a.material),
+        SharedMaterial::from(b.material),
+    );
+}
+
+/// Solves normal and Coulomb friction impulses using Erin Catto's accumulated
+/// impulse clamping and explicit symmetric material combine rules (`P13`).
+pub fn solve_contact_velocity_with_materials(
+    a: &mut RigidBody2D,
+    b: &mut RigidBody2D,
+    c: &mut Contact2D,
+    mat_a: SharedMaterial,
+    mat_b: SharedMaterial,
+) {
     if a.body_type != BodyType::Dynamic && b.body_type != BodyType::Dynamic {
         return;
     }
@@ -39,13 +85,16 @@ pub fn solve_contact_velocity(a: &mut RigidBody2D, b: &mut RigidBody2D, c: &mut 
         return;
     }
 
-    // Restitution applies only on initial impact before normal impulse accumulates.
-    let bounce_bias = if c.normal_impulse == 0.0 && vel_along_normal < -RESTITUTION_THRESHOLD {
-        a.material.restitution.min(b.material.restitution) * vel_along_normal
-    } else {
-        0.0
-    };
-    let dj = -(vel_along_normal + bounce_bias) / inv_mass_n;
+    // Latch restitution bias once on initial impact so later solver iterations
+    // do not pull a separating bouncy body back down to zero normal velocity.
+    if c.bounce_bias == 0.0 && c.normal_impulse == 0.0 && vel_along_normal < -RESTITUTION_THRESHOLD
+    {
+        let e = CombineRule::resolve(mat_a.restitution_combine, mat_b.restitution_combine)
+            .combine(mat_a.material.restitution, mat_b.material.restitution)
+            .clamp(0.0, 1.0);
+        c.bounce_bias = e * vel_along_normal;
+    }
+    let dj = -(vel_along_normal + c.bounce_bias) / inv_mass_n;
     let old_jn = c.normal_impulse;
     let next_jn = (old_jn + dj).max(0.0);
     let apply_n = next_jn - old_jn;
@@ -67,7 +116,8 @@ pub fn solve_contact_velocity(a: &mut RigidBody2D, b: &mut RigidBody2D, c: &mut 
         return;
     }
     let djt = -dot(rv2, t) / inv_mass_t;
-    let mu = libm::sqrtf((a.material.friction * b.material.friction).max(0.0));
+    let mu = CombineRule::resolve(mat_a.friction_combine, mat_b.friction_combine)
+        .combine(mat_a.material.friction, mat_b.material.friction);
     let max_jt = c.normal_impulse * mu;
     let old_jt = c.tangent_impulse;
     let next_jt = (old_jt + djt).clamp(-max_jt, max_jt);

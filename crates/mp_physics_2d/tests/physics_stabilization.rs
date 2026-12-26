@@ -1,9 +1,10 @@
-//! Stabilization proofs for `mp_physics_2d` (`P1`, `P3`, `P4`, `P5`, `P6`, `P8`, `SP1`–`SP4`).
+//! Stabilization proofs for `mp_physics_2d` (`P1`, `P3`–`P6`, `P8`, `P11`, `P13`, `S5`, `SP1`–`SP4`).
 
 use mp_physics_2d::{
-    BodyId, ColliderShape, ConvexPolygon2D, JointId, MAX_CONTACTS, Material2D, MaterialPiece,
-    PhysicsConfig, PhysicsWorld2D, PinJoint2D, RigidBody2D, collide_bodies,
-    composite_body_properties, polygon_density_properties,
+    BodyId, ColliderShape, CombineRule, ConvexPolygon2D, Falloff, GravityWell2D, JointId,
+    MAX_CONTACTS, Material2D, MaterialPiece, PhysicsConfig, PhysicsWorld2D, PinJoint2D,
+    RigidBody2D, SharedMaterial, WellId, collide_bodies, composite_body_properties,
+    polygon_density_properties,
 };
 
 #[test]
@@ -115,10 +116,11 @@ fn concentric_polygons_push_apart_along_outward_reference_normal() {
 fn dense_contact_overflow_counts_dropped_without_half_manifolds() {
     let mut world = PhysicsWorld2D::new(PhysicsConfig {
         gravity: [0.0, 0.0],
+        debug_assert_on_overflow: false,
         ..Default::default()
     });
     let mat = Material2D::default();
-    for i in 0..40 {
+    for i in 0..50 {
         world
             .add_body(
                 RigidBody2D::new_dynamic(
@@ -136,8 +138,34 @@ fn dense_contact_overflow_counts_dropped_without_half_manifolds() {
     assert!(world.contacts().len() <= MAX_CONTACTS);
     assert!(
         world.dropped_contacts() > 0,
-        "40 overlapping circles (780 pairs) must exceed MAX_CONTACTS=512"
+        "50 overlapping circles (1225 pairs) must exceed MAX_CONTACTS=1024"
     );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "contact buffer overflow")]
+fn dense_contact_overflow_triggers_debug_assert_by_default() {
+    let mut world = PhysicsWorld2D::new(PhysicsConfig {
+        gravity: [0.0, 0.0],
+        ..Default::default()
+    });
+    let mat = Material2D::default();
+    for i in 0..50 {
+        world
+            .add_body(
+                RigidBody2D::new_dynamic(
+                    BodyId(0),
+                    ColliderShape::Circle { radius: 2.0 },
+                    mat,
+                    [(i % 5) as f32 * 0.1, (i / 5) as f32 * 0.1],
+                    0.0,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+    }
+    world.step(1.0 / 60.0);
 }
 
 #[test]
@@ -325,4 +353,215 @@ fn polygon_poly_contacts_stay_unique_and_finite() {
             }));
         }
     }
+}
+
+#[test]
+fn overlapping_rotated_boxes_always_produce_a_contact_s5() {
+    let shape = ColliderShape::Box {
+        half_extents: [1.0, 0.5],
+    };
+    let mat = Material2D::default();
+    let a = RigidBody2D::new_dynamic(BodyId(1), shape, mat, [0.0, 0.0], 0.0).unwrap();
+    for rot_deg in [0.0_f32, 15.0, 30.0, 45.0, 75.0, 90.0] {
+        for offset in [[0.0, 0.0], [0.25, 0.1], [0.95, 0.0], [0.0, 0.49]] {
+            let b = RigidBody2D::new_dynamic(BodyId(2), shape, mat, offset, rot_deg.to_radians())
+                .unwrap();
+            let m = collide_bodies(&a, &b).unwrap_or_else(|| {
+                panic!("overlapping boxes at offset={offset:?} rot={rot_deg} deg must collide")
+            });
+            assert!((1..=2).contains(&m.count));
+            assert!(m.penetrations[0].is_finite() && m.penetrations[0] > 0.0);
+        }
+    }
+}
+
+#[test]
+fn warm_starting_and_pin_joint_accumulate_impulses_across_steps() {
+    let mut world = PhysicsWorld2D::new(PhysicsConfig::default());
+    let mat = Material2D {
+        density: 1.0,
+        restitution: 0.0,
+        friction: 0.5,
+    };
+    let floor = world
+        .add_body(
+            RigidBody2D::new_static(
+                BodyId(0),
+                ColliderShape::Box {
+                    half_extents: [10.0, 1.0],
+                },
+                mat,
+                [0.0, -1.0],
+                0.0,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    world
+        .add_body(
+            RigidBody2D::new_dynamic(
+                BodyId(0),
+                ColliderShape::Box {
+                    half_extents: [0.5, 0.5],
+                },
+                mat,
+                [0.0, 0.49],
+                0.0,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let bob = world
+        .add_body(
+            RigidBody2D::new_dynamic(
+                BodyId(0),
+                ColliderShape::Circle { radius: 0.3 },
+                mat,
+                [5.0, 2.0],
+                0.0,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let jid = world
+        .add_pin_joint(PinJoint2D::new(
+            JointId(0),
+            floor,
+            bob,
+            [3.0, 3.0],
+            [-2.0, 0.0],
+        ))
+        .unwrap();
+
+    for _ in 0..10 {
+        world.step(1.0 / 60.0);
+    }
+    assert!(
+        world
+            .contacts()
+            .iter()
+            .any(|c| c.normal_impulse.is_finite() && c.normal_impulse > 0.0)
+    );
+    let j = world.pin_joint(jid).unwrap();
+    assert!(j.accumulated_impulse[0].is_finite() && j.accumulated_impulse[1].is_finite());
+    assert!(j.accumulated_impulse[0].abs() + j.accumulated_impulse[1].abs() > 0.0);
+}
+
+#[test]
+fn shared_materials_and_combine_rules_are_symmetric_and_live() {
+    let rules = [
+        CombineRule::Average,
+        CombineRule::Min,
+        CombineRule::Max,
+        CombineRule::Multiply,
+        CombineRule::GeometricMean,
+    ];
+    for &a in &rules {
+        for &b in &rules {
+            assert_eq!(CombineRule::resolve(a, b), CombineRule::resolve(b, a));
+        }
+    }
+    assert!((CombineRule::Average.combine(0.2, 0.8) - 0.5).abs() < 1e-6);
+    assert!((CombineRule::Min.combine(0.2, 0.8) - 0.2).abs() < 1e-6);
+    assert!((CombineRule::Max.combine(0.2, 0.8) - 0.8).abs() < 1e-6);
+    assert!((CombineRule::Multiply.combine(0.2, 0.8) - 0.16).abs() < 1e-6);
+    assert!((CombineRule::GeometricMean.combine(0.2, 0.8) - 0.4).abs() < 1e-6);
+
+    let mut world = PhysicsWorld2D::new(PhysicsConfig::default());
+    let bouncy = world
+        .add_material(SharedMaterial {
+            material: Material2D {
+                density: 1.0,
+                restitution: 0.9,
+                friction: 0.1,
+            },
+            friction_combine: CombineRule::Min,
+            restitution_combine: CombineRule::Max,
+        })
+        .unwrap();
+    let dead = world
+        .add_material(SharedMaterial {
+            material: Material2D {
+                density: 1.0,
+                restitution: 0.0,
+                friction: 0.9,
+            },
+            friction_combine: CombineRule::Average,
+            restitution_combine: CombineRule::Min,
+        })
+        .unwrap();
+    world
+        .add_body(
+            RigidBody2D::new_static(
+                BodyId(0),
+                ColliderShape::Box {
+                    half_extents: [10.0, 1.0],
+                },
+                Material2D::default(),
+                [0.0, -1.0],
+                0.0,
+            )
+            .unwrap()
+            .with_material_id(dead),
+        )
+        .unwrap();
+    let mut ball = RigidBody2D::new_dynamic(
+        BodyId(0),
+        ColliderShape::Circle { radius: 0.5 },
+        Material2D::default(),
+        [0.0, 0.45],
+        0.0,
+    )
+    .unwrap()
+    .with_material_id(bouncy);
+    ball.vel = [0.0, -5.0];
+    let bid = world.add_body(ball).unwrap();
+    world.step(1.0 / 60.0);
+    // Max(0.9, 0.0) == 0.9 -> strong upward bounce despite dead floor.
+    assert!(world.body(bid).unwrap().vel[1] > 3.0);
+}
+
+#[test]
+fn linear_falloff_nonpositive_radius_and_iteration_clamp_stay_finite() {
+    let mut world = PhysicsWorld2D::new(PhysicsConfig {
+        gravity: [0.0, 0.0],
+        velocity_iterations: u8::MAX,
+        position_iterations: u8::MAX,
+        ..Default::default()
+    });
+    world
+        .add_gravity_well(GravityWell2D::new(
+            WellId(0),
+            [0.0, 0.0],
+            10.0,
+            0.1,
+            0.0,
+            Falloff::Linear,
+        ))
+        .unwrap();
+    world
+        .add_gravity_well(GravityWell2D::new(
+            WellId(0),
+            [0.0, 0.0],
+            10.0,
+            0.1,
+            f32::NAN,
+            Falloff::Linear,
+        ))
+        .unwrap();
+    let id = world
+        .add_body(
+            RigidBody2D::new_dynamic(
+                BodyId(0),
+                ColliderShape::Circle { radius: 0.5 },
+                Material2D::default(),
+                [3.0, 0.0],
+                0.0,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    world.step(1.0 / 60.0);
+    let b = world.body(id).unwrap();
+    assert!(b.pos[0].is_finite() && b.vel[0].is_finite() && b.vel[0] < 0.0);
 }
