@@ -6,11 +6,15 @@
 //! `mp sim` can replay a session exactly.
 
 pub mod aabb;
+pub mod aabb3;
+pub mod bvh3;
 pub mod circle;
 pub mod color;
 pub mod easing;
 pub mod geom;
+pub mod hull3;
 pub mod id;
+pub mod pick3;
 pub mod ray2d;
 pub mod rng;
 pub mod spring;
@@ -18,10 +22,16 @@ pub mod spring2d;
 pub mod time;
 
 pub use aabb::Aabb2d;
+pub use aabb3::{Aabb3, Ray3, RayHit3, ray_aabb};
+pub use bvh3::Bvh3;
 pub use circle::Circle2d;
 pub use color::Color;
 pub use easing::Easing;
+pub use hull3::{
+    Capsule3, ConvexHull3, Sphere3, fit_aabb3, fit_capsule3, fit_convex_hull3, fit_sphere3,
+};
 pub use id::StableId;
+pub use pick3::{MeshBvh3, MeshPickHit, TriangleHit3, pick_mesh_triangles, ray_triangle};
 pub use ray2d::{Ray2d, RayHit2d, raycast_aabb, raycast_circle};
 pub use rng::DeterministicRng;
 pub use spring::{Spring1d, SpringConfig, SpringError};

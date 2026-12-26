@@ -139,8 +139,17 @@ impl Args {
             "snap" => (
                 &["--json", "--verbose", "--matrix", "--ascii", "--dom"],
                 &[
-                    "--scene", "--shots", "--tick", "--seed", "--date", "--out", "--width",
-                    "--height", "--query", "--crop",
+                    "--scene",
+                    "--shots",
+                    "--tick",
+                    "--seed",
+                    "--date",
+                    "--out",
+                    "--width",
+                    "--height",
+                    "--query",
+                    "--crop",
+                    "--expect-state",
                 ],
             ),
             "fuzz" => (
@@ -546,6 +555,51 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         return Err(RunnerError::validation(message));
     }
     let snapshot = app.snapshot();
+    if let Some(path) = args.value("--expect-state") {
+        let canonical = app.canonical_state_string();
+        let expected = std::fs::read_to_string(path).map_err(|error| {
+            RunnerError::asset(format!("could not read expected state {path}: {error}"))
+        })?;
+        let diff = mp_runtime::state_diff::diff_state_json(
+            &expected,
+            &canonical,
+            mp_runtime::state_diff::DEFAULT_DIFF_LIMIT,
+        )
+        .map_err(|error| RunnerError::asset(format!("invalid expected state {path}: {error}")))?;
+        if !diff.is_empty() {
+            let first = diff.first.first();
+            let path_text = first.map(|entry| entry.path.clone()).unwrap_or_default();
+            let message = format!(
+                "state differs from {path} at {} ({} differences)",
+                if path_text.is_empty() {
+                    "<root>"
+                } else {
+                    &path_text
+                },
+                diff.total
+            );
+            if args.flag("--json") {
+                let mut value = json!({
+                    "ok": false,
+                    "exit_code": EXIT_DIVERGENCE,
+                    "scene": scene_path.display().to_string(),
+                    "out": out,
+                    "tick": snapshot.tick,
+                    "state_hash": snapshot.state_hash,
+                    "total_diffs": diff.total,
+                    "first_diff_path": path_text,
+                    "truncated": diff.truncated,
+                    "error": message,
+                });
+                if let Some(entry) = first {
+                    value["expected"] = entry.expected.clone();
+                    value["actual"] = entry.actual.clone();
+                }
+                print_json_capped(&value, args.flag("--verbose"));
+            }
+            return Err(RunnerError::divergence(message));
+        }
+    }
     if args.flag("--json") {
         let info = renderer.adapter_info();
         let mut value = json!({

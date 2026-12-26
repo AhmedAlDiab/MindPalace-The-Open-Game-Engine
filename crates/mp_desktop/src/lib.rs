@@ -277,6 +277,8 @@ struct PreviewState {
     record_pending: Vec<mp_runtime::TouchEvent>,
     /// Input events captured at their actual simulation tick.
     recorded_events: Vec<InputEvent>,
+    /// Optional compiled plugin providing custom [`RenderStage`] passes.
+    plugin: Option<Arc<dyn GamePlugin>>,
     recording_enabled: bool,
 }
 
@@ -309,6 +311,8 @@ struct PreviewGraphics {
     textures: PreviewTextures,
     /// Compiled custom `Material2d` pipelines keyed by normalized shader path.
     materials: mp_render_2d::Material2dCache,
+    /// Optional plugin-provided render stage (e.g. 3D pass) run before 2D/UI.
+    render_stage: Option<Box<dyn mp_runtime::RenderStage>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -345,6 +349,7 @@ impl PreviewGraphics {
         renderer: &RenderManager,
         shader: Option<&str>,
         previous: Option<&PreviewTextures>,
+        plugin: Option<&dyn GamePlugin>,
     ) -> Result<Self, String> {
         let format = renderer
             .surface_texture_format()
@@ -363,10 +368,12 @@ impl PreviewGraphics {
                 eprintln!("[material] failed to compile `{key}`: {err}");
             }
         }
+        let render_stage = plugin.and_then(|p| p.render_stage(&mut backend, format));
         Ok(Self {
             renderer2d,
             textures,
             materials,
+            render_stage,
         })
     }
 }
@@ -526,6 +533,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             &renderer,
             self.initial_shader.take().as_deref(),
             None,
+            self.options.plugin.as_deref(),
         ) {
             Ok(graphics) => graphics,
             Err(error) => {
@@ -598,6 +606,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             ui_preview: UiPreview::new(),
             record_pending: Vec::with_capacity(64),
             recorded_events: Vec::new(),
+            plugin: self.options.plugin.clone(),
             recording_enabled: self.options.record_out.is_some(),
         });
     }
@@ -815,6 +824,7 @@ impl PreviewApp {
                 &state.renderer,
                 shader,
                 previous.map(|g| &g.textures),
+                state.plugin.as_deref(),
             ) {
                 Ok(graphics) => state.graphics = Some(graphics),
                 Err(error) => eprintln!("scene rendering setup failed: {error}"),
@@ -895,6 +905,7 @@ impl PreviewApp {
             canvas,
             camera,
             viewport,
+            clear,
             app,
             ui_preview,
             ..
@@ -902,19 +913,47 @@ impl PreviewApp {
         let Some(graphics) = graphics.as_mut() else {
             return;
         };
-        let (canvas, camera, viewport) = (*canvas, *camera, *viewport);
+        let (canvas, camera, viewport, clear_color) = (*canvas, *camera, *viewport, *clear);
         let Some(mut backend) = renderer.backend() else {
             return;
         };
+        let format = renderer
+            .surface_texture_format()
+            .unwrap_or(mp_render::TextureFormat::Rgba8UnormSrgb);
         let mut cmd = mp_render::CommandList::new();
         graphics.renderer2d.begin_frame();
         graphics.materials.begin_frame();
+        let stage_clears = if let Some(stage) = graphics.render_stage.as_mut() {
+            stage.prepare(app, width, height);
+            let clears = stage.clears_color();
+            if !clears {
+                cmd.clear_target(
+                    "mp-desktop-clear",
+                    mp_render::RenderTargetRef::Surface,
+                    clear_color,
+                );
+            }
+            stage.draw(&mut mp_runtime::render::FrameContext {
+                backend: &mut backend,
+                cmd: &mut cmd,
+                target: mp_render::RenderTargetRef::Surface,
+                format,
+                width,
+                height,
+                clear_this_pass: clears,
+                clear_color,
+            });
+            clears
+        } else {
+            cmd.clear_target(
+                "mp-desktop-clear",
+                mp_render::RenderTargetRef::Surface,
+                clear_color,
+            );
+            false
+        };
+        let _ = stage_clears;
         let renderer2d = &mut graphics.renderer2d;
-        cmd.clear_target(
-            "mp-desktop-clear",
-            mp_render::RenderTargetRef::Surface,
-            state.clear,
-        );
         renderer2d.record(
             &mut backend,
             &mut cmd,
@@ -1025,9 +1064,27 @@ impl PreviewApp {
                 let renderer2d = &mut graphics.renderer2d;
                 let (canvas, camera, viewport, clear_color) = (*canvas, *camera, *viewport, *clear);
                 let result =
-                    backend.capture_offscreen_rgba(width, height, |b, cmd, target_ref, _fmt| {
+                    backend.capture_offscreen_rgba(width, height, |b, cmd, target_ref, fmt| {
                         renderer2d.begin_frame();
-                        cmd.clear_target("mp-desktop-shot-clear", target_ref, clear_color);
+                        if let Some(stage) = graphics.render_stage.as_mut() {
+                            stage.prepare(app, width, height);
+                            let clears = stage.clears_color();
+                            if !clears {
+                                cmd.clear_target("mp-desktop-shot-clear", target_ref, clear_color);
+                            }
+                            stage.draw(&mut mp_runtime::render::FrameContext {
+                                backend: b,
+                                cmd,
+                                target: target_ref,
+                                format: fmt,
+                                width,
+                                height,
+                                clear_this_pass: clears,
+                                clear_color,
+                            });
+                        } else {
+                            cmd.clear_target("mp-desktop-shot-clear", target_ref, clear_color);
+                        }
                         renderer2d.record_scissored_at(
                             b, cmd, target_ref, canvas, camera, viewport, batch, None, 0,
                         );
@@ -1151,7 +1208,12 @@ fn reconcile_format(state: &mut PreviewState) -> Result<(), String> {
         format,
         &mut graphics.renderer2d,
         &mut graphics.materials,
-    )
+    )?;
+    if let Some(plugin) = state.plugin.as_deref() {
+        graphics.render_stage = None;
+        graphics.render_stage = plugin.render_stage(&mut backend, format);
+    }
+    Ok(())
 }
 
 fn recover_preview_device(
@@ -1170,7 +1232,15 @@ fn recover_preview_device(
         .renderer
         .init_surface(state.window.clone(), size.width, size.height)
         .map_err(|error| error.to_string())
-        .and_then(|()| PreviewGraphics::new(&state.app, &state.renderer, shader.as_deref(), None));
+        .and_then(|()| {
+            PreviewGraphics::new(
+                &state.app,
+                &state.renderer,
+                shader.as_deref(),
+                None,
+                state.plugin.as_deref(),
+            )
+        });
     match rebuilt {
         Ok(graphics) => {
             state.graphics = Some(graphics);
@@ -1208,7 +1278,13 @@ fn restore_preview_on_resume(state: &mut PreviewState) -> Result<(), String> {
     }
     // Surface suspension retains the device, unlike recover_preview_device.
     let previous = state.graphics.as_ref().map(|graphics| &graphics.textures);
-    let graphics = PreviewGraphics::new(&state.app, &state.renderer, shader.as_deref(), previous)?;
+    let graphics = PreviewGraphics::new(
+        &state.app,
+        &state.renderer,
+        shader.as_deref(),
+        previous,
+        state.plugin.as_deref(),
+    )?;
     state.graphics = Some(graphics);
     Ok(())
 }

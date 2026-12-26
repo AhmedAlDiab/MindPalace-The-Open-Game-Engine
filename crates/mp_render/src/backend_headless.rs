@@ -345,6 +345,21 @@ impl GpuBackend for HeadlessRecorderBackend {
         Ok(())
     }
 
+    fn write_texture_mip(
+        &self,
+        id: TextureId,
+        _mip_level: u32,
+        _width: u32,
+        _height: u32,
+        _bytes_per_row: u32,
+        _data: &[u8],
+    ) -> Result<(), RenderError> {
+        self.textures
+            .get(id.index(), id.generation())
+            .ok_or_else(|| RenderError::Readback("invalid texture handle".into()))?;
+        Ok(())
+    }
+
     fn create_sampler(&mut self, _desc: &SamplerDesc<'_>) -> Result<SamplerId, RenderError> {
         let (i, g) = self.samplers.insert(());
         Ok(SamplerId::new(i, g))

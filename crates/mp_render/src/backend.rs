@@ -35,6 +35,25 @@ pub trait GpuBackend {
         rgba: &[u8],
     ) -> Result<(), RenderError>;
 
+    /// Upload raw or block-compressed bytes for a single mip level.
+    fn write_texture_mip(
+        &self,
+        id: TextureId,
+        mip_level: u32,
+        width: u32,
+        height: u32,
+        _bytes_per_row: u32,
+        data: &[u8],
+    ) -> Result<(), RenderError> {
+        if mip_level == 0 {
+            self.write_texture(id, width, height, data)
+        } else {
+            Err(RenderError::Readback(
+                "backend does not support mip uploads".into(),
+            ))
+        }
+    }
+
     /// Create a texture whose validation result is polled non-blockingly on later frames.
     fn create_texture_pending_validation(
         &mut self,

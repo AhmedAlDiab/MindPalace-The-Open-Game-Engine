@@ -13,7 +13,30 @@ pub use validate::validate_scene_3d;
 
 /// Supported `.scene3d.json` schema version.
 pub const SCENE3D_VERSION: u32 = 1;
+/// Mobile ceiling for combined point + spot lights in a `.scene3d.json` scene.
+pub const MAX_LOCAL_LIGHTS_3D: usize = 16;
 
+fn default_true() -> bool {
+    true
+}
+fn default_one() -> f32 {
+    1.0
+}
+fn default_spec_exp() -> f32 {
+    32.0
+}
+fn default_spec_str() -> f32 {
+    0.5
+}
+fn default_range() -> f32 {
+    10.0
+}
+fn default_inner_deg() -> f32 {
+    15.0
+}
+fn default_outer_deg() -> f32 {
+    30.0
+}
 fn default_clear() -> [f32; 4] {
     [0.12, 0.12, 0.18, 1.0]
 }
@@ -53,6 +76,10 @@ pub struct Scene3d {
     pub camera: Camera3d,
     #[serde(default)]
     pub light: DirectionalLight3d,
+    #[serde(default)]
+    pub point_lights: Vec<PointLight3dDef>,
+    #[serde(default)]
+    pub spot_lights: Vec<SpotLight3dDef>,
     #[serde(default)]
     pub entities: Vec<Entity3dDef>,
 }
@@ -103,6 +130,18 @@ pub struct Mesh3d {
     pub color: [f32; 4],
     #[serde(default)]
     pub alpha_blend: bool,
+    #[serde(default)]
+    pub alpha_cutoff: f32,
+    #[serde(default)]
+    pub double_sided: bool,
+    #[serde(default = "default_true")]
+    pub cast_shadows: bool,
+    #[serde(default = "default_true")]
+    pub receive_shadows: bool,
+    #[serde(default = "default_spec_exp")]
+    pub specular_exponent: f32,
+    #[serde(default = "default_spec_str")]
+    pub specular_strength: f32,
 }
 
 /// Perspective or orthographic 3D camera.
@@ -135,6 +174,10 @@ pub struct DirectionalLight3d {
     pub color: [f32; 3],
     #[serde(default = "default_ambient")]
     pub ambient: [f32; 3],
+    #[serde(default = "default_one")]
+    pub intensity: f32,
+    #[serde(default = "default_true")]
+    pub cast_shadows: bool,
 }
 
 impl Default for DirectionalLight3d {
@@ -143,6 +186,42 @@ impl Default for DirectionalLight3d {
             dir: default_light_dir(),
             color: default_light_color(),
             ambient: default_ambient(),
+            intensity: default_one(),
+            cast_shadows: true,
         }
     }
+}
+
+/// Local omnidirectional point light definition.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PointLight3dDef {
+    pub pos: [f32; 3],
+    #[serde(default = "default_light_color")]
+    pub color: [f32; 3],
+    #[serde(default = "default_one")]
+    pub intensity: f32,
+    #[serde(default = "default_range")]
+    pub range: f32,
+}
+
+/// Local directional cone spot light definition.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SpotLight3dDef {
+    pub pos: [f32; 3],
+    #[serde(default = "default_light_dir")]
+    pub dir: [f32; 3],
+    #[serde(default = "default_light_color")]
+    pub color: [f32; 3],
+    #[serde(default = "default_one")]
+    pub intensity: f32,
+    #[serde(default = "default_range")]
+    pub range: f32,
+    #[serde(default = "default_inner_deg")]
+    pub inner_deg: f32,
+    #[serde(default = "default_outer_deg")]
+    pub outer_deg: f32,
 }

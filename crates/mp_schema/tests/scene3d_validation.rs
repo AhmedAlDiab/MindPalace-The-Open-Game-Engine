@@ -94,3 +94,56 @@ fn rejects_unknown_fields_bad_version_ids_camera_light_and_paths() {
         );
     }
 }
+
+#[test]
+fn validates_phase1_materials_and_local_lights() {
+    let valid = r#"{
+  "version": 1,
+  "camera": { "eye": [0, 3, 6], "target": [0, 0, 0], "fov_deg": 45.0 },
+  "light": { "intensity": 1.2, "cast_shadows": true },
+  "point_lights": [{ "pos": [1, 2, 3], "intensity": 2.0, "range": 8.0 }],
+  "spot_lights": [{ "pos": [0, 4, 0], "dir": [0, -1, 0], "range": 12.0, "inner_deg": 12.0, "outer_deg": 28.0 }],
+  "entities": [
+    {
+      "id": "leaf",
+      "mesh": {
+        "src": "assets/leaf.mesh",
+        "alpha_cutoff": 0.5,
+        "double_sided": true,
+        "cast_shadows": true,
+        "receive_shadows": true,
+        "specular_exponent": 16.0,
+        "specular_strength": 0.3
+      }
+    }
+  ]
+}"#;
+    let scene = validate_scene_3d("lights.scene3d.json", valid).expect("valid lights");
+    assert_eq!(scene.point_lights.len(), 1);
+    assert_eq!(scene.spot_lights.len(), 1);
+    assert_eq!(scene.entities[0].mesh.alpha_cutoff, 0.5);
+
+    let too_many_pts = (0..17)
+        .map(|i| format!(r#"{{"pos":[{i},0,0]}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let overflow = format!(
+        r#"{{"version":1,"camera":{{"eye":[0,0,5],"target":[0,0,0]}},"point_lights":[{too_many_pts}]}}"#
+    );
+    assert!(validate_scene_3d("overflow.scene3d.json", &overflow).is_err());
+
+    let bad_cases = [
+        r#"{"version":1,"camera":{"eye":[0,0,5],"target":[0,0,0]},"light":{"intensity":-1.0}}"#,
+        r#"{"version":1,"camera":{"eye":[0,0,5],"target":[0,0,0]},"point_lights":[{"pos":[0,0,0],"range":0.0}]}"#,
+        r#"{"version":1,"camera":{"eye":[0,0,5],"target":[0,0,0]},"spot_lights":[{"pos":[0,0,0],"dir":[0,0,0]}]}"#,
+        r#"{"version":1,"camera":{"eye":[0,0,5],"target":[0,0,0]},"spot_lights":[{"pos":[0,0,0],"inner_deg":40.0,"outer_deg":20.0}]}"#,
+        r#"{"version":1,"camera":{"eye":[0,0,5],"target":[0,0,0]},"entities":[{"id":"a","mesh":{"src":"a.mesh","alpha_cutoff":1.5}}]}"#,
+        r#"{"version":1,"camera":{"eye":[0,0,5],"target":[0,0,0]},"entities":[{"id":"a","mesh":{"src":"a.mesh","specular_strength":-0.1}}]}"#,
+    ];
+    for case in bad_cases {
+        assert!(
+            validate_scene_3d("bad.scene3d.json", case).is_err(),
+            "{case}"
+        );
+    }
+}

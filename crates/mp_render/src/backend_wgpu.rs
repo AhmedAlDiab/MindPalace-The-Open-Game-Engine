@@ -161,11 +161,30 @@ impl GpuBackend for WgpuBackend {
     }
 
     fn format_features(&self, format: TextureFormat) -> FormatFeatures {
-        conv::from_wgpu_format_features(
+        let mut features = conv::from_wgpu_format_features(
             self.gpu
                 .adapter
                 .get_texture_format_features(conv::to_wgpu_format(format)),
-        )
+        );
+        // Only advertise compressed formats when the active device enabled them.
+        let dev_features = self.gpu.device.features();
+        let allowed = match format {
+            TextureFormat::Bc7RgbaUnorm | TextureFormat::Bc7RgbaUnormSrgb => {
+                dev_features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+            }
+            TextureFormat::Etc2Rgb8Unorm | TextureFormat::Etc2Rgb8UnormSrgb => {
+                dev_features.contains(wgpu::Features::TEXTURE_COMPRESSION_ETC2)
+            }
+            TextureFormat::Astc4x4Unorm | TextureFormat::Astc4x4UnormSrgb => {
+                dev_features.contains(wgpu::Features::TEXTURE_COMPRESSION_ASTC)
+            }
+            _ => true,
+        };
+        if !allowed {
+            features.texture_binding = false;
+            features.filterable = false;
+        }
+        features
     }
 
     fn create_buffer(&mut self, desc: &BufferDesc<'_>) -> Result<BufferId, RenderError> {
@@ -239,6 +258,18 @@ impl GpuBackend for WgpuBackend {
         height: u32,
         rgba: &[u8],
     ) -> Result<(), RenderError> {
+        self.write_texture_mip(id, 0, width, height, width * 4, rgba)
+    }
+
+    fn write_texture_mip(
+        &self,
+        id: TextureId,
+        mip_level: u32,
+        width: u32,
+        height: u32,
+        bytes_per_row: u32,
+        data: &[u8],
+    ) -> Result<(), RenderError> {
         let store = self.lock();
         let tex = store
             .textures
@@ -247,15 +278,15 @@ impl GpuBackend for WgpuBackend {
         self.gpu.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &tex.texture,
-                mip_level: 0,
+                mip_level,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            rgba,
+            data,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
+                bytes_per_row: Some(bytes_per_row),
+                rows_per_image: None,
             },
             wgpu::Extent3d {
                 width,
