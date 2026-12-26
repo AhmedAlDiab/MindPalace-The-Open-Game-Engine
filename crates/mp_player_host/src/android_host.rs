@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use mp_android::{AndroidApp, AndroidAssetSource, AndroidPlatform, Game};
 use mp_core::FixedClock;
-use mp_platform::{AssetSource, EngineShim, HapticKind, LifecycleEvent, PlatformEvent, UiCommand};
+use mp_platform::{AssetSource, EngineShim, LifecycleEvent, PlatformEvent, UiCommand};
 use mp_render::{FrameStatus, RenderManager};
 use mp_render_2d::{Atlas, Font, QuadBatch, QuadInstance, Renderer2D, Texture2D};
 use mp_runtime::prelude::AudioHandle;
@@ -22,6 +22,7 @@ use crate::{DEFAULT_SCENE, HOST_FILE, HostSettings, build_app_with_plugin, fallb
 pub struct PlayerHost {
     has_audio_focus: bool,
     quit_on_back: bool,
+    pub(crate) viewport_mode: crate::ViewportMode,
     pub(crate) app: GameApp,
     pub(crate) shim: EngineShim<AndroidPlatform>,
     pub(crate) renderer_failures: crate::FailureLog,
@@ -110,6 +111,7 @@ impl PlayerHost {
             // lifecycle resume must keep AAudio paused.
             has_audio_focus: false,
             quit_on_back: settings.quit_on_back,
+            viewport_mode: settings.viewport_mode,
             app,
             shim: EngineShim::new(AndroidPlatform::new(android.clone())),
             renderer_failures: crate::FailureLog::default(),
@@ -216,13 +218,20 @@ impl Game for PlayerHost {
             self.app.push_host_resumed();
         }
         self.app.set_surface_size(self.insets.surface_size());
-        if matches!(event, LifecycleEvent::Pause) {
+        if matches!(
+            event,
+            LifecycleEvent::Pause | LifecycleEvent::Stop | LifecycleEvent::Destroy
+        ) {
+            self.plugin.on_lifecycle(&mut self.app, event);
+            crate::services::drain_platform(&mut self.app, &self.shim);
             self.shim.flush_storage();
         }
         if let LifecycleEvent::InsetsChanged(insets) = event {
             self.insets.set_safe_area(insets);
-            self.app
-                .set_safe_area(self.insets.canvas_area(self.app.canvas_size()));
+            self.app.set_safe_area(
+                self.insets
+                    .canvas_area_for(self.viewport_mode, self.app.canvas_size()),
+            );
         }
         if matches!(event, LifecycleEvent::Resume) && !self.storage_probed {
             self.storage_probed = true;
@@ -278,6 +287,10 @@ impl Game for PlayerHost {
         Some(self.app.canvas_size())
     }
 
+    fn viewport_mode(&self) -> crate::ViewportMode {
+        self.viewport_mode
+    }
+
     fn push_touch_event(&mut self, event: TouchEvent) {
         self.app.sync_ui(&mut self.ui);
         if let Some(ui) = &mut self.ui {
@@ -290,7 +303,7 @@ impl Game for PlayerHost {
             }
         }
         if event.phase == TouchPhase::Down {
-            self.shim.haptics().play(HapticKind::Light);
+            let _ = self.app.trigger_haptic(mp_platform::HapticKind::Light);
         }
         self.app.push_touch_event(event);
     }
@@ -302,8 +315,10 @@ impl Game for PlayerHost {
             PlatformEvent::BannerEvent(payload) => {
                 let reply = mp_platform::decode_banner_reply(&payload);
                 self.insets.apply_banner(&reply);
-                self.app
-                    .set_safe_area(self.insets.canvas_area(self.app.canvas_size()));
+                self.app.set_safe_area(
+                    self.insets
+                        .canvas_area_for(self.viewport_mode, self.app.canvas_size()),
+                );
             }
             PlatformEvent::StorageEvent(payload) => {
                 let reply = mp_platform::decode_reply(&payload);
@@ -348,23 +363,25 @@ impl Game for PlayerHost {
             }
             PlatformEvent::BackPress => {
                 self.app.sync_ui(&mut self.ui);
-                match back_action(
-                    self.ui.as_ref().is_some_and(UiTree::has_open_modal),
-                    self.quit_on_back,
-                ) {
-                    BackAction::DismissModal => {
-                        if let Some(ui) = &mut self.ui {
-                            ui.handle_back(self.app.ui_events_mut());
-                        }
-                        log::info!("back press: modal dismissed");
+                if self.ui.as_ref().is_some_and(UiTree::has_open_modal) {
+                    if let Some(ui) = &mut self.ui {
+                        ui.handle_back(self.app.ui_events_mut());
                     }
+                    log::info!("back press: modal dismissed");
+                    return;
+                }
+                self.app.push_back_press();
+                if self.plugin.on_back_press(&mut self.app) || !self.app.back_pressed() {
+                    log::info!("back press: consumed by game");
+                    return;
+                }
+                match back_action(false, self.quit_on_back) {
+                    BackAction::DismissModal => unreachable!("handled above"),
                     BackAction::ExitToHome => {
-                        self.app.push_back_press();
                         log::info!("back press: moving task to background");
                         self.shim.dispatch(UiCommand::ExitToHome);
                     }
                     BackAction::Finish => {
-                        self.app.push_back_press();
                         log::info!("back press: finishing activity");
                         self.shim.dispatch(UiCommand::FinishActivity);
                     }

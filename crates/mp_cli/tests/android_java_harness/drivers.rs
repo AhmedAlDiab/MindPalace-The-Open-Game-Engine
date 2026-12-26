@@ -193,11 +193,29 @@ public final class Drivers {
         lp.loadAppOpen("home");
         check(TestSink.events.size() == before, "destroyed LevelPlayAdapter must suppress unsupported events");
 
+        // EG-06: missing AdMob APPLICATION_ID skips UMP cleanly without emitting error/status.
+        int beforeConsentSkip = TestSink.events.size();
         ConsentAdapter consent = new ConsentAdapter(activity);
+        consent.request(s -> shim.emitEvent(EventIds.CONSENT_EVENT, s));
+        check(TestSink.events.size() == beforeConsentSkip,
+                "consent request without APPLICATION_ID must skip cleanly");
+        activity.packageManager.applicationInfo.metaData.putString(
+                "com.google.android.gms.ads.APPLICATION_ID", "ca-app-pub-1234~5678");
         consent.request(s -> shim.emitEvent(EventIds.CONSENT_EVENT, s));
         check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.CONSENT_EVENT && e.text.contains("\"canRequestAds\":true")),
                 "consent request must emit");
         consent.destroy();
+
+        // EG-08: ERM fallback when areAllPrimitivesSupported returns false on API >= 30.
+        android.os.VibrationEffect.resetCounters();
+        android.os.Vibrator.primitivesSupported = false;
+        android.os.Vibrator.areAllPrimitivesSupportedCalls = 0;
+        shim.dispatch(EventIds.HAPTIC_PRIMITIVE, new byte[]{1, (byte) 180});
+        check(android.os.Vibrator.areAllPrimitivesSupportedCalls > 0,
+                "must check areAllPrimitivesSupported on API >= 30");
+        check(android.os.VibrationEffect.oneShotCalls > 0,
+                "must fall back to createOneShot when primitive unsupported");
+        android.os.Vibrator.primitivesSupported = true;
     }
 
     private static void screenshotSaveAndShare() throws Exception {

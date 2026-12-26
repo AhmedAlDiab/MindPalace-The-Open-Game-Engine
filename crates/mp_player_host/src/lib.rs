@@ -22,7 +22,7 @@ pub mod services;
 
 pub use back::{BackAction, back_action};
 pub use mp_runtime::viewport::{
-    canvas_rect_to_physical, canvas_to_physical_scale, physical_to_canvas_scale,
+    ViewportMode, canvas_rect_to_physical, canvas_to_physical_scale, physical_to_canvas_scale,
 };
 
 use std::path::Path;
@@ -53,6 +53,8 @@ pub struct HostSettings {
     pub quit_on_back: bool,
     /// Optional project-relative Luau entry script (used when `scripting` feature is enabled).
     pub script: Option<String>,
+    /// Unified viewport coordinate mode (`letterbox` default or `edge_to_edge`).
+    pub viewport_mode: ViewportMode,
 }
 
 impl Default for HostSettings {
@@ -62,6 +64,7 @@ impl Default for HostSettings {
             seed: DEFAULT_SEED,
             quit_on_back: false,
             script: None,
+            viewport_mode: ViewportMode::default(),
         }
     }
 }

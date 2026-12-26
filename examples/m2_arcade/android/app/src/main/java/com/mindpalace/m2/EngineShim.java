@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import android.view.HapticFeedbackConstants;
@@ -423,30 +424,39 @@ public final class EngineShim {
         }
         int primitive = payload[0] & 0xFF;
         float scale = (payload[1] & 0xFF) / 255f;
-        Vibrator vibrator = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
+        Vibrator vibrator;
+        if (Build.VERSION.SDK_INT >= 31) {
+            VibratorManager manager = (VibratorManager) activity.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            vibrator = manager != null ? manager.getDefaultVibrator() : null;
+        } else {
+            vibrator = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
+        }
         if (vibrator == null || !vibrator.hasVibrator()) {
             return;
         }
         if (Build.VERSION.SDK_INT >= 30) {
             try {
-                VibrationEffect.Composition composition = VibrationEffect.startComposition();
+                int androidPrimitive;
+                float clampedScale = scale;
                 switch (primitive) {
-                    case 0 -> composition.addPrimitive(
-                            VibrationEffect.Composition.PRIMITIVE_TICK, scale);
-                    case 1 -> composition.addPrimitive(
-                            VibrationEffect.Composition.PRIMITIVE_CLICK, scale);
-                    case 2 -> composition.addPrimitive(
-                            VibrationEffect.Composition.PRIMITIVE_LOW_TICK, scale);
-                    case 3 -> composition.addPrimitive(
-                            VibrationEffect.Composition.PRIMITIVE_THUD, scale);
+                    case 0 -> androidPrimitive = VibrationEffect.Composition.PRIMITIVE_TICK;
+                    case 1 -> androidPrimitive = VibrationEffect.Composition.PRIMITIVE_CLICK;
+                    case 2 -> androidPrimitive = VibrationEffect.Composition.PRIMITIVE_LOW_TICK;
+                    case 3 -> androidPrimitive = VibrationEffect.Composition.PRIMITIVE_THUD;
                     // HeavyImpact is id 4. Composition rejects a zero scale,
                     // so a silent request still yields the shortest legal
                     // click instead of throwing.
-                    default -> composition.addPrimitive(
-                            VibrationEffect.Composition.PRIMITIVE_CLICK, Math.max(scale, 0.05f));
+                    default -> {
+                        androidPrimitive = VibrationEffect.Composition.PRIMITIVE_CLICK;
+                        clampedScale = Math.max(scale, 0.05f);
+                    }
                 }
-                vibrator.vibrate(composition.compose());
-                return;
+                if (vibrator.areAllPrimitivesSupported(androidPrimitive)) {
+                    VibrationEffect.Composition composition = VibrationEffect.startComposition();
+                    composition.addPrimitive(androidPrimitive, clampedScale);
+                    vibrator.vibrate(composition.compose());
+                    return;
+                }
             } catch (RuntimeException error) {
                 // The device may reject this primitive or the whole effect.
                 android.util.Log.w("MindPalace", "primitive haptic unavailable", error);

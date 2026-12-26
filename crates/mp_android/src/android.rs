@@ -270,21 +270,29 @@ where
                             if let (Some((canvas_w, canvas_h)), Some((width, height))) =
                                 (canvas, surface_size)
                             {
-                                let viewport = fit_viewport(
-                                    width,
-                                    height,
-                                    canvas_w as f32 / canvas_h.max(1) as f32,
-                                );
-                                x = (x - viewport.x) / viewport.width.max(1.0) * canvas_w as f32;
-                                y = (y - viewport.y) / viewport.height.max(1.0) * canvas_h as f32;
-                                if phase == TouchPhase::Down
-                                    && (!(0.0..=canvas_w as f32).contains(&x)
-                                        || !(0.0..=canvas_h as f32).contains(&y))
-                                {
+                                let mode = game.viewport_mode();
+                                let canvas_f = [canvas_w as f32, canvas_h as f32];
+                                if let Some([cx, cy]) = mp_runtime::viewport::physical_to_canvas(
+                                    mode,
+                                    [x, y],
+                                    [width, height],
+                                    canvas_f,
+                                ) {
+                                    x = cx;
+                                    y = cy;
+                                } else if phase == TouchPhase::Down {
                                     continue;
+                                } else {
+                                    let vp = mp_runtime::viewport::viewport_rect(
+                                        mode,
+                                        [width, height],
+                                        canvas_f,
+                                    );
+                                    x = ((x - vp[0]) / vp[2].max(1.0) * canvas_f[0])
+                                        .clamp(0.0, canvas_f[0]);
+                                    y = ((y - vp[1]) / vp[3].max(1.0) * canvas_f[1])
+                                        .clamp(0.0, canvas_f[1]);
                                 }
-                                x = x.clamp(0.0, canvas_w as f32);
-                                y = y.clamp(0.0, canvas_h as f32);
                             }
                             // Android's event time is nanoseconds since boot;
                             // the engine speaks microseconds.

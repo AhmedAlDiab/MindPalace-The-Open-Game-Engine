@@ -21,7 +21,7 @@ mod mutate;
 pub struct UiTree {
     pub(super) scene_revision: Option<u64>,
     pub(super) asset_revision: Option<u64>,
-    pub(super) image_auto_size: [[bool; 2]; MAX_WIDGETS],
+    pub(super) image_auto_size: Box<[[bool; 2]]>,
     pub(super) applied_revision: Option<u64>,
     pub(super) badges: Vec<super::badges::LiveBadge>,
     engine: LayoutEngine,
@@ -32,7 +32,7 @@ pub struct UiTree {
     toasts: ToastQueue,
     spotlight: Spotlight,
     captures: [Option<capture::Capture>; 10],
-    scroll_clips: [Option<UIRect>; MAX_WIDGETS],
+    scroll_clips: Box<[Option<UIRect>]>,
     pub(super) pins: PinTable,
 }
 
@@ -43,7 +43,7 @@ impl UiTree {
         Self {
             scene_revision: None,
             asset_revision: None,
-            image_auto_size: [[false; 2]; MAX_WIDGETS],
+            image_auto_size: vec![[false; 2]; MAX_WIDGETS].into_boxed_slice(),
             applied_revision: None,
             badges: Vec::new(),
             engine: LayoutEngine::with_capacity(nodes),
@@ -54,7 +54,7 @@ impl UiTree {
             toasts: ToastQueue::new(),
             spotlight: Spotlight::new(),
             captures: [None; 10],
-            scroll_clips: [None; MAX_WIDGETS],
+            scroll_clips: vec![None; MAX_WIDGETS].into_boxed_slice(),
             pins: PinTable::new(),
         }
     }
@@ -64,7 +64,7 @@ impl UiTree {
         Self {
             scene_revision: None,
             asset_revision: None,
-            image_auto_size: [[false; 2]; MAX_WIDGETS],
+            image_auto_size: vec![[false; 2]; MAX_WIDGETS].into_boxed_slice(),
             applied_revision: None,
             badges: Vec::new(),
             engine: LayoutEngine::new(),
@@ -75,7 +75,7 @@ impl UiTree {
             toasts: ToastQueue::new(),
             spotlight: Spotlight::new(),
             captures: [None; 10],
-            scroll_clips: [None; MAX_WIDGETS],
+            scroll_clips: vec![None; MAX_WIDGETS].into_boxed_slice(),
             pins: PinTable::new(),
         }
     }
@@ -273,7 +273,7 @@ fn walk_hit(
     layer: u8,
     pins: &PinTable,
     pin: [f32; 2],
-    scroll_clips: &mut [Option<UIRect>; MAX_WIDGETS],
+    scroll_clips: &mut [Option<UIRect>],
 ) {
     let node_index = *index;
     *index += 1;

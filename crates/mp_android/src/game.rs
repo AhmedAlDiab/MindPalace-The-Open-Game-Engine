@@ -39,6 +39,12 @@ pub trait Game {
         None
     }
 
+    /// Unified viewport mode shared by touch mapping, safe-area insets, and
+    /// rendering. Defaults to `ViewportMode::Letterbox`.
+    fn viewport_mode(&self) -> mp_runtime::viewport::ViewportMode {
+        mp_runtime::viewport::ViewportMode::Letterbox
+    }
+
     /// Receive one touch sample in logical canvas coordinates when
     /// [`Game::canvas_size`] is available, otherwise in physical pixels.
     /// Delivery occurs on the game thread before the next update.

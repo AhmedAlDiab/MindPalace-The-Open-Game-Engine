@@ -44,6 +44,8 @@ mod genre_templates;
 mod headless_env;
 mod help_command;
 mod icons;
+mod install_command;
+mod logcat_command;
 mod manifest;
 mod map_command;
 mod mcp_command;
@@ -128,6 +130,48 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Install an Android APK via adb and optionally launch it.
+    Install {
+        /// Project directory (defaults to current directory).
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Explicit APK file path (otherwise uses latest built APK).
+        #[arg(long)]
+        apk: Option<PathBuf>,
+        /// Target adb device serial.
+        #[arg(long)]
+        serial: Option<String>,
+        /// Launch the app after installing.
+        #[arg(long)]
+        launch: bool,
+        /// Emit compact JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read package-filtered Android logcat output via adb.
+    Logcat {
+        /// Project directory (defaults to current directory).
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Android application package id override.
+        #[arg(long)]
+        package: Option<String>,
+        /// Target adb device serial.
+        #[arg(long)]
+        serial: Option<String>,
+        /// Maximum trailing lines to return.
+        #[arg(long, default_value_t = 100)]
+        lines: usize,
+        /// Include only fatal/error lines.
+        #[arg(long)]
+        fatal_only: bool,
+        /// Clear the logcat buffer before reading.
+        #[arg(long)]
+        clear: bool,
+        /// Emit compact JSON output.
+        #[arg(long)]
+        json: bool,
+    },
     /// Create a new project with a scene, schema and AGENTS.md.
     New {
         /// Directory to create.
@@ -1751,6 +1795,36 @@ fn main() -> ExitCode {
         }),
         Command::Bake { command } => cmd_bake(command),
         Command::Capabilities { json, verbose } => capabilities_command::run(json, verbose),
+        Command::Install {
+            path,
+            apk,
+            serial,
+            launch,
+            json,
+        } => install_command::run(install_command::InstallOptions {
+            project: path,
+            apk,
+            serial,
+            launch,
+            json,
+        }),
+        Command::Logcat {
+            path,
+            package,
+            serial,
+            lines,
+            fatal_only,
+            clear,
+            json,
+        } => logcat_command::run(logcat_command::LogcatOptions {
+            project: path,
+            package,
+            serial,
+            lines,
+            fatal_only,
+            clear,
+            json,
+        }),
         Command::Help { command } => {
             use clap::CommandFactory;
             match command {

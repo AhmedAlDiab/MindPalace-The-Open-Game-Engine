@@ -64,10 +64,12 @@ pub enum GamesRequest {
     },
 }
 
+pub const MAX_GAMES_REQUESTS: usize = 64;
+
 pub(crate) struct ServiceQueues {
     billing_requests: Queue<BillingRequest, 16>,
     billing_replies: Queue<BillingReply, 16>,
-    games_requests: Queue<GamesRequest, 16>,
+    games_requests: Queue<GamesRequest, MAX_GAMES_REQUESTS>,
     auth_replies: Queue<AuthReply, 8>,
     gpgs_op_replies: Queue<GpgsOpReply, 16>,
 }
@@ -113,6 +115,11 @@ impl GameApp {
     /// Drain pending Play Games requests on the platform host.
     pub fn drain_games_requests(&mut self) -> impl Iterator<Item = GamesRequest> + '_ {
         std::iter::from_fn(|| self.host_requests.services.games_requests.pop())
+    }
+
+    /// Number of Play Games requests dropped because the queue was full.
+    pub fn dropped_games_request_count(&self) -> u32 {
+        self.host_requests.services.games_requests.dropped
     }
 
     /// Deliver one decoded Play Games auth reply from the host.

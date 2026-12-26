@@ -8,6 +8,29 @@ pub fn sdk() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Android/Sdk")))
 }
 
+/// Resolve the `adb` binary, honoring `MP_ADB_BIN` for deterministic testing.
+pub fn adb() -> Option<PathBuf> {
+    if let Some(override_bin) = std::env::var_os("MP_ADB_BIN") {
+        let path = PathBuf::from(override_bin);
+        if path.is_file() {
+            return Some(path);
+        }
+        return None;
+    }
+    let exe = if cfg!(windows) { "adb.exe" } else { "adb" };
+    if let Some(sdk_dir) = sdk() {
+        let candidate = sdk_dir.join("platform-tools").join(exe);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(exe))
+            .find(|p| p.is_file())
+    })
+}
+
 pub fn ndk() -> Option<PathBuf> {
     std::env::var_os("ANDROID_NDK_HOME")
         .or_else(|| std::env::var_os("ANDROID_NDK_ROOT"))

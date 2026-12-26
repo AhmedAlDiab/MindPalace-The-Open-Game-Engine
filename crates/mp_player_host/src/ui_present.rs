@@ -106,7 +106,8 @@ pub(crate) fn present_player(
     }
     let canvas = host.app.canvas_size();
     let canvas_f = [canvas.0 as f32, canvas.1 as f32];
-    host.app.set_safe_area(host.insets.canvas_area(canvas));
+    host.app
+        .set_safe_area(host.insets.canvas_area_for(host.viewport_mode, canvas));
     let insets = host.app.safe_area();
     host.app.present_ui(&mut host.ui);
     if let Some(ui) = &mut host.ui {
@@ -114,8 +115,16 @@ pub(crate) fn present_player(
         ui.update_world_pins(&host.app);
     }
     let camera: CameraView = host.app.camera_view();
-    let viewport: Option<ViewportRect> = target.map(|(width, height)| {
-        fit_viewport(width, height, canvas.0 as f32 / canvas.1.max(1) as f32)
+    let viewport: Option<ViewportRect> = target.map(|(width, height)| match host.viewport_mode {
+        crate::ViewportMode::EdgeToEdge => ViewportRect {
+            x: 0.0,
+            y: 0.0,
+            width: width as f32,
+            height: height as f32,
+        },
+        crate::ViewportMode::Letterbox => {
+            fit_viewport(width, height, canvas.0 as f32 / canvas.1.max(1) as f32)
+        }
     });
     renderer.set_clear_color(host.app.clear_color());
     host.app.quads_into(&mut host.quads);

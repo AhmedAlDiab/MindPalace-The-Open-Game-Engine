@@ -35,7 +35,7 @@ pub struct UiMutation {
 /// target name and value kind.
 #[derive(Clone, Debug)]
 pub struct UiMutations {
-    entries: [UiMutation; MAX_WIDGETS],
+    entries: Box<[UiMutation]>,
     len: usize,
     dropped: u32,
     revision: u64,
@@ -50,7 +50,7 @@ impl Default for UiMutations {
 impl UiMutations {
     pub fn new() -> Self {
         Self {
-            entries: [UiMutation::default(); MAX_WIDGETS],
+            entries: vec![UiMutation::default(); MAX_WIDGETS].into_boxed_slice(),
             len: 0,
             dropped: 0,
             revision: 0,

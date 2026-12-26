@@ -180,6 +180,16 @@ pub trait GamePlugin: Send + Sync + 'static {
     ) -> Option<Box<dyn RenderStage>> {
         None
     }
+
+    /// Optional Back-press hook invoked before the host defaults to
+    /// `UiCommand::ExitToHome` or `FinishActivity`. Return `true` to consume.
+    fn on_back_press(&self, _app: &mut GameApp) -> bool {
+        false
+    }
+
+    /// Optional lifecycle hook invoked for `Pause`, `Stop`, and `Destroy`
+    /// before the host drains storage requests and flushes to disk.
+    fn on_lifecycle(&self, _app: &mut GameApp, _event: mp_platform::LifecycleEvent) {}
 }
 
 /// Built-in declarative scene components.

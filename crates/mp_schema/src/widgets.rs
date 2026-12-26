@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 /// Maximum widget name bytes accepted for a stable UI handle.
 pub const MAX_WIDGET_NAME_BYTES: usize = 32;
 /// Maximum stateful widgets supported per UI tree at runtime.
-pub const MAX_UI_WIDGETS: usize = 64;
+pub const MAX_UI_WIDGETS: usize = 256;
 /// Maximum `Text` nodes supported per UI tree at runtime.
-pub const MAX_UI_TEXTS: usize = 32;
+pub const MAX_UI_TEXTS: usize = 128;
 /// Maximum UTF-8 bytes kept per widget label or text node at runtime.
 pub const MAX_UI_LABEL_BYTES: usize = 96;
 /// Maximum named UI nodes tracked per tree at runtime.

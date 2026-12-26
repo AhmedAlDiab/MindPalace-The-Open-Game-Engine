@@ -25,12 +25,12 @@ pub struct NamedNode {
 /// Fixed-capacity widget table.
 #[derive(Clone, Debug)]
 pub struct WidgetSet {
-    slots: [WidgetSlot; MAX_WIDGETS],
+    slots: Box<[WidgetSlot]>,
     len: usize,
     drag: Option<u16>,
     modal_stack: ModalStack,
-    texts: [TextSlot; MAX_TEXTS],
-    sizes: [Option<f32>; MAX_TEXTS],
+    texts: Box<[TextSlot]>,
+    sizes: Box<[Option<f32>]>,
     texts_len: usize,
     /// Widgets the build could not register because the table was full.
     dropped: usize,
@@ -39,7 +39,7 @@ pub struct WidgetSet {
     dropped_texts: usize,
     /// Set when a scroll offset changed; the tree rebuilds hit targets.
     scroll_dirty: bool,
-    named: [NamedNode; MAX_NAMED_NODES],
+    named: Box<[NamedNode]>,
     named_len: usize,
     dropped_names: usize,
 }
@@ -53,19 +53,19 @@ impl Default for WidgetSet {
 impl WidgetSet {
     pub fn new() -> Self {
         Self {
-            slots: [WidgetSlot::new(WidgetKind::Button, 0); MAX_WIDGETS],
+            slots: vec![WidgetSlot::new(WidgetKind::Button, 0); MAX_WIDGETS].into_boxed_slice(),
             len: 0,
             drag: None,
             modal_stack: ModalStack::new(),
-            texts: [TextSlot::default(); MAX_TEXTS],
-            sizes: [None; MAX_TEXTS],
+            texts: vec![TextSlot::default(); MAX_TEXTS].into_boxed_slice(),
+            sizes: vec![None; MAX_TEXTS].into_boxed_slice(),
             texts_len: 0,
             dropped: 0,
             dropped_events: 0,
             truncated_labels: 0,
             dropped_texts: 0,
             scroll_dirty: false,
-            named: [NamedNode::default(); MAX_NAMED_NODES],
+            named: vec![NamedNode::default(); MAX_NAMED_NODES].into_boxed_slice(),
             named_len: 0,
             dropped_names: 0,
         }

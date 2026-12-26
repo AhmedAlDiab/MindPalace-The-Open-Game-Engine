@@ -1,6 +1,9 @@
 package __PACKAGE__;
 
 import android.app.Activity;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -41,6 +44,9 @@ public final class ConsentAdapter implements ConsentBridge {
     public void request(Consumer<String> emit) {
         ui.post(() -> {
             if (destroyed) return;
+            if (!hasAdMobApplicationId()) {
+                return;
+            }
             try {
                 ConsentInformation info = UserMessagingPlatform.getConsentInformation(activity);
                 info.requestConsentInfoUpdate(activity, new ConsentRequestParameters.Builder().build(), () -> {
@@ -61,6 +67,9 @@ public final class ConsentAdapter implements ConsentBridge {
     public void status(Consumer<String> emit) {
         ui.post(() -> {
             if (destroyed) return;
+            if (!hasAdMobApplicationId()) {
+                return;
+            }
             try { emitIfAlive(emit, result(UserMessagingPlatform.getConsentInformation(activity))); }
             catch (RuntimeException exception) { emitIfAlive(emit, exception(exception)); }
         });
@@ -70,6 +79,9 @@ public final class ConsentAdapter implements ConsentBridge {
     public void privacyOptions(Consumer<String> emit) {
         ui.post(() -> {
             if (destroyed) return;
+            if (!hasAdMobApplicationId()) {
+                return;
+            }
             try {
                 ConsentInformation info = UserMessagingPlatform.getConsentInformation(activity);
                 emitIfAlive(emit, result(info));
@@ -79,6 +91,20 @@ public final class ConsentAdapter implements ConsentBridge {
                 });
             } catch (RuntimeException exception) { emitIfAlive(emit, exception(exception)); }
         });
+    }
+
+    private boolean hasAdMobApplicationId() {
+        try {
+            PackageManager pm = activity.getPackageManager();
+            if (pm == null) return false;
+            ApplicationInfo info = pm.getApplicationInfo(
+                    activity.getPackageName(), PackageManager.GET_META_DATA);
+            Bundle meta = info == null ? null : info.metaData;
+            String appId = meta == null ? null : meta.getString("com.google.android.gms.ads.APPLICATION_ID");
+            return appId != null && !appId.trim().isEmpty();
+        } catch (RuntimeException | PackageManager.NameNotFoundException ignored) {
+            return false;
+        }
     }
 
     private void emitIfAlive(Consumer<String> emit, String value) {

@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import android.view.HapticFeedbackConstants;
@@ -27,13 +28,19 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 
 /**
- * The single JNI endpoint between {@code libm4_hybrid_3d.so} and the JVM.
+ * The single JNI endpoint between {@code libm2_arcade.so} and the JVM.
  *
- * <p>Rust calls {@link #dispatch(int, byte[])} from the game thread only when a
- * command is queued; this class hops every command to the UI thread because
- * haptics, intents, toasts and audio focus require it. Java callbacks call
+ * <p>Rust calls {@link #dispatch(int, byte[])} from the game thread only when
+ * a command is queued; this class hops every command to the UI thread with
+ * {@code runOnUiThread}/{@link Handler} because haptics, intents, toasts and
+ * every monetization SDK require it. SDK and binder callbacks call
  * {@link #nativeOnEvent(int, byte[])}, which Rust registers via
- * {@code RegisterNatives} and drains at tick start.
+ * {@code RegisterNatives} and pushes into a lock-free queue drained at tick
+ * start — there is no polling loop.
+ *
+ * <p>This class never imports an SDK package directly: feature adapters are
+ * injected by the Gradle-generated {@link FeatureRegistry}, so a disabled
+ * feature cannot leak classes into the base APK.
  */
 public final class EngineShim {
     private final Activity activity;
@@ -45,17 +52,28 @@ public final class EngineShim {
     private final Object nativeLock = new Object();
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
-    private volatile boolean destroyed;
     private volatile boolean nativeReady = false;
     private volatile boolean hasAudioFocus = false;
+    private volatile boolean activityResumed;
+    private volatile boolean destroyed;
 
     /** Held as Object so API < 33 never links against the platform class. */
     private Object backCallback;
+
+    private volatile AdBridge adBridge;
+    private volatile BillingBridge billingBridge;
+    private volatile GamesBridge gamesBridge;
+    /** Null in base builds: the interface keeps the UMP SDK out of the APK. */
+    private volatile ConsentBridge consentBridge;
 
     public EngineShim(Activity activity) {
         this.activity = activity;
         this.storage = new StorageCrypto(activity);
     }
+
+    // ------------------------------------------------------------------
+    // Native entry points
+    // ------------------------------------------------------------------
 
     /** Registered from Rust via {@code RegisterNatives} in android_on_create. */
     static native void nativeOnEvent(int id, byte[] payload);
@@ -72,7 +90,7 @@ public final class EngineShim {
         }
     }
 
-    /** Emit one event to the native queue. */
+    /** Emit one event to the native queue. Called by adapters on SDK threads. */
     void emitEvent(int id, String json) {
         if (json == null) return;
         emitNative(id, json.getBytes(StandardCharsets.UTF_8));
@@ -83,6 +101,7 @@ public final class EngineShim {
         ui.post(() -> {
             if (destroyed || nativeReady) return;
             installBackHandler();
+            FeatureRegistry.create(activity, this);
             installAudioFocusListener();
             synchronized (nativeLock) {
                 if (destroyed) return;
@@ -91,6 +110,28 @@ public final class EngineShim {
             requestAudioFocusIfIdle();
         });
     }
+
+    // Package-visible setters used by the generated FeatureRegistry.
+    void setAdBridge(AdBridge bridge) {
+        this.adBridge = bridge;
+        if (activityResumed && bridge != null) activity.runOnUiThread(bridge::onHostResume);
+    }
+
+    void setBillingBridge(BillingBridge bridge) {
+        this.billingBridge = bridge;
+    }
+
+    void setGamesBridge(GamesBridge bridge) {
+        this.gamesBridge = bridge;
+    }
+
+    void setConsentBridge(ConsentBridge bridge) {
+        this.consentBridge = bridge;
+    }
+
+    // ------------------------------------------------------------------
+    // Command dispatch (game thread -> UI thread)
+    // ------------------------------------------------------------------
 
     /** SDK 33+: the only Back path that runs on Android 16. */
     private void installBackHandler() {
@@ -118,7 +159,37 @@ public final class EngineShim {
             } catch (RuntimeException ignored) { }
             backCallback = null;
         }
+        // An ad view left in the decor tree keeps the Activity alive; the
+        // feature adapter owns the view, so tear it down through the bridge.
+        AdBridge bridge = adBridge;
+        adBridge = null;
+        if (bridge != null) {
+            try {
+                bridge.destroy();
+            } catch (RuntimeException error) {
+                android.util.Log.w("MindPalace", "ad cleanup failed", error);
+            }
+        }
+        BillingBridge billing = billingBridge;
+        billingBridge = null;
+        if (billing != null) {
+            try { billing.destroy(); }
+            catch (RuntimeException error) { android.util.Log.w("MindPalace", "billing cleanup failed", error); }
+        }
+        GamesBridge games = gamesBridge;
+        gamesBridge = null;
+        if (games != null) {
+            try { games.destroy(); }
+            catch (RuntimeException error) { android.util.Log.w("MindPalace", "games cleanup failed", error); }
+        }
+        ConsentBridge consent = consentBridge;
+        consentBridge = null;
+        if (consent != null) {
+            try { consent.destroy(); }
+            catch (RuntimeException error) { android.util.Log.w("MindPalace", "consent cleanup failed", error); }
+        }
         releaseAudioFocus();
+        InputBridgeHelper.hide(activity);
         storageExecutor.shutdown();
     }
 
@@ -139,24 +210,87 @@ public final class EngineShim {
             case EventIds.TOAST -> postUi(() -> toast(payload));
             case EventIds.EXIT_TO_HOME -> postUi(() -> activity.moveTaskToBack(true));
             case EventIds.FINISH_ACTIVITY -> postUi(activity::finish);
-            case EventIds.STORAGE_READ -> {
-                JSONObject json = payloadObject(payload);
-                postStorage(false, json, () -> storageRead(json));
-            }
-            case EventIds.STORAGE_WRITE -> {
-                JSONObject json = payloadObject(payload);
-                postStorage(false, json, () -> storageWrite(json));
-            }
-            case EventIds.STORAGE_DELETE -> {
-                JSONObject json = payloadObject(payload);
-                postStorage(false, json, () -> storageDelete(json));
-            }
-            case EventIds.STORAGE_LIST -> {
-                JSONObject json = payloadObject(payload);
-                postStorage(true, json, this::storageList);
-            }
-            case EventIds.STORAGE_FLUSH -> postStorage(false, null, () ->
+            case EventIds.STORAGE_READ -> postStorage(false, payload, () -> storageRead(payloadObject(payload)));
+            case EventIds.STORAGE_WRITE -> postStorage(false, payload, () -> storageWrite(payloadObject(payload)));
+            case EventIds.STORAGE_DELETE -> postStorage(false, payload, () -> storageDelete(payloadObject(payload)));
+            case EventIds.STORAGE_LIST -> postStorage(true, payload, this::storageList);
+            case EventIds.STORAGE_FLUSH -> postStorage(false, payload, () ->
                     emitStorage("{\"flushed\":true}"));
+            case EventIds.SCREENSHOT_HANDLE -> postStorage(false, payload, () -> {
+                String result = ScreenshotHelper.handle(activity, payloadObject(payload));
+                emitEvent(EventIds.SCREENSHOT_RESULT, result);
+            });
+            case EventIds.CLIPBOARD_READ -> postUi(() ->
+                    emitEvent(EventIds.CLIPBOARD_RESULT, InputBridgeHelper.readClipboard(activity)));
+            case EventIds.IME_SHOW -> postUi(() ->
+                    InputBridgeHelper.showIme(activity, this, payloadObject(payload)));
+            case EventIds.IME_HIDE -> postUi(() -> {
+                InputBridgeHelper.hide(activity);
+                InputBridgeHelper.emitCancel(this);
+            });
+            case EventIds.AD_LOAD_INTERSTITIAL -> postAd("interstitial", placement(payloadObject(payload)), true, bridge -> bridge.loadInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_INTERSTITIAL -> postAd("interstitial", placement(payloadObject(payload)), false, bridge -> bridge.showInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_REWARDED -> postAd("rewarded", placement(payloadObject(payload)), true, bridge -> bridge.loadRewarded(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_REWARDED -> postAd("rewarded", placement(payloadObject(payload)), false, bridge -> bridge.showRewarded(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_BANNER -> postAd("banner", placement(payloadObject(payload)), true, bridge -> bridge.loadBanner(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_BANNER -> postAd("banner", placement(payloadObject(payload)), false, bridge -> bridge.showBanner(placement(payloadObject(payload))));
+            case EventIds.AD_HIDE_BANNER -> postAd("banner", placement(payloadObject(payload)), false, AdBridge::hideBanner);
+            case EventIds.AD_DESTROY_BANNER -> postAd("banner", placement(payloadObject(payload)), false, AdBridge::destroyBanner);
+            case EventIds.AD_LOAD_APP_OPEN -> postAd("app_open", placement(payloadObject(payload)), true, bridge -> bridge.loadAppOpen(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_APP_OPEN -> postAd("app_open", placement(payloadObject(payload)), false, bridge -> bridge.showAppOpen(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_REWARDED_INTERSTITIAL -> postAd("rewarded_interstitial", placement(payloadObject(payload)), true, bridge -> bridge.loadRewardedInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_REWARDED_INTERSTITIAL -> postAd("rewarded_interstitial", placement(payloadObject(payload)), false, bridge -> bridge.showRewardedInterstitial(placement(payloadObject(payload))));
+            case EventIds.AD_LOAD_NATIVE -> postAd("native", placement(payloadObject(payload)), true, bridge -> bridge.loadNative(placement(payloadObject(payload))));
+            case EventIds.AD_SHOW_NATIVE -> postAd("native", placement(payloadObject(payload)), false, bridge -> {
+                JSONObject json = payloadObject(payload);
+                org.json.JSONArray array = json == null ? null : json.optJSONArray("rect");
+                int[] rect = new int[4];
+                if (array != null && array.length() == 4) {
+                    for (int i = 0; i < 4; i++) rect[i] = array.optInt(i, 0);
+                }
+                bridge.showNative(placement(json), rect, optBool(json, "dark"));
+            });
+            case EventIds.AD_HIDE_NATIVE -> postAd("native", placement(payloadObject(payload)), false, AdBridge::hideNative);
+            case EventIds.CONSENT_REQUEST -> postConsent(bridge -> bridge.request(this::emitConsent));
+            case EventIds.CONSENT_STATUS -> postConsent(bridge -> bridge.status(this::emitConsent));
+            case EventIds.CONSENT_PRIVACY_OPTIONS -> postConsent(bridge -> bridge.privacyOptions(this::emitConsent));
+            case EventIds.BILLING_QUERY_PRODUCTS -> postBilling(bridge -> {
+                JSONObject json = payloadObject(payload);
+                bridge.queryProducts(optString(json, "type"), optStringArray(json, "ids"));
+            });
+            case EventIds.BILLING_PURCHASE -> postBilling(bridge -> {
+                JSONObject json = payloadObject(payload);
+                bridge.purchase(optString(json, "type"), optString(json, "id"));
+            });
+            case EventIds.BILLING_RESTORE -> postBilling(BillingBridge::restore);
+            case EventIds.BILLING_ACKNOWLEDGE -> postBilling(bridge -> bridge.acknowledge(optString(payloadObject(payload), "token")));
+            case EventIds.BILLING_CONSUME -> postBilling(bridge -> bridge.consume(optString(payloadObject(payload), "token")));
+            case EventIds.GPGS_SIGN_IN -> postGames(GamesBridge::signIn);
+            case EventIds.GPGS_UNLOCK_ACHIEVEMENT -> postGames(bridge -> bridge.unlockAchievement(optString(payloadObject(payload), "id")));
+            case EventIds.GPGS_INCREMENT_ACHIEVEMENT -> postGames(bridge -> {
+                JSONObject json = payloadObject(payload);
+                bridge.incrementAchievement(optString(json, "id"), optInt(json, "steps"));
+            });
+            case EventIds.GPGS_SHOW_ACHIEVEMENTS -> postGames(GamesBridge::showAchievements);
+            case EventIds.GPGS_SUBMIT_SCORE -> postGames(bridge -> {
+                JSONObject json = payloadObject(payload);
+                bridge.submitScore(optString(json, "leaderboardId"), optLong(json, "score"));
+            });
+            case EventIds.GPGS_SHOW_LEADERBOARD -> postGames(bridge -> bridge.showLeaderboard(optString(payloadObject(payload), "leaderboardId")));
+            case EventIds.GPGS_SUBMIT_EVENT -> postGames(bridge -> {
+                JSONObject json = payloadObject(payload);
+                bridge.submitEvent(optString(json, "eventId"), optLong(json, "amount"));
+            });
+            case EventIds.GPGS_SNAPSHOT_OPEN -> postGames(bridge -> {
+                JSONObject json = payloadObject(payload);
+                bridge.snapshotOpen(optString(json, "name"), optBool(json, "create"));
+            });
+            case EventIds.GPGS_SNAPSHOT_READ -> postGames(bridge -> bridge.snapshotRead(optString(payloadObject(payload), "name")));
+            case EventIds.GPGS_SNAPSHOT_COMMIT -> postGames(bridge -> {
+                JSONObject json = payloadObject(payload);
+                bridge.snapshotCommit(optString(json, "name"), fromHex(optString(json, "hex")),
+                        optionalString(json, "policy"));
+            });
             default -> android.util.Log.w("MindPalace", "dispatch: unknown id 0x" + Integer.toHexString(id));
         }
     }
@@ -179,13 +313,73 @@ public final class EngineShim {
         emitNative(EventIds.STORAGE_EVENT, bytes);
     }
 
-    private void postStorage(boolean list, JSONObject json, Runnable action) {
+    private void postStorage(boolean list, byte[] payload, Runnable action) {
         try {
             storageExecutor.execute(action);
         } catch (RejectedExecutionException stopped) {
             emitStorage(list ? "{\"error\":\"list_failed\"}"
-                    : StorageCrypto.jsonError(requiredString(json, "key"), stopped));
+                    : StorageCrypto.jsonError(requiredString(payloadObject(payload), "key"), stopped));
         }
+    }
+
+    private void postAd(String kind, String placement, boolean loading, java.util.function.Consumer<AdBridge> action) {
+        ui.post(() -> {
+            AdBridge bridge = adBridge;
+            if (destroyed || bridge == null) return;
+            try {
+                action.accept(bridge);
+            } catch (RuntimeException error) {
+                android.util.Log.e("MindPalace", "Ad command failed", error);
+                if (loading && bridge.failLoad(kind)) return;
+                emitEvent("banner".equals(kind) ? EventIds.BANNER_EVENT : EventIds.AD_EVENT,
+                        "{\"event\":\"failed\",\"kind\":\"" + kind + "\",\"placement\":"
+                                + JSONObject.quote(placement) + ",\"reason\":\"sdk_exception\",\"detail\":\"sdk_exception\"}");
+            }
+        });
+    }
+
+    /** One consent command; a base build logs and drops it. */
+    private void postConsent(java.util.function.Consumer<ConsentBridge> command) {
+        ui.post(() -> {
+            ConsentBridge bridge = consentBridge;
+            if (destroyed || bridge == null) return;
+            try {
+                command.accept(bridge);
+            } catch (RuntimeException error) {
+                android.util.Log.e("MindPalace", "Consent command failed", error);
+                emitEvent(EventIds.CONSENT_EVENT, "{\"status\":\"unknown\",\"error\":\"sdk_exception\",\"canRequestAds\":false}");
+            }
+        });
+    }
+
+    private void emitConsent(String json) {
+        emitEvent(EventIds.CONSENT_EVENT, json);
+    }
+
+    private void postBilling(java.util.function.Consumer<BillingBridge> action) {
+        ui.post(() -> {
+            BillingBridge bridge = billingBridge;
+            if (destroyed || bridge == null) return;
+            try {
+                action.accept(bridge);
+            } catch (RuntimeException error) {
+                android.util.Log.e("MindPalace", "Billing command failed", error);
+                emitEvent(EventIds.BILLING_RESULT, "{\"event\":\"billing_error\",\"responseCode\":6,\"detail\":\"sdk_exception\"}");
+            }
+        });
+    }
+
+    private void postGames(java.util.function.Consumer<GamesBridge> action) {
+        ui.post(() -> {
+            GamesBridge bridge = gamesBridge;
+            if (destroyed || bridge == null) return;
+            try {
+                action.accept(bridge);
+            } catch (RuntimeException error) {
+                android.util.Log.e("MindPalace", "Games command failed", error);
+                emitEvent(EventIds.GPGS_OP_RESULT, "{\"ok\":false,\"error\":\"sdk_exception\"}");
+            }
+        });
     }
 
     /** Called from {@code MainActivity.onBackPressed()}. */
@@ -193,22 +387,27 @@ public final class EngineShim {
         emitEvent(EventIds.BACK_PRESS, "");
     }
 
+    // ------------------------------------------------------------------
+    // Core commands
+    // ------------------------------------------------------------------
+
     private void performHaptic(byte[] payload) {
         if (payload == null || payload.length == 0) {
             return;
         }
         int constant;
         switch (payload[0]) {
-            case 0 -> constant = HapticFeedbackConstants.CLOCK_TICK;
-            case 1 -> constant = HapticFeedbackConstants.KEYBOARD_TAP;
-            case 2 -> constant = HapticFeedbackConstants.LONG_PRESS;
-            default -> constant = HapticFeedbackConstants.VIRTUAL_KEY;
+            case 0 -> constant = HapticFeedbackConstants.CLOCK_TICK;      // Light
+            case 1 -> constant = HapticFeedbackConstants.KEYBOARD_TAP;    // Medium
+            case 2 -> constant = HapticFeedbackConstants.LONG_PRESS;      // Heavy
+            default -> constant = HapticFeedbackConstants.VIRTUAL_KEY;    // Selection
         }
         android.view.Window window = activity.getWindow();
         if (window == null) {
             return;
         }
         window.getDecorView().performHapticFeedback(constant);
+        android.util.Log.w("MindPalace", "haptic kind=" + payload[0]);
     }
 
     /**
@@ -225,30 +424,39 @@ public final class EngineShim {
         }
         int primitive = payload[0] & 0xFF;
         float scale = (payload[1] & 0xFF) / 255f;
-        Vibrator vibrator = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
+        Vibrator vibrator;
+        if (Build.VERSION.SDK_INT >= 31) {
+            VibratorManager manager = (VibratorManager) activity.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            vibrator = manager != null ? manager.getDefaultVibrator() : null;
+        } else {
+            vibrator = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
+        }
         if (vibrator == null || !vibrator.hasVibrator()) {
             return;
         }
         if (Build.VERSION.SDK_INT >= 30) {
             try {
-                VibrationEffect.Composition composition = VibrationEffect.startComposition();
+                int androidPrimitive;
+                float clampedScale = scale;
                 switch (primitive) {
-                    case 0 -> composition.addPrimitive(
-                            VibrationEffect.Composition.PRIMITIVE_TICK, scale);
-                    case 1 -> composition.addPrimitive(
-                            VibrationEffect.Composition.PRIMITIVE_CLICK, scale);
-                    case 2 -> composition.addPrimitive(
-                            VibrationEffect.Composition.PRIMITIVE_LOW_TICK, scale);
-                    case 3 -> composition.addPrimitive(
-                            VibrationEffect.Composition.PRIMITIVE_THUD, scale);
+                    case 0 -> androidPrimitive = VibrationEffect.Composition.PRIMITIVE_TICK;
+                    case 1 -> androidPrimitive = VibrationEffect.Composition.PRIMITIVE_CLICK;
+                    case 2 -> androidPrimitive = VibrationEffect.Composition.PRIMITIVE_LOW_TICK;
+                    case 3 -> androidPrimitive = VibrationEffect.Composition.PRIMITIVE_THUD;
                     // HeavyImpact is id 4. Composition rejects a zero scale,
                     // so a silent request still yields the shortest legal
                     // click instead of throwing.
-                    default -> composition.addPrimitive(
-                            VibrationEffect.Composition.PRIMITIVE_CLICK, Math.max(scale, 0.05f));
+                    default -> {
+                        androidPrimitive = VibrationEffect.Composition.PRIMITIVE_CLICK;
+                        clampedScale = Math.max(scale, 0.05f);
+                    }
                 }
-                vibrator.vibrate(composition.compose());
-                return;
+                if (vibrator.areAllPrimitivesSupported(androidPrimitive)) {
+                    VibrationEffect.Composition composition = VibrationEffect.startComposition();
+                    composition.addPrimitive(androidPrimitive, clampedScale);
+                    vibrator.vibrate(composition.compose());
+                    return;
+                }
             } catch (RuntimeException error) {
                 // The device may reject this primitive or the whole effect.
                 android.util.Log.w("MindPalace", "primitive haptic unavailable", error);
@@ -437,6 +645,10 @@ public final class EngineShim {
         return out;
     }
 
+    // ------------------------------------------------------------------
+    // Audio focus
+    // ------------------------------------------------------------------
+
     private void installAudioFocusListener() {
         if (focusRequest != null) return;
         audioManager = (AudioManager) activity.getSystemService(Activity.AUDIO_SERVICE);
@@ -478,6 +690,15 @@ public final class EngineShim {
                 .build();
     }
 
+    /**
+     * Requests audio focus when native-ready and not already holding it.
+     *
+     * <p>Never steals focus from media that is currently playing: if
+     * {@link AudioManager#isMusicActive()} is true (YouTube/Spotify owns the
+     * output), this leaves {@code hasAudioFocus} false and emits LOSS so Rust
+     * keeps AAudio paused. Runs on the UI thread via {@link #onNativeReady()},
+     * {@link #onActivityResume()} and {@link #onWindowFocusChanged(boolean)}.
+     */
     private void requestAudioFocusIfIdle() {
         if (!activityResumed || !nativeReady || hasAudioFocus) {
             return;
@@ -501,20 +722,32 @@ public final class EngineShim {
         }
     }
 
-    private volatile boolean activityResumed;
+    /** Called from {@code MainActivity.onResume()}. */
+    public void onActivityResume() {
+        activityResumed = true;
+        requestAudioFocusIfIdle();
+        AdBridge bridge = adBridge;
+        if (bridge != null) activity.runOnUiThread(bridge::onHostResume);
+    }
 
+    /** Prevent foreground-only ads from showing while the host is paused. */
     public void onActivityPause() {
         activityResumed = false;
         hasAudioFocus = false;
         if (audioManager != null && focusRequest != null) audioManager.abandonAudioFocusRequest(focusRequest);
         if (nativeReady && !destroyed) emitFocus(EventIds.FOCUS_LOSS);
+        AdBridge bridge = adBridge;
+        if (bridge != null) activity.runOnUiThread(bridge::onHostPause);
     }
 
-    public void onActivityResume() {
-        activityResumed = true;
-        requestAudioFocusIfIdle();
-    }
-
+    /**
+     * Called from {@code MainActivity.onWindowFocusChanged(boolean)}.
+     *
+     * <p>YouTube tears down its audio track asynchronously after the shade's
+     * Pause tap, so a single 250 ms re-check catches the window where the game
+     * has window focus again but media has not fully stopped yet. Focus is
+     * never requested while {@link AudioManager#isMusicActive()} is still true.
+     */
     public void onWindowFocusChanged(boolean hasFocus) {
         if (!hasFocus) {
             return;
@@ -531,6 +764,24 @@ public final class EngineShim {
 
     private void emitFocus(int code) {
         emitNative(EventIds.AUDIO_FOCUS, new byte[]{(byte) code});
+    }
+
+    /** Abandons the audio focus request; called from MainActivity.onDestroy. */
+    public void releaseAudioFocus() {
+        hasAudioFocus = false;
+        nativeReady = false;
+        if (audioManager != null && focusRequest != null) {
+            audioManager.abandonAudioFocusRequest(focusRequest);
+        }
+        focusRequest = null;
+    }
+
+    // ------------------------------------------------------------------
+    // Payload helpers (small JSON for infrequent SDK calls)
+    // ------------------------------------------------------------------
+
+    private static String placement(JSONObject json) {
+        return optString(json, "placement");
     }
 
     /** Parse the payload once per dispatch; null when it is not valid JSON. */
@@ -558,12 +809,34 @@ public final class EngineShim {
         return json == null ? "" : json.optString(key, "");
     }
 
-    public void releaseAudioFocus() {
-        hasAudioFocus = false;
-        nativeReady = false;
-        if (audioManager != null && focusRequest != null) {
-            audioManager.abandonAudioFocusRequest(focusRequest);
+    private static String optionalString(JSONObject json, String key) {
+        return json == null || !json.has(key) || json.isNull(key) ? null : optString(json, key);
+    }
+
+    private static String[] optStringArray(JSONObject json, String key) {
+        if (json == null) {
+            return new String[0];
         }
-        focusRequest = null;
+        org.json.JSONArray array = json.optJSONArray(key);
+        if (array == null) {
+            return new String[0];
+        }
+        String[] out = new String[array.length()];
+        for (int i = 0; i < array.length(); i++) {
+            out[i] = array.optString(i, "");
+        }
+        return out;
+    }
+
+    private static int optInt(JSONObject json, String key) {
+        return json == null ? 0 : json.optInt(key, 0);
+    }
+
+    private static boolean optBool(JSONObject json, String key) {
+        return json != null && json.optBoolean(key, false);
+    }
+
+    private static long optLong(JSONObject json, String key) {
+        return json == null ? 0L : json.optLong(key, 0L);
     }
 }

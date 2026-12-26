@@ -179,6 +179,22 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
         keywords: &["help", "search", "discover", "find", "command", "reference"],
     },
     CommandMeta {
+        name: "install",
+        args: "[PATH] [--apk <FILE>] [--serial <ID>] [--launch] [--json]",
+        purpose: "Install an Android APK via adb and optionally launch it.",
+        exit_codes: &[0, 1, 2, 4],
+        reference: REF_ANDROID,
+        keywords: &["install", "adb", "apk", "device", "android", "launch"],
+    },
+    CommandMeta {
+        name: "logcat",
+        args: "[PATH] [--package <ID>] [--serial <ID>] [--lines <N>] [--fatal-only] [--clear] [--json]",
+        purpose: "Read bounded package-filtered Android logcat output via adb.",
+        exit_codes: &[0, 1, 2, 4],
+        reference: REF_ANDROID,
+        keywords: &["logcat", "logs", "adb", "device", "android", "crash"],
+    },
+    CommandMeta {
         name: "map",
         args: "[PATH] [--json] [--verbose]",
         purpose: "Index scene entities, UI widgets, assets, rev, and owning Cargo packages.",

@@ -66,13 +66,15 @@ public class SharedPreferences {
             r#"package android.content;
 import android.os.Vibrator;
 public class Context {
-    public static final String VIBRATOR_SERVICE = "vibrator", AUDIO_SERVICE = "audio",
+    public static final String VIBRATOR_SERVICE = "vibrator", VIBRATOR_MANAGER_SERVICE = "vibrator_manager",
+            AUDIO_SERVICE = "audio",
             CLIPBOARD_SERVICE = "clipboard", INPUT_METHOD_SERVICE = "input_method";
     private final ContentResolver resolver = new ContentResolver();
     private final ClipboardManager clipboard = new ClipboardManager();
     private final android.view.inputmethod.InputMethodManager imm = new android.view.inputmethod.InputMethodManager();
     public Object getSystemService(String name) {
         if (VIBRATOR_SERVICE.equals(name)) return new Vibrator();
+        if (VIBRATOR_MANAGER_SERVICE.equals(name)) return new android.os.VibratorManager();
         if (CLIPBOARD_SERVICE.equals(name)) return clipboard;
         if (INPUT_METHOD_SERVICE.equals(name)) return imm;
         return null;

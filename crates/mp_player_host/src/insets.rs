@@ -25,27 +25,22 @@ impl HostInsets {
     /// Merge physical occupancy first, then reserve only its overlap with the
     /// fitted canvas. Round outward so fractional authored pixels remain safe.
     pub(crate) fn canvas_area(&self, canvas: (u32, u32)) -> SafeAreaInsets {
+        self.canvas_area_for(mp_runtime::viewport::ViewportMode::Letterbox, canvas)
+    }
+
+    pub(crate) fn canvas_area_for(
+        &self,
+        mode: mp_runtime::viewport::ViewportMode,
+        canvas: (u32, u32),
+    ) -> SafeAreaInsets {
         let Some((width, height)) = self.surface else {
             return SafeAreaInsets::default();
         };
-        if width == 0 || height == 0 || canvas.0 == 0 || canvas.1 == 0 {
-            return SafeAreaInsets::default();
-        }
-        let surface = [width, height];
-        let authored = [canvas.0 as f32, canvas.1 as f32];
-        let scale = crate::canvas_to_physical_scale(surface, authored);
-        let [margin_x, margin_y] = mp_runtime::viewport::canvas_physical_offset(surface, authored);
-        let inset = self.effective();
-        let convert = |pixels: u32, margin: f32, limit: u32| {
-            ((pixels as f32 - margin).max(0.) / scale)
-                .ceil()
-                .min(limit as f32) as u32
-        };
-        SafeAreaInsets::new(
-            convert(inset.left, margin_x, canvas.0),
-            convert(inset.top, margin_y, canvas.1),
-            convert(inset.right, margin_x, canvas.0),
-            convert(inset.bottom, margin_y, canvas.1),
+        mp_runtime::viewport::physical_insets_to_canvas(
+            mode,
+            self.effective(),
+            [width, height],
+            canvas,
         )
     }
 

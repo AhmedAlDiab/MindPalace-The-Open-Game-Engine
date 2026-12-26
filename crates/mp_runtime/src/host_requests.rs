@@ -22,6 +22,7 @@ pub use services::{BillingRequest, GamesRequest};
 pub const MAX_HAPTIC_REQUESTS: usize = 32;
 pub const MAX_STORAGE_REQUESTS: usize = 16;
 pub const MAX_STORAGE_REPLIES: usize = 16;
+pub const MAX_URL_REQUESTS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HapticRequest {
@@ -118,6 +119,9 @@ impl<T, const N: usize> Queue<T, N> {
 
 pub(crate) struct HostRequests {
     haptics: Queue<HapticRequest, MAX_HAPTIC_REQUESTS>,
+    haptics_enabled: bool,
+    open_urls: Queue<String, MAX_URL_REQUESTS>,
+    exit_to_home: bool,
     storage: Queue<StorageRequest, MAX_STORAGE_REQUESTS>,
     pub(crate) back: bool,
     replies: Queue<StorageReply, MAX_STORAGE_REPLIES>,
@@ -135,6 +139,9 @@ impl HostRequests {
     pub(crate) fn new() -> Self {
         Self {
             haptics: Queue::new(),
+            haptics_enabled: true,
+            open_urls: Queue::new(),
+            exit_to_home: false,
             storage: Queue::new(),
             back: false,
             replies: Queue::new(),
@@ -163,9 +170,44 @@ impl GameApp {
             self.request_haptic((HapticPrimitive::Tick, 1.0));
         }
     }
-    /// Enqueue tactile feedback. A full queue rejects the request and counts it.
+    /// Enable or disable runtime haptic feedback (gates `trigger_haptic`,
+    /// `request_haptic`, UI detent ticks, and touch-down feedback).
+    pub fn set_haptics_enabled(&mut self, enabled: bool) {
+        self.host_requests.haptics_enabled = enabled;
+    }
+    pub fn haptics_enabled(&self) -> bool {
+        self.host_requests.haptics_enabled
+    }
+    /// Enqueue a gated tactile kind request; returns `false` when disabled or full.
+    pub fn trigger_haptic(&mut self, kind: HapticKind) -> bool {
+        if !self.host_requests.haptics_enabled {
+            return false;
+        }
+        self.host_requests.haptics.push(kind.into())
+    }
+    /// Enqueue tactile feedback. A full queue or disabled setting rejects the request.
     pub fn request_haptic(&mut self, request: impl Into<HapticRequest>) -> bool {
+        if !self.host_requests.haptics_enabled {
+            return false;
+        }
         self.host_requests.haptics.push(request.into())
+    }
+    /// Enqueue an external URL open request (`EG-02`).
+    pub fn request_open_url(&mut self, url: impl Into<String>) -> bool {
+        self.host_requests.open_urls.push(url.into())
+    }
+    pub fn take_open_url_requests(&mut self) -> impl Iterator<Item = String> + '_ {
+        std::iter::from_fn(|| self.host_requests.open_urls.pop())
+    }
+    pub fn dropped_open_url_count(&self) -> u32 {
+        self.host_requests.open_urls.dropped
+    }
+    /// Request moving the app task to the home screen (`EG-02`).
+    pub fn request_exit_to_home(&mut self) {
+        self.host_requests.exit_to_home = true;
+    }
+    pub fn take_exit_to_home_request(&mut self) -> bool {
+        std::mem::take(&mut self.host_requests.exit_to_home)
     }
     /// Drain on the host after each fixed tick.
     pub fn take_haptics(&mut self) -> impl Iterator<Item = HapticRequest> + '_ {
@@ -219,6 +261,10 @@ impl GameApp {
     }
     pub fn back_pressed(&self) -> bool {
         self.host_requests.back
+    }
+    /// Consume a queued Back press, returning whether one was pending.
+    pub fn consume_back_press(&mut self) -> bool {
+        std::mem::take(&mut self.host_requests.back)
     }
 }
 
