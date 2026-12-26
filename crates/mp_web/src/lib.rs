@@ -96,9 +96,10 @@ fn spawn_host(
     options: WebOptions,
 ) -> Result<(), wasm_bindgen::JsValue> {
     let window = dom::window().map_err(|error| wasm_bindgen::JsValue::from_str(error.message()))?;
+    let canvas_id = options.canvas_id.clone();
     wasm_bindgen_futures::spawn_local(async move {
         if let Err(error) = host::run(window, plugin, options).await {
-            dom::show_error(&error.to_string());
+            dom::show_error_for(&canvas_id, &error.to_string());
         }
     });
     Ok(())

@@ -118,6 +118,11 @@ pub(crate) fn backend_label(
 
 /// Show a readable error overlay and report the message to the console.
 pub(crate) fn show_error(message: &str) {
+    show_error_for(crate::DEFAULT_CANVAS_ID, message);
+}
+
+/// Show a readable error overlay for a specific canvas id and report to console.
+pub(crate) fn show_error_for(canvas_id: &str, message: &str) {
     web_sys::console::error_1(&JsValue::from_str(message));
     log::error!("{message}");
     let Some(window) = web_sys::window() else {
@@ -129,8 +134,18 @@ pub(crate) fn show_error(message: &str) {
     if let Some(root) = document.document_element() {
         let _ = root.set_attribute("data-mp-state", "error");
     }
-    if let Some(canvas) = document.get_element_by_id(crate::DEFAULT_CANVAS_ID) {
+    if let Some(canvas) = document.get_element_by_id(canvas_id) {
         let _ = canvas.set_attribute("data-mp-state", "error");
+    }
+    if canvas_id != crate::DEFAULT_CANVAS_ID
+        && let Some(canvas) = document.get_element_by_id(crate::DEFAULT_CANVAS_ID)
+    {
+        let _ = canvas.set_attribute("data-mp-state", "error");
+    }
+    if let Some(existing) = document.get_element_by_id("mp-web-error") {
+        let _ = existing.set_attribute("style", ERROR_STYLE);
+        existing.set_text_content(Some(message));
+        return;
     }
     let Ok(element) = document.create_element("pre") else {
         return;

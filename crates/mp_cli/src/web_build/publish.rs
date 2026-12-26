@@ -122,7 +122,40 @@ pub(crate) fn finish_stage(
          </head>\n\
          <body>\n\
          <canvas id=\"{canvas_id}\"></canvas>\n\
-         <script type=\"module\">import init from './{out_name}.js'; await init();</script>\n\
+         <script type=\"module\">\n\
+         const ERROR_STYLE = \"position:fixed;left:0;right:0;bottom:0;z-index:2147483647;margin:0;padding:12px 16px;max-height:50vh;overflow:auto;color:#ff5555;background:#000;font:13px/1.4 monospace;white-space:pre-wrap;word-break:break-word;\";\n\
+         function showBootError(err) {{\n\
+           console.error(err);\n\
+           const message = err && err.stack ? String(err.stack) : String(err);\n\
+           document.documentElement.setAttribute(\"data-mp-state\", \"error\");\n\
+           const canvas = document.getElementById(\"{canvas_id}\");\n\
+           if (canvas) canvas.dataset.mpState = \"error\";\n\
+           let el = document.getElementById(\"mp-web-error\");\n\
+           if (!el) {{\n\
+             el = document.createElement(\"pre\");\n\
+             el.id = \"mp-web-error\";\n\
+             el.setAttribute(\"style\", ERROR_STYLE);\n\
+             if (document.body) document.body.appendChild(el);\n\
+           }}\n\
+           el.textContent = message;\n\
+         }}\n\
+         window.addEventListener(\"error\", (ev) => {{\n\
+           if (!document.getElementById(\"mp-web-error\")) showBootError(ev.error || ev.message);\n\
+         }});\n\
+         window.addEventListener(\"unhandledrejection\", (ev) => {{\n\
+           if (!document.getElementById(\"mp-web-error\")) showBootError(ev.reason);\n\
+         }});\n\
+         try {{\n\
+           const mod = await import('./{out_name}.js');\n\
+           const init = mod && mod.default;\n\
+           if (typeof init !== \"function\") {{\n\
+             throw new Error(\"missing default wasm init export in ./{out_name}.js\");\n\
+           }}\n\
+           await init();\n\
+         }} catch (err) {{\n\
+           showBootError(err);\n\
+         }}\n\
+         </script>\n\
          </body>\n\
          </html>\n",
         canvas_id = mp_web::DEFAULT_CANVAS_ID,
