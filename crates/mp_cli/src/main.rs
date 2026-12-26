@@ -81,7 +81,9 @@ mod test_command;
 mod toolchain_preflight;
 mod trace_command;
 mod validate_hints;
+mod verify_artifacts;
 mod verify_command;
+mod verify_device;
 mod verify_levels_command;
 mod web_build;
 
@@ -126,6 +128,54 @@ struct Cli {
 
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(clap::Args)]
+struct VerifyArtifactsArgs {
+    #[arg(long)]
+    apk: Option<PathBuf>,
+    #[arg(long)]
+    aab: Option<PathBuf>,
+    #[arg(long)]
+    so: Option<PathBuf>,
+    #[arg(long)]
+    symbols: Option<PathBuf>,
+    #[arg(long)]
+    expect_feature: Option<String>,
+    #[arg(long)]
+    skip_size_gate: bool,
+    #[arg(long)]
+    strict: bool,
+    #[arg(long)]
+    json: bool,
+    #[arg(long)]
+    verbose: bool,
+}
+
+#[derive(clap::Args)]
+struct VerifyDeviceArgs {
+    #[arg(default_value = ".")]
+    path: PathBuf,
+    #[arg(long)]
+    apk: Option<PathBuf>,
+    #[arg(long)]
+    package: Option<String>,
+    #[arg(long, default_value = ".MainActivity")]
+    activity: String,
+    #[arg(long)]
+    serial: Option<String>,
+    #[arg(long, default_value_t = 3)]
+    wait_seconds: u64,
+    #[arg(long, default_value_t = 0)]
+    lock_cycles: u32,
+    #[arg(long)]
+    skip_install: bool,
+    #[arg(long)]
+    expect_bridge: bool,
+    #[arg(long)]
+    json: bool,
+    #[arg(long)]
+    verbose: bool,
 }
 
 #[derive(Subcommand)]
@@ -599,6 +649,12 @@ enum Command {
         #[arg(long)]
         verbose: bool,
     },
+    /// Cross-OS Android artifact verifier (ELF 16 KB, ZIP, size, feature gating).
+    #[command(name = "verify-artifacts")]
+    VerifyArtifacts(Box<VerifyArtifactsArgs>),
+    /// Cross-OS Android device verifier (ABI pre-check, launch, logcat, lock/unlock).
+    #[command(name = "verify-device")]
+    VerifyDevice(Box<VerifyDeviceArgs>),
     /// Run a game's built-in deterministic level solver across levels.
     #[command(name = "verify-levels")]
     VerifyLevels {
@@ -1713,6 +1769,44 @@ fn main() -> ExitCode {
             json,
             verbose,
         } => batch_command::run(&spec, dry_run, json, verbose),
+        Command::VerifyArtifacts(a) => {
+            verify_artifacts::run(&verify_artifacts::VerifyArtifactsOptions {
+                apk: a.apk,
+                aab: a.aab,
+                so: a.so,
+                symbols: a.symbols,
+                expect_feature: a.expect_feature,
+                skip_size_gate: a.skip_size_gate,
+                strict: a.strict,
+            })
+            .map(|(report, code)| {
+                if a.json {
+                    print_json_with(&report, a.verbose);
+                } else {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap());
+                }
+                code as u8
+            })
+        }
+        Command::VerifyDevice(a) => verify_device::run(&verify_device::VerifyDeviceOptions {
+            project: Some(a.path),
+            apk: a.apk,
+            package: a.package,
+            activity: a.activity,
+            serial: a.serial,
+            wait_seconds: a.wait_seconds,
+            lock_cycles: a.lock_cycles,
+            skip_install: a.skip_install,
+            expect_bridge: a.expect_bridge,
+        })
+        .map(|(report, code)| {
+            if a.json {
+                print_json_with(&report, a.verbose);
+            } else {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            }
+            code as u8
+        }),
         Command::VerifyLevels {
             path,
             filter,

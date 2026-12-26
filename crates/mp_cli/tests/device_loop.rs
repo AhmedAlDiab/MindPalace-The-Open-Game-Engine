@@ -30,6 +30,7 @@ fn write_mock_adb(dir: &Path, body: &str) -> PathBuf {
 }
 
 #[cfg(windows)]
+#[allow(dead_code)]
 fn write_mock_adb(dir: &Path, body: &str) -> PathBuf {
     let path = dir.join("mock_adb.cmd");
     std::fs::write(&path, format!("@echo off\r\n{body}\r\n")).expect("write mock adb");

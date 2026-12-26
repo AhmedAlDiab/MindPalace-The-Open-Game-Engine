@@ -183,6 +183,7 @@ fn kind_name(kind: WidgetKind) -> &'static str {
         WidgetKind::Gauge => "gauge",
         WidgetKind::Badge => "badge",
         WidgetKind::RadialDial => "radial_dial",
+        WidgetKind::Panel => "panel",
     }
 }
 

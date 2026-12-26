@@ -128,6 +128,16 @@ fn rust_scaffold_ships_the_android_shell_contract() {
     let dir = project_dir("rust");
     assert_shell_contract(&dir);
     let manifest: toml::Value = toml::from_str(&read(&dir.join("Cargo.toml"))).unwrap();
+    assert!(
+        !dir.join("src/lib.rs").exists(),
+        "rust template must not emit boilerplate src/lib.rs"
+    );
+    assert!(
+        dir.join("android/entry.rs").is_file(),
+        "rust template must emit android/entry.rs"
+    );
+    assert_eq!(manifest["lib"]["path"].as_str(), Some("android/entry.rs"));
+    assert!(read(&dir.join("android/entry.rs")).contains("mp_player_host::android_entry!"));
     assert!(manifest["dependencies"].get("mp_player_host").is_none());
     assert!(
         manifest["target"]["cfg(target_os = \"android\")"]["dependencies"]

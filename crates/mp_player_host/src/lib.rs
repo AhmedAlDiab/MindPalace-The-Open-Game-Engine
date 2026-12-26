@@ -25,6 +25,30 @@ pub use mp_runtime::viewport::{
     ViewportMode, canvas_rect_to_physical, canvas_to_physical_scale, physical_to_canvas_scale,
 };
 
+/// Emit the Android `GameActivity` entry points (`android_main` and
+/// `android_on_create`) for a game crate implementing [`mp_runtime::GamePlugin`].
+#[macro_export]
+macro_rules! android_entry {
+    ($plugin:expr) => {
+        #[cfg(target_os = "android")]
+        // SAFETY: GameActivity looks up the unmangled `android_main` symbol.
+        #[unsafe(no_mangle)]
+        fn android_main(app: mp_android::AndroidApp) {
+            mp_android::init_logging();
+            let game = $crate::PlayerHost::new_with_plugin(&app, std::sync::Arc::new($plugin));
+            mp_android::run(app, game);
+        }
+
+        #[cfg(target_os = "android")]
+        // SAFETY: `android_on_create` is resolved with `dlsym` from the cdylib.
+        #[unsafe(no_mangle)]
+        pub fn android_on_create(state: &mp_android::OnCreateState) {
+            mp_android::init_logging();
+            mp_android::on_create(state);
+        }
+    };
+}
+
 use std::path::Path;
 
 use mp_platform::AssetSource;

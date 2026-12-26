@@ -349,7 +349,9 @@ fn walk_hit(
         layer
     };
     let mut child_scroll = scroll;
-    if let Some(widget) = widget {
+    if let Some(widget) = widget
+        && kind != Some(WidgetKind::Panel)
+    {
         let slot = widgets.slot(widget);
         hit.push(HitTarget {
             widget,

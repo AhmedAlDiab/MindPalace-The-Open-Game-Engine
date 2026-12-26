@@ -151,9 +151,8 @@ fn a_screen_over_the_widget_cap_warns_about_dropped_widgets() {
     assert_eq!(diag.widgets.len(), MAX_WIDGETS);
     assert_eq!(diag.summary().dropped_widgets, 6);
     assert!(
-        diag.warnings
-            .iter()
-            .any(|warning| warning == &format!("widget cap ({MAX_WIDGETS}) exceeded: 6 widget(s) dropped")),
+        diag.warnings.iter().any(|warning| warning
+            == &format!("widget cap ({MAX_WIDGETS}) exceeded: 6 widget(s) dropped")),
         "warnings: {:?}",
         diag.warnings
     );

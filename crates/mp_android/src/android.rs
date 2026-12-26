@@ -14,7 +14,6 @@ use mp_platform::{
     PlatformServices, SafeAreaInsets, StorageService, StorageState, UiCommand, UiDispatcher,
     validate_key,
 };
-use mp_render_2d::fit_viewport;
 use mp_runtime::{TouchEvent, TouchPhase};
 use ndk::native_window::NativeWindow;
 use raw_window_handle::{

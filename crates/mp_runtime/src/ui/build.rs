@@ -14,6 +14,22 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
     }
     match def {
         WidgetDef::Stack(stack) => {
+            if let Some(fill) = stack.fill
+                && let Some(widget) = widgets.push(WidgetKind::Panel, index)
+                && let Some(slot) = widgets.slot_mut(widget)
+            {
+                slot.card = super::widgets::CardStyle {
+                    has_fill: true,
+                    fill,
+                    corner_radius: stack.corner_radius.unwrap_or(0.0),
+                    has_border: stack.border.is_some(),
+                    border: stack.border.unwrap_or([0.0; 4]),
+                    border_width: stack.border_width.unwrap_or(0.0),
+                    shadow_offset: stack.shadow_offset.unwrap_or([0.0; 2]),
+                    shadow_feather: stack.shadow_feather.unwrap_or(0.0),
+                    shadow_strength: stack.shadow_strength.unwrap_or(0.0),
+                };
+            }
             let mut style = match stack.direction {
                 StackDirection::Column => UIStyle::column(),
                 StackDirection::Row => UIStyle::row(),
@@ -64,6 +80,16 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             {
                 slot.button.disabled = button.disabled;
                 slot.label = label;
+                if let Some(sprite) = &button.icon {
+                    slot.image.sprite.set(sprite);
+                    if let Some(atlas) = &button.icon_atlas {
+                        slot.image.atlas.set(atlas);
+                    }
+                    if let Some(tint) = button.icon_tint {
+                        slot.image.tint = tint;
+                    }
+                    slot.button.icon_size = button.icon_size.unwrap_or(0.0);
+                }
             }
             let mut style =
                 UIStyle::sized(button.width.unwrap_or(0.0), button.height.unwrap_or(96.0));
@@ -205,6 +231,22 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             UINode::new(style)
         }
         WidgetDef::GridLayout(grid) => {
+            if let Some(fill) = grid.fill
+                && let Some(widget) = widgets.push(WidgetKind::Panel, index)
+                && let Some(slot) = widgets.slot_mut(widget)
+            {
+                slot.card = super::widgets::CardStyle {
+                    has_fill: true,
+                    fill,
+                    corner_radius: grid.corner_radius.unwrap_or(0.0),
+                    has_border: grid.border.is_some(),
+                    border: grid.border.unwrap_or([0.0; 4]),
+                    border_width: grid.border_width.unwrap_or(0.0),
+                    shadow_offset: grid.shadow_offset.unwrap_or([0.0; 2]),
+                    shadow_feather: grid.shadow_feather.unwrap_or(0.0),
+                    shadow_strength: grid.shadow_strength.unwrap_or(0.0),
+                };
+            }
             let mut style = UIStyle::column();
             style.width = grid.width;
             style.height = grid.height;

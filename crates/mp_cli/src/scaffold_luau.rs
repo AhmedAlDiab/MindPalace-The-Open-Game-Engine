@@ -87,12 +87,14 @@ pub fn write_luau_project(root: &Path, name: &str, engine_root: &Path) -> Result
     };
     std::fs::write(&cargo_path, cargo).map_err(io_error)?;
 
-    let lib_path = root.join("src/lib.rs");
+    let lib_path = root.join("android/entry.rs");
     let mut lib_src = std::fs::read_to_string(&lib_path).map_err(io_error)?;
-    lib_src
-        .push_str("\n#[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\nmod web;\n");
+    lib_src.push_str(
+        "\n#[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\n#[path = \"../src/web.rs\"]\nmod web;\n",
+    );
     std::fs::write(&lib_path, lib_src).map_err(io_error)?;
 
+    std::fs::create_dir_all(root.join("src")).map_err(io_error)?;
     let web_src = "//! Browser wasm entry point for the Luau-scripted game.\n\n\
         #[wasm_bindgen::prelude::wasm_bindgen(start)]\n\
         pub fn start() -> Result<(), wasm_bindgen::JsValue> {\n\

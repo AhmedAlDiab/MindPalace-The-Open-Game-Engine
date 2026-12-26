@@ -108,6 +108,21 @@ pub enum WidgetKind {
     Gauge,
     Badge,
     RadialDial,
+    Panel,
+}
+
+/// Optional SDF rounded-card and drop-shadow style for container panels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CardStyle {
+    pub has_fill: bool,
+    pub fill: [f32; 4],
+    pub corner_radius: f32,
+    pub has_border: bool,
+    pub border: [f32; 4],
+    pub border_width: f32,
+    pub shadow_offset: [f32; 2],
+    pub shadow_feather: f32,
+    pub shadow_strength: f32,
 }
 
 /// Resolved sprite state for an [`WidgetKind::Image`] widget.
@@ -148,6 +163,8 @@ impl Default for ImageState {
 pub struct ButtonState {
     pub pressed: bool,
     pub disabled: bool,
+    /// Icon side length in canvas pixels (`0.0` auto-fits to button height).
+    pub icon_size: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -278,6 +295,8 @@ pub struct WidgetSlot {
     pub disabled: bool,
     /// Whether a value widget draws its compact numeric value.
     pub show_value: bool,
+    /// Optional SDF card/shadow styling for `WidgetKind::Panel`.
+    pub card: CardStyle,
 }
 
 impl WidgetSlot {
@@ -295,6 +314,7 @@ impl WidgetSlot {
             name: NameBuf::default(),
             disabled: false,
             show_value: false,
+            card: CardStyle::default(),
         }
     }
 }

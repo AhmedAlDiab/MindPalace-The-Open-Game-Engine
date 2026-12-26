@@ -48,7 +48,7 @@ impl HitTarget {
 /// Fixed-capacity set of hit targets.
 #[derive(Clone, Debug)]
 pub struct HitMap {
-    targets: [HitTarget; MAX_HIT_TARGETS],
+    targets: Box<[HitTarget]>,
     len: usize,
     dropped: usize,
 }
@@ -62,13 +62,18 @@ impl Default for HitMap {
 impl HitMap {
     pub fn new() -> Self {
         Self {
-            targets: [HitTarget {
-                widget: 0,
-                node: 0,
-                rect: UIRect::default(),
-                clip: None,
-                layer: 0,
-            }; MAX_HIT_TARGETS],
+            targets: std::iter::repeat_n(
+                HitTarget {
+                    widget: 0,
+                    node: 0,
+                    rect: UIRect::default(),
+                    clip: None,
+                    layer: 0,
+                },
+                MAX_HIT_TARGETS,
+            )
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
             len: 0,
             dropped: 0,
         }

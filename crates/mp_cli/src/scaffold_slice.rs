@@ -31,7 +31,7 @@ pub fn write_slice_project(root: &Path, name: &str, engine_root: &Path) -> Resul
     let core_ident = format!("{crate_ident}_core");
     let host_package = format!("{package}-host");
 
-    std::fs::create_dir_all(root.join("src")).map_err(io_error)?;
+    std::fs::create_dir_all(root.join("android")).map_err(io_error)?;
     std::fs::create_dir_all(root.join(".cargo")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("core/src")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("host/src")).map_err(io_error)?;
@@ -55,7 +55,7 @@ play-games = ["mp_android/play-games"]
 
 [lib]
 crate-type = ["cdylib"]
-path = "src/lib.rs"
+path = "android/entry.rs"
 
 [dependencies]
 {core_package} = {{ path = "core" }}
@@ -138,24 +138,13 @@ mp_runner = {{ path = "{child_engine}/mp_runner" }}
         })?;
     std::fs::write(root.join(".cargo/config.toml"), config).map_err(io_error)?;
 
-    let lib = format!(
-        "//! Android entry points. Game logic lives in `{core_package}`.\n\n\
+    let entry = format!(
+        "//! Generated Android cdylib entry. Game logic lives in `{core_package}`.\n\n\
          pub use {core_ident}::{ident};\n\n\
          #[cfg(target_os = \"android\")]\n\
-         #[unsafe(no_mangle)]\n\
-         fn android_main(app: mp_android::AndroidApp) {{\n\
-         \x20   mp_android::init_logging();\n\
-         \x20   let game = mp_player_host::PlayerHost::new_with_plugin(&app, std::sync::Arc::new({ident}));\n\
-         \x20   mp_android::run(app, game);\n\
-         }}\n\n\
-         #[cfg(target_os = \"android\")]\n\
-         #[unsafe(no_mangle)]\n\
-         pub fn android_on_create(state: &mp_android::OnCreateState) {{\n\
-         \x20   mp_android::init_logging();\n\
-         \x20   mp_android::on_create(state);\n\
-         }}\n"
+         mp_player_host::android_entry!({ident});\n"
     );
-    std::fs::write(root.join("src/lib.rs"), lib).map_err(io_error)?;
+    std::fs::write(root.join("android/entry.rs"), entry).map_err(io_error)?;
 
     std::fs::write(root.join(DEFAULT_SCENE), game_src::main_scene_json(name)).map_err(io_error)?;
     std::fs::write(root.join("goldens/main_t0_all.png"), GOLDEN_T0_ALL).map_err(io_error)?;

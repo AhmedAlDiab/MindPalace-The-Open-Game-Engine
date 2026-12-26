@@ -350,7 +350,41 @@ fn emit_node(
             } else {
                 theme.text
             };
-            draw_label(ctx, rect, slot.label.as_str(), None, color, out);
+            if slot.image.resolved && rect.width > 0.0 && rect.height > 0.0 {
+                let side = if slot.button.icon_size > 0.0 {
+                    slot.button.icon_size
+                } else {
+                    (rect.height * 0.55).min(rect.width * 0.35)
+                }
+                .max(1.0);
+                let pad = (theme.spacing * 0.5).max(4.0);
+                if slot.label.is_empty() {
+                    let icon_rect = UIRect {
+                        x: rect.x + (rect.width - side) * 0.5,
+                        y: rect.y + (rect.height - side) * 0.5,
+                        width: side,
+                        height: side,
+                    };
+                    super::image::emit_image(icon_rect, &slot.image, ctx.pass.z(), out);
+                } else {
+                    let icon_rect = UIRect {
+                        x: rect.x + pad,
+                        y: rect.y + (rect.height - side) * 0.5,
+                        width: side,
+                        height: side,
+                    };
+                    super::image::emit_image(icon_rect, &slot.image, ctx.pass.z(), out);
+                    let label_rect = UIRect {
+                        x: rect.x + pad + side + pad * 0.5,
+                        y: rect.y,
+                        width: (rect.width - (pad * 1.5 + side)).max(1.0),
+                        height: rect.height,
+                    };
+                    draw_label(ctx, label_rect, slot.label.as_str(), None, color, out);
+                }
+            } else {
+                draw_label(ctx, rect, slot.label.as_str(), None, color, out);
+            }
         }
         WidgetKind::Toggle => {
             let fill = if slot.disabled {
@@ -612,6 +646,47 @@ fn emit_node(
             plate(ctx, rect, fill, radius, out);
         }
         WidgetKind::Image => super::image::emit_image(rect, &slot.image, ctx.pass.z(), out),
+        WidgetKind::Panel => {
+            if slot.card.has_fill && rect.width > 0.0 && rect.height > 0.0 {
+                let radius = slot
+                    .card
+                    .corner_radius
+                    .min(rect.width.min(rect.height) * 0.5);
+                let border = if slot.card.has_border {
+                    theme.lin(slot.card.border)
+                } else {
+                    theme.lin(theme.border)
+                };
+                if slot.card.shadow_strength > 0.0 {
+                    out.push(QuadInstance::sdf_shadowed(
+                        rect.center(),
+                        [rect.width * 0.5, rect.height * 0.5],
+                        0.0,
+                        radius,
+                        theme.lin(slot.card.fill),
+                        border,
+                        slot.card.border_width,
+                        slot.card.shadow_feather.max(theme.shadow_feather),
+                        slot.card.shadow_offset,
+                        slot.card.shadow_strength,
+                        ctx.pass.z(),
+                    ));
+                } else {
+                    out.push(
+                        QuadInstance::sdf(
+                            rect.center(),
+                            [rect.width * 0.5, rect.height * 0.5],
+                            0.0,
+                            radius,
+                            theme.lin(slot.card.fill),
+                            border,
+                            slot.card.border_width,
+                        )
+                        .with_z_layer(ctx.pass.z()),
+                    );
+                }
+            }
+        }
         WidgetKind::Modal => {}
     }
 }
