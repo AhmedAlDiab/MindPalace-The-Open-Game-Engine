@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
-use super::{SCENE3D_VERSION, Scene3d};
+use super::{MAX_LOCAL_LIGHTS_3D, SCENE3D_VERSION, Scene3d};
 use crate::ValidationReport;
 
 fn check_finite(report: &mut ValidationReport, file: &str, path: &str, values: &[f32]) {
@@ -114,6 +114,88 @@ pub fn validate_scene_3d(file: &str, json: &str) -> Result<Scene3d, ValidationRe
     }
     check_finite(&mut report, file, "$.light.color", &scene.light.color);
     check_finite(&mut report, file, "$.light.ambient", &scene.light.ambient);
+    if !scene.light.intensity.is_finite() || scene.light.intensity < 0.0 {
+        report.error(
+            file,
+            "$.light.intensity",
+            "INVALID_LIGHT",
+            "must be finite and >= 0",
+        );
+    }
+
+    let local_count = scene.point_lights.len() + scene.spot_lights.len();
+    if local_count > MAX_LOCAL_LIGHTS_3D {
+        report.error(
+            file,
+            "$",
+            "TOO_MANY_LIGHTS",
+            format!("combined point + spot lights ({local_count}) exceeds {MAX_LOCAL_LIGHTS_3D}"),
+        );
+    }
+    for (i, pl) in scene.point_lights.iter().enumerate() {
+        let base = format!("$.point_lights[{i}]");
+        check_finite(&mut report, file, &format!("{base}.pos"), &pl.pos);
+        check_finite(&mut report, file, &format!("{base}.color"), &pl.color);
+        if !pl.intensity.is_finite() || pl.intensity < 0.0 {
+            report.error(
+                file,
+                format!("{base}.intensity"),
+                "INVALID_LIGHT",
+                "must be finite and >= 0",
+            );
+        }
+        if !pl.range.is_finite() || pl.range <= 0.0 {
+            report.error(
+                file,
+                format!("{base}.range"),
+                "INVALID_LIGHT",
+                "must be finite and > 0",
+            );
+        }
+    }
+    for (i, sl) in scene.spot_lights.iter().enumerate() {
+        let base = format!("$.spot_lights[{i}]");
+        check_finite(&mut report, file, &format!("{base}.pos"), &sl.pos);
+        check_finite(&mut report, file, &format!("{base}.dir"), &sl.dir);
+        if !is_nonzero_vec3(sl.dir) {
+            report.error(
+                file,
+                format!("{base}.dir"),
+                "ZERO_VECTOR",
+                "must be non-zero",
+            );
+        }
+        check_finite(&mut report, file, &format!("{base}.color"), &sl.color);
+        if !sl.intensity.is_finite() || sl.intensity < 0.0 {
+            report.error(
+                file,
+                format!("{base}.intensity"),
+                "INVALID_LIGHT",
+                "must be finite and >= 0",
+            );
+        }
+        if !sl.range.is_finite() || sl.range <= 0.0 {
+            report.error(
+                file,
+                format!("{base}.range"),
+                "INVALID_LIGHT",
+                "must be finite and > 0",
+            );
+        }
+        let valid_cones = sl.inner_deg.is_finite()
+            && sl.outer_deg.is_finite()
+            && sl.inner_deg > 0.0
+            && sl.outer_deg < 90.0
+            && sl.inner_deg <= sl.outer_deg;
+        if !valid_cones {
+            report.error(
+                file,
+                base,
+                "INVALID_SPOT_CONE",
+                "must satisfy 0 < inner_deg <= outer_deg < 90",
+            );
+        }
+    }
 
     let mut seen_ids = BTreeSet::new();
     for (i, entity) in scene.entities.iter().enumerate() {
@@ -152,6 +234,31 @@ pub fn validate_scene_3d(file: &str, json: &str) -> Result<Scene3d, ValidationRe
             &format!("{base}.mesh.color"),
             &entity.mesh.color,
         );
+        if !entity.mesh.alpha_cutoff.is_finite() || !(0.0..=1.0).contains(&entity.mesh.alpha_cutoff)
+        {
+            report.error(
+                file,
+                format!("{base}.mesh.alpha_cutoff"),
+                "INVALID_MATERIAL",
+                "must be finite and in 0.0..=1.0",
+            );
+        }
+        if !entity.mesh.specular_exponent.is_finite() || entity.mesh.specular_exponent < 0.0 {
+            report.error(
+                file,
+                format!("{base}.mesh.specular_exponent"),
+                "INVALID_MATERIAL",
+                "must be finite and >= 0",
+            );
+        }
+        if !entity.mesh.specular_strength.is_finite() || entity.mesh.specular_strength < 0.0 {
+            report.error(
+                file,
+                format!("{base}.mesh.specular_strength"),
+                "INVALID_MATERIAL",
+                "must be finite and >= 0",
+            );
+        }
         if !is_safe_relative_asset(&entity.mesh.src) {
             report.error(
                 file,

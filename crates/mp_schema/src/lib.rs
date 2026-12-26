@@ -20,6 +20,7 @@ pub use prefabs::{
     validate_prefabs,
 };
 pub mod scene3d;
+pub use scene3d::{MAX_LOCAL_LIGHTS_3D, PointLight3dDef, SpotLight3dDef};
 pub mod tilemap;
 pub use tilemap::{MAX_TILEMAP_CELLS, MAX_TILEMAP_DIM, TileDef, Tilemap};
 pub mod validate;
