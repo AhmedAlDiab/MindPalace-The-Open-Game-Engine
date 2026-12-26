@@ -18,6 +18,7 @@ pub(crate) fn to_wgpu_format(format: TextureFormat) -> wgpu::TextureFormat {
         TextureFormat::Rgb10a2Unorm => wgpu::TextureFormat::Rgb10a2Unorm,
         TextureFormat::Depth24Plus => wgpu::TextureFormat::Depth24Plus,
         TextureFormat::Depth24PlusStencil8 => wgpu::TextureFormat::Depth24PlusStencil8,
+        TextureFormat::Depth32Float => wgpu::TextureFormat::Depth32Float,
     }
 }
 
@@ -31,6 +32,7 @@ pub(crate) fn from_wgpu_format(format: wgpu::TextureFormat) -> TextureFormat {
         wgpu::TextureFormat::Rgb10a2Unorm => TextureFormat::Rgb10a2Unorm,
         wgpu::TextureFormat::Depth24Plus => TextureFormat::Depth24Plus,
         wgpu::TextureFormat::Depth24PlusStencil8 => TextureFormat::Depth24PlusStencil8,
+        wgpu::TextureFormat::Depth32Float => TextureFormat::Depth32Float,
         _ => TextureFormat::Rgba8UnormSrgb,
     }
 }
@@ -50,6 +52,7 @@ pub(crate) fn from_wgpu_format_features(features: wgpu::TextureFormatFeatures) -
             .flags
             .contains(wgpu::TextureFormatFeatureFlags::BLENDABLE),
         sample_count_1: features.flags.sample_count_supported(1),
+        sample_count_4: features.flags.sample_count_supported(4),
     }
 }
 
@@ -186,6 +189,8 @@ pub(crate) fn to_wgpu_compare(cmp: CompareFunc) -> wgpu::CompareFunction {
         CompareFunc::Always => wgpu::CompareFunction::Always,
         CompareFunc::Less => wgpu::CompareFunction::Less,
         CompareFunc::LessEqual => wgpu::CompareFunction::LessEqual,
+        CompareFunc::Greater => wgpu::CompareFunction::Greater,
+        CompareFunc::GreaterEqual => wgpu::CompareFunction::GreaterEqual,
         CompareFunc::Equal => wgpu::CompareFunction::Equal,
         CompareFunc::NotEqual => wgpu::CompareFunction::NotEqual,
     }
@@ -218,7 +223,11 @@ pub(crate) fn to_wgpu_depth_stencil(desc: DepthStencilDesc) -> wgpu::DepthStenci
             read_mask: desc.stencil.read_mask,
             write_mask: desc.stencil.write_mask,
         },
-        bias: wgpu::DepthBiasState::default(),
+        bias: wgpu::DepthBiasState {
+            constant: desc.bias.constant,
+            slope_scale: desc.bias.slope_scale,
+            clamp: desc.bias.clamp,
+        },
     }
 }
 

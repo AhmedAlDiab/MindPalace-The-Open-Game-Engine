@@ -1,5 +1,23 @@
 //! Column-major `[[f32; 4]; 4]` matrices (`m[col][row]`), matching WGSL
-//! `mat4x4<f32>` memory layout. Right-handed, WebGPU depth range `[0, 1]`.
+//! `mat4x4<f32>` memory layout. Right-handed.
+//!
+//! ## Depth Convention (Locked)
+//! - **Scene rendering:** **Reverse-Z** (`near -> 1.0`, `far -> 0.0`), paired
+//!   with `TextureFormat::Depth32Float`, `LoadOp::Clear(0.0)`, and
+//!   `CompareFunc::Greater`.
+//!   - **WebGPU / Vulkan / Metal / DX12:** Native `[0, 1]` clip depth with
+//!     IEEE-754 `Depth32Float` concentrates mantissa precision near `0.0` (far
+//!     plane), eliminating far-plane Z-fighting across large depth ranges.
+//!   - **WebGL2 / GLES3 (without `EXT_clip_control`):** Naga remaps WGSL clip
+//!     depth `[0, 1]` via `gl_Position.z = 2.0 * z - w` into OpenGL `[-1, 1]`,
+//!     and the GL viewport maps `[-1, 1]` back to `[0, 1]` inside
+//!     `DEPTH_COMPONENT32F`. Semantics are identical (`glClearDepthf(0.0)`,
+//!     `glDepthFunc(GL_GREATER)`), with graceful degradation to uniform ~23-bit
+//!     precision.
+//! - **Shadow maps:** **Standard-Z** (`near -> 0.0`, `far -> 1.0`) via
+//!   [`orthographic_standard_z`], paired with `LoadOp::Clear(1.0)` and
+//!   `CompareFunc::LessEqual`, avoiding negative depth-bias sign quirks on
+//!   ANGLE/WebGL2 drivers.
 
 pub type Mat4 = [[f32; 4]; 4];
 
@@ -68,9 +86,14 @@ impl Camera3D {
         }
     }
 
-    pub fn view_projection(&self, aspect: f32) -> Mat4 {
-        let view = look_at(self.eye, self.target, self.up);
-        let proj = match self.projection {
+    /// Right-handed view matrix (`world -> view`).
+    pub fn view_matrix(&self) -> Mat4 {
+        look_at(self.eye, self.target, self.up)
+    }
+
+    /// Right-handed Reverse-Z projection matrix (`view -> clip`, depth `[1, 0]`).
+    pub fn projection_matrix(&self, aspect: f32) -> Mat4 {
+        match self.projection {
             Projection3D::Perspective { fov_y_radians } => {
                 perspective(fov_y_radians, aspect, self.near, self.far)
             }
@@ -88,7 +111,22 @@ impl Camera3D {
                 let hw = hh * aspect;
                 orthographic(-hw, hw, -hh, hh, self.near, self.far)
             }
-        };
+        }
+    }
+
+    /// Unit forward vector from `eye` toward `target`.
+    pub fn forward(&self) -> [f32; 3] {
+        let f = normalize(sub(self.target, self.eye));
+        if dot(f, f) <= f32::EPSILON {
+            [0.0, 0.0, -1.0]
+        } else {
+            f
+        }
+    }
+
+    pub fn view_projection(&self, aspect: f32) -> Mat4 {
+        let view = self.view_matrix();
+        let proj = self.projection_matrix(aspect);
         mat_mul(&proj, &view)
     }
 }
@@ -108,8 +146,8 @@ impl Default for Camera3D {
     }
 }
 
-/// Right-handed perspective projection mapping view-space `z` in
-/// `[-near, -far]` to clip depth `[0, 1]`.
+/// Right-handed Reverse-Z perspective projection mapping view-space `z` in
+/// `[-near, -far]` to clip depth `[1, 0]`.
 ///
 /// Non-finite or degenerate arguments fall back to a 60° field of view, square
 /// aspect and `0.1..near + 100` depth range. A `NaN` here would otherwise turn
@@ -139,18 +177,46 @@ pub fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
     } else {
         near + 100.0
     };
-    let range = near - far;
+    let range = far - near;
     [
         [f / aspect, 0.0, 0.0, 0.0],
         [0.0, f, 0.0, 0.0],
-        [0.0, 0.0, far / range, -1.0],
+        [0.0, 0.0, near / range, -1.0],
         [0.0, 0.0, near * far / range, 0.0],
     ]
 }
 
-/// Right-handed orthographic projection mapping view-space `z` in
-/// `[-near, -far]` to clip depth `[0, 1]`.
+/// Right-handed Reverse-Z orthographic projection mapping view-space `z` in
+/// `[-near, -far]` to clip depth `[1, 0]`.
 pub fn orthographic(left: f32, right: f32, bottom: f32, top: f32, near: f32, far: f32) -> Mat4 {
+    let finite = [left, right, bottom, top, near, far]
+        .iter()
+        .all(|v| v.is_finite());
+    if !finite || (right - left).abs() < 1e-6 || (top - bottom).abs() < 1e-6 || (far - near) <= 1e-6
+    {
+        return IDENTITY;
+    }
+    let rl = right - left;
+    let tb = top - bottom;
+    let fn_ = far - near;
+    [
+        [2.0 / rl, 0.0, 0.0, 0.0],
+        [0.0, 2.0 / tb, 0.0, 0.0],
+        [0.0, 0.0, 1.0 / fn_, 0.0],
+        [-(right + left) / rl, -(top + bottom) / tb, far / fn_, 1.0],
+    ]
+}
+
+/// Right-handed Standard-Z orthographic projection mapping view-space `z` in
+/// `[-near, -far]` to clip depth `[0, 1]` (used for directional shadow maps).
+pub fn orthographic_standard_z(
+    left: f32,
+    right: f32,
+    bottom: f32,
+    top: f32,
+    near: f32,
+    far: f32,
+) -> Mat4 {
     let finite = [left, right, bottom, top, near, far]
         .iter()
         .all(|v| v.is_finite());
@@ -272,12 +338,12 @@ mod tests {
     }
 
     #[test]
-    fn perspective_maps_near_and_far_to_zero_and_one() {
+    fn perspective_maps_near_and_far_to_one_and_zero_reverse_z() {
         let m = perspective(1.0, 1.5, 0.1, 100.0);
         let near = transform(&m, [0.0, 0.0, -0.1]);
         let far = transform(&m, [0.0, 0.0, -100.0]);
-        assert!((near[2] / near[3]).abs() < 1e-5);
-        assert!((far[2] / far[3] - 1.0).abs() < 1e-5);
+        assert!((near[2] / near[3] - 1.0).abs() < 1e-5);
+        assert!((far[2] / far[3]).abs() < 1e-5);
     }
 
     #[test]

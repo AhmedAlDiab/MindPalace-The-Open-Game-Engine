@@ -424,7 +424,7 @@ impl Renderer2D {
         let ranges = batch.draw_ranges();
         let mut pass = cmd.begin_pass(RenderPassDesc {
             label: "mp-quad-pass",
-            color: ColorAttachmentDesc::load(target),
+            color: Some(ColorAttachmentDesc::load(target)),
             depth_stencil: None,
         });
         if let Some(rect) = viewport {

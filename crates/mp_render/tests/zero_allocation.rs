@@ -58,12 +58,12 @@ fn command_list_reset_and_record_allocate_zero_bytes_after_warmup() {
         cmd.upload_buffer(buf, 0, &payload);
         let mut pass = cmd.begin_pass(RenderPassDesc {
             label: "warm",
-            color: ColorAttachmentDesc {
+            color: Some(ColorAttachmentDesc {
                 target: RenderTargetRef::Surface,
                 resolve_target: None,
                 load: LoadOp::Clear(Color::BLACK),
                 store: StoreOp::Store,
-            },
+            }),
             depth_stencil: None,
         });
         pass.draw(0..6, 0..10);
@@ -78,7 +78,7 @@ fn command_list_reset_and_record_allocate_zero_bytes_after_warmup() {
         cmd.clear_target("clear", RenderTargetRef::Surface, Color::BLACK);
         let mut pass = cmd.begin_pass(RenderPassDesc {
             label: "draw",
-            color: ColorAttachmentDesc::load(RenderTargetRef::Surface),
+            color: Some(ColorAttachmentDesc::load(RenderTargetRef::Surface)),
             depth_stencil: None,
         });
         pass.draw(0..6, 0..10);

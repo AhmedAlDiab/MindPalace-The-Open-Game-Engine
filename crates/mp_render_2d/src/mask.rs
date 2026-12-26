@@ -62,6 +62,7 @@ impl MaskMode {
                     0x00
                 },
             },
+            bias: mp_render::DepthBiasDesc::NONE,
         })
     }
 }

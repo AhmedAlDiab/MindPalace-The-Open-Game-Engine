@@ -1055,7 +1055,7 @@ pub use render_graph::{RenderGraph, RenderGraphError, ViewportNodeDesc};
 pub use types::{
     AdapterInfo, AddressMode, BackendLimits, BindGroupEntryDesc, BindGroupLayoutEntryDesc,
     BindingType, BlendModeDesc, BufferDesc, BufferUsage, ColorAttachmentDesc, ColorWriteMask,
-    CompareFunc, CullMode, DepthStencilAttachmentDesc, DepthStencilDesc, FilterMode,
+    CompareFunc, CullMode, DepthBiasDesc, DepthStencilAttachmentDesc, DepthStencilDesc, FilterMode,
     FormatFeatures, IndexFormat, LoadOp, PipelineDesc, RenderPassDesc, RenderTargetDesc,
     RenderTargetInfo, SamplerDesc, Scissor, ShaderStage, StencilFaceDesc, StencilOp,
     StencilStateDesc, StoreOp, TextureDesc, TextureFormat, TextureUsage, VertexAttributeDesc,

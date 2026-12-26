@@ -110,6 +110,7 @@ impl RevealMaskPass {
                 address_v: AddressMode::ClampToEdge,
                 mag_filter: FilterMode::Linear,
                 min_filter: FilterMode::Linear,
+                compare: None,
             })
             .map_err(|e| e.to_string())?;
         let composite_bg = make_bg(
@@ -229,7 +230,7 @@ impl RevealMaskPass {
         cmd.upload_buffer(self.fog_buffer, 0, bytemuck::bytes_of(&fog_color));
         let mut pass = cmd.begin_pass(RenderPassDesc {
             label: "mp-reveal-composite-pass",
-            color: ColorAttachmentDesc::load(target),
+            color: Some(ColorAttachmentDesc::load(target)),
             depth_stencil: None,
         });
         pass.set_pipeline(self.composite_pipeline);
@@ -263,10 +264,10 @@ async fn build_composite_pipeline_async(
             label: "mp-reveal-composite",
             wgsl: REVEAL_COMPOSITE_SHADER,
             vertex_entry: "vs_main",
-            fragment_entry: "fs_main",
+            fragment_entry: Some("fs_main"),
             bind_group_layouts: &layouts,
             vertex_buffers: &[],
-            color_format: format,
+            color_format: Some(format),
             blend: Some(BlendModeDesc::Alpha),
             color_write_mask: ColorWriteMask::ALL,
             cull_mode: CullMode::None,

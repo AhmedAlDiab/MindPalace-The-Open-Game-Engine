@@ -17,7 +17,7 @@ pub struct ViewportNodeDesc<'a> {
     pub viewport: Option<Viewport>,
     pub scissor: Option<Scissor>,
     pub clear_color: Option<Color>,
-    pub resolve_target: Option<RenderTargetId>,
+    pub resolve_target: Option<RenderTargetRef>,
     pub depth_stencil: Option<DepthStencilAttachmentDesc>,
     /// Offscreen targets sampled by this node (creates implicit read-after-write edges).
     pub reads: &'a [RenderTargetId],
@@ -66,7 +66,7 @@ struct GraphNode {
     viewport: Option<Viewport>,
     scissor: Option<Scissor>,
     clear_color: Option<Color>,
-    resolve_target: Option<RenderTargetId>,
+    resolve_target: Option<RenderTargetRef>,
     depth_stencil: Option<DepthStencilAttachmentDesc>,
     reads_start: usize,
     reads_len: usize,
@@ -261,7 +261,9 @@ impl RenderGraph {
             let node = &self.nodes[idx];
             let src = &self.node_cmds[idx];
             let already_clears = src.passes().iter().any(|p| {
-                p.desc.color.target == node.target && matches!(p.desc.color.load, LoadOp::Clear(_))
+                p.desc
+                    .color
+                    .is_some_and(|c| c.target == node.target && matches!(c.load, LoadOp::Clear(_)))
             });
             if let Some(color) = node.clear_color
                 && !already_clears

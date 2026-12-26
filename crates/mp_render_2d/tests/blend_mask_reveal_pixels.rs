@@ -100,7 +100,7 @@ fn stencil_mask_clips_inside_and_outside_cleanly() {
             poly.begin_frame();
             cmd.begin_pass(mp_render::RenderPassDesc {
                 label: "clear-stencil",
-                color: mp_render::ColorAttachmentDesc::load(target),
+                color: Some(mp_render::ColorAttachmentDesc::load(target)),
                 depth_stencil: Some(mp_render::DepthStencilAttachmentDesc {
                     texture: stencil.texture_id(),
                     depth_load: None,

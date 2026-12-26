@@ -280,7 +280,7 @@ impl PolygonPipeline {
         });
         let mut pass = cmd.begin_pass(RenderPassDesc {
             label: "mp-polygon-pass",
-            color: ColorAttachmentDesc::load(target),
+            color: Some(ColorAttachmentDesc::load(target)),
             depth_stencil: ds,
         });
         if let Some(r) = viewport {
@@ -354,10 +354,10 @@ fn poly_desc<'a>(
         label: "mp-polygon-pipeline",
         wgsl: POLYGON_SHADER,
         vertex_entry: "vs_main",
-        fragment_entry: "fs_main",
+        fragment_entry: Some("fs_main"),
         bind_group_layouts: layouts,
         vertex_buffers: vb,
-        color_format: format,
+        color_format: Some(format),
         blend: Some(blend.to_blend_desc()),
         color_write_mask: if matches!(mask, MaskMode::WriteMask) {
             ColorWriteMask::EMPTY

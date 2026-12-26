@@ -345,6 +345,7 @@ impl GpuBackend for WgpuBackend {
             mag_filter: conv::to_wgpu_filter_mode(desc.mag_filter),
             min_filter: conv::to_wgpu_filter_mode(desc.min_filter),
             mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            compare: desc.compare.map(conv::to_wgpu_compare),
             ..Default::default()
         });
         let (idx, generation) = self.lock().samplers.insert(sampler);
@@ -381,6 +382,14 @@ impl GpuBackend for WgpuBackend {
                     },
                     BindingType::SamplerFiltering => {
                         wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
+                    }
+                    BindingType::TextureDepth2D => wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    BindingType::SamplerComparison => {
+                        wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)
                     }
                 },
                 count: None,
