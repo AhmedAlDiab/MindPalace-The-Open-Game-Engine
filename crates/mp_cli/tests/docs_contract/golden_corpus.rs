@@ -16,7 +16,7 @@ fn repo_root() -> PathBuf {
 #[test]
 fn golden_corpus_matches_shared_constant_and_contains_valid_pngs() {
     assert_eq!(CORPUS_ENTRIES.len(), CORPUS_COUNT);
-    assert!(CORPUS_TOLERANCE_PCT > 0.0 && CORPUS_TOLERANCE_PCT <= 1.0);
+    const { assert!(CORPUS_TOLERANCE_PCT > 0.0 && CORPUS_TOLERANCE_PCT <= 1.0) };
 
     let corpus_dir = repo_root().join(CORPUS_DIR);
     assert!(
@@ -47,7 +47,7 @@ fn golden_corpus_matches_shared_constant_and_contains_valid_pngs() {
         );
         // Ensure image is non-blank (at least 2 distinct pixel colors).
         let first = &img.rgba[..4];
-        let non_uniform = img.rgba.chunks_exact(4).any(|px| px != first);
+        let non_uniform = img.rgba.as_chunks::<4>().0.iter().any(|px| px != first);
         assert!(
             non_uniform,
             "golden corpus PNG appears completely blank/uniform: {}",

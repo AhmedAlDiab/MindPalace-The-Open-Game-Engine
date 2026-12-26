@@ -235,7 +235,7 @@ fn check_json_is_compact_and_skip_snap_reports_null_ui_problems() {
     assert_eq!(output.status.code(), Some(0), "{value}");
     assert_eq!(value["ok"], true);
     assert_eq!(value["ui_problems"], serde_json::Value::Null);
-    assert_eq!(value["stages"].as_array().unwrap().len(), 4);
+    assert_eq!(value["stages"].as_array().unwrap().len(), 5);
     assert_eq!(
         value["stages"][0],
         serde_json::json!({
@@ -248,6 +248,7 @@ fn check_json_is_compact_and_skip_snap_reports_null_ui_problems() {
     assert_eq!(value["stages"][2]["name"], "sim");
     assert_eq!(value["stages"][3]["name"], "snap");
     assert_eq!(value["stages"][3]["skipped"], true);
+    assert_eq!(value["stages"][4]["name"], "budget");
     assert!(output.stdout.len() < 1_024, "{} bytes", output.stdout.len());
     std::fs::remove_dir_all(dir).unwrap();
 }
