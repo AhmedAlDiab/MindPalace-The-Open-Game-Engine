@@ -691,8 +691,10 @@ jobs:
 
       - name: Install pinned headless Chromium for Web smoke
         run: |
+          node -v
+          node -e 'const [major] = process.versions.node.split(".").map(Number); if (major < 22) { throw new Error(`playwright-core@1.66.1 requires Node >= 22, got ${process.version}`); }'
           mkdir -p "$RUNNER_TEMP/web-smoke"
-          npm --prefix "$RUNNER_TEMP/web-smoke" install --no-save playwright-core@1.55.0
+          npm --prefix "$RUNNER_TEMP/web-smoke" install --no-save playwright-core@1.66.1
           npx --prefix "$RUNNER_TEMP/web-smoke" playwright-core install --with-deps chromium
 
       - name: Headless Chromium smoke (WebGPU + forced WebGL2, isolated network)
@@ -754,13 +756,12 @@ jobs:
               ? [
                   "--no-sandbox",
                   "--disable-setuid-sandbox",
+                  "--headless=new",
                   "--enable-unsafe-webgpu",
                   "--enable-unsafe-swiftshader",
                   "--enable-features=Vulkan",
                   "--use-angle=vulkan",
                   "--use-vulkan=swiftshader",
-                  "--use-webgpu-adapter=swiftshader",
-                  "--disable-vulkan-surface",
                   "--ignore-gpu-blocklist",
                 ]
               : [
@@ -872,15 +873,31 @@ jobs:
             results.push({ name, backend, expectedBackend, shot, telemetry, errors, external, failures });
           }
 
-          // Verify uncaught Luau runtime error surfaces visibly in #mp-web-error.
-          {
-            const errDir = path.join(tmpRoot, "luau-error-smoke");
+          // Verify uncaught Luau runtime and syntax errors surface visibly in #mp-web-error.
+          const errCases = [
+            {
+              label: "luau_error_overlay",
+              dirName: "luau-error-smoke",
+              script: "--!strict\nerror(\"forced_web_error\")\n",
+              match: (text) => text.includes("forced_web_error"),
+              expectedDesc: "forced_web_error",
+            },
+            {
+              label: "luau_syntax_error_overlay",
+              dirName: "luau-syntax-error-smoke",
+              script: "--!strict\nlocal x = (\n",
+              match: (text) => /syntax|parse|expected|eof|luau|error/i.test(text),
+              expectedDesc: "syntax/parse error text",
+            },
+          ];
+          for (const errCase of errCases) {
+            const errDir = path.join(tmpRoot, errCase.dirName);
             fs.cpSync(path.join(process.env.RUNNER_TEMP, "luau_web_smoke", "dist", "web"), errDir, { recursive: true });
             const errManifestPath = path.join(errDir, "mp_web.json");
             const errManifest = JSON.parse(fs.readFileSync(errManifestPath, "utf8"));
             errManifest.backend = "webgl2";
             fs.writeFileSync(errManifestPath, JSON.stringify(errManifest, null, 2) + "\n");
-            fs.writeFileSync(path.join(errDir, "scripts", "main.luau"), "--!strict\nerror(\"forced_web_error\")\n");
+            fs.writeFileSync(path.join(errDir, "scripts", "main.luau"), errCase.script);
             const errServer = http.createServer((req, res) => {
               const reqPath = decodeURIComponent((req.url || "/").split("?")[0]);
               const rel = reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "");
@@ -900,24 +917,33 @@ jobs:
             });
             try {
               const page = await (await errBrowser.newContext({ viewport: { width: 540, height: 960 } })).newPage();
+              const errExternal = [];
+              await page.route("**/*", (route) => {
+                const url = route.request().url();
+                if (url.startsWith(errOrigin) || url.startsWith("data:") || url.startsWith("blob:")) {
+                  return route.continue();
+                }
+                errExternal.push(url);
+                return route.abort();
+              });
               const errLogs = [];
               page.on("pageerror", (err) => {
                 const msg = `pageerror: ${err.stack || err.message}`;
                 errLogs.push(msg);
-                console.error(`[luau-error-smoke] ${msg}`);
+                console.error(`[${errCase.label}] ${msg}`);
               });
               page.on("console", (msg) => {
                 if (msg.type() === "error") {
                   const text = `console.error: ${msg.text()}`;
                   errLogs.push(text);
-                  console.error(`[luau-error-smoke] ${text}`);
+                  console.error(`[${errCase.label}] ${text}`);
                 }
               });
               page.on("response", (resp) => {
                 if (resp.status() >= 400) {
                   const text = `HTTP ${resp.status()}: ${resp.url()}`;
                   errLogs.push(text);
-                  console.error(`[luau-error-smoke] ${text}`);
+                  console.error(`[${errCase.label}] ${text}`);
                 }
               });
               await page.goto(`${errOrigin}/`, { waitUntil: "domcontentloaded", timeout: 30000 });
@@ -929,7 +955,7 @@ jobs:
                   canvasState: document.querySelector("#mindpalace-canvas")?.getAttribute("data-mp-state") || null,
                   bodyText: document.body.innerText.trim(),
                 }));
-                console.error(`[luau-error-smoke] timeout waiting for #mp-web-error: ${JSON.stringify({ ...diag, errLogs })}`);
+                console.error(`[${errCase.label}] timeout waiting for #mp-web-error: ${JSON.stringify({ ...diag, errLogs })}`);
                 throw waitErr;
               }
               const errState = await page.evaluate(() => ({
@@ -937,10 +963,13 @@ jobs:
                 canvasState: document.querySelector("#mindpalace-canvas")?.getAttribute("data-mp-state") || null,
                 text: document.querySelector("#mp-web-error")?.textContent || "",
               }));
-              if (errState.rootState !== "error" || errState.canvasState !== "error" || !errState.text.includes("forced_web_error")) {
-                throw new Error(`Expected visible forced_web_error overlay, got ${JSON.stringify({ ...errState, errLogs })}`);
+              if (errExternal.length > 0) {
+                throw new Error(`[${errCase.label}] unexpected external requests: ${errExternal.join(",")}`);
               }
-              console.log(`PASS luau_error_overlay: rootState=${errState.rootState} canvasState=${errState.canvasState}`);
+              if (errState.rootState !== "error" || errState.canvasState !== "error" || !errCase.match(errState.text)) {
+                throw new Error(`Expected visible ${errCase.expectedDesc} overlay, got ${JSON.stringify({ ...errState, errLogs })}`);
+              }
+              console.log(`PASS ${errCase.label}: rootState=${errState.rootState} canvasState=${errState.canvasState}`);
             } finally {
               await errBrowser.close();
               errServer.close();
