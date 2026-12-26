@@ -110,7 +110,6 @@ pub(crate) fn evaluate_budget(
 }
 
 /// Computes `p50`/`p95`/`p99` percentiles from raw tick durations in milliseconds.
-#[allow(dead_code)]
 pub(crate) fn percentiles(samples: &mut [f64]) -> (f64, f64, f64) {
     if samples.is_empty() {
         return (0.0, 0.0, 0.0);

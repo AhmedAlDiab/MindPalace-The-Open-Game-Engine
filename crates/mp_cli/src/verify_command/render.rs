@@ -187,6 +187,7 @@ fn capture_embedded(req: &CaptureRequest<'_>) -> Result<CapturedFrame, CliError>
     )
     .map_err(|e| CliError::validation(e.to_string()))?;
     app.set_utc_date_override(Some(req.date));
+    app.enable_audio_trace(true);
     let live_ui = if let Some(script) = req.script.clone() {
         Some(mp_runtime::replay::run_replay_with_ui(
             &mut app,
@@ -267,9 +268,11 @@ fn capture_embedded(req: &CaptureRequest<'_>) -> Result<CapturedFrame, CliError>
     let snapshot = app.snapshot();
     let frames =
         (req.tick.max(1) as usize).saturating_mul(mp_runtime::audio_trace::AUDIO_FRAMES_PER_TICK);
+    let commands: Vec<(u64, mp_runtime::audio_trace::AudioCommand)> =
+        app.audio_trace().commands().copied().collect();
     let audio = mp_runtime::audio_trace::render_offline_hash(
         mp_runtime::audio_trace::ClipBank::new().into_shared(),
-        &[],
+        &commands,
         frames,
     );
     Ok(CapturedFrame {

@@ -521,6 +521,7 @@ pub struct GameApp {
     texture_slots: runtime_assets::TextureSlotAllocator,
     asset_source: Option<Arc<dyn AssetSource>>,
     audio: Option<AudioHandle>,
+    audio_trace: audio_trace::AudioTrace,
     music: Option<music::MusicStage>,
     /// Device frames rendered at the previous automatic music pump.
     music_pump_frame: u64,
@@ -639,6 +640,7 @@ impl GameApp {
             texture_slots: runtime_assets::TextureSlotAllocator::new(),
             asset_source: source,
             audio: None,
+            audio_trace: audio_trace::AudioTrace::disabled(),
             music: None,
             music_pump_frame: 0,
             id_scratch: Vec::with_capacity(256),
@@ -794,6 +796,24 @@ impl GameApp {
     /// mixing remains exclusively in the backend callback.
     pub fn audio_mut(&mut self) -> Option<&mut AudioHandle> {
         self.audio.as_mut()
+    }
+
+    /// Enables or disables opt-in deterministic audio command tracing for headless
+    /// verification and perception. Disabled by default with zero heap allocations.
+    pub fn enable_audio_trace(&mut self, enabled: bool) {
+        self.audio_trace.set_enabled(enabled);
+    }
+
+    /// Read-only access to the opt-in audio trace buffer.
+    pub fn audio_trace(&self) -> &audio_trace::AudioTrace {
+        &self.audio_trace
+    }
+
+    /// Records an audio command at the current simulation tick when tracing is enabled.
+    pub fn record_audio_command(&mut self, cmd: mp_audio::AudioCommand) {
+        if self.audio_trace.is_enabled() {
+            self.audio_trace.record_command(self.tick, cmd);
+        }
     }
 
     /// Opens an OGG/Vorbis track and streams it through the installed audio

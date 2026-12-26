@@ -3,7 +3,7 @@
 //! Disabled by default so hot-path simulation adds zero heap allocations.
 
 pub use mp_audio::{
-    AUDIO_FRAMES_PER_TICK, ClipBank, MAX_AUDIO_VERIFY_FRAMES, OfflineAudioReport,
+    AUDIO_FRAMES_PER_TICK, AudioCommand, ClipBank, MAX_AUDIO_VERIFY_FRAMES, OfflineAudioReport,
     render_offline_hash,
 };
 
@@ -25,12 +25,14 @@ pub struct AudioTraceEvent {
     pub looping: bool,
 }
 
-/// Fixed-capacity ring/log of audio events. Performs zero heap allocations on push.
+/// Fixed-capacity ring/log of audio events and commands. Performs zero heap allocations on push.
 #[derive(Clone, Debug)]
 pub struct AudioTrace {
     enabled: bool,
     events: [Option<AudioTraceEvent>; MAX_AUDIO_TRACE_EVENTS],
+    commands: [Option<(u64, AudioCommand)>; MAX_AUDIO_TRACE_EVENTS],
     len: usize,
+    cmd_len: usize,
     dropped: u64,
 }
 
@@ -46,7 +48,9 @@ impl AudioTrace {
         Self {
             enabled: false,
             events: [None; MAX_AUDIO_TRACE_EVENTS],
+            commands: [None; MAX_AUDIO_TRACE_EVENTS],
             len: 0,
+            cmd_len: 0,
             dropped: 0,
         }
     }
@@ -74,16 +78,94 @@ impl AudioTrace {
         }
     }
 
+    /// Records one [`AudioCommand`] with its simulation tick if enabled. Never allocates.
+    pub fn record_command(&mut self, tick: u64, cmd: AudioCommand) {
+        if !self.enabled {
+            return;
+        }
+        if self.cmd_len < MAX_AUDIO_TRACE_EVENTS {
+            self.commands[self.cmd_len] = Some((tick, cmd));
+            self.cmd_len += 1;
+        } else {
+            self.dropped = self.dropped.saturating_add(1);
+        }
+        let event = match cmd {
+            AudioCommand::Play { clip, gain } => Some(AudioTraceEvent {
+                tick,
+                clip_id: clip.0,
+                gain,
+                pitch: 1.0,
+                looping: false,
+            }),
+            AudioCommand::PlayMusic {
+                clip,
+                gain,
+                looping,
+            } => Some(AudioTraceEvent {
+                tick,
+                clip_id: clip.0,
+                gain,
+                pitch: 1.0,
+                looping,
+            }),
+            AudioCommand::PlayOnBus {
+                clip,
+                gain,
+                pitch,
+                looping,
+                ..
+            }
+            | AudioCommand::PlayAt {
+                clip,
+                gain,
+                pitch,
+                looping,
+                ..
+            } => Some(AudioTraceEvent {
+                tick,
+                clip_id: clip.0,
+                gain,
+                pitch,
+                looping,
+            }),
+            AudioCommand::PlayNote { note, .. } | AudioCommand::PlayNoteAt { note, .. } => {
+                Some(AudioTraceEvent {
+                    tick,
+                    clip_id: u32::MAX,
+                    gain: note.gain,
+                    pitch: note.freq_hz,
+                    looping: false,
+                })
+            }
+            _ => None,
+        };
+        if let Some(ev) = event
+            && self.len < MAX_AUDIO_TRACE_EVENTS
+        {
+            self.events[self.len] = Some(ev);
+            self.len += 1;
+        }
+    }
+
     /// Clears recorded events without changing the enabled state.
     pub fn clear(&mut self) {
         self.events = [None; MAX_AUDIO_TRACE_EVENTS];
+        self.commands = [None; MAX_AUDIO_TRACE_EVENTS];
         self.len = 0;
+        self.cmd_len = 0;
         self.dropped = 0;
     }
 
     /// Iterates over recorded events in deterministic chronological order.
     pub fn iter(&self) -> impl Iterator<Item = &AudioTraceEvent> {
         self.events[..self.len].iter().filter_map(Option::as_ref)
+    }
+
+    /// Iterates over recorded `(tick, AudioCommand)` pairs in chronological order.
+    pub fn commands(&self) -> impl Iterator<Item = &(u64, AudioCommand)> {
+        self.commands[..self.cmd_len]
+            .iter()
+            .filter_map(Option::as_ref)
     }
 
     /// Number of events currently stored.
@@ -129,5 +211,41 @@ mod tests {
         assert_eq!(trace.len(), MAX_AUDIO_TRACE_EVENTS);
         assert_eq!(trace.dropped(), 3);
         assert_eq!(trace.iter().next().unwrap().tick, 0);
+    }
+
+    #[test]
+    fn audio_command_trace_changes_offline_hash_vs_silence() {
+        let mut trace = AudioTrace::disabled();
+        trace.set_enabled(true);
+        let note_a = mp_audio::SynthNote::new(mp_audio::Waveform::Sine, 440.0, 0.05, 0.5);
+        let note_b = mp_audio::SynthNote::new(mp_audio::Waveform::Sine, 880.0, 0.05, 0.5);
+        trace.record_command(
+            0,
+            AudioCommand::PlayNote {
+                note: note_a,
+                bus: mp_audio::AudioBus::Sfx,
+            },
+        );
+        let cmds_a: Vec<_> = trace.commands().copied().collect();
+        let silent = render_offline_hash(ClipBank::new().into_shared(), &[], AUDIO_FRAMES_PER_TICK);
+        let active_a = render_offline_hash(
+            ClipBank::new().into_shared(),
+            &cmds_a,
+            AUDIO_FRAMES_PER_TICK,
+        );
+        assert_ne!(silent.audio_hash, active_a.audio_hash);
+
+        let active_b = render_offline_hash(
+            ClipBank::new().into_shared(),
+            &[(
+                0,
+                AudioCommand::PlayNote {
+                    note: note_b,
+                    bus: mp_audio::AudioBus::Sfx,
+                },
+            )],
+            AUDIO_FRAMES_PER_TICK,
+        );
+        assert_ne!(active_a.audio_hash, active_b.audio_hash);
     }
 }

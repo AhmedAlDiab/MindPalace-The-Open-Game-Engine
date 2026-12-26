@@ -2837,6 +2837,8 @@ fn cmd_snap(
             "non_background_pixels": stats.non_background,
             "distinct_colours": stats.distinct_colours,
             "state_hash": snapshot.state_hash,
+            "draw_calls": renderer.last_draw_calls(),
+            "batch_count": renderer.last_batch_count(),
             "adapter": info.name,
             "backend": info.backend,
         });

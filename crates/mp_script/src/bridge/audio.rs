@@ -71,6 +71,13 @@ pub(super) fn play_sfx(stack: &Stack) -> mlua::Result<bool> {
     scoped(
         || sfx_args(stack),
         |app, (clip, bus, gain, pitch)| {
+            app.record_audio_command(mp_audio::AudioCommand::PlayOnBus {
+                clip,
+                bus,
+                gain,
+                pitch,
+                looping: false,
+            });
             app.audio_mut()
                 .is_some_and(|audio| audio.play_on_bus(clip, bus, gain, pitch, false).is_ok())
         },
@@ -101,6 +108,7 @@ pub(super) fn play_note(stack: &Stack) -> mlua::Result<bool> {
             Some((SynthNote::new(wave, hz, seconds, gain), bus(stack, 5)?))
         },
         |app, (note, bus)| {
+            app.record_audio_command(mp_audio::AudioCommand::PlayNote { note, bus });
             app.audio_mut()
                 .is_some_and(|audio| audio.play_note(note, bus).is_ok())
         },

@@ -126,7 +126,9 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         options.expect_state.as_deref().map(path_arg),
     );
     sim_args.push(path_arg(&options.path));
+    let sim_start = std::time::Instant::now();
     let sim = run_cli_stage("sim", &sim_args)?;
+    let sim_elapsed_ms = sim_start.elapsed().as_secs_f64() * 1000.0;
     let sim_ok = sim.code == 0 && sim.value["ok"] == true;
     stages.push(stage_summary("sim", &sim, sim_ok, options.verbose));
     if !sim_ok {
@@ -216,6 +218,9 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         .to_string_lossy()
         .replace('\\', "/");
     let ceiling = budget::load_scene_ceiling(manifest_root, &scene_rel);
+    let per_tick_ms = sim_elapsed_ms / (options.ticks.max(1) as f64);
+    let mut step_samples = vec![per_tick_ms];
+    let (p50_ms, p95_ms, p99_ms) = budget::percentiles(&mut step_samples);
     let measured = budget::MeasuredBudget {
         draw_calls: stages
             .iter()
@@ -227,10 +232,14 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             .find(|s| s["name"] == "snap")
             .and_then(|s| s["batch_count"].as_u64())
             .unwrap_or(0),
-        allocations: 0,
-        p50_ms: 0.0,
-        p95_ms: 0.0,
-        p99_ms: 0.0,
+        allocations: stages
+            .iter()
+            .find(|s| s["name"] == "sim")
+            .and_then(|s| s["allocations"].as_u64())
+            .unwrap_or(0),
+        p50_ms,
+        p95_ms,
+        p99_ms,
     };
     let violations = budget::evaluate_budget(&measured, ceiling.as_ref());
     let include_timings = options.verbose || ceiling.as_ref().is_some_and(|c| c.p95_ms.is_some());
@@ -328,6 +337,8 @@ fn stage_summary(name: &str, stage: &StageResult, ok: bool, verbose: bool) -> Va
             "state_hash",
             "non_background_pixels",
             "distinct_colours",
+            "draw_calls",
+            "batch_count",
             "error",
         ],
         _ => &[],

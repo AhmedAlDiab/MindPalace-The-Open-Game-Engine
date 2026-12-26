@@ -167,8 +167,11 @@ fn run_compiled(
                     .unwrap_or(0.0) as f32,
             ];
             let visible = node["visible"].as_bool().unwrap_or(true);
-            let category = node["category"].as_str().unwrap_or("entity");
-            if category == "ui" {
+            let kind = node["kind"]
+                .as_str()
+                .or_else(|| node["category"].as_str())
+                .unwrap_or("entity");
+            if kind == "ui" {
                 ui_tree.push(node.clone());
                 affordances.push(Affordance {
                     target: name.clone(),
@@ -186,6 +189,7 @@ fn run_compiled(
             });
         }
     }
+    compute_occluded_by(&mut entities);
     let out = build_perceive_json(PerceiveInput {
         scene: scene_display.to_owned(),
         tick: opts.tick,
@@ -218,6 +222,7 @@ fn run_embedded(
         mp_runtime::GameApp::from_scene_with_source(scene, seed, source, scene_path.to_path_buf())
             .map_err(|e| CliError::validation(e.to_string()))?;
     app.set_utc_date_override(Some(date));
+    app.enable_audio_trace(true);
     if let Some(script) = script {
         let _ = mp_runtime::replay::run_replay_with_ui(&mut app, Some(script), tick);
     } else if tick == 0 {
@@ -255,6 +260,18 @@ fn run_embedded(
             occluded_by: Vec::new(),
         });
     }
+    compute_occluded_by(&mut entities);
+    let audio_cues = app
+        .audio_trace()
+        .iter()
+        .map(|ev| mp_tools::perceive::PerceivedAudioCue {
+            tick: ev.tick,
+            clip_id: ev.clip_id,
+            gain: ev.gain,
+            pitch: ev.pitch,
+            looping: ev.looping,
+        })
+        .collect();
     let out = build_perceive_json(PerceiveInput {
         scene: scene_display.to_owned(),
         tick: app.tick(),
@@ -263,15 +280,77 @@ fn run_embedded(
         entities,
         affordances,
         ui_tree,
-        audio_cues: Vec::new(),
+        audio_cues,
         physics_contacts: Vec::new(),
     });
     debug_assert!(serde_json::to_vec(&out).unwrap_or_default().len() <= MAX_PERCEIVE_JSON_BYTES);
     Ok(out)
 }
 
+fn overlap_area(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let x0 = a[0].max(b[0]);
+    let y0 = a[1].max(b[1]);
+    let x1 = (a[0] + a[2]).min(b[0] + b[2]);
+    let y1 = (a[1] + a[3]).min(b[1] + b[3]);
+    (x1 - x0).max(0.0) * (y1 - y0).max(0.0)
+}
+
+fn compute_occluded_by(entities: &mut [PerceivedEntity]) {
+    let snapshot: Vec<(String, [f32; 4], bool)> = entities
+        .iter()
+        .map(|e| (e.name.clone(), e.bounds, e.visible))
+        .collect();
+    for i in 0..entities.len() {
+        let (_, a, vis_a) = &snapshot[i];
+        let area_a = a[2].max(0.0) * a[3].max(0.0);
+        if !*vis_a || area_a <= 0.0 {
+            continue;
+        }
+        let mut occluders = Vec::new();
+        for (name_b, b, vis_b) in snapshot.iter().skip(i + 1) {
+            if !*vis_b {
+                continue;
+            }
+            if overlap_area(*a, *b) / area_a >= 0.5 {
+                occluders.push(name_b.clone());
+            }
+        }
+        occluders.sort();
+        occluders.dedup();
+        entities[i].occluded_by = occluders;
+    }
+}
+
 fn display_rel(root: &Path, path: &Path) -> String {
     let shown = path.strip_prefix(root).unwrap_or(path);
     let raw = shown.to_string_lossy().replace('\\', "/");
     raw.strip_prefix("//?/").unwrap_or(&raw).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_occluded_by_detects_later_overlapping_entity() {
+        let mut entities = vec![
+            PerceivedEntity {
+                id: 1,
+                name: "back".to_owned(),
+                bounds: [0.0, 0.0, 100.0, 100.0],
+                visible: true,
+                occluded_by: Vec::new(),
+            },
+            PerceivedEntity {
+                id: 2,
+                name: "front".to_owned(),
+                bounds: [10.0, 10.0, 100.0, 100.0],
+                visible: true,
+                occluded_by: Vec::new(),
+            },
+        ];
+        compute_occluded_by(&mut entities);
+        assert_eq!(entities[0].occluded_by, vec!["front".to_owned()]);
+        assert!(entities[1].occluded_by.is_empty());
+    }
 }

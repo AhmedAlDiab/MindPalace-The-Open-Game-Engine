@@ -90,6 +90,16 @@ impl HeadlessRenderer {
         &mut self.renderer
     }
 
+    /// Number of instanced draw ranges emitted in the most recent batch build.
+    pub fn last_draw_calls(&mut self) -> u64 {
+        self.batch.draw_ranges().len() as u64
+    }
+
+    /// Number of non-empty quad batches in the most recent frame (`1` when any draw was emitted).
+    pub fn last_batch_count(&mut self) -> u64 {
+        u64::from(!self.batch.draw_ranges().is_empty())
+    }
+
     /// Borrow both the backend and 2D renderer mutably for texture slot updates.
     pub fn split_backend_and_renderer(&mut self) -> (&mut WgpuBackend, &mut Renderer2D) {
         (&mut self.backend, &mut self.renderer)
