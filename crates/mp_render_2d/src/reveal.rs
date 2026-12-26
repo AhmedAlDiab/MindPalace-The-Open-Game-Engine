@@ -1,12 +1,21 @@
 //! Offscreen `Rgba8Unorm` 2D reveal / fog-of-war mask pass (GLES3-safe).
 
+use mp_core::Color;
+use mp_render::{
+    AddressMode, AsyncGpuBackend, BindGroupEntryDesc, BindGroupId, BindGroupLayoutEntryDesc,
+    BindGroupLayoutId, BindingType, BlendModeDesc, BufferDesc, BufferId, BufferUsage,
+    ColorAttachmentDesc, ColorWriteMask, CommandList, CullMode, FilterMode, GpuBackend,
+    PipelineDesc, PipelineId, RenderPassDesc, RenderTargetDesc, RenderTargetInfo, RenderTargetRef,
+    SamplerDesc, SamplerId, ShaderStage, TextureFormat, TextureId,
+};
+
 use crate::blend::BlendMode2D;
 use crate::mask::MaskMode;
 use crate::pipeline::{CameraView, ViewportRect};
 use crate::polygon::PolygonBatch;
 use crate::polygon_pipeline::PolygonPipeline;
 
-const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const MASK_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 
 const REVEAL_COMPOSITE_SHADER: &str = "
 @group(0) @binding(0) var<uniform> fog_color: vec4<f32>;
@@ -27,143 +36,126 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
 /// Offscreen reveal mask accumulator + fullscreen fog composite pass.
 pub struct RevealMaskPass {
-    mask_tex: wgpu::Texture,
-    mask_view: wgpu::TextureView,
+    mask_target: RenderTargetInfo,
     width: u32,
     height: u32,
     poly_pipeline: PolygonPipeline,
-    composite_pipeline: wgpu::RenderPipeline,
-    composite_bgl: wgpu::BindGroupLayout,
-    composite_bg: wgpu::BindGroup,
-    composite_module: wgpu::ShaderModule,
-    target_format: wgpu::TextureFormat,
-    fog_buffer: wgpu::Buffer,
-    sampler: wgpu::Sampler,
+    composite_pipeline: PipelineId,
+    composite_bgl: BindGroupLayoutId,
+    composite_bg: BindGroupId,
+    target_format: TextureFormat,
+    fog_buffer: BufferId,
+    sampler: SamplerId,
 }
 
 impl RevealMaskPass {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn new(
-        device: &wgpu::Device,
-        target_format: wgpu::TextureFormat,
+        backend: &mut impl AsyncGpuBackend,
+        target_format: TextureFormat,
         width: u32,
         height: u32,
     ) -> Result<Self, String> {
-        pollster::block_on(Self::new_async(device, target_format, width, height))
+        pollster::block_on(Self::new_async(backend, target_format, width, height))
     }
 
-    /// Validate the initial mask resources and fog composite pipeline.
     pub async fn new_async(
-        device: &wgpu::Device,
-        target_format: wgpu::TextureFormat,
+        backend: &mut impl AsyncGpuBackend,
+        target_format: TextureFormat,
         width: u32,
         height: u32,
     ) -> Result<Self, String> {
-        let poly_pipeline = PolygonPipeline::new_async(device, MASK_FORMAT).await?;
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let poly_pipeline = PolygonPipeline::new_async(backend, MASK_FORMAT).await?;
         let width = width.max(1);
         let height = height.max(1);
-        let (mask_tex, mask_view) = create_mask_tex(device, width, height);
-        let composite_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("mp-reveal-composite-shader"),
-            source: wgpu::ShaderSource::Wgsl(REVEAL_COMPOSITE_SHADER.into()),
-        });
-        let bgl_entry = |binding, ty| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty,
-            count: None,
-        };
-        let composite_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("mp-reveal-bgl"),
-            entries: &[
-                bgl_entry(
-                    0,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(16),
+        let mask_target = create_mask_rt(backend, width, height)?;
+        let composite_bgl = backend
+            .create_bind_group_layout(
+                "mp-reveal-bgl",
+                &[
+                    BindGroupLayoutEntryDesc {
+                        binding: 0,
+                        visibility: ShaderStage::FRAGMENT,
+                        ty: BindingType::UniformBuffer {
+                            has_dynamic_offset: false,
+                            min_binding_size: 16,
+                        },
                     },
-                ),
-                bgl_entry(
-                    1,
-                    wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
+                    BindGroupLayoutEntryDesc {
+                        binding: 1,
+                        visibility: ShaderStage::FRAGMENT,
+                        ty: BindingType::Texture2D { filterable: true },
                     },
-                ),
-                bgl_entry(
-                    2,
-                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                ),
-            ],
-        });
+                    BindGroupLayoutEntryDesc {
+                        binding: 2,
+                        visibility: ShaderStage::FRAGMENT,
+                        ty: BindingType::SamplerFiltering,
+                    },
+                ],
+            )
+            .map_err(|e| e.to_string())?;
         let composite_pipeline =
-            build_composite_pipeline(device, &composite_bgl, &composite_module, target_format);
-        let fog_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("mp-reveal-fog-uniform"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-        let composite_bg = make_bg(device, &composite_bgl, &fog_buffer, &mask_view, &sampler);
-        let pending = scope.pop();
-        if let Some(err) = pending.await {
-            return Err(format!("{err:?}"));
-        }
+            build_composite_pipeline_async(backend, composite_bgl, target_format).await?;
+        let fog_buffer = backend
+            .create_buffer(&BufferDesc {
+                label: "mp-reveal-fog-uniform",
+                size: 16,
+                usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
+            })
+            .map_err(|e| e.to_string())?;
+        let sampler = backend
+            .create_sampler(&SamplerDesc {
+                label: "mp-reveal-sampler",
+                address_u: AddressMode::ClampToEdge,
+                address_v: AddressMode::ClampToEdge,
+                mag_filter: FilterMode::Linear,
+                min_filter: FilterMode::Linear,
+            })
+            .map_err(|e| e.to_string())?;
+        let composite_bg = make_bg(
+            backend,
+            composite_bgl,
+            fog_buffer,
+            mask_target.color_texture,
+            sampler,
+        )?;
         Ok(Self {
-            mask_tex,
-            mask_view,
+            mask_target,
             width,
             height,
             poly_pipeline,
             composite_pipeline,
             composite_bgl,
             composite_bg,
-            composite_module,
             target_format,
             fog_buffer,
             sampler,
         })
     }
 
-    pub fn format(&self) -> wgpu::TextureFormat {
+    pub fn format(&self) -> TextureFormat {
         self.target_format
     }
 
-    /// Rebuild only the format-dependent composite pipeline; on validation
-    /// failure the previous pipeline and format remain active.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn rebuild_for_format(
         &mut self,
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
+        backend: &mut impl AsyncGpuBackend,
+        format: TextureFormat,
     ) -> Result<(), String> {
-        pollster::block_on(self.rebuild_for_format_async(device, format))
+        pollster::block_on(self.rebuild_for_format_async(backend, format))
     }
 
-    /// Validate a replacement composite before changing the target format.
     pub async fn rebuild_for_format_async(
         &mut self,
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
+        backend: &mut impl AsyncGpuBackend,
+        format: TextureFormat,
     ) -> Result<(), String> {
         if self.target_format == format {
             return Ok(());
         }
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let pipeline =
-            build_composite_pipeline(device, &self.composite_bgl, &self.composite_module, format);
-        let pending = scope.pop();
-        if let Some(err) = pending.await {
-            return Err(format!("{err:?}"));
-        }
+        let pipeline = build_composite_pipeline_async(backend, self.composite_bgl, format).await?;
+        backend.destroy_pipeline(self.composite_pipeline);
         self.composite_pipeline = pipeline;
         self.target_format = format;
         Ok(())
@@ -173,22 +165,25 @@ impl RevealMaskPass {
         self.poly_pipeline.begin_frame();
     }
 
-    pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+    pub fn resize(&mut self, backend: &mut dyn GpuBackend, width: u32, height: u32) {
         let width = width.max(1);
         let height = height.max(1);
         if self.width == width && self.height == height {
             return;
         }
-        let (mask_tex, mask_view) = create_mask_tex(device, width, height);
-        self.composite_bg = make_bg(
-            device,
-            &self.composite_bgl,
-            &self.fog_buffer,
-            &mask_view,
-            &self.sampler,
-        );
-        self.mask_tex = mask_tex;
-        self.mask_view = mask_view;
+        let next_rt = create_mask_rt(backend, width, height).expect("reveal mask resize");
+        let next_bg = make_bg(
+            backend,
+            self.composite_bgl,
+            self.fog_buffer,
+            next_rt.color_texture,
+            self.sampler,
+        )
+        .expect("reveal bg resize");
+        backend.destroy_bind_group(self.composite_bg);
+        backend.destroy_render_target(self.mask_target.id);
+        self.mask_target = next_rt;
+        self.composite_bg = next_bg;
         self.width = width;
         self.height = height;
     }
@@ -198,37 +193,21 @@ impl RevealMaskPass {
     #[allow(clippy::too_many_arguments)]
     pub fn draw_reveal_shapes(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
+        backend: &mut dyn GpuBackend,
+        cmd: &mut CommandList,
         canvas: (u32, u32),
         camera: CameraView,
         batch: &PolygonBatch,
         clear_mask: bool,
     ) {
+        let mask_ref = RenderTargetRef::Offscreen(self.mask_target.id);
         if clear_mask {
-            let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("mp-reveal-clear"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.mask_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            cmd.clear_target("mp-reveal-clear", mask_ref, Color::new(0.0, 0.0, 0.0, 1.0));
         }
-        self.poly_pipeline.render_ex(
-            device,
-            queue,
-            encoder,
-            &self.mask_view,
+        self.poly_pipeline.record_ex(
+            backend,
+            cmd,
+            mask_ref,
             canvas,
             camera,
             None::<ViewportRect>,
@@ -243,120 +222,107 @@ impl RevealMaskPass {
     /// Composite fog over `target` wherever the reveal mask is dark.
     pub fn composite_fog(
         &self,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
+        cmd: &mut CommandList,
+        target: RenderTargetRef,
         fog_color: [f32; 4],
     ) {
-        queue.write_buffer(&self.fog_buffer, 0, bytemuck::bytes_of(&fog_color));
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("mp-reveal-composite-pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
+        cmd.upload_buffer(self.fog_buffer, 0, bytemuck::bytes_of(&fog_color));
+        let mut pass = cmd.begin_pass(RenderPassDesc {
+            label: "mp-reveal-composite-pass",
+            color: ColorAttachmentDesc::load(target),
+            depth_stencil: None,
         });
-        pass.set_pipeline(&self.composite_pipeline);
-        pass.set_bind_group(0, &self.composite_bg, &[]);
+        pass.set_pipeline(self.composite_pipeline);
+        pass.set_bind_group(0, self.composite_bg, &[]);
         pass.draw(0..3, 0..1);
     }
 
-    pub fn mask_texture(&self) -> &wgpu::Texture {
-        &self.mask_tex
+    pub fn mask_target(&self) -> RenderTargetInfo {
+        self.mask_target
+    }
+
+    pub fn destroy(self, backend: &mut dyn GpuBackend) {
+        backend.destroy_bind_group(self.composite_bg);
+        backend.destroy_pipeline(self.composite_pipeline);
+        backend.destroy_bind_group_layout(self.composite_bgl);
+        backend.destroy_buffer(self.fog_buffer);
+        backend.destroy_sampler(self.sampler);
+        backend.destroy_render_target(self.mask_target.id);
+        self.poly_pipeline.destroy(backend);
     }
 }
 
-fn build_composite_pipeline(
-    device: &wgpu::Device,
-    bgl: &wgpu::BindGroupLayout,
-    module: &wgpu::ShaderModule,
-    format: wgpu::TextureFormat,
-) -> wgpu::RenderPipeline {
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("mp-reveal-layout"),
-        bind_group_layouts: &[Some(bgl)],
-        immediate_size: 0,
-    });
-    let targets = [Some(wgpu::ColorTargetState {
-        format,
-        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-        write_mask: wgpu::ColorWrites::ALL,
-    })];
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("mp-reveal-composite"),
-        layout: Some(&layout),
-        vertex: wgpu::VertexState {
-            module,
-            entry_point: Some("vs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[],
-        },
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module,
-            entry_point: Some("fs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &targets,
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
+async fn build_composite_pipeline_async(
+    backend: &mut impl AsyncGpuBackend,
+    bgl: BindGroupLayoutId,
+    format: TextureFormat,
+) -> Result<PipelineId, String> {
+    let layouts = [bgl];
+    backend
+        .create_pipeline_checked_async(&PipelineDesc {
+            label: "mp-reveal-composite",
+            wgsl: REVEAL_COMPOSITE_SHADER,
+            vertex_entry: "vs_main",
+            fragment_entry: "fs_main",
+            bind_group_layouts: &layouts,
+            vertex_buffers: &[],
+            color_format: format,
+            blend: Some(BlendModeDesc::Alpha),
+            color_write_mask: ColorWriteMask::ALL,
+            cull_mode: CullMode::None,
+            depth_stencil: None,
+            sample_count: 1,
+        })
+        .await
+        .map_err(|e| e.to_string())
 }
 
-fn create_mask_tex(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("mp-reveal-mask"),
-        size: wgpu::Extent3d {
+fn create_mask_rt(
+    backend: &mut dyn GpuBackend,
+    w: u32,
+    h: u32,
+) -> Result<RenderTargetInfo, String> {
+    backend
+        .create_render_target(&RenderTargetDesc {
+            label: "mp-reveal-mask",
             width: w,
             height: h,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: MASK_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    (tex, view)
+            color_format: MASK_FORMAT,
+            depth_format: None,
+            sample_count: 1,
+            readable_by_shader: true,
+            copy_src: false,
+        })
+        .map_err(|e| e.to_string())
 }
 
 fn make_bg(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    fog: &wgpu::Buffer,
-    view: &wgpu::TextureView,
-    sampler: &wgpu::Sampler,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("mp-reveal-bg"),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: fog.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
-        ],
-    })
+    backend: &mut dyn GpuBackend,
+    layout: BindGroupLayoutId,
+    fog: BufferId,
+    texture: TextureId,
+    sampler: SamplerId,
+) -> Result<BindGroupId, String> {
+    backend
+        .create_bind_group(
+            "mp-reveal-bg",
+            layout,
+            &[
+                BindGroupEntryDesc::Buffer {
+                    binding: 0,
+                    buffer: fog,
+                    offset: 0,
+                    size: 16,
+                },
+                BindGroupEntryDesc::Texture {
+                    binding: 1,
+                    texture,
+                },
+                BindGroupEntryDesc::Sampler {
+                    binding: 2,
+                    sampler,
+                },
+            ],
+        )
+        .map_err(|e| e.to_string())
 }

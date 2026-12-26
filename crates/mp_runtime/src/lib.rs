@@ -170,8 +170,8 @@ pub trait GamePlugin: Send + Sync + 'static {
     /// custom pipeline overhead.
     fn render_stage(
         &self,
-        _gpu: &mp_render::GpuContext,
-        _format: mp_render::wgpu::TextureFormat,
+        _backend: &mut dyn mp_render::GpuBackend,
+        _format: mp_render::TextureFormat,
     ) -> Option<Box<dyn RenderStage>> {
         None
     }

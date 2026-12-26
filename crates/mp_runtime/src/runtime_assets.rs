@@ -62,11 +62,13 @@ pub struct TextureUpload<'a> {
 impl TextureUpload<'_> {
     /// Read only the resolved RGBA image, never newer metadata than the UVs.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub fn load(&self, gpu: &mp_render::GpuContext) -> Result<mp_render_2d::Texture2D, String> {
+    pub fn load(
+        &self,
+        backend: &mut impl mp_render::AsyncGpuBackend,
+    ) -> Result<mp_render_2d::Texture2D, String> {
         let bytes = self.read_image()?;
         mp_render_2d::Texture2D::from_rgba8(
-            &gpu.device,
-            &gpu.queue,
+            backend,
             self.width,
             self.height,
             &bytes,
@@ -79,12 +81,11 @@ impl TextureUpload<'_> {
     /// Read and validate an upload using the committed image and color space.
     pub async fn load_async(
         &self,
-        gpu: &mp_render::GpuContext,
+        backend: &mut impl mp_render::AsyncGpuBackend,
     ) -> Result<mp_render_2d::Texture2D, String> {
         let bytes = self.read_image()?;
         mp_render_2d::Texture2D::from_rgba8_async(
-            &gpu.device,
-            &gpu.queue,
+            backend,
             self.width,
             self.height,
             &bytes,

@@ -1,8 +1,7 @@
 //! Async browser render host for the hybrid 3D scene and 2D HUD.
 
 use mp_platform::AssetSource;
-use mp_render::wgpu::TextureFormat;
-use mp_render::{FrameStatus, RenderManager};
+use mp_render::{FrameStatus, RenderManager, TextureFormat};
 use mp_render_2d::{CameraView, Font, QuadBatch, QuadInstance, Renderer2D};
 use mp_render_3d::{Pipeline3DConfig, Renderer3D, validate_baseline_3d};
 use web_sys::HtmlCanvasElement;
@@ -41,26 +40,26 @@ async fn build_resources(
             ))
         })?;
     let format = manager
-        .surface_format()
+        .surface_texture_format()
         .ok_or_else(|| WebError::new("browser surface has no configured format"))?;
-    let gpu = manager
-        .gpu()
-        .ok_or_else(|| WebError::new("browser device unavailable after canvas initialization"))?;
-    validate_baseline_3d(&gpu.adapter, format, Pipeline3DConfig::default()).map_err(|error| {
+    let mut backend = manager
+        .backend()
+        .ok_or_else(|| WebError::new("browser backend unavailable after canvas initialization"))?;
+    validate_baseline_3d(&backend, format, Pipeline3DConfig::default()).map_err(|error| {
         WebError::new(format!(
             "3D capabilities unsupported for format {format:?}: {error}"
         ))
     })?;
-    let mut renderer2d = Renderer2D::new_async(&gpu.device, &gpu.queue, format)
+    let mut renderer2d = Renderer2D::new_async(&mut backend, format)
         .await
         .map_err(|error| WebError::new(format!("2D renderer initialization failed: {error}")))?;
-    let renderer3d = Renderer3D::new_async(&gpu.device, format)
+    let renderer3d = Renderer3D::new_async(&mut backend, format)
         .await
         .map_err(|error| WebError::new(format!("3D renderer initialization failed: {error}")))?;
-    let font = Font::load_from_source_async(&gpu.device, &gpu.queue, source, font_path)
+    let font = Font::load_from_source_async(&mut backend, source, font_path)
         .await
         .map_err(|error| WebError::new(format!("font load failed for {font_path:?}: {error}")))?;
-    let font_slot = renderer2d.register_texture(&gpu.device, &font.texture.view);
+    let font_slot = renderer2d.register_texture(&mut backend, font.texture.id);
     if let Some(error) = mp_render::take_gpu_error() {
         return Err(WebError::new(format!("gpu validation error: {error}")));
     }
@@ -149,8 +148,9 @@ impl HybridRenderHost {
         match status {
             FrameStatus::Presented => Ok(true),
             FrameStatus::Skipped | FrameStatus::Reconfigured => Ok(false),
-            FrameStatus::FormatChanged(format) => {
-                self.rebuild_format(format).await?;
+            FrameStatus::FormatChanged(_) => {
+                let target_format = self.manager.surface_texture_format().unwrap_or(self.format);
+                self.rebuild_format(target_format).await?;
                 Ok(false)
             }
             FrameStatus::Lost | FrameStatus::DeviceLost | FrameStatus::NoDevice => {
@@ -170,7 +170,7 @@ impl HybridRenderHost {
     }
 
     async fn reconcile_format(&mut self) -> Result<(), WebError> {
-        let Some(format) = self.manager.surface_format() else {
+        let Some(format) = self.manager.surface_texture_format() else {
             return Ok(());
         };
         if self.format != format
@@ -183,26 +183,21 @@ impl HybridRenderHost {
     }
 
     async fn rebuild_format(&mut self, format: TextureFormat) -> Result<(), WebError> {
-        let device = {
-            let gpu = self
-                .manager
-                .gpu()
-                .ok_or_else(|| WebError::new("browser device unavailable for format rebuild"))?;
-            validate_baseline_3d(&gpu.adapter, format, Pipeline3DConfig::default()).map_err(
-                |error| {
-                    WebError::new(format!(
-                        "3D capabilities unsupported for format {format:?}: {error}"
-                    ))
-                },
-            )?;
-            gpu.device.clone()
-        };
+        let mut backend = self
+            .manager
+            .backend()
+            .ok_or_else(|| WebError::new("browser backend unavailable for format rebuild"))?;
+        validate_baseline_3d(&backend, format, Pipeline3DConfig::default()).map_err(|error| {
+            WebError::new(format!(
+                "3D capabilities unsupported for format {format:?}: {error}"
+            ))
+        })?;
         self.renderer2d
-            .rebuild_for_format_async(&device, format)
+            .rebuild_for_format_async(&mut backend, format)
             .await
             .map_err(|error| WebError::new(format!("2D format rebuild failed: {error}")))?;
         self.renderer3d
-            .rebuild_for_format_async(&device, format)
+            .rebuild_for_format_async(&mut backend, format)
             .await
             .map_err(|error| WebError::new(format!("3D format rebuild failed: {error}")))?;
         self.format = format;
@@ -298,20 +293,20 @@ impl HybridRenderHost {
         renderer3d.set_scene_uniform(frame.scene);
         renderer3d.set_object_uniform(frame.object);
         manager.render_frame_with_clear(false, |ctx| {
+            renderer3d.begin_frame();
             renderer3d.draw_frame(
-                ctx.gpu,
-                ctx.encoder,
-                ctx.view,
+                ctx.backend,
+                ctx.cmd,
+                ctx.target,
                 width,
                 height,
-                mp_render::wgpu::LoadOp::Clear(mp_render::to_wgpu_color(clear_color)),
+                mp_render::LoadOp::Clear(clear_color),
             );
             renderer2d.begin_frame();
-            renderer2d.render(
-                ctx.device,
-                ctx.queue,
-                ctx.encoder,
-                ctx.view,
+            renderer2d.record(
+                ctx.backend,
+                ctx.cmd,
+                ctx.target,
                 (width, height),
                 camera,
                 None,

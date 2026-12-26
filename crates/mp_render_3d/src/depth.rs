@@ -1,26 +1,13 @@
-use std::future::Future;
-use std::pin::Pin;
-use std::task::{Context, Poll, Waker};
+use mp_render::{GpuBackend, TextureDesc, TextureId, TextureUsage};
 
 use crate::pipeline::DEPTH_FORMAT;
 use crate::renderer::{DepthTarget, Renderer3D};
-
-#[cfg(not(target_arch = "wasm32"))]
-type DepthFuture = Pin<Box<dyn Future<Output = Option<wgpu::Error>> + Send>>;
-#[cfg(target_arch = "wasm32")]
-type DepthFuture = Pin<Box<dyn Future<Output = Option<wgpu::Error>>>>;
-
-pub(super) struct PendingDepthCheck {
-    pub(super) size: (u32, u32),
-    pub(super) future: DepthFuture,
-    pub(super) candidate: Option<DepthTarget>,
-}
 
 impl Renderer3D {
     /// Recreate depth only on resize. Validation completes on subsequent frames.
     pub fn ensure_depth(
         &mut self,
-        device: &wgpu::Device,
+        backend: &mut dyn GpuBackend,
         width: u32,
         height: u32,
     ) -> Result<(), String> {
@@ -31,15 +18,14 @@ impl Renderer3D {
         self.failed_depth = None;
         if self
             .pending_depth_check
-            .as_ref()
-            .is_some_and(|check| check.size == size)
+            .is_some_and(|(_, pending_size)| pending_size == size)
         {
             return Ok(());
         }
         if self.depth.as_ref().is_some_and(|depth| depth.size == size) {
             return Ok(());
         }
-        let limit = device.limits().max_texture_dimension_2d;
+        let limit = backend.limits().max_texture_dimension_2d;
         if size.0.max(size.1) > limit {
             self.failed_depth = Some(size);
             return Err(format!(
@@ -49,107 +35,82 @@ impl Renderer3D {
         }
         // Keep the existing candidate paired with its check if resize validation
         // fails. Only a replacement target may supersede that pending result.
-        self.pending_depth_check = None;
-        self.create_depth(
-            device,
-            size,
-            &wgpu::TextureDescriptor {
-                label: Some("mp-3d-depth"),
-                size: wgpu::Extent3d {
-                    width: size.0,
-                    height: size.1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: self.sample_count(),
-                dimension: wgpu::TextureDimension::D2,
-                format: DEPTH_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            },
-        )
-    }
-
-    fn create_depth(
-        &mut self,
-        device: &wgpu::Device,
-        size: (u32, u32),
-        descriptor: &wgpu::TextureDescriptor<'_>,
-    ) -> Result<(), String> {
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let texture = device.create_texture(descriptor);
-        // Include view validation, then inspect the scope before using the view.
-        // Native wgpu-core returns Ready synchronously. A Pending candidate stays
-        // drawable for frame one; a later validation error latches the fallback.
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.accept_depth_check(PendingDepthCheck {
-            size,
-            future: Box::pin(scope.pop()),
-            candidate: Some(DepthTarget { view, size }),
-        })
+        let desc = TextureDesc {
+            label: "mp-3d-depth",
+            width: size.0,
+            height: size.1,
+            format: DEPTH_FORMAT,
+            usage: TextureUsage::RENDER_ATTACHMENT,
+            sample_count: self.sample_count(),
+        };
+        let id = match backend.create_texture_pending_validation(&desc) {
+            Ok(id) => id,
+            Err(error) => {
+                if let Some(old) = self.depth.take() {
+                    backend.destroy_texture(old.id);
+                }
+                self.pending_depth_check = None;
+                self.failed_depth = Some(size);
+                return Err(error.to_string());
+            }
+        };
+        self.accept_depth_check(backend, id, size)
     }
 
     pub(super) fn accept_depth_check(
         &mut self,
-        mut check: PendingDepthCheck,
+        backend: &mut dyn GpuBackend,
+        id: TextureId,
+        size: (u32, u32),
     ) -> Result<(), String> {
-        match check
-            .future
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-        {
-            Poll::Ready(Some(error)) => {
-                self.depth = None;
-                self.failed_depth = Some(check.size);
+        match backend.poll_pending_texture_validation(id) {
+            Some(Err(error)) => {
+                backend.destroy_texture(id);
+                if let Some(old) = self.depth.take() {
+                    backend.destroy_texture(old.id);
+                }
                 self.pending_depth_check = None;
-                return Err(error.to_string());
+                self.failed_depth = Some(size);
+                Err(error)
             }
-            Poll::Ready(None) => self.depth = check.candidate.take(),
-            Poll::Pending => {
-                self.depth = check.candidate.as_ref().map(|depth| DepthTarget {
-                    view: depth.view.clone(),
-                    size: depth.size,
-                });
-                self.pending_depth_check = Some(check);
-                return Ok(());
+            Some(Ok(())) => {
+                if let Some(old) = self.depth.replace(DepthTarget { id, size }) {
+                    backend.destroy_texture(old.id);
+                }
+                self.pending_depth_check = None;
+                Ok(())
+            }
+            None => {
+                if let Some(old) = self.depth.replace(DepthTarget { id, size }) {
+                    backend.destroy_texture(old.id);
+                }
+                self.pending_depth_check = Some((id, size));
+                Ok(())
             }
         }
-        self.pending_depth_check = None;
-        Ok(())
     }
 
-    pub(super) fn poll_depth_check(&mut self, device: &wgpu::Device) {
-        let Some(check) = self.pending_depth_check.as_mut() else {
+    pub(super) fn poll_depth_check(&mut self, backend: &mut dyn GpuBackend) {
+        let Some((id, size)) = self.pending_depth_check else {
             return;
         };
-        let _ = device.poll(wgpu::PollType::Poll);
-        let Poll::Ready(error) = check
-            .future
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-        else {
+        let Some(result) = backend.poll_pending_texture_validation(id) else {
             return;
         };
-        let Some(check) = self.pending_depth_check.take() else {
-            return;
-        };
-        let size = check.size;
-        if self.depth.as_ref().is_none_or(|depth| {
-            depth.size != size
-                || check
-                    .candidate
-                    .as_ref()
-                    .is_some_and(|candidate| candidate.view != depth.view)
-        }) {
+        self.pending_depth_check = None;
+        if self
+            .depth
+            .as_ref()
+            .is_none_or(|depth| depth.id != id || depth.size != size)
+        {
             return;
         }
-        if let Some(error) = error {
+        if let Err(error) = result {
             log::error!("3D depth: {error}");
-            self.depth = None;
+            if let Some(old) = self.depth.take() {
+                backend.destroy_texture(old.id);
+            }
             self.failed_depth = Some(size);
-        } else if let Some(candidate) = check.candidate {
-            self.depth = Some(candidate);
         }
     }
 }

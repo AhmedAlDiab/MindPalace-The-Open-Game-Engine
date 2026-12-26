@@ -1550,7 +1550,7 @@ fn validate_material_shaders_gpu(
         let Ok(src) = std::fs::read_to_string(root.join(resolved)) else {
             continue;
         };
-        if let Err(err) = mp_render_2d::validate_material_wgsl(&renderer.gpu().device, &src) {
+        if let Err(err) = mp_render_2d::validate_material_wgsl(renderer.backend(), &src) {
             report.error(
                 file,
                 path,
@@ -2277,7 +2277,7 @@ fn cmd_snap(
             "distinct_colours": stats.distinct_colours,
             "state_hash": snapshot.state_hash,
             "adapter": info.name,
-            "backend": format!("{:?}", info.backend),
+            "backend": info.backend,
         });
         if let Some(diag) = &ui_diag {
             // Agents read the summary by default; `--verbose` keeps full detail.
@@ -2348,17 +2348,15 @@ fn upload_headless_assets(
     app: &mp_runtime::GameApp,
     renderer: &mut HeadlessRenderer,
 ) -> Result<Vec<Texture2D>, CliError> {
-    let gpu = renderer.gpu();
+    let (backend, r2d) = renderer.split_backend_and_renderer();
     let mut textures = BTreeMap::new();
     for upload in app.texture_uploads() {
-        textures.insert(upload.slot, upload.load(gpu).map_err(CliError::asset)?);
+        textures.insert(upload.slot, upload.load(backend).map_err(CliError::asset)?);
     }
     for (&slot, texture) in &textures {
-        renderer.register_texture_at(slot, &texture.view);
+        r2d.register_texture_at(backend, slot, texture.id);
     }
-    renderer
-        .renderer_mut()
-        .retain_texture_slots(|slot| textures.contains_key(&slot));
+    r2d.retain_texture_slots(backend, |slot| textures.contains_key(&slot));
     Ok(textures.into_values().collect())
 }
 
@@ -2738,8 +2736,8 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
             let info = renderer.adapter_info();
             json!({
                 "name": info.name,
-                "backend": format!("{:?}", info.backend),
-                "device_type": format!("{:?}", info.device_type),
+                "backend": info.backend,
+                "device_type": info.device_type,
                 "driver": info.driver,
                 "driver_info": info.driver_info,
                 "vendor": info.vendor,

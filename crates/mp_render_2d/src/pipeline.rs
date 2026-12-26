@@ -1,9 +1,12 @@
 //! Render pipeline, camera and viewport maths for the 2D quad renderer.
 //!
-//! The pipeline is format-keyed: surface formats can change when a window
-//! moves between monitors or a foldable changes orientation. The vertex layout
-//! is [`crate::QuadInstance::LAYOUT`], a 176-byte instanced vertex buffer. No
-//! storage buffers are used.
+//! All GPU objects are owned as backend-agnostic handles inside `GpuBackend`.
+
+use mp_render::{
+    AddressMode, AsyncGpuBackend, BindGroupEntryDesc, BindGroupId, BindGroupLayoutEntryDesc,
+    BindGroupLayoutId, BindingType, BufferId, ColorWriteMask, CullMode, FilterMode, GpuBackend,
+    PipelineDesc, PipelineId, SamplerDesc, SamplerId, ShaderStage, TextureFormat, TextureId,
+};
 
 use crate::blend::BlendMode2D;
 use crate::quad::QuadInstance;
@@ -43,201 +46,136 @@ impl ViewportUniform {
 /// A compiled quad pipeline set (`Alpha`, `Additive`, `Multiply`) with
 /// caller-owned dynamic offset viewport uniform slots.
 pub struct QuadPipeline {
-    pipelines: [wgpu::RenderPipeline; 3],
-    pub bind_group_layout: wgpu::BindGroupLayout,
-    pub sampler: wgpu::Sampler,
+    pipelines: [PipelineId; 3],
+    pub bind_group_layout: BindGroupLayoutId,
+    pub sampler: SamplerId,
 }
 
 impl QuadPipeline {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn new(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
+        backend: &mut impl AsyncGpuBackend,
+        format: TextureFormat,
         shader_source: &str,
     ) -> Result<Self, String> {
-        pollster::block_on(Self::new_async(device, format, shader_source))
+        pollster::block_on(Self::new_async(backend, format, shader_source))
+    }
+
+    /// Synchronous creation for object-safe `&mut dyn GpuBackend` callers on native hosts.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn new_sync(
+        backend: &mut dyn GpuBackend,
+        format: TextureFormat,
+        shader_source: &str,
+    ) -> Result<Self, String> {
+        let (bind_group_layout, sampler) = create_quad_layout_and_sampler(backend)?;
+        let layouts = [bind_group_layout];
+        let buffers = [QuadInstance::VERTEX_LAYOUT];
+        let mut created = [None; 3];
+        for (idx, blend) in BlendMode2D::ALL.into_iter().enumerate() {
+            let desc = quad_pipeline_desc(shader_source, &layouts, &buffers, format, blend);
+            match backend.create_pipeline(&desc) {
+                Ok(id) => created[idx] = Some(id),
+                Err(error) => {
+                    for pipe in created.into_iter().flatten() {
+                        backend.destroy_pipeline(pipe);
+                    }
+                    backend.destroy_sampler(sampler);
+                    backend.destroy_bind_group_layout(bind_group_layout);
+                    return Err(error.to_string());
+                }
+            }
+        }
+        Ok(Self {
+            pipelines: [
+                created[0].unwrap(),
+                created[1].unwrap(),
+                created[2].unwrap(),
+            ],
+            bind_group_layout,
+            sampler,
+        })
     }
 
     /// Compile the shader and validate the format-specific pipelines.
     pub async fn new_async(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
+        backend: &mut impl AsyncGpuBackend,
+        format: TextureFormat,
         shader_source: &str,
     ) -> Result<Self, String> {
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("mp-quad-shader"),
-            source: wgpu::ShaderSource::Wgsl(shader_source.into()),
-        });
-
-        let pending = scope.pop();
-        let compilation = module.get_compilation_info().await;
-        let errors: Vec<String> = compilation
-            .messages
-            .iter()
-            .filter(|message| message.message_type == wgpu::CompilationMessageType::Error)
-            .map(|message| message.message.clone())
-            .collect();
-        let shader_error = pending.await;
-        if !errors.is_empty() {
-            return Err(errors.join("\n"));
+        let (bind_group_layout, sampler) = create_quad_layout_and_sampler(backend)?;
+        let layouts = [bind_group_layout];
+        let buffers = [QuadInstance::VERTEX_LAYOUT];
+        let mut created = [None; 3];
+        for (idx, blend) in BlendMode2D::ALL.into_iter().enumerate() {
+            let desc = quad_pipeline_desc(shader_source, &layouts, &buffers, format, blend);
+            match backend.create_pipeline_checked_async(&desc).await {
+                Ok(id) => created[idx] = Some(id),
+                Err(error) => {
+                    for pipe in created.into_iter().flatten() {
+                        backend.destroy_pipeline(pipe);
+                    }
+                    backend.destroy_sampler(sampler);
+                    backend.destroy_bind_group_layout(bind_group_layout);
+                    return Err(error.to_string());
+                }
+            }
         }
-        if let Some(error) = shader_error {
-            return Err(format!("{error:?}"));
-        }
-
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let candidate = Self::create(device, format, &module);
-        let pending = scope.pop();
-        if let Some(error) = pending.await {
-            return Err(format!("{error:?}"));
-        }
-        Ok(candidate)
-    }
-
-    fn create(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        module: &wgpu::ShaderModule,
-    ) -> Self {
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("mp-quad-bind-group-layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: true,
-                        min_binding_size: wgpu::BufferSize::new(
-                            core::mem::size_of::<ViewportUniform>() as u64,
-                        ),
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
+        Ok(Self {
+            pipelines: [
+                created[0].unwrap(),
+                created[1].unwrap(),
+                created[2].unwrap(),
             ],
-        });
-
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("mp-quad-pipeline-layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
-            immediate_size: 0,
-        });
-
-        let buffers = [Some(QuadInstance::LAYOUT)];
-        let make_pipeline = |blend: BlendMode2D| {
-            let targets = [Some(wgpu::ColorTargetState {
-                format,
-                blend: Some(blend.wgpu_blend_state()),
-                write_mask: wgpu::ColorWrites::ALL,
-            })];
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("mp-quad-pipeline"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module,
-                    entry_point: Some("vs_main"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &buffers,
-                },
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    unclipped_depth: false,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    conservative: false,
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module,
-                    entry_point: Some("fs_main"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &targets,
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let pipelines = [
-            make_pipeline(BlendMode2D::Alpha),
-            make_pipeline(BlendMode2D::Additive),
-            make_pipeline(BlendMode2D::Multiply),
-        ];
-
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("mp-quad-sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
-            ..Default::default()
-        });
-
-        Self {
-            pipelines,
             bind_group_layout,
             sampler,
-        }
+        })
     }
 
     pub fn create_bind_group(
         &self,
-        device: &wgpu::Device,
-        viewport_buffer: &wgpu::Buffer,
-        view: &wgpu::TextureView,
-    ) -> wgpu::BindGroup {
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mp-quad-bind-group"),
-            layout: &self.bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+        backend: &mut dyn GpuBackend,
+        viewport_buffer: BufferId,
+        texture: TextureId,
+    ) -> Result<BindGroupId, String> {
+        backend
+            .create_bind_group(
+                "mp-quad-bind-group",
+                self.bind_group_layout,
+                &[
+                    BindGroupEntryDesc::Buffer {
+                        binding: 0,
                         buffer: viewport_buffer,
                         offset: 0,
-                        size: wgpu::BufferSize::new(core::mem::size_of::<ViewportUniform>() as u64),
-                    }),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        })
+                        size: core::mem::size_of::<ViewportUniform>() as u64,
+                    },
+                    BindGroupEntryDesc::Texture {
+                        binding: 1,
+                        texture,
+                    },
+                    BindGroupEntryDesc::Sampler {
+                        binding: 2,
+                        sampler: self.sampler,
+                    },
+                ],
+            )
+            .map_err(|e| e.to_string())
     }
 
-    pub fn pipeline(&self) -> &wgpu::RenderPipeline {
-        &self.pipelines[0]
+    pub fn destroy(self, backend: &mut dyn GpuBackend) {
+        for pipe in self.pipelines {
+            backend.destroy_pipeline(pipe);
+        }
+        backend.destroy_sampler(self.sampler);
+        backend.destroy_bind_group_layout(self.bind_group_layout);
     }
 
-    pub fn pipeline_for(&self, blend: BlendMode2D) -> &wgpu::RenderPipeline {
-        &self.pipelines[blend.index()]
+    pub fn pipeline(&self) -> PipelineId {
+        self.pipelines[0]
+    }
+
+    pub fn pipeline_for(&self, blend: BlendMode2D) -> PipelineId {
+        self.pipelines[blend.index()]
     }
 }
 
@@ -262,7 +200,6 @@ pub fn fit_viewport(width: u32, height: u32, content_aspect: f32) -> ViewportRec
     };
     let window_aspect = width / height;
     if window_aspect > aspect {
-        // Target is wider than the content: pillarbox.
         let content_width = height * aspect;
         ViewportRect {
             x: (width - content_width) * 0.5,
@@ -271,7 +208,6 @@ pub fn fit_viewport(width: u32, height: u32, content_aspect: f32) -> ViewportRec
             height,
         }
     } else {
-        // Target is taller than the content: letterbox.
         let content_height = width / aspect;
         ViewportRect {
             x: 0.0,
@@ -285,6 +221,70 @@ pub fn fit_viewport(width: u32, height: u32, content_aspect: f32) -> ViewportRec
 /// Scales a 9:20 content rectangle into `(width, height)` and centres it.
 pub fn phone_viewport(width: u32, height: u32) -> ViewportRect {
     fit_viewport(width, height, 9.0 / 20.0)
+}
+
+fn create_quad_layout_and_sampler(
+    backend: &mut dyn GpuBackend,
+) -> Result<(BindGroupLayoutId, SamplerId), String> {
+    let bgl_entries = [
+        BindGroupLayoutEntryDesc {
+            binding: 0,
+            visibility: ShaderStage::VERTEX_FRAGMENT,
+            ty: BindingType::UniformBuffer {
+                has_dynamic_offset: true,
+                min_binding_size: core::mem::size_of::<ViewportUniform>() as u64,
+            },
+        },
+        BindGroupLayoutEntryDesc {
+            binding: 1,
+            visibility: ShaderStage::FRAGMENT,
+            ty: BindingType::Texture2D { filterable: true },
+        },
+        BindGroupLayoutEntryDesc {
+            binding: 2,
+            visibility: ShaderStage::FRAGMENT,
+            ty: BindingType::SamplerFiltering,
+        },
+    ];
+    let bind_group_layout = backend
+        .create_bind_group_layout("mp-quad-bind-group-layout", &bgl_entries)
+        .map_err(|e| e.to_string())?;
+    let sampler = backend
+        .create_sampler(&SamplerDesc {
+            label: "mp-quad-sampler",
+            address_u: AddressMode::ClampToEdge,
+            address_v: AddressMode::ClampToEdge,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+        })
+        .map_err(|e| {
+            backend.destroy_bind_group_layout(bind_group_layout);
+            e.to_string()
+        })?;
+    Ok((bind_group_layout, sampler))
+}
+
+fn quad_pipeline_desc<'a>(
+    shader_source: &'a str,
+    layouts: &'a [BindGroupLayoutId],
+    buffers: &'a [mp_render::VertexBufferLayoutDesc<'a>],
+    format: TextureFormat,
+    blend: BlendMode2D,
+) -> PipelineDesc<'a> {
+    PipelineDesc {
+        label: "mp-quad-pipeline",
+        wgsl: shader_source,
+        vertex_entry: "vs_main",
+        fragment_entry: "fs_main",
+        bind_group_layouts: layouts,
+        vertex_buffers: buffers,
+        color_format: format,
+        blend: Some(blend.to_blend_desc()),
+        color_write_mask: ColorWriteMask::ALL,
+        cull_mode: CullMode::None,
+        depth_stencil: None,
+        sample_count: 1,
+    }
 }
 
 #[cfg(test)]

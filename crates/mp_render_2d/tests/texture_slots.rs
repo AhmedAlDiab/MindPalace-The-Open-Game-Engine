@@ -4,17 +4,8 @@
 use mp_core::Color;
 use mp_render_2d::{CameraView, HeadlessRenderer, QuadInstance, Texture2D};
 
-fn solid_texture(headless: &HeadlessRenderer, rgba: [u8; 4]) -> Texture2D {
-    Texture2D::from_rgba8(
-        &headless.gpu().device,
-        &headless.gpu().queue,
-        1,
-        1,
-        &rgba,
-        true,
-        "slot-test",
-    )
-    .unwrap()
+fn solid_texture(headless: &mut HeadlessRenderer, rgba: [u8; 4]) -> Texture2D {
+    Texture2D::from_rgba8(headless.backend_mut(), 1, 1, &rgba, true, "slot-test").unwrap()
 }
 
 fn pixel(buf: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
@@ -25,18 +16,17 @@ fn pixel(buf: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
 #[test]
 fn sparse_register_and_retain_keeps_high_slots_and_skips_gaps() {
     let mut headless = HeadlessRenderer::new(12, 4).unwrap();
-    let red = solid_texture(&headless, [255, 0, 0, 255]);
-    let green = solid_texture(&headless, [0, 255, 0, 255]);
-    let blue = solid_texture(&headless, [0, 0, 255, 255]);
+    let red = solid_texture(&mut headless, [255, 0, 0, 255]);
+    let green = solid_texture(&mut headless, [0, 255, 0, 255]);
+    let blue = solid_texture(&mut headless, [0, 0, 255, 255]);
 
-    headless.register_texture_at(1, &red.view);
-    headless.register_texture_at(2, &green.view);
-    headless.register_texture_at(3, &blue.view);
+    headless.register_texture_at(1, red.id);
+    headless.register_texture_at(2, green.id);
+    headless.register_texture_at(3, blue.id);
 
     // Drop middle slot 2 while retaining slots 1 and 3.
-    headless
-        .renderer_mut()
-        .retain_texture_slots(|slot| slot == 1 || slot == 3);
+    let (backend, r2d) = headless.split_backend_and_renderer();
+    r2d.retain_texture_slots(backend, |slot| slot == 1 || slot == 3);
     assert!(headless.renderer().has_texture(0));
     assert!(headless.renderer().has_texture(1));
     assert!(!headless.renderer().has_texture(2));
@@ -93,8 +83,8 @@ fn sparse_register_and_retain_keeps_high_slots_and_skips_gaps() {
 #[test]
 fn reused_slot_rebinds_pixels_and_empty_retention_keeps_only_white() {
     let mut headless = HeadlessRenderer::new(4, 4).unwrap();
-    let red = solid_texture(&headless, [255, 0, 0, 255]);
-    let blue = solid_texture(&headless, [0, 0, 255, 255]);
+    let red = solid_texture(&mut headless, [255, 0, 0, 255]);
+    let blue = solid_texture(&mut headless, [0, 0, 255, 255]);
     let quad = QuadInstance::sprite(
         [2.0, 2.0],
         [4.0, 4.0],
@@ -104,10 +94,11 @@ fn reused_slot_rebinds_pixels_and_empty_retention_keeps_only_white() {
         2,
         0.0,
     );
-    headless.register_texture_at(7, &red.view);
+    headless.register_texture_at(7, red.id);
     for (texture, expected) in [(&red, [255, 0, 0, 255]), (&blue, [0, 0, 255, 255])] {
-        headless.register_texture_at(2, &texture.view);
-        headless.renderer_mut().retain_texture_slots(|id| id == 2);
+        headless.register_texture_at(2, texture.id);
+        let (backend, r2d) = headless.split_backend_and_renderer();
+        r2d.retain_texture_slots(backend, |id| id == 2);
         assert!(!headless.renderer().has_texture(7));
         headless.render(
             Color::BLACK,
@@ -118,7 +109,8 @@ fn reused_slot_rebinds_pixels_and_empty_retention_keeps_only_white() {
         );
         assert_eq!(pixel(&headless.read_rgba().unwrap(), 4, 2, 2), expected);
     }
-    headless.renderer_mut().retain_texture_slots(|_| false);
+    let (backend, r2d) = headless.split_backend_and_renderer();
+    r2d.retain_texture_slots(backend, |_| false);
     assert!(headless.renderer().has_texture(0));
     assert!(!headless.renderer().has_texture(2));
 }
@@ -126,14 +118,14 @@ fn reused_slot_rebinds_pixels_and_empty_retention_keeps_only_white() {
 #[test]
 fn register_texture_at_leaves_gaps_empty_and_protects_slot_zero() {
     let mut headless = HeadlessRenderer::new(8, 8).unwrap();
-    let red = solid_texture(&headless, [255, 0, 0, 255]);
+    let red = solid_texture(&mut headless, [255, 0, 0, 255]);
 
     // Slot 0 white texture cannot be overwritten.
-    headless.register_texture_at(0, &red.view);
+    headless.register_texture_at(0, red.id);
     assert!(headless.renderer().has_texture(0));
 
     // Registering at sparse slot 5 must leave slots 1..=4 unregistered.
-    headless.register_texture_at(5, &red.view);
+    headless.register_texture_at(5, red.id);
     for gap in 1..=4 {
         assert!(
             !headless.renderer().has_texture(gap),
@@ -142,7 +134,7 @@ fn register_texture_at_leaves_gaps_empty_and_protects_slot_zero() {
     }
     assert!(headless.renderer().has_texture(5));
 
-    let next = headless.register_texture(&red.view);
+    let next = headless.register_texture(red.id);
     assert_eq!(
         next, 6,
         "monotonic register_texture must advance past sparse slot 5"

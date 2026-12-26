@@ -1,5 +1,7 @@
 //! Per-batch GLES3-safe 2D blend modes (`Alpha`, `Additive`, `Multiply`).
 
+use mp_render::BlendModeDesc;
+
 /// Blend mode encoded in `QuadInstance::flags[3]` bits `2..4` or passed to
 /// [`crate::PolygonPipeline`].
 #[repr(u32)]
@@ -26,33 +28,11 @@ impl BlendMode2D {
         self as usize
     }
 
-    pub const fn wgpu_blend_state(self) -> wgpu::BlendState {
+    pub const fn to_blend_desc(self) -> BlendModeDesc {
         match self {
-            Self::Alpha => wgpu::BlendState::ALPHA_BLENDING,
-            Self::Additive => wgpu::BlendState {
-                color: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::SrcAlpha,
-                    dst_factor: wgpu::BlendFactor::One,
-                    operation: wgpu::BlendOperation::Add,
-                },
-                alpha: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::One,
-                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                    operation: wgpu::BlendOperation::Add,
-                },
-            },
-            Self::Multiply => wgpu::BlendState {
-                color: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::Dst,
-                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                    operation: wgpu::BlendOperation::Add,
-                },
-                alpha: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::One,
-                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                    operation: wgpu::BlendOperation::Add,
-                },
-            },
+            Self::Alpha => BlendModeDesc::Alpha,
+            Self::Additive => BlendModeDesc::Additive,
+            Self::Multiply => BlendModeDesc::Multiply,
         }
     }
 }

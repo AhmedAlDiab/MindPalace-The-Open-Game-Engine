@@ -12,13 +12,17 @@ use std::path::Path;
 use mp_platform::{AssetSource, normalize_asset_path};
 use mp_schema::assets::{AtlasFrame, AtlasMeta};
 
+use mp_render::{
+    AddressMode, AsyncGpuBackend, FilterMode, GpuBackend, SamplerDesc, SamplerId, TextureDesc,
+    TextureFormat, TextureId, TextureUsage,
+};
+
 use crate::error::AssetError;
 
-/// A GPU texture plus its sampler.
+/// A GPU texture handle plus its sampler handle.
 pub struct Texture2D {
-    pub texture: wgpu::Texture,
-    pub view: wgpu::TextureView,
-    pub sampler: wgpu::Sampler,
+    pub id: TextureId,
+    pub sampler: SamplerId,
     pub width: u32,
     pub height: u32,
 }
@@ -30,8 +34,7 @@ impl Texture2D {
     /// distance fields, where the stored bytes are not colours.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn from_rgba8(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        backend: &mut impl AsyncGpuBackend,
         width: u32,
         height: u32,
         rgba: &[u8],
@@ -39,14 +42,13 @@ impl Texture2D {
         label: &str,
     ) -> Result<Self, AssetError> {
         pollster::block_on(Self::from_rgba8_async(
-            device, queue, width, height, rgba, srgb, label,
+            backend, width, height, rgba, srgb, label,
         ))
     }
 
     /// Upload tightly packed RGBA8 and await validation of the full upload.
     pub async fn from_rgba8_async(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        backend: &mut impl AsyncGpuBackend,
         width: u32,
         height: u32,
         rgba: &[u8],
@@ -70,98 +72,59 @@ impl Texture2D {
         }
 
         let format = if srgb {
-            wgpu::TextureFormat::Rgba8UnormSrgb
+            TextureFormat::Rgba8UnormSrgb
         } else {
-            wgpu::TextureFormat::Rgba8Unorm
+            TextureFormat::Rgba8Unorm
         };
-
-        let texture = mp_render::create_texture_checked_async(
-            device,
-            &wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
+        let id = backend
+            .create_texture_checked_async(
+                &TextureDesc {
+                    label,
                     width,
                     height,
-                    depth_or_array_layers: 1,
+                    format,
+                    usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+                    sample_count: 1,
                 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            },
-        )
-        .await
-        .map_err(AssetError::Texture)?;
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            rgba,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("mp-texture-sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
-            ..Default::default()
-        });
-
-        let pending = scope.pop();
-        if let Some(error) = pending.await {
-            return Err(AssetError::Texture(error.to_string()));
-        }
+                Some(rgba),
+            )
+            .await
+            .map_err(|e| AssetError::Texture(e.to_string()))?;
+        let sampler = backend
+            .create_sampler(&SamplerDesc {
+                label: "mp-texture-sampler",
+                address_u: AddressMode::ClampToEdge,
+                address_v: AddressMode::ClampToEdge,
+                mag_filter: FilterMode::Linear,
+                min_filter: FilterMode::Linear,
+            })
+            .map_err(|e| {
+                backend.destroy_texture(id);
+                AssetError::Texture(e.to_string())
+            })?;
         Ok(Self {
-            texture,
-            view,
+            id,
             sampler,
             width,
             height,
         })
     }
 
+    /// Release GPU resources associated with this texture.
+    pub fn destroy(self, backend: &mut dyn GpuBackend) {
+        backend.destroy_texture(self.id);
+        backend.destroy_sampler(self.sampler);
+    }
+
     /// A 1x1 white texture, used by the SDF mode which samples no atlas.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub fn white(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, AssetError> {
-        pollster::block_on(Self::white_async(device, queue))
+    pub fn white(backend: &mut impl AsyncGpuBackend) -> Result<Self, AssetError> {
+        pollster::block_on(Self::white_async(backend))
     }
 
     /// Upload the white texture reserved for untextured quads.
-    pub async fn white_async(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-    ) -> Result<Self, AssetError> {
-        Self::from_rgba8_async(
-            device,
-            queue,
-            1,
-            1,
-            &[255, 255, 255, 255],
-            false,
-            "mp-white",
-        )
-        .await
+    pub async fn white_async(backend: &mut impl AsyncGpuBackend) -> Result<Self, AssetError> {
+        Self::from_rgba8_async(backend, 1, 1, &[255, 255, 255, 255], false, "mp-white").await
     }
 }
 
@@ -175,8 +138,7 @@ impl Atlas {
     /// Load `<path>.atlas.json` and the raw image it names.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn load(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        backend: &mut impl AsyncGpuBackend,
         path: impl AsRef<Path>,
     ) -> Result<Self, AssetError> {
         let path = path.as_ref();
@@ -186,17 +148,13 @@ impl Atlas {
         let meta: AtlasMeta = serde_json::from_str(&text)
             .map_err(|error| AssetError::Json(format!("{}: {error}", path.display())))?;
         let base = path.parent().unwrap_or_else(|| Path::new("."));
-        Self::from_meta(device, queue, meta, base)
+        Self::from_meta(backend, meta, base)
     }
 
     /// Load an atlas and its raw texture through an [`AssetSource`].
-    ///
-    /// This is the Android-compatible path: no filesystem API is required and
-    /// no PNG decoder is involved. The metadata path may be scene-relative.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn load_from_source(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        backend: &mut impl AsyncGpuBackend,
         source: &dyn AssetSource,
         path: impl AsRef<Path>,
     ) -> Result<Self, AssetError> {
@@ -211,15 +169,13 @@ impl Atlas {
         let bytes = source.read_bytes(&image_path).map_err(|error| {
             AssetError::Io(format!("could not read {}: {error}", image_path.display()))
         })?;
-        Self::from_raw(device, queue, meta, &bytes)
+        Self::from_raw(backend, meta, &bytes)
     }
 
-    /// Build an atlas from already-parsed metadata and a directory that
-    /// contains the raw image.
+    /// Build an atlas from already-parsed metadata and a directory containing the raw image.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn from_meta(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        backend: &mut impl AsyncGpuBackend,
         meta: AtlasMeta,
         base: &Path,
     ) -> Result<Self, AssetError> {
@@ -227,37 +183,28 @@ impl Atlas {
         let bytes = std::fs::read(&image_path).map_err(|error| {
             AssetError::Io(format!("could not read {}: {error}", image_path.display()))
         })?;
-        Self::from_raw(device, queue, meta, &bytes)
+        Self::from_raw(backend, meta, &bytes)
     }
 
     /// Build an atlas from metadata plus in-memory raw RGBA8 bytes.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn from_raw(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        backend: &mut impl AsyncGpuBackend,
         meta: AtlasMeta,
         bytes: &[u8],
     ) -> Result<Self, AssetError> {
-        pollster::block_on(Self::from_raw_async(device, queue, meta, bytes))
+        pollster::block_on(Self::from_raw_async(backend, meta, bytes))
     }
 
     /// Build an atlas from decoded metadata and in-memory RGBA8 pixels.
     pub async fn from_raw_async(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        backend: &mut impl AsyncGpuBackend,
         meta: AtlasMeta,
         bytes: &[u8],
     ) -> Result<Self, AssetError> {
-        let texture = Texture2D::from_rgba8_async(
-            device,
-            queue,
-            meta.width,
-            meta.height,
-            bytes,
-            true,
-            "mp-atlas",
-        )
-        .await?;
+        let texture =
+            Texture2D::from_rgba8_async(backend, meta.width, meta.height, bytes, true, "mp-atlas")
+                .await?;
         Ok(Self { meta, texture })
     }
 

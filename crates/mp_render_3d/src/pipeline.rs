@@ -1,71 +1,91 @@
+use mp_render::{
+    AsyncGpuBackend, BindGroupLayoutEntryDesc, BindGroupLayoutId, BindingType, BlendModeDesc,
+    ColorWriteMask, CompareFunc, CullMode, DepthStencilDesc, GpuBackend, PipelineDesc, PipelineId,
+    ShaderStage, TextureFormat,
+};
+
 use crate::mesh::Vertex3D;
 use crate::textured::Pipeline3DConfig;
 use crate::uniforms::{ObjectUniform, SceneUniform};
 
 /// Depth format used by every 3D pass.
-pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
+pub const DEPTH_FORMAT: TextureFormat = TextureFormat::Depth24Plus;
 
 /// Compiled depth-tested, back-face-culled lit mesh pipeline.
 pub struct Pipeline3D {
-    pipeline: wgpu::RenderPipeline,
-    pub scene_layout: wgpu::BindGroupLayout,
-    pub object_layout: wgpu::BindGroupLayout,
-    pub texture_layout: Option<wgpu::BindGroupLayout>,
+    pipeline: PipelineId,
+    pub scene_layout: BindGroupLayoutId,
+    pub object_layout: BindGroupLayoutId,
+    pub texture_layout: Option<BindGroupLayoutId>,
 }
 
-fn uniform_layout(device: &wgpu::Device, label: &str, size: u64) -> wgpu::BindGroupLayout {
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some(label),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: wgpu::BufferSize::new(size),
-            },
-            count: None,
-        }],
-    })
+fn uniform_layout(
+    backend: &mut dyn GpuBackend,
+    label: &str,
+    size: u64,
+) -> Result<BindGroupLayoutId, String> {
+    backend
+        .create_bind_group_layout(
+            label,
+            &[BindGroupLayoutEntryDesc {
+                binding: 0,
+                visibility: ShaderStage::VERTEX_FRAGMENT,
+                ty: BindingType::UniformBuffer {
+                    has_dynamic_offset: true,
+                    min_binding_size: size,
+                },
+            }],
+        )
+        .map_err(|e| e.to_string())
 }
 
 impl Pipeline3D {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn new(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
+        backend: &mut dyn GpuBackend,
+        format: TextureFormat,
         shader_source: &str,
     ) -> Result<Self, String> {
-        pollster::block_on(Self::new_async(device, format, shader_source))
+        Self::new_with_config(backend, format, shader_source, Pipeline3DConfig::default())
     }
 
-    pub async fn new_async(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
+    pub async fn new_async<B: AsyncGpuBackend>(
+        backend: &mut B,
+        format: TextureFormat,
         shader_source: &str,
     ) -> Result<Self, String> {
-        Self::new_with_config_async(device, format, shader_source, Pipeline3DConfig::default())
+        Self::new_with_config_async(backend, format, shader_source, Pipeline3DConfig::default())
             .await
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn new_with_config(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
+        backend: &mut dyn GpuBackend,
+        format: TextureFormat,
         shader_source: &str,
         config: Pipeline3DConfig,
     ) -> Result<Self, String> {
-        pollster::block_on(Self::new_with_config_async(
-            device,
-            format,
-            shader_source,
-            config,
-        ))
+        let (scene_layout, object_layout, texture_layout, layouts) =
+            create_layouts(backend, config)?;
+        let desc = pipeline_desc(shader_source, &layouts, format, config);
+        let pipeline = match backend.create_pipeline(&desc) {
+            Ok(p) => p,
+            Err(error) => {
+                destroy_layouts(backend, scene_layout, object_layout, texture_layout);
+                return Err(error.to_string());
+            }
+        };
+        Ok(Self {
+            pipeline,
+            scene_layout,
+            object_layout,
+            texture_layout,
+        })
     }
 
-    pub async fn new_with_config_async(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
+    pub async fn new_with_config_async<B: AsyncGpuBackend>(
+        backend: &mut B,
+        format: TextureFormat,
         shader_source: &str,
         config: Pipeline3DConfig,
     ) -> Result<Self, String> {
@@ -75,124 +95,22 @@ impl Pipeline3D {
                 config.sample_count
             ));
         }
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("mp-3d-shader"),
-            source: wgpu::ShaderSource::Wgsl(shader_source.into()),
-        });
-        let compilation = module.get_compilation_info().await;
-        let errors: Vec<String> = compilation
-            .messages
-            .iter()
-            .filter(|message| message.message_type == wgpu::CompilationMessageType::Error)
-            .map(|message| message.message.clone())
-            .collect();
-        if !errors.is_empty() {
-            let _ = scope.pop().await;
-            return Err(errors.join("\n"));
+        if let Err(error) = backend
+            .validate_wgsl_async("mp-3d-shader", shader_source)
+            .await
+        {
+            return Err(error.to_string());
         }
-
-        let scene_layout = uniform_layout(
-            device,
-            "mp-3d-scene-layout",
-            core::mem::size_of::<SceneUniform>() as u64,
-        );
-        let object_layout = uniform_layout(
-            device,
-            "mp-3d-object-layout",
-            core::mem::size_of::<ObjectUniform>() as u64,
-        );
-        let texture_layout = if config.textured {
-            Some(
-                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: Some("mp-3d-texture-layout"),
-                    entries: &[
-                        wgpu::BindGroupLayoutEntry {
-                            binding: 0,
-                            visibility: wgpu::ShaderStages::FRAGMENT,
-                            ty: wgpu::BindingType::Texture {
-                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                                view_dimension: wgpu::TextureViewDimension::D2,
-                                multisampled: false,
-                            },
-                            count: None,
-                        },
-                        wgpu::BindGroupLayoutEntry {
-                            binding: 1,
-                            visibility: wgpu::ShaderStages::FRAGMENT,
-                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                            count: None,
-                        },
-                    ],
-                }),
-            )
-        } else {
-            None
+        let (scene_layout, object_layout, texture_layout, layouts) =
+            create_layouts(backend, config)?;
+        let desc = pipeline_desc(shader_source, &layouts, format, config);
+        let pipeline = match backend.create_pipeline_checked_async(&desc).await {
+            Ok(p) => p,
+            Err(error) => {
+                destroy_layouts(backend, scene_layout, object_layout, texture_layout);
+                return Err(error.to_string());
+            }
         };
-        let mut layouts: Vec<Option<&wgpu::BindGroupLayout>> =
-            vec![Some(&scene_layout), Some(&object_layout)];
-        if let Some(ref tex) = texture_layout {
-            layouts.push(Some(tex));
-        }
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("mp-3d-pipeline-layout"),
-            bind_group_layouts: &layouts,
-            immediate_size: 0,
-        });
-
-        let buffers = [Some(Vertex3D::LAYOUT)];
-        let targets = [Some(wgpu::ColorTargetState {
-            format,
-            blend: config
-                .alpha_blend
-                .then_some(wgpu::BlendState::ALPHA_BLENDING),
-            write_mask: wgpu::ColorWrites::ALL,
-        })];
-
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("mp-3d-pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &buffers,
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: Some(wgpu::Face::Back),
-                unclipped_depth: false,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                conservative: false,
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: config.sample_count,
-                ..Default::default()
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-
-        if let Some(error) = scope.pop().await {
-            return Err(format!("{error:?}"));
-        }
-
         Ok(Self {
             pipeline,
             scene_layout,
@@ -201,7 +119,124 @@ impl Pipeline3D {
         })
     }
 
-    pub fn pipeline(&self) -> &wgpu::RenderPipeline {
-        &self.pipeline
+    pub fn pipeline_id(&self) -> PipelineId {
+        self.pipeline
+    }
+
+    pub fn destroy(self, backend: &mut dyn GpuBackend) {
+        backend.destroy_pipeline(self.pipeline);
+        destroy_layouts(
+            backend,
+            self.scene_layout,
+            self.object_layout,
+            self.texture_layout,
+        );
+    }
+}
+
+fn create_layouts(
+    backend: &mut dyn GpuBackend,
+    config: Pipeline3DConfig,
+) -> Result<
+    (
+        BindGroupLayoutId,
+        BindGroupLayoutId,
+        Option<BindGroupLayoutId>,
+        Vec<BindGroupLayoutId>,
+    ),
+    String,
+> {
+    if config.sample_count != 1 {
+        return Err(format!(
+            "unsupported 3D sample_count {} (MSAA rendering is not implemented; only 1 is supported)",
+            config.sample_count
+        ));
+    }
+    let scene_layout = uniform_layout(
+        backend,
+        "mp-3d-scene-layout",
+        core::mem::size_of::<SceneUniform>() as u64,
+    )?;
+    let object_layout = match uniform_layout(
+        backend,
+        "mp-3d-object-layout",
+        core::mem::size_of::<ObjectUniform>() as u64,
+    ) {
+        Ok(l) => l,
+        Err(error) => {
+            backend.destroy_bind_group_layout(scene_layout);
+            return Err(error);
+        }
+    };
+    let texture_layout = if config.textured {
+        match backend.create_bind_group_layout(
+            "mp-3d-texture-layout",
+            &[
+                BindGroupLayoutEntryDesc {
+                    binding: 0,
+                    visibility: ShaderStage::FRAGMENT,
+                    ty: BindingType::Texture2D { filterable: true },
+                },
+                BindGroupLayoutEntryDesc {
+                    binding: 1,
+                    visibility: ShaderStage::FRAGMENT,
+                    ty: BindingType::SamplerFiltering,
+                },
+            ],
+        ) {
+            Ok(l) => Some(l),
+            Err(error) => {
+                backend.destroy_bind_group_layout(object_layout);
+                backend.destroy_bind_group_layout(scene_layout);
+                return Err(error.to_string());
+            }
+        }
+    } else {
+        None
+    };
+    let mut layouts = vec![scene_layout, object_layout];
+    if let Some(tex) = texture_layout {
+        layouts.push(tex);
+    }
+    Ok((scene_layout, object_layout, texture_layout, layouts))
+}
+
+fn destroy_layouts(
+    backend: &mut dyn GpuBackend,
+    scene: BindGroupLayoutId,
+    object: BindGroupLayoutId,
+    texture: Option<BindGroupLayoutId>,
+) {
+    if let Some(tex) = texture {
+        backend.destroy_bind_group_layout(tex);
+    }
+    backend.destroy_bind_group_layout(object);
+    backend.destroy_bind_group_layout(scene);
+}
+
+fn pipeline_desc<'a>(
+    shader_source: &'a str,
+    layouts: &'a [BindGroupLayoutId],
+    format: TextureFormat,
+    config: Pipeline3DConfig,
+) -> PipelineDesc<'a> {
+    PipelineDesc {
+        label: "mp-3d-pipeline",
+        wgsl: shader_source,
+        vertex_entry: "vs_main",
+        fragment_entry: "fs_main",
+        bind_group_layouts: layouts,
+        vertex_buffers: &[Vertex3D::VERTEX_LAYOUT],
+        color_format: format,
+        blend: config.alpha_blend.then_some(BlendModeDesc::Alpha),
+        color_write_mask: ColorWriteMask::ALL,
+        cull_mode: CullMode::Back,
+        depth_stencil: Some(DepthStencilDesc {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: true,
+            depth_compare: CompareFunc::Less,
+            stencil: mp_render::StencilStateDesc::default(),
+        }),
+        sample_count: config.sample_count,
     }
 }

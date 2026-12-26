@@ -72,12 +72,12 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
     let Some(req) = host.app.take_screenshot_request() else {
         return;
     };
-    let Some(gpu) = renderer.gpu() else {
+    let Some(mut backend) = renderer.backend() else {
         host.app.apply_screenshot_reply(ScreenshotReply {
             ok: false,
             label: req.label,
             path: None,
-            error: Some("no GPU device".to_owned()),
+            error: Some("no GPU backend".to_owned()),
         });
         return;
     };
@@ -125,62 +125,55 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
             ..
         } = host;
         let renderer2d = renderer2d.as_mut().expect("renderer checked");
-        mp_render::capture_offscreen_rgba(gpu, width, height, |ctx, enc, view, fmt| {
-            renderer2d.begin_frame();
-            if !stage_clears {
-                mp_render::clear_color_pass(enc, view, clear);
-            }
-            if let Some(stage) = render_stage.as_mut() {
-                let mut frame = mp_render::FrameContext {
-                    gpu: ctx,
-                    clear_this_pass: stage_clears,
-                    clear_color: clear,
-                    device: &ctx.device,
-                    queue: &ctx.queue,
-                    encoder: enc,
-                    view,
-                    format: fmt,
-                    width,
-                    height,
-                };
-                stage.draw(&mut frame);
-            }
-            renderer2d.render(
-                &ctx.device,
-                &ctx.queue,
-                enc,
-                view,
-                canvas,
-                camera,
-                viewport,
-                batch,
-            );
-            if hide_ui {
-                ui_base.clear();
-                ui_scroll.clear();
-                ui_overlay.clear();
-            } else {
-                let first_instance = batch.len() as u32;
-                draw_ui_passes(
-                    app,
-                    ui.as_ref(),
-                    canvas,
-                    (width, height),
-                    camera,
-                    viewport,
-                    insets,
-                    &ctx.device,
-                    &ctx.queue,
-                    enc,
-                    view,
-                    renderer2d,
-                    first_instance,
-                    ui_base,
-                    ui_scroll,
-                    ui_overlay,
-                );
-            }
-        })
+        mp_render::WgpuBackend::capture_offscreen_rgba(
+            &mut backend,
+            width,
+            height,
+            |backend, cmd, target, fmt| {
+                renderer2d.begin_frame();
+                if !stage_clears {
+                    cmd.clear_color(target, clear);
+                }
+                if let Some(stage) = render_stage.as_mut() {
+                    let mut frame = mp_render::FrameContext {
+                        backend,
+                        cmd,
+                        target,
+                        format: fmt,
+                        width,
+                        height,
+                        clear_this_pass: stage_clears,
+                        clear_color: clear,
+                    };
+                    stage.draw(&mut frame);
+                }
+                renderer2d.record(backend, cmd, target, canvas, camera, viewport, batch);
+                if hide_ui {
+                    ui_base.clear();
+                    ui_scroll.clear();
+                    ui_overlay.clear();
+                } else {
+                    let first_instance = batch.len() as u32;
+                    draw_ui_passes(
+                        app,
+                        ui.as_ref(),
+                        canvas,
+                        (width, height),
+                        camera,
+                        viewport,
+                        insets,
+                        backend,
+                        cmd,
+                        target,
+                        renderer2d,
+                        first_instance,
+                        ui_base,
+                        ui_scroll,
+                        ui_overlay,
+                    );
+                }
+            },
+        )
     };
     match result {
         Ok(rgba) => {

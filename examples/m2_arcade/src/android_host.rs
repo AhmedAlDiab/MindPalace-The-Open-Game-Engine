@@ -86,19 +86,19 @@ impl AndroidStarSweeper {
     }
 
     fn ensure_renderer(&mut self, renderer: &mut RenderManager) -> bool {
-        let Some(format) = renderer.surface_format() else {
+        let Some(format) = renderer.surface_texture_format() else {
             return false;
         };
-        let Some(gpu) = renderer.gpu() else {
+        let Some(mut backend) = renderer.backend() else {
             return false;
         };
         if let Some(current) = self.renderer.as_mut() {
             return current
-                .rebuild_for_format(&gpu.device, format)
+                .rebuild_for_format(&mut backend, format)
                 .inspect_err(|e| log::error!("format rebuild failed: {e}"))
                 .is_ok();
         }
-        let mut next = match Renderer2D::new(&gpu.device, &gpu.queue, format) {
+        let mut next = match Renderer2D::new(&mut backend, format) {
             Ok(renderer) => renderer,
             Err(error) => {
                 log::error!("2D pipeline creation failed: {error}");
@@ -110,29 +110,21 @@ impl AndroidStarSweeper {
         };
         let mut textures = BTreeMap::new();
         for asset in self.app.atlas_assets() {
-            let atlas = match Atlas::load_from_source(
-                &gpu.device,
-                &gpu.queue,
-                source.as_ref(),
-                &asset.meta_path,
-            ) {
-                Ok(atlas) => atlas,
-                Err(error) => {
-                    log::error!("atlas upload failed: {error}");
-                    return false;
-                }
-            };
+            let atlas =
+                match Atlas::load_from_source(&mut backend, source.as_ref(), &asset.meta_path) {
+                    Ok(atlas) => atlas,
+                    Err(error) => {
+                        log::error!("atlas upload failed: {error}");
+                        return false;
+                    }
+                };
             let slot = asset.texture_slot_id;
-            next.register_texture_at(&gpu.device, slot, &atlas.texture.view);
+            next.register_texture_at(&mut backend, slot, atlas.texture.id);
             textures.insert(slot, atlas.texture);
         }
         for asset in self.app.font_assets() {
-            let font = match Font::load_from_source(
-                &gpu.device,
-                &gpu.queue,
-                source.as_ref(),
-                &asset.meta_path,
-            ) {
+            let font = match Font::load_from_source(&mut backend, source.as_ref(), &asset.meta_path)
+            {
                 Ok(font) => font,
                 Err(error) => {
                     log::error!("font upload failed: {error}");
@@ -140,7 +132,7 @@ impl AndroidStarSweeper {
                 }
             };
             let slot = asset.texture_slot_id;
-            next.register_texture_at(&gpu.device, slot, &font.texture.view);
+            next.register_texture_at(&mut backend, slot, font.texture.id);
             textures.insert(slot, font.texture);
         }
         self.renderer = Some(next);
@@ -311,20 +303,26 @@ impl Game for AndroidStarSweeper {
         self.app.quads_into(&mut self.quads);
         self.batch.clear();
         self.batch.extend(self.quads.iter().copied());
+        let mut backend = renderer.backend()?;
         let renderer2d = self.renderer.as_mut().expect("renderer initialized");
         let batch = &mut self.batch;
-        Some(renderer.render_frame_with(|ctx| {
-            renderer2d.render(
-                ctx.device,
-                ctx.queue,
-                ctx.encoder,
-                ctx.view,
-                canvas,
-                camera,
-                viewport,
-                batch,
-            );
-        }))
+        let mut cmd = mp_render::CommandList::new();
+        renderer2d.begin_frame();
+        cmd.clear_target(
+            "m2-clear",
+            mp_render::RenderTargetRef::Surface,
+            self.app.clear_color(),
+        );
+        renderer2d.record(
+            &mut backend,
+            &mut cmd,
+            mp_render::RenderTargetRef::Surface,
+            canvas,
+            camera,
+            viewport,
+            batch,
+        );
+        Some(renderer.render_command_list(&cmd))
     }
 
     fn on_device_lost(&mut self) {
