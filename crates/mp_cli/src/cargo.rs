@@ -51,6 +51,10 @@ pub fn run(
         .arg(command)
         .args(args);
     crate::toolchain_preflight::apply_cargo_cache_env(&mut cargo, root);
+    let _run_dir = crate::headless_env::HeadlessRunDir::create().ok();
+    if let Some(dir) = _run_dir.as_ref() {
+        dir.apply_env(&mut cargo);
+    }
     let launch =
         |error: std::io::Error| CliError::toolchain(format!("could not launch {program}: {error}"));
 

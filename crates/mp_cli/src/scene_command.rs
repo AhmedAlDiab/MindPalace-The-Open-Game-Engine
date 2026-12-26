@@ -77,7 +77,15 @@ pub(crate) fn run_patch(
         .map(Vec::len)
         .ok_or_else(|| CliError::validation("patch must be a JSON array of operations"))?;
     let mut candidate = loaded.document.clone();
-    mp_tools::scene_patch::apply_patch(&mut candidate, &patch).map_err(CliError::validation)?;
+    if let Err(err) = mp_tools::scene_patch::apply_patch(&mut candidate, &patch) {
+        return Err(emit_patch_failure(
+            &loaded.document,
+            &patch,
+            &err,
+            json_output,
+            verbose,
+        ));
+    }
     finish(
         path,
         &loaded,
@@ -89,6 +97,65 @@ pub(crate) fn run_patch(
         json_output,
         verbose,
     )
+}
+
+fn emit_patch_failure(
+    document: &Value,
+    patch: &Value,
+    error: &str,
+    json_output: bool,
+    verbose: bool,
+) -> CliError {
+    let op_index = error
+        .strip_prefix("patch operation ")
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|num| num.parse::<usize>().ok());
+    let path = op_index
+        .and_then(|i| patch.as_array()?.get(i)?.get("path")?.as_str())
+        .unwrap_or("");
+    let is_path_error = error.contains("path does not exist")
+        || error.contains("out of bounds")
+        || error.contains("cannot descend")
+        || error.contains("invalid JSON pointer")
+        || error.contains("invalid array index");
+    if !is_path_error || path.is_empty() {
+        return CliError::validation(error.to_owned());
+    }
+    let diag = mp_tools::scene_patch::diagnose_pointer(document, path);
+    let key_refs: Vec<&str> = diag.available_keys.iter().map(String::as_str).collect();
+    let did_you_mean = crate::suggest::nearest_matches(&diag.failed_token, &key_refs, 3);
+    let nearest = if diag.nearest_valid_pointer.is_empty() {
+        "<root>"
+    } else {
+        &diag.nearest_valid_pointer
+    };
+    let available_hint = if let Some(len) = diag.array_len {
+        format!("valid indices: 0..{len}")
+    } else if !diag.available_keys.is_empty() {
+        format!("available keys: {}", diag.available_keys.join(", "))
+    } else {
+        "nearest valid node is a scalar".to_owned()
+    };
+    let msg = format!("{error} (nearest valid pointer: `{nearest}`; {available_hint})");
+    if json_output {
+        crate::print_json_with(
+            &json!({
+                "ok": false,
+                "exit_code": crate::EXIT_VALIDATION,
+                "error_code": "INVALID_PATCH_POINTER",
+                "error": msg,
+                "operation_index": op_index,
+                "failed_pointer": diag.failed_pointer,
+                "nearest_valid_pointer": diag.nearest_valid_pointer,
+                "failed_token": diag.failed_token,
+                "available_keys": diag.available_keys,
+                "array_len": diag.array_len,
+                "did_you_mean": did_you_mean,
+            }),
+            verbose,
+        );
+    }
+    CliError::validation(msg).reported_if(json_output)
 }
 
 fn check_expect_rev(

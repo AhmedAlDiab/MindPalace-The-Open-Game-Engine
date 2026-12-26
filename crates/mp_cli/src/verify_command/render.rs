@@ -1,10 +1,8 @@
 //! Embedded and compiled-runner frame capture for `mp verify`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use mp_platform::FsAssetSource;
 use mp_render_2d::{HeadlessRenderer, fit_viewport};
@@ -50,28 +48,6 @@ pub(crate) struct CapturedFrame {
     pub logs: Vec<String>,
 }
 
-struct TempPng(PathBuf);
-
-impl TempPng {
-    fn new(tick: u64) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        Self(std::env::temp_dir().join(format!(
-            "mp-verify-{}-{tick}-{nonce}-{}.png",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        )))
-    }
-}
-
-impl Drop for TempPng {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 pub(crate) fn capture_frame(req: &CaptureRequest<'_>) -> Result<CapturedFrame, CliError> {
     if let Some((root, package)) = project::compiled_runner(req.scene_path) {
         capture_compiled(&root, &package, req)
@@ -85,11 +61,13 @@ fn capture_compiled(
     package: &str,
     req: &CaptureRequest<'_>,
 ) -> Result<CapturedFrame, CliError> {
-    let temp = TempPng::new(req.tick);
+    let run_dir = crate::headless_env::HeadlessRunDir::create()?;
+    let temp_png = run_dir.path().join(format!("verify-t{}.png", req.tick));
     let mut cmd = Command::new("cargo");
     cmd.current_dir(root)
         .args(["run", "--quiet", "--package", package, "--", "snap"]);
     crate::toolchain_preflight::apply_cargo_cache_env(&mut cmd, root);
+    run_dir.apply_env(&mut cmd);
     cmd.args([
         "--scene",
         &absolute_path(req.scene_path)?.display().to_string(),
@@ -100,7 +78,7 @@ fn capture_compiled(
         "--date",
         &format!("{:04}-{:02}-{:02}", req.date.0, req.date.1, req.date.2),
         "--out",
-        &temp.0.display().to_string(),
+        &temp_png.display().to_string(),
         "--json",
         "--verbose",
     ]);
@@ -170,7 +148,7 @@ fn capture_compiled(
         }
     }
     let image =
-        read_png(&temp.0).map_err(|e| CliError::asset(format!("runner PNG unreadable: {e}")))?;
+        read_png(&temp_png).map_err(|e| CliError::asset(format!("runner PNG unreadable: {e}")))?;
     Ok(CapturedFrame {
         image,
         state_hash,

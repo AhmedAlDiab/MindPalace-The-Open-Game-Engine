@@ -11,6 +11,7 @@ mod helpers;
 mod splice;
 pub use splice::splice_document;
 
+pub use helpers::{PointerDiagnosis, diagnose_pointer};
 use helpers::{get_mut, get_ref, numbers_equal, parse_index, unescape_token};
 
 /// Apply a whole patch in order atomically; on failure the document is left

@@ -41,11 +41,13 @@ mod engine_path;
 mod fuzz_command;
 mod gen_sfx_command;
 mod genre_templates;
+mod headless_env;
 mod help_command;
 mod icons;
 mod manifest;
 mod map_command;
 mod new_project;
+mod playtest_command;
 mod project;
 mod runner;
 mod rust_tools;
@@ -57,6 +59,7 @@ mod scaffold_luau;
 mod scaffold_paths;
 mod scaffold_slice;
 mod scene_command;
+mod schema_component;
 mod schema_digest;
 mod script_check;
 mod signing;
@@ -65,6 +68,7 @@ mod snap_matrix;
 mod snap_perception;
 mod snap_query;
 mod snap_shots;
+mod suggest;
 mod templates;
 mod test_command;
 mod toolchain_preflight;
@@ -230,6 +234,9 @@ enum Command {
         /// output between runs; omitted by default).
         #[arg(long)]
         timings: bool,
+        /// Emit deterministic per-frame gameplay telemetry (`json`, `jsonl`, or `csv`).
+        #[arg(long, value_name = "FORMAT")]
+        metrics: Option<String>,
         /// UTC date the run observes, `YYYY-MM-DD`. Defaults to 2026-01-01 so
         /// a daily seed replays identically.
         #[arg(long, value_name = "YYYY-MM-DD")]
@@ -388,6 +395,45 @@ enum Command {
         #[arg(long)]
         json: bool,
         /// Bypass the compact JSON cap.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Run a deterministic playtest oracle (`won | lost | stuck | running`).
+    Playtest {
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Optional JSON replay script with held or scripted input events.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// Maximum 60 Hz ticks to simulate.
+        #[arg(long, default_value_t = 600)]
+        ticks: u64,
+        /// Deterministic RNG seed.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Consecutive ticks without movement (>= 1 px) before classifying `stuck`.
+        #[arg(long = "stuck-window", default_value_t = 120)]
+        stuck_window: u64,
+        /// Explicit entity id, `#id`, or name to track for stuck detection.
+        #[arg(long)]
+        entity: Option<String>,
+        /// UTC date observed by the simulation (`YYYY-MM-DD`).
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        date: Option<String>,
+        /// Diagnostic PNG output path written at the terminal or final tick.
+        #[arg(long, default_value = "playtest.png")]
+        out: PathBuf,
+        /// Diagnostic PNG width in pixels (defaults to scene canvas width).
+        #[arg(long)]
+        width: Option<u32>,
+        /// Diagnostic PNG height in pixels (defaults to scene canvas height).
+        #[arg(long)]
+        height: Option<u32>,
+        /// Emit KV-cache-stable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
         #[arg(long)]
         verbose: bool,
     },
@@ -566,6 +612,11 @@ enum Command {
         #[command(subcommand)]
         command: SchemaCommand,
     },
+    /// Validate Luau scripts and optional strict `luau-analyze` typing.
+    Script {
+        #[command(subcommand)]
+        command: ScriptCommand,
+    },
     /// Check the Rust toolchain and the GPU.
     Doctor {
         /// Target project for --api-diff (also finds the project from a subdirectory).
@@ -713,6 +764,29 @@ enum SchemaCommand {
         #[arg(long)]
         json: bool,
         /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Inspect a single component/enum definition directly from the schema.
+    #[command(external_subcommand)]
+    Component(Vec<String>),
+}
+
+/// Luau scripting check subcommands.
+#[derive(Subcommand)]
+enum ScriptCommand {
+    /// Run built-in Stage 1 checks and optional/required `luau-analyze`.
+    Check {
+        /// Project directory or script path.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Fail with exit 4 when `luau-analyze` is not installed (also honors `MP_REQUIRE_LUAU_ANALYZER=1`).
+        #[arg(long)]
+        require: bool,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Show all diagnostics and bypass the 32 KB `--json` cap.
         #[arg(long)]
         verbose: bool,
     },
@@ -1121,6 +1195,7 @@ fn main() -> ExitCode {
             expect,
             expect_state,
             timings,
+            metrics,
             date,
             time,
             json,
@@ -1137,6 +1212,7 @@ fn main() -> ExitCode {
             SimOutput {
                 json,
                 timings,
+                metrics,
                 date,
                 time,
                 verbose,
@@ -1357,6 +1433,15 @@ fn main() -> ExitCode {
                 json,
                 verbose,
             } => cmd_schema_digest(three_d, json, verbose),
+            SchemaCommand::Component(args) => schema_component::run(&args),
+        },
+        Command::Script { command } => match command {
+            ScriptCommand::Check {
+                path,
+                require,
+                json,
+                verbose,
+            } => script_check::run_cli(&path, require, json, verbose),
         },
         Command::Fuzz {
             path,
@@ -1375,6 +1460,33 @@ fn main() -> ExitCode {
             date: date.as_deref(),
             repro_out: repro_out.as_deref(),
             json_output: json,
+            verbose,
+        }),
+        Command::Playtest {
+            path,
+            input,
+            ticks,
+            seed,
+            stuck_window,
+            entity,
+            date,
+            out,
+            width,
+            height,
+            json,
+            verbose,
+        } => playtest_command::run(playtest_command::PlaytestOptions {
+            path: &path,
+            input: input.as_deref(),
+            ticks,
+            seed,
+            stuck_window,
+            entity: entity.as_deref(),
+            date: date.as_deref(),
+            out: &out,
+            width,
+            height,
+            json,
             verbose,
         }),
         Command::Verify {
@@ -1951,6 +2063,8 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
 struct SimOutput {
     json: bool,
     timings: bool,
+    /// Optional deterministic per-frame metrics format (`json`, `jsonl`, `csv`).
+    metrics: Option<String>,
     /// Raw `--date`; `None` means the reproducible 2026-01-01 default.
     date: Option<String>,
     time: Option<i64>,
@@ -2053,6 +2167,9 @@ fn cmd_sim(
                 absolute_path(state)?.display().to_string(),
             ]);
         }
+        if let Some(metrics) = output.metrics.as_deref() {
+            args.extend(["--metrics".to_owned(), metrics.to_owned()]);
+        }
         if timings {
             args.push("--timings".to_owned());
         }
@@ -2091,34 +2208,54 @@ fn cmd_sim(
         scene_path.clone(),
     )
     .map_err(|error| CliError::validation(error.to_string()))?;
+    let metrics_format = output
+        .metrics
+        .as_deref()
+        .map(mp_tools::sim_metrics::MetricsFormat::parse)
+        .transpose()
+        .map_err(CliError::validation)?;
     // Simulation never reads the wall clock: a daily seed must replay.
     app.set_utc_date_override(Some(date));
     app.set_utc_timestamp_override(output.time);
-    diagnostic::run_replay(&mut app, script, ticks);
+    let metrics_rows = if metrics_format.is_some() {
+        Some(collect_sim_metrics(&mut app, script, ticks))
+    } else {
+        diagnostic::run_replay(&mut app, script, ticks);
+        None
+    };
     let snapshot = app.snapshot();
     let canonical = app.canonical_state_string();
     let elapsed = started.elapsed();
 
     if let Some(dump_path) = dump_state {
-        if let Some(parent) = dump_path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                CliError::asset(format!("could not create {}: {error}", parent.display()))
-            })?;
-        }
-        std::fs::write(dump_path, canonical.as_bytes()).map_err(|error| {
-            CliError::asset(format!("could not write {}: {error}", dump_path.display()))
-        })?;
+        headless_env::write_atomic(dump_path, canonical.as_bytes())?;
     }
 
     let elapsed_ms = elapsed.as_secs_f64() * 1000.0;
     // Human output first: it always shows the measured wall clock.
     if !json_output {
-        println!("tick        {}", snapshot.tick);
-        println!("entities    {}", snapshot.entities.len());
-        println!("state_hash  {}", snapshot.state_hash);
-        println!("elapsed     {elapsed_ms:.3} ms");
+        if let (Some(fmt), Some(rows)) = (metrics_format, metrics_rows.as_deref()) {
+            match fmt {
+                mp_tools::sim_metrics::MetricsFormat::Jsonl => {
+                    print!("{}", mp_tools::sim_metrics::format_jsonl(rows));
+                }
+                mp_tools::sim_metrics::MetricsFormat::Csv => {
+                    print!("{}", mp_tools::sim_metrics::format_csv(rows));
+                }
+                mp_tools::sim_metrics::MetricsFormat::Json => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&mp_tools::sim_metrics::to_json_value(rows))
+                            .expect("metrics serialize")
+                    );
+                }
+            }
+        } else {
+            println!("tick        {}", snapshot.tick);
+            println!("entities    {}", snapshot.entities.len());
+            println!("state_hash  {}", snapshot.state_hash);
+            println!("elapsed     {elapsed_ms:.3} ms");
+        }
     }
 
     // `--expect` is evaluated *before* any success JSON is emitted, so exit 3
@@ -2221,12 +2358,51 @@ fn cmd_sim(
         if dropped != 0 {
             value["dropped_colliders"] = json!(dropped);
         }
+        if let (Some(fmt), Some(rows)) = (metrics_format, metrics_rows.as_deref()) {
+            value["metrics_format"] = json!(fmt.as_str());
+            value["metrics"] = mp_tools::sim_metrics::to_json_value(rows);
+        }
         if timings {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
         }
         print_json_with(&value, verbose);
     }
     Ok(0)
+}
+
+fn collect_sim_metrics(
+    app: &mut mp_runtime::GameApp,
+    script: Option<mp_runtime::InputScript>,
+    ticks: u64,
+) -> Vec<mp_tools::sim_metrics::FrameMetric> {
+    let mut prev_ids: std::collections::BTreeSet<u64> =
+        app.snapshot().entities.into_iter().map(|e| e.id).collect();
+    let mut rows = Vec::with_capacity(ticks.min(1024) as usize);
+    let mut replay = mp_runtime::replay::Replay::new(app, script);
+    for _ in 0..ticks {
+        replay.step(app);
+        let snap = app.snapshot();
+        let cur_ids: std::collections::BTreeSet<u64> = snap.entities.iter().map(|e| e.id).collect();
+        let spawned = cur_ids.difference(&prev_ids).count();
+        let despawned = prev_ids.difference(&cur_ids).count();
+        let score = app
+            .storage()
+            .get("score")
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .and_then(|s| s.trim().parse::<i64>().ok());
+        rows.push(mp_tools::sim_metrics::FrameMetric {
+            tick: snap.tick,
+            time_seconds: snap.time_seconds,
+            entity_count: snap.entities.len(),
+            spawned,
+            despawned,
+            score,
+            dropped_colliders: app.dropped_colliders(),
+            state_hash: snap.state_hash,
+        });
+        prev_ids = cur_ids;
+    }
+    rows
 }
 
 #[allow(clippy::too_many_arguments)] // one parameter per flag keeps the CLI 1:1
@@ -3428,6 +3604,7 @@ mod catalog_parity_tests {
 
         let catalog_names: BTreeSet<String> = command_catalog::COMMAND_CATALOG
             .iter()
+            .filter(|m| m.name != "schema <component>")
             .map(|m| m.name.to_owned())
             .collect();
         assert_eq!(

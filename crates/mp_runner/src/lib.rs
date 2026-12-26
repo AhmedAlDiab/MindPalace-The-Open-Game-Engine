@@ -16,6 +16,8 @@ mod matrix;
 #[cfg(not(target_os = "android"))]
 mod perception;
 #[cfg(not(target_os = "android"))]
+mod playtest;
+#[cfg(not(target_os = "android"))]
 mod query;
 #[cfg(not(target_os = "android"))]
 mod shots;

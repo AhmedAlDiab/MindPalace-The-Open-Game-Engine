@@ -38,10 +38,18 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
     if let Ok(manifest) = crate::manifest::Manifest::load(manifest_root)
         && manifest.features.scripting
     {
-        let (ok, stage) = crate::script_check::run_script_stage(manifest_root, options.verbose);
+        let require = crate::script_check::env_requires_luau_analyzer();
+        let (code, stage, analyze_stage) = crate::script_check::run_script_stage_with_options(
+            manifest_root,
+            options.verbose,
+            require,
+        );
         stages.push(stage);
-        if !ok {
-            return finish(&options, stages, 1, None);
+        if let Some(luau_stage) = analyze_stage {
+            stages.push(luau_stage);
+        }
+        if code != 0 {
+            return finish(&options, stages, code, None);
         }
     }
     if let Some(scope) = cargo_scope(&options.path) {
@@ -149,7 +157,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             "--seed",
             snap_seed.map(|seed| seed.to_string()),
         );
-        push_option(&mut snap_args, "--date", snap_date);
+        push_option(&mut snap_args, "--date", snap_date.clone());
         let snap = run_cli_stage("snap", &snap_args);
         let _ = std::fs::remove_file(&output_path);
         let snap = snap?;
@@ -158,6 +166,44 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         stages.push(stage_summary("snap", &snap, snap_ok, options.verbose));
         if !snap_ok {
             return finish(&options, stages, snap.code_or_validation(), ui_problems);
+        }
+
+        let mut matrix_args = vec![
+            "snap".to_owned(),
+            "--json".to_owned(),
+            "--scene".to_owned(),
+            path_arg(&options.path),
+            "--tick".to_owned(),
+            options.ticks.to_string(),
+            "--matrix".to_owned(),
+        ];
+        push_option(
+            &mut matrix_args,
+            "--seed",
+            snap_seed.map(|seed| seed.to_string()),
+        );
+        push_option(&mut matrix_args, "--date", snap_date);
+        let matrix = run_cli_stage("matrix", &matrix_args)?;
+        let violations = matrix.value["violation_count"].as_u64().unwrap_or(0);
+        let matrix_ok = matrix.code == 0 && matrix.value["ok"] == true && violations == 0;
+        let mut matrix_summary = json!({
+            "name": "matrix",
+            "ok": matrix_ok,
+            "profile_count": matrix.value["profile_count"].clone(),
+            "violation_count": violations,
+        });
+        if options.verbose
+            && let Some(profiles) = matrix.value.get("profiles")
+        {
+            matrix_summary["profiles"] = profiles.clone();
+        }
+        if matrix.code != 0 {
+            matrix_summary["exit_code"] = json!(matrix.code);
+        }
+        stages.push(matrix_summary);
+        ui_problems = Some(ui_problems.unwrap_or(0) + violations);
+        if !matrix_ok {
+            return finish(&options, stages, matrix.code_or_validation(), ui_problems);
         }
     }
     finish(&options, stages, 0, ui_problems)
@@ -205,8 +251,11 @@ fn cargo_stage_json(name: &str, stage: &CargoStage, verbose: bool) -> Value {
 fn run_cli_stage(name: &str, args: &[String]) -> Result<StageResult, CliError> {
     let executable = std::env::current_exe()
         .map_err(|error| CliError::toolchain(format!("could not locate mp for {name}: {error}")))?;
-    let output = Command::new(&executable)
-        .args(args)
+    let run_dir = crate::headless_env::HeadlessRunDir::create()?;
+    let mut cmd = Command::new(&executable);
+    cmd.args(args);
+    run_dir.apply_env(&mut cmd);
+    let output = cmd
         .output()
         .map_err(|error| CliError::toolchain(format!("could not run {name}: {error}")))?;
     let code = match output.status.code() {

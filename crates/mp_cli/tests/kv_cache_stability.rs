@@ -215,6 +215,7 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
     assert_stable("diff", &["diff", da, db, "--json"]);
     assert_stable("map", &["map", sp, "--json"]);
     assert_stable("schema_digest", &["schema", "digest", "--json"]);
+    assert_stable("schema_component", &["schema", "Transform", "--json"]);
     assert_stable("schema_digest_3d", &["schema", "digest", "--3d", "--json"]);
     assert_stable(
         "doctor_api_diff",
@@ -231,6 +232,24 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
             "42",
             "--date",
             "2026-01-01",
+            "--json",
+        ],
+    );
+    assert_stable(
+        "playtest",
+        &[
+            "playtest",
+            sp,
+            "--ticks",
+            "5",
+            "--seed",
+            "42",
+            "--stuck-window",
+            "50",
+            "--date",
+            "2026-01-01",
+            "--out",
+            op,
             "--json",
         ],
     );

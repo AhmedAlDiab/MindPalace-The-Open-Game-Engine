@@ -1,0 +1,147 @@
+//! Compiled-runner entry point for `playtest`.
+
+use std::path::{Path, PathBuf};
+
+use mp_render_2d::HeadlessRenderer;
+use mp_runtime::GamePlugin;
+use serde_json::json;
+
+use crate::host::{
+    Args, EXIT_DIVERGENCE, EXIT_VALIDATION, RunnerError, SIM_DEFAULT_DATE, create_output_parent,
+    load_app_with_plugin, load_scene, print_json_capped, read_input_script, render, validate_ticks,
+};
+
+mod oracle;
+
+use oracle::{step_oracle, tracked_json};
+
+pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), RunnerError> {
+    let scene_path = args
+        .value("--scene")
+        .or_else(|| args.value("--path"))
+        .or(args.positional.as_deref())
+        .map(PathBuf::from)
+        .ok_or_else(|| RunnerError::validation("playtest requires --scene FILE or PATH"))?;
+    let ticks = validate_ticks("--ticks", args.number("--ticks", 600u64)?)?;
+    let stuck_window = args.number("--stuck-window", 120u64)?;
+    if stuck_window == 0 {
+        return Err(RunnerError::validation("--stuck-window must be >= 1"));
+    }
+    let scene = load_scene(&scene_path)?;
+    let canvas = (scene.canvas.width.max(1), scene.canvas.height.max(1));
+    let width = args.number("--width", canvas.0)?;
+    let height = args.number("--height", canvas.1)?;
+    if !(1..=16_384).contains(&width) || !(1..=16_384).contains(&height) {
+        return Err(RunnerError::validation(format!(
+            "playtest size {width}x{height} is outside 1..=16384"
+        )));
+    }
+    let defaults = mp_tools::launch_defaults::LaunchDefaults::load(&scene_path)
+        .map_err(RunnerError::validation)?;
+    let script = args.value("--input").map(read_input_script).transpose()?;
+    let seed = args.number(
+        "--seed",
+        mp_tools::launch_defaults::effective_seed(
+            script.as_ref().and_then(|s| s.seed),
+            defaults.sim.as_ref(),
+        ),
+    )?;
+    let date_text = args
+        .value("--date")
+        .or_else(|| script.as_ref().and_then(|s| s.date.as_deref()))
+        .or_else(|| {
+            defaults
+                .sim
+                .as_ref()
+                .and_then(|sim| sim.default_date.as_deref())
+        });
+    let date = match date_text {
+        Some(text) => mp_runtime::calendar::parse_utc_date(text).ok_or_else(|| {
+            RunnerError::validation(format!("invalid --date {text}: expected YYYY-MM-DD"))
+        })?,
+        None => SIM_DEFAULT_DATE,
+    };
+    let out = args.value("--out").unwrap_or("playtest.png");
+    let plugin = G::default();
+    let mut app = load_app_with_plugin(scene_path.clone(), scene, seed, &plugin)?;
+    app.set_utc_date_override(Some(date));
+
+    let (outcome, reason, tracked) = step_oracle(
+        &mut app,
+        script,
+        ticks,
+        stuck_window,
+        args.value("--entity"),
+    );
+    let final_snap = app.snapshot();
+    let mut renderer =
+        HeadlessRenderer::new(width, height).map_err(|e| RunnerError::toolchain(e.to_string()))?;
+    let (rgba, _) = render::render_snapshot(
+        &mut app,
+        &plugin,
+        args,
+        &mut renderer,
+        (width, height),
+        render::LayerMode::All,
+    )?;
+    let stats = mp_tools::pixel_stats_within(&rgba, app.background_srgb8(), 1);
+    create_output_parent(Path::new(out))?;
+    mp_tools::write_png(out, width, height, &rgba)
+        .map_err(|e| RunnerError::asset(format!("could not write {out}: {e}")))?;
+    if stats.non_background == 0 {
+        let message =
+            format!("rendered playtest frame is blank ({width}x{height}, 0 non-background px)");
+        if args.flag("--json") {
+            print_json_capped(
+                &json!({
+                    "ok": false,
+                    "command": "playtest",
+                    "exit_code": EXIT_VALIDATION,
+                    "scene": scene_path.display().to_string(),
+                    "out": out,
+                    "error": message,
+                }),
+                args.flag("--verbose"),
+            );
+        }
+        return Err(RunnerError::validation(message));
+    }
+
+    let failed = matches!(outcome, "lost" | "stuck");
+    let mut value = json!({
+        "ok": !failed,
+        "command": "playtest",
+        "scene": scene_path.display().to_string(),
+        "outcome": outcome,
+        "reason": reason,
+        "tick": final_snap.tick,
+        "max_ticks": ticks,
+        "seed": seed,
+        "utc_date": mp_runtime::calendar::format_utc_date(app.utc_date()),
+        "state_hash": final_snap.state_hash,
+        "stuck_window": stuck_window,
+        "tracked_entity": tracked_json(tracked.as_ref(), final_snap.tick),
+        "out": out,
+        "width": width,
+        "height": height,
+    });
+    if failed {
+        value["exit_code"] = json!(EXIT_DIVERGENCE);
+        value["error"] = json!(format!("playtest ended with outcome `{outcome}`: {reason}"));
+    }
+    if args.flag("--json") {
+        print_json_capped(&value, args.flag("--verbose"));
+    } else {
+        println!(
+            "playtest {outcome}: tick={}/{} hash={} out={out}",
+            final_snap.tick, ticks, final_snap.state_hash
+        );
+    }
+    if failed {
+        Err(RunnerError::divergence(format!(
+            "playtest {outcome}: {reason}"
+        )))
+    } else {
+        Ok(())
+    }
+}

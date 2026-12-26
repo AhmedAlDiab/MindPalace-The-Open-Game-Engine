@@ -83,6 +83,27 @@ pub(crate) fn run(opts: VerifyOptions) -> Result<u8, CliError> {
     let scene_display = display_rel(&root, &scene_path);
     let golden_display = display_rel(&root, &golden_abs);
 
+    let script_check_json = if settings.features.scripting {
+        let require = crate::script_check::env_requires_luau_analyzer();
+        let (code, stage, luau_stage) =
+            crate::script_check::run_script_stage_with_options(&root, opts.verbose, require);
+        let summary = json!({
+            "stage": stage,
+            "luau_analyze": luau_stage,
+        });
+        if code != 0 {
+            let msg = if code == crate::EXIT_TOOLCHAIN {
+                "luau-analyze not installed (required by MP_REQUIRE_LUAU_ANALYZER=1)"
+            } else {
+                "script check failed"
+            };
+            return emit_failure(&opts, code, msg, Some(summary));
+        }
+        Some(summary)
+    } else {
+        None
+    };
+
     let frame = render::capture_frame(&render::CaptureRequest {
         scene_path: &scene_path,
         tick: opts.tick,
@@ -154,6 +175,9 @@ pub(crate) fn run(opts: VerifyOptions) -> Result<u8, CliError> {
         "dirty_bbox": dirty_bbox,
         "log_checks": log_checks.to_json(),
     });
+    if let Some(script_check) = script_check_json {
+        report["script_check"] = script_check;
+    }
     if let Some(msg) = &error_msg {
         report["exit_code"] = json!(exit_code);
         report["error"] = json!(msg);

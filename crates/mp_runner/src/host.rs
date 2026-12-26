@@ -22,7 +22,7 @@ pub(crate) mod render;
 
 pub(crate) const EXIT_VALIDATION: u8 = 1;
 const EXIT_ASSET: u8 = 2;
-const EXIT_DIVERGENCE: u8 = 3;
+pub(crate) const EXIT_DIVERGENCE: u8 = 3;
 const EXIT_TOOLCHAIN: u8 = 4;
 
 /// The date standalone simulation pins when `--date` is absent.
@@ -52,7 +52,7 @@ impl RunnerError {
         }
     }
 
-    fn divergence(message: impl Into<String>) -> Self {
+    pub(crate) fn divergence(message: impl Into<String>) -> Self {
         Self {
             code: EXIT_DIVERGENCE,
             message: message.into(),
@@ -92,6 +92,8 @@ pub fn run_with_args<G: GamePlugin + Default>(raw: &[String]) -> ExitCode {
         "snap" => snap::<G>(args),
         "preview" => preview::<G>(args),
         "fuzz" => crate::fuzz::run_fuzz::<G>(args),
+        "playtest" => Args::parse("playtest", args)
+            .and_then(|parsed| crate::playtest::run_playtest::<G>(&parsed)),
         "verify-levels" => crate::levels::run_verify_levels::<G>(args),
         _ => {
             eprintln!("{}", usage());
@@ -134,6 +136,7 @@ impl Args {
                     "--expect",
                     "--expect-state",
                     "--dump-state",
+                    "--metrics",
                 ],
             ),
             "snap" => (
@@ -173,6 +176,22 @@ impl Args {
                 ],
             ),
             "verify-levels" => (&["--json", "--verbose"], &["--filter", "--jobs"]),
+            "playtest" => (
+                &["--json", "--verbose"],
+                &[
+                    "--path",
+                    "--scene",
+                    "--input",
+                    "--ticks",
+                    "--seed",
+                    "--stuck-window",
+                    "--entity",
+                    "--date",
+                    "--out",
+                    "--width",
+                    "--height",
+                ],
+            ),
             "preview" => (
                 &["--phone-frame"],
                 &[
@@ -336,19 +355,47 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         })?,
         None => SIM_DEFAULT_DATE,
     };
+    let metrics_format = args
+        .value("--metrics")
+        .map(mp_tools::sim_metrics::MetricsFormat::parse)
+        .transpose()
+        .map_err(RunnerError::validation)?;
     app.set_utc_date_override(Some(date));
     if args.value("--time").is_some() {
         app.set_utc_timestamp_override(Some(args.number("--time", 0i64)?));
     }
-    run_sim_replay(&mut app, script, ticks);
+    let metrics_rows = if metrics_format.is_some() {
+        Some(collect_sim_metrics(&mut app, script, ticks))
+    } else {
+        run_sim_replay(&mut app, script, ticks);
+        None
+    };
     let snapshot = app.snapshot();
     let canonical = app.canonical_state_string();
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     if !args.flag("--json") {
-        println!("tick        {}", snapshot.tick);
-        println!("entities    {}", snapshot.entities.len());
-        println!("state_hash  {}", snapshot.state_hash);
-        println!("elapsed     {elapsed_ms:.3} ms");
+        if let (Some(fmt), Some(rows)) = (metrics_format, metrics_rows.as_deref()) {
+            match fmt {
+                mp_tools::sim_metrics::MetricsFormat::Jsonl => {
+                    print!("{}", mp_tools::sim_metrics::format_jsonl(rows));
+                }
+                mp_tools::sim_metrics::MetricsFormat::Csv => {
+                    print!("{}", mp_tools::sim_metrics::format_csv(rows));
+                }
+                mp_tools::sim_metrics::MetricsFormat::Json => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&mp_tools::sim_metrics::to_json_value(rows))
+                            .expect("metrics serialize")
+                    );
+                }
+            }
+        } else {
+            println!("tick        {}", snapshot.tick);
+            println!("entities    {}", snapshot.entities.len());
+            println!("state_hash  {}", snapshot.state_hash);
+            println!("elapsed     {elapsed_ms:.3} ms");
+        }
     }
     // Divergence wins over success output: exit 3 never says `"ok": true`.
     if let Some(expected) = args.value("--expect")
@@ -441,12 +488,51 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         if dropped != 0 {
             value["dropped_colliders"] = json!(dropped);
         }
+        if let (Some(fmt), Some(rows)) = (metrics_format, metrics_rows.as_deref()) {
+            value["metrics_format"] = json!(fmt.as_str());
+            value["metrics"] = mp_tools::sim_metrics::to_json_value(rows);
+        }
         if args.flag("--timings") {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
         }
         print_json_capped(&value, args.flag("--verbose"));
     }
     Ok(())
+}
+
+fn collect_sim_metrics(
+    app: &mut GameApp,
+    script: Option<InputScript>,
+    ticks: u64,
+) -> Vec<mp_tools::sim_metrics::FrameMetric> {
+    let mut prev_ids: std::collections::BTreeSet<u64> =
+        app.snapshot().entities.into_iter().map(|e| e.id).collect();
+    let mut rows = Vec::with_capacity(ticks.min(1024) as usize);
+    let mut replay = mp_runtime::replay::Replay::new(app, script);
+    for _ in 0..ticks {
+        replay.step(app);
+        let snap = app.snapshot();
+        let cur_ids: std::collections::BTreeSet<u64> = snap.entities.iter().map(|e| e.id).collect();
+        let spawned = cur_ids.difference(&prev_ids).count();
+        let despawned = prev_ids.difference(&cur_ids).count();
+        let score = app
+            .storage()
+            .get("score")
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .and_then(|s| s.trim().parse::<i64>().ok());
+        rows.push(mp_tools::sim_metrics::FrameMetric {
+            tick: snap.tick,
+            time_seconds: snap.time_seconds,
+            entity_count: snap.entities.len(),
+            spawned,
+            despawned,
+            score,
+            dropped_colliders: app.dropped_colliders(),
+            state_hash: snap.state_hash,
+        });
+        prev_ids = cur_ids;
+    }
+    rows
 }
 
 pub(crate) fn read_input_script(input: &str) -> Result<InputScript, RunnerError> {

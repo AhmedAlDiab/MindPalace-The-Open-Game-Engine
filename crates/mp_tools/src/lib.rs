@@ -22,6 +22,7 @@ pub mod manifest;
 pub mod png_ops;
 pub mod scene_patch;
 pub mod shots;
+pub mod sim_metrics;
 pub mod snap_matrix;
 pub mod snap_perception;
 pub mod snap_query;
