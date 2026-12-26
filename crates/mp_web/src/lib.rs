@@ -95,6 +95,7 @@ fn spawn_host(
     plugin: Option<Box<dyn GamePlugin>>,
     options: WebOptions,
 ) -> Result<(), wasm_bindgen::JsValue> {
+    dom::install_panic_hook(&options.canvas_id);
     let window = dom::window().map_err(|error| wasm_bindgen::JsValue::from_str(error.message()))?;
     let canvas_id = options.canvas_id.clone();
     wasm_bindgen_futures::spawn_local(async move {

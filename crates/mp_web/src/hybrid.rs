@@ -44,11 +44,13 @@ pub fn start_hybrid_3d_with_options<F>(
 where
     F: for<'a> FnMut(&Hybrid3DView<'a>, &mut Vec<QuadInstance>) -> Hybrid3DFrame + 'static,
 {
+    dom::install_panic_hook(&options.canvas_id);
     let window = dom::window().map_err(|error| wasm_bindgen::JsValue::from_str(error.message()))?;
+    let canvas_id = options.canvas_id.clone();
     let font_path = font_path.to_owned();
     wasm_bindgen_futures::spawn_local(async move {
         if let Err(error) = run(window, font_path, options, frame).await {
-            dom::show_error(&error.to_string());
+            dom::show_error_for(&canvas_id, &error.to_string());
         }
     });
     Ok(())
