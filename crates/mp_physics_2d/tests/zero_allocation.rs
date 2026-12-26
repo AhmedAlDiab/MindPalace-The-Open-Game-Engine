@@ -4,8 +4,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use mp_physics_2d::{
-    BodyId, ColliderShape, ConvexPolygon2D, Falloff, GravityWell2D, JointId, Material2D,
-    PhysicsConfig, PhysicsWorld2D, PinJoint2D, RigidBody2D, WellId,
+    BodyId, ColliderShape, CombineRule, ConvexPolygon2D, Falloff, GravityWell2D, JointId,
+    Material2D, PhysicsConfig, PhysicsWorld2D, PinJoint2D, RigidBody2D, SharedMaterial, WellId,
 };
 
 thread_local! {
@@ -40,6 +40,13 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 fn warmed_physics_world_step_does_not_allocate() {
     let mut world = PhysicsWorld2D::new(PhysicsConfig::default());
     let mat = Material2D::default();
+    let shared = world
+        .add_material(SharedMaterial {
+            material: mat,
+            friction_combine: CombineRule::Average,
+            restitution_combine: CombineRule::Max,
+        })
+        .unwrap();
     let anchor = world
         .add_body(
             RigidBody2D::new_static(
@@ -51,7 +58,8 @@ fn warmed_physics_world_step_does_not_allocate() {
                 [0.0, -1.0],
                 0.0,
             )
-            .unwrap(),
+            .unwrap()
+            .with_material_id(shared),
         )
         .unwrap();
     let b1 = world
@@ -63,7 +71,8 @@ fn warmed_physics_world_step_does_not_allocate() {
                 [0.0, 1.0],
                 0.0,
             )
-            .unwrap(),
+            .unwrap()
+            .with_material_id(shared),
         )
         .unwrap();
     let poly = ConvexPolygon2D::new(&[[-0.5, -0.5], [0.5, -0.5], [0.0, 0.5]]).unwrap();

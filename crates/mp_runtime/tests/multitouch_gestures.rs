@@ -217,3 +217,168 @@ fn multi_touch_fifth_pointer_increments_dropped_without_suppressing_active() {
             .any(|e| e.pointer_id == 0 && e.kind == GestureKind::DragStart)
     );
 }
+
+#[test]
+fn multi_touch_emits_pinch_zoom_out_and_zoom_in_and_guards_coincident_start() {
+    let mut rec = GestureRecognizer::new(GestureConfig {
+        multi_touch: true,
+        ..GestureConfig::default()
+    });
+    // Coincident start: wait for separation before locking initial span.
+    rec.process(
+        0,
+        &[
+            ev(0, Down, 50.0, 50.0),
+            ev(1, Down, 50.0, 50.0),
+            ev(1, Move, 70.0, 50.0),
+        ],
+    );
+    assert!(
+        !rec.events()
+            .iter()
+            .any(|e| matches!(e.kind, GestureKind::Pinch { .. }))
+    );
+
+    // Zoom out: span 20 -> 40 (scale 2.0, delta +1.0).
+    rec.process(1, &[ev(1, Move, 90.0, 50.0)]);
+    let zoom_out = rec
+        .events()
+        .iter()
+        .find_map(|e| match e.kind {
+            GestureKind::Pinch {
+                center,
+                scale,
+                delta,
+            } => Some((center, scale, delta)),
+            _ => None,
+        })
+        .expect("expected zoom-out Pinch");
+    assert!((zoom_out.0[0] - 70.0).abs() < 1e-4);
+    assert!((zoom_out.1 - 2.0).abs() < 1e-4);
+    assert!((zoom_out.2 - 1.0).abs() < 1e-4);
+
+    // Zoom in: span 40 -> 30 (scale 1.5, delta -0.5).
+    rec.process(2, &[ev(1, Move, 80.0, 50.0)]);
+    let zoom_in = rec
+        .events()
+        .iter()
+        .find_map(|e| match e.kind {
+            GestureKind::Pinch { scale, delta, .. } => Some((scale, delta)),
+            _ => None,
+        })
+        .expect("expected zoom-in Pinch");
+    assert!((zoom_in.0 - 1.5).abs() < 1e-4);
+    assert!((zoom_in.1 + 0.5).abs() < 1e-4);
+
+    // Lifting one pointer stops pinch cleanly.
+    rec.process(3, &[ev(1, Up, 80.0, 50.0), ev(0, Move, 60.0, 50.0)]);
+    assert!(
+        !rec.events()
+            .iter()
+            .any(|e| matches!(e.kind, GestureKind::Pinch { .. }))
+    );
+}
+
+#[test]
+fn multi_touch_two_finger_tap_handles_both_orders_and_rejects_invalid_sequences() {
+    let cfg = GestureConfig {
+        multi_touch: true,
+        ..GestureConfig::default()
+    };
+    for lift_first in [0, 1] {
+        let mut rec = GestureRecognizer::new(cfg);
+        rec.process(0, &[ev(0, Down, 10.0, 20.0), ev(1, Down, 50.0, 20.0)]);
+        let (a, b) = if lift_first == 0 { (0, 1) } else { (1, 0) };
+        let ax = if a == 0 { 10.0 } else { 50.0 };
+        let bx = if b == 0 { 10.0 } else { 50.0 };
+        rec.process(2, &[ev(a, Up, ax, 20.0), ev(b, Up, bx, 20.0)]);
+        let tap = rec
+            .events()
+            .iter()
+            .find_map(|e| match e.kind {
+                GestureKind::TwoFingerTap { center } => Some(center),
+                _ => None,
+            })
+            .expect("expected TwoFingerTap");
+        assert!((tap[0] - 30.0).abs() < 1e-4 && (tap[1] - 20.0).abs() < 1e-4);
+    }
+
+    // Reject movement beyond tap_max_distance.
+    let mut moved = GestureRecognizer::new(cfg);
+    moved.process(0, &[ev(0, Down, 0.0, 0.0), ev(1, Down, 40.0, 0.0)]);
+    moved.process(1, &[ev(1, Move, 80.0, 0.0)]);
+    moved.process(2, &[ev(0, Up, 0.0, 0.0), ev(1, Up, 80.0, 0.0)]);
+    assert!(
+        !moved
+            .events()
+            .iter()
+            .any(|e| matches!(e.kind, GestureKind::TwoFingerTap { .. }))
+    );
+
+    // Reject timeout beyond tap_max_ticks.
+    let mut slow = GestureRecognizer::new(cfg);
+    slow.process(0, &[ev(0, Down, 0.0, 0.0), ev(1, Down, 40.0, 0.0)]);
+    slow.process(
+        cfg.tap_max_ticks + 1,
+        &[ev(0, Up, 0.0, 0.0), ev(1, Up, 40.0, 0.0)],
+    );
+    assert!(
+        !slow
+            .events()
+            .iter()
+            .any(|e| matches!(e.kind, GestureKind::TwoFingerTap { .. }))
+    );
+
+    // Reject third concurrent finger.
+    let mut three = GestureRecognizer::new(cfg);
+    three.process(
+        0,
+        &[
+            ev(0, Down, 0.0, 0.0),
+            ev(1, Down, 40.0, 0.0),
+            ev(2, Down, 80.0, 0.0),
+        ],
+    );
+    three.process(
+        1,
+        &[
+            ev(0, Up, 0.0, 0.0),
+            ev(1, Up, 40.0, 0.0),
+            ev(2, Up, 80.0, 0.0),
+        ],
+    );
+    assert!(
+        !three
+            .events()
+            .iter()
+            .any(|e| matches!(e.kind, GestureKind::TwoFingerTap { .. }))
+    );
+
+    // Reject cancel.
+    let mut cancelled = GestureRecognizer::new(cfg);
+    cancelled.process(0, &[ev(0, Down, 0.0, 0.0), ev(1, Down, 40.0, 0.0)]);
+    cancelled.process(1, &[ev(0, Cancel, 0.0, 0.0), ev(1, Up, 40.0, 0.0)]);
+    assert!(
+        !cancelled
+            .events()
+            .iter()
+            .any(|e| matches!(e.kind, GestureKind::TwoFingerTap { .. }))
+    );
+
+    // Default multi_touch = false never emits Pinch or TwoFingerTap.
+    let mut single = GestureRecognizer::new(GestureConfig::default());
+    single.process(
+        0,
+        &[
+            ev(0, Down, 0.0, 0.0),
+            ev(1, Down, 40.0, 0.0),
+            ev(1, Move, 90.0, 0.0),
+            ev(0, Up, 0.0, 0.0),
+            ev(1, Up, 90.0, 0.0),
+        ],
+    );
+    assert!(!single.events().iter().any(|e| matches!(
+        e.kind,
+        GestureKind::Pinch { .. } | GestureKind::TwoFingerTap { .. }
+    )));
+}

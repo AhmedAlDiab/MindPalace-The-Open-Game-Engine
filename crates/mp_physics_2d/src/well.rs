@@ -44,12 +44,17 @@ impl GravityWell2D {
         } else {
             MIN_SOFTENING_EPS
         };
+        let radius = if max_radius.is_finite() {
+            max_radius
+        } else {
+            0.0
+        };
         Self {
             id,
             pos,
             strength,
             softening_eps: eps,
-            max_radius,
+            max_radius: radius,
             falloff,
         }
     }
@@ -73,7 +78,10 @@ pub fn apply_gravity_well(well: &GravityWell2D, body: &mut RigidBody2D) {
     let d = sub(well.pos, body.pos);
     let r_sq = d[0] * d[0] + d[1] * d[1];
     let r = libm::sqrtf(r_sq);
-    if !r.is_finite() || (well.max_radius > 0.0 && r > well.max_radius) {
+    if !r.is_finite()
+        || !well.max_radius.is_finite()
+        || (well.max_radius > 0.0 && r > well.max_radius)
+    {
         return;
     }
     let dir_len = libm::sqrtf(r_sq + eps * eps);
