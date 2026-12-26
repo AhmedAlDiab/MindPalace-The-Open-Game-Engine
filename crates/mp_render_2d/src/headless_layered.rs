@@ -2,6 +2,7 @@
 //! clearing, optionally scissored (styled-UI Base/Scroll/Overlay passes).
 
 use mp_core::Color;
+use mp_render::{GpuBackend, RenderTargetRef};
 
 use crate::headless::HeadlessRenderer;
 use crate::pipeline::{CameraView, ViewportRect};
@@ -24,48 +25,25 @@ impl HeadlessRenderer {
         self.batch.clear();
         self.batch.extend(instances.iter().copied());
         self.renderer.begin_frame();
+        self.cmd.reset();
 
-        let mut encoder = self
-            .gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("mp-headless-encoder"),
-            });
-
+        let target_ref = RenderTargetRef::Offscreen(self.target.id);
         if let Some(clear) = clear {
-            let _clear_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("mp-headless-clear"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(mp_render::to_wgpu_color(clear)),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            self.cmd
+                .clear_target("mp-headless-clear", target_ref, clear);
         }
-
-        self.renderer.render_scissored(
-            &self.gpu.device,
-            &self.gpu.queue,
-            &mut encoder,
-            &self.view,
+        self.renderer.record_scissored(
+            &mut self.backend,
+            &mut self.cmd,
+            target_ref,
             canvas,
             camera,
             viewport,
             &mut self.batch,
             scissor,
         );
-
-        self.gpu.queue.submit(Some(encoder.finish()));
-        if let Err(error) = self.gpu.device.poll(wgpu::PollType::Poll) {
-            log::warn!("headless poll failed: {error}");
+        if let Err(error) = self.backend.submit(&self.cmd) {
+            log::error!("headless submit failed: {error}");
         }
     }
 }

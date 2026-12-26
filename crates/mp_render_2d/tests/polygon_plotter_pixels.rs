@@ -9,9 +9,11 @@ use mp_render_2d::{
 
 fn render_batch(batch: &PolygonBatch) -> Vec<u8> {
     let mut headless = HeadlessRenderer::new(160, 120).expect("headless renderer");
-    let mut poly_pipe =
-        PolygonPipeline::new(&headless.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb)
-            .expect("polygon pipeline");
+    let mut poly_pipe = PolygonPipeline::new(
+        headless.backend_mut(),
+        mp_render::TextureFormat::Rgba8UnormSrgb,
+    )
+    .expect("polygon pipeline");
     let cam = CameraView {
         x: 80.0,
         y: 60.0,
@@ -20,17 +22,9 @@ fn render_batch(batch: &PolygonBatch) -> Vec<u8> {
     };
     headless.render_with(
         Color::new(0.0, 0.0, 0.0, 1.0),
-        |gpu, encoder, view, _, _| {
-            poly_pipe.render(
-                &gpu.device,
-                &gpu.queue,
-                encoder,
-                view,
-                (160, 120),
-                cam,
-                None,
-                batch,
-            );
+        |backend, cmd, target, _, _| {
+            poly_pipe.begin_frame();
+            poly_pipe.record(backend, cmd, target, (160, 120), cam, None, batch);
         },
     );
     headless.read_rgba().expect("read_rgba")
@@ -141,9 +135,11 @@ fn concave_polygon_trail_arrow_arc_and_plotters_render_expected_pixels() {
 #[test]
 fn polygon_pipeline_overflow_mid_frame_preserves_prior_pass() {
     let mut headless = HeadlessRenderer::new(160, 120).expect("headless");
-    let mut poly =
-        PolygonPipeline::new(&headless.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb)
-            .expect("pipe");
+    let mut poly = PolygonPipeline::new(
+        headless.backend_mut(),
+        mp_render::TextureFormat::Rgba8UnormSrgb,
+    )
+    .expect("pipe");
     let cam = CameraView {
         x: 80.0,
         y: 60.0,
@@ -174,28 +170,10 @@ fn polygon_pipeline_overflow_mid_frame_preserves_prior_pass() {
     }
     headless.render_with(
         Color::new(0.0, 0.0, 0.0, 1.0),
-        |gpu, encoder, view, _, _| {
+        |backend, cmd, target, _, _| {
             poly.begin_frame();
-            poly.render(
-                &gpu.device,
-                &gpu.queue,
-                encoder,
-                view,
-                (160, 120),
-                cam,
-                None,
-                &first,
-            );
-            poly.render(
-                &gpu.device,
-                &gpu.queue,
-                encoder,
-                view,
-                (160, 120),
-                cam,
-                None,
-                &second,
-            );
+            poly.record(backend, cmd, target, (160, 120), cam, None, &first);
+            poly.record(backend, cmd, target, (160, 120), cam, None, &second);
         },
     );
     let pixels = headless.read_rgba().expect("read");

@@ -1,17 +1,13 @@
-//! Styled-UI presentation pass for the player host (extracted from
-//! `android_host` to keep that file modular): entity quads, then Base,
-//! scissored Scroll and Overlay UI passes in one encoder submission.
+//! Styled-UI presentation pass for the player host: entity quads, then Base,
+//! scissored Scroll and Overlay UI passes in one command list submission.
 
-use mp_render::{FrameStatus, RenderManager};
+use mp_render::{CommandList, FrameStatus, GpuBackend, RenderManager, RenderTargetRef};
 use mp_render_2d::{CameraView, ScissorRect, ViewportRect, fit_viewport};
 use mp_runtime::ui::{UiPass, emit_middle, emit_top, emit_ui_pass, middle_passes, ui_style_for};
 
 use crate::android_host::PlayerHost;
 
 /// Emit and draw the ordered Base, scissored Scroll, and Overlay HUD passes.
-///
-/// Shared by live presentation and offscreen screenshots so both paths use the
-/// same viewports, instance offsets, pass ordering, and scissor state.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_ui_passes(
     app: &mp_runtime::GameApp,
@@ -21,10 +17,9 @@ pub(crate) fn draw_ui_passes(
     camera: CameraView,
     viewport: Option<ViewportRect>,
     insets: mp_platform::SafeAreaInsets,
-    device: &mp_render::wgpu::Device,
-    queue: &mp_render::wgpu::Queue,
-    encoder: &mut mp_render::wgpu::CommandEncoder,
-    view: &mp_render::wgpu::TextureView,
+    backend: &mut dyn GpuBackend,
+    cmd: &mut CommandList,
+    rt: RenderTargetRef,
     renderer2d: &mut mp_render_2d::Renderer2D,
     first_instance: u32,
     ui_base: &mut mp_render_2d::QuadBatch,
@@ -50,11 +45,10 @@ pub(crate) fn draw_ui_passes(
     );
     emit_top(tree, &ui_theme, font, canvas_f, insets, ui_overlay);
     let mut next_instance = first_instance;
-    renderer2d.render_scissored_at(
-        device,
-        queue,
-        encoder,
-        view,
+    renderer2d.record_scissored_at(
+        backend,
+        cmd,
+        rt,
         canvas,
         camera,
         viewport,
@@ -74,11 +68,10 @@ pub(crate) fn draw_ui_passes(
         };
         ui_scroll.clear();
         emit_middle(tree, &ui_theme, font, canvas_f, pass, ui_scroll);
-        renderer2d.render_scissored_at(
-            device,
-            queue,
-            encoder,
-            view,
+        renderer2d.record_scissored_at(
+            backend,
+            cmd,
+            rt,
             canvas,
             camera,
             viewport,
@@ -88,11 +81,10 @@ pub(crate) fn draw_ui_passes(
         );
         next_instance = next_instance.saturating_add(ui_scroll.len() as u32);
     }
-    renderer2d.render_scissored_at(
-        device,
-        queue,
-        encoder,
-        view,
+    renderer2d.record_scissored_at(
+        backend,
+        cmd,
+        rt,
         canvas,
         camera,
         viewport,
@@ -114,7 +106,6 @@ pub(crate) fn present_player(
     }
     let canvas = host.app.canvas_size();
     let canvas_f = [canvas.0 as f32, canvas.1 as f32];
-    // Surface loss during rotation retains the last non-empty inset conversion.
     host.app.set_safe_area(host.insets.canvas_area(canvas));
     let insets = host.app.safe_area();
     host.app.present_ui(&mut host.ui);
@@ -154,11 +145,10 @@ pub(crate) fn present_player(
         if let Some(stage) = render_stage.as_mut() {
             stage.draw(ctx);
         }
-        renderer2d.render(
-            ctx.device,
-            ctx.queue,
-            ctx.encoder,
-            ctx.view,
+        renderer2d.record(
+            ctx.backend,
+            ctx.cmd,
+            ctx.target,
             canvas,
             camera,
             viewport,
@@ -173,10 +163,9 @@ pub(crate) fn present_player(
             camera,
             viewport,
             insets,
-            ctx.device,
-            ctx.queue,
-            ctx.encoder,
-            ctx.view,
+            ctx.backend,
+            ctx.cmd,
+            ctx.target,
             renderer2d,
             first_instance,
             ui_base,

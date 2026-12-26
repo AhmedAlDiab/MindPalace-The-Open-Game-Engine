@@ -28,7 +28,7 @@ pub struct PlayerHost {
     pub(crate) renderer: Option<Renderer2D>,
     pub(crate) plugin: Arc<dyn GamePlugin>,
     pub(crate) render_stage: Option<Box<dyn RenderStage>>,
-    pub(crate) render_stage_format: Option<mp_render::wgpu::TextureFormat>,
+    pub(crate) render_stage_format: Option<mp_render::TextureFormat>,
     pub(crate) textures: BTreeMap<u32, Texture2D>,
     pub(crate) batch: QuadBatch,
     pub(crate) quads: Vec<QuadInstance>,
@@ -135,14 +135,14 @@ impl PlayerHost {
 
     /// Create or rebuild the 2D renderer when the surface format changes.
     pub(crate) fn ensure_renderer(&mut self, renderer: &mut RenderManager) -> bool {
-        let Some(format) = renderer.surface_format() else {
+        let Some(format) = renderer.surface_texture_format() else {
             return false;
         };
-        let Some(gpu) = renderer.gpu() else {
+        let Some(mut backend) = renderer.backend() else {
             return false;
         };
         if let Some(current) = self.renderer.as_mut() {
-            if let Err(error) = current.rebuild_for_format(&gpu.device, format) {
+            if let Err(error) = current.rebuild_for_format(&mut backend, format) {
                 if self.renderer_failures.should_log() {
                     log::error!("format rebuild failed: {error}");
                 }
@@ -151,16 +151,16 @@ impl PlayerHost {
             self.renderer_failures.reset();
             if self.render_stage_format != Some(format) {
                 self.render_stage = None;
-                self.render_stage = self.plugin.render_stage(gpu, format);
+                self.render_stage = self.plugin.render_stage(&mut backend, format);
                 self.render_stage_format = Some(format);
             }
             return true;
         }
-        match build_renderer(&self.app, &gpu.device, &gpu.queue, format) {
+        match build_renderer(&self.app, &mut backend, format) {
             Ok((next, textures)) => {
                 self.renderer_failures.reset();
                 self.renderer = Some(next);
-                self.render_stage = self.plugin.render_stage(gpu, format);
+                self.render_stage = self.plugin.render_stage(&mut backend, format);
                 self.render_stage_format = Some(format);
                 self.textures = textures;
                 true
@@ -177,9 +177,8 @@ impl PlayerHost {
 
 fn build_renderer(
     app: &GameApp,
-    device: &mp_render::wgpu::Device,
-    queue: &mp_render::wgpu::Queue,
-    format: mp_render::wgpu::TextureFormat,
+    backend: &mut mp_render::WgpuBackend,
+    format: mp_render::TextureFormat,
 ) -> Result<(Renderer2D, BTreeMap<u32, Texture2D>), String> {
     let source = app
         .asset_source()
@@ -187,19 +186,19 @@ fn build_renderer(
         .ok_or_else(|| "asset source unavailable".to_owned())?;
     let mut textures = BTreeMap::new();
     for asset in app.atlas_assets() {
-        let atlas = Atlas::load_from_source(device, queue, source.as_ref(), &asset.meta_path)
+        let atlas = Atlas::load_from_source(backend, source.as_ref(), &asset.meta_path)
             .map_err(|error| format!("atlas upload failed: {error}"))?;
         textures.insert(asset.texture_slot_id, atlas.texture);
     }
     for asset in app.font_assets() {
-        let font = Font::load_from_source(device, queue, source.as_ref(), &asset.meta_path)
+        let font = Font::load_from_source(backend, source.as_ref(), &asset.meta_path)
             .map_err(|error| format!("font upload failed: {error}"))?;
         textures.insert(asset.texture_slot_id, font.texture);
     }
-    let mut next = Renderer2D::new(device, queue, format)
+    let mut next = Renderer2D::new(backend, format)
         .map_err(|error| format!("2D pipeline creation failed: {error}"))?;
     for (&slot, texture) in &textures {
-        next.register_texture_at(device, slot, &texture.view);
+        next.register_texture_at(backend, slot, texture.id);
     }
     Ok((next, textures))
 }

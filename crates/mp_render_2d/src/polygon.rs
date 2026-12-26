@@ -15,27 +15,28 @@ const _: () = assert!(core::mem::size_of::<PolygonVertex>() == 32);
 const _: () = assert!(core::mem::align_of::<PolygonVertex>() == 16);
 
 impl PolygonVertex {
-    pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-        array_stride: core::mem::size_of::<PolygonVertex>() as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &[
-            wgpu::VertexAttribute {
-                offset: 0,
-                shader_location: 0,
-                format: wgpu::VertexFormat::Float32x2,
-            },
-            wgpu::VertexAttribute {
-                offset: 8,
-                shader_location: 1,
-                format: wgpu::VertexFormat::Float32x2,
-            },
-            wgpu::VertexAttribute {
-                offset: 16,
-                shader_location: 2,
-                format: wgpu::VertexFormat::Float32x4,
-            },
-        ],
-    };
+    pub const VERTEX_LAYOUT: mp_render::VertexBufferLayoutDesc<'static> =
+        mp_render::VertexBufferLayoutDesc {
+            array_stride: core::mem::size_of::<PolygonVertex>() as u64,
+            step_mode: mp_render::VertexStepMode::Vertex,
+            attributes: &[
+                mp_render::VertexAttributeDesc {
+                    offset: 0,
+                    shader_location: 0,
+                    format: mp_render::VertexFormat::Float32x2,
+                },
+                mp_render::VertexAttributeDesc {
+                    offset: 8,
+                    shader_location: 1,
+                    format: mp_render::VertexFormat::Float32x2,
+                },
+                mp_render::VertexAttributeDesc {
+                    offset: 16,
+                    shader_location: 2,
+                    format: mp_render::VertexFormat::Float32x4,
+                },
+            ],
+        };
 
     pub const fn new(pos: [f32; 2], color: [f32; 4]) -> Self {
         Self {

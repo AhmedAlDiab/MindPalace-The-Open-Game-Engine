@@ -72,8 +72,7 @@ fn one_to_one_sprites_16px_and_8px_sample_exact_texels_without_crop() {
 
     let mut headless = HeadlessRenderer::new(32, 32).unwrap();
     let tex = Texture2D::from_rgba8(
-        &headless.gpu().device,
-        &headless.gpu().queue,
+        headless.backend_mut(),
         atlas_w,
         atlas_h,
         &pixels,
@@ -81,7 +80,7 @@ fn one_to_one_sprites_16px_and_8px_sample_exact_texels_without_crop() {
         "atlas-uv-test",
     )
     .unwrap();
-    let slot = headless.register_texture(&tex.view);
+    let slot = headless.register_texture(tex.id);
 
     // Render 16x16 at (0..16, 0..16 -> center [8, 8]) and 8x8 at (20..28, 0..8 -> center [24, 4])
     // in a 32x32 y-down canvas centered at (16, 16).
@@ -164,8 +163,7 @@ fn one_by_one_frame_uv_is_non_degenerate_and_renders() {
 
     let mut headless = HeadlessRenderer::new(4, 4).unwrap();
     let tex = Texture2D::from_rgba8(
-        &headless.gpu().device,
-        &headless.gpu().queue,
+        headless.backend_mut(),
         4,
         4,
         &pixels,
@@ -173,7 +171,7 @@ fn one_by_one_frame_uv_is_non_degenerate_and_renders() {
         "atlas-1x1-test",
     )
     .unwrap();
-    let slot = headless.register_texture(&tex.view);
+    let slot = headless.register_texture(tex.id);
     let quads = [QuadInstance::sprite(
         [1.5, 1.5],
         [1.0, 1.0],
@@ -238,8 +236,7 @@ fn nine_slice_with_extruded_gutter_has_no_edge_seam() {
 
     let mut headless = HeadlessRenderer::new(20, 20).unwrap();
     let tex = Texture2D::from_rgba8(
-        &headless.gpu().device,
-        &headless.gpu().queue,
+        headless.backend_mut(),
         atlas_w,
         atlas_h,
         &pixels,
@@ -247,7 +244,7 @@ fn nine_slice_with_extruded_gutter_has_no_edge_seam() {
         "atlas-uv-test",
     )
     .unwrap();
-    let slot = headless.register_texture(&tex.view);
+    let slot = headless.register_texture(tex.id);
     let uv = frame_uv(&meta, "panel").unwrap();
     let insets = nine_slice_insets(&meta, "panel", [2.0, 2.0, 2.0, 2.0]).unwrap();
     let quads = [QuadInstance::nine_slice(

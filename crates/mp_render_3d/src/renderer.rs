@@ -1,5 +1,10 @@
 use mp_core::Color;
-use mp_render::{FrameContext, GpuContext, RenderPipeline};
+use mp_render::{
+    AsyncGpuBackend, BindGroupEntryDesc, BindGroupId, BufferDesc, BufferId, BufferUsage,
+    CommandList, DepthStencilAttachmentDesc, FrameContext, GpuBackend, IndexFormat, LoadOp,
+    RenderPassDesc, RenderPipeline, RenderTargetRef, SamplerId, StoreOp, TextureFormat, TextureId,
+    Viewport,
+};
 
 use crate::camera::IDENTITY;
 use crate::mesh::{Mesh3D, cube};
@@ -8,56 +13,109 @@ use crate::shader::DEFAULT_3D_SHADER;
 use crate::textured::{DEFAULT_3D_TEXTURED_SHADER, Pipeline3DConfig, Texture3D};
 use crate::uniforms::{DirectionalLight, ObjectUniform, SceneUniform};
 
+const INITIAL_UNIFORM_SLOTS: u32 = 64;
+
 /// Depth attachment load/store policy for a 3D render pass.
 #[derive(Clone, Copy, Debug)]
 pub struct DepthOps3D {
-    pub load: wgpu::LoadOp<f32>,
-    pub store: wgpu::StoreOp,
+    pub load: LoadOp<f32>,
+    pub store: StoreOp,
 }
 
 impl DepthOps3D {
     pub const CLEAR_DISCARD: Self = Self {
-        load: wgpu::LoadOp::Clear(1.0),
-        store: wgpu::StoreOp::Discard,
+        load: LoadOp::Clear(1.0),
+        store: StoreOp::Discard,
     };
     pub const CLEAR_STORE: Self = Self {
-        load: wgpu::LoadOp::Clear(1.0),
-        store: wgpu::StoreOp::Store,
+        load: LoadOp::Clear(1.0),
+        store: StoreOp::Store,
     };
     pub const LOAD_STORE: Self = Self {
-        load: wgpu::LoadOp::Load,
-        store: wgpu::StoreOp::Store,
+        load: LoadOp::Load,
+        store: StoreOp::Store,
     };
 }
 
 pub(super) struct DepthTarget {
-    pub(super) view: wgpu::TextureView,
+    pub(super) id: TextureId,
     pub(super) size: (u32, u32),
 }
 
-/// Owns the 3D pipeline, uniforms, mesh and a resize-aware depth buffer.
+/// Owns the 3D pipeline, dynamic uniform rings, mesh and a resize-aware depth buffer.
 pub struct Renderer3D {
     pipeline: Pipeline3D,
     config: Pipeline3DConfig,
-    format: wgpu::TextureFormat,
-    scene_buffer: wgpu::Buffer,
-    object_buffer: wgpu::Buffer,
-    scene_bind_group: wgpu::BindGroup,
-    object_bind_group: wgpu::BindGroup,
+    format: TextureFormat,
+    scene_buffer: BufferId,
+    object_buffer: BufferId,
+    scene_stride: u64,
+    object_stride: u64,
+    uniform_cap: u32,
+    uniform_next: u32,
+    scene_bind_group: BindGroupId,
+    object_bind_group: BindGroupId,
+    deferred_buffers: Vec<BufferId>,
+    deferred_bind_groups: Vec<BindGroupId>,
     default_texture: Option<Texture3D>,
-    custom_texture: Option<(wgpu::TextureView, wgpu::Sampler)>,
-    texture_bind_group: Option<wgpu::BindGroup>,
+    custom_texture: Option<(TextureId, SamplerId)>,
+    texture_bind_group: Option<BindGroupId>,
     mesh: Mesh3D,
     scene: SceneUniform,
     object: ObjectUniform,
     pub(super) depth: Option<DepthTarget>,
     pub(super) failed_depth: Option<(u32, u32)>,
-    pub(super) failed_format: Option<wgpu::TextureFormat>,
-    pub(super) pending_depth_check: Option<crate::depth::PendingDepthCheck>,
+    pub(super) failed_format: Option<TextureFormat>,
+    pub(super) pending_depth_check: Option<(TextureId, (u32, u32))>,
+}
+
+fn aligned_stride(size: usize, align: u64) -> u64 {
+    let a = align.max(1);
+    (size as u64).div_ceil(a) * a
+}
+
+fn alloc_uniform_buf(
+    backend: &mut dyn GpuBackend,
+    label: &str,
+    size: u64,
+) -> Result<BufferId, String> {
+    backend
+        .create_buffer(&BufferDesc {
+            label,
+            size,
+            usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
+        })
+        .map_err(|e| e.to_string())
+}
+
+fn create_uniform_bind_group(
+    backend: &mut dyn GpuBackend,
+    label: &str,
+    layout: mp_render::BindGroupLayoutId,
+    buffer: BufferId,
+    size: u64,
+) -> Result<BindGroupId, String> {
+    backend
+        .create_bind_group(
+            label,
+            layout,
+            &[BindGroupEntryDesc::Buffer {
+                binding: 0,
+                buffer,
+                offset: 0,
+                size,
+            }],
+        )
+        .map_err(|e| e.to_string())
 }
 
 impl Renderer3D {
     pub const DEFAULT_CLEAR_COLOR: Color = Color::rgb(0.15170372, 0.15170372, 0.24780053);
+
+    /// Reset the per-frame dynamic uniform ring cursors.
+    pub fn begin_frame(&mut self) {
+        self.uniform_next = 0;
+    }
 
     /// Whether the most recent depth-target allocation or validation failed.
     pub fn depth_failed(&self) -> bool {
@@ -65,48 +123,46 @@ impl Renderer3D {
     }
 
     /// The last target format whose rebuild failed, if any.
-    pub fn failed_format(&self) -> Option<wgpu::TextureFormat> {
+    pub fn failed_format(&self) -> Option<TextureFormat> {
         self.failed_format
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Result<Self, String> {
-        pollster::block_on(Self::new_async(device, format))
+    pub fn new(backend: &mut dyn GpuBackend, format: TextureFormat) -> Result<Self, String> {
+        Self::create_sync(backend, format, Pipeline3DConfig::default())
     }
 
     /// Create a renderer asynchronously for the given target format.
-    pub async fn new_async(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
+    pub async fn new_async<B: AsyncGpuBackend>(
+        backend: &mut B,
+        format: TextureFormat,
     ) -> Result<Self, String> {
-        Self::create_async(device, None, format, Pipeline3DConfig::default()).await
+        Self::create_async(backend, format, Pipeline3DConfig::default()).await
     }
 
     /// Create a renderer with optional texturing or alpha blending.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn with_config(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        format: wgpu::TextureFormat,
+        backend: &mut dyn GpuBackend,
+        format: TextureFormat,
         config: Pipeline3DConfig,
     ) -> Result<Self, String> {
-        pollster::block_on(Self::with_config_async(device, queue, format, config))
+        Self::create_sync(backend, format, config)
     }
 
     /// Create a configured renderer asynchronously.
-    pub async fn with_config_async(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        format: wgpu::TextureFormat,
+    pub async fn with_config_async<B: AsyncGpuBackend>(
+        backend: &mut B,
+        format: TextureFormat,
         config: Pipeline3DConfig,
     ) -> Result<Self, String> {
-        Self::create_async(device, Some(queue), format, config).await
+        Self::create_async(backend, format, config).await
     }
 
-    async fn create_async(
-        device: &wgpu::Device,
-        queue: Option<&wgpu::Queue>,
-        format: wgpu::TextureFormat,
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    fn create_sync(
+        backend: &mut dyn GpuBackend,
+        format: TextureFormat,
         config: Pipeline3DConfig,
     ) -> Result<Self, String> {
         let shader = if config.textured {
@@ -114,38 +170,77 @@ impl Renderer3D {
         } else {
             DEFAULT_3D_SHADER
         };
-        let pipeline = Pipeline3D::new_with_config_async(device, format, shader, config).await?;
-        let scene_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("mp-3d-scene"),
-            size: core::mem::size_of::<SceneUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let object_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("mp-3d-object"),
-            size: core::mem::size_of::<ObjectUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let pipeline = Pipeline3D::new_with_config(backend, format, shader, config)?;
+        Self::finish_create(backend, pipeline, format, config)
+    }
+
+    async fn create_async<B: AsyncGpuBackend>(
+        backend: &mut B,
+        format: TextureFormat,
+        config: Pipeline3DConfig,
+    ) -> Result<Self, String> {
+        let shader = if config.textured {
+            DEFAULT_3D_TEXTURED_SHADER
+        } else {
+            DEFAULT_3D_SHADER
+        };
+        let pipeline = Pipeline3D::new_with_config_async(backend, format, shader, config).await?;
+        Self::finish_create(backend, pipeline, format, config)
+    }
+
+    fn finish_create(
+        backend: &mut dyn GpuBackend,
+        pipeline: Pipeline3D,
+        format: TextureFormat,
+        config: Pipeline3DConfig,
+    ) -> Result<Self, String> {
+        let align = u64::from(backend.limits().min_uniform_buffer_offset_alignment.max(1));
+        let scene_stride = aligned_stride(core::mem::size_of::<SceneUniform>(), align);
+        let object_stride = aligned_stride(core::mem::size_of::<ObjectUniform>(), align);
+        let uniform_cap = INITIAL_UNIFORM_SLOTS;
+        let scene_buffer = alloc_uniform_buf(
+            backend,
+            "mp-3d-scene",
+            scene_stride * u64::from(uniform_cap),
+        )?;
+        let object_buffer = match alloc_uniform_buf(
+            backend,
+            "mp-3d-object",
+            object_stride * u64::from(uniform_cap),
+        ) {
+            Ok(b) => b,
+            Err(error) => {
+                backend.destroy_buffer(scene_buffer);
+                pipeline.destroy(backend);
+                return Err(error);
+            }
+        };
         let (scene_bind_group, object_bind_group) =
-            Self::bind_groups(device, &pipeline, &scene_buffer, &object_buffer);
+            match Self::bind_groups(backend, &pipeline, scene_buffer, object_buffer) {
+                Ok(bgs) => bgs,
+                Err(error) => {
+                    backend.destroy_buffer(object_buffer);
+                    backend.destroy_buffer(scene_buffer);
+                    pipeline.destroy(backend);
+                    return Err(error);
+                }
+            };
         let default_texture = if config.textured {
-            queue.map(|q| Texture3D::white_1x1(device, q))
+            Some(Texture3D::white_1x1(backend))
         } else {
             None
         };
-        let texture_bind_group = match (pipeline.texture_layout.as_ref(), default_texture.as_ref())
-        {
+        let texture_bind_group = match (pipeline.texture_layout, default_texture.as_ref()) {
             (Some(layout), Some(tex)) => Some(Self::texture_bind_group(
-                device,
+                backend,
                 layout,
-                &tex.view,
-                &tex.sampler,
-            )),
+                tex.id,
+                tex.sampler,
+            )?),
             _ => None,
         };
         let (vertices, indices) = cube(1.0);
-        let mesh = Mesh3D::from_raw(device, &vertices, &indices);
+        let mesh = Mesh3D::from_raw(backend, &vertices, &indices);
         let scene = SceneUniform::new(
             &crate::camera::Camera3D::default(),
             1.0,
@@ -158,8 +253,14 @@ impl Renderer3D {
             format,
             scene_buffer,
             object_buffer,
+            scene_stride,
+            object_stride,
+            uniform_cap,
+            uniform_next: 0,
             scene_bind_group,
             object_bind_group,
+            deferred_buffers: Vec::new(),
+            deferred_bind_groups: Vec::new(),
             default_texture,
             custom_texture: None,
             texture_bind_group,
@@ -174,40 +275,51 @@ impl Renderer3D {
     }
 
     fn texture_bind_group(
-        device: &wgpu::Device,
-        layout: &wgpu::BindGroupLayout,
-        view: &wgpu::TextureView,
-        sampler: &wgpu::Sampler,
-    ) -> wgpu::BindGroup {
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mp-3d-texture-bind-group"),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
-            ],
-        })
+        backend: &mut dyn GpuBackend,
+        layout: mp_render::BindGroupLayoutId,
+        texture: TextureId,
+        sampler: SamplerId,
+    ) -> Result<BindGroupId, String> {
+        backend
+            .create_bind_group(
+                "mp-3d-texture-bind-group",
+                layout,
+                &[
+                    BindGroupEntryDesc::Texture {
+                        binding: 0,
+                        texture,
+                    },
+                    BindGroupEntryDesc::Sampler {
+                        binding: 1,
+                        sampler,
+                    },
+                ],
+            )
+            .map_err(|e| e.to_string())
     }
 
     /// Bind a custom base-color texture (requires `config.textured == true`).
-    pub fn set_texture(&mut self, device: &wgpu::Device, texture: &Texture3D) {
-        if let Some(layout) = self.pipeline.texture_layout.as_ref() {
-            self.custom_texture = Some((texture.view.clone(), texture.sampler.clone()));
-            self.texture_bind_group = Some(Self::texture_bind_group(
-                device,
-                layout,
-                &texture.view,
-                &texture.sampler,
-            ));
+    pub fn set_texture(&mut self, backend: &mut dyn GpuBackend, texture: &Texture3D) {
+        self.set_texture_id(backend, texture.id, texture.sampler);
+    }
+
+    /// Bind a custom base-color texture handle (requires `config.textured == true`).
+    pub fn set_texture_id(
+        &mut self,
+        backend: &mut dyn GpuBackend,
+        texture: TextureId,
+        sampler: SamplerId,
+    ) {
+        if let Some(old) = self.texture_bind_group.take() {
+            backend.destroy_bind_group(old);
+        }
+        if let Some(layout) = self.pipeline.texture_layout {
+            self.custom_texture = Some((texture, sampler));
+            self.texture_bind_group = Self::texture_bind_group(backend, layout, texture, sampler)
+                .inspect_err(|e| log::error!("3D texture bind group: {e}"))
+                .ok();
         } else {
             self.custom_texture = None;
-            self.texture_bind_group = None;
         }
     }
 
@@ -216,49 +328,104 @@ impl Renderer3D {
     }
 
     fn bind_groups(
-        device: &wgpu::Device,
+        backend: &mut dyn GpuBackend,
         pipeline: &Pipeline3D,
-        scene_buffer: &wgpu::Buffer,
-        object_buffer: &wgpu::Buffer,
-    ) -> (wgpu::BindGroup, wgpu::BindGroup) {
-        let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mp-3d-scene-bind-group"),
-            layout: &pipeline.scene_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: scene_buffer.as_entire_binding(),
-            }],
-        });
-        let object_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mp-3d-object-bind-group"),
-            layout: &pipeline.object_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: object_buffer.as_entire_binding(),
-            }],
-        });
-        (scene_bind_group, object_bind_group)
+        scene_buffer: BufferId,
+        object_buffer: BufferId,
+    ) -> Result<(BindGroupId, BindGroupId), String> {
+        let scene_bg = create_uniform_bind_group(
+            backend,
+            "mp-3d-scene-bind-group",
+            pipeline.scene_layout,
+            scene_buffer,
+            core::mem::size_of::<SceneUniform>() as u64,
+        )?;
+        let object_bg = match create_uniform_bind_group(
+            backend,
+            "mp-3d-object-bind-group",
+            pipeline.object_layout,
+            object_buffer,
+            core::mem::size_of::<ObjectUniform>() as u64,
+        ) {
+            Ok(bg) => bg,
+            Err(error) => {
+                backend.destroy_bind_group(scene_bg);
+                return Err(error);
+            }
+        };
+        Ok((scene_bg, object_bg))
+    }
+
+    fn flush_deferred(&mut self, backend: &mut dyn GpuBackend) {
+        for bg in self.deferred_bind_groups.drain(..) {
+            backend.destroy_bind_group(bg);
+        }
+        for buf in self.deferred_buffers.drain(..) {
+            backend.destroy_buffer(buf);
+        }
+    }
+
+    fn alloc_uniform_slot(&mut self, backend: &mut dyn GpuBackend) -> u32 {
+        if self.uniform_next >= self.uniform_cap {
+            let cap = self
+                .uniform_cap
+                .saturating_mul(2)
+                .max(INITIAL_UNIFORM_SLOTS);
+            let scene_buf =
+                alloc_uniform_buf(backend, "mp-3d-scene", self.scene_stride * u64::from(cap))
+                    .expect("3D scene uniform ring growth");
+            let object_buf =
+                alloc_uniform_buf(backend, "mp-3d-object", self.object_stride * u64::from(cap))
+                    .expect("3D object uniform ring growth");
+            let (scene_bg, object_bg) =
+                Self::bind_groups(backend, &self.pipeline, scene_buf, object_buf)
+                    .expect("3D uniform bind group rebuild");
+            self.deferred_buffers
+                .push(core::mem::replace(&mut self.scene_buffer, scene_buf));
+            self.deferred_buffers
+                .push(core::mem::replace(&mut self.object_buffer, object_buf));
+            self.deferred_bind_groups
+                .push(core::mem::replace(&mut self.scene_bind_group, scene_bg));
+            self.deferred_bind_groups
+                .push(core::mem::replace(&mut self.object_bind_group, object_bg));
+            self.uniform_cap = cap;
+        }
+        let slot = self.uniform_next;
+        self.uniform_next += 1;
+        slot
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn rebuild_for_format(
         &mut self,
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
+        backend: &mut dyn GpuBackend,
+        format: TextureFormat,
     ) -> Result<(), String> {
         if self.format == format {
             return Ok(());
         }
-        pollster::block_on(self.rebuild_for_format_async(device, format))
+        let shader = if self.config.textured {
+            DEFAULT_3D_TEXTURED_SHADER
+        } else {
+            DEFAULT_3D_SHADER
+        };
+        let pipeline = match Pipeline3D::new_with_config(backend, format, shader, self.config) {
+            Ok(pipeline) => pipeline,
+            Err(error) => {
+                self.failed_format = Some(format);
+                return Err(error);
+            }
+        };
+        self.install_pipeline(backend, pipeline, format)
     }
 
     /// Build and validate a candidate pipeline and bindings before replacing
     /// live state. A rejected format keeps the previous pipeline, uniforms,
     /// depth buffer, and texture bindings intact.
-    pub async fn rebuild_for_format_async(
+    pub async fn rebuild_for_format_async<B: AsyncGpuBackend>(
         &mut self,
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
+        backend: &mut B,
+        format: TextureFormat,
     ) -> Result<(), String> {
         if self.format == format {
             return Ok(());
@@ -269,24 +436,50 @@ impl Renderer3D {
             DEFAULT_3D_SHADER
         };
         let pipeline =
-            match Pipeline3D::new_with_config_async(device, format, shader, self.config).await {
+            match Pipeline3D::new_with_config_async(backend, format, shader, self.config).await {
                 Ok(pipeline) => pipeline,
                 Err(error) => {
                     self.failed_format = Some(format);
                     return Err(error);
                 }
             };
+        self.install_pipeline(backend, pipeline, format)
+    }
+
+    fn install_pipeline(
+        &mut self,
+        backend: &mut dyn GpuBackend,
+        pipeline: Pipeline3D,
+        format: TextureFormat,
+    ) -> Result<(), String> {
         let (scene_bind_group, object_bind_group) =
-            Self::bind_groups(device, &pipeline, &self.scene_buffer, &self.object_buffer);
+            match Self::bind_groups(backend, &pipeline, self.scene_buffer, self.object_buffer) {
+                Ok(bgs) => bgs,
+                Err(error) => {
+                    pipeline.destroy(backend);
+                    self.failed_format = Some(format);
+                    return Err(error);
+                }
+            };
         let mut clear_custom_texture = false;
-        let texture_bind_group = match pipeline.texture_layout.as_ref() {
+        let texture_bind_group = match pipeline.texture_layout {
             Some(layout) => {
-                if let Some((view, sampler)) = self.custom_texture.as_ref() {
-                    Some(Self::texture_bind_group(device, layout, view, sampler))
+                let pair = self
+                    .custom_texture
+                    .or_else(|| self.default_texture.as_ref().map(|t| (t.id, t.sampler)));
+                if let Some((tex, sampler)) = pair {
+                    match Self::texture_bind_group(backend, layout, tex, sampler) {
+                        Ok(bg) => Some(bg),
+                        Err(error) => {
+                            backend.destroy_bind_group(object_bind_group);
+                            backend.destroy_bind_group(scene_bind_group);
+                            pipeline.destroy(backend);
+                            self.failed_format = Some(format);
+                            return Err(error);
+                        }
+                    }
                 } else {
-                    self.default_texture.as_ref().map(|tex| {
-                        Self::texture_bind_group(device, layout, &tex.view, &tex.sampler)
-                    })
+                    None
                 }
             }
             None => {
@@ -294,28 +487,51 @@ impl Renderer3D {
                 None
             }
         };
-        self.scene_bind_group = scene_bind_group;
-        self.object_bind_group = object_bind_group;
+        let old_scene_bg = core::mem::replace(&mut self.scene_bind_group, scene_bind_group);
+        let old_object_bg = core::mem::replace(&mut self.object_bind_group, object_bind_group);
+        backend.destroy_bind_group(old_scene_bg);
+        backend.destroy_bind_group(old_object_bg);
+        if let Some(old_tex_bg) = self.texture_bind_group.take() {
+            backend.destroy_bind_group(old_tex_bg);
+        }
         self.texture_bind_group = texture_bind_group;
         if clear_custom_texture {
             self.custom_texture = None;
         }
-        self.pipeline = pipeline;
+        let old_pipeline = core::mem::replace(&mut self.pipeline, pipeline);
+        old_pipeline.destroy(backend);
         self.format = format;
         self.failed_format = None;
         Ok(())
     }
 
-    pub fn format(&self) -> wgpu::TextureFormat {
+    pub fn format(&self) -> TextureFormat {
         self.format
+    }
+
+    pub fn pipeline_id(&self) -> mp_render::PipelineId {
+        self.pipeline.pipeline_id()
+    }
+
+    pub fn depth_texture_id(&self) -> Option<TextureId> {
+        self.depth.as_ref().map(|d| d.id)
+    }
+
+    pub fn depth_size(&self) -> Option<(u32, u32)> {
+        self.depth.as_ref().map(|d| d.size)
     }
 
     pub fn mesh(&self) -> &Mesh3D {
         &self.mesh
     }
 
-    pub fn set_mesh(&mut self, mesh: Mesh3D) {
-        self.mesh = mesh;
+    pub fn set_mesh(&mut self, backend: &mut dyn GpuBackend, mesh: Mesh3D) {
+        let old = core::mem::replace(&mut self.mesh, mesh);
+        old.destroy(backend);
+    }
+
+    pub fn replace_mesh(&mut self, mesh: Mesh3D) -> Mesh3D {
+        core::mem::replace(&mut self.mesh, mesh)
     }
 
     pub fn set_scene_uniform(&mut self, scene: SceneUniform) {
@@ -334,19 +550,20 @@ impl Renderer3D {
         &self.object
     }
 
-    /// Upload uniforms and draw the mesh with a cleared depth buffer.
+    /// Record uniform uploads and draw the mesh with a cleared depth buffer.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_frame(
         &mut self,
-        gpu: &GpuContext,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
+        backend: &mut dyn GpuBackend,
+        cmd: &mut CommandList,
+        target: RenderTargetRef,
         width: u32,
         height: u32,
-        color_load: wgpu::LoadOp<wgpu::Color>,
+        color_load: LoadOp<Color>,
     ) {
         self.draw_frame_over(
-            gpu,
-            encoder,
+            backend,
+            cmd,
             target,
             width,
             height,
@@ -355,86 +572,121 @@ impl Renderer3D {
         );
     }
 
-    /// Upload uniforms and draw the mesh with explicit color and depth ops.
+    /// Record uniform uploads and draw the mesh with explicit color and depth ops.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_frame_over(
         &mut self,
-        gpu: &GpuContext,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
+        backend: &mut dyn GpuBackend,
+        cmd: &mut CommandList,
+        target: RenderTargetRef,
         width: u32,
         height: u32,
-        color_load: wgpu::LoadOp<wgpu::Color>,
+        color_load: LoadOp<Color>,
         depth_ops: DepthOps3D,
     ) {
-        self.poll_depth_check(&gpu.device);
+        self.draw_frame_in_viewport(
+            backend, cmd, target, width, height, None, color_load, depth_ops,
+        );
+    }
+
+    /// Record uniform uploads and draw the mesh into an optional sub-viewport.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_frame_in_viewport(
+        &mut self,
+        backend: &mut dyn GpuBackend,
+        cmd: &mut CommandList,
+        target: RenderTargetRef,
+        width: u32,
+        height: u32,
+        viewport: Option<Viewport>,
+        color_load: LoadOp<Color>,
+        depth_ops: DepthOps3D,
+    ) {
+        if self.uniform_next == 0
+            && (!self.deferred_buffers.is_empty() || !self.deferred_bind_groups.is_empty())
+        {
+            self.flush_deferred(backend);
+        }
+        self.poll_depth_check(backend);
         let failed = self.failed_depth == Some((width.max(1), height.max(1)));
         if failed
             || self
-                .ensure_depth(&gpu.device, width, height)
+                .ensure_depth(backend, width, height)
                 .inspect_err(|e| log::error!("3D depth: {e}"))
                 .is_err()
             || self.depth.is_none()
         {
             if self.depth_failed() {
-                gpu.mark_depth_failed();
+                backend.mark_depth_failed();
             }
-            if let wgpu::LoadOp::Clear(_) = color_load {
-                let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("mp-3d-fallback-clear"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: color_load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    ..Default::default()
-                });
+            if let LoadOp::Clear(color) = color_load {
+                cmd.clear_color(target, color);
             }
             return;
         }
-        gpu.queue
-            .write_buffer(&self.scene_buffer, 0, bytemuck::bytes_of(&self.scene));
-        gpu.queue
-            .write_buffer(&self.object_buffer, 0, bytemuck::bytes_of(&self.object));
+        let slot = self.alloc_uniform_slot(backend);
+        let scene_offset = u64::from(slot) * self.scene_stride;
+        let object_offset = u64::from(slot) * self.object_stride;
+        cmd.upload_buffer(
+            self.scene_buffer,
+            scene_offset,
+            bytemuck::bytes_of(&self.scene),
+        );
+        cmd.upload_buffer(
+            self.object_buffer,
+            object_offset,
+            bytemuck::bytes_of(&self.object),
+        );
         let Some(depth) = self.depth.as_ref() else {
             return;
         };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("mp-3d-pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: color_load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &depth.view,
-                depth_ops: Some(wgpu::Operations {
-                    load: depth_ops.load,
-                    store: depth_ops.store,
-                }),
-                stencil_ops: None,
+        let mut color = mp_render::ColorAttachmentDesc::load(target);
+        color.load = color_load;
+        let mut pass = cmd.begin_pass(RenderPassDesc {
+            label: "mp-3d-pass",
+            color,
+            depth_stencil: Some(DepthStencilAttachmentDesc {
+                texture: depth.id,
+                depth_load: Some(depth_ops.load),
+                depth_store: Some(depth_ops.store),
+                stencil_load: None,
+                stencil_store: None,
             }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
         });
-        pass.set_pipeline(self.pipeline.pipeline());
-        pass.set_bind_group(0, &self.scene_bind_group, &[]);
-        pass.set_bind_group(1, &self.object_bind_group, &[]);
-        if let Some(tex_bg) = self.texture_bind_group.as_ref() {
+        if let Some(vp) = viewport {
+            pass.set_viewport(vp);
+        }
+        pass.set_pipeline(self.pipeline.pipeline_id());
+        pass.set_bind_group(0, self.scene_bind_group, &[scene_offset as u32]);
+        pass.set_bind_group(1, self.object_bind_group, &[object_offset as u32]);
+        if let Some(tex_bg) = self.texture_bind_group {
             pass.set_bind_group(2, tex_bg, &[]);
         }
-        pass.set_vertex_buffer(0, self.mesh.vertex_buffer.slice(..));
-        pass.set_index_buffer(self.mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        let vbytes =
+            u64::from(self.mesh.vertex_count) * core::mem::size_of::<crate::Vertex3D>() as u64;
+        let ibytes = u64::from(self.mesh.index_count) * core::mem::size_of::<u32>() as u64;
+        pass.set_vertex_buffer(0, self.mesh.vertex_buffer, 0, vbytes);
+        pass.set_index_buffer(self.mesh.index_buffer, 0, ibytes, IndexFormat::Uint32);
         pass.draw_indexed(0..self.mesh.index_count, 0, 0..1);
+    }
+
+    pub fn destroy(mut self, backend: &mut dyn GpuBackend) {
+        self.flush_deferred(backend);
+        if let Some(bg) = self.texture_bind_group.take() {
+            backend.destroy_bind_group(bg);
+        }
+        if let Some(tex) = self.default_texture.take() {
+            tex.destroy(backend);
+        }
+        backend.destroy_bind_group(self.object_bind_group);
+        backend.destroy_bind_group(self.scene_bind_group);
+        backend.destroy_buffer(self.object_buffer);
+        backend.destroy_buffer(self.scene_buffer);
+        if let Some(depth) = self.depth.take() {
+            backend.destroy_texture(depth.id);
+        }
+        self.mesh.destroy(backend);
+        self.pipeline.destroy(backend);
     }
 }
 
@@ -464,60 +716,29 @@ impl RenderPipeline for Renderer3D {
             {
                 if self.failed_format == Some(frame.format) {
                     if frame.clear_this_pass {
-                        let _clear = frame
-                            .encoder
-                            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                                label: Some("mp-3d-format-fallback-clear"),
-                                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                    view: frame.view,
-                                    depth_slice: None,
-                                    resolve_target: None,
-                                    ops: wgpu::Operations {
-                                        load: wgpu::LoadOp::Clear(mp_render::to_wgpu_color(
-                                            frame.clear_color,
-                                        )),
-                                        store: wgpu::StoreOp::Store,
-                                    },
-                                })],
-                                ..Default::default()
-                            });
+                        frame.cmd.clear_color(frame.target, frame.clear_color);
                     }
                     return;
                 }
-                if let Err(error) = self.rebuild_for_format(frame.device, frame.format) {
+                if let Err(error) = self.rebuild_for_format(frame.backend, frame.format) {
                     log::error!("3D format rebuild: {error}");
                     if frame.clear_this_pass {
-                        let _clear = frame
-                            .encoder
-                            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                                label: Some("mp-3d-format-fallback-clear"),
-                                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                    view: frame.view,
-                                    depth_slice: None,
-                                    resolve_target: None,
-                                    ops: wgpu::Operations {
-                                        load: wgpu::LoadOp::Clear(mp_render::to_wgpu_color(
-                                            frame.clear_color,
-                                        )),
-                                        store: wgpu::StoreOp::Store,
-                                    },
-                                })],
-                                ..Default::default()
-                            });
+                        frame.cmd.clear_color(frame.target, frame.clear_color);
                     }
                     return;
                 }
             }
         }
         let load = if frame.clear_this_pass {
-            wgpu::LoadOp::Clear(mp_render::to_wgpu_color(frame.clear_color))
+            LoadOp::Clear(frame.clear_color)
         } else {
-            wgpu::LoadOp::Load
+            LoadOp::Load
         };
+        self.begin_frame();
         self.draw_frame(
-            frame.gpu,
-            frame.encoder,
-            frame.view,
+            frame.backend,
+            frame.cmd,
+            frame.target,
             frame.width,
             frame.height,
             load,
@@ -528,53 +749,51 @@ impl RenderPipeline for Renderer3D {
 #[test]
 fn matching_draw_keeps_pipeline_and_depth() {
     let mut h = mp_render_2d::HeadlessRenderer::new(32, 32).unwrap();
-    let mut r = Renderer3D::new(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-    r.ensure_depth(&h.gpu().device, 32, 32).unwrap();
-    let pipeline = r.pipeline.pipeline().clone();
-    let depth = r.depth.as_ref().unwrap().view.clone();
-    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
+    let mut r = Renderer3D::new(h.backend_mut(), TextureFormat::Rgba8UnormSrgb).unwrap();
+    r.ensure_depth(h.backend_mut(), 32, 32).unwrap();
+    let pipeline = r.pipeline_id();
+    let depth = r.depth_texture_id().unwrap();
+    h.render_with(Color::BLACK, |backend, cmd, target, _, _| {
         r.draw(&mut FrameContext {
-            gpu,
-            device: &gpu.device,
-            queue: &gpu.queue,
-            encoder,
-            view,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            backend,
+            cmd,
+            target,
+            format: TextureFormat::Rgba8UnormSrgb,
             width: 32,
             height: 32,
             clear_this_pass: false,
             clear_color: Color::BLACK,
         });
     });
-    assert_eq!(r.pipeline.pipeline(), &pipeline);
-    assert_eq!(r.depth.as_ref().unwrap().view, depth);
+    assert_eq!(r.pipeline_id(), pipeline);
+    assert_eq!(r.depth_texture_id(), Some(depth));
     assert!(r.pending_depth_check.is_none());
+    r.destroy(h.backend_mut());
 }
 
 #[test]
 fn failed_format_latches_and_clears_on_valid_format() {
     let mut h = mp_render_2d::HeadlessRenderer::new(16, 16).unwrap();
-    let mut r = Renderer3D::new(&h.gpu().device, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-    r.failed_format = Some(wgpu::TextureFormat::Bgra8UnormSrgb);
-    h.render_with(Color::BLACK, |gpu, encoder, view, _, _| {
+    let mut r = Renderer3D::new(h.backend_mut(), TextureFormat::Rgba8UnormSrgb).unwrap();
+    r.failed_format = Some(TextureFormat::Bgra8UnormSrgb);
+    h.render_with(Color::BLACK, |backend, cmd, target, _, _| {
         r.draw(&mut FrameContext {
-            gpu,
-            device: &gpu.device,
-            queue: &gpu.queue,
-            encoder,
-            view,
-            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            backend,
+            cmd,
+            target,
+            format: TextureFormat::Bgra8UnormSrgb,
             width: 16,
             height: 16,
             clear_this_pass: true,
             clear_color: Color::BLACK,
         });
     });
-    assert_eq!(r.failed_format, Some(wgpu::TextureFormat::Bgra8UnormSrgb));
-    assert_eq!(r.format(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    assert_eq!(r.failed_format, Some(TextureFormat::Bgra8UnormSrgb));
+    assert_eq!(r.format(), TextureFormat::Rgba8UnormSrgb);
     assert!(
-        r.rebuild_for_format(&h.gpu().device, wgpu::TextureFormat::Rgba8Unorm)
+        r.rebuild_for_format(h.backend_mut(), TextureFormat::Rgba8Unorm)
             .is_ok()
     );
     assert!(r.failed_format.is_none());
+    r.destroy(h.backend_mut());
 }

@@ -104,6 +104,7 @@ impl RenderManager {
                     .map_err(|error| RenderError::SurfaceCreation(format!("{error:?}")))?;
                 let had_gpu = self.gpu.is_some();
                 if let Some(gpu) = webgpu_gpu {
+                    self.backend = Some(crate::WgpuBackend::new(gpu.clone()));
                     self.gpu = Some(gpu);
                 }
                 return match self.attach_surface(surface, width, height) {
@@ -149,6 +150,7 @@ impl RenderManager {
         }
         let had_gpu = self.gpu.is_some();
         if let Some(gpu) = new_gpu {
+            self.backend = Some(crate::WgpuBackend::new(gpu.clone()));
             self.gpu = Some(gpu);
         }
         match self.attach_surface(surface, width, height) {

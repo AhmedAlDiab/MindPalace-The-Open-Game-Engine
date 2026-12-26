@@ -560,7 +560,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             "distinct_colours": stats.distinct_colours,
             "state_hash": snapshot.state_hash,
             "adapter": info.name,
-            "backend": format!("{:?}", info.backend),
+            "backend": info.backend,
         });
         if let Some(diag) = &ui_diag {
             // Summary by default; `--verbose` keeps the full widget array.
@@ -817,18 +817,19 @@ pub(crate) fn upload_assets(
     app: &GameApp,
     renderer: &mut HeadlessRenderer,
 ) -> Result<Vec<Texture2D>, RunnerError> {
-    let gpu = renderer.gpu();
+    let (backend, r2d) = renderer.split_backend_and_renderer();
     let mut textures = std::collections::BTreeMap::new();
     for upload in app.texture_uploads() {
-        textures.insert(upload.slot, upload.load(gpu).map_err(RunnerError::asset)?);
+        textures.insert(
+            upload.slot,
+            upload.load(backend).map_err(RunnerError::asset)?,
+        );
     }
     // Finish all fallible loads before replacing even one reused binding.
     for (&slot, texture) in &textures {
-        renderer.register_texture_at(slot, &texture.view);
+        r2d.register_texture_at(backend, slot, texture.id);
     }
-    renderer
-        .renderer_mut()
-        .retain_texture_slots(|slot| textures.contains_key(&slot));
+    r2d.retain_texture_slots(backend, |slot| textures.contains_key(&slot));
     Ok(textures.into_values().collect())
 }
 

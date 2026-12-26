@@ -187,3 +187,95 @@ fn polygon_ribbon_and_plotter_do_not_allocate_after_warmup() {
         "polygon/ribbon/plotter allocated on the heap"
     );
 }
+
+#[test]
+fn renderer_2d_and_polygon_command_recording_do_not_allocate_after_warmup() {
+    use mp_render::{CommandList, HeadlessRecorderBackend, RenderTargetRef, TextureFormat};
+    use mp_render_2d::{CameraView, PolygonBatch, PolygonPipeline, Renderer2D};
+
+    let mut backend = HeadlessRecorderBackend::new();
+    backend.set_recording(false);
+    let mut r2d = Renderer2D::new(&mut backend, TextureFormat::Rgba8UnormSrgb).unwrap();
+    let mut poly = PolygonPipeline::new(&mut backend, TextureFormat::Rgba8UnormSrgb).unwrap();
+    let mut qbatch = QuadBatch::with_capacity(64);
+    let mut pbatch = PolygonBatch::with_capacity(64, 128);
+    let mut cmd = CommandList::with_capacity(16 * 1024, 16, 8, 64);
+
+    for i in 0..8 {
+        qbatch.push(QuadInstance::sprite(
+            [i as f32 * 8.0, 0.0],
+            [8.0, 8.0],
+            0.0,
+            [0.0, 0.0, 1.0, 1.0],
+            [1.0; 4],
+            0,
+            0.0,
+        ));
+    }
+    pbatch.push_convex_fan(
+        &[[0.0, 0.0], [16.0, 0.0], [16.0, 16.0], [0.0, 16.0]],
+        [1.0; 4],
+    );
+    let cam = CameraView::default();
+
+    // Warm up upload staging, instance buffer, viewport rings, and draw ranges.
+    for _ in 0..4 {
+        r2d.begin_frame();
+        poly.begin_frame();
+        cmd.reset();
+        r2d.record_scissored_at(
+            &mut backend,
+            &mut cmd,
+            RenderTargetRef::Surface,
+            (128, 128),
+            cam,
+            None,
+            &mut qbatch,
+            None,
+            0,
+        );
+        poly.record(
+            &mut backend,
+            &mut cmd,
+            RenderTargetRef::Surface,
+            (128, 128),
+            cam,
+            None,
+            &pbatch,
+        );
+    }
+
+    ALLOCATIONS.with(|_| {});
+    let before = ALLOCATIONS.get();
+    for _ in 0..100 {
+        r2d.begin_frame();
+        poly.begin_frame();
+        cmd.reset();
+        r2d.record_scissored_at(
+            &mut backend,
+            &mut cmd,
+            RenderTargetRef::Surface,
+            (128, 128),
+            cam,
+            None,
+            &mut qbatch,
+            None,
+            0,
+        );
+        poly.record(
+            &mut backend,
+            &mut cmd,
+            RenderTargetRef::Surface,
+            (128, 128),
+            cam,
+            None,
+            &pbatch,
+        );
+        std::hint::black_box(cmd.passes().len());
+    }
+    let after = ALLOCATIONS.get();
+    assert_eq!(
+        before, after,
+        "Renderer2D / PolygonPipeline command recording allocated on the heap"
+    );
+}

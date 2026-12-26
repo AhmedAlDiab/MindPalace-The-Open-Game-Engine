@@ -44,27 +44,27 @@ impl Hybrid3DHost {
 
     /// Create or rebuild the renderers whenever the surface format changes.
     fn ensure_renderers(&mut self, renderer: &mut RenderManager) -> bool {
-        let Some(format) = renderer.surface_format() else {
+        let Some(format) = renderer.surface_texture_format() else {
             return false;
         };
-        let Some(gpu) = renderer.gpu() else {
+        let Some(mut backend) = renderer.backend() else {
             return false;
         };
         if let (Some(r2), Some(r3)) = (&mut self.renderer2d, &mut self.renderer3d) {
             return r2
-                .rebuild_for_format(&gpu.device, format)
-                .and_then(|()| r3.rebuild_for_format(&gpu.device, format))
+                .rebuild_for_format(&mut backend, format)
+                .and_then(|()| r3.rebuild_for_format(&mut backend, format))
                 .inspect_err(|e| log::error!("format rebuild failed: {e}"))
                 .is_ok();
         }
-        let renderer3d = match Renderer3D::new(&gpu.device, format) {
+        let renderer3d = match Renderer3D::new(&mut backend, format) {
             Ok(renderer) => renderer,
             Err(error) => {
                 log::error!("3d renderer init failed: {error}");
                 return false;
             }
         };
-        let mut renderer2d = match Renderer2D::new(&gpu.device, &gpu.queue, format) {
+        let mut renderer2d = match Renderer2D::new(&mut backend, format) {
             Ok(renderer) => renderer,
             Err(error) => {
                 log::error!("2d renderer init failed: {error}");
@@ -72,14 +72,14 @@ impl Hybrid3DHost {
             }
         };
         let source: &dyn AssetSource = &*self.source;
-        let font = match Font::load_from_source(&gpu.device, &gpu.queue, source, scene::FONT_PATH) {
+        let font = match Font::load_from_source(&mut backend, source, scene::FONT_PATH) {
             Ok(font) => font,
             Err(error) => {
                 log::error!("font load failed: {error}");
                 return false;
             }
         };
-        self.font_slot = renderer2d.register_texture(&gpu.device, &font.texture.view);
+        self.font_slot = renderer2d.register_texture(&mut backend, font.texture.id);
         self.font = Some(font);
         self.renderer3d = Some(renderer3d);
         self.renderer2d = Some(renderer2d);

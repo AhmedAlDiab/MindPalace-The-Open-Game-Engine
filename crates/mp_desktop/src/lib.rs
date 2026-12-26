@@ -288,7 +288,7 @@ impl PreviewState {
     }
 
     fn refresh_textures(&mut self) -> Result<(), String> {
-        let gpu = self.renderer.gpu().ok_or("GPU unavailable")?;
+        let mut backend = self.renderer.backend().ok_or("GPU unavailable")?;
         let graphics = self
             .graphics
             .as_mut()
@@ -296,7 +296,7 @@ impl PreviewState {
         graphics.textures = upload_preview_textures(
             &self.app,
             &mut graphics.renderer2d,
-            gpu,
+            &mut backend,
             Some(&graphics.textures),
         )?;
         Ok(())
@@ -328,11 +328,11 @@ fn preview_resume_plan(surface_available: bool, graphics_available: bool) -> Pre
 
 fn apply_initial_shader(
     renderer: &mut Renderer2D,
-    gpu: &mp_render::GpuContext,
+    backend: &mut mp_render::WgpuBackend,
     shader: Option<&str>,
 ) -> Result<(), String> {
     if let Some(source) = shader.filter(|source| *source != DEFAULT_QUAD_SHADER)
-        && !renderer.set_shader(&gpu.device, source)
+        && !renderer.set_shader(backend, source)
     {
         return Err("preview WGSL shader rejected".to_owned());
     }
@@ -347,18 +347,18 @@ impl PreviewGraphics {
         previous: Option<&PreviewTextures>,
     ) -> Result<Self, String> {
         let format = renderer
-            .surface_format()
+            .surface_texture_format()
             .ok_or("surface format unavailable")?;
-        let gpu = renderer.gpu().ok_or("GPU context unavailable")?;
-        let mut renderer2d = Renderer2D::new(&gpu.device, &gpu.queue, format)
+        let mut backend = renderer.backend().ok_or("GPU backend unavailable")?;
+        let mut renderer2d = Renderer2D::new(&mut backend, format)
             .map_err(|error| format!("2D pipeline creation failed: {error}"))?;
-        apply_initial_shader(&mut renderer2d, gpu, shader)?;
-        let textures = upload_preview_textures(app, &mut renderer2d, gpu, previous)?;
+        apply_initial_shader(&mut renderer2d, &mut backend, shader)?;
+        let textures = upload_preview_textures(app, &mut renderer2d, &mut backend, previous)?;
         let mut materials = mp_render_2d::Material2dCache::new(format);
         for key in app.material_shader_refs() {
             if let Ok(bytes) = app.load_data_bytes(&key)
                 && let Ok(src) = std::str::from_utf8(&bytes)
-                && let Err(err) = materials.load_or_reload(&gpu.device, &key, src)
+                && let Err(err) = materials.load_or_reload(&mut backend, &key, src)
             {
                 eprintln!("[material] failed to compile `{key}`: {err}");
             }
@@ -903,64 +903,68 @@ impl PreviewApp {
             return;
         };
         let (canvas, camera, viewport) = (*canvas, *camera, *viewport);
-        match renderer.render_frame_with(|ctx| {
-            graphics.renderer2d.begin_frame();
-            graphics.materials.begin_frame();
-            let renderer2d = &mut graphics.renderer2d;
-            renderer2d.render(
-                ctx.device,
-                ctx.queue,
-                ctx.encoder,
-                ctx.view,
+        let Some(mut backend) = renderer.backend() else {
+            return;
+        };
+        let mut cmd = mp_render::CommandList::new();
+        graphics.renderer2d.begin_frame();
+        graphics.materials.begin_frame();
+        let renderer2d = &mut graphics.renderer2d;
+        cmd.clear_target(
+            "mp-desktop-clear",
+            mp_render::RenderTargetRef::Surface,
+            state.clear,
+        );
+        renderer2d.record(
+            &mut backend,
+            &mut cmd,
+            mp_render::RenderTargetRef::Surface,
+            canvas,
+            camera,
+            viewport,
+            batch,
+        );
+        let mut first_instance = batch.len() as u32;
+        for i in 0..ui_preview.scroll_count() {
+            let (id, scissor) = ui_preview.scroll_pass(i);
+            ui_preview.emit_scroll(app, id, canvas_f, insets);
+            renderer2d.record_scissored_at(
+                &mut backend,
+                &mut cmd,
+                mp_render::RenderTargetRef::Surface,
                 canvas,
                 camera,
                 viewport,
-                batch,
-            );
-            let mut first_instance = batch.len() as u32;
-            for i in 0..ui_preview.scroll_count() {
-                let (id, scissor) = ui_preview.scroll_pass(i);
-                ui_preview.emit_scroll(app, id, canvas_f, insets);
-                renderer2d.render_scissored_at(
-                    ctx.device,
-                    ctx.queue,
-                    ctx.encoder,
-                    ctx.view,
-                    canvas,
-                    camera,
-                    viewport,
-                    ui_preview.scroll_batch_mut(),
-                    scissor,
-                    first_instance,
-                );
-                first_instance += ui_preview.scroll_batch_mut().len() as u32;
-            }
-            renderer2d.render_scissored_at(
-                ctx.device,
-                ctx.queue,
-                ctx.encoder,
-                ctx.view,
-                canvas,
-                camera,
-                viewport,
-                ui_preview.overlay_batch_mut(),
-                None,
+                ui_preview.scroll_batch_mut(),
+                scissor,
                 first_instance,
             );
-            first_instance += ui_preview.overlay_batch_mut().len() as u32;
-            renderer2d.render_scissored_at(
-                ctx.device,
-                ctx.queue,
-                ctx.encoder,
-                ctx.view,
-                canvas,
-                camera,
-                viewport,
-                debug_overlay_batch,
-                None,
-                first_instance,
-            );
-        }) {
+            first_instance += ui_preview.scroll_batch_mut().len() as u32;
+        }
+        renderer2d.record_scissored_at(
+            &mut backend,
+            &mut cmd,
+            mp_render::RenderTargetRef::Surface,
+            canvas,
+            camera,
+            viewport,
+            ui_preview.overlay_batch_mut(),
+            None,
+            first_instance,
+        );
+        first_instance += ui_preview.overlay_batch_mut().len() as u32;
+        renderer2d.record_scissored_at(
+            &mut backend,
+            &mut cmd,
+            mp_render::RenderTargetRef::Surface,
+            canvas,
+            camera,
+            viewport,
+            debug_overlay_batch,
+            None,
+            first_instance,
+        );
+        match renderer.render_command_list(&cmd) {
             FrameStatus::Presented
             | FrameStatus::Skipped
             | FrameStatus::Reconfigured
@@ -1016,39 +1020,26 @@ impl PreviewApp {
                 clear,
                 ..
             } = state;
-            if let (Some(gpu), Some(graphics)) = (renderer.gpu(), graphics.as_mut()) {
+            if let (Some(mut backend), Some(graphics)) = (renderer.backend(), graphics.as_mut()) {
                 graphics.materials.begin_frame();
                 let renderer2d = &mut graphics.renderer2d;
                 let (canvas, camera, viewport, clear_color) = (*canvas, *camera, *viewport, *clear);
-                let result = mp_render::capture_offscreen_rgba(
-                    gpu,
-                    width,
-                    height,
-                    |ctx, enc, view, _fmt| {
+                let result =
+                    backend.capture_offscreen_rgba(width, height, |b, cmd, target_ref, _fmt| {
                         renderer2d.begin_frame();
-                        mp_render::clear_color_pass(enc, view, clear_color);
-                        renderer2d.render_scissored_at(
-                            &ctx.device,
-                            &ctx.queue,
-                            enc,
-                            view,
-                            canvas,
-                            camera,
-                            viewport,
-                            batch,
-                            None,
-                            0,
+                        cmd.clear_target("mp-desktop-shot-clear", target_ref, clear_color);
+                        renderer2d.record_scissored_at(
+                            b, cmd, target_ref, canvas, camera, viewport, batch, None, 0,
                         );
                         if !req.hide_ui {
                             let mut first_instance = batch.len() as u32;
                             for i in 0..ui_preview.scroll_count() {
                                 let (id, scissor) = ui_preview.scroll_pass(i);
                                 ui_preview.emit_scroll(app, id, canvas_f, insets);
-                                renderer2d.render_scissored_at(
-                                    &ctx.device,
-                                    &ctx.queue,
-                                    enc,
-                                    view,
+                                renderer2d.record_scissored_at(
+                                    b,
+                                    cmd,
+                                    target_ref,
                                     canvas,
                                     camera,
                                     viewport,
@@ -1058,11 +1049,10 @@ impl PreviewApp {
                                 );
                                 first_instance += ui_preview.scroll_batch_mut().len() as u32;
                             }
-                            renderer2d.render_scissored_at(
-                                &ctx.device,
-                                &ctx.queue,
-                                enc,
-                                view,
+                            renderer2d.record_scissored_at(
+                                b,
+                                cmd,
+                                target_ref,
                                 canvas,
                                 camera,
                                 viewport,
@@ -1071,8 +1061,7 @@ impl PreviewApp {
                                 first_instance,
                             );
                         }
-                    },
-                );
+                    });
                 match result {
                     Ok(rgba) => {
                         let saved = if req.action.wants_save() || req.action.wants_share() {
@@ -1133,15 +1122,15 @@ impl PreviewApp {
 }
 
 fn rebuild_graphics_state(
-    device: &mp_render::wgpu::Device,
-    format: mp_render::wgpu::TextureFormat,
+    backend: &mut mp_render::WgpuBackend,
+    format: mp_render::TextureFormat,
     renderer2d: &mut Renderer2D,
     materials: &mut mp_render_2d::Material2dCache,
 ) -> Result<(), String> {
     let old = renderer2d.format();
-    materials.rebuild_for_format(device, format)?;
-    if let Err(error) = renderer2d.rebuild_for_format(device, format) {
-        let _ = materials.rebuild_for_format(device, old);
+    materials.rebuild_for_format(backend, format)?;
+    if let Err(error) = renderer2d.rebuild_for_format(backend, format) {
+        let _ = materials.rebuild_for_format(backend, old);
         return Err(error);
     }
     Ok(())
@@ -1150,15 +1139,15 @@ fn rebuild_graphics_state(
 fn reconcile_format(state: &mut PreviewState) -> Result<(), String> {
     let format = state
         .renderer
-        .surface_format()
+        .surface_texture_format()
         .ok_or("surface format unavailable")?;
-    let gpu = state.renderer.gpu().ok_or("no GPU device")?;
+    let mut backend = state.renderer.backend().ok_or("no GPU backend")?;
     let graphics = state
         .graphics
         .as_mut()
         .ok_or("preview graphics unavailable")?;
     rebuild_graphics_state(
-        &gpu.device,
+        &mut backend,
         format,
         &mut graphics.renderer2d,
         &mut graphics.materials,
@@ -1344,8 +1333,8 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
                 .and_then(|n| n.to_str())
                 .unwrap_or("")
                 .to_owned();
-            let accepted = match (state.renderer.gpu(), state.graphics.as_mut()) {
-                (Some(gpu), Some(graphics)) if is_material => {
+            let accepted = match (state.renderer.backend(), state.graphics.as_mut()) {
+                (Some(mut backend), Some(graphics)) if is_material => {
                     let matched_key = state
                         .app
                         .material_shader_refs()
@@ -1354,10 +1343,12 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
                         .unwrap_or(key);
                     graphics
                         .materials
-                        .load_or_reload(&gpu.device, &matched_key, &source)
+                        .load_or_reload(&mut backend, &matched_key, &source)
                         .is_ok()
                 }
-                (Some(gpu), Some(graphics)) => graphics.renderer2d.set_shader(&gpu.device, &source),
+                (Some(mut backend), Some(graphics)) => {
+                    graphics.renderer2d.set_shader(&mut backend, &source)
+                }
                 _ => false,
             };
             if accepted {
@@ -1496,14 +1487,14 @@ mod tests {
 
     #[test]
     fn format_reconcile_rebuilds_renderer_and_materials() {
-        let h = mp_render_2d::HeadlessRenderer::new(8, 8).unwrap();
-        let gpu = h.gpu();
+        let mut h = mp_render_2d::HeadlessRenderer::new(8, 8).unwrap();
         let initial = h.renderer().format();
-        let mut renderer2d = Renderer2D::new(&gpu.device, &gpu.queue, initial).unwrap();
+        let backend = h.backend_mut();
+        let mut renderer2d = Renderer2D::new(backend, initial).unwrap();
         let mut materials = mp_render_2d::Material2dCache::new(initial);
         materials
             .load_or_reload(
-                &gpu.device,
+                backend,
                 "tint.wgsl",
                 "fn fs_material(in: MaterialInput, u: MaterialUniform) -> vec4<f32> { return in.color * u.p0; }",
             )
@@ -1511,8 +1502,8 @@ mod tests {
 
         assert!(
             rebuild_graphics_state(
-                &gpu.device,
-                mp_render::wgpu::TextureFormat::Depth24Plus,
+                backend,
+                mp_render::TextureFormat::Depth24Plus,
                 &mut renderer2d,
                 &mut materials,
             )
@@ -1523,29 +1514,24 @@ mod tests {
 
         assert!(
             rebuild_graphics_state(
-                &gpu.device,
-                mp_render::wgpu::TextureFormat::Rgba8Unorm,
+                backend,
+                mp_render::TextureFormat::Rgba8Unorm,
                 &mut renderer2d,
                 &mut materials,
             )
             .is_ok()
         );
-        assert_eq!(
-            renderer2d.format(),
-            mp_render::wgpu::TextureFormat::Rgba8Unorm
-        );
-        assert_eq!(
-            materials.format(),
-            mp_render::wgpu::TextureFormat::Rgba8Unorm
-        );
+        assert_eq!(renderer2d.format(), mp_render::TextureFormat::Rgba8Unorm);
+        assert_eq!(materials.format(), mp_render::TextureFormat::Rgba8Unorm);
     }
 }
 
 #[test]
 fn preview_rejected_initial_shader_keeps_last_good_source() {
-    let h = mp_render_2d::HeadlessRenderer::new(8, 8).unwrap();
-    let gpu = h.gpu();
-    let mut r = Renderer2D::new(&gpu.device, &gpu.queue, h.renderer().format()).unwrap();
-    assert!(apply_initial_shader(&mut r, gpu, Some("invalid wgsl")).is_err());
+    let mut h = mp_render_2d::HeadlessRenderer::new(8, 8).unwrap();
+    let format = h.renderer().format();
+    let backend = h.backend_mut();
+    let mut r = Renderer2D::new(backend, format).unwrap();
+    assert!(apply_initial_shader(&mut r, backend, Some("invalid wgsl")).is_err());
     assert_eq!(r.shader_source(), DEFAULT_QUAD_SHADER);
 }

@@ -1,19 +1,13 @@
 use mp_core::Color;
-use mp_render::{FrameContext, RenderPipeline};
-use mp_render_2d::{CameraView, HeadlessRenderer, QuadInstance, RenderPipeline2D, Renderer2D};
+use mp_render::TextureFormat;
+use mp_render_2d::{CameraView, HeadlessRenderer, QuadInstance, Renderer2D};
 
 #[test]
 fn mismatched_draw_retains_shader_and_texture() {
     let mut h = HeadlessRenderer::new(8, 8).unwrap();
-    let mut r = Renderer2D::new(
-        &h.gpu().device,
-        &h.gpu().queue,
-        wgpu::TextureFormat::Rgba8Unorm,
-    )
-    .unwrap();
+    let mut r = Renderer2D::new(h.backend_mut(), TextureFormat::Rgba8Unorm).unwrap();
     let texture = mp_render_2d::atlas::Texture2D::from_rgba8(
-        &h.gpu().device,
-        &h.gpu().queue,
+        h.backend_mut(),
         1,
         1,
         &[255, 128, 0, 255],
@@ -21,14 +15,16 @@ fn mismatched_draw_retains_shader_and_texture() {
         "distinctive",
     )
     .unwrap();
-    let slot = r.register_texture(&h.gpu().device, &texture.view);
+    let slot = r.register_texture(h.backend_mut(), texture.id);
     let source = r.shader_source().replace(
         "return sampled * input.color_rgba;",
         "return sampled.bgra * input.color_rgba;",
     );
     assert_ne!(source, r.shader_source(), "shader replacement must apply");
-    assert!(r.set_shader(&h.gpu().device, &source));
-    h.render_with(Color::BLACK, |gpu, encoder, view, _, batch| {
+    assert!(r.set_shader(h.backend_mut(), &source));
+    r.rebuild_for_format(h.backend_mut(), TextureFormat::Rgba8UnormSrgb)
+        .unwrap();
+    h.render_with(Color::BLACK, |backend, cmd, target, _, batch| {
         batch.clear();
         batch.push(QuadInstance::sprite(
             [0., 0.],
@@ -39,21 +35,18 @@ fn mismatched_draw_retains_shader_and_texture() {
             slot,
             0.,
         ));
-        let mut p = RenderPipeline2D::new(&mut r, batch, CameraView::default(), None);
-        p.draw(&mut FrameContext {
-            gpu,
-            device: &gpu.device,
-            queue: &gpu.queue,
-            encoder,
-            view,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            width: 8,
-            height: 8,
-            clear_this_pass: false,
-            clear_color: Color::BLACK,
-        });
+        r.begin_frame();
+        r.record(
+            backend,
+            cmd,
+            target,
+            (8, 8),
+            CameraView::default(),
+            None,
+            batch,
+        );
     });
-    assert_eq!(r.format(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    assert_eq!(r.format(), TextureFormat::Rgba8UnormSrgb);
     assert_eq!(r.shader_source(), source);
     assert!(
         h.read_rgba()
@@ -68,15 +61,9 @@ fn mismatched_draw_retains_shader_and_texture() {
 #[test]
 fn all_four_quad_modes_and_clip_render_non_black_pixels() {
     let mut h = HeadlessRenderer::new(32, 32).unwrap();
-    let mut r = Renderer2D::new(
-        &h.gpu().device,
-        &h.gpu().queue,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-    )
-    .unwrap();
+    let mut r = Renderer2D::new(h.backend_mut(), TextureFormat::Rgba8UnormSrgb).unwrap();
     let texture = mp_render_2d::atlas::Texture2D::from_rgba8(
-        &h.gpu().device,
-        &h.gpu().queue,
+        h.backend_mut(),
         4,
         4,
         &[255, 64, 32, 255].repeat(16),
@@ -84,10 +71,9 @@ fn all_four_quad_modes_and_clip_render_non_black_pixels() {
         "quad-modes",
     )
     .unwrap();
-    let slot = r.register_texture(&h.gpu().device, &texture.view);
-    h.render_with(Color::BLACK, |gpu, encoder, view, _, batch| {
+    let slot = r.register_texture(h.backend_mut(), texture.id);
+    h.render_with(Color::BLACK, |backend, cmd, target, _, batch| {
         batch.clear();
-        // Mode 0: sprite in top-left quadrant.
         batch.push(QuadInstance::sprite(
             [8., 8.],
             [6., 6.],
@@ -97,7 +83,6 @@ fn all_four_quad_modes_and_clip_render_non_black_pixels() {
             slot,
             0.,
         ));
-        // Mode 1: SDF rounded rect in top-right quadrant.
         batch.push(QuadInstance::sdf_with_layer(
             [24., 8.],
             [6., 6.],
@@ -108,7 +93,6 @@ fn all_four_quad_modes_and_clip_render_non_black_pixels() {
             0.,
             0.,
         ));
-        // Mode 2: 9-slice in bottom-left quadrant.
         batch.push(QuadInstance::nine_slice(
             [8., 24.],
             [6., 6.],
@@ -120,7 +104,6 @@ fn all_four_quad_modes_and_clip_render_non_black_pixels() {
             slot,
             0.,
         ));
-        // Clipped SDF quad: allowed only inside [20..28, 20..28].
         let mut clipped = QuadInstance::sdf_with_layer(
             [24., 24.],
             [8., 8.],
@@ -134,11 +117,10 @@ fn all_four_quad_modes_and_clip_render_non_black_pixels() {
         clipped.set_clip_rect(Some([20., 20., 8., 8.]));
         batch.push(clipped);
         r.begin_frame();
-        r.render(
-            &gpu.device,
-            &gpu.queue,
-            encoder,
-            view,
+        r.record(
+            backend,
+            cmd,
+            target,
             (32, 32),
             CameraView {
                 x: 16.0,

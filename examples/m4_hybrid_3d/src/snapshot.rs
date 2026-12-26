@@ -20,23 +20,22 @@ pub fn run(path: &Path, width: u32, height: u32) -> ExitCode {
         Err(error) => return fail(error, 4),
     };
     let (width, height) = headless.size();
-    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let format = mp_render::TextureFormat::Rgba8UnormSrgb;
 
     let (mut renderer3d, font) = {
-        let gpu = headless.gpu();
-        let renderer3d = match Renderer3D::new(&gpu.device, format) {
+        let mut backend = headless.backend().clone();
+        let renderer3d = match Renderer3D::new(&mut backend, format) {
             Ok(renderer) => renderer,
             Err(error) => return fail(error, 4),
         };
         let source = FsAssetSource::new(env!("CARGO_MANIFEST_DIR"));
-        let font = match Font::load_from_source(&gpu.device, &gpu.queue, &source, scene::FONT_PATH)
-        {
+        let font = match Font::load_from_source(&mut backend, &source, scene::FONT_PATH) {
             Ok(font) => font,
             Err(error) => return fail(error, 2),
         };
         (renderer3d, font)
     };
-    let font_slot = headless.register_texture(&font.texture.view);
+    let font_slot = headless.register_texture(font.texture.id);
 
     let aspect = width as f32 / height as f32;
     renderer3d.set_scene_uniform(scene::scene_uniform(aspect));
@@ -53,15 +52,22 @@ pub fn run(path: &Path, width: u32, height: u32) -> ExitCode {
 
     let clear = scene::CLEAR;
     headless.gpu().take_depth_failed();
-    headless.render_with(clear, |gpu, encoder, view, renderer2d, batch| {
-        renderer3d.draw_frame(gpu, encoder, view, width, height, wgpu::LoadOp::Load);
+    headless.render_with(clear, |backend, cmd, target_ref, renderer2d, batch| {
+        renderer3d.begin_frame();
+        renderer3d.draw_frame(
+            backend,
+            cmd,
+            target_ref,
+            width,
+            height,
+            mp_render::LoadOp::Load,
+        );
         batch.clear();
         batch.extend(quads.iter().copied());
-        renderer2d.render(
-            &gpu.device,
-            &gpu.queue,
-            encoder,
-            view,
+        renderer2d.record(
+            backend,
+            cmd,
+            target_ref,
             (width, height),
             camera2d,
             None,

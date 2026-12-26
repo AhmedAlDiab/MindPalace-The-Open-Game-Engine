@@ -10,28 +10,18 @@ fn rotated_world_and_screen_ui_keep_disjoint_uploads_and_scissors() {
         zoom: 2.,
         rotation_rad: std::f32::consts::FRAC_PI_2,
     };
-    h.render_with(Color::BLACK, |gpu, encoder, view, r, batch| {
+    h.render_with(Color::BLACK, |backend, cmd, target, r, batch| {
         batch.clear();
         batch.push(QuadInstance::circle([100., 84.], 3., [1., 0., 0., 1.]));
-        r.render(
-            &gpu.device,
-            &gpu.queue,
-            encoder,
-            view,
-            (128, 128),
-            camera,
-            None,
-            batch,
-        );
+        r.record(backend, cmd, target, (128, 128), camera, None, batch);
         let mut ui = QuadBatch::new();
         let mut q = QuadInstance::circle([96., 96.], 12., [0., 1., 0., 1.]);
         q.set_screen_space(true);
         ui.push(q);
-        r.render_scissored_at(
-            &gpu.device,
-            &gpu.queue,
-            encoder,
-            view,
+        r.record_scissored_at(
+            backend,
+            cmd,
+            target,
             (128, 128),
             camera,
             None,
@@ -48,11 +38,10 @@ fn rotated_world_and_screen_ui_keep_disjoint_uploads_and_scissors() {
         let mut q = QuadInstance::circle([16., 16.], 4., [0., 0., 1., 1.]);
         q.set_screen_space(true);
         ui.push(q);
-        r.render_scissored_at(
-            &gpu.device,
-            &gpu.queue,
-            encoder,
-            view,
+        r.record_scissored_at(
+            backend,
+            cmd,
+            target,
             (128, 128),
             camera,
             None,
@@ -123,31 +112,9 @@ fn distinct_cameras_in_one_encoder_keep_their_viewport_uniforms() {
         zoom: 1.0,
         rotation_rad: 0.0,
     };
-    h.render_with(Color::BLACK, |gpu, encoder, view, renderer, _| {
-        renderer.render_scissored_at(
-            &gpu.device,
-            &gpu.queue,
-            encoder,
-            view,
-            (64, 64),
-            cam1,
-            None,
-            &mut b1,
-            None,
-            0,
-        );
-        renderer.render_scissored_at(
-            &gpu.device,
-            &gpu.queue,
-            encoder,
-            view,
-            (64, 64),
-            cam2,
-            None,
-            &mut b2,
-            None,
-            1,
-        );
+    h.render_with(Color::BLACK, |backend, cmd, target, renderer, _| {
+        renderer.record_scissored_at(backend, cmd, target, (64, 64), cam1, None, &mut b1, None, 0);
+        renderer.record_scissored_at(backend, cmd, target, (64, 64), cam2, None, &mut b2, None, 1);
     });
     let pixels = h.read_rgba().unwrap();
     let px = |x: usize, y: usize| {
