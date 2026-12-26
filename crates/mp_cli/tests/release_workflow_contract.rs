@@ -13,7 +13,9 @@ fn repo_root() -> &'static Path {
 
 fn read(rel: &str) -> String {
     let path = repo_root().join(rel);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+        .replace("\r\n", "\n")
 }
 
 fn pinned_uses(workflow: &str) -> BTreeSet<String> {
