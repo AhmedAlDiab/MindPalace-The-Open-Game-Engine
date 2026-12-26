@@ -49,6 +49,7 @@ mod project;
 mod runner;
 mod rust_tools;
 mod scaffold;
+mod scaffold_3d;
 #[cfg(test)]
 mod scaffold_baseline;
 mod scaffold_luau;
@@ -122,7 +123,8 @@ enum Command {
         #[arg(long)]
         name: Option<String>,
         /// Project template: `empty` (default), `2d-arcade` (arcade starter
-        /// scene), `rust` (standalone Cargo project), or `luau` (scripted starter).
+        /// scene), `rust` (standalone Cargo project), `luau` (scripted starter),
+        /// or `3d` (standalone 3D `RenderStage` starter).
         #[arg(long)]
         template: Option<String>,
         /// Standalone genre starter skeleton: `arcade`, `puzzle`, `grid` or `card`.
@@ -347,6 +349,9 @@ enum Command {
         /// Exit 3 when the two PNGs differ, retaining the pixel report.
         #[arg(long, requires = "diff")]
         fail_on_change: bool,
+        /// Fail with exit 3 if canonical simulation state differs from the JSON file.
+        #[arg(long = "expect-state", value_name = "FILE", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop"])]
+        expect_state: Option<PathBuf>,
         /// Emit the full per-widget diagnostics instead of the summary.
         #[arg(long)]
         verbose: bool,
@@ -1135,6 +1140,7 @@ fn main() -> ExitCode {
             crop,
             diff,
             fail_on_change,
+            expect_state,
             verbose,
             json,
         } => {
@@ -1220,6 +1226,7 @@ fn main() -> ExitCode {
                         &out,
                         width,
                         height,
+                        expect_state.as_deref(),
                         verbose,
                         json,
                     ),
@@ -2100,6 +2107,7 @@ fn cmd_snap(
     out: &Path,
     width: Option<u32>,
     height: Option<u32>,
+    expect_state: Option<&Path>,
     verbose: bool,
     json_output: bool,
 ) -> Result<u8, CliError> {
@@ -2146,6 +2154,12 @@ fn cmd_snap(
         }
         if let Some(height) = height {
             args.extend(["--height".to_owned(), height.to_string()]);
+        }
+        if let Some(expected) = expect_state {
+            args.extend([
+                "--expect-state".to_owned(),
+                absolute_path(expected)?.display().to_string(),
+            ]);
         }
         if json_output {
             args.push("--json".to_owned());
@@ -2264,6 +2278,65 @@ fn cmd_snap(
     }
 
     let info = renderer.adapter_info();
+    if let Some(expected_path) = expect_state {
+        let canonical = app.canonical_state_string();
+        let expected = std::fs::read_to_string(expected_path).map_err(|error| {
+            CliError::asset(format!(
+                "could not read expected state {}: {error}",
+                expected_path.display()
+            ))
+        })?;
+        let diff = mp_runtime::state_diff::diff_state_json(
+            &expected,
+            &canonical,
+            mp_runtime::state_diff::DEFAULT_DIFF_LIMIT,
+        )
+        .map_err(|error| {
+            CliError::asset(format!(
+                "invalid expected state {}: {error}",
+                expected_path.display()
+            ))
+        })?;
+        if !diff.is_empty() {
+            let first = diff.first.first();
+            let path_text = first.map(|entry| entry.path.clone()).unwrap_or_default();
+            let message = format!(
+                "state differs from {} at {} ({} differences)",
+                expected_path.display(),
+                if path_text.is_empty() {
+                    "<root>"
+                } else {
+                    &path_text
+                },
+                diff.total
+            );
+            if json_output {
+                let mut value = json!({
+                    "ok": false,
+                    "exit_code": EXIT_DIVERGENCE,
+                    "scene": scene_path.display().to_string(),
+                    "out": out.display().to_string(),
+                    "tick": snapshot.tick,
+                    "state_hash": snapshot.state_hash,
+                    "total_diffs": diff.total,
+                    "first_diff_path": path_text,
+                    "truncated": diff.truncated,
+                    "error": message,
+                });
+                if let Some(entry) = first {
+                    value["expected"] = entry.expected.clone();
+                    value["actual"] = entry.actual.clone();
+                }
+                if verbose {
+                    print_json_verbose(&value);
+                } else {
+                    print_json(&value);
+                }
+                return Ok(EXIT_DIVERGENCE);
+            }
+            return Err(CliError::divergence(message));
+        }
+    }
     if json_output {
         let mut value = json!({
             "ok": true,

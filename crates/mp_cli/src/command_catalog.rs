@@ -184,7 +184,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     },
     CommandMeta {
         name: "new",
-        args: "<PATH> [--name N] [--template empty|2d-arcade|rust] [--genre arcade|puzzle|grid|card] [--json] [--verbose]",
+        args: "<PATH> [--name N] [--template empty|2d-arcade|rust|luau|3d] [--genre arcade|puzzle|grid|card] [--json] [--verbose]",
         purpose: "Scaffold a new MindPalace project with scene, skill pack, and android/ shell.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_SKILL,

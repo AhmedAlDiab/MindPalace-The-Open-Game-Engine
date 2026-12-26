@@ -157,3 +157,22 @@ fn preview_startup_failure_returns_error_and_skips_recording() {
             < s.find("&& app.state.is_some()").unwrap()
     );
 }
+
+#[test]
+fn desktop_preview_wires_render_stage_in_live_and_offscreen_paths() {
+    let source = compact_source(include_str!("../../mp_desktop/src/lib.rs"));
+    let new_fn = source_block(&source, "impl PreviewGraphics");
+    assert!(new_fn.contains("plugin.and_then(|p|p.render_stage(&mutbackend,format))"));
+    let redraw = source_block(&source, "fn redraw(");
+    assert!(redraw.contains("graphics.render_stage.as_mut()"));
+    assert!(redraw.contains("stage.prepare(app,width,height);"));
+    assert!(redraw.contains("stage.draw(&mutmp_runtime::render::FrameContext{"));
+    let shot = redraw
+        .split_once("capture_offscreen_rgba(")
+        .expect("desktop offscreen capture present")
+        .1;
+    assert!(shot.contains("graphics.render_stage.as_mut()"));
+    assert!(shot.contains("stage.draw(&mutmp_runtime::render::FrameContext{"));
+    let reconcile = source_block(&source, "fn reconcile_format(");
+    assert!(reconcile.contains("plugin.render_stage(&mutbackend,format)"));
+}
