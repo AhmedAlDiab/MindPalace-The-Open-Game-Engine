@@ -137,7 +137,7 @@ fn a_measured_screen_reports_no_unmeasured_labels() {
 
 #[test]
 fn a_screen_over_the_widget_cap_warns_about_dropped_widgets() {
-    let children = (0..70)
+    let children = (0..(MAX_WIDGETS + 6))
         .map(|i| format!(r#"{{"type":"button","label":"B{i}","width":40,"height":20}}"#))
         .collect::<Vec<_>>()
         .join(",");
@@ -153,7 +153,7 @@ fn a_screen_over_the_widget_cap_warns_about_dropped_widgets() {
     assert!(
         diag.warnings
             .iter()
-            .any(|warning| warning == "widget cap (64) exceeded: 6 widget(s) dropped"),
+            .any(|warning| warning == &format!("widget cap ({MAX_WIDGETS}) exceeded: 6 widget(s) dropped")),
         "warnings: {:?}",
         diag.warnings
     );

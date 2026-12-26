@@ -103,11 +103,11 @@ fn full_queue_coalesces_by_kind_and_keeps_complete_utf8() {
     assert_eq!(slot(tree.as_ref().unwrap(), &name).label.as_str(), label);
     assert!(app.ui_set_label(&name, "first"));
     assert!(app.ui_set_visible(&name, true));
-    for i in 0..62 {
+    for i in 0..254 {
         assert!(app.ui_set_color(&format!("image{i}"), [1.; 4]));
     }
-    assert_eq!(app.ui_mutations().len(), 64);
-    assert!(app.ui_set_color("image61", [0.; 4]));
+    assert_eq!(app.ui_mutations().len(), 256);
+    assert!(app.ui_set_color("image253", [0.; 4]));
     let prefix = "x".repeat(95);
     assert!(app.ui_set_label(&name, &format!("{prefix}é")));
     assert!(app.ui_set_visible(&name, false));
@@ -124,16 +124,16 @@ fn full_queue_coalesces_by_kind_and_keeps_complete_utf8() {
 #[test]
 fn badge_capacity_respects_independent_widget_name_and_text_tables() {
     for (children, available, widgets, texts) in [
-        (vec![json!({"type":"badge"}); 63], 1, 64, 0),
+        (vec![json!({"type":"badge"}); 255], 1, 256, 0),
         (
-            (0..63)
+            (0..255)
                 .map(|i| json!({"type":"stack","name":format!("n{i}")}))
                 .collect(),
             1,
             1,
             0,
         ),
-        (vec![json!({"type":"text","text":"ok"}); 32], 64, 64, 32),
+        (vec![json!({"type":"text","text":"ok"}); 128], 256, 256, 128),
     ] {
         let mut app = screen(Value::Array(children));
         let mut handle = 0;

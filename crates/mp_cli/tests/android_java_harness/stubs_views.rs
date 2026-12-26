@@ -134,7 +134,13 @@ public class View {
     public boolean post(Runnable r) { if (r != null) r.run(); return true; }
     public boolean postDelayed(Runnable r, long d) { return true; }
     public void performHapticFeedback(int c) {}
-    public WindowInsets getRootWindowInsets() { return null; }
+    public WindowInsets rootWindowInsets;
+    public OnApplyWindowInsetsListener insetsListener;
+    public int dispatchApplyCount;
+    public WindowInsets lastDispatchedInsets;
+    public int onApplyCount;
+    public WindowInsets lastAppliedInsets;
+    public WindowInsets getRootWindowInsets() { return rootWindowInsets; }
     public void setLayoutParams(ViewGroup.LayoutParams p) {}
     public void setMinimumWidth(int w) {}
     public void setMinimumHeight(int h) {}
@@ -142,8 +148,17 @@ public class View {
     public void setBackgroundColor(int c) {}
     public void setClickable(boolean c) {}
     public void requestApplyInsets() {}
-    public WindowInsets dispatchApplyWindowInsets(WindowInsets i) { return i; }
-    public void setOnApplyWindowInsetsListener(OnApplyWindowInsetsListener l) {}
+    public WindowInsets dispatchApplyWindowInsets(WindowInsets i) {
+        dispatchApplyCount++;
+        lastDispatchedInsets = i;
+        return i;
+    }
+    public WindowInsets onApplyWindowInsets(WindowInsets i) {
+        onApplyCount++;
+        lastAppliedInsets = i;
+        return i;
+    }
+    public void setOnApplyWindowInsetsListener(OnApplyWindowInsetsListener l) { insetsListener = l; }
     public void addOnLayoutChangeListener(OnLayoutChangeListener l) {}
 }
 "#,
@@ -188,14 +203,59 @@ public class Window { private final View decor = new ViewGroup(); public View ge
 "#,
         ),
         (
+            "android/graphics/Insets.java",
+            r#"package android.graphics;
+public final class Insets {
+    public int left;
+    public int top;
+    public int right;
+    public int bottom;
+    public Insets() {}
+    public Insets(int left, int top, int right, int bottom) {
+        this.left = left;
+        this.top = top;
+        this.right = right;
+        this.bottom = bottom;
+    }
+}
+"#,
+        ),
+        (
+            "com/google/androidgamesdk/GameActivity.java",
+            r#"package com.google.androidgamesdk;
+import android.app.Activity;
+import android.os.Bundle;
+public class GameActivity extends Activity {
+    protected void onCreate(Bundle savedInstanceState) {}
+    protected void onResume() {}
+    protected void onPause() {}
+    protected void onDestroy() {}
+    public void onWindowFocusChanged(boolean hasFocus) {}
+    public void onBackPressed() {}
+}
+"#,
+        ),
+        (
             "android/view/WindowInsets.java",
             r#"package android.view;
+import android.graphics.Insets;
 public class WindowInsets {
-    public static final class Type { public static int systemBars() { return 1; } public static int systemGestures() { return 2; } }
-    public static final class Insets { public int bottom = 0; }
-    public Insets getInsets(int mask) { return new Insets(); }
-    public int getSystemWindowInsetBottom() { return 0; }
-    public Insets getSystemGestureInsets() { return new Insets(); }
+    public static final class Type {
+        public static int systemBars() { return 1; }
+        public static int systemGestures() { return 2; }
+        public static int displayCutout() { return 4; }
+    }
+    public Insets barInsets;
+    public WindowInsets() { this.barInsets = new Insets(0, 0, 0, 0); }
+    public WindowInsets(int left, int top, int right, int bottom) {
+        this.barInsets = new Insets(left, top, right, bottom);
+    }
+    public Insets getInsets(int mask) { return barInsets; }
+    public int getSystemWindowInsetLeft() { return barInsets.left; }
+    public int getSystemWindowInsetTop() { return barInsets.top; }
+    public int getSystemWindowInsetRight() { return barInsets.right; }
+    public int getSystemWindowInsetBottom() { return barInsets.bottom; }
+    public Insets getSystemGestureInsets() { return barInsets; }
 }
 "#,
         ),

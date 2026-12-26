@@ -125,7 +125,8 @@ pub(crate) fn tool_first_line(program: &str, args: &[&str]) -> Option<String> {
 }
 
 pub(crate) fn is_engine_workspace(root: &Path) -> bool {
-    root.join("crates/mp_cli/Cargo.toml").is_file()
+    root.ancestors()
+        .any(|dir| dir.join("crates/mp_cli/Cargo.toml").is_file())
 }
 
 /// Compute toolchain-keyed shared target directory (`<cache>/mindpalace/target/<hash>`).

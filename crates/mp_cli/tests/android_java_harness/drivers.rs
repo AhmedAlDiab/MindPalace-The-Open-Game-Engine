@@ -24,6 +24,7 @@ public final class Drivers {
             case "screenshot_save_and_share" -> screenshotSaveAndShare();
             case "clipboard_and_ime_bridge" -> clipboardAndImeBridge();
             case "ad_mismatch_and_billing_concurrency" -> adMismatchAndBillingConcurrency();
+            case "cold_launch_insets" -> coldLaunchInsets();
             default -> throw new IllegalArgumentException("unknown scenario: " + name);
         }
     }
@@ -379,6 +380,31 @@ public final class Drivers {
         check(failure.get() == null, "concurrent billing access failed: " + failure.get());
         billing.destroy();
         shim.onDestroy();
+    }
+
+    private static void coldLaunchInsets() {
+        MainActivity activity = new MainActivity();
+        android.view.View decor = activity.getWindow().getDecorView();
+        android.view.WindowInsets cold = new android.view.WindowInsets(0, 84, 0, 48);
+        decor.rootWindowInsets = cold;
+
+        activity.onCreate(null);
+        check(decor.dispatchApplyCount == 1 && decor.lastDispatchedInsets == cold,
+                "MainActivity must synchronously dispatch non-zero cold-launch insets before frame 0");
+        check(decor.insetsListener != null, "MainActivity must install OnApplyWindowInsetsListener");
+
+        // Pre-layout (0,0,0,0) dispatch must not clobber valid cold-launch insets.
+        android.view.WindowInsets zero = new android.view.WindowInsets(0, 0, 0, 0);
+        decor.insetsListener.onApplyWindowInsets(decor, zero);
+        check(decor.onApplyCount == 0,
+                "pre-layout zero insets must not clobber valid cold-launch insets");
+
+        // Subsequent non-zero insets update must be forwarded.
+        android.view.WindowInsets updated = new android.view.WindowInsets(0, 96, 0, 60);
+        decor.insetsListener.onApplyWindowInsets(decor, updated);
+        check(decor.onApplyCount == 1 && decor.lastAppliedInsets == updated,
+                "non-zero insets update must be forwarded to decor.onApplyWindowInsets");
+        activity.onDestroy();
     }
 }
 "#;

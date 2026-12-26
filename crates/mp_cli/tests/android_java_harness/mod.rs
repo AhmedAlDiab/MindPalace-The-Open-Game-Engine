@@ -49,6 +49,7 @@ pub struct CompiledHarness {
 static HARNESS: OnceLock<Result<CompiledHarness, String>> = OnceLock::new();
 
 const TEMPLATE_FILES: &[&str] = &[
+    "templates/android/app/src/main/java/MainActivity.java",
     "templates/android/app/src/main/java/EngineShim.java",
     "templates/android/app/src/main/java/EventIds.java",
     "templates/android/app/src/main/java/InputBridgeHelper.java",

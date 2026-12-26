@@ -287,3 +287,8 @@ fn post_ad_load_exception_releases_pending_kind() {
 fn compiled_java_ad_mismatch_and_billing_concurrency() {
     android_java_harness::run_scenario("ad_mismatch_and_billing_concurrency");
 }
+
+#[test]
+fn java_cold_launch_insets_before_frame_zero() {
+    android_java_harness::run_scenario("cold_launch_insets");
+}

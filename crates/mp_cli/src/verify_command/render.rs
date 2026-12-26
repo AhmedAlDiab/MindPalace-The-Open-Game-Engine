@@ -59,6 +59,11 @@ pub(crate) fn capture_frame(req: &CaptureRequest<'_>) -> Result<CapturedFrame, C
     }
 }
 
+fn clean_cli_path(path: &Path) -> String {
+    let raw = path.display().to_string();
+    raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_owned()
+}
+
 fn capture_compiled(
     root: &Path,
     package: &str,
@@ -73,7 +78,7 @@ fn capture_compiled(
     run_dir.apply_env(&mut cmd);
     cmd.args([
         "--scene",
-        &absolute_path(req.scene_path)?.display().to_string(),
+        &clean_cli_path(&absolute_path(req.scene_path)?),
         "--tick",
         &req.tick.to_string(),
         "--seed",
@@ -81,7 +86,7 @@ fn capture_compiled(
         "--date",
         &format!("{:04}-{:02}-{:02}", req.date.0, req.date.1, req.date.2),
         "--out",
-        &temp_png.display().to_string(),
+        &clean_cli_path(&temp_png),
         "--json",
         "--verbose",
     ]);
@@ -92,7 +97,7 @@ fn capture_compiled(
         cmd.args(["--height", &h.to_string()]);
     }
     if let Some(input) = req.input_path {
-        cmd.args(["--input", &absolute_path(input)?.display().to_string()]);
+        cmd.args(["--input", &clean_cli_path(&absolute_path(input)?)]);
     }
     match req.layer_mode {
         LayerMode::All => {}

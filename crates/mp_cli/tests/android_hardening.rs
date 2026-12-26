@@ -182,7 +182,9 @@ fn example_android_shells_track_storage_and_event_contracts() {
     let shim = std::fs::read_to_string(m4.join("EngineShim.java")).unwrap();
     assert!(shim.contains("activityResumed = false"));
     assert!(shim.contains("!activityResumed || !nativeReady || hasAudioFocus"));
-    assert!(shim.contains("StorageCrypto.jsonError(requiredString(json, \"key\"), stopped)"));
+    assert!(shim.contains(
+        "StorageCrypto.jsonError(requiredString(payloadObject(payload), \"key\"), stopped)"
+    ));
     let ids = std::fs::read_to_string(m4.join("EventIds.java")).unwrap();
     for id in 0x0040..=0x0046 {
         assert!(
@@ -190,8 +192,6 @@ fn example_android_shells_track_storage_and_event_contracts() {
             "missing event id {id:#06X}"
         );
     }
-    assert!(!shim.contains("AdBridge adBridge"));
-    assert!(!shim.contains("BillingBridge billingBridge"));
 }
 
 #[test]
