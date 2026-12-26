@@ -162,3 +162,64 @@ fn output_memory_failure_releases_scope_and_preserves_value() {
     let value = with_app_scope(&mut app, || get.call::<mlua::LuaString>(&key)).unwrap();
     assert_eq!(&*value.as_bytes(), &[b'q'; 4096]);
 }
+
+#[test]
+fn persistent_storage_save_load_delete_bridges_across_app_restarts() {
+    use mp_platform::storage::{StorageError, SyncStorage};
+    use mp_runtime::host_requests::drain_storage;
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct DiskMock(RefCell<BTreeMap<String, Vec<u8>>>);
+    impl SyncStorage for DiskMock {
+        fn read(&self, key: &str) -> Result<Vec<u8>, StorageError> {
+            self.0
+                .borrow()
+                .get(key)
+                .cloned()
+                .ok_or(StorageError::NotFound)
+        }
+        fn save(&self, key: &str, value: &[u8]) -> Result<(), StorageError> {
+            self.0.borrow_mut().insert(key.to_owned(), value.to_vec());
+            Ok(())
+        }
+        fn delete(&self, key: &str) -> Result<(), StorageError> {
+            self.0.borrow_mut().remove(key);
+            Ok(())
+        }
+        fn list(&self) -> Result<Vec<String>, StorageError> {
+            Ok(self.0.borrow().keys().cloned().collect())
+        }
+        fn flush(&self) -> Result<(), StorageError> {
+            Ok(())
+        }
+    }
+
+    let disk = DiskMock::default();
+    let mut app1 = GameApp::from_scene(scene(), 42).unwrap();
+    eval(
+        &mut app1,
+        "assert(mp.storage_save('progress', 'level-3') == true)",
+    );
+    eval(&mut app1, "assert(mp.storage_get('progress') == 'level-3')");
+    eval(&mut app1, "assert(mp.storage_save('../bad', 'x') == false)");
+    drain_storage(&mut app1, &disk);
+    assert_eq!(disk.read("script.progress").unwrap(), b"level-3");
+
+    let mut app2 = GameApp::from_scene(scene(), 42).unwrap();
+    eval(&mut app2, "assert(mp.storage_get('progress') == nil)");
+    eval(&mut app2, "assert(mp.storage_load('progress') == true)");
+    drain_storage(&mut app2, &disk);
+    eval(&mut app2, "assert(mp.storage_get('progress') == 'level-3')");
+
+    eval(&mut app2, "assert(mp.storage_delete('progress') == true)");
+    eval(&mut app2, "assert(mp.storage_get('progress') == nil)");
+    drain_storage(&mut app2, &disk);
+    assert_eq!(disk.read("script.progress"), Err(StorageError::NotFound));
+
+    let mut app3 = GameApp::from_scene(scene(), 42).unwrap();
+    eval(&mut app3, "assert(mp.storage_load('progress') == true)");
+    drain_storage(&mut app3, &disk);
+    eval(&mut app3, "assert(mp.storage_get('progress') == nil)");
+}

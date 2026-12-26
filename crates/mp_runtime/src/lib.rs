@@ -77,6 +77,7 @@ pub mod prelude;
 pub mod render_stage;
 pub use render_stage::RenderStage;
 pub mod save;
+pub mod save_migrate;
 pub mod scenes;
 mod script_scenes;
 pub mod state_diff;
@@ -114,6 +115,9 @@ pub type FixedSystem = fn(&mut GameApp);
 /// [`RuntimeHook::snapshot_state`] is invoked lazily only inside
 /// [`GameApp::snapshot`], never on the 60 Hz fixed-tick path.
 pub trait RuntimeHook: Send + 'static {
+    /// Optional one-shot initialization invoked before rendering tick 0.
+    fn on_init(&mut self, _app: &mut GameApp) {}
+
     fn on_fixed_tick(&mut self, app: &mut GameApp);
 
     fn snapshot_state(&self) -> Option<Value> {
@@ -474,6 +478,7 @@ pub struct GameApp {
     scene_manager: scenes::SceneManager,
     utc_timestamp_override: Option<i64>,
     runtime_hook: Option<Box<dyn RuntimeHook>>,
+    initial_frame_prepared: bool,
 }
 
 impl GameApp {
@@ -588,6 +593,7 @@ impl GameApp {
             scene_manager: scenes::SceneManager::new(),
             utc_timestamp_override: None,
             runtime_hook: None,
+            initial_frame_prepared: false,
         };
         DeclarativePlugin.register(&mut app);
         if let Some(plugin) = plugin {
@@ -1185,6 +1191,35 @@ impl GameApp {
         }
     }
 
+    /// Run startup initialization and presentation once without advancing `tick`.
+    ///
+    /// Executes `FixedStage::PreUpdate`, `RuntimeHook::on_init`,
+    /// `FixedStage::PostUpdate`, and `step_camera()` so `mp snap --tick 0`
+    /// renders initialized state instead of raw authored JSON. Skips
+    /// `FixedStage::Update` and `demo_motion_tick`, keeping `tick() == 0`.
+    /// Idempotent and a no-op when `tick != 0`.
+    pub fn prepare_initial_frame(&mut self) {
+        if self.tick != 0 || self.initial_frame_prepared {
+            return;
+        }
+        self.initial_frame_prepared = true;
+        let pre = self
+            .fixed_systems
+            .get(&FixedStage::PreUpdate)
+            .map_or(0, Vec::len);
+        self.run_fixed_systems(FixedStage::PreUpdate, pre);
+        if let Some(mut hook) = self.runtime_hook.take() {
+            hook.on_init(self);
+            self.runtime_hook = Some(hook);
+        }
+        let post = self
+            .fixed_systems
+            .get(&FixedStage::PostUpdate)
+            .map_or(0, Vec::len);
+        self.run_fixed_systems(FixedStage::PostUpdate, post);
+        self.step_camera();
+    }
+
     fn load_entities(&mut self) -> Result<(), BuildError> {
         let expanded =
             mp_schema::expand_prefab_instances(&self.scene).map_err(BuildError::Asset)?;
@@ -1554,7 +1589,11 @@ impl GameApp {
             let Some(transform) = self.world_transform(id) else {
                 continue;
             };
-            if transform.scale_x == 0.0 || transform.scale_y == 0.0 {
+            if !transform.scale_x.is_finite()
+                || !transform.scale_y.is_finite()
+                || transform.scale_x == 0.0
+                || transform.scale_y == 0.0
+            {
                 continue;
             }
             let screen_space = self.world.world().get::<&ScreenSpace>(entity).is_ok();

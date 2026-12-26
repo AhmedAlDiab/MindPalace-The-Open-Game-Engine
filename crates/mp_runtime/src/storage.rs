@@ -207,6 +207,17 @@ impl MemoryStorage {
         let bytes = self.read(key)?;
         VersionedSave::from_bytes_expecting(&bytes, expected)
     }
+
+    /// Load a versioned payload, migrating older saves forward through `table`.
+    pub fn load_versioned_migrated<T: DeserializeOwned>(
+        &self,
+        key: &str,
+        target: u32,
+        table: &crate::save::MigrationTable<'_>,
+    ) -> Result<T, SaveError> {
+        let bytes = self.read(key)?;
+        VersionedSave::from_bytes_migrated(&bytes, target, table)
+    }
 }
 
 #[cfg(test)]

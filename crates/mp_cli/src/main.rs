@@ -2202,7 +2202,11 @@ fn cmd_snap(
     )
     .map_err(|error| CliError::validation(error.to_string()))?;
     app.set_utc_date_override(Some(date));
-    app.run_ticks(tick);
+    if tick == 0 {
+        app.prepare_initial_frame();
+    } else {
+        app.run_ticks(tick);
+    }
 
     let mut renderer = HeadlessRenderer::new(width, height)
         .map_err(|error| CliError::toolchain(error.to_string()))?;
@@ -2425,7 +2429,11 @@ pub(crate) fn load_snap_app(
         mp_runtime::GameApp::from_scene_with_source(scene, seed, source, scene_path.to_path_buf())
             .map_err(|error| CliError::validation(error.to_string()))?;
     app.set_utc_date_override(Some(date));
-    app.run_ticks(tick);
+    if tick == 0 {
+        app.prepare_initial_frame();
+    } else {
+        app.run_ticks(tick);
+    }
     Ok(app)
 }
 

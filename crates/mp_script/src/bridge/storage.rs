@@ -2,7 +2,7 @@
 
 use mlua::{Lua, Table};
 use mp_platform::storage::validate_key;
-use mp_runtime::GameApp;
+use mp_runtime::{GameApp, StorageRequest};
 
 use super::stack;
 
@@ -37,7 +37,48 @@ pub(super) fn set(app: &mut GameApp, (key, value): (&str, &str)) -> bool {
     value.len() <= MAX_VALUE_BYTES && app.storage_mut().set(key, value.as_bytes()).is_ok()
 }
 
-/// Install app-scoped `mp.storage_get` and `mp.storage_set`.
+/// Write to session RAM and enqueue a persistent host `Save` request.
+pub(super) fn save(app: &mut GameApp, (key, value): (&str, &str)) -> bool {
+    let mut bytes = [0; 64];
+    let Some(key) = storage_key(key, &mut bytes) else {
+        return false;
+    };
+    if value.len() > MAX_VALUE_BYTES || app.storage_mut().set(key, value.as_bytes()).is_err() {
+        return false;
+    }
+    app.request_storage(StorageRequest::Save {
+        key: key.to_owned(),
+        value: value.as_bytes().to_vec(),
+    })
+}
+
+/// Enqueue a persistent host `Read` request; replies populate `mp.storage_get`.
+pub(super) fn load(app: &mut GameApp, key: &str) -> bool {
+    let mut bytes = [0; 64];
+    let Some(key) = storage_key(key, &mut bytes) else {
+        return false;
+    };
+    app.request_storage(StorageRequest::Read {
+        key: key.to_owned(),
+    })
+}
+
+/// Remove from session RAM and enqueue a persistent host `Delete` request.
+pub(super) fn delete(app: &mut GameApp, key: &str) -> bool {
+    let mut bytes = [0; 64];
+    let Some(key) = storage_key(key, &mut bytes) else {
+        return false;
+    };
+    if app.storage_mut().remove(key).is_err() {
+        return false;
+    }
+    app.request_storage(StorageRequest::Delete {
+        key: key.to_owned(),
+    })
+}
+
+/// Install app-scoped `mp.storage_get`, `mp.storage_set`, `mp.storage_save`,
+/// `mp.storage_load`, and `mp.storage_delete`.
 pub(super) fn bind_storage(lua: &Lua, mp: &Table) -> mlua::Result<()> {
     // Capture the native reader before sandbox code can replace any globals.
     let buffer: Table = lua.globals().get("buffer")?;

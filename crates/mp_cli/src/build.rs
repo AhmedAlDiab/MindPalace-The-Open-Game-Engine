@@ -215,6 +215,8 @@ pub fn cmd_build_android(
         manifest.android.icon_foreground.as_deref(),
         manifest.android.icon_background.as_deref(),
     )?;
+    let validated_ndk = crate::android_toolchain::validate_ndk()
+        .map_err(|message| report_failure(ErrorClass::Toolchain, message))?;
     let gradle = locate_gradle(&android_dir)
         .map_err(|error| report_failure(ErrorClass::Toolchain, error.message))?;
     let _output_lock = lock_build_outputs(&android_dir)?;
@@ -290,7 +292,7 @@ pub fn cmd_build_android(
         clear_output_dir(dir)?;
     }
     let invoke_gradle = |args: &[String]| -> Result<(), CliError> {
-        let status = run_gradle(&gradle, &android_dir, args, json_output)
+        let status = run_gradle(&gradle, &android_dir, &validated_ndk, args, json_output)
             .map_err(|error| report_failure(ErrorClass::Toolchain, error.message))?;
         if status.success() {
             return Ok(());
@@ -682,6 +684,7 @@ fn build_failure_json(
 fn run_gradle(
     gradle: &Path,
     android_dir: &Path,
+    ndk: &Path,
     args: &[String],
     json_output: bool,
 ) -> Result<std::process::ExitStatus, CliError> {
@@ -706,12 +709,11 @@ fn run_gradle(
             command.env("ANDROID_HOME", &sdk);
         }
     }
-    if std::env::var_os("ANDROID_NDK_HOME").is_none()
-        && std::env::var_os("ANDROID_NDK_ROOT").is_none()
-        && let Some(ndk) = crate::android_toolchain::ndk()
-    {
-        command.env("ANDROID_NDK_HOME", &ndk);
-        command.env("ANDROID_NDK_ROOT", &ndk);
+    if std::env::var_os("ANDROID_NDK_HOME").is_none() {
+        command.env("ANDROID_NDK_HOME", ndk);
+    }
+    if std::env::var_os("ANDROID_NDK_ROOT").is_none() {
+        command.env("ANDROID_NDK_ROOT", ndk);
     }
     if json_output {
         // Quiet mode: capture both streams to an exclusive log; nothing is

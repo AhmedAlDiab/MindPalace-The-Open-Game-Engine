@@ -40,7 +40,11 @@ pub(crate) fn run_matrix<G: GamePlugin + Default>(args: &Args) -> Result<(), Run
             .ok_or_else(|| RunnerError::validation(format!("invalid --date value: {text}")))?;
         app.set_utc_date_override(Some(date));
     }
-    app.run_ticks(tick);
+    if tick == 0 {
+        app.prepare_initial_frame();
+    } else {
+        app.run_ticks(tick);
+    }
 
     let base_safe_area = app.safe_area();
     let mut reports = Vec::with_capacity(DEFAULT_PROFILES.len());

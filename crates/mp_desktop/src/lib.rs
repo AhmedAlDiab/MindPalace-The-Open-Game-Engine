@@ -18,6 +18,8 @@ mod preview_loop;
 mod preview_textures;
 pub mod screenshot;
 pub mod storage;
+pub mod storage_service;
+pub use storage_service::DesktopStorageService;
 mod ui_preview;
 
 use overlay::push_overlay_quads;
@@ -573,11 +575,10 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
 
         window.request_redraw();
         let now = Instant::now();
+        let persistent_storage = storage::FileStorage::for_project(&self.options.scene_path);
+        mp_runtime::host_requests::drain_storage(&mut app, &persistent_storage);
         self.state = Some(PreviewState {
-            persistent_storage: storage::FileStorage::new(
-                mp_platform::assets::project_root(&self.options.scene_path)
-                    .join(".mindpalace/saves"),
-            ),
+            persistent_storage,
             window,
             renderer,
             graphics: Some(graphics),
@@ -636,10 +637,14 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
     ) {
         match event {
             WindowEvent::CloseRequested => {
-                if let Some(state) = self.state.as_mut()
-                    && let Some(audio) = state.app.audio_mut()
-                {
-                    let _ = audio.pause();
+                if let Some(state) = self.state.as_mut() {
+                    mp_runtime::host_requests::drain_storage(
+                        &mut state.app,
+                        &state.persistent_storage,
+                    );
+                    if let Some(audio) = state.app.audio_mut() {
+                        let _ = audio.pause();
+                    }
                 }
                 event_loop.exit();
             }

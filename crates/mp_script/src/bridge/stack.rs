@@ -17,6 +17,9 @@ enum Op {
     ScenePush,
     ScenePop,
     StorageSet,
+    StorageSave,
+    StorageLoad,
+    StorageDelete,
     Frame,
     CreateBadge,
     Remove,
@@ -104,6 +107,18 @@ impl Stack {
                 |app, ()| app.pop_scene(),
             ),
             Op::StorageSet => scoped(|| (self.arity() == 2).then(strings).flatten(), storage::set),
+            Op::StorageSave => scoped(
+                || (self.arity() == 2).then(strings).flatten(),
+                storage::save,
+            ),
+            Op::StorageLoad => scoped(
+                || (self.arity() == 1).then(|| self.string(1)).flatten(),
+                storage::load,
+            ),
+            Op::StorageDelete => scoped(
+                || (self.arity() == 1).then(|| self.string(1)).flatten(),
+                storage::delete,
+            ),
             Op::Frame => scoped(
                 || Some((exact_id(self.number(1)?)?, self.string(2)?)),
                 |app, (id, frame)| app.set_sprite_frame(id, frame),
@@ -219,6 +234,9 @@ pub(super) fn bind_storage_callbacks(
     };
     mp.set("storage_get", get)?;
     bind!(lua, mp, "storage_set", StorageSet);
+    bind!(lua, mp, "storage_save", StorageSave);
+    bind!(lua, mp, "storage_load", StorageLoad);
+    bind!(lua, mp, "storage_delete", StorageDelete);
     Ok(())
 }
 

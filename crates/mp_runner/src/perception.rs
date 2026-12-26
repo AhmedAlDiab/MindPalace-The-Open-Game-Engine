@@ -45,7 +45,11 @@ pub(crate) fn run_perception<G: GamePlugin + Default>(args: &Args) -> Result<(),
     } else if args.value("--crop").is_some() {
         app.set_utc_date_override(Some(SIM_DEFAULT_DATE));
     }
-    app.run_ticks(tick);
+    if tick == 0 {
+        app.prepare_initial_frame();
+    } else {
+        app.run_ticks(tick);
+    }
     let canvas = app.canvas_size();
     let canvas_f = [canvas.0 as f32, canvas.1 as f32];
 

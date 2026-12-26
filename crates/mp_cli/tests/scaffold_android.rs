@@ -324,6 +324,9 @@ fn android_build_forwards_the_debug_signing_opt_in() {
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
+    let fake_ndk = dir.join("fake-ndk");
+    std::fs::create_dir_all(fake_ndk.join("toolchains/llvm/prebuilt")).unwrap();
+
     let path = dir.join("mindpalace.toml");
     let manifest = read(&path);
     for (allow_debug, setting, expected) in [
@@ -337,7 +340,9 @@ fn android_build_forwards_the_debug_signing_opt_in() {
         )
         .unwrap();
         let mut command = Command::new(mp());
-        command.args(["build", "android", "--apk", "--json"]);
+        command
+            .env("ANDROID_NDK_HOME", &fake_ndk)
+            .args(["build", "android", "--apk", "--json"]);
         if allow_debug {
             command.args(["--release", "--allow-debug-signing"]);
         }

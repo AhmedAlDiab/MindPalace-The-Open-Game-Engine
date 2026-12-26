@@ -1,7 +1,7 @@
 //! Auto-resume lifecycle controller binding `VersionedSave<T>` to `LifecycleEvent`.
 
 use mp_platform::LifecycleEvent;
-use mp_runtime::save::{SaveError, VersionedSave, peek_version_bytes};
+use mp_runtime::save::{MigrationTable, SaveError, VersionedSave, peek_version_bytes};
 use mp_runtime::{GameApp, MemoryStorage, StorageRequest};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -62,6 +62,22 @@ impl<'a, T: DeserializeOwned> AutoResumeSlot<'a, T> {
                 bytes,
                 self.version,
                 migrate,
+            )?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Load from `MemoryStorage`, migrating older versions declaratively via `table`.
+    pub fn load_migrated(
+        &self,
+        storage: &MemoryStorage,
+        table: &MigrationTable<'_>,
+    ) -> Result<Option<T>, SaveError> {
+        match storage.get(self.key) {
+            Some(bytes) => Ok(Some(VersionedSave::from_bytes_migrated(
+                bytes,
+                self.version,
+                table,
             )?)),
             None => Ok(None),
         }
@@ -163,5 +179,37 @@ mod tests {
         let mut app = empty_app();
         let bad: AutoResumeSlot<'_, V1> = AutoResumeSlot::new("bad key!", 1);
         assert!(bad.save_now(&mut app, &V1 { score: 1 }).is_err());
+    }
+
+    #[test]
+    fn load_migrated_upgrades_v1_to_v2_declaratively() {
+        use mp_runtime::save::MigrationStep;
+
+        fn v1_to_v2(mut value: serde_json::Value) -> Result<serde_json::Value, String> {
+            let obj = value.as_object_mut().ok_or("expected object")?;
+            obj.insert("level".into(), serde_json::json!(1));
+            Ok(value)
+        }
+
+        const STEPS: &[MigrationStep] = &[MigrationStep {
+            from: 1,
+            to: 2,
+            apply: v1_to_v2,
+        }];
+        let table = MigrationTable::new(STEPS);
+
+        let mut app = empty_app();
+        let slot_v1: AutoResumeSlot<'_, V1> = AutoResumeSlot::new("run_state", 1);
+        slot_v1.save_now(&mut app, &V1 { score: 12 }).unwrap();
+
+        let slot_v2: AutoResumeSlot<'_, V2> = AutoResumeSlot::new("run_state", 2);
+        let loaded = slot_v2.load_migrated(app.storage(), &table).unwrap();
+        assert_eq!(
+            loaded,
+            Some(V2 {
+                score: 12,
+                level: 1
+            })
+        );
     }
 }

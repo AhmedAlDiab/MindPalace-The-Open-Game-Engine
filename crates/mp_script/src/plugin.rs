@@ -78,6 +78,12 @@ enum ScriptHook {
 }
 
 impl RuntimeHook for ScriptHook {
+    fn on_init(&mut self, app: &mut GameApp) {
+        if let ScriptHook::Loaded(hook) = self {
+            hook.on_init(app);
+        }
+    }
+
     fn on_fixed_tick(&mut self, app: &mut GameApp) {
         if let ScriptHook::Loaded(hook) = self {
             hook.on_fixed_tick(app);
@@ -252,23 +258,33 @@ impl ScriptRuntimeHook {
 }
 
 impl RuntimeHook for ScriptRuntimeHook {
+    fn on_init(&mut self, app: &mut GameApp) {
+        if self.last_error.is_some() || self.init_failed || self.initialized {
+            return;
+        }
+        if let Some(on_init) = self.on_init.clone() {
+            let res = with_app_scope(app, || {
+                self.vm.call::<_, ()>(&on_init, &self.state, &self.name)
+            });
+            if let Err(err) = res {
+                self.init_failed = true;
+                self.last_error = Some(err.to_string());
+                return;
+            }
+        }
+        self.initialized = true;
+        self.on_init = None;
+    }
+
     fn on_fixed_tick(&mut self, app: &mut GameApp) {
         if self.last_error.is_some() || self.init_failed {
             return;
         }
         if !self.initialized {
-            if let Some(on_init) = self.on_init.clone() {
-                let res = with_app_scope(app, || {
-                    self.vm.call::<_, ()>(&on_init, &self.state, &self.name)
-                });
-                if let Err(err) = res {
-                    self.init_failed = true;
-                    self.last_error = Some(err.to_string());
-                    return;
-                }
+            self.on_init(app);
+            if self.last_error.is_some() || self.init_failed {
+                return;
             }
-            self.initialized = true;
-            self.on_init = None;
         }
         self.dispatch_gestures(app);
         if self.last_error.is_some() {

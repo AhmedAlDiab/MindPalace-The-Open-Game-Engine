@@ -21,6 +21,38 @@ impl FileStorage {
         Self { root: root.into() }
     }
 
+    /// Project-local persistent save directory: `<project_root>/.mindpalace/saves`.
+    pub fn for_project(scene_path: &Path) -> Self {
+        Self::new(mp_platform::assets::project_root(scene_path).join(".mindpalace/saves"))
+    }
+
+    /// Isolated per-app persistent save directory under `$XDG_DATA_HOME` /
+    /// `$HOME/.local/share` (falling back to the OS temp directory).
+    pub fn for_app_id(app_id: &str) -> Self {
+        let sanitized: String = app_id
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || ch == '.' || ch == '_' || ch == '-' {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let folder = sanitized.trim_matches('.').trim_matches('_');
+        let folder = if folder.is_empty() { "game" } else { folder };
+        let base = std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(|home| PathBuf::from(home).join(".local/share"))
+            })
+            .unwrap_or_else(std::env::temp_dir);
+        Self::new(base.join("mindpalace").join(folder).join("saves"))
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

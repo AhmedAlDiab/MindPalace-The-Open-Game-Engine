@@ -121,8 +121,16 @@ fn collect_entity_boxes(
         // Empty space between disjoint quads does not make the entity visible.
         visible |= lo[0].max(0.) < hi[0].min(canvas[0]) && lo[1].max(0.) < hi[1].min(canvas[1]);
     };
+    let scale_visible =
+        tr.scale_x.is_finite() && tr.scale_y.is_finite() && tr.scale_x != 0.0 && tr.scale_y != 0.0;
     let mut add_quad = |center, [hw, hh]: [f32; 2], emitted| {
-        if !(has_transform && hw > 0. && hh > 0.) {
+        if !(has_transform
+            && scale_visible
+            && hw.is_finite()
+            && hh.is_finite()
+            && hw > 0.
+            && hh > 0.)
+        {
             return;
         }
         let corners = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
@@ -167,8 +175,7 @@ fn collect_entity_boxes(
     if let Ok(v) = world.get::<&TextMsdf>(e) {
         kind.get_or_insert("text");
         if has_transform
-            && sx > 0.
-            && sy > 0.
+            && scale_visible
             && v.color[3] > 0.
             && !v.text.is_empty()
             && let Some(font) = app.font_asset(&v.font)
@@ -200,7 +207,7 @@ fn collect_entity_boxes(
     }
     if let Ok(tm) = world.get::<&Tilemap>(e) {
         kind.get_or_insert("tilemap");
-        if has_transform && sx > 0. && sy > 0. {
+        if has_transform && scale_visible {
             let atlas_pair = tm
                 .atlas
                 .as_deref()
