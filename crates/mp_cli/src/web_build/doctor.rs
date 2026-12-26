@@ -18,17 +18,20 @@ pub(crate) fn run(path: Option<&Path>, json_output: bool, verbose: bool) -> Resu
         Err(message) => (None, Some(message)),
     };
     let mut required: Option<String> = None;
+    let mut project_is_scripted = false;
     let mut project_value = Value::Null;
     let mut project_failure: Option<Failure> = None;
     if let Some(path) = path {
         match project::preflight(path) {
             Ok(plan) => {
                 required = Some(plan.required_bindgen.clone());
+                project_is_scripted = plan.scripting;
                 project_value = json!({
                     "ok": true,
                     "root": plan.root.display().to_string(),
                     "package": plan.package,
                     "scene": plan.scene,
+                    "scripting": plan.scripting,
                     "asset_count": plan.assets.len(),
                     "asset_bytes": plan.asset_bytes,
                     "required_wasm_bindgen": plan.required_bindgen,
@@ -69,6 +72,17 @@ pub(crate) fn run(path: Option<&Path>, json_output: bool, verbose: bool) -> Resu
             "wasm-bindgen CLI {installed} does not match required {req}"
         ));
     }
+    let scripting_probe = super::toolchain::probe_wasi_sdk();
+    let (wasi_installed, wasi_path, wasi_error) = match &scripting_probe {
+        Ok(tc) => (true, Some(tc.root.display().to_string()), None),
+        Err(message) => (false, None, Some(message.clone())),
+    };
+    if project_is_scripted && !wasi_installed {
+        warnings.push(format!(
+            "wasi-sdk unavailable for scripted web build: {}",
+            wasi_error.as_deref().unwrap_or("not found")
+        ));
+    }
     let mut failure = project_failure;
     if failure.is_none()
         && (rustc.is_none() || cargo.is_none() || !wasm_installed || bindgen_version.is_none())
@@ -101,6 +115,14 @@ pub(crate) fn run(path: Option<&Path>, json_output: bool, verbose: bool) -> Resu
             ErrorClass::Bindgen,
             format!("wasm-bindgen CLI version {installed} does not match required version {req}"),
         ));
+    } else if failure.is_none() && project_is_scripted && !wasi_installed {
+        failure = Some(Failure::new(
+            ErrorClass::Toolchain,
+            format!(
+                "missing web scripting toolchain: {}",
+                wasi_error.as_deref().unwrap_or("wasi-sdk not found")
+            ),
+        ));
     }
     let (ok, exit_code) = match &failure {
         Some(failure) => (false, failure.class.exit_code()),
@@ -123,6 +145,12 @@ pub(crate) fn run(path: Option<&Path>, json_output: bool, verbose: bool) -> Resu
             "version": bindgen_version,
             "required": required,
             "matches": matches,
+        },
+        "web_scripting": {
+            "required": project_is_scripted,
+            "installed": wasi_installed,
+            "wasi_sdk_path": wasi_path,
+            "error": wasi_error,
         },
         "project": project_value,
         "warnings": warnings,

@@ -98,6 +98,13 @@ impl RuntimeHook for ScriptHook {
         }
     }
 
+    fn last_error(&self) -> Option<&str> {
+        match self {
+            ScriptHook::Loaded(hook) => hook.last_error(),
+            ScriptHook::Failed(failed) => Some(failed.last_error.as_str()),
+        }
+    }
+
     fn drain_logs(&mut self, bytes: &mut [u8], record_lengths: &mut [usize]) -> usize {
         match self {
             ScriptHook::Loaded(hook) => hook.drain_logs(bytes, record_lengths),
@@ -308,6 +315,10 @@ impl RuntimeHook for ScriptRuntimeHook {
         self.vm.used_memory()
     }
 
+    fn last_error(&self) -> Option<&str> {
+        self.last_error.as_deref()
+    }
+
     fn drain_logs(&mut self, bytes: &mut [u8], record_lengths: &mut [usize]) -> usize {
         self.vm.drain_logs(bytes, record_lengths)
     }
@@ -353,7 +364,10 @@ struct FailedRuntimeHook {
 
 impl FailedRuntimeHook {
     fn new(name: String, config: ScriptConfig, last_error: String) -> Self {
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         eprintln!("mp_script: failed to load script '{name}': {last_error}");
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        log::error!("mp_script: failed to load script '{name}': {last_error}");
         Self {
             name,
             config,
@@ -366,6 +380,9 @@ impl RuntimeHook for FailedRuntimeHook {
     fn on_fixed_tick(&mut self, _: &mut GameApp) {}
     fn snapshot_state(&self) -> Option<JsonValue> {
         Some(json!({ "$script_error": self.last_error }))
+    }
+    fn last_error(&self) -> Option<&str> {
+        Some(self.last_error.as_str())
     }
 }
 

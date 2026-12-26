@@ -72,7 +72,33 @@ pub fn write_luau_project(root: &Path, name: &str, engine_root: &Path) -> Result
         "play-games = [\"mp_android/play-games\"]",
         "play-games = [\"mp_android/play-games\"]\nscripting = [\"mp_player_host/scripting\"]",
     );
+    let wasm_block = format!(
+        "\n[target.'cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))'.dependencies]\n\
+         mp_web = {{ path = \"{engine}/mp_web\", features = [\"scripting\"] }}\n\
+         wasm-bindgen = \"=0.2.130\"\n"
+    );
+    let cargo = if cargo.contains("[profile.release]") {
+        cargo.replace(
+            "\n[profile.release]",
+            &format!("{wasm_block}\n[profile.release]"),
+        )
+    } else {
+        format!("{cargo}{wasm_block}")
+    };
     std::fs::write(&cargo_path, cargo).map_err(io_error)?;
+
+    let lib_path = root.join("src/lib.rs");
+    let mut lib_src = std::fs::read_to_string(&lib_path).map_err(io_error)?;
+    lib_src
+        .push_str("\n#[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\nmod web;\n");
+    std::fs::write(&lib_path, lib_src).map_err(io_error)?;
+
+    let web_src = "//! Browser wasm entry point for the Luau-scripted game.\n\n\
+        #[wasm_bindgen::prelude::wasm_bindgen(start)]\n\
+        pub fn start() -> Result<(), wasm_bindgen::JsValue> {\n\
+        \x20   mp_web::start_scripted()\n\
+        }\n";
+    std::fs::write(root.join("src/web.rs"), web_src).map_err(io_error)?;
 
     let core_cargo = format!(
         "[package]\nname = \"{core_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\

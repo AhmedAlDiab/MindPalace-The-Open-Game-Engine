@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[features]
+default = []
+scripting = ["dep:mp_script"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
@@ -22,6 +26,7 @@ mp_render_2d = { path = "../mp_render_2d" }
 mp_render_3d = { path = "../mp_render_3d" }
 mp_runtime = { path = "../mp_runtime" }
 mp_schema = { path = "../mp_schema" }
+mp_script = { path = "../mp_script", optional = true }
 mp_ui = { path = "../mp_ui" }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"

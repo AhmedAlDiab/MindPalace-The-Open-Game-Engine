@@ -5,6 +5,9 @@
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
+
+use mp_platform::AssetSource;
 
 pub mod bridge;
 pub mod bridge_ui;
@@ -14,6 +17,8 @@ pub mod reload;
 pub mod sandbox;
 pub mod state_sync;
 pub mod vm;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod wasm_shim;
 
 pub use bridge::with_app_scope;
 pub use check::{ScriptDiagnostic, check_script_source};
@@ -35,18 +40,56 @@ pub const DEFAULT_SCRIPT_SEED: u64 = 0x5EED_CAFE_1234_5678;
 pub(crate) const INSTRUCTION_LIMIT_MARKER: &str = "MP_INSTRUCTION_LIMIT";
 
 /// Resource limits and containment configuration for a [`ScriptVm`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct ScriptConfig {
     /// Hard ceiling enforced by Luau's allocator (`lua.set_memory_limit`).
     pub memory_limit_bytes: usize,
     /// Maximum Luau interrupt callbacks permitted within one script invocation. The watchdog
     /// resets before each module evaluation and callback, including each fixed-tick callback.
     pub instruction_limit_per_tick: u32,
-    /// Optional project/script root that confines `require(...)`.
+    /// Optional project/script root that confines filesystem `require(...)`.
     pub root_dir: Option<PathBuf>,
+    /// Optional virtual asset source used by `require(...)` on browser/virtual hosts.
+    pub script_source: Option<Arc<dyn AssetSource>>,
+    /// Optional slash-separated prefix joined before relative `require(...)` keys in `script_source`.
+    pub script_root_prefix: Option<String>,
     /// Seed for standalone `mp.rng()` calls outside a `GameApp` callback.
     pub seed: u64,
 }
+
+impl fmt::Debug for ScriptConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ScriptConfig")
+            .field("memory_limit_bytes", &self.memory_limit_bytes)
+            .field(
+                "instruction_limit_per_tick",
+                &self.instruction_limit_per_tick,
+            )
+            .field("root_dir", &self.root_dir)
+            .field("script_source", &self.script_source.as_ref().map(|_| ".."))
+            .field("script_root_prefix", &self.script_root_prefix)
+            .field("seed", &self.seed)
+            .finish()
+    }
+}
+
+impl PartialEq for ScriptConfig {
+    fn eq(&self, other: &Self) -> bool {
+        let same_source = match (&self.script_source, &other.script_source) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        self.memory_limit_bytes == other.memory_limit_bytes
+            && self.instruction_limit_per_tick == other.instruction_limit_per_tick
+            && self.root_dir == other.root_dir
+            && same_source
+            && self.script_root_prefix == other.script_root_prefix
+            && self.seed == other.seed
+    }
+}
+
+impl Eq for ScriptConfig {}
 
 impl Default for ScriptConfig {
     fn default() -> Self {
@@ -54,6 +97,8 @@ impl Default for ScriptConfig {
             memory_limit_bytes: DEFAULT_MEMORY_LIMIT_BYTES,
             instruction_limit_per_tick: DEFAULT_INSTRUCTION_LIMIT,
             root_dir: None,
+            script_source: None,
+            script_root_prefix: None,
             seed: DEFAULT_SCRIPT_SEED,
         }
     }

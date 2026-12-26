@@ -184,3 +184,49 @@ return M
     assert_eq!(state["score"], 3);
     assert!(state.get("$script_error").is_none());
 }
+
+#[test]
+fn check_then_load_and_tick_errors_surface_through_script_error() {
+    let load_err_src = "--!strict\nerror(\"forced_web_error\")\n";
+    assert!(
+        mp_script::check_script_source("scripts/main.luau", load_err_src).is_empty(),
+        "valid Luau error() script should pass Stage 1 check"
+    );
+    let load_plugin =
+        ScriptPlugin::from_source("scripts/main.luau", load_err_src, ScriptConfig::default());
+    let load_app =
+        GameApp::from_scene_with_plugin(test_scene(), 42, &load_plugin).expect("load app");
+    assert!(
+        load_app
+            .script_error()
+            .is_some_and(|err| err.contains("forced_web_error")),
+        "expected forced_web_error, got {:?}",
+        load_app.script_error()
+    );
+
+    let tick_err_src = "--!strict\nlocal M = {}\nfunction M.on_tick(_s: any, _dt: number)\n    error(\"forced_tick_error\")\nend\nreturn M\n";
+    assert!(
+        mp_script::check_script_source("scripts/main.luau", tick_err_src).is_empty(),
+        "valid Luau tick error script should pass Stage 1 check"
+    );
+    let tick_plugin =
+        ScriptPlugin::from_source("scripts/main.luau", tick_err_src, ScriptConfig::default());
+    let mut tick_app =
+        GameApp::from_scene_with_plugin(test_scene(), 42, &tick_plugin).expect("tick app");
+    assert!(tick_app.script_error().is_none());
+    tick_app.step();
+    assert!(
+        tick_app
+            .script_error()
+            .is_some_and(|err| err.contains("forced_tick_error")),
+        "expected forced_tick_error after step, got {:?}",
+        tick_app.script_error()
+    );
+
+    let syntax_err_src = "--!strict\nlocal x = (\n";
+    let diags = mp_script::check_script_source("scripts/main.luau", syntax_err_src);
+    assert!(
+        diags.iter().any(|d| d.code == "MP_SCRIPT_SYNTAX"),
+        "expected MP_SCRIPT_SYNTAX diagnostic, got {diags:?}"
+    );
+}

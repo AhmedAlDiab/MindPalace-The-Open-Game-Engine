@@ -135,6 +135,11 @@ pub trait RuntimeHook: Send + 'static {
     fn reload_script(&mut self, _name: &str, _source: &str) -> Result<(), String> {
         Ok(())
     }
+
+    /// Return the most recent fatal script load, init, or tick error without allocating.
+    fn last_error(&self) -> Option<&str> {
+        None
+    }
 }
 
 /// A hook that registers components and systems before scene entities load.
@@ -992,6 +997,13 @@ impl GameApp {
     /// Install an optional [`RuntimeHook`] invoked during `FixedStage::Update`.
     pub fn set_runtime_hook(&mut self, hook: Box<dyn RuntimeHook>) {
         self.runtime_hook = Some(hook);
+    }
+
+    /// Return the most recent fatal script error from the installed [`RuntimeHook`], if any.
+    pub fn script_error(&self) -> Option<&str> {
+        self.runtime_hook
+            .as_deref()
+            .and_then(RuntimeHook::last_error)
     }
 
     /// Memory currently reported by the installed [`RuntimeHook`], or `0`.

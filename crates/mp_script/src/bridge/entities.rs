@@ -14,7 +14,7 @@ pub(super) fn bind_entities(lua: &Lua, mp: &Table) -> mlua::Result<()> {
     let entity_fn = lua.create_function(|lua, name: Value| {
         require_scope()?;
         // Unlike the UI bindings, entity lookup also accepts numeric names.
-        let Ok(name) = mlua::String::from_lua(name, lua) else {
+        let Ok(name) = mlua::LuaString::from_lua(name, lua) else {
             return Ok(None);
         };
         let Ok(name) = name.to_str() else {

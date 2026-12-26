@@ -120,7 +120,10 @@ fn convert_table_inner(
         count += 1;
         match k {
             Value::Integer(i) if i >= 1 && all_positive_ints => {
-                int_keys.push((i, json_v.clone()));
+                // `mlua::Integer` is `i32` on wasm32 and `i64` on 64-bit native.
+                #[allow(clippy::useless_conversion)]
+                let key = i64::from(i);
+                int_keys.push((key, json_v.clone()));
                 insert_unique(&mut entries, i.to_string(), json_v)?;
             }
             Value::Number(n)

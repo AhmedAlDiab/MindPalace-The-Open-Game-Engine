@@ -9,6 +9,7 @@ mod error;
 mod fs_walk;
 mod project;
 mod publish;
+mod toolchain;
 
 use std::fs;
 use std::io::ErrorKind;
@@ -156,6 +157,7 @@ fn check_output_path(target: &Path) -> Result<(), Failure> {
 
 struct BuildReport {
     target: PathBuf,
+    scripting: bool,
     metrics: publish::BundleMetrics,
     cargo_wasm_bytes: u64,
     assets: Vec<String>,
@@ -180,6 +182,7 @@ pub(crate) fn cmd_build_web(
                         "command": "build web",
                         "mode": "web",
                         "release": release,
+                        "scripting": report.scripting,
                         "out_dir": report.target.display().to_string(),
                         "wasm_bytes": report.metrics.wasm_bytes,
                         "cargo_wasm_bytes": report.cargo_wasm_bytes,
@@ -226,7 +229,12 @@ fn build_web(path: &Path, out: Option<&Path>, release: bool) -> Result<BuildRepo
     let plan = project::preflight(path)?;
     let target = resolve_out(&plan.root, out)?;
     let version = bindgen::verify_cli(&plan.required_bindgen)?;
-    let artifact = cargo::build_wasm(&plan, release)?;
+    let scripting_toolchain = if plan.scripting {
+        Some(toolchain::probe_wasi_sdk().map_err(|msg| Failure::new(ErrorClass::Toolchain, msg))?)
+    } else {
+        None
+    };
+    let artifact = cargo::build_wasm(&plan, release, scripting_toolchain.as_ref())?;
     let stage = publish::create_stage(&target.parent)?;
     let metrics = match stage_and_publish(&stage, &target, &plan, &artifact) {
         Ok(metrics) => metrics,
@@ -239,6 +247,7 @@ fn build_web(path: &Path, out: Option<&Path>, release: bool) -> Result<BuildRepo
     assets.sort();
     Ok(BuildReport {
         target: target.target,
+        scripting: plan.scripting,
         metrics,
         cargo_wasm_bytes: artifact.cargo_wasm_bytes,
         assets,

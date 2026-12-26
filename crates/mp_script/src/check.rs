@@ -102,6 +102,8 @@ fn line_number_at(source: &str, offset: usize) -> u32 {
 }
 
 fn check_syntax(file: &str, source: &str, out: &mut Vec<ScriptDiagnostic>) {
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    crate::wasm_shim::init_cpp_runtime();
     let lua = Lua::new();
     if let Err(err) = lua.load(source).set_name(file).into_function() {
         let msg = err.to_string();

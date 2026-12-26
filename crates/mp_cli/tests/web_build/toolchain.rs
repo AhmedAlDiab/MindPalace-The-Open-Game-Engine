@@ -101,7 +101,13 @@ fn build_web_publishes_contract_bundle_and_reports_metrics() {
     for needle in [
         "mindpalace-canvas",
         "<script type=\"module\">",
-        "import init from './web_demo.js'",
+        "await import('./web_demo.js')",
+        "try {",
+        "catch (err)",
+        "canvas.dataset.mpState = \"error\"",
+        "mp-web-error",
+        "console.error(err)",
+        "unhandledrejection",
     ] {
         assert!(
             html.contains(needle),
@@ -254,4 +260,43 @@ fn doctor_web_success_with_fake_toolchain() {
     assert_eq!(value["project"]["ok"], true);
     assert_eq!(value["project"]["asset_count"], 2);
     assert_eq!(value["warnings"], serde_json::json!([]), "{value}");
+}
+
+#[test]
+fn luau_template_wires_wasm_start_and_scripting_manifest() {
+    let temp = TempDir::new();
+    let project = temp.join("luau-demo");
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root");
+    let output = run_mp(
+        None,
+        &[
+            "new",
+            project.to_str().unwrap(),
+            "--template",
+            "luau",
+            "--engine-path",
+            engine.to_str().unwrap(),
+            "--json",
+        ],
+        &[],
+    );
+    let value = stdout_json(&output);
+    assert_eq!(output.status.code(), Some(0), "{value}");
+    assert_eq!(value["ok"], true, "{value}");
+    assert_eq!(value["template"], "luau", "{value}");
+
+    let web_rs = fs::read_to_string(project.join("src/web.rs")).expect("src/web.rs");
+    assert!(web_rs.contains("#[wasm_bindgen::prelude::wasm_bindgen(start)]"));
+    assert!(web_rs.contains("mp_web::start_scripted()"));
+
+    let cargo_toml = fs::read_to_string(project.join("Cargo.toml")).expect("Cargo.toml");
+    assert!(cargo_toml.contains("features = [\"scripting\"]"));
+    assert!(cargo_toml.contains("wasm-bindgen = \"=0.2.130\""));
+
+    let manifest = fs::read_to_string(project.join("mindpalace.toml")).expect("mindpalace.toml");
+    assert!(manifest.contains("scripting = true"));
+    assert!(manifest.contains("entry = \"scripts/main.luau\""));
 }

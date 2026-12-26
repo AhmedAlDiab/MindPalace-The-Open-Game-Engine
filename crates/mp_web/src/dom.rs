@@ -1,9 +1,40 @@
 //! Browser DOM helpers: window lookup, canvas setup, sizing, and error overlay.
 
+use std::sync::{Mutex, Once};
+
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Element, HtmlCanvasElement, Window};
 
 use crate::error::WebError;
+
+static PANIC_HOOK: Once = Once::new();
+static PANIC_CANVAS_ID: Mutex<Option<String>> = Mutex::new(None);
+
+/// Install a zero-dependency panic hook that logs payload + location and renders `#mp-web-error`.
+pub(crate) fn install_panic_hook(canvas_id: &str) {
+    if let Ok(mut guard) = PANIC_CANVAS_ID.lock() {
+        *guard = Some(canvas_id.to_owned());
+    }
+    PANIC_HOOK.call_once(|| {
+        std::panic::set_hook(Box::new(|info| {
+            let payload = info
+                .payload()
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str));
+            let location = info
+                .location()
+                .map(|loc| (loc.file(), loc.line(), loc.column()));
+            let message = crate::error::format_panic_message(payload, location);
+            let target = PANIC_CANVAS_ID
+                .lock()
+                .ok()
+                .and_then(|guard| guard.clone())
+                .unwrap_or_else(|| crate::DEFAULT_CANVAS_ID.to_owned());
+            show_error_for(&target, &message);
+        }));
+    });
+}
 
 const CANVAS_STYLE: &str = "position:fixed;inset:0;width:100%;height:100%;background:#000;\
 display:block;touch-action:none;";
@@ -118,6 +149,11 @@ pub(crate) fn backend_label(
 
 /// Show a readable error overlay and report the message to the console.
 pub(crate) fn show_error(message: &str) {
+    show_error_for(crate::DEFAULT_CANVAS_ID, message);
+}
+
+/// Show a readable error overlay for a specific canvas id and report to console.
+pub(crate) fn show_error_for(canvas_id: &str, message: &str) {
     web_sys::console::error_1(&JsValue::from_str(message));
     log::error!("{message}");
     let Some(window) = web_sys::window() else {
@@ -129,8 +165,18 @@ pub(crate) fn show_error(message: &str) {
     if let Some(root) = document.document_element() {
         let _ = root.set_attribute("data-mp-state", "error");
     }
-    if let Some(canvas) = document.get_element_by_id(crate::DEFAULT_CANVAS_ID) {
+    if let Some(canvas) = document.get_element_by_id(canvas_id) {
         let _ = canvas.set_attribute("data-mp-state", "error");
+    }
+    if canvas_id != crate::DEFAULT_CANVAS_ID
+        && let Some(canvas) = document.get_element_by_id(crate::DEFAULT_CANVAS_ID)
+    {
+        let _ = canvas.set_attribute("data-mp-state", "error");
+    }
+    if let Some(existing) = document.get_element_by_id("mp-web-error") {
+        let _ = existing.set_attribute("style", ERROR_STYLE);
+        existing.set_text_content(Some(message));
+        return;
     }
     let Ok(element) = document.create_element("pre") else {
         return;

@@ -111,7 +111,7 @@ fn bind_ui(lua: &Lua, mp: &Table) -> mlua::Result<()> {
     let haptic_fn = lua.create_function(|lua, kind: Value| {
         scoped(
             || {
-                let kind = mlua::String::from_lua(kind, lua).ok()?;
+                let kind = mlua::LuaString::from_lua(kind, lua).ok()?;
                 let kind = kind.to_str().ok()?;
                 match &*kind {
                     "tick" => Some(HapticPrimitive::Tick),

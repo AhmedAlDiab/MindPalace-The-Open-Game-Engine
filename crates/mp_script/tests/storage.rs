@@ -155,10 +155,10 @@ fn output_memory_failure_releases_scope_and_preserves_value() {
     let key = vm.lua().create_string("slot").unwrap();
     vm.gc_collect().unwrap();
     let old = vm.lua().set_memory_limit(vm.used_memory() + 1024).unwrap();
-    let failed = with_app_scope(&mut app, || get.call::<mlua::String>(&key));
+    let failed = with_app_scope(&mut app, || get.call::<mlua::LuaString>(&key));
     vm.lua().set_memory_limit(old).unwrap();
     assert!(failed.is_err());
-    assert!(get.call::<mlua::String>(&key).is_err());
-    let value = with_app_scope(&mut app, || get.call::<mlua::String>(&key)).unwrap();
+    assert!(get.call::<mlua::LuaString>(&key).is_err());
+    let value = with_app_scope(&mut app, || get.call::<mlua::LuaString>(&key)).unwrap();
     assert_eq!(&*value.as_bytes(), &[b'q'; 4096]);
 }
