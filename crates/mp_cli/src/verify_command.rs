@@ -9,6 +9,7 @@ use crate::{
     CliError, EXIT_DIVERGENCE, EXIT_VALIDATION, manifest, print_json_with, project, sim_date,
 };
 
+mod audio_bank;
 mod checks;
 mod render;
 

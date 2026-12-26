@@ -24,6 +24,8 @@ pub struct HeadlessRenderer {
     pub(crate) cmd: CommandList,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    last_draw_calls: u64,
+    last_batch_count: u64,
 }
 
 impl HeadlessRenderer {
@@ -59,6 +61,8 @@ impl HeadlessRenderer {
             cmd: CommandList::with_capacity(64 * 1024, 32, 8, 128),
             width,
             height,
+            last_draw_calls: 0,
+            last_batch_count: 0,
         })
     }
 
@@ -90,14 +94,14 @@ impl HeadlessRenderer {
         &mut self.renderer
     }
 
-    /// Number of instanced draw ranges emitted in the most recent batch build.
-    pub fn last_draw_calls(&mut self) -> u64 {
-        self.batch.draw_ranges().len() as u64
+    /// Number of instanced draw ranges emitted in the most recent non-empty render.
+    pub fn last_draw_calls(&self) -> u64 {
+        self.last_draw_calls
     }
 
-    /// Number of non-empty quad batches in the most recent frame (`1` when any draw was emitted).
-    pub fn last_batch_count(&mut self) -> u64 {
-        u64::from(!self.batch.draw_ranges().is_empty())
+    /// Number of non-empty quad batches in the most recent non-empty render.
+    pub fn last_batch_count(&self) -> u64 {
+        self.last_batch_count
     }
 
     /// Borrow both the backend and 2D renderer mutably for texture slot updates.
@@ -115,6 +119,11 @@ impl HeadlessRenderer {
         viewport: Option<ViewportRect>,
     ) {
         self.render_pass(Some(clear), instances, canvas, camera, viewport, None);
+        if !instances.is_empty() {
+            let draws = self.batch.draw_ranges().len() as u64;
+            self.last_draw_calls = draws.max(1);
+            self.last_batch_count = 1;
+        }
     }
 
     /// Register a texture handle with the owned 2D renderer (slot 0 is white).

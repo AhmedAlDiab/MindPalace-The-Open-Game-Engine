@@ -798,6 +798,26 @@ impl GameApp {
         self.audio.as_mut()
     }
 
+    /// Returns deterministically sorted entity-name pairs currently overlapping
+    /// in the 2D collision world (for `mp perceive`).
+    pub fn physics_contact_pairs(&self) -> Vec<(String, String)> {
+        let mut world = self.collision_diagnostics.borrow_mut();
+        world.rebuild(&self.world);
+        let mut pairs = Vec::new();
+        world.overlap_pairs(&mut pairs);
+        let mut out: Vec<(String, String)> = pairs
+            .into_iter()
+            .filter_map(|pair| {
+                let a = self.names.get(&pair.a)?.as_ref()?.clone();
+                let b = self.names.get(&pair.b)?.as_ref()?.clone();
+                if a <= b { Some((a, b)) } else { Some((b, a)) }
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// Enables or disables opt-in deterministic audio command tracing for headless
     /// verification and perception. Disabled by default with zero heap allocations.
     pub fn enable_audio_trace(&mut self, enabled: bool) {

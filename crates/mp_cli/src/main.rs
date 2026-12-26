@@ -48,6 +48,7 @@ mod manifest;
 mod map_command;
 mod mcp_command;
 mod new_project;
+mod perceive_analysis;
 mod perceive_command;
 mod playtest_command;
 mod project;

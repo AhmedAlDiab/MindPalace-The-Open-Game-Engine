@@ -211,13 +211,14 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         }
     }
 
+    let project_root = mp_platform::assets::project_root(&options.path);
     let scene_rel = options
         .path
-        .strip_prefix(manifest_root)
+        .strip_prefix(&project_root)
         .unwrap_or(&options.path)
         .to_string_lossy()
         .replace('\\', "/");
-    let ceiling = budget::load_scene_ceiling(manifest_root, &scene_rel);
+    let ceiling = budget::load_scene_ceiling(&project_root, &scene_rel);
     let per_tick_ms = sim_elapsed_ms / (options.ticks.max(1) as f64);
     let mut step_samples = vec![per_tick_ms];
     let (p50_ms, p95_ms, p99_ms) = budget::percentiles(&mut step_samples);

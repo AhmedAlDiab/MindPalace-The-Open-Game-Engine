@@ -270,11 +270,9 @@ fn capture_embedded(req: &CaptureRequest<'_>) -> Result<CapturedFrame, CliError>
         (req.tick.max(1) as usize).saturating_mul(mp_runtime::audio_trace::AUDIO_FRAMES_PER_TICK);
     let commands: Vec<(u64, mp_runtime::audio_trace::AudioCommand)> =
         app.audio_trace().commands().copied().collect();
-    let audio = mp_runtime::audio_trace::render_offline_hash(
-        mp_runtime::audio_trace::ClipBank::new().into_shared(),
-        &commands,
-        frames,
-    );
+    let project_root = mp_platform::assets::project_root(req.scene_path);
+    let bank = super::audio_bank::load_project_clip_bank(&project_root);
+    let audio = mp_runtime::audio_trace::render_offline_hash(bank, &commands, frames);
     Ok(CapturedFrame {
         image: PngImage {
             width,
