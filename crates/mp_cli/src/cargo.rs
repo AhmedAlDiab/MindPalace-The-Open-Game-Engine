@@ -50,6 +50,7 @@ pub fn run(
         .arg("--")
         .arg(command)
         .args(args);
+    crate::toolchain_preflight::apply_cargo_cache_env(&mut cargo, root);
     let launch =
         |error: std::io::Error| CliError::toolchain(format!("could not launch {program}: {error}"));
 

@@ -35,6 +35,7 @@ mod command_catalog;
 mod diagnostic;
 mod diagnostic_json;
 mod diff;
+mod doctor_timing;
 mod elf_align;
 mod engine_path;
 mod fuzz_command;
@@ -54,6 +55,7 @@ mod scaffold_3d;
 mod scaffold_baseline;
 mod scaffold_luau;
 mod scaffold_paths;
+mod scaffold_slice;
 mod scene_command;
 mod schema_digest;
 mod script_check;
@@ -65,8 +67,10 @@ mod snap_query;
 mod snap_shots;
 mod templates;
 mod test_command;
+mod toolchain_preflight;
 mod trace_command;
 mod validate_hints;
+mod verify_command;
 mod verify_levels_command;
 mod web_build;
 
@@ -124,7 +128,8 @@ enum Command {
         name: Option<String>,
         /// Project template: `empty` (default), `2d-arcade` (arcade starter
         /// scene), `rust` (standalone Cargo project), `luau` (scripted starter),
-        /// or `3d` (standalone 3D `RenderStage` starter).
+        /// `3d` (standalone 3D `RenderStage` starter), or `slice` (playable
+        /// vertical-slice starter passing `mp snap --matrix` and `mp verify`).
         #[arg(long)]
         template: Option<String>,
         /// Standalone genre starter skeleton: `arcade`, `puzzle`, `grid` or `card`.
@@ -386,18 +391,63 @@ enum Command {
         #[arg(long)]
         verbose: bool,
     },
-    /// Run a single-process compound verification pipeline from a spec JSON.
+    /// Unified numeric verification gate (or compound pipeline with `--spec`).
     Verify {
-        /// Pipeline spec JSON path.
-        #[arg(long, value_name = "FILE")]
-        spec: PathBuf,
-        /// Run all checks in memory without writing patched scenes or snapshots.
-        #[arg(long = "dry-run")]
+        /// Project directory or scene file (numeric gate mode).
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Pipeline spec JSON path (preserves legacy compound batch mode).
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["tick", "seed", "input", "date", "width", "height", "golden", "tolerance", "update", "hide_ui", "hide_gameplay", "expect_hash", "expect_log", "forbid_log"])]
+        spec: Option<PathBuf>,
+        /// Run all checks in memory without writing patched scenes or snapshots (requires `--spec`).
+        #[arg(long = "dry-run", requires = "spec")]
         dry_run: bool,
+        /// Tick to simulate before rendering.
+        #[arg(long, default_value_t = 0)]
+        tick: u64,
+        /// Deterministic RNG seed.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// JSON replay script with pointer events.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// UTC date observed by the simulation (`YYYY-MM-DD`).
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        date: Option<String>,
+        /// Output width in pixels (defaults to scene canvas width).
+        #[arg(long)]
+        width: Option<u32>,
+        /// Output height in pixels (defaults to scene canvas height).
+        #[arg(long)]
+        height: Option<u32>,
+        /// Golden PNG path (defaults to `goldens/<scene>_t<tick>_<layer>.png`).
+        #[arg(long, value_name = "FILE")]
+        golden: Option<PathBuf>,
+        /// Maximum allowed pixel difference percentage (0.0..=100.0).
+        #[arg(long, default_value_t = 0.1)]
+        tolerance: f64,
+        /// Create or overwrite the golden PNG with the rendered frame.
+        #[arg(long)]
+        update: bool,
+        /// Hide the UI layer so only gameplay pixels are verified.
+        #[arg(long = "hide-ui", conflicts_with = "hide_gameplay")]
+        hide_ui: bool,
+        /// Hide gameplay layers so only UI pixels are verified.
+        #[arg(long = "hide-gameplay", conflicts_with = "hide_ui")]
+        hide_gameplay: bool,
+        /// Expected 16-hex deterministic `state_hash` (exit 3 on mismatch).
+        #[arg(long = "expect-hash", value_name = "HASH")]
+        expect_hash: Option<String>,
+        /// Repeatable substring expected in captured logs/warnings (exit 3 if missing).
+        #[arg(long = "expect-log", value_name = "SUBSTR")]
+        expect_log: Vec<String>,
+        /// Repeatable substring forbidden in captured logs/warnings (exit 3 if hit).
+        #[arg(long = "forbid-log", value_name = "SUBSTR")]
+        forbid_log: Vec<String>,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
-        /// Emit detailed per-step summary.
+        /// Bypass compact JSON cap or emit detailed per-step summary.
         #[arg(long)]
         verbose: bool,
     },
@@ -529,6 +579,9 @@ enum Command {
         /// Build/doctor WebAssembly prerequisites.
         #[arg(long)]
         web: bool,
+        /// Measure cold and warm `mp new --template rust && mp check` timings.
+        #[arg(long)]
+        timing: bool,
         /// Validate and record an engine checkout as the fallback root
         /// (%LOCALAPPDATA%\MindPalace\engine-root.txt).
         #[arg(long = "record-engine-path")]
@@ -1325,12 +1378,57 @@ fn main() -> ExitCode {
             verbose,
         }),
         Command::Verify {
+            path,
             spec,
             dry_run,
+            tick,
+            seed,
+            input,
+            date,
+            width,
+            height,
+            golden,
+            tolerance,
+            update,
+            hide_ui,
+            hide_gameplay,
+            expect_hash,
+            expect_log,
+            forbid_log,
             json,
             verbose,
+        } => {
+            if let Some(spec) = spec {
+                batch_command::run(&spec, dry_run, json, verbose)
+            } else {
+                let layer_mode = if hide_ui {
+                    verify_command::LayerMode::GameplayOnly
+                } else if hide_gameplay {
+                    verify_command::LayerMode::UiOnly
+                } else {
+                    verify_command::LayerMode::All
+                };
+                verify_command::run(verify_command::VerifyOptions {
+                    path,
+                    tick,
+                    seed,
+                    input,
+                    date,
+                    width,
+                    height,
+                    golden,
+                    tolerance,
+                    update,
+                    layer_mode,
+                    expect_hash,
+                    expect_logs: expect_log,
+                    forbid_logs: forbid_log,
+                    json,
+                    verbose,
+                })
+            }
         }
-        | Command::Batch {
+        Command::Batch {
             spec,
             dry_run,
             json,
@@ -1397,6 +1495,7 @@ fn main() -> ExitCode {
             json,
             verbose,
             web,
+            timing,
             record_engine_path,
             api_diff,
             repair_shell,
@@ -1407,6 +1506,7 @@ fn main() -> ExitCode {
             json_output: json,
             verbose,
             web,
+            timing,
             record_engine_path: record_engine_path.as_deref(),
             api_diff,
             repair_shell,
@@ -1520,8 +1620,27 @@ fn cmd_new(
     if json_output {
         print_json_with(&report.to_json(path), verbose);
     } else {
-        println!("created {} (project `{}`)", path.display(), report.project);
-        println!("next: mp validate {}", path.display());
+        let project_dir = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        println!(
+            "created {} (project `{}`, template `{}`)",
+            path.display(),
+            report.project,
+            report.template
+        );
+        println!("project_dir:  {}", project_dir.display());
+        println!(
+            "entry_source: {}",
+            project_dir.join(&report.entry_source).display()
+        );
+        println!(
+            "scene_path:   {}",
+            project_dir.join(manifest::DEFAULT_SCENE).display()
+        );
+        if report.template == "slice" {
+            println!("next: mp verify {}", path.display());
+        } else {
+            println!("next: mp validate {}", path.display());
+        }
     }
     Ok(0)
 }
@@ -2715,6 +2834,7 @@ struct DoctorOptions<'a> {
     json_output: bool,
     verbose: bool,
     web: bool,
+    timing: bool,
     record_engine_path: Option<&'a Path>,
     api_diff: bool,
     repair_shell: bool,
@@ -2729,6 +2849,7 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         json_output,
         verbose,
         web,
+        timing,
         record_engine_path,
         api_diff,
         repair_shell,
@@ -2736,6 +2857,17 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         force,
         engine_flag,
     } = options;
+    if timing {
+        if web || record_engine_path.is_some() || api_diff || repair_shell || dry_run || force {
+            return Err(CliError::validation(
+                "--timing cannot be combined with --web, --record-engine-path, --api-diff, --repair-shell, --dry-run, or --force",
+            ));
+        }
+        if path.is_some() {
+            return Err(CliError::validation("doctor --timing does not accept PATH"));
+        }
+        return doctor_timing::run(engine_flag, json_output, verbose);
+    }
     if web {
         if record_engine_path.is_some() || api_diff || repair_shell || dry_run || force {
             return web_build::doctor_usage(
@@ -2866,6 +2998,8 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
                 .unwrap_or_else(|| "engine checkout is unavailable".to_owned()),
         );
     }
+    let extras = toolchain_preflight::probe_doctor_extras();
+    warnings.extend(extras.warnings());
     let mut report = json!({
         "ok": ok,
         "mp_version": env!("CARGO_PKG_VERSION"),
@@ -2885,6 +3019,7 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         "luau_analyze": if crate::script_check::luau_analyze_available() { "installed" } else { "not_installed" },
         "gpu": gpu,
     });
+    extras.insert_json(&mut report);
 
     if !ok {
         report["exit_code"] = json!(EXIT_TOOLCHAIN);
@@ -2906,6 +3041,39 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         );
         println!("rustc       {}", rustc.as_deref().unwrap_or("NOT FOUND"));
         println!("cargo       {}", cargo.as_deref().unwrap_or("NOT FOUND"));
+        println!(
+            "rustfmt     {}",
+            extras
+                .rustfmt
+                .as_deref()
+                .unwrap_or("NOT FOUND (rustup component add rustfmt)")
+        );
+        println!(
+            "clippy      {}",
+            extras
+                .clippy
+                .as_deref()
+                .unwrap_or("NOT FOUND (rustup component add clippy)")
+        );
+        println!(
+            "cargo-ndk   {}",
+            extras.cargo_ndk.as_deref().unwrap_or("not installed")
+        );
+        println!(
+            "jdk         {}",
+            extras
+                .jdk
+                .as_deref()
+                .unwrap_or("not configured (JDK 17/21 required for Android)")
+        );
+        println!(
+            "sccache     {}",
+            extras.sccache.as_deref().unwrap_or("not installed")
+        );
+        println!(
+            "cache dir   {}",
+            extras.shared_target_dir.as_deref().unwrap_or("unavailable")
+        );
         println!("engine_ok   {engine_ok}");
         for warning in report["warnings"].as_array().into_iter().flatten() {
             if let Some(warning) = warning.as_str() {

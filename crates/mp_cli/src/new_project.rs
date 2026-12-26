@@ -17,14 +17,30 @@ pub struct ScaffoldReport {
     pub genre: Option<String>,
     pub android: bool,
     pub files_written: usize,
+    pub entry_source: String,
 }
 
 impl ScaffoldReport {
-    /// `{"ok":true,"path":…,"project":…,"template":…,"android":…,"files_written":…}`.
+    /// Machine-readable scaffold report including exact project/source paths.
     pub fn to_json(&self, path: &Path) -> Value {
+        let project_dir = std::path::absolute(path)
+            .unwrap_or_else(|_| path.to_path_buf())
+            .display()
+            .to_string();
+        let scene_path = Path::new(&project_dir)
+            .join(crate::manifest::DEFAULT_SCENE)
+            .display()
+            .to_string();
+        let entry_path = Path::new(&project_dir)
+            .join(&self.entry_source)
+            .display()
+            .to_string();
         let mut value = json!({
             "ok": true,
             "path": path.display().to_string(),
+            "project_dir": project_dir,
+            "scene_path": scene_path,
+            "entry_source": entry_path,
             "project": self.project,
             "template": self.template,
             "android": self.android,
@@ -86,9 +102,17 @@ pub fn scaffold_with_options(
             crate::project::scaffold(root, name)?;
             crate::scaffold_3d::write_3d_project(root, name, &path)?;
         }
+        "slice" => {
+            let engine = crate::engine_path::resolve_engine_root(engine_flag)
+                .map_err(CliError::toolchain)?;
+            let path = std::path::absolute(engine.path)
+                .map_err(|error| CliError::asset(error.to_string()))?;
+            crate::project::scaffold(root, name)?;
+            crate::scaffold_slice::write_slice_project(root, name, &path)?;
+        }
         other => {
             return Err(CliError::validation(format!(
-                "unknown template `{other}`; expected `empty`, `2d-arcade`, `rust`, `luau` or `3d`"
+                "unknown template `{other}`; expected `empty`, `2d-arcade`, `rust`, `luau`, `3d` or `slice`"
             )));
         }
     }
@@ -96,12 +120,19 @@ pub fn scaffold_with_options(
         crate::genre_templates::apply_genre(root, selected)?;
     }
     crate::manifest::Manifest::load(root)?;
+    let entry_source = match template {
+        "rust" | "3d" | "slice" => "core/src/lib.rs",
+        "luau" => "scripts/main.luau",
+        _ => crate::manifest::DEFAULT_SCENE,
+    }
+    .to_owned();
     Ok(ScaffoldReport {
         project: name.to_owned(),
         template: template.to_owned(),
         genre: parsed_genre.map(|g| g.as_str().to_owned()),
         android: root.join("android").is_dir(),
         files_written: count_files(root),
+        entry_source,
     })
 }
 
@@ -148,6 +179,7 @@ mod tests {
             genre: None,
             android: true,
             files_written: 7,
+            entry_source: "core/src/lib.rs".into(),
         };
         let value = report.to_json(Path::new("out"));
         assert_eq!(value["ok"], json!(true));
@@ -156,5 +188,12 @@ mod tests {
         assert_eq!(value["android"], json!(true));
         assert_eq!(value["files_written"], json!(7));
         assert!(value["path"].as_str().unwrap().contains("out"));
+        assert!(value["project_dir"].as_str().unwrap().contains("out"));
+        assert!(
+            value["entry_source"]
+                .as_str()
+                .unwrap()
+                .ends_with("core/src/lib.rs")
+        );
     }
 }

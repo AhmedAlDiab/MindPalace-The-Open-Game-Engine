@@ -137,12 +137,21 @@ impl Args {
                 ],
             ),
             "snap" => (
-                &["--json", "--verbose", "--matrix", "--ascii", "--dom"],
+                &[
+                    "--json",
+                    "--verbose",
+                    "--matrix",
+                    "--ascii",
+                    "--dom",
+                    "--hide-ui",
+                    "--hide-gameplay",
+                ],
                 &[
                     "--scene",
                     "--shots",
                     "--tick",
                     "--seed",
+                    "--input",
                     "--date",
                     "--out",
                     "--width",
@@ -236,6 +245,11 @@ impl Args {
             return Err(RunnerError::validation(format!(
                 "{first} cannot be combined with {second}"
             )));
+        }
+        if self.flag("--hide-ui") && self.flag("--hide-gameplay") {
+            return Err(RunnerError::validation(
+                "--hide-ui cannot be combined with --hide-gameplay",
+            ));
         }
         Ok(())
     }
@@ -516,18 +530,54 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     };
     let out = args.value("--out").unwrap_or("snap.png");
 
+    let script = args.value("--input").map(read_input_script).transpose()?;
     let plugin = G::default();
     let mut app = load_app_with_plugin(scene_path.clone(), scene, seed, &plugin)?;
     app.set_utc_date_override(Some(date));
-    if tick == 0 {
+    let replay_ui = if let Some(script) = script {
+        Some(mp_runtime::replay::run_replay_with_ui(
+            &mut app,
+            Some(script),
+            tick,
+        ))
+    } else if tick == 0 {
         app.prepare_initial_frame();
+        None
     } else {
         app.run_ticks(tick);
-    }
+        None
+    };
+    let layer_mode = if args.flag("--hide-ui") {
+        render::LayerMode::GameplayOnly
+    } else if args.flag("--hide-gameplay") {
+        render::LayerMode::UiOnly
+    } else {
+        render::LayerMode::All
+    };
     let mut renderer = HeadlessRenderer::new(width, height)
         .map_err(|error| RunnerError::toolchain(error.to_string()))?;
-    let (rgba, ui_diag) =
-        render::render_snapshot(&mut app, &plugin, &args, &mut renderer, (width, height))?;
+    let (rgba, ui_diag) = match replay_ui {
+        Some(live_ui) => {
+            let mut stage = render::new_stage(&plugin, &mut renderer);
+            render::render_frame(
+                &mut app,
+                &args,
+                &mut renderer,
+                &mut stage,
+                (width, height),
+                layer_mode,
+                |_| live_ui,
+            )?
+        }
+        None => render::render_snapshot(
+            &mut app,
+            &plugin,
+            &args,
+            &mut renderer,
+            (width, height),
+            layer_mode,
+        )?,
+    };
     let background = app.background_srgb8();
     let stats = mp_tools::pixel_stats_within(&rgba, background, 1);
     // Always write the frame first: a blank snapshot is still evidence the

@@ -45,6 +45,26 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         }
     }
     if let Some(scope) = cargo_scope(&options.path) {
+        let missing = crate::toolchain_preflight::check_rust_components();
+        if !missing.is_empty() {
+            let diagnostics: Vec<Value> = missing
+                .iter()
+                .map(|m| {
+                    json!({
+                        "level": "error",
+                        "message": format!("missing rustup component `{}`", m.name),
+                        "remediation": m.remediation,
+                    })
+                })
+                .collect();
+            stages.push(json!({
+                "name": "preflight",
+                "ok": false,
+                "toolchain": true,
+                "diagnostics": diagnostics,
+            }));
+            return finish(&options, stages, 4, None);
+        }
         for (name, args) in rust_stages(&scope) {
             let stage = run_cargo(&scope.root, &args);
             let failed = !stage.ok;

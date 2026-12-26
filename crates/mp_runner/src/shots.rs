@@ -8,7 +8,7 @@ use mp_runtime::replay::run_replay_with_ui;
 use mp_tools::shots::load_shots_spec;
 use serde_json::{Value, json};
 
-use crate::host::render::{new_stage, render_frame};
+use crate::host::render::{LayerMode, new_stage, render_frame};
 use crate::host::{
     Args, EXIT_VALIDATION, RunnerError, SIM_DEFAULT_DATE, create_output_parent,
     load_app_with_plugin, load_scene, print_json_capped, read_input_script,
@@ -119,13 +119,19 @@ pub(crate) fn run_shots<G: GamePlugin + Default>(
             stage = new_stage(&plugin, r);
             stage_scene = Some(shot.scene.as_path());
         }
+        let layer_mode = if shot.hide_ui {
+            LayerMode::GameplayOnly
+        } else {
+            LayerMode::All
+        };
         let (rgba, ui_diag) = render_frame(
             &mut app,
             args,
             r,
             &mut stage,
             (shot.width, shot.height),
-            |_| ui.filter(|_| !shot.hide_ui),
+            layer_mode,
+            |_| ui,
         )?;
         let stats = mp_tools::pixel_stats_within(&rgba, app.background_srgb8(), 1);
         create_output_parent(&shot.out_path)?;

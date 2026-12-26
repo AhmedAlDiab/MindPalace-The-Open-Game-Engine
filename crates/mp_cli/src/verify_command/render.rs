@@ -1,0 +1,287 @@
+//! Embedded and compiled-runner frame capture for `mp verify`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use mp_platform::FsAssetSource;
+use mp_render_2d::{HeadlessRenderer, fit_viewport};
+use mp_runtime::InputScript;
+use mp_tools::png_ops::{PngImage, read_png};
+use serde_json::Value;
+
+use crate::{CliError, EXIT_TOOLCHAIN, absolute_path, project, upload_headless_assets};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LayerMode {
+    All,
+    GameplayOnly,
+    UiOnly,
+}
+
+impl LayerMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::GameplayOnly => "gameplay_only",
+            Self::UiOnly => "ui_only",
+        }
+    }
+}
+
+pub(crate) struct CaptureRequest<'a> {
+    pub scene_path: &'a Path,
+    pub tick: u64,
+    pub seed: u64,
+    pub date: mp_runtime::calendar::UtcDate,
+    pub input_path: Option<&'a Path>,
+    pub script: Option<InputScript>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub layer_mode: LayerMode,
+}
+
+pub(crate) struct CapturedFrame {
+    pub image: PngImage,
+    pub state_hash: String,
+    pub non_background_pixels: u64,
+    pub logs: Vec<String>,
+}
+
+struct TempPng(PathBuf);
+
+impl TempPng {
+    fn new(tick: u64) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        Self(std::env::temp_dir().join(format!(
+            "mp-verify-{}-{tick}-{nonce}-{}.png",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        )))
+    }
+}
+
+impl Drop for TempPng {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+pub(crate) fn capture_frame(req: &CaptureRequest<'_>) -> Result<CapturedFrame, CliError> {
+    if let Some((root, package)) = project::compiled_runner(req.scene_path) {
+        capture_compiled(&root, &package, req)
+    } else {
+        capture_embedded(req)
+    }
+}
+
+fn capture_compiled(
+    root: &Path,
+    package: &str,
+    req: &CaptureRequest<'_>,
+) -> Result<CapturedFrame, CliError> {
+    let temp = TempPng::new(req.tick);
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(root)
+        .args(["run", "--quiet", "--package", package, "--", "snap"]);
+    crate::toolchain_preflight::apply_cargo_cache_env(&mut cmd, root);
+    cmd.args([
+        "--scene",
+        &absolute_path(req.scene_path)?.display().to_string(),
+        "--tick",
+        &req.tick.to_string(),
+        "--seed",
+        &req.seed.to_string(),
+        "--date",
+        &format!("{:04}-{:02}-{:02}", req.date.0, req.date.1, req.date.2),
+        "--out",
+        &temp.0.display().to_string(),
+        "--json",
+        "--verbose",
+    ]);
+    if let Some(w) = req.width {
+        cmd.args(["--width", &w.to_string()]);
+    }
+    if let Some(h) = req.height {
+        cmd.args(["--height", &h.to_string()]);
+    }
+    if let Some(input) = req.input_path {
+        cmd.args(["--input", &absolute_path(input)?.display().to_string()]);
+    }
+    match req.layer_mode {
+        LayerMode::All => {}
+        LayerMode::GameplayOnly => {
+            cmd.arg("--hide-ui");
+        }
+        LayerMode::UiOnly => {
+            cmd.arg("--hide-gameplay");
+        }
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| CliError::toolchain(format!("could not launch cargo: {e}")))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut logs: Vec<String> = stderr
+        .lines()
+        .chain(stdout.lines())
+        .map(|l| l.trim().to_owned())
+        .filter(|l| !l.is_empty())
+        .collect();
+
+    if !output.status.success() {
+        let code = match output.status.code() {
+            Some(c @ 0..=5) => c as u8,
+            _ => EXIT_TOOLCHAIN,
+        };
+        let msg = stderr
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .or_else(|| stdout.lines().rev().find(|l| !l.trim().is_empty()))
+            .unwrap_or("compiled runner snap failed")
+            .trim()
+            .to_owned();
+        return Err(CliError {
+            code,
+            message: msg,
+            report: None,
+            json_emitted: false,
+        });
+    }
+
+    let parsed: Value = serde_json::from_str(stdout.trim()).map_err(|e| {
+        CliError::toolchain(format!("compiled runner did not emit valid JSON: {e}"))
+    })?;
+    let state_hash = parsed["state_hash"]
+        .as_str()
+        .ok_or_else(|| CliError::toolchain("compiled runner JSON missing state_hash"))?
+        .to_owned();
+    let non_bg = parsed["non_background_pixels"].as_u64().unwrap_or(0);
+    if let Some(warnings) = parsed["ui"]["warnings"].as_array() {
+        for w in warnings.iter().filter_map(Value::as_str) {
+            logs.push(w.to_owned());
+        }
+    }
+    let image =
+        read_png(&temp.0).map_err(|e| CliError::asset(format!("runner PNG unreadable: {e}")))?;
+    Ok(CapturedFrame {
+        image,
+        state_hash,
+        non_background_pixels: non_bg,
+        logs,
+    })
+}
+
+fn capture_embedded(req: &CaptureRequest<'_>) -> Result<CapturedFrame, CliError> {
+    let scene = project::load_scene(req.scene_path)?;
+    let (canvas_w, canvas_h) = (scene.canvas.width.max(1), scene.canvas.height.max(1));
+    let width = req.width.unwrap_or(canvas_w);
+    let height = req.height.unwrap_or(canvas_h);
+
+    let source: Arc<dyn mp_platform::AssetSource> = Arc::new(FsAssetSource::new(
+        mp_platform::assets::project_root(req.scene_path),
+    ));
+    let mut app = mp_runtime::GameApp::from_scene_with_source(
+        scene,
+        req.seed,
+        source,
+        req.scene_path.to_path_buf(),
+    )
+    .map_err(|e| CliError::validation(e.to_string()))?;
+    app.set_utc_date_override(Some(req.date));
+    let live_ui = if let Some(script) = req.script.clone() {
+        Some(mp_runtime::replay::run_replay_with_ui(
+            &mut app,
+            Some(script),
+            req.tick,
+        ))
+    } else if req.tick == 0 {
+        app.prepare_initial_frame();
+        None
+    } else {
+        app.run_ticks(req.tick);
+        None
+    };
+
+    let mut renderer =
+        HeadlessRenderer::new(width, height).map_err(|e| CliError::toolchain(e.to_string()))?;
+    let _textures = upload_headless_assets(&app, &mut renderer)?;
+    let viewport = Some(fit_viewport(
+        width,
+        height,
+        canvas_w as f32 / canvas_h as f32,
+    ));
+
+    if req.layer_mode == LayerMode::UiOnly {
+        renderer.render(
+            app.clear_color(),
+            &[],
+            (canvas_w, canvas_h),
+            app.camera_view(),
+            viewport,
+        );
+    } else {
+        renderer.render(
+            app.clear_color(),
+            &app.quads(),
+            (canvas_w, canvas_h),
+            app.camera_view(),
+            viewport,
+        );
+    }
+
+    let mut logs = Vec::new();
+    if req.layer_mode != LayerMode::GameplayOnly {
+        let mut fallback_ui = None;
+        let tree_ref = match &live_ui {
+            Some(opt) => opt.as_ref(),
+            None => {
+                app.present_headless_ui(&mut fallback_ui);
+                fallback_ui.as_ref()
+            }
+        };
+        if let Some(tree) = tree_ref {
+            let (theme, font) = mp_runtime::ui::ui_style_for(&app);
+            let diagnostics = mp_runtime::ui::ui_diagnostics_for(
+                tree,
+                &theme,
+                font,
+                [canvas_w as f32, canvas_h as f32],
+            );
+            logs.extend(diagnostics.warnings);
+            mp_runtime::ui::render_headless_ui(
+                &mut renderer,
+                tree,
+                &theme,
+                font,
+                (canvas_w, canvas_h),
+                app.camera_view(),
+                viewport,
+                app.safe_area(),
+            );
+        }
+    }
+
+    let rgba = renderer
+        .read_rgba()
+        .map_err(|e| CliError::toolchain(e.to_string()))?;
+    let stats = mp_tools::pixel_stats_within(&rgba, app.background_srgb8(), 1);
+    let snapshot = app.snapshot();
+    Ok(CapturedFrame {
+        image: PngImage {
+            width,
+            height,
+            rgba,
+        },
+        state_hash: snapshot.state_hash,
+        non_background_pixels: stats.non_background,
+        logs,
+    })
+}

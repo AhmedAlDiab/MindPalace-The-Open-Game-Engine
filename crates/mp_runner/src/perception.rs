@@ -11,7 +11,7 @@ use mp_tools::snap_perception::{
 };
 use serde_json::json;
 
-use crate::host::render::render_snapshot;
+use crate::host::render::{LayerMode, render_snapshot};
 use crate::host::{
     Args, RunnerError, SIM_DEFAULT_DATE, create_output_parent, load_app_with_plugin, load_scene,
     print_json_capped, validate_ticks,
@@ -108,7 +108,14 @@ pub(crate) fn run_perception<G: GamePlugin + Default>(args: &Args) -> Result<(),
         let out_path = Path::new(args.value("--out").unwrap_or("snap.png"));
         let mut renderer = HeadlessRenderer::new(width, height)
             .map_err(|error| RunnerError::toolchain(error.to_string()))?;
-        let (rgba, _) = render_snapshot(&mut app, &plugin, args, &mut renderer, (width, height))?;
+        let (rgba, _) = render_snapshot(
+            &mut app,
+            &plugin,
+            args,
+            &mut renderer,
+            (width, height),
+            LayerMode::All,
+        )?;
         let (cw, ch, cropped) =
             crop_rgba(&rgba, width, height, phys_rect).map_err(RunnerError::validation)?;
         create_output_parent(out_path)?;

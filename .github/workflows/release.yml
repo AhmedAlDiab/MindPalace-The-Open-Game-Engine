@@ -1,0 +1,141 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RELEASE_TOOLCHAIN: "1.100.1"
+
+jobs:
+  prepare:
+    name: create draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - name: Create draft release if absent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --draft --generate-notes --title "$GITHUB_REF_NAME"
+          fi
+
+  build:
+    name: build mp (${{ matrix.slug }})
+    needs: prepare
+    if: always() && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped')
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - slug: linux-x64
+            target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            archive: tar.gz
+            bin: mp
+          - slug: windows-x64
+            target: x86_64-pc-windows-msvc
+            os: windows-latest
+            archive: zip
+            bin: mp.exe
+          - slug: macos-arm64
+            target: aarch64-apple-darwin
+            os: macos-14
+            archive: tar.gz
+            bin: mp
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux audio dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RELEASE_TOOLCHAIN }}
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build mp binary
+        shell: bash
+        run: |
+          cargo build --release --locked -p mp_cli --bin mp --target "${{ matrix.target }}"
+
+      - name: Package archive and checksum (Unix)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME:-dev}"
+          NAME="mp-${VERSION}-${{ matrix.slug }}.tar.gz"
+          mkdir -p "dist/pkg"
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/pkg/${{ matrix.bin }}"
+          if [ -f "LICENSE" ]; then cp "LICENSE" "dist/pkg/LICENSE"; fi
+          tar -C "dist/pkg" -czf "dist/${NAME}" .
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd "dist" && sha256sum "${NAME}" > "${NAME}.sha256")
+          else
+            (cd "dist" && shasum -a 256 "${NAME}" > "${NAME}.sha256")
+          fi
+
+      - name: Package archive and checksum (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "dev" }
+          $name = "mp-$version-${{ matrix.slug }}.zip"
+          New-Item -ItemType Directory -Force -Path "dist/pkg" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/pkg/${{ matrix.bin }}"
+          if (Test-Path "LICENSE") { Copy-Item "LICENSE" "dist/pkg/LICENSE" }
+          Compress-Archive -Path "dist/pkg/*" -DestinationPath "dist/$name" -Force
+          $hash = (Get-FileHash -Path "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Out-File -FilePath "dist/$name.sha256" -Encoding ascii -NoNewline
+          "`n" | Out-File -FilePath "dist/$name.sha256" -Encoding ascii -Append -NoNewline
+
+      - name: Upload archive and checksum to draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release upload "$GITHUB_REF_NAME" dist/*.${{ matrix.archive }} dist/*.sha256 --clobber
+
+  publish:
+    name: publish checksums and finalize release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - name: Merge SHA256SUMS.txt and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "sums"
+          gh release download "$GITHUB_REF_NAME" --pattern "*.sha256" --dir "sums"
+          cat sums/*.sha256 | LC_ALL=C sort -k2 > "SHA256SUMS.txt"
+          gh release upload "$GITHUB_REF_NAME" "SHA256SUMS.txt" --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false

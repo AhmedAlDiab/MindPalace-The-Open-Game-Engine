@@ -139,6 +139,14 @@ mp_player_host = {{ path = "{engine}/mp_player_host" }}
 log = "0.4"
 mp_android = {{ path = "{engine}/mp_android" }}
 
+[profile.dev]
+debug = "line-tables-only"
+incremental = true
+
+[profile.dev.package."*"]
+opt-level = 0
+debug = false
+
 # Same size profile as the engine: without it the base APK misses the
 # < 5,000,000 B ceiling (no LTO, symbols kept, opt-level 3).
 [profile.release]
