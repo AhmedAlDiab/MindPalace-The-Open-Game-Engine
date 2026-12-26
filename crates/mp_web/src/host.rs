@@ -75,12 +75,17 @@ pub(crate) async fn run(
         source,
         scene,
     } = loaded;
-    let bank = plugin
-        .as_deref()
+    let scripted_plugin = build_script_plugin(&manifest, &source, plugin.is_some())?;
+    let active_plugin: Option<&dyn GamePlugin> = match (&plugin, &scripted_plugin) {
+        (Some(custom), _) => Some(custom.as_ref()),
+        (None, Some(scripted)) => Some(scripted.as_ref()),
+        (None, None) => None,
+    };
+    let bank = active_plugin
         .and_then(|plugin| plugin.audio_bank())
         .unwrap_or_else(|| ClipBank::new().into_shared());
     let scene_path = PathBuf::from(&manifest.scene);
-    let mut app = match plugin.as_deref() {
+    let mut app = match active_plugin {
         Some(plugin) => GameApp::from_scene_with_source_and_plugin(
             scene,
             manifest.seed,
@@ -93,7 +98,11 @@ pub(crate) async fn run(
     .map_err(|error| WebError::new(format!("game initialization failed: {error}")))?;
     app.set_audio(AudioHandle::null(bank));
     let platform = BrowserPlatform::new(manifest.project_id.clone());
+    drop(scripted_plugin);
     drop(plugin);
+    if let Some(error) = app.script_error() {
+        return Err(WebError::new(format!("script load failed: {error}")));
+    }
 
     let backend = crate::backend::selected_backend(&options, &manifest);
     let canvas = dom::ensure_canvas(&window, &options.canvas_id)?;
@@ -141,6 +150,9 @@ pub(crate) async fn run(
         let mut steps = 0usize;
         while frame.accumulator >= FIXED_DELTA && steps < max_ticks {
             app.step();
+            if let Some(error) = app.script_error() {
+                return Err(WebError::new(format!("script runtime error: {error}")));
+            }
             frame.accumulator -= FIXED_DELTA;
             steps += 1;
         }
@@ -175,4 +187,54 @@ pub(crate) async fn next_frame(window: &Window) -> Result<f64, WebError> {
         WebError::new(format!("animation frame failed: {}", dom::js_error(&error)))
     })?;
     Ok(value.as_f64().unwrap_or(0.0))
+}
+
+#[cfg(feature = "scripting")]
+fn build_script_plugin(
+    manifest: &crate::bundle::BundleManifest,
+    source: &std::sync::Arc<dyn mp_platform::AssetSource>,
+    has_custom_plugin: bool,
+) -> Result<Option<Box<dyn GamePlugin>>, WebError> {
+    if !manifest.scripting || has_custom_plugin {
+        return Ok(None);
+    }
+    let entry = manifest
+        .script_entry
+        .as_deref()
+        .ok_or_else(|| WebError::new("manifest enables scripting without script_entry"))?;
+    let script_src = source
+        .read_string(std::path::Path::new(entry))
+        .map_err(|error| WebError::new(format!("could not read script {entry}: {error}")))?;
+    if let Some(diag) = mp_script::check_script_source(entry, &script_src)
+        .into_iter()
+        .next()
+    {
+        return Err(WebError::new(format!(
+            "{}:{}: {}: {}",
+            diag.file, diag.line, diag.code, diag.message
+        )));
+    }
+    let config = mp_script::ScriptConfig {
+        script_source: Some(std::sync::Arc::clone(source)),
+        script_root_prefix: Some("scripts".to_owned()),
+        seed: manifest.seed,
+        ..mp_script::ScriptConfig::default()
+    };
+    Ok(Some(Box::new(mp_script::ScriptPlugin::from_source(
+        entry, script_src, config,
+    ))))
+}
+
+#[cfg(not(feature = "scripting"))]
+fn build_script_plugin(
+    manifest: &crate::bundle::BundleManifest,
+    _source: &std::sync::Arc<dyn mp_platform::AssetSource>,
+    has_custom_plugin: bool,
+) -> Result<Option<Box<dyn GamePlugin>>, WebError> {
+    if manifest.scripting && !has_custom_plugin {
+        return Err(WebError::new(
+            "manifest enables scripting, but this web binary was built without mp_web/scripting",
+        ));
+    }
+    Ok(None)
 }

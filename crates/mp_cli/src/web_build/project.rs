@@ -11,6 +11,7 @@ pub(crate) struct ProjectPlan {
     pub(crate) package: String,
     pub(crate) out_name: String,
     pub(crate) scene: String,
+    pub(crate) scripting: bool,
     pub(crate) assets: Vec<String>,
     pub(crate) asset_bytes: u64,
     pub(crate) storage_bytes: u64,
@@ -22,7 +23,6 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
     let (root, manifest) = crate::manifest::Manifest::find(path)
         .map_err(|error| Failure::new(ErrorClass::Project, error.message))?;
     for (name, enabled) in [
-        ("scripting", manifest.features.scripting),
         ("ads", manifest.features.ads),
         ("billing", manifest.features.billing),
         ("play_games", manifest.features.play_games),
@@ -31,13 +31,13 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
             return Err(Failure::new(
                 ErrorClass::Project,
                 format!(
-                    "mindpalace.toml enables features.{name}, but the web host is scriptless and \
-                     does not support monetization or play services"
+                    "mindpalace.toml enables features.{name}, which the web host does not support"
                 ),
             ));
         }
     }
-    if manifest.scripting.entry.is_some() {
+    let scripting = manifest.features.scripting;
+    if !scripting && manifest.scripting.entry.is_some() {
         return Err(Failure::new(
             ErrorClass::Project,
             "mindpalace.toml sets scripting.entry, but the web host is scriptless",
@@ -49,7 +49,9 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
             "mindpalace.toml configures ads.levelplay.adapters, which the web host does not support",
         ));
     }
-    super::fs_walk::scan_scripts(&root)?;
+    if !scripting {
+        super::fs_walk::scan_scripts(&root)?;
+    }
 
     let cargo_path = root.join("Cargo.toml");
     if !cargo_path.is_file() {
@@ -200,7 +202,114 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
         ));
     }
 
-    let inventory = assets::inventory(&root, &out_name, &scene, scene_len)?;
+    let (script_entry, extra_scripts) = if scripting {
+        let raw_entry = manifest.scripting.entry.as_deref().ok_or_else(|| {
+            Failure::new(
+                ErrorClass::Project,
+                "mindpalace.toml enables features.scripting without [scripting].entry",
+            )
+        })?;
+        let rel =
+            mp_platform::assets::resolve_within(&root, &root, raw_entry).map_err(|error| {
+                Failure::new(
+                    ErrorClass::Project,
+                    format!("scripting.entry `{raw_entry}`: {error}"),
+                )
+            })?;
+        let entry = rel
+            .to_str()
+            .ok_or_else(|| Failure::new(ErrorClass::Project, "scripting.entry is not valid UTF-8"))?
+            .replace('\\', "/");
+        if !entry.starts_with("scripts/") || !entry.ends_with(".luau") {
+            return Err(Failure::new(
+                ErrorClass::Project,
+                format!("scripting.entry `{entry}` must live under scripts/ and end with .luau"),
+            ));
+        }
+        let scripts = super::fs_walk::collect_scripts(&root, &out_name)?;
+        if !scripts.iter().any(|(rel, _)| rel == &entry) {
+            return Err(Failure::new(
+                ErrorClass::Project,
+                format!(
+                    "scripting.entry `{entry}` is missing under {}",
+                    root.display()
+                ),
+            ));
+        }
+        for (rel, _) in &scripts {
+            let full = super::fs_walk::join_segments(&root, rel);
+            let source = fs::read_to_string(&full).map_err(|error| {
+                Failure::new(
+                    ErrorClass::Project,
+                    format!("could not read script `{rel}`: {error}"),
+                )
+            })?;
+            if let Some(diag) = mp_script::check_script_source(rel, &source)
+                .into_iter()
+                .next()
+            {
+                return Err(Failure::new(
+                    ErrorClass::Project,
+                    format!(
+                        "script check failed at {}:{}: {}: {}",
+                        diag.file, diag.line, diag.code, diag.message
+                    ),
+                ));
+            }
+        }
+        (Some(entry), scripts)
+    } else {
+        (None, Vec::new())
+    };
+    let mut inventory = assets::inventory(&root, &out_name, &scene, scene_len)?;
+    if !extra_scripts.is_empty() {
+        let mut combined = std::collections::BTreeSet::new();
+        for asset in inventory.assets {
+            combined.insert(asset);
+        }
+        for (script, bytes) in extra_scripts {
+            if combined.insert(script.clone()) {
+                inventory.asset_bytes =
+                    inventory.asset_bytes.checked_add(bytes).ok_or_else(|| {
+                        Failure::new(ErrorClass::Assets, "asset payload byte count overflowed")
+                    })?;
+                let path_bytes = u64::try_from(script.len()).map_err(|_| {
+                    Failure::new(ErrorClass::Assets, "script path byte length overflowed")
+                })?;
+                let entry_bytes = path_bytes.checked_add(bytes).ok_or_else(|| {
+                    Failure::new(ErrorClass::Assets, "script storage byte count overflowed")
+                })?;
+                inventory.storage_bytes = inventory
+                    .storage_bytes
+                    .checked_add(entry_bytes)
+                    .ok_or_else(|| {
+                        Failure::new(ErrorClass::Assets, "asset storage byte count overflowed")
+                    })?;
+            }
+        }
+        let options = mp_web::WebOptions::default();
+        if combined.len() > options.max_assets {
+            return Err(Failure::new(
+                ErrorClass::Assets,
+                format!(
+                    "web bundle lists {} assets (including scripts), above the limit of {}",
+                    combined.len(),
+                    options.max_assets
+                ),
+            ));
+        }
+        let max_bytes = u64::try_from(options.max_total_asset_bytes).unwrap_or(u64::MAX);
+        if inventory.storage_bytes > max_bytes {
+            return Err(Failure::new(
+                ErrorClass::Assets,
+                format!(
+                    "web bundle assets (including scripts) need {} bytes, above the limit of {} bytes",
+                    inventory.storage_bytes, options.max_total_asset_bytes
+                ),
+            ));
+        }
+        inventory.assets = combined.into_iter().collect();
+    }
     let bundle_manifest = mp_web::BundleManifest {
         format: mp_web::MANIFEST_FORMAT,
         project_id,
@@ -210,7 +319,8 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
             .as_ref()
             .map(|sim| sim.default_seed)
             .unwrap_or(42),
-        scripting: false,
+        scripting,
+        script_entry,
         ads: false,
         billing: false,
         play_games: false,
@@ -234,6 +344,7 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
         package,
         out_name,
         scene,
+        scripting,
         assets: inventory.assets,
         asset_bytes: inventory.asset_bytes,
         storage_bytes: inventory.storage_bytes,

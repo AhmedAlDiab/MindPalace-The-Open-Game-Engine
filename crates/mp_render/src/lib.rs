@@ -97,6 +97,22 @@ impl fmt::Display for BrowserBackend {
     }
 }
 
+/// Whether an acquired adapter backend satisfies the requested browser backend policy.
+#[allow(dead_code)]
+pub(crate) fn browser_backend_matches(requested: BrowserBackend, actual: wgpu::Backend) -> bool {
+    match requested {
+        BrowserBackend::Auto => matches!(actual, wgpu::Backend::BrowserWebGpu | wgpu::Backend::Gl),
+        BrowserBackend::WebGpu => actual == wgpu::Backend::BrowserWebGpu,
+        BrowserBackend::WebGl2 => actual == wgpu::Backend::Gl,
+    }
+}
+
+/// Whether a failed WebGPU initialization should retry with WebGL2 on an untouched canvas.
+#[allow(dead_code)]
+pub(crate) fn should_fallback_to_webgl2(requested: BrowserBackend, attempted_webgpu: bool) -> bool {
+    requested == BrowserBackend::Auto && attempted_webgpu
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReconfigureOutcome {
     Unchanged,
@@ -336,6 +352,8 @@ pub struct RenderManager {
     pipelines: PipelineCache,
     clear_color: Color,
     browser_backend: BrowserBackend,
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    browser_webgpu_active: bool,
 }
 
 impl RenderManager {
@@ -353,13 +371,15 @@ impl RenderManager {
             pipelines: PipelineCache::default(),
             clear_color: Color::new(0.03, 0.03, 0.05, 1.0),
             browser_backend: BrowserBackend::Auto,
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            browser_webgpu_active: false,
         }
     }
 
     /// Create a browser render manager with an explicit backend request.
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     pub async fn new_browser(backend: BrowserBackend) -> Self {
-        let instance = web::browser_instance(backend).await;
+        let (instance, browser_webgpu_active) = web::browser_instance(backend).await;
         Self {
             instance,
             gpu: None,
@@ -367,6 +387,7 @@ impl RenderManager {
             pipelines: PipelineCache::default(),
             clear_color: Color::new(0.03, 0.03, 0.05, 1.0),
             browser_backend: backend,
+            browser_webgpu_active,
         }
     }
 
@@ -410,7 +431,11 @@ impl RenderManager {
         width: u32,
         height: u32,
     ) -> Result<(), RenderError> {
-        let gpu = self.gpu.as_ref().expect("gpu initialised above");
+        let Some(gpu) = self.gpu.as_ref() else {
+            return Err(RenderError::DeviceRequest(
+                "GPU context missing while attaching surface".into(),
+            ));
+        };
         let config = configure_surface(&surface, gpu, width, height, None)?;
 
         self.pipelines.register(config.format);
@@ -908,6 +933,43 @@ mod tests {
         assert_eq!(BrowserBackend::WebGpu.as_str(), "webgpu");
         assert_eq!(BrowserBackend::WebGl2.as_str(), "webgl2");
         assert_eq!(BrowserBackend::WebGpu.to_string(), "webgpu");
+    }
+
+    #[test]
+    fn browser_backend_matching_and_fallback_policy() {
+        assert!(browser_backend_matches(
+            BrowserBackend::Auto,
+            wgpu::Backend::BrowserWebGpu
+        ));
+        assert!(browser_backend_matches(
+            BrowserBackend::Auto,
+            wgpu::Backend::Gl
+        ));
+        assert!(!browser_backend_matches(
+            BrowserBackend::Auto,
+            wgpu::Backend::Vulkan
+        ));
+        assert!(browser_backend_matches(
+            BrowserBackend::WebGpu,
+            wgpu::Backend::BrowserWebGpu
+        ));
+        assert!(!browser_backend_matches(
+            BrowserBackend::WebGpu,
+            wgpu::Backend::Gl
+        ));
+        assert!(browser_backend_matches(
+            BrowserBackend::WebGl2,
+            wgpu::Backend::Gl
+        ));
+        assert!(!browser_backend_matches(
+            BrowserBackend::WebGl2,
+            wgpu::Backend::BrowserWebGpu
+        ));
+
+        assert!(should_fallback_to_webgl2(BrowserBackend::Auto, true));
+        assert!(!should_fallback_to_webgl2(BrowserBackend::Auto, false));
+        assert!(!should_fallback_to_webgl2(BrowserBackend::WebGpu, true));
+        assert!(!should_fallback_to_webgl2(BrowserBackend::WebGl2, true));
     }
 
     #[test]

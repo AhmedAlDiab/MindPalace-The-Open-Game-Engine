@@ -15,7 +15,11 @@ pub(crate) struct CargoArtifact {
     pub(crate) cargo_wasm_bytes: u64,
 }
 
-pub(crate) fn build_wasm(plan: &ProjectPlan, release: bool) -> Result<CargoArtifact, Failure> {
+pub(crate) fn build_wasm(
+    plan: &ProjectPlan,
+    release: bool,
+    scripting_toolchain: Option<&super::toolchain::WebScriptingToolchain>,
+) -> Result<CargoArtifact, Failure> {
     let mut command = Command::new("cargo");
     command
         .current_dir(&plan.root)
@@ -27,6 +31,9 @@ pub(crate) fn build_wasm(plan: &ProjectPlan, release: bool) -> Result<CargoArtif
         .arg("--message-format=json-render-diagnostics")
         .arg("--package")
         .arg(&plan.package);
+    if let Some(toolchain) = scripting_toolchain {
+        toolchain.apply_env(&mut command);
+    }
     if release {
         command.arg("--release");
     }

@@ -149,7 +149,7 @@ pub(crate) fn install_bridge_with_log_ring(
     storage::bind_storage(lua, mp).map_err(|err| map_mlua_error(err, "<bridge>"))?;
 
     let log_fn = lua
-        .create_function(move |_, msg: mlua::String| {
+        .create_function(move |_, msg: mlua::LuaString| {
             log_ring
                 .lock()
                 .unwrap_or_else(|err| err.into_inner())

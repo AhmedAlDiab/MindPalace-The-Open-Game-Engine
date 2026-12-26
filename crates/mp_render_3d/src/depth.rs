@@ -131,7 +131,9 @@ impl Renderer3D {
         else {
             return;
         };
-        let check = self.pending_depth_check.take().unwrap();
+        let Some(check) = self.pending_depth_check.take() else {
+            return;
+        };
         let size = check.size;
         if self.depth.as_ref().is_none_or(|depth| {
             depth.size != size

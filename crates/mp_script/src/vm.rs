@@ -22,6 +22,8 @@ pub struct ScriptVm {
 impl ScriptVm {
     /// Construct a new sandboxed Luau VM with memory and instruction limits.
     pub fn new(config: ScriptConfig) -> Result<Self, ScriptError> {
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        crate::wasm_shim::init_cpp_runtime();
         let lua = Lua::new();
         let instructions = Arc::new(AtomicU32::new(0));
         let standalone_rng = Arc::new(Mutex::new(DeterministicRng::new(config.seed)));
