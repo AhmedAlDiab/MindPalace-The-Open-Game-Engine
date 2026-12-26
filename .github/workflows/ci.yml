@@ -423,6 +423,19 @@ jobs:
           rm -rf "$SCRIPT_DIR"
           ./target/debug/mp new "$SCRIPT_DIR" --template luau --engine-path "$PWD" --json
           cp Cargo.lock "$SCRIPT_DIR/Cargo.lock"
+          cargo update --workspace --manifest-path "$SCRIPT_DIR/Cargo.toml"
+          SCRIPT_DIR="$SCRIPT_DIR" python3 - <<'PY'
+          import os, pathlib, tomllib
+
+          orig = tomllib.loads(pathlib.Path("Cargo.lock").read_text("utf-8"))
+          synced = tomllib.loads((pathlib.Path(os.environ["SCRIPT_DIR"]) / "Cargo.lock").read_text("utf-8"))
+          orig_ext = {(p["name"], p["version"]) for p in orig["package"] if "source" in p}
+          synced_ext = {(p["name"], p["version"]) for p in synced["package"] if "source" in p}
+          added = sorted(synced_ext - orig_ext)
+          assert not added, f"Unexpected external crate changes in fixture Cargo.lock: {added}"
+          assert [p["version"] for p in synced["package"] if p["name"] == "wasm-bindgen"] == ["0.2.130"]
+          assert [p["version"] for p in synced["package"] if p["name"] == "mlua"] == ["0.12.3"]
+          PY
           cat > "$SCRIPT_DIR/scripts/helper.luau" <<'LUAU'
           --!strict
           return { radius = 160 }
