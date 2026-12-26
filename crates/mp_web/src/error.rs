@@ -53,3 +53,41 @@ impl From<serde_json::Error> for WebError {
         Self::new(error.to_string())
     }
 }
+
+/// Format a Rust panic payload and optional source location for browser logs and overlays.
+#[allow(dead_code)]
+pub(crate) fn format_panic_message(
+    payload: Option<&str>,
+    location: Option<(&str, u32, u32)>,
+) -> String {
+    let detail = payload
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .unwrap_or("unknown panic payload");
+    match location {
+        Some((file, line, col)) => format!("panic at {file}:{line}:{col}: {detail}"),
+        None => format!("panic: {detail}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_panic_message;
+
+    #[test]
+    fn format_panic_message_includes_payload_and_location() {
+        assert_eq!(
+            format_panic_message(Some("boom"), Some(("src/web.rs", 42, 7))),
+            "panic at src/web.rs:42:7: boom"
+        );
+        assert_eq!(format_panic_message(Some("boom"), None), "panic: boom");
+        assert_eq!(
+            format_panic_message(Some("   "), Some(("src/web.rs", 1, 2))),
+            "panic at src/web.rs:1:2: unknown panic payload"
+        );
+        assert_eq!(
+            format_panic_message(None, None),
+            "panic: unknown panic payload"
+        );
+    }
+}
