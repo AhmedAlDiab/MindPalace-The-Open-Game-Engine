@@ -83,6 +83,7 @@ impl Texture3D {
                 address_v: AddressMode::Repeat,
                 mag_filter: FilterMode::Nearest,
                 min_filter: FilterMode::Linear,
+                compare: None,
             })
             .map_err(|e| {
                 backend.destroy_texture(id);

@@ -7,29 +7,27 @@ use crate::command_list::{CommandList, DrawCmd, RecordedPass};
 use crate::handles::RenderTargetRef;
 use crate::types::PipelineDesc;
 
-pub(crate) fn encode_pass(
-    store: &WgpuStore,
-    encoder: &mut wgpu::CommandEncoder,
-    surface_view: Option<&wgpu::TextureView>,
-    list: &CommandList,
-    recorded: &RecordedPass,
-) -> Result<(), RenderError> {
-    let color_view = match recorded.desc.color.target {
+fn resolve_color_view<'a>(
+    store: &'a WgpuStore,
+    surface_view: Option<&'a wgpu::TextureView>,
+    target: RenderTargetRef,
+) -> Result<&'a wgpu::TextureView, RenderError> {
+    match target {
         RenderTargetRef::Surface => {
             if let Some(view) = surface_view {
-                view
+                Ok(view)
             } else if let Some(rt_id) = store.surface_target {
                 let info = store
                     .targets
                     .get(rt_id.index(), rt_id.generation())
                     .ok_or_else(|| RenderError::Readback("surface target destroyed".into()))?;
-                &store
+                store
                     .textures
                     .get(info.color_texture.index(), info.color_texture.generation())
-                    .ok_or_else(|| RenderError::Readback("surface color texture missing".into()))?
-                    .view
+                    .map(|t| &t.view)
+                    .ok_or_else(|| RenderError::Readback("surface color texture missing".into()))
             } else {
-                return Err(RenderError::Readback("no active surface target".into()));
+                Err(RenderError::Readback("no active surface target".into()))
             }
         }
         RenderTargetRef::Offscreen(rt_id) => {
@@ -37,22 +35,48 @@ pub(crate) fn encode_pass(
                 .targets
                 .get(rt_id.index(), rt_id.generation())
                 .ok_or_else(|| RenderError::Readback("offscreen target invalid".into()))?;
-            &store
+            store
                 .textures
                 .get(info.color_texture.index(), info.color_texture.generation())
-                .ok_or_else(|| RenderError::Readback("offscreen color texture missing".into()))?
-                .view
+                .map(|t| &t.view)
+                .ok_or_else(|| RenderError::Readback("offscreen color texture missing".into()))
         }
+    }
+}
+
+pub(crate) fn encode_pass(
+    store: &WgpuStore,
+    encoder: &mut wgpu::CommandEncoder,
+    surface_view: Option<&wgpu::TextureView>,
+    list: &CommandList,
+    recorded: &RecordedPass,
+) -> Result<(), RenderError> {
+    let color_attachment = match recorded.desc.color {
+        Some(color) => {
+            let color_view = resolve_color_view(store, surface_view, color.target)?;
+            let resolve_view = match color.resolve_target {
+                Some(rt) => Some(resolve_color_view(store, surface_view, rt)?),
+                None => None,
+            };
+            Some(wgpu::RenderPassColorAttachment {
+                view: color_view,
+                depth_slice: None,
+                resolve_target: resolve_view,
+                ops: wgpu::Operations {
+                    load: conv::to_wgpu_load_color(color.load),
+                    store: conv::to_wgpu_store(color.store),
+                },
+            })
+        }
+        None => None,
     };
-    let resolve_view = recorded.desc.color.resolve_target.and_then(|rt_id| {
-        let info = store.targets.get(rt_id.index(), rt_id.generation())?;
-        Some(
-            &store
-                .textures
-                .get(info.color_texture.index(), info.color_texture.generation())?
-                .view,
-        )
-    });
+    let color_slice = [color_attachment];
+    let color_attachments: &[Option<wgpu::RenderPassColorAttachment<'_>>] =
+        if recorded.desc.color.is_some() {
+            &color_slice
+        } else {
+            &[]
+        };
     let depth_stencil = recorded.desc.depth_stencil.and_then(|ds| {
         let tex = store
             .textures
@@ -76,15 +100,7 @@ pub(crate) fn encode_pass(
     });
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(recorded.desc.label),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: color_view,
-            depth_slice: None,
-            resolve_target: resolve_view,
-            ops: wgpu::Operations {
-                load: conv::to_wgpu_load_color(recorded.desc.color.load),
-                store: conv::to_wgpu_store(recorded.desc.color.store),
-            },
-        })],
+        color_attachments,
         depth_stencil_attachment: depth_stencil,
         timestamp_writes: None,
         occlusion_query_set: None,
@@ -202,11 +218,22 @@ pub(crate) fn build_wgpu_pipeline(
             })
         })
         .collect();
-    let targets = [Some(wgpu::ColorTargetState {
-        format: conv::to_wgpu_format(desc.color_format),
-        blend: desc.blend.map(conv::to_wgpu_blend),
-        write_mask: conv::to_wgpu_color_writes(desc.color_write_mask),
-    })];
+    let targets = desc.color_format.map(|fmt| {
+        [Some(wgpu::ColorTargetState {
+            format: conv::to_wgpu_format(fmt),
+            blend: desc.blend.map(conv::to_wgpu_blend),
+            write_mask: conv::to_wgpu_color_writes(desc.color_write_mask),
+        })]
+    });
+    let fragment = desc
+        .fragment_entry
+        .zip(targets.as_ref())
+        .map(|(entry, targets)| wgpu::FragmentState {
+            module: &module,
+            entry_point: Some(entry),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets,
+        });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(desc.label),
         layout: Some(&pipeline_layout),
@@ -230,12 +257,7 @@ pub(crate) fn build_wgpu_pipeline(
             count: desc.sample_count.max(1),
             ..Default::default()
         },
-        fragment: Some(wgpu::FragmentState {
-            module: &module,
-            entry_point: Some(desc.fragment_entry),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &targets,
-        }),
+        fragment,
         multiview_mask: None,
         cache: None,
     })

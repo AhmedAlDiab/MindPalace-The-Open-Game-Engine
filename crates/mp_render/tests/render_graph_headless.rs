@@ -112,14 +112,17 @@ fn split_screen_and_two_pass_post_process_preserve_order_and_ops() {
         ViewportNodeDesc {
             reads: &reads_b,
             viewport: Some(left_vp),
-            resolve_target: Some(resolve.id),
+            resolve_target: Some(RenderTargetRef::Offscreen(resolve.id)),
             depth_stencil: Some(depth),
             ..ViewportNodeDesc::new("split-left", RenderTargetRef::Surface)
         },
         |cmd| {
             cmd.begin_pass(RenderPassDesc {
                 label: "left-pass",
-                color: ColorAttachmentDesc::clear(RenderTargetRef::Surface, Color::BLACK),
+                color: Some(ColorAttachmentDesc::clear(
+                    RenderTargetRef::Surface,
+                    Color::BLACK,
+                )),
                 depth_stencil: None,
             })
             .finish();
@@ -134,7 +137,7 @@ fn split_screen_and_two_pass_post_process_preserve_order_and_ops() {
         |cmd| {
             cmd.begin_pass(RenderPassDesc {
                 label: "right-pass",
-                color: ColorAttachmentDesc::load(RenderTargetRef::Surface),
+                color: Some(ColorAttachmentDesc::load(RenderTargetRef::Surface)),
                 depth_stencil: None,
             })
             .finish();
@@ -162,7 +165,10 @@ fn split_screen_and_two_pass_post_process_preserve_order_and_ops() {
     assert_eq!(passes[0].label, "post-a");
     assert_eq!(passes[1].label, "post-b");
     assert_eq!(passes[2].label, "left-pass");
-    assert_eq!(passes[2].resolve_target, Some(resolve.id));
+    assert_eq!(
+        passes[2].resolve_target,
+        Some(RenderTargetRef::Offscreen(resolve.id))
+    );
     assert_eq!(passes[2].depth_stencil, Some(depth));
     assert_eq!(passes[2].viewport, Some(left_vp));
     assert_eq!(passes[3].label, "right-pass");

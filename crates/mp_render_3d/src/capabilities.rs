@@ -34,9 +34,9 @@ fn validate_features(
     features: BaselineFeatures,
     config: Pipeline3DConfig,
 ) -> Result<(), String> {
-    if config.sample_count != 1 {
+    if config.sample_count != 1 && config.sample_count != 4 {
         return Err(format!(
-            "unsupported 3D sample_count {} (MSAA rendering is not implemented; only 1 is supported)",
+            "unsupported 3D sample_count {} (only 1 and 4 are supported)",
             config.sample_count
         ));
     }
@@ -45,7 +45,12 @@ fn validate_features(
             "3D color format {color_format:?} does not support RENDER_ATTACHMENT"
         ));
     }
-    if !features.color.sample_count_1 {
+    let color_samples_ok = if config.sample_count == 4 {
+        features.color.sample_count_4
+    } else {
+        features.color.sample_count_1
+    };
+    if !color_samples_ok {
         return Err(format!(
             "3D color format {color_format:?} does not support sample_count {}",
             config.sample_count
@@ -61,7 +66,12 @@ fn validate_features(
             "3D depth format {DEPTH_FORMAT:?} does not support RENDER_ATTACHMENT"
         ));
     }
-    if !features.depth.sample_count_1 {
+    let depth_samples_ok = if config.sample_count == 4 {
+        features.depth.sample_count_4
+    } else {
+        features.depth.sample_count_1
+    };
+    if !depth_samples_ok {
         return Err(format!(
             "3D depth format {DEPTH_FORMAT:?} does not support sample_count {}",
             config.sample_count
@@ -96,6 +106,7 @@ mod tests {
                 blendable: true,
                 filterable: true,
                 sample_count_1: true,
+                sample_count_4: true,
             },
             depth: FormatFeatures {
                 render_attachment: true,
@@ -103,6 +114,7 @@ mod tests {
                 blendable: false,
                 filterable: false,
                 sample_count_1: true,
+                sample_count_4: true,
             },
             texture: FormatFeatures {
                 render_attachment: false,
@@ -110,6 +122,7 @@ mod tests {
                 blendable: false,
                 filterable: true,
                 sample_count_1: true,
+                sample_count_4: true,
             },
         }
     }
@@ -127,15 +140,23 @@ mod tests {
 
     #[test]
     fn baseline_capabilities_reject_unsupported_sample_counts() {
-        for count in [2, 4] {
+        for count in [2, 8] {
             let config = Pipeline3DConfig {
                 sample_count: count,
                 ..Pipeline3DConfig::default()
             };
             let error = validate_features(COLOR, baseline(), config).unwrap_err();
             assert!(error.contains(&format!("sample_count {count}")), "{error}");
-            assert!(error.contains("only 1 is supported"), "{error}");
+            assert!(error.contains("only 1 and 4 are supported"), "{error}");
         }
+        let msaa4 = Pipeline3DConfig {
+            sample_count: 4,
+            ..Pipeline3DConfig::default()
+        };
+        assert!(validate_features(COLOR, baseline(), msaa4).is_ok());
+        let mut no_msaa = baseline();
+        no_msaa.color.sample_count_4 = false;
+        assert!(validate_features(COLOR, no_msaa, msaa4).is_err());
     }
 
     #[test]
@@ -198,18 +219,18 @@ mod tests {
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     #[test]
-    fn renderer_construction_rejects_multisampled_config() {
+    fn renderer_construction_rejects_invalid_sample_count() {
         use crate::renderer::Renderer3D;
         let mut h = mp_render_2d::HeadlessRenderer::new(8, 8).unwrap();
         let config = Pipeline3DConfig {
-            sample_count: 4,
+            sample_count: 2,
             ..Default::default()
         };
         let error = Renderer3D::with_config(h.backend_mut(), TextureFormat::Rgba8UnormSrgb, config)
             .err()
-            .expect("sample_count 4 must be rejected");
-        assert!(error.contains("sample_count 4"), "{error}");
-        assert!(error.contains("only 1 is supported"), "{error}");
+            .expect("sample_count 2 must be rejected");
+        assert!(error.contains("sample_count 2"), "{error}");
+        assert!(error.contains("only 1 and 4 are supported"), "{error}");
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]

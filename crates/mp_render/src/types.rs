@@ -17,6 +17,7 @@ pub enum TextureFormat {
     Rgb10a2Unorm,
     Depth24Plus,
     Depth24PlusStencil8,
+    Depth32Float,
 }
 
 impl TextureFormat {
@@ -25,7 +26,10 @@ impl TextureFormat {
     }
 
     pub const fn is_depth_stencil(self) -> bool {
-        matches!(self, Self::Depth24Plus | Self::Depth24PlusStencil8)
+        matches!(
+            self,
+            Self::Depth24Plus | Self::Depth24PlusStencil8 | Self::Depth32Float
+        )
     }
 }
 
@@ -151,6 +155,7 @@ pub struct FormatFeatures {
     pub filterable: bool,
     pub blendable: bool,
     pub sample_count_1: bool,
+    pub sample_count_4: bool,
 }
 
 impl Default for FormatFeatures {
@@ -161,6 +166,7 @@ impl Default for FormatFeatures {
             filterable: true,
             blendable: true,
             sample_count_1: true,
+            sample_count_4: true,
         }
     }
 }
@@ -208,6 +214,8 @@ pub struct SamplerDesc<'a> {
     pub address_v: AddressMode,
     pub mag_filter: FilterMode,
     pub min_filter: FilterMode,
+    /// Optional depth-comparison function for shadow-map hardware PCF sampling.
+    pub compare: Option<CompareFunc>,
 }
 
 impl Default for SamplerDesc<'_> {
@@ -218,6 +226,7 @@ impl Default for SamplerDesc<'_> {
             address_v: AddressMode::ClampToEdge,
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
+            compare: None,
         }
     }
 }
@@ -272,6 +281,8 @@ pub enum BindingType {
         filterable: bool,
     },
     SamplerFiltering,
+    TextureDepth2D,
+    SamplerComparison,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,6 +331,8 @@ pub enum CompareFunc {
     Always,
     Less,
     LessEqual,
+    Greater,
+    GreaterEqual,
     Equal,
     NotEqual,
 }
@@ -363,12 +376,29 @@ impl Default for StencilStateDesc {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Constant and slope-scaled depth bias for shadow-map rasterization.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DepthBiasDesc {
+    pub constant: i32,
+    pub slope_scale: f32,
+    pub clamp: f32,
+}
+
+impl DepthBiasDesc {
+    pub const NONE: Self = Self {
+        constant: 0,
+        slope_scale: 0.0,
+        clamp: 0.0,
+    };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DepthStencilDesc {
     pub format: TextureFormat,
     pub depth_write_enabled: bool,
     pub depth_compare: CompareFunc,
     pub stencil: StencilStateDesc,
+    pub bias: DepthBiasDesc,
 }
 
 /// Graphics pipeline creation descriptor.
@@ -377,10 +407,12 @@ pub struct PipelineDesc<'a> {
     pub label: &'a str,
     pub wgsl: &'a str,
     pub vertex_entry: &'a str,
-    pub fragment_entry: &'a str,
+    /// `None` for depth-only pipelines (e.g. shadow-map passes).
+    pub fragment_entry: Option<&'a str>,
     pub bind_group_layouts: &'a [BindGroupLayoutId],
     pub vertex_buffers: &'a [VertexBufferLayoutDesc<'a>],
-    pub color_format: TextureFormat,
+    /// `None` for depth-only pipelines (requires `depth_stencil.is_some()`).
+    pub color_format: Option<TextureFormat>,
     pub blend: Option<BlendModeDesc>,
     pub color_write_mask: ColorWriteMask,
     pub cull_mode: CullMode,
@@ -453,7 +485,7 @@ pub struct RenderTargetInfo {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColorAttachmentDesc {
     pub target: RenderTargetRef,
-    pub resolve_target: Option<RenderTargetId>,
+    pub resolve_target: Option<RenderTargetRef>,
     pub load: LoadOp<Color>,
     pub store: StoreOp,
 }
@@ -490,7 +522,8 @@ pub struct DepthStencilAttachmentDesc {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderPassDesc {
     pub label: &'static str,
-    pub color: ColorAttachmentDesc,
+    /// `None` for depth-only render passes (e.g. shadow-map passes).
+    pub color: Option<ColorAttachmentDesc>,
     pub depth_stencil: Option<DepthStencilAttachmentDesc>,
 }
 

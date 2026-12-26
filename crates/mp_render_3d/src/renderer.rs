@@ -24,11 +24,11 @@ pub struct DepthOps3D {
 
 impl DepthOps3D {
     pub const CLEAR_DISCARD: Self = Self {
-        load: LoadOp::Clear(1.0),
+        load: LoadOp::Clear(crate::pipeline::DEPTH_CLEAR_VALUE),
         store: StoreOp::Discard,
     };
     pub const CLEAR_STORE: Self = Self {
-        load: LoadOp::Clear(1.0),
+        load: LoadOp::Clear(crate::pipeline::DEPTH_CLEAR_VALUE),
         store: StoreOp::Store,
     };
     pub const LOAD_STORE: Self = Self {
@@ -44,17 +44,17 @@ pub(super) struct DepthTarget {
 
 /// Owns the 3D pipeline, dynamic uniform rings, mesh and a resize-aware depth buffer.
 pub struct Renderer3D {
-    pipeline: Pipeline3D,
-    config: Pipeline3DConfig,
-    format: TextureFormat,
-    scene_buffer: BufferId,
-    object_buffer: BufferId,
-    scene_stride: u64,
-    object_stride: u64,
+    pub(super) pipeline: Pipeline3D,
+    pub(super) config: Pipeline3DConfig,
+    pub(super) format: TextureFormat,
+    pub(super) scene_buffer: BufferId,
+    pub(super) object_buffer: BufferId,
+    pub(super) scene_stride: u64,
+    pub(super) object_stride: u64,
     uniform_cap: u32,
-    uniform_next: u32,
+    pub(super) uniform_next: u32,
     scene_bind_group: BindGroupId,
-    object_bind_group: BindGroupId,
+    pub(super) object_bind_group: BindGroupId,
     deferred_buffers: Vec<BufferId>,
     deferred_bind_groups: Vec<BindGroupId>,
     default_texture: Option<Texture3D>,
@@ -64,6 +64,9 @@ pub struct Renderer3D {
     scene: SceneUniform,
     object: ObjectUniform,
     pub(super) depth: Option<DepthTarget>,
+    pub(super) msaa: crate::msaa::MsaaTarget3D,
+    pub(super) shadow_atlas: crate::csm_pass::ShadowAtlas3D,
+    pub(super) multi_draw: Option<crate::multi_draw_state::MultiDrawState>,
     pub(super) failed_depth: Option<(u32, u32)>,
     pub(super) failed_format: Option<TextureFormat>,
     pub(super) pending_depth_check: Option<(TextureId, (u32, u32))>,
@@ -112,9 +115,13 @@ fn create_uniform_bind_group(
 impl Renderer3D {
     pub const DEFAULT_CLEAR_COLOR: Color = Color::rgb(0.15170372, 0.15170372, 0.24780053);
 
-    /// Reset the per-frame dynamic uniform ring cursors.
+    /// Reset per-frame dynamic uniform rings and instance buffer append cursor.
     pub fn begin_frame(&mut self) {
         self.uniform_next = 0;
+        if let Some(md) = self.multi_draw.as_mut() {
+            md.lighting_next = 0;
+            md.instance_next = 0;
+        }
     }
 
     /// Whether the most recent depth-target allocation or validation failed.
@@ -268,6 +275,9 @@ impl Renderer3D {
             scene,
             object,
             depth: None,
+            msaa: crate::msaa::MsaaTarget3D::new(config.sample_count),
+            shadow_atlas: crate::csm_pass::ShadowAtlas3D::default(),
+            multi_draw: None,
             failed_depth: None,
             failed_format: None,
             pending_depth_check: None,
@@ -356,7 +366,7 @@ impl Renderer3D {
         Ok((scene_bg, object_bg))
     }
 
-    fn flush_deferred(&mut self, backend: &mut dyn GpuBackend) {
+    pub(super) fn flush_deferred(&mut self, backend: &mut dyn GpuBackend) {
         for bg in self.deferred_bind_groups.drain(..) {
             backend.destroy_bind_group(bg);
         }
@@ -365,7 +375,33 @@ impl Renderer3D {
         }
     }
 
-    fn alloc_uniform_slot(&mut self, backend: &mut dyn GpuBackend) -> u32 {
+    pub(super) fn reserve_uniform_slots(&mut self, backend: &mut dyn GpuBackend, extra: usize) {
+        let needed = self.uniform_next.saturating_add(extra as u32);
+        if needed <= self.uniform_cap {
+            return;
+        }
+        let cap = needed.next_power_of_two().max(INITIAL_UNIFORM_SLOTS);
+        let scene_buf =
+            alloc_uniform_buf(backend, "mp-3d-scene", self.scene_stride * u64::from(cap))
+                .expect("3D scene uniform ring growth");
+        let object_buf =
+            alloc_uniform_buf(backend, "mp-3d-object", self.object_stride * u64::from(cap))
+                .expect("3D object uniform ring growth");
+        let (scene_bg, object_bg) =
+            Self::bind_groups(backend, &self.pipeline, scene_buf, object_buf)
+                .expect("3D uniform bind group rebuild");
+        self.deferred_buffers
+            .push(core::mem::replace(&mut self.scene_buffer, scene_buf));
+        self.deferred_buffers
+            .push(core::mem::replace(&mut self.object_buffer, object_buf));
+        self.deferred_bind_groups
+            .push(core::mem::replace(&mut self.scene_bind_group, scene_bg));
+        self.deferred_bind_groups
+            .push(core::mem::replace(&mut self.object_bind_group, object_bg));
+        self.uniform_cap = cap;
+    }
+
+    pub(super) fn alloc_uniform_slot(&mut self, backend: &mut dyn GpuBackend) -> u32 {
         if self.uniform_next >= self.uniform_cap {
             let cap = self
                 .uniform_cap
@@ -500,6 +536,9 @@ impl Renderer3D {
         }
         let old_pipeline = core::mem::replace(&mut self.pipeline, pipeline);
         old_pipeline.destroy(backend);
+        if let Some(md) = self.multi_draw.take() {
+            md.destroy(backend);
+        }
         self.format = format;
         self.failed_format = None;
         Ok(())
@@ -637,14 +676,20 @@ impl Renderer3D {
             object_offset,
             bytemuck::bytes_of(&self.object),
         );
+        if let Err(error) = self.msaa.ensure(backend, width, height, self.format) {
+            log::error!("3D MSAA target: {error}");
+            if let LoadOp::Clear(color) = color_load {
+                cmd.clear_color(target, color);
+            }
+            return;
+        }
         let Some(depth) = self.depth.as_ref() else {
             return;
         };
-        let mut color = mp_render::ColorAttachmentDesc::load(target);
-        color.load = color_load;
+        let color = self.msaa.color_attachment(target, color_load);
         let mut pass = cmd.begin_pass(RenderPassDesc {
             label: "mp-3d-pass",
-            color,
+            color: Some(color),
             depth_stencil: Some(DepthStencilAttachmentDesc {
                 texture: depth.id,
                 depth_load: Some(depth_ops.load),
@@ -671,6 +716,9 @@ impl Renderer3D {
     }
 
     pub fn destroy(mut self, backend: &mut dyn GpuBackend) {
+        if let Some(md) = self.multi_draw.take() {
+            md.destroy(backend);
+        }
         self.flush_deferred(backend);
         if let Some(bg) = self.texture_bind_group.take() {
             backend.destroy_bind_group(bg);
@@ -682,6 +730,8 @@ impl Renderer3D {
         backend.destroy_bind_group(self.scene_bind_group);
         backend.destroy_buffer(self.object_buffer);
         backend.destroy_buffer(self.scene_buffer);
+        self.shadow_atlas.destroy(backend);
+        self.msaa.destroy(backend);
         if let Some(depth) = self.depth.take() {
             backend.destroy_texture(depth.id);
         }

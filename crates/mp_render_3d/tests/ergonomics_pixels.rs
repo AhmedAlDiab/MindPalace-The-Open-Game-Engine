@@ -98,8 +98,8 @@ fn orthographic_projection_handles_degenerate_and_preserves_size() {
     let m = orthographic(-2.0, 2.0, -2.0, 2.0, 1.0, 11.0);
     let near_z = -m[2][2] + m[3][2];
     let far_z = m[2][2] * -11.0 + m[3][2];
-    assert!(near_z.abs() < 1e-5, "near_z={near_z}");
-    assert!((far_z - 1.0).abs() < 1e-5, "far_z={far_z}");
+    assert!((near_z - 1.0).abs() < 1e-5, "near_z={near_z}");
+    assert!(far_z.abs() < 1e-5, "far_z={far_z}");
 
     let count_lit = |z: f32| -> usize {
         let mut h = HeadlessRenderer::new(64, 64).expect("headless");

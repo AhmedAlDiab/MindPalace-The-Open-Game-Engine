@@ -155,10 +155,10 @@ fn headless_recorder_captures_exact_pass_and_draw_order() {
             label: "test-pipe",
             wgsl: "@vertex fn vs_main() {}",
             vertex_entry: "vs_main",
-            fragment_entry: "fs_main",
+            fragment_entry: Some("fs_main"),
             bind_group_layouts: &[bgl],
             vertex_buffers: &[],
-            color_format: TextureFormat::Rgba8UnormSrgb,
+            color_format: Some(TextureFormat::Rgba8UnormSrgb),
             blend: Some(BlendModeDesc::Alpha),
             color_write_mask: ColorWriteMask::ALL,
             cull_mode: CullMode::None,
@@ -172,7 +172,10 @@ fn headless_recorder_captures_exact_pass_and_draw_order() {
     {
         let mut pass = cmd.begin_pass(RenderPassDesc {
             label: "main",
-            color: ColorAttachmentDesc::clear(RenderTargetRef::Surface, Color::BLACK),
+            color: Some(ColorAttachmentDesc::clear(
+                RenderTargetRef::Surface,
+                Color::BLACK,
+            )),
             depth_stencil: None,
         });
         pass.set_viewport(Viewport {
@@ -204,8 +207,8 @@ fn headless_recorder_captures_exact_pass_and_draw_order() {
     assert_eq!(frame.passes.len(), 1);
     let p = &frame.passes[0];
     assert_eq!(p.label, "main");
-    assert_eq!(p.target, RenderTargetRef::Surface);
-    assert_eq!(p.color_load, LoadOp::Clear(Color::BLACK));
+    assert_eq!(p.target, Some(RenderTargetRef::Surface));
+    assert_eq!(p.color_load, Some(LoadOp::Clear(Color::BLACK)));
     assert_eq!(p.draws.len(), 2);
     assert_eq!(p.draws[0].pipeline_label, "test-pipe");
     assert_eq!(p.draws[0].bind_groups[0].unwrap().dynamic_offsets[0], 256);
@@ -224,4 +227,157 @@ fn headless_recorder_captures_exact_pass_and_draw_order() {
             instances: 0..1
         }
     );
+}
+
+#[test]
+fn depth_only_shadow_pass_and_msaa_surface_resolve_record_cleanly() {
+    use mp_render::{
+        CompareFunc, DepthBiasDesc, DepthStencilAttachmentDesc, DepthStencilDesc, StencilStateDesc,
+        StoreOp,
+    };
+
+    let mut backend = HeadlessRecorderBackend::new();
+    let shadow_tex = backend
+        .create_texture(&TextureDesc {
+            label: "shadow-atlas",
+            width: 1024,
+            height: 1024,
+            format: TextureFormat::Depth32Float,
+            usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING,
+            sample_count: 1,
+        })
+        .unwrap();
+    let shadow_sampler = backend
+        .create_sampler(&SamplerDesc {
+            label: "shadow-cmp",
+            compare: Some(CompareFunc::LessEqual),
+            ..SamplerDesc::default()
+        })
+        .unwrap();
+    let bgl = backend
+        .create_bind_group_layout(
+            "shadow-bgl",
+            &[
+                BindGroupLayoutEntryDesc {
+                    binding: 0,
+                    visibility: ShaderStage::FRAGMENT,
+                    ty: BindingType::TextureDepth2D,
+                },
+                BindGroupLayoutEntryDesc {
+                    binding: 1,
+                    visibility: ShaderStage::FRAGMENT,
+                    ty: BindingType::SamplerComparison,
+                },
+            ],
+        )
+        .unwrap();
+    let shadow_pipe = backend
+        .create_pipeline(&PipelineDesc {
+            label: "shadow-pipe",
+            wgsl: "@vertex fn vs_main() {}",
+            vertex_entry: "vs_main",
+            fragment_entry: None,
+            bind_group_layouts: &[],
+            vertex_buffers: &[],
+            color_format: None,
+            blend: None,
+            color_write_mask: ColorWriteMask::EMPTY,
+            cull_mode: CullMode::Back,
+            depth_stencil: Some(DepthStencilDesc {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: CompareFunc::LessEqual,
+                stencil: StencilStateDesc::default(),
+                bias: DepthBiasDesc {
+                    constant: 2,
+                    slope_scale: 2.0,
+                    clamp: 0.0,
+                },
+            }),
+            sample_count: 1,
+        })
+        .unwrap();
+    let msaa_rt = backend
+        .create_render_target(&RenderTargetDesc {
+            label: "msaa-color",
+            width: 64,
+            height: 64,
+            color_format: TextureFormat::Rgba8UnormSrgb,
+            depth_format: Some(TextureFormat::Depth32Float),
+            sample_count: 4,
+            readable_by_shader: false,
+            copy_src: false,
+        })
+        .unwrap();
+    let msaa_pipe = backend
+        .create_pipeline(&PipelineDesc {
+            label: "msaa-pipe",
+            wgsl: "@vertex fn vs_main() {} @fragment fn fs_main() {}",
+            vertex_entry: "vs_main",
+            fragment_entry: Some("fs_main"),
+            bind_group_layouts: &[],
+            vertex_buffers: &[],
+            color_format: Some(TextureFormat::Rgba8UnormSrgb),
+            blend: None,
+            color_write_mask: ColorWriteMask::ALL,
+            cull_mode: CullMode::Back,
+            depth_stencil: Some(DepthStencilDesc {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: CompareFunc::Greater,
+                stencil: StencilStateDesc::default(),
+                bias: DepthBiasDesc::default(),
+            }),
+            sample_count: 4,
+        })
+        .unwrap();
+
+    let mut cmd = CommandList::new();
+    {
+        let mut pass = cmd.begin_pass(RenderPassDesc {
+            label: "shadow",
+            color: None,
+            depth_stencil: Some(DepthStencilAttachmentDesc {
+                texture: shadow_tex,
+                depth_load: Some(LoadOp::Clear(1.0)),
+                depth_store: Some(StoreOp::Store),
+                stencil_load: None,
+                stencil_store: None,
+            }),
+        });
+        pass.set_pipeline(shadow_pipe);
+        pass.draw(0..3, 0..1);
+    }
+    {
+        let mut pass = cmd.begin_pass(RenderPassDesc {
+            label: "msaa-main",
+            color: Some(ColorAttachmentDesc {
+                target: RenderTargetRef::Offscreen(msaa_rt.id),
+                resolve_target: Some(RenderTargetRef::Surface),
+                load: LoadOp::Clear(Color::BLACK),
+                store: StoreOp::Discard,
+            }),
+            depth_stencil: None,
+        });
+        pass.set_pipeline(msaa_pipe);
+        pass.draw(0..3, 0..1);
+    }
+    backend.submit(&cmd).unwrap();
+    let frame = backend.last_frame().unwrap();
+    assert_eq!(frame.passes.len(), 2);
+    assert_eq!(frame.passes[0].target, None);
+    assert_eq!(frame.passes[0].color_load, None);
+    assert!(frame.passes[0].depth_stencil.is_some());
+    assert_eq!(
+        frame.passes[1].resolve_target,
+        Some(RenderTargetRef::Surface)
+    );
+    assert_eq!(frame.passes[1].color_store, Some(StoreOp::Discard));
+
+    backend.destroy_pipeline(msaa_pipe);
+    backend.destroy_render_target(msaa_rt.id);
+    backend.destroy_pipeline(shadow_pipe);
+    backend.destroy_bind_group_layout(bgl);
+    backend.destroy_sampler(shadow_sampler);
+    backend.destroy_texture(shadow_tex);
 }

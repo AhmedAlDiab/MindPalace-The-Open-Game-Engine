@@ -256,6 +256,7 @@ fn create_quad_layout_and_sampler(
             address_v: AddressMode::ClampToEdge,
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
+            compare: None,
         })
         .map_err(|e| {
             backend.destroy_bind_group_layout(bind_group_layout);
@@ -275,10 +276,10 @@ fn quad_pipeline_desc<'a>(
         label: "mp-quad-pipeline",
         wgsl: shader_source,
         vertex_entry: "vs_main",
-        fragment_entry: "fs_main",
+        fragment_entry: Some("fs_main"),
         bind_group_layouts: layouts,
         vertex_buffers: buffers,
-        color_format: format,
+        color_format: Some(format),
         blend: Some(blend.to_blend_desc()),
         color_write_mask: ColorWriteMask::ALL,
         cull_mode: CullMode::None,

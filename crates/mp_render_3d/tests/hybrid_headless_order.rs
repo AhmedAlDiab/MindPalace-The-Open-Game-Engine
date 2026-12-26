@@ -91,16 +91,19 @@ fn hybrid_3d_minimap_main_and_2d_hud_submit_in_exact_order() {
     assert_eq!(graph.execution_order(), &[mini_id, main_id]);
     let passes = &backend.last_frame().unwrap().passes;
     assert_eq!(passes.len(), 3);
-    assert_eq!(passes[0].target, RenderTargetRef::Offscreen(minimap.id));
-    assert!(matches!(passes[0].color_load, LoadOp::Clear(_)));
+    assert_eq!(
+        passes[0].target,
+        Some(RenderTargetRef::Offscreen(minimap.id))
+    );
+    assert!(matches!(passes[0].color_load, Some(LoadOp::Clear(_))));
     assert!(passes[0].depth_stencil.is_some());
     assert_eq!(passes[0].draws.len(), 1);
-    assert_eq!(passes[1].target, RenderTargetRef::Surface);
-    assert!(matches!(passes[1].color_load, LoadOp::Clear(_)));
+    assert_eq!(passes[1].target, Some(RenderTargetRef::Surface));
+    assert!(matches!(passes[1].color_load, Some(LoadOp::Clear(_))));
     assert!(passes[1].depth_stencil.is_some());
     assert_eq!(passes[1].draws.len(), 1);
-    assert_eq!(passes[2].target, RenderTargetRef::Surface);
-    assert!(matches!(passes[2].color_load, LoadOp::Load));
+    assert_eq!(passes[2].target, Some(RenderTargetRef::Surface));
+    assert!(matches!(passes[2].color_load, Some(LoadOp::Load)));
     assert_eq!(passes[2].draws.len(), 1);
 
     r2.destroy(&mut backend);

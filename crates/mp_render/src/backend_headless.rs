@@ -66,10 +66,10 @@ pub struct RecordedDraw {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecordedPassTrace {
     pub label: &'static str,
-    pub target: RenderTargetRef,
-    pub resolve_target: Option<RenderTargetId>,
-    pub color_load: LoadOp<Color>,
-    pub color_store: StoreOp,
+    pub target: Option<RenderTargetRef>,
+    pub resolve_target: Option<RenderTargetRef>,
+    pub color_load: Option<LoadOp<Color>>,
+    pub color_store: Option<StoreOp>,
     pub depth_stencil: Option<DepthStencilAttachmentDesc>,
     pub viewport: Option<Viewport>,
     pub scissor: Option<Scissor>,
@@ -268,10 +268,10 @@ impl HeadlessRecorderBackend {
         }
         RecordedPassTrace {
             label: pass.desc.label,
-            target: pass.desc.color.target,
-            resolve_target: pass.desc.color.resolve_target,
-            color_load: pass.desc.color.load,
-            color_store: pass.desc.color.store,
+            target: pass.desc.color.map(|c| c.target),
+            resolve_target: pass.desc.color.and_then(|c| c.resolve_target),
+            color_load: pass.desc.color.map(|c| c.load),
+            color_store: pass.desc.color.map(|c| c.store),
             depth_stencil: pass.desc.depth_stencil,
             viewport,
             scissor,
@@ -385,13 +385,24 @@ impl GpuBackend for HeadlessRecorderBackend {
     }
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, RenderError> {
-        if self.fail_format == Some(desc.color_format) || desc.color_format.is_depth_stencil() {
-            return Err(RenderError::Shader(format!(
-                "unsupported color format {:?}",
-                desc.color_format
-            )));
+        if let Some(color_format) = desc.color_format {
+            if self.fail_format == Some(color_format) || color_format.is_depth_stencil() {
+                return Err(RenderError::Shader(format!(
+                    "unsupported color format {color_format:?}"
+                )));
+            }
+            let features = self.format_features(color_format);
+            if desc.sample_count == 4 && !features.sample_count_4 {
+                return Err(RenderError::Shader(format!(
+                    "unsupported sample_count 4 for {color_format:?}"
+                )));
+            }
+        } else if desc.depth_stencil.is_none() {
+            return Err(RenderError::Shader(
+                "depth-only pipeline requires depth_stencil state".into(),
+            ));
         }
-        if desc.sample_count != 1 {
+        if desc.sample_count != 1 && desc.sample_count != 4 {
             return Err(RenderError::Shader(format!(
                 "unsupported sample_count {}",
                 desc.sample_count

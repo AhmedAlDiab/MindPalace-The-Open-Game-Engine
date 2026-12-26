@@ -181,10 +181,31 @@ impl Mesh3D {
         self.index_cap
     }
 
+    /// Borrow a lightweight `Copy` draw handle for [`crate::DrawList3D`].
+    pub const fn slice(&self) -> MeshSlice3D {
+        MeshSlice3D {
+            vertex_buffer: self.vertex_buffer,
+            index_buffer: self.index_buffer,
+            vertex_count: self.vertex_count,
+            index_count: self.index_count,
+            mesh_id: self.vertex_buffer.index() as u16,
+        }
+    }
+
     pub fn destroy(self, backend: &mut dyn GpuBackend) {
         backend.destroy_buffer(self.vertex_buffer);
         backend.destroy_buffer(self.index_buffer);
     }
+}
+
+/// Lightweight zero-allocation draw handle extracted from [`Mesh3D::slice`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshSlice3D {
+    pub vertex_buffer: BufferId,
+    pub index_buffer: BufferId,
+    pub vertex_count: u32,
+    pub index_count: u32,
+    pub mesh_id: u16,
 }
 
 /// Procedural cube: 24 vertices (per-face normals), 36 indices, CCW outward.

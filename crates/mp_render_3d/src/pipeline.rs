@@ -8,8 +8,12 @@ use crate::mesh::Vertex3D;
 use crate::textured::Pipeline3DConfig;
 use crate::uniforms::{ObjectUniform, SceneUniform};
 
-/// Depth format used by every 3D pass.
-pub const DEPTH_FORMAT: TextureFormat = TextureFormat::Depth24Plus;
+/// Scene depth format (Reverse-Z `[1, 0]` for maximum far-plane precision).
+pub const DEPTH_FORMAT: TextureFormat = TextureFormat::Depth32Float;
+/// Reverse-Z clear depth value (far plane).
+pub const DEPTH_CLEAR_VALUE: f32 = 0.0;
+/// Reverse-Z depth comparison function (nearest fragments win).
+pub const DEPTH_COMPARE: CompareFunc = CompareFunc::Greater;
 
 /// Compiled depth-tested, back-face-culled lit mesh pipeline.
 pub struct Pipeline3D {
@@ -89,9 +93,9 @@ impl Pipeline3D {
         shader_source: &str,
         config: Pipeline3DConfig,
     ) -> Result<Self, String> {
-        if config.sample_count != 1 {
+        if config.sample_count != 1 && config.sample_count != 4 {
             return Err(format!(
-                "unsupported 3D sample_count {} (MSAA rendering is not implemented; only 1 is supported)",
+                "unsupported 3D sample_count {} (only 1 and 4 are supported)",
                 config.sample_count
             ));
         }
@@ -146,9 +150,9 @@ fn create_layouts(
     ),
     String,
 > {
-    if config.sample_count != 1 {
+    if config.sample_count != 1 && config.sample_count != 4 {
         return Err(format!(
-            "unsupported 3D sample_count {} (MSAA rendering is not implemented; only 1 is supported)",
+            "unsupported 3D sample_count {} (only 1 and 4 are supported)",
             config.sample_count
         ));
     }
@@ -224,18 +228,19 @@ fn pipeline_desc<'a>(
         label: "mp-3d-pipeline",
         wgsl: shader_source,
         vertex_entry: "vs_main",
-        fragment_entry: "fs_main",
+        fragment_entry: Some("fs_main"),
         bind_group_layouts: layouts,
         vertex_buffers: &[Vertex3D::VERTEX_LAYOUT],
-        color_format: format,
+        color_format: Some(format),
         blend: config.alpha_blend.then_some(BlendModeDesc::Alpha),
         color_write_mask: ColorWriteMask::ALL,
         cull_mode: CullMode::Back,
         depth_stencil: Some(DepthStencilDesc {
             format: DEPTH_FORMAT,
             depth_write_enabled: true,
-            depth_compare: CompareFunc::Less,
+            depth_compare: DEPTH_COMPARE,
             stencil: mp_render::StencilStateDesc::default(),
+            bias: mp_render::DepthBiasDesc::NONE,
         }),
         sample_count: config.sample_count,
     }

@@ -97,6 +97,7 @@ impl Texture2D {
                 address_v: AddressMode::ClampToEdge,
                 mag_filter: FilterMode::Linear,
                 min_filter: FilterMode::Linear,
+                compare: None,
             })
             .map_err(|e| {
                 backend.destroy_texture(id);

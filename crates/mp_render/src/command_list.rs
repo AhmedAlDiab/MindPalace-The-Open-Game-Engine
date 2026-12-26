@@ -123,7 +123,7 @@ impl CommandList {
     pub fn clear_target(&mut self, label: &'static str, target: RenderTargetRef, color: Color) {
         let pass = self.begin_pass(RenderPassDesc {
             label,
-            color: ColorAttachmentDesc::clear(target, color),
+            color: Some(ColorAttachmentDesc::clear(target, color)),
             depth_stencil: None,
         });
         pass.finish();
@@ -177,7 +177,7 @@ impl CommandList {
         target: RenderTargetRef,
         viewport: Option<Viewport>,
         scissor: Option<Scissor>,
-        resolve_target: Option<crate::handles::RenderTargetId>,
+        resolve_target: Option<RenderTargetRef>,
         depth_stencil: Option<crate::types::DepthStencilAttachmentDesc>,
     ) {
         let base_data = self.upload_data.len() as u32;
@@ -192,16 +192,19 @@ impl CommandList {
         }
         for pass in &src.passes {
             let mut desc = pass.desc;
-            if desc.color.target == target {
-                if resolve_target.is_some() {
-                    desc.color.resolve_target = resolve_target;
+            let matches_target = desc.color.is_some_and(|c| c.target == target);
+            if matches_target {
+                if let Some(ref mut color) = desc.color
+                    && resolve_target.is_some()
+                {
+                    color.resolve_target = resolve_target;
                 }
                 if depth_stencil.is_some() && desc.depth_stencil.is_none() {
                     desc.depth_stencil = depth_stencil;
                 }
             }
             let cmd_start = self.cmds.len() as u32;
-            if desc.color.target == target {
+            if matches_target {
                 if let Some(vp) = viewport {
                     self.cmds.push(DrawCmd::SetViewport(vp));
                 }

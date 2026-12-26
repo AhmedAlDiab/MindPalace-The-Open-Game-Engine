@@ -155,7 +155,7 @@ impl Material2dPipeline {
         cmd.upload_buffer(self.current.quad, offset, bytemuck::bytes_of(&quad));
         let mut pass = cmd.begin_pass(RenderPassDesc {
             label: "mp-mat-pass",
-            color: ColorAttachmentDesc::load(target),
+            color: Some(ColorAttachmentDesc::load(target)),
             depth_stencil: None,
         });
         if let Some(r) = viewport {
@@ -415,10 +415,10 @@ async fn build_pipeline_async(
             label: "mp-mat-pipeline",
             wgsl: wrapped_wgsl,
             vertex_entry: "vs_main",
-            fragment_entry: "fs_main",
+            fragment_entry: Some("fs_main"),
             bind_group_layouts: &layouts,
             vertex_buffers: &[],
-            color_format: format,
+            color_format: Some(format),
             blend: Some(BlendModeDesc::Alpha),
             color_write_mask: ColorWriteMask::ALL,
             cull_mode: CullMode::None,
