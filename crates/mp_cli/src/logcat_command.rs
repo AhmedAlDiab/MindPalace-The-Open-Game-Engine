@@ -5,9 +5,9 @@ use std::process::Command;
 
 use serde_json::json;
 
+use crate::CliError;
 use crate::android_toolchain;
 use crate::install_command::{pick_device, resolve_package_id};
-use crate::CliError;
 
 const MAX_JSON_BYTES: usize = 30 * 1024;
 

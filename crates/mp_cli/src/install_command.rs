@@ -5,8 +5,8 @@ use std::process::Command;
 
 use serde_json::json;
 
-use crate::android_toolchain;
 use crate::CliError;
+use crate::android_toolchain;
 
 pub struct InstallOptions {
     pub project: PathBuf,

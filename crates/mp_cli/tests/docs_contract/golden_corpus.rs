@@ -171,11 +171,20 @@ fn golden_corpus_matches_shared_constant_and_contains_valid_pngs() {
                 .output()
                 .expect("run mp verify for m2_arcade corpus");
             let parsed: serde_json::Value =
-                serde_json::from_slice(&out.stdout).expect("mp verify JSON output");
+                serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+                    panic!(
+                        "mp verify JSON parse failed for m2_arcade ({e})\nstatus={:?}\nstdout={}\nstderr={}",
+                        out.status.code(),
+                        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+                        String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n"),
+                    )
+                });
             assert!(
                 out.status.success() && parsed["ok"] == true,
-                "mp verify failed for m2_arcade: {}",
-                String::from_utf8_lossy(&out.stderr)
+                "mp verify failed for m2_arcade (status={:?}):\nstdout={}\nstderr={}",
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+                String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n"),
             );
             (
                 parsed["diff_pct"].as_f64().unwrap_or(100.0),
