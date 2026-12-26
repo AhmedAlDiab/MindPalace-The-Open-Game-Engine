@@ -38,7 +38,7 @@ fn release_metrics_and_host_contracts_stay_current() {
         "| Star Sweeper, replay | `ed1947465865795a` |",
         "| Star Sweeper, no input | `f55156021c8928ca` |",
         "| Fresh `2d-arcade` scaffold | `04f1d8d81584f121` |",
-        "| 2D physics world | `7b0025d3cffb17d5` |",
+        "| 2D physics world | `3eb3386135df6a62` |",
         "| Luau state | `a323325b725f8342` |",
         "`mp bench --physics` run averaged **0.27 ms/step** at 256 bodies",
         "`arm64-v8a` example APKs (M18.1)",

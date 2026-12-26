@@ -21,13 +21,14 @@ PROFILES=(debug release)
 M2_INPUT_HASH="ed1947465865795a"
 M2_NOINPUT_HASH="f55156021c8928ca"
 SCAFFOLD_HASH="04f1d8d81584f121"
-PHYSICS_HASH="7b0025d3cffb17d5"
+PHYSICS_HASH="3eb3386135df6a62"
 SCRIPT_HASH="a323325b725f8342"
+SCENE_COMP_HASH="9e9b590658d43904"
 
-printf "%-10s %-8s %-18s %-18s %-18s %-18s %-18s\n" \
-  "Toolchain" "Profile" "m2_input" "m2_no_input" "scaffold" "mp_physics_2d" "mp_script"
-printf "%-10s %-8s %-18s %-18s %-18s %-18s %-18s\n" \
-  "---------" "-------" "----------------" "----------------" "----------------" "----------------" "----------------"
+printf "%-10s %-8s %-18s %-18s %-18s %-18s %-18s %-18s\n" \
+  "Toolchain" "Profile" "m2_input" "m2_no_input" "scaffold" "mp_physics_2d" "mp_script" "mp_runtime_scene"
+printf "%-10s %-8s %-18s %-18s %-18s %-18s %-18s %-18s\n" \
+  "---------" "-------" "----------------" "----------------" "----------------" "----------------" "----------------" "----------------"
 
 for tc in "${TOOLCHAINS[@]}"; do
   for prof in "${PROFILES[@]}"; do
@@ -67,9 +68,15 @@ for tc in "${TOOLCHAINS[@]}"; do
     script_count=$(printf '%s\n' "$script_output" | grep -Fxc 'test locked_600_tick_luau_state_hash_is_compiler_and_profile_invariant ... ok' || true)
     [[ "$script_count" -eq 1 ]] || { printf 'FAIL: expected exactly one script locked_600_tick success, got %s\n' "$script_count" >&2; exit 1; }
 
-    printf "%-10s %-8s %-18s %-18s %-18s %-18s %-18s\n" \
-      "$tc" "$prof" "$M2_INPUT_HASH" "$M2_NOINPUT_HASH" "$SCAFFOLD_HASH" "$PHYSICS_HASH" "$SCRIPT_HASH"
+    # 6. mp_runtime locked 600-tick Collider2d + Material2d scene state_hash
+    scene_output=$(cargo +"$tc" test -j 1 $prof_flag -p mp_runtime \
+      --test snapshot_components locked_600_tick --locked -- --test-threads=1 --format pretty --color never)
+    scene_count=$(printf '%s\n' "$scene_output" | grep -Fxc 'test locked_600_tick_collider_material_scene_hash_is_compiler_and_profile_invariant ... ok' || true)
+    [[ "$scene_count" -eq 1 ]] || { printf 'FAIL: expected exactly one mp_runtime locked_600_tick success, got %s\n' "$scene_count" >&2; exit 1; }
+
+    printf "%-10s %-8s %-18s %-18s %-18s %-18s %-18s %-18s\n" \
+      "$tc" "$prof" "$M2_INPUT_HASH" "$M2_NOINPUT_HASH" "$SCAFFOLD_HASH" "$PHYSICS_HASH" "$SCRIPT_HASH" "$SCENE_COMP_HASH"
   done
 done
 
-echo "PASS: all 4 compiler x profile cells match all 5 locked determinism hashes."
+echo "PASS: all 4 compiler x profile cells match all 6 locked determinism hashes (24/24)."

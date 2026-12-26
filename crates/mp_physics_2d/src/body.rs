@@ -2,7 +2,7 @@
 
 use mp_core::sin_cos_rad;
 
-use crate::material::{CompositeProperties, Material2D};
+use crate::material::{CompositeProperties, Material2D, MaterialId};
 use crate::shape::{ColliderShape, add, cross, finite2, inv_rotate, rotate, sub};
 
 /// Stable handle referencing a body inside a physics world.
@@ -25,6 +25,8 @@ pub struct RigidBody2D {
     pub body_type: BodyType,
     pub shape: ColliderShape,
     pub material: Material2D,
+    /// Optional handle into [`crate::PhysicsWorld2D`]'s shared [`crate::MaterialTable`].
+    pub material_id: Option<MaterialId>,
     pub pos: [f32; 2],
     pub rot: f32,
     /// Center of mass in body-local coordinates (`[0, 0]` for symmetric shapes).
@@ -66,6 +68,7 @@ impl RigidBody2D {
             body_type: BodyType::Dynamic,
             shape,
             material,
+            material_id: None,
             pos,
             rot,
             local_centroid: shape.centroid(),
@@ -127,6 +130,7 @@ impl RigidBody2D {
             body_type: BodyType::Static,
             shape,
             material,
+            material_id: None,
             pos,
             rot,
             local_centroid: shape.centroid(),
@@ -155,6 +159,11 @@ impl RigidBody2D {
         let mut b = Self::new_static(id, shape, material, pos, rot)?;
         b.body_type = BodyType::Kinematic;
         Some(b)
+    }
+
+    pub fn with_material_id(mut self, id: MaterialId) -> Self {
+        self.material_id = Some(id);
+        self
     }
 
     pub fn apply_force(&mut self, f: [f32; 2]) {
