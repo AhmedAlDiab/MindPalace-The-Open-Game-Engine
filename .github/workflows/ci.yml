@@ -551,11 +551,148 @@ jobs:
               server.shutdown()
               server.server_close()
           PY
+          SCRIPT_DIR="$SCRIPT_DIR" node --input-type=module - <<'JS'
+          import assert from "node:assert/strict";
+          import { execFileSync } from "node:child_process";
+          import fs from "node:fs";
+          import path from "node:path";
+          import { pathToFileURL } from "node:url";
+
+          const bundle = path.join(process.env.SCRIPT_DIR, "dist", "web");
+          const wasmFiles = fs.readdirSync(bundle).filter((f) => f.endsWith("_bg.wasm"));
+          assert.equal(wasmFiles.length, 1, `expected 1 *_bg.wasm in ${bundle}, got ${wasmFiles}`);
+          const wasmPath = path.join(bundle, wasmFiles[0]);
+          const outName = wasmFiles[0].replace(/_bg\.wasm$/, "");
+          const jsPath = path.join(bundle, `${outName}.js`);
+          assert.ok(fs.existsSync(jsPath), `missing JS glue ${jsPath}`);
+
+          const wasmMod = new WebAssembly.Module(fs.readFileSync(wasmPath));
+          const imports = WebAssembly.Module.imports(wasmMod);
+          const badWasi = imports.filter((i) => i.module.toLowerCase().includes("wasi"));
+          const badEnv = imports.filter((i) => i.module === "env");
+          const expectedMod = `./${outName}_bg.js`;
+          const unexpected = imports.filter((i) => i.module !== expectedMod);
+          assert.equal(badWasi.length, 0, `unexpected WASI imports: ${JSON.stringify(badWasi)}`);
+          assert.equal(badEnv.length, 0, `unexpected env imports: ${JSON.stringify(badEnv)}`);
+          assert.equal(unexpected.length, 0, `unexpected import modules: ${JSON.stringify(unexpected)}`);
+
+          const exportsList = WebAssembly.Module.exports(wasmMod);
+          const exportNames = new Set(exportsList.map((e) => e.name));
+          for (const required of ["start", "__wbindgen_start", "__wasm_call_ctors", "memory"]) {
+            assert.ok(exportNames.has(required), `missing wasm export ${required}`);
+          }
+
+          const jsMod = await import(pathToFileURL(jsPath).href);
+          for (const required of ["default", "initSync", "start"]) {
+            assert.equal(typeof jsMod[required], "function", `missing JS export ${required}`);
+          }
+
+          const childSource = `
+            import assert from "node:assert/strict";
+            import fs from "node:fs";
+            import path from "node:path";
+            import { pathToFileURL } from "node:url";
+            const [bundle, outName, mode] = process.argv.slice(1);
+            const jsPath = path.join(bundle, outName + ".js");
+            const wasmPath = path.join(bundle, outName + "_bg.wasm");
+            const rootAttrs = {};
+            const canvasAttrs = {};
+            const canvasEl = {
+              tagName: "CANVAS",
+              setAttribute(k, v) { canvasAttrs[k] = v; },
+              removeAttribute(k) { delete canvasAttrs[k]; },
+              getAttribute(k) { return canvasAttrs[k] ?? null; },
+            };
+            const fetched = [];
+            let errorText = null;
+            let errorEl = null;
+            const fakeDoc = {
+              documentElement: {
+                setAttribute(k, v) { rootAttrs[k] = v; },
+                removeAttribute(k) { delete rootAttrs[k]; },
+                getAttribute(k) { return rootAttrs[k] ?? null; },
+              },
+              getElementById(id) {
+                if (id === "mindpalace-canvas") return canvasEl;
+                if (id === "mp-web-error") return errorEl;
+                return null;
+              },
+              createElement(tag) {
+                const el = {
+                  tag,
+                  setAttribute() {},
+                  set id(v) { el._id = v; if (v === "mp-web-error") errorEl = el; },
+                  set textContent(v) { el._text = v; if (el._id === "mp-web-error") errorText = v; },
+                };
+                return el;
+              },
+              body: { appendChild() {} },
+            };
+            const OrigRequest = globalThis.Request;
+            globalThis.Request = class extends OrigRequest {
+              constructor(input, init) {
+                const resolved = typeof input === "string" && !/^https?:/.test(input)
+                  ? "http://127.0.0.1:8000/" + input.replace(/^\\/+/, "")
+                  : input;
+                super(resolved, init);
+              }
+            };
+            globalThis.Window = function Window() {};
+            globalThis.window = Object.assign(new globalThis.Window(), {
+              document: fakeDoc,
+              location: { href: "http://127.0.0.1:8000/" },
+              fetch: async (req) => {
+                const url = typeof req === "string" ? req : req.url;
+                const rel = url.replace(/^http:\\/\\/127\\.0\\.0\\.1:8000\\//, "");
+                fetched.push(rel);
+                if (rel === "scripts/main.luau" && mode === "forced_error") {
+                  return new Response(Buffer.from('--!strict\\nerror("forced_web_error")\\n', "utf8"), { status: 200 });
+                }
+                if (rel === "scripts/main.luau" && mode === "syntax_error") {
+                  return new Response(Buffer.from("--!strict\\nlocal x = (\\n", "utf8"), { status: 200 });
+                }
+                return new Response(fs.readFileSync(path.join(bundle, rel)), { status: 200 });
+              },
+              requestAnimationFrame() { return 1; },
+              devicePixelRatio: 1,
+              innerWidth: 540,
+              innerHeight: 960,
+            });
+            globalThis.document = fakeDoc;
+            globalThis.self = globalThis.window;
+            const mod = await import(pathToFileURL(jsPath).href);
+            const wasmMod = new WebAssembly.Module(fs.readFileSync(wasmPath));
+            mod.initSync({ module: wasmMod });
+            const deadline = Date.now() + 5000;
+            while (errorText === null && Date.now() < deadline) {
+              await new Promise((r) => setTimeout(r, 20));
+            }
+            assert.equal(rootAttrs["data-mp-state"], "error", mode + " root state=" + rootAttrs["data-mp-state"]);
+            assert.equal(canvasAttrs["data-mp-state"], "error", mode + " canvas state=" + canvasAttrs["data-mp-state"]);
+            if (mode === "normal") {
+              for (const rel of ["mp_web.json", "scenes/main.scene.json", "scripts/helper.luau", "scripts/main.luau"]) {
+                assert.ok(fetched.includes(rel), "normal run missing fetch " + rel + ": " + fetched.join(","));
+              }
+              assert.equal(errorText, "element #mindpalace-canvas is not a canvas", "unexpected normal error: " + errorText);
+            } else if (mode === "forced_error") {
+              assert.ok(errorText && errorText.includes("forced_web_error"), "unexpected forced_error text: " + errorText);
+            } else if (mode === "syntax_error") {
+              assert.ok(errorText && errorText.includes("MP_SCRIPT_SYNTAX"), "unexpected syntax_error text: " + errorText);
+            }
+          `;
+
+          for (const mode of ["normal", "forced_error", "syntax_error"]) {
+            execFileSync(process.execPath, ["--input-type=module", "-e", childSource, bundle, outName, mode], {
+              stdio: "inherit",
+            });
+          }
+          console.log(`V8_SMOKE_OK: imports=${imports.length} wasi=0 env=0 exports_ok=true normal=ok forced_error=ok syntax_error=ok`);
+          JS
 
       - name: Install pinned headless Chromium for Web smoke
         run: |
           mkdir -p "$RUNNER_TEMP/web-smoke"
-          npm --prefix "$RUNNER_TEMP/web-smoke" install --no-save playwright-core@1.52.0
+          npm --prefix "$RUNNER_TEMP/web-smoke" install --no-save playwright-core@1.55.0
           npx --prefix "$RUNNER_TEMP/web-smoke" playwright-core install --with-deps chromium
 
       - name: Headless Chromium smoke (WebGPU + forced WebGL2, isolated network)
@@ -649,12 +786,24 @@ jobs:
                 external.push(url);
                 return route.abort();
               });
-              page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+              page.on("pageerror", (err) => {
+                const msg = `pageerror: ${err.message}`;
+                errors.push(msg);
+                console.error(`[${name}/${backend}] ${msg}`);
+              });
               page.on("console", (msg) => {
-                if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
+                if (msg.type() === "error") {
+                  const text = `console.error: ${msg.text()}`;
+                  errors.push(text);
+                  console.error(`[${name}/${backend}] ${text}`);
+                }
               });
               page.on("response", (resp) => {
-                if (resp.status() >= 400) errors.push(`HTTP ${resp.status()}: ${resp.url()}`);
+                if (resp.status() >= 400) {
+                  const text = `HTTP ${resp.status()}: ${resp.url()}`;
+                  errors.push(text);
+                  console.error(`[${name}/${backend}] ${text}`);
+                }
               });
 
               await page.goto(`${origin}/`, { waitUntil: "domcontentloaded", timeout: 30000 });
@@ -706,6 +855,7 @@ jobs:
             if (external.length > 0) failures.push(`external=${external.join(",")}`);
             if (errors.length > 0) failures.push(`errors=${errors.join(" | ")}`);
             console.log(`SMOKE_CASE ${name}/${backend}: state=${telemetry.state} backend=${telemetry.backend} frames=${telemetry.frames} canvas=${telemetry.width}x${telemetry.height} failures=${failures.length}`);
+            for (const f of failures) console.error(`[${name}/${backend}] FAIL: ${f}`);
             results.push({ name, backend, expectedBackend, shot, telemetry, errors, external, failures });
           }
 
@@ -737,16 +887,47 @@ jobs:
             });
             try {
               const page = await (await errBrowser.newContext({ viewport: { width: 540, height: 960 } })).newPage();
+              const errLogs = [];
+              page.on("pageerror", (err) => {
+                const msg = `pageerror: ${err.message}`;
+                errLogs.push(msg);
+                console.error(`[luau-error-smoke] ${msg}`);
+              });
+              page.on("console", (msg) => {
+                if (msg.type() === "error") {
+                  const text = `console.error: ${msg.text()}`;
+                  errLogs.push(text);
+                  console.error(`[luau-error-smoke] ${text}`);
+                }
+              });
+              page.on("response", (resp) => {
+                if (resp.status() >= 400) {
+                  const text = `HTTP ${resp.status()}: ${resp.url()}`;
+                  errLogs.push(text);
+                  console.error(`[luau-error-smoke] ${text}`);
+                }
+              });
               await page.goto(`${errOrigin}/`, { waitUntil: "domcontentloaded", timeout: 30000 });
-              await page.waitForSelector("#mp-web-error", { timeout: 15000 });
+              try {
+                await page.waitForSelector("#mp-web-error", { timeout: 15000 });
+              } catch (waitErr) {
+                const diag = await page.evaluate(() => ({
+                  rootState: document.documentElement.getAttribute("data-mp-state"),
+                  canvasState: document.querySelector("#mindpalace-canvas")?.getAttribute("data-mp-state") || null,
+                  bodyText: document.body.innerText.trim(),
+                }));
+                console.error(`[luau-error-smoke] timeout waiting for #mp-web-error: ${JSON.stringify({ ...diag, errLogs })}`);
+                throw waitErr;
+              }
               const errState = await page.evaluate(() => ({
-                state: document.documentElement.getAttribute("data-mp-state"),
+                rootState: document.documentElement.getAttribute("data-mp-state"),
+                canvasState: document.querySelector("#mindpalace-canvas")?.getAttribute("data-mp-state") || null,
                 text: document.querySelector("#mp-web-error")?.textContent || "",
               }));
-              if (errState.state !== "error" || !errState.text.includes("forced_web_error")) {
-                throw new Error(`Expected visible forced_web_error overlay, got ${JSON.stringify(errState)}`);
+              if (errState.rootState !== "error" || errState.canvasState !== "error" || !errState.text.includes("forced_web_error")) {
+                throw new Error(`Expected visible forced_web_error overlay, got ${JSON.stringify({ ...errState, errLogs })}`);
               }
-              console.log(`PASS luau_error_overlay: state=${errState.state}`);
+              console.log(`PASS luau_error_overlay: rootState=${errState.rootState} canvasState=${errState.canvasState}`);
             } finally {
               await errBrowser.close();
               errServer.close();
