@@ -39,6 +39,17 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
     let defaults = mp_tools::launch_defaults::LaunchDefaults::load(&scene_path)
         .map_err(RunnerError::validation)?;
     let script = args.value("--input").map(read_input_script).transpose()?;
+    let stuck_window = script
+        .as_ref()
+        .and_then(|s| s.stuck_window)
+        .unwrap_or(stuck_window);
+    let stuck_threshold_px = script
+        .as_ref()
+        .and_then(|s| s.stuck_threshold_px)
+        .unwrap_or(oracle::DEFAULT_THRESHOLD_PX);
+    if stuck_window == 0 {
+        return Err(RunnerError::validation("--stuck-window must be >= 1"));
+    }
     let seed = args.number(
         "--seed",
         mp_tools::launch_defaults::effective_seed(
@@ -65,12 +76,43 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
     let plugin = G::default();
     let mut app = load_app_with_plugin(scene_path.clone(), scene, seed, &plugin)?;
     app.set_utc_date_override(Some(date));
+    if let Some(from_arg) = args.value("--from") {
+        if let Ok(start_tick) = from_arg.parse::<u64>() {
+            app.run_ticks(validate_ticks("--from", start_tick)?);
+        } else {
+            let text = std::fs::read_to_string(from_arg).map_err(|e| {
+                RunnerError::asset(format!("could not read --from snapshot {from_arg}: {e}"))
+            })?;
+            let snap: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+                RunnerError::validation(format!("invalid --from snapshot {from_arg}: {e}"))
+            })?;
+            if let Some(entities) = snap.get("entities").and_then(serde_json::Value::as_array) {
+                for ent in entities {
+                    if let (Some(id), Some(tf)) = (
+                        ent.get("id").and_then(serde_json::Value::as_u64),
+                        ent.get("components").and_then(|c| c.get("Transform")),
+                    ) && let Ok(mut comp) = app
+                        .world_mut()
+                        .get::<&mut mp_schema::Transform>(mp_core::StableId::new(id))
+                    {
+                        if let Some(x) = tf.get("x").and_then(serde_json::Value::as_f64) {
+                            comp.x = x as f32;
+                        }
+                        if let Some(y) = tf.get("y").and_then(serde_json::Value::as_f64) {
+                            comp.y = y as f32;
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-    let (outcome, reason, tracked) = step_oracle(
+    let (outcome, stuck_kind, reason, tracked) = step_oracle(
         &mut app,
         script,
         ticks,
         stuck_window,
+        stuck_threshold_px,
         args.value("--entity"),
     );
     let final_snap = app.snapshot();
@@ -113,6 +155,7 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
         "command": "playtest",
         "scene": scene_path.display().to_string(),
         "outcome": outcome,
+        "stuck_kind": stuck_kind,
         "reason": reason,
         "tick": final_snap.tick,
         "max_ticks": ticks,
@@ -120,6 +163,7 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
         "utc_date": mp_runtime::calendar::format_utc_date(app.utc_date()),
         "state_hash": final_snap.state_hash,
         "stuck_window": stuck_window,
+        "stuck_threshold_px": stuck_threshold_px,
         "tracked_entity": tracked_json(tracked.as_ref(), final_snap.tick),
         "out": out,
         "width": width,

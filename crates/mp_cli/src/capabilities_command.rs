@@ -119,6 +119,7 @@ pub(crate) fn build_manifest() -> Value {
             "ui_summary_max_bytes": UI_SUMMARY_MAX_BYTES,
         },
         "luau_verbs": luau_verbs,
+        "mcp_tools": crate::mcp_command::tool_names(),
         "ok": true,
         "schema_3d_digest": digest_summary(&schema_3d, schema_digest::MAX_DIGEST_3D_BYTES),
         "schema_digest": digest_summary(&schema_2d, schema_digest::MAX_DIGEST_BYTES),

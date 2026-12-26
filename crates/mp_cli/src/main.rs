@@ -46,11 +46,13 @@ mod help_command;
 mod icons;
 mod manifest;
 mod map_command;
+mod mcp_command;
 mod new_project;
 mod playtest_command;
 mod project;
 mod runner;
 mod rust_tools;
+mod save_command;
 mod scaffold;
 mod scaffold_3d;
 #[cfg(test)]
@@ -62,6 +64,7 @@ mod scene_command;
 mod schema_component;
 mod schema_digest;
 mod script_check;
+mod serve_command;
 mod signing;
 mod snap_diff;
 mod snap_matrix;
@@ -208,6 +211,15 @@ enum Command {
         /// Project directory or scene file.
         #[arg(default_value = ".")]
         path: PathBuf,
+    },
+    /// Run the lean 7-tool JSON-RPC 2.0 MCP facade over stdio.
+    Mcp {
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Print the serialized MCP tool definitions (JSON) and exit.
+        #[arg(long)]
+        tools: bool,
     },
     /// Run the deterministic simulation.
     Sim {
@@ -418,6 +430,9 @@ enum Command {
         /// Explicit entity id, `#id`, or name to track for stuck detection.
         #[arg(long)]
         entity: Option<String>,
+        /// Start the playtest oracle from a recorded replay tick or saved snapshot JSON.
+        #[arg(long, value_name = "TICK|SNAPSHOT")]
+        from: Option<String>,
         /// UTC date observed by the simulation (`YYYY-MM-DD`).
         #[arg(long, value_name = "YYYY-MM-DD")]
         date: Option<String>,
@@ -602,6 +617,11 @@ enum Command {
         #[arg(long)]
         verbose: bool,
     },
+    /// Inspect or dry-run versioned save migrations.
+    Save {
+        #[command(subcommand)]
+        command: SaveCommand,
+    },
     /// Surgically edit a scene file with full validation.
     Scene {
         #[command(subcommand)]
@@ -616,6 +636,15 @@ enum Command {
     Script {
         #[command(subcommand)]
         command: ScriptCommand,
+    },
+    /// Run a long-lived JSON-line protocol server over stdio.
+    Serve {
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Optional explicit session directory for `session.lock` and state.
+        #[arg(long = "session-dir", value_name = "DIR")]
+        session_dir: Option<PathBuf>,
     },
     /// Check the Rust toolchain and the GPU.
     Doctor {
@@ -674,6 +703,31 @@ enum Command {
     Build {
         #[command(subcommand)]
         command: BuildCommand,
+    },
+}
+
+/// Save migration subcommands.
+#[derive(Subcommand)]
+enum SaveCommand {
+    /// Inspect save slots and print the exact migration chain without writing.
+    Migrate {
+        /// Save file or directory corpus.
+        path: PathBuf,
+        /// Read-only inspection; writes nothing to disk.
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        /// Target save format version (defaults to highest known/seen version).
+        #[arg(long)]
+        target: Option<u32>,
+        /// Optional declarative migrations JSON file (defaults to `<dir>/save_migrations.json`).
+        #[arg(long, value_name = "FILE")]
+        migrations: Option<PathBuf>,
+        /// Emit KV-cache-stable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
     },
 }
 
@@ -1187,6 +1241,7 @@ fn main() -> ExitCode {
             verbose,
             path,
         } => map_command::run(&path, json, verbose),
+        Command::Mcp { path, tools } => mcp_command::run(&path, tools),
         Command::Sim {
             ticks,
             seed,
@@ -1382,6 +1437,23 @@ fn main() -> ExitCode {
             json,
             verbose,
         } => diff::cmd_diff(&a, &b, json, limit, verbose),
+        Command::Save { command } => match command {
+            SaveCommand::Migrate {
+                path,
+                dry_run,
+                target,
+                migrations,
+                json,
+                verbose,
+            } => save_command::run_migrate(
+                &path,
+                dry_run,
+                target,
+                migrations.as_deref(),
+                json,
+                verbose,
+            ),
+        },
         Command::Scene { command } => match command {
             SceneCommand::Set {
                 path,
@@ -1443,6 +1515,7 @@ fn main() -> ExitCode {
                 verbose,
             } => script_check::run_cli(&path, require, json, verbose),
         },
+        Command::Serve { path, session_dir } => serve_command::run(&path, session_dir.as_deref()),
         Command::Fuzz {
             path,
             ticks,
@@ -1469,6 +1542,7 @@ fn main() -> ExitCode {
             seed,
             stuck_window,
             entity,
+            from,
             date,
             out,
             width,
@@ -1482,6 +1556,7 @@ fn main() -> ExitCode {
             seed,
             stuck_window,
             entity: entity.as_deref(),
+            from: from.as_deref(),
             date: date.as_deref(),
             out: &out,
             width,
@@ -1876,7 +1951,62 @@ fn successful_validation_caps_warnings_only_above_limit() {
     }
 }
 
+fn validate_input_script(path: &Path, json_output: bool, verbose: bool) -> Result<u8, CliError> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| CliError::asset(format!("could not read {}: {e}", path.display())))?;
+    let script: mp_runtime::InputScript = serde_json::from_str(&text).map_err(|e| {
+        CliError::validation(format!("invalid input script {}: {e}", path.display()))
+    })?;
+    let unknown = script.unknown_actions();
+    if unknown.is_empty() {
+        if json_output {
+            print_json_with(
+                &json!({
+                    "ok": true,
+                    "file": path.display().to_string(),
+                    "kind": "input_script",
+                    "events": script.events.len(),
+                    "held": script.held.len(),
+                }),
+                verbose,
+            );
+        } else {
+            println!(
+                "{}: valid input script ({} held)",
+                path.display(),
+                script.held.len()
+            );
+        }
+        return Ok(0);
+    }
+    let msg = format!("unknown action(s) in held inputs: {}", unknown.join(", "));
+    if json_output {
+        print_json_with(
+            &json!({
+                "ok": false,
+                "exit_code": EXIT_VALIDATION,
+                "error_code": "UNKNOWN_ACTION",
+                "file": path.display().to_string(),
+                "error": msg,
+                "unknown_actions": unknown,
+            }),
+            verbose,
+        );
+    } else {
+        eprintln!("error [UNKNOWN_ACTION]: {msg}");
+    }
+    Ok(EXIT_VALIDATION)
+}
+
 fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, CliError> {
+    if path.is_file()
+        && path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with(".input.json"))
+    {
+        return validate_input_script(path, json_output, verbose);
+    }
     let scene_path = project::resolve_scene(path)?;
     let text = std::fs::read_to_string(&scene_path).map_err(|error| {
         CliError::asset(format!("could not read {}: {error}", scene_path.display()))

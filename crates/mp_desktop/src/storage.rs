@@ -70,6 +70,44 @@ impl FileStorage {
     fn tmp_for(&self, key: &str) -> PathBuf {
         self.root.join(format!(".{key}.tmp"))
     }
+
+    fn backup_for(&self, key: &str) -> PathBuf {
+        self.root.join(format!(".{key}.pre_migrate.bak"))
+    }
+
+    /// Migrate a save slot on disk with a synced pre-migration backup
+    /// (`.<key>.pre_migrate.bak`) and atomic restore if `transform` or writing fails.
+    pub fn migrate_slot_with_backup<E>(
+        &self,
+        key: &str,
+        transform: impl FnOnce(&[u8]) -> Result<Vec<u8>, E>,
+    ) -> Result<Vec<u8>, Result<E, StorageError>> {
+        let raw = self.read(key).map_err(Err)?;
+        let backup = self.backup_for(key);
+        self.ensure_dir().map_err(Err)?;
+        {
+            let mut file = fs::File::create(&backup).map_err(|e| Err(io(e)))?;
+            file.write_all(&raw).map_err(|e| Err(io(e)))?;
+            file.sync_all().map_err(|e| Err(io(e)))?;
+        }
+        match transform(&raw) {
+            Ok(encoded) => {
+                if let Err(err) = self.save(key, &encoded) {
+                    let _ = self.save(key, &raw);
+                    let _ = fs::remove_file(&backup);
+                    return Err(Err(err));
+                }
+                let _ = fs::remove_file(&backup);
+                Ok(encoded)
+            }
+            Err(err) => {
+                let restore_bytes = fs::read(&backup).unwrap_or(raw);
+                let _ = self.save(key, &restore_bytes);
+                let _ = fs::remove_file(&backup);
+                Err(Ok(err))
+            }
+        }
+    }
 }
 
 fn check_key(key: &str) -> Result<(), StorageError> {
@@ -260,5 +298,32 @@ mod tests {
         mp_runtime::host_requests::drain_storage(&mut app, &storage);
         assert!(app.storage().get("slot").is_none());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn migrate_slot_restores_original_bytes_on_injected_step_failure() {
+        let (storage, dir) = scratch("migrate-fail");
+        let original = br#"{"version":1,"data":{"score":41}}"#;
+        storage.save("slot1", original).unwrap();
+        // Plant a stale backup to verify it gets truncated/overwritten cleanly.
+        fs::write(storage.backup_for("slot1"), b"STALE").unwrap();
+
+        let err = storage
+            .migrate_slot_with_backup("slot1", |_raw| -> Result<Vec<u8>, &'static str> {
+                Err("injected failure")
+            })
+            .unwrap_err();
+        assert_eq!(err, Ok("injected failure"));
+        assert_eq!(storage.read("slot1").unwrap(), original);
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "leftover temp/bak files: {leftovers:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

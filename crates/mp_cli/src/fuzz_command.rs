@@ -154,6 +154,7 @@ fn shrink_and_write(
             seed: Some(seed),
             date: Some(date_text.to_owned()),
             insets: None,
+            ..InputScript::default()
         };
         let text = script
             .to_json_pretty()

@@ -142,18 +142,20 @@ fn rejects_cycles_duplicates_gaps_downgrades_and_excess_hops() {
     let v1 = r#"{"version":1,"data":{}}"#;
     assert!(matches!(
         VersionedSave::<Value>::from_json_migrated(v1, 3, &gap_table),
-        Err(SaveError::Migration(MigrationError::NoPath {
+        Err(SaveError::Migration(MigrationError::MissingStep {
             from: 2,
-            target: 3
+            target: 3,
+            ..
         }))
     ));
 
     let v4 = r#"{"version":4,"data":{"score":1,"tier":"x","flags":[]}}"#;
     assert!(matches!(
         VersionedSave::<SaveV3>::from_json_migrated(v4, 3, &MigrationTable::new(V1_TO_V3)),
-        Err(SaveError::Migration(MigrationError::NoPath {
-            from: 4,
-            target: 3
+        Err(SaveError::Migration(MigrationError::NewerThanBuild {
+            found: 4,
+            target: 3,
+            ..
         }))
     ));
 

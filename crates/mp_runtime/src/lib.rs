@@ -252,6 +252,33 @@ pub struct TouchEvent {
     pub timestamp_us: u64,
 }
 
+/// Built-in action names allowed in [`InputScript::held`] without redeclaration.
+pub const BUILTIN_ACTIONS: &[&str] = &[
+    "tap",
+    "hold",
+    "drag",
+    "move_left",
+    "move_right",
+    "move_up",
+    "move_down",
+    "jump",
+    "confirm",
+    "cancel",
+];
+
+/// A tick-stamped held-input interval shared by `mp playtest`, `mp sim`, and `mp record`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HeldInput {
+    pub start_tick: u64,
+    pub end_tick: u64,
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f32>,
+}
+
 /// JSON input script. Events are grouped by tick when installed.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -264,12 +291,42 @@ pub struct InputScript {
     pub date: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub insets: Option<SafeAreaInsets>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck_threshold_px: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<HeldInput>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub defined_actions: Vec<String>,
 }
 
 impl InputScript {
     /// Serialize the replay using the same serde contract accepted by `mp sim`.
     pub fn to_json_pretty(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string_pretty(self)
+    }
+
+    /// Return `true` if `held` is empty or at least one held interval covers `tick`.
+    pub fn is_held_active(&self, tick: u64) -> bool {
+        self.held.is_empty()
+            || self
+                .held
+                .iter()
+                .any(|h| tick >= h.start_tick && tick <= h.end_tick)
+    }
+
+    /// Validate that every `held[*].action` is either built-in or in `defined_actions`.
+    pub fn unknown_actions(&self) -> Vec<String> {
+        let mut unknown = Vec::new();
+        for h in &self.held {
+            let ok = BUILTIN_ACTIONS.contains(&h.action.as_str())
+                || self.defined_actions.iter().any(|a| a == &h.action);
+            if !ok && !unknown.contains(&h.action) {
+                unknown.push(h.action.clone());
+            }
+        }
+        unknown
     }
 }
 

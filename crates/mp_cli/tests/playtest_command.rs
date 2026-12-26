@@ -200,3 +200,139 @@ fn playtest_rejects_zero_stuck_window() {
     assert_eq!(json["exit_code"], 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn playtest_from_tick_and_snapshot_stuck_kinds_and_validate_actions() {
+    let dir = temp_dir("c2");
+    let scene = dir.join("p.scene.json");
+    std::fs::write(&scene, base_scene("p", None)).unwrap();
+
+    // 1. mp validate rejects undefined held action with UNKNOWN_ACTION
+    let bad_input = dir.join("bad.input.json");
+    std::fs::write(
+        &bad_input,
+        r#"{"events":[],"held":[{"start_tick":1,"end_tick":10,"action":"fly_to_moon"}]}"#,
+    )
+    .unwrap();
+    let v_bad = Command::new(mp())
+        .args(["validate", bad_input.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(v_bad.status.code(), Some(1));
+    let v_json: serde_json::Value = serde_json::from_slice(&v_bad.stdout).unwrap();
+    assert_eq!(v_json["error_code"], "UNKNOWN_ACTION");
+
+    // 2. Stalling fixture with held input -> stuck_kind == "blocked", exit 3
+    let hold_input = dir.join("hold.input.json");
+    std::fs::write(
+        &hold_input,
+        r#"{"stuck_window":4,"stuck_threshold_px":1.0,"held":[{"start_tick":1,"end_tick":20,"action":"move_right"}]}"#,
+    )
+    .unwrap();
+    let stalled = Command::new(mp())
+        .args([
+            "playtest",
+            scene.to_str().unwrap(),
+            "--input",
+            hold_input.to_str().unwrap(),
+            "--ticks",
+            "10",
+            "--out",
+            dir.join("stalled.png").to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(stalled.status.code(), Some(3));
+    let s_json: serde_json::Value = serde_json::from_slice(&stalled.stdout).unwrap();
+    assert_eq!(s_json["outcome"], "stuck");
+    assert_eq!(s_json["stuck_kind"], "blocked");
+    assert_eq!(s_json["tick"], 4);
+
+    // 3. --from <tick> advances before oracle window
+    let from_tick = Command::new(mp())
+        .args([
+            "playtest",
+            scene.to_str().unwrap(),
+            "--from",
+            "10",
+            "--ticks",
+            "3",
+            "--stuck-window",
+            "20",
+            "--out",
+            dir.join("from_tick.png").to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(from_tick.status.code(), Some(0));
+    let ft_json: serde_json::Value = serde_json::from_slice(&from_tick.stdout).unwrap();
+    assert_eq!(ft_json["outcome"], "running");
+    assert_eq!(ft_json["tick"], 13);
+
+    // 4. --from <snapshot.json> with out-of-bounds player -> stuck_kind == "unreachable"
+    let oob_scene = dir.join("oob.scene.json");
+    std::fs::write(
+        &oob_scene,
+        r#"{"version":1,"name":"oob","canvas":{"width":240,"height":320,"background":[0.05,0.07,0.12,1.0]},"root_entities":[{"id":1,"name":"player","components":{"Transform":{"x":120.0,"y":160.0},"ShapeSdf":{"shape":"circle","size":[40.0,40.0],"fill":[0.2,0.8,1.0,1.0]}}},{"id":2,"name":"landmark","components":{"Transform":{"x":120.0,"y":60.0},"ShapeSdf":{"shape":"circle","size":[30.0,30.0],"fill":[1.0,0.4,0.2,1.0]}}}]}"#,
+    )
+    .unwrap();
+    let snap = dir.join("oob.json");
+    std::fs::write(
+        &snap,
+        r#"{"tick":0,"time_seconds":0.0,"state_hash":"0000000000000000","entities":[{"id":1,"name":"player","components":{"Transform":{"x":-50.0,"y":160.0}}}]}"#,
+    )
+    .unwrap();
+    let oob = Command::new(mp())
+        .args([
+            "playtest",
+            oob_scene.to_str().unwrap(),
+            "--from",
+            snap.to_str().unwrap(),
+            "--ticks",
+            "5",
+            "--out",
+            dir.join("oob.png").to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(oob.status.code(), Some(3));
+    let oob_json: serde_json::Value = serde_json::from_slice(&oob.stdout).unwrap();
+    assert_eq!(oob_json["outcome"], "stuck");
+    assert_eq!(oob_json["stuck_kind"], "unreachable");
+
+    // 5. Slow-moving fixture clears threshold (tweens 2 px over 5 ticks >= 1.0 px)
+    let moving_scene = dir.join("moving.scene.json");
+    std::fs::write(
+        &moving_scene,
+        r#"{"version":1,"name":"mv","canvas":{"width":240,"height":320,"background":[0.05,0.07,0.12,1.0]},"root_entities":[{"id":1,"name":"player","components":{"Transform":{"x":100.0,"y":160.0},"ShapeSdf":{"shape":"circle","size":[40.0,40.0],"fill":[0.2,0.8,1.0,1.0]}}}],"tweens":[{"entity":1,"property":"position","from":[100.0,160.0,0.0,0.0],"to":[140.0,160.0,0.0,0.0],"seconds":1.0,"easing":"linear"}]}"#,
+    )
+    .unwrap();
+    let slow = Command::new(mp())
+        .args([
+            "playtest",
+            moving_scene.to_str().unwrap(),
+            "--ticks",
+            "10",
+            "--stuck-window",
+            "4",
+            "--out",
+            dir.join("slow.png").to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        slow.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&slow.stdout)
+    );
+    let slow_json: serde_json::Value = serde_json::from_slice(&slow.stdout).unwrap();
+    assert_eq!(slow_json["outcome"], "running");
+    assert!(slow_json["stuck_kind"].is_null());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

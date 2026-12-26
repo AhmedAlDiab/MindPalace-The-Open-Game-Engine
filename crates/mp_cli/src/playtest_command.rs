@@ -25,6 +25,7 @@ pub(crate) struct PlaytestOptions<'a> {
     pub seed: Option<u64>,
     pub stuck_window: u64,
     pub entity: Option<&'a str>,
+    pub from: Option<&'a str>,
     pub date: Option<&'a str>,
     pub out: &'a Path,
     pub width: Option<u32>,
@@ -53,6 +54,17 @@ pub(crate) fn run(opts: PlaytestOptions<'_>) -> Result<u8, CliError> {
     }
     let settings = manifest::Manifest::for_input(opts.path)?;
     let script = opts.input.map(diagnostic::read_input_script).transpose()?;
+    let stuck_window = script
+        .as_ref()
+        .and_then(|s| s.stuck_window)
+        .unwrap_or(opts.stuck_window);
+    let stuck_threshold_px = script
+        .as_ref()
+        .and_then(|s| s.stuck_threshold_px)
+        .unwrap_or(oracle::DEFAULT_THRESHOLD_PX);
+    if stuck_window == 0 {
+        return Err(CliError::validation("--stuck-window must be >= 1"));
+    }
     let seed = mp_tools::launch_defaults::effective_seed(
         opts.seed.or_else(|| script.as_ref().and_then(|s| s.seed)),
         settings.sim.as_ref(),
@@ -90,9 +102,16 @@ pub(crate) fn run(opts: PlaytestOptions<'_>) -> Result<u8, CliError> {
     )
     .map_err(|e| CliError::validation(e.to_string()))?;
     app.set_utc_date_override(Some(date));
+    oracle::apply_from(&mut app, opts.from)?;
 
-    let (outcome, reason, tracked, ui_probe) =
-        step_oracle(&mut app, script, opts.ticks, opts.stuck_window, opts.entity);
+    let (outcome, stuck_kind, reason, tracked, ui_probe) = step_oracle(
+        &mut app,
+        script,
+        opts.ticks,
+        stuck_window,
+        stuck_threshold_px,
+        opts.entity,
+    );
     let final_snap = app.snapshot();
     let non_bg = render_png(&mut app, canvas, (width, height), ui_probe, opts.out)?;
     if non_bg == 0 {
@@ -120,13 +139,15 @@ pub(crate) fn run(opts: PlaytestOptions<'_>) -> Result<u8, CliError> {
         "command": "playtest",
         "scene": scene_path.display().to_string(),
         "outcome": outcome,
+        "stuck_kind": stuck_kind,
         "reason": reason,
         "tick": final_snap.tick,
         "max_ticks": opts.ticks,
         "seed": seed,
         "utc_date": mp_runtime::calendar::format_utc_date(app.utc_date()),
         "state_hash": final_snap.state_hash,
-        "stuck_window": opts.stuck_window,
+        "stuck_window": stuck_window,
+        "stuck_threshold_px": stuck_threshold_px,
         "tracked_entity": tracked_json(tracked.as_ref(), final_snap.tick),
         "out": opts.out.display().to_string(),
         "width": width,
@@ -182,6 +203,9 @@ fn forward_args(
     }
     if let Some(entity) = opts.entity {
         args.extend(["--entity".to_owned(), entity.to_owned()]);
+    }
+    if let Some(from) = opts.from {
+        args.extend(["--from".to_owned(), from.to_owned()]);
     }
     if let Some(w) = opts.width {
         args.extend(["--width".to_owned(), w.to_string()]);

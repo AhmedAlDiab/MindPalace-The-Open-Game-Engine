@@ -676,3 +676,26 @@ fn cli_reference_subcommands_cover_command_catalog() {
         );
     }
 }
+
+#[test]
+fn mcp_tools_schema_stays_within_context_budget() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_mp"))
+        .args(["mcp", "--tools"])
+        .output()
+        .expect("run mp mcp --tools");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let normalized = String::from_utf8(out.stdout)
+        .expect("utf8")
+        .replace("\r\n", "\n");
+    let bytes = normalized.len();
+    assert!(
+        bytes <= 8_192,
+        "mp mcp --tools schema is {bytes} B > 8,192 B ceiling"
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&normalized).expect("valid JSON");
+    assert_eq!(parsed.as_array().expect("tools array").len(), 7);
+}

@@ -186,6 +186,7 @@ impl Args {
                     "--seed",
                     "--stuck-window",
                     "--entity",
+                    "--from",
                     "--date",
                     "--out",
                     "--width",

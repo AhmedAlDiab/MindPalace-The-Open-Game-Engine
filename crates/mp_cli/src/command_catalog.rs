@@ -187,6 +187,14 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
         keywords: &["map", "index", "entities", "assets", "packages", "rev"],
     },
     CommandMeta {
+        name: "mcp",
+        args: "[PATH] [--tools]",
+        purpose: "Run the lean 7-tool JSON-RPC 2.0 MCP facade over stdio or print its tool schemas.",
+        exit_codes: &[0, 1, 4],
+        reference: REF_SKILL,
+        keywords: &["mcp", "jsonrpc", "tools", "agent", "stdio", "facade"],
+    },
+    CommandMeta {
         name: "new",
         args: "<PATH> [--name N] [--template empty|2d-arcade|rust|luau|3d|slice] [--genre arcade|puzzle|grid|card] [--json] [--verbose]",
         purpose: "Scaffold a new MindPalace project with scene, skill pack, and android/ shell.",
@@ -226,6 +234,21 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
         exit_codes: &[0, 1, 2, 4],
         reference: REF_RUST,
         keywords: &["record", "replay", "input", "desktop", "capture"],
+    },
+    CommandMeta {
+        name: "save migrate",
+        args: "<PATH> --dry-run [--target N] [--migrations FILE] [--json] [--verbose]",
+        purpose: "Inspect save slots and report exact forward migration chains and touched fields without writing.",
+        exit_codes: &[0, 1, 2],
+        reference: REF_RUST,
+        keywords: &[
+            "save",
+            "migrate",
+            "migration",
+            "dry-run",
+            "backup",
+            "version",
+        ],
     },
     CommandMeta {
         name: "scene patch",
@@ -280,6 +303,16 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
             "luau-analyze",
             "strict",
             "require",
+        ],
+    },
+    CommandMeta {
+        name: "serve",
+        args: "[PATH] [--session-dir DIR]",
+        purpose: "Run a long-lived JSON-line protocol server over stdio with version handshake and per-session lock.",
+        exit_codes: &[0, 1, 2, 3, 4, 5],
+        reference: REF_SKILL,
+        keywords: &[
+            "serve", "server", "stdio", "jsonl", "protocol", "session", "lock",
         ],
     },
     CommandMeta {

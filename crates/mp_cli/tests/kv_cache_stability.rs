@@ -136,6 +136,7 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
     let dir_p = dir.to_str().unwrap();
 
     assert_stable("capabilities", &["capabilities", "--json"]);
+    assert_stable("mcp_tools", &["mcp", "--tools"]);
     assert_stable(
         "help_search",
         &["help", "search", "atlas", "--limit", "3", "--json"],

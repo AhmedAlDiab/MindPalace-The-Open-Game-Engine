@@ -32,6 +32,24 @@ pub enum MigrationError {
     TooManyHops { max: usize },
     /// No valid forward path connects `from` to `target`.
     NoPath { from: u32, target: u32 },
+    /// The save slot was written by a newer version than this build supports.
+    NewerThanBuild {
+        found: u32,
+        target: u32,
+        known_versions: Vec<u32>,
+    },
+    /// The save slot's version is not present anywhere in the migration table.
+    UnknownVersion {
+        found: u32,
+        target: u32,
+        known_versions: Vec<u32>,
+    },
+    /// A forward migration step needed to bridge `from` to `target` is missing.
+    MissingStep {
+        from: u32,
+        target: u32,
+        known_versions: Vec<u32>,
+    },
     /// A step's transform function returned an error.
     TransformFailed { from: u32, to: u32, reason: String },
 }
@@ -53,6 +71,36 @@ impl fmt::Display for MigrationError {
             }
             Self::NoPath { from, target } => {
                 write!(f, "no migration path from version {from} to {target}")
+            }
+            Self::NewerThanBuild {
+                found,
+                target,
+                known_versions,
+            } => {
+                write!(
+                    f,
+                    "save version {found} is newer than build target {target} (known versions: {known_versions:?})"
+                )
+            }
+            Self::UnknownVersion {
+                found,
+                target,
+                known_versions,
+            } => {
+                write!(
+                    f,
+                    "unknown save version {found} for target {target} (known versions: {known_versions:?})"
+                )
+            }
+            Self::MissingStep {
+                from,
+                target,
+                known_versions,
+            } => {
+                write!(
+                    f,
+                    "missing migration step from version {from} toward target {target} (known versions: {known_versions:?})"
+                )
             }
             Self::TransformFailed { from, to, reason } => {
                 write!(f, "migration {from} -> {to} failed: {reason}")
@@ -143,23 +191,33 @@ impl<'a> MigrationTable<'a> {
         Ok(())
     }
 
-    /// Apply forward migration steps deterministically from `found` until `target`.
-    pub fn migrate_value(
-        &self,
-        found: u32,
-        target: u32,
-        mut data: Value,
-    ) -> Result<Value, MigrationError> {
+    /// Sorted, deduplicated list of every version referenced by this table.
+    pub fn known_versions(&self) -> Vec<u32> {
+        let mut versions = Vec::with_capacity(self.steps.len() * 2);
+        for step in self.steps {
+            versions.push(step.from);
+            versions.push(step.to);
+        }
+        versions.sort_unstable();
+        versions.dedup();
+        versions
+    }
+
+    /// Resolve the exact forward `(from, to)` migration chain without mutating data.
+    pub fn plan_chain(&self, found: u32, target: u32) -> Result<Vec<(u32, u32)>, MigrationError> {
         self.validate()?;
         if found == target {
-            return Ok(data);
+            return Ok(Vec::new());
         }
+        let known = self.known_versions();
         if found > target {
-            return Err(MigrationError::NoPath {
-                from: found,
+            return Err(MigrationError::NewerThanBuild {
+                found,
                 target,
+                known_versions: known,
             });
         }
+        let mut chain = Vec::new();
         let mut current = found;
         let mut hops = 0usize;
         while current < target {
@@ -169,25 +227,111 @@ impl<'a> MigrationTable<'a> {
                 });
             }
             let Some(step) = self.find_step(current) else {
-                return Err(MigrationError::NoPath {
+                if hops == 0 && !known.contains(&current) {
+                    return Err(MigrationError::UnknownVersion {
+                        found: current,
+                        target,
+                        known_versions: known,
+                    });
+                }
+                return Err(MigrationError::MissingStep {
                     from: current,
                     target,
+                    known_versions: known,
                 });
             };
             if step.to > target {
-                return Err(MigrationError::NoPath {
+                return Err(MigrationError::MissingStep {
                     from: step.from,
                     target,
+                    known_versions: known,
                 });
             }
+            chain.push((step.from, step.to));
+            current = step.to;
+            hops += 1;
+        }
+        Ok(chain)
+    }
+
+    /// Apply forward migration steps deterministically from `found` until `target`.
+    pub fn migrate_value(
+        &self,
+        found: u32,
+        target: u32,
+        mut data: Value,
+    ) -> Result<Value, MigrationError> {
+        let chain = self.plan_chain(found, target)?;
+        for (from, _to) in chain {
+            let step = self.find_step(from).expect("step resolved by plan_chain");
             data = (step.apply)(data).map_err(|reason| MigrationError::TransformFailed {
                 from: step.from,
                 to: step.to,
                 reason,
             })?;
-            current = step.to;
-            hops += 1;
         }
         Ok(data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bump(mut v: Value) -> Result<Value, String> {
+        let next = v.get("v").and_then(Value::as_u64).unwrap_or(0) + 1;
+        v["v"] = Value::from(next);
+        Ok(v)
+    }
+
+    #[test]
+    fn fail_closed_errors_list_known_versions() {
+        const STEPS: &[MigrationStep] = &[
+            MigrationStep {
+                from: 1,
+                to: 2,
+                apply: bump,
+            },
+            MigrationStep {
+                from: 3,
+                to: 4,
+                apply: bump,
+            },
+        ];
+        let table = MigrationTable::new(STEPS);
+        assert_eq!(table.known_versions(), vec![1, 2, 3, 4]);
+
+        let newer = table.plan_chain(9, 4).unwrap_err();
+        assert!(matches!(
+            newer,
+            MigrationError::NewerThanBuild {
+                found: 9,
+                target: 4,
+                ..
+            }
+        ));
+        assert!(newer.to_string().contains("[1, 2, 3, 4]"), "{newer}");
+
+        let unknown = table.plan_chain(0, 4).unwrap_err();
+        assert!(matches!(
+            unknown,
+            MigrationError::UnknownVersion {
+                found: 0,
+                target: 4,
+                ..
+            }
+        ));
+        assert!(unknown.to_string().contains("[1, 2, 3, 4]"), "{unknown}");
+
+        let missing = table.plan_chain(1, 4).unwrap_err();
+        assert!(matches!(
+            missing,
+            MigrationError::MissingStep {
+                from: 2,
+                target: 4,
+                ..
+            }
+        ));
+        assert!(missing.to_string().contains("[1, 2, 3, 4]"), "{missing}");
     }
 }

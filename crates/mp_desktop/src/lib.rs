@@ -165,6 +165,7 @@ pub fn run(options: PreviewOptions) -> Result<(), DesktopError> {
             seed: Some(app.options.seed),
             date: app.options.date.map(mp_runtime::calendar::format_utc_date),
             insets: app.state.as_ref().map(|state| state.app.safe_area()),
+            ..InputScript::default()
         };
         let text = script
             .to_json_pretty()

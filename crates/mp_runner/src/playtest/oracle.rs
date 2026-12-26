@@ -5,7 +5,7 @@ use mp_runtime::ui::UiTree;
 use mp_runtime::{GameApp, SnapshotEntity};
 use serde_json::{Value, json};
 
-pub(super) const MOVE_THRESHOLD_PX: f64 = 1.0;
+pub(super) const DEFAULT_THRESHOLD_PX: f64 = 1.0;
 
 pub(super) struct TrackedState {
     pub id: u64,
@@ -20,37 +20,47 @@ pub(super) fn step_oracle(
     script: Option<mp_runtime::InputScript>,
     ticks: u64,
     stuck_window: u64,
+    stuck_threshold_px: f64,
     entity_sel: Option<&str>,
-) -> (&'static str, String, Option<TrackedState>) {
+) -> (
+    &'static str,
+    Option<&'static str>,
+    String,
+    Option<TrackedState>,
+) {
     let mut tracked = init_tracked(&app.snapshot().entities, entity_sel);
+    let held_intervals = script.as_ref().map(|s| s.held.clone()).unwrap_or_default();
+    let has_held = !held_intervals.is_empty();
+    let mut held_stuck_ticks = 0u64;
+    let (canvas_w, canvas_h) = app.canvas_size();
     let mut replay = Replay::new(app, script);
     let mut ui_probe: Option<UiTree> = None;
-    for tick in 1..=ticks {
+    for step_idx in 1..=ticks {
         replay.step(app);
+        let cur_tick = app.tick();
         if let Some((cls, why)) = check_storage_outcome(app) {
-            return (cls, why, tracked);
+            return (cls, None, why, tracked);
         }
         if app.scene().ui.is_some() {
             app.present_headless_ui(&mut ui_probe);
             if let Some(tree) = ui_probe.as_ref()
                 && let Some((cls, why)) = check_ui_outcome(tree)
             {
-                return (cls, why, tracked);
+                return (cls, None, why, tracked);
             }
         }
-        if let Some(tr) = tracked.as_mut()
-            && let Some(pos) = app
-                .snapshot()
+        if let Some(tr) = tracked.as_mut() {
+            let active = !has_held
+                || held_intervals
+                    .iter()
+                    .any(|h| cur_tick >= h.start_tick && cur_tick <= h.end_tick);
+            let snap = app.snapshot();
+            let Some(pos) = snap
                 .entities
                 .iter()
                 .find(|e| e.id == tr.id)
                 .and_then(transform_pos)
-        {
-            tr.position = pos;
-            if (pos[0] - tr.anchor[0]).hypot(pos[1] - tr.anchor[1]) >= MOVE_THRESHOLD_PX {
-                tr.anchor = pos;
-                tr.last_moved_tick = tick;
-            } else if tick.saturating_sub(tr.last_moved_tick) >= stuck_window {
+            else {
                 let label = tr
                     .name
                     .as_deref()
@@ -58,15 +68,63 @@ pub(super) fn step_oracle(
                     .unwrap_or_else(|| tr.id.to_string());
                 return (
                     "stuck",
-                    format!(
-                        "entity {label} moved < {MOVE_THRESHOLD_PX:.1} px over {stuck_window} ticks"
-                    ),
+                    Some("unreachable"),
+                    format!("tracked entity {label} is missing"),
+                    tracked,
+                );
+            };
+            tr.position = pos;
+            if pos[0] < 0.0 || pos[1] < 0.0 || pos[0] > canvas_w as f64 || pos[1] > canvas_h as f64
+            {
+                let label = tr
+                    .name
+                    .as_deref()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| tr.id.to_string());
+                return (
+                    "stuck",
+                    Some("unreachable"),
+                    format!("entity {label} left canvas bounds"),
                     tracked,
                 );
             }
+            if !active {
+                tr.anchor = pos;
+                tr.last_moved_tick = step_idx;
+                held_stuck_ticks = 0;
+                continue;
+            }
+            let delta = (pos[0] - tr.anchor[0]).hypot(pos[1] - tr.anchor[1]);
+            if delta >= stuck_threshold_px {
+                tr.anchor = pos;
+                tr.last_moved_tick = step_idx;
+                held_stuck_ticks = 0;
+            } else {
+                held_stuck_ticks += 1;
+                if held_stuck_ticks >= stuck_window {
+                    let kind = if has_held && delta < 0.05 {
+                        "blocked"
+                    } else {
+                        "no_progress"
+                    };
+                    let label = tr
+                        .name
+                        .as_deref()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| tr.id.to_string());
+                    return (
+                        "stuck",
+                        Some(kind),
+                        format!(
+                            "entity {label} moved {delta:.3} px < {stuck_threshold_px:.3} px over {stuck_window} ticks"
+                        ),
+                        tracked,
+                    );
+                }
+            }
         }
     }
-    ("running", "completed max ticks".to_owned(), tracked)
+    ("running", None, "completed max ticks".to_owned(), tracked)
 }
 
 pub(super) fn tracked_json(tracked: Option<&TrackedState>, tick: u64) -> Value {
