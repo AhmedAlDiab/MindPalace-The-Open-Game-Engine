@@ -205,6 +205,24 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
         ],
     },
     CommandMeta {
+        name: "perceive",
+        args: "[PATH] [--tick N] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--json] [--verbose]",
+        purpose: "Emit a compact, KV-cache-stable semantic scene graph (<= 32 KB JSON).",
+        exit_codes: &[0, 1, 2, 4],
+        reference: REF_SCENE,
+        keywords: &[
+            "perceive",
+            "perception",
+            "scene-graph",
+            "entities",
+            "relations",
+            "affordances",
+            "ui",
+            "audio",
+            "physics",
+        ],
+    },
+    CommandMeta {
         name: "playtest",
         args: "[PATH] [--input FILE] [--ticks N] [--seed N] [--stuck-window N] [--entity ID|NAME] [--date YYYY-MM-DD] [--out PNG] [--width N] [--height N] [--json] [--verbose]",
         purpose: "Run a deterministic playtest oracle classifying won, lost, stuck, or running.",
@@ -379,7 +397,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     },
     CommandMeta {
         name: "verify",
-        args: "[PATH] [--tick N] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--width N] [--height N] [--golden FILE] [--tolerance PCT] [--update] [--hide-ui|--hide-gameplay] [--expect-hash HASH] [--expect-log S]... [--forbid-log S]... | --spec <FILE> [--dry-run] [--json] [--verbose]",
+        args: "[PATH] [--tick N] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--width N] [--height N] [--golden FILE] [--tolerance PCT] [--update] [--hide-ui|--hide-gameplay] [--expect-hash HASH] [--expect-audio-hash HASH] [--expect-log S]... [--forbid-log S]... | --spec <FILE> [--dry-run] [--json] [--verbose]",
         purpose: "Verify state hash, golden PNG diff, layer toggles, and logs (or run a compound --spec pipeline).",
         exit_codes: &[0, 1, 2, 3, 4, 5],
         reference: REF_SCENE,

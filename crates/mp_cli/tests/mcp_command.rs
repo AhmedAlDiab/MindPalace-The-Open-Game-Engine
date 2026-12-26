@@ -47,6 +47,7 @@ fn mcp_tools_matches_capabilities_and_budget() {
         .collect();
     for (tool, cmd) in [
         ("mp_check", "check"),
+        ("mp_perceive", "perceive"),
         ("mp_playtest", "playtest"),
         ("mp_scene_patch", "scene patch"),
         ("mp_schema", "schema digest"),
@@ -92,7 +93,7 @@ fn mcp_stdio_handles_initialize_list_and_tool_call() {
     assert_eq!(lines[0]["id"], 1);
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "mp");
     assert_eq!(lines[1]["id"], 2);
-    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 8);
     assert_eq!(lines[2]["id"], 3);
     assert_eq!(lines[2]["result"]["isError"], false);
     let body: serde_json::Value =

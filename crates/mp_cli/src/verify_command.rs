@@ -28,6 +28,7 @@ pub(crate) struct VerifyOptions {
     pub update: bool,
     pub layer_mode: LayerMode,
     pub expect_hash: Option<String>,
+    pub expect_audio_hash: Option<String>,
     pub expect_logs: Vec<String>,
     pub forbid_logs: Vec<String>,
     pub json: bool,
@@ -139,6 +140,10 @@ pub(crate) fn run(opts: VerifyOptions) -> Result<u8, CliError> {
         .expect_hash
         .as_deref()
         .is_some_and(|exp| frame.state_hash != exp);
+    let audio_hash_mismatch = opts
+        .expect_audio_hash
+        .as_deref()
+        .is_some_and(|exp| frame.audio_hash != exp);
 
     let (ok, exit_code, error_msg) = if let Some(msg) = golden_err {
         (false, EXIT_DIVERGENCE, Some(msg))
@@ -150,6 +155,16 @@ pub(crate) fn run(opts: VerifyOptions) -> Result<u8, CliError> {
             Some(format!(
                 "state_hash mismatch: expected {exp}, got {}",
                 frame.state_hash
+            )),
+        )
+    } else if audio_hash_mismatch {
+        let exp = opts.expect_audio_hash.as_deref().unwrap_or("");
+        (
+            false,
+            EXIT_DIVERGENCE,
+            Some(format!(
+                "audio_hash mismatch: expected {exp}, got {}",
+                frame.audio_hash
             )),
         )
     } else if !log_checks.ok {
@@ -167,6 +182,9 @@ pub(crate) fn run(opts: VerifyOptions) -> Result<u8, CliError> {
         "layer_mode": opts.layer_mode.as_str(),
         "state_hash": frame.state_hash,
         "image_hash": image_hash,
+        "audio_hash": frame.audio_hash,
+        "audio_peak": frame.audio_peak,
+        "audio_clipped": frame.audio_clipped,
         "golden_path": golden_display,
         "updated": updated,
         "diff_pct": diff_pct,

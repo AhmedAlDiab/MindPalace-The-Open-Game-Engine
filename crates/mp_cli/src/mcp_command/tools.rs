@@ -1,11 +1,12 @@
-//! Lean, cache-stable 7-tool MCP schema definitions (`<= 8,192 B`).
+//! Lean, cache-stable 8-tool MCP schema definitions (`<= 8,192 B`).
 
 use serde_json::{Value, json};
 
-/// Sorted names of the 7 domain tools exposed by `mp mcp`.
+/// Sorted names of the 8 domain tools exposed by `mp mcp`.
 pub(crate) fn tool_names() -> Vec<&'static str> {
     vec![
         "mp_check",
+        "mp_perceive",
         "mp_playtest",
         "mp_scene_patch",
         "mp_schema",
@@ -20,13 +21,26 @@ pub(crate) fn tool_definitions() -> Value {
     json!([
         {
             "name": "mp_check",
-            "description": "Run Rust, script, validate, sim, snap, and matrix checks.",
+            "description": "Run Rust, script, validate, sim, snap, matrix, and budget checks.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
                     "ticks": { "type": "integer" },
                     "skip_snap": { "type": "boolean" }
+                }
+            }
+        },
+        {
+            "name": "mp_perceive",
+            "description": "Emit a compact semantic scene graph (entities, relations, affordances, UI).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "tick": { "type": "integer" },
+                    "seed": { "type": "integer" },
+                    "input": { "type": "string" }
                 }
             }
         },

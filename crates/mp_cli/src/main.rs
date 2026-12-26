@@ -48,6 +48,7 @@ mod manifest;
 mod map_command;
 mod mcp_command;
 mod new_project;
+mod perceive_command;
 mod playtest_command;
 mod project;
 mod runner;
@@ -410,6 +411,30 @@ enum Command {
         #[arg(long)]
         verbose: bool,
     },
+    /// Emit a compact, KV-cache-stable semantic scene graph (`<= 32 KB` JSON).
+    Perceive {
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Simulation tick to perceive.
+        #[arg(long, default_value_t = 0)]
+        tick: u64,
+        /// Deterministic RNG seed override.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// JSON replay script with pointer events.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// UTC date observed by the simulation (`YYYY-MM-DD`).
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        date: Option<String>,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass compact JSON cap.
+        #[arg(long)]
+        verbose: bool,
+    },
     /// Run a deterministic playtest oracle (`won | lost | stuck | running`).
     Playtest {
         /// Project directory or scene file.
@@ -499,6 +524,9 @@ enum Command {
         /// Expected 16-hex deterministic `state_hash` (exit 3 on mismatch).
         #[arg(long = "expect-hash", value_name = "HASH")]
         expect_hash: Option<String>,
+        /// Expected 16-hex deterministic `audio_hash` (exit 3 on mismatch).
+        #[arg(long = "expect-audio-hash", value_name = "HASH")]
+        expect_audio_hash: Option<String>,
         /// Repeatable substring expected in captured logs/warnings (exit 3 if missing).
         #[arg(long = "expect-log", value_name = "SUBSTR")]
         expect_log: Vec<String>,
@@ -1535,6 +1563,23 @@ fn main() -> ExitCode {
             json_output: json,
             verbose,
         }),
+        Command::Perceive {
+            path,
+            tick,
+            seed,
+            input,
+            date,
+            json,
+            verbose,
+        } => perceive_command::run(perceive_command::PerceiveOptions {
+            path,
+            tick,
+            seed,
+            input,
+            date,
+            json,
+            verbose,
+        }),
         Command::Playtest {
             path,
             input,
@@ -1580,6 +1625,7 @@ fn main() -> ExitCode {
             hide_ui,
             hide_gameplay,
             expect_hash,
+            expect_audio_hash,
             expect_log,
             forbid_log,
             json,
@@ -1608,6 +1654,7 @@ fn main() -> ExitCode {
                     update,
                     layer_mode,
                     expect_hash,
+                    expect_audio_hash,
                     expect_logs: expect_log,
                     forbid_logs: forbid_log,
                     json,

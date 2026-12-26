@@ -15,6 +15,7 @@ pub mod clip;
 pub mod clock;
 pub mod ladder;
 pub mod mixer;
+pub mod offline;
 pub mod ogg;
 pub mod resample;
 pub mod sfx;
@@ -30,6 +31,9 @@ pub use clip::{Clip, ClipBank, ClipError, ClipId, MAX_CLIP_FRAMES};
 pub use clock::AudioClock;
 pub use ladder::{ComboLadderConfig, ComboPitchLadder, CooldownGate};
 pub use mixer::{AudioBus, GAIN_RAMP_FRAMES, MAX_VOICES, Mixer};
+pub use offline::{
+    AUDIO_FRAMES_PER_TICK, MAX_AUDIO_VERIFY_FRAMES, OfflineAudioReport, render_offline_hash,
+};
 pub use ogg::{OggError, VorbisReader, decode_ogg, decode_ogg_clip};
 pub use sfx::{SfxPreset, bake_sfx_preset};
 pub use state::{AudioCommand, COMMAND_CAPACITY, MAX_PENDING_PLAYS, MixState};

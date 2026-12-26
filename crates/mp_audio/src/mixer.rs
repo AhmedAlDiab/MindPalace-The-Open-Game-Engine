@@ -403,6 +403,10 @@ impl Mixer {
         self.mix_frame(StereoFrame::SILENCE)
     }
     pub(crate) fn mix_frame(&mut self, music: StereoFrame) -> StereoFrame {
+        self.mix_frame_unclamped(music).clamped()
+    }
+
+    pub(crate) fn mix_frame_unclamped(&mut self, music: StereoFrame) -> StereoFrame {
         let bus_gains = [self.bus_ramps[0].next(), self.bus_ramps[1].next()];
         let g = bus_gains[AudioBus::Music.index()];
         let mut mixed = StereoFrame::new(
@@ -416,7 +420,7 @@ impl Mixer {
             mixed.right += sample.right * bus_gain;
         }
         let gain = self.master.next();
-        StereoFrame::new(mixed.left * gain, mixed.right * gain).clamped()
+        StereoFrame::new(mixed.left * gain, mixed.right * gain)
     }
 
     /// Overwrites a stereo frame slice with mixed output.

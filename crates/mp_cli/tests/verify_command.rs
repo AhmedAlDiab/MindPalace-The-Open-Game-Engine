@@ -87,15 +87,46 @@ fn verify_update_pass_mismatch_and_missing_golden() {
     assert_eq!(updated["layer_mode"], "all");
     let hash_a = updated["state_hash"].as_str().unwrap().to_owned();
     let img_a = updated["image_hash"].as_str().unwrap().to_owned();
+    let audio_a = updated["audio_hash"].as_str().unwrap().to_owned();
     assert_eq!(img_a.len(), 16);
+    assert_eq!(audio_a.len(), 16);
+    assert_eq!(updated["audio_clipped"], false);
+    assert!(updated["audio_peak"].as_f64().unwrap() >= 0.0);
 
     // Repeat passes against golden -> exit 0
-    let (code, pass) = run_json(&["verify", sp, "--width", "108", "--height", "192", "--json"]);
+    let (code, pass) = run_json(&[
+        "verify",
+        sp,
+        "--width",
+        "108",
+        "--height",
+        "192",
+        "--expect-audio-hash",
+        &audio_a,
+        "--json",
+    ]);
     assert_eq!(code, 0, "{pass}");
     assert_eq!(pass["ok"], true);
     assert_eq!(pass["updated"], false);
     assert_eq!(pass["diff_pct"], 0.0);
     assert_eq!(pass["image_hash"], img_a);
+    assert_eq!(pass["audio_hash"], audio_a);
+
+    // Wrong --expect-audio-hash -> exit 3
+    let (code, audio_fail) = run_json(&[
+        "verify",
+        sp,
+        "--width",
+        "108",
+        "--height",
+        "192",
+        "--expect-audio-hash",
+        "0000000000000000",
+        "--json",
+    ]);
+    assert_eq!(code, 3, "{audio_fail}");
+    assert_eq!(audio_fail["ok"], false);
+    assert_eq!(audio_fail["audio_hash"], audio_a);
 
     // Wrong --expect-hash -> exit 3
     let (code, hash_fail) = run_json(&[

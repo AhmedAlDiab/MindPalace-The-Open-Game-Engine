@@ -44,6 +44,9 @@ pub(crate) struct CaptureRequest<'a> {
 pub(crate) struct CapturedFrame {
     pub image: PngImage,
     pub state_hash: String,
+    pub audio_hash: String,
+    pub audio_peak: f32,
+    pub audio_clipped: bool,
     pub non_background_pixels: u64,
     pub logs: Vec<String>,
 }
@@ -149,9 +152,19 @@ fn capture_compiled(
     }
     let image =
         read_png(&temp_png).map_err(|e| CliError::asset(format!("runner PNG unreadable: {e}")))?;
+    let frames =
+        (req.tick.max(1) as usize).saturating_mul(mp_runtime::audio_trace::AUDIO_FRAMES_PER_TICK);
+    let audio = mp_runtime::audio_trace::render_offline_hash(
+        mp_runtime::audio_trace::ClipBank::new().into_shared(),
+        &[],
+        frames,
+    );
     Ok(CapturedFrame {
         image,
         state_hash,
+        audio_hash: audio.audio_hash,
+        audio_peak: audio.audio_peak,
+        audio_clipped: audio.audio_clipped,
         non_background_pixels: non_bg,
         logs,
     })
@@ -252,6 +265,13 @@ fn capture_embedded(req: &CaptureRequest<'_>) -> Result<CapturedFrame, CliError>
         .map_err(|e| CliError::toolchain(e.to_string()))?;
     let stats = mp_tools::pixel_stats_within(&rgba, app.background_srgb8(), 1);
     let snapshot = app.snapshot();
+    let frames =
+        (req.tick.max(1) as usize).saturating_mul(mp_runtime::audio_trace::AUDIO_FRAMES_PER_TICK);
+    let audio = mp_runtime::audio_trace::render_offline_hash(
+        mp_runtime::audio_trace::ClipBank::new().into_shared(),
+        &[],
+        frames,
+    );
     Ok(CapturedFrame {
         image: PngImage {
             width,
@@ -259,6 +279,9 @@ fn capture_embedded(req: &CaptureRequest<'_>) -> Result<CapturedFrame, CliError>
             rgba,
         },
         state_hash: snapshot.state_hash,
+        audio_hash: audio.audio_hash,
+        audio_peak: audio.audio_peak,
+        audio_clipped: audio.audio_clipped,
         non_background_pixels: stats.non_background,
         logs,
     })

@@ -6,6 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+mod budget;
+
 use crate::CliError;
 use crate::rust_tools::{CargoScope, CargoStage, cargo_scope, run_cargo};
 
@@ -206,6 +208,41 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             return finish(&options, stages, matrix.code_or_validation(), ui_problems);
         }
     }
+
+    let scene_rel = options
+        .path
+        .strip_prefix(manifest_root)
+        .unwrap_or(&options.path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let ceiling = budget::load_scene_ceiling(manifest_root, &scene_rel);
+    let measured = budget::MeasuredBudget {
+        draw_calls: stages
+            .iter()
+            .find(|s| s["name"] == "snap")
+            .and_then(|s| s["draw_calls"].as_u64())
+            .unwrap_or(0),
+        batch_count: stages
+            .iter()
+            .find(|s| s["name"] == "snap")
+            .and_then(|s| s["batch_count"].as_u64())
+            .unwrap_or(0),
+        allocations: 0,
+        p50_ms: 0.0,
+        p95_ms: 0.0,
+        p99_ms: 0.0,
+    };
+    let violations = budget::evaluate_budget(&measured, ceiling.as_ref());
+    let include_timings = options.verbose || ceiling.as_ref().is_some_and(|c| c.p95_ms.is_some());
+    stages.push(budget::budget_stage_json(
+        &measured,
+        &violations,
+        include_timings,
+    ));
+    if !violations.is_empty() {
+        return finish(&options, stages, crate::EXIT_DIVERGENCE, ui_problems);
+    }
+
     finish(&options, stages, 0, ui_problems)
 }
 

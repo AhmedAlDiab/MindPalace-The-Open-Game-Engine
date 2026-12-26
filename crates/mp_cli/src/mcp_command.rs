@@ -188,6 +188,23 @@ fn call_tool(exe: &Path, root: &str, name: &str, args: &Value) -> (u8, String) {
             }
             a
         }
+        "mp_perceive" => {
+            let mut a = vec![
+                "perceive".to_owned(),
+                target.to_owned(),
+                "--json".to_owned(),
+            ];
+            if let Some(t) = args.get("tick").and_then(Value::as_u64) {
+                a.extend(["--tick".to_owned(), t.to_string()]);
+            }
+            if let Some(s) = args.get("seed").and_then(Value::as_u64) {
+                a.extend(["--seed".to_owned(), s.to_string()]);
+            }
+            if let Some(i) = args.get("input").and_then(Value::as_str) {
+                a.extend(["--input".to_owned(), i.to_owned()]);
+            }
+            a
+        }
         "mp_playtest" => {
             let mut a = vec![
                 "playtest".to_owned(),

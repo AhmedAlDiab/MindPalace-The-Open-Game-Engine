@@ -9,6 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
+#[path = "docs_contract/golden_corpus.rs"]
+mod golden_corpus;
 #[path = "docs_contract/m1154.rs"]
 mod m1154;
 #[path = "docs_contract/m121.rs"]
@@ -697,5 +699,5 @@ fn mcp_tools_schema_stays_within_context_budget() {
         "mp mcp --tools schema is {bytes} B > 8,192 B ceiling"
     );
     let parsed: serde_json::Value = serde_json::from_str(&normalized).expect("valid JSON");
-    assert_eq!(parsed.as_array().expect("tools array").len(), 7);
+    assert_eq!(parsed.as_array().expect("tools array").len(), 8);
 }
