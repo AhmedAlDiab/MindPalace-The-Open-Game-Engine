@@ -16,6 +16,7 @@ pub struct Contact2D {
     pub penetration: f32,
     pub normal_impulse: f32,
     pub tangent_impulse: f32,
+    pub bounce_bias: f32,
 }
 
 /// Up to two contact points sharing a single collision normal.
@@ -81,6 +82,7 @@ impl ContactManifold {
                 penetration: self.penetrations[i],
                 normal_impulse: 0.0,
                 tangent_impulse: 0.0,
+                bounce_bias: 0.0,
             };
         }
         needed
@@ -211,11 +213,17 @@ fn poly_poly(a: &RigidBody2D, b: &RigidBody2D) -> Option<ContactManifold> {
     let (pen_a, axis_a, ref_a) = sat_min_axis(&va[..na], &vb[..nb])?;
     let (pen_b, axis_b, ref_b) = sat_min_axis(&vb[..nb], &va[..na])?;
     // Small bias favors A's reference face for deterministic resting stacks.
-    let (normal, clipped, count) = if pen_a <= pen_b + 1e-4 {
-        clip_poly_poly(&va[..na], &vb[..nb], ref_a, axis_a, true)?
+    let (primary, fallback) = if pen_a <= pen_b + 1e-4 {
+        ((ref_a, axis_a, true), (ref_b, axis_b, false))
     } else {
-        clip_poly_poly(&va[..na], &vb[..nb], ref_b, axis_b, false)?
+        ((ref_b, axis_b, false), (ref_a, axis_a, true))
     };
+    // Try primary and secondary minimum-penetration faces first, then every
+    // remaining overlapping face (`§12 S5`) so overlapping boxes always clip.
+    let clipped = clip_poly_poly(&va[..na], &vb[..nb], primary.0, primary.1, primary.2)
+        .or_else(|| clip_poly_poly(&va[..na], &vb[..nb], fallback.0, fallback.1, fallback.2))
+        .or_else(|| clip_any_face(&va[..na], &vb[..nb], primary, fallback))?;
+    let (normal, clipped, count) = clipped;
     let mut points = [[0.0_f32; 2]; 2];
     let mut local_a = [[0.0_f32; 2]; 2];
     let mut local_b = [[0.0_f32; 2]; 2];
@@ -270,4 +278,39 @@ fn sat_min_axis(a: &[[f32; 2]], b: &[[f32; 2]]) -> Option<(f32, [f32; 2], usize)
     best_sep
         .is_finite()
         .then_some((-best_sep, best_axis, best_edge))
+}
+
+fn clip_any_face(
+    va: &[[f32; 2]],
+    vb: &[[f32; 2]],
+    primary: (usize, [f32; 2], bool),
+    fallback: (usize, [f32; 2], bool),
+) -> Option<([f32; 2], [crate::clip::ClippedPoint; 2], u8)> {
+    let mut cands = [(0.0_f32, 0usize, [0.0_f32; 2], false); MAX_POLY_VERTS * 2];
+    let mut len = 0usize;
+    for (ref_v, inc_v, is_a) in [(va, vb, true), (vb, va, false)] {
+        for i in 0..ref_v.len() {
+            if (is_a == primary.2 && i == primary.0) || (is_a == fallback.2 && i == fallback.0) {
+                continue;
+            }
+            let e = sub(ref_v[(i + 1) % ref_v.len()], ref_v[i]);
+            let elen = libm::hypotf(e[0], e[1]);
+            if elen <= 1e-6 || !elen.is_finite() {
+                continue;
+            }
+            let axis = [e[1] / elen, -e[0] / elen];
+            let sep = inc_v
+                .iter()
+                .fold(f32::INFINITY, |m, &v| m.min(dot(v, axis)))
+                - dot(ref_v[i], axis);
+            if sep < 0.0 && len < cands.len() {
+                cands[len] = (-sep, i, axis, is_a);
+                len += 1;
+            }
+        }
+    }
+    cands[..len].sort_by_key(|&(pen, idx, _, is_a)| (pen.to_bits(), !is_a, idx));
+    cands[..len]
+        .iter()
+        .find_map(|&(_, idx, axis, is_a)| clip_poly_poly(va, vb, idx, axis, is_a))
 }

@@ -202,6 +202,8 @@ impl ScriptRuntimeHook {
                 GestureKind::DragMove => "drag_move",
                 GestureKind::DragEnd { cancelled: false } => "drag_end",
                 GestureKind::DragEnd { cancelled: true } => "drag_cancel",
+                GestureKind::Pinch { .. } => "pinch",
+                GestureKind::TwoFingerTap { .. } => "two_finger_tap",
             };
             let dx = ev.end[0] - ev.start[0];
             let dy = ev.end[1] - ev.start[1];

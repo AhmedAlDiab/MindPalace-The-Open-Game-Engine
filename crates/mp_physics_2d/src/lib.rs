@@ -8,21 +8,28 @@ pub mod narrowphase;
 pub mod shape;
 pub mod solver;
 mod vec2;
+mod warm_start;
 pub mod well;
 pub mod world;
 mod world_hash;
 
 pub use body::{BodyId, BodyType, RigidBody2D};
-pub use joint::{JointId, PinJoint2D, solve_pin_joint};
+pub use joint::{JointId, PinJoint2D, solve_pin_joint, warm_start_pin_joint};
 pub use material::{
-    CompositeProperties, Material2D, MaterialPiece, composite_body_properties,
-    polygon_density_properties,
+    CombineRule, CompositeProperties, MAX_MATERIALS, Material2D, MaterialId, MaterialPiece,
+    MaterialTable, SharedMaterial, composite_body_properties, polygon_density_properties,
 };
 pub use narrowphase::{Contact2D, ContactManifold, collide_bodies};
 pub use shape::{ColliderShape, ConvexPolygon2D, MAX_POLY_VERTS, ShapeError};
-pub use solver::{solve_contact_position, solve_contact_velocity, sort_contacts};
+pub use solver::{
+    solve_contact_position, solve_contact_velocity, solve_contact_velocity_with_materials,
+    sort_contacts, warm_start_contact,
+};
 pub use well::{Falloff, GravityWell2D, MIN_SOFTENING_EPS, WellId, apply_gravity_well};
-pub use world::{MAX_BODIES, MAX_CONTACTS, MAX_JOINTS, MAX_WELLS, PhysicsConfig, PhysicsWorld2D};
+pub use world::{
+    MAX_BODIES, MAX_CONTACTS, MAX_JOINTS, MAX_POSITION_ITERATIONS, MAX_VELOCITY_ITERATIONS,
+    MAX_WELLS, PhysicsConfig, PhysicsWorld2D,
+};
 
 #[cfg(test)]
 mod tests {

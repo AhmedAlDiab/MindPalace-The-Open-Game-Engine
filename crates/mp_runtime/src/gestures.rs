@@ -2,6 +2,9 @@
 
 use crate::{TouchEvent, TouchPhase};
 
+#[path = "gestures/multi.rs"]
+mod multi;
+
 pub const MAX_GESTURE_POINTERS: usize = 4;
 pub const MAX_GESTURE_EVENTS: usize = 32;
 
@@ -77,11 +80,29 @@ impl SwipeDir8 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GestureKind {
     Tap,
-    LongPress { pos: [f32; 2], held_ticks: u64 },
-    Swipe { dir4: SwipeDir4, dir8: SwipeDir8 },
+    LongPress {
+        pos: [f32; 2],
+        held_ticks: u64,
+    },
+    Swipe {
+        dir4: SwipeDir4,
+        dir8: SwipeDir8,
+    },
     DragStart,
     DragMove,
-    DragEnd { cancelled: bool },
+    DragEnd {
+        cancelled: bool,
+    },
+    /// Two-finger pinch emitted only when [`GestureConfig::multi_touch`] is `true`.
+    Pinch {
+        center: [f32; 2],
+        scale: f32,
+        delta: f32,
+    },
+    /// Two-finger tap emitted only when [`GestureConfig::multi_touch`] is `true`.
+    TwoFingerTap {
+        center: [f32; 2],
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -169,6 +190,7 @@ pub struct GestureRecognizer {
     tracks: [PointerTrack; MAX_GESTURE_POINTERS],
     events: [GestureEvent; MAX_GESTURE_EVENTS],
     events_len: usize,
+    multi: multi::MultiTouchState,
     suppressed: bool,
     dropped: u32,
 }
@@ -186,6 +208,7 @@ impl GestureRecognizer {
             tracks: [PointerTrack::default(); MAX_GESTURE_POINTERS],
             events: [GestureEvent::default(); MAX_GESTURE_EVENTS],
             events_len: 0,
+            multi: multi::MultiTouchState::default(),
             suppressed: false,
             dropped: 0,
         }
@@ -221,6 +244,7 @@ impl GestureRecognizer {
             self.cancel_drag(i);
             self.tracks[i].active = false;
         }
+        self.multi.clear();
         self.suppressed = false;
     }
 
@@ -277,6 +301,21 @@ impl GestureRecognizer {
             long_press_cancelled: false,
             active: true,
         };
+        if self.config.multi_touch {
+            let active_count = self.tracks.iter().filter(|t| t.active).count();
+            let other = self
+                .tracks
+                .iter()
+                .find(|t| t.active && t.id != touch.pointer_id)
+                .map(|t| (t.id, t.last, t.down_tick, t.drag));
+            self.multi.on_down(
+                tick,
+                touch.pointer_id,
+                [touch.x, touch.y],
+                active_count,
+                other,
+            );
+        }
     }
 
     fn cancel_drag(&mut self, index: usize) {
@@ -322,6 +361,13 @@ impl GestureRecognizer {
                 start: track.start,
                 end: [touch.x, touch.y],
             });
+        }
+        if self.config.multi_touch
+            && let Some(event) =
+                self.multi
+                    .on_move(&self.config, touch.pointer_id, [touch.x, touch.y])
+        {
+            self.emit(event);
         }
     }
 
@@ -390,6 +436,19 @@ impl GestureRecognizer {
                     start: track.start,
                     end: [touch.x, touch.y],
                 });
+            }
+        }
+        if self.config.multi_touch {
+            let remaining = self.tracks.iter().filter(|t| t.active).count();
+            if let Some(event) = self.multi.on_up(
+                &self.config,
+                tick,
+                touch.pointer_id,
+                [touch.x, touch.y],
+                touch.phase == TouchPhase::Cancel,
+                remaining,
+            ) {
+                self.emit(event);
             }
         }
         if !self.tracks.iter().any(|track| track.active) {

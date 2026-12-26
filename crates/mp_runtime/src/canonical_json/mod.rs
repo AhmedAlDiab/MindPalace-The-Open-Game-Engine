@@ -3,8 +3,8 @@
 //! JSON numbers cannot hold NaN or infinity, and `serde_json` silently turns
 //! them into `null`. That would make a component holding NaN hash the same as
 //! one holding a real `null`, hiding divergence from replay checks. This
-//! serializer tags those values as `"NaN"`, `"Infinity"` and `"-Infinity"`
-//! instead, so they stay distinct and deterministic.
+//! serializer tags those values as `{"$non_finite": "nan" | "inf" | "-inf"}`,
+//! matching `mp_script::state_sync` so they stay distinct from real strings.
 
 mod mapping;
 mod sequence;
@@ -25,12 +25,18 @@ where
     value.serialize(Canonical)
 }
 
+fn non_finite_tag(kind: &str) -> Value {
+    let mut map = Map::new();
+    map.insert("$non_finite".to_owned(), Value::String(kind.to_owned()));
+    Value::Object(map)
+}
+
 fn number(value: f64) -> Value {
     match Number::from_f64(value) {
         Some(number) => Value::Number(number),
-        None if value.is_nan() => Value::String("NaN".to_owned()),
-        None if value.is_sign_positive() => Value::String("Infinity".to_owned()),
-        None => Value::String("-Infinity".to_owned()),
+        None if value.is_nan() => non_finite_tag("nan"),
+        None if value.is_sign_positive() => non_finite_tag("inf"),
+        None => non_finite_tag("-inf"),
     }
 }
 

@@ -239,7 +239,7 @@ jobs:
           cargo run -q -p mp_cli --release --locked -- sim $project --ticks 600 --seed 42 --date 2026-01-01 --expect 04f1d8d81584f121 --json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "scaffold release determinism diverged (exit $LASTEXITCODE)" }
 
-      - name: Physics and Luau locked hashes (debug + release)
+      - name: Physics, Luau, and Collider2d/Material2d locked hashes (debug + release)
         shell: pwsh
         run: |
           cargo test -p mp_physics_2d --test physics_integration --locked
@@ -250,6 +250,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "mp_script debug determinism diverged" }
           cargo test -p mp_script --release --test determinism --locked
           if ($LASTEXITCODE -ne 0) { throw "mp_script release determinism diverged" }
+          cargo test -p mp_runtime --test snapshot_components --locked
+          if ($LASTEXITCODE -ne 0) { throw "mp_runtime snapshot_components debug determinism diverged" }
+          cargo test -p mp_runtime --release --test snapshot_components --locked
+          if ($LASTEXITCODE -ne 0) { throw "mp_runtime snapshot_components release determinism diverged" }
 
   android-ndk-check:
     name: Android Rust cross-check (arm64-v8a)

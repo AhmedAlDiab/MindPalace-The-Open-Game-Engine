@@ -1,15 +1,22 @@
 //! Fixed-capacity deterministic 2D physics world (`0` heap allocs during `step`).
 
 use crate::body::{BodyId, BodyType, RigidBody2D};
-use crate::joint::{JointId, PinJoint2D, solve_pin_joint};
+use crate::joint::{JointId, PinJoint2D, solve_pin_joint, warm_start_pin_joint};
+use crate::material::{MaterialId, MaterialTable, SharedMaterial};
 use crate::narrowphase::{Contact2D, collide_bodies};
-use crate::solver::{solve_contact_position, solve_contact_velocity, sort_contacts};
+use crate::solver::{
+    solve_contact_position, solve_contact_velocity_with_materials, sort_contacts,
+    warm_start_contact,
+};
+use crate::warm_start::{BodyIndex, ContactCache, SweepScratch};
 use crate::well::{GravityWell2D, WellId, apply_gravity_well};
 
-pub const MAX_BODIES: usize = 256;
+pub const MAX_BODIES: usize = 512;
 pub const MAX_JOINTS: usize = 128;
 pub const MAX_WELLS: usize = 32;
-pub const MAX_CONTACTS: usize = 512;
+pub const MAX_CONTACTS: usize = 1024;
+pub const MAX_VELOCITY_ITERATIONS: u8 = 32;
+pub const MAX_POSITION_ITERATIONS: u8 = 16;
 
 /// Simulation configuration for [`PhysicsWorld2D`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,6 +24,8 @@ pub struct PhysicsConfig {
     pub gravity: [f32; 2],
     pub velocity_iterations: u8,
     pub position_iterations: u8,
+    /// When `true` (default), overflowing `MAX_CONTACTS` triggers a `debug_assert!`.
+    pub debug_assert_on_overflow: bool,
 }
 
 impl Default for PhysicsConfig {
@@ -25,6 +34,7 @@ impl Default for PhysicsConfig {
             gravity: [0.0, -9.81],
             velocity_iterations: 8,
             position_iterations: 3,
+            debug_assert_on_overflow: true,
         }
     }
 }
@@ -36,12 +46,16 @@ pub struct PhysicsWorld2D {
     bodies: Box<[Option<RigidBody2D>; MAX_BODIES]>,
     joints: Box<[Option<PinJoint2D>; MAX_JOINTS]>,
     wells: Box<[Option<GravityWell2D>; MAX_WELLS]>,
+    materials: MaterialTable,
     contacts: Box<[Contact2D; MAX_CONTACTS]>,
+    contact_cache: ContactCache,
+    body_index: Box<BodyIndex>,
+    sweep: Box<SweepScratch>,
     contact_count: usize,
     dropped_contacts: u32,
-    next_body_id: u32,
-    next_joint_id: u32,
-    next_well_id: u32,
+    next_body_id: Option<u32>,
+    next_joint_id: Option<u32>,
+    next_well_id: Option<u32>,
 }
 
 impl PhysicsWorld2D {
@@ -51,22 +65,42 @@ impl PhysicsWorld2D {
             bodies: Box::new([None; MAX_BODIES]),
             joints: Box::new([None; MAX_JOINTS]),
             wells: Box::new([None; MAX_WELLS]),
+            materials: MaterialTable::new(),
             contacts: Box::new([Contact2D::default(); MAX_CONTACTS]),
+            contact_cache: ContactCache::new(),
+            body_index: Box::new(BodyIndex::new()),
+            sweep: Box::new([(0usize, [0.0_f32; 2], [0.0_f32; 2]); MAX_BODIES]),
             contact_count: 0,
             dropped_contacts: 0,
-            next_body_id: 1,
-            next_joint_id: 1,
-            next_well_id: 1,
+            next_body_id: Some(1),
+            next_joint_id: Some(1),
+            next_well_id: Some(1),
         }
     }
 
+    pub fn add_material(&mut self, material: SharedMaterial) -> Option<MaterialId> {
+        self.materials.add(material)
+    }
+
+    pub fn set_material(&mut self, id: MaterialId, material: SharedMaterial) -> bool {
+        self.materials.set(id, material)
+    }
+
+    pub fn material(&self, id: MaterialId) -> Option<SharedMaterial> {
+        self.materials.get(id)
+    }
+
+    pub fn remove_material(&mut self, id: MaterialId) -> bool {
+        self.materials.remove(id)
+    }
+
     pub fn add_body(&mut self, mut body: RigidBody2D) -> Option<BodyId> {
+        let raw = self.next_body_id?;
         let slot = self.bodies.iter_mut().find(|s| s.is_none())?;
-        let id = BodyId(self.next_body_id);
-        self.next_body_id = self.next_body_id.wrapping_add(1).max(1);
-        body.id = id;
+        self.next_body_id = raw.checked_add(1);
+        body.id = BodyId(raw);
         *slot = Some(body);
-        Some(id)
+        Some(BodyId(raw))
     }
 
     pub fn remove_body(&mut self, id: BodyId) -> bool {
@@ -100,12 +134,18 @@ impl PhysicsWorld2D {
     }
 
     pub fn add_pin_joint(&mut self, mut joint: PinJoint2D) -> Option<JointId> {
+        let raw = self.next_joint_id?;
         let slot = self.joints.iter_mut().find(|s| s.is_none())?;
-        let id = JointId(self.next_joint_id);
-        self.next_joint_id = self.next_joint_id.wrapping_add(1).max(1);
-        joint.id = id;
+        self.next_joint_id = raw.checked_add(1);
+        joint.id = JointId(raw);
         *slot = Some(joint);
-        Some(id)
+        Some(JointId(raw))
+    }
+
+    pub fn pin_joint(&self, id: JointId) -> Option<&PinJoint2D> {
+        self.joints
+            .iter()
+            .find_map(|s| s.as_ref().filter(|j| j.id == id))
     }
 
     pub fn remove_pin_joint(&mut self, id: JointId) -> bool {
@@ -121,12 +161,12 @@ impl PhysicsWorld2D {
     }
 
     pub fn add_gravity_well(&mut self, mut well: GravityWell2D) -> Option<WellId> {
+        let raw = self.next_well_id?;
         let slot = self.wells.iter_mut().find(|s| s.is_none())?;
-        let id = WellId(self.next_well_id);
-        self.next_well_id = self.next_well_id.wrapping_add(1).max(1);
-        well.id = id;
+        self.next_well_id = raw.checked_add(1);
+        well.id = WellId(raw);
         *slot = Some(well);
-        Some(id)
+        Some(WellId(raw))
     }
 
     pub fn remove_gravity_well(&mut self, id: WellId) -> bool {
@@ -151,6 +191,12 @@ impl PhysicsWorld2D {
         self.dropped_contacts
     }
 
+    fn resolve_material(&self, body: &RigidBody2D) -> SharedMaterial {
+        body.material_id
+            .and_then(|id| self.materials.get(id))
+            .unwrap_or_else(|| SharedMaterial::from(body.material))
+    }
+
     /// Advances the simulation by `dt` seconds. Rejects non-finite or `<= 0` `dt`.
     pub fn step(&mut self, dt: f32) {
         if !dt.is_finite() || dt <= 0.0 {
@@ -168,10 +214,8 @@ impl PhysicsWorld2D {
         };
 
         // 1. Apply gravity + wells and integrate velocities.
-        for slot in self.bodies.iter_mut() {
-            if let Some(body) = slot.as_mut()
-                && body.body_type == BodyType::Dynamic
-            {
+        for body in self.bodies.iter_mut().flatten() {
+            if body.body_type == BodyType::Dynamic {
                 for well in self.wells.iter().flatten() {
                     apply_gravity_well(well, body);
                 }
@@ -189,23 +233,22 @@ impl PhysicsWorld2D {
         // 2. Zero-alloc 1D sort-and-sweep broadphase + narrowphase contact detection.
         self.contact_count = 0;
         self.dropped_contacts = 0;
-        let mut sweep = [(0usize, [0.0f32; 2], [0.0f32; 2]); MAX_BODIES];
         let mut live = 0usize;
         for i in 0..MAX_BODIES {
             let Some(body) = self.bodies[i] else { continue };
             let aabb = body.shape.aabb(body.pos, body.rot);
             let mut k = live;
-            while k > 0 && sweep[k - 1].1[0] > aabb.min[0] {
-                sweep[k] = sweep[k - 1];
+            while k > 0 && self.sweep[k - 1].1[0] > aabb.min[0] {
+                self.sweep[k] = self.sweep[k - 1];
                 k -= 1;
             }
-            sweep[k] = (i, aabb.min, aabb.max);
+            self.sweep[k] = (i, aabb.min, aabb.max);
             live += 1;
         }
         for s_i in 0..live {
-            let (i, a_min, a_max) = sweep[s_i];
+            let (i, a_min, a_max) = self.sweep[s_i];
             let Some(a) = self.bodies[i] else { continue };
-            for &(j, b_min, b_max) in &sweep[(s_i + 1)..live] {
+            for &(j, b_min, b_max) in &self.sweep[(s_i + 1)..live] {
                 if b_min[0] > a_max[0] {
                     break;
                 }
@@ -224,38 +267,95 @@ impl PhysicsWorld2D {
                 }
             }
         }
+        if self.config.debug_assert_on_overflow {
+            debug_assert!(
+                self.dropped_contacts == 0,
+                "mp_physics_2d contact buffer overflow: dropped {} contacts (MAX_CONTACTS={MAX_CONTACTS})",
+                self.dropped_contacts
+            );
+        }
         sort_contacts(&mut self.contacts[..self.contact_count]);
-        let index = BodyIndex::build(&self.bodies);
+        self.contact_cache
+            .warm_start(&mut self.contacts[..self.contact_count]);
+        self.body_index.rebuild(&self.bodies);
 
-        // 3. Sequential impulse velocity iterations (contacts + pin joints).
-        let vel_iters = self.config.velocity_iterations.max(1);
-        for _ in 0..vel_iters {
-            for ci in 0..self.contact_count {
-                let (a_id, b_id) = (self.contacts[ci].a, self.contacts[ci].b);
-                if let (Some(ia), Some(ib)) = (index.get(a_id.0), index.get(b_id.0))
-                    && ia != ib
-                {
-                    let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
-                    if let (Some(ba), Some(bb)) = (a.as_mut(), b.as_mut()) {
-                        solve_contact_velocity(ba, bb, &mut self.contacts[ci]);
-                    }
+        // 3. Warm-start contacts and pin joints before sequential velocity iterations.
+        for ci in 0..self.contact_count {
+            let c = &self.contacts[ci];
+            if let (Some(ia), Some(ib)) = (self.body_index.get(c.a.0), self.body_index.get(c.b.0))
+                && ia != ib
+            {
+                let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
+                if let (Some(ba), Some(bb)) = (a.as_mut(), b.as_mut()) {
+                    warm_start_contact(ba, bb, c);
                 }
             }
-            for ji in 0..MAX_JOINTS {
-                if let Some(joint) = self.joints[ji]
-                    && let (Some(ia), Some(ib)) =
-                        (index.get(joint.body_a.0), index.get(joint.body_b.0))
-                    && ia != ib
-                {
-                    let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
-                    if let (Some(ba), Some(bb)) = (a.as_mut(), b.as_mut()) {
-                        solve_pin_joint(ba, bb, &joint, dt);
-                    }
+        }
+        for ji in 0..MAX_JOINTS {
+            if let Some(joint) = self.joints[ji].as_mut()
+                && let (Some(ia), Some(ib)) = (
+                    self.body_index.get(joint.body_a.0),
+                    self.body_index.get(joint.body_b.0),
+                )
+                && ia != ib
+            {
+                let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
+                if let (Some(ba), Some(bb)) = (a.as_mut(), b.as_mut()) {
+                    warm_start_pin_joint(ba, bb, joint);
                 }
             }
         }
 
-        // 4. Integrate positions.
+        // 4. Sequential impulse velocity iterations (contacts + pin joints).
+        let vel_iters = self
+            .config
+            .velocity_iterations
+            .clamp(1, MAX_VELOCITY_ITERATIONS);
+        for _ in 0..vel_iters {
+            for ci in 0..self.contact_count {
+                let (a_id, b_id) = (self.contacts[ci].a, self.contacts[ci].b);
+                if let (Some(ia), Some(ib)) =
+                    (self.body_index.get(a_id.0), self.body_index.get(b_id.0))
+                    && ia != ib
+                {
+                    let (mat_a, mat_b) = match (self.bodies[ia].as_ref(), self.bodies[ib].as_ref())
+                    {
+                        (Some(ba), Some(bb)) => {
+                            (self.resolve_material(ba), self.resolve_material(bb))
+                        }
+                        _ => continue,
+                    };
+                    let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
+                    if let (Some(ba), Some(bb)) = (a.as_mut(), b.as_mut()) {
+                        solve_contact_velocity_with_materials(
+                            ba,
+                            bb,
+                            &mut self.contacts[ci],
+                            mat_a,
+                            mat_b,
+                        );
+                    }
+                }
+            }
+            for ji in 0..MAX_JOINTS {
+                if let Some(joint) = self.joints[ji].as_mut()
+                    && let (Some(ia), Some(ib)) = (
+                        self.body_index.get(joint.body_a.0),
+                        self.body_index.get(joint.body_b.0),
+                    )
+                    && ia != ib
+                {
+                    let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
+                    if let (Some(ba), Some(bb)) = (a.as_mut(), b.as_mut()) {
+                        solve_pin_joint(ba, bb, joint, dt);
+                    }
+                }
+            }
+        }
+        self.contact_cache
+            .store(&self.contacts[..self.contact_count]);
+
+        // 5. Integrate positions.
         for body in self.bodies.iter_mut().flatten() {
             if body.body_type != BodyType::Static {
                 body.pos[0] += body.vel[0] * dt;
@@ -265,12 +365,16 @@ impl PhysicsWorld2D {
             body.clear_forces();
         }
 
-        // 5. Positional correction iterations.
-        let pos_iters = self.config.position_iterations;
+        // 6. Positional correction iterations.
+        let pos_iters = self
+            .config
+            .position_iterations
+            .clamp(1, MAX_POSITION_ITERATIONS);
         for _ in 0..pos_iters {
             for ci in 0..self.contact_count {
                 let c = self.contacts[ci];
-                if let (Some(ia), Some(ib)) = (index.get(c.a.0), index.get(c.b.0))
+                if let (Some(ia), Some(ib)) =
+                    (self.body_index.get(c.a.0), self.body_index.get(c.b.0))
                     && ia != ib
                 {
                     let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
@@ -286,46 +390,12 @@ impl PhysicsWorld2D {
     pub fn state_hash(&self) -> u64 {
         crate::world_hash::hash_bodies(&self.bodies)
     }
-}
 
-const BODY_INDEX_CAPACITY: usize = MAX_BODIES * 2;
-
-#[derive(Clone, Copy)]
-struct BodyIndex {
-    entries: [Option<(u32, u16)>; BODY_INDEX_CAPACITY],
-}
-
-impl BodyIndex {
-    fn build(bodies: &[Option<RigidBody2D>; MAX_BODIES]) -> Self {
-        let mut index = Self {
-            entries: [None; BODY_INDEX_CAPACITY],
-        };
-        for (slot, body) in bodies.iter().enumerate() {
-            let Some(body) = body else { continue };
-            let key = body.id.0;
-            let mut i = Self::hash(key);
-            while index.entries[i].is_some_and(|(k, _)| k != key) {
-                i = (i + 1) & (BODY_INDEX_CAPACITY - 1);
-            }
-            index.entries[i] = Some((key, slot as u16));
-        }
-        index
-    }
-
-    fn get(&self, id: u32) -> Option<usize> {
-        let mut i = Self::hash(id);
-        for _ in 0..BODY_INDEX_CAPACITY {
-            match self.entries[i] {
-                Some((key, slot)) if key == id => return Some(slot as usize),
-                None => return None,
-                Some(_) => i = (i + 1) & (BODY_INDEX_CAPACITY - 1),
-            }
-        }
-        None
-    }
-
-    fn hash(id: u32) -> usize {
-        (id.wrapping_mul(0x9E37_79B1) as usize) & (BODY_INDEX_CAPACITY - 1)
+    #[cfg(test)]
+    fn set_next_ids_for_test(&mut self, id: u32) {
+        self.next_body_id = Some(id);
+        self.next_joint_id = Some(id);
+        self.next_well_id = Some(id);
     }
 }
 
@@ -337,5 +407,35 @@ fn pair_mut<T>(slice: &mut [T], i: usize, j: usize) -> (&mut T, &mut T) {
     } else {
         let (left, right) = slice.split_at_mut(i);
         (&mut right[0], &mut left[j])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::material::Material2D;
+    use crate::shape::ColliderShape;
+    use crate::well::Falloff;
+
+    #[test]
+    fn id_counters_exhaust_without_wrapping_to_live_ids() {
+        let mut world = PhysicsWorld2D::new(PhysicsConfig::default());
+        let circle = ColliderShape::Circle { radius: 0.5 };
+        let body =
+            RigidBody2D::new_dynamic(BodyId(0), circle, Material2D::default(), [0.0, 0.0], 0.0)
+                .unwrap();
+        let first = world.add_body(body).unwrap();
+        world.set_next_ids_for_test(u32::MAX);
+        assert_eq!(world.add_body(body), Some(BodyId(u32::MAX)));
+        assert_eq!(world.add_body(body), None);
+        assert!(world.body(first).is_some());
+
+        let j = PinJoint2D::new(JointId(0), first, BodyId(u32::MAX), [0.0, 0.0], [0.0, 0.0]);
+        assert_eq!(world.add_pin_joint(j), Some(JointId(u32::MAX)));
+        assert_eq!(world.add_pin_joint(j), None);
+
+        let w = GravityWell2D::new(WellId(0), [0.0, 0.0], 1.0, 0.1, 0.0, Falloff::Linear);
+        assert_eq!(world.add_gravity_well(w), Some(WellId(u32::MAX)));
+        assert_eq!(world.add_gravity_well(w), None);
     }
 }
