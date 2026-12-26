@@ -138,7 +138,15 @@ fn bakes_glb_and_gltf_bin_and_base64_into_valid_mpm1() {
     fs::write(&glb_path, build_glb(&gltf_json(bin.len(), None), &bin)).unwrap();
     let out = Command::new(mp())
         .current_dir(&dir)
-        .args(["bake", "mesh", "tri.glb", "--out", "out/tri", "--json"])
+        .args([
+            "bake",
+            "mesh",
+            "tri.glb",
+            "--out",
+            "out/tri",
+            "--legacy-mpm1",
+            "--json",
+        ])
         .output()
         .unwrap();
     assert_eq!(
@@ -171,6 +179,7 @@ fn bakes_glb_and_gltf_bin_and_base64_into_valid_mpm1() {
             "tri_ext.gltf",
             "--out",
             "out/ext.mesh",
+            "--legacy-mpm1",
             "--json",
         ])
         .output()
@@ -183,7 +192,15 @@ fn bakes_glb_and_gltf_bin_and_base64_into_valid_mpm1() {
     fs::write(dir.join("tri_b64.gltf"), gltf_json(bin.len(), Some(&uri))).unwrap();
     let out3 = Command::new(mp())
         .current_dir(&dir)
-        .args(["bake", "mesh", "tri_b64.gltf", "--out", "out/b64", "--json"])
+        .args([
+            "bake",
+            "mesh",
+            "tri_b64.gltf",
+            "--out",
+            "out/b64",
+            "--legacy-mpm1",
+            "--json",
+        ])
         .output()
         .unwrap();
     assert_eq!(out3.status.code(), Some(0));
@@ -207,7 +224,15 @@ fn nested_mesh_output_is_project_relative() {
     let run = || {
         Command::new(mp())
             .current_dir(&nested)
-            .args(["bake", "mesh", "tri.glb", "--out", "out/tri", "--json"])
+            .args([
+                "bake",
+                "mesh",
+                "tri.glb",
+                "--out",
+                "out/tri",
+                "--legacy-mpm1",
+                "--json",
+            ])
             .output()
             .unwrap()
     };
@@ -309,7 +334,15 @@ fn rejects_multi_primitive_and_honors_declared_material_index() {
     fs::write(&multi_path, build_glb(&multi, &bin)).unwrap();
     let out = Command::new(mp())
         .current_dir(&dir)
-        .args(["bake", "mesh", "multi.glb", "--out", "out/multi", "--json"])
+        .args([
+            "bake",
+            "mesh",
+            "multi.glb",
+            "--out",
+            "out/multi",
+            "--legacy-mpm1",
+            "--json",
+        ])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));

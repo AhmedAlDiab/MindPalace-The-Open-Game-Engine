@@ -8,10 +8,17 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[features]
+default = []
+basis-transcode = ["dep:basisu"]
+
 [dependencies]
+basisu = { workspace = true, optional = true }
 mp_core = { path = "../mp_core" }
 bytemuck.workspace = true
+ktx2.workspace = true
 log.workspace = true
+meshoptimizer-rs.workspace = true
 mp_render = { path = "../mp_render" }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]

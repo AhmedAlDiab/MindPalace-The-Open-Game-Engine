@@ -1,28 +1,58 @@
-//! Host-only glTF 2.0 / GLB → binary `MPM1` `.mesh` + `.mesh.json` baker.
+//! Host-only glTF 2.0 / GLB → binary `MPM1`/`MPM2` `.mesh` + `.mesh.json` baker.
 
-mod extract;
-mod gltf;
+pub mod gltf_import;
+mod gltf_rig;
+pub mod ktx2_pack;
+pub mod mpm2_encode;
+pub mod optimize_lod;
+pub mod stats;
 
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use serde_json::Value;
 
-use extract::{
-    compute_bounds, compute_flat_normals, extract_material, read_colors, read_indices, read_vec2,
-    read_vec3,
+pub use gltf_import::{MAX_MORPH_TARGETS, MAX_SKIN_JOINTS, import_gltf};
+pub use ktx2_pack::{PackedTexture, encode_rgba8_ktx2, pack_texture};
+pub use mpm2_encode::{
+    BakeAnimChannel, BakeAnimClip, BakeChannelPath, BakeInterpolation, BakeJoint, BakeMorphTarget,
+    BakeSkin, FLAG_HAS_ANIMATIONS, FLAG_HAS_LODS, FLAG_HAS_MORPHS, FLAG_HAS_SKIN,
+    FLAG_MESHOPT_COMPRESSED, MPM2_MAGIC, MPM2_VERSION, encode_mpm2,
 };
-use gltf::{GltfDoc, load_gltf};
+pub use optimize_lod::{MAX_LOD_LEVELS, VERTEX_STRIDE_BYTES, build_optimized_lods};
+pub use stats::{AnimStats, LodStats, MeshBakeStats, MorphStats, SkinStats, TextureStats};
 
 pub const MESH_MAGIC: [u8; 4] = *b"MPM1";
 pub const MESH_VERSION: u32 = 1;
 pub const MAX_MESH_VERTICES: usize = 65_535;
 pub const MAX_MESH_INDICES: usize = 196_608;
 
+/// Options controlling `MPM2` baking, LOD simplification, and KTX2/Basis packing.
+#[derive(Clone, Copy, Debug)]
+pub struct MeshBakeOptions {
+    pub max_lods: u8,
+    pub compress_meshopt: bool,
+    pub pack_ktx2: bool,
+    pub use_basis: bool,
+    pub legacy_mpm1: bool,
+}
+
+impl Default for MeshBakeOptions {
+    fn default() -> Self {
+        Self {
+            max_lods: MAX_LOD_LEVELS as u8,
+            compress_meshopt: true,
+            pack_ktx2: true,
+            use_basis: true,
+            legacy_mpm1: false,
+        }
+    }
+}
+
 /// Companion metadata emitted alongside every baked `.mesh` binary.
 #[derive(Clone, Debug, Serialize)]
 pub struct MeshMeta {
     pub version: u32,
+    pub format: String,
     pub mesh: String,
     pub vertices: usize,
     pub indices: usize,
@@ -33,22 +63,35 @@ pub struct MeshMeta {
     pub digest: String,
 }
 
-/// Output summary returned by [`bake_mesh`].
+/// Output summary returned by [`bake_mesh`] and [`bake_mesh_with_options`].
 #[derive(Clone, Debug)]
 pub struct MeshBakeReport {
     pub mesh_path: PathBuf,
     pub meta_path: PathBuf,
+    pub texture_paths: Vec<PathBuf>,
     pub meta: MeshMeta,
+    pub stats: MeshBakeStats,
 }
 
-/// Convert a `.glb` or `.gltf` asset into an `MPM1` binary + `.mesh.json`.
+/// Legacy default entry point emitting `MPM2` with full optimization & stats.
 pub fn bake_mesh(input: &Path, out_prefix: &Path) -> Result<MeshBakeReport, String> {
-    let doc = load_gltf(input)?;
-    let (positions, normals, uvs, colors, indices, material_index) = extract_first_primitive(&doc)?;
-    let (bounds_min, bounds_max) = compute_bounds(&positions);
-    let (base_color, base_color_texture) = extract_material(&doc, material_index);
-    let binary = encode_mpm1(&positions, &normals, &uvs, &colors, &indices);
+    bake_mesh_with_options(input, out_prefix, &MeshBakeOptions::default())
+}
 
+/// Convert a `.glb` or `.gltf` asset into an `MPM2` (or legacy `MPM1`) binary.
+pub fn bake_mesh_with_options(
+    input: &Path,
+    out_prefix: &Path,
+    opts: &MeshBakeOptions,
+) -> Result<MeshBakeReport, String> {
+    let imported = import_gltf(input)?;
+    if opts.legacy_mpm1 && (imported.mesh_count > 1 || imported.primitive_count > 1) {
+        return Err(format!(
+            "multi-mesh/multi-primitive glTF is not supported in legacy MPM1 mode (meshes={}, primitives={})",
+            imported.mesh_count, imported.primitive_count
+        ));
+    }
+    let (bounds_min, bounds_max) = compute_bounds(&imported.positions);
     let (mesh_path, meta_path) = resolve_output_paths(out_prefix);
     if let Some(parent) = mesh_path.parent()
         && !parent.as_os_str().is_empty()
@@ -56,22 +99,168 @@ pub fn bake_mesh(input: &Path, out_prefix: &Path) -> Result<MeshBakeReport, Stri
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
     }
+
+    let raw_bytes = imported.positions.len() * VERTEX_STRIDE_BYTES + imported.indices.len() * 4;
+    let mut texture_paths = Vec::new();
+    let mut texture_stats = Vec::new();
+    let mut base_color_texture = None;
+
+    if opts.pack_ktx2
+        && let Some(ref img) = imported.base_color_image
+    {
+        let packed = pack_texture(&img.rgba, img.width, img.height, opts.use_basis)?;
+        let stem = mesh_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("mesh");
+        let tex_name = format!("{stem}.base_color.{}", packed.extension);
+        let tex_path = mesh_path.with_file_name(&tex_name);
+        std::fs::write(&tex_path, &packed.bytes)
+            .map_err(|e| format!("could not write {}: {e}", tex_path.display()))?;
+        texture_stats.push(TextureStats {
+            path: tex_name.clone(),
+            format: packed.format_label,
+            width: packed.width,
+            height: packed.height,
+            mips: packed.mips,
+            bytes: packed.bytes.len(),
+        });
+        texture_paths.push(tex_path);
+        base_color_texture = Some(tex_name);
+    }
+
+    let (binary, version, format, lod_stats, skin_stats, morph_stats, anim_stats) = if opts
+        .legacy_mpm1
+    {
+        let b = encode_mpm1(
+            &imported.positions,
+            &imported.normals,
+            &imported.uvs,
+            &imported.colors,
+            &imported.indices,
+        );
+        let lods = vec![LodStats {
+            level: 0,
+            vertices: imported.positions.len(),
+            triangles: imported.indices.len() / 3,
+            bytes: b.len(),
+            screen_error: 0.0,
+        }];
+        (
+            b,
+            MESH_VERSION,
+            "MPM1".to_owned(),
+            lods,
+            SkinStats::default(),
+            MorphStats::default(),
+            AnimStats::default(),
+        )
+    } else {
+        let packed_verts = pack_vertices(
+            &imported.positions,
+            &imported.normals,
+            &imported.uvs,
+            &imported.colors,
+        );
+        let (lods, remap) = build_optimized_lods(
+            &imported.positions,
+            &packed_verts,
+            &imported.indices,
+            opts.max_lods,
+            opts.compress_meshopt,
+        )?;
+        let remapped_skin = imported.skin.as_ref().map(|s| remap_skin(s, &remap));
+        let remapped_morphs = remap_morphs(&imported.morphs, &remap);
+        let b = encode_mpm2(
+            &lods,
+            remapped_skin.as_ref(),
+            &remapped_morphs,
+            &imported.animations,
+        );
+        let lod_stats = lods
+            .iter()
+            .map(|l| LodStats {
+                level: l.level,
+                vertices: l.vertex_count as usize,
+                triangles: (l.index_count / 3) as usize,
+                bytes: l.vertex_bytes.len() + l.index_bytes.len(),
+                screen_error: l.screen_error,
+            })
+            .collect();
+        let skin_stats = remapped_skin
+            .as_ref()
+            .map_or_else(SkinStats::default, |s| SkinStats {
+                joints: s.joints.len(),
+                skinned_vertices: s.vertex_joints.len(),
+                bytes: s.joints.len() * 108 + s.vertex_joints.len() * 24,
+            });
+        let morph_stats = if remapped_morphs.is_empty() {
+            MorphStats::default()
+        } else {
+            MorphStats {
+                targets: remapped_morphs.len(),
+                bytes: remapped_morphs.len() * remapped_morphs[0].position_deltas.len() * 24,
+            }
+        };
+        let anim_stats = AnimStats {
+            clips: imported.animations.len(),
+            channels: imported.animations.iter().map(|c| c.channels.len()).sum(),
+            keyframes: imported
+                .animations
+                .iter()
+                .flat_map(|c| c.channels.iter())
+                .map(|ch| ch.times.len())
+                .sum(),
+            bytes: imported
+                .animations
+                .iter()
+                .flat_map(|c| c.channels.iter())
+                .map(|ch| (ch.times.len() + ch.values.len()) * 4)
+                .sum(),
+        };
+        (
+            b,
+            MPM2_VERSION,
+            "MPM2".to_owned(),
+            lod_stats,
+            skin_stats,
+            morph_stats,
+            anim_stats,
+        )
+    };
+
+    let digest = fnv1a_hex(&binary);
+    let baked_bytes = binary.len();
     let mesh_filename = mesh_path
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("mesh.mesh")
         .to_owned();
     let meta = MeshMeta {
-        version: MESH_VERSION,
+        version,
+        format: format.clone(),
         mesh: mesh_filename,
-        vertices: positions.len(),
-        indices: indices.len(),
+        vertices: imported.positions.len(),
+        indices: imported.indices.len(),
         bounds_min,
         bounds_max,
-        base_color,
+        base_color: imported.base_color,
         base_color_texture,
-        digest: fnv1a_hex(&binary),
+        digest: digest.clone(),
     };
+    let stats = MeshBakeStats {
+        format,
+        raw_bytes,
+        baked_bytes,
+        compression_ratio: MeshBakeStats::ratio(raw_bytes, baked_bytes),
+        lods: lod_stats,
+        skin: skin_stats,
+        morphs: morph_stats,
+        animations: anim_stats,
+        textures: texture_stats,
+        digest,
+    };
+
     std::fs::write(&mesh_path, &binary)
         .map_err(|e| format!("could not write {}: {e}", mesh_path.display()))?;
     let meta_json = serde_json::to_string_pretty(&meta)
@@ -81,7 +270,9 @@ pub fn bake_mesh(input: &Path, out_prefix: &Path) -> Result<MeshBakeReport, Stri
     Ok(MeshBakeReport {
         mesh_path,
         meta_path,
+        texture_paths,
         meta,
+        stats,
     })
 }
 
@@ -100,118 +291,13 @@ fn resolve_output_paths(out: &Path) -> (PathBuf, PathBuf) {
     }
 }
 
-type PrimData = (
-    Vec<[f32; 3]>,
-    Vec<[f32; 3]>,
-    Vec<[f32; 2]>,
-    Vec<[u8; 4]>,
-    Vec<u32>,
-    Option<usize>,
-);
-
-fn extract_first_primitive(doc: &GltfDoc) -> Result<PrimData, String> {
-    let meshes = doc
-        .json
-        .get("meshes")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "glTF contains no mesh primitives".to_owned())?;
-    let prims = meshes
-        .first()
-        .and_then(|m| m.get("primitives"))
-        .and_then(Value::as_array)
-        .ok_or_else(|| "glTF contains no mesh primitives".to_owned())?;
-    if meshes.len() > 1 || prims.len() > 1 {
-        return Err(format!(
-            "multi-mesh/multi-primitive glTF is not supported (meshes={}, primitives={})",
-            meshes.len(),
-            prims.len()
-        ));
-    }
-    let prim = prims
-        .first()
-        .ok_or_else(|| "glTF contains no mesh primitives".to_owned())?;
-    let material_index = prim
-        .get("material")
-        .and_then(Value::as_u64)
-        .map(|i| i as usize);
-    let mode = prim.get("mode").and_then(Value::as_u64).unwrap_or(4);
-    if mode != 4 {
-        return Err(format!(
-            "unsupported primitive mode {mode} (only TRIANGLES mode 4 is supported)"
-        ));
-    }
-    let attrs = prim
-        .get("attributes")
-        .and_then(Value::as_object)
-        .ok_or_else(|| "primitive missing attributes".to_owned())?;
-    let pos_idx = attrs
-        .get("POSITION")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "primitive missing POSITION attribute".to_owned())?
-        as usize;
-    let positions = read_vec3(doc, pos_idx, "POSITION")?;
-    let vcount = positions.len();
-    if vcount == 0 || vcount > MAX_MESH_VERTICES {
-        return Err(format!(
-            "vertex count {vcount} out of range 1..={MAX_MESH_VERTICES}"
-        ));
-    }
-    let indices = if let Some(idx_acc) = prim.get("indices").and_then(Value::as_u64) {
-        read_indices(doc, idx_acc as usize, vcount)?
-    } else {
-        (0..vcount as u32).collect()
-    };
-    if indices.is_empty() || indices.len() > MAX_MESH_INDICES {
-        return Err(format!(
-            "index count {} out of range 1..={MAX_MESH_INDICES}",
-            indices.len()
-        ));
-    }
-    if !indices.len().is_multiple_of(3) {
-        return Err("triangle index count must be a multiple of 3".to_owned());
-    }
-    let normals = if let Some(n_acc) = attrs.get("NORMAL").and_then(Value::as_u64) {
-        let n = read_vec3(doc, n_acc as usize, "NORMAL")?;
-        if n.len() != vcount {
-            return Err("NORMAL count does not match POSITION count".to_owned());
-        }
-        n
-    } else {
-        compute_flat_normals(&positions, &indices)
-    };
-    let uvs = if let Some(uv_acc) = attrs.get("TEXCOORD_0").and_then(Value::as_u64) {
-        let u = read_vec2(doc, uv_acc as usize, "TEXCOORD_0")?;
-        if u.len() != vcount {
-            return Err("TEXCOORD_0 count does not match POSITION count".to_owned());
-        }
-        u
-    } else {
-        vec![[0.0, 0.0]; vcount]
-    };
-    let colors = if let Some(c_acc) = attrs.get("COLOR_0").and_then(Value::as_u64) {
-        let c = read_colors(doc, c_acc as usize)?;
-        if c.len() != vcount {
-            return Err("COLOR_0 count does not match POSITION count".to_owned());
-        }
-        c
-    } else {
-        vec![[255, 255, 255, 255]; vcount]
-    };
-    Ok((positions, normals, uvs, colors, indices, material_index))
-}
-
-fn encode_mpm1(
+fn pack_vertices(
     positions: &[[f32; 3]],
     normals: &[[f32; 3]],
     uvs: &[[f32; 2]],
     colors: &[[u8; 4]],
-    indices: &[u32],
 ) -> Vec<u8> {
-    let mut out = Vec::with_capacity(16 + positions.len() * 36 + indices.len() * 4);
-    out.extend_from_slice(&MESH_MAGIC);
-    out.extend_from_slice(&MESH_VERSION.to_le_bytes());
-    out.extend_from_slice(&(positions.len() as u32).to_le_bytes());
-    out.extend_from_slice(&(indices.len() as u32).to_le_bytes());
+    let mut out = Vec::with_capacity(positions.len() * VERTEX_STRIDE_BYTES);
     for i in 0..positions.len() {
         for f in positions[i] {
             out.extend_from_slice(&f.to_le_bytes());
@@ -224,10 +310,77 @@ fn encode_mpm1(
         }
         out.extend_from_slice(&colors[i]);
     }
+    out
+}
+
+fn remap_skin(skin: &BakeSkin, remap: &[u32]) -> BakeSkin {
+    let mut vj = vec![[0u16; 4]; remap.len()];
+    let mut vw = vec![[1.0f32, 0.0, 0.0, 0.0]; remap.len()];
+    for (old_idx, &new_idx) in remap.iter().enumerate() {
+        let ni = new_idx as usize;
+        if ni < vj.len() && old_idx < skin.vertex_joints.len() {
+            vj[ni] = skin.vertex_joints[old_idx];
+            vw[ni] = skin.vertex_weights[old_idx];
+        }
+    }
+    BakeSkin {
+        joints: skin.joints.clone(),
+        vertex_joints: vj,
+        vertex_weights: vw,
+    }
+}
+
+fn remap_morphs(morphs: &[BakeMorphTarget], remap: &[u32]) -> Vec<BakeMorphTarget> {
+    morphs
+        .iter()
+        .map(|m| {
+            let mut pd = vec![[0.0f32; 3]; remap.len()];
+            let mut nd = vec![[0.0f32; 3]; remap.len()];
+            for (old_idx, &new_idx) in remap.iter().enumerate() {
+                let ni = new_idx as usize;
+                if ni < pd.len() && old_idx < m.position_deltas.len() {
+                    pd[ni] = m.position_deltas[old_idx];
+                    nd[ni] = m.normal_deltas[old_idx];
+                }
+            }
+            BakeMorphTarget {
+                position_deltas: pd,
+                normal_deltas: nd,
+            }
+        })
+        .collect()
+}
+
+fn encode_mpm1(
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+    uvs: &[[f32; 2]],
+    colors: &[[u8; 4]],
+    indices: &[u32],
+) -> Vec<u8> {
+    let mut out =
+        Vec::with_capacity(16 + positions.len() * VERTEX_STRIDE_BYTES + indices.len() * 4);
+    out.extend_from_slice(&MESH_MAGIC);
+    out.extend_from_slice(&MESH_VERSION.to_le_bytes());
+    out.extend_from_slice(&(positions.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(indices.len() as u32).to_le_bytes());
+    out.extend_from_slice(&pack_vertices(positions, normals, uvs, colors));
     for &idx in indices {
         out.extend_from_slice(&idx.to_le_bytes());
     }
     out
+}
+
+fn compute_bounds(positions: &[[f32; 3]]) -> ([f32; 3], [f32; 3]) {
+    let mut min = positions[0];
+    let mut max = positions[0];
+    for p in &positions[1..] {
+        for i in 0..3 {
+            min[i] = min[i].min(p[i]);
+            max[i] = max[i].max(p[i]);
+        }
+    }
+    (min, max)
 }
 
 fn fnv1a_hex(bytes: &[u8]) -> String {

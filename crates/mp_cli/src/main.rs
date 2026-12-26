@@ -808,13 +808,25 @@ enum BakeCommand {
         #[arg(long)]
         verbose: bool,
     },
-    /// Bake a glTF 2.0 `.glb`/`.gltf` into binary `MPM1` `.mesh` plus `.mesh.json`.
+    /// Bake a glTF 2.0 `.glb`/`.gltf` into binary `MPM2` `.mesh` plus `.mesh.json`.
     Mesh {
         /// Input `.glb` or `.gltf` file.
         input: PathBuf,
         /// Relative output path prefix (or `.mesh` path).
         #[arg(long)]
         out: String,
+        /// Emit full triangle/vertex/LOD/skin/morph/anim/texture budget stats.
+        #[arg(long)]
+        stats: bool,
+        /// Maximum LOD levels to generate (`1..=4`).
+        #[arg(long, default_value_t = 4)]
+        lods: u8,
+        /// Pack embedded base-color textures as KTX2/Basis.
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        ktx2: bool,
+        /// Emit legacy uncompressed `MPM1` format instead of `MPM2`.
+        #[arg(long)]
+        legacy_mpm1: bool,
         /// Emit machine-readable JSON on stdout.
         #[arg(long)]
         json: bool,
@@ -2942,11 +2954,19 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
         BakeCommand::Mesh {
             input,
             out,
+            stats,
+            lods,
+            ktx2,
+            legacy_mpm1,
             json,
             verbose,
         } => bake_mesh_command::run(bake_mesh_command::BakeMeshOptions {
             input,
             out,
+            stats,
+            lods,
+            ktx2,
+            legacy_mpm1,
             json,
             verbose,
         }),

@@ -18,11 +18,36 @@ pub enum TextureFormat {
     Depth24Plus,
     Depth24PlusStencil8,
     Depth32Float,
+    Bc7RgbaUnorm,
+    Bc7RgbaUnormSrgb,
+    Etc2Rgb8Unorm,
+    Etc2Rgb8UnormSrgb,
+    Astc4x4Unorm,
+    Astc4x4UnormSrgb,
 }
 
 impl TextureFormat {
     pub const fn is_srgb(self) -> bool {
-        matches!(self, Self::Rgba8UnormSrgb | Self::Bgra8UnormSrgb)
+        matches!(
+            self,
+            Self::Rgba8UnormSrgb
+                | Self::Bgra8UnormSrgb
+                | Self::Bc7RgbaUnormSrgb
+                | Self::Etc2Rgb8UnormSrgb
+                | Self::Astc4x4UnormSrgb
+        )
+    }
+
+    pub const fn is_compressed(self) -> bool {
+        matches!(
+            self,
+            Self::Bc7RgbaUnorm
+                | Self::Bc7RgbaUnormSrgb
+                | Self::Etc2Rgb8Unorm
+                | Self::Etc2Rgb8UnormSrgb
+                | Self::Astc4x4Unorm
+                | Self::Astc4x4UnormSrgb
+        )
     }
 
     pub const fn is_depth_stencil(self) -> bool {

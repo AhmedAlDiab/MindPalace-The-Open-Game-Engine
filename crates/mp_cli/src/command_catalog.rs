@@ -37,8 +37,8 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     },
     CommandMeta {
         name: "bake mesh",
-        args: "<INPUT> --out <PREFIX> [--json] [--verbose]",
-        purpose: "Bake a glTF 2.0 .glb/.gltf into binary MPM1 .mesh plus .mesh.json.",
+        args: "<INPUT> --out <PREFIX> [--stats] [--lods N] [--ktx2 true|false] [--legacy-mpm1] [--json] [--verbose]",
+        purpose: "Bake a glTF 2.0 .glb/.gltf into binary MPM2 .mesh plus .mesh.json.",
         exit_codes: &[0, 1, 2],
         reference: REF_RUST,
         keywords: &["mesh", "3d", "gltf", "glb", "mpm1", "model", "bake"],

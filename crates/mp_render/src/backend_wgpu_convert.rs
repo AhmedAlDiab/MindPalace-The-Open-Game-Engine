@@ -19,6 +19,18 @@ pub(crate) fn to_wgpu_format(format: TextureFormat) -> wgpu::TextureFormat {
         TextureFormat::Depth24Plus => wgpu::TextureFormat::Depth24Plus,
         TextureFormat::Depth24PlusStencil8 => wgpu::TextureFormat::Depth24PlusStencil8,
         TextureFormat::Depth32Float => wgpu::TextureFormat::Depth32Float,
+        TextureFormat::Bc7RgbaUnorm => wgpu::TextureFormat::Bc7RgbaUnorm,
+        TextureFormat::Bc7RgbaUnormSrgb => wgpu::TextureFormat::Bc7RgbaUnormSrgb,
+        TextureFormat::Etc2Rgb8Unorm => wgpu::TextureFormat::Etc2Rgb8Unorm,
+        TextureFormat::Etc2Rgb8UnormSrgb => wgpu::TextureFormat::Etc2Rgb8UnormSrgb,
+        TextureFormat::Astc4x4Unorm => wgpu::TextureFormat::Astc {
+            block: wgpu::AstcBlock::B4x4,
+            channel: wgpu::AstcChannel::Unorm,
+        },
+        TextureFormat::Astc4x4UnormSrgb => wgpu::TextureFormat::Astc {
+            block: wgpu::AstcBlock::B4x4,
+            channel: wgpu::AstcChannel::UnormSrgb,
+        },
     }
 }
 
@@ -33,6 +45,18 @@ pub(crate) fn from_wgpu_format(format: wgpu::TextureFormat) -> TextureFormat {
         wgpu::TextureFormat::Depth24Plus => TextureFormat::Depth24Plus,
         wgpu::TextureFormat::Depth24PlusStencil8 => TextureFormat::Depth24PlusStencil8,
         wgpu::TextureFormat::Depth32Float => TextureFormat::Depth32Float,
+        wgpu::TextureFormat::Bc7RgbaUnorm => TextureFormat::Bc7RgbaUnorm,
+        wgpu::TextureFormat::Bc7RgbaUnormSrgb => TextureFormat::Bc7RgbaUnormSrgb,
+        wgpu::TextureFormat::Etc2Rgb8Unorm => TextureFormat::Etc2Rgb8Unorm,
+        wgpu::TextureFormat::Etc2Rgb8UnormSrgb => TextureFormat::Etc2Rgb8UnormSrgb,
+        wgpu::TextureFormat::Astc {
+            block: wgpu::AstcBlock::B4x4,
+            channel: wgpu::AstcChannel::Unorm,
+        } => TextureFormat::Astc4x4Unorm,
+        wgpu::TextureFormat::Astc {
+            block: wgpu::AstcBlock::B4x4,
+            channel: wgpu::AstcChannel::UnormSrgb,
+        } => TextureFormat::Astc4x4UnormSrgb,
         _ => TextureFormat::Rgba8UnormSrgb,
     }
 }
