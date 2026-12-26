@@ -7,6 +7,7 @@ fn manifest(assets: &[&str], scene: &str) -> BundleManifest {
         scene: scene.to_owned(),
         seed: DEFAULT_SEED,
         scripting: false,
+        script_entry: None,
         ads: false,
         billing: false,
         play_games: false,
@@ -103,17 +104,43 @@ fn manifest_validation_rejects_bad_fields_and_flags() {
         bad.project_id = project_id.to_owned();
         assert!(bad.validate(&options).is_err(), "{project_id:?}");
     }
-    for flag in 0..4 {
+    for flag in 0..3 {
         let mut bad = good.clone();
         match flag {
-            0 => bad.scripting = true,
-            1 => bad.ads = true,
-            2 => bad.billing = true,
+            0 => bad.ads = true,
+            1 => bad.billing = true,
             _ => bad.play_games = true,
         }
         let error = bad.validate(&options).unwrap_err();
         assert!(error.contains("does not support"), "{error}");
     }
+    let mut missing_entry = good.clone();
+    missing_entry.scripting = true;
+    assert!(missing_entry.validate(&options).is_err());
+
+    let mut stray_entry = good.clone();
+    stray_entry.script_entry = Some("scripts/main.luau".to_owned());
+    assert!(stray_entry.validate(&options).is_err());
+
+    let mut bad_prefix = manifest(&["s.json", "assets/main.luau"], "s.json");
+    bad_prefix.scripting = true;
+    bad_prefix.script_entry = Some("assets/main.luau".to_owned());
+    assert!(bad_prefix.validate(&options).is_err());
+
+    let mut unlisted = good.clone();
+    unlisted.scripting = true;
+    unlisted.script_entry = Some("scripts/main.luau".to_owned());
+    assert!(unlisted.validate(&options).is_err());
+
+    let mut valid_scripted = manifest(&["s.json", "scripts/main.luau"], "s.json");
+    valid_scripted.scripting = true;
+    valid_scripted.script_entry = Some("scripts/main.luau".to_owned());
+    assert_eq!(valid_scripted.validate(&options), Ok(()));
+    assert!(
+        !serde_json::to_string(&good)
+            .unwrap()
+            .contains("script_entry")
+    );
 }
 
 #[test]

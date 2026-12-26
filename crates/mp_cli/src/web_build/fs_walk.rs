@@ -75,6 +75,108 @@ fn walk_scripts(dir: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
+pub(crate) fn collect_scripts(root: &Path, out_name: &str) -> Result<Vec<(String, u64)>, Failure> {
+    let scripts = root.join("scripts");
+    let meta = fs::symlink_metadata(&scripts).map_err(|error| {
+        Failure::new(
+            ErrorClass::Project,
+            format!(
+                "scripts directory {} is required when features.scripting = true: {error}",
+                scripts.display()
+            ),
+        )
+    })?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(Failure::new(
+            ErrorClass::Project,
+            format!(
+                "scripts path {} must be a real directory",
+                scripts.display()
+            ),
+        ));
+    }
+    let mut collected = Vec::new();
+    walk_collect_scripts(&scripts, "scripts", out_name, &mut collected)?;
+    collected.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(collected)
+}
+
+fn walk_collect_scripts(
+    dir: &Path,
+    relative: &str,
+    out_name: &str,
+    out: &mut Vec<(String, u64)>,
+) -> Result<(), Failure> {
+    let entries = fs::read_dir(dir).map_err(|error| {
+        Failure::new(
+            ErrorClass::Project,
+            format!("could not read {}: {error}", dir.display()),
+        )
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            Failure::new(
+                ErrorClass::Project,
+                format!("could not read {}: {error}", dir.display()),
+            )
+        })?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            return Err(Failure::new(
+                ErrorClass::Project,
+                format!("script path under {} is not valid UTF-8", dir.display()),
+            ));
+        };
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path).map_err(|error| {
+            Failure::new(
+                ErrorClass::Project,
+                format!("could not inspect {}: {error}", path.display()),
+            )
+        })?;
+        let file_type = meta.file_type();
+        if file_type.is_symlink() {
+            return Err(Failure::new(
+                ErrorClass::Project,
+                format!("scripts path {} must not be a symlink", path.display()),
+            ));
+        }
+        let bundle_path = format!("{relative}/{name}");
+        if let Err(error) = mp_web::validate_bundle_path(&bundle_path) {
+            return Err(Failure::new(
+                ErrorClass::Project,
+                format!("script path `{bundle_path}` is not a valid bundle path: {error}"),
+            ));
+        }
+        if super::assets::is_reserved(&bundle_path, out_name) {
+            return Err(Failure::new(
+                ErrorClass::Paths,
+                format!("script path `{bundle_path}` collides with a reserved web bundle file"),
+            ));
+        }
+        if file_type.is_dir() {
+            walk_collect_scripts(&path, &bundle_path, out_name, out)?;
+        } else if file_type.is_file() {
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".lua") {
+                return Err(Failure::new(
+                    ErrorClass::Project,
+                    format!("script `{bundle_path}` must use the .luau extension for web builds"),
+                ));
+            }
+            if lower.ends_with(".luau") {
+                out.push((bundle_path, meta.len()));
+            }
+        } else {
+            return Err(Failure::new(
+                ErrorClass::Project,
+                format!("special file {} is not allowed in scripts/", path.display()),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn stage_inventory(stage: &Path) -> Result<(u64, usize), Failure> {
     let mut bytes = 0u64;
     let mut count = 0usize;

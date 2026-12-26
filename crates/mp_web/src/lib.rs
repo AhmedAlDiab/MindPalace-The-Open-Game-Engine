@@ -78,6 +78,18 @@ pub fn start_2d_with_options<P: GamePlugin + 'static>(
     spawn_host(Some(Box::new(plugin)), options)
 }
 
+/// Start a Luau-scripted game using `mp_web.json`'s `script_entry` and default options.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", feature = "scripting"))]
+pub fn start_scripted() -> Result<(), wasm_bindgen::JsValue> {
+    start_scripted_with_options(WebOptions::default())
+}
+
+/// Start a Luau-scripted game using `mp_web.json`'s `script_entry` and explicit options.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", feature = "scripting"))]
+pub fn start_scripted_with_options(options: WebOptions) -> Result<(), wasm_bindgen::JsValue> {
+    spawn_host(None, options)
+}
+
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 fn spawn_host(
     plugin: Option<Box<dyn GamePlugin>>,

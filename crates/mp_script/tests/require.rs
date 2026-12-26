@@ -81,3 +81,57 @@ fn required_syntax_and_watchdog_errors_keep_the_required_filename() {
     );
     std::fs::remove_dir_all(root).expect("remove require root");
 }
+
+#[test]
+fn virtual_asset_source_require_caches_cycles_and_blocks_escapes() {
+    use mp_platform::assets::MemoryAssetSource;
+    use std::sync::Arc;
+
+    let mut source = MemoryAssetSource::new(64 * 1024, 16);
+    source
+        .insert("scripts/helper.luau", b"return { value = 42 }\n".to_vec())
+        .expect("insert helper");
+    source
+        .insert(
+            "scripts/sub/mod.luau",
+            b"local h = require('helper') return { doubled = h.value * 2 }\n".to_vec(),
+        )
+        .expect("insert sub/mod");
+    source
+        .insert("scripts/cycle.luau", b"return require('cycle')\n".to_vec())
+        .expect("insert cycle");
+
+    let vm = ScriptVm::new(ScriptConfig {
+        script_source: Some(Arc::new(source)),
+        script_root_prefix: Some("scripts".to_owned()),
+        ..ScriptConfig::default()
+    })
+    .expect("vm");
+
+    let doubled = vm
+        .eval_chunk("main.luau", "return require('sub/mod').doubled")
+        .expect("virtual require");
+    assert_eq!(doubled.as_integer(), Some(84));
+
+    let cached = vm
+        .eval_chunk(
+            "cache.luau",
+            "local a = require('helper') local b = require('./helper') return rawequal(a, b)",
+        )
+        .expect("cached require");
+    assert_eq!(cached.as_boolean(), Some(true));
+
+    let cycle = vm
+        .eval_chunk("cyc.luau", "return require('cycle')")
+        .unwrap_err()
+        .to_string();
+    assert!(cycle.contains("MP_REQUIRE_CYCLE: cycle.luau"), "{cycle}");
+
+    let escape = vm
+        .eval_chunk("esc.luau", "return require('../secret')")
+        .unwrap_err();
+    assert!(
+        matches!(escape, ScriptError::SandboxViolation(_)),
+        "{escape:?}"
+    );
+}

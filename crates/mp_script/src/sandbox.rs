@@ -1,12 +1,13 @@
 //! Sandbox policy and deterministic standard-library overrides for Luau.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use mlua::{Function, Lua, Table, Value};
 use mp_core::DeterministicRng;
+use mp_platform::AssetSource;
 use mp_platform::assets::resolve_within;
 
 use crate::bridge::{LogRing, install_bridge_with_log_ring};
@@ -64,7 +65,14 @@ pub(crate) fn install_sandbox_with_log_ring(
         .set("mp", mp.clone())
         .map_err(|err| crate::map_mlua_error(err, "<sandbox>"))?;
 
-    install_require(lua, &globals, config.root_dir.clone(), instructions)?;
+    install_require(
+        lua,
+        &globals,
+        config.root_dir.clone(),
+        config.script_source.clone(),
+        config.script_root_prefix.clone(),
+        instructions,
+    )?;
 
     // Enable Luau read-only globals / safeenv sandboxing after installing `mp`.
     lua.sandbox(true)
@@ -100,20 +108,27 @@ fn install_require(
     lua: &Lua,
     globals: &Table,
     root_dir: Option<PathBuf>,
+    script_source: Option<Arc<dyn AssetSource>>,
+    script_root_prefix: Option<String>,
     instructions: Arc<AtomicU32>,
 ) -> Result<(), ScriptError> {
     let cache = Arc::new(Mutex::new(HashMap::<String, Value>::new()));
     let active = Arc::new(Mutex::new(std::collections::HashSet::<String>::new()));
     let require_fn = lua
         .create_function(move |lua, req: String| {
-            let Some(root) = root_dir.as_deref() else {
+            let rel = normalize_require_path(validate_require_path(&req)?);
+            let resolved = if script_source.is_some() {
+                None
+            } else if let Some(root) = root_dir.as_deref() {
+                Some(resolve_within(root, root, &rel).map_err(|err| {
+                    mlua::Error::RuntimeError(format!("MP_SANDBOX_VIOLATION: {err}"))
+                })?)
+            } else {
                 return Err(mlua::Error::RuntimeError(
-                    "MP_SANDBOX_VIOLATION: require is disabled without root_dir".to_owned(),
+                    "MP_SANDBOX_VIOLATION: require is disabled without root_dir or script_source"
+                        .to_owned(),
                 ));
             };
-            let rel = normalize_require_path(validate_require_path(&req)?);
-            let resolved = resolve_within(root, root, &rel)
-                .map_err(|err| mlua::Error::RuntimeError(format!("MP_SANDBOX_VIOLATION: {err}")))?;
             if let Some(value) = cache
                 .lock()
                 .map_err(|_| mlua::Error::RuntimeError("require cache poisoned".to_owned()))?
@@ -132,9 +147,26 @@ fn install_require(
                     )));
                 }
             }
-            let source = std::fs::read_to_string(root.join(&resolved)).map_err(|err| {
-                mlua::Error::RuntimeError(format!("MP_SANDBOX_VIOLATION: cannot read {rel}: {err}"))
-            });
+            let source = match (&script_source, &root_dir, &resolved) {
+                (Some(asset_source), _, _) => {
+                    let key = join_script_prefix(script_root_prefix.as_deref(), &rel);
+                    asset_source.read_string(Path::new(&key)).map_err(|err| {
+                        mlua::Error::RuntimeError(format!(
+                            "MP_SANDBOX_VIOLATION: cannot read {rel}: {err}"
+                        ))
+                    })
+                }
+                (None, Some(root), Some(resolved)) => std::fs::read_to_string(root.join(resolved))
+                    .map_err(|err| {
+                        mlua::Error::RuntimeError(format!(
+                            "MP_SANDBOX_VIOLATION: cannot read {rel}: {err}"
+                        ))
+                    }),
+                _ => Err(mlua::Error::RuntimeError(
+                    "MP_SANDBOX_VIOLATION: require is disabled without root_dir or script_source"
+                        .to_owned(),
+                )),
+            };
             instructions.store(0, Ordering::Relaxed);
             let result = match source {
                 Ok(source) => lua.load(&source).set_name(rel.as_str()).eval::<Value>(),
@@ -157,6 +189,13 @@ fn install_require(
         .set("require", require_fn)
         .map_err(|err| crate::map_mlua_error(err, "<sandbox>"))?;
     Ok(())
+}
+
+fn join_script_prefix(prefix: Option<&str>, rel: &str) -> String {
+    match prefix.map(|p| p.trim_matches('/')) {
+        Some(p) if !p.is_empty() => format!("{p}/{rel}"),
+        _ => rel.to_owned(),
+    }
 }
 
 /// Validate that a `require(...)` target is strictly relative and cannot escape.

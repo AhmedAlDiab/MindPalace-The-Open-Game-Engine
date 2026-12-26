@@ -12,10 +12,10 @@ fn project_rejects_unsupported_features_and_manifest_blocks() {
     let temp = TempDir::new();
     let cases = [
         (
-            "scripting",
+            "scripting_missing_entry",
             "play_games = false",
             "play_games = false\nscripting = true",
-            "features.scripting",
+            "[scripting].entry",
         ),
         ("ads", "ads = false", "ads = true", "features.ads"),
         (
@@ -262,4 +262,44 @@ fn asset_caps_and_invalid_paths_are_rejected() {
     let value = assert_failure(&output, 2, "build web", "assets");
     let error = value["error"].as_str().expect("error string");
     assert!(error.contains("limit") && error.contains("1024"), "{value}");
+}
+
+#[test]
+fn scripted_project_preflight_checks_stage1_and_missing_entry() {
+    let temp = TempDir::new();
+    let project = temp.join("scripted-bad-stage1");
+    base_project(&project);
+    replace_in_file(
+        &project.join("mindpalace.toml"),
+        "play_games = false",
+        "play_games = false\nscripting = true",
+    );
+    replace_in_file(
+        &project.join("mindpalace.toml"),
+        "version_name = \"0.1.0\"",
+        "version_name = \"0.1.0\"\n\n[scripting]\nentry = \"scripts/main.luau\"",
+    );
+    write_file(
+        &project.join("scripts/main.luau"),
+        "local M = {}\nreturn M\n",
+    );
+    let output = run(&["build", "web", project.to_str().unwrap(), "--json"]);
+    let value = assert_failure(&output, 1, "build web", "project");
+    let error = value["error"].as_str().expect("error string");
+    assert!(error.contains("MP_SCRIPT_STRICT_MISSING"), "{value}");
+
+    write_file(
+        &project.join("scripts/main.luau"),
+        "--!strict\nlocal M = {}\nreturn M\n",
+    );
+    let empty_bin = temp.join("empty-bin");
+    std::fs::create_dir_all(&empty_bin).expect("create empty bin");
+    let output = run_with_env(
+        &["doctor", "--web", project.to_str().unwrap(), "--json"],
+        &[("PATH", empty_bin.as_os_str().to_os_string())],
+    );
+    let value = assert_failure(&output, 4, "doctor", "toolchain");
+    assert_eq!(value["project"]["ok"], true, "{value}");
+    assert_eq!(value["project"]["scripting"], true, "{value}");
+    assert_eq!(value["web_scripting"]["required"], true, "{value}");
 }

@@ -1,0 +1,154 @@
+//! `wasi-sdk` discovery and environment configuration for scripted web builds.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Validated `wasi-sdk` installation with prebuilt C++ WebAssembly exception libraries.
+pub(crate) struct WebScriptingToolchain {
+    pub(crate) root: PathBuf,
+    pub(crate) clang: PathBuf,
+    pub(crate) clangxx: PathBuf,
+    pub(crate) ar: PathBuf,
+    pub(crate) sysroot: PathBuf,
+    pub(crate) lib_dir: PathBuf,
+    pub(crate) eh_lib_dir: PathBuf,
+    pub(crate) builtins_dir: PathBuf,
+}
+
+impl WebScriptingToolchain {
+    /// Apply the compiler, sysroot, Wasm-EH, and linker flags required to compile
+    /// and link `mp_script` (`mlua` + vendored Luau C++17) for `wasm32-unknown-unknown`.
+    pub(crate) fn apply_env(&self, command: &mut Command) {
+        let sysroot = self.sysroot.display();
+        let cxxflags = format!(
+            "--target=wasm32-wasip1 --sysroot={sysroot} -fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -include stdlib.h"
+        );
+        let cflags = format!("--target=wasm32-wasip1 --sysroot={sysroot}");
+        let rustflags = format!(
+            "-L native={} -L native={} -L native={} \
+             -C link-arg=-lc++abi -C link-arg=-lunwind -C link-arg=-lc -C link-arg=-lclang_rt.builtins \
+             -C link-arg=--allow-multiple-definition -C link-arg=--export-if-defined=__wasm_call_ctors",
+            self.eh_lib_dir.display(),
+            self.lib_dir.display(),
+            self.builtins_dir.display(),
+        );
+        command
+            .env("WASI_SDK_PATH", &self.root)
+            .env("CC_wasm32_unknown_unknown", &self.clang)
+            .env("CXX_wasm32_unknown_unknown", &self.clangxx)
+            .env("AR_wasm32_unknown_unknown", &self.ar)
+            .env("CXXSTDLIB_wasm32_unknown_unknown", "c++")
+            .env("CFLAGS_wasm32_unknown_unknown", cflags)
+            .env("LUAU_CXXFLAGS", &cxxflags)
+            .env("CXXFLAGS_wasm32_unknown_unknown", cxxflags)
+            .env("CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS", rustflags);
+    }
+}
+
+/// Probe `WASI_SDK_PATH`, falling back to `/opt/wasi-sdk`.
+pub(crate) fn probe_wasi_sdk() -> Result<WebScriptingToolchain, String> {
+    let candidates = candidate_roots();
+    if candidates.is_empty() {
+        return Err(
+            "wasi-sdk not found (set WASI_SDK_PATH to a wasi-sdk 34+ installation with C++ EH libs)"
+                .to_owned(),
+        );
+    }
+    let mut last_error = String::new();
+    for root in candidates {
+        match inspect_root(&root) {
+            Ok(toolchain) => return Ok(toolchain),
+            Err(error) => last_error = error,
+        }
+    }
+    Err(last_error)
+}
+
+fn candidate_roots() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(env_root) = std::env::var_os("WASI_SDK_PATH")
+        && !env_root.is_empty()
+    {
+        out.push(PathBuf::from(env_root));
+    }
+    let default_root = PathBuf::from("/opt/wasi-sdk");
+    if default_root.is_dir() && !out.iter().any(|p| p == &default_root) {
+        out.push(default_root);
+    }
+    out
+}
+
+fn inspect_root(root: &Path) -> Result<WebScriptingToolchain, String> {
+    if !root.is_dir() {
+        return Err(format!(
+            "WASI_SDK_PATH {} does not exist or is not a directory",
+            root.display()
+        ));
+    }
+    let bin = root.join("bin");
+    let clang = bin.join(exe_name("clang"));
+    let clangxx = bin.join(exe_name("clang++"));
+    let ar = bin.join(exe_name("llvm-ar"));
+    for (label, path) in [("clang", &clang), ("clang++", &clangxx), ("llvm-ar", &ar)] {
+        if !path.is_file() {
+            return Err(format!(
+                "wasi-sdk at {} is missing bin/{label} ({})",
+                root.display(),
+                path.display()
+            ));
+        }
+    }
+    let sysroot = root.join("share").join("wasi-sysroot");
+    let lib_dir = sysroot.join("lib").join("wasm32-wasip1");
+    let eh_lib_dir = lib_dir.join("eh");
+    for (label, path) in [
+        ("libc.a", lib_dir.join("libc.a")),
+        ("eh/libc++.a", eh_lib_dir.join("libc++.a")),
+        ("eh/libc++abi.a", eh_lib_dir.join("libc++abi.a")),
+        ("eh/libunwind.a", eh_lib_dir.join("libunwind.a")),
+    ] {
+        if !path.is_file() {
+            return Err(format!(
+                "wasi-sdk at {} is missing {label} (requires wasi-sdk 33+ with C++ EH sysroot)",
+                root.display()
+            ));
+        }
+    }
+    let builtins_dir = find_builtins_dir(root).ok_or_else(|| {
+        format!(
+            "wasi-sdk at {} is missing libclang_rt.builtins.a for wasm32-unknown-wasip1",
+            root.display()
+        )
+    })?;
+    Ok(WebScriptingToolchain {
+        root: root.to_path_buf(),
+        clang,
+        clangxx,
+        ar,
+        sysroot,
+        lib_dir,
+        eh_lib_dir,
+        builtins_dir,
+    })
+}
+
+fn find_builtins_dir(root: &Path) -> Option<PathBuf> {
+    let clang_lib = root.join("lib").join("clang");
+    let entries = fs::read_dir(clang_lib).ok()?;
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path().join("lib").join("wasm32-unknown-wasip1"))
+        .filter(|dir| dir.join("libclang_rt.builtins.a").is_file())
+        .collect();
+    dirs.sort();
+    dirs.pop()
+}
+
+fn exe_name(base: &str) -> String {
+    if cfg!(windows) {
+        format!("{base}.exe")
+    } else {
+        base.to_owned()
+    }
+}
