@@ -57,6 +57,7 @@ fn release_workflow_pins_only_verified_ci_actions_and_covers_all_targets() {
         "linux-x64",
         "windows-x64",
         "macos-arm64",
+        "os: macos-15",
         "x86_64-unknown-linux-gnu",
         "x86_64-pc-windows-msvc",
         "aarch64-apple-darwin",
@@ -70,12 +71,39 @@ fn release_workflow_pins_only_verified_ci_actions_and_covers_all_targets() {
         "bash scripts/publish-crates.sh --publish",
         "bash scripts/publish-crates.sh --check-parity --strict",
         "needs: [build, publish-crates]",
+        "--clobber",
+        "--draft=false",
+        "--verify-tag",
+        "missing checksum for",
     ] {
         assert!(
             release.contains(required),
             "release.yml missing `{required}`"
         );
     }
+    let retired_runners: Vec<String> = ["14", "13", "12"]
+        .into_iter()
+        .map(|v| format!("macos-{v}"))
+        .chain(
+            ["ubuntu-20.04", "windows-2019"]
+                .into_iter()
+                .map(str::to_owned),
+        )
+        .collect();
+    for retired in &retired_runners {
+        assert!(
+            !release.contains(retired.as_str()),
+            "release.yml must not reference retired runner `{retired}`"
+        );
+        assert!(
+            !ci.contains(retired.as_str()),
+            "ci.yml must not reference retired runner `{retired}`"
+        );
+    }
+    assert!(
+        release.matches("--clobber").count() >= 2,
+        "release.yml must pass --clobber for build archives and SHA256SUMS.txt"
+    );
     assert!(
         release.matches("GH_REPO: ${{ github.repository }}").count() >= 3,
         "release.yml must set GH_REPO in prepare, build, and publish jobs"
