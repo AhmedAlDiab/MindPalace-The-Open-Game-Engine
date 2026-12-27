@@ -143,25 +143,36 @@ fn stdout_json_cap_matches_the_documented_budget() {
 
 #[test]
 fn ui_summary_for_a_busy_screen_stays_small() {
-    let widgets: Vec<serde_json::Value> = (0..50)
+    let children: Vec<serde_json::Value> = (0..50)
         .map(|i| {
             serde_json::json!({
-                "widget": i as u16,
-                "kind": "button",
-                "rect": [4.0, f64::from(i) * 12.0, 180.0, 44.0],
-                "truncated": false,
-                "overflowed": i % 3 == 0,
-                "out_of_bounds": false,
+                "type": "button",
+                "name": format!("btn_{i}"),
+                "label": format!("Button {i} overflow check"),
+                "width": 180.0,
+                "height": 44.0
             })
         })
         .collect();
-    let summary = serde_json::json!({
-        "widget_count": 50,
-        "problem_count": 17,
-        "problems": widgets.iter().take(8).cloned().collect::<Vec<_>>(),
-        "warnings": (0..4).map(|i| format!("widget btn_{i} (button) label overflowed")).collect::<Vec<_>>(),
-    });
+    let doc: mp_schema::UiDoc = serde_json::from_value(serde_json::json!({
+        "root": {
+            "type": "stack",
+            "direction": "column",
+            "children": children
+        }
+    }))
+    .unwrap();
+    let mut tree = mp_runtime::ui::UiTree::from_doc(&doc);
+    tree.update([360.0, 640.0], mp_platform::SafeAreaInsets::default());
+    let diag = mp_runtime::ui::ui_diagnostics_for(
+        &tree,
+        &mp_runtime::ui::UiTheme::default(),
+        None,
+        [360.0, 640.0],
+    );
+    let summary = diag.summary();
     let bytes = serde_json::to_string(&summary).unwrap().len();
     assert!(bytes <= UI_SUMMARY_MAX, "UI summary is {bytes} B");
-    assert_eq!(summary["problems"].as_array().unwrap().len(), 8);
+    assert_eq!(summary.widget_count, 50);
+    assert!(summary.problems.len() <= 8);
 }

@@ -27,6 +27,12 @@
 //! `Lost` is reported to the caller, which owns the native window and can
 //! rebuild the surface. `DeviceLost` also requires rebuilding the device and
 //! all resources created on it.
+//!
+//! Primary types: [`GpuContext`], [`RenderManager`], [`RenderPipeline`],
+//! [`FrameContext`], [`FrameStatus`], and [`GpuBackend`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 use std::fmt;
 use std::sync::Arc;
@@ -40,12 +46,19 @@ use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 /// Why the renderer could not be initialised.
 #[derive(Debug)]
 pub enum RenderError {
+    /// Surface creation variant.
     SurfaceCreation(String),
+    /// Adapter request variant.
     AdapterRequest(String),
+    /// Device request variant.
     DeviceRequest(String),
+    /// Backend unavailable variant.
     BackendUnavailable(String),
+    /// No compatible format variant.
     NoCompatibleFormat,
+    /// Shader variant.
     Shader(String),
+    /// Readback variant.
     Readback(String),
 }
 
@@ -82,6 +95,7 @@ pub enum BrowserBackend {
 }
 
 impl BrowserBackend {
+    /// Borrow as string.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",
@@ -154,9 +168,13 @@ pub enum FrameStatus {
 /// Adapter, device and queue. Kept alive across surface teardown.
 #[derive(Clone)]
 pub struct GpuContext {
+    /// Adapter.
     pub adapter: wgpu::Adapter,
+    /// Device.
     pub device: wgpu::Device,
+    /// Queue.
     pub queue: wgpu::Queue,
+    device_id: std::num::NonZeroU32,
     device_lost: Arc<AtomicBool>,
     depth_failed: Arc<AtomicBool>,
 }
@@ -260,9 +278,15 @@ impl GpuContext {
             adapter,
             device,
             queue,
+            device_id: handles::next_arena_id(),
             device_lost,
             depth_failed: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// Unique identifier stamped onto GPU resource handles created on this device.
+    pub fn device_id(&self) -> std::num::NonZeroU32 {
+        self.device_id
     }
 
     /// Record a failed depth attachment without changing interactive rendering.
@@ -282,7 +306,9 @@ impl GpuContext {
 
 /// A configured window surface.
 pub struct SurfaceState {
+    /// Surface.
     pub surface: wgpu::Surface<'static>,
+    /// Config.
     pub config: wgpu::SurfaceConfiguration,
 }
 
@@ -292,25 +318,34 @@ pub struct SurfaceState {
 /// Higher layers record backend-agnostic commands into [`Self::cmd`] targeting
 /// [`Self::target`] without touching `wgpu` directly.
 pub struct FrameContext<'a> {
+    /// Backend.
     pub backend: &'a mut dyn GpuBackend,
+    /// Command.
     pub cmd: &'a mut CommandList,
+    /// Target.
     pub target: RenderTargetRef,
+    /// Format.
     pub format: TextureFormat,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
     /// Only the first owning pipeline may clear the color attachment.
     pub clear_this_pass: bool,
+    /// Clear color.
     pub clear_color: Color,
 }
 
 /// A composable draw stage that records into the framework's single
 /// command encoder.
 pub trait RenderPipeline {
+    /// Name.
     fn name(&self) -> &'static str;
     /// Whether this stage initializes the colour attachment itself.
     fn clears_color(&self) -> bool {
         false
     }
+    /// Draw.
     fn draw(&mut self, frame: &mut FrameContext<'_>);
 }
 /// Format-keyed bookkeeping for pipelines owned by higher layers.
@@ -324,20 +359,24 @@ pub struct PipelineCache {
 }
 
 impl PipelineCache {
+    /// Contains.
     pub fn contains(&self, format: wgpu::TextureFormat) -> bool {
         self.formats.contains(&format)
     }
 
+    /// Register.
     pub fn register(&mut self, format: wgpu::TextureFormat) {
         if !self.contains(format) {
             self.formats.push(format);
         }
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.formats.clear();
     }
 
+    /// Formats.
     pub fn formats(&self) -> &[wgpu::TextureFormat] {
         &self.formats
     }
@@ -534,17 +573,18 @@ impl RenderManager {
         if self.device_lost() {
             return;
         }
-        let width = width.max(1);
-        let height = height.max(1);
+        let Some(gpu) = self.gpu.as_ref() else {
+            return;
+        };
+        let max_dim = gpu.device.limits().max_texture_dimension_2d.max(1);
+        let width = width.clamp(1, max_dim);
+        let height = height.clamp(1, max_dim);
         let Some(surface_state) = self.surface.as_mut() else {
             return;
         };
         if surface_state.config.width == width && surface_state.config.height == height {
             return;
         }
-        let Some(gpu) = self.gpu.as_ref() else {
-            return;
-        };
         let mut config = surface_state.config.clone();
         config.width = width;
         config.height = height;
@@ -558,6 +598,7 @@ impl RenderManager {
         self.clear_color = color;
     }
 
+    /// Clear color.
     pub fn clear_color(&self) -> Color {
         self.clear_color
     }
@@ -792,24 +833,29 @@ impl RenderManager {
         self.render_command_list(cmd)
     }
 
+    /// GPU.
     pub fn gpu(&self) -> Option<&GpuContext> {
         self.gpu.as_ref()
     }
 
+    /// Surface format.
     pub fn surface_format(&self) -> Option<wgpu::TextureFormat> {
         self.surface.as_ref().map(|state| state.config.format)
     }
 
+    /// Size.
     pub fn size(&self) -> Option<(u32, u32)> {
         self.surface
             .as_ref()
             .map(|state| (state.config.width, state.config.height))
     }
 
+    /// Return `true` if it has surface.
     pub fn has_surface(&self) -> bool {
         self.surface.is_some()
     }
 
+    /// Pipelines.
     pub fn pipelines(&self) -> &PipelineCache {
         &self.pipelines
     }
@@ -831,6 +877,12 @@ fn configure_surface(
     // Capabilities must be re-queried: a new native window can support a
     // different set of formats/present modes than the old one.
     let capabilities = surface.get_capabilities(&gpu.adapter);
+    if !capabilities
+        .usages
+        .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+    {
+        return Err(RenderError::NoCompatibleFormat);
+    }
     let format = choose_format(&capabilities, current).ok_or(RenderError::NoCompatibleFormat)?;
     let present_mode = capabilities
         .present_modes
@@ -844,13 +896,14 @@ fn configure_surface(
         .first()
         .copied()
         .unwrap_or(wgpu::CompositeAlphaMode::Opaque);
+    let max_dim = gpu.device.limits().max_texture_dimension_2d.max(1);
 
     let config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
         color_space: wgpu::SurfaceColorSpace::Auto,
-        width: width.max(1),
-        height: height.max(1),
+        width: width.clamp(1, max_dim),
+        height: height.clamp(1, max_dim),
         present_mode,
         alpha_mode,
         view_formats: Vec::new(),
@@ -869,17 +922,27 @@ fn choose_format(
     capabilities: &wgpu::SurfaceCapabilities,
     current: Option<wgpu::TextureFormat>,
 ) -> Option<wgpu::TextureFormat> {
-    if current.is_some_and(|f| capabilities.formats.contains(&f)) {
-        return current;
+    if let Some(f) = current
+        && capabilities.formats.contains(&f)
+        && backend_wgpu_convert::try_from_wgpu_format(f).is_some()
+    {
+        return Some(f);
     }
     // Prefer an sRGB surface so shader output matches authored colours. Fall
-    // back to the driver's preferred format otherwise.
+    // back to the driver's preferred supported format otherwise.
     capabilities
         .formats
         .iter()
         .copied()
+        .filter(|format| backend_wgpu_convert::try_from_wgpu_format(*format).is_some())
         .find(|format| is_srgb(*format))
-        .or_else(|| capabilities.formats.first().copied())
+        .or_else(|| {
+            capabilities
+                .formats
+                .iter()
+                .copied()
+                .find(|format| backend_wgpu_convert::try_from_wgpu_format(*format).is_some())
+        })
 }
 
 fn is_srgb(format: wgpu::TextureFormat) -> bool {
@@ -1065,12 +1128,19 @@ pub use types::{
 mod gpu_error;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use gpu_error::capture_validation;
-pub use gpu_error::{capture_validation_async, first_gpu_error, take_gpu_error};
+pub use gpu_error::{
+    capture_validation_async, first_gpu_error, store_gpu_error_for, take_gpu_error,
+    take_gpu_error_for,
+};
 
 mod capture;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod capture_format;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use capture::capture_offscreen_rgba;
 pub use capture::clear_color_pass;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use capture::swizzle_bgra_to_rgba;
 
 mod texture;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]

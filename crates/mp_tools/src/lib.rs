@@ -4,6 +4,12 @@
 //! Nothing here may be linked into an Android build. `schemars`, `png`,
 //! `image`, `fdsm` and the font parser are deliberately kept out of
 //! `mp_schema`/`mp_render_2d` so the shipped `.so` stays small.
+//!
+//! Primary helpers: [`write_png`], [`scene_schema_value`], [`scene3d_schema_value`],
+//! and the asset baking modules ([`bake`], [`bake_mesh`], [`bake_spine`]).
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -16,12 +22,16 @@ pub mod bake;
 pub mod bake_mesh;
 pub mod bake_spine;
 pub mod font_charset;
+pub mod font_gate;
 pub mod fuzz;
+pub mod golden_corpus;
 pub mod launch_defaults;
 pub mod manifest;
+pub mod perceive;
 pub mod png_ops;
 pub mod scene_patch;
 pub mod shots;
+pub mod sim_metrics;
 pub mod snap_matrix;
 pub mod snap_perception;
 pub mod snap_query;
@@ -76,8 +86,11 @@ pub fn write_png(
 /// Statistics used by `mp snap --json` to prove the frame is not blank.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PixelStats {
+    /// Total.
     pub total: u64,
+    /// Non background.
     pub non_background: u64,
+    /// Distinct colours.
     pub distinct_colours: u32,
 }
 

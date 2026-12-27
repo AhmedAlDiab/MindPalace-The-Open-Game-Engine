@@ -8,6 +8,7 @@ use mp_schema::{Camera2D, Scene};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+/// Maximum scene depth constant.
 pub const MAX_SCENE_DEPTH: usize = 8;
 
 struct SceneState {
@@ -124,6 +125,7 @@ impl GameApp {
         self.scene_manager.pending_stack = Some(StackRequest::Push(path.into()));
         true
     }
+    /// Pop scene.
     pub fn pop_scene(&mut self) -> bool {
         if self.scene_manager.pending_swap.is_some()
             || self.scene_manager.pending_stack.is_some()
@@ -134,9 +136,11 @@ impl GameApp {
         self.scene_manager.pending_stack = Some(StackRequest::Pop);
         true
     }
+    /// Scene depth.
     pub fn scene_depth(&self) -> usize {
         self.scene_manager.stack.len() + 1
     }
+    /// Scene revision.
     pub fn scene_revision(&self) -> u64 {
         self.scene_manager.scene_revision
     }
@@ -144,6 +148,7 @@ impl GameApp {
     pub fn asset_revision(&self) -> u64 {
         self.scene_manager.asset_revision
     }
+    /// Take scene error.
     pub fn take_scene_error(&mut self) -> Option<String> {
         self.scene_manager.error.take()
     }

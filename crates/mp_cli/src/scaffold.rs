@@ -97,7 +97,7 @@ pub fn write_rust_project(root: &Path, name: &str, engine_root: &Path) -> Result
     let core_ident = format!("{crate_ident}_core");
     let host_package = format!("{package}-host");
 
-    std::fs::create_dir_all(root.join("src")).map_err(io_error)?;
+    std::fs::create_dir_all(root.join("android")).map_err(io_error)?;
     std::fs::create_dir_all(root.join(".cargo")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("core/src")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("host/src")).map_err(io_error)?;
@@ -127,17 +127,25 @@ play-games = ["mp_android/play-games"]
 # binary lives in `host/` and links the `core/` rlib instead.
 [lib]
 crate-type = ["cdylib"]
-path = "src/lib.rs"
+path = "android/entry.rs"
 
 [dependencies]
 {core_package} = {{ path = "core" }}
-mp_runtime = {{ path = "{engine}/mp_runtime" }}
-mp_schema = {{ path = "{engine}/mp_schema" }}
+mp_runtime = {{ package = "mindpalace-runtime", path = "{engine}/mp_runtime" }}
+mp_schema = {{ package = "mindpalace-schema", path = "{engine}/mp_schema" }}
 
 [target.'cfg(target_os = "android")'.dependencies]
-mp_player_host = {{ path = "{engine}/mp_player_host" }}
+mp_player_host = {{ package = "mindpalace-player-host", path = "{engine}/mp_player_host" }}
 log = "0.4"
-mp_android = {{ path = "{engine}/mp_android" }}
+mp_android = {{ package = "mindpalace-android", path = "{engine}/mp_android" }}
+
+[profile.dev]
+debug = "line-tables-only"
+incremental = true
+
+[profile.dev.package."*"]
+opt-level = 0
+debug = false
 
 # Same size profile as the engine: without it the base APK misses the
 # < 5,000,000 B ceiling (no LTO, symbols kept, opt-level 3).
@@ -152,7 +160,7 @@ overflow-checks = false
 [profile.release.package.glam]
 opt-level = 3
 
-[profile.release.package.mp_audio]
+[profile.release.package.mindpalace-audio]
 opt-level = 3
 "#
     );
@@ -165,7 +173,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-mp_runtime = {{ path = "{child_engine}/mp_runtime" }}
+mp_runtime = {{ package = "mindpalace-runtime", path = "{child_engine}/mp_runtime" }}
 "#
     );
     std::fs::write(root.join("core/Cargo.toml"), core_cargo).map_err(io_error)?;
@@ -198,7 +206,7 @@ path = "src/main.rs"
 
 [dependencies]
 {core_package} = {{ path = "../core" }}
-mp_runner = {{ path = "{child_engine}/mp_runner" }}
+mp_runner = {{ package = "mindpalace-runner", path = "{child_engine}/mp_runner" }}
 "#
     );
     std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;
@@ -218,29 +226,13 @@ mp_runner = {{ path = "{child_engine}/mp_runner" }}
         })?;
     std::fs::write(root.join(".cargo/config.toml"), config).map_err(io_error)?;
 
-    let lib = format!(
-        "//! Android entry points. Game logic lives in the `{core_package}` crate.\n\
-         //!\n\
-         //! `mp_player_host::PlayerHost` provides presentation; register custom\n\
-         //! systems and components in [`{ident}`].\n\n\
+    let entry = format!(
+        "//! Generated Android cdylib entry. Game logic lives in `{core_package}`.\n\n\
          pub use {core_ident}::{ident};\n\n\
          #[cfg(target_os = \"android\")]\n\
-         // SAFETY: GameActivity looks up the unmangled `android_main` symbol.\n\
-         #[unsafe(no_mangle)]\n\
-         fn android_main(app: mp_android::AndroidApp) {{\n\
-         \x20   mp_android::init_logging();\n\
-          \x20   let game = mp_player_host::PlayerHost::new_with_plugin(&app, std::sync::Arc::new({ident}));\n\
-         \x20   mp_android::run(app, game);\n\
-         }}\n\n\
-         #[cfg(target_os = \"android\")]\n\
-         // SAFETY: `android_on_create` is resolved with `dlsym` from the cdylib.\n\
-         #[unsafe(no_mangle)]\n\
-         pub fn android_on_create(state: &mp_android::OnCreateState) {{\n\
-         \x20   mp_android::init_logging();\n\
-         \x20   mp_android::on_create(state);\n\
-         }}\n"
+         mp_player_host::android_entry!({ident});\n"
     );
-    std::fs::write(root.join("src/lib.rs"), lib).map_err(io_error)?;
+    std::fs::write(root.join("android/entry.rs"), entry).map_err(io_error)?;
 
     std::fs::write(
         root.join("mp_host.json"),

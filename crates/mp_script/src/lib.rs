@@ -2,6 +2,11 @@
 //!
 //! When a game does not depend on `mp_script` it adds zero bytes to the binary
 //! and zero overhead to the fixed tick.
+//!
+//! Primary types: [`ScriptPlugin`], [`ScriptVm`], and [`MP_API_DECLARATION`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 use std::fmt;
 use std::path::PathBuf;
@@ -113,8 +118,11 @@ pub enum ScriptError {
     InstructionLimit,
     /// Compilation failed with a file and 1-based line number when available.
     Syntax {
+        /// File.
         file: String,
+        /// Line.
         line: u32,
+        /// Message.
         message: String,
     },
     /// A script raised a runtime error.

@@ -6,12 +6,19 @@ pub const MAX_FLOW_DEPTH: usize = 16;
 /// Built-in mobile screen identifiers plus an escape hatch for custom screens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FlowScreen {
+    /// Tutorial variant.
     Tutorial,
+    /// Play variant.
     Play,
+    /// Pause variant.
     Pause,
+    /// Settings variant.
     Settings,
+    /// Win variant.
     Win,
+    /// Game over variant.
     GameOver,
+    /// Custom variant.
     Custom(u16),
 }
 
@@ -21,7 +28,12 @@ pub enum FlowBackAction<S: Copy + PartialEq> {
     /// An open modal consumed the Back press; the flow stack did not change.
     SwallowedByModal,
     /// Popped the top screen and returned to the screen underneath.
-    Popped { from: S, to: S },
+    Popped {
+        /// From.
+        from: S,
+        /// To.
+        to: S,
+    },
     /// Paused from [`FlowScreen::Play`] by pushing [`FlowScreen::Pause`].
     PausedFromPlay,
     /// At the root screen with no modal open; host may exit to home.

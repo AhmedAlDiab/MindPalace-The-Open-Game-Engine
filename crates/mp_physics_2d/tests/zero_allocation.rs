@@ -108,10 +108,31 @@ fn warmed_physics_world_step_does_not_allocate() {
         ))
         .unwrap();
 
-    // Warm up before measuring.
-    for _ in 0..10 {
-        world.step(1.0 / 60.0);
+    // Add a dense overlapping cluster (> 64 contacts) to exercise contact sorting with 0 allocs.
+    for i in 0..20u32 {
+        let row = (i / 5) as f32 * 0.1;
+        let col = (i % 5) as f32 * 0.1;
+        world
+            .add_body(
+                RigidBody2D::new_dynamic(
+                    BodyId(0),
+                    ColliderShape::Circle { radius: 4.0 },
+                    mat,
+                    [col, row],
+                    0.0,
+                )
+                .unwrap(),
+            )
+            .unwrap();
     }
+
+    // Warm up before measuring.
+    world.step(1.0 / 60.0);
+    assert!(
+        world.contacts().len() > 64,
+        "expected dense contact set (> 64), got {}",
+        world.contacts().len()
+    );
     ALLOCATIONS.with(|_| {});
     let before = ALLOCATIONS.get();
     for _ in 0..300 {

@@ -57,6 +57,30 @@ fn normalize_preserves_absolute_roots() {
     assert!(normalized.ends_with("font.rgba"));
 }
 
+#[test]
+fn normalize_strips_windows_verbatim_prefix_and_handles_drive_references() {
+    use mp_platform::assets::normalize_asset_path;
+    assert_eq!(
+        normalize_asset_path(
+            Path::new(r"\\?\C:\proj\scenes"),
+            r"..\assets\textures\a.rgba"
+        ),
+        PathBuf::from("C:/proj/assets/textures/a.rgba")
+    );
+    assert_eq!(
+        normalize_asset_path(Path::new("/game/scenes"), r"C:\Windows\win.ini"),
+        PathBuf::from("C:/Windows/win.ini")
+    );
+    assert_eq!(
+        normalize_asset_path(Path::new("/game/scenes"), r"\\?\UNC\server\share\a.rgba"),
+        PathBuf::from("//server/share/a.rgba")
+    );
+    assert_eq!(
+        normalize_asset_path(Path::new("/game/scenes"), "//server/share/sub/../b.rgba"),
+        PathBuf::from("//server/share/b.rgba")
+    );
+}
+
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("mp-asset-paths-{}-{tag}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
@@ -160,40 +184,42 @@ fn a_symlink_outside_the_root_is_rejected() {
     let link = root.join("assets").join("leak.rgba");
 
     #[cfg(windows)]
-    let created = std::os::windows::fs::symlink_file(outside.join("secret.rgba"), &link).is_ok();
+    let link_res = std::os::windows::fs::symlink_file(outside.join("secret.rgba"), &link);
     #[cfg(unix)]
-    let created = std::os::unix::fs::symlink(outside.join("secret.rgba"), &link).is_ok();
+    let link_res = std::os::unix::fs::symlink(outside.join("secret.rgba"), &link);
 
-    if created {
-        use mp_platform::assets::{AssetSource, FsAssetSource};
-        assert!(
-            FsAssetSource::new(&root)
-                .read_bytes(Path::new("assets/leak.rgba"))
-                .is_err()
-        );
-        assert_eq!(
-            resolve_within(&root, &root, "assets/leak.rgba"),
-            Err(AssetPathError::Symlink)
-        );
-        // A symlink that stays inside the root is fine.
-        let inside = root.join("assets").join("ok.rgba");
-        std::fs::write(root.join("assets").join("real.rgba"), "real").expect("real");
-        #[cfg(windows)]
-        let inner =
-            std::os::windows::fs::symlink_file(root.join("assets").join("real.rgba"), &inside)
-                .is_ok();
-        #[cfg(unix)]
-        let inner =
-            std::os::unix::fs::symlink(root.join("assets").join("real.rgba"), &inside).is_ok();
-        if inner {
-            assert_eq!(
-                resolve_within(&root, &root, "assets/ok.rgba").unwrap(),
-                PathBuf::from("assets/ok.rgba")
-            );
+    match link_res {
+        Ok(()) => {}
+        Err(err) if cfg!(windows) && err.raw_os_error() == Some(1314) => {
+            eprintln!("skipping symlink assertions: Windows symlink privilege error 1314");
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
         }
-    } else {
-        eprintln!("skipping symlink assertions: this host cannot create file symlinks");
+        Err(err) => panic!("could not create symlink {link:?}: {err}"),
     }
+    use mp_platform::assets::{AssetSource, FsAssetSource};
+    assert!(
+        FsAssetSource::new(&root)
+            .read_bytes(Path::new("assets/leak.rgba"))
+            .is_err()
+    );
+    assert_eq!(
+        resolve_within(&root, &root, "assets/leak.rgba"),
+        Err(AssetPathError::Symlink)
+    );
+    // A symlink that stays inside the root is fine.
+    let inside = root.join("assets").join("ok.rgba");
+    std::fs::write(root.join("assets").join("real.rgba"), "real").expect("real");
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(root.join("assets").join("real.rgba"), &inside)
+        .expect("internal symlink");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("assets").join("real.rgba"), &inside)
+        .expect("internal symlink");
+    assert_eq!(
+        resolve_within(&root, &root, "assets/ok.rgba").unwrap(),
+        PathBuf::from("assets/ok.rgba")
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

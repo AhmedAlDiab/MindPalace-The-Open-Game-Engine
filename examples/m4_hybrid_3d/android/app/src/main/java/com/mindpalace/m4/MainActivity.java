@@ -1,11 +1,14 @@
 package com.mindpalace.m4;
 
+import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
+import android.view.WindowInsets;
 
 import com.google.androidgamesdk.GameActivity;
 
 /**
- * Loads libm4_hybrid_3d.so and delegates the surface lifecycle to the Rust
+ * Loads the native library and delegates the surface lifecycle to the Rust
  * host.
  *
  * <p>The {@link EngineShim} is created <em>before</em> {@code super.onCreate}
@@ -14,11 +17,50 @@ import com.google.androidgamesdk.GameActivity;
  */
 public final class MainActivity extends GameActivity {
     private EngineShim engineShim;
+    private boolean hasColdLaunchInsets;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         engineShim = new EngineShim(this);
         super.onCreate(savedInstanceState);
+        dispatchColdLaunchInsets();
+    }
+
+    /**
+     * Query initial system bar + display cutout insets synchronously before
+     * frame 0 when {@code rootWindowInsets} is non-null, and avoid letting a
+     * pre-layout zero dispatch clobber already-fetched cold-launch insets.
+     */
+    private void dispatchColdLaunchInsets() {
+        if (getWindow() == null) return;
+        View decor = getWindow().getDecorView();
+        if (decor == null) return;
+        WindowInsets root = decor.getRootWindowInsets();
+        if (root != null && hasNonZeroInsets(root)) {
+            hasColdLaunchInsets = true;
+            decor.dispatchApplyWindowInsets(root);
+        }
+        decor.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (hasColdLaunchInsets && !hasNonZeroInsets(insets)) {
+                return insets;
+            }
+            if (hasNonZeroInsets(insets)) {
+                hasColdLaunchInsets = true;
+            }
+            return view.onApplyWindowInsets(insets);
+        });
+    }
+
+    private static boolean hasNonZeroInsets(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            return bars.left != 0 || bars.top != 0 || bars.right != 0 || bars.bottom != 0;
+        }
+        return insets.getSystemWindowInsetLeft() != 0
+                || insets.getSystemWindowInsetTop() != 0
+                || insets.getSystemWindowInsetRight() != 0
+                || insets.getSystemWindowInsetBottom() != 0;
     }
 
     /**

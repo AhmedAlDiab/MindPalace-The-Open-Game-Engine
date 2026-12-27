@@ -24,6 +24,15 @@ impl PreviewTextures {
     pub(super) fn matches(&self, app: &GameApp) -> bool {
         self.uploaded == revisions(app)
     }
+
+    /// Destroy GPU textures owned exclusively by this set (not shared with a replacement).
+    pub(super) fn destroy(self, backend: &mut dyn mp_render::GpuBackend) {
+        for (_, binding) in self.owners {
+            if let Ok(tex) = Arc::try_unwrap(binding.texture) {
+                tex.destroy(backend);
+            }
+        }
+    }
 }
 
 pub(super) fn upload_preview_textures(
@@ -33,6 +42,7 @@ pub(super) fn upload_preview_textures(
     previous: Option<&PreviewTextures>,
 ) -> Result<PreviewTextures, String> {
     let mut owners = BTreeMap::new();
+    let mut newly_uploaded = Vec::new();
     for upload in app.texture_uploads() {
         // A push and pop can both happen between redraws. Active reloads and
         // slot reuse change the generation; a round trip through the stack does not.
@@ -41,7 +51,21 @@ pub(super) fn upload_preview_textures(
             .filter(|old| old.generation == upload.generation);
         let texture = match cached {
             Some(old) => Arc::clone(&old.texture),
-            None => Arc::new(upload.load(backend)?),
+            None => match upload.load(backend) {
+                Ok(tex) => {
+                    let arc = Arc::new(tex);
+                    newly_uploaded.push(Arc::clone(&arc));
+                    arc
+                }
+                Err(error) => {
+                    for tex in newly_uploaded {
+                        if let Ok(owned) = Arc::try_unwrap(tex) {
+                            owned.destroy(backend);
+                        }
+                    }
+                    return Err(error);
+                }
+            },
         };
         owners.insert(
             upload.slot,
@@ -53,7 +77,9 @@ pub(super) fn upload_preview_textures(
     }
     // Only a complete staged set can advance the drawable revision.
     for (&slot, binding) in &owners {
-        renderer.register_texture_at(backend, slot, binding.texture.id);
+        renderer
+            .register_texture_at(backend, slot, binding.texture.id)
+            .map_err(|error| format!("texture slot {slot} bind group failed: {error}"))?;
     }
     renderer.retain_texture_slots(backend, |slot| owners.contains_key(&slot));
     Ok(PreviewTextures {

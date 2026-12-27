@@ -87,7 +87,10 @@ public class Handler {
             "android/os/VibrationEffect.java",
             r#"package android.os;
 public final class VibrationEffect {
-    public static VibrationEffect createOneShot(long ms, int amp) { return new VibrationEffect(); }
+    public static int oneShotCalls;
+    public static int compositionCalls;
+    public static void resetCounters() { oneShotCalls = 0; compositionCalls = 0; }
+    public static VibrationEffect createOneShot(long ms, int amp) { oneShotCalls++; return new VibrationEffect(); }
     public static Composition startComposition() { return new Composition(); }
     public static final class Composition {
         public static final int PRIMITIVE_TICK = 0;
@@ -95,7 +98,7 @@ public final class VibrationEffect {
         public static final int PRIMITIVE_LOW_TICK = 2;
         public static final int PRIMITIVE_THUD = 3;
         public Composition addPrimitive(int id, float scale) { return this; }
-        public VibrationEffect compose() { return new VibrationEffect(); }
+        public VibrationEffect compose() { compositionCalls++; return new VibrationEffect(); }
     }
 }
 "#,
@@ -104,8 +107,57 @@ public final class VibrationEffect {
             "android/os/Vibrator.java",
             r#"package android.os;
 public class Vibrator {
+    public static boolean primitivesSupported = true;
+    public static int areAllPrimitivesSupportedCalls;
     public boolean hasVibrator() { return true; }
+    public boolean areAllPrimitivesSupported(int... primitiveIds) {
+        areAllPrimitivesSupportedCalls++;
+        return primitivesSupported;
+    }
     public void vibrate(VibrationEffect effect) {}
+}
+"#,
+        ),
+        (
+            "android/os/VibratorManager.java",
+            r#"package android.os;
+public class VibratorManager {
+    private final Vibrator vibrator = new Vibrator();
+    public Vibrator getDefaultVibrator() { return vibrator; }
+}
+"#,
+        ),
+        (
+            "android/os/Bundle.java",
+            r#"package android.os;
+import java.util.HashMap;
+import java.util.Map;
+public class Bundle {
+    private final Map<String, String> strings = new HashMap<>();
+    public void putString(String key, String value) { strings.put(key, value); }
+    public String getString(String key) { return strings.get(key); }
+}
+"#,
+        ),
+        (
+            "android/content/pm/ApplicationInfo.java",
+            r#"package android.content.pm;
+import android.os.Bundle;
+public class ApplicationInfo {
+    public Bundle metaData = new Bundle();
+}
+"#,
+        ),
+        (
+            "android/content/pm/PackageManager.java",
+            r#"package android.content.pm;
+public class PackageManager {
+    public static final int GET_META_DATA = 128;
+    public static class NameNotFoundException extends Exception {}
+    public ApplicationInfo applicationInfo = new ApplicationInfo();
+    public ApplicationInfo getApplicationInfo(String packageName, int flags) throws NameNotFoundException {
+        return applicationInfo;
+    }
 }
 "#,
         ),

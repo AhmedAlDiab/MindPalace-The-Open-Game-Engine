@@ -104,21 +104,30 @@ impl Renderer2D {
         })
     }
 
+    /// Format.
     pub fn format(&self) -> TextureFormat {
         self.format
     }
 
     /// Register a texture handle and return its monotonic slot id.
-    pub fn register_texture(&mut self, backend: &mut dyn GpuBackend, texture: TextureId) -> u32 {
+    pub fn register_texture(
+        &mut self,
+        backend: &mut dyn GpuBackend,
+        texture: TextureId,
+    ) -> Result<u32, String> {
         let mut id = self.next_slot.max(1);
         while self.slots.contains_key(&id) {
-            id = id.checked_add(1).expect("texture slot id exhausted");
+            id = id
+                .checked_add(1)
+                .ok_or_else(|| "texture slot id exhausted".to_owned())?;
         }
-        self.next_slot = id.checked_add(1).expect("texture slot id exhausted");
+        let next_slot = id
+            .checked_add(1)
+            .ok_or_else(|| "texture slot id exhausted".to_owned())?;
         let bind_group = self
             .pipeline
-            .create_bind_group(backend, self.viewport_buffer, texture)
-            .expect("quad bind group creation");
+            .create_bind_group(backend, self.viewport_buffer, texture)?;
+        self.next_slot = next_slot;
         self.slots.insert(
             id,
             TextureSlot {
@@ -126,7 +135,7 @@ impl Renderer2D {
                 bind_group,
             },
         );
-        id
+        Ok(id)
     }
 
     /// Register an offscreen [`RenderTargetInfo`]'s color texture and return its slot id.
@@ -134,68 +143,89 @@ impl Renderer2D {
         &mut self,
         backend: &mut dyn GpuBackend,
         rt: &RenderTargetInfo,
-    ) -> u32 {
+    ) -> Result<u32, String> {
         self.register_texture(backend, rt.color_texture)
     }
 
     /// Register or replace an offscreen render target at a specific slot (`slot > 0`).
+    /// Returns the previously bound [`TextureId`] when a different texture was replaced.
     pub fn register_render_target_at(
         &mut self,
         backend: &mut dyn GpuBackend,
         slot: u32,
         rt: &RenderTargetInfo,
-    ) {
-        self.register_texture_at(backend, slot, rt.color_texture);
+    ) -> Result<Option<TextureId>, String> {
+        self.register_texture_at(backend, slot, rt.color_texture)
     }
 
     /// Register or replace a texture at its authored slot. Slot `0` (white) is reserved.
+    /// Returns the previously bound [`TextureId`] when a different texture was replaced.
     pub fn register_texture_at(
         &mut self,
         backend: &mut dyn GpuBackend,
         slot: u32,
         texture: TextureId,
-    ) {
+    ) -> Result<Option<TextureId>, String> {
         if slot == 0 {
             log::warn!("ignoring register_texture_at for reserved white slot 0");
-            return;
+            return Ok(None);
         }
         let bind_group = self
             .pipeline
-            .create_bind_group(backend, self.viewport_buffer, texture)
-            .expect("quad bind group creation");
-        if let Some(old) = self.slots.insert(
-            slot,
-            TextureSlot {
-                texture,
-                bind_group,
-            },
-        ) {
-            backend.destroy_bind_group(old.bind_group);
-        }
+            .create_bind_group(backend, self.viewport_buffer, texture)?;
+        let replaced = self
+            .slots
+            .insert(
+                slot,
+                TextureSlot {
+                    texture,
+                    bind_group,
+                },
+            )
+            .map(|old| {
+                self.retire_bind_group(backend, old.bind_group);
+                old.texture
+            })
+            .filter(|&prev| prev != texture);
         self.next_slot = self.next_slot.max(slot.saturating_add(1));
+        Ok(replaced)
     }
 
     /// Replace an existing texture slot after an asset hot reload.
+    /// Returns `Ok(Some(previous))` when the slot existed and was updated to a different texture.
     pub fn replace_texture(
         &mut self,
         backend: &mut dyn GpuBackend,
         slot: u32,
         texture: TextureId,
-    ) -> bool {
+    ) -> Result<Option<TextureId>, String> {
         if slot == 0 {
-            return false;
+            return Ok(None);
         }
-        let Some(entry) = self.slots.get_mut(&slot) else {
-            return false;
-        };
+        if !self.slots.contains_key(&slot) {
+            return Ok(None);
+        }
         let next_bg = self
             .pipeline
-            .create_bind_group(backend, self.viewport_buffer, texture)
-            .expect("quad bind group creation");
-        backend.destroy_bind_group(entry.bind_group);
-        entry.texture = texture;
-        entry.bind_group = next_bg;
-        true
+            .create_bind_group(backend, self.viewport_buffer, texture)?;
+        let entry = self.slots.get_mut(&slot).expect("slot checked above");
+        let old_bg = core::mem::replace(&mut entry.bind_group, next_bg);
+        let old_tex = core::mem::replace(&mut entry.texture, texture);
+        self.retire_bind_group(backend, old_bg);
+        Ok((old_tex != texture).then_some(old_tex))
+    }
+
+    /// Return the [`TextureId`] currently bound to `slot`, if registered.
+    pub fn slot_texture(&self, slot: u32) -> Option<TextureId> {
+        self.slots.get(&slot).map(|s| s.texture)
+    }
+
+    fn retire_bind_group(&mut self, backend: &mut dyn GpuBackend, bg: BindGroupId) {
+        if self.instance_next > 0 || self.viewport_next > 0 {
+            self.deferred_bind_groups.push(bg);
+        } else {
+            backend.destroy_bind_group(bg);
+        }
     }
 
     /// Remove a single registered texture slot (`slot > 0`).
@@ -226,6 +256,7 @@ impl Renderer2D {
         });
     }
 
+    /// Return `true` if it has texture.
     pub fn has_texture(&self, slot: u32) -> bool {
         self.slots.contains_key(&slot)
     }
@@ -302,6 +333,7 @@ impl Renderer2D {
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Rebuild for format.
     pub fn rebuild_for_format(
         &mut self,
         backend: &mut impl AsyncGpuBackend,
@@ -311,6 +343,7 @@ impl Renderer2D {
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Rebuild for format sync.
     pub fn rebuild_for_format_sync(
         &mut self,
         backend: &mut dyn GpuBackend,
@@ -340,6 +373,7 @@ impl Renderer2D {
         Ok(())
     }
 
+    /// Shader source.
     pub fn shader_source(&self) -> &str {
         &self.shader_source
     }
@@ -404,7 +438,13 @@ impl Renderer2D {
         }
 
         let uniform = ViewportUniform::new(canvas, camera);
-        let viewport_offset = self.alloc_viewport(backend);
+        let viewport_offset = match self.alloc_viewport(backend) {
+            Ok(offset) => offset,
+            Err(error) => {
+                log::error!("2D viewport ring allocation failed: {error}");
+                return;
+            }
+        };
         cmd.upload_buffer(
             self.viewport_buffer,
             viewport_offset,
@@ -466,6 +506,7 @@ impl Renderer2D {
         }
     }
 
+    /// Destroy.
     pub fn destroy(mut self, backend: &mut dyn GpuBackend) {
         self.flush_deferred(backend);
         for slot in self.slots.into_values() {
@@ -477,28 +518,39 @@ impl Renderer2D {
         self.pipeline.destroy(backend);
     }
 
-    fn alloc_viewport(&mut self, backend: &mut dyn GpuBackend) -> u64 {
+    fn alloc_viewport(&mut self, backend: &mut dyn GpuBackend) -> Result<u64, String> {
         if self.viewport_next >= self.viewport_capacity {
             let capacity = self.viewport_capacity.saturating_mul(2).max(64);
             let buffer =
-                create_viewport_buffer(backend, u64::from(capacity) * self.viewport_stride)
-                    .expect("viewport ring buffer creation");
+                create_viewport_buffer(backend, u64::from(capacity) * self.viewport_stride)?;
+            let mut new_bgs = Vec::with_capacity(self.slots.len());
+            for slot in self.slots.values() {
+                match self
+                    .pipeline
+                    .create_bind_group(backend, buffer, slot.texture)
+                {
+                    Ok(bg) => new_bgs.push(bg),
+                    Err(error) => {
+                        for bg in new_bgs {
+                            backend.destroy_bind_group(bg);
+                        }
+                        backend.destroy_buffer(buffer);
+                        return Err(error);
+                    }
+                }
+            }
             let old = core::mem::replace(&mut self.viewport_buffer, buffer);
             self.deferred_buffers.push(old);
             self.viewport_capacity = capacity;
             self.viewport_next = 0;
-            for slot in self.slots.values_mut() {
-                let next_bg = self
-                    .pipeline
-                    .create_bind_group(backend, self.viewport_buffer, slot.texture)
-                    .expect("quad bind group rebuild");
+            for (slot, next_bg) in self.slots.values_mut().zip(new_bgs) {
                 let old_bg = core::mem::replace(&mut slot.bind_group, next_bg);
                 self.deferred_bind_groups.push(old_bg);
             }
         }
         let offset = u64::from(self.viewport_next) * self.viewport_stride;
         self.viewport_next += 1;
-        offset
+        Ok(offset)
     }
 
     fn ensure_instance_capacity(&mut self, backend: &mut dyn GpuBackend, bytes: u64) {
@@ -572,14 +624,14 @@ mod tests {
         let mut backend = HeadlessRecorderBackend::new();
         let mut r = Renderer2D::new(&mut backend, TextureFormat::Rgba8UnormSrgb).unwrap();
         while r.viewport_next < r.viewport_capacity {
-            let _ = r.alloc_viewport(&mut backend);
+            let _ = r.alloc_viewport(&mut backend).unwrap();
         }
         assert_eq!(r.viewport_capacity, 64);
         r.instance_next = 12;
         r.begin_frame();
         assert_eq!(r.viewport_next, 0);
         assert_eq!(r.instance_next, 0);
-        assert_eq!(r.alloc_viewport(&mut backend), 0);
+        assert_eq!(r.alloc_viewport(&mut backend).unwrap(), 0);
         assert_eq!(r.viewport_capacity, 64);
     }
 
@@ -588,7 +640,7 @@ mod tests {
         let mut backend = HeadlessRecorderBackend::new();
         let mut r = Renderer2D::new(&mut backend, TextureFormat::Rgba8UnormSrgb).unwrap();
         let white_id = r.white_texture.id;
-        let slot = r.register_texture(&mut backend, white_id);
+        let slot = r.register_texture(&mut backend, white_id).unwrap();
         let source = format!("{DEFAULT_QUAD_SHADER}\n// retained");
         assert!(r.set_shader(&mut backend, &source));
         let bgs_before = backend.live_bind_groups();
@@ -604,5 +656,32 @@ mod tests {
                 .is_err()
         );
         assert_eq!(r.format(), TextureFormat::Rgba8Unorm);
+    }
+
+    #[test]
+    fn register_and_replace_return_errors_and_track_replaced_texture() {
+        let mut backend = HeadlessRecorderBackend::new();
+        let mut r = Renderer2D::new(&mut backend, TextureFormat::Rgba8UnormSrgb).unwrap();
+        let stale = {
+            let t = Texture2D::white(&mut backend).unwrap();
+            let id = t.id;
+            t.destroy(&mut backend);
+            id
+        };
+        assert!(r.register_texture(&mut backend, stale).is_err());
+        let a = Texture2D::white(&mut backend).unwrap();
+        let b = Texture2D::white(&mut backend).unwrap();
+        assert_eq!(r.register_texture_at(&mut backend, 3, a.id).unwrap(), None);
+        assert_eq!(r.slot_texture(3), Some(a.id));
+        assert!(r.replace_texture(&mut backend, 3, stale).is_err());
+        assert_eq!(r.slot_texture(3), Some(a.id));
+        assert_eq!(
+            r.replace_texture(&mut backend, 3, b.id).unwrap(),
+            Some(a.id)
+        );
+        assert_eq!(r.slot_texture(3), Some(b.id));
+        r.destroy(&mut backend);
+        a.destroy(&mut backend);
+        b.destroy(&mut backend);
     }
 }

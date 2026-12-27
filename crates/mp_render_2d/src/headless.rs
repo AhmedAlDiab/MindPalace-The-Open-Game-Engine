@@ -1,7 +1,7 @@
 //! Offscreen 2D renderer used by `mp snap` and screenshot tests.
 //!
-//! Owns a [`WgpuBackend`], a primary offscreen [`RenderTargetInfo`], a
-//! [`Renderer2D`], and a reusable [`CommandList`]. `RenderTargetRef::Surface`
+//! Owns a [`mp_render::WgpuBackend`], a primary offscreen [`mp_render::RenderTargetInfo`], a
+//! [`Renderer2D`], and a reusable [`mp_render::CommandList`]. `RenderTargetRef::Surface`
 //! resolves internally to the primary offscreen target.
 
 use mp_core::Color;
@@ -24,9 +24,12 @@ pub struct HeadlessRenderer {
     pub(crate) cmd: CommandList,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    last_draw_calls: u64,
+    last_batch_count: u64,
 }
 
 impl HeadlessRenderer {
+    /// Create a new instance.
     pub fn new(width: u32, height: u32) -> Result<Self, RenderError> {
         let width = width.max(1);
         let height = height.max(1);
@@ -59,35 +62,54 @@ impl HeadlessRenderer {
             cmd: CommandList::with_capacity(64 * 1024, 32, 8, 128),
             width,
             height,
+            last_draw_calls: 0,
+            last_batch_count: 0,
         })
     }
 
+    /// Size.
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
 
+    /// GPU.
     pub fn gpu(&self) -> &GpuContext {
         self.backend.gpu()
     }
 
+    /// Backend.
     pub fn backend(&self) -> &WgpuBackend {
         &self.backend
     }
 
+    /// Backend mut.
     pub fn backend_mut(&mut self) -> &mut WgpuBackend {
         &mut self.backend
     }
 
+    /// Target info.
     pub fn target_info(&self) -> RenderTargetInfo {
         self.target
     }
 
+    /// Renderer.
     pub fn renderer(&self) -> &Renderer2D {
         &self.renderer
     }
 
+    /// Renderer mut.
     pub fn renderer_mut(&mut self) -> &mut Renderer2D {
         &mut self.renderer
+    }
+
+    /// Number of instanced draw ranges emitted in the most recent non-empty render.
+    pub fn last_draw_calls(&self) -> u64 {
+        self.last_draw_calls
+    }
+
+    /// Number of non-empty quad batches in the most recent non-empty render.
+    pub fn last_batch_count(&self) -> u64 {
+        self.last_batch_count
     }
 
     /// Borrow both the backend and 2D renderer mutably for texture slot updates.
@@ -105,17 +127,26 @@ impl HeadlessRenderer {
         viewport: Option<ViewportRect>,
     ) {
         self.render_pass(Some(clear), instances, canvas, camera, viewport, None);
+        if !instances.is_empty() {
+            let draws = self.batch.draw_ranges().len() as u64;
+            self.last_draw_calls = draws.max(1);
+            self.last_batch_count = 1;
+        }
     }
 
     /// Register a texture handle with the owned 2D renderer (slot 0 is white).
-    pub fn register_texture(&mut self, texture: TextureId) -> u32 {
+    pub fn register_texture(&mut self, texture: TextureId) -> Result<u32, String> {
         self.renderer.register_texture(&mut self.backend, texture)
     }
 
     /// Register or replace a texture handle at a specific slot (`slot > 0`).
-    pub fn register_texture_at(&mut self, slot: u32, texture: TextureId) {
+    pub fn register_texture_at(
+        &mut self,
+        slot: u32,
+        texture: TextureId,
+    ) -> Result<Option<TextureId>, String> {
         self.renderer
-            .register_texture_at(&mut self.backend, slot, texture);
+            .register_texture_at(&mut self.backend, slot, texture)
     }
 
     /// Clear the target once, let `record` add passes into the same command list, then submit.
@@ -177,6 +208,7 @@ impl HeadlessRenderer {
         self.renderer.set_shader(&mut self.backend, source)
     }
 
+    /// Adapter info.
     pub fn adapter_info(&self) -> mp_render::AdapterInfo {
         self.backend.adapter_info()
     }

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 
 use mlua::{Function, Lua, Table, Value};
@@ -71,8 +71,8 @@ pub(crate) fn install_sandbox_with_log_ring(
         config.root_dir.clone(),
         config.script_source.clone(),
         config.script_root_prefix.clone(),
-        instructions,
     )?;
+    let _ = instructions;
 
     // Enable Luau read-only globals / safeenv sandboxing after installing `mp`.
     lua.sandbox(true)
@@ -110,7 +110,6 @@ fn install_require(
     root_dir: Option<PathBuf>,
     script_source: Option<Arc<dyn AssetSource>>,
     script_root_prefix: Option<String>,
-    instructions: Arc<AtomicU32>,
 ) -> Result<(), ScriptError> {
     let cache = Arc::new(Mutex::new(HashMap::<String, Value>::new()));
     let active = Arc::new(Mutex::new(std::collections::HashSet::<String>::new()));
@@ -167,7 +166,6 @@ fn install_require(
                         .to_owned(),
                 )),
             };
-            instructions.store(0, Ordering::Relaxed);
             let result = match source {
                 Ok(source) => lua.load(&source).set_name(rel.as_str()).eval::<Value>(),
                 Err(err) => Err(err),

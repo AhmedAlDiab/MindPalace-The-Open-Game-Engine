@@ -5,18 +5,26 @@ use serde::Serialize;
 const ALIGN_TOL: f32 = 2.0;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+/// Spatial box.
 pub struct SpatialBox {
+    /// Name.
     pub name: String,
+    /// Kind.
     pub kind: String,
     /// `[x, y, width, height]` in canvas coordinates.
     pub rect: [f32; 4],
+    /// Whether visible is enabled.
     pub visible: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+/// Query result.
 pub struct QueryResult {
+    /// Query.
     pub query: String,
+    /// Whether passed is enabled.
     pub passed: bool,
+    /// Detail.
     pub detail: String,
 }
 

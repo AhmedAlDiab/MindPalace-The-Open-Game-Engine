@@ -81,6 +81,7 @@ pub struct PolygonPipeline {
 
 impl PolygonPipeline {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Create a new instance.
     pub fn new(backend: &mut impl AsyncGpuBackend, format: TextureFormat) -> Result<Self, String> {
         pollster::block_on(Self::new_async(backend, format))
     }
@@ -145,16 +146,19 @@ impl PolygonPipeline {
         })
     }
 
+    /// Format.
     pub fn format(&self) -> TextureFormat {
         self.format
     }
 
+    /// Begin frame.
     pub fn begin_frame(&mut self) {
         self.v_offset = 0;
         self.i_offset = 0;
         self.viewport_next = 0;
     }
 
+    /// Flush deferred.
     pub fn flush_deferred(&mut self, backend: &mut dyn GpuBackend) {
         for buf in self.deferred_buffers.drain(..) {
             backend.destroy_buffer(buf);
@@ -165,6 +169,7 @@ impl PolygonPipeline {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Record.
     pub fn record(
         &mut self,
         backend: &mut dyn GpuBackend,
@@ -191,6 +196,7 @@ impl PolygonPipeline {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Record ex.
     pub fn record_ex(
         &mut self,
         backend: &mut dyn GpuBackend,
@@ -305,6 +311,7 @@ impl PolygonPipeline {
         pass.draw_indexed(0..batch.indices().len() as u32, 0, 0..1);
     }
 
+    /// Destroy.
     pub fn destroy(mut self, backend: &mut dyn GpuBackend) {
         self.flush_deferred(backend);
         for row in self.pipelines {

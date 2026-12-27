@@ -1,0 +1,4 @@
+{"type":"hello","protocol_version":1}
+{"id":1,"op":"ping"}
+{"id":2,"op":"schema","params":{"component":"Transform"}}
+{"id":3,"op":"shutdown"}

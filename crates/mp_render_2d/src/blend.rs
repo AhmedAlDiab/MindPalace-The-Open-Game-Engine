@@ -8,14 +8,19 @@ use mp_render::BlendModeDesc;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BlendMode2D {
     #[default]
+    /// Alpha variant.
     Alpha = 0,
+    /// Additive variant.
     Additive = 1,
+    /// Multiply variant.
     Multiply = 2,
 }
 
 impl BlendMode2D {
+    /// All constant.
     pub const ALL: [Self; 3] = [Self::Alpha, Self::Additive, Self::Multiply];
 
+    /// Construct from bits.
     pub const fn from_bits(bits: u32) -> Self {
         match bits & 0x3 {
             1 => Self::Additive,
@@ -24,10 +29,12 @@ impl BlendMode2D {
         }
     }
 
+    /// Index.
     pub const fn index(self) -> usize {
         self as usize
     }
 
+    /// Convert to blend descriptor.
     pub const fn to_blend_desc(self) -> BlendModeDesc {
         match self {
             Self::Alpha => BlendModeDesc::Alpha,

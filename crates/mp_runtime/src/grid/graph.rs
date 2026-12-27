@@ -5,8 +5,11 @@ use super::heap::{heap_pop, heap_push};
 /// Directed edge metadata returned by [`FixedGraph::neighbors`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GraphEdge {
+    /// To.
     pub to: u16,
+    /// Weight.
     pub weight: u32,
+    /// Delay.
     pub delay: u16,
 }
 
@@ -29,6 +32,7 @@ impl<const MAX_NODES: usize, const MAX_EDGES: usize> Default for FixedGraph<MAX_
 }
 
 impl<const MAX_NODES: usize, const MAX_EDGES: usize> FixedGraph<MAX_NODES, MAX_EDGES> {
+    /// Create a new instance.
     pub const fn new() -> Self {
         Self {
             head: [-1; MAX_NODES],
@@ -42,6 +46,7 @@ impl<const MAX_NODES: usize, const MAX_EDGES: usize> FixedGraph<MAX_NODES, MAX_E
         }
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.head[..self.node_count].fill(-1);
         self.tail[..self.node_count].fill(-1);
@@ -49,14 +54,17 @@ impl<const MAX_NODES: usize, const MAX_EDGES: usize> FixedGraph<MAX_NODES, MAX_E
         self.edge_count = 0;
     }
 
+    /// Node count.
     pub fn node_count(&self) -> usize {
         self.node_count
     }
 
+    /// Edge count.
     pub fn edge_count(&self) -> usize {
         self.edge_count
     }
 
+    /// Add node.
     pub fn add_node(&mut self) -> Option<usize> {
         if self.node_count >= MAX_NODES || self.node_count > u16::MAX as usize {
             return None;
@@ -68,6 +76,7 @@ impl<const MAX_NODES: usize, const MAX_EDGES: usize> FixedGraph<MAX_NODES, MAX_E
         Some(id)
     }
 
+    /// Add edge.
     pub fn add_edge(&mut self, from: usize, to: usize, weight: u32, delay: u16) -> Option<usize> {
         if from >= self.node_count || to >= self.node_count || self.edge_count >= MAX_EDGES {
             return None;
@@ -168,9 +177,13 @@ impl<const MAX_NODES: usize, const MAX_EDGES: usize> FixedGraph<MAX_NODES, MAX_E
 /// One scheduled deterministic signal/pulse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pulse {
+    /// Node.
     pub node: u16,
+    /// Deliver tick.
     pub deliver_tick: u64,
+    /// Payload.
     pub payload: u32,
+    /// Seq.
     pub seq: u32,
 }
 
@@ -211,6 +224,7 @@ impl<const MAX_PULSES: usize> PulseRouter<MAX_PULSES> {
         seq: 0,
     };
 
+    /// Create a new instance.
     pub const fn new() -> Self {
         Self {
             heap: [Self::EMPTY; MAX_PULSES],
@@ -220,20 +234,24 @@ impl<const MAX_PULSES: usize> PulseRouter<MAX_PULSES> {
         }
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.len = 0;
         self.next_seq = 0;
         self.dropped = 0;
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
+    /// Dropped pulses.
     pub fn dropped_pulses(&self) -> u32 {
         self.dropped
     }

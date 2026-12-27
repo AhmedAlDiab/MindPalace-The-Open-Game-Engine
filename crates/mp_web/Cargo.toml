@@ -1,5 +1,5 @@
 [package]
-name = "mp_web"
+name = "mindpalace-web"
 description = "Browser host foundation for MindPalace web builds"
 version.workspace = true
 edition.workspace = true
@@ -7,6 +7,20 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/mindpalace-web"
+readme = "README.md"
+keywords.workspace = true
+categories = ["wasm", "game-development"]
+include = ["Cargo.toml", "README.md", "src/**/*"]
+
+
+[package.metadata.docs.rs]
+default-target = "wasm32-unknown-unknown"
+targets = ["wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+name = "mp_web"
 
 [features]
 default = []
@@ -19,15 +33,15 @@ serde_json.workspace = true
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 js-sys = "=0.3.107"
 log.workspace = true
-mp_audio = { path = "../mp_audio" }
-mp_platform = { path = "../mp_platform" }
-mp_render = { path = "../mp_render" }
-mp_render_2d = { path = "../mp_render_2d" }
-mp_render_3d = { path = "../mp_render_3d" }
-mp_runtime = { path = "../mp_runtime" }
-mp_schema = { path = "../mp_schema" }
-mp_script = { path = "../mp_script", optional = true }
-mp_ui = { path = "../mp_ui" }
+mp_audio.workspace = true
+mp_platform.workspace = true
+mp_render.workspace = true
+mp_render_2d.workspace = true
+mp_render_3d.workspace = true
+mp_runtime.workspace = true
+mp_schema.workspace = true
+mp_script = { workspace = true, optional = true }
+mp_ui.workspace = true
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"
 web-sys = { version = "0.3.107", features = [

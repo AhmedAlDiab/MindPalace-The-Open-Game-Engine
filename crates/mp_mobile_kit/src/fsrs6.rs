@@ -27,13 +27,18 @@ pub const FSRS6_DEFAULT_WEIGHTS: [f32; 21] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Rating {
+    /// Again variant.
     Again = 1,
+    /// Hard variant.
     Hard = 2,
+    /// Good variant.
     Good = 3,
+    /// Easy variant.
     Easy = 4,
 }
 
 impl Rating {
+    /// Borrow as f32.
     pub const fn as_f32(self) -> f32 {
         self as u8 as f32
     }
@@ -42,19 +47,28 @@ impl Rating {
 /// Serializable card state for `VersionedSave<FsrsCard>`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FsrsCard {
+    /// Stability.
     pub stability: f32,
+    /// Difficulty.
     pub difficulty: f32,
+    /// Last review in seconds.
     pub last_review_secs: i64,
+    /// Reps.
     pub reps: u32,
+    /// Lapses.
     pub lapses: u32,
 }
 
 /// Result of scheduling one review at `now_secs`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FsrsOutcome {
+    /// Card.
     pub card: FsrsCard,
+    /// Next due in seconds.
     pub next_due_secs: i64,
+    /// Interval days.
     pub interval_days: f32,
+    /// Retrievability.
     pub retrievability: f32,
 }
 
@@ -84,6 +98,7 @@ fn clamp_d(d: f32) -> f32 {
 }
 
 impl Fsrs6 {
+    /// Return a copy configured with defaults.
     pub const fn with_defaults() -> Self {
         Self {
             w: FSRS6_DEFAULT_WEIGHTS,

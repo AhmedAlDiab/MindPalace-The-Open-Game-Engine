@@ -8,7 +8,9 @@ use mp_core::{Aabb3, Sphere3};
 
 use crate::camera::Camera3D;
 
+/// Occluder width constant.
 pub const OCCLUDER_WIDTH: usize = 64;
+/// Occluder height constant.
 pub const OCCLUDER_HEIGHT: usize = 36;
 
 /// Six normalized inward-facing frustum planes (`n·p + d >= 0` is inside).

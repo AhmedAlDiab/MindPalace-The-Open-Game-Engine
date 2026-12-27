@@ -39,7 +39,9 @@ fn headless_minimap_main_and_hud_order_and_rebuild_no_leaks() {
         .create_render_target(&rt_desc("minimap", 64, 64, true, false))
         .unwrap();
     let mut renderer = Renderer2D::new(&mut backend, TextureFormat::Rgba8UnormSrgb).unwrap();
-    let slot = renderer.register_texture(&mut backend, minimap.color_texture);
+    let slot = renderer
+        .register_texture(&mut backend, minimap.color_texture)
+        .unwrap();
 
     let cam = CameraView {
         x: 32.0,
@@ -129,7 +131,9 @@ fn single_submission_offscreen_scene_and_hud_both_survive() {
         .expect("main rt");
     let mut renderer =
         Renderer2D::new(&mut backend, TextureFormat::Rgba8UnormSrgb).expect("renderer2d");
-    let mini_slot = renderer.register_texture(&mut backend, minimap.color_texture);
+    let mini_slot = renderer
+        .register_texture(&mut backend, minimap.color_texture)
+        .unwrap();
 
     let cam = CameraView {
         x: 32.0,

@@ -14,7 +14,6 @@ use mp_platform::{
     PlatformServices, SafeAreaInsets, StorageService, StorageState, UiCommand, UiDispatcher,
     validate_key,
 };
-use mp_render_2d::fit_viewport;
 use mp_runtime::{TouchEvent, TouchPhase};
 use ndk::native_window::NativeWindow;
 use raw_window_handle::{
@@ -238,11 +237,11 @@ where
                 .native_window()
                 .map(|window| (window.width().max(1) as u32, window.height().max(1) as u32));
             if let Ok(mut iter) = app.input_events_iter() {
-                // `Cancel` must reach every pointer, so the clear happens once
-                // after the whole motion event, never inside the pointer loop.
-                let mut clear_all_pointers = false;
                 while iter.next(|event| {
                     if let InputEvent::MotionEvent(motion) = event {
+                        // `Cancel` must reach every pointer, so the clear happens once
+                        // after the whole motion event, never inside the pointer loop.
+                        let mut clear_all_pointers = false;
                         let action = motion.action();
                         let phase = match action {
                             MotionAction::Down | MotionAction::PointerDown => TouchPhase::Down,
@@ -270,21 +269,29 @@ where
                             if let (Some((canvas_w, canvas_h)), Some((width, height))) =
                                 (canvas, surface_size)
                             {
-                                let viewport = fit_viewport(
-                                    width,
-                                    height,
-                                    canvas_w as f32 / canvas_h.max(1) as f32,
-                                );
-                                x = (x - viewport.x) / viewport.width.max(1.0) * canvas_w as f32;
-                                y = (y - viewport.y) / viewport.height.max(1.0) * canvas_h as f32;
-                                if phase == TouchPhase::Down
-                                    && (!(0.0..=canvas_w as f32).contains(&x)
-                                        || !(0.0..=canvas_h as f32).contains(&y))
-                                {
+                                let mode = game.viewport_mode();
+                                let canvas_f = [canvas_w as f32, canvas_h as f32];
+                                if let Some([cx, cy]) = mp_runtime::viewport::physical_to_canvas(
+                                    mode,
+                                    [x, y],
+                                    [width, height],
+                                    canvas_f,
+                                ) {
+                                    x = cx;
+                                    y = cy;
+                                } else if phase == TouchPhase::Down {
                                     continue;
+                                } else {
+                                    let vp = mp_runtime::viewport::viewport_rect(
+                                        mode,
+                                        [width, height],
+                                        canvas_f,
+                                    );
+                                    x = ((x - vp[0]) / vp[2].max(1.0) * canvas_f[0])
+                                        .clamp(0.0, canvas_f[0]);
+                                    y = ((y - vp[1]) / vp[3].max(1.0) * canvas_f[1])
+                                        .clamp(0.0, canvas_f[1]);
                                 }
-                                x = x.clamp(0.0, canvas_w as f32);
-                                y = y.clamp(0.0, canvas_h as f32);
                             }
                             // Android's event time is nanoseconds since boot;
                             // the engine speaks microseconds.
@@ -329,14 +336,14 @@ where
                                 timestamp_us,
                             });
                         }
+                        if clear_all_pointers {
+                            active_pointers.fill(None);
+                        }
                         InputStatus::Handled
                     } else {
                         InputStatus::Unhandled
                     }
                 }) {}
-                if clear_all_pointers {
-                    active_pointers.fill(None);
-                }
             } else {
                 log::warn!("failed to acquire Android input event iterator");
             }
@@ -477,6 +484,7 @@ pub struct AndroidPlatform {
 }
 
 impl AndroidPlatform {
+    /// Wrap the `GameActivity` handle and initialize storage recovery state.
     pub fn new(app: AndroidApp) -> Self {
         Self {
             app,
@@ -484,6 +492,7 @@ impl AndroidPlatform {
         }
     }
 
+    /// Borrow the underlying `AndroidApp` handle.
     pub fn app(&self) -> &AndroidApp {
         &self.app
     }

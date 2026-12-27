@@ -2,6 +2,7 @@
 use mp_core::StableId;
 
 #[derive(Clone, Debug)]
+/// Entity pool.
 pub struct EntityPool<const N: usize> {
     slots: [Option<StableId>; N],
     active: [bool; N],
@@ -15,6 +16,7 @@ impl<const N: usize> Default for EntityPool<N> {
 }
 
 impl<const N: usize> EntityPool<N> {
+    /// Create a new instance.
     pub const fn new() -> Self {
         Self {
             slots: [None; N],
@@ -50,12 +52,14 @@ impl<const N: usize> EntityPool<N> {
         }
         None
     }
+    /// Release.
     pub fn release(&mut self, id: StableId) -> bool {
         let Some(index) = self.slots.iter().position(|slot| *slot == Some(id)) else {
             return false;
         };
         std::mem::replace(&mut self.active[index], false)
     }
+    /// Return `true` if active.
     pub fn is_active(&self, id: StableId) -> bool {
         self.slots
             .iter()
@@ -69,9 +73,11 @@ impl<const N: usize> EntityPool<N> {
             .zip(&self.active)
             .filter_map(|(slot, active)| if *active { *slot } else { None })
     }
+    /// Active count.
     pub fn active_count(&self) -> usize {
         self.active.iter().filter(|active| **active).count()
     }
+    /// Registered count.
     pub fn registered_count(&self) -> usize {
         self.slots.iter().filter(|slot| slot.is_some()).count()
     }

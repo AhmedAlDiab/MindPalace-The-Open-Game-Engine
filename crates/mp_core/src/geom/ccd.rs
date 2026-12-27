@@ -82,7 +82,7 @@ pub fn sweep_circle_aabb(
     }
     // Initial overlap returns t = 0 with outward unit separation normal.
     if let Some(mtv) = aabb_circle_mtv(aabb, &moving) {
-        let normal = unit_normal_or([-mtv[0], -mtv[1]], [-unit_dir[0], -unit_dir[1]]);
+        let normal = unit_normal_or(mtv, [-unit_dir[0], -unit_dir[1]]);
         let contact = [
             moving.center[0] - normal[0] * moving.radius,
             moving.center[1] - normal[1] * moving.radius,

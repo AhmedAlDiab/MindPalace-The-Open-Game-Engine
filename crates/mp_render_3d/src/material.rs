@@ -23,10 +23,12 @@ pub enum PassKind3D {
 }
 
 impl PassKind3D {
+    /// Index.
     pub const fn index(self) -> usize {
         self as usize
     }
 
+    /// All.
     pub const fn all() -> [Self; 3] {
         [Self::Opaque, Self::AlphaMask, Self::Transparent]
     }
@@ -39,14 +41,23 @@ pub struct MaterialId(pub u32);
 /// Data-driven material descriptor declared outside WGSL shaders.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MaterialDesc3D {
+    /// Base color.
     pub base_color: [f32; 4],
+    /// Specular exponent.
     pub specular_exponent: f32,
+    /// Specular strength.
     pub specular_strength: f32,
+    /// Alpha cutoff.
     pub alpha_cutoff: f32,
+    /// Pass.
     pub pass: PassKind3D,
+    /// Whether double sided is enabled.
     pub double_sided: bool,
+    /// Whether cast shadows is enabled.
     pub cast_shadows: bool,
+    /// Whether receive shadows is enabled.
     pub receive_shadows: bool,
+    /// Base color texture.
     pub base_color_texture: Option<(TextureId, SamplerId)>,
 }
 
@@ -70,6 +81,7 @@ impl Default for MaterialDesc3D {
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct MaterialUniform {
+    /// Base color.
     pub base_color: [f32; 4],
     /// `x` = specular_exponent, `y` = specular_strength, `z` = alpha_cutoff
     /// (`0.0` disables discard), `w` = receive_shadows (`1.0` or `0.0`).
@@ -80,6 +92,7 @@ const _: () = assert!(core::mem::size_of::<MaterialUniform>() == 32);
 const _: () = assert!(core::mem::align_of::<MaterialUniform>() == 16);
 
 impl MaterialUniform {
+    /// Construct from descriptor.
     pub fn from_desc(desc: &MaterialDesc3D) -> Self {
         let cutoff = if matches!(desc.pass, PassKind3D::AlphaMask) {
             desc.alpha_cutoff.clamp(0.0, 1.0)
@@ -100,7 +113,9 @@ impl MaterialUniform {
 
 /// Live material record owned by [`crate::Renderer3D`].
 pub struct Material3D {
+    /// Descriptor.
     pub desc: MaterialDesc3D,
+    /// Uniform.
     pub uniform: MaterialUniform,
     pub(crate) uniform_buffer: BufferId,
     pub(crate) bind_group: BindGroupId,
@@ -119,6 +134,7 @@ pub struct InstanceData3D {
 const _: () = assert!(core::mem::size_of::<InstanceData3D>() == 80);
 
 impl InstanceData3D {
+    /// Create a new instance.
     pub const fn new(model: [[f32; 4]; 4], base_color: [f32; 4]) -> Self {
         Self { model, base_color }
     }
@@ -151,6 +167,7 @@ impl InstanceData3D {
         },
     ];
 
+    /// Vertex layout constant.
     pub const VERTEX_LAYOUT: VertexBufferLayoutDesc<'static> = VertexBufferLayoutDesc {
         array_stride: 80,
         step_mode: VertexStepMode::Instance,
@@ -161,19 +178,28 @@ impl InstanceData3D {
 /// Data-declared vertex attribute semantic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VertexSemantic3D {
+    /// Position variant.
     Position,
+    /// Normal variant.
     Normal,
+    /// UV variant.
     Uv,
+    /// Color variant.
     Color,
+    /// Instance model variant.
     InstanceModel,
+    /// Instance color variant.
     InstanceColor,
 }
 
 /// Data-driven mesh vertex layout declared outside WGSL shaders.
 #[derive(Clone, Copy, Debug)]
 pub struct MeshLayout3D {
+    /// Label.
     pub label: &'static str,
+    /// Buffers.
     pub buffers: &'static [VertexBufferLayoutDesc<'static>],
+    /// Semantics.
     pub semantics: &'static [VertexSemantic3D],
 }
 

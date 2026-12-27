@@ -11,10 +11,13 @@ use mp_script::{ScriptConfig, ScriptError, ScriptVm, with_app_scope};
 
 thread_local! {
     static REQUESTED: Cell<usize> = const { Cell::new(0) };
+    static COUNTING: Cell<bool> = const { Cell::new(false) };
 }
 
 fn record(bytes: usize) {
-    let _ = REQUESTED.try_with(|counter| counter.set(counter.get().saturating_add(bytes)));
+    if COUNTING.try_with(Cell::get).unwrap_or(false) {
+        let _ = REQUESTED.try_with(|n| n.set(n.get().saturating_add(bytes)));
+    }
 }
 
 struct CountingAllocator;
@@ -85,13 +88,15 @@ end }
 
 fn measure(vm: &ScriptVm, run: impl FnOnce() -> Result<(), ScriptError>) {
     let before = vm.used_memory();
-    let rust_before = REQUESTED.get();
+    REQUESTED.set(0);
+    COUNTING.set(true);
     let result = run();
-    let rust_after = REQUESTED.get();
+    COUNTING.set(false);
+    let rust_bytes = REQUESTED.get();
     let after = vm.used_memory();
-    assert_ne!(rust_after, usize::MAX, "allocation counter saturated");
+    assert_ne!(rust_bytes, usize::MAX, "allocation counter saturated");
     result.expect("all measured callbacks must succeed");
-    assert_eq!(rust_after - rust_before, 0, "Rust bytes requested");
+    assert_eq!(rust_bytes, 0, "Rust bytes requested");
     assert_eq!(after, before, "Luau heap changed");
     assert!(after <= 1024 * 1024);
 }

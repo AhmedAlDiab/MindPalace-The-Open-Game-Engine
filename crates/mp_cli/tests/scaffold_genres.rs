@@ -57,6 +57,45 @@ fn all_four_genres_scaffold_validate_and_simulate() {
         if genre == "grid" {
             assert_eq!(sim_json["entities"], 16);
         }
+
+        let matrix_out = Command::new(mp)
+            .args([
+                "snap",
+                "--scene",
+                root.to_str().unwrap(),
+                "--matrix",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            matrix_out.status.success(),
+            "snap --matrix {genre} failed: {}",
+            String::from_utf8_lossy(&matrix_out.stdout)
+        );
+        let matrix_json: serde_json::Value = serde_json::from_slice(&matrix_out.stdout).unwrap();
+        assert_eq!(matrix_json["ok"], true);
+        assert_eq!(matrix_json["violation_count"], 0);
+
+        let check_out = Command::new(mp)
+            .args(["check", root.to_str().unwrap(), "--ticks", "5", "--json"])
+            .output()
+            .unwrap();
+        assert!(
+            check_out.status.success(),
+            "check {genre} failed: {}",
+            String::from_utf8_lossy(&check_out.stdout)
+        );
+        let check_json: serde_json::Value = serde_json::from_slice(&check_out.stdout).unwrap();
+        assert_eq!(check_json["ok"], true);
+        assert!(
+            check_json["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["name"] == "matrix" && s["ok"] == true && s["violation_count"] == 0),
+            "check {genre} missing passing matrix stage: {check_json}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

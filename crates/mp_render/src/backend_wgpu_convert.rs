@@ -34,31 +34,35 @@ pub(crate) fn to_wgpu_format(format: TextureFormat) -> wgpu::TextureFormat {
     }
 }
 
-pub(crate) fn from_wgpu_format(format: wgpu::TextureFormat) -> TextureFormat {
+pub(crate) fn try_from_wgpu_format(format: wgpu::TextureFormat) -> Option<TextureFormat> {
     match format {
-        wgpu::TextureFormat::Rgba8UnormSrgb => TextureFormat::Rgba8UnormSrgb,
-        wgpu::TextureFormat::Bgra8UnormSrgb => TextureFormat::Bgra8UnormSrgb,
-        wgpu::TextureFormat::Rgba8Unorm => TextureFormat::Rgba8Unorm,
-        wgpu::TextureFormat::Bgra8Unorm => TextureFormat::Bgra8Unorm,
-        wgpu::TextureFormat::Rgba16Float => TextureFormat::Rgba16Float,
-        wgpu::TextureFormat::Rgb10a2Unorm => TextureFormat::Rgb10a2Unorm,
-        wgpu::TextureFormat::Depth24Plus => TextureFormat::Depth24Plus,
-        wgpu::TextureFormat::Depth24PlusStencil8 => TextureFormat::Depth24PlusStencil8,
-        wgpu::TextureFormat::Depth32Float => TextureFormat::Depth32Float,
-        wgpu::TextureFormat::Bc7RgbaUnorm => TextureFormat::Bc7RgbaUnorm,
-        wgpu::TextureFormat::Bc7RgbaUnormSrgb => TextureFormat::Bc7RgbaUnormSrgb,
-        wgpu::TextureFormat::Etc2Rgb8Unorm => TextureFormat::Etc2Rgb8Unorm,
-        wgpu::TextureFormat::Etc2Rgb8UnormSrgb => TextureFormat::Etc2Rgb8UnormSrgb,
+        wgpu::TextureFormat::Rgba8UnormSrgb => Some(TextureFormat::Rgba8UnormSrgb),
+        wgpu::TextureFormat::Bgra8UnormSrgb => Some(TextureFormat::Bgra8UnormSrgb),
+        wgpu::TextureFormat::Rgba8Unorm => Some(TextureFormat::Rgba8Unorm),
+        wgpu::TextureFormat::Bgra8Unorm => Some(TextureFormat::Bgra8Unorm),
+        wgpu::TextureFormat::Rgba16Float => Some(TextureFormat::Rgba16Float),
+        wgpu::TextureFormat::Rgb10a2Unorm => Some(TextureFormat::Rgb10a2Unorm),
+        wgpu::TextureFormat::Depth24Plus => Some(TextureFormat::Depth24Plus),
+        wgpu::TextureFormat::Depth24PlusStencil8 => Some(TextureFormat::Depth24PlusStencil8),
+        wgpu::TextureFormat::Depth32Float => Some(TextureFormat::Depth32Float),
+        wgpu::TextureFormat::Bc7RgbaUnorm => Some(TextureFormat::Bc7RgbaUnorm),
+        wgpu::TextureFormat::Bc7RgbaUnormSrgb => Some(TextureFormat::Bc7RgbaUnormSrgb),
+        wgpu::TextureFormat::Etc2Rgb8Unorm => Some(TextureFormat::Etc2Rgb8Unorm),
+        wgpu::TextureFormat::Etc2Rgb8UnormSrgb => Some(TextureFormat::Etc2Rgb8UnormSrgb),
         wgpu::TextureFormat::Astc {
             block: wgpu::AstcBlock::B4x4,
             channel: wgpu::AstcChannel::Unorm,
-        } => TextureFormat::Astc4x4Unorm,
+        } => Some(TextureFormat::Astc4x4Unorm),
         wgpu::TextureFormat::Astc {
             block: wgpu::AstcBlock::B4x4,
             channel: wgpu::AstcChannel::UnormSrgb,
-        } => TextureFormat::Astc4x4UnormSrgb,
-        _ => TextureFormat::Rgba8UnormSrgb,
+        } => Some(TextureFormat::Astc4x4UnormSrgb),
+        _ => None,
     }
+}
+
+pub(crate) fn from_wgpu_format(format: wgpu::TextureFormat) -> TextureFormat {
+    try_from_wgpu_format(format).unwrap_or(TextureFormat::Rgba8UnormSrgb)
 }
 
 pub(crate) fn from_wgpu_format_features(features: wgpu::TextureFormatFeatures) -> FormatFeatures {

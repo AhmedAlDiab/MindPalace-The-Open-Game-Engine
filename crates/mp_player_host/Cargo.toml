@@ -1,5 +1,5 @@
 [package]
-name = "mp_player_host"
+name = "mindpalace-player-host"
 description = "Reusable player host (settings, scene loading, Android presentation) for data-only projects"
 version.workspace = true
 edition.workspace = true
@@ -7,22 +7,36 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/mindpalace-player-host"
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+include = ["Cargo.toml", "README.md", "src/**/*"]
+
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+targets = ["x86_64-unknown-linux-gnu"]
+
+[lib]
+name = "mp_player_host"
 
 [features]
 default = []
 scripting = ["dep:mp_script"]
 
 [dependencies]
-mp_platform = { path = "../mp_platform" }
-mp_runtime = { path = "../mp_runtime" }
-mp_schema = { path = "../mp_schema" }
-mp_script = { path = "../mp_script", optional = true }
+mp_platform.workspace = true
+mp_runtime.workspace = true
+mp_schema.workspace = true
+mp_script = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 log.workspace = true
-mp_android = { path = "../mp_android" }
-mp_core = { path = "../mp_core" }
-mp_render = { path = "../mp_render" }
-mp_render_2d = { path = "../mp_render_2d" }
+mp_android.workspace = true
+mp_core.workspace = true
+mp_render.workspace = true
+mp_render_2d.workspace = true

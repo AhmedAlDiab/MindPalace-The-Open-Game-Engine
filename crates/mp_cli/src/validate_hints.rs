@@ -40,6 +40,7 @@ pub const ERROR_CODES: &[&str] = &[
     "INVALID_INSTANCE_VALUE",
     "INVALID_JSON",
     "INVALID_MAX_WIDTH",
+    "INVALID_PATCH_POINTER",
     "INVALID_SHADER",
     "INVALID_SHADER_PATH",
     "INVALID_SIZE",
@@ -74,10 +75,13 @@ pub const ERROR_CODES: &[&str] = &[
     "TOO_MANY_NAMED_NODES",
     "TOO_MANY_TEXTS",
     "TOO_MANY_WIDGETS",
+    "UNKNOWN_ACTION",
+    "UNKNOWN_COMPONENT",
     "UNKNOWN_FIELD",
     "UNKNOWN_INSTANCE_FIELD",
     "UNKNOWN_PREFAB",
     "UNKNOWN_TILE_CHAR",
+    "UNREADABLE_ASSET",
     "UNSUPPORTED_VERSION",
     "ZERO_SCALE",
 ];
@@ -231,8 +235,9 @@ fn unknown_field_hint(path: &str, message: &str) -> String {
     if valid.is_empty() {
         format!("remove unknown field `{field}`")
     } else {
+        let suggestion = crate::suggest::format_suggestion_prefix(&field, &valid);
         format!(
-            "remove unknown field `{field}`; valid here: {}",
+            "{suggestion}remove unknown field `{field}`; valid here: {}",
             valid.join(", ")
         )
     }
@@ -262,7 +267,17 @@ fn enum_hint(path: &str, message: &str) -> String {
         .unwrap_or_default();
     let variants: Vec<&str> = variants.iter().map(String::as_str).collect();
     if !variants.is_empty() {
-        return format!("expected one of: {}", variants.join(", "));
+        let bad = message
+            .split("unknown variant `")
+            .nth(1)
+            .and_then(|s| s.split('`').next())
+            .unwrap_or("");
+        let suggestion = if bad.is_empty() {
+            String::new()
+        } else {
+            crate::suggest::format_suggestion_prefix(bad, &variants)
+        };
+        return format!("{suggestion}expected one of: {}", variants.join(", "));
     }
     let fallback: &[&str] = if path.ends_with(".shape") {
         &["rounded_rect", "circle"]

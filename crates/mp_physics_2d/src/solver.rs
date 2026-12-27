@@ -164,20 +164,29 @@ pub fn solve_contact_position(a: &mut RigidBody2D, b: &mut RigidBody2D, c: &Cont
         return;
     }
     if a.body_type == BodyType::Dynamic {
-        a.pos[0] -= n[0] * p * a.inv_mass;
-        a.pos[1] -= n[1] * p * a.inv_mass;
-        a.rot -= ra_cn * p * a.inv_inertia;
+        a.apply_position_correction(
+            [-n[0] * p * a.inv_mass, -n[1] * p * a.inv_mass],
+            -ra_cn * p * a.inv_inertia,
+        );
     }
     if b.body_type == BodyType::Dynamic {
-        b.pos[0] += n[0] * p * b.inv_mass;
-        b.pos[1] += n[1] * p * b.inv_mass;
-        b.rot += rb_cn * p * b.inv_inertia;
+        b.apply_position_correction(
+            [n[0] * p * b.inv_mass, n[1] * p * b.inv_mass],
+            rb_cn * p * b.inv_inertia,
+        );
     }
 }
 
-/// Deterministic sort key order `(a.0, b.0)` for contacts.
+/// Deterministic, stable, zero-allocation sort order `(a.0, b.0)` for contacts.
 pub fn sort_contacts(contacts: &mut [Contact2D]) {
-    contacts.sort_by_key(|c| (c.a.0, c.b.0));
+    for i in 1..contacts.len() {
+        let key = (contacts[i].a.0, contacts[i].b.0);
+        let mut j = i;
+        while j > 0 && (contacts[j - 1].a.0, contacts[j - 1].b.0) > key {
+            contacts.swap(j - 1, j);
+            j -= 1;
+        }
+    }
 }
 
 #[cfg(test)]

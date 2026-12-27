@@ -1,9 +1,14 @@
 //! Shared logical-canvas camera projection and its exact inverse.
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Camera view.
 pub struct CameraView {
+    /// X component.
     pub x: f32,
+    /// Y component.
     pub y: f32,
+    /// Zoom.
     pub zoom: f32,
+    /// Rotation in radians.
     pub rotation_rad: f32,
 }
 impl Default for CameraView {
@@ -17,6 +22,7 @@ impl Default for CameraView {
     }
 }
 impl CameraView {
+    /// Centered on.
     pub fn centered_on(canvas: (u32, u32)) -> Self {
         Self {
             x: canvas.0.max(1) as f32 * 0.5,
@@ -44,6 +50,7 @@ impl CameraView {
             rotation_rad: 0.0,
         }
     }
+    /// Screen to world.
     pub fn screen_to_world(self, screen_px: [f32; 2], canvas: [f32; 2]) -> [f32; 2] {
         let (s, c) = mp_core::sin_cos_rad(self.rotation_rad);
         let z = self.zoom.max(0.01_f32.next_up());
@@ -51,6 +58,7 @@ impl CameraView {
         let y = (screen_px[1] - canvas[1].max(1.) * 0.5) / z;
         [self.x + c * x - s * y, self.y + s * x + c * y]
     }
+    /// World to screen.
     pub fn world_to_screen(self, world: [f32; 2], canvas: [f32; 2]) -> [f32; 2] {
         let (s, c) = mp_core::sin_cos_rad(self.rotation_rad);
         let z = self.zoom.max(0.01_f32.next_up());

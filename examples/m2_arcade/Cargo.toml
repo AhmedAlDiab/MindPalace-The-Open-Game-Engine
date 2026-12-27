@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+publish = false
 
 [features]
 default = []
@@ -27,25 +28,25 @@ path = "src/main.rs"
 
 [dependencies]
 hecs.workspace = true
-mp_audio = { path = "../../crates/mp_audio" }
-mp_core = { path = "../../crates/mp_core" }
-mp_ecs = { path = "../../crates/mp_ecs" }
-mp_platform = { path = "../../crates/mp_platform" }
-mp_render = { path = "../../crates/mp_render" }
-mp_render_2d = { path = "../../crates/mp_render_2d" }
-mp_runtime = { path = "../../crates/mp_runtime" }
-mp_schema = { path = "../../crates/mp_schema" }
+mp_audio.workspace = true
+mp_core.workspace = true
+mp_ecs.workspace = true
+mp_platform.workspace = true
+mp_render.workspace = true
+mp_render_2d.workspace = true
+mp_runtime.workspace = true
+mp_schema.workspace = true
 serde.workspace = true
 
 [target.'cfg(all(not(target_os = "android"), not(all(target_arch = "wasm32", target_os = "unknown"))))'.dependencies]
-mp_runner = { path = "../../crates/mp_runner" }
+mp_runner.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 log.workspace = true
-mp_android = { path = "../../crates/mp_android" }
+mp_android.workspace = true
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-mp_web = { path = "../../crates/mp_web" }
+mp_web.workspace = true
 wasm-bindgen = "=0.2.130"
 
 [dev-dependencies]

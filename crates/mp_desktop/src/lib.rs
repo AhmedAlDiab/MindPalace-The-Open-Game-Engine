@@ -10,6 +10,11 @@
 //! always watched, so editing `scenes/main.scene.json` updates the live window.
 //! Saves wake the event loop through an [`EventLoopProxy`] even when the window
 //! is unfocused; the normal loop also keeps redrawing at 60 Hz.
+//!
+//! Primary types: [`run`], [`PreviewOptions`], and [`OverlayFlags`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 mod hot_reload;
 mod input;
@@ -18,6 +23,8 @@ mod preview_loop;
 mod preview_textures;
 pub mod screenshot;
 pub mod storage;
+pub mod storage_service;
+pub use storage_service::DesktopStorageService;
 mod ui_preview;
 
 use overlay::push_overlay_quads;
@@ -54,6 +61,7 @@ use crate::input::{PointerState, TouchEvent, TouchPhase};
 /// Wake-up signal sent from the filesystem watcher thread.
 #[derive(Clone, Copy, Debug)]
 pub enum UserEvent {
+    /// Reload variant.
     Reload,
 }
 
@@ -61,30 +69,41 @@ pub enum UserEvent {
 #[derive(Debug, thiserror::Error)]
 pub enum DesktopError {
     #[error("event loop failed: {0}")]
+    /// Event loop variant.
     EventLoop(String),
     #[error("window creation failed: {0}")]
+    /// Window variant.
     Window(String),
     #[error("could not read shader {}: {source}", path.display())]
+    /// Shader variant.
     Shader {
+        /// Path.
         path: PathBuf,
+        /// Source.
         source: std::io::Error,
     },
     #[error("could not record input: {0}")]
+    /// Record variant.
     Record(String),
     #[error("scene build failed: {0}")]
+    /// Scene variant.
     Scene(String),
     #[error("preview startup failed: {0}")]
+    /// Startup variant.
     Startup(String),
     #[error("renderer failed: {0}")]
+    /// Render variant.
     Render(#[from] mp_render::RenderError),
 }
 
 /// Options for [`run`].
 #[derive(Clone)]
 pub struct PreviewOptions {
+    /// Title.
     pub title: String,
     /// Initial logical window size; independent of the scene canvas.
     pub initial_window_size: (u32, u32),
+    /// Scene.
     pub scene: Scene,
     /// Deterministic seed used to construct the preview world.
     pub seed: u64,
@@ -94,6 +113,7 @@ pub struct PreviewOptions {
     pub record_out: Option<PathBuf>,
     /// Scene file on disk. Its parent directory is watched for hot reload.
     pub scene_path: PathBuf,
+    /// Whether phone frame is enabled.
     pub phone_frame: bool,
     /// Optional WGSL file that is loaded and watched for hot reload.
     pub shader_path: Option<PathBuf>,
@@ -163,6 +183,7 @@ pub fn run(options: PreviewOptions) -> Result<(), DesktopError> {
             seed: Some(app.options.seed),
             date: app.options.date.map(mp_runtime::calendar::format_utc_date),
             insets: app.state.as_ref().map(|state| state.app.safe_area()),
+            ..InputScript::default()
         };
         let text = script
             .to_json_pretty()
@@ -250,6 +271,8 @@ struct PreviewState {
     last_frame: Instant,
     cadence: PreviewCadence,
     pointer: PointerState,
+    /// True only while pointer `0` has an active drag that began inside the viewport.
+    active_viewport_drag: bool,
     phone_frame: bool,
     canvas: (u32, u32),
     camera: CameraView,
@@ -295,12 +318,14 @@ impl PreviewState {
             .graphics
             .as_mut()
             .ok_or("preview graphics unavailable")?;
-        graphics.textures = upload_preview_textures(
+        let next = upload_preview_textures(
             &self.app,
             &mut graphics.renderer2d,
             &mut backend,
             Some(&graphics.textures),
         )?;
+        let old = std::mem::replace(&mut graphics.textures, next);
+        old.destroy(&mut backend);
         Ok(())
     }
 }
@@ -344,6 +369,12 @@ fn apply_initial_shader(
 }
 
 impl PreviewGraphics {
+    fn destroy(self, backend: &mut dyn mp_render::GpuBackend) {
+        self.renderer2d.destroy(backend);
+        self.materials.destroy(backend);
+        self.textures.destroy(backend);
+    }
+
     fn new(
         app: &GameApp,
         renderer: &RenderManager,
@@ -573,11 +604,10 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
 
         window.request_redraw();
         let now = Instant::now();
+        let persistent_storage = storage::FileStorage::for_project(&self.options.scene_path);
+        mp_runtime::host_requests::drain_storage(&mut app, &persistent_storage);
         self.state = Some(PreviewState {
-            persistent_storage: storage::FileStorage::new(
-                mp_platform::assets::project_root(&self.options.scene_path)
-                    .join(".mindpalace/saves"),
-            ),
+            persistent_storage,
             window,
             renderer,
             graphics: Some(graphics),
@@ -589,6 +619,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             last_frame: now,
             cadence: PreviewCadence::new(now),
             pointer: PointerState::default(),
+            active_viewport_drag: false,
             phone_frame: self.options.phone_frame,
             canvas: (canvas_w, canvas_h),
             camera,
@@ -636,10 +667,14 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
     ) {
         match event {
             WindowEvent::CloseRequested => {
-                if let Some(state) = self.state.as_mut()
-                    && let Some(audio) = state.app.audio_mut()
-                {
-                    let _ = audio.pause();
+                if let Some(state) = self.state.as_mut() {
+                    mp_runtime::host_requests::drain_storage(
+                        &mut state.app,
+                        &state.persistent_storage,
+                    );
+                    if let Some(audio) = state.app.audio_mut() {
+                        let _ = audio.pause();
+                    }
                 }
                 event_loop.exit();
             }
@@ -810,9 +845,9 @@ impl PreviewApp {
             state.ui_preview.step(delta as f32);
         }
         let current = revisions(&state.app);
-        // An unchanged UI document can still contain resolved image slots and
-        // UVs from before a hot reload or an asset change during simulation.
-        if before_reload != current {
+        // Reset UiPreview only when the scene revision changes; preserve live
+        // focus and scroll state across asset-only reloads.
+        if before_reload.0 != current.0 {
             state.ui_preview = UiPreview::new();
         }
         // Attempt once per change, not on every frame of a failed revision.
@@ -826,7 +861,13 @@ impl PreviewApp {
                 previous.map(|g| &g.textures),
                 state.plugin.as_deref(),
             ) {
-                Ok(graphics) => state.graphics = Some(graphics),
+                Ok(graphics) => {
+                    if let (Some(old), Some(mut backend)) =
+                        (state.graphics.replace(graphics), state.renderer.backend())
+                    {
+                        old.destroy(&mut backend);
+                    }
+                }
                 Err(error) => eprintln!("scene rendering setup failed: {error}"),
             }
         } else if before_reload != current
@@ -964,6 +1005,18 @@ impl PreviewApp {
             batch,
         );
         let mut first_instance = batch.len() as u32;
+        renderer2d.record_scissored_at(
+            &mut backend,
+            &mut cmd,
+            mp_render::RenderTargetRef::Surface,
+            canvas,
+            camera,
+            viewport,
+            ui_preview.base_batch_mut(),
+            None,
+            first_instance,
+        );
+        first_instance += ui_preview.base_batch_mut().len() as u32;
         for i in 0..ui_preview.scroll_count() {
             let (id, scissor) = ui_preview.scroll_pass(i);
             ui_preview.emit_scroll(app, id, canvas_f, insets);
@@ -1062,9 +1115,17 @@ impl PreviewApp {
             if let (Some(mut backend), Some(graphics)) = (renderer.backend(), graphics.as_mut()) {
                 graphics.materials.begin_frame();
                 let renderer2d = &mut graphics.renderer2d;
+                let live_format = renderer.surface_texture_format();
+                let mut captured_is_bgra = false;
                 let (canvas, camera, viewport, clear_color) = (*canvas, *camera, *viewport, *clear);
                 let result =
                     backend.capture_offscreen_rgba(width, height, |b, cmd, target_ref, fmt| {
+                        captured_is_bgra = matches!(
+                            fmt,
+                            mp_render::TextureFormat::Bgra8Unorm
+                                | mp_render::TextureFormat::Bgra8UnormSrgb
+                        );
+                        let _ = renderer2d.rebuild_for_format(b, fmt);
                         renderer2d.begin_frame();
                         if let Some(stage) = graphics.render_stage.as_mut() {
                             stage.prepare(app, width, height);
@@ -1090,6 +1151,18 @@ impl PreviewApp {
                         );
                         if !req.hide_ui {
                             let mut first_instance = batch.len() as u32;
+                            renderer2d.record_scissored_at(
+                                b,
+                                cmd,
+                                target_ref,
+                                canvas,
+                                camera,
+                                viewport,
+                                ui_preview.base_batch_mut(),
+                                None,
+                                first_instance,
+                            );
+                            first_instance += ui_preview.base_batch_mut().len() as u32;
                             for i in 0..ui_preview.scroll_count() {
                                 let (id, scissor) = ui_preview.scroll_pass(i);
                                 ui_preview.emit_scroll(app, id, canvas_f, insets);
@@ -1119,7 +1192,15 @@ impl PreviewApp {
                             );
                         }
                     });
-                match result {
+                if let Some(format) = live_format {
+                    let _ = renderer2d.rebuild_for_format(&mut backend, format);
+                }
+                match result.map(|mut rgba| {
+                    if captured_is_bgra {
+                        mp_render::swizzle_bgra_to_rgba(&mut rgba);
+                    }
+                    rgba
+                }) {
                     Ok(rgba) => {
                         let saved = if req.action.wants_save() || req.action.wants_share() {
                             let path = screenshot::output_path(&req.label, app.tick());
@@ -1336,8 +1417,24 @@ fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
         canvas,
     );
     let Some((x, y)) = resolve_canvas_point(canvas, x, y, event.phase) else {
+        if event.pointer_id == 0 && matches!(event.phase, TouchPhase::Down) {
+            state.active_viewport_drag = false;
+        }
         return;
     };
+    if event.pointer_id == 0 {
+        match event.phase {
+            TouchPhase::Down => state.active_viewport_drag = true,
+            TouchPhase::Move if !state.active_viewport_drag => return,
+            TouchPhase::Up | TouchPhase::Cancel => {
+                if !state.active_viewport_drag {
+                    return;
+                }
+                state.active_viewport_drag = false;
+            }
+            _ => {}
+        }
+    }
     let phase = match event.phase {
         TouchPhase::Down => mp_runtime::TouchPhase::Down,
         TouchPhase::Move => mp_runtime::TouchPhase::Move,

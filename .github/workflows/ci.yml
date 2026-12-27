@@ -56,13 +56,13 @@ jobs:
 
       - name: Public docs, wiki map and CI gates
         if: runner.os == 'Linux'
-        run: cargo test -p mp_cli --test docs_contract --locked
+        run: cargo test -p mindpalace-cli --test docs_contract --locked
 
       - name: Reject simultaneous AdMob and LevelPlay
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          if output=$(cargo check -q -p mp_android --features admob,levelplay --locked 2>&1); then
+          if output=$(cargo check -q -p mindpalace-android --features admob,levelplay --locked 2>&1); then
             echo 'Expected the mutually exclusive ad features to fail compilation'
             exit 1
           fi
@@ -133,7 +133,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           Remove-Item Env:\MP_KEYSTORE_*, Env:\MP_KEY_ALIAS, Env:\MP_KEY_PASSWORD -ErrorAction SilentlyContinue
           $output = Join-Path $env:RUNNER_TEMP 'signing.json'
-          cargo run -q -p mp_cli --locked -- build android --release --apk --json examples/m2_arcade > $output
+          cargo run -q -p mindpalace-cli --locked -- build android --release --apk --json examples/m2_arcade > $output
           $code = $LASTEXITCODE
           $raw = Get-Content -LiteralPath $output -Raw -ErrorAction SilentlyContinue
           Write-Host $raw
@@ -206,25 +206,25 @@ jobs:
       - name: m2_arcade hash is unchanged (debug)
         shell: pwsh
         run: |
-          cargo run -q -p mp_cli --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json | Out-Null
+          cargo run -q -p mindpalace-cli --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "m2_arcade debug determinism diverged (exit $LASTEXITCODE)" }
 
       - name: m2_arcade hash is unchanged (release)
         shell: pwsh
         run: |
-          cargo run -q -p mp_cli --release --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json | Out-Null
+          cargo run -q -p mindpalace-cli --release --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "m2_arcade release determinism diverged (exit $LASTEXITCODE)" }
 
       - name: m2_arcade snapshot state without replay input is unchanged (debug)
         shell: pwsh
         run: |
-          cargo run -q -p mp_cli --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --expect f55156021c8928ca --json | Out-Null
+          cargo run -q -p mindpalace-cli --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --expect f55156021c8928ca --json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "snapshot state debug diverged (exit $LASTEXITCODE)" }
 
       - name: m2_arcade snapshot state without replay input is unchanged (release)
         shell: pwsh
         run: |
-          cargo run -q -p mp_cli --release --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --expect f55156021c8928ca --json | Out-Null
+          cargo run -q -p mindpalace-cli --release --locked -- sim examples/m2_arcade --ticks 600 --seed 42 --expect f55156021c8928ca --json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "snapshot state release diverged (exit $LASTEXITCODE)" }
 
       - name: fresh 2d-arcade scaffold hash is unchanged (debug + release)
@@ -232,27 +232,27 @@ jobs:
         run: |
           $project = Join-Path $env:RUNNER_TEMP "mp-ci-scaffold"
           Remove-Item $project -Recurse -Force -ErrorAction SilentlyContinue
-          cargo run -q -p mp_cli --release --locked -- new $project --template 2d-arcade --json | Out-Null
+          cargo run -q -p mindpalace-cli --release --locked -- new $project --template 2d-arcade --json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "mp new failed (exit $LASTEXITCODE)" }
-          cargo run -q -p mp_cli --locked -- sim $project --ticks 600 --seed 42 --date 2026-01-01 --expect 04f1d8d81584f121 --json | Out-Null
+          cargo run -q -p mindpalace-cli --locked -- sim $project --ticks 600 --seed 42 --date 2026-01-01 --expect 04f1d8d81584f121 --json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "scaffold debug determinism diverged (exit $LASTEXITCODE)" }
-          cargo run -q -p mp_cli --release --locked -- sim $project --ticks 600 --seed 42 --date 2026-01-01 --expect 04f1d8d81584f121 --json | Out-Null
+          cargo run -q -p mindpalace-cli --release --locked -- sim $project --ticks 600 --seed 42 --date 2026-01-01 --expect 04f1d8d81584f121 --json | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "scaffold release determinism diverged (exit $LASTEXITCODE)" }
 
       - name: Physics, Luau, and Collider2d/Material2d locked hashes (debug + release)
         shell: pwsh
         run: |
-          cargo test -p mp_physics_2d --test physics_integration --locked
+          cargo test -p mindpalace-physics-2d --test physics_integration --locked
           if ($LASTEXITCODE -ne 0) { throw "mp_physics_2d debug determinism diverged" }
-          cargo test -p mp_physics_2d --release --test physics_integration --locked
+          cargo test -p mindpalace-physics-2d --release --test physics_integration --locked
           if ($LASTEXITCODE -ne 0) { throw "mp_physics_2d release determinism diverged" }
-          cargo test -p mp_script --test determinism --locked
+          cargo test -p mindpalace-script --test determinism --locked
           if ($LASTEXITCODE -ne 0) { throw "mp_script debug determinism diverged" }
-          cargo test -p mp_script --release --test determinism --locked
+          cargo test -p mindpalace-script --release --test determinism --locked
           if ($LASTEXITCODE -ne 0) { throw "mp_script release determinism diverged" }
-          cargo test -p mp_runtime --test snapshot_components --locked
+          cargo test -p mindpalace-runtime --test snapshot_components --locked
           if ($LASTEXITCODE -ne 0) { throw "mp_runtime snapshot_components debug determinism diverged" }
-          cargo test -p mp_runtime --release --test snapshot_components --locked
+          cargo test -p mindpalace-runtime --release --test snapshot_components --locked
           if ($LASTEXITCODE -ne 0) { throw "mp_runtime snapshot_components release determinism diverged" }
 
   android-ndk-check:
@@ -281,17 +281,17 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Check Android base crates
-        run: cargo ndk -t arm64-v8a --platform 27 check --locked -p mp_android -p m0_surface -p mp_audio -p mp_player_host
+        run: cargo ndk -t arm64-v8a --platform 27 check --locked -p mindpalace-android -p m0_surface -p mindpalace-audio -p mindpalace-player-host
 
       - name: Clippy Android base crates
         run: |
           rustup component add clippy
-          cargo ndk -t arm64-v8a --platform 27 clippy --locked -q -p mp_android -p mp_player_host -- -D warnings
+          cargo ndk -t arm64-v8a --platform 27 clippy --locked -q -p mindpalace-android -p mindpalace-player-host -- -D warnings
 
       - name: Check each Android service feature
         run: |
           for feature in play-billing play-games admob levelplay; do
-            cargo ndk -t arm64-v8a --platform 27 check --locked -p mp_android --features "$feature"
+            cargo ndk -t arm64-v8a --platform 27 check --locked -p mindpalace-android --features "$feature"
           done
           for feature in monetization-admob monetization-levelplay billing-googleplay play-games scripting; do
             cargo ndk -t arm64-v8a --platform 27 check --locked -p mp_player --features "$feature"
@@ -347,9 +347,9 @@ jobs:
       - name: Clippy wasm32 browser crates
         run: |
           cargo clippy --target wasm32-unknown-unknown --locked --lib --message-format=short \
-            -p mp_core -p mp_platform -p mp_audio -p mp_ecs -p mp_schema -p mp_ui \
-            -p mp_render -p mp_render_2d -p mp_render_3d -p mp_runtime \
-            -p mp_mobile_kit -p mp_physics_2d -p mp_web -p m2_arcade -p m4_hybrid_3d \
+            -p mindpalace-core -p mindpalace-platform -p mindpalace-audio -p mindpalace-ecs -p mindpalace-schema -p mindpalace-ui \
+            -p mindpalace-render -p mindpalace-render-2d -p mindpalace-render-3d -p mindpalace-runtime \
+            -p mindpalace-mobile-kit -p mindpalace-physics-2d -p mindpalace-web -p m2_arcade -p m4_hybrid_3d \
             -- -D warnings
           SYSROOT="$WASI_SDK_PATH/share/wasi-sysroot"
           export CC_wasm32_unknown_unknown="$WASI_SDK_PATH/bin/clang"
@@ -360,13 +360,13 @@ jobs:
           export LUAU_CXXFLAGS="--target=wasm32-wasip1 --sysroot=$SYSROOT -fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -include stdlib.h"
           export CXXFLAGS_wasm32_unknown_unknown="$LUAU_CXXFLAGS"
           cargo clippy --target wasm32-unknown-unknown --locked --lib --message-format=short \
-            -p mp_script -- -D warnings
+            -p mindpalace-script -- -D warnings
           cargo clippy --target wasm32-unknown-unknown --locked --lib --message-format=short \
-            -p mp_web --features scripting -- -D warnings
+            -p mindpalace-web --features scripting -- -D warnings
 
       - name: Build and verify release web bundles
         run: |
-          cargo build -q -p mp_cli --bin mp --locked
+          cargo build -q -p mindpalace-cli --bin mp --locked
           ./target/debug/mp doctor --web examples/m2_arcade --json
           ./target/debug/mp doctor --web examples/m4_hybrid_3d --json
           ./target/debug/mp build web --release --json examples/m2_arcade
@@ -1073,3 +1073,42 @@ jobs:
           if failed:
               sys.exit(1)
           PY
+
+  publish-and-docs:
+    name: crates.io packaging, docs.rs & parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux audio dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config
+
+      - name: Install Rust and wasm32 target
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.CI_TOOLCHAIN }}
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Verify docs.rs-equivalent rustdoc builds
+        env:
+          RUSTDOCFLAGS: "--cfg docsrs -D warnings"
+        run: |
+          cargo doc --no-deps --locked --all-features \
+            -p mindpalace-core -p mindpalace-platform -p mindpalace-audio -p mindpalace-schema -p mindpalace-ecs \
+            -p mindpalace-physics-2d -p mindpalace-render -p mindpalace-ui -p mindpalace-tools \
+            -p mindpalace-render-2d -p mindpalace-render-3d -p mindpalace-runtime -p mindpalace-desktop \
+            -p mindpalace-mobile-kit -p mindpalace-script -p mindpalace-player-host -p mindpalace-runner
+          cargo doc --no-deps --locked -p mindpalace-android --features admob,play-billing,play-games
+          cargo doc --no-deps --locked -p mindpalace-web
+          cargo doc --no-deps --locked --target wasm32-unknown-unknown -p mindpalace-web
+
+      - name: Verify crate tarballs and workspace publish dry-run
+        run: bash scripts/publish-crates.sh --dry-run
+
+      - name: Check crates.io published version parity
+        run: bash scripts/publish-crates.sh --check-parity

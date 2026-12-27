@@ -10,8 +10,8 @@ use mp_render::{
 pub struct Pipeline3DConfig {
     /// Enable standard source-alpha blending for translucent meshes.
     pub alpha_blend: bool,
-    /// Sample count. Only `1` is currently supported; non-1/MSAA requests
-    /// are rejected because a multisampled color resolve path is not implemented.
+    /// Sample count. Supports `1` (no MSAA) and `4` (4× MSAA resolved to the
+    /// destination target); all other values are rejected.
     pub sample_count: u32,
     /// Bind a base-color texture + sampler at `@group(2)`.
     pub textured: bool,
@@ -29,9 +29,13 @@ impl Default for Pipeline3DConfig {
 
 /// GLES3-safe RGBA8 3D texture plus linear-filtering sampler (`@group(2)`).
 pub struct Texture3D {
+    /// Identifier.
     pub id: TextureId,
+    /// Sampler.
     pub sampler: SamplerId,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
 }
 
@@ -103,6 +107,7 @@ impl Texture3D {
             .expect("1x1 white texture must always succeed")
     }
 
+    /// Destroy.
     pub fn destroy(self, backend: &mut dyn GpuBackend) {
         backend.destroy_sampler(self.sampler);
         backend.destroy_texture(self.id);

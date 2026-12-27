@@ -67,7 +67,7 @@ impl Renderer3D {
             Some(Err(error)) => {
                 backend.destroy_texture(id);
                 if let Some(old) = self.depth.take() {
-                    backend.destroy_texture(old.id);
+                    self.retire_depth_texture(backend, old.id);
                 }
                 self.pending_depth_check = None;
                 self.failed_depth = Some(size);
@@ -75,14 +75,14 @@ impl Renderer3D {
             }
             Some(Ok(())) => {
                 if let Some(old) = self.depth.replace(DepthTarget { id, size }) {
-                    backend.destroy_texture(old.id);
+                    self.retire_depth_texture(backend, old.id);
                 }
                 self.pending_depth_check = None;
                 Ok(())
             }
             None => {
                 if let Some(old) = self.depth.replace(DepthTarget { id, size }) {
-                    backend.destroy_texture(old.id);
+                    self.retire_depth_texture(backend, old.id);
                 }
                 self.pending_depth_check = Some((id, size));
                 Ok(())

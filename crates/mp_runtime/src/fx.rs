@@ -47,7 +47,7 @@ struct EmitterState {
 /// All declarative scene effects for one loaded scene.
 pub struct FxState {
     tweens: TweenPool,
-    tween_writes: [TweenWrite; MAX_TWEENS],
+    tween_writes: Box<[TweenWrite]>,
     particles: ParticlePool,
     emitters: Vec<EmitterState>,
     transition: SceneTransition,
@@ -76,6 +76,7 @@ impl FxState {
     pub(crate) fn set_transition(&mut self, transition: SceneTransition) {
         self.transition = transition;
     }
+    /// Construct from scene.
     pub fn from_scene(scene: &Scene, seed: u64) -> Self {
         let mut tweens = TweenPool::new();
         for def in &scene.tweens {
@@ -115,11 +116,15 @@ impl FxState {
         );
         Self {
             tweens,
-            tween_writes: [TweenWrite {
-                id: StableId(0),
-                property: TweenProperty::Position,
-                value: [0.0; 4],
-            }; MAX_TWEENS],
+            tween_writes: vec![
+                TweenWrite {
+                    id: StableId(0),
+                    property: TweenProperty::Position,
+                    value: [0.0; 4],
+                };
+                MAX_TWEENS
+            ]
+            .into_boxed_slice(),
             particles: ParticlePool::new(seed),
             emitters,
             transition,
@@ -136,6 +141,7 @@ impl FxState {
         self.step_scaled(world, dt, dt)
     }
 
+    /// Step scaled.
     pub fn step_scaled(
         &mut self,
         world: &mut MpWorld,

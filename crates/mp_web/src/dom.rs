@@ -50,10 +50,13 @@ pub(crate) fn window() -> Result<Window, WebError> {
 /// Find the requested canvas or create and style one on the document body.
 pub(crate) fn ensure_canvas(window: &Window, id: &str) -> Result<HtmlCanvasElement, WebError> {
     let document = browser_document(window)?;
-    let canvas = if let Some(element) = document.get_element_by_id(id) {
-        element
-            .dyn_into::<HtmlCanvasElement>()
-            .map_err(|_| WebError::new(format!("element #{id} is not a canvas")))?
+    let (canvas, created) = if let Some(element) = document.get_element_by_id(id) {
+        (
+            element
+                .dyn_into::<HtmlCanvasElement>()
+                .map_err(|_| WebError::new(format!("element #{id} is not a canvas")))?,
+            false,
+        )
     } else {
         let canvas = document
             .create_element("canvas")
@@ -70,11 +73,15 @@ pub(crate) fn ensure_canvas(window: &Window, id: &str) -> Result<HtmlCanvasEleme
             .map_err(|error| {
                 WebError::new(format!("canvas insertion failed: {}", js_error(&error)))
             })?;
-        canvas
+        (canvas, true)
     };
-    canvas
-        .set_attribute("style", CANVAS_STYLE)
-        .map_err(|error| WebError::new(format!("canvas styling failed: {}", js_error(&error))))?;
+    if created || canvas.get_attribute("style").is_none() {
+        canvas
+            .set_attribute("style", CANVAS_STYLE)
+            .map_err(|error| {
+                WebError::new(format!("canvas styling failed: {}", js_error(&error)))
+            })?;
+    }
     Ok(canvas)
 }
 
@@ -219,6 +226,12 @@ fn device_pixel_ratio(window: &Window) -> f64 {
 }
 
 fn css_size(window: &Window, canvas: &HtmlCanvasElement) -> (f64, f64) {
+    let rect = element_rect(canvas).unwrap_or([0.0; 4]);
+    let rect_width = rect[2];
+    let rect_height = rect[3];
+    if usable(rect_width) && usable(rect_height) {
+        return (rect_width, rect_height);
+    }
     let inner_width = window
         .inner_width()
         .ok()
@@ -232,13 +245,7 @@ fn css_size(window: &Window, canvas: &HtmlCanvasElement) -> (f64, f64) {
     if usable(inner_width) && usable(inner_height) {
         return (inner_width, inner_height);
     }
-    let rect = element_rect(canvas).unwrap_or([0.0; 4]);
-    let rect_width = rect[2];
-    let rect_height = rect[3];
-    if usable(rect_width) && usable(rect_height) {
-        return (rect_width, rect_height);
-    }
-    (inner_width.max(rect_width), inner_height.max(rect_height))
+    (rect_width.max(inner_width), rect_height.max(inner_height))
 }
 
 fn usable(value: f64) -> bool {

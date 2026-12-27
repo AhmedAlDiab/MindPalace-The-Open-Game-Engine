@@ -121,6 +121,27 @@ fn exhaustion_and_clear_never_recycle_ids() {
 }
 
 #[test]
+fn stale_raw_despawned_entity_reports_no_such_id_consistently() {
+    let mut world = MpWorld::new();
+    let (stale_id, raw_entity) = world.spawn();
+    world.insert(stale_id, Marker(1)).unwrap();
+    world.world_mut().despawn(raw_entity).unwrap();
+
+    assert_eq!(world.entity(stale_id), None);
+    let expected = ComponentError::NoSuchId(stale_id);
+    assert_eq!(world.get::<&Marker>(stale_id).err(), Some(expected));
+    assert_eq!(world.remove::<Marker>(stale_id), Err(expected));
+    assert_eq!(world.insert(stale_id, Marker(2)), Err(expected));
+
+    let (fresh_id, _) = world.spawn();
+    assert_ne!(fresh_id, stale_id);
+    world.insert(fresh_id, Marker(3)).unwrap();
+    assert_eq!(world.entity(stale_id), None);
+    assert_eq!(world.get::<&Marker>(stale_id).err(), Some(expected));
+    assert_eq!(world.get::<&Marker>(fresh_id).unwrap().0, 3);
+}
+
+#[test]
 #[cfg(debug_assertions)]
 #[should_panic]
 fn same_count_raw_structural_edit_is_detected() {

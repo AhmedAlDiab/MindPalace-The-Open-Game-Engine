@@ -8,11 +8,53 @@ pub fn sdk() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Android/Sdk")))
 }
 
+/// Resolve the `adb` binary, honoring `MP_ADB_BIN` for deterministic testing.
+pub fn adb() -> Option<PathBuf> {
+    if let Some(override_bin) = std::env::var_os("MP_ADB_BIN") {
+        let path = PathBuf::from(override_bin);
+        if path.is_file() {
+            return Some(path);
+        }
+        return None;
+    }
+    let exe = if cfg!(windows) { "adb.exe" } else { "adb" };
+    if let Some(sdk_dir) = sdk() {
+        let candidate = sdk_dir.join("platform-tools").join(exe);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(exe))
+            .find(|p| p.is_file())
+    })
+}
+
 pub fn ndk() -> Option<PathBuf> {
     std::env::var_os("ANDROID_NDK_HOME")
         .or_else(|| std::env::var_os("ANDROID_NDK_ROOT"))
         .map(PathBuf::from)
         .or_else(|| sdk().and_then(|sdk| highest_ndk(&sdk)))
+}
+
+const NDK_MISSING_MESSAGE: &str = "Android NDK not found (ANDROID_NDK_HOME is unset or invalid); \
+install NDK 28.2.13676358 (or NDK 27+) and export ANDROID_NDK_HOME=<sdk>/ndk/<version>, or run `mp doctor --json`";
+
+/// Validate that the resolved Android NDK directory exists and contains
+/// `toolchains/llvm/prebuilt`.
+pub fn validate_ndk() -> Result<PathBuf, String> {
+    validate_ndk_dir(ndk())
+}
+
+pub(crate) fn validate_ndk_dir(ndk: Option<PathBuf>) -> Result<PathBuf, String> {
+    let Some(path) = ndk else {
+        return Err(NDK_MISSING_MESSAGE.to_owned());
+    };
+    if !path.is_dir() || !path.join("toolchains/llvm/prebuilt").is_dir() {
+        return Err(NDK_MISSING_MESSAGE.to_owned());
+    }
+    Ok(path)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -89,6 +131,10 @@ pub fn build_tools_dirs(sdk: &Path) -> Vec<PathBuf> {
 }
 
 fn highest_ndk(sdk: &Path) -> Option<PathBuf> {
+    let preferred = sdk.join("ndk").join("28.2.13676358");
+    if preferred.is_dir() {
+        return Some(preferred);
+    }
     std::fs::read_dir(sdk.join("ndk"))
         .ok()?
         .filter_map(Result::ok)
@@ -123,7 +169,7 @@ mod tests {
     #[test]
     fn discovers_highest_numeric_installed_ndk() {
         let root = temp_dir("mp-ndk-discovery");
-        for version in ["9.0.999", "28.2.13676358", "30.0.14904198", "broken"] {
+        for version in ["9.0.999", "28.1.13356709", "30.0.14904198", "broken"] {
             std::fs::create_dir_all(root.join("ndk").join(version)).unwrap();
         }
         std::fs::write(root.join("ndk/99.0.0"), "not a directory").unwrap();
@@ -165,5 +211,25 @@ mod tests {
             ]
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn validate_ndk_dir_rejects_missing_or_incomplete_layout() {
+        assert!(
+            validate_ndk_dir(None)
+                .unwrap_err()
+                .contains("ANDROID_NDK_HOME")
+        );
+
+        let missing = temp_dir("mp-ndk-missing");
+        let absent = missing.join("does-not-exist");
+        assert!(validate_ndk_dir(Some(absent)).is_err());
+
+        assert!(validate_ndk_dir(Some(missing.clone())).is_err());
+
+        let prebuilt = missing.join("toolchains/llvm/prebuilt");
+        std::fs::create_dir_all(&prebuilt).unwrap();
+        assert_eq!(validate_ndk_dir(Some(missing.clone())), Ok(missing.clone()));
+        std::fs::remove_dir_all(missing).unwrap();
     }
 }

@@ -9,10 +9,15 @@ use mp_core::Easing;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TransitionKind {
     #[default]
+    /// Fade variant.
     Fade,
+    /// Slide left variant.
     SlideLeft,
+    /// Slide right variant.
     SlideRight,
+    /// Slide up variant.
     SlideUp,
+    /// Slide down variant.
     SlideDown,
 }
 
@@ -20,8 +25,11 @@ pub enum TransitionKind {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TransitionState {
     #[default]
+    /// Idle variant.
     Idle,
+    /// Out variant.
     Out,
+    /// In variant.
     In,
 }
 
@@ -29,6 +37,7 @@ pub enum TransitionState {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TransitionEvent {
     #[default]
+    /// None variant.
     None,
     /// `Out` finished; swap the scene now.
     Swapped,
@@ -54,6 +63,7 @@ impl Default for SceneTransition {
 }
 
 impl SceneTransition {
+    /// Create a new instance.
     pub fn new(kind: TransitionKind, out_seconds: f32, in_seconds: f32) -> Self {
         Self {
             kind,
@@ -83,10 +93,12 @@ impl SceneTransition {
         self.progress = 1.0;
     }
 
+    /// State.
     pub fn state(&self) -> TransitionState {
         self.state
     }
 
+    /// Kind.
     pub fn kind(&self) -> TransitionKind {
         self.kind
     }

@@ -68,8 +68,9 @@ impl AsyncGpuBackend for WgpuBackend {
         {
             return Err(RenderError::Readback(err.to_string()));
         }
-        let (idx, generation) = self.lock().textures.insert(WgpuTexture { texture, view });
-        Ok(TextureId::new(idx, generation))
+        let mut store = self.lock();
+        let (idx, generation) = store.textures.insert(WgpuTexture { texture, view });
+        Ok(TextureId::new(store.arena_id, idx, generation))
     }
 
     async fn create_pipeline_checked_async(
@@ -112,8 +113,9 @@ impl AsyncGpuBackend for WgpuBackend {
         if let Some(err) = scope.pop().await {
             return Err(RenderError::Shader(format!("{err:?}")));
         }
-        let (idx, generation) = self.lock().pipelines.insert(pipeline);
-        Ok(PipelineId::new(idx, generation))
+        let mut store = self.lock();
+        let (idx, generation) = store.pipelines.insert(pipeline);
+        Ok(PipelineId::new(store.arena_id, idx, generation))
     }
 
     async fn validate_wgsl_async(&self, label: &str, wgsl: &str) -> Result<(), RenderError> {

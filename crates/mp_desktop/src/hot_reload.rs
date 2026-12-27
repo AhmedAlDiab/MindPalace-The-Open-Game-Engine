@@ -123,7 +123,12 @@ impl HotReload {
         }
 
         for parent in parents {
-            if let Err(error) = watcher.watch(&parent, RecursiveMode::NonRecursive) {
+            let mode = if asset_dirs.contains(&parent) || shader_dirs.contains(&parent) {
+                RecursiveMode::Recursive
+            } else {
+                RecursiveMode::NonRecursive
+            };
+            if let Err(error) = watcher.watch(&parent, mode) {
                 // The scene directory is mandatory; a shader directory is a
                 // best-effort extra so a bad `--shader` path cannot disable
                 // scene hot reload.

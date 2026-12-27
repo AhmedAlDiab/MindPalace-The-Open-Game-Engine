@@ -41,9 +41,11 @@ pub fn load_segment_alignments(readelf_output: &str) -> Vec<Option<u64>> {
 pub fn all_load_segments_aligned(readelf_output: &str) -> bool {
     let alignments = load_segment_alignments(readelf_output);
     !alignments.is_empty()
-        && alignments
-            .iter()
-            .all(|align| align.is_some_and(|a| a >= PAGE_16K_ALIGN && a % PAGE_16K_ALIGN == 0))
+        && alignments.iter().all(|align| {
+            align.is_some_and(|a| {
+                a >= PAGE_16K_ALIGN && a % PAGE_16K_ALIGN == 0 && a.is_power_of_two()
+            })
+        })
 }
 
 #[cfg(test)]

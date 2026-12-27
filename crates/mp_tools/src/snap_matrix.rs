@@ -2,21 +2,33 @@
 
 use serde::Serialize;
 
+/// Minimum touch dp constant.
 pub const MIN_TOUCH_DP: f32 = 48.0;
+/// Large text dp constant.
 pub const LARGE_TEXT_DP: f32 = 18.0;
+/// Wcag normal constant.
 pub const WCAG_NORMAL: f32 = 4.5;
+/// Wcag large constant.
 pub const WCAG_LARGE: f32 = 3.0;
+/// Banner height pixels constant.
 pub const BANNER_HEIGHT_PX: u32 = 150;
 
 #[derive(Clone, Copy, Debug)]
+/// Matrix profile.
 pub struct MatrixProfile {
+    /// Name.
     pub name: &'static str,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
+    /// Font scale mult.
     pub font_scale_mult: f32,
+    /// Banner height in pixels.
     pub banner_height_px: u32,
 }
 
+/// Default profiles constant.
 pub const DEFAULT_PROFILES: [MatrixProfile; 4] = [
     MatrixProfile {
         name: "phone_9_16",
@@ -49,49 +61,83 @@ pub const DEFAULT_PROFILES: [MatrixProfile; 4] = [
 ];
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+/// Matrix violation.
 pub struct MatrixViolation {
+    /// Kind.
     pub kind: &'static str,
+    /// Target.
     pub target: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Other.
     pub other: Option<String>,
+    /// Detail.
     pub detail: String,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+/// Matrix profile report.
 pub struct MatrixProfileReport {
+    /// Profile.
     pub profile: &'static str,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
+    /// Font scale mult.
     pub font_scale_mult: f32,
+    /// Banner height in pixels.
     pub banner_height_px: u32,
+    /// Widget count.
     pub widget_count: usize,
+    /// Violation count.
     pub violation_count: usize,
+    /// Violations.
     pub violations: Vec<MatrixViolation>,
 }
 
 #[derive(Clone, Debug)]
+/// Widget audit input.
 pub struct WidgetAuditInput {
+    /// Target.
     pub target: String,
+    /// Rectangle.
     pub rect: [f32; 4],
+    /// Whether truncated is enabled.
     pub truncated: bool,
+    /// Whether overflowed is enabled.
     pub overflowed: bool,
+    /// Whether out of bounds is enabled.
     pub out_of_bounds: bool,
+    /// Whether interactive is enabled.
     pub interactive: bool,
+    /// Whether container is enabled.
     pub container: bool,
+    /// Whether disabled is enabled.
     pub disabled: bool,
+    /// Has label.
     pub has_label: bool,
+    /// Font in pixels.
     pub font_px: f32,
+    /// Surface srgb.
     pub surface_srgb: [f32; 4],
+    /// Text srgb.
     pub text_srgb: [f32; 4],
+    /// Background srgb.
     pub bg_srgb: [f32; 4],
 }
 
 #[derive(Clone, Debug)]
+/// Text audit input.
 pub struct TextAuditInput {
+    /// Target.
     pub target: String,
+    /// Rectangle.
     pub rect: Option<[f32; 4]>,
+    /// Font in pixels.
     pub font_px: f32,
+    /// Text srgb.
     pub text_srgb: [f32; 4],
+    /// Background srgb.
     pub bg_srgb: [f32; 4],
 }
 
@@ -255,6 +301,7 @@ pub fn composite_over(src: [f32; 4], dst: [f32; 4]) -> [f32; 4] {
     ]
 }
 
+/// Relative luminance.
 pub fn relative_luminance(srgb: [f32; 4]) -> f32 {
     let lin = |c: f32| {
         let c = c.clamp(0.0, 1.0);
@@ -267,6 +314,7 @@ pub fn relative_luminance(srgb: [f32; 4]) -> f32 {
     0.2126 * lin(srgb[0]) + 0.7152 * lin(srgb[1]) + 0.0722 * lin(srgb[2])
 }
 
+/// Contrast ratio.
 pub fn contrast_ratio(a: [f32; 4], b: [f32; 4]) -> f32 {
     let la = relative_luminance(a);
     let lb = relative_luminance(b);

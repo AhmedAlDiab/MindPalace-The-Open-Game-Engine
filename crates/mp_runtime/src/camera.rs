@@ -6,17 +6,26 @@ mod framing;
 pub use mp_schema::{MAX_REASONABLE_ZOOM, MIN_ZOOM};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Camera bounds.
 pub struct CameraBounds {
+    /// Minimum X.
     pub min_x: f32,
+    /// Maximum X.
     pub max_x: f32,
+    /// Minimum Y.
     pub min_y: f32,
+    /// Maximum Y.
     pub max_y: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Camera shake config.
 pub struct CameraShakeConfig {
+    /// Maximum offset in pixels.
     pub max_offset_px: [f32; 2],
+    /// Maximum rotation in radians.
     pub max_rotation_rad: f32,
+    /// Decay per in seconds.
     pub decay_per_sec: f32,
 }
 impl Default for CameraShakeConfig {
@@ -30,12 +39,16 @@ impl Default for CameraShakeConfig {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Camera follow enumeration.
 pub enum CameraFollow {
+    /// Entity variant.
     Entity(StableId),
+    /// Point variant.
     Point([f32; 2]),
 }
 
 #[derive(Clone, Debug)]
+/// Camera rig.
 pub struct CameraRig {
     position: [f32; 2],
     zoom: f32,
@@ -54,6 +67,7 @@ pub struct CameraRig {
 }
 
 impl CameraRig {
+    /// Create a new instance.
     pub fn new(camera: &Camera2D, seed: u64) -> Self {
         let mut rig = Self {
             position: [camera.x, camera.y],
@@ -74,18 +88,21 @@ impl CameraRig {
         rig.set_zoom(camera.zoom);
         rig
     }
+    /// Set position.
     pub fn set_position(&mut self, position: [f32; 2]) {
         if finite_pair(position) {
             self.framing = None;
             self.position = position;
         }
     }
+    /// Set zoom.
     pub fn set_zoom(&mut self, zoom: f32) {
         if zoom.is_finite() {
             self.framing = None;
             self.zoom = zoom.clamp(self.min_zoom, self.max_zoom);
         }
     }
+    /// Set follow.
     pub fn set_follow(&mut self, target: Option<CameraFollow>) {
         if matches!(target,Some(CameraFollow::Point(p)) if !finite_pair(p)) {
             return;
@@ -93,17 +110,20 @@ impl CameraRig {
         self.follow = target;
         self.framing = None;
     }
+    /// Set smoothing.
     pub fn set_smoothing(&mut self, factor: f32) {
         if factor.is_finite() {
             self.smoothing = factor.clamp(0., 1.);
         }
     }
+    /// Set deadzone.
     pub fn set_deadzone(&mut self, half_extents: Option<[f32; 2]>) {
         let d = half_extents.unwrap_or([0.; 2]);
         if finite_pair(d) {
             self.deadzone = d.map(|v| v.max(0.));
         }
     }
+    /// Set bounds.
     pub fn set_bounds(&mut self, bounds: Option<CameraBounds>) {
         if let Some(b) = bounds
             && (![b.min_x, b.max_x, b.min_y, b.max_y]
@@ -116,6 +136,7 @@ impl CameraRig {
         }
         self.bounds = bounds;
     }
+    /// Set shake config.
     pub fn set_shake_config(&mut self, config: CameraShakeConfig) {
         if [
             config.max_offset_px[0],
@@ -129,11 +150,13 @@ impl CameraRig {
             self.shake = config;
         }
     }
+    /// Add trauma.
     pub fn add_trauma(&mut self, amount: f32) {
         if amount.is_finite() {
             self.trauma = (self.trauma + amount.max(0.)).min(1.);
         }
     }
+    /// Trauma.
     pub fn trauma(&self) -> f32 {
         self.trauma
     }
@@ -154,7 +177,11 @@ impl CameraRig {
             for (i, t) in target.into_iter().enumerate() {
                 let delta = t - self.position[i];
                 let excess = delta.signum() * (delta.abs() - self.deadzone[i]).max(0.);
-                self.position[i] += self.smoothing * excess;
+                if self.smoothing == 0. {
+                    self.position[i] += excess;
+                } else {
+                    self.position[i] += self.smoothing * excess;
+                }
             }
         }
         if self.trauma > 0. {
@@ -193,6 +220,7 @@ impl CameraRig {
             }
         })
     }
+    /// View.
     pub fn view(&self, canvas_size: [f32; 2]) -> CameraView {
         let (s, c) = mp_core::sin_cos_rad(self.rotation);
         let [x, y] = self.offset_px.map(|v| v / self.zoom);
@@ -211,6 +239,7 @@ impl CameraRig {
             rotation_rad: self.rotation,
         }
     }
+    /// Screen to world.
     pub fn screen_to_world(&self, screen_px: [f32; 2], canvas_size: [f32; 2]) -> [f32; 2] {
         self.view(canvas_size)
             .screen_to_world(screen_px, canvas_size)
@@ -235,6 +264,7 @@ impl CameraRig {
         self.unshaken_view(canvas_size)
             .world_to_screen(world, canvas_size)
     }
+    /// World to screen.
     pub fn world_to_screen(&self, world: [f32; 2], canvas_size: [f32; 2]) -> [f32; 2] {
         self.view(canvas_size).world_to_screen(world, canvas_size)
     }

@@ -71,6 +71,9 @@ pub use crate::grid::{
 };
 pub use crate::motion::MotionError;
 pub use crate::particles::{EmitterSpec, ParticlePool};
+pub use crate::save::{
+    MAX_MIGRATION_HOPS, MigrationError, MigrationFn, MigrationStep, MigrationTable,
+};
 pub use crate::storage::{SaveError, VersionedSave};
 pub use crate::tilemap::{TileHit, TileRayHit};
 pub use crate::timeline::{TimelineHandle, TimelinePool, TweenSpec, TweenTimeline};

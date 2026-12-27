@@ -248,11 +248,11 @@ fn ui_mutations_keep_last_value_per_name_and_kind() {
     }
     assert!(!mutations.set_label("", "x"));
     assert!(!mutations.set_label("too_long_for_a_widget_name_0123456789", "x"));
-    for index in 0..59 {
+    for index in 0..251 {
         let name = format!("n{index}");
         assert!(mutations.set_toggle(&name, true));
     }
-    assert_eq!(mutations.len(), 64);
+    assert_eq!(mutations.len(), 256);
     assert!(mutations.set_visible("panel", false));
     assert_eq!(mutations.dropped(), 0);
     assert!(!mutations.set_label("extra", "x"));

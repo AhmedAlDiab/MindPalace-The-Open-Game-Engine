@@ -9,6 +9,12 @@
 //! * [`LayoutEngine`] keeps one `TaffyTree` alive and reuses it, so a warmed
 //!   HUD layout allocates nothing per frame.
 //! * [`compute_layout`] is the one-shot helper for tests and tools.
+//!
+//! Primary types: [`UINode`], [`UIStyle`], [`LayoutEngine`], [`PinAnchor`],
+//! and [`compute_layout`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 pub mod anchor;
 pub mod layout;

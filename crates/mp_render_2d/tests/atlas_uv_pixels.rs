@@ -80,7 +80,7 @@ fn one_to_one_sprites_16px_and_8px_sample_exact_texels_without_crop() {
         "atlas-uv-test",
     )
     .unwrap();
-    let slot = headless.register_texture(tex.id);
+    let slot = headless.register_texture(tex.id).unwrap();
 
     // Render 16x16 at (0..16, 0..16 -> center [8, 8]) and 8x8 at (20..28, 0..8 -> center [24, 4])
     // in a 32x32 y-down canvas centered at (16, 16).
@@ -171,7 +171,7 @@ fn one_by_one_frame_uv_is_non_degenerate_and_renders() {
         "atlas-1x1-test",
     )
     .unwrap();
-    let slot = headless.register_texture(tex.id);
+    let slot = headless.register_texture(tex.id).unwrap();
     let quads = [QuadInstance::sprite(
         [1.5, 1.5],
         [1.0, 1.0],
@@ -244,7 +244,7 @@ fn nine_slice_with_extruded_gutter_has_no_edge_seam() {
         "atlas-uv-test",
     )
     .unwrap();
-    let slot = headless.register_texture(tex.id);
+    let slot = headless.register_texture(tex.id).unwrap();
     let uv = frame_uv(&meta, "panel").unwrap();
     let insets = nine_slice_insets(&meta, "panel", [2.0, 2.0, 2.0, 2.0]).unwrap();
     let quads = [QuadInstance::nine_slice(

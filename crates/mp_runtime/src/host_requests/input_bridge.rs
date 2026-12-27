@@ -3,11 +3,17 @@
 use super::Queue;
 use crate::GameApp;
 
+/// Maximum clipboard requests constant.
 pub const MAX_CLIPBOARD_REQUESTS: usize = 4;
+/// Maximum clipboard replies constant.
 pub const MAX_CLIPBOARD_REPLIES: usize = 4;
+/// Maximum clipboard bytes constant.
 pub const MAX_CLIPBOARD_BYTES: usize = 4_096;
+/// Maximum ime requests constant.
 pub const MAX_IME_REQUESTS: usize = 4;
+/// Maximum ime events constant.
 pub const MAX_IME_EVENTS: usize = 8;
+/// Maximum ime text bytes constant.
 pub const MAX_IME_TEXT_BYTES: usize = 256;
 
 fn truncate_utf8(input: &str, max_bytes: usize) -> String {
@@ -24,8 +30,11 @@ fn truncate_utf8(input: &str, max_bytes: usize) -> String {
 /// Reply returned by the host for an opt-in clipboard read request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipboardReply {
+    /// Whether success flag is enabled.
     pub ok: bool,
+    /// Text.
     pub text: Option<String>,
+    /// Error.
     pub error: Option<String>,
 }
 
@@ -53,18 +62,25 @@ impl ClipboardReply {
 /// Host command to show or dismiss single-line soft-keyboard input.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImeRequest {
+    /// Show variant.
     Show {
+        /// Initial.
         initial: String,
+        /// Hint.
         hint: String,
+        /// Maximum length.
         max_len: u32,
     },
+    /// Hide variant.
     Hide,
 }
 
 /// Kind of event emitted by the platform single-line IME field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImeEventKind {
+    /// Text variant.
     Text,
+    /// Submit variant.
     Submit,
     /// Desktop preview replies to each Show or Hide with Cancel and the
     /// sentinel text `ime_unavailable` when no soft keyboard is available.
@@ -74,7 +90,9 @@ pub enum ImeEventKind {
 /// Event delivered from the platform single-line IME field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImeEvent {
+    /// Kind.
     pub kind: ImeEventKind,
+    /// Text.
     pub text: String,
 }
 

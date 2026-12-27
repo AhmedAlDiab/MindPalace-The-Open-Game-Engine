@@ -1,9 +1,13 @@
 //! Card hand layout transforms: straight racks and radial fans.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// Card transform.
 pub struct CardTransform {
+    /// Center.
     pub center: [f32; 2],
+    /// Size.
     pub size: [f32; 2],
+    /// Rotation.
     pub rotation: f32,
 }
 

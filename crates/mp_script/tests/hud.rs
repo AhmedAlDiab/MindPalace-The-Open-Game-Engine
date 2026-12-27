@@ -47,8 +47,10 @@ fn bridge_returns_exact_handles_and_applies_only_supported_writes() {
         assert(mp.ui_slider('hp', 120) and mp.ui_slider('hp', 75))
         assert(mp.ui_disabled('play', true))
         assert(mp.ui_color('icon', 0.25, 0, 1, 0.5))
-        assert(mp.ui_visible('play')) -- legacy missing argument is false
-        assert(mp.ui_visible('sound', 0)) -- zero remains truthy
+        assert(not mp.ui_visible('play')) -- omitted argument returns false
+        assert(not mp.ui_visible('sound', 0)) -- non-boolean returns false
+        assert(mp.ui_visible('play', false))
+        assert(mp.ui_visible('sound', true))
         assert(mp.ui_color('play', 1, 1, 1, 1)) -- accepted, not supported
         assert(mp.ui_toggle('unknown', false))
         "#,
@@ -134,7 +136,8 @@ fn length_delimited_names_and_labels_survive_vm_teardown() {
         local nul = string.char(0)
         assert(mp.ui_create_badge('play' .. nul .. 'x', 'initial'))
         assert(mp.ui_text('play' .. nul .. 'x', 'a' .. nul .. 'b'))
-        assert(mp.ui_text('score', string.rep('x', 95) .. 'é'))
+        assert(not mp.ui_text('score', string.rep('x', 95) .. 'é'))
+        assert(mp.ui_text('score', string.rep('x', 95)))
         "#,
     );
     let mut ui = None;

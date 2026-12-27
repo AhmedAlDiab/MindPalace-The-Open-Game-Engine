@@ -15,7 +15,7 @@ const VISIBILITY_SLOTS: usize = 256;
 #[derive(Clone, Copy)]
 struct HiddenEntry {
     id: u64,
-    alpha: [f32; VISUAL_KINDS],
+    alpha: [Option<f32>; VISUAL_KINDS],
 }
 
 /// Bounded per-VM storage for authored alpha values hidden by `mp.set_visible`.
@@ -45,7 +45,9 @@ impl VisibilityMemory {
 
     fn record(&mut self, id: u64, kind: usize, alpha: f32) {
         if let Some(entry) = self.slot(id) {
-            entry.alpha[kind] = alpha;
+            if entry.alpha[kind].is_none() {
+                entry.alpha[kind] = Some(alpha);
+            }
             return;
         }
         let index = match self.entries.iter().position(Option::is_none) {
@@ -56,8 +58,8 @@ impl VisibilityMemory {
                 index
             }
         };
-        let mut alpha_values = [0.0; VISUAL_KINDS];
-        alpha_values[kind] = alpha;
+        let mut alpha_values = [None; VISUAL_KINDS];
+        alpha_values[kind] = Some(alpha);
         self.entries[index] = Some(HiddenEntry {
             id,
             alpha: alpha_values,
@@ -66,16 +68,14 @@ impl VisibilityMemory {
 
     fn take(&mut self, id: u64, kind: usize) -> Option<f32> {
         let entry = self.slot(id)?;
-        let alpha = entry.alpha[kind];
-        entry.alpha[kind] = 0.0;
-        (alpha > 0.0).then_some(alpha)
+        entry.alpha[kind].take()
     }
 
     fn prune(&mut self, id: u64) {
         if let Some(index) = self.entries.iter().position(|entry| {
             matches!(
                 entry,
-                Some(entry) if entry.id == id && entry.alpha.iter().all(|a| *a == 0.0)
+                Some(entry) if entry.id == id && entry.alpha.iter().all(Option::is_none)
             )
         }) {
             self.entries[index] = None;
@@ -85,14 +85,11 @@ impl VisibilityMemory {
 
 fn set_alpha(alpha: &mut f32, visible: bool, store: &mut VisibilityMemory, id: u64, kind: usize) {
     if visible {
-        let restored = store.take(id, kind);
-        if *alpha <= 0.0 {
-            *alpha = restored.unwrap_or(1.0);
+        if let Some(restored) = store.take(id, kind) {
+            *alpha = restored;
         }
     } else {
-        if *alpha > 0.0 {
-            store.record(id, kind, *alpha);
-        }
+        store.record(id, kind, *alpha);
         *alpha = 0.0;
     }
 }
@@ -215,7 +212,7 @@ mod tests {
         assert_eq!(visible, 0.6);
         let mut transparent = 0.0_f32;
         set_alpha(&mut transparent, true, &mut store, 7, 0);
-        assert_eq!(transparent, 1.0);
+        assert_eq!(transparent, 0.0);
 
         for id in 1..=(VISIBILITY_SLOTS as u64 + 4) {
             let mut hidden = 0.5_f32;

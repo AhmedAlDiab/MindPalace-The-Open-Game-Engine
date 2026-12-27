@@ -13,10 +13,15 @@ use crate::uniforms::ObjectUniform;
 /// Counters returned by [`DrawList3D::cull_and_select_lod`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CullStats3D {
+    /// Tested.
     pub tested: usize,
+    /// Kept.
     pub kept: usize,
+    /// Frustum culled.
     pub frustum_culled: usize,
+    /// Occluded.
     pub occluded: usize,
+    /// Level of detail switched.
     pub lod_switched: usize,
 }
 
@@ -29,9 +34,13 @@ struct CullMeta3D {
 /// A single indexed draw item queued inside [`DrawList3D`].
 #[derive(Clone, Copy, Debug)]
 pub struct DrawItem3D {
+    /// Mesh.
     pub mesh: MeshSlice3D,
+    /// Material.
     pub material: MaterialId,
+    /// Object.
     pub object: ObjectUniform,
+    /// Whether cast shadows is enabled.
     pub cast_shadows: bool,
     /// Optional explicit view-space depth override for sorting.
     pub depth_override: Option<f32>,
@@ -40,11 +49,17 @@ pub struct DrawItem3D {
 /// An instanced batch queued inside [`DrawList3D`].
 #[derive(Clone, Copy, Debug)]
 pub struct InstancedDraw3D {
+    /// Mesh.
     pub mesh: MeshSlice3D,
+    /// Material.
     pub material: MaterialId,
+    /// Instance start.
     pub instance_start: u32,
+    /// Instance count.
     pub instance_count: u32,
+    /// Bounds center.
     pub bounds_center: [f32; 3],
+    /// Whether cast shadows is enabled.
     pub cast_shadows: bool,
 }
 
@@ -70,13 +85,13 @@ impl DrawSortKey {
         instanced: bool,
         double_sided: bool,
         material: MaterialId,
-        mesh_id: u16,
+        mesh_id: u64,
         depth_q16: u16,
         order: u32,
     ) -> Self {
         let p = (pass as u64) & 0x3;
         let m = (material.0 as u64) & 0xFFFF;
-        let g = (mesh_id as u64) & 0xFFFF;
+        let g = (mesh_id ^ (mesh_id >> 16) ^ (mesh_id >> 32) ^ (mesh_id >> 48)) & 0xFFFF;
         let d = depth_q16 as u64;
         match pass {
             PassKind3D::Opaque | PassKind3D::AlphaMask => {
@@ -92,6 +107,7 @@ impl DrawSortKey {
         }
     }
 
+    /// Pass.
     pub const fn pass(self) -> PassKind3D {
         match (self.0 >> 62) & 0x3 {
             0 => PassKind3D::Opaque,
@@ -120,10 +136,12 @@ pub struct DrawList3D {
 }
 
 impl DrawList3D {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Return a copy configured with capacity.
     pub fn with_capacity(items: usize, instanced_batches: usize, instances: usize) -> Self {
         Self {
             items: Vec::with_capacity(items),
@@ -143,22 +161,27 @@ impl DrawList3D {
         self.sorted.clear();
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.items.is_empty() && self.instanced.is_empty()
     }
 
+    /// Item count.
     pub fn item_count(&self) -> usize {
         self.items.len()
     }
 
+    /// Instanced batch count.
     pub fn instanced_batch_count(&self) -> usize {
         self.instanced.len()
     }
 
+    /// Instance count.
     pub fn instance_count(&self) -> usize {
         self.instances.len()
     }
 
+    /// Push.
     pub fn push(&mut self, item: DrawItem3D) {
         self.items.push(item);
         self.cull_meta.push(None);
@@ -272,14 +295,17 @@ impl DrawList3D {
         });
     }
 
+    /// Items.
     pub fn items(&self) -> &[DrawItem3D] {
         &self.items
     }
 
+    /// Instanced batches.
     pub fn instanced_batches(&self) -> &[InstancedDraw3D] {
         &self.instanced
     }
 
+    /// Instance data.
     pub fn instance_data(&self) -> &[InstanceData3D] {
         &self.instances
     }

@@ -235,6 +235,10 @@ impl VorbisReader {
                     out.extend_from_slice(&self.packet);
                 }
             }
+            if out.len() == before && max_frames > 0 {
+                // Resampling a short packet can defer every output frame; keep reading.
+                continue;
+            }
             return Ok(out.len() - before);
         }
     }
@@ -334,5 +338,21 @@ mod tests {
             Err(OggError::TooLong)
         ));
         assert!(out.len() <= 1);
+    }
+
+    #[test]
+    fn downsampling_short_packets_never_signal_premature_eof() {
+        let mut reader =
+            VorbisReader::new(include_bytes!("../tests/fixtures/tone.ogg").to_vec()).unwrap();
+        reader.resampler = Some(LinearResampler::new(192_000));
+        let mut out = Vec::new();
+        while reader.read_packet(&mut out).unwrap() > 0 {}
+        assert!(reader.is_finished());
+        let expected_src = decode_ogg(include_bytes!("../tests/fixtures/tone.ogg"))
+            .unwrap()
+            .len()
+            / CHANNELS;
+        let expected_min = expected_src / 4 - 2;
+        assert!(out.len() >= expected_min, "got {} frames", out.len());
     }
 }

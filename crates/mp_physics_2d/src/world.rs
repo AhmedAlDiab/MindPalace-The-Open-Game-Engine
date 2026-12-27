@@ -11,18 +11,27 @@ use crate::solver::{
 use crate::warm_start::{BodyIndex, ContactCache, SweepScratch};
 use crate::well::{GravityWell2D, WellId, apply_gravity_well};
 
+/// Maximum bodies constant.
 pub const MAX_BODIES: usize = 512;
+/// Maximum joints constant.
 pub const MAX_JOINTS: usize = 128;
+/// Maximum wells constant.
 pub const MAX_WELLS: usize = 32;
+/// Maximum contacts constant.
 pub const MAX_CONTACTS: usize = 1024;
+/// Maximum velocity iterations constant.
 pub const MAX_VELOCITY_ITERATIONS: u8 = 32;
+/// Maximum position iterations constant.
 pub const MAX_POSITION_ITERATIONS: u8 = 16;
 
 /// Simulation configuration for [`PhysicsWorld2D`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PhysicsConfig {
+    /// Gravity.
     pub gravity: [f32; 2],
+    /// Velocity iterations.
     pub velocity_iterations: u8,
+    /// Position iterations.
     pub position_iterations: u8,
     /// When `true` (default), overflowing `MAX_CONTACTS` triggers a `debug_assert!`.
     pub debug_assert_on_overflow: bool,
@@ -42,6 +51,7 @@ impl Default for PhysicsConfig {
 /// Pre-allocated fixed-capacity physics world. Performs zero heap allocations
 /// during `step`, contact detection, impulse solving, joints, and gravity wells.
 pub struct PhysicsWorld2D {
+    /// Config.
     pub config: PhysicsConfig,
     bodies: Box<[Option<RigidBody2D>; MAX_BODIES]>,
     joints: Box<[Option<PinJoint2D>; MAX_JOINTS]>,
@@ -59,6 +69,7 @@ pub struct PhysicsWorld2D {
 }
 
 impl PhysicsWorld2D {
+    /// Create a new instance.
     pub fn new(config: PhysicsConfig) -> Self {
         Self {
             config,
@@ -78,31 +89,52 @@ impl PhysicsWorld2D {
         }
     }
 
+    /// Add material.
     pub fn add_material(&mut self, material: SharedMaterial) -> Option<MaterialId> {
         self.materials.add(material)
     }
 
+    /// Set material.
     pub fn set_material(&mut self, id: MaterialId, material: SharedMaterial) -> bool {
-        self.materials.set(id, material)
+        if !self.materials.set(id, material) {
+            return false;
+        }
+        if let Some(updated) = self.materials.get(id) {
+            for body in self.bodies.iter_mut().flatten() {
+                if body.material_id == Some(id) {
+                    body.recompute_mass_for_density(updated.material.density);
+                }
+            }
+        }
+        true
     }
 
+    /// Material.
     pub fn material(&self, id: MaterialId) -> Option<SharedMaterial> {
         self.materials.get(id)
     }
 
+    /// Remove material.
     pub fn remove_material(&mut self, id: MaterialId) -> bool {
         self.materials.remove(id)
     }
 
+    /// Add body.
     pub fn add_body(&mut self, mut body: RigidBody2D) -> Option<BodyId> {
         let raw = self.next_body_id?;
         let slot = self.bodies.iter_mut().find(|s| s.is_none())?;
+        if let Some(mat_id) = body.material_id
+            && let Some(shared) = self.materials.get(mat_id)
+        {
+            body.recompute_mass_for_density(shared.material.density);
+        }
         self.next_body_id = raw.checked_add(1);
         body.id = BodyId(raw);
         *slot = Some(body);
         Some(BodyId(raw))
     }
 
+    /// Remove body.
     pub fn remove_body(&mut self, id: BodyId) -> bool {
         if let Some(slot) = self
             .bodies
@@ -121,19 +153,28 @@ impl PhysicsWorld2D {
         }
     }
 
+    /// Body.
     pub fn body(&self, id: BodyId) -> Option<&RigidBody2D> {
         self.bodies
             .iter()
             .find_map(|s| s.as_ref().filter(|b| b.id == id))
     }
 
+    /// Body mut.
     pub fn body_mut(&mut self, id: BodyId) -> Option<&mut RigidBody2D> {
         self.bodies
             .iter_mut()
             .find_map(|s| s.as_mut().filter(|b| b.id == id))
     }
 
+    /// Add pin joint.
     pub fn add_pin_joint(&mut self, mut joint: PinJoint2D) -> Option<JointId> {
+        if joint.body_a == joint.body_b
+            || self.body(joint.body_a).is_none()
+            || self.body(joint.body_b).is_none()
+        {
+            return None;
+        }
         let raw = self.next_joint_id?;
         let slot = self.joints.iter_mut().find(|s| s.is_none())?;
         self.next_joint_id = raw.checked_add(1);
@@ -142,12 +183,14 @@ impl PhysicsWorld2D {
         Some(JointId(raw))
     }
 
+    /// Pin joint.
     pub fn pin_joint(&self, id: JointId) -> Option<&PinJoint2D> {
         self.joints
             .iter()
             .find_map(|s| s.as_ref().filter(|j| j.id == id))
     }
 
+    /// Remove pin joint.
     pub fn remove_pin_joint(&mut self, id: JointId) -> bool {
         let Some(slot) = self
             .joints
@@ -160,6 +203,7 @@ impl PhysicsWorld2D {
         true
     }
 
+    /// Add gravity well.
     pub fn add_gravity_well(&mut self, mut well: GravityWell2D) -> Option<WellId> {
         let raw = self.next_well_id?;
         let slot = self.wells.iter_mut().find(|s| s.is_none())?;
@@ -169,6 +213,7 @@ impl PhysicsWorld2D {
         Some(WellId(raw))
     }
 
+    /// Remove gravity well.
     pub fn remove_gravity_well(&mut self, id: WellId) -> bool {
         let Some(slot) = self
             .wells
@@ -181,6 +226,7 @@ impl PhysicsWorld2D {
         true
     }
 
+    /// Contacts.
     pub fn contacts(&self) -> &[Contact2D] {
         &self.contacts[..self.contact_count]
     }
@@ -358,9 +404,7 @@ impl PhysicsWorld2D {
         // 5. Integrate positions.
         for body in self.bodies.iter_mut().flatten() {
             if body.body_type != BodyType::Static {
-                body.pos[0] += body.vel[0] * dt;
-                body.pos[1] += body.vel[1] * dt;
-                body.rot += body.ang_vel * dt;
+                body.integrate_pose(dt);
             }
             body.clear_forces();
         }
@@ -437,5 +481,19 @@ mod tests {
         let w = GravityWell2D::new(WellId(0), [0.0, 0.0], 1.0, 0.1, 0.0, Falloff::Linear);
         assert_eq!(world.add_gravity_well(w), Some(WellId(u32::MAX)));
         assert_eq!(world.add_gravity_well(w), None);
+    }
+
+    #[test]
+    fn add_pin_joint_rejects_missing_or_identical_endpoints() {
+        let mut world = PhysicsWorld2D::new(PhysicsConfig::default());
+        let shape = ColliderShape::Circle { radius: 0.5 };
+        let body =
+            RigidBody2D::new_dynamic(BodyId(0), shape, Material2D::default(), [0.0, 0.0], 0.0)
+                .unwrap();
+        let a = world.add_body(body).unwrap();
+        let self_joint = PinJoint2D::new(JointId(0), a, a, [0.0, 0.0], [0.0, 0.0]);
+        assert_eq!(world.add_pin_joint(self_joint), None);
+        let missing_joint = PinJoint2D::new(JointId(0), a, BodyId(999), [0.0, 0.0], [0.0, 0.0]);
+        assert_eq!(world.add_pin_joint(missing_joint), None);
     }
 }

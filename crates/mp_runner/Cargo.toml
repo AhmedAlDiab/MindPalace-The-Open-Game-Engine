@@ -1,5 +1,5 @@
 [package]
-name = "mp_runner"
+name = "mindpalace-runner"
 description = "Static host runner for games with a compiled GamePlugin"
 version.workspace = true
 edition.workspace = true
@@ -7,23 +7,36 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/mindpalace-runner"
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+include = ["Cargo.toml", "README.md", "src/**/*"]
+
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+name = "mp_runner"
 
 [features]
 default = []
 scripting = ["dep:mp_script"]
 
 [dependencies]
-mp_audio = { path = "../mp_audio" }
-mp_core = { path = "../mp_core" }
-mp_platform = { path = "../mp_platform" }
-mp_render_2d = { path = "../mp_render_2d" }
-mp_runtime = { path = "../mp_runtime" }
-mp_schema = { path = "../mp_schema" }
-mp_script = { path = "../mp_script", optional = true }
+mp_audio.workspace = true
+mp_core.workspace = true
+mp_platform.workspace = true
+mp_render_2d.workspace = true
+mp_runtime.workspace = true
+mp_schema.workspace = true
+mp_script = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-mp_desktop = { path = "../mp_desktop" }
-mp_tools = { path = "../mp_tools" }
+mp_desktop.workspace = true
+mp_tools.workspace = true
 toml.workspace = true

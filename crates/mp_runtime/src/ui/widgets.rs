@@ -43,10 +43,12 @@ impl LabelBuf {
         self.len = end as u8;
     }
 
+    /// Borrow as string.
     pub fn as_str(&self) -> &str {
         std::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -79,10 +81,12 @@ impl NameBuf {
         self.len = end as u8;
     }
 
+    /// Borrow as string.
     pub fn as_str(&self) -> &str {
         std::str::from_utf8(&self.buf[..self.len as usize]).unwrap_or("")
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -91,23 +95,60 @@ impl NameBuf {
 /// One remembered `Text` node (render-only; not hittable).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextSlot {
+    /// Node.
     pub node: u16,
+    /// Text.
     pub text: LabelBuf,
 }
 
 /// Behaviour of a widget slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WidgetKind {
+    /// Button variant.
     Button,
+    /// Toggle variant.
     Toggle,
+    /// Slider variant.
     Slider,
+    /// Scroll container variant.
     ScrollContainer,
+    /// Image variant.
     Image,
+    /// Modal variant.
     Modal,
+    /// Progress bar variant.
     ProgressBar,
+    /// Gauge variant.
     Gauge,
+    /// Badge variant.
     Badge,
+    /// Radial dial variant.
     RadialDial,
+    /// Panel variant.
+    Panel,
+}
+
+/// Optional SDF rounded-card and drop-shadow style for container panels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CardStyle {
+    /// Has fill.
+    pub has_fill: bool,
+    /// Fill.
+    pub fill: [f32; 4],
+    /// Corner radius.
+    pub corner_radius: f32,
+    /// Has border.
+    pub has_border: bool,
+    /// Border.
+    pub border: [f32; 4],
+    /// Border width.
+    pub border_width: f32,
+    /// Shadow offset.
+    pub shadow_offset: [f32; 2],
+    /// Shadow feather.
+    pub shadow_feather: f32,
+    /// Shadow strength.
+    pub shadow_strength: f32,
 }
 
 /// Resolved sprite state for an [`WidgetKind::Image`] widget.
@@ -118,7 +159,9 @@ pub enum WidgetKind {
 /// instead of a crash.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImageState {
+    /// Sprite.
     pub sprite: LabelBuf,
+    /// Atlas.
     pub atlas: LabelBuf,
     /// Normalized `[u0, v0, u1, v1]`; all zero until resolved.
     pub uv: [f32; 4],
@@ -126,7 +169,9 @@ pub struct ImageState {
     pub slot: u32,
     /// Source frame size in pixels.
     pub size: [f32; 2],
+    /// Tint.
     pub tint: [f32; 4],
+    /// Whether resolved is enabled.
     pub resolved: bool,
 }
 
@@ -145,21 +190,33 @@ impl Default for ImageState {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// Button state.
 pub struct ButtonState {
+    /// Whether pressed is enabled.
     pub pressed: bool,
+    /// Whether disabled is enabled.
     pub disabled: bool,
+    /// Icon side length in canvas pixels (`0.0` auto-fits to button height).
+    pub icon_size: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// Toggle state.
 pub struct ToggleState {
+    /// Whether on is enabled.
     pub on: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Slider state.
 pub struct SliderState {
+    /// Value.
     pub value: f32,
+    /// Minimum.
     pub min: f32,
+    /// Maximum.
     pub max: f32,
+    /// Detents.
     pub detents: u16,
 }
 
@@ -248,25 +305,36 @@ impl SliderState {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// Scroll state.
 pub struct ScrollState {
+    /// Offset.
     pub offset: f32,
     /// Pixels per 60 Hz tick; inertia scales by dt * 60 and damps by 0.92^ticks.
     pub velocity: f32,
+    /// Maximum offset.
     pub max_offset: f32,
+    /// Whether dragging is enabled.
     pub dragging: bool,
+    /// Last Y.
     pub last_y: f32,
+    /// Last in microseconds.
     pub last_us: u64,
 }
 
 /// One widget and its state.
 #[derive(Clone, Copy, Debug)]
 pub struct WidgetSlot {
+    /// Kind.
     pub kind: WidgetKind,
     /// Node index in the layout (pre-order).
     pub node: u16,
+    /// Button.
     pub button: ButtonState,
+    /// Toggle.
     pub toggle: ToggleState,
+    /// Slider.
     pub slider: SliderState,
+    /// Scroll.
     pub scroll: ScrollState,
     /// Authored label (button/toggle), truncated to `MAX_LABEL_BYTES`.
     pub label: LabelBuf,
@@ -278,6 +346,8 @@ pub struct WidgetSlot {
     pub disabled: bool,
     /// Whether a value widget draws its compact numeric value.
     pub show_value: bool,
+    /// Optional SDF card/shadow styling for `WidgetKind::Panel`.
+    pub card: CardStyle,
 }
 
 impl WidgetSlot {
@@ -295,6 +365,7 @@ impl WidgetSlot {
             name: NameBuf::default(),
             disabled: false,
             show_value: false,
+            card: CardStyle::default(),
         }
     }
 }
@@ -302,12 +373,42 @@ impl WidgetSlot {
 /// One event produced by a widget.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WidgetEvent {
-    Click { widget: u16 },
-    ToggleChanged { widget: u16, on: bool },
-    SliderChanged { widget: u16, value: f32 },
-    DetentTick { widget: u16 },
-    ScrollChanged { widget: u16, offset: f32 },
-    ModalDismissed { widget: u16 },
+    /// Button click event.
+    Click {
+        /// Widget.
+        widget: u16,
+    },
+    /// Toggle value changed event.
+    ToggleChanged {
+        /// Widget.
+        widget: u16,
+        /// Whether on is enabled.
+        on: bool,
+    },
+    /// Slider value changed event.
+    SliderChanged {
+        /// Widget.
+        widget: u16,
+        /// Value.
+        value: f32,
+    },
+    /// Step/detent tick event.
+    DetentTick {
+        /// Widget.
+        widget: u16,
+    },
+    /// Scroll offset changed event.
+    ScrollChanged {
+        /// Widget.
+        widget: u16,
+        /// Offset.
+        offset: f32,
+    },
+    /// Modal overlay dismissed event.
+    ModalDismissed {
+        /// Widget.
+        widget: u16,
+    },
 }
 
 /// Fixed-capacity event buffer.
@@ -325,6 +426,7 @@ impl Default for WidgetEventSink {
 }
 
 impl WidgetEventSink {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
             events: [WidgetEvent::Click { widget: 0 }; MAX_WIDGET_EVENTS],
@@ -333,14 +435,17 @@ impl WidgetEventSink {
         }
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.len = 0;
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -361,14 +466,17 @@ impl WidgetEventSink {
         true
     }
 
+    /// Get.
     pub fn get(&self, index: usize) -> Option<WidgetEvent> {
         self.as_slice().get(index).copied()
     }
 
+    /// Iter.
     pub fn iter(&self) -> impl Iterator<Item = WidgetEvent> + '_ {
         self.as_slice().iter().copied()
     }
 
+    /// Borrow as slice.
     pub fn as_slice(&self) -> &[WidgetEvent] {
         &self.events[..self.len]
     }

@@ -1,12 +1,19 @@
 //! Integer nominal-tick time and shared motion errors.
 pub(crate) const UNITS: u64 = 65_536;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Motion error enumeration.
 pub enum MotionError {
+    /// Invalid value variant.
     InvalidValue,
+    /// Capacity variant.
     Capacity,
+    /// Overflow variant.
     Overflow,
+    /// Invalid handle variant.
     InvalidHandle,
+    /// Invalid state variant.
     InvalidState,
+    /// Invalid clip variant.
     InvalidClip,
 }
 impl std::fmt::Display for MotionError {

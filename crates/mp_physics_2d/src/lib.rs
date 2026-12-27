@@ -1,4 +1,10 @@
 //! Opt-in deterministic zero-allocation 2D rigid-body physics (`0 KB` when disabled).
+//!
+//! Primary types: [`PhysicsWorld2D`], [`RigidBody2D`], [`ColliderShape`],
+//! [`Material2D`], and [`PinJoint2D`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 pub mod body;
 mod clip;

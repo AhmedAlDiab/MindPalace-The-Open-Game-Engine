@@ -110,6 +110,8 @@ pub enum StorageError {
     CorruptedOrInvalidated,
     /// The key was rejected by [`validate_key`].
     InvalidKey(String),
+    /// A storage quota (key count, value size, or total bytes) was exceeded.
+    QuotaExceeded(String),
     /// Any other I/O failure, with the message.
     Io(String),
 }
@@ -121,6 +123,7 @@ impl fmt::Display for StorageError {
             Self::NotFound => f.write_str("storage key not found"),
             Self::CorruptedOrInvalidated => f.write_str("storage value is corrupted"),
             Self::InvalidKey(reason) => write!(f, "invalid storage key: {reason}"),
+            Self::QuotaExceeded(message) => write!(f, "storage quota exceeded: {message}"),
             Self::Io(message) => write!(f, "storage I/O failed: {message}"),
         }
     }
@@ -132,9 +135,13 @@ impl fmt::Display for StorageError {
 /// JVM; this trait is for backends that can answer immediately, so callers get
 /// values and errors instead of events.
 pub trait SyncStorage {
+    /// Read.
     fn read(&self, key: &str) -> Result<Vec<u8>, StorageError>;
+    /// Save.
     fn save(&self, key: &str, value: &[u8]) -> Result<(), StorageError>;
+    /// Delete.
     fn delete(&self, key: &str) -> Result<(), StorageError>;
+    /// List.
     fn list(&self) -> Result<Vec<String>, StorageError>;
 
     /// Force pending writes to disk. In-memory backends do nothing.
@@ -163,27 +170,52 @@ pub trait SyncStorage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StorageReply {
     /// A value read back from the encrypted store.
-    Value { key: String, value: Vec<u8> },
+    Value {
+        /// Key.
+        key: String,
+        /// Value.
+        value: Vec<u8>,
+    },
     /// The key does not exist.
-    Missing { key: String },
+    Missing {
+        /// Key.
+        key: String,
+    },
     /// A write succeeded.
-    Written { key: String },
+    Written {
+        /// Key.
+        key: String,
+    },
     /// A delete succeeded.
-    Deleted { key: String },
+    Deleted {
+        /// Key.
+        key: String,
+    },
     /// Every stored key.
     Keys(Vec<String>),
     /// The value exists but cannot be decrypted.
-    Corrupted { key: String },
+    Corrupted {
+        /// Key.
+        key: String,
+    },
     /// Every earlier write reached the disk.
     Flushed,
     /// The command was rejected before it reached the store (missing key,
     /// missing/odd `hex`, …). Carries the key when the command named one.
-    BadPayload { key: Option<String> },
+    BadPayload {
+        /// Key.
+        key: Option<String>,
+    },
     /// The directory could not be listed. Distinct from [`Self::Corrupted`]:
     /// no single key failed to decrypt.
     ListFailed,
     /// A storage backend error distinct from malformed commands and damaged data.
-    Failed { key: Option<String>, reason: String },
+    Failed {
+        /// Key.
+        key: Option<String>,
+        /// Reason.
+        reason: String,
+    },
     /// The payload is not a storage reply.
     Invalid,
 }
@@ -245,6 +277,20 @@ pub fn decode_reply(payload: &[u8]) -> StorageReply {
                     .and_then(|detail| detail.as_str())
                     .map_or_else(|| "io".to_owned(), |detail| format!("io: {detail}")),
             },
+            ("quota_exceeded", _) => StorageReply::Failed {
+                key: key.map(str::to_owned),
+                reason: value
+                    .get("detail")
+                    .and_then(|detail| detail.as_str())
+                    .map_or_else(
+                        || "quota_exceeded".to_owned(),
+                        |detail| format!("quota_exceeded: {detail}"),
+                    ),
+            },
+            ("value_too_large", _) => StorageReply::Failed {
+                key: key.map(str::to_owned),
+                reason: "value_too_large".to_owned(),
+            },
             ("bad_payload", _) => StorageReply::BadPayload {
                 key: key.map(str::to_owned),
             },
@@ -301,6 +347,7 @@ pub struct StorageState {
 }
 
 impl StorageState {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self::default()
     }
@@ -315,10 +362,12 @@ impl StorageState {
         self.corrupted.remove(key);
     }
 
+    /// Return `true` if corrupted.
     pub fn is_corrupted(&self, key: &str) -> bool {
         self.corrupted.contains(key)
     }
 
+    /// Corrupted keys.
     pub fn corrupted_keys(&self) -> impl Iterator<Item = &str> {
         self.corrupted.iter().map(String::as_str)
     }
@@ -449,6 +498,17 @@ mod tests {
 }
 
 #[test]
+fn value_too_large_decodes_as_keyed_failure() {
+    assert_eq!(
+        decode_reply(br#"{"key":"save1","error":"value_too_large"}"#),
+        StorageReply::Failed {
+            key: Some("save1".to_owned()),
+            reason: "value_too_large".to_owned(),
+        }
+    );
+}
+
+#[test]
 fn storage_io_failure_is_not_corruption() {
     assert!(
         matches!(decode_reply(br#"{"key":"a","error":"io","detail":"disk full"}"#),StorageReply::Failed{key:Some(key),..} if key=="a")
@@ -456,5 +516,24 @@ fn storage_io_failure_is_not_corruption() {
     let crypto =
         include_str!("../../mp_cli/templates/android/app/src/main/java/StorageCrypto.java");
     assert_eq!(crypto.matches("synchronized (FILE_LOCK)").count(), 4);
+    assert!(crypto.contains("synchronized (FILE_LOCK)"));
     assert!(crypto.contains("error instanceof Corrupted"));
+}
+
+#[test]
+fn quota_exceeded_decodes_as_failed_with_key_and_detail() {
+    assert_eq!(
+        decode_reply(br#"{"key":"save1","error":"quota_exceeded","detail":"limit reached"}"#),
+        StorageReply::Failed {
+            key: Some("save1".to_owned()),
+            reason: "quota_exceeded: limit reached".to_owned(),
+        }
+    );
+    assert_eq!(
+        decode_reply(br#"{"error":"quota_exceeded"}"#),
+        StorageReply::Failed {
+            key: None,
+            reason: "quota_exceeded".to_owned(),
+        }
+    );
 }

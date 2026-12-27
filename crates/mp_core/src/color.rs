@@ -8,20 +8,28 @@
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Color {
+    /// R.
     pub r: f32,
+    /// G.
     pub g: f32,
+    /// B.
     pub b: f32,
+    /// A.
     pub a: f32,
 }
 
 impl Color {
+    /// Black constant.
     pub const BLACK: Self = Self::new(0.0, 0.0, 0.0, 1.0);
+    /// White constant.
     pub const WHITE: Self = Self::new(1.0, 1.0, 1.0, 1.0);
 
+    /// Create a new instance.
     pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self { r, g, b, a }
     }
 
+    /// RGB.
     pub const fn rgb(r: f32, g: f32, b: f32) -> Self {
         Self::new(r, g, b, 1.0)
     }

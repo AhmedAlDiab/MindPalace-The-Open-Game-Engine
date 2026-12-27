@@ -23,10 +23,32 @@ fn assert_stable(label: &str, args: &[&str]) {
     let b = Command::new(mp()).args(args).output().expect("run 2");
     let sa = String::from_utf8(a.stdout).expect("utf8 a");
     let sb = String::from_utf8(b.stdout).expect("utf8 b");
+    let ea = String::from_utf8_lossy(&a.stderr);
+    let eb = String::from_utf8_lossy(&b.stderr);
+    assert_eq!(
+        a.status.code(),
+        Some(0),
+        "{label}: expected exit 0, got {:?} stderr={ea:?} stdout={sa:?}",
+        a.status.code()
+    );
     assert_eq!(a.status.code(), b.status.code(), "{label}: status differed");
+    assert!(
+        ea.is_empty() && eb.is_empty(),
+        "{label}: non-empty stderr: {ea:?} / {eb:?}"
+    );
     assert_eq!(sa, sb, "{label}: stdout differed between back-to-back runs");
-    serde_json::from_str::<serde_json::Value>(sa.trim())
+    let parsed: serde_json::Value = serde_json::from_str(sa.trim())
         .unwrap_or_else(|e| panic!("{label}: stdout not single JSON ({e}): {sa:?}"));
+    if parsed.is_object() {
+        assert_eq!(
+            parsed["ok"], true,
+            "{label}: expected ok == true, got {parsed}"
+        );
+    } else if let Some(arr) = parsed.as_array() {
+        assert!(!arr.is_empty(), "{label}: expected non-empty JSON array");
+    } else {
+        panic!("{label}: unexpected JSON value: {parsed}");
+    }
 }
 
 /// Run `spec` twice in `dir` (`@input` expands to `input`) and compare stdout.
@@ -136,6 +158,7 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
     let dir_p = dir.to_str().unwrap();
 
     assert_stable("capabilities", &["capabilities", "--json"]);
+    assert_stable("mcp_tools", &["mcp", "--tools"]);
     assert_stable(
         "help_search",
         &["help", "search", "atlas", "--limit", "3", "--json"],
@@ -215,10 +238,22 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
     assert_stable("diff", &["diff", da, db, "--json"]);
     assert_stable("map", &["map", sp, "--json"]);
     assert_stable("schema_digest", &["schema", "digest", "--json"]);
+    assert_stable("schema_component", &["schema", "Transform", "--json"]);
     assert_stable("schema_digest_3d", &["schema", "digest", "--3d", "--json"]);
+    let doctor_dir = dir.join("doctor_proj");
+    let new_out = Command::new(mp())
+        .args(["new", doctor_dir.to_str().unwrap(), "--template", "luau"])
+        .output()
+        .expect("mp new for doctor_api_diff fixture");
+    assert!(new_out.status.success(), "mp new failed for doctor fixture");
     assert_stable(
         "doctor_api_diff",
-        &["doctor", dir_p, "--api-diff", "--json"],
+        &[
+            "doctor",
+            doctor_dir.to_str().unwrap(),
+            "--api-diff",
+            "--json",
+        ],
     );
     assert_stable(
         "fuzz",
@@ -234,7 +269,62 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
             "--json",
         ],
     );
+    assert_stable(
+        "playtest",
+        &[
+            "playtest",
+            sp,
+            "--ticks",
+            "5",
+            "--seed",
+            "42",
+            "--stuck-window",
+            "50",
+            "--date",
+            "2026-01-01",
+            "--out",
+            op,
+            "--json",
+        ],
+    );
     assert_stable("verify", &["verify", "--spec", spec_p, "--json"]);
+    assert_stable(
+        "verify_numeric_update",
+        &[
+            "verify",
+            sp,
+            "--tick",
+            "0",
+            "--seed",
+            "42",
+            "--date",
+            "2026-01-01",
+            "--width",
+            "108",
+            "--height",
+            "240",
+            "--update",
+            "--json",
+        ],
+    );
+    assert_stable(
+        "verify_numeric",
+        &[
+            "verify",
+            sp,
+            "--tick",
+            "0",
+            "--seed",
+            "42",
+            "--date",
+            "2026-01-01",
+            "--width",
+            "108",
+            "--height",
+            "240",
+            "--json",
+        ],
+    );
     assert_stable("batch", &["batch", spec_p, "--json"]);
     assert_stable("verify-levels", &["verify-levels", dir_p, "--json"]);
     assert_stable(

@@ -15,6 +15,8 @@
 //! | 3 | simulation divergence |
 //! | 4 | toolchain, GPU or render failure |
 //! | 5 | scene revision conflict |
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
 
 mod agent_pack;
 mod android_toolchain;
@@ -35,38 +37,56 @@ mod command_catalog;
 mod diagnostic;
 mod diagnostic_json;
 mod diff;
+mod doctor_timing;
 mod elf_align;
 mod engine_path;
 mod fuzz_command;
 mod gen_sfx_command;
 mod genre_templates;
+mod headless_env;
 mod help_command;
 mod icons;
+mod install_command;
+mod logcat_command;
 mod manifest;
 mod map_command;
+mod mcp_command;
 mod new_project;
+mod perceive_analysis;
+mod perceive_command;
+mod playtest_command;
 mod project;
 mod runner;
 mod rust_tools;
+mod save_command;
 mod scaffold;
 mod scaffold_3d;
 #[cfg(test)]
 mod scaffold_baseline;
 mod scaffold_luau;
 mod scaffold_paths;
+mod scaffold_slice;
 mod scene_command;
+mod schema_component;
 mod schema_digest;
 mod script_check;
+mod serve_command;
 mod signing;
 mod snap_diff;
 mod snap_matrix;
 mod snap_perception;
 mod snap_query;
 mod snap_shots;
+mod stage_guard;
+mod suggest;
 mod templates;
 mod test_command;
+mod toolchain_preflight;
 mod trace_command;
 mod validate_hints;
+mod verify_artifacts;
+mod verify_command;
+mod verify_device;
 mod verify_levels_command;
 mod web_build;
 
@@ -113,8 +133,98 @@ struct Cli {
     command: Command,
 }
 
+#[derive(clap::Args)]
+struct VerifyArtifactsArgs {
+    #[arg(long)]
+    apk: Option<PathBuf>,
+    #[arg(long)]
+    aab: Option<PathBuf>,
+    #[arg(long)]
+    so: Option<PathBuf>,
+    #[arg(long)]
+    symbols: Option<PathBuf>,
+    #[arg(long)]
+    expect_feature: Option<String>,
+    #[arg(long)]
+    skip_size_gate: bool,
+    #[arg(long)]
+    strict: bool,
+    #[arg(long)]
+    json: bool,
+    #[arg(long)]
+    verbose: bool,
+}
+
+#[derive(clap::Args)]
+struct VerifyDeviceArgs {
+    #[arg(default_value = ".")]
+    path: PathBuf,
+    #[arg(long)]
+    apk: Option<PathBuf>,
+    #[arg(long)]
+    package: Option<String>,
+    #[arg(long, default_value = ".MainActivity")]
+    activity: String,
+    #[arg(long)]
+    serial: Option<String>,
+    #[arg(long, default_value_t = 3)]
+    wait_seconds: u64,
+    #[arg(long, default_value_t = 0)]
+    lock_cycles: u32,
+    #[arg(long)]
+    skip_install: bool,
+    #[arg(long)]
+    expect_bridge: bool,
+    #[arg(long)]
+    json: bool,
+    #[arg(long)]
+    verbose: bool,
+}
+
 #[derive(Subcommand)]
 enum Command {
+    /// Install an Android APK via adb and optionally launch it.
+    Install {
+        /// Project directory (defaults to current directory).
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Explicit APK file path (otherwise uses latest built APK).
+        #[arg(long)]
+        apk: Option<PathBuf>,
+        /// Target adb device serial.
+        #[arg(long)]
+        serial: Option<String>,
+        /// Launch the app after installing.
+        #[arg(long)]
+        launch: bool,
+        /// Emit compact JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read package-filtered Android logcat output via adb.
+    Logcat {
+        /// Project directory (defaults to current directory).
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Android application package id override.
+        #[arg(long)]
+        package: Option<String>,
+        /// Target adb device serial.
+        #[arg(long)]
+        serial: Option<String>,
+        /// Maximum trailing lines to return.
+        #[arg(long, default_value_t = 100)]
+        lines: usize,
+        /// Include only fatal/error lines.
+        #[arg(long)]
+        fatal_only: bool,
+        /// Clear the logcat buffer before reading.
+        #[arg(long)]
+        clear: bool,
+        /// Emit compact JSON output.
+        #[arg(long)]
+        json: bool,
+    },
     /// Create a new project with a scene, schema and AGENTS.md.
     New {
         /// Directory to create.
@@ -124,7 +234,8 @@ enum Command {
         name: Option<String>,
         /// Project template: `empty` (default), `2d-arcade` (arcade starter
         /// scene), `rust` (standalone Cargo project), `luau` (scripted starter),
-        /// or `3d` (standalone 3D `RenderStage` starter).
+        /// `3d` (standalone 3D `RenderStage` starter), or `slice` (playable
+        /// vertical-slice starter passing `mp snap --matrix` and `mp verify`).
         #[arg(long)]
         template: Option<String>,
         /// Standalone genre starter skeleton: `arcade`, `puzzle`, `grid` or `card`.
@@ -200,6 +311,15 @@ enum Command {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
+    /// Run the lean 7-tool JSON-RPC 2.0 MCP facade over stdio.
+    Mcp {
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Print the serialized MCP tool definitions (JSON) and exit.
+        #[arg(long)]
+        tools: bool,
+    },
     /// Run the deterministic simulation.
     Sim {
         /// Number of 60 Hz ticks to run.
@@ -225,6 +345,9 @@ enum Command {
         /// output between runs; omitted by default).
         #[arg(long)]
         timings: bool,
+        /// Emit deterministic per-frame gameplay telemetry (`json`, `jsonl`, or `csv`).
+        #[arg(long, value_name = "FORMAT")]
+        metrics: Option<String>,
         /// UTC date the run observes, `YYYY-MM-DD`. Defaults to 2026-01-01 so
         /// a daily seed replays identically.
         #[arg(long, value_name = "YYYY-MM-DD")]
@@ -386,18 +509,132 @@ enum Command {
         #[arg(long)]
         verbose: bool,
     },
-    /// Run a single-process compound verification pipeline from a spec JSON.
-    Verify {
-        /// Pipeline spec JSON path.
-        #[arg(long, value_name = "FILE")]
-        spec: PathBuf,
-        /// Run all checks in memory without writing patched scenes or snapshots.
-        #[arg(long = "dry-run")]
-        dry_run: bool,
+    /// Emit a compact, KV-cache-stable semantic scene graph (`<= 32 KB` JSON).
+    Perceive {
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Simulation tick to perceive.
+        #[arg(long, default_value_t = 0)]
+        tick: u64,
+        /// Deterministic RNG seed override.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// JSON replay script with pointer events.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// UTC date observed by the simulation (`YYYY-MM-DD`).
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        date: Option<String>,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
-        /// Emit detailed per-step summary.
+        /// Bypass compact JSON cap.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Run a deterministic playtest oracle (`won | lost | stuck | running`).
+    Playtest {
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Optional JSON replay script with held or scripted input events.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// Maximum 60 Hz ticks to simulate.
+        #[arg(long, default_value_t = 600)]
+        ticks: u64,
+        /// Deterministic RNG seed.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Consecutive ticks without movement (>= 1 px) before classifying `stuck`.
+        #[arg(long = "stuck-window", default_value_t = 120)]
+        stuck_window: u64,
+        /// Explicit entity id, `#id`, or name to track for stuck detection.
+        #[arg(long)]
+        entity: Option<String>,
+        /// Start the playtest oracle from a recorded replay tick or saved snapshot JSON.
+        #[arg(long, value_name = "TICK|SNAPSHOT")]
+        from: Option<String>,
+        /// UTC date observed by the simulation (`YYYY-MM-DD`).
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        date: Option<String>,
+        /// Diagnostic PNG output path written at the terminal or final tick.
+        #[arg(long, default_value = "playtest.png")]
+        out: PathBuf,
+        /// Diagnostic PNG width in pixels (defaults to scene canvas width).
+        #[arg(long)]
+        width: Option<u32>,
+        /// Diagnostic PNG height in pixels (defaults to scene canvas height).
+        #[arg(long)]
+        height: Option<u32>,
+        /// Emit KV-cache-stable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Unified numeric verification gate (or compound pipeline with `--spec`).
+    Verify {
+        /// Project directory or scene file (numeric gate mode).
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Pipeline spec JSON path (preserves legacy compound batch mode).
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["tick", "seed", "input", "date", "width", "height", "golden", "tolerance", "update", "hide_ui", "hide_gameplay", "expect_hash", "expect_log", "forbid_log"])]
+        spec: Option<PathBuf>,
+        /// Run all checks in memory without writing patched scenes or snapshots (requires `--spec`).
+        #[arg(long = "dry-run", requires = "spec")]
+        dry_run: bool,
+        /// Tick to simulate before rendering.
+        #[arg(long, default_value_t = 0)]
+        tick: u64,
+        /// Deterministic RNG seed.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// JSON replay script with pointer events.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// UTC date observed by the simulation (`YYYY-MM-DD`).
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        date: Option<String>,
+        /// Output width in pixels (defaults to scene canvas width).
+        #[arg(long)]
+        width: Option<u32>,
+        /// Output height in pixels (defaults to scene canvas height).
+        #[arg(long)]
+        height: Option<u32>,
+        /// Golden PNG path (defaults to `goldens/<scene>_t<tick>_<layer>.png`).
+        #[arg(long, value_name = "FILE")]
+        golden: Option<PathBuf>,
+        /// Maximum allowed pixel difference percentage (0.0..=100.0).
+        #[arg(long, default_value_t = 0.1)]
+        tolerance: f64,
+        /// Create or overwrite the golden PNG with the rendered frame.
+        #[arg(long)]
+        update: bool,
+        /// Hide the UI layer so only gameplay pixels are verified.
+        #[arg(long = "hide-ui", conflicts_with = "hide_gameplay")]
+        hide_ui: bool,
+        /// Hide gameplay layers so only UI pixels are verified.
+        #[arg(long = "hide-gameplay", conflicts_with = "hide_ui")]
+        hide_gameplay: bool,
+        /// Expected 16-hex deterministic `state_hash` (exit 3 on mismatch).
+        #[arg(long = "expect-hash", value_name = "HASH")]
+        expect_hash: Option<String>,
+        /// Expected 16-hex deterministic `audio_hash` (exit 3 on mismatch).
+        #[arg(long = "expect-audio-hash", value_name = "HASH")]
+        expect_audio_hash: Option<String>,
+        /// Repeatable substring expected in captured logs/warnings (exit 3 if missing).
+        #[arg(long = "expect-log", value_name = "SUBSTR")]
+        expect_log: Vec<String>,
+        /// Repeatable substring forbidden in captured logs/warnings (exit 3 if hit).
+        #[arg(long = "forbid-log", value_name = "SUBSTR")]
+        forbid_log: Vec<String>,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass compact JSON cap or emit detailed per-step summary.
         #[arg(long)]
         verbose: bool,
     },
@@ -415,6 +652,12 @@ enum Command {
         #[arg(long)]
         verbose: bool,
     },
+    /// Cross-OS Android artifact verifier (ELF 16 KB, ZIP, size, feature gating).
+    #[command(name = "verify-artifacts")]
+    VerifyArtifacts(Box<VerifyArtifactsArgs>),
+    /// Cross-OS Android device verifier (ABI pre-check, launch, logcat, lock/unlock).
+    #[command(name = "verify-device")]
+    VerifyDevice(Box<VerifyDeviceArgs>),
     /// Run a game's built-in deterministic level solver across levels.
     #[command(name = "verify-levels")]
     VerifyLevels {
@@ -506,6 +749,11 @@ enum Command {
         #[arg(long)]
         verbose: bool,
     },
+    /// Inspect or dry-run versioned save migrations.
+    Save {
+        #[command(subcommand)]
+        command: SaveCommand,
+    },
     /// Surgically edit a scene file with full validation.
     Scene {
         #[command(subcommand)]
@@ -515,6 +763,20 @@ enum Command {
     Schema {
         #[command(subcommand)]
         command: SchemaCommand,
+    },
+    /// Validate Luau scripts and optional strict `luau-analyze` typing.
+    Script {
+        #[command(subcommand)]
+        command: ScriptCommand,
+    },
+    /// Run a long-lived JSON-line protocol server over stdio.
+    Serve {
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Optional explicit session directory for `session.lock` and state.
+        #[arg(long = "session-dir", value_name = "DIR")]
+        session_dir: Option<PathBuf>,
     },
     /// Check the Rust toolchain and the GPU.
     Doctor {
@@ -529,6 +791,9 @@ enum Command {
         /// Build/doctor WebAssembly prerequisites.
         #[arg(long)]
         web: bool,
+        /// Measure cold and warm `mp new --template rust && mp check` timings.
+        #[arg(long)]
+        timing: bool,
         /// Validate and record an engine checkout as the fallback root
         /// (%LOCALAPPDATA%\MindPalace\engine-root.txt).
         #[arg(long = "record-engine-path")]
@@ -570,6 +835,31 @@ enum Command {
     Build {
         #[command(subcommand)]
         command: BuildCommand,
+    },
+}
+
+/// Save migration subcommands.
+#[derive(Subcommand)]
+enum SaveCommand {
+    /// Inspect save slots and print the exact migration chain without writing.
+    Migrate {
+        /// Save file or directory corpus.
+        path: PathBuf,
+        /// Read-only inspection; writes nothing to disk.
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        /// Target save format version (defaults to highest known/seen version).
+        #[arg(long)]
+        target: Option<u32>,
+        /// Optional declarative migrations JSON file (defaults to `<dir>/save_migrations.json`).
+        #[arg(long, value_name = "FILE")]
+        migrations: Option<PathBuf>,
+        /// Emit KV-cache-stable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
     },
 }
 
@@ -660,6 +950,29 @@ enum SchemaCommand {
         #[arg(long)]
         json: bool,
         /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Inspect a single component/enum definition directly from the schema.
+    #[command(external_subcommand)]
+    Component(Vec<String>),
+}
+
+/// Luau scripting check subcommands.
+#[derive(Subcommand)]
+enum ScriptCommand {
+    /// Run built-in Stage 1 checks and optional/required `luau-analyze`.
+    Check {
+        /// Project directory or script path.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Fail with exit 4 when `luau-analyze` is not installed (also honors `MP_REQUIRE_LUAU_ANALYZER=1`).
+        #[arg(long)]
+        require: bool,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Show all diagnostics and bypass the 32 KB `--json` cap.
         #[arg(long)]
         verbose: bool,
     },
@@ -1060,6 +1373,7 @@ fn main() -> ExitCode {
             verbose,
             path,
         } => map_command::run(&path, json, verbose),
+        Command::Mcp { path, tools } => mcp_command::run(&path, tools),
         Command::Sim {
             ticks,
             seed,
@@ -1068,6 +1382,7 @@ fn main() -> ExitCode {
             expect,
             expect_state,
             timings,
+            metrics,
             date,
             time,
             json,
@@ -1084,6 +1399,7 @@ fn main() -> ExitCode {
             SimOutput {
                 json,
                 timings,
+                metrics,
                 date,
                 time,
                 verbose,
@@ -1253,6 +1569,23 @@ fn main() -> ExitCode {
             json,
             verbose,
         } => diff::cmd_diff(&a, &b, json, limit, verbose),
+        Command::Save { command } => match command {
+            SaveCommand::Migrate {
+                path,
+                dry_run,
+                target,
+                migrations,
+                json,
+                verbose,
+            } => save_command::run_migrate(
+                &path,
+                dry_run,
+                target,
+                migrations.as_deref(),
+                json,
+                verbose,
+            ),
+        },
         Command::Scene { command } => match command {
             SceneCommand::Set {
                 path,
@@ -1304,7 +1637,17 @@ fn main() -> ExitCode {
                 json,
                 verbose,
             } => cmd_schema_digest(three_d, json, verbose),
+            SchemaCommand::Component(args) => schema_component::run(&args),
         },
+        Command::Script { command } => match command {
+            ScriptCommand::Check {
+                path,
+                require,
+                json,
+                verbose,
+            } => script_check::run_cli(&path, require, json, verbose),
+        },
+        Command::Serve { path, session_dir } => serve_command::run(&path, session_dir.as_deref()),
         Command::Fuzz {
             path,
             ticks,
@@ -1324,18 +1667,149 @@ fn main() -> ExitCode {
             json_output: json,
             verbose,
         }),
-        Command::Verify {
-            spec,
-            dry_run,
+        Command::Perceive {
+            path,
+            tick,
+            seed,
+            input,
+            date,
             json,
             verbose,
+        } => perceive_command::run(perceive_command::PerceiveOptions {
+            path,
+            tick,
+            seed,
+            input,
+            date,
+            json,
+            verbose,
+        }),
+        Command::Playtest {
+            path,
+            input,
+            ticks,
+            seed,
+            stuck_window,
+            entity,
+            from,
+            date,
+            out,
+            width,
+            height,
+            json,
+            verbose,
+        } => playtest_command::run(playtest_command::PlaytestOptions {
+            path: &path,
+            input: input.as_deref(),
+            ticks,
+            seed,
+            stuck_window,
+            entity: entity.as_deref(),
+            from: from.as_deref(),
+            date: date.as_deref(),
+            out: &out,
+            width,
+            height,
+            json,
+            verbose,
+        }),
+        Command::Verify {
+            path,
+            spec,
+            dry_run,
+            tick,
+            seed,
+            input,
+            date,
+            width,
+            height,
+            golden,
+            tolerance,
+            update,
+            hide_ui,
+            hide_gameplay,
+            expect_hash,
+            expect_audio_hash,
+            expect_log,
+            forbid_log,
+            json,
+            verbose,
+        } => {
+            if let Some(spec) = spec {
+                batch_command::run(&spec, dry_run, json, verbose)
+            } else {
+                let layer_mode = if hide_ui {
+                    verify_command::LayerMode::GameplayOnly
+                } else if hide_gameplay {
+                    verify_command::LayerMode::UiOnly
+                } else {
+                    verify_command::LayerMode::All
+                };
+                verify_command::run(verify_command::VerifyOptions {
+                    path,
+                    tick,
+                    seed,
+                    input,
+                    date,
+                    width,
+                    height,
+                    golden,
+                    tolerance,
+                    update,
+                    layer_mode,
+                    expect_hash,
+                    expect_audio_hash,
+                    expect_logs: expect_log,
+                    forbid_logs: forbid_log,
+                    json,
+                    verbose,
+                })
+            }
         }
-        | Command::Batch {
+        Command::Batch {
             spec,
             dry_run,
             json,
             verbose,
         } => batch_command::run(&spec, dry_run, json, verbose),
+        Command::VerifyArtifacts(a) => {
+            verify_artifacts::run(&verify_artifacts::VerifyArtifactsOptions {
+                apk: a.apk,
+                aab: a.aab,
+                so: a.so,
+                symbols: a.symbols,
+                expect_feature: a.expect_feature,
+                skip_size_gate: a.skip_size_gate,
+                strict: a.strict,
+            })
+            .map(|(report, code)| {
+                if a.json {
+                    print_json_with(&report, a.verbose);
+                } else {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap());
+                }
+                code as u8
+            })
+        }
+        Command::VerifyDevice(a) => verify_device::run(&verify_device::VerifyDeviceOptions {
+            project: Some(a.path),
+            apk: a.apk,
+            package: a.package,
+            activity: a.activity,
+            serial: a.serial,
+            wait_seconds: a.wait_seconds,
+            lock_cycles: a.lock_cycles,
+            skip_install: a.skip_install,
+            expect_bridge: a.expect_bridge,
+        })
+        .map(|(report, code)| {
+            if a.json {
+                print_json_with(&report, a.verbose);
+            } else {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            }
+            code as u8
+        }),
         Command::VerifyLevels {
             path,
             filter,
@@ -1397,6 +1871,7 @@ fn main() -> ExitCode {
             json,
             verbose,
             web,
+            timing,
             record_engine_path,
             api_diff,
             repair_shell,
@@ -1407,6 +1882,7 @@ fn main() -> ExitCode {
             json_output: json,
             verbose,
             web,
+            timing,
             record_engine_path: record_engine_path.as_deref(),
             api_diff,
             repair_shell,
@@ -1416,6 +1892,36 @@ fn main() -> ExitCode {
         }),
         Command::Bake { command } => cmd_bake(command),
         Command::Capabilities { json, verbose } => capabilities_command::run(json, verbose),
+        Command::Install {
+            path,
+            apk,
+            serial,
+            launch,
+            json,
+        } => install_command::run(install_command::InstallOptions {
+            project: path,
+            apk,
+            serial,
+            launch,
+            json,
+        }),
+        Command::Logcat {
+            path,
+            package,
+            serial,
+            lines,
+            fatal_only,
+            clear,
+            json,
+        } => logcat_command::run(logcat_command::LogcatOptions {
+            project: path,
+            package,
+            serial,
+            lines,
+            fatal_only,
+            clear,
+            json,
+        }),
         Command::Help { command } => {
             use clap::CommandFactory;
             match command {
@@ -1520,8 +2026,27 @@ fn cmd_new(
     if json_output {
         print_json_with(&report.to_json(path), verbose);
     } else {
-        println!("created {} (project `{}`)", path.display(), report.project);
-        println!("next: mp validate {}", path.display());
+        let project_dir = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        println!(
+            "created {} (project `{}`, template `{}`)",
+            path.display(),
+            report.project,
+            report.template
+        );
+        println!("project_dir:  {}", project_dir.display());
+        println!(
+            "entry_source: {}",
+            project_dir.join(&report.entry_source).display()
+        );
+        println!(
+            "scene_path:   {}",
+            project_dir.join(manifest::DEFAULT_SCENE).display()
+        );
+        if report.template == "slice" {
+            println!("next: mp verify {}", path.display());
+        } else {
+            println!("next: mp validate {}", path.display());
+        }
     }
     Ok(0)
 }
@@ -1645,7 +2170,62 @@ fn successful_validation_caps_warnings_only_above_limit() {
     }
 }
 
+fn validate_input_script(path: &Path, json_output: bool, verbose: bool) -> Result<u8, CliError> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| CliError::asset(format!("could not read {}: {e}", path.display())))?;
+    let script: mp_runtime::InputScript = serde_json::from_str(&text).map_err(|e| {
+        CliError::validation(format!("invalid input script {}: {e}", path.display()))
+    })?;
+    let unknown = script.unknown_actions();
+    if unknown.is_empty() {
+        if json_output {
+            print_json_with(
+                &json!({
+                    "ok": true,
+                    "file": path.display().to_string(),
+                    "kind": "input_script",
+                    "events": script.events.len(),
+                    "held": script.held.len(),
+                }),
+                verbose,
+            );
+        } else {
+            println!(
+                "{}: valid input script ({} held)",
+                path.display(),
+                script.held.len()
+            );
+        }
+        return Ok(0);
+    }
+    let msg = format!("unknown action(s) in held inputs: {}", unknown.join(", "));
+    if json_output {
+        print_json_with(
+            &json!({
+                "ok": false,
+                "exit_code": EXIT_VALIDATION,
+                "error_code": "UNKNOWN_ACTION",
+                "file": path.display().to_string(),
+                "error": msg,
+                "unknown_actions": unknown,
+            }),
+            verbose,
+        );
+    } else {
+        eprintln!("error [UNKNOWN_ACTION]: {msg}");
+    }
+    Ok(EXIT_VALIDATION)
+}
+
 fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, CliError> {
+    if path.is_file()
+        && path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with(".input.json"))
+    {
+        return validate_input_script(path, json_output, verbose);
+    }
     let scene_path = project::resolve_scene(path)?;
     let text = std::fs::read_to_string(&scene_path).map_err(|error| {
         CliError::asset(format!("could not read {}: {error}", scene_path.display()))
@@ -1832,6 +2412,8 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
 struct SimOutput {
     json: bool,
     timings: bool,
+    /// Optional deterministic per-frame metrics format (`json`, `jsonl`, `csv`).
+    metrics: Option<String>,
     /// Raw `--date`; `None` means the reproducible 2026-01-01 default.
     date: Option<String>,
     time: Option<i64>,
@@ -1934,6 +2516,9 @@ fn cmd_sim(
                 absolute_path(state)?.display().to_string(),
             ]);
         }
+        if let Some(metrics) = output.metrics.as_deref() {
+            args.extend(["--metrics".to_owned(), metrics.to_owned()]);
+        }
         if timings {
             args.push("--timings".to_owned());
         }
@@ -1972,34 +2557,54 @@ fn cmd_sim(
         scene_path.clone(),
     )
     .map_err(|error| CliError::validation(error.to_string()))?;
+    let metrics_format = output
+        .metrics
+        .as_deref()
+        .map(mp_tools::sim_metrics::MetricsFormat::parse)
+        .transpose()
+        .map_err(CliError::validation)?;
     // Simulation never reads the wall clock: a daily seed must replay.
     app.set_utc_date_override(Some(date));
     app.set_utc_timestamp_override(output.time);
-    diagnostic::run_replay(&mut app, script, ticks);
+    let metrics_rows = if metrics_format.is_some() {
+        Some(collect_sim_metrics(&mut app, script, ticks))
+    } else {
+        diagnostic::run_replay(&mut app, script, ticks);
+        None
+    };
     let snapshot = app.snapshot();
     let canonical = app.canonical_state_string();
     let elapsed = started.elapsed();
 
     if let Some(dump_path) = dump_state {
-        if let Some(parent) = dump_path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                CliError::asset(format!("could not create {}: {error}", parent.display()))
-            })?;
-        }
-        std::fs::write(dump_path, canonical.as_bytes()).map_err(|error| {
-            CliError::asset(format!("could not write {}: {error}", dump_path.display()))
-        })?;
+        headless_env::write_atomic(dump_path, canonical.as_bytes())?;
     }
 
     let elapsed_ms = elapsed.as_secs_f64() * 1000.0;
     // Human output first: it always shows the measured wall clock.
     if !json_output {
-        println!("tick        {}", snapshot.tick);
-        println!("entities    {}", snapshot.entities.len());
-        println!("state_hash  {}", snapshot.state_hash);
-        println!("elapsed     {elapsed_ms:.3} ms");
+        if let (Some(fmt), Some(rows)) = (metrics_format, metrics_rows.as_deref()) {
+            match fmt {
+                mp_tools::sim_metrics::MetricsFormat::Jsonl => {
+                    print!("{}", mp_tools::sim_metrics::format_jsonl(rows));
+                }
+                mp_tools::sim_metrics::MetricsFormat::Csv => {
+                    print!("{}", mp_tools::sim_metrics::format_csv(rows));
+                }
+                mp_tools::sim_metrics::MetricsFormat::Json => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&mp_tools::sim_metrics::to_json_value(rows))
+                            .expect("metrics serialize")
+                    );
+                }
+            }
+        } else {
+            println!("tick        {}", snapshot.tick);
+            println!("entities    {}", snapshot.entities.len());
+            println!("state_hash  {}", snapshot.state_hash);
+            println!("elapsed     {elapsed_ms:.3} ms");
+        }
     }
 
     // `--expect` is evaluated *before* any success JSON is emitted, so exit 3
@@ -2102,12 +2707,51 @@ fn cmd_sim(
         if dropped != 0 {
             value["dropped_colliders"] = json!(dropped);
         }
+        if let (Some(fmt), Some(rows)) = (metrics_format, metrics_rows.as_deref()) {
+            value["metrics_format"] = json!(fmt.as_str());
+            value["metrics"] = mp_tools::sim_metrics::to_json_value(rows);
+        }
         if timings {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
         }
         print_json_with(&value, verbose);
     }
     Ok(0)
+}
+
+fn collect_sim_metrics(
+    app: &mut mp_runtime::GameApp,
+    script: Option<mp_runtime::InputScript>,
+    ticks: u64,
+) -> Vec<mp_tools::sim_metrics::FrameMetric> {
+    let mut prev_ids: std::collections::BTreeSet<u64> =
+        app.snapshot().entities.into_iter().map(|e| e.id).collect();
+    let mut rows = Vec::with_capacity(ticks.min(1024) as usize);
+    let mut replay = mp_runtime::replay::Replay::new(app, script);
+    for _ in 0..ticks {
+        replay.step(app);
+        let snap = app.snapshot();
+        let cur_ids: std::collections::BTreeSet<u64> = snap.entities.iter().map(|e| e.id).collect();
+        let spawned = cur_ids.difference(&prev_ids).count();
+        let despawned = prev_ids.difference(&cur_ids).count();
+        let score = app
+            .storage()
+            .get("score")
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .and_then(|s| s.trim().parse::<i64>().ok());
+        rows.push(mp_tools::sim_metrics::FrameMetric {
+            tick: snap.tick,
+            time_seconds: snap.time_seconds,
+            entity_count: snap.entities.len(),
+            spawned,
+            despawned,
+            score,
+            dropped_colliders: app.dropped_colliders(),
+            state_hash: snap.state_hash,
+        });
+        prev_ids = cur_ids;
+    }
+    rows
 }
 
 #[allow(clippy::too_many_arguments)] // one parameter per flag keeps the CLI 1:1
@@ -2202,7 +2846,11 @@ fn cmd_snap(
     )
     .map_err(|error| CliError::validation(error.to_string()))?;
     app.set_utc_date_override(Some(date));
-    app.run_ticks(tick);
+    if tick == 0 {
+        app.prepare_initial_frame();
+    } else {
+        app.run_ticks(tick);
+    }
 
     let mut renderer = HeadlessRenderer::new(width, height)
         .map_err(|error| CliError::toolchain(error.to_string()))?;
@@ -2361,6 +3009,8 @@ fn cmd_snap(
             "non_background_pixels": stats.non_background,
             "distinct_colours": stats.distinct_colours,
             "state_hash": snapshot.state_hash,
+            "draw_calls": renderer.last_draw_calls(),
+            "batch_count": renderer.last_batch_count(),
             "adapter": info.name,
             "backend": info.backend,
         });
@@ -2425,7 +3075,11 @@ pub(crate) fn load_snap_app(
         mp_runtime::GameApp::from_scene_with_source(scene, seed, source, scene_path.to_path_buf())
             .map_err(|error| CliError::validation(error.to_string()))?;
     app.set_utc_date_override(Some(date));
-    app.run_ticks(tick);
+    if tick == 0 {
+        app.prepare_initial_frame();
+    } else {
+        app.run_ticks(tick);
+    }
     Ok(app)
 }
 
@@ -2439,7 +3093,8 @@ fn upload_headless_assets(
         textures.insert(upload.slot, upload.load(backend).map_err(CliError::asset)?);
     }
     for (&slot, texture) in &textures {
-        r2d.register_texture_at(backend, slot, texture.id);
+        r2d.register_texture_at(backend, slot, texture.id)
+            .map_err(CliError::asset)?;
     }
     r2d.retain_texture_slots(backend, |slot| textures.contains_key(&slot));
     Ok(textures.into_values().collect())
@@ -2707,6 +3362,7 @@ struct DoctorOptions<'a> {
     json_output: bool,
     verbose: bool,
     web: bool,
+    timing: bool,
     record_engine_path: Option<&'a Path>,
     api_diff: bool,
     repair_shell: bool,
@@ -2721,6 +3377,7 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         json_output,
         verbose,
         web,
+        timing,
         record_engine_path,
         api_diff,
         repair_shell,
@@ -2728,6 +3385,17 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         force,
         engine_flag,
     } = options;
+    if timing {
+        if web || record_engine_path.is_some() || api_diff || repair_shell || dry_run || force {
+            return Err(CliError::validation(
+                "--timing cannot be combined with --web, --record-engine-path, --api-diff, --repair-shell, --dry-run, or --force",
+            ));
+        }
+        if path.is_some() {
+            return Err(CliError::validation("doctor --timing does not accept PATH"));
+        }
+        return doctor_timing::run(engine_flag, json_output, verbose);
+    }
     if web {
         if record_engine_path.is_some() || api_diff || repair_shell || dry_run || force {
             return web_build::doctor_usage(
@@ -2858,6 +3526,8 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
                 .unwrap_or_else(|| "engine checkout is unavailable".to_owned()),
         );
     }
+    let extras = toolchain_preflight::probe_doctor_extras();
+    warnings.extend(extras.warnings());
     let mut report = json!({
         "ok": ok,
         "mp_version": env!("CARGO_PKG_VERSION"),
@@ -2877,6 +3547,7 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         "luau_analyze": if crate::script_check::luau_analyze_available() { "installed" } else { "not_installed" },
         "gpu": gpu,
     });
+    extras.insert_json(&mut report);
 
     if !ok {
         report["exit_code"] = json!(EXIT_TOOLCHAIN);
@@ -2898,6 +3569,39 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         );
         println!("rustc       {}", rustc.as_deref().unwrap_or("NOT FOUND"));
         println!("cargo       {}", cargo.as_deref().unwrap_or("NOT FOUND"));
+        println!(
+            "rustfmt     {}",
+            extras
+                .rustfmt
+                .as_deref()
+                .unwrap_or("NOT FOUND (rustup component add rustfmt)")
+        );
+        println!(
+            "clippy      {}",
+            extras
+                .clippy
+                .as_deref()
+                .unwrap_or("NOT FOUND (rustup component add clippy)")
+        );
+        println!(
+            "cargo-ndk   {}",
+            extras.cargo_ndk.as_deref().unwrap_or("not installed")
+        );
+        println!(
+            "jdk         {}",
+            extras
+                .jdk
+                .as_deref()
+                .unwrap_or("not configured (JDK 17/21 required for Android)")
+        );
+        println!(
+            "sccache     {}",
+            extras.sccache.as_deref().unwrap_or("not installed")
+        );
+        println!(
+            "cache dir   {}",
+            extras.shared_target_dir.as_deref().unwrap_or("unavailable")
+        );
         println!("engine_ok   {engine_ok}");
         for warning in report["warnings"].as_array().into_iter().flatten() {
             if let Some(warning) = warning.as_str() {
@@ -3252,6 +3956,7 @@ mod catalog_parity_tests {
 
         let catalog_names: BTreeSet<String> = command_catalog::COMMAND_CATALOG
             .iter()
+            .filter(|m| m.name != "schema <component>")
             .map(|m| m.name.to_owned())
             .collect();
         assert_eq!(

@@ -357,7 +357,13 @@ fn depth_only_shadow_pass_and_msaa_surface_resolve_record_cleanly() {
                 load: LoadOp::Clear(Color::BLACK),
                 store: StoreOp::Discard,
             }),
-            depth_stencil: None,
+            depth_stencil: Some(DepthStencilAttachmentDesc {
+                texture: msaa_rt.depth_texture.unwrap(),
+                depth_load: Some(LoadOp::Clear(0.0)),
+                depth_store: Some(StoreOp::Discard),
+                stencil_load: None,
+                stencil_store: None,
+            }),
         });
         pass.set_pipeline(msaa_pipe);
         pass.draw(0..3, 0..1);
@@ -373,6 +379,7 @@ fn depth_only_shadow_pass_and_msaa_surface_resolve_record_cleanly() {
         Some(RenderTargetRef::Surface)
     );
     assert_eq!(frame.passes[1].color_store, Some(StoreOp::Discard));
+    assert!(frame.passes[1].depth_stencil.is_some());
 
     backend.destroy_pipeline(msaa_pipe);
     backend.destroy_render_target(msaa_rt.id);
@@ -380,4 +387,85 @@ fn depth_only_shadow_pass_and_msaa_surface_resolve_record_cleanly() {
     backend.destroy_bind_group_layout(bgl);
     backend.destroy_sampler(shadow_sampler);
     backend.destroy_texture(shadow_tex);
+}
+
+#[test]
+fn rejects_stale_handles_missing_depth_and_cross_arena_handles() {
+    let mut a = HeadlessRecorderBackend::new();
+    let mut b = HeadlessRecorderBackend::new();
+    let b_tex = b
+        .create_texture(&TextureDesc {
+            label: "b-tex",
+            width: 4,
+            height: 4,
+            format: TextureFormat::Depth32Float,
+            usage: TextureUsage::RENDER_ATTACHMENT,
+            sample_count: 1,
+        })
+        .unwrap();
+    let b_buf = b
+        .create_buffer(&BufferDesc {
+            label: "b-buf",
+            size: 64,
+            usage: BufferUsage::VERTEX,
+        })
+        .unwrap();
+    let b_bgl = b.create_bind_group_layout("b-bgl", &[]).unwrap();
+    // Cross-arena handles must be rejected even with matching index/generation.
+    assert!(a.write_buffer_immediate(b_buf, 0, &[1, 2, 3, 4]).is_err());
+    assert!(a.create_bind_group("cross", b_bgl, &[]).is_err());
+
+    let mut cmd = CommandList::new();
+    cmd.begin_pass(RenderPassDesc {
+        label: "bad-depth",
+        color: None,
+        depth_stencil: Some(mp_render::DepthStencilAttachmentDesc {
+            texture: b_tex,
+            depth_load: Some(LoadOp::Clear(0.0)),
+            depth_store: Some(mp_render::StoreOp::Discard),
+            stencil_load: None,
+            stencil_store: None,
+        }),
+    })
+    .finish();
+    assert!(a.submit(&cmd).is_err());
+    // Recording disabled must still validate handles.
+    a.set_recording(false);
+    assert!(a.submit(&cmd).is_err());
+    a.set_recording(true);
+
+    // Stale pipeline handle must be rejected.
+    let pipe = a
+        .create_pipeline(&PipelineDesc {
+            label: "p",
+            wgsl: "@vertex fn vs_main() {}",
+            vertex_entry: "vs_main",
+            fragment_entry: Some("fs_main"),
+            bind_group_layouts: &[],
+            vertex_buffers: &[],
+            color_format: Some(TextureFormat::Rgba8UnormSrgb),
+            blend: None,
+            color_write_mask: ColorWriteMask::ALL,
+            cull_mode: CullMode::None,
+            depth_stencil: None,
+            sample_count: 1,
+        })
+        .unwrap();
+    a.destroy_pipeline(pipe);
+    cmd.reset();
+    {
+        let mut pass = cmd.begin_pass(RenderPassDesc {
+            label: "stale-pipe",
+            color: Some(ColorAttachmentDesc::clear(
+                RenderTargetRef::Surface,
+                Color::BLACK,
+            )),
+            depth_stencil: None,
+        });
+        pass.set_pipeline(pipe);
+    }
+    assert!(a.submit(&cmd).is_err());
+    b.destroy_bind_group_layout(b_bgl);
+    b.destroy_buffer(b_buf);
+    b.destroy_texture(b_tex);
 }

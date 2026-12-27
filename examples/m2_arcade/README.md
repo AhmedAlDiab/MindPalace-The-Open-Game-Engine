@@ -69,12 +69,12 @@ are already present, so baking is not part of normal Rust/Android builds.
 ```powershell
 python examples/m2_arcade/asset_source/generate_atlas.py
 
-cargo run -p mp_cli -- bake atlas `
+cargo run -p mindpalace-cli -- bake atlas `
   examples/m2_arcade/assets/textures/star_sweeper.png `
   --out examples/m2_arcade/assets/textures/star_sweeper `
   --frames examples/m2_arcade/assets/textures/star_sweeper.frames.json
 
-cargo run -p mp_cli -- bake font `
+cargo run -p mindpalace-cli -- bake font `
   examples/m2_arcade/assets/fonts/Silkscreen-Regular.ttf `
   --out examples/m2_arcade/assets/fonts/silkscreen `
   --size 48 --px-range 4 --charset ascii
@@ -103,13 +103,13 @@ cannot blend ship art into the panel's cyan border.
 
 ```powershell
 cargo test -p m2_arcade
-cargo run -p mp_cli -- validate examples/m2_arcade
+cargo run -p mindpalace-cli -- validate examples/m2_arcade
 
-cargo run -p mp_cli -- sim --ticks 600 --seed 42 `
+cargo run -p mindpalace-cli -- sim --ticks 600 --seed 42 `
   --input examples/m2_arcade/test-input.json --json examples/m2_arcade
 # Repeat: state_hash must be ed1947465865795a (174 entities) both times.
 
-cargo run -p mp_cli -- snap `
+cargo run -p mindpalace-cli -- snap `
   --scene examples/m2_arcade/scenes/game.scene.json `
   --tick 600 --seed 42 --out m2-snap.png --width 1080 --height 2400 --json
 ```

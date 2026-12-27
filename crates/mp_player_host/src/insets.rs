@@ -24,28 +24,19 @@ impl HostInsets {
 
     /// Merge physical occupancy first, then reserve only its overlap with the
     /// fitted canvas. Round outward so fractional authored pixels remain safe.
-    pub(crate) fn canvas_area(&self, canvas: (u32, u32)) -> SafeAreaInsets {
+    pub(crate) fn canvas_area_for(
+        &self,
+        mode: mp_runtime::viewport::ViewportMode,
+        canvas: (u32, u32),
+    ) -> SafeAreaInsets {
         let Some((width, height)) = self.surface else {
             return SafeAreaInsets::default();
         };
-        if width == 0 || height == 0 || canvas.0 == 0 || canvas.1 == 0 {
-            return SafeAreaInsets::default();
-        }
-        let surface = [width, height];
-        let authored = [canvas.0 as f32, canvas.1 as f32];
-        let scale = crate::canvas_to_physical_scale(surface, authored);
-        let [margin_x, margin_y] = mp_runtime::viewport::canvas_physical_offset(surface, authored);
-        let inset = self.effective();
-        let convert = |pixels: u32, margin: f32, limit: u32| {
-            ((pixels as f32 - margin).max(0.) / scale)
-                .ceil()
-                .min(limit as f32) as u32
-        };
-        SafeAreaInsets::new(
-            convert(inset.left, margin_x, canvas.0),
-            convert(inset.top, margin_y, canvas.1),
-            convert(inset.right, margin_x, canvas.0),
-            convert(inset.bottom, margin_y, canvas.1),
+        mp_runtime::viewport::physical_insets_to_canvas(
+            mode,
+            self.effective(),
+            [width, height],
+            canvas,
         )
     }
 
@@ -104,9 +95,12 @@ mod tests {
                 height_px: banner,
                 ..BannerReply::default()
             });
-            assert_eq!(state.canvas_area(canvas), expected);
             assert_eq!(
-                state.canvas_area(canvas),
+                state.canvas_area_for(mp_runtime::viewport::ViewportMode::Letterbox, canvas),
+                expected
+            );
+            assert_eq!(
+                state.canvas_area_for(mp_runtime::viewport::ViewportMode::Letterbox, canvas),
                 expected,
                 "conversion is not cumulative"
             );
@@ -119,17 +113,17 @@ mod tests {
         state.set_safe_area(SafeAreaInsets::new(120, 300, 120, 300));
         state.set_surface(Some((1080, 2400)));
         assert_eq!(
-            state.canvas_area((360, 640)),
+            state.canvas_area_for(mp_runtime::viewport::ViewportMode::Letterbox, (360, 640)),
             SafeAreaInsets::new(40, 20, 40, 20)
         );
         state.set_surface(Some((1440, 1920)));
         assert_eq!(
-            state.canvas_area((360, 640)),
+            state.canvas_area_for(mp_runtime::viewport::ViewportMode::Letterbox, (360, 640)),
             SafeAreaInsets::new(0, 100, 0, 100)
         );
         state.set_surface(None);
         assert_eq!(
-            state.canvas_area((360, 640)),
+            state.canvas_area_for(mp_runtime::viewport::ViewportMode::Letterbox, (360, 640)),
             SafeAreaInsets::new(0, 100, 0, 100)
         );
     }
@@ -138,18 +132,21 @@ mod tests {
     fn surface_teardown_and_empty_rotation_sizes_retain_last_insets() {
         let mut state = HostInsets::default();
         state.set_safe_area(SafeAreaInsets::new(0, 72, 0, 48));
-        assert_eq!(state.canvas_area((360, 640)), SafeAreaInsets::default());
+        assert_eq!(
+            state.canvas_area_for(mp_runtime::viewport::ViewportMode::Letterbox, (360, 640)),
+            SafeAreaInsets::default()
+        );
         state.set_surface(Some((1080, 1920)));
         for unavailable in [None, Some((0, 1920)), Some((1080, 0))] {
             state.set_surface(unavailable);
             assert_eq!(
-                state.canvas_area((360, 640)),
+                state.canvas_area_for(mp_runtime::viewport::ViewportMode::Letterbox, (360, 640)),
                 SafeAreaInsets::new(0, 24, 0, 16)
             );
         }
         state.set_surface(Some((720, 1280)));
         assert_eq!(
-            state.canvas_area((360, 640)),
+            state.canvas_area_for(mp_runtime::viewport::ViewportMode::Letterbox, (360, 640)),
             SafeAreaInsets::new(0, 36, 0, 24)
         );
     }

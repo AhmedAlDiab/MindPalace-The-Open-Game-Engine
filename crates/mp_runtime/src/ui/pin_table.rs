@@ -10,7 +10,9 @@ pub const MAX_PINS: usize = 16;
 /// What a pin follows: an entity or a fixed world point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PinTarget {
+    /// Entity variant.
     Entity(StableId),
+    /// Point variant.
     Point([f32; 2]),
 }
 
@@ -23,13 +25,19 @@ impl Default for PinTarget {
 /// One anchored HUD node and its last projected placement.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pin {
+    /// Node.
     pub node: u16,
+    /// Target.
     pub target: PinTarget,
+    /// Offset.
     pub offset: [f32; 2],
+    /// Anchor.
     pub anchor: PinAnchor,
+    /// Whether clamp is enabled.
     pub clamp: bool,
     /// Canvas-space rect origin computed by the last projection.
     pub desired: [f32; 2],
+    /// Whether hidden is enabled.
     pub hidden: bool,
 }
 
@@ -47,6 +55,7 @@ impl Default for PinTable {
 }
 
 impl PinTable {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
             entries: [None; MAX_PINS],
@@ -54,19 +63,24 @@ impl PinTable {
         }
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.entries.fill(None);
         self.dropped = 0;
     }
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.entries.iter().flatten().count()
     }
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+    /// Dropped.
     pub fn dropped(&self) -> u32 {
         self.dropped
     }
+    /// Get.
     pub fn get(&self, node: u16) -> Option<&Pin> {
         self.entries.iter().flatten().find(|pin| pin.node == node)
     }
@@ -82,6 +96,7 @@ impl PinTable {
             .find(|entry| entry.as_ref().is_some_and(|pin| pin.node == node))
     }
 
+    /// Insert.
     pub fn insert(&mut self, node: u16, target: PinTarget) -> bool {
         if let Some(pin) = self.pin_mut(node) {
             pin.target = target;
@@ -103,6 +118,7 @@ impl PinTable {
         true
     }
 
+    /// Set offset.
     pub fn set_offset(&mut self, node: u16, offset: [f32; 2]) -> bool {
         if !finite_pair(offset) {
             return false;
@@ -114,6 +130,7 @@ impl PinTable {
         true
     }
 
+    /// Set anchor.
     pub fn set_anchor(&mut self, node: u16, anchor: PinAnchor, clamp: bool) -> bool {
         let Some(pin) = self.pin_mut(node) else {
             return false;
@@ -123,6 +140,7 @@ impl PinTable {
         true
     }
 
+    /// Remove.
     pub fn remove(&mut self, node: u16) -> bool {
         let Some(slot) = self.pin_slot_mut(node) else {
             return false;
@@ -131,6 +149,7 @@ impl PinTable {
         true
     }
 
+    /// Offscreen count.
     pub fn offscreen_count(&self) -> usize {
         self.entries
             .iter()

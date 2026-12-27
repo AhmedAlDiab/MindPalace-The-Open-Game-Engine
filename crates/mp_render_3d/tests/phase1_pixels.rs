@@ -3,7 +3,7 @@
 //! hardware instancing, CSM directional shadows, and point + spot lighting.
 
 use mp_core::Color;
-use mp_render::{LoadOp, TextureFormat};
+use mp_render::{GpuBackend, LoadOp, TextureFormat};
 use mp_render_2d::HeadlessRenderer;
 use mp_render_3d::{
     Camera3D, CsmConfig, DepthOps3D, DirectionalLight, DirectionalLight3D, DrawItem3D, DrawList3D,
@@ -102,67 +102,82 @@ fn reverse_z_resolves_far_plane_occlusion() {
 
 #[test]
 fn msaa_4x_resolve_renders_clean_edges() {
-    let mut h = HeadlessRenderer::new(64, 64).unwrap();
-    let cfg = Pipeline3DConfig {
-        sample_count: 4,
-        ..Default::default()
+    let angle = 0.55_f32;
+    let (s, c) = (angle.sin(), angle.cos());
+    let rotated = [
+        [c, s, 0.0, 0.0],
+        [-s, c, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let render_with_samples = |sample_count: u32| -> Vec<u8> {
+        let mut h = HeadlessRenderer::new(64, 64).unwrap();
+        let cfg = Pipeline3DConfig {
+            sample_count,
+            ..Default::default()
+        };
+        let mut r =
+            Renderer3D::with_config(h.backend_mut(), TextureFormat::Rgba8UnormSrgb, cfg).unwrap();
+        let mat = r
+            .create_material(
+                h.backend_mut(),
+                MaterialDesc3D {
+                    specular_strength: 0.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mesh = r.mesh().slice();
+        let cam = Camera3D::new([0.0, 0.0, 4.0], [0.0; 3], [0.0, 1.0, 0.0], 0.9, 0.1, 30.0);
+        // Bright flat front-facing lighting so interior pixels saturate near 255.
+        let light = DirectionalLight::new([0.0, 0.0, -1.0], [1.0, 1.0, 1.0], [1.0, 1.0, 1.0]);
+        let mut list = DrawList3D::new();
+        list.push(DrawItem3D {
+            mesh,
+            material: mat,
+            object: ObjectUniform::new(rotated, [1.0, 1.0, 1.0, 1.0], 16.0, 0.0),
+            cast_shadows: false,
+            depth_override: None,
+        });
+        h.render_with(Color::BLACK, |backend, cmd, target, _, _| {
+            r.begin_frame();
+            r.draw_list(
+                backend,
+                cmd,
+                target,
+                64,
+                64,
+                &cam,
+                &light,
+                &mut list,
+                LoadOp::Clear(Color::BLACK),
+                DepthOps3D::CLEAR_DISCARD,
+            );
+        });
+        let rgba = h.read_rgba().unwrap();
+        r.destroy(h.backend_mut());
+        rgba
     };
-    let mut r =
-        Renderer3D::with_config(h.backend_mut(), TextureFormat::Rgba8UnormSrgb, cfg).unwrap();
-    let mat = r
-        .create_material(
-            h.backend_mut(),
-            MaterialDesc3D {
-                specular_strength: 0.0,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    let mesh = r.mesh().slice();
-    let cam = Camera3D::new([2.5, 2.0, 4.5], [0.0; 3], [0.0, 1.0, 0.0], 0.9, 0.1, 30.0);
-    let light = DirectionalLight::default();
-    let mut list = DrawList3D::new();
-    list.push(DrawItem3D {
-        mesh,
-        material: mat,
-        object: ObjectUniform::new(
-            model_trs(0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
-            [1.0, 1.0, 1.0, 1.0],
-            16.0,
-            0.2,
-        ),
-        cast_shadows: false,
-        depth_override: None,
-    });
-    h.render_with(Color::BLACK, |backend, cmd, target, _, _| {
-        r.begin_frame();
-        r.draw_list(
-            backend,
-            cmd,
-            target,
-            64,
-            64,
-            &cam,
-            &light,
-            &mut list,
-            LoadOp::Clear(Color::BLACK),
-            DepthOps3D::CLEAR_DISCARD,
-        );
-    });
-    let rgba = h.read_rgba().unwrap();
-    let c = px_at(&rgba, 64, 32, 32);
-    assert!(
-        c[0] > 80 || c[1] > 80 || c[2] > 80,
-        "resolved center should be lit, got {c:?}"
+
+    let rgba_1x = render_with_samples(1);
+    let rgba_4x = render_with_samples(4);
+    let count_partial = |buf: &[u8]| {
+        buf.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 10 && p[0] < 245)
+            .count()
+    };
+    let partial_1x = count_partial(&rgba_1x);
+    let partial_4x = count_partial(&rgba_4x);
+    assert_eq!(
+        partial_1x, 0,
+        "1x unlit rotated quad should have binary edge coverage, got {partial_1x} intermediate pixels"
     );
-    let intermediate = rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .filter(|p| p[0] > 10 && p[0] < 180)
-        .count();
-    assert!(intermediate > 0, "expected MSAA coverage/lit pixels");
-    r.destroy(h.backend_mut());
+    assert!(
+        partial_4x > 0,
+        "4x MSAA resolve must produce partial-coverage edge pixels"
+    );
 }
 
 #[test]
@@ -398,39 +413,49 @@ fn csm_directional_shadow_and_point_spot_lights_shade_pixels() {
         depth_override: None,
     });
 
-    h.render_with(Color::BLACK, |backend, cmd, target, _, _| {
-        r.begin_frame();
-        r.draw_list_lit(
-            backend,
-            cmd,
-            target,
-            64,
-            64,
-            &cam,
-            &dir_light,
-            &rig,
-            &mut list,
-            LoadOp::Clear(Color::BLACK),
-            DepthOps3D::CLEAR_DISCARD,
-        );
-    });
-    let rgba = h.read_rgba().unwrap();
-    // Sample left (point-lit blue), right (spot-lit green), and center-front (shadowed vs unshadowed).
+    let mut render_lit = |csm_enabled: bool, rig: &LightRig3D| -> Vec<u8> {
+        let mut dl = dir_light;
+        dl.csm.enabled = csm_enabled;
+        h.render_with(Color::BLACK, |backend, cmd, target, _, _| {
+            r.begin_frame();
+            r.draw_list_lit(
+                backend,
+                cmd,
+                target,
+                64,
+                64,
+                &cam,
+                &dl,
+                rig,
+                &mut list,
+                LoadOp::Clear(Color::BLACK),
+                DepthOps3D::CLEAR_DISCARD,
+            );
+        });
+        h.read_rgba().unwrap()
+    };
+    let empty_rig = LightRig3D::new();
+    let rgba = render_lit(true, &rig);
+    let rgba_no_shadow = render_lit(false, &rig);
+    let rgba_no_lights = render_lit(true, &empty_rig);
+    // Sample left (point-lit blue), right (spot-lit green), and center-front (shadowed vs A/B unshadowed).
     let left_pt = px_at(&rgba, 64, 14, 38);
+    let left_unlit = px_at(&rgba_no_lights, 64, 14, 38);
     let right_sp = px_at(&rgba, 64, 50, 38);
+    let right_unlit = px_at(&rgba_no_lights, 64, 50, 38);
     let shadowed = px_at(&rgba, 64, 32, 34);
-    let lit = px_at(&rgba, 64, 32, 50);
+    let unshadowed = px_at(&rgba_no_shadow, 64, 32, 34);
     assert!(
-        left_pt[2] > left_pt[0],
-        "point light should tint left blue, got {left_pt:?}"
+        left_pt[2] > left_pt[0] && left_pt[2] > left_unlit[2],
+        "point light should brighten blue channel at same pixel: lit={left_pt:?} unlit={left_unlit:?}"
     );
     assert!(
-        right_sp[1] > right_sp[0],
-        "spot light should tint right green, got {right_sp:?}"
+        right_sp[1] > right_sp[0] && right_sp[1] > right_unlit[1],
+        "spot light should brighten green channel at same pixel: lit={right_sp:?} unlit={right_unlit:?}"
     );
     assert!(
-        shadowed[0] < lit[0] || shadowed[1] < lit[1],
-        "shadowed region {shadowed:?} should be darker than lit region {lit:?}"
+        shadowed[0] < unshadowed[0] && shadowed[1] < unshadowed[1],
+        "CSM shadow must darken same receiver pixel: shadowed={shadowed:?} unshadowed={unshadowed:?}"
     );
     r.destroy(h.backend_mut());
 }
@@ -443,11 +468,14 @@ fn wgsl_include_error_remaps_to_original_file_and_line() {
         "fn ok() -> f32 { return 1.0; }\nfn boom() -> f32 { return nope; }",
     );
     let res = pp.preprocess("root.wgsl", "#include \"bad.wgsl\"").unwrap();
-    let mapped = res
-        .source_map
-        .remap_diagnostic("error at wgsl:2:27: unresolved value 'nope'");
+    let h = HeadlessRenderer::new(8, 8).unwrap();
+    let err = h
+        .backend()
+        .validate_wgsl("remap-test", &res.source)
+        .expect_err("real GPU validator must reject unresolved identifier");
+    let mapped = res.source_map.remap_diagnostic(&err.to_string());
     assert!(
-        mapped.contains("bad.wgsl:2:27"),
-        "expected mapped location, got {mapped}"
+        mapped.contains("bad.wgsl:2"),
+        "expected real GPU error mapped to bad.wgsl:2, raw={err}, mapped={mapped}"
     );
 }

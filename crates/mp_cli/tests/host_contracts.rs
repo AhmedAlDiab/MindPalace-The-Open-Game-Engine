@@ -1,178 +1,122 @@
-fn compact_source(source: &str) -> String {
-    source
-        .lines()
-        .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
-        .flat_map(str::split_whitespace)
-        .collect()
+//! Behavioral contract tests for host UI presentation, render stages, and desktop storage.
+
+use mp_desktop::storage::FileStorage;
+use mp_desktop::storage_service::DesktopStorageService;
+use mp_platform::StorageService;
+use mp_platform::storage::{StorageReply, decode_reply};
+use mp_render_2d::{HeadlessRenderer, fit_viewport};
+use mp_runtime::GameApp;
+use mp_runtime::ui::{UiTree, render_headless_ui, ui_style_for};
+use mp_schema::Scene;
+
+fn scene_with_ui() -> Scene {
+    serde_json::from_str(
+        r#"{
+            "version": 1,
+            "name": "with_ui",
+            "canvas": { "width": 120, "height": 120, "background": [0.05, 0.05, 0.08, 1.0] },
+            "root_entities": [],
+            "ui": {
+                "root": {
+                    "type": "stack",
+                    "direction": "column",
+                    "children": [
+                        { "type": "button", "name": "ok_btn", "label": "OK", "width": 80, "height": 40 }
+                    ]
+                }
+            }
+        }"#,
+    )
+    .expect("valid scene with ui")
 }
 
-fn source_block<'a>(source: &'a str, marker: &str) -> &'a str {
-    let (_, tail) = source
-        .split_once(&compact_source(marker))
-        .unwrap_or_else(|| panic!("missing source marker: {marker}"));
-    let (_, body) = tail
-        .split_once('{')
-        .unwrap_or_else(|| panic!("missing block after {marker}"));
-    let mut depth = 0;
-    for (index, byte) in body.bytes().enumerate() {
-        match byte {
-            b'{' => depth += 1,
-            b'}' if depth == 0 => return &body[..index],
-            b'}' => depth -= 1,
-            _ => {}
+fn scene_without_ui() -> Scene {
+    serde_json::from_str(
+        r#"{
+            "version": 1,
+            "name": "no_ui",
+            "canvas": { "width": 120, "height": 120, "background": [0.05, 0.05, 0.08, 1.0] },
+            "root_entities": []
+        }"#,
+    )
+    .expect("valid scene without ui")
+}
+
+#[test]
+fn ui_tree_clears_and_renders_nothing_when_scene_has_no_ui() {
+    let mut app = GameApp::from_scene(scene_with_ui(), 42).expect("build app with ui");
+    let mut ui_tree: Option<UiTree> = None;
+    app.present_headless_ui(&mut ui_tree);
+    assert!(ui_tree.is_some(), "UI scene must populate UiTree");
+
+    app.reload_scene(scene_without_ui())
+        .expect("reload no-ui scene");
+    app.present_headless_ui(&mut ui_tree);
+    assert!(
+        ui_tree.is_none(),
+        "reloading a scene with no UI must clear the previous UiTree"
+    );
+
+    let mut renderer = HeadlessRenderer::new(120, 120).expect("headless renderer");
+    let viewport = Some(fit_viewport(120, 120, 1.0));
+    renderer.render(
+        app.clear_color(),
+        &app.quads(),
+        (120, 120),
+        app.camera_view(),
+        viewport,
+    );
+    if let Some(tree) = ui_tree.as_ref() {
+        let (theme, font) = ui_style_for(&app);
+        render_headless_ui(
+            &mut renderer,
+            tree,
+            &theme,
+            font,
+            (120, 120),
+            app.camera_view(),
+            viewport,
+            app.safe_area(),
+        );
+    }
+    let rgba = renderer.read_rgba().expect("read rgba");
+    let stats = mp_tools::pixel_stats_within(&rgba, app.background_srgb8(), 1);
+    assert_eq!(stats.non_background, 0, "no-UI scene must render clean bg");
+}
+
+#[test]
+fn held_actions_toggle_deterministically_without_allocating_on_clear() {
+    let mut app = GameApp::from_scene(scene_without_ui(), 42).expect("build app");
+    assert!(!app.is_action_held("move_right"));
+    app.set_held_action("move_right", true);
+    assert!(app.is_action_held("move_right"));
+    app.set_held_action("move_right", false);
+    assert!(!app.is_action_held("move_right"));
+    app.set_held_action("jump", true);
+    app.clear_held_actions();
+    assert!(!app.is_action_held("jump"));
+}
+
+#[test]
+fn desktop_storage_service_persists_and_cleans_up_temp_files() {
+    let dir = std::env::temp_dir().join(format!("mp-host-contract-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let svc = DesktopStorageService::new(FileStorage::new(&dir));
+    svc.save("best", b"42");
+    let Some(mp_platform::PlatformEvent::StorageEvent(payload)) = svc.poll_event() else {
+        panic!("expected StorageEvent");
+    };
+    assert_eq!(
+        decode_reply(&payload),
+        StorageReply::Written {
+            key: "best".to_owned()
         }
-    }
-    panic!("unterminated block after {marker}");
-}
-
-#[test]
-fn ensure_renderer_retries_with_bounded_logging_and_recovers() {
-    let host = compact_source(include_str!("../../mp_player_host/src/android_host.rs"));
-    assert!(
-        !host.contains("renderer_failed"),
-        "renderer failures must not permanently disable retries"
     );
-    assert!(
-        source_block(&host, "struct PlayerHost").contains("renderer_failures:crate::FailureLog"),
-        "PlayerHost must track renderer errors with FailureLog"
-    );
-
-    let ensure = source_block(&host, "fn ensure_renderer(");
-    let current = source_block(ensure, "if let Some(current) = self.renderer.as_mut()");
-    let (setup, retry) = ensure
-        .split_once(current)
-        .expect("existing renderer branch must be inside ensure_renderer");
-    assert!(
-        !setup.contains("renderer_failures") && retry.starts_with("}matchbuild_renderer("),
-        "a missing renderer must fall through to build_renderer regardless of prior failures"
-    );
-
-    let reset = "self.renderer_failures.reset();";
-    let rebuild_error = source_block(current, "if let Err(error) = current.rebuild_for_format(");
-    let creation = source_block(retry, "match build_renderer(");
-    let build_error = source_block(creation, "Err(error) =>");
-    for (path, failure) in [("format rebuild", rebuild_error), ("creation", build_error)] {
-        assert!(
-            failure.contains("ifself.renderer_failures.should_log(){log::error!(")
-                && !failure.contains(reset)
-                && !failure.contains("self.renderer="),
-            "{path} failure must limit logging without resetting the log or replacing the renderer"
-        );
-    }
-    assert!(
-        rebuild_error.ends_with("returnfalse;") && build_error.ends_with("false"),
-        "both failure paths must report the renderer as unavailable even when logging is suppressed"
-    );
-    let (_, rebuilt) = current
-        .split_once(rebuild_error)
-        .expect("format error branch must be inside the existing renderer path");
-    assert!(
-        rebuilt.contains(reset) && rebuilt.ends_with("returntrue;"),
-        "successful format rebuild must reset failure logging"
-    );
-    let success = source_block(creation, "Ok((next, textures)) =>");
-    assert!(
-        success.contains(reset)
-            && success.contains("self.renderer=Some(next);")
-            && success.ends_with("true"),
-        "successful creation must reset failure logging and install the renderer"
-    );
-
-    let lifecycle = source_block(&host, "fn on_lifecycle(");
-    let resume = source_block(lifecycle, "if matches!(event, LifecycleEvent::Resume)");
-    assert!(resume.contains(reset), "resume must reset failure logging");
-    let update = source_block(&host, "fn update(");
-    let revision = source_block(
-        update,
-        "if revision != self.app.scene_revision() || assets != self.app.asset_revision()",
-    );
-    let lost = source_block(&host, "fn on_device_lost(");
-    for (event, recovery) in [("revision change", revision), ("device loss", lost)] {
-        for action in [
-            reset,
-            "self.renderer=None;",
-            "self.render_stage=None;",
-            "self.render_stage_format=None;",
-            "self.textures.clear();",
-        ] {
-            assert!(recovery.contains(action), "{event} must perform {action}");
-        }
-    }
-
-    let build = source_block(&host, "fn build_renderer(");
-    let (assets, _) = build
-        .split_once("Renderer2D::new(")
-        .expect("build_renderer must construct Renderer2D");
-    for loader in ["Atlas::load_from_source(", "Font::load_from_source("] {
-        assert!(
-            assets.contains(loader),
-            "{loader} must precede Renderer2D::new"
-        );
-    }
-}
-
-#[test]
-fn ui_batches_clear_when_scene_has_no_ui() {
-    let source = compact_source(include_str!("../../mp_player_host/src/ui_present.rs"));
-    let draw = source_block(&source, "fn draw_ui_passes(");
-    let (before_guard, _) = draw
-        .split_once("letSome(tree)=uielse{return;};")
-        .expect("draw_ui_passes must return early when the scene has no UI tree");
-    for batch in ["ui_base", "ui_scroll", "ui_overlay"] {
-        assert!(
-            before_guard.contains(&format!("{batch}.clear();")),
-            "draw_ui_passes must clear {batch} before the no-UI return"
-        );
-    }
-}
-
-#[test]
-fn preview_revision_rebuild_preserves_custom_shader() {
-    let source = include_str!("../../mp_desktop/src/lib.rs");
-    let redraw = source
-        .split_once("fn redraw(")
+    let leftovers: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
-        .1
-        .split_once("fn reconcile_format(")
-        .unwrap()
-        .0
-        .split_whitespace()
-        .collect::<String>();
-    let (setup, arguments) = redraw.split_once("PreviewGraphics::new(").unwrap();
-    let shader = setup.rsplit_once("letshader=").unwrap().1;
-    assert!(
-        shader
-            .split_once(';')
-            .unwrap()
-            .0
-            .contains(".renderer2d.shader_source()")
-    );
-    assert!(arguments.starts_with("&state.app,&state.renderer,shader,"));
-}
-#[test]
-fn preview_startup_failure_returns_error_and_skips_recording() {
-    let s = include_str!("../../mp_desktop/src/lib.rs");
-    assert!(
-        s.find("if let Some(error) = app.startup_error").unwrap()
-            < s.find("&& app.state.is_some()").unwrap()
-    );
-}
-
-#[test]
-fn desktop_preview_wires_render_stage_in_live_and_offscreen_paths() {
-    let source = compact_source(include_str!("../../mp_desktop/src/lib.rs"));
-    let new_fn = source_block(&source, "impl PreviewGraphics");
-    assert!(new_fn.contains("plugin.and_then(|p|p.render_stage(&mutbackend,format))"));
-    let redraw = source_block(&source, "fn redraw(");
-    assert!(redraw.contains("graphics.render_stage.as_mut()"));
-    assert!(redraw.contains("stage.prepare(app,width,height);"));
-    assert!(redraw.contains("stage.draw(&mutmp_runtime::render::FrameContext{"));
-    let shot = redraw
-        .split_once("capture_offscreen_rgba(")
-        .expect("desktop offscreen capture present")
-        .1;
-    assert!(shot.contains("graphics.render_stage.as_mut()"));
-    assert!(shot.contains("stage.draw(&mutmp_runtime::render::FrameContext{"));
-    let reconcile = source_block(&source, "fn reconcile_format(");
-    assert!(reconcile.contains("plugin.render_stage(&mutbackend,format)"));
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

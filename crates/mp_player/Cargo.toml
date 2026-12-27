@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+publish = false
 
 [features]
 default = []
@@ -27,13 +28,13 @@ name = "mp_player"
 path = "src/main.rs"
 
 [dependencies]
-mp_platform = { path = "../mp_platform" }
-mp_runtime = { path = "../mp_runtime" }
-mp_schema = { path = "../mp_schema" }
+mp_platform.workspace = true
+mp_runtime.workspace = true
+mp_schema.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 log.workspace = true
-mp_android = { path = "../mp_android" }
-mp_player_host = { path = "../mp_player_host" }
+mp_android.workspace = true
+mp_player_host.workspace = true

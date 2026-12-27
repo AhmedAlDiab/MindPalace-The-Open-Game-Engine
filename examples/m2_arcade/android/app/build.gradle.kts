@@ -84,7 +84,7 @@ val samplePlayGamesAppId = "123456789012"
 val admobAppId = (findProperty("admobAppId") as String?) ?: sampleAdmobAppId
 val levelplayAppKey = (findProperty("levelplayAppKey") as String?) ?: sampleLevelplayAppKey
 val playGamesAppId = (findProperty("playGamesAppId") as String?) ?: samplePlayGamesAppId
-require(mpFeatures.all { it in setOf("monetization-admob", "monetization-levelplay", "billing-googleplay", "play-games") }) { "unknown mpFeatures" }
+require(mpFeatures.all { it in setOf("monetization-admob", "monetization-levelplay", "billing-googleplay", "play-games", "scripting") }) { "unknown mpFeatures" }
 require(!("monetization-admob" in mpFeatures && "monetization-levelplay" in mpFeatures)) { "choose one ad provider" }
 if ("monetization-admob" in mpFeatures) require(admobAppId.matches(Regex("ca-app-pub-[0-9]+~[0-9]+"))) { "invalid admobAppId" }
 if ("monetization-levelplay" in mpFeatures) require(levelplayAppKey.matches(Regex("[A-Za-z0-9]{6,}"))) { "invalid levelplayAppKey" }

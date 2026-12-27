@@ -38,11 +38,11 @@ function Test-16KbAligned([string]$line) {
     $align = $fields[$fields.Count - 1]
     if ($align -match '^0[xX]([0-9a-fA-F]+)$') {
         $value = [Convert]::ToInt64($matches[1], 16)
-        return ($value -ge 0x4000 -and ($value % 0x4000) -eq 0)
+        return ($value -ge 0x4000 -and ($value % 0x4000) -eq 0 -and ($value -band ($value - 1)) -eq 0)
     }
     if ($align -match '^\d+$') {
         $value = [Int64]$align
-        return ($value -ge 16384 -and ($value % 16384) -eq 0)
+        return ($value -ge 16384 -and ($value % 16384) -eq 0 -and ($value -band ($value - 1)) -eq 0)
     }
     return $false
 }

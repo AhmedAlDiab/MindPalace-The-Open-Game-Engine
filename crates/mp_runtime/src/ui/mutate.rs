@@ -5,14 +5,17 @@ use crate::ui::mutations::{UiMutations, UiValue};
 use super::*;
 
 impl UiTree {
+    /// Widget by name.
     pub fn widget_by_name(&self, name: &str) -> Option<u16> {
         self.widgets.widget_for_name(name)
     }
 
+    /// Node by name.
     pub fn node_by_name(&self, name: &str) -> Option<u16> {
         self.widgets.node_for_name(name)
     }
 
+    /// Set label.
     pub fn set_label(&mut self, name: &str, text: &str) -> bool {
         let Some(widget) = self.widget_by_name(name) else {
             return false;
@@ -43,6 +46,7 @@ impl UiTree {
         true
     }
 
+    /// Set toggle.
     pub fn set_toggle(&mut self, name: &str, on: bool) -> bool {
         let Some(widget) = self.widget_by_name(name) else {
             return false;
@@ -50,6 +54,7 @@ impl UiTree {
         self.widgets.set_toggle(widget, on)
     }
 
+    /// Set slider.
     pub fn set_slider(&mut self, name: &str, value: f32) -> bool {
         let Some(widget) = self.widget_by_name(name) else {
             return false;
@@ -57,6 +62,7 @@ impl UiTree {
         self.widgets.set_slider(widget, value)
     }
 
+    /// Set scroll offset.
     pub fn set_scroll_offset(&mut self, name: &str, offset: f32) -> bool {
         let Some(widget) = self.widget_by_name(name) else {
             return false;
@@ -68,6 +74,7 @@ impl UiTree {
         ok
     }
 
+    /// Set modal open.
     pub fn set_modal_open(&mut self, name: &str, open: bool) -> bool {
         let Some(widget) = self.widget_by_name(name) else {
             return false;
@@ -80,6 +87,7 @@ impl UiTree {
         ok
     }
 
+    /// Set disabled.
     pub fn set_disabled(&mut self, name: &str, disabled: bool) -> bool {
         let Some(start) = self.node_by_name(name) else {
             return false;
@@ -112,6 +120,7 @@ impl UiTree {
         walk(&self.root, target, &mut index)
     }
 
+    /// Set visible.
     pub fn set_visible(&mut self, name: &str, visible: bool) -> bool {
         let Some(node_id) = self.node_by_name(name) else {
             return false;
@@ -144,6 +153,7 @@ impl UiTree {
         }
     }
 
+    /// Apply mutations.
     pub fn apply_mutations(&mut self, mutations: &UiMutations) -> usize {
         let mut applied = 0;
         for entry in mutations.entries() {
@@ -167,6 +177,7 @@ impl UiTree {
         applied
     }
 
+    /// Node hidden.
     pub fn node_hidden(&self, node: u16) -> bool {
         if let Some(i) = self.badge_index(node) {
             return self.badges[i].hidden;

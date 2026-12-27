@@ -80,10 +80,16 @@ impl<const SAMPLES: usize> ArcLengthTable<SAMPLES> {
         for i in 0..SAMPLES {
             let t = i as f32 / (SAMPLES - 1) as f32;
             let pt = cubic_bezier_eval(p0, p1, p2, p3, t);
+            if !finite2(pt) {
+                return Self::empty();
+            }
             if i > 0 {
                 let prev = table.points[i - 1];
                 let (dx, dy) = (pt[0] - prev[0], pt[1] - prev[1]);
                 accum += (dx * dx + dy * dy).sqrt();
+                if !accum.is_finite() {
+                    return Self::empty();
+                }
             }
             table.points[i] = pt;
             table.lengths[i] = accum;
@@ -111,10 +117,16 @@ impl<const SAMPLES: usize> ArcLengthTable<SAMPLES> {
             let p2 = control_points[(seg + 1).min(n - 1)];
             let p3 = control_points[(seg + 2).min(n - 1)];
             let pt = catmull_rom_eval(p0, p1, p2, p3, local_t);
+            if !finite2(pt) {
+                return Self::empty();
+            }
             if i > 0 {
                 let prev = table.points[i - 1];
                 let (dx, dy) = (pt[0] - prev[0], pt[1] - prev[1]);
                 accum += (dx * dx + dy * dy).sqrt();
+                if !accum.is_finite() {
+                    return Self::empty();
+                }
             }
             table.points[i] = pt;
             table.lengths[i] = accum;
@@ -124,21 +136,24 @@ impl<const SAMPLES: usize> ArcLengthTable<SAMPLES> {
         table
     }
 
+    /// Total length.
     pub fn total_length(&self) -> f32 {
         self.total_length
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
     /// Sample a point at arc-length distance `dist` (clamped to `[0, total_length]`).
     pub fn sample_distance(&self, dist: f32) -> Option<[f32; 2]> {
-        if self.len == 0 || !dist.is_finite() {
+        if self.len == 0 || !dist.is_finite() || !self.total_length.is_finite() {
             return None;
         }
         let d = dist.clamp(0.0, self.total_length);

@@ -153,3 +153,129 @@ fn new_template_luau_scaffolds_and_simulates_deterministically() {
     assert_eq!(code_b, 0, "sim b failed: {sim_b}");
     assert_eq!(sim_a["state_hash"], sim_b["state_hash"]);
 }
+
+#[test]
+fn script_check_and_verify_handle_missing_luau_analyze_skip_and_require() {
+    let tmp = TempDir::new("require");
+    std::fs::write(
+        tmp.path().join("mindpalace.toml"),
+        "[project]\nname = \"luau-gate\"\nmain_scene = \"scenes/main.scene.json\"\n[features]\nscripting = true\n[scripting]\nentry = \"scripts/main.luau\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(tmp.path().join("scripts")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("scenes")).unwrap();
+    std::fs::write(
+        tmp.path().join("scripts/main.luau"),
+        "--!strict\nlocal M = {}\nreturn M\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.path().join("scenes/main.scene.json"),
+        r#"{"version":1,"name":"g","canvas":{"width":120,"height":120,"background":[0.05,0.05,0.08,1.0]},"root_entities":[{"id":1,"name":"box","components":{"Transform":{"x":60.0,"y":60.0},"ShapeSdf":{"shape":"circle","size":[40.0,40.0],"fill":[0.2,0.8,1.0,1.0]}}}]}"#,
+    )
+    .unwrap();
+
+    // 1. Optional mode with empty PATH (luau-analyze guaranteed absent): exits 0, skipped=true
+    let opt = Command::new(mp_bin())
+        .env("PATH", "")
+        .env_remove("MP_REQUIRE_LUAU_ANALYZER")
+        .args([
+            "script",
+            "check",
+            "--json",
+            &tmp.path().display().to_string(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        opt.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&opt.stdout)
+    );
+    let opt_json: Value = serde_json::from_slice(&opt.stdout).unwrap();
+    assert_eq!(opt_json["ok"], true);
+    assert_eq!(opt_json["luau_analyze"]["skipped"], true);
+    assert_eq!(
+        opt_json["luau_analyze"]["reason"],
+        "luau-analyze not installed"
+    );
+
+    // 2. --require flag with empty PATH: exits 4
+    let req = Command::new(mp_bin())
+        .env("PATH", "")
+        .env_remove("MP_REQUIRE_LUAU_ANALYZER")
+        .args([
+            "script",
+            "check",
+            "--require",
+            "--json",
+            &tmp.path().display().to_string(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        req.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&req.stdout)
+    );
+    let req_json: Value = serde_json::from_slice(&req.stdout).unwrap();
+    assert_eq!(req_json["ok"], false);
+    assert_eq!(req_json["exit_code"], 4);
+
+    // 3. MP_REQUIRE_LUAU_ANALYZER=1 with empty PATH: exits 4
+    let env_req = Command::new(mp_bin())
+        .env("PATH", "")
+        .env("MP_REQUIRE_LUAU_ANALYZER", "1")
+        .args([
+            "script",
+            "check",
+            "--json",
+            &tmp.path().display().to_string(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(env_req.status.code(), Some(4));
+
+    // 4. mp verify on scripting project with MP_REQUIRE_LUAU_ANALYZER=1 and empty PATH: exits 4
+    let ver_req = Command::new(mp_bin())
+        .env("PATH", "")
+        .env("MP_REQUIRE_LUAU_ANALYZER", "1")
+        .args([
+            "verify",
+            &tmp.path().display().to_string(),
+            "--update",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        ver_req.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&ver_req.stdout)
+    );
+
+    // 5. mp verify without require: passes and records luau_analyze.skipped=true
+    let ver_opt = Command::new(mp_bin())
+        .env("PATH", "")
+        .env_remove("MP_REQUIRE_LUAU_ANALYZER")
+        .args([
+            "verify",
+            &tmp.path().display().to_string(),
+            "--update",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        ver_opt.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ver_opt.stdout)
+    );
+    let ver_json: Value = serde_json::from_slice(&ver_opt.stdout).unwrap();
+    assert_eq!(ver_json["ok"], true);
+    assert_eq!(ver_json["script_check"]["luau_analyze"]["skipped"], true);
+}

@@ -126,3 +126,35 @@ fn storage_reply_ring_rejects_overflow_and_reuses_consumed_slots() {
     assert_eq!(app.take_storage_reply(), None);
     assert_eq!(app.dropped_storage_reply_count(), 1);
 }
+
+#[test]
+fn fallback_scene_clears_custom_plugin() {
+    struct BrokenSource;
+    impl AssetSource for BrokenSource {
+        fn read_bytes(&self, _: &std::path::Path) -> Result<Vec<u8>, std::io::Error> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "missing scene",
+            ))
+        }
+    }
+    struct CountingPlugin(AtomicUsize);
+    impl GamePlugin for CountingPlugin {
+        fn register(&self, _: &mut GameApp) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    let plugin = CountingPlugin(AtomicUsize::new(0));
+    let (app, used_fallback) = mp_player_host::load_app_or_fallback(
+        &HostSettings::default(),
+        Arc::new(BrokenSource),
+        &plugin,
+    );
+    assert!(used_fallback);
+    assert_eq!(app.world().len(), 1);
+    assert_eq!(
+        plugin.0.load(Ordering::Relaxed),
+        0,
+        "custom plugin must not run on fallback scene"
+    );
+}

@@ -17,8 +17,11 @@ pub const MAX_TOASTS: usize = 4;
 /// subtree (end exclusive), used for subtree-only hit-testing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModalEntry {
+    /// Widget.
     pub widget: u16,
+    /// Node start.
     pub node_start: u16,
+    /// Node end.
     pub node_end: u16,
 }
 
@@ -30,6 +33,7 @@ pub struct ModalStack {
 }
 
 impl ModalStack {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
             entries: [None; MAX_MODAL_DEPTH],
@@ -76,6 +80,7 @@ impl ModalStack {
         true
     }
 
+    /// Top.
     pub fn top(&self) -> Option<ModalEntry> {
         if self.len == 0 {
             None
@@ -84,6 +89,7 @@ impl ModalStack {
         }
     }
 
+    /// Contains.
     pub fn contains(&self, widget: u16) -> bool {
         self.entries[..self.len]
             .iter()
@@ -91,6 +97,7 @@ impl ModalStack {
             .any(|entry| entry.widget == widget)
     }
 
+    /// Set end.
     pub fn set_end(&mut self, widget: u16, node_end: u16) {
         if let Some(entry) = self.entries[..self.len]
             .iter_mut()
@@ -117,14 +124,17 @@ impl ModalStack {
         }
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.entries = [None; MAX_MODAL_DEPTH];
         self.len = 0;
@@ -134,7 +144,9 @@ impl ModalStack {
 /// One transient banner message.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Toast {
+    /// Text.
     pub text: LabelBuf,
+    /// Ttl.
     pub ttl: f32,
 }
 
@@ -147,6 +159,7 @@ pub struct ToastQueue {
 }
 
 impl ToastQueue {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
             toasts: [Toast::default(); MAX_TOASTS],
@@ -184,18 +197,22 @@ impl ToastQueue {
         self.len = write;
     }
 
+    /// Get.
     pub fn get(&self, index: usize) -> Option<&Toast> {
         self.toasts[..self.len].get(index)
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.toasts = [Toast::default(); MAX_TOASTS];
         self.len = 0;
@@ -210,22 +227,27 @@ pub struct Spotlight {
 }
 
 impl Spotlight {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self { target: None }
     }
 
+    /// Set.
     pub fn set(&mut self, target: UIRect) {
         self.target = Some(target);
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.target = None;
     }
 
+    /// Active.
     pub fn active(&self) -> bool {
         self.target.is_some()
     }
 
+    /// Target.
     pub fn target(&self) -> Option<UIRect> {
         self.target
     }

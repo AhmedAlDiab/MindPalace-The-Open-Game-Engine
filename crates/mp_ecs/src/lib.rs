@@ -8,6 +8,11 @@
 //! The wrapper stays deliberately thin. Game code still talks to
 //! `hecs::World` directly for queries and mutation; only spawning and the
 //! id→entity lookup go through [`MpWorld`].
+//!
+//! Primary types: [`MpWorld`] and [`StableId`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 use std::collections::BTreeMap;
 
@@ -24,7 +29,9 @@ pub enum ComponentError {
     NoSuchId(StableId),
     /// The entity exists but carries no component of that type.
     Missing {
+        /// Identifier.
         id: StableId,
+        /// Component.
         component: &'static str,
     },
 }
@@ -116,8 +123,12 @@ impl MpWorld {
         self.world.despawn(entity).is_ok()
     }
 
+    /// Entity.
     pub fn entity(&self, id: StableId) -> Option<Entity> {
-        self.by_id.get(&id).copied()
+        self.by_id
+            .get(&id)
+            .copied()
+            .filter(|&entity| self.world.contains(entity))
     }
 
     /// Stable id for an entity handle, if it belongs to this world.
@@ -133,14 +144,17 @@ impl MpWorld {
         self.by_id.keys().copied()
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.by_id.len()
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.by_id.is_empty()
     }
 
+    /// World.
     pub fn world(&self) -> &World {
         &self.world
     }
@@ -196,23 +210,25 @@ impl MpWorld {
         id: StableId,
     ) -> Result<T::Ref, ComponentError> {
         let entity = self.entity(id).ok_or(ComponentError::NoSuchId(id))?;
-        self.world
-            .get::<T>(entity)
-            .map_err(|_| ComponentError::Missing {
+        self.world.get::<T>(entity).map_err(|err| match err {
+            hecs::ComponentError::NoSuchEntity => ComponentError::NoSuchId(id),
+            hecs::ComponentError::MissingComponent(_) => ComponentError::Missing {
                 id,
                 component: std::any::type_name::<T::Component>(),
-            })
+            },
+        })
     }
 
     /// Remove and return a component from a stable id.
     pub fn remove<T: hecs::Component>(&mut self, id: StableId) -> Result<T, ComponentError> {
         let entity = self.entity(id).ok_or(ComponentError::NoSuchId(id))?;
-        self.world
-            .remove_one::<T>(entity)
-            .map_err(|_| ComponentError::Missing {
+        self.world.remove_one::<T>(entity).map_err(|err| match err {
+            hecs::ComponentError::NoSuchEntity => ComponentError::NoSuchId(id),
+            hecs::ComponentError::MissingComponent(_) => ComponentError::Missing {
                 id,
                 component: std::any::type_name::<T>(),
-            })
+            },
+        })
     }
 
     /// Whether the stable id exists and currently carries `T`.

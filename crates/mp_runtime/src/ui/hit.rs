@@ -14,6 +14,7 @@ pub const MAX_HIT_TARGETS: usize = 128;
 pub struct CanvasClip(pub UIRect);
 
 impl CanvasClip {
+    /// Contains.
     pub fn contains(&self, point: [f32; 2]) -> bool {
         self.0.contains(point)
     }
@@ -26,6 +27,7 @@ pub struct HitTarget {
     pub widget: u16,
     /// Node index in the layout, kept for scrolling and drawing.
     pub node: u16,
+    /// Rectangle.
     pub rect: UIRect,
     /// Clip rectangle of the enclosing scroll container, if any.
     pub clip: Option<CanvasClip>,
@@ -34,6 +36,7 @@ pub struct HitTarget {
 }
 
 impl HitTarget {
+    /// Contains.
     pub fn contains(&self, point: [f32; 2]) -> bool {
         if !self.rect.contains(point) {
             return false;
@@ -48,7 +51,7 @@ impl HitTarget {
 /// Fixed-capacity set of hit targets.
 #[derive(Clone, Debug)]
 pub struct HitMap {
-    targets: [HitTarget; MAX_HIT_TARGETS],
+    targets: Box<[HitTarget]>,
     len: usize,
     dropped: usize,
 }
@@ -60,29 +63,38 @@ impl Default for HitMap {
 }
 
 impl HitMap {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
-            targets: [HitTarget {
-                widget: 0,
-                node: 0,
-                rect: UIRect::default(),
-                clip: None,
-                layer: 0,
-            }; MAX_HIT_TARGETS],
+            targets: std::iter::repeat_n(
+                HitTarget {
+                    widget: 0,
+                    node: 0,
+                    rect: UIRect::default(),
+                    clip: None,
+                    layer: 0,
+                },
+                MAX_HIT_TARGETS,
+            )
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
             len: 0,
             dropped: 0,
         }
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.len = 0;
         self.dropped = 0;
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -98,6 +110,7 @@ impl HitMap {
         true
     }
 
+    /// Dropped.
     pub fn dropped(&self) -> usize {
         self.dropped
     }

@@ -4,6 +4,11 @@
 //! projects can continue using the CLI's embedded runner. No dynamic Rust ABI
 //! or plugin unloading is involved, so `hecs` component layouts stay within a
 //! single compiled program.
+//!
+//! Primary module: [`host`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 #[cfg(not(target_os = "android"))]
 mod fuzz;
@@ -15,6 +20,8 @@ pub mod levels;
 mod matrix;
 #[cfg(not(target_os = "android"))]
 mod perception;
+#[cfg(not(target_os = "android"))]
+mod playtest;
 #[cfg(not(target_os = "android"))]
 mod query;
 #[cfg(not(target_os = "android"))]

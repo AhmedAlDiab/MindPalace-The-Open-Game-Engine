@@ -16,7 +16,10 @@ pub fn world_transform(world: &MpWorld, id: StableId) -> Option<Transform> {
     let mut cursor = id;
     while let Ok(parent) = world.get::<&Parent>(cursor) {
         let next = StableId(parent.entity);
-        if len == path.len() || path[..len].contains(&next) || world.entity(next).is_none() {
+        if len == path.len() || path[..len].contains(&next) {
+            return None;
+        }
+        if world.entity(next).is_none() {
             return Some(local);
         }
         path[len] = next;

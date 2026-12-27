@@ -1,5 +1,5 @@
 [package]
-name = "mp_core"
+name = "mindpalace-core"
 description = "Deterministic maths, colours, time and RNG for MindPalace"
 version.workspace = true
 edition.workspace = true
@@ -7,6 +7,19 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/mindpalace-core"
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+include = ["Cargo.toml", "README.md", "src/**/*"]
+
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+name = "mp_core"
 
 [dependencies]
 bytemuck.workspace = true

@@ -90,7 +90,10 @@ pub fn decode_wav(bytes: &[u8]) -> Result<Clip, WavError> {
                 bits = u16le(body, 14);
             }
         }
-        pos = body_start + size + (size % 2); // chunks are word-aligned
+        pos = body_start
+            .checked_add(size)
+            .and_then(|end| end.checked_add(size & 1))
+            .ok_or(WavError::Truncated)?; // chunks are word-aligned
     }
     let (data, data_len) = data.ok_or(WavError::Empty)?;
     if rate == 0 {
@@ -138,7 +141,11 @@ pub fn decode_wav(bytes: &[u8]) -> Result<Clip, WavError> {
             let src_ch = if channels == 1 { 0 } else { channel };
             let a = sample(lo, src_ch);
             let b = sample(hi, src_ch);
-            samples.push(a + (b - a) * frac);
+            samples.push(if frac == 0.0 {
+                a
+            } else {
+                crate::finite(a * (1.0 - frac) + b * frac, 0.0)
+            });
         }
     }
     Clip::from_boxed(samples.into_boxed_slice()).map_err(WavError::from)
@@ -228,6 +235,17 @@ mod tests {
         assert_eq!(&clip.samples()[..6], &[0., 0., 0.25, 0.25, 0.5, 0.5]);
         assert!(clip.samples().iter().all(|x| x.is_finite()));
     }
+    #[test]
+    fn float_wav_extreme_finite_samples_never_produce_nan_or_inf() {
+        let data: Vec<_> = [f32::MAX, -f32::MAX, -f32::MAX, f32::MAX]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        let clip = decode_wav(&wav_header(3, 1, 24_000, 32, &data)).unwrap();
+        assert_eq!(clip.frames(), 8);
+        assert!(clip.samples().iter().all(|s| s.is_finite()));
+    }
+
     #[test]
     fn float32_stereo_passes_through_at_native_rate() {
         let mut data = Vec::new();

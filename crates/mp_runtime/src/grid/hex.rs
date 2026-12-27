@@ -7,7 +7,9 @@ use super::coords::{to_i32_checked, valid_point_origin_size};
 /// Hex cell orientation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HexOrientation {
+    /// Pointy top variant.
     PointyTop,
+    /// Flat top variant.
     FlatTop,
 }
 
@@ -16,21 +18,26 @@ pub enum HexOrientation {
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 pub struct HexCoord {
+    /// Q.
     pub q: i32,
+    /// R.
     pub r: i32,
 }
 
 const HEX_DIRS: [(i32, i32); 6] = [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)];
 
 impl HexCoord {
+    /// Create a new instance.
     pub const fn new(q: i32, r: i32) -> Self {
         Self { q, r }
     }
 
+    /// S.
     pub const fn s(&self) -> i32 {
         -self.q - self.r
     }
 
+    /// Neighbors.
     pub fn neighbors(self) -> [HexCoord; 6] {
         let mut out = [self; 6];
         for (slot, (dq, dr)) in out.iter_mut().zip(HEX_DIRS) {
@@ -39,6 +46,7 @@ impl HexCoord {
         out
     }
 
+    /// Distance.
     pub fn distance(self, other: HexCoord) -> u32 {
         let dq = self.q.abs_diff(other.q);
         let dr = self.r.abs_diff(other.r);
@@ -90,13 +98,18 @@ impl HexCoord {
 /// Radius-bounded hex grid supporting pointy-top and flat-top picking.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HexGrid {
+    /// Radius.
     pub radius: i32,
+    /// Hex size.
     pub hex_size: f32,
+    /// Origin.
     pub origin: [f32; 2],
+    /// Orientation.
     pub orientation: HexOrientation,
 }
 
 impl HexGrid {
+    /// Create a new instance.
     pub const fn new(
         radius: i32,
         hex_size: f32,
@@ -111,10 +124,12 @@ impl HexGrid {
         }
     }
 
+    /// In bounds.
     pub fn in_bounds(&self, h: HexCoord) -> bool {
         self.radius >= 0 && HexCoord::new(0, 0).distance(h) <= self.radius as u32
     }
 
+    /// Hex to pixel.
     pub fn hex_to_pixel(&self, h: HexCoord) -> [f32; 2] {
         let sqrt3 = 3.0_f32.sqrt();
         let (q, r) = (h.q as f32, h.r as f32);
@@ -128,6 +143,7 @@ impl HexGrid {
         ]
     }
 
+    /// Pixel to hex.
     pub fn pixel_to_hex(&self, point: [f32; 2]) -> Option<HexCoord> {
         if !valid_point_origin_size(point, self.origin, [self.hex_size, self.hex_size])
             || self.radius < 0

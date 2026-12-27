@@ -9,37 +9,54 @@ pub const MAX_SHRINK_PROBES: usize = 64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FuzzFaultKind {
+    /// Panic variant.
     Panic,
+    /// Nan transform variant.
     NanTransform,
+    /// Nan camera variant.
     NanCamera,
+    /// Stuck modal variant.
     StuckModal,
 }
 
 /// Fault record emitted by `mp fuzz`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FuzzFault {
+    /// Kind.
     pub kind: FuzzFaultKind,
+    /// Tick.
     pub tick: u64,
+    /// Message.
     pub message: String,
 }
 
 /// Compact deterministic monkey action kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MonkeyActionKind {
+    /// Tap variant.
     Tap,
+    /// Drag variant.
     Drag,
+    /// Back variant.
     Back,
+    /// Wait variant.
     Wait,
 }
 
 /// One deterministic monkey action scheduled for `tick`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MonkeyAction {
+    /// Tick.
     pub tick: u64,
+    /// Kind.
     pub kind: MonkeyActionKind,
+    /// X component.
     pub x: f32,
+    /// Y component.
     pub y: f32,
+    /// X2.
     pub x2: f32,
+    /// Y2.
     pub y2: f32,
 }
 

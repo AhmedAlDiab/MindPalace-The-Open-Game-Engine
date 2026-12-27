@@ -3,16 +3,24 @@
 use crate::polygon::{PolygonBatch, PolygonVertex, finite2, finite4};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Ribbon style.
 pub struct RibbonStyle {
+    /// Width.
     pub width: f32,
+    /// Color.
     pub color: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Arrow style.
 pub struct ArrowStyle {
+    /// Width.
     pub width: f32,
+    /// Head length.
     pub head_length: f32,
+    /// Head width.
     pub head_width: f32,
+    /// Color.
     pub color: [f32; 4],
 }
 

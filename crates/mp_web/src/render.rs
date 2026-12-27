@@ -12,6 +12,7 @@ use crate::ui_draw::draw_ui_passes;
 
 const SCENE_CAPACITY: usize = 4096;
 const UI_CAPACITY: usize = 1024;
+const MAX_REBUILDS: u32 = 5;
 
 /// Owns the browser canvas surface, 2D renderer, retained textures, and HUD.
 pub(crate) struct RenderHost {
@@ -26,6 +27,7 @@ pub(crate) struct RenderHost {
     ui_base: QuadBatch,
     ui_scroll: QuadBatch,
     ui_overlay: QuadBatch,
+    consecutive_rebuilds: u32,
 }
 
 struct Resources {
@@ -95,6 +97,7 @@ impl RenderHost {
             ui_base: QuadBatch::with_capacity(UI_CAPACITY),
             ui_scroll: QuadBatch::with_capacity(UI_CAPACITY),
             ui_overlay: QuadBatch::with_capacity(UI_CAPACITY),
+            consecutive_rebuilds: 0,
         })
     }
 
@@ -109,6 +112,34 @@ impl RenderHost {
     /// Resize the swapchain; zero inputs clamp to one pixel inside `RenderManager`.
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
         self.manager.resize(width, height);
+    }
+
+    /// Active device's 2D texture dimension limit clamped to `MAX_CANVAS_DIM`.
+    pub(crate) fn max_texture_dimension_2d(&self) -> u32 {
+        self.manager
+            .gpu()
+            .map(|gpu| gpu.device.limits().max_texture_dimension_2d)
+            .unwrap_or(crate::host::MAX_CANVAS_DIM)
+            .clamp(1, crate::host::MAX_CANVAS_DIM)
+    }
+
+    /// Route a touch sample through the live HUD before forwarding to gameplay.
+    pub(crate) fn route_touch(&mut self, app: &mut GameApp, touch: mp_runtime::TouchEvent) -> bool {
+        app.sync_ui(&mut self.ui);
+        if let Some(ui) = &mut self.ui {
+            let (w, h) = app.canvas_size();
+            ui.update([w as f32, h as f32], app.safe_area());
+            ui.update_world_pins(app);
+            return ui.apply_touch(touch, app.ui_events_mut());
+        }
+        false
+    }
+
+    /// Advance HUD scroll/animation state by one fixed tick.
+    pub(crate) fn step_ui(&mut self, dt: f32) {
+        if let Some(ui) = &mut self.ui {
+            ui.step(dt);
+        }
     }
 
     /// Sync assets, draw the 2D scene and HUD, and handle presentation failures.
@@ -129,7 +160,10 @@ impl RenderHost {
             return Err(WebError::new(format!("gpu validation error: {error}")));
         }
         match status {
-            FrameStatus::Presented => Ok(true),
+            FrameStatus::Presented => {
+                self.consecutive_rebuilds = 0;
+                Ok(true)
+            }
             FrameStatus::Skipped | FrameStatus::Reconfigured => Ok(false),
             FrameStatus::FormatChanged(format) => {
                 let target_format = self
@@ -197,7 +231,8 @@ impl RenderHost {
             .ok_or_else(|| WebError::new("webgpu backend unavailable for texture upload"))?;
         let textures =
             load_uploads(app, &mut backend, &mut self.renderer, Some(&self.textures)).await?;
-        self.textures = textures;
+        let old = std::mem::replace(&mut self.textures, textures);
+        crate::render_texture::destroy_cache(old, &mut backend);
         Ok(())
     }
 
@@ -207,6 +242,12 @@ impl RenderHost {
         physical: [u32; 2],
         app: &GameApp,
     ) -> Result<(), WebError> {
+        self.consecutive_rebuilds = self.consecutive_rebuilds.saturating_add(1);
+        if self.consecutive_rebuilds > MAX_REBUILDS {
+            return Err(WebError::new(format!(
+                "render host exceeded maximum consecutive rebuilds ({MAX_REBUILDS})"
+            )));
+        }
         let resources =
             build_resources(canvas.clone(), physical[0], physical[1], app, self.backend).await?;
         self.manager = resources.manager;

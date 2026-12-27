@@ -5,14 +5,34 @@
 //! funnel here so callers and tests can observe the first failure without
 //! changing every draw signature to return a `Result`.
 
+use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
 static GPU_ERROR: Mutex<Option<String>> = Mutex::new(None);
+static SCOPED_GPU_ERRORS: Mutex<BTreeMap<u64, String>> = Mutex::new(BTreeMap::new());
 
 fn lock() -> MutexGuard<'static, Option<String>> {
     GPU_ERROR
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn lock_scoped() -> MutexGuard<'static, BTreeMap<u64, String>> {
+    SCOPED_GPU_ERRORS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Latch a GPU error for a specific host/device scope id (first error wins).
+pub fn store_gpu_error_for(scope_id: u64, message: String) {
+    log::error!("[gpu-scope:{scope_id}] {message}");
+    let mut map = lock_scoped();
+    map.entry(scope_id).or_insert(message);
+}
+
+/// Return and clear the latched error for a specific host/device scope id.
+pub fn take_gpu_error_for(scope_id: u64) -> Option<String> {
+    lock_scoped().remove(&scope_id)
 }
 
 /// Log `message` and latch it only when no error is recorded yet.

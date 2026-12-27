@@ -43,9 +43,13 @@ pub(super) fn bind_math_rng_clock(
                 .map_err(|_| mlua::Error::RuntimeError("rng lock poisoned".to_owned()))?
                 .next_u64(),
         };
-        let span = (max as i128 - min as i128 + 1) as u64;
-        let offset = if span == 0 { 0 } else { raw % span };
-        Ok(min.wrapping_add(offset as i64))
+        let span = (max as i128 - min as i128) as u128 + 1;
+        let offset = if span > u64::MAX as u128 {
+            raw as u128
+        } else {
+            raw as u128 % span
+        };
+        Ok((min as i128 + offset as i128) as i64)
     })?;
     mp.set("rng_range", rng_range_fn)?;
 

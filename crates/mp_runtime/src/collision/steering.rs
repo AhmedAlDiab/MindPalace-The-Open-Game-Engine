@@ -7,8 +7,11 @@ use super::{BITSET_WORDS, CollisionWorld};
 /// Parameters controlling crowd separation forces.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SeparationConfig {
+    /// Desired separation.
     pub desired_separation: f32,
+    /// Maximum force.
     pub max_force: f32,
+    /// Weight.
     pub weight: f32,
 }
 
@@ -25,10 +28,15 @@ impl Default for SeparationConfig {
 /// Parameters controlling lane/waypoint path-following steering.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WaypointFlowConfig {
+    /// Lane radius.
     pub lane_radius: f32,
+    /// Lookahead.
     pub lookahead: f32,
+    /// Maximum speed.
     pub max_speed: f32,
+    /// Maximum force.
     pub max_force: f32,
+    /// Whether loop path is enabled.
     pub loop_path: bool,
 }
 
@@ -95,9 +103,16 @@ impl CollisionWorld {
         let mut sum = [0.0_f32, 0.0_f32];
         let mut count = 0u32;
         let mut seen = [0u64; BITSET_WORDS];
+        let self_layer = self.entries[..self.len]
+            .iter()
+            .find(|e| e.id == self_id)
+            .map(|e| e.layer);
         let mut visit = |index: usize| {
             let entry = &self.entries[index];
-            if entry.id == self_id || entry.layer & mask == 0 {
+            if entry.id == self_id
+                || entry.layer & mask == 0
+                || self_layer.is_some_and(|layer| layer & entry.mask == 0)
+            {
                 return;
             }
             let dx = pos[0] - entry.center[0];

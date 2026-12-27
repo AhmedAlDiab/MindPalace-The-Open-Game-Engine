@@ -4,6 +4,15 @@
 //! `InitWindow`/`TerminateWindow` ordering, surface recreation and pause states
 //! lives here. That is the whole point of M0: prove the lifecycle once so no
 //! later system has to think about it.
+//!
+//! Primary types: [`Game`], and on Android `AndroidPlatform`,
+//! `AndroidAssetSource`, `AndroidApp`, `OnCreateState`, `run`, `on_create`,
+//! `init_logging`, `dropped_events`, `dropped_storage_events`, and
+//! `rejected_payloads`. On non-Android hosts [`DesktopApp`],
+//! [`DesktopPlatform`], and [`run`] provide a stand-in lifecycle loop.
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 mod game;
 

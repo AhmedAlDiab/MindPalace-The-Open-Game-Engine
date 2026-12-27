@@ -22,7 +22,9 @@ pub const MAX_SPINE_FRAMES: u32 = 36_000;
 /// Options controlling [`bake_spine`].
 #[derive(Clone, Copy, Debug)]
 pub struct SpineBakeOptions {
+    /// Frames per second.
     pub fps: u32,
+    /// Scale.
     pub scale: f32,
 }
 
@@ -38,34 +40,52 @@ impl Default for SpineBakeOptions {
 /// Summary report emitted by [`bake_spine`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpineBakeReport {
+    /// Skeleton.
     pub skeleton: String,
+    /// Frames per second.
     pub fps: u32,
+    /// Animations.
     pub animations: Vec<String>,
+    /// Bone count.
     pub bone_count: usize,
+    /// Slot count.
     pub slot_count: usize,
+    /// Warnings.
     pub warnings: Vec<String>,
+    /// Out path.
     pub out_path: PathBuf,
+    /// Bytes.
     pub bytes: usize,
+    /// Digest.
     pub digest: String,
 }
 
 /// Baked deterministic output document written to `.spine.baked.json`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BakedSpine {
+    /// Version.
     pub version: u32,
+    /// Skeleton.
     pub skeleton: String,
+    /// Frames per second.
     pub fps: u32,
+    /// Scale.
     pub scale: f32,
+    /// Slot order.
     pub slot_order: Vec<String>,
+    /// Animations.
     pub animations: std::collections::BTreeMap<String, BakedAnimation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Warnings.
     pub warnings: Vec<String>,
 }
 
 /// One baked animation sampled at fixed FPS.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BakedAnimation {
+    /// Duration.
     pub duration: f32,
+    /// Frame count.
     pub frame_count: usize,
     /// Per-slot tracks preserving draw order.
     pub slots: Vec<BakedSlotTrack>,
@@ -74,20 +94,29 @@ pub struct BakedAnimation {
 /// Flattened world-space keyframes for one slot.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BakedSlotTrack {
+    /// Name.
     pub name: String,
+    /// Frames.
     pub frames: Vec<BakedSlotFrame>,
 }
 
 /// One world-space transform + attachment sample for a slot.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BakedSlotFrame {
+    /// X component.
     pub x: f32,
+    /// Y component.
     pub y: f32,
+    /// Rotation in radians.
     pub rot_rad: f32,
+    /// Scale X.
     pub scale_x: f32,
+    /// Scale Y.
     pub scale_y: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Attachment.
     pub attachment: Option<String>,
+    /// Whether visible is enabled.
     pub visible: bool,
 }
 

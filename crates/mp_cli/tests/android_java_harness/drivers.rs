@@ -24,6 +24,7 @@ public final class Drivers {
             case "screenshot_save_and_share" -> screenshotSaveAndShare();
             case "clipboard_and_ime_bridge" -> clipboardAndImeBridge();
             case "ad_mismatch_and_billing_concurrency" -> adMismatchAndBillingConcurrency();
+            case "cold_launch_insets" -> coldLaunchInsets();
             default -> throw new IllegalArgumentException("unknown scenario: " + name);
         }
     }
@@ -34,7 +35,7 @@ public final class Drivers {
         EngineShim shim = new EngineShim(activity);
         shim.emitEvent(EventIds.BACK_PRESS, "");
         check(TestSink.events.isEmpty(), "must not emit before onNativeReady");
-        shim.onNativeReady();
+        shim.onNativeReady(1L);
         check(FeatureRegistry.created, "FeatureRegistry.create must run onNativeReady");
         TestSink.events.clear();
         return shim;
@@ -193,11 +194,29 @@ public final class Drivers {
         lp.loadAppOpen("home");
         check(TestSink.events.size() == before, "destroyed LevelPlayAdapter must suppress unsupported events");
 
+        // EG-06: missing AdMob APPLICATION_ID skips UMP cleanly without emitting error/status.
+        int beforeConsentSkip = TestSink.events.size();
         ConsentAdapter consent = new ConsentAdapter(activity);
+        consent.request(s -> shim.emitEvent(EventIds.CONSENT_EVENT, s));
+        check(TestSink.events.size() == beforeConsentSkip,
+                "consent request without APPLICATION_ID must skip cleanly");
+        activity.packageManager.applicationInfo.metaData.putString(
+                "com.google.android.gms.ads.APPLICATION_ID", "ca-app-pub-1234~5678");
         consent.request(s -> shim.emitEvent(EventIds.CONSENT_EVENT, s));
         check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.CONSENT_EVENT && e.text.contains("\"canRequestAds\":true")),
                 "consent request must emit");
         consent.destroy();
+
+        // EG-08: ERM fallback when areAllPrimitivesSupported returns false on API >= 30.
+        android.os.VibrationEffect.resetCounters();
+        android.os.Vibrator.primitivesSupported = false;
+        android.os.Vibrator.areAllPrimitivesSupportedCalls = 0;
+        shim.dispatch(EventIds.HAPTIC_PRIMITIVE, new byte[]{1, (byte) 180});
+        check(android.os.Vibrator.areAllPrimitivesSupportedCalls > 0,
+                "must check areAllPrimitivesSupported on API >= 30");
+        check(android.os.VibrationEffect.oneShotCalls > 0,
+                "must fall back to createOneShot when primitive unsupported");
+        android.os.Vibrator.primitivesSupported = true;
     }
 
     private static void screenshotSaveAndShare() throws Exception {
@@ -361,6 +380,31 @@ public final class Drivers {
         check(failure.get() == null, "concurrent billing access failed: " + failure.get());
         billing.destroy();
         shim.onDestroy();
+    }
+
+    private static void coldLaunchInsets() {
+        MainActivity activity = new MainActivity();
+        android.view.View decor = activity.getWindow().getDecorView();
+        android.view.WindowInsets cold = new android.view.WindowInsets(0, 84, 0, 48);
+        decor.rootWindowInsets = cold;
+
+        activity.onCreate(null);
+        check(decor.dispatchApplyCount == 1 && decor.lastDispatchedInsets == cold,
+                "MainActivity must synchronously dispatch non-zero cold-launch insets before frame 0");
+        check(decor.insetsListener != null, "MainActivity must install OnApplyWindowInsetsListener");
+
+        // Pre-layout (0,0,0,0) dispatch must not clobber valid cold-launch insets.
+        android.view.WindowInsets zero = new android.view.WindowInsets(0, 0, 0, 0);
+        decor.insetsListener.onApplyWindowInsets(decor, zero);
+        check(decor.onApplyCount == 0,
+                "pre-layout zero insets must not clobber valid cold-launch insets");
+
+        // Subsequent non-zero insets update must be forwarded.
+        android.view.WindowInsets updated = new android.view.WindowInsets(0, 96, 0, 60);
+        decor.insetsListener.onApplyWindowInsets(decor, updated);
+        check(decor.onApplyCount == 1 && decor.lastAppliedInsets == updated,
+                "non-zero insets update must be forwarded to decor.onApplyWindowInsets");
+        activity.onDestroy();
     }
 }
 "#;

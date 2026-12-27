@@ -18,19 +18,24 @@ const INITIAL_UNIFORM_SLOTS: u32 = 64;
 /// Depth attachment load/store policy for a 3D render pass.
 #[derive(Clone, Copy, Debug)]
 pub struct DepthOps3D {
+    /// Load.
     pub load: LoadOp<f32>,
+    /// Store.
     pub store: StoreOp,
 }
 
 impl DepthOps3D {
+    /// Clear discard constant.
     pub const CLEAR_DISCARD: Self = Self {
         load: LoadOp::Clear(crate::pipeline::DEPTH_CLEAR_VALUE),
         store: StoreOp::Discard,
     };
+    /// Clear store constant.
     pub const CLEAR_STORE: Self = Self {
         load: LoadOp::Clear(crate::pipeline::DEPTH_CLEAR_VALUE),
         store: StoreOp::Store,
     };
+    /// Load store constant.
     pub const LOAD_STORE: Self = Self {
         load: LoadOp::Load,
         store: StoreOp::Store,
@@ -57,6 +62,7 @@ pub struct Renderer3D {
     pub(super) object_bind_group: BindGroupId,
     deferred_buffers: Vec<BufferId>,
     deferred_bind_groups: Vec<BindGroupId>,
+    pub(super) deferred_textures: Vec<TextureId>,
     default_texture: Option<Texture3D>,
     custom_texture: Option<(TextureId, SamplerId)>,
     texture_bind_group: Option<BindGroupId>,
@@ -70,6 +76,7 @@ pub struct Renderer3D {
     pub(super) failed_depth: Option<(u32, u32)>,
     pub(super) failed_format: Option<TextureFormat>,
     pub(super) pending_depth_check: Option<(TextureId, (u32, u32))>,
+    pub(super) last_truncated_shadow_casters: usize,
 }
 
 fn aligned_stride(size: usize, align: u64) -> u64 {
@@ -113,15 +120,23 @@ fn create_uniform_bind_group(
 }
 
 impl Renderer3D {
+    /// Default clear color constant.
     pub const DEFAULT_CLEAR_COLOR: Color = Color::rgb(0.15170372, 0.15170372, 0.24780053);
 
     /// Reset per-frame dynamic uniform rings and instance buffer append cursor.
     pub fn begin_frame(&mut self) {
         self.uniform_next = 0;
+        self.last_truncated_shadow_casters = 0;
         if let Some(md) = self.multi_draw.as_mut() {
             md.lighting_next = 0;
             md.instance_next = 0;
         }
+    }
+
+    /// Number of single shadow casters skipped past [`crate::MAX_SINGLE_SHADOW_CASTERS`]
+    /// during the most recent [`Self::draw_list_lit`] call.
+    pub fn last_truncated_shadow_casters(&self) -> usize {
+        self.last_truncated_shadow_casters
     }
 
     /// Whether the most recent depth-target allocation or validation failed.
@@ -135,6 +150,7 @@ impl Renderer3D {
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Create a new instance.
     pub fn new(backend: &mut dyn GpuBackend, format: TextureFormat) -> Result<Self, String> {
         Self::create_sync(backend, format, Pipeline3DConfig::default())
     }
@@ -268,6 +284,7 @@ impl Renderer3D {
             object_bind_group,
             deferred_buffers: Vec::new(),
             deferred_bind_groups: Vec::new(),
+            deferred_textures: Vec::new(),
             default_texture,
             custom_texture: None,
             texture_bind_group,
@@ -281,6 +298,7 @@ impl Renderer3D {
             failed_depth: None,
             failed_format: None,
             pending_depth_check: None,
+            last_truncated_shadow_casters: 0,
         })
     }
 
@@ -366,21 +384,41 @@ impl Renderer3D {
         Ok((scene_bg, object_bg))
     }
 
+    /// Destroy any buffers and bind groups superseded during prior frames or mesh uploads.
+    pub fn flush_deferred_resources(&mut self, backend: &mut dyn GpuBackend) {
+        self.flush_deferred(backend);
+        if let Some(md) = self.multi_draw.as_mut() {
+            md.flush_deferred(backend);
+        }
+    }
+
+    pub(super) fn retire_depth_texture(&mut self, backend: &mut dyn GpuBackend, id: TextureId) {
+        if self.uniform_next > 0 {
+            self.deferred_textures.push(id);
+        } else {
+            backend.destroy_texture(id);
+        }
+    }
+
     pub(super) fn flush_deferred(&mut self, backend: &mut dyn GpuBackend) {
+        self.mesh.flush_retired(backend);
+        self.msaa.flush_deferred(backend);
         for bg in self.deferred_bind_groups.drain(..) {
             backend.destroy_bind_group(bg);
         }
         for buf in self.deferred_buffers.drain(..) {
             backend.destroy_buffer(buf);
         }
+        for tex in self.deferred_textures.drain(..) {
+            backend.destroy_texture(tex);
+        }
     }
 
-    pub(super) fn reserve_uniform_slots(&mut self, backend: &mut dyn GpuBackend, extra: usize) {
-        let needed = self.uniform_next.saturating_add(extra as u32);
-        if needed <= self.uniform_cap {
-            return;
-        }
-        let cap = needed.next_power_of_two().max(INITIAL_UNIFORM_SLOTS);
+    fn grow_uniform_ring(&mut self, backend: &mut dyn GpuBackend, min_slots: u32) {
+        let cap = min_slots
+            .next_power_of_two()
+            .max(self.uniform_cap.saturating_mul(2))
+            .max(INITIAL_UNIFORM_SLOTS);
         let scene_buf =
             alloc_uniform_buf(backend, "mp-3d-scene", self.scene_stride * u64::from(cap))
                 .expect("3D scene uniform ring growth");
@@ -399,32 +437,22 @@ impl Renderer3D {
         self.deferred_bind_groups
             .push(core::mem::replace(&mut self.object_bind_group, object_bg));
         self.uniform_cap = cap;
+        self.uniform_next = 0;
+    }
+
+    pub(super) fn reserve_uniform_slots(&mut self, backend: &mut dyn GpuBackend, extra: usize) {
+        let extra_u32 = u32::try_from(extra).expect("uniform slot count overflow");
+        let needed = self.uniform_next.saturating_add(extra_u32);
+        if needed <= self.uniform_cap {
+            return;
+        }
+        self.grow_uniform_ring(backend, extra_u32);
     }
 
     pub(super) fn alloc_uniform_slot(&mut self, backend: &mut dyn GpuBackend) -> u32 {
         if self.uniform_next >= self.uniform_cap {
-            let cap = self
-                .uniform_cap
-                .saturating_mul(2)
-                .max(INITIAL_UNIFORM_SLOTS);
-            let scene_buf =
-                alloc_uniform_buf(backend, "mp-3d-scene", self.scene_stride * u64::from(cap))
-                    .expect("3D scene uniform ring growth");
-            let object_buf =
-                alloc_uniform_buf(backend, "mp-3d-object", self.object_stride * u64::from(cap))
-                    .expect("3D object uniform ring growth");
-            let (scene_bg, object_bg) =
-                Self::bind_groups(backend, &self.pipeline, scene_buf, object_buf)
-                    .expect("3D uniform bind group rebuild");
-            self.deferred_buffers
-                .push(core::mem::replace(&mut self.scene_buffer, scene_buf));
-            self.deferred_buffers
-                .push(core::mem::replace(&mut self.object_buffer, object_buf));
-            self.deferred_bind_groups
-                .push(core::mem::replace(&mut self.scene_bind_group, scene_bg));
-            self.deferred_bind_groups
-                .push(core::mem::replace(&mut self.object_bind_group, object_bg));
-            self.uniform_cap = cap;
+            let next_cap = self.uniform_cap.saturating_mul(2);
+            self.grow_uniform_ring(backend, next_cap);
         }
         let slot = self.uniform_next;
         self.uniform_next += 1;
@@ -432,6 +460,7 @@ impl Renderer3D {
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Rebuild for format.
     pub fn rebuild_for_format(
         &mut self,
         backend: &mut dyn GpuBackend,
@@ -536,55 +565,67 @@ impl Renderer3D {
         }
         let old_pipeline = core::mem::replace(&mut self.pipeline, pipeline);
         old_pipeline.destroy(backend);
-        if let Some(md) = self.multi_draw.take() {
-            md.destroy(backend);
+        if let Some(md) = self.multi_draw.as_mut() {
+            md.rebuild_for_format(backend, format);
         }
+        self.msaa.reset_format(backend);
         self.format = format;
         self.failed_format = None;
         Ok(())
     }
 
+    /// Format.
     pub fn format(&self) -> TextureFormat {
         self.format
     }
 
+    /// Pipeline identifier.
     pub fn pipeline_id(&self) -> mp_render::PipelineId {
         self.pipeline.pipeline_id()
     }
 
+    /// Depth texture identifier.
     pub fn depth_texture_id(&self) -> Option<TextureId> {
         self.depth.as_ref().map(|d| d.id)
     }
 
+    /// Depth size.
     pub fn depth_size(&self) -> Option<(u32, u32)> {
         self.depth.as_ref().map(|d| d.size)
     }
 
+    /// Mesh.
     pub fn mesh(&self) -> &Mesh3D {
         &self.mesh
     }
 
-    pub fn set_mesh(&mut self, backend: &mut dyn GpuBackend, mesh: Mesh3D) {
+    /// Set mesh, deferring destruction of the previous mesh buffers until the next frame reset.
+    pub fn set_mesh(&mut self, _backend: &mut dyn GpuBackend, mesh: Mesh3D) {
         let old = core::mem::replace(&mut self.mesh, mesh);
-        old.destroy(backend);
+        old.drain_into(&mut self.deferred_buffers);
     }
 
+    /// Replace mesh.
     pub fn replace_mesh(&mut self, mesh: Mesh3D) -> Mesh3D {
         core::mem::replace(&mut self.mesh, mesh)
     }
 
+    /// Set scene uniform.
     pub fn set_scene_uniform(&mut self, scene: SceneUniform) {
         self.scene = scene;
     }
 
+    /// Set object uniform.
     pub fn set_object_uniform(&mut self, object: ObjectUniform) {
         self.object = object;
     }
 
+    /// Scene uniform.
     pub fn scene_uniform(&self) -> &SceneUniform {
         &self.scene
     }
 
+    /// Object uniform.
     pub fn object_uniform(&self) -> &ObjectUniform {
         &self.object
     }
@@ -642,7 +683,9 @@ impl Renderer3D {
         depth_ops: DepthOps3D,
     ) {
         if self.uniform_next == 0
-            && (!self.deferred_buffers.is_empty() || !self.deferred_bind_groups.is_empty())
+            && (!self.deferred_buffers.is_empty()
+                || !self.deferred_bind_groups.is_empty()
+                || !self.deferred_textures.is_empty())
         {
             self.flush_deferred(backend);
         }
@@ -683,13 +726,25 @@ impl Renderer3D {
             }
             return;
         }
+        let msaa_guard = match self
+            .msaa
+            .begin_pass_attachment(backend, cmd, target, color_load)
+        {
+            Ok(g) => g,
+            Err(error) => {
+                log::error!("3D MSAA load preserve: {error}");
+                if let LoadOp::Clear(color) = color_load {
+                    cmd.clear_color(target, color);
+                }
+                return;
+            }
+        };
         let Some(depth) = self.depth.as_ref() else {
             return;
         };
-        let color = self.msaa.color_attachment(target, color_load);
         let mut pass = cmd.begin_pass(RenderPassDesc {
             label: "mp-3d-pass",
-            color: Some(color),
+            color: Some(msaa_guard.attachment),
             depth_stencil: Some(DepthStencilAttachmentDesc {
                 texture: depth.id,
                 depth_load: Some(depth_ops.load),
@@ -713,8 +768,11 @@ impl Renderer3D {
         pass.set_vertex_buffer(0, self.mesh.vertex_buffer, 0, vbytes);
         pass.set_index_buffer(self.mesh.index_buffer, 0, ibytes, IndexFormat::Uint32);
         pass.draw_indexed(0..self.mesh.index_count, 0, 0..1);
+        drop(pass);
+        self.msaa.finish_load_composite(backend, cmd, msaa_guard);
     }
 
+    /// Destroy.
     pub fn destroy(mut self, backend: &mut dyn GpuBackend) {
         if let Some(md) = self.multi_draw.take() {
             md.destroy(backend);

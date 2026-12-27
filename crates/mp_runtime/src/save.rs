@@ -12,6 +12,10 @@ use mp_platform::storage::StorageError;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+pub use crate::save_migrate::{
+    MAX_MIGRATION_HOPS, MigrationError, MigrationFn, MigrationStep, MigrationTable,
+};
+
 /// Failure to read or write a [`VersionedSave`].
 #[derive(Debug)]
 pub enum SaveError {
@@ -20,7 +24,14 @@ pub enum SaveError {
     /// The JSON envelope or payload is malformed.
     Json(serde_json::Error),
     /// The save was written by a different format version.
-    VersionMismatch { found: u32, expected: u32 },
+    VersionMismatch {
+        /// Found.
+        found: u32,
+        /// Expected.
+        expected: u32,
+    },
+    /// A declarative migration failed validation or execution.
+    Migration(MigrationError),
 }
 
 impl fmt::Display for SaveError {
@@ -31,6 +42,7 @@ impl fmt::Display for SaveError {
             Self::VersionMismatch { found, expected } => {
                 write!(f, "save version {found} does not match {expected}")
             }
+            Self::Migration(error) => write!(f, "{error}"),
         }
     }
 }
@@ -49,6 +61,12 @@ impl From<serde_json::Error> for SaveError {
     }
 }
 
+impl From<MigrationError> for SaveError {
+    fn from(error: MigrationError) -> Self {
+        Self::Migration(error)
+    }
+}
+
 /// A JSON envelope that stamps the format `version` beside the payload.
 ///
 /// Adding a field to a save struct is backward compatible; changing its
@@ -56,7 +74,9 @@ impl From<serde_json::Error> for SaveError {
 /// how a game migrates old slots instead of silently misreading them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VersionedSave<T> {
+    /// Version.
     pub version: u32,
+    /// Data.
     pub data: T,
 }
 
@@ -79,6 +99,7 @@ struct EnvelopeHeader {
 }
 
 impl<T> VersionedSave<T> {
+    /// Create a new instance.
     pub const fn new(version: u32, data: T) -> Self {
         Self { version, data }
     }
@@ -149,6 +170,38 @@ impl<T: DeserializeOwned> VersionedSave<T> {
             return Err(SaveError::VersionMismatch { found, expected });
         }
         Self::from_bytes(bytes)?.into_checked(expected)
+    }
+
+    /// Decode a JSON save envelope, migrating forward through `table` when older than `target`.
+    pub fn from_json_migrated(
+        text: &str,
+        target: u32,
+        table: &MigrationTable<'_>,
+    ) -> Result<T, SaveError> {
+        table.validate()?;
+        let found = peek_version_json(text)?;
+        if found == target {
+            return Self::from_json(text)?.into_checked(target);
+        }
+        let envelope: Envelope<serde_json::Value> = serde_json::from_str(text)?;
+        let migrated = table.migrate_value(found, target, envelope.data)?;
+        Ok(serde_json::from_value(migrated)?)
+    }
+
+    /// Decode save bytes, migrating forward through `table` when older than `target`.
+    pub fn from_bytes_migrated(
+        bytes: &[u8],
+        target: u32,
+        table: &MigrationTable<'_>,
+    ) -> Result<T, SaveError> {
+        table.validate()?;
+        let found = peek_version_bytes(bytes)?;
+        if found == target {
+            return Self::from_bytes(bytes)?.into_checked(target);
+        }
+        let envelope: Envelope<serde_json::Value> = serde_json::from_slice(bytes)?;
+        let migrated = table.migrate_value(found, target, envelope.data)?;
+        Ok(serde_json::from_value(migrated)?)
     }
 }
 

@@ -40,7 +40,8 @@ fn raw_parent_edits_cycles_missing_links_and_depth_fall_back_without_scene_size_
     app.world_mut()
         .insert(StableId(1), Parent { entity: 2 })
         .unwrap();
-    assert_eq!(app.world_transform(StableId(2)).unwrap().x, 4.);
+    assert!(app.world_transform(StableId(2)).is_none());
+    assert!(app.world_transform(StableId(1)).is_none());
     app.world_mut()
         .get::<&mut Parent>(StableId(2))
         .unwrap()
@@ -64,8 +65,8 @@ fn raw_parent_edits_cycles_missing_links_and_depth_fall_back_without_scene_size_
     }
     app.world_mut().remove::<Parent>(StableId(2)).unwrap();
     assert_eq!(app.world_transform(StableId(18)).unwrap().x, 20.);
-    assert_eq!(app.world_transform(StableId(19)).unwrap().x, 1.);
-    assert_eq!(app.world_transform(StableId(1100)).unwrap().x, 1.);
+    assert!(app.world_transform(StableId(19)).is_none());
+    assert!(app.world_transform(StableId(1100)).is_none());
 }
 
 #[test]

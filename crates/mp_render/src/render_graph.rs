@@ -12,18 +12,26 @@ use crate::types::{DepthStencilAttachmentDesc, LoadOp, Scissor, Viewport};
 /// Descriptor for one render-graph viewport node (offscreen target or surface).
 #[derive(Clone, Copy, Debug)]
 pub struct ViewportNodeDesc<'a> {
+    /// Label.
     pub label: &'static str,
+    /// Target.
     pub target: RenderTargetRef,
+    /// Viewport.
     pub viewport: Option<Viewport>,
+    /// Scissor.
     pub scissor: Option<Scissor>,
+    /// Clear color.
     pub clear_color: Option<Color>,
+    /// Resolve target.
     pub resolve_target: Option<RenderTargetRef>,
+    /// Depth stencil.
     pub depth_stencil: Option<DepthStencilAttachmentDesc>,
     /// Offscreen targets sampled by this node (creates implicit read-after-write edges).
     pub reads: &'a [RenderTargetId],
 }
 
 impl<'a> ViewportNodeDesc<'a> {
+    /// Create a new instance.
     pub const fn new(label: &'static str, target: RenderTargetRef) -> Self {
         Self {
             label,
@@ -41,8 +49,11 @@ impl<'a> ViewportNodeDesc<'a> {
 /// Validation failure returned by [`RenderGraph::depends_on`] or [`RenderGraph::compile`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderGraphError {
+    /// Self dependency variant.
     SelfDependency(NodeId),
+    /// Cycle detected variant.
     CycleDetected,
+    /// Invalid dependency variant.
     InvalidDependency(NodeId),
 }
 
@@ -92,10 +103,12 @@ pub struct RenderGraph {
 }
 
 impl RenderGraph {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Return a copy configured with capacity.
     pub fn with_capacity(nodes: usize) -> Self {
         let mut node_cmds = Vec::with_capacity(nodes);
         for _ in 0..nodes {
@@ -208,14 +221,14 @@ impl RenderGraph {
             push_unique_edge(&mut self.edges, &mut self.in_degree, from, to);
         }
 
-        // Implicit read-after-write edges: offscreen writer -> reader.
+        // Implicit read-after-write edges: any writer (node target, resolve target, or recorded pass) -> reader.
         for reader in 0..n {
             let start = self.nodes[reader].reads_start;
             let end = start + self.nodes[reader].reads_len;
             for r_idx in start..end {
                 let read_rt = self.reads_pool[r_idx];
                 for writer in 0..n {
-                    if self.nodes[writer].target == RenderTargetRef::Offscreen(read_rt) {
+                    if self.node_writes_offscreen(writer, read_rt) {
                         if writer == reader {
                             return Err(RenderGraphError::SelfDependency(NodeId(reader as u16)));
                         }
@@ -283,12 +296,21 @@ impl RenderGraph {
         Ok(&self.compiled)
     }
 
+    /// Compiled.
     pub fn compiled(&self) -> &CommandList {
         &self.compiled
     }
 
+    /// Execution order.
     pub fn execution_order(&self) -> &[NodeId] {
         &self.execution_ids
+    }
+
+    fn node_writes_offscreen(&self, idx: usize, rt: RenderTargetId) -> bool {
+        let needle = RenderTargetRef::Offscreen(rt);
+        self.nodes[idx].target == needle
+            || self.nodes[idx].resolve_target == Some(needle)
+            || self.node_cmds[idx].writes_offscreen_target(rt)
     }
 }
 

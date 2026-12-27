@@ -9,6 +9,7 @@ pub(super) struct Framing {
     viewport: [f32; 2],
 }
 impl CameraRig {
+    /// Set zoom limits.
     pub fn set_zoom_limits(&mut self, min_zoom: f32, max_zoom: f32) -> bool {
         if !min_zoom.is_finite()
             || !max_zoom.is_finite()
@@ -23,9 +24,11 @@ impl CameraRig {
         self.zoom = self.zoom.clamp(min_zoom, max_zoom);
         true
     }
+    /// Zoom limits.
     pub fn zoom_limits(&self) -> [f32; 2] {
         [self.min_zoom, self.max_zoom]
     }
+    /// Fit bounds.
     pub fn fit_bounds(
         &mut self,
         min: [f32; 2],
@@ -46,6 +49,7 @@ impl CameraRig {
         self.follow = None;
         true
     }
+    /// Snap to bounds.
     pub fn snap_to_bounds(
         &mut self,
         min: [f32; 2],
@@ -84,7 +88,7 @@ impl CameraRig {
     }
 }
 fn converge(value: f32, target: f32, smoothing: f32) -> f32 {
-    if smoothing > 0. && (target - value).abs() < 1e-4 {
+    if smoothing == 0. || (target - value).abs() < 1e-4 {
         target
     } else {
         (f64::from(value) + f64::from(smoothing) * (f64::from(target) - f64::from(value))) as f32
@@ -203,6 +207,6 @@ mod tests {
             rig.step_framing([200., 100.]);
         }
         assert_eq!((rig.position, rig.zoom), ([60., 45.], 2.));
-        assert_eq!(converge(1., 1.00001, 0.), 1.);
+        assert_eq!(converge(1., 1.00001, 0.), 1.00001);
     }
 }

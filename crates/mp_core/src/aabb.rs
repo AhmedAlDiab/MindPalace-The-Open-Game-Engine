@@ -6,11 +6,14 @@
 /// An axis-aligned box in canvas pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Aabb2d {
+    /// Minimum.
     pub min: [f32; 2],
+    /// Maximum.
     pub max: [f32; 2],
 }
 
 impl Aabb2d {
+    /// Create a new instance.
     pub fn new(min: [f32; 2], max: [f32; 2]) -> Self {
         Self { min, max }
     }
@@ -23,6 +26,7 @@ impl Aabb2d {
         }
     }
 
+    /// Center.
     pub fn center(&self) -> [f32; 2] {
         [
             (self.min[0] + self.max[0]) * 0.5,
@@ -30,6 +34,7 @@ impl Aabb2d {
         ]
     }
 
+    /// Half.
     pub fn half(&self) -> [f32; 2] {
         [
             (self.max[0] - self.min[0]) * 0.5,
@@ -37,8 +42,20 @@ impl Aabb2d {
         ]
     }
 
+    /// Returns `true` when all corners are finite and `min <= max` per axis.
+    pub fn is_valid(&self) -> bool {
+        self.min[0].is_finite()
+            && self.min[1].is_finite()
+            && self.max[0].is_finite()
+            && self.max[1].is_finite()
+            && self.min[0] <= self.max[0]
+            && self.min[1] <= self.max[1]
+    }
+
+    /// Contains point.
     pub fn contains_point(&self, point: [f32; 2]) -> bool {
-        point[0] >= self.min[0]
+        self.is_valid()
+            && point[0] >= self.min[0]
             && point[0] <= self.max[0]
             && point[1] >= self.min[1]
             && point[1] <= self.max[1]
@@ -46,7 +63,9 @@ impl Aabb2d {
 
     /// True when the boxes share interior area.
     pub fn overlaps(&self, other: &Aabb2d) -> bool {
-        self.min[0] < other.max[0]
+        self.is_valid()
+            && other.is_valid()
+            && self.min[0] < other.max[0]
             && self.max[0] > other.min[0]
             && self.min[1] < other.max[1]
             && self.max[1] > other.min[1]

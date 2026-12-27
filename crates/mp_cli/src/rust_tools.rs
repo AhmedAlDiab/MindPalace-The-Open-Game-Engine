@@ -197,7 +197,10 @@ pub(crate) fn cargo_scope(input: &Path) -> Option<CargoScope> {
 
 pub(crate) fn run_cargo(root: &Path, args: &[String]) -> CargoStage {
     let program = "cargo";
-    let output = Command::new(program).current_dir(root).args(args).output();
+    let mut cmd = Command::new(program);
+    cmd.current_dir(root).args(args);
+    crate::toolchain_preflight::apply_cargo_cache_env(&mut cmd, root);
+    let output = cmd.output();
     let Ok(output) = output else {
         return CargoStage {
             ok: false,

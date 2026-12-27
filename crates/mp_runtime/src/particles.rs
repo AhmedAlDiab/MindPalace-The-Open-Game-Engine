@@ -18,9 +18,13 @@ pub struct EmitterSpec {
     pub speed: [f32; 2],
     /// Constant acceleration in pixels per second squared.
     pub gravity: [f32; 2],
+    /// Start size.
     pub start_size: f32,
+    /// End size.
     pub end_size: f32,
+    /// Start color.
     pub start_color: [f32; 4],
+    /// End color.
     pub end_color: [f32; 4],
     /// Particles emitted per second; `0.0` disables automatic emission.
     pub rate: f32,
@@ -79,7 +83,7 @@ impl Particle {
 /// ~200 KB and overflows main-thread stacks when nested inside `FxState`.
 #[derive(Clone, Debug)]
 pub struct ParticlePool {
-    particles: Box<[Particle; MAX_PARTICLES]>,
+    particles: Box<[Particle]>,
     rng: DeterministicRng,
     carry: f32,
     cursor: usize,
@@ -91,7 +95,7 @@ impl ParticlePool {
     /// Create a pool with a seeded generator, so runs stay reproducible.
     pub fn new(seed: u64) -> Self {
         Self {
-            particles: Box::new([Particle::EMPTY; MAX_PARTICLES]),
+            particles: vec![Particle::EMPTY; MAX_PARTICLES].into_boxed_slice(),
             rng: DeterministicRng::new(seed),
             carry: 0.0,
             cursor: 0,

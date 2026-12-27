@@ -21,6 +21,15 @@ pub(crate) struct CachedTexture {
 /// Retained textures keyed by runtime texture slot.
 pub(crate) type TextureCache = BTreeMap<u32, CachedTexture>;
 
+/// Destroy textures owned exclusively by `cache` (not retained in a replacement).
+pub(crate) fn destroy_cache(cache: TextureCache, backend: &mut WgpuBackend) {
+    for (_, entry) in cache {
+        if let Ok(tex) = Rc::try_unwrap(entry.texture) {
+            tex.destroy(backend);
+        }
+    }
+}
+
 /// Load any new or changed uploads and register the complete staged set.
 pub(crate) async fn load_uploads(
     app: &GameApp,
@@ -29,17 +38,21 @@ pub(crate) async fn load_uploads(
     previous: Option<&TextureCache>,
 ) -> Result<TextureCache, WebError> {
     let mut staged = TextureCache::new();
+    let mut newly_uploaded = Vec::new();
     for upload in app.texture_uploads() {
         if upload.slot == 0 {
+            destroy_uploaded(newly_uploaded, backend);
             return Err(WebError::new("texture upload uses reserved slot 0"));
         }
         if upload.generation == 0 {
+            destroy_uploaded(newly_uploaded, backend);
             return Err(WebError::new(format!(
                 "texture upload slot {} has invalid generation 0",
                 upload.slot
             )));
         }
         if staged.contains_key(&upload.slot) {
+            destroy_uploaded(newly_uploaded, backend);
             return Err(WebError::new(format!(
                 "duplicate texture upload for slot {} (generation {})",
                 upload.slot, upload.generation
@@ -51,12 +64,20 @@ pub(crate) async fn load_uploads(
             .map(|entry| Rc::clone(&entry.texture));
         let texture = match cached {
             Some(texture) => texture,
-            None => Rc::new(upload.load_async(backend).await.map_err(|error| {
-                WebError::new(format!(
-                    "texture upload failed for slot {} generation {}: {error}",
-                    upload.slot, upload.generation
-                ))
-            })?),
+            None => {
+                let loaded = match upload.load_async(backend).await {
+                    Ok(tex) => Rc::new(tex),
+                    Err(error) => {
+                        destroy_uploaded(newly_uploaded, backend);
+                        return Err(WebError::new(format!(
+                            "texture upload failed for slot {} generation {}: {error}",
+                            upload.slot, upload.generation
+                        )));
+                    }
+                };
+                newly_uploaded.push(Rc::clone(&loaded));
+                loaded
+            }
         };
         staged.insert(
             upload.slot,
@@ -78,9 +99,21 @@ pub(crate) async fn load_uploads(
     });
     if !unchanged {
         for (&slot, binding) in &staged {
-            renderer.register_texture_at(backend, slot, binding.texture.id);
+            renderer
+                .register_texture_at(backend, slot, binding.texture.id)
+                .map_err(|error| {
+                    WebError::new(format!("texture slot {slot} bind group failed: {error}"))
+                })?;
         }
         renderer.retain_texture_slots(backend, |slot| staged.contains_key(&slot));
     }
     Ok(staged)
+}
+
+fn destroy_uploaded(uploaded: Vec<Rc<Texture2D>>, backend: &mut WgpuBackend) {
+    for tex in uploaded {
+        if let Ok(owned) = Rc::try_unwrap(tex) {
+            owned.destroy(backend);
+        }
+    }
 }

@@ -8,6 +8,7 @@
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// Asset error enumeration.
 pub enum AssetError {
     /// The metadata or raw image file could not be read.
     Io(String),

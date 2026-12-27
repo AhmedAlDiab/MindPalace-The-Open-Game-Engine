@@ -8,6 +8,56 @@ use mp_physics_2d::{
 };
 
 #[test]
+fn shared_material_density_updates_body_mass_and_inertia() {
+    let mut world = PhysicsWorld2D::new(PhysicsConfig::default());
+    let light = SharedMaterial {
+        material: Material2D {
+            density: 1.0,
+            restitution: 0.2,
+            friction: 0.4,
+        },
+        friction_combine: CombineRule::Average,
+        restitution_combine: CombineRule::Min,
+    };
+    let heavy = SharedMaterial {
+        material: Material2D {
+            density: 4.0,
+            restitution: 0.2,
+            friction: 0.4,
+        },
+        ..light
+    };
+    let mat_id = world.add_material(light).unwrap();
+    let shape = ColliderShape::Box {
+        half_extents: [1.0, 1.0],
+    };
+    let b_id = world
+        .add_body(
+            RigidBody2D::new_dynamic(BodyId(0), shape, Material2D::default(), [0.0, 0.0], 0.0)
+                .unwrap()
+                .with_material_id(mat_id),
+        )
+        .unwrap();
+    let (m1, i1) = {
+        let b = world.body(b_id).unwrap();
+        (b.mass, b.inertia)
+    };
+    assert!(world.set_material(mat_id, heavy));
+    let (m2, i2) = {
+        let b = world.body(b_id).unwrap();
+        (b.mass, b.inertia)
+    };
+    assert!(
+        (m2 - 4.0 * m1).abs() < 1e-4,
+        "expected 4x mass: {m1} -> {m2}"
+    );
+    assert!(
+        (i2 - 4.0 * i1).abs() < 1e-4,
+        "expected 4x inertia: {i1} -> {i2}"
+    );
+}
+
+#[test]
 fn three_box_vertical_stack_settles_without_creep_or_explosion() {
     let mut world = PhysicsWorld2D::new(PhysicsConfig::default());
     let mat = Material2D {

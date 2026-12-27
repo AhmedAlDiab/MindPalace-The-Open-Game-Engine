@@ -57,7 +57,125 @@ fn capabilities_json_is_complete_bounded_and_sorted() {
     assert!(codes.contains(&"CORRUPT_UNDO_SNAPSHOT"));
     assert!(codes.contains(&"EMPTY_ATLAS_FRAME"));
     assert!(codes.contains(&"MISSING_ASSET"));
+    assert!(codes.contains(&"INVALID_PATCH_POINTER"));
+    assert!(codes.contains(&"UNKNOWN_COMPONENT"));
+    assert!(codes.contains(&"UNREADABLE_ASSET"));
     assert_eq!(value["limits"]["max_diagnostic_ticks"], 20_000);
+}
+
+#[test]
+fn capabilities_covers_all_commands_components_widgets_and_luau_verbs() {
+    let out = Command::new(mp())
+        .args(["capabilities", "--json"])
+        .output()
+        .expect("run mp capabilities --json");
+    assert!(out.status.success());
+    assert!(out.stdout.len() < 32 * 1024);
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+
+    // 1. Every dispatched top-level CLI command appears in capabilities.
+    let help = Command::new(mp())
+        .arg("--help")
+        .output()
+        .expect("mp --help");
+    assert!(help.status.success());
+    let help_text = String::from_utf8_lossy(&help.stdout);
+    let cap_names: std::collections::BTreeSet<&str> = value["commands"]
+        .as_array()
+        .expect("commands array")
+        .iter()
+        .filter_map(|c| c["name"].as_str())
+        .map(|n| n.split_whitespace().next().unwrap_or(n))
+        .collect();
+    let mut in_commands = false;
+    for line in help_text.lines() {
+        if line.trim() == "Commands:" {
+            in_commands = true;
+            continue;
+        }
+        if !in_commands {
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some(cmd) = trimmed.split_whitespace().next()
+            && cmd != "help"
+        {
+            assert!(
+                cap_names.contains(cmd),
+                "top-level CLI command `{cmd}` missing from capabilities --json"
+            );
+        }
+    }
+
+    // 2. Every Component in scene schema appears in capabilities["components"].
+    let schema = mp_tools::scene_schema_value();
+    let defs = schema
+        .get("definitions")
+        .or_else(|| schema.get("$defs"))
+        .unwrap();
+    let mut expected_components: Vec<String> = defs["Components"]["properties"]
+        .as_object()
+        .expect("Components.properties")
+        .keys()
+        .cloned()
+        .collect();
+    expected_components.sort_unstable();
+    let got_components: Vec<String> = value["components"]
+        .as_array()
+        .expect("components array")
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(got_components, expected_components);
+
+    // 3. Every WidgetDef variant appears in capabilities["widgets"].
+    let got_widgets: Vec<String> = value["widgets"]
+        .as_array()
+        .expect("widgets array")
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    assert!(!got_widgets.is_empty(), "widgets array must not be empty");
+    let mut sorted_widgets = got_widgets.clone();
+    sorted_widgets.sort_unstable();
+    assert_eq!(got_widgets, sorted_widgets);
+    for expected in [
+        "stack", "text", "button", "toggle", "slider", "scroll", "image", "modal",
+    ] {
+        assert!(
+            got_widgets.iter().any(|w| w == expected),
+            "widget `{expected}` missing from capabilities: {got_widgets:?}"
+        );
+    }
+
+    // 4. Every Luau verb in MP_API_DECLARATION appears in capabilities["luau_verbs"].
+    let mut expected_verbs: Vec<String> = mp_script::MP_API_DECLARATION
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            let (name, _) = trimmed.split_once(':')?;
+            if !name.is_empty()
+                && !name.starts_with("local ")
+                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                Some(name.to_owned())
+            } else {
+                None
+            }
+        })
+        .collect();
+    expected_verbs.sort_unstable();
+    expected_verbs.dedup();
+    let got_verbs: Vec<String> = value["luau_verbs"]
+        .as_array()
+        .expect("luau_verbs array")
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(got_verbs, expected_verbs);
 }
 
 #[test]

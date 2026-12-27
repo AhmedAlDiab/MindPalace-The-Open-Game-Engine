@@ -35,7 +35,10 @@ pub fn run(path: &Path, width: u32, height: u32) -> ExitCode {
         };
         (renderer3d, font)
     };
-    let font_slot = headless.register_texture(font.texture.id);
+    let font_slot = match headless.register_texture(font.texture.id) {
+        Ok(slot) => slot,
+        Err(error) => return fail(error, 4),
+    };
 
     let aspect = width as f32 / height as f32;
     renderer3d.set_scene_uniform(scene::scene_uniform(aspect));

@@ -40,11 +40,13 @@ impl CooldownGate {
         true
     }
 
+    /// Reset state to initial defaults.
     pub fn reset(&mut self) {
         self.last_fire_s = None;
         self.dropped = 0;
     }
 
+    /// Dropped count.
     pub fn dropped_count(&self) -> u64 {
         self.dropped
     }
@@ -53,11 +55,17 @@ impl CooldownGate {
 /// Configuration for [`ComboPitchLadder`].
 #[derive(Clone, Copy, Debug)]
 pub struct ComboLadderConfig {
+    /// Base midi.
     pub base_midi: u8,
+    /// Scale.
     pub scale: Scale,
+    /// Maximum steps.
     pub max_steps: u8,
+    /// Reset after s.
     pub reset_after_s: f32,
+    /// Minimum interval s.
     pub min_interval_s: f32,
+    /// Maximum concurrent voices.
     pub max_concurrent_voices: u8,
 }
 
@@ -75,6 +83,7 @@ impl Default for ComboLadderConfig {
 }
 
 impl ComboLadderConfig {
+    /// Sanitized.
     pub fn sanitized(self) -> Self {
         Self {
             base_midi: self.base_midi.min(127),
@@ -98,6 +107,7 @@ pub struct ComboPitchLadder {
 }
 
 impl ComboPitchLadder {
+    /// Create a new instance.
     pub fn new(config: ComboLadderConfig) -> Self {
         let config = config.sanitized();
         Self {
@@ -109,6 +119,7 @@ impl ComboPitchLadder {
         }
     }
 
+    /// Reset state to initial defaults.
     pub fn reset(&mut self) {
         self.cooldown.reset();
         self.step = 0;
@@ -136,6 +147,7 @@ impl ComboPitchLadder {
         semitone_ratio(self.current_semitones() as f32).clamp(0.25, 4.0)
     }
 
+    /// Throttled count.
     pub fn throttled_count(&self) -> u64 {
         self.throttled
     }

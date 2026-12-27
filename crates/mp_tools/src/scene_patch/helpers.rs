@@ -1,6 +1,93 @@
 //! Pointer traversal and exact numeric helpers for scene_patch.
 use serde_json::{Number, Value};
 
+/// Structured failure context for an invalid or missing RFC 6901 pointer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PointerDiagnosis {
+    /// Failed pointer.
+    pub failed_pointer: String,
+    /// Nearest valid pointer.
+    pub nearest_valid_pointer: String,
+    /// Failed token.
+    pub failed_token: String,
+    /// Available keys.
+    pub available_keys: Vec<String>,
+    /// Array length.
+    pub array_len: Option<usize>,
+}
+
+/// Walk `pointer` against `document` and return the deepest valid prefix plus
+/// the keys (for objects) or length (for arrays) that actually exist there.
+pub fn diagnose_pointer(document: &Value, pointer: &str) -> PointerDiagnosis {
+    let tokens: Vec<String> = if pointer.is_empty() || !pointer.starts_with('/') {
+        return PointerDiagnosis {
+            failed_pointer: pointer.to_owned(),
+            nearest_valid_pointer: String::new(),
+            failed_token: pointer.to_owned(),
+            available_keys: object_keys(document),
+            array_len: document.as_array().map(Vec::len),
+        };
+    } else {
+        pointer
+            .split('/')
+            .skip(1)
+            .map(|t| unescape_token(t).unwrap_or_else(|_| t.to_owned()))
+            .collect()
+    };
+    let mut current = document;
+    let mut valid_prefix: Vec<&str> = Vec::new();
+    for token in &tokens {
+        let next = match current {
+            Value::Object(map) => map.get(token),
+            Value::Array(items) => parse_index(token).ok().and_then(|i| items.get(i)),
+            _ => None,
+        };
+        match next {
+            Some(child) => {
+                valid_prefix.push(token.as_str());
+                current = child;
+            }
+            None => {
+                let nearest = if valid_prefix.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "/{}",
+                        valid_prefix
+                            .iter()
+                            .map(|t| t.replace('~', "~0").replace('/', "~1"))
+                            .collect::<Vec<_>>()
+                            .join("/")
+                    )
+                };
+                return PointerDiagnosis {
+                    failed_pointer: pointer.to_owned(),
+                    nearest_valid_pointer: nearest,
+                    failed_token: token.clone(),
+                    available_keys: object_keys(current),
+                    array_len: current.as_array().map(Vec::len),
+                };
+            }
+        }
+    }
+    PointerDiagnosis {
+        failed_pointer: pointer.to_owned(),
+        nearest_valid_pointer: pointer.to_owned(),
+        failed_token: String::new(),
+        available_keys: object_keys(current),
+        array_len: current.as_array().map(Vec::len),
+    }
+}
+
+fn object_keys(value: &Value) -> Vec<String> {
+    let Some(map) = value.as_object() else {
+        return Vec::new();
+    };
+    let mut keys: Vec<String> = map.keys().cloned().collect();
+    keys.sort_unstable();
+    keys
+}
+
 pub(super) fn get_ref<'a>(document: &'a Value, tokens: &[String]) -> Result<&'a Value, String> {
     let mut current = document;
     for token in tokens {

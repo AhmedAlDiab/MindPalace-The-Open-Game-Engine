@@ -51,10 +51,12 @@ impl Dependencies {
             .iter()
             .chain(&self.dev_dependencies)
             .any(|(name, spec)| {
-                spec.get("package")
-                    .and_then(toml::Value::as_str)
-                    .unwrap_or(name)
-                    == "mp_runner"
+                matches!(
+                    spec.get("package")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or(name),
+                    "mindpalace-runner" | "mp_runner"
+                )
             })
     }
 }
@@ -93,6 +95,13 @@ mod tests {
         let real = format!("{text}\n[lib]\ncrate-type = ['cdylib']\n[[bin]]\nname = 'host'\n");
         let manifest: CargoManifest = toml::from_str(&real).unwrap();
         assert!(manifest.is_cdylib());
+        assert_eq!(manifest.runner_package(), Some("game"));
+    }
+
+    #[test]
+    fn recognizes_renamed_mindpalace_runner_package() {
+        let text = "[package]\nname = 'game'\n[[bin]]\nname = 'host'\n[dependencies]\nmp_runner = { package = 'mindpalace-runner', path = 'x' }\n";
+        let manifest: CargoManifest = toml::from_str(text).unwrap();
         assert_eq!(manifest.runner_package(), Some("game"));
     }
 }

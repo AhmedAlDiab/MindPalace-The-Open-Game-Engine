@@ -180,7 +180,11 @@ fn ad_exception_fallback_quotes_placement_in_template_and_m2_only() {
     let m4 = source(
         "../../examples/m4_hybrid_3d/android/app/src/main/java/com/mindpalace/m4/EngineShim.java",
     );
-    assert!(!m4.contains("postAd("));
+    assert_eq!(
+        m4,
+        template.replace("package __PACKAGE__;", "package com.mindpalace.m4;"),
+        "m4 EngineShim must match unified template"
+    );
 }
 
 #[test]

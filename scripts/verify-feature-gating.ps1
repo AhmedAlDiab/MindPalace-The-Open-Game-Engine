@@ -189,8 +189,8 @@ if ($Expect -eq "none") {
         $failed = $true
     }
     foreach ($key in $present.Keys) {
-        # UMP is a companion of both ad features, not a feature of its own.
-        $companion = $key -eq "ump" -and ($Expect -eq "admob" -or $Expect -eq "levelplay")
+        # UMP is a companion of both ad features, and scripting is orthogonal to SDK gates.
+        $companion = ($key -eq "ump" -and ($Expect -eq "admob" -or $Expect -eq "levelplay")) -or $key -eq "scripting"
         if ($key -ne $Expect -and -not $companion -and $present[$key]) {
             Write-Host "FAIL: '$Expect' APK also contains SDK marker for '$key'" -ForegroundColor Red
             $failed = $true

@@ -42,6 +42,10 @@ impl AssetSource for AndroidAssetSource {
     }
 
     fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.read_bytes_limited(path, usize::MAX)
+    }
+
+    fn read_bytes_limited(&self, path: &Path, max_bytes: usize) -> io::Result<Vec<u8>> {
         // Normalize before opening: scenes use `../` references and Windows
         // separators must never reach the Zip asset index.
         let normalized = normalize_asset_path(Path::new(""), &path.to_string_lossy());
@@ -62,7 +66,7 @@ impl AssetSource for AndroidAssetSource {
         // assets. `read_exact` goes through `AAsset_read`, which inflates on the
         // fly; `buffer()` would fail for compressed entries.
         let length = asset.length();
-        crate::asset_read::read_asset(asset, length).map_err(|error| {
+        crate::asset_read::read_asset_limited(asset, length, max_bytes).map_err(|error| {
             io::Error::new(
                 error.kind(),
                 format!("could not read APK asset {}: {error}", path.display()),

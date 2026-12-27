@@ -15,6 +15,7 @@ pub(crate) fn pin_override(pins: &PinTable, node: u16, raw: UIRect) -> Option<[f
 }
 
 impl UiTree {
+    /// Pins.
     pub fn pins(&self) -> &PinTable {
         &self.pins
     }
@@ -33,14 +34,17 @@ impl UiTree {
         true
     }
 
+    /// Set pin entity.
     pub fn set_pin_entity(&mut self, name: &str, entity: StableId, offset: [f32; 2]) -> bool {
         finite_pair(offset) && self.insert_pin(name, PinTarget::Entity(entity), Some(offset))
     }
 
+    /// Set pin point.
     pub fn set_pin_point(&mut self, name: &str, world: [f32; 2]) -> bool {
         finite_pair(world) && self.insert_pin(name, PinTarget::Point(world), None)
     }
 
+    /// Set pin offset.
     pub fn set_pin_offset(&mut self, name: &str, offset: [f32; 2]) -> bool {
         if !finite_pair(offset) {
             return false;
@@ -51,6 +55,7 @@ impl UiTree {
         self.pins.set_offset(node, offset)
     }
 
+    /// Set pin anchor.
     pub fn set_pin_anchor(&mut self, name: &str, anchor: PinAnchor, clamp: bool) -> bool {
         let Some(node) = self.node_by_name(name) else {
             return false;
@@ -58,6 +63,7 @@ impl UiTree {
         self.pins.set_anchor(node, anchor, clamp)
     }
 
+    /// Clear pin.
     pub fn clear_pin(&mut self, name: &str) -> bool {
         let Some(node) = self.node_by_name(name) else {
             return false;
@@ -69,11 +75,13 @@ impl UiTree {
         true
     }
 
+    /// Clear pins.
     pub fn clear_pins(&mut self) {
         self.pins.clear();
         self.rebuild_hit();
     }
 
+    /// Update world pins.
     pub fn update_world_pins(&mut self, app: &GameApp) {
         let (w, h) = app.canvas_size();
         let canvas = [w as f32, h as f32];
@@ -94,6 +102,7 @@ impl UiTree {
         }
     }
 
+    /// Update pins for view.
     pub fn update_pins_for_view(&mut self, view: CameraView, canvas: [f32; 2]) {
         let mut changed = false;
         let layout = &self.layout;

@@ -57,39 +57,71 @@ pub enum AudioCommand {
     },
     /// Plays a clip on a bus with pitch variation.
     PlayOnBus {
+        /// Clip.
         clip: ClipId,
+        /// Bus.
         bus: AudioBus,
+        /// Gain.
         gain: f32,
+        /// Pitch.
         pitch: f32,
+        /// Whether looping is enabled.
         looping: bool,
     },
     /// Ramped bus gain change (keeps mute state).
-    SetBusGain { bus: AudioBus, gain: f32 },
+    SetBusGain {
+        /// Bus.
+        bus: AudioBus,
+        /// Gain.
+        gain: f32,
+    },
     /// Ramped bus mute/unmute.
-    SetBusMuted { bus: AudioBus, muted: bool },
+    SetBusMuted {
+        /// Bus.
+        bus: AudioBus,
+        /// Whether muted is enabled.
+        muted: bool,
+    },
     /// Drops only the stopped track?s remaining frames.
     ///
     /// Sent when a stream stops or restarts, so the next track never starts
     /// with the previous track's tail.
-    StopStream { discard_through: u64 },
+    StopStream {
+        /// Discard through.
+        discard_through: u64,
+    },
     /// Starts a clip once the device has rendered `at_frame` frames.
     ///
     /// Scheduling resolution is one callback buffer: the play starts at the
     /// first callback boundary at or after `at_frame`.
     PlayAt {
+        /// Clip.
         clip: ClipId,
+        /// Bus.
         bus: AudioBus,
+        /// Gain.
         gain: f32,
+        /// Pitch.
         pitch: f32,
+        /// Whether looping is enabled.
         looping: bool,
+        /// At frame.
         at_frame: u64,
     },
     /// Plays a procedural synth note immediately on `bus`.
-    PlayNote { note: SynthNote, bus: AudioBus },
+    PlayNote {
+        /// Note.
+        note: SynthNote,
+        /// Bus.
+        bus: AudioBus,
+    },
     /// Plays a procedural synth note once `at_frame` frames have rendered.
     PlayNoteAt {
+        /// Note.
         note: SynthNote,
+        /// Bus.
         bus: AudioBus,
+        /// At frame.
         at_frame: u64,
     },
 }

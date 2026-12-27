@@ -101,6 +101,7 @@ pub fn deliver_service_event(app: &mut GameApp, event: &mp_platform::PlatformEve
     }
 }
 
+/// Drain platform.
 pub fn drain_platform(app: &mut GameApp, shim: &EngineShim<impl PlatformServices>) {
     for request in app.take_haptics() {
         match request {
@@ -132,6 +133,12 @@ pub fn drain_platform(app: &mut GameApp, shim: &EngineShim<impl PlatformServices
             }
         }
     }
+    for url in app.take_open_url_requests() {
+        shim.dispatch(mp_platform::UiCommand::OpenUrl { url });
+    }
+    if app.take_exit_to_home_request() {
+        shim.dispatch(mp_platform::UiCommand::ExitToHome);
+    }
     for request in app.take_storage_requests() {
         match request {
             StorageRequest::Read { key } => shim.storage_read(&key),
@@ -160,6 +167,13 @@ pub fn drain_platform(app: &mut GameApp, shim: &EngineShim<impl PlatformServices
             BillingRequest::Acknowledge { token } => billing.acknowledge_purchase(&token),
             BillingRequest::Consume { token } => billing.consume_purchase(&token),
         }
+    }
+    let dropped_games = app.dropped_games_request_count();
+    if dropped_games > 0 {
+        #[cfg(target_os = "android")]
+        log::warn!("games_requests queue dropped {dropped_games} request(s)");
+        #[cfg(not(target_os = "android"))]
+        eprintln!("warning: games_requests queue dropped {dropped_games} request(s)");
     }
     let games = shim.game_services();
     for request in app.drain_games_requests() {

@@ -45,7 +45,8 @@ pub(super) fn resolve_images(tree: &mut UiTree, app: &GameApp) {
         let Some(slot) = tree.widgets_mut().slot_mut(id) else {
             continue;
         };
-        if slot.kind != WidgetKind::Image {
+        let is_button_icon = slot.kind == WidgetKind::Button && !slot.image.sprite.is_empty();
+        if slot.kind != WidgetKind::Image && !is_button_icon {
             continue;
         }
         // Replace only metadata. A removed frame must not draw its old slot,

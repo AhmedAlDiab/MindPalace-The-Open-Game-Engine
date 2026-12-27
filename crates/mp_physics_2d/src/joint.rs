@@ -14,10 +14,15 @@ const MAX_JOINT_IMPULSE: f32 = 1e6;
 /// `local_anchor_b` on `body_b`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PinJoint2D {
+    /// Identifier.
     pub id: JointId,
+    /// Body a.
     pub body_a: BodyId,
+    /// Body b.
     pub body_b: BodyId,
+    /// Local anchor a.
     pub local_anchor_a: [f32; 2],
+    /// Local anchor b.
     pub local_anchor_b: [f32; 2],
     /// Baumgarte positional correction gain (`0.0..=1.0`, default `0.2`).
     pub bias_factor: f32,
@@ -26,6 +31,7 @@ pub struct PinJoint2D {
 }
 
 impl PinJoint2D {
+    /// Create a new instance.
     pub fn new(
         id: JointId,
         body_a: BodyId,

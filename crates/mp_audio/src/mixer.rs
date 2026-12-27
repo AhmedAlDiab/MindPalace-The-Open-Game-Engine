@@ -15,11 +15,14 @@ pub const GAIN_RAMP_FRAMES: usize = 64;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AudioBus {
     #[default]
+    /// Sound effect variant.
     Sfx,
+    /// Music variant.
     Music,
 }
 
 impl AudioBus {
+    /// Index.
     pub const fn index(self) -> usize {
         match self {
             AudioBus::Sfx => 0,
@@ -260,6 +263,7 @@ fn sanitize_sample_rate(sample_rate: u32) -> u32 {
     }
 }
 
+/// Mixer.
 pub struct Mixer {
     pub(crate) voices: [Voice; MAX_VOICES],
     pub(crate) bank: Arc<ClipBank>,
@@ -403,6 +407,10 @@ impl Mixer {
         self.mix_frame(StereoFrame::SILENCE)
     }
     pub(crate) fn mix_frame(&mut self, music: StereoFrame) -> StereoFrame {
+        self.mix_frame_unclamped(music).clamped()
+    }
+
+    pub(crate) fn mix_frame_unclamped(&mut self, music: StereoFrame) -> StereoFrame {
         let bus_gains = [self.bus_ramps[0].next(), self.bus_ramps[1].next()];
         let g = bus_gains[AudioBus::Music.index()];
         let mut mixed = StereoFrame::new(
@@ -416,7 +424,7 @@ impl Mixer {
             mixed.right += sample.right * bus_gain;
         }
         let gain = self.master.next();
-        StereoFrame::new(mixed.left * gain, mixed.right * gain).clamped()
+        StereoFrame::new(mixed.left * gain, mixed.right * gain)
     }
 
     /// Overwrites a stereo frame slice with mixed output.

@@ -72,6 +72,9 @@ impl LinearResampler {
         let length = chunk.len();
         let mut position = self.position;
         loop {
+            if position >= length as f64 {
+                break;
+            }
             let index = position.floor();
             let fraction = (position - index) as f32;
             let left_index = index as isize;
@@ -90,9 +93,6 @@ impl LinearResampler {
                 left.right + (right.right - left.right) * fraction,
             ));
             position += self.step;
-            if position >= length as f64 {
-                break;
-            }
         }
         self.position = position - length as f64;
         self.last = Some(chunk[length - 1]);
@@ -164,6 +164,26 @@ mod tests {
                 (a.left - b.left).abs() < 1.0e-6 && (a.right - b.right).abs() < 1.0e-6,
                 "frame {index}: {a:?} vs {b:?}"
             );
+        }
+    }
+
+    #[test]
+    fn downsampling_chunk_splits_are_sample_identical_to_one_push() {
+        let source = ramp(64);
+        for rate in [96_000, 192_000] {
+            let mut whole = Vec::new();
+            LinearResampler::new(rate).push(&source, &mut whole);
+            for chunk_size in [1, 3] {
+                let mut split = Vec::new();
+                let mut resampler = LinearResampler::new(rate);
+                for chunk in source.chunks(chunk_size) {
+                    resampler.push(chunk, &mut split);
+                }
+                assert_eq!(
+                    whole, split,
+                    "rate={rate} chunk_size={chunk_size} must match single push"
+                );
+            }
         }
     }
 

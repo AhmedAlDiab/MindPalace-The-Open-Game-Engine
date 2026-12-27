@@ -6,14 +6,23 @@ use crate::tree::UIRect;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PinAnchor {
     #[default]
+    /// Center variant.
     Center,
+    /// Top variant.
     Top,
+    /// Bottom variant.
     Bottom,
+    /// Left variant.
     Left,
+    /// Right variant.
     Right,
+    /// Top left variant.
     TopLeft,
+    /// Top right variant.
     TopRight,
+    /// Bottom left variant.
     BottomLeft,
+    /// Bottom right variant.
     BottomRight,
 }
 
@@ -47,12 +56,17 @@ pub fn anchored_rect(point: [f32; 2], size: [f32; 2], anchor: PinAnchor) -> UIRe
 
 /// Clamp a rect fully inside `bounds` (no-op when it already fits).
 pub fn clamp_rect_inside(rect: UIRect, bounds: [f32; 2]) -> UIRect {
-    let max_x = (bounds[0] - rect.width).max(0.0);
-    let max_y = (bounds[1] - rect.height).max(0.0);
+    let max_w = bounds[0].max(0.0);
+    let max_h = bounds[1].max(0.0);
+    let width = rect.width.clamp(0.0, max_w);
+    let height = rect.height.clamp(0.0, max_h);
+    let max_x = (max_w - width).max(0.0);
+    let max_y = (max_h - height).max(0.0);
     UIRect {
         x: rect.x.clamp(0.0, max_x),
         y: rect.y.clamp(0.0, max_y),
-        ..rect
+        width,
+        height,
     }
 }
 
@@ -130,5 +144,7 @@ mod tests {
         let clamped = clamp_rect_inside(oversized, [400.0, 300.0]);
         close(clamped.x, 0.0);
         close(clamped.y, 0.0);
+        close(clamped.width, 400.0);
+        close(clamped.height, 300.0);
     }
 }

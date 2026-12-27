@@ -22,7 +22,7 @@ pub(crate) mod render;
 
 pub(crate) const EXIT_VALIDATION: u8 = 1;
 const EXIT_ASSET: u8 = 2;
-const EXIT_DIVERGENCE: u8 = 3;
+pub(crate) const EXIT_DIVERGENCE: u8 = 3;
 const EXIT_TOOLCHAIN: u8 = 4;
 
 /// The date standalone simulation pins when `--date` is absent.
@@ -52,7 +52,7 @@ impl RunnerError {
         }
     }
 
-    fn divergence(message: impl Into<String>) -> Self {
+    pub(crate) fn divergence(message: impl Into<String>) -> Self {
         Self {
             code: EXIT_DIVERGENCE,
             message: message.into(),
@@ -92,6 +92,8 @@ pub fn run_with_args<G: GamePlugin + Default>(raw: &[String]) -> ExitCode {
         "snap" => snap::<G>(args),
         "preview" => preview::<G>(args),
         "fuzz" => crate::fuzz::run_fuzz::<G>(args),
+        "playtest" => Args::parse("playtest", args)
+            .and_then(|parsed| crate::playtest::run_playtest::<G>(&parsed)),
         "verify-levels" => crate::levels::run_verify_levels::<G>(args),
         _ => {
             eprintln!("{}", usage());
@@ -134,15 +136,25 @@ impl Args {
                     "--expect",
                     "--expect-state",
                     "--dump-state",
+                    "--metrics",
                 ],
             ),
             "snap" => (
-                &["--json", "--verbose", "--matrix", "--ascii", "--dom"],
+                &[
+                    "--json",
+                    "--verbose",
+                    "--matrix",
+                    "--ascii",
+                    "--dom",
+                    "--hide-ui",
+                    "--hide-gameplay",
+                ],
                 &[
                     "--scene",
                     "--shots",
                     "--tick",
                     "--seed",
+                    "--input",
                     "--date",
                     "--out",
                     "--width",
@@ -164,6 +176,23 @@ impl Args {
                 ],
             ),
             "verify-levels" => (&["--json", "--verbose"], &["--filter", "--jobs"]),
+            "playtest" => (
+                &["--json", "--verbose"],
+                &[
+                    "--path",
+                    "--scene",
+                    "--input",
+                    "--ticks",
+                    "--seed",
+                    "--stuck-window",
+                    "--entity",
+                    "--from",
+                    "--date",
+                    "--out",
+                    "--width",
+                    "--height",
+                ],
+            ),
             "preview" => (
                 &["--phone-frame"],
                 &[
@@ -236,6 +265,11 @@ impl Args {
             return Err(RunnerError::validation(format!(
                 "{first} cannot be combined with {second}"
             )));
+        }
+        if self.flag("--hide-ui") && self.flag("--hide-gameplay") {
+            return Err(RunnerError::validation(
+                "--hide-ui cannot be combined with --hide-gameplay",
+            ));
         }
         Ok(())
     }
@@ -322,19 +356,47 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         })?,
         None => SIM_DEFAULT_DATE,
     };
+    let metrics_format = args
+        .value("--metrics")
+        .map(mp_tools::sim_metrics::MetricsFormat::parse)
+        .transpose()
+        .map_err(RunnerError::validation)?;
     app.set_utc_date_override(Some(date));
     if args.value("--time").is_some() {
         app.set_utc_timestamp_override(Some(args.number("--time", 0i64)?));
     }
-    run_sim_replay(&mut app, script, ticks);
+    let metrics_rows = if metrics_format.is_some() {
+        Some(collect_sim_metrics(&mut app, script, ticks))
+    } else {
+        run_sim_replay(&mut app, script, ticks);
+        None
+    };
     let snapshot = app.snapshot();
     let canonical = app.canonical_state_string();
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     if !args.flag("--json") {
-        println!("tick        {}", snapshot.tick);
-        println!("entities    {}", snapshot.entities.len());
-        println!("state_hash  {}", snapshot.state_hash);
-        println!("elapsed     {elapsed_ms:.3} ms");
+        if let (Some(fmt), Some(rows)) = (metrics_format, metrics_rows.as_deref()) {
+            match fmt {
+                mp_tools::sim_metrics::MetricsFormat::Jsonl => {
+                    print!("{}", mp_tools::sim_metrics::format_jsonl(rows));
+                }
+                mp_tools::sim_metrics::MetricsFormat::Csv => {
+                    print!("{}", mp_tools::sim_metrics::format_csv(rows));
+                }
+                mp_tools::sim_metrics::MetricsFormat::Json => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&mp_tools::sim_metrics::to_json_value(rows))
+                            .expect("metrics serialize")
+                    );
+                }
+            }
+        } else {
+            println!("tick        {}", snapshot.tick);
+            println!("entities    {}", snapshot.entities.len());
+            println!("state_hash  {}", snapshot.state_hash);
+            println!("elapsed     {elapsed_ms:.3} ms");
+        }
     }
     // Divergence wins over success output: exit 3 never says `"ok": true`.
     if let Some(expected) = args.value("--expect")
@@ -427,12 +489,51 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         if dropped != 0 {
             value["dropped_colliders"] = json!(dropped);
         }
+        if let (Some(fmt), Some(rows)) = (metrics_format, metrics_rows.as_deref()) {
+            value["metrics_format"] = json!(fmt.as_str());
+            value["metrics"] = mp_tools::sim_metrics::to_json_value(rows);
+        }
         if args.flag("--timings") {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
         }
         print_json_capped(&value, args.flag("--verbose"));
     }
     Ok(())
+}
+
+fn collect_sim_metrics(
+    app: &mut GameApp,
+    script: Option<InputScript>,
+    ticks: u64,
+) -> Vec<mp_tools::sim_metrics::FrameMetric> {
+    let mut prev_ids: std::collections::BTreeSet<u64> =
+        app.snapshot().entities.into_iter().map(|e| e.id).collect();
+    let mut rows = Vec::with_capacity(ticks.min(1024) as usize);
+    let mut replay = mp_runtime::replay::Replay::new(app, script);
+    for _ in 0..ticks {
+        replay.step(app);
+        let snap = app.snapshot();
+        let cur_ids: std::collections::BTreeSet<u64> = snap.entities.iter().map(|e| e.id).collect();
+        let spawned = cur_ids.difference(&prev_ids).count();
+        let despawned = prev_ids.difference(&cur_ids).count();
+        let score = app
+            .storage()
+            .get("score")
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .and_then(|s| s.trim().parse::<i64>().ok());
+        rows.push(mp_tools::sim_metrics::FrameMetric {
+            tick: snap.tick,
+            time_seconds: snap.time_seconds,
+            entity_count: snap.entities.len(),
+            spawned,
+            despawned,
+            score,
+            dropped_colliders: app.dropped_colliders(),
+            state_hash: snap.state_hash,
+        });
+        prev_ids = cur_ids;
+    }
+    rows
 }
 
 pub(crate) fn read_input_script(input: &str) -> Result<InputScript, RunnerError> {
@@ -497,16 +598,23 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let tick = validate_ticks("--tick", args.number("--tick", 0u64)?)?;
     let defaults = mp_tools::launch_defaults::LaunchDefaults::load(&scene_path)
         .map_err(RunnerError::validation)?;
+    let script = args.value("--input").map(read_input_script).transpose()?;
     let seed = args.number(
         "--seed",
-        mp_tools::launch_defaults::effective_seed(None, defaults.sim.as_ref()),
+        mp_tools::launch_defaults::effective_seed(
+            script.as_ref().and_then(|script| script.seed),
+            defaults.sim.as_ref(),
+        ),
     )?;
-    let date = match args.value("--date").or_else(|| {
-        defaults
-            .sim
-            .as_ref()
-            .and_then(|sim| sim.default_date.as_deref())
-    }) {
+    let date = match args
+        .value("--date")
+        .or_else(|| script.as_ref().and_then(|script| script.date.as_deref()))
+        .or_else(|| {
+            defaults
+                .sim
+                .as_ref()
+                .and_then(|sim| sim.default_date.as_deref())
+        }) {
         Some(text) => mp_runtime::calendar::parse_utc_date(text).ok_or_else(|| {
             RunnerError::validation(format!(
                 "invalid --date {text}: expected YYYY-MM-DD (for example 2026-01-01)"
@@ -519,11 +627,50 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let plugin = G::default();
     let mut app = load_app_with_plugin(scene_path.clone(), scene, seed, &plugin)?;
     app.set_utc_date_override(Some(date));
-    app.run_ticks(tick);
+    let replay_ui = if let Some(script) = script {
+        Some(mp_runtime::replay::run_replay_with_ui(
+            &mut app,
+            Some(script),
+            tick,
+        ))
+    } else if tick == 0 {
+        app.prepare_initial_frame();
+        None
+    } else {
+        app.run_ticks(tick);
+        None
+    };
+    let layer_mode = if args.flag("--hide-ui") {
+        render::LayerMode::GameplayOnly
+    } else if args.flag("--hide-gameplay") {
+        render::LayerMode::UiOnly
+    } else {
+        render::LayerMode::All
+    };
     let mut renderer = HeadlessRenderer::new(width, height)
         .map_err(|error| RunnerError::toolchain(error.to_string()))?;
-    let (rgba, ui_diag) =
-        render::render_snapshot(&mut app, &plugin, &args, &mut renderer, (width, height))?;
+    let (rgba, ui_diag) = match replay_ui {
+        Some(live_ui) => {
+            let mut stage = render::new_stage(&plugin, &mut renderer);
+            render::render_frame(
+                &mut app,
+                &args,
+                &mut renderer,
+                &mut stage,
+                (width, height),
+                layer_mode,
+                |_| live_ui,
+            )?
+        }
+        None => render::render_snapshot(
+            &mut app,
+            &plugin,
+            &args,
+            &mut renderer,
+            (width, height),
+            layer_mode,
+        )?,
+    };
     let background = app.background_srgb8();
     let stats = mp_tools::pixel_stats_within(&rgba, background, 1);
     // Always write the frame first: a blank snapshot is still evidence the
@@ -770,7 +917,7 @@ pub(crate) fn create_output_parent(path: &Path) -> Result<(), RunnerError> {
     Ok(())
 }
 
-fn scene_path(args: &Args) -> Result<PathBuf, RunnerError> {
+pub(crate) fn scene_path(args: &Args) -> Result<PathBuf, RunnerError> {
     if let Some(scene) = args.value("--scene") {
         return Ok(PathBuf::from(scene));
     }
@@ -881,7 +1028,8 @@ pub(crate) fn upload_assets(
     }
     // Finish all fallible loads before replacing even one reused binding.
     for (&slot, texture) in &textures {
-        r2d.register_texture_at(backend, slot, texture.id);
+        r2d.register_texture_at(backend, slot, texture.id)
+            .map_err(RunnerError::asset)?;
     }
     r2d.retain_texture_slots(backend, |slot| textures.contains_key(&slot));
     Ok(textures.into_values().collect())
@@ -1409,6 +1557,80 @@ mod tests {
             .unwrap_err();
             assert_eq!(err.code, EXIT_VALIDATION, "snap {bad}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snap_honors_input_script_seed_and_date_parity_with_sim() {
+        #[derive(Default)]
+        struct SeedDatePlugin;
+        impl GamePlugin for SeedDatePlugin {
+            fn register(&self, app: &mut GameApp) {
+                app.add_fixed_system(mp_runtime::FixedStage::Update, |app| {
+                    let v = (app.daily_seed(7) ^ app.utc_day_index() as u64) as u32;
+                    if let Ok(mut tr) = app.world_mut().get::<&mut mp_runtime::prelude::Transform>(
+                        mp_runtime::prelude::StableId(1),
+                    ) {
+                        tr.x = (v % 24) as f32 + 4.0;
+                    }
+                });
+            }
+        }
+
+        let dir =
+            std::env::temp_dir().join(format!("mp-runner-snap-script-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let scene = dir.join("main.scene.json");
+        std::fs::write(
+            &scene,
+            r#"{"version":1,"name":"parity","canvas":{"width":32,"height":32},"root_entities":[{"id":1,"components":{"Transform":{"x":16,"y":16},"ShapeSdf":{"shape":"circle","size":[12,12]}}}]}"#,
+        )
+        .unwrap();
+        let script = dir.join("input.json");
+        std::fs::write(&script, r#"{"seed":999,"date":"2028-04-12","events":[]}"#).unwrap();
+        let bad_script = dir.join("bad_date.json");
+        std::fs::write(&bad_script, r#"{"date":"not-a-date","events":[]}"#).unwrap();
+
+        let err = snap::<SeedDatePlugin>(&[
+            "--scene".into(),
+            scene.display().to_string(),
+            "--input".into(),
+            bad_script.display().to_string(),
+        ])
+        .unwrap_err();
+        assert_eq!(err.code, EXIT_VALIDATION);
+
+        let snap_png = dir.join("from_script.png");
+        snap::<SeedDatePlugin>(&[
+            "--scene".into(),
+            scene.display().to_string(),
+            "--tick".into(),
+            "2".into(),
+            "--input".into(),
+            script.display().to_string(),
+            "--out".into(),
+            snap_png.display().to_string(),
+        ])
+        .unwrap();
+        let explicit_png = dir.join("explicit.png");
+        snap::<SeedDatePlugin>(&[
+            "--scene".into(),
+            scene.display().to_string(),
+            "--tick".into(),
+            "2".into(),
+            "--seed".into(),
+            "999".into(),
+            "--date".into(),
+            "2028-04-12".into(),
+            "--out".into(),
+            explicit_png.display().to_string(),
+        ])
+        .unwrap();
+        assert_eq!(
+            std::fs::read(&snap_png).unwrap(),
+            std::fs::read(&explicit_png).unwrap()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

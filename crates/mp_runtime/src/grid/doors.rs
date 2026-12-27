@@ -5,15 +5,21 @@ use super::graph::FixedGraph;
 /// Cardinal edge direction for edge-matching tiles and door graphs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CardinalDir {
+    /// North variant.
     North,
+    /// East variant.
     East,
+    /// South variant.
     South,
+    /// West variant.
     West,
 }
 
 impl CardinalDir {
+    /// All constant.
     pub const ALL: [Self; 4] = [Self::North, Self::East, Self::South, Self::West];
 
+    /// Opposite.
     pub const fn opposite(self) -> Self {
         match self {
             Self::North => Self::South,
@@ -23,6 +29,7 @@ impl CardinalDir {
         }
     }
 
+    /// Delta.
     pub const fn delta(self) -> (i32, i32) {
         match self {
             Self::North => (0, -1),
@@ -36,13 +43,18 @@ impl CardinalDir {
 /// Four directional edge sockets for a square tile or room.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct EdgeSockets {
+    /// North.
     pub north: u16,
+    /// East.
     pub east: u16,
+    /// South.
     pub south: u16,
+    /// West.
     pub west: u16,
 }
 
 impl EdgeSockets {
+    /// Create a new instance.
     pub const fn new(north: u16, east: u16, south: u16, west: u16) -> Self {
         Self {
             north,
@@ -52,6 +64,7 @@ impl EdgeSockets {
         }
     }
 
+    /// Socket.
     pub const fn socket(self, dir: CardinalDir) -> u16 {
         match dir {
             CardinalDir::North => self.north,
@@ -61,6 +74,7 @@ impl EdgeSockets {
         }
     }
 
+    /// Rotate cw.
     pub const fn rotate_cw(self, turns: u8) -> Self {
         match turns % 4 {
             0 => self,

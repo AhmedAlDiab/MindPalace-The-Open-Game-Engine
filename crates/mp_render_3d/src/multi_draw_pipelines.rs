@@ -48,6 +48,24 @@ fn create_material_bg(
 }
 
 impl MultiDrawState {
+    pub(crate) fn get_material(&self, id: MaterialId) -> Option<&Material3D> {
+        let idx = (id.0 & 0xFFFF) as usize;
+        let generation = (id.0 >> 16) as u16;
+        if self.material_generations.get(idx).copied() != Some(generation) {
+            return None;
+        }
+        self.materials.get(idx).and_then(|s| s.as_ref())
+    }
+
+    pub(crate) fn get_material_mut(&mut self, id: MaterialId) -> Option<&mut Material3D> {
+        let idx = (id.0 & 0xFFFF) as usize;
+        let generation = (id.0 >> 16) as u16;
+        if self.material_generations.get(idx).copied() != Some(generation) {
+            return None;
+        }
+        self.materials.get_mut(idx).and_then(|s| s.as_mut())
+    }
+
     pub(crate) fn create_material(
         &mut self,
         backend: &mut dyn GpuBackend,
@@ -88,11 +106,18 @@ impl MultiDrawState {
             .find(|(_, s)| s.is_none())
         {
             *slot = Some(mat);
-            Ok(MaterialId(idx as u32))
+            let generation = self.material_generations.get(idx).copied().unwrap_or(0);
+            Ok(MaterialId((u32::from(generation) << 16) | (idx as u32)))
         } else {
-            let id = MaterialId(self.materials.len() as u32);
+            let idx = self.materials.len();
+            if idx > u16::MAX as usize {
+                backend.destroy_bind_group(mat.bind_group);
+                backend.destroy_buffer(mat.uniform_buffer);
+                return Err("material slot table exhausted".to_owned());
+            }
             self.materials.push(Some(mat));
-            Ok(id)
+            self.material_generations.push(0);
+            Ok(MaterialId(idx as u32))
         }
     }
 
@@ -102,33 +127,51 @@ impl MultiDrawState {
         id: MaterialId,
         desc: MaterialDesc3D,
     ) -> Result<(), String> {
-        let Some(mat) = self
-            .materials
-            .get_mut(id.0 as usize)
-            .and_then(|s| s.as_mut())
-        else {
+        let Some(mat) = self.get_material(id) else {
             return Err("invalid material handle".to_owned());
         };
+        let uniform_buffer = mat.uniform_buffer;
+        let tex_changed = mat.desc.base_color_texture != desc.base_color_texture;
         let uniform = MaterialUniform::from_desc(&desc);
         backend
-            .write_buffer_immediate(mat.uniform_buffer, 0, bytemuck::bytes_of(&uniform))
+            .write_buffer_immediate(uniform_buffer, 0, bytemuck::bytes_of(&uniform))
             .map_err(|e| e.to_string())?;
-        if mat.desc.base_color_texture != desc.base_color_texture {
+        let new_bg = if tex_changed {
             let (tex, samp) = desc
                 .base_color_texture
                 .unwrap_or((self.default_tex.id, self.default_tex.sampler));
-            let bg =
-                create_material_bg(backend, self.material_layout, mat.uniform_buffer, tex, samp)?;
-            let old = core::mem::replace(&mut mat.bind_group, bg);
+            Some(create_material_bg(
+                backend,
+                self.material_layout,
+                uniform_buffer,
+                tex,
+                samp,
+            )?)
+        } else {
+            None
+        };
+        let old_bg = {
+            let mat = self
+                .get_material_mut(id)
+                .ok_or_else(|| "invalid material handle".to_owned())?;
+            mat.desc = desc;
+            mat.uniform = uniform;
+            new_bg.map(|bg| core::mem::replace(&mut mat.bind_group, bg))
+        };
+        if let Some(old) = old_bg {
             self.deferred_bind_groups.push(old);
         }
-        mat.desc = desc;
-        mat.uniform = uniform;
         Ok(())
     }
 
     pub(crate) fn destroy_material(&mut self, backend: &mut dyn GpuBackend, id: MaterialId) {
-        if let Some(mat) = self.materials.get_mut(id.0 as usize).and_then(Option::take) {
+        let idx = (id.0 & 0xFFFF) as usize;
+        let generation = (id.0 >> 16) as u16;
+        if self.material_generations.get(idx).copied() != Some(generation) {
+            return;
+        }
+        if let Some(mat) = self.materials.get_mut(idx).and_then(Option::take) {
+            self.material_generations[idx] = generation.wrapping_add(1);
             backend.destroy_bind_group(mat.bind_group);
             backend.destroy_buffer(mat.uniform_buffer);
         }

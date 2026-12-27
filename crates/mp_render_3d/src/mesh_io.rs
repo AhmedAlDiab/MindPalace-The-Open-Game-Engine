@@ -23,7 +23,9 @@ pub const MESH_INDEX_BYTES: usize = 4;
 /// Decoded CPU-side `MPM1` geometry ready for GPU upload.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshData {
+    /// Vertices.
     pub vertices: Vec<Vertex3D>,
+    /// Indices.
     pub indices: Vec<u32>,
 }
 

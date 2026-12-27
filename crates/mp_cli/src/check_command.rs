@@ -6,6 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+mod budget;
+
 use crate::CliError;
 use crate::rust_tools::{CargoScope, CargoStage, cargo_scope, run_cargo};
 
@@ -38,13 +40,41 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
     if let Ok(manifest) = crate::manifest::Manifest::load(manifest_root)
         && manifest.features.scripting
     {
-        let (ok, stage) = crate::script_check::run_script_stage(manifest_root, options.verbose);
+        let require = crate::script_check::env_requires_luau_analyzer();
+        let (code, stage, analyze_stage) = crate::script_check::run_script_stage_with_options(
+            manifest_root,
+            options.verbose,
+            require,
+        );
         stages.push(stage);
-        if !ok {
-            return finish(&options, stages, 1, None);
+        if let Some(luau_stage) = analyze_stage {
+            stages.push(luau_stage);
+        }
+        if code != 0 {
+            return finish(&options, stages, code, None);
         }
     }
     if let Some(scope) = cargo_scope(&options.path) {
+        let missing = crate::toolchain_preflight::check_rust_components();
+        if !missing.is_empty() {
+            let diagnostics: Vec<Value> = missing
+                .iter()
+                .map(|m| {
+                    json!({
+                        "level": "error",
+                        "message": format!("missing rustup component `{}`", m.name),
+                        "remediation": m.remediation,
+                    })
+                })
+                .collect();
+            stages.push(json!({
+                "name": "preflight",
+                "ok": false,
+                "toolchain": true,
+                "diagnostics": diagnostics,
+            }));
+            return finish(&options, stages, 4, None);
+        }
         for (name, args) in rust_stages(&scope) {
             let stage = run_cargo(&scope.root, &args);
             let failed = !stage.ok;
@@ -96,7 +126,9 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         options.expect_state.as_deref().map(path_arg),
     );
     sim_args.push(path_arg(&options.path));
+    let sim_start = std::time::Instant::now();
     let sim = run_cli_stage("sim", &sim_args)?;
+    let sim_elapsed_ms = sim_start.elapsed().as_secs_f64() * 1000.0;
     let sim_ok = sim.code == 0 && sim.value["ok"] == true;
     stages.push(stage_summary("sim", &sim, sim_ok, options.verbose));
     if !sim_ok {
@@ -111,7 +143,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
 
     let mut ui_problems = None;
     if options.skip_snap {
-        stages.push(json!({"name":"snap", "skipped":true}));
+        stages.push(json!({"name":"snap", "skipped":true, "reason":"--skip-snap requested"}));
     } else {
         let output_path = temporary_png(options.ticks);
         let mut snap_args = vec![
@@ -129,7 +161,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             "--seed",
             snap_seed.map(|seed| seed.to_string()),
         );
-        push_option(&mut snap_args, "--date", snap_date);
+        push_option(&mut snap_args, "--date", snap_date.clone());
         let snap = run_cli_stage("snap", &snap_args);
         let _ = std::fs::remove_file(&output_path);
         let snap = snap?;
@@ -139,7 +171,88 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         if !snap_ok {
             return finish(&options, stages, snap.code_or_validation(), ui_problems);
         }
+
+        let mut matrix_args = vec![
+            "snap".to_owned(),
+            "--json".to_owned(),
+            "--scene".to_owned(),
+            path_arg(&options.path),
+            "--tick".to_owned(),
+            options.ticks.to_string(),
+            "--matrix".to_owned(),
+        ];
+        push_option(
+            &mut matrix_args,
+            "--seed",
+            snap_seed.map(|seed| seed.to_string()),
+        );
+        push_option(&mut matrix_args, "--date", snap_date);
+        let matrix = run_cli_stage("matrix", &matrix_args)?;
+        let violations = matrix.value["violation_count"].as_u64().unwrap_or(0);
+        let matrix_ok = matrix.code == 0 && matrix.value["ok"] == true && violations == 0;
+        let mut matrix_summary = json!({
+            "name": "matrix",
+            "ok": matrix_ok,
+            "profile_count": matrix.value["profile_count"].clone(),
+            "violation_count": violations,
+        });
+        if options.verbose
+            && let Some(profiles) = matrix.value.get("profiles")
+        {
+            matrix_summary["profiles"] = profiles.clone();
+        }
+        if matrix.code != 0 {
+            matrix_summary["exit_code"] = json!(matrix.code);
+        }
+        stages.push(matrix_summary);
+        ui_problems = Some(ui_problems.unwrap_or(0) + violations);
+        if !matrix_ok {
+            return finish(&options, stages, matrix.code_or_validation(), ui_problems);
+        }
     }
+
+    let project_root = mp_platform::assets::project_root(&options.path);
+    let scene_rel = options
+        .path
+        .strip_prefix(&project_root)
+        .unwrap_or(&options.path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let ceiling = budget::load_scene_ceiling(&project_root, &scene_rel);
+    let per_tick_ms = sim_elapsed_ms / (options.ticks.max(1) as f64);
+    let mut step_samples = vec![per_tick_ms];
+    let (p50_ms, p95_ms, p99_ms) = budget::percentiles(&mut step_samples);
+    let measured = budget::MeasuredBudget {
+        draw_calls: stages
+            .iter()
+            .find(|s| s["name"] == "snap")
+            .and_then(|s| s["draw_calls"].as_u64())
+            .unwrap_or(0),
+        batch_count: stages
+            .iter()
+            .find(|s| s["name"] == "snap")
+            .and_then(|s| s["batch_count"].as_u64())
+            .unwrap_or(0),
+        allocations: stages
+            .iter()
+            .find(|s| s["name"] == "sim")
+            .and_then(|s| s["allocations"].as_u64())
+            .unwrap_or(0),
+        p50_ms,
+        p95_ms,
+        p99_ms,
+    };
+    let violations = budget::evaluate_budget(&measured, ceiling.as_ref());
+    let include_timings = options.verbose || ceiling.as_ref().is_some_and(|c| c.p95_ms.is_some());
+    stages.push(budget::budget_stage_json(
+        &measured,
+        &violations,
+        include_timings,
+    ));
+    if !violations.is_empty() {
+        return finish(&options, stages, crate::EXIT_DIVERGENCE, ui_problems);
+    }
+
     finish(&options, stages, 0, ui_problems)
 }
 
@@ -185,8 +298,11 @@ fn cargo_stage_json(name: &str, stage: &CargoStage, verbose: bool) -> Value {
 fn run_cli_stage(name: &str, args: &[String]) -> Result<StageResult, CliError> {
     let executable = std::env::current_exe()
         .map_err(|error| CliError::toolchain(format!("could not locate mp for {name}: {error}")))?;
-    let output = Command::new(&executable)
-        .args(args)
+    let run_dir = crate::headless_env::HeadlessRunDir::create()?;
+    let mut cmd = Command::new(&executable);
+    cmd.args(args);
+    run_dir.apply_env(&mut cmd);
+    let output = cmd
         .output()
         .map_err(|error| CliError::toolchain(format!("could not run {name}: {error}")))?;
     let code = match output.status.code() {
@@ -222,6 +338,8 @@ fn stage_summary(name: &str, stage: &StageResult, ok: bool, verbose: bool) -> Va
             "state_hash",
             "non_background_pixels",
             "distinct_colours",
+            "draw_calls",
+            "batch_count",
             "error",
         ],
         _ => &[],
@@ -280,6 +398,14 @@ fn finish(
         "stages":stages,
         "ui_problems":ui_problems,
     });
+    if code == 0 {
+        let skipped_names: Vec<&str> = stages
+            .iter()
+            .filter(|s| s.get("skipped").and_then(Value::as_bool) == Some(true))
+            .filter_map(|s| s.get("name").and_then(Value::as_str))
+            .collect();
+        crate::stage_guard::assert_skipped_stages_declared(&report, &skipped_names)?;
+    }
     if code != 0 {
         report["exit_code"] = json!(code);
         report["error"] = json!("check failed");

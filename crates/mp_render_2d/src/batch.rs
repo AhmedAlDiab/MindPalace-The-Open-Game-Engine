@@ -10,10 +10,15 @@ use crate::quad::QuadInstance;
 /// One contiguous instanced draw over a sorted [`QuadBatch`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DrawRange {
+    /// Start.
     pub start: u32,
+    /// Count.
     pub count: u32,
+    /// Atlas identifier.
     pub atlas_id: u32,
+    /// Mode.
     pub mode: u32,
+    /// Blend.
     pub blend: BlendMode2D,
 }
 
@@ -27,6 +32,7 @@ pub struct QuadBatch {
 }
 
 impl QuadBatch {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self::default()
     }
@@ -42,16 +48,19 @@ impl QuadBatch {
         }
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.instances.clear();
         self.dirty = true;
     }
 
+    /// Push.
     pub fn push(&mut self, quad: QuadInstance) {
         self.instances.push(quad);
         self.dirty = true;
     }
 
+    /// Extend.
     pub fn extend<I>(&mut self, quads: I)
     where
         I: IntoIterator<Item = QuadInstance>,
@@ -60,18 +69,22 @@ impl QuadBatch {
         self.dirty = true;
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.instances.len()
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.instances.is_empty()
     }
 
+    /// Instances.
     pub fn instances(&self) -> &[QuadInstance] {
         &self.instances
     }
 
+    /// Instances mut.
     pub fn instances_mut(&mut self) -> &mut [QuadInstance] {
         self.dirty = true;
         &mut self.instances

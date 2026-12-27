@@ -11,16 +11,22 @@ const BOUNCE_SKIN: f32 = 1e-3;
 /// Swept circle impact attributed to an entity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EntitySweepHit {
+    /// Entity.
     pub entity: StableId,
+    /// Hit.
     pub hit: CircleSweepHit,
 }
 
 /// One vertex along a predicted multi-bounce trajectory.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BouncePoint {
+    /// Position.
     pub position: [f32; 2],
+    /// Normal.
     pub normal: [f32; 2],
+    /// Entity.
     pub entity: Option<StableId>,
+    /// Remaining distance.
     pub remaining_distance: f32,
 }
 

@@ -25,7 +25,9 @@ fn hybrid_3d_minimap_main_and_2d_hud_submit_in_exact_order() {
         .unwrap();
     let mut r3 = Renderer3D::new(&mut backend, TextureFormat::Rgba8UnormSrgb).unwrap();
     let mut r2 = Renderer2D::new(&mut backend, TextureFormat::Rgba8UnormSrgb).unwrap();
-    let mini_slot = r2.register_texture(&mut backend, minimap.color_texture);
+    let mini_slot = r2
+        .register_texture(&mut backend, minimap.color_texture)
+        .unwrap();
 
     let mut hud = QuadBatch::new();
     hud.push(QuadInstance::sprite(

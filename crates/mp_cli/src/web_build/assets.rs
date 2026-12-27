@@ -14,10 +14,13 @@ pub(crate) struct Inventory {
 }
 
 pub(crate) fn is_reserved(path: &str, out_name: &str) -> bool {
-    path == "index.html"
-        || path == mp_web::DEFAULT_MANIFEST_PATH
-        || path.strip_suffix(".js") == Some(out_name)
-        || path.strip_suffix("_bg.wasm") == Some(out_name)
+    let lower = path.to_ascii_lowercase();
+    let manifest_lower = mp_web::DEFAULT_MANIFEST_PATH.to_ascii_lowercase();
+    let out_lower = out_name.to_ascii_lowercase();
+    lower == "index.html"
+        || lower == manifest_lower
+        || lower.strip_suffix(".js") == Some(out_lower.as_str())
+        || lower.strip_suffix("_bg.wasm") == Some(out_lower.as_str())
 }
 
 pub(crate) fn inventory(
@@ -27,6 +30,7 @@ pub(crate) fn inventory(
     scene_bytes: u64,
 ) -> Result<Inventory, Failure> {
     let mut files = BTreeMap::new();
+    let mut lower_seen = BTreeMap::<String, String>::new();
     let assets_dir = root.join("assets");
     match fs::symlink_metadata(&assets_dir) {
         Ok(meta) => {
@@ -45,7 +49,14 @@ pub(crate) fn inventory(
                     format!("{} must be a directory", assets_dir.display()),
                 ));
             }
-            walk(&assets_dir, "assets", out_name, &mut files)?;
+            walk(
+                &assets_dir,
+                "assets",
+                out_name,
+                0,
+                &mut files,
+                &mut lower_seen,
+            )?;
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => {
@@ -67,6 +78,16 @@ pub(crate) fn inventory(
             format!("main scene path `{scene}` is not a valid bundle path: {error}"),
         ));
     }
+    let scene_lower = scene.to_ascii_lowercase();
+    if let Some(existing) = lower_seen.get(&scene_lower)
+        && existing != scene
+    {
+        return Err(Failure::new(
+            ErrorClass::Paths,
+            format!("case-insensitive path collision between `{existing}` and `{scene}`"),
+        ));
+    }
+    lower_seen.insert(scene_lower, scene.to_owned());
     files.insert(scene.to_owned(), scene_bytes);
 
     let options = mp_web::WebOptions::default();
@@ -119,8 +140,20 @@ fn walk(
     dir: &Path,
     relative: &str,
     out_name: &str,
+    depth: usize,
     files: &mut BTreeMap<String, u64>,
+    lower_seen: &mut BTreeMap<String, String>,
 ) -> Result<(), Failure> {
+    if depth >= super::fs_walk::MAX_WALK_DEPTH {
+        return Err(Failure::new(
+            ErrorClass::Assets,
+            format!(
+                "asset directory nesting exceeds maximum depth ({}) at {}",
+                super::fs_walk::MAX_WALK_DEPTH,
+                dir.display()
+            ),
+        ));
+    }
     let entries = fs::read_dir(dir).map_err(|error| {
         Failure::new(
             ErrorClass::Assets,
@@ -172,7 +205,7 @@ fn walk(
             ));
         }
         if file_type.is_dir() {
-            walk(&path, &bundle_path, out_name, files)?;
+            walk(&path, &bundle_path, out_name, depth + 1, files, lower_seen)?;
         } else if file_type.is_file() {
             let lower = name.to_ascii_lowercase();
             if lower.ends_with(".lua") || lower.ends_with(".luau") {
@@ -183,6 +216,18 @@ fn walk(
                     ),
                 ));
             }
+            let path_lower = bundle_path.to_ascii_lowercase();
+            if let Some(existing) = lower_seen.get(&path_lower)
+                && existing != &bundle_path
+            {
+                return Err(Failure::new(
+                    ErrorClass::Paths,
+                    format!(
+                        "case-insensitive path collision between `{existing}` and `{bundle_path}`"
+                    ),
+                ));
+            }
+            lower_seen.insert(path_lower, bundle_path.clone());
             files.insert(bundle_path, meta.len());
         } else {
             return Err(Failure::new(

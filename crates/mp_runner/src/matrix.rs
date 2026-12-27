@@ -12,7 +12,9 @@ use mp_tools::snap_matrix::{
 };
 use serde_json::json;
 
-use crate::host::{Args, RunnerError, load_app, load_scene, print_json_capped, validate_ticks};
+use crate::host::{
+    Args, RunnerError, SIM_DEFAULT_DATE, load_app, load_scene, print_json_capped, validate_ticks,
+};
 
 pub(crate) fn run_matrix<G: GamePlugin + Default>(args: &Args) -> Result<(), RunnerError> {
     let scene_path = args
@@ -30,17 +32,19 @@ pub(crate) fn run_matrix<G: GamePlugin + Default>(args: &Args) -> Result<(), Run
         mp_tools::launch_defaults::effective_seed(None, defaults.sim.as_ref()),
     )?;
     let mut app = load_app::<G>(scene_path, seed)?;
-    if let Some(text) = args.value("--date").or_else(|| {
+    let date = resolve_matrix_date(
+        args.value("--date"),
         defaults
             .sim
             .as_ref()
-            .and_then(|sim| sim.default_date.as_deref())
-    }) {
-        let date = mp_runtime::calendar::parse_utc_date(text)
-            .ok_or_else(|| RunnerError::validation(format!("invalid --date value: {text}")))?;
-        app.set_utc_date_override(Some(date));
+            .and_then(|sim| sim.default_date.as_deref()),
+    )?;
+    app.set_utc_date_override(Some(date));
+    if tick == 0 {
+        app.prepare_initial_frame();
+    } else {
+        app.run_ticks(tick);
     }
-    app.run_ticks(tick);
 
     let base_safe_area = app.safe_area();
     let mut reports = Vec::with_capacity(DEFAULT_PROFILES.len());
@@ -182,5 +186,30 @@ fn evaluate_profile(
         widget_count: diag.widgets.len(),
         violation_count: violations.len(),
         violations,
+    }
+}
+
+fn resolve_matrix_date(
+    cli_date: Option<&str>,
+    default_date: Option<&str>,
+) -> Result<(i32, u32, u32), RunnerError> {
+    match cli_date.or(default_date) {
+        Some(text) => mp_runtime::calendar::parse_utc_date(text)
+            .ok_or_else(|| RunnerError::validation(format!("invalid --date value: {text}"))),
+        None => Ok(SIM_DEFAULT_DATE),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matrix_pins_sim_default_date_when_unspecified() {
+        assert_eq!(resolve_matrix_date(None, None).unwrap(), SIM_DEFAULT_DATE);
+        assert_eq!(
+            resolve_matrix_date(None, Some("2027-02-03")).unwrap(),
+            (2027, 2, 3)
+        );
     }
 }

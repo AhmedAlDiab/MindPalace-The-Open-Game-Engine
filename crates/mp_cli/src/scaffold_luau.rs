@@ -74,7 +74,7 @@ pub fn write_luau_project(root: &Path, name: &str, engine_root: &Path) -> Result
     );
     let wasm_block = format!(
         "\n[target.'cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))'.dependencies]\n\
-         mp_web = {{ path = \"{engine}/mp_web\", features = [\"scripting\"] }}\n\
+         mp_web = {{ package = \"mindpalace-web\", path = \"{engine}/mp_web\", features = [\"scripting\"] }}\n\
          wasm-bindgen = \"=0.2.130\"\n"
     );
     let cargo = if cargo.contains("[profile.release]") {
@@ -87,12 +87,14 @@ pub fn write_luau_project(root: &Path, name: &str, engine_root: &Path) -> Result
     };
     std::fs::write(&cargo_path, cargo).map_err(io_error)?;
 
-    let lib_path = root.join("src/lib.rs");
+    let lib_path = root.join("android/entry.rs");
     let mut lib_src = std::fs::read_to_string(&lib_path).map_err(io_error)?;
-    lib_src
-        .push_str("\n#[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\nmod web;\n");
+    lib_src.push_str(
+        "\n#[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\n#[path = \"../src/web.rs\"]\nmod web;\n",
+    );
     std::fs::write(&lib_path, lib_src).map_err(io_error)?;
 
+    std::fs::create_dir_all(root.join("src")).map_err(io_error)?;
     let web_src = "//! Browser wasm entry point for the Luau-scripted game.\n\n\
         #[wasm_bindgen::prelude::wasm_bindgen(start)]\n\
         pub fn start() -> Result<(), wasm_bindgen::JsValue> {\n\
@@ -102,8 +104,8 @@ pub fn write_luau_project(root: &Path, name: &str, engine_root: &Path) -> Result
 
     let core_cargo = format!(
         "[package]\nname = \"{core_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-         [dependencies]\nmp_runtime = {{ path = \"{child_engine}/mp_runtime\" }}\n\
-         mp_script = {{ path = \"{child_engine}/mp_script\" }}\n"
+         [dependencies]\nmp_runtime = {{ package = \"mindpalace-runtime\", path = \"{child_engine}/mp_runtime\" }}\n\
+         mp_script = {{ package = \"mindpalace-script\", path = \"{child_engine}/mp_script\" }}\n"
     );
     std::fs::write(root.join("core/Cargo.toml"), core_cargo).map_err(io_error)?;
 
@@ -126,9 +128,9 @@ pub fn write_luau_project(root: &Path, name: &str, engine_root: &Path) -> Result
     let host_cargo_path = root.join("host/Cargo.toml");
     let host_cargo = std::fs::read_to_string(&host_cargo_path).map_err(io_error)?;
     let host_cargo = host_cargo.replace(
-        &format!("mp_runner = {{ path = \"{child_engine}/mp_runner\" }}"),
+        &format!("mp_runner = {{ package = \"mindpalace-runner\", path = \"{child_engine}/mp_runner\" }}"),
         &format!(
-            "mp_runner = {{ path = \"{child_engine}/mp_runner\", features = [\"scripting\"] }}"
+            "mp_runner = {{ package = \"mindpalace-runner\", path = \"{child_engine}/mp_runner\", features = [\"scripting\"] }}"
         ),
     );
     std::fs::write(&host_cargo_path, host_cargo).map_err(io_error)?;

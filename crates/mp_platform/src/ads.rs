@@ -5,14 +5,21 @@ use serde::Deserialize;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AdKind {
+    /// Banner variant.
     Banner,
+    /// Interstitial variant.
     Interstitial,
+    /// Rewarded variant.
     Rewarded,
+    /// App open variant.
     AppOpen,
+    /// Rewarded interstitial variant.
     RewardedInterstitial,
+    /// Native variant.
     Native,
     #[default]
     #[serde(other)]
+    /// Unknown variant.
     Unknown,
 }
 
@@ -20,6 +27,7 @@ impl AdKind {
     /// Number of supported formats plus the `Unknown` bucket.
     pub const COUNT: usize = 7;
 
+    /// Index.
     pub const fn index(self) -> usize {
         self as usize
     }
@@ -27,21 +35,33 @@ impl AdKind {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
+/// Ad event kind enumeration.
 pub enum AdEventKind {
+    /// Loaded variant.
     Loaded,
+    /// Shown variant.
     Shown,
     #[serde(alias = "dismissed")]
+    /// Closed variant.
     Closed,
+    /// Rewarded variant.
     Rewarded,
+    /// Hidden variant.
     Hidden,
+    /// Destroyed variant.
     Destroyed,
+    /// Clicked variant.
     Clicked,
+    /// Impression variant.
     Impression,
     #[serde(alias = "load_error", alias = "show_error", alias = "init_error")]
+    /// Failed variant.
     Failed,
+    /// Initialized variant.
     Initialized,
     #[default]
     #[serde(other)]
+    /// Unknown variant.
     Unknown,
 }
 
@@ -49,13 +69,21 @@ pub enum AdEventKind {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct AdEventReply {
+    /// Kind.
     pub kind: AdKind,
+    /// Event.
     pub event: AdEventKind,
+    /// Placement.
     pub placement: String,
+    /// Reason.
     pub reason: String,
+    /// Detail.
     pub detail: String,
+    /// Reward type.
     pub reward_type: String,
+    /// Amount.
     pub amount: i64,
+    /// Height in pixels.
     pub height_px: u32,
 }
 

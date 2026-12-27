@@ -5,19 +5,30 @@ use crate::stroke_geom::{
 };
 use crate::{TouchEvent, TouchPhase};
 
+/// Maximum strokes constant.
 pub const MAX_STROKES: usize = 4;
+/// Maximum stroke raw constant.
 pub const MAX_STROKE_RAW: usize = 64;
+/// Maximum stroke points constant.
 pub const MAX_STROKE_POINTS: usize = 32;
+/// Maximum sweep targets constant.
 pub const MAX_SWEEP_TARGETS: usize = 32;
+/// Maximum stroke events constant.
 pub const MAX_STROKE_EVENTS: usize = 136;
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Stroke config.
 pub struct StrokeConfig {
+    /// Minimum point distance.
     pub min_point_distance: f32,
+    /// Simplify epsilon.
     pub simplify_epsilon: f32,
+    /// Grid cell.
     pub grid_cell: f32,
+    /// Grid snap.
     pub grid_snap: f32,
 }
 impl StrokeConfig {
+    /// Return `true` if valid.
     pub fn is_valid(&self) -> bool {
         valid_dimension(self.min_point_distance)
             && valid_dimension(self.simplify_epsilon)
@@ -39,11 +50,25 @@ impl Default for StrokeConfig {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Sweep shape enumeration.
 pub enum SweepShape {
-    Circle { center: [f32; 2], radius: f32 },
-    Aabb { min: [f32; 2], max: [f32; 2] },
+    /// Circular sweep target.
+    Circle {
+        /// Center.
+        center: [f32; 2],
+        /// Radius.
+        radius: f32,
+    },
+    /// Axis-aligned bounding-box sweep target.
+    Aabb {
+        /// Minimum.
+        min: [f32; 2],
+        /// Maximum.
+        max: [f32; 2],
+    },
 }
 impl SweepShape {
+    /// Return `true` if valid.
     pub fn is_valid(&self) -> bool {
         match *self {
             Self::Circle { center, radius } => valid_circle(center, radius),
@@ -62,26 +87,42 @@ fn valid_aabb(min: [f32; 2], max: [f32; 2]) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Sweep target.
 pub struct SweepTarget {
+    /// Identifier.
     pub id: u32,
+    /// Shape.
     pub shape: SweepShape,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Stroke event enumeration.
 pub enum StrokeEvent {
+    /// Begin variant.
     Begin {
+        /// Pointer identifier.
         pointer_id: u32,
+        /// Start.
         start: [f32; 2],
     },
+    /// Sweep variant.
     Sweep {
+        /// Pointer identifier.
         pointer_id: u32,
+        /// Target identifier.
         target_id: u32,
+        /// Order.
         order: u32,
     },
+    /// End variant.
     End {
+        /// Pointer identifier.
         pointer_id: u32,
+        /// Points.
         points: u16,
+        /// Swept.
         swept: u16,
+        /// Whether cancelled is enabled.
         cancelled: bool,
     },
 }
@@ -110,6 +151,7 @@ pub struct StrokeBuffer {
     dropped: u32,
 }
 impl StrokeBuffer {
+    /// Create a new instance.
     pub fn new(config: StrokeConfig) -> Self {
         let mut buffer = Self {
             config: StrokeConfig::default(),
@@ -123,9 +165,11 @@ impl StrokeBuffer {
         buffer.set_config(config);
         buffer
     }
+    /// Config.
     pub fn config(&self) -> StrokeConfig {
         self.config
     }
+    /// Set config.
     pub fn set_config(&mut self, config: StrokeConfig) -> bool {
         if !config.is_valid() {
             log::warn!("invalid StrokeConfig rejected in StrokeBuffer::set_config");
@@ -134,6 +178,7 @@ impl StrokeBuffer {
         self.config = config;
         true
     }
+    /// Set sweep targets.
     pub fn set_sweep_targets(&mut self, targets: &[SweepTarget]) -> usize {
         let (previous, previous_len) = (self.targets, self.target_len);
         self.target_len = store_targets(&mut self.targets, targets);
@@ -144,15 +189,18 @@ impl StrokeBuffer {
         );
         self.target_len
     }
+    /// Events.
     pub fn events(&self) -> &[StrokeEvent] {
         &self.events[..self.events_len]
     }
+    /// Dropped.
     pub fn dropped(&self) -> u32 {
         self.dropped
     }
     pub(crate) fn clear_events(&mut self) {
         self.events_len = 0;
     }
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.events_len = 0;
         for index in 0..MAX_STROKES {
@@ -162,6 +210,7 @@ impl StrokeBuffer {
             self.tracks[index] = EMPTY_TRACK;
         }
     }
+    /// Process.
     pub fn process(&mut self, touches: &[TouchEvent]) {
         for &touch in touches {
             match touch.phase {
@@ -172,6 +221,7 @@ impl StrokeBuffer {
             }
         }
     }
+    /// Path.
     pub fn path(&self, pointer_id: u32) -> &[[f32; 2]] {
         self.tracks
             .iter()

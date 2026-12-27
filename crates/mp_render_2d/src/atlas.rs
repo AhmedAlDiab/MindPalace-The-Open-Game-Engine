@@ -21,9 +21,13 @@ use crate::error::AssetError;
 
 /// A GPU texture handle plus its sampler handle.
 pub struct Texture2D {
+    /// Identifier.
     pub id: TextureId,
+    /// Sampler.
     pub sampler: SamplerId,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
 }
 
@@ -131,7 +135,9 @@ impl Texture2D {
 
 /// A loaded atlas: metadata plus the uploaded texture.
 pub struct Atlas {
+    /// Meta.
     pub meta: AtlasMeta,
+    /// Texture.
     pub texture: Texture2D,
 }
 
@@ -209,6 +215,7 @@ impl Atlas {
         Ok(Self { meta, texture })
     }
 
+    /// Frame.
     pub fn frame(&self, name: &str) -> Option<&AtlasFrame> {
         self.meta.frames.get(name)
     }

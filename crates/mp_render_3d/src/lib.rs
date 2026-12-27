@@ -1,4 +1,11 @@
 //! GLES3-safe depth-buffered 3D rendering: vertex/index/uniform buffers only.
+//!
+//! Primary types: [`Renderer3D`], [`Camera3D`], [`Mesh3D`], [`Material3D`],
+//! [`LightRig3D`], and [`Pipeline3D`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
+
 pub mod animation;
 pub mod camera;
 pub mod capabilities;
@@ -11,23 +18,29 @@ pub mod ktx2_load;
 pub mod lights;
 pub mod lod;
 pub mod material;
+/// Mesh module.
 pub mod mesh;
 pub mod mesh_io;
 pub mod morph;
 pub mod mpm2;
 mod mpm2_sections;
 mod msaa;
+mod msaa_blit;
 mod multi_draw_helpers;
 mod multi_draw_pipelines;
 mod multi_draw_state;
+/// Pipeline module.
 pub mod pipeline;
+/// Renderer module.
 pub mod renderer;
 mod renderer_draw;
+/// Shader module.
 pub mod shader;
 mod shader_lighting;
 pub mod shader_modules;
 pub mod skinning;
 pub mod textured;
+/// Uniforms module.
 pub mod uniforms;
 pub mod wgsl_preprocess;
 
@@ -41,6 +54,7 @@ pub use camera::{
 };
 pub use capabilities::{BASELINE_3D_TEXTURE_FORMAT, validate_baseline_3d};
 pub use csm::{CsmCascades, compute_cascade_splits, compute_cascades};
+pub use csm_pass::MAX_SINGLE_SHADOW_CASTERS;
 pub use culling::{
     Frustum3D, OCCLUDER_HEIGHT, OCCLUDER_WIDTH, SoftwareOccluder3D, frustum_intersects_aabb,
     frustum_intersects_sphere,

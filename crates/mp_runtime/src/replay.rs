@@ -6,27 +6,67 @@ use crate::{GameApp, InputScript, TouchEvent, ui::UiTree};
 /// overflow tick counters.
 pub const MAX_SIM_TICKS: u64 = 1_000_000;
 
+/// Replay.
 pub struct Replay {
     script: Option<InputScript>,
     tree: Option<UiTree>,
 }
 
 impl Replay {
+    /// Create a new instance.
     pub fn new(app: &mut GameApp, script: Option<InputScript>) -> Self {
         if let Some(insets) = script.as_ref().and_then(|script| script.insets) {
             app.set_safe_area(insets);
         }
         let mut tree = None;
-        if script.is_some() {
+        if let Some(script) = &script {
             // The first input targets the initial presentation, not an empty hit map.
             app.present_headless_ui(&mut tree);
+            // Dispatch any tick-0 events before the first step() increments tick to 1.
+            let mut events = script
+                .events
+                .iter()
+                .filter(|event| event.tick == 0)
+                .peekable();
+            if events.peek().is_some() {
+                app.sync_ui(&mut tree);
+                if let Some(t) = &mut tree {
+                    let (w, h) = app.canvas_size();
+                    t.update([w as f32, h as f32], app.safe_area());
+                    t.update_world_pins(app);
+                }
+                for event in events {
+                    let touch = TouchEvent {
+                        pointer_id: event.pointer_id,
+                        x: event.x,
+                        y: event.y,
+                        phase: event.phase,
+                        timestamp_us: event.timestamp_us.unwrap_or(0),
+                    };
+                    if !tree
+                        .as_mut()
+                        .is_some_and(|t| t.apply_touch(touch, app.ui_events_mut()))
+                    {
+                        app.push_replay_event_ref(event);
+                    }
+                }
+            }
         }
         Self { script, tree }
     }
 
+    /// Step.
     pub fn step(&mut self, app: &mut GameApp) {
         let tick = app.tick() + 1;
         if let Some(script) = &self.script {
+            if !script.held.is_empty() {
+                app.clear_held_actions();
+                for h in &script.held {
+                    if tick >= h.start_tick && tick <= h.end_tick {
+                        app.set_held_action(&h.action, true);
+                    }
+                }
+            }
             let mut events = script
                 .events
                 .iter()
@@ -70,6 +110,7 @@ impl Replay {
     }
 }
 
+/// Run replay.
 pub fn run_replay(app: &mut GameApp, script: Option<InputScript>, ticks: u64) {
     run(app, script, ticks);
 }

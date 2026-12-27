@@ -6,6 +6,47 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::CliError;
 
+/// Exclusive sidecar write lock held across `--expect-rev` check and atomic rename.
+pub(super) struct SceneWriteLock {
+    lock_path: PathBuf,
+}
+
+impl SceneWriteLock {
+    pub(super) fn acquire(destination: &Path) -> Result<Self, CliError> {
+        let mut os = destination.as_os_str().to_os_string();
+        os.push(".mp-write.lock");
+        let lock_path = PathBuf::from(os);
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock_path)
+        {
+            Ok(f) => f,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(CliError::conflict(format!(
+                    "scene write lock already held at {}",
+                    lock_path.display()
+                )));
+            }
+            Err(error) => {
+                return Err(CliError::asset(format!(
+                    "could not acquire scene write lock {}: {error}",
+                    lock_path.display()
+                )));
+            }
+        };
+        let _ = writeln!(file, "pid={}", std::process::id());
+        let _ = file.sync_all();
+        Ok(Self { lock_path })
+    }
+}
+
+impl Drop for SceneWriteLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.lock_path);
+    }
+}
+
 pub(super) fn write_atomically(
     destination: &Path,
     original: &[u8],

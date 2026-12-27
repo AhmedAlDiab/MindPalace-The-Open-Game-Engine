@@ -8,19 +8,24 @@ use serde::{Deserialize, Serialize};
 
 use crate::ad_pacing::AdPacingPolicy;
 
+/// Tutorial save version constant.
 pub const TUTORIAL_SAVE_VERSION: u32 = 1;
 
 /// One spotlight tutorial step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TutorialStep {
+    /// Identifier.
     pub id: u16,
+    /// Target.
     pub target: UIRect,
 }
 
 /// Serializable tutorial progress stored in `VersionedSave<TutorialState>`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TutorialState {
+    /// Step index.
     pub step_index: u16,
+    /// Whether completed is enabled.
     pub completed: bool,
 }
 
@@ -39,6 +44,7 @@ impl<const N: usize> Default for TutorialSequencer<N> {
 }
 
 impl<const N: usize> TutorialSequencer<N> {
+    /// Create a new instance.
     pub const fn new() -> Self {
         Self {
             steps: [None; N],
@@ -52,7 +58,7 @@ impl<const N: usize> TutorialSequencer<N> {
 
     /// Append a step. Returns `false` when at capacity `N`.
     pub fn push_step(&mut self, step: TutorialStep) -> bool {
-        if self.len >= N {
+        if self.len >= N || self.len >= usize::from(u16::MAX) {
             return false;
         }
         self.steps[self.len] = Some(step);
@@ -60,18 +66,22 @@ impl<const N: usize> TutorialSequencer<N> {
         true
     }
 
+    /// Active.
     pub fn active(&self) -> bool {
         !self.state.completed && (self.state.step_index as usize) < self.len
     }
 
+    /// Completed.
     pub fn completed(&self) -> bool {
         self.state.completed || self.len == 0
     }
 
+    /// State.
     pub fn state(&self) -> TutorialState {
         self.state
     }
 
+    /// Restore.
     pub fn restore(&mut self, state: TutorialState) {
         self.state = state;
         if self.len > 0 && (self.state.step_index as usize) >= self.len {
@@ -79,6 +89,7 @@ impl<const N: usize> TutorialSequencer<N> {
         }
     }
 
+    /// Current step.
     pub fn current_step(&self) -> Option<TutorialStep> {
         if !self.active() {
             return None;
@@ -102,6 +113,7 @@ impl<const N: usize> TutorialSequencer<N> {
         }
     }
 
+    /// Skip.
     pub fn skip(&mut self) {
         self.state.step_index = self.len as u16;
         self.state.completed = true;
@@ -120,12 +132,14 @@ impl<const N: usize> TutorialSequencer<N> {
         pacing.set_tutorial_active(self.active());
     }
 
+    /// Save.
     pub fn save(&self, storage: &mut MemoryStorage, key: &str) -> Result<(), SaveError> {
         let bytes = VersionedSave::new(TUTORIAL_SAVE_VERSION, self.state).to_bytes()?;
         storage.set(key, &bytes)?;
         Ok(())
     }
 
+    /// Load.
     pub fn load(&mut self, storage: &MemoryStorage, key: &str) -> Result<bool, SaveError> {
         let Some(bytes) = storage.get(key) else {
             return Ok(false);

@@ -6,8 +6,11 @@ use mp_core::geom::triangulate_ear_clip;
 #[repr(C, align(16))]
 #[derive(Copy, Clone, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct PolygonVertex {
+    /// Position.
     pub pos: [f32; 2],
+    /// UV.
     pub uv: [f32; 2],
+    /// Color.
     pub color: [f32; 4],
 }
 
@@ -15,6 +18,7 @@ const _: () = assert!(core::mem::size_of::<PolygonVertex>() == 32);
 const _: () = assert!(core::mem::align_of::<PolygonVertex>() == 16);
 
 impl PolygonVertex {
+    /// Vertex layout constant.
     pub const VERTEX_LAYOUT: mp_render::VertexBufferLayoutDesc<'static> =
         mp_render::VertexBufferLayoutDesc {
             array_stride: core::mem::size_of::<PolygonVertex>() as u64,
@@ -38,6 +42,7 @@ impl PolygonVertex {
             ],
         };
 
+    /// Create a new instance.
     pub const fn new(pos: [f32; 2], color: [f32; 4]) -> Self {
         Self {
             pos,
@@ -70,10 +75,12 @@ pub struct PolygonBatch {
 }
 
 impl PolygonBatch {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Return a copy configured with capacity.
     pub fn with_capacity(max_verts: usize, max_indices: usize) -> Self {
         Self {
             vertices: Vec::with_capacity(max_verts),
@@ -83,23 +90,28 @@ impl PolygonBatch {
         }
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.vertices.clear();
         self.indices.clear();
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.indices.is_empty()
     }
 
+    /// Vertices.
     pub fn vertices(&self) -> &[PolygonVertex] {
         &self.vertices
     }
 
+    /// Indices.
     pub fn indices(&self) -> &[u32] {
         &self.indices
     }
 
+    /// Push vertex.
     pub fn push_vertex(&mut self, v: PolygonVertex) -> Option<u32> {
         if !finite2(v.pos) || !finite4(v.color) {
             return None;
@@ -109,6 +121,7 @@ impl PolygonBatch {
         Some(idx)
     }
 
+    /// Push triangle.
     pub fn push_triangle(&mut self, a: [f32; 2], b: [f32; 2], c: [f32; 2], color: [f32; 4]) {
         if !finite2(a) || !finite2(b) || !finite2(c) || !finite4(color) {
             return;
@@ -122,6 +135,7 @@ impl PolygonBatch {
         self.indices.extend_from_slice(&[base, base + 1, base + 2]);
     }
 
+    /// Push quad.
     pub fn push_quad(
         &mut self,
         a: PolygonVertex,

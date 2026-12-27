@@ -22,12 +22,19 @@ const LOD_RATIOS: [f32; MAX_LOD_LEVELS] = [1.0, 0.5, 0.25, 0.125];
 /// One optimized and encoded LOD level ready for `MPM2` serialization.
 #[derive(Clone, Debug)]
 pub struct EncodedLod {
+    /// Level.
     pub level: u8,
+    /// Vertex count.
     pub vertex_count: u32,
+    /// Index count.
     pub index_count: u32,
+    /// Screen error.
     pub screen_error: f32,
+    /// Vertex in bytes.
     pub vertex_bytes: Vec<u8>,
+    /// Index in bytes.
     pub index_bytes: Vec<u8>,
+    /// Whether compressed is enabled.
     pub compressed: bool,
 }
 

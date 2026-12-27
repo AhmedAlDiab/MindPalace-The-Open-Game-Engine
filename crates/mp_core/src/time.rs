@@ -14,6 +14,7 @@ pub struct FixedClock {
 }
 
 impl FixedClock {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self::default()
     }
@@ -44,6 +45,7 @@ impl FixedClock {
         (self.accumulator / FIXED_TIMESTEP_SECS) as f32
     }
 
+    /// Tick.
     pub fn tick(&self) -> u64 {
         self.tick
     }
@@ -54,6 +56,7 @@ impl FixedClock {
         self.tick as f64 * FIXED_TIMESTEP_SECS
     }
 
+    /// Reset state to initial defaults.
     pub fn reset(&mut self) {
         self.accumulator = 0.0;
         self.tick = 0;

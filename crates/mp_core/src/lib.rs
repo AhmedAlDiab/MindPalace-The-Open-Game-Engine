@@ -4,6 +4,12 @@
 //! Nothing in this crate may depend on the platform, the renderer or the
 //! operating system clock. Game simulation is driven by explicit tick counts so
 //! `mp sim` can replay a session exactly.
+//!
+//! Primary types: [`FixedClock`], [`DeterministicRng`], [`StableId`], [`Color`],
+//! [`Aabb2d`], [`Aabb3`], [`Bvh3`], and [`Easing`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 pub mod aabb;
 pub mod aabb3;

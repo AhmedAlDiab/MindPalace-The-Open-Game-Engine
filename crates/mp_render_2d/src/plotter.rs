@@ -6,9 +6,13 @@ use crate::ribbon::{RibbonStyle, push_polyline};
 /// Visual styling shared by vector plotters.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlotStyle {
+    /// Stroke width.
     pub stroke_width: f32,
+    /// Stroke color.
     pub stroke_color: [f32; 4],
+    /// Fill color.
     pub fill_color: Option<[f32; 4]>,
+    /// Guide color.
     pub guide_color: Option<[f32; 4]>,
 }
 
@@ -172,7 +176,7 @@ pub fn plot_radar(
         );
     }
     if let Some(fill) = style.fill_color {
-        batch.push_convex_fan(&data_pts[..n], fill);
+        batch.push_polygon(&data_pts[..n], fill);
     }
     push_polyline(
         batch,

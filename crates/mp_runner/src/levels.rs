@@ -14,10 +14,15 @@ use crate::host::{Args, RunnerError, print_json_capped};
 /// Field declaration order is alphabetical to match `serde_json::json!` maps.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct VerifyLevelsReport {
+    /// Failed.
     pub failed: usize,
+    /// Failures.
     pub failures: Vec<LevelFailure>,
+    /// Whether success flag is enabled.
     pub ok: bool,
+    /// Passed.
     pub passed: usize,
+    /// Total.
     pub total: usize,
 }
 

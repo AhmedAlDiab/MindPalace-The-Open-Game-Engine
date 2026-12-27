@@ -14,15 +14,25 @@ pub const MAX_LOCAL_LIGHTS: usize = 16;
 pub const MAX_CSM_CASCADES: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Cascaded shadow map config.
 pub struct CsmConfig {
+    /// Whether enabled is enabled.
     pub enabled: bool,
+    /// Cascade count.
     pub cascade_count: u32,
+    /// Cascade resolution.
     pub cascade_resolution: u32,
+    /// Shadow distance.
     pub shadow_distance: f32,
+    /// Split lambda.
     pub split_lambda: f32,
+    /// Custom splits.
     pub custom_splits: Option<[f32; MAX_CSM_CASCADES]>,
+    /// Normal bias.
     pub normal_bias: f32,
+    /// Depth bias.
     pub depth_bias: f32,
+    /// Shadow strength.
     pub shadow_strength: f32,
 }
 
@@ -45,14 +55,20 @@ impl Default for CsmConfig {
 /// Directional light with intensity and cascaded shadow map (CSM) configuration.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DirectionalLight3D {
+    /// Direction.
     pub direction: [f32; 3],
+    /// Color.
     pub color: [f32; 3],
+    /// Intensity.
     pub intensity: f32,
+    /// Ambient.
     pub ambient: [f32; 3],
+    /// Cascaded shadow map.
     pub csm: CsmConfig,
 }
 
 impl DirectionalLight3D {
+    /// Create a new instance.
     pub fn new(direction: [f32; 3], color: [f32; 3], intensity: f32, ambient: [f32; 3]) -> Self {
         Self {
             direction: normalize_or(direction, [0.0, -1.0, 0.0]),
@@ -63,6 +79,7 @@ impl DirectionalLight3D {
         }
     }
 
+    /// Convert to legacy.
     pub fn to_legacy(self) -> DirectionalLight {
         DirectionalLight::new(
             self.direction,
@@ -105,21 +122,32 @@ impl Default for DirectionalLight3D {
 /// Omnidirectional point light with quadratic range falloff.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointLight3D {
+    /// Position.
     pub position: [f32; 3],
+    /// Range.
     pub range: f32,
+    /// Color.
     pub color: [f32; 3],
+    /// Intensity.
     pub intensity: f32,
 }
 
 /// Cone spotlight with smooth inner/outer angular falloff and range attenuation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpotLight3D {
+    /// Position.
     pub position: [f32; 3],
+    /// Direction.
     pub direction: [f32; 3],
+    /// Range.
     pub range: f32,
+    /// Color.
     pub color: [f32; 3],
+    /// Intensity.
     pub intensity: f32,
+    /// Inner cone in radians.
     pub inner_cone_rad: f32,
+    /// Outer cone in radians.
     pub outer_cone_rad: f32,
 }
 
@@ -153,6 +181,7 @@ impl Default for LightRig3D {
 }
 
 impl LightRig3D {
+    /// Create a new instance.
     pub const fn new() -> Self {
         Self {
             lights: [GpuLight3D {
@@ -165,14 +194,17 @@ impl LightRig3D {
         }
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.count = 0;
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.count
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.count == 0
     }
@@ -208,12 +240,19 @@ impl LightRig3D {
             return false;
         }
         let dir = normalize_or(light.direction, [0.0, -1.0, 0.0]);
-        let inner = light
-            .inner_cone_rad
-            .clamp(0.0, core::f32::consts::FRAC_PI_2);
-        let outer = light
-            .outer_cone_rad
-            .clamp(inner + 1e-3, core::f32::consts::FRAC_PI_2);
+        let max_inner = core::f32::consts::FRAC_PI_2 - 1e-3;
+        let raw_inner = if light.inner_cone_rad.is_finite() {
+            light.inner_cone_rad
+        } else {
+            0.0
+        };
+        let raw_outer = if light.outer_cone_rad.is_finite() {
+            light.outer_cone_rad
+        } else {
+            core::f32::consts::FRAC_PI_2
+        };
+        let inner = raw_inner.clamp(0.0, max_inner);
+        let outer = raw_outer.clamp(inner + 1e-3, core::f32::consts::FRAC_PI_2);
         self.lights[self.count] = GpuLight3D {
             pos_range: [
                 light.position[0],
@@ -234,6 +273,7 @@ impl LightRig3D {
         true
     }
 
+    /// Lights.
     pub fn lights(&self) -> &[GpuLight3D] {
         &self.lights[..self.count]
     }
@@ -243,6 +283,7 @@ impl LightRig3D {
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct LightingUniform {
+    /// Cascade vp.
     pub cascade_vp: [Mat4; MAX_CSM_CASCADES],
     /// `x..=z` = cascade far distances, `w` = active cascade count.
     pub cascade_splits: [f32; 4],
@@ -250,6 +291,7 @@ pub struct LightingUniform {
     pub shadow_params: [f32; 4],
     /// `x` = local_light_count, `y` = shadows_enabled (0/1).
     pub counts: [u32; 4],
+    /// Lights.
     pub lights: [GpuLight3D; MAX_LOCAL_LIGHTS],
 }
 
@@ -257,6 +299,7 @@ const _: () = assert!(core::mem::size_of::<LightingUniform>() == 1264);
 const _: () = assert!(core::mem::align_of::<LightingUniform>() == 16);
 
 impl LightingUniform {
+    /// Build.
     pub fn build(
         rig: &LightRig3D,
         cascade_vp: [Mat4; MAX_CSM_CASCADES],
@@ -291,5 +334,36 @@ fn normalize_or(v: [f32; 3], fallback: [f32; 3]) -> [f32; 3] {
         [v[0] * inv, v[1] * inv, v[2] * inv]
     } else {
         fallback
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_spot_clamps_extreme_and_non_finite_cones_without_panicking() {
+        let mut rig = LightRig3D::new();
+        for (inner, outer) in [
+            (core::f32::consts::FRAC_PI_2, 0.1),
+            (10.0, 20.0),
+            (f32::NAN, f32::INFINITY),
+            (f32::NEG_INFINITY, f32::NAN),
+        ] {
+            assert!(rig.push_spot(SpotLight3D {
+                position: [0.0; 3],
+                direction: [0.0, -1.0, 0.0],
+                range: 5.0,
+                color: [1.0; 3],
+                intensity: 1.0,
+                inner_cone_rad: inner,
+                outer_cone_rad: outer,
+            }));
+        }
+        assert_eq!(rig.len(), 4);
+        for l in rig.lights() {
+            assert!(l.cone[0].is_finite() && l.cone[1].is_finite());
+            assert!(l.cone[0] > l.cone[1]);
+        }
     }
 }

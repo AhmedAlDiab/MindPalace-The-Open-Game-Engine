@@ -10,23 +10,31 @@ use crate::aabb3::{Aabb3, finite3};
 /// Bounding sphere in 3D space.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sphere3 {
+    /// Center.
     pub center: [f32; 3],
+    /// Radius.
     pub radius: f32,
 }
 
 /// Bounding capsule defined by segment `a..=b` and `radius`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Capsule3 {
+    /// A.
     pub a: [f32; 3],
+    /// B.
     pub b: [f32; 3],
+    /// Radius.
     pub radius: f32,
 }
 
 /// Deterministic bounded convex hull mesh with outward-facing triangle winding.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConvexHull3 {
+    /// Vertices.
     pub vertices: Vec<[f32; 3]>,
+    /// Triangles.
     pub triangles: Vec<[u32; 3]>,
+    /// Bounds.
     pub bounds: Aabb3,
 }
 
@@ -81,12 +89,10 @@ pub fn fit_capsule3(points: &[[f32; 3]]) -> Option<Capsule3> {
         };
         radius = radius.max((dx * dx + dy * dy).sqrt());
     }
-    let half_span = (bounds.max[axis] - bounds.min[axis]) * 0.5;
-    let inner = (half_span - radius).max(0.0);
     let mut a = center;
     let mut b = center;
-    a[axis] = center[axis] - inner;
-    b[axis] = center[axis] + inner;
+    a[axis] = bounds.min[axis];
+    b[axis] = bounds.max[axis];
     Some(Capsule3 { a, b, radius })
 }
 

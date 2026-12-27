@@ -215,6 +215,8 @@ pub fn cmd_build_android(
         manifest.android.icon_foreground.as_deref(),
         manifest.android.icon_background.as_deref(),
     )?;
+    let validated_ndk = crate::android_toolchain::validate_ndk()
+        .map_err(|message| report_failure(ErrorClass::Toolchain, message))?;
     let gradle = locate_gradle(&android_dir)
         .map_err(|error| report_failure(ErrorClass::Toolchain, error.message))?;
     let _output_lock = lock_build_outputs(&android_dir)?;
@@ -290,7 +292,7 @@ pub fn cmd_build_android(
         clear_output_dir(dir)?;
     }
     let invoke_gradle = |args: &[String]| -> Result<(), CliError> {
-        let status = run_gradle(&gradle, &android_dir, args, json_output)
+        let status = run_gradle(&gradle, &android_dir, &validated_ndk, args, json_output)
             .map_err(|error| report_failure(ErrorClass::Toolchain, error.message))?;
         if status.success() {
             return Ok(());
@@ -518,16 +520,16 @@ pub fn cmd_build_android(
 }
 
 fn verify_16kb_failure_class(message: &str) -> ErrorClass {
-    let alignment = if let Some(launch) = message.strip_prefix("could not run ") {
-        let executable = launch.split_once(": ").map_or(launch, |(path, _)| path);
-        matches!(
-            executable.rsplit(['/', '\\']).next(),
-            Some("llvm-readelf" | "llvm-readelf.exe")
-        )
-    } else {
-        message.contains("no LOAD segments") || message.contains("zipalign not found")
-    };
-    if alignment {
+    if message.contains("mp-verify: toolchain") {
+        return ErrorClass::Toolchain;
+    }
+    if message.contains("mp-verify: alignment") {
+        return ErrorClass::AlignmentGate;
+    }
+    if message.starts_with("could not run ") {
+        return ErrorClass::Toolchain;
+    }
+    if message.contains("no LOAD segments") || message.contains("zipalign not found") {
         ErrorClass::AlignmentGate
     } else {
         ErrorClass::Toolchain
@@ -550,8 +552,21 @@ fn verify_apk_failure_class() -> ErrorClass {
         "no APK files",
         "no .so entries",
     ];
+    if log
+        .lines()
+        .any(|line| line.contains("mp-verify: toolchain"))
+    {
+        return ErrorClass::Toolchain;
+    }
+    if log
+        .lines()
+        .any(|line| line.contains("mp-verify: alignment"))
+    {
+        return ErrorClass::AlignmentGate;
+    }
     if log.lines().any(|line| {
-        structural.iter().any(|marker| line.contains(marker))
+        line.contains("mp-verify: structural")
+            || structural.iter().any(|marker| line.contains(marker))
             || ((line.contains("1048576") || line.contains("1 MiB"))
                 && line.contains("truncat")
                 && (line.contains(".so:") || line.contains("ELF") || line.contains("verifyApk:")))
@@ -682,6 +697,7 @@ fn build_failure_json(
 fn run_gradle(
     gradle: &Path,
     android_dir: &Path,
+    ndk: &Path,
     args: &[String],
     json_output: bool,
 ) -> Result<std::process::ExitStatus, CliError> {
@@ -706,12 +722,11 @@ fn run_gradle(
             command.env("ANDROID_HOME", &sdk);
         }
     }
-    if std::env::var_os("ANDROID_NDK_HOME").is_none()
-        && std::env::var_os("ANDROID_NDK_ROOT").is_none()
-        && let Some(ndk) = crate::android_toolchain::ndk()
-    {
-        command.env("ANDROID_NDK_HOME", &ndk);
-        command.env("ANDROID_NDK_ROOT", &ndk);
+    if std::env::var_os("ANDROID_NDK_HOME").is_none() {
+        command.env("ANDROID_NDK_HOME", ndk);
+    }
+    if std::env::var_os("ANDROID_NDK_ROOT").is_none() {
+        command.env("ANDROID_NDK_ROOT", ndk);
     }
     if json_output {
         // Quiet mode: capture both streams to an exclusive log; nothing is
@@ -1700,20 +1715,17 @@ mod tests {
             let class = verify_16kb_failure_class(message);
             build_failure_json(class, message, &[], true, "debug", &manifest)
         };
-        for message in [
-            "no LOAD segments",
-            "could not run llvm-readelf",
-            "could not run llvm-readelf: permission denied",
-            "could not run /Android SDK/ndk/bin/llvm-readelf: permission denied",
-            r"could not run C:\Android SDK\ndk\bin\llvm-readelf.exe: access denied",
-            "zipalign not found",
-        ] {
+        for message in ["no LOAD segments", "zipalign not found"] {
             let report = report_for(message);
             assert_eq!(report["error_class"], "alignment_gate");
             assert_eq!(report["hint"], ErrorClass::AlignmentGate.hint());
             assert!(!report["hint"].as_str().unwrap().is_empty());
         }
         for message in [
+            "could not run llvm-readelf",
+            "could not run llvm-readelf: permission denied",
+            "could not run /Android SDK/ndk/bin/llvm-readelf: permission denied",
+            r"could not run C:\Android SDK\ndk\bin\llvm-readelf.exe: access denied",
             "could not run llvm-readelf-wrapper: permission denied",
             "could not run /Android SDK/bin/clang: llvm-readelf unavailable",
         ] {

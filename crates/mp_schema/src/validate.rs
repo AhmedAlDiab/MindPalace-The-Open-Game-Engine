@@ -18,9 +18,13 @@ use crate::{
 /// One machine-readable validation problem.
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 pub struct ValidationError {
+    /// File.
     pub file: String,
+    /// Path.
     pub path: String,
+    /// Code.
     pub code: String,
+    /// Message.
     pub message: String,
     /// Self-explaining fix hint (filled by tooling, omitted when empty so
     /// existing consumers are unaffected).
@@ -34,19 +38,24 @@ pub const MAX_ERRORS: usize = 256;
 /// Aggregated result of validating a file.
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 pub struct ValidationReport {
+    /// Errors.
     pub errors: Vec<ValidationError>,
+    /// Warnings.
     pub warnings: Vec<ValidationError>,
 }
 
 impl ValidationReport {
+    /// Return `true` if success flag.
     pub fn is_ok(&self) -> bool {
         self.errors.is_empty()
     }
 
+    /// Truncated.
     pub fn truncated(&self) -> bool {
         self.errors.len() >= MAX_ERRORS && self.errors[MAX_ERRORS - 1].code == "TOO_MANY_ERRORS"
     }
 
+    /// Error.
     pub fn error(
         &mut self,
         file: &str,
@@ -153,15 +162,18 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
         ui::validate_ui(file, doc, report);
     }
 
-    if scene.root_entities.len() > 100_000 {
+    let total_entities = scene
+        .instances
+        .iter()
+        .fold(scene.root_entities.len(), |acc, table| {
+            acc.saturating_add(table.rows.len())
+        });
+    if total_entities > 100_000 {
         report.error(
             file,
             "$.root_entities",
             "TOO_MANY_ENTITIES",
-            format!(
-                "{} entities exceeds the 100000 limit",
-                scene.root_entities.len()
-            ),
+            format!("{total_entities} entities exceeds the 100000 limit"),
         );
         return;
     }

@@ -18,8 +18,11 @@ pub const DEPTH_COMPARE: CompareFunc = CompareFunc::Greater;
 /// Compiled depth-tested, back-face-culled lit mesh pipeline.
 pub struct Pipeline3D {
     pipeline: PipelineId,
+    /// Scene layout.
     pub scene_layout: BindGroupLayoutId,
+    /// Object layout.
     pub object_layout: BindGroupLayoutId,
+    /// Texture layout.
     pub texture_layout: Option<BindGroupLayoutId>,
 }
 
@@ -45,6 +48,7 @@ fn uniform_layout(
 
 impl Pipeline3D {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Create a new instance.
     pub fn new(
         backend: &mut dyn GpuBackend,
         format: TextureFormat,
@@ -53,6 +57,7 @@ impl Pipeline3D {
         Self::new_with_config(backend, format, shader_source, Pipeline3DConfig::default())
     }
 
+    /// New async.
     pub async fn new_async<B: AsyncGpuBackend>(
         backend: &mut B,
         format: TextureFormat,
@@ -63,6 +68,7 @@ impl Pipeline3D {
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// New with config.
     pub fn new_with_config(
         backend: &mut dyn GpuBackend,
         format: TextureFormat,
@@ -87,6 +93,7 @@ impl Pipeline3D {
         })
     }
 
+    /// New with config async.
     pub async fn new_with_config_async<B: AsyncGpuBackend>(
         backend: &mut B,
         format: TextureFormat,
@@ -123,10 +130,12 @@ impl Pipeline3D {
         })
     }
 
+    /// Pipeline identifier.
     pub fn pipeline_id(&self) -> PipelineId {
         self.pipeline
     }
 
+    /// Destroy.
     pub fn destroy(self, backend: &mut dyn GpuBackend) {
         backend.destroy_pipeline(self.pipeline);
         destroy_layouts(

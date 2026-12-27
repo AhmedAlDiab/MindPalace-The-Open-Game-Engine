@@ -37,15 +37,23 @@ pub const BITSET_WORDS: usize = MAX_COLLIDERS / 64;
 /// One collider as the broadphase stores it.
 #[derive(Clone, Copy, Debug)]
 pub struct Entry {
+    /// Identifier.
     pub id: StableId,
+    /// Center.
     pub center: [f32; 2],
+    /// Shape.
     pub shape: ColliderShape2d,
+    /// Scale.
     pub scale: [f32; 2],
+    /// Layer.
     pub layer: u32,
+    /// Mask.
     pub mask: u32,
+    /// Is trigger.
     pub is_trigger: bool,
     /// World-space axis-aligned bounds used by every query.
     pub bounds: Aabb2d,
+    /// Whether overflow is enabled.
     pub overflow: bool,
 }
 
@@ -121,6 +129,7 @@ impl CollisionWorld {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -132,6 +141,7 @@ impl CollisionWorld {
         self.dropped
     }
 
+    /// Entry.
     pub fn entry(&self, index: usize) -> Option<&Entry> {
         self.entries.get(index).filter(|_| index < self.len)
     }

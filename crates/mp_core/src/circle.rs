@@ -5,11 +5,14 @@ use crate::aabb::Aabb2d;
 /// A circle in canvas pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Circle2d {
+    /// Center.
     pub center: [f32; 2],
+    /// Radius.
     pub radius: f32,
 }
 
 impl Circle2d {
+    /// Create a new instance.
     pub fn new(center: [f32; 2], radius: f32) -> Self {
         Self { center, radius }
     }
@@ -44,6 +47,9 @@ impl Circle2d {
 
 /// True when a box and a circle share interior area.
 pub fn aabb_circle_overlaps(aabb: &Aabb2d, circle: &Circle2d) -> bool {
+    if !aabb.is_valid() || !circle.radius.is_finite() || circle.radius <= 0.0 {
+        return false;
+    }
     let closest = closest_point(aabb, circle.center);
     let distance = distance_squared(closest, circle.center);
     distance < circle.radius * circle.radius

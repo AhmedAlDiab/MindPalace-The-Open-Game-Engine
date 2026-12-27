@@ -29,23 +29,29 @@ fn default_start_size() -> f32 {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[allow(missing_docs)] // schemars 0.8 rewrites documented enum variants into oneOf, changing the locked scene schema.
 pub enum TweenPropertyName {
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     Position,
     Scale,
     Rotation,
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     Color,
     Alpha,
 }
 
-/// Easing curve names, matching [`mp_core::Easing`].
+/// Easing curve names, matching `mp_core::Easing`.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[allow(missing_docs)] // schemars 0.8 rewrites documented enum variants into oneOf, changing the locked scene schema.
 pub enum EasingName {
     #[default]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     Linear,
     EaseInQuad,
     EaseOutQuad,
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     EaseInOutQuad,
     EaseOutCubic,
     EaseOutBack,
@@ -58,26 +64,36 @@ pub enum EasingName {
 pub struct TweenDef {
     /// Stable id of the target entity.
     pub entity: u64,
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub property: TweenPropertyName,
     #[serde(default)]
+    /// From.
     pub from: [f32; 4],
     #[serde(default)]
+    /// To.
     pub to: [f32; 4],
     #[serde(default = "default_seconds")]
+    /// Seconds.
     pub seconds: f32,
     #[serde(default)]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub easing: EasingName,
 }
 
-/// Transition style names, matching [`mp_runtime::transition::TransitionKind`].
+/// Transition style names, matching `mp_runtime::transition::TransitionKind`.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[allow(missing_docs)] // schemars 0.8 rewrites documented enum variants into oneOf, changing the locked scene schema.
 pub enum TransitionKindName {
     #[default]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     Fade,
     SlideLeft,
     SlideRight,
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     SlideUp,
     SlideDown,
 }
@@ -88,10 +104,14 @@ pub enum TransitionKindName {
 #[serde(deny_unknown_fields)]
 pub struct TransitionDef {
     #[serde(default)]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub kind: TransitionKindName,
     #[serde(default = "default_seconds")]
+    /// Out seconds.
     pub out_seconds: f32,
     #[serde(default = "default_seconds")]
+    /// In seconds.
     pub in_seconds: f32,
 }
 
@@ -100,20 +120,28 @@ pub struct TransitionDef {
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EmitterDef {
+    /// Entity.
     pub entity: u64,
     #[serde(default = "default_lifetime")]
+    /// Lifetime.
     pub lifetime: f32,
     #[serde(default = "default_speed")]
+    /// Speed.
     pub speed: [f32; 2],
     #[serde(default)]
+    /// Gravity.
     pub gravity: [f32; 2],
     #[serde(default = "default_start_size")]
+    /// Start size.
     pub start_size: f32,
     #[serde(default)]
+    /// End size.
     pub end_size: f32,
     #[serde(default)]
+    /// Start color.
     pub start_color: [f32; 4],
     #[serde(default)]
+    /// End color.
     pub end_color: [f32; 4],
     /// Particles per second; `0.0` means bursts only.
     #[serde(default)]
@@ -135,10 +163,13 @@ pub struct FlipbookDef {
     /// Atlas frame names in playback order.
     pub frames: Vec<String>,
     #[serde(default = "default_fps")]
+    /// Frames per second.
     pub fps: f32,
     #[serde(default)]
+    /// Whether looping is enabled.
     pub looping: bool,
     #[serde(default)]
+    /// Z layer.
     pub z_layer: f32,
 }
 

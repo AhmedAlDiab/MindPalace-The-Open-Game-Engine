@@ -1,5 +1,5 @@
 [package]
-name = "mp_ui"
+name = "mindpalace-ui"
 description = "GPU-free taffy flexbox layout for the 2D UI and runtime HUD"
 version.workspace = true
 edition.workspace = true
@@ -7,8 +7,21 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/mindpalace-ui"
+readme = "README.md"
+keywords.workspace = true
+categories = ["gui", "game-development"]
+include = ["Cargo.toml", "README.md", "src/**/*"]
+
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+name = "mp_ui"
 
 [dependencies]
 log.workspace = true
-mp_platform = { path = "../mp_platform" }
+mp_platform.workspace = true
 taffy.workspace = true

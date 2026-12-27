@@ -13,11 +13,16 @@ use crate::types::{
 /// Object-safe GPU backend trait isolating `mp_render_2d` and `mp_render_3d`
 /// from `wgpu`. No `wgpu::*` types appear anywhere in this interface.
 pub trait GpuBackend {
+    /// Limits.
     fn limits(&self) -> BackendLimits;
+    /// Format features.
     fn format_features(&self, format: TextureFormat) -> FormatFeatures;
 
+    /// Create buffer.
     fn create_buffer(&mut self, desc: &BufferDesc<'_>) -> Result<BufferId, RenderError>;
+    /// Destroy buffer.
     fn destroy_buffer(&mut self, id: BufferId);
+    /// Write buffer immediate.
     fn write_buffer_immediate(
         &self,
         id: BufferId,
@@ -25,8 +30,11 @@ pub trait GpuBackend {
         data: &[u8],
     ) -> Result<(), RenderError>;
 
+    /// Create texture.
     fn create_texture(&mut self, desc: &TextureDesc<'_>) -> Result<TextureId, RenderError>;
+    /// Destroy texture.
     fn destroy_texture(&mut self, id: TextureId);
+    /// Write texture.
     fn write_texture(
         &self,
         id: TextureId,
@@ -67,36 +75,54 @@ pub trait GpuBackend {
         None
     }
 
+    /// Create sampler.
     fn create_sampler(&mut self, desc: &SamplerDesc<'_>) -> Result<SamplerId, RenderError>;
+    /// Destroy sampler.
     fn destroy_sampler(&mut self, id: SamplerId);
 
+    /// Create bind group layout.
     fn create_bind_group_layout(
         &mut self,
         label: &str,
         entries: &[BindGroupLayoutEntryDesc],
     ) -> Result<BindGroupLayoutId, RenderError>;
+    /// Destroy bind group layout.
     fn destroy_bind_group_layout(&mut self, id: BindGroupLayoutId);
 
+    /// Create bind group.
     fn create_bind_group(
         &mut self,
         label: &str,
         layout: BindGroupLayoutId,
         entries: &[BindGroupEntryDesc],
     ) -> Result<BindGroupId, RenderError>;
+    /// Destroy bind group.
     fn destroy_bind_group(&mut self, id: BindGroupId);
 
+    /// Create pipeline.
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, RenderError>;
+    /// Destroy pipeline.
     fn destroy_pipeline(&mut self, id: PipelineId);
 
+    /// Create render target.
     fn create_render_target(
         &mut self,
         desc: &RenderTargetDesc<'_>,
     ) -> Result<RenderTargetInfo, RenderError>;
+    /// Destroy render target.
     fn destroy_render_target(&mut self, id: RenderTargetId);
+    /// Render target info.
     fn render_target_info(&self, id: RenderTargetId) -> Option<RenderTargetInfo>;
 
+    /// Whether an offscreen render target was created with `readable_by_shader: true`.
+    fn render_target_is_readable(&self, _id: RenderTargetId) -> bool {
+        false
+    }
+
+    /// Validate WGSL.
     fn validate_wgsl(&self, label: &str, wgsl: &str) -> Result<(), RenderError>;
 
+    /// Submit.
     fn submit(&mut self, list: &CommandList) -> Result<(), RenderError>;
 
     /// Compile `graph` and submit its unified command list.
@@ -110,7 +136,9 @@ pub trait GpuBackend {
         self.submit(cmd)
     }
 
+    /// Mark depth failed.
     fn mark_depth_failed(&self);
+    /// Take depth failed.
     fn take_depth_failed(&self) -> bool;
 }
 
@@ -120,6 +148,7 @@ pub trait GpuBackend {
 /// CPU recorder backends require no extra boilerplate.
 #[allow(async_fn_in_trait)]
 pub trait AsyncGpuBackend: GpuBackend {
+    /// Create texture checked async.
     async fn create_texture_checked_async(
         &mut self,
         desc: &TextureDesc<'_>,
@@ -135,6 +164,7 @@ pub trait AsyncGpuBackend: GpuBackend {
         Ok(id)
     }
 
+    /// Create pipeline checked async.
     async fn create_pipeline_checked_async(
         &mut self,
         desc: &PipelineDesc<'_>,
@@ -142,6 +172,7 @@ pub trait AsyncGpuBackend: GpuBackend {
         self.create_pipeline(desc)
     }
 
+    /// Validate WGSL async.
     async fn validate_wgsl_async(&self, label: &str, wgsl: &str) -> Result<(), RenderError> {
         self.validate_wgsl(label, wgsl)
     }

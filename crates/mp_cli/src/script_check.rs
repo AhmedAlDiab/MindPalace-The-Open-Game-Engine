@@ -13,6 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::CliError;
 use mp_script::check_script_source;
 use serde_json::{Value, json};
 
@@ -73,12 +74,107 @@ fn probe_luau_analyze() -> std::io::Result<bool> {
     }
 }
 
+/// Return `true` when `MP_REQUIRE_LUAU_ANALYZER=1` is set in the environment.
+pub(crate) fn env_requires_luau_analyzer() -> bool {
+    std::env::var("MP_REQUIRE_LUAU_ANALYZER").is_ok_and(|v| v == "1")
+}
+
+/// CLI handler for `mp script check [--require] [--json] [--verbose] [PATH]`.
+pub(crate) fn run_cli(
+    path: &Path,
+    require: bool,
+    json_output: bool,
+    verbose: bool,
+) -> Result<u8, CliError> {
+    let root = if path.is_file() {
+        path.parent().unwrap_or(Path::new("."))
+    } else {
+        path
+    };
+    let effective_require = require || env_requires_luau_analyzer();
+    let (code, stage, analyze_stage) =
+        run_script_stage_with_options(root, verbose, effective_require);
+    let mut report = json!({
+        "ok": code == 0,
+        "command": "script check",
+        "path": root.display().to_string(),
+        "require_analyzer": effective_require,
+        "stage": stage,
+    });
+    if let Some(luau) = analyze_stage {
+        report["luau_analyze"] = luau;
+    }
+    if code != 0 {
+        report["exit_code"] = json!(code);
+        report["error"] = json!(if code == 4 {
+            "luau-analyze not installed (required by --require / MP_REQUIRE_LUAU_ANALYZER=1)"
+        } else {
+            "script check failed"
+        });
+    }
+    if json_output {
+        crate::print_json_with(&report, verbose);
+    } else if code == 0 {
+        println!(
+            "script check ok ({} file(s))",
+            stage["files_checked"].as_u64().unwrap_or(0)
+        );
+    } else {
+        eprintln!(
+            "script check failed (exit {code}): {}",
+            report["error"].as_str().unwrap_or("error")
+        );
+    }
+    Ok(code)
+}
+
 /// Run built-in Stage 1 checks across all `scripts/**/*.luau` files under `root`.
 ///
 /// Returns `(ok, stage_json)`. When `luau-analyze` is absent, built-in checks
 /// still run and `"luau_analyze": "not_installed"` is reported.
+#[allow(dead_code)]
 pub(crate) fn run_script_stage(root: &Path, verbose: bool) -> (bool, Value) {
     script_stage_with_probe(root, verbose, probe_luau_analyze())
+}
+
+/// Run Stage 1 and optional/required `luau-analyze`, returning `(exit_code, script_stage, luau_stage)`.
+pub(crate) fn run_script_stage_with_options(
+    root: &Path,
+    verbose: bool,
+    require_analyzer: bool,
+) -> (u8, Value, Option<Value>) {
+    let probe = probe_luau_analyze();
+    let missing = matches!(probe, Ok(false));
+    let (stage_ok, mut stage) = script_stage_with_probe(root, verbose, probe);
+    if missing && require_analyzer {
+        stage["ok"] = json!(false);
+        stage["luau_analyze"] = json!({
+            "skipped": false,
+            "reason": "luau-analyze not installed (required by --require / MP_REQUIRE_LUAU_ANALYZER=1)",
+        });
+        let luau_stage = json!({
+            "name": "luau_analyze",
+            "ok": false,
+            "exit_code": crate::EXIT_TOOLCHAIN,
+            "reason": "luau-analyze not installed (required by --require / MP_REQUIRE_LUAU_ANALYZER=1)",
+        });
+        return (crate::EXIT_TOOLCHAIN, stage, Some(luau_stage));
+    }
+    if missing {
+        let luau_stage = json!({
+            "name": "luau_analyze",
+            "skipped": true,
+            "reason": "luau-analyze not installed",
+        });
+        return (if stage_ok { 0 } else { 1 }, stage, Some(luau_stage));
+    }
+    let analyze_ok = stage["luau_analyze"] == "ok";
+    let luau_stage = json!({
+        "name": "luau_analyze",
+        "ok": analyze_ok,
+        "status": stage["luau_analyze"].clone(),
+    });
+    (if stage_ok { 0 } else { 1 }, stage, Some(luau_stage))
 }
 
 fn script_stage_with_probe(
@@ -97,7 +193,10 @@ fn script_stage_with_probe(
     let mut sources = BTreeMap::new();
     let mut conflicts = false;
     for file in &files {
-        let relative = file.strip_prefix(root).expect("discovered under project");
+        let Ok(relative) = file.strip_prefix(root) else {
+            diagnostics.push(io_error("scripts", std::io::ErrorKind::InvalidData.into()));
+            continue;
+        };
         let Some(name) = relative
             .to_str()
             .filter(|name| !name.contains(['\n', '\r']) && (cfg!(windows) || !name.contains('\\')))

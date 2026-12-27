@@ -13,51 +13,86 @@ use serde::Deserialize;
 /// Decoded ad/init result. Use `decode_ad_event` to retain typed reward formats.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum AdReply {
+    /// Loaded variant.
     Loaded {
+        /// Kind.
         kind: String,
+        /// Placement.
         placement: String,
     },
+    /// Load error variant.
     LoadError {
+        /// Kind.
         kind: String,
+        /// Placement.
         placement: String,
+        /// Detail.
         detail: String,
     },
+    /// Shown variant.
     Shown {
+        /// Kind.
         kind: String,
+        /// Placement.
         placement: String,
     },
+    /// Dismissed variant.
     Dismissed {
+        /// Kind.
         kind: String,
+        /// Placement.
         placement: String,
     },
+    /// Rewarded variant.
     Rewarded {
+        /// Placement.
         placement: String,
+        /// Reward type.
         reward_type: String,
+        /// Amount.
         amount: i64,
     },
+    /// Show error variant.
     ShowError {
+        /// Kind.
         kind: String,
+        /// Placement.
         placement: String,
+        /// Detail.
         detail: String,
     },
+    /// Failed variant.
     Failed {
+        /// Kind.
         kind: String,
+        /// Placement.
         placement: String,
+        /// Reason.
         reason: String,
     },
+    /// Hidden variant.
     Hidden {
+        /// Kind.
         kind: String,
+        /// Placement.
         placement: String,
     },
+    /// Clicked variant.
     Clicked {
+        /// Kind.
         kind: String,
+        /// Placement.
         placement: String,
     },
+    /// Initialized variant.
     Initialized,
+    /// Init error variant.
     InitError {
+        /// Detail.
         detail: String,
     },
     #[default]
+    /// Unknown variant.
     Unknown,
 }
 
@@ -166,16 +201,26 @@ fn parse_reward_detail(detail: &str) -> (String, i64) {
 /// `clicked`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BannerEventKind {
+    /// Loaded variant.
     Loaded,
+    /// Load error variant.
     LoadError,
+    /// Shown variant.
     Shown,
+    /// Show error variant.
     ShowError,
+    /// Hidden variant.
     Hidden,
+    /// Destroyed variant.
     Destroyed,
+    /// Clicked variant.
     Clicked,
+    /// Opened variant.
     Opened,
+    /// Closed variant.
     Closed,
     #[default]
+    /// Unknown variant.
     Unknown,
 }
 
@@ -184,9 +229,13 @@ pub enum BannerEventKind {
 /// Hosts merge it with the system bottom inset using `max`, never addition.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BannerReply {
+    /// Event.
     pub event: BannerEventKind,
+    /// Placement.
     pub placement: String,
+    /// Height in pixels.
     pub height_px: u32,
+    /// Detail.
     pub detail: Option<String>,
 }
 
@@ -234,15 +283,22 @@ pub fn decode_banner_reply(payload: &[u8]) -> BannerReply {
 /// Decoded UMP consent result.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum ConsentReply {
+    /// Status variant.
     Status {
+        /// Whether can request ads is enabled.
         can_request_ads: bool,
+        /// Whether privacy options required is enabled.
         privacy_options_required: bool,
     },
+    /// Error variant.
     Error {
+        /// Message.
         message: String,
+        /// Code.
         code: i32,
     },
     #[default]
+    /// Unknown variant.
     Unknown,
 }
 

@@ -7,12 +7,14 @@ pub const MAX_MATERIAL_SHADER_BYTES: usize = 256 * 1024;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct MaterialUniform {
+    /// Params.
     pub params: [[f32; 4]; 4],
 }
 
 const _: () = assert!(core::mem::size_of::<MaterialUniform>() == 64);
 
 impl MaterialUniform {
+    /// Construct from array.
     pub fn from_array(p: [f32; 16]) -> Self {
         Self {
             params: [

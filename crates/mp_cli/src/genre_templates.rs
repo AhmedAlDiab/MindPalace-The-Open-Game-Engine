@@ -87,7 +87,7 @@ const ARCADE_SCENE: &str = r#"{
       "gap": 12,
       "children": [
         { "type": "text", "name": "score_label", "text": "Score: 0", "size": 28, "width": 220, "height": 40 },
-        { "type": "button", "name": "start_btn", "label": "Start", "width": 180, "height": 56 }
+        { "type": "button", "name": "start_btn", "label": "Start", "width": 180, "height": 80 }
       ]
     }
   }
@@ -133,7 +133,7 @@ const PUZZLE_SCENE: &str = r#"{
       "gap": 12,
       "children": [
         { "type": "text", "name": "moves_label", "text": "Moves: 20", "size": 28, "width": 220, "height": 40 },
-        { "type": "button", "name": "reset_btn", "label": "Reset", "width": 160, "height": 56 }
+        { "type": "button", "name": "reset_btn", "label": "Reset", "width": 160, "height": 80 }
       ]
     }
   }
@@ -218,7 +218,7 @@ const CARD_SCENE: &str = r#"{
       "gap": 12,
       "children": [
         { "type": "text", "name": "turn_label", "text": "Turn 1", "size": 28, "width": 220, "height": 40 },
-        { "type": "button", "name": "draw_btn", "label": "Draw", "width": 160, "height": 56 }
+        { "type": "button", "name": "draw_btn", "label": "Draw", "width": 160, "height": 80 }
       ]
     }
   }

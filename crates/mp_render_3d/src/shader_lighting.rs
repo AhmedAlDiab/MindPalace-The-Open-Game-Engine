@@ -1,5 +1,6 @@
 //! Modular built-in WGSL lighting and shadow include sources.
 
+/// Core common WGSL constant.
 pub const CORE_COMMON_WGSL: &str = r#"
 struct SceneUniform {
     view_proj: mat4x4<f32>,
@@ -49,6 +50,7 @@ fn cofactor_normal(c0: vec3<f32>, c1: vec3<f32>, c2: vec3<f32>, n: vec3<f32>) ->
 }
 "#;
 
+/// Core shadows WGSL constant.
 pub const CORE_SHADOWS_WGSL: &str = r#"
 fn sample_shadow_factor(world_pos: vec3<f32>, world_normal: vec3<f32>, view_dist: f32) -> f32 {
     let enabled = lighting.counts.y != 0u;
@@ -79,6 +81,7 @@ fn sample_shadow_factor(world_pos: vec3<f32>, world_normal: vec3<f32>, view_dist
 }
 "#;
 
+/// Core lighting WGSL constant.
 pub const CORE_LIGHTING_WGSL: &str = r#"
 fn eval_lighting(
     world_pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, base: vec3<f32>,

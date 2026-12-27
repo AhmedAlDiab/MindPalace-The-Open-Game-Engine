@@ -39,7 +39,7 @@ mp sim examples/m2_arcade --ticks 600 --seed 42 --date 2026-01-01 --input exampl
 ```
 
 For an optional faster first CLI build, run
-`cargo build --profile fast -p mp_cli --bin mp --locked` and invoke
+`cargo build --profile fast -p mindpalace-cli --bin mp --locked` and invoke
 `target/fast/mp` directly. It is not auto-installed; the `cargo install`
 command above remains the installed workflow, and shipping Android releases
 keep the unchanged size-optimized `release` profile.
@@ -128,7 +128,7 @@ Four additional direct checks of optimized Star Sweeper builds also passed.
 | Star Sweeper, replay | `ed1947465865795a` |
 | Star Sweeper, no input | `f55156021c8928ca` |
 | Fresh `2d-arcade` scaffold | `04f1d8d81584f121` |
-| 2D physics world | `3eb3386135df6a62` |
+| 2D physics world | `fa0e4d70d541df7e` |
 | Luau state | `a323325b725f8342` |
 
 **CPU timing.** A release `mp bench --physics` run averaged **0.27 ms/step**

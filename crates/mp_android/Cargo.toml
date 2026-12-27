@@ -1,5 +1,5 @@
 [package]
-name = "mp_android"
+name = "mindpalace-android"
 description = "GameActivity host: lifecycle pump, surface recreation, UI-thread dispatch"
 version.workspace = true
 edition.workspace = true
@@ -7,6 +7,20 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/mindpalace-android"
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+include = ["Cargo.toml", "README.md", "src/**/*"]
+
+
+[package.metadata.docs.rs]
+features = ["admob", "play-billing", "play-games"]
+rustdoc-args = ["--cfg", "docsrs"]
+targets = ["x86_64-unknown-linux-gnu"]
+
+[lib]
+name = "mp_android"
 
 [features]
 default = []
@@ -21,12 +35,12 @@ crossbeam-queue.workspace = true
 
 [dependencies]
 log.workspace = true
-mp_audio = { path = "../mp_audio" }
-mp_core = { path = "../mp_core" }
-mp_platform = { path = "../mp_platform" }
-mp_render = { path = "../mp_render" }
-mp_render_2d = { path = "../mp_render_2d" }
-mp_runtime = { path = "../mp_runtime" }
+mp_audio.workspace = true
+mp_core.workspace = true
+mp_platform.workspace = true
+mp_render.workspace = true
+mp_render_2d.workspace = true
+mp_runtime.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]

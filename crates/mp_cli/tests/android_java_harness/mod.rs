@@ -49,6 +49,7 @@ pub struct CompiledHarness {
 static HARNESS: OnceLock<Result<CompiledHarness, String>> = OnceLock::new();
 
 const TEMPLATE_FILES: &[&str] = &[
+    "templates/android/app/src/main/java/MainActivity.java",
     "templates/android/app/src/main/java/EngineShim.java",
     "templates/android/app/src/main/java/EventIds.java",
     "templates/android/app/src/main/java/InputBridgeHelper.java",
@@ -109,8 +110,8 @@ fn compile_all() -> Result<CompiledHarness, String> {
             .replace("\r\n", "\n")
             .replace("package __PACKAGE__;", "package mp.harness;")
             .replace(
-                "static native void nativeOnEvent(int id, byte[] payload);",
-                "static void nativeOnEvent(int id, byte[] payload) { TestSink.record(id, payload); }",
+                "static native void nativeOnEvent(long generation, int id, byte[] payload);",
+                "static void nativeOnEvent(long generation, int id, byte[] payload) { TestSink.record(id, payload); }",
             );
         let file_name = Path::new(rel).file_name().unwrap();
         std::fs::write(pkg_dir.join(file_name), raw).unwrap();

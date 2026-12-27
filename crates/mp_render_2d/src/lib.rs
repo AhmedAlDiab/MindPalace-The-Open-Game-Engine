@@ -12,6 +12,12 @@
 //! * [`compute_layout`] lays out a [`UINode`] tree with `taffy`, inset by the
 //!   platform's safe area.
 //! * [`Renderer2D`] records the actual draws on native and browser targets.
+//!
+//! Primary types: [`Renderer2D`], [`HeadlessRenderer`], [`QuadBatch`],
+//! [`QuadInstance`], [`CameraView`], and [`Atlas`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 pub mod atlas;
 pub mod batch;
@@ -31,6 +37,7 @@ pub mod mask;
 pub mod material;
 pub mod material_cache;
 pub mod pipeline;
+/// Pipeline trait module.
 pub mod pipeline_trait;
 pub mod plotter;
 pub mod polygon;

@@ -20,7 +20,9 @@ use crate::quad::QuadInstance;
 
 /// A loaded MSDF font: metadata plus the uploaded distance-field atlas.
 pub struct Font {
+    /// Meta.
     pub meta: MsdfFontMeta,
+    /// Texture.
     pub texture: Texture2D,
 }
 
@@ -118,6 +120,7 @@ impl Font {
         Ok(Self { meta, texture })
     }
 
+    /// Glyph.
     pub fn glyph(&self, ch: char) -> Option<&MsdfGlyph> {
         glyph_for(&self.meta, ch)
     }

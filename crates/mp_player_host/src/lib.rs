@@ -11,6 +11,12 @@
 //! ```json
 //! { "scene": "scenes/main.scene.json", "seed": 42 }
 //! ```
+//!
+//! Primary types: [`HostSettings`], [`build_app`], [`BackAction`],
+//! [`ViewportMode`], and on Android `PlayerHost`.
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 pub mod audio;
 pub mod back;
@@ -22,8 +28,32 @@ pub mod services;
 
 pub use back::{BackAction, back_action};
 pub use mp_runtime::viewport::{
-    canvas_rect_to_physical, canvas_to_physical_scale, physical_to_canvas_scale,
+    ViewportMode, canvas_rect_to_physical, canvas_to_physical_scale, physical_to_canvas_scale,
 };
+
+/// Emit the Android `GameActivity` entry points (`android_main` and
+/// `android_on_create`) for a game crate implementing [`mp_runtime::GamePlugin`].
+#[macro_export]
+macro_rules! android_entry {
+    ($plugin:expr) => {
+        #[cfg(target_os = "android")]
+        // SAFETY: GameActivity looks up the unmangled `android_main` symbol.
+        #[unsafe(no_mangle)]
+        fn android_main(app: mp_android::AndroidApp) {
+            mp_android::init_logging();
+            let game = $crate::PlayerHost::new_with_plugin(&app, std::sync::Arc::new($plugin));
+            mp_android::run(app, game);
+        }
+
+        #[cfg(target_os = "android")]
+        // SAFETY: `android_on_create` is resolved with `dlsym` from the cdylib.
+        #[unsafe(no_mangle)]
+        pub fn android_on_create(state: &mp_android::OnCreateState) {
+            mp_android::init_logging();
+            mp_android::on_create(state);
+        }
+    };
+}
 
 use std::path::Path;
 
@@ -53,6 +83,8 @@ pub struct HostSettings {
     pub quit_on_back: bool,
     /// Optional project-relative Luau entry script (used when `scripting` feature is enabled).
     pub script: Option<String>,
+    /// Unified viewport coordinate mode (`letterbox` default or `edge_to_edge`).
+    pub viewport_mode: ViewportMode,
 }
 
 impl Default for HostSettings {
@@ -62,6 +94,7 @@ impl Default for HostSettings {
             seed: DEFAULT_SEED,
             quit_on_back: false,
             script: None,
+            viewport_mode: ViewportMode::default(),
         }
     }
 }
@@ -110,6 +143,7 @@ pub fn build_app(
     build_app_with_plugin(settings, source, scene_path, &DataOnly)
 }
 
+/// Build app with plugin.
 pub fn build_app_with_plugin(
     settings: &HostSettings,
     source: std::sync::Arc<dyn AssetSource>,
@@ -129,6 +163,45 @@ pub fn build_app_with_plugin(
         plugin,
     )
     .map_err(|error| format!("could not build {scene_path}: {error}"))
+}
+
+/// No-op plugin installed when the packaged scene fails to load and the host
+/// drops back to [`fallback_scene`].
+pub struct DataOnlyPlugin;
+
+impl GamePlugin for DataOnlyPlugin {
+    fn register(&self, _: &mut GameApp) {}
+}
+
+/// Build the app from `settings.scene`, or fall back to [`fallback_scene`]
+/// without the custom plugin when the packaged project cannot be loaded.
+///
+/// Returns `(app, used_fallback)`. When `used_fallback` is `true`, callers
+/// must drop the custom plugin so it never runs against the fallback scene.
+pub fn load_app_or_fallback(
+    settings: &HostSettings,
+    source: std::sync::Arc<dyn AssetSource>,
+    plugin: &dyn GamePlugin,
+) -> (GameApp, bool) {
+    match build_app_with_plugin(settings, source.clone(), &settings.scene, plugin) {
+        Ok(app) => (app, false),
+        Err(error) => {
+            #[cfg(target_os = "android")]
+            log::error!(
+                "packaged project failed to load: {error}; drawing the built-in fallback scene"
+            );
+            let _ = error;
+            let app = GameApp::from_scene_with_source_and_plugin(
+                fallback_scene(),
+                settings.seed,
+                source,
+                DEFAULT_SCENE,
+                &DataOnlyPlugin,
+            )
+            .expect("the built-in fallback scene has no asset references and must build");
+            (app, true)
+        }
+    }
 }
 
 /// Bounded transition logger: logs the first failure of a streak only.

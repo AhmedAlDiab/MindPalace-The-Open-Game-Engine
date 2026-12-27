@@ -38,6 +38,7 @@ impl Default for MemoryStorage {
 }
 
 impl MemoryStorage {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self::with_limits(MAX_STORAGE_KEYS, MAX_VALUE_BYTES, MAX_TOTAL_BYTES)
     }
@@ -69,6 +70,7 @@ impl MemoryStorage {
         self.entries.len()
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -157,7 +159,7 @@ impl MemoryStorage {
         };
         if let Some(message) = rejection {
             self.rejected_writes = self.rejected_writes.saturating_add(1);
-            return Err(StorageError::Io(message));
+            return Err(StorageError::QuotaExceeded(message));
         }
         self.total_bytes = self
             .total_bytes
@@ -206,6 +208,17 @@ impl MemoryStorage {
     ) -> Result<T, SaveError> {
         let bytes = self.read(key)?;
         VersionedSave::from_bytes_expecting(&bytes, expected)
+    }
+
+    /// Load a versioned payload, migrating older saves forward through `table`.
+    pub fn load_versioned_migrated<T: DeserializeOwned>(
+        &self,
+        key: &str,
+        target: u32,
+        table: &crate::save::MigrationTable<'_>,
+    ) -> Result<T, SaveError> {
+        let bytes = self.read(key)?;
+        VersionedSave::from_bytes_migrated(&bytes, target, table)
     }
 }
 

@@ -6,23 +6,30 @@ use mp_runtime::GameApp;
 use mp_schema::{Canvas, Components, EntityDef, Scene, Transform};
 use mp_script::{ScriptConfig, ScriptPlugin};
 
+use std::cell::Cell;
+
 thread_local! {
-    static ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+    static COUNTING: Cell<bool> = const { Cell::new(false) };
 }
 
 fn counting() -> bool {
-    COUNTING.try_with(std::cell::Cell::get).unwrap_or(false)
+    COUNTING.try_with(Cell::get).unwrap_or(false)
+}
+
+fn count_allocation() {
+    let _ = ALLOCATIONS.try_with(|n| n.set(n.get().wrapping_add(1)));
 }
 
 fn begin() -> usize {
-    COUNTING.with(|flag| flag.set(true));
-    ALLOCATIONS.with(std::cell::Cell::get)
+    ALLOCATIONS.set(0);
+    COUNTING.set(true);
+    0
 }
 
 fn end() -> usize {
-    COUNTING.with(|flag| flag.set(false));
-    ALLOCATIONS.with(std::cell::Cell::get)
+    COUNTING.set(false);
+    ALLOCATIONS.get()
 }
 
 struct CountingAllocator;
@@ -31,7 +38,7 @@ struct CountingAllocator;
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if counting() {
-            ALLOCATIONS.with(|c| c.set(c.get() + 1));
+            count_allocation();
         }
         // SAFETY: forwarded under the original allocation contract.
         unsafe { System.alloc(layout) }
@@ -44,7 +51,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if counting() {
-            ALLOCATIONS.with(|c| c.set(c.get() + 1));
+            count_allocation();
         }
         // SAFETY: forwarded under the original reallocation contract.
         unsafe { System.realloc(ptr, layout, new_size) }

@@ -1,5 +1,5 @@
 [package]
-name = "mp_runtime"
+name = "mindpalace-runtime"
 description = "Deterministic game app, component registry and canonical snapshots"
 version.workspace = true
 edition.workspace = true
@@ -7,16 +7,29 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/mindpalace-runtime"
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+include = ["Cargo.toml", "README.md", "src/**/*"]
+
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+name = "mp_runtime"
 
 [dependencies]
-mp_audio = { path = "../mp_audio" }
-mp_core = { path = "../mp_core" }
-mp_ecs = { path = "../mp_ecs" }
-mp_platform = { path = "../mp_platform" }
-mp_render = { path = "../mp_render" }
-mp_render_2d = { path = "../mp_render_2d" }
-mp_schema = { path = "../mp_schema" }
-mp_ui = { path = "../mp_ui" }
+mp_audio.workspace = true
+mp_core.workspace = true
+mp_ecs.workspace = true
+mp_platform.workspace = true
+mp_render.workspace = true
+mp_render_2d.workspace = true
+mp_schema.workspace = true
+mp_ui.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true

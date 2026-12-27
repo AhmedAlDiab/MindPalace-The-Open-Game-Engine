@@ -15,9 +15,13 @@ const FRAME_COLOR: [f32; 4] = [1.0, 0.8, 0.2, 0.9];
 /// Which overlays to draw.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OverlayFlags {
+    /// Whether safe area is enabled.
     pub safe_area: bool,
+    /// Whether collisions is enabled.
     pub collisions: bool,
+    /// Whether frame time is enabled.
     pub frame_time: bool,
+    /// Whether ui rects is enabled.
     pub ui_rects: bool,
 }
 
@@ -37,6 +41,7 @@ impl OverlayFlags {
         flags
     }
 
+    /// Any.
     pub fn any(self) -> bool {
         self.safe_area || self.collisions || self.frame_time || self.ui_rects
     }
@@ -57,6 +62,7 @@ impl Default for FrameTimeline {
 }
 
 impl FrameTimeline {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
             samples: [0.0; TIMELINE_SAMPLES],
@@ -65,6 +71,7 @@ impl FrameTimeline {
         }
     }
 
+    /// Push.
     pub fn push(&mut self, ms: f32) {
         self.samples[self.next] = ms.max(0.0);
         self.next = (self.next + 1) % TIMELINE_SAMPLES;
@@ -76,6 +83,7 @@ impl FrameTimeline {
         self.filled
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.filled == 0
     }

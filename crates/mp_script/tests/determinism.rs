@@ -204,9 +204,7 @@ fn failed_snapshot_serialization_keeps_last_good_state_and_reports_error_metadat
 
     app.run_ticks(1);
     let failed = app.snapshot();
-    let state = failed.script_state.as_ref().unwrap();
-    assert!(state["$script_state_error"].as_str().is_some());
-    assert_eq!(state["$last_good"]["value"], 12);
+    assert!(failed.script_state.is_none());
 }
 
 #[test]

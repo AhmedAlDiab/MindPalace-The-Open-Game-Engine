@@ -9,7 +9,9 @@ use mp_schema::{NineSlice, ScreenSpace, ShapeSdf, SpriteRenderer, TextMsdf, Tile
 use mp_tools::snap_query::{SpatialBox, parse_and_eval_queries};
 use serde_json::json;
 
-use crate::host::{Args, RunnerError, load_app, load_scene, print_json_capped, validate_ticks};
+use crate::host::{
+    Args, RunnerError, SIM_DEFAULT_DATE, load_app, load_scene, print_json_capped, validate_ticks,
+};
 
 pub(crate) fn collect_spatial_boxes(app: &GameApp, canvas: (u32, u32)) -> Vec<SpatialBox> {
     let mut boxes = Vec::new();
@@ -120,12 +122,17 @@ fn collect_entity_boxes(
         // Empty space between disjoint quads does not make the entity visible.
         visible |= lo[0].max(0.) < hi[0].min(canvas[0]) && lo[1].max(0.) < hi[1].min(canvas[1]);
     };
+    let scale_visible =
+        tr.scale_x.is_finite() && tr.scale_y.is_finite() && tr.scale_x != 0.0 && tr.scale_y != 0.0;
     let mut add_quad = |center, [hw, hh]: [f32; 2], emitted| {
-        if !(has_transform && hw > 0. && hh > 0.) {
+        if !(scale_visible && hw.is_finite() && hh.is_finite() && hw > 0. && hh > 0.) {
             return;
         }
         let corners = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
-        add_corners(corners.map(|p| rotate_about(center, p)), emitted);
+        add_corners(
+            corners.map(|p| rotate_about(center, p)),
+            emitted && has_transform,
+        );
     };
     let [sx, sy] = [tr.scale_x.abs(), tr.scale_y.abs()];
     let atlas = |reference: &str| app.atlas_assets().find(|a| a.reference == reference);
@@ -166,8 +173,7 @@ fn collect_entity_boxes(
     if let Ok(v) = world.get::<&TextMsdf>(e) {
         kind.get_or_insert("text");
         if has_transform
-            && sx > 0.
-            && sy > 0.
+            && scale_visible
             && v.color[3] > 0.
             && !v.text.is_empty()
             && let Some(font) = app.font_asset(&v.font)
@@ -199,7 +205,7 @@ fn collect_entity_boxes(
     }
     if let Ok(tm) = world.get::<&Tilemap>(e) {
         kind.get_or_insert("tilemap");
-        if has_transform && sx > 0. && sy > 0. {
+        if has_transform && scale_visible {
             let atlas_pair = tm
                 .atlas
                 .as_deref()
@@ -276,17 +282,19 @@ pub(crate) fn run_queries<G: GamePlugin + Default>(
         mp_tools::launch_defaults::effective_seed(None, defaults.sim.as_ref()),
     )?;
     let mut app = load_app::<G>(scene_path, seed)?;
-    if let Some(text) = args.value("--date").or_else(|| {
+    let date = resolve_query_date(
+        args.value("--date"),
         defaults
             .sim
             .as_ref()
-            .and_then(|sim| sim.default_date.as_deref())
-    }) {
-        let date = mp_runtime::calendar::parse_utc_date(text)
-            .ok_or_else(|| RunnerError::validation(format!("invalid --date value: {text}")))?;
-        app.set_utc_date_override(Some(date));
+            .and_then(|sim| sim.default_date.as_deref()),
+    )?;
+    app.set_utc_date_override(Some(date));
+    if tick == 0 {
+        app.prepare_initial_frame();
+    } else {
+        app.run_ticks(tick);
     }
-    app.run_ticks(tick);
 
     let boxes = collect_spatial_boxes(&app, canvas);
     let results = parse_and_eval_queries(queries, &boxes, [canvas.0 as f32, canvas.1 as f32])
@@ -315,6 +323,17 @@ pub(crate) fn run_queries<G: GamePlugin + Default>(
         Err(RunnerError::validation(format!(
             "{failed} spatial query assertion(s) failed"
         )))
+    }
+}
+
+fn resolve_query_date(
+    cli_date: Option<&str>,
+    default_date: Option<&str>,
+) -> Result<(i32, u32, u32), RunnerError> {
+    match cli_date.or(default_date) {
+        Some(text) => mp_runtime::calendar::parse_utc_date(text)
+            .ok_or_else(|| RunnerError::validation(format!("invalid --date value: {text}"))),
+        None => Ok(SIM_DEFAULT_DATE),
     }
 }
 
@@ -544,5 +563,10 @@ mod tests {
         let boxes = collect_spatial_boxes(&app, (100, 100));
         let results = parse_and_eval_queries(&queries, &boxes, [100.; 2]).unwrap();
         assert!(results.iter().all(|result| result.passed), "{results:?}");
+    }
+
+    #[test]
+    fn query_pins_sim_default_date_when_unspecified() {
+        assert_eq!(resolve_query_date(None, None).unwrap(), SIM_DEFAULT_DATE);
     }
 }

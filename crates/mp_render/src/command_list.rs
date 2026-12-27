@@ -4,66 +4,103 @@ use std::ops::Range;
 
 use mp_core::Color;
 
-use crate::handles::{BindGroupId, BufferId, PipelineId, RenderTargetRef};
+use crate::handles::{BindGroupId, BufferId, PipelineId, RenderTargetId, RenderTargetRef};
 use crate::types::{ColorAttachmentDesc, IndexFormat, RenderPassDesc, Scissor, Viewport};
 
 /// Maximum dynamic uniform offsets carried inline per `SetBindGroup` command.
 pub const MAX_DYNAMIC_OFFSETS: usize = 4;
 
-/// Deferred buffer write staged in [`CommandList::upload_data`].
+/// Deferred buffer write staged in `CommandList::upload_data`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BufferUpload {
+    /// Buffer.
     pub buffer: BufferId,
+    /// Dst offset.
     pub dst_offset: u64,
+    /// Data start.
     pub data_start: u32,
+    /// Data length.
     pub data_len: u32,
 }
 
 /// One backend-agnostic draw or state command inside a recorded render pass.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DrawCmd {
+    /// Set viewport variant.
     SetViewport(Viewport),
+    /// Set scissor variant.
     SetScissor(Scissor),
+    /// Set pipeline variant.
     SetPipeline(PipelineId),
+    /// Set stencil reference variant.
     SetStencilReference(u32),
+    /// Set bind group variant.
     SetBindGroup {
+        /// Slot.
         slot: u32,
+        /// Group.
         group: BindGroupId,
+        /// Dynamic offsets.
         dynamic_offsets: [u32; MAX_DYNAMIC_OFFSETS],
+        /// Dynamic offset count.
         dynamic_offset_count: u8,
     },
+    /// Set vertex buffer variant.
     SetVertexBuffer {
+        /// Slot.
         slot: u32,
+        /// Buffer.
         buffer: BufferId,
+        /// Offset.
         offset: u64,
+        /// Size.
         size: u64,
     },
+    /// Set index buffer variant.
     SetIndexBuffer {
+        /// Buffer.
         buffer: BufferId,
+        /// Offset.
         offset: u64,
+        /// Size.
         size: u64,
+        /// Format.
         format: IndexFormat,
     },
+    /// Draw variant.
     Draw {
+        /// Vertices start.
         vertices_start: u32,
+        /// Vertices end.
         vertices_end: u32,
+        /// Instances start.
         instances_start: u32,
+        /// Instances end.
         instances_end: u32,
     },
+    /// Draw indexed variant.
     DrawIndexed {
+        /// Indices start.
         indices_start: u32,
+        /// Indices end.
         indices_end: u32,
+        /// Base vertex.
         base_vertex: i32,
+        /// Instances start.
         instances_start: u32,
+        /// Instances end.
         instances_end: u32,
     },
 }
 
-/// Recorded pass metadata pointing into [`CommandList::cmds`].
+/// Recorded pass metadata pointing into `CommandList::cmds`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RecordedPass {
+    /// Descriptor.
     pub desc: RenderPassDesc,
+    /// Command start.
     pub cmd_start: u32,
+    /// Command count.
     pub cmd_count: u32,
 }
 
@@ -74,19 +111,23 @@ pub struct CommandList {
     upload_data: Vec<u8>,
     uploads: Vec<BufferUpload>,
     passes: Vec<RecordedPass>,
+    pass_overrides: Vec<(Option<Viewport>, Option<Scissor>)>,
     cmds: Vec<DrawCmd>,
 }
 
 impl CommandList {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Return a copy configured with capacity.
     pub fn with_capacity(upload_bytes: usize, uploads: usize, passes: usize, cmds: usize) -> Self {
         Self {
             upload_data: Vec::with_capacity(upload_bytes),
             uploads: Vec::with_capacity(uploads),
             passes: Vec::with_capacity(passes),
+            pass_overrides: Vec::with_capacity(passes),
             cmds: Vec::with_capacity(cmds),
         }
     }
@@ -96,9 +137,11 @@ impl CommandList {
         self.upload_data.clear();
         self.uploads.clear();
         self.passes.clear();
+        self.pass_overrides.clear();
         self.cmds.clear();
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.uploads.is_empty() && self.passes.is_empty()
     }
@@ -144,6 +187,7 @@ impl CommandList {
             cmd_start,
             cmd_count: 0,
         });
+        self.pass_overrides.push((None, None));
         PassRecorder {
             list: self,
             pass_index,
@@ -151,24 +195,44 @@ impl CommandList {
         }
     }
 
+    /// Uploads.
     pub fn uploads(&self) -> &[BufferUpload] {
         &self.uploads
     }
 
+    /// Upload bytes.
     pub fn upload_bytes(&self, upload: &BufferUpload) -> &[u8] {
         let start = upload.data_start as usize;
         let end = start + upload.data_len as usize;
         &self.upload_data[start..end]
     }
 
+    /// Passes.
     pub fn passes(&self) -> &[RecordedPass] {
         &self.passes
     }
 
+    /// Pass cmds.
     pub fn pass_cmds(&self, pass: &RecordedPass) -> &[DrawCmd] {
         let start = pass.cmd_start as usize;
         let end = start + pass.cmd_count as usize;
         &self.cmds[start..end]
+    }
+
+    pub(crate) fn pass_override(&self, pass_index: usize) -> (Option<Viewport>, Option<Scissor>) {
+        self.pass_overrides
+            .get(pass_index)
+            .copied()
+            .unwrap_or((None, None))
+    }
+
+    pub(crate) fn writes_offscreen_target(&self, rt: RenderTargetId) -> bool {
+        let needle = RenderTargetRef::Offscreen(rt);
+        self.passes.iter().any(|p| {
+            p.desc
+                .color
+                .is_some_and(|c| c.target == needle || c.resolve_target == Some(needle))
+        })
     }
 
     pub(crate) fn append_with_overrides(
@@ -190,10 +254,13 @@ impl CommandList {
                 data_len: upload.data_len,
             });
         }
-        for pass in &src.passes {
+        for (src_idx, pass) in src.passes.iter().enumerate() {
             let mut desc = pass.desc;
-            let matches_target = desc.color.is_some_and(|c| c.target == target);
-            if matches_target {
+            let is_direct_target = desc.color.is_some_and(|c| c.target == target);
+            let matches_target = desc
+                .color
+                .is_some_and(|c| c.target == target || c.resolve_target == Some(target));
+            if is_direct_target {
                 if let Some(ref mut color) = desc.color
                     && resolve_target.is_some()
                 {
@@ -203,6 +270,12 @@ impl CommandList {
                     desc.depth_stencil = depth_stencil;
                 }
             }
+            let (src_vp, src_sc) = src.pass_override(src_idx);
+            let pass_override = if matches_target {
+                (viewport.or(src_vp), scissor.or(src_sc))
+            } else {
+                (src_vp, src_sc)
+            };
             let cmd_start = self.cmds.len() as u32;
             if matches_target {
                 if let Some(vp) = viewport {
@@ -211,14 +284,25 @@ impl CommandList {
                 if let Some(sc) = scissor {
                     self.cmds.push(DrawCmd::SetScissor(sc));
                 }
+                for cmd in src.pass_cmds(pass) {
+                    if matches!(cmd, DrawCmd::SetViewport(_)) && viewport.is_some() {
+                        continue;
+                    }
+                    if matches!(cmd, DrawCmd::SetScissor(_)) && scissor.is_some() {
+                        continue;
+                    }
+                    self.cmds.push(*cmd);
+                }
+            } else {
+                self.cmds.extend_from_slice(src.pass_cmds(pass));
             }
-            self.cmds.extend_from_slice(src.pass_cmds(pass));
             let cmd_count = self.cmds.len() as u32 - cmd_start;
             self.passes.push(RecordedPass {
                 desc,
                 cmd_start,
                 cmd_count,
             });
+            self.pass_overrides.push(pass_override);
         }
     }
 }
@@ -231,22 +315,27 @@ pub struct PassRecorder<'a> {
 }
 
 impl PassRecorder<'_> {
+    /// Set viewport.
     pub fn set_viewport(&mut self, viewport: Viewport) {
         self.list.cmds.push(DrawCmd::SetViewport(viewport));
     }
 
+    /// Set scissor.
     pub fn set_scissor(&mut self, scissor: Scissor) {
         self.list.cmds.push(DrawCmd::SetScissor(scissor));
     }
 
+    /// Set pipeline.
     pub fn set_pipeline(&mut self, pipeline: PipelineId) {
         self.list.cmds.push(DrawCmd::SetPipeline(pipeline));
     }
 
+    /// Set stencil reference.
     pub fn set_stencil_reference(&mut self, reference: u32) {
         self.list.cmds.push(DrawCmd::SetStencilReference(reference));
     }
 
+    /// Set bind group.
     pub fn set_bind_group(&mut self, slot: u32, group: BindGroupId, offsets: &[u32]) {
         assert!(
             offsets.len() <= MAX_DYNAMIC_OFFSETS,
@@ -262,6 +351,7 @@ impl PassRecorder<'_> {
         });
     }
 
+    /// Set vertex buffer.
     pub fn set_vertex_buffer(&mut self, slot: u32, buffer: BufferId, offset: u64, size: u64) {
         self.list.cmds.push(DrawCmd::SetVertexBuffer {
             slot,
@@ -271,6 +361,7 @@ impl PassRecorder<'_> {
         });
     }
 
+    /// Set index buffer.
     pub fn set_index_buffer(
         &mut self,
         buffer: BufferId,
@@ -286,6 +377,7 @@ impl PassRecorder<'_> {
         });
     }
 
+    /// Draw.
     pub fn draw(&mut self, vertices: Range<u32>, instances: Range<u32>) {
         self.list.cmds.push(DrawCmd::Draw {
             vertices_start: vertices.start,
@@ -295,6 +387,7 @@ impl PassRecorder<'_> {
         });
     }
 
+    /// Draw indexed.
     pub fn draw_indexed(&mut self, indices: Range<u32>, base_vertex: i32, instances: Range<u32>) {
         self.list.cmds.push(DrawCmd::DrawIndexed {
             indices_start: indices.start,
@@ -305,6 +398,7 @@ impl PassRecorder<'_> {
         });
     }
 
+    /// Finish.
     pub fn finish(self) {
         drop(self);
     }

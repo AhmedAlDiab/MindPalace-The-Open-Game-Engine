@@ -19,15 +19,25 @@ pub use screenshot::{
 };
 pub use services::{BillingRequest, GamesRequest};
 
+/// Maximum haptic requests constant.
 pub const MAX_HAPTIC_REQUESTS: usize = 32;
+/// Maximum storage requests constant.
 pub const MAX_STORAGE_REQUESTS: usize = 16;
+/// Maximum storage replies constant.
 pub const MAX_STORAGE_REPLIES: usize = 16;
+/// Maximum url requests constant.
+pub const MAX_URL_REQUESTS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Haptic request enumeration.
 pub enum HapticRequest {
+    /// Kind variant.
     Kind(HapticKind),
+    /// Primitive variant.
     Primitive {
+        /// Primitive.
         primitive: HapticPrimitive,
+        /// Intensity.
         intensity: f32,
     },
 }
@@ -48,11 +58,28 @@ impl From<(HapticPrimitive, f32)> for HapticRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// Storage request enumeration.
 pub enum StorageRequest {
-    Read { key: String },
-    Save { key: String, value: Vec<u8> },
-    Delete { key: String },
+    /// Read a stored value by key.
+    Read {
+        /// Key.
+        key: String,
+    },
+    /// Persist a value under a key.
+    Save {
+        /// Key.
+        key: String,
+        /// Value.
+        value: Vec<u8>,
+    },
+    /// Delete a stored key.
+    Delete {
+        /// Key.
+        key: String,
+    },
+    /// List variant.
     List,
+    /// Flush variant.
     Flush,
 }
 
@@ -73,6 +100,10 @@ fn storage_error_reply(key: Option<String>, error: StorageError) -> StorageReply
             key,
             reason: "unsupported".to_owned(),
         },
+        StorageError::QuotaExceeded(message) => StorageReply::Failed {
+            key,
+            reason: format!("quota: {message}"),
+        },
         StorageError::Io(message) => StorageReply::Failed {
             key,
             reason: format!("io: {message}"),
@@ -81,7 +112,7 @@ fn storage_error_reply(key: Option<String>, error: StorageError) -> StorageReply
 }
 
 pub(crate) struct Queue<T, const N: usize> {
-    slots: [Option<T>; N],
+    slots: Box<[Option<T>]>,
     head: usize,
     len: usize,
     dropped: u32,
@@ -89,8 +120,10 @@ pub(crate) struct Queue<T, const N: usize> {
 
 impl<T, const N: usize> Queue<T, N> {
     pub(crate) fn new() -> Self {
+        let mut slots = Vec::with_capacity(N);
+        slots.resize_with(N, || None);
         Self {
-            slots: std::array::from_fn(|_| None),
+            slots: slots.into_boxed_slice(),
             head: 0,
             len: 0,
             dropped: 0,
@@ -118,6 +151,9 @@ impl<T, const N: usize> Queue<T, N> {
 
 pub(crate) struct HostRequests {
     haptics: Queue<HapticRequest, MAX_HAPTIC_REQUESTS>,
+    haptics_enabled: bool,
+    open_urls: Queue<String, MAX_URL_REQUESTS>,
+    exit_to_home: bool,
     storage: Queue<StorageRequest, MAX_STORAGE_REQUESTS>,
     pub(crate) back: bool,
     replies: Queue<StorageReply, MAX_STORAGE_REPLIES>,
@@ -135,6 +171,9 @@ impl HostRequests {
     pub(crate) fn new() -> Self {
         Self {
             haptics: Queue::new(),
+            haptics_enabled: true,
+            open_urls: Queue::new(),
+            exit_to_home: false,
             storage: Queue::new(),
             back: false,
             replies: Queue::new(),
@@ -163,23 +202,66 @@ impl GameApp {
             self.request_haptic((HapticPrimitive::Tick, 1.0));
         }
     }
-    /// Enqueue tactile feedback. A full queue rejects the request and counts it.
+    /// Enable or disable runtime haptic feedback (gates `trigger_haptic`,
+    /// `request_haptic`, UI detent ticks, and touch-down feedback).
+    pub fn set_haptics_enabled(&mut self, enabled: bool) {
+        self.host_requests.haptics_enabled = enabled;
+    }
+    /// Haptics enabled.
+    pub fn haptics_enabled(&self) -> bool {
+        self.host_requests.haptics_enabled
+    }
+    /// Enqueue a gated tactile kind request; returns `false` when disabled or full.
+    pub fn trigger_haptic(&mut self, kind: HapticKind) -> bool {
+        if !self.host_requests.haptics_enabled {
+            return false;
+        }
+        self.host_requests.haptics.push(kind.into())
+    }
+    /// Enqueue tactile feedback. A full queue or disabled setting rejects the request.
     pub fn request_haptic(&mut self, request: impl Into<HapticRequest>) -> bool {
+        if !self.host_requests.haptics_enabled {
+            return false;
+        }
         self.host_requests.haptics.push(request.into())
+    }
+    /// Enqueue an external URL open request (`EG-02`).
+    pub fn request_open_url(&mut self, url: impl Into<String>) -> bool {
+        self.host_requests.open_urls.push(url.into())
+    }
+    /// Take open url requests.
+    pub fn take_open_url_requests(&mut self) -> impl Iterator<Item = String> + '_ {
+        std::iter::from_fn(|| self.host_requests.open_urls.pop())
+    }
+    /// Dropped open url count.
+    pub fn dropped_open_url_count(&self) -> u32 {
+        self.host_requests.open_urls.dropped
+    }
+    /// Request moving the app task to the home screen (`EG-02`).
+    pub fn request_exit_to_home(&mut self) {
+        self.host_requests.exit_to_home = true;
+    }
+    /// Take exit to home request.
+    pub fn take_exit_to_home_request(&mut self) -> bool {
+        std::mem::take(&mut self.host_requests.exit_to_home)
     }
     /// Drain on the host after each fixed tick.
     pub fn take_haptics(&mut self) -> impl Iterator<Item = HapticRequest> + '_ {
         std::iter::from_fn(|| self.host_requests.haptics.pop())
     }
+    /// Dropped haptic count.
     pub fn dropped_haptic_count(&self) -> u32 {
         self.host_requests.haptics.dropped
     }
+    /// Request storage.
     pub fn request_storage(&mut self, request: StorageRequest) -> bool {
         self.host_requests.storage.push(request)
     }
+    /// Take storage requests.
     pub fn take_storage_requests(&mut self) -> impl Iterator<Item = StorageRequest> + '_ {
         std::iter::from_fn(|| self.host_requests.storage.pop())
     }
+    /// Dropped storage count.
     pub fn dropped_storage_count(&self) -> u32 {
         self.host_requests.storage.dropped
     }
@@ -210,6 +292,45 @@ impl GameApp {
     pub fn take_storage_reply(&mut self) -> Option<StorageReply> {
         self.host_requests.replies.pop()
     }
+    /// Consume the next `script.`-namespaced storage reply without disturbing host-owned keys.
+    pub fn take_script_storage_reply(&mut self) -> Option<StorageReply> {
+        let len = self.host_requests.replies.len;
+        let head = self.host_requests.replies.head;
+        let cap = self.host_requests.replies.slots.len();
+        for offset in 0..len {
+            let idx = (head + offset) % cap;
+            let is_script = self.host_requests.replies.slots[idx]
+                .as_ref()
+                .and_then(|reply| match reply {
+                    StorageReply::Written { key }
+                    | StorageReply::Value { key, .. }
+                    | StorageReply::Missing { key }
+                    | StorageReply::Deleted { key }
+                    | StorageReply::Corrupted { key } => Some(key.as_str()),
+                    StorageReply::BadPayload { key } | StorageReply::Failed { key, .. } => {
+                        key.as_deref()
+                    }
+                    StorageReply::Keys(_)
+                    | StorageReply::ListFailed
+                    | StorageReply::Flushed
+                    | StorageReply::Invalid => None,
+                })
+                .is_some_and(|key| key.starts_with("script."));
+            if is_script {
+                let taken = self.host_requests.replies.slots[idx].take();
+                for shift in offset..len.saturating_sub(1) {
+                    let dst = (head + shift) % cap;
+                    let src = (head + shift + 1) % cap;
+                    self.host_requests.replies.slots[dst] =
+                        self.host_requests.replies.slots[src].take();
+                }
+                self.host_requests.replies.len -= 1;
+                return taken;
+            }
+        }
+        None
+    }
+    /// Dropped storage reply count.
     pub fn dropped_storage_reply_count(&self) -> u32 {
         self.host_requests.replies.dropped
     }
@@ -217,8 +338,13 @@ impl GameApp {
     pub fn push_back_press(&mut self) {
         self.host_requests.back = true;
     }
+    /// Back pressed.
     pub fn back_pressed(&self) -> bool {
         self.host_requests.back
+    }
+    /// Consume a queued Back press, returning whether one was pending.
+    pub fn consume_back_press(&mut self) -> bool {
+        std::mem::take(&mut self.host_requests.back)
     }
 }
 
@@ -260,7 +386,10 @@ pub fn drain_storage(app: &mut GameApp, storage: &impl SyncStorage) {
                 Err(error) => storage_error_reply(Some(key), error),
             },
             StorageRequest::Save { key, value } => match storage.save(&key, &value) {
-                Ok(()) => StorageReply::Written { key },
+                Ok(()) => {
+                    let _ = app.storage.set(&key, &value);
+                    StorageReply::Written { key }
+                }
                 Err(error) => storage_error_reply(Some(key), error),
             },
             StorageRequest::Delete { key } => match storage.delete(&key) {

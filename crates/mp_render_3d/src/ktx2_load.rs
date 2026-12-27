@@ -9,9 +9,13 @@ use mp_render::{GpuBackend, TextureDesc, TextureFormat, TextureId, TextureUsage}
 /// Loaded GPU texture metadata returned by [`load_ktx2_bytes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoadedTexture3D {
+    /// Identifier.
     pub id: TextureId,
+    /// Format.
     pub format: TextureFormat,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
 }
 
@@ -23,8 +27,16 @@ pub fn load_ktx2_bytes(
 ) -> Result<LoadedTexture3D, String> {
     let reader = ktx2::Reader::new(bytes).map_err(|e| format!("invalid KTX2 container: {e:?}"))?;
     let header = reader.header();
+    if let Some(scheme) = header.supercompression_scheme {
+        return Err(format!(
+            "unsupported KTX2 supercompression scheme {scheme:?}; transcode or decompress before uploading"
+        ));
+    }
     let width = header.pixel_width;
     let height = header.pixel_height.max(1);
+    if width == 0 || header.pixel_height == 0 {
+        return Err("KTX2 dimensions must be non-zero".to_owned());
+    }
     let format = match header.format {
         Some(ktx2::Format::R8G8B8A8_SRGB) => TextureFormat::Rgba8UnormSrgb,
         Some(ktx2::Format::R8G8B8A8_UNORM) => TextureFormat::Rgba8Unorm,
@@ -45,16 +57,26 @@ pub fn load_ktx2_bytes(
         .levels()
         .next()
         .ok_or_else(|| "KTX2 contains no mip levels".to_owned())?;
-    let bpr = if format.is_compressed() {
+    let (bpr, rows) = if format.is_compressed() {
         let blocks_x = width.div_ceil(4);
+        let blocks_y = height.div_ceil(4);
         let block_bytes = match format {
             TextureFormat::Etc2Rgb8Unorm | TextureFormat::Etc2Rgb8UnormSrgb => 8,
             _ => 16,
         };
-        blocks_x * block_bytes
+        (blocks_x * block_bytes, blocks_y)
     } else {
-        width * 4
+        (width * 4, height)
     };
+    let expected = (bpr as usize)
+        .checked_mul(rows as usize)
+        .ok_or_else(|| "KTX2 mip byte size overflow".to_owned())?;
+    if level.uncompressed_byte_length != level.data.len() as u64 || level.data.len() < expected {
+        return Err(format!(
+            "KTX2 mip 0 payload length {} does not match expected {expected} bytes",
+            level.data.len()
+        ));
+    }
     let id = backend
         .create_texture(&TextureDesc {
             label,

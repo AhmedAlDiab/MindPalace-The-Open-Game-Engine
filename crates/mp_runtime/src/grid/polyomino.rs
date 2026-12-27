@@ -21,14 +21,17 @@ impl<const MAX_CELLS: usize> Polyomino<MAX_CELLS> {
         (len > 0).then_some(Self { cells, len })
     }
 
+    /// Cells.
     pub fn cells(&self) -> &[GridCoord] {
         &self.cells[..self.len]
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -99,6 +102,7 @@ pub struct OccupancyBoard<const MAX_CELLS: usize> {
 }
 
 impl<const MAX_CELLS: usize> OccupancyBoard<MAX_CELLS> {
+    /// Create a new instance.
     pub fn new(width: usize, height: usize) -> Option<Self> {
         let total = width.checked_mul(height)?;
         if width == 0 || height == 0 || total > MAX_CELLS {
@@ -111,14 +115,17 @@ impl<const MAX_CELLS: usize> OccupancyBoard<MAX_CELLS> {
         })
     }
 
+    /// Width.
     pub fn width(&self) -> usize {
         self.width
     }
 
+    /// Height.
     pub fn height(&self) -> usize {
         self.height
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.cells[..self.width * self.height].fill(0);
     }
@@ -131,10 +138,12 @@ impl<const MAX_CELLS: usize> OccupancyBoard<MAX_CELLS> {
         (col < self.width && row < self.height).then_some(row * self.width + col)
     }
 
+    /// Get.
     pub fn get(&self, c: GridCoord) -> Option<u16> {
         self.index(c).map(|i| self.cells[i])
     }
 
+    /// Set.
     pub fn set(&mut self, c: GridCoord, piece_id: u16) -> bool {
         if let Some(i) = self.index(c) {
             self.cells[i] = piece_id;
@@ -144,6 +153,7 @@ impl<const MAX_CELLS: usize> OccupancyBoard<MAX_CELLS> {
         }
     }
 
+    /// Can place.
     pub fn can_place<const P: usize>(&self, piece: &Polyomino<P>, origin: GridCoord) -> bool {
         piece.cells().iter().all(|cell| {
             let target = GridCoord::new(
@@ -197,6 +207,7 @@ impl<const MAX_CELLS: usize> OccupancyBoard<MAX_CELLS> {
         ORTHO.into_iter().any(check) || (include_diagonals && DIAG.into_iter().any(check))
     }
 
+    /// Row count.
     pub fn row_count(&self, row: usize) -> usize {
         if row >= self.height {
             return 0;
@@ -208,6 +219,7 @@ impl<const MAX_CELLS: usize> OccupancyBoard<MAX_CELLS> {
             .count()
     }
 
+    /// Column count.
     pub fn col_count(&self, col: usize) -> usize {
         if col >= self.width {
             return 0;

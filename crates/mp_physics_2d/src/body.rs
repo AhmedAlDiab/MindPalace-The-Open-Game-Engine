@@ -13,34 +13,54 @@ pub struct BodyId(pub u32);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BodyType {
     #[default]
+    /// Dynamic variant.
     Dynamic,
+    /// Static variant.
     Static,
+    /// Kinematic variant.
     Kinematic,
 }
 
 /// Deterministic 2D rigid body state (`Copy`, zero heap fields).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RigidBody2D {
+    /// Identifier.
     pub id: BodyId,
+    /// Body type.
     pub body_type: BodyType,
+    /// Shape.
     pub shape: ColliderShape,
+    /// Material.
     pub material: Material2D,
     /// Optional handle into [`crate::PhysicsWorld2D`]'s shared [`crate::MaterialTable`].
     pub material_id: Option<MaterialId>,
+    /// Position.
     pub pos: [f32; 2],
+    /// Rotation.
     pub rot: f32,
     /// Center of mass in body-local coordinates (`[0, 0]` for symmetric shapes).
     pub local_centroid: [f32; 2],
+    /// Velocity.
     pub vel: [f32; 2],
+    /// Ang velocity.
     pub ang_vel: f32,
+    /// Force.
     pub force: [f32; 2],
+    /// Torque.
     pub torque: f32,
+    /// Mass.
     pub mass: f32,
+    /// Inv mass.
     pub inv_mass: f32,
+    /// Inertia.
     pub inertia: f32,
+    /// Inv inertia.
     pub inv_inertia: f32,
+    /// Linear damping.
     pub linear_damping: f32,
+    /// Angular damping.
     pub angular_damping: f32,
+    /// Gravity scale.
     pub gravity_scale: f32,
 }
 
@@ -161,23 +181,27 @@ impl RigidBody2D {
         Some(b)
     }
 
+    /// Return a copy configured with material identifier.
     pub fn with_material_id(mut self, id: MaterialId) -> Self {
         self.material_id = Some(id);
         self
     }
 
+    /// Apply force.
     pub fn apply_force(&mut self, f: [f32; 2]) {
         if self.body_type == BodyType::Dynamic && finite2(f) {
             self.force = add(self.force, f);
         }
     }
 
+    /// Apply torque.
     pub fn apply_torque(&mut self, t: f32) {
         if self.body_type == BodyType::Dynamic && t.is_finite() {
             self.torque += t;
         }
     }
 
+    /// Apply impulse at.
     pub fn apply_impulse_at(&mut self, impulse: [f32; 2], world_point: [f32; 2]) {
         if self.body_type != BodyType::Dynamic || !finite2(impulse) || !finite2(world_point) {
             return;
@@ -188,30 +212,75 @@ impl RigidBody2D {
         self.ang_vel += cross(r, impulse) * self.inv_inertia;
     }
 
+    /// Clear forces.
     pub fn clear_forces(&mut self) {
         self.force = [0.0, 0.0];
         self.torque = 0.0;
     }
 
+    /// World point.
     pub fn world_point(&self, local: [f32; 2]) -> [f32; 2] {
         let (sin, cos) = sin_cos_rad(self.rot);
         add(self.pos, rotate(local, cos, sin))
     }
 
+    /// Local point.
     pub fn local_point(&self, world: [f32; 2]) -> [f32; 2] {
         let (sin, cos) = sin_cos_rad(self.rot);
         inv_rotate(sub(world, self.pos), cos, sin)
     }
 
+    /// World center of mass.
     pub fn world_center_of_mass(&self) -> [f32; 2] {
         self.world_point(self.local_centroid)
     }
 
+    /// Velocity at.
     pub fn velocity_at(&self, world_point: [f32; 2]) -> [f32; 2] {
         let r = sub(world_point, self.world_center_of_mass());
         [
             self.vel[0] - self.ang_vel * r[1],
             self.vel[1] + self.ang_vel * r[0],
         ]
+    }
+
+    /// Recomputes mass and rotational inertia for `BodyType::Dynamic` from `density`.
+    pub fn recompute_mass_for_density(&mut self, density: f32) -> bool {
+        if self.body_type != BodyType::Dynamic || !density.is_finite() || density <= 0.0 {
+            return false;
+        }
+        let mass = self.shape.area() * density;
+        let inertia = self.shape.unit_inertia() * density;
+        if !mass.is_finite() || mass <= 0.0 || !inertia.is_finite() || inertia <= 0.0 {
+            return false;
+        }
+        self.mass = mass;
+        self.inv_mass = 1.0 / mass;
+        self.inertia = inertia;
+        self.inv_inertia = 1.0 / inertia;
+        self.material.density = density;
+        true
+    }
+
+    /// Advances pose by `(vel * dt, ang_vel * dt)`, rotating about the center of mass.
+    /// Fast-paths symmetric shapes (`local_centroid == [0.0, 0.0]`) for bit-exact determinism.
+    pub fn integrate_pose(&mut self, dt: f32) {
+        self.apply_position_correction([self.vel[0] * dt, self.vel[1] * dt], self.ang_vel * dt);
+    }
+
+    /// Applies linear and angular position deltas about the body's center of mass.
+    /// Fast-paths symmetric shapes (`local_centroid == [0.0, 0.0]`) for bit-exact determinism.
+    pub fn apply_position_correction(&mut self, d_pos: [f32; 2], d_rot: f32) {
+        if self.local_centroid == [0.0, 0.0] {
+            self.pos[0] += d_pos[0];
+            self.pos[1] += d_pos[1];
+            self.rot += d_rot;
+            return;
+        }
+        let com = add(self.world_center_of_mass(), d_pos);
+        self.rot += d_rot;
+        let (sin, cos) = sin_cos_rad(self.rot);
+        let offset = rotate(self.local_centroid, cos, sin);
+        self.pos = sub(com, offset);
     }
 }

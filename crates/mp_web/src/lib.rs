@@ -2,6 +2,16 @@
 //!
 //! Bundle parsing/validation is portable and testable natively. Fetching and
 //! platform services are compiled only for `wasm32-unknown-unknown`.
+//!
+//! Primary types: [`WebBackend`], [`BundleManifest`], [`WebOptions`], and
+//! [`WebError`]. On `wasm32-unknown-unknown`, browser entry points
+//! `start_scene`, `start_scene_with_options`, `start_2d`,
+//! `start_2d_with_options`, `start_hybrid_3d`, `start_hybrid_3d_with_options`,
+//! and (with `scripting`) `start_scripted` / `start_scripted_with_options` are
+//! exported.
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 mod backend;
 mod bundle;

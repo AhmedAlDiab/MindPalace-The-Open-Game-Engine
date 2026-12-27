@@ -10,19 +10,30 @@ use crate::GameApp;
 /// Outbound Billing command queued by game systems for the platform host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BillingRequest {
+    /// Query products variant.
     QueryProducts {
+        /// Product type.
         product_type: BillingProductType,
+        /// Product identifiers.
         product_ids: Vec<String>,
     },
+    /// Purchase variant.
     Purchase {
+        /// Product type.
         product_type: BillingProductType,
+        /// Product identifier.
         product_id: String,
     },
+    /// Restore variant.
     Restore,
+    /// Acknowledge variant.
     Acknowledge {
+        /// Token.
         token: String,
     },
+    /// Consume variant.
     Consume {
+        /// Token.
         token: String,
     },
 }
@@ -30,44 +41,70 @@ pub enum BillingRequest {
 /// Outbound Play Games command queued by game systems for the platform host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GamesRequest {
+    /// Sign in variant.
     SignIn,
+    /// Unlock achievement variant.
     UnlockAchievement {
+        /// Identifier.
         id: String,
     },
+    /// Increment achievement variant.
     IncrementAchievement {
+        /// Identifier.
         id: String,
+        /// Steps.
         steps: u32,
     },
+    /// Show achievements variant.
     ShowAchievements,
+    /// Submit score variant.
     SubmitScore {
+        /// Leaderboard identifier.
         leaderboard_id: String,
+        /// Score.
         score: i64,
     },
+    /// Show leaderboard variant.
     ShowLeaderboard {
+        /// Leaderboard identifier.
         leaderboard_id: Option<String>,
     },
+    /// Submit event variant.
     SubmitEvent {
+        /// Event identifier.
         event_id: String,
+        /// Amount.
         amount: u64,
     },
+    /// Snapshot open variant.
     SnapshotOpen {
+        /// Name.
         name: String,
+        /// Whether create is enabled.
         create: bool,
     },
+    /// Snapshot read variant.
     SnapshotRead {
+        /// Name.
         name: String,
     },
+    /// Snapshot commit variant.
     SnapshotCommit {
+        /// Name.
         name: String,
+        /// Value.
         value: Vec<u8>,
+        /// Policy.
         policy: SnapshotConflictPolicy,
     },
 }
 
+pub const MAX_GAMES_REQUESTS: usize = 64;
+
 pub(crate) struct ServiceQueues {
     billing_requests: Queue<BillingRequest, 16>,
     billing_replies: Queue<BillingReply, 16>,
-    games_requests: Queue<GamesRequest, 16>,
+    games_requests: Queue<GamesRequest, MAX_GAMES_REQUESTS>,
     auth_replies: Queue<AuthReply, 8>,
     gpgs_op_replies: Queue<GpgsOpReply, 16>,
 }
@@ -113,6 +150,11 @@ impl GameApp {
     /// Drain pending Play Games requests on the platform host.
     pub fn drain_games_requests(&mut self) -> impl Iterator<Item = GamesRequest> + '_ {
         std::iter::from_fn(|| self.host_requests.services.games_requests.pop())
+    }
+
+    /// Number of Play Games requests dropped because the queue was full.
+    pub fn dropped_games_request_count(&self) -> u32 {
+        self.host_requests.services.games_requests.dropped
     }
 
     /// Deliver one decoded Play Games auth reply from the host.

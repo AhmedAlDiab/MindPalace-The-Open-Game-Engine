@@ -7,70 +7,112 @@ use serde_json::Value;
 use crate::bake_spine::parse_anim::parse_animations;
 
 #[derive(Clone, Debug)]
+/// Parsed spine.
 pub struct ParsedSpine {
+    /// Skeleton name.
     pub skeleton_name: String,
+    /// Bones.
     pub bones: Vec<BoneSetup>,
+    /// Bone order.
     pub bone_order: Vec<usize>,
+    /// Slots.
     pub slots: Vec<SlotSetup>,
+    /// Animations.
     pub animations: BTreeMap<String, ParsedAnimation>,
+    /// Warnings.
     pub warnings: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
+/// Bone setup.
 pub struct BoneSetup {
+    /// Name.
     pub name: String,
+    /// Parent.
     pub parent: Option<usize>,
+    /// X component.
     pub x: f32,
+    /// Y component.
     pub y: f32,
+    /// Rotation in degrees.
     pub rot_deg: f32,
+    /// Scale X.
     pub scale_x: f32,
+    /// Scale Y.
     pub scale_y: f32,
 }
 
 #[derive(Clone, Debug)]
+/// Slot setup.
 pub struct SlotSetup {
+    /// Name.
     pub name: String,
+    /// Bone.
     pub bone: usize,
+    /// Attachment.
     pub attachment: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
+/// Parsed animation.
 pub struct ParsedAnimation {
+    /// Rotate.
     pub rotate: HashMap<usize, Vec<ScalarKey>>,
+    /// Translate.
     pub translate: HashMap<usize, Vec<Vec2Key>>,
+    /// Scale.
     pub scale: HashMap<usize, Vec<Vec2Key>>,
+    /// Attachment.
     pub attachment: HashMap<usize, Vec<AttachKey>>,
 }
 
 #[derive(Clone, Copy, Debug)]
+/// Curve enumeration.
 pub enum Curve {
+    /// Linear variant.
     Linear,
+    /// Stepped variant.
     Stepped,
+    /// Bezier variant.
     Bezier([f32; 4]),
+    /// Bezier2 variant.
     Bezier2([f32; 4], [f32; 4]),
 }
 
 #[derive(Clone, Copy, Debug)]
+/// Scalar key.
 pub struct ScalarKey {
+    /// Time.
     pub time: f32,
+    /// Value.
     pub value: f32,
+    /// Curve.
     pub curve: Curve,
 }
 
 #[derive(Clone, Copy, Debug)]
+/// 2D vector key.
 pub struct Vec2Key {
+    /// Time.
     pub time: f32,
+    /// X component.
     pub x: f32,
+    /// Y component.
     pub y: f32,
+    /// Curve.
     pub curve: Curve,
 }
 
 #[derive(Clone, Debug)]
+/// Attach key.
 pub struct AttachKey {
+    /// Time.
     pub time: f32,
+    /// Name.
     pub name: Option<String>,
 }
 
+/// Parse spine JSON.
 pub fn parse_spine_json(text: &str) -> Result<ParsedSpine, String> {
     let root: Value =
         serde_json::from_str(text).map_err(|err| format!("invalid Spine JSON: {err}"))?;

@@ -12,9 +12,14 @@ pub(super) fn run(
     sources: &BTreeMap<String, (String, usize)>,
     diagnostics: &mut Vec<ScriptDiagnostic>,
 ) -> &'static str {
+    let default_target = sources
+        .keys()
+        .next()
+        .map(String::as_str)
+        .unwrap_or("scripts");
     let Ok(stage) = Stage::create() else {
         diagnostics.push(failure(
-            "scripts",
+            default_target,
             "could not create private analyzer directory",
         ));
         return "error";
@@ -53,7 +58,7 @@ pub(super) fn run(
         .args(maps.keys())
         .output()
     else {
-        diagnostics.push(failure("scripts", "could not launch luau-analyze"));
+        diagnostics.push(failure(default_target, "could not launch luau-analyze"));
         return "error";
     };
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -66,7 +71,7 @@ pub(super) fn run(
         "ok"
     } else {
         diagnostics.push(failure(
-            "scripts",
+            default_target,
             "luau-analyze failed without a recognized error",
         ));
         "error"

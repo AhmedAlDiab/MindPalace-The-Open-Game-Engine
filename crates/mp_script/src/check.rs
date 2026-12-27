@@ -11,9 +11,13 @@ use crate::sandbox::validate_require_path;
 /// One structured diagnostic emitted by [`check_script_source`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScriptDiagnostic {
+    /// File.
     pub file: String,
+    /// Line.
     pub line: u32,
+    /// Code.
     pub code: String,
+    /// Message.
     pub message: String,
 }
 

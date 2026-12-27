@@ -2,8 +2,9 @@
 
 use mp_core::Color;
 use mp_render::{
-    CommandList, DepthStencilAttachmentDesc, GpuBackend, IndexFormat, LoadOp, RenderPassDesc,
-    RenderTargetRef, Scissor, StoreOp, TextureDesc, TextureId, TextureUsage, Viewport,
+    BufferId, CommandList, DepthStencilAttachmentDesc, GpuBackend, IndexFormat, LoadOp,
+    RenderPassDesc, RenderTargetRef, Scissor, StoreOp, TextureDesc, TextureId, TextureUsage,
+    Viewport,
 };
 
 use crate::camera::{Camera3D, IDENTITY};
@@ -15,6 +16,9 @@ use crate::multi_draw_state::{LIGHTING_UNIFORM_BYTES, MultiDrawState};
 use crate::pipeline::DEPTH_FORMAT;
 use crate::renderer::{DepthOps3D, Renderer3D};
 use crate::uniforms::SceneUniform;
+
+/// Maximum single (non-instanced) shadow casters recorded per CSM shadow pass.
+pub const MAX_SINGLE_SHADOW_CASTERS: usize = 64;
 
 /// Manages the 2×2 `Depth32Float` directional shadow atlas texture.
 #[derive(Default)]
@@ -65,9 +69,7 @@ impl ShadowAtlas3D {
 }
 fn mat_casts_shadow(md: &MultiDrawState, flag: bool, mat_id: MaterialId) -> bool {
     flag && md
-        .materials
-        .get(mat_id.0 as usize)
-        .and_then(|s| s.as_ref())
+        .get_material(mat_id)
         .is_none_or(|m| m.desc.cast_shadows && !matches!(m.desc.pass, PassKind3D::Transparent))
 }
 fn bind_shadow_mesh(pass: &mut mp_render::PassRecorder<'_>, mesh: crate::mesh::MeshSlice3D) {
@@ -98,14 +100,17 @@ impl Renderer3D {
         color_load: LoadOp<Color>,
         depth_ops: DepthOps3D,
     ) {
+        self.last_truncated_shadow_casters = 0;
         let aspect = width.max(1) as f32 / height.max(1) as f32;
+        let mut pre_uploaded_instances = None;
         let (lighting, shadow_tex) = if dir_light.csm.enabled && !draw_list.is_empty() {
             let cascades = compute_cascades(camera, aspect, dir_light.direction, &dir_light.csm);
             if let Ok(atlas_id) = self
                 .shadow_atlas
                 .ensure(backend, dir_light.csm.cascade_resolution)
             {
-                self.record_shadow_pass(backend, cmd, atlas_id, &cascades, dir_light, draw_list);
+                pre_uploaded_instances = self
+                    .record_shadow_pass(backend, cmd, atlas_id, &cascades, dir_light, draw_list);
                 let dim = self.shadow_atlas.atlas_dim() as f32;
                 (
                     LightingUniform::build(
@@ -157,6 +162,7 @@ impl Renderer3D {
             &dir_light.to_legacy(),
             bytemuck::bytes_of(&lighting),
             shadow_tex,
+            pre_uploaded_instances,
             draw_list,
             color_load,
             depth_ops,
@@ -171,17 +177,41 @@ impl Renderer3D {
         cascades: &CsmCascades,
         dir_light: &DirectionalLight3D,
         draw_list: &DrawList3D,
-    ) {
+    ) -> Option<(BufferId, u64)> {
         if self.ensure_multi_draw(backend).is_err() {
-            return;
+            return None;
         }
-        let item_limit = draw_list.items().len().min(64);
-        self.reserve_uniform_slots(backend, (cascades.count as usize).max(item_limit));
         let object_layout = self.pipeline.object_layout;
         let mut md = self.multi_draw.take().unwrap();
         if md.lighting_next == 0 && md.instance_next == 0 {
             md.flush_deferred(backend);
         }
+        // Filter single shadow casters into a fixed stack buffer (zero heap allocs).
+        let mut casters = [(0usize, 0u32); MAX_SINGLE_SHADOW_CASTERS];
+        let mut caster_count = 0usize;
+        let mut truncated = 0usize;
+        for (i, item) in draw_list.items().iter().enumerate() {
+            if !mat_casts_shadow(&md, item.cast_shadows, item.material) {
+                continue;
+            }
+            if caster_count < MAX_SINGLE_SHADOW_CASTERS {
+                casters[caster_count].0 = i;
+                caster_count += 1;
+            } else {
+                truncated += 1;
+            }
+        }
+        self.last_truncated_shadow_casters = truncated;
+        if truncated > 0 {
+            log::warn!(
+                "CSM shadow pass truncated {truncated} single shadow caster(s) beyond MAX_SINGLE_SHADOW_CASTERS ({MAX_SINGLE_SHADOW_CASTERS})"
+            );
+        }
+        self.reserve_uniform_slots(
+            backend,
+            (cascades.count as usize).saturating_add(caster_count),
+        );
+
         let single_pipe = md
             .ensure_shadow_pipeline(backend, object_layout, false)
             .ok();
@@ -193,16 +223,15 @@ impl Renderer3D {
         cmd.upload_buffer(md.lighting_buffer, l_off, &dummy_lighting);
 
         let inst_slice = draw_list.instance_data();
-        let (inst_buf, inst_base_off) = if !inst_slice.is_empty() {
+        let shared_instances = if !inst_slice.is_empty() {
             let (buf, off) = md.alloc_instances(backend, inst_slice.len() as u32);
             cmd.upload_buffer(buf, off, bytemuck::cast_slice(inst_slice));
-            (Some(buf), off)
+            Some((buf, off))
         } else {
-            (None, 0)
+            None
         };
 
         let mut scene_offsets = [0_u32; MAX_CSM_CASCADES];
-        let mut obj_offsets = [0_u32; 64];
         for (c, vp) in cascades
             .view_proj
             .iter()
@@ -215,10 +244,11 @@ impl Renderer3D {
             cmd.upload_buffer(self.scene_buffer, off, bytemuck::bytes_of(&s));
             scene_offsets[c] = off as u32;
         }
-        for (i, item) in draw_list.items().iter().enumerate().take(item_limit) {
+        for caster in &mut casters[..caster_count] {
+            let item = &draw_list.items()[caster.0];
             let off = u64::from(self.alloc_uniform_slot(backend)) * self.object_stride;
             cmd.upload_buffer(self.object_buffer, off, bytemuck::bytes_of(&item.object));
-            obj_offsets[i] = off as u32;
+            caster.1 = off as u32;
         }
 
         let scene_ext_bg = md
@@ -261,16 +291,14 @@ impl Renderer3D {
             pass.set_bind_group(0, scene_ext_bg, &[scene_off, l_off as u32]);
             if let Some(pipe) = single_pipe {
                 pass.set_pipeline(pipe);
-                for (i, item) in draw_list.items().iter().enumerate().take(item_limit) {
-                    if !mat_casts_shadow(&md, item.cast_shadows, item.material) {
-                        continue;
-                    }
-                    pass.set_bind_group(1, self.object_bind_group, &[obj_offsets[i]]);
+                for &(item_idx, obj_off) in &casters[..caster_count] {
+                    let item = &draw_list.items()[item_idx];
+                    pass.set_bind_group(1, self.object_bind_group, &[obj_off]);
                     bind_shadow_mesh(&mut pass, item.mesh);
                     pass.draw_indexed(0..item.mesh.index_count, 0, 0..1);
                 }
             }
-            if let (Some(pipe), Some(ibuf)) = (inst_pipe, inst_buf) {
+            if let (Some(pipe), Some((ibuf, inst_base_off))) = (inst_pipe, shared_instances) {
                 pass.set_pipeline(pipe);
                 for batch in draw_list.instanced_batches() {
                     if !mat_casts_shadow(&md, batch.cast_shadows, batch.material) {
@@ -287,5 +315,6 @@ impl Renderer3D {
         }
         drop(pass);
         self.multi_draw = Some(md);
+        shared_instances
     }
 }

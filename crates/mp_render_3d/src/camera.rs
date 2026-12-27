@@ -19,8 +19,10 @@
 //!   `CompareFunc::LessEqual`, avoiding negative depth-bias sign quirks on
 //!   ANGLE/WebGL2 drivers.
 
+/// 4x4 matrix type alias.
 pub type Mat4 = [[f32; 4]; 4];
 
+/// Identity constant.
 pub const IDENTITY: Mat4 = [
     [1.0, 0.0, 0.0, 0.0],
     [0.0, 1.0, 0.0, 0.0],
@@ -31,23 +33,39 @@ pub const IDENTITY: Mat4 = [
 /// Projection mode for [`Camera3D`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Projection3D {
-    Perspective { fov_y_radians: f32 },
-    Orthographic { half_height: f32 },
+    /// Perspective projection variant.
+    Perspective {
+        /// Field of view Y radians.
+        fov_y_radians: f32,
+    },
+    /// Orthographic projection variant.
+    Orthographic {
+        /// Half height.
+        half_height: f32,
+    },
 }
 
 /// A camera looking from `eye` at `target`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera3D {
+    /// Eye.
     pub eye: [f32; 3],
+    /// Target.
     pub target: [f32; 3],
+    /// Up.
     pub up: [f32; 3],
+    /// Field of view Y radians.
     pub fov_y_radians: f32,
+    /// Near.
     pub near: f32,
+    /// Far.
     pub far: f32,
+    /// Projection.
     pub projection: Projection3D,
 }
 
 impl Camera3D {
+    /// Create a new instance.
     pub fn new(
         eye: [f32; 3],
         target: [f32; 3],
@@ -67,6 +85,7 @@ impl Camera3D {
         }
     }
 
+    /// Orthographic.
     pub fn orthographic(
         eye: [f32; 3],
         target: [f32; 3],
@@ -124,6 +143,7 @@ impl Camera3D {
         }
     }
 
+    /// View projection.
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
         let view = self.view_matrix();
         let proj = self.projection_matrix(aspect);

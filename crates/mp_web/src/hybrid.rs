@@ -13,17 +13,25 @@ use crate::hybrid_render::HybridRenderHost;
 
 /// Per-frame callback view of the hybrid renderer.
 pub struct Hybrid3DView<'a> {
+    /// Loaded MSDF font used for the 2D HUD overlay.
     pub font: &'a mp_render_2d::Font,
+    /// Texture slot bound to [`Self::font`].
     pub font_slot: u32,
+    /// Current backing-store canvas width in pixels.
     pub width: u32,
+    /// Current backing-store canvas height in pixels.
     pub height: u32,
+    /// Clamped frame delta time in seconds.
     pub delta_seconds: f32,
 }
 
 /// Uniforms and clear colour returned by a hybrid 3D frame callback.
 pub struct Hybrid3DFrame {
+    /// Camera and lighting uniform block for the 3D stage.
     pub scene: mp_render_3d::SceneUniform,
+    /// Per-object transform uniform block for the 3D mesh.
     pub object: mp_render_3d::ObjectUniform,
+    /// Background clear colour for the colour attachment.
     pub clear_color: mp_render::Color,
 }
 
@@ -89,12 +97,18 @@ where
         &font_path,
     )
     .await?;
+    let clamped = host::physical_size_clamped(&window, &canvas, render.max_texture_dimension_2d())?;
+    if clamped != physical {
+        physical = clamped;
+        render.resize(physical[0], physical[1]);
+    }
     let mut frame = host::FrameState::new();
     let mut presented_frames: u64 = 0;
     loop {
         let timestamp = host::next_frame(&window).await?;
         let delta = frame.begin_frame(timestamp);
-        let next_physical = host::physical_size(&window, &canvas)?;
+        let next_physical =
+            host::physical_size_clamped(&window, &canvas, render.max_texture_dimension_2d())?;
         if next_physical != physical {
             physical = next_physical;
             render.resize(physical[0], physical[1]);

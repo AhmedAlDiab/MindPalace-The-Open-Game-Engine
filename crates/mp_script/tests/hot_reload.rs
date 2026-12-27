@@ -149,11 +149,10 @@ fn plugin_registration_reports_initialization_errors_without_panicking() {
     );
     let mut app = GameApp::from_scene_with_plugin(test_scene(), 42, &plugin).expect("app builds");
     app.run_ticks(1);
-    let state = app.snapshot().script_state.expect("script error metadata");
+    assert!(app.snapshot().script_state.is_none());
     assert!(
-        state["$script_error"]
-            .as_str()
-            .unwrap()
+        app.script_error()
+            .expect("script error")
             .contains("bad-init.luau")
     );
 }
@@ -168,14 +167,11 @@ fn non_function_callbacks_are_rejected_during_initial_load_and_reload() {
     let mut rejected = GameApp::from_scene_with_plugin(test_scene(), 42, &bad_plugin)
         .expect("registration captures invalid callback error");
     rejected.run_ticks(1);
-    let rejected_state = rejected
-        .snapshot()
-        .script_state
-        .expect("callback error metadata");
+    assert!(rejected.snapshot().script_state.is_none());
     assert!(
-        rejected_state["$script_error"]
-            .as_str()
-            .unwrap()
+        rejected
+            .script_error()
+            .expect("callback error")
             .contains("on_tick")
     );
 
@@ -229,11 +225,10 @@ fn watchdog_error_recovers_after_reload_without_rerunning_on_init() {
     );
     let mut app = GameApp::from_scene_with_plugin(test_scene(), 42, &plugin).expect("app");
     app.run_ticks(1);
-    let state = app.snapshot().script_state.expect("watchdog error state");
+    assert!(app.snapshot().script_state.is_none());
     assert!(
-        state["$script_error"]
-            .as_str()
-            .unwrap()
+        app.script_error()
+            .expect("watchdog error")
             .contains("instruction")
     );
     let fixed = "--!strict\nlocal M = {}\nfunction M.on_init(state) state.score = 999 end\nfunction M.on_tick(state) state.score += 10 end\nreturn M\n";
@@ -242,7 +237,7 @@ fn watchdog_error_recovers_after_reload_without_rerunning_on_init() {
     app.run_ticks(1);
     let state = app.snapshot().script_state.expect("recovered state");
     assert_eq!(state["score"], 11);
-    assert!(state.get("$script_error").is_none());
+    assert!(app.script_error().is_none());
 }
 
 #[test]

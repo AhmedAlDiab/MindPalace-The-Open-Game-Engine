@@ -45,21 +45,21 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 
 # The 13 zero-allocation suites (13/13 suites, 20/20 tests):
-cargo test --release --locked -p mp_render_3d --test zero_allocation
-cargo test --release --locked -p mp_audio --test zero_allocation --test zero_allocation_stream
-cargo test --release --locked -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
-cargo test --release --locked -p mp_runtime --test zero_allocation_ui --test zero_allocation_collision --test zero_allocation_motion
+cargo test --release --locked -p mindpalace-render-3d --test zero_allocation
+cargo test --release --locked -p mindpalace-audio --test zero_allocation --test zero_allocation_stream
+cargo test --release --locked -p mindpalace-render-2d -p mindpalace-runtime -p m2_arcade --test zero_allocation
+cargo test --release --locked -p mindpalace-runtime --test zero_allocation_ui --test zero_allocation_collision --test zero_allocation_motion
 # mp_mobile_kit/tests/zero_allocation.rs
-cargo test --release --locked -p mp_mobile_kit --test zero_allocation
+cargo test --release --locked -p mindpalace-mobile-kit --test zero_allocation
 # mp_physics_2d/tests/zero_allocation.rs
-cargo test --release --locked -p mp_physics_2d --test zero_allocation
+cargo test --release --locked -p mindpalace-physics-2d --test zero_allocation
 # mp_runtime/tests/zero_allocation_grid.rs
-cargo test --release --locked -p mp_runtime --test zero_allocation_grid
+cargo test --release --locked -p mindpalace-runtime --test zero_allocation_grid
 # mp_script/tests/zero_allocation.rs
-cargo test --release --locked -p mp_script --test zero_allocation
+cargo test --release --locked -p mindpalace-script --test zero_allocation
 
 # Determinism:
-cargo run -p mp_cli -- sim --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json examples/m2_arcade
+cargo run -p mindpalace-cli -- sim --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json examples/m2_arcade
 
 # Android packaging gates (after `mp build android --release --apk <example>`):
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-16kb.ps1 -Example m2_arcade

@@ -8,30 +8,41 @@ use crate::{CHANNELS, Clip, DEFAULT_SAMPLE_RATE, MAX_CLIP_FRAMES, finite};
 
 /// Minimum and maximum audible oscillator frequencies (Hz).
 pub const MIN_SYNTH_FREQ_HZ: f32 = 20.0;
+/// Maximum synth freq Hz constant.
 pub const MAX_SYNTH_FREQ_HZ: f32 = 20_000.0;
 /// Maximum ADSR segment duration (seconds).
 pub const MAX_ADSR_SECS: f32 = 10.0;
 /// Minimum and maximum synth note duration (seconds).
 pub const MIN_NOTE_SECS: f32 = 0.001;
+/// Maximum note seconds constant.
 pub const MAX_NOTE_SECS: f32 = 30.0;
 
 /// Basic oscillator waveforms supported by the inline mixer synth.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Waveform {
     #[default]
+    /// Sine variant.
     Sine,
+    /// Square variant.
     Square,
+    /// Triangle variant.
     Triangle,
+    /// Saw variant.
     Saw,
+    /// Noise variant.
     Noise,
 }
 
 /// Linear Attack-Decay-Sustain-Release amplitude envelope.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Adsr {
+    /// Attack s.
     pub attack_s: f32,
+    /// Decay s.
     pub decay_s: f32,
+    /// Sustain.
     pub sustain: f32,
+    /// Release s.
     pub release_s: f32,
 }
 
@@ -61,16 +72,24 @@ impl Adsr {
 /// Fixed-size, `Copy` description of a single synthesized note.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SynthNote {
+    /// Waveform.
     pub waveform: Waveform,
+    /// Freq Hz.
     pub freq_hz: f32,
+    /// End freq Hz.
     pub end_freq_hz: f32,
+    /// Duration s.
     pub duration_s: f32,
+    /// Gain.
     pub gain: f32,
+    /// Adsr.
     pub adsr: Adsr,
+    /// Seed.
     pub seed: u64,
 }
 
 impl SynthNote {
+    /// Create a new instance.
     pub fn new(waveform: Waveform, freq_hz: f32, duration_s: f32, gain: f32) -> Self {
         Self {
             waveform,
@@ -83,16 +102,19 @@ impl SynthNote {
         }
     }
 
+    /// Return a copy configured with slide.
     pub fn with_slide(mut self, end_freq_hz: f32) -> Self {
         self.end_freq_hz = end_freq_hz;
         self
     }
 
+    /// Return a copy configured with adsr.
     pub fn with_adsr(mut self, adsr: Adsr) -> Self {
         self.adsr = adsr;
         self
     }
 
+    /// Return a copy configured with seed.
     pub fn with_seed(mut self, seed: u64) -> Self {
         self.seed = seed;
         self
@@ -156,6 +178,7 @@ impl Default for SynthVoiceState {
 }
 
 impl SynthVoiceState {
+    /// Start.
     pub fn start(&mut self, note: SynthNote, sample_rate: u32) {
         let n = note.sanitized();
         let sr = sample_rate.max(1);
@@ -182,6 +205,7 @@ impl SynthVoiceState {
         };
     }
 
+    /// Set sample rate.
     pub fn set_sample_rate(&mut self, sample_rate: u32) {
         let new_sr = sample_rate.max(1);
         if new_sr == self.sample_rate {
@@ -196,10 +220,12 @@ impl SynthVoiceState {
         self.sample_rate = new_sr;
     }
 
+    /// Return `true` if active.
     pub fn is_active(&self) -> bool {
         self.active
     }
 
+    /// Progress.
     pub fn progress(&self) -> f64 {
         if self.total_frames == 0 {
             1.0
@@ -208,6 +234,7 @@ impl SynthVoiceState {
         }
     }
 
+    /// Next sample.
     pub fn next_sample(&mut self) -> f32 {
         if !self.active || self.elapsed >= self.total_frames {
             self.active = false;

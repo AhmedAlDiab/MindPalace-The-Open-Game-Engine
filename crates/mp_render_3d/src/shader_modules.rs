@@ -5,6 +5,7 @@
 pub use crate::shader_lighting::{CORE_COMMON_WGSL, CORE_LIGHTING_WGSL, CORE_SHADOWS_WGSL};
 use crate::wgsl_preprocess::{PreprocessError, PreprocessedWgsl, WgslPreprocessor};
 
+/// Lit single WGSL constant.
 pub const LIT_SINGLE_WGSL: &str = r#"
 #include "core/common.wgsl"
 @group(0) @binding(0) var<uniform> scene: SceneUniform;
@@ -52,6 +53,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// Lit instanced WGSL constant.
 pub const LIT_INSTANCED_WGSL: &str = r#"
 #include "core/common.wgsl"
 @group(0) @binding(0) var<uniform> scene: SceneUniform;
@@ -101,6 +103,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// Shadow depth single WGSL constant.
 pub const SHADOW_DEPTH_SINGLE_WGSL: &str = r#"
 #include "core/common.wgsl"
 @group(0) @binding(0) var<uniform> scene: SceneUniform;
@@ -111,6 +114,7 @@ fn vs_main(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
 }
 "#;
 
+/// Shadow depth instanced WGSL constant.
 pub const SHADOW_DEPTH_INSTANCED_WGSL: &str = r#"
 #include "core/common.wgsl"
 @group(0) @binding(0) var<uniform> scene: SceneUniform;
@@ -126,6 +130,7 @@ fn vs_main(in: VsIn) -> @builtin(position) vec4<f32> {
 }
 "#;
 
+/// Lit skinned WGSL constant.
 pub const LIT_SKINNED_WGSL: &str = r#"
 #include "core/common.wgsl"
 struct SkinUniform {

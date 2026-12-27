@@ -142,7 +142,9 @@ import android.window.*;
 public class Activity extends Context {
     public boolean finishing, destroyed, hasFocus = true;
     public final Window window = new Window();
+    public final android.content.pm.PackageManager packageManager = new android.content.pm.PackageManager();
     public Intent lastStartedIntent;
+    public android.content.pm.PackageManager getPackageManager() { return packageManager; }
     public boolean isFinishing() { return finishing; }
     public boolean isDestroyed() { return destroyed; }
     public boolean hasWindowFocus() { return hasFocus; }

@@ -66,10 +66,15 @@ pub(crate) fn build_manifest() -> Value {
         })
         .collect();
 
+    let components = schema_components(&schema_2d);
+    let widgets = schema_widgets(&schema_2d);
+    let luau_verbs = parse_luau_verbs(mp_script::MP_API_DECLARATION);
+
     json!({
         "cli_version": env!("CARGO_PKG_VERSION"),
         "command": "capabilities",
         "commands": commands,
+        "components": components,
         "error_codes": validate_hints::ERROR_CODES,
         "exit_codes": [
             { "code": 0, "meaning": "success" },
@@ -113,6 +118,8 @@ pub(crate) fn build_manifest() -> Value {
             "skill_md_max_bytes": SKILL_MD_MAX_BYTES,
             "ui_summary_max_bytes": UI_SUMMARY_MAX_BYTES,
         },
+        "luau_verbs": luau_verbs,
+        "mcp_tools": crate::mcp_command::tool_names(),
         "ok": true,
         "schema_3d_digest": digest_summary(&schema_3d, schema_digest::MAX_DIGEST_3D_BYTES),
         "schema_digest": digest_summary(&schema_2d, schema_digest::MAX_DIGEST_BYTES),
@@ -121,5 +128,68 @@ pub(crate) fn build_manifest() -> Value {
             "api_digest": agent_pack::api_digest(),
             "version": agent_pack::SKILL_PACK_VERSION,
         },
+        "widgets": widgets,
     })
+}
+
+fn schema_components(schema: &Value) -> Vec<String> {
+    let defs = schema.get("definitions").or_else(|| schema.get("$defs"));
+    let mut names: Vec<String> = defs
+        .and_then(|d| d.get("Components"))
+        .and_then(|c| c.get("properties"))
+        .and_then(Value::as_object)
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    names.sort_unstable();
+    names
+}
+
+fn schema_widgets(schema: &Value) -> Vec<String> {
+    let defs = schema.get("definitions").or_else(|| schema.get("$defs"));
+    let mut names = Vec::new();
+    let Some(widget_def) = defs.and_then(|d| d.get("WidgetDef")) else {
+        return names;
+    };
+    let branches = widget_def
+        .get("oneOf")
+        .or_else(|| widget_def.get("anyOf"))
+        .and_then(Value::as_array);
+    if let Some(branches) = branches {
+        for branch in branches {
+            let ty = branch
+                .get("properties")
+                .and_then(|p| p.get("type"))
+                .and_then(|t| {
+                    t.get("const").and_then(Value::as_str).or_else(|| {
+                        t.get("enum")
+                            .and_then(Value::as_array)
+                            .and_then(|a| a.first())
+                            .and_then(Value::as_str)
+                    })
+                });
+            if let Some(ty) = ty {
+                names.push(ty.to_owned());
+            }
+        }
+    }
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+fn parse_luau_verbs(decl: &str) -> Vec<String> {
+    let mut verbs = Vec::new();
+    for line in decl.lines() {
+        let trimmed = line.trim();
+        if let Some((name, _rest)) = trimmed.split_once(':')
+            && !name.is_empty()
+            && !name.starts_with("local ")
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            verbs.push(name.to_owned());
+        }
+    }
+    verbs.sort_unstable();
+    verbs.dedup();
+    verbs
 }

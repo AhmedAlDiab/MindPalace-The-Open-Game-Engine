@@ -5,8 +5,11 @@ use std::path::Path;
 
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+/// Sim section.
 pub struct SimSection {
+    /// Default seed.
     pub default_seed: u64,
+    /// Default date.
     pub default_date: Option<String>,
 }
 impl Default for SimSection {
@@ -20,8 +23,11 @@ impl Default for SimSection {
 
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+/// Window section.
 pub struct WindowSection {
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
 }
 impl Default for WindowSection {
@@ -33,10 +39,12 @@ impl Default for WindowSection {
     }
 }
 
+/// Effective seed.
 pub fn effective_seed(flag: Option<u64>, sim: Option<&SimSection>) -> u64 {
     flag.or_else(|| sim.map(|s| s.default_seed)).unwrap_or(42)
 }
 
+/// Initial window.
 pub fn initial_window(window: Option<&WindowSection>) -> Result<(u32, u32), &'static str> {
     let size = window.map(|w| (w.width, w.height)).unwrap_or((360, 800));
     if size.0 == 0 || size.1 == 0 {
@@ -48,6 +56,7 @@ pub fn initial_window(window: Option<&WindowSection>) -> Result<(u32, u32), &'st
 /// Both entry points deserialize the same complete, strict manifest schema.
 pub type LaunchDefaults = crate::manifest::Manifest;
 impl LaunchDefaults {
+    /// Load.
     pub fn load(input: &Path) -> Result<Self, String> {
         let Some(root) = mp_platform::assets::find_project_root(input) else {
             return Ok(Self::default());

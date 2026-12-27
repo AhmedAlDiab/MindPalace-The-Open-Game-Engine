@@ -23,6 +23,7 @@ impl<T: Copy, const N: usize> Default for DraftBag<T, N> {
 }
 
 impl<T: Copy, const N: usize> DraftBag<T, N> {
+    /// Create a new instance.
     pub const fn new() -> Self {
         Self {
             entries: [None; N],
@@ -31,14 +32,17 @@ impl<T: Copy, const N: usize> DraftBag<T, N> {
         }
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
+    /// Remaining.
     pub fn remaining(&self) -> usize {
         self.len.saturating_sub(self.cursor)
     }
@@ -65,7 +69,7 @@ impl<T: Copy, const N: usize> DraftBag<T, N> {
             return;
         }
         for i in (1..count).rev() {
-            let j = (rng.next_u64() as usize) % (i + 1);
+            let j = (rng.next_u64() % (i as u64 + 1)) as usize;
             self.entries.swap(self.cursor + i, self.cursor + j);
         }
     }
@@ -85,14 +89,14 @@ impl<T: Copy, const N: usize> DraftBag<T, N> {
         if self.cursor >= self.len {
             return None;
         }
-        let mut total = 0.0f32;
+        let mut total = 0.0f64;
         for entry in self.entries[self.cursor..self.len].iter().flatten() {
-            total += entry.weight;
+            total += f64::from(entry.weight);
         }
         if !total.is_finite() || total <= 0.0 {
             return None;
         }
-        let mut target = rng.next_f32() * total;
+        let mut target = f64::from(rng.next_f32()) * total;
         let mut chosen = self.len - 1;
         for (i, slot) in self
             .entries
@@ -102,11 +106,12 @@ impl<T: Copy, const N: usize> DraftBag<T, N> {
             .skip(self.cursor)
         {
             if let Some(entry) = slot {
-                if target <= entry.weight {
+                let weight = f64::from(entry.weight);
+                if target <= weight {
                     chosen = i;
                     break;
                 }
-                target -= entry.weight;
+                target -= weight;
             }
         }
         self.entries.swap(self.cursor, chosen);
@@ -145,5 +150,34 @@ mod tests {
         let w1 = a.draw_weighted(&mut rng_a);
         assert!(w1.is_some());
         assert_eq!(a.remaining(), 3);
+    }
+
+    #[test]
+    fn large_finite_weights_draw_without_f32_sum_overflow() {
+        let mut bag: DraftBag<u8, 4> = DraftBag::new();
+        assert!(bag.push(1, f32::MAX * 0.75));
+        assert!(bag.push(2, f32::MAX * 0.75));
+        let mut rng = DeterministicRng::new(7);
+        assert!(bag.draw_weighted(&mut rng).is_some());
+        assert!(bag.draw_weighted(&mut rng).is_some());
+        assert!(bag.draw_weighted(&mut rng).is_none());
+    }
+
+    #[test]
+    fn shuffle_matches_portable_u64_modulo_sequence() {
+        let mut bag: DraftBag<u8, 5> = DraftBag::new();
+        let mut expected = [1u8, 2, 3, 4, 5];
+        for item in expected {
+            assert!(bag.push(item, 1.0));
+        }
+        let mut rng = DeterministicRng::new(12345);
+        bag.shuffle(&mut rng);
+        let mut ref_rng = DeterministicRng::new(12345);
+        for i in (1..expected.len()).rev() {
+            let j = (ref_rng.next_u64() % (i as u64 + 1)) as usize;
+            expected.swap(i, j);
+        }
+        let actual: Vec<u8> = core::iter::from_fn(|| bag.draw()).collect();
+        assert_eq!(actual, expected);
     }
 }

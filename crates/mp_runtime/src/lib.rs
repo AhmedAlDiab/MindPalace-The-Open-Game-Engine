@@ -7,6 +7,12 @@
 //! within [`FixedStage`]. Callers reuse vectors through [`GameApp::quads_into`]
 //! and [`GameApp::reserve_quad_capacity`] to keep the fixed-tick/render hot path
 //! allocation-free.
+//!
+//! Primary types: [`GameApp`], [`GamePlugin`], [`FixedStage`], [`Snapshot`],
+//! [`save::VersionedSave`], and [`ui::UiTree`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -32,6 +38,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod audio_trace;
 pub mod calendar;
 pub mod entity_pool;
 pub mod gestures;
@@ -77,6 +84,7 @@ pub mod prelude;
 pub mod render_stage;
 pub use render_stage::RenderStage;
 pub mod save;
+pub mod save_migrate;
 pub mod scenes;
 mod script_scenes;
 pub mod state_diff;
@@ -114,12 +122,18 @@ pub type FixedSystem = fn(&mut GameApp);
 /// [`RuntimeHook::snapshot_state`] is invoked lazily only inside
 /// [`GameApp::snapshot`], never on the 60 Hz fixed-tick path.
 pub trait RuntimeHook: Send + 'static {
+    /// Optional one-shot initialization invoked before rendering tick 0.
+    fn on_init(&mut self, _app: &mut GameApp) {}
+
+    /// On fixed tick.
     fn on_fixed_tick(&mut self, app: &mut GameApp);
 
+    /// Snapshot state.
     fn snapshot_state(&self) -> Option<Value> {
         None
     }
 
+    /// Used memory.
     fn used_memory(&self) -> usize {
         0
     }
@@ -144,6 +158,7 @@ pub trait RuntimeHook: Send + 'static {
 
 /// A hook that registers components and systems before scene entities load.
 pub trait GamePlugin: Send + Sync + 'static {
+    /// Register.
     fn register(&self, app: &mut GameApp);
 
     /// Optional procedural/predecoded clips created during host setup. The
@@ -175,6 +190,16 @@ pub trait GamePlugin: Send + Sync + 'static {
     ) -> Option<Box<dyn RenderStage>> {
         None
     }
+
+    /// Optional Back-press hook invoked before the host defaults to
+    /// `UiCommand::ExitToHome` or `FinishActivity`. Return `true` to consume.
+    fn on_back_press(&self, _app: &mut GameApp) -> bool {
+        false
+    }
+
+    /// Optional lifecycle hook invoked for `Pause`, `Stop`, and `Destroy`
+    /// before the host drains storage requests and flushes to disk.
+    fn on_lifecycle(&self, _app: &mut GameApp, _event: mp_platform::LifecycleEvent) {}
 }
 
 /// Built-in declarative scene components.
@@ -202,9 +227,13 @@ impl GamePlugin for DeclarativePlugin {
 #[serde(rename_all = "snake_case")]
 pub enum TouchPhase {
     #[default]
+    /// Down variant.
     Down,
+    /// Move variant.
     Move,
+    /// Up variant.
     Up,
+    /// Cancel variant.
     Cancel,
 }
 
@@ -212,13 +241,17 @@ pub enum TouchPhase {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct InputEvent {
+    /// Tick.
     pub tick: u64,
     /// Stable id to move. When omitted, an entity named `player` is moved.
     #[serde(default)]
     pub target: Option<u64>,
+    /// X component.
     pub x: f32,
+    /// Y component.
     pub y: f32,
     #[serde(default)]
+    /// Phase.
     pub phase: TouchPhase,
     /// Multi-touch pointer id. Single-pointer scripts omit it and keep `0`.
     #[serde(default)]
@@ -235,9 +268,13 @@ pub struct InputEvent {
 /// One live multi-touch sample, ingested at the next tick boundary.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchEvent {
+    /// Pointer identifier.
     pub pointer_id: u32,
+    /// X component.
     pub x: f32,
+    /// Y component.
     pub y: f32,
+    /// Phase.
     pub phase: TouchPhase,
     /// Event time in microseconds, monotonic within one run.
     ///
@@ -248,18 +285,66 @@ pub struct TouchEvent {
     pub timestamp_us: u64,
 }
 
+/// Built-in action names allowed in [`InputScript::held`] without redeclaration.
+pub const BUILTIN_ACTIONS: &[&str] = &[
+    "tap",
+    "hold",
+    "drag",
+    "move_left",
+    "move_right",
+    "move_up",
+    "move_down",
+    "jump",
+    "confirm",
+    "cancel",
+];
+
+/// A tick-stamped held-input interval shared by `mp playtest`, `mp sim`, and `mp record`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HeldInput {
+    /// Start tick.
+    pub start_tick: u64,
+    /// End tick.
+    pub end_tick: u64,
+    /// Action.
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// X component.
+    pub x: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Y component.
+    pub y: Option<f32>,
+}
+
 /// JSON input script. Events are grouped by tick when installed.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct InputScript {
     #[serde(default)]
+    /// Events.
     pub events: Vec<InputEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Seed.
     pub seed: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Date.
     pub date: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Insets.
     pub insets: Option<SafeAreaInsets>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Stuck window.
+    pub stuck_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Stuck threshold in pixels.
+    pub stuck_threshold_px: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Held.
+    pub held: Vec<HeldInput>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Defined actions.
+    pub defined_actions: Vec<String>,
 }
 
 impl InputScript {
@@ -267,14 +352,38 @@ impl InputScript {
     pub fn to_json_pretty(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string_pretty(self)
     }
+
+    /// Return `true` if at least one held interval covers `tick`.
+    pub fn is_held_active(&self, tick: u64) -> bool {
+        self.held
+            .iter()
+            .any(|h| tick >= h.start_tick && tick <= h.end_tick)
+    }
+
+    /// Validate that every `held[*].action` is either built-in or in `defined_actions`.
+    pub fn unknown_actions(&self) -> Vec<String> {
+        let mut unknown = Vec::new();
+        for h in &self.held {
+            let ok = BUILTIN_ACTIONS.contains(&h.action.as_str())
+                || self.defined_actions.iter().any(|a| a == &h.action);
+            if !ok && !unknown.contains(&h.action) {
+                unknown.push(h.action.clone());
+            }
+        }
+        unknown
+    }
 }
 
 /// Why a scene could not be turned into a live world.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BuildError {
+    /// Invalid hierarchy variant.
     InvalidHierarchy(String),
+    /// Duplicate camera variant.
     DuplicateCamera,
+    /// Duplicate identifier variant.
     DuplicateId(u64),
+    /// Asset variant.
     Asset(String),
 }
 
@@ -302,6 +411,7 @@ pub struct AtlasAsset {
     pub meta_path: PathBuf,
     /// Resolved raw `.rgba` path passed to the asset source.
     pub image_path: PathBuf,
+    /// Meta.
     pub meta: AtlasMeta,
     /// Slot 0 is reserved for the renderer's white texture.
     pub texture_slot_id: u32,
@@ -310,10 +420,15 @@ pub struct AtlasAsset {
 /// CPU-only MSDF metadata and its deterministic renderer texture slot.
 #[derive(Clone, Debug)]
 pub struct FontAsset {
+    /// Reference.
     pub reference: String,
+    /// Meta path.
     pub meta_path: PathBuf,
+    /// Image path.
     pub image_path: PathBuf,
+    /// Meta.
     pub meta: MsdfFontMeta,
+    /// Texture slot identifier.
     pub texture_slot_id: u32,
 }
 
@@ -331,10 +446,12 @@ pub struct ComponentRegistry {
 }
 
 impl ComponentRegistry {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Register.
     pub fn register<T>(&mut self, name: &'static str)
     where
         T: Serialize + DeserializeOwned + Send + Sync + 'static,
@@ -352,10 +469,12 @@ impl ComponentRegistry {
         });
     }
 
+    /// Contains.
     pub fn contains(&self, name: &str) -> bool {
         self.entries.iter().any(|entry| entry.name == name)
     }
 
+    /// Names.
     pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.entries.iter().map(|entry| entry.name)
     }
@@ -400,9 +519,13 @@ pub struct Snapshot {
     /// Always [`SNAPSHOT_SCHEMA_URL`]; ignored when reading.
     #[serde(rename = "$schema", skip_deserializing, default = "snapshot_schema")]
     pub schema: &'static str,
+    /// Tick.
     pub tick: u64,
+    /// Time seconds.
     pub time_seconds: f64,
+    /// State hash.
     pub state_hash: String,
+    /// Entities.
     pub entities: Vec<SnapshotEntity>,
     /// Lazily extracted script state; omitted when no scripting hook is active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -414,10 +537,14 @@ fn snapshot_schema() -> &'static str {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+/// Snapshot entity.
 pub struct SnapshotEntity {
+    /// Identifier.
     pub id: u64,
     #[serde(default)]
+    /// Name.
     pub name: Option<String>,
+    /// Components.
     pub components: BTreeMap<String, Value>,
 }
 
@@ -459,6 +586,7 @@ pub struct GameApp {
     texture_slots: runtime_assets::TextureSlotAllocator,
     asset_source: Option<Arc<dyn AssetSource>>,
     audio: Option<AudioHandle>,
+    audio_trace: audio_trace::AudioTrace,
     music: Option<music::MusicStage>,
     /// Device frames rendered at the previous automatic music pump.
     music_pump_frame: u64,
@@ -474,6 +602,10 @@ pub struct GameApp {
     scene_manager: scenes::SceneManager,
     utc_timestamp_override: Option<i64>,
     runtime_hook: Option<Box<dyn RuntimeHook>>,
+    initial_frame_prepared: bool,
+    held_actions: [[u8; 32]; 8],
+    held_action_lens: [u8; 8],
+    held_action_count: usize,
 }
 
 impl GameApp {
@@ -576,6 +708,7 @@ impl GameApp {
             texture_slots: runtime_assets::TextureSlotAllocator::new(),
             asset_source: source,
             audio: None,
+            audio_trace: audio_trace::AudioTrace::disabled(),
             music: None,
             music_pump_frame: 0,
             id_scratch: Vec::with_capacity(256),
@@ -588,6 +721,10 @@ impl GameApp {
             scene_manager: scenes::SceneManager::new(),
             utc_timestamp_override: None,
             runtime_hook: None,
+            initial_frame_prepared: false,
+            held_actions: [[0; 32]; 8],
+            held_action_lens: [0; 8],
+            held_action_count: 0,
         };
         DeclarativePlugin.register(&mut app);
         if let Some(plugin) = plugin {
@@ -598,6 +735,7 @@ impl GameApp {
         Ok(app)
     }
 
+    /// Register component.
     pub fn register_component<T>(&mut self, name: &'static str)
     where
         T: Serialize + DeserializeOwned + Send + Sync + 'static,
@@ -605,18 +743,22 @@ impl GameApp {
         self.registry.register::<T>(name);
     }
 
+    /// Registry.
     pub fn registry(&self) -> &ComponentRegistry {
         &self.registry
     }
 
+    /// Scene.
     pub fn scene(&self) -> &Scene {
         &self.scene
     }
 
+    /// Scene path.
     pub fn scene_path(&self) -> &Path {
         &self.scene_path
     }
 
+    /// World.
     pub fn world(&self) -> &MpWorld {
         &self.world
     }
@@ -650,14 +792,17 @@ impl GameApp {
         self.world.despawn(id)
     }
 
+    /// Entity.
     pub fn entity(&self, id: StableId) -> Option<Entity> {
         self.world.entity(id)
     }
 
+    /// Set name.
     pub fn set_name(&mut self, id: StableId, name: Option<String>) {
         self.names.insert(id, name);
     }
 
+    /// Find named.
     pub fn find_named(&self, name: &str) -> Option<StableId> {
         self.names.iter().find_map(|(id, candidate)| {
             candidate
@@ -667,50 +812,101 @@ impl GameApp {
         })
     }
 
+    /// Tick.
     pub fn tick(&self) -> u64 {
         self.tick
     }
 
+    /// Clear all active held actions (zero heap allocations).
+    pub fn clear_held_actions(&mut self) {
+        self.held_action_count = 0;
+    }
+
+    /// Mark a named action as held or released for the current tick (zero heap allocations).
+    pub fn set_held_action(&mut self, action: &str, active: bool) {
+        let bytes = action.as_bytes();
+        if bytes.is_empty() || bytes.len() > 32 {
+            return;
+        }
+        if let Some(idx) = (0..self.held_action_count)
+            .find(|&i| &self.held_actions[i][..self.held_action_lens[i] as usize] == bytes)
+        {
+            if !active {
+                let last = self.held_action_count - 1;
+                self.held_actions[idx] = self.held_actions[last];
+                self.held_action_lens[idx] = self.held_action_lens[last];
+                self.held_action_count = last;
+            }
+            return;
+        }
+        if active && self.held_action_count < self.held_actions.len() {
+            let idx = self.held_action_count;
+            self.held_actions[idx][..bytes.len()].copy_from_slice(bytes);
+            self.held_action_lens[idx] = bytes.len() as u8;
+            self.held_action_count += 1;
+        }
+    }
+
+    /// Return `true` if `action` is currently held via replay or host input.
+    pub fn is_action_held(&self, action: &str) -> bool {
+        let bytes = action.as_bytes();
+        (0..self.held_action_count)
+            .any(|i| &self.held_actions[i][..self.held_action_lens[i] as usize] == bytes)
+    }
+
+    /// Time seconds.
     pub fn time_seconds(&self) -> f64 {
         self.tick as f64 * mp_core::FIXED_TIMESTEP_SECS
     }
 
+    /// Time control.
     pub fn time_control(&self) -> &TimeControl {
         &self.time_control
     }
+    /// Time control mut.
     pub fn time_control_mut(&mut self) -> &mut TimeControl {
         &mut self.time_control
     }
+    /// World delta time.
     pub fn world_dt(&self) -> f32 {
         self.time_control.world_dt()
     }
+    /// Unscaled delta time.
     pub fn unscaled_dt(&self) -> f32 {
         self.time_control.unscaled_dt()
     }
+    /// Set time scale.
     pub fn set_time_scale(&mut self, scale: f32) {
         self.time_control.set_time_scale(scale);
     }
+    /// Hitstop.
     pub fn hitstop(&mut self, ticks: u32) {
         self.time_control.hitstop(ticks);
     }
+    /// Add unscaled system.
     pub fn add_unscaled_system(&mut self, system: FixedSystem) {
         self.unscaled_systems.push(system);
     }
+    /// World transform.
     pub fn world_transform(&self, id: StableId) -> Option<Transform> {
         hierarchy::world_transform(&self.world, id)
     }
 
+    /// Camera.
     pub fn camera(&self) -> &Camera2D {
         &self.camera
     }
 
+    /// Camera rig.
     pub fn camera_rig(&self) -> &CameraRig {
         &self.camera_rig
     }
+    /// Camera rig mut.
     pub fn camera_rig_mut(&mut self) -> &mut CameraRig {
         &mut self.camera_rig
     }
 
+    /// RNG.
     pub fn rng(&self) -> &DeterministicRng {
         &self.rng
     }
@@ -730,6 +926,44 @@ impl GameApp {
     /// mixing remains exclusively in the backend callback.
     pub fn audio_mut(&mut self) -> Option<&mut AudioHandle> {
         self.audio.as_mut()
+    }
+
+    /// Returns deterministically sorted entity-name pairs currently overlapping
+    /// in the 2D collision world (for `mp perceive`).
+    pub fn physics_contact_pairs(&self) -> Vec<(String, String)> {
+        let mut world = self.collision_diagnostics.borrow_mut();
+        world.rebuild(&self.world);
+        let mut pairs = Vec::new();
+        world.overlap_pairs(&mut pairs);
+        let mut out: Vec<(String, String)> = pairs
+            .into_iter()
+            .filter_map(|pair| {
+                let a = self.names.get(&pair.a)?.as_ref()?.clone();
+                let b = self.names.get(&pair.b)?.as_ref()?.clone();
+                if a <= b { Some((a, b)) } else { Some((b, a)) }
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Enables or disables opt-in deterministic audio command tracing for headless
+    /// verification and perception. Disabled by default with zero heap allocations.
+    pub fn enable_audio_trace(&mut self, enabled: bool) {
+        self.audio_trace.set_enabled(enabled);
+    }
+
+    /// Read-only access to the opt-in audio trace buffer.
+    pub fn audio_trace(&self) -> &audio_trace::AudioTrace {
+        &self.audio_trace
+    }
+
+    /// Records an audio command at the current simulation tick when tracing is enabled.
+    pub fn record_audio_command(&mut self, cmd: mp_audio::AudioCommand) {
+        if self.audio_trace.is_enabled() {
+            self.audio_trace.record_command(self.tick, cmd);
+        }
     }
 
     /// Opens an OGG/Vorbis track and streams it through the installed audio
@@ -871,6 +1105,7 @@ impl GameApp {
         })
     }
 
+    /// Set utc timestamp override.
     pub fn set_utc_timestamp_override(&mut self, seconds: Option<i64>) {
         self.utc_timestamp_override = seconds;
     }
@@ -888,10 +1123,12 @@ impl GameApp {
         calendar::daily_seed(self.utc_date(), salt)
     }
 
+    /// Safe area.
     pub fn safe_area(&self) -> SafeAreaInsets {
         self.safe_area
     }
 
+    /// Set safe area.
     pub fn set_safe_area(&mut self, insets: SafeAreaInsets) {
         self.safe_area = insets;
     }
@@ -922,10 +1159,12 @@ impl GameApp {
         self.buffered_touches.dropped()
     }
 
+    /// Gesture config.
     pub fn gesture_config(&self) -> GestureConfig {
         self.gestures.config()
     }
 
+    /// Set gesture config.
     pub fn set_gesture_config(&mut self, config: GestureConfig) -> bool {
         self.gestures.set_config(config)
     }
@@ -940,10 +1179,12 @@ impl GameApp {
         self.strokes.dropped()
     }
 
+    /// Stroke config.
     pub fn stroke_config(&self) -> StrokeConfig {
         self.strokes.config()
     }
 
+    /// Set stroke config.
     pub fn set_stroke_config(&mut self, config: StrokeConfig) -> bool {
         self.strokes.set_config(config)
     }
@@ -1129,7 +1370,11 @@ impl GameApp {
             self.tick_touches.rotate_right(deferred);
             self.gestures.process(self.tick, &self.tick_touches);
             self.strokes.process(&self.tick_touches);
-            self.run_fixed_systems(FixedStage::PreUpdate, pre);
+            if self.tick == 1 && self.initial_frame_prepared {
+                // `prepare_initial_frame()` already ran `PreUpdate` before tick 1.
+            } else {
+                self.run_fixed_systems(FixedStage::PreUpdate, pre);
+            }
             self.run_fixed_systems(FixedStage::Update, update);
             if let Some(mut hook) = self.runtime_hook.take() {
                 hook.on_fixed_tick(self);
@@ -1179,10 +1424,40 @@ impl GameApp {
         std::mem::take(&mut self.transition_event)
     }
 
+    /// Run ticks.
     pub fn run_ticks(&mut self, count: u64) {
         for _ in 0..count {
             self.step();
         }
+    }
+
+    /// Run startup initialization and presentation once without advancing `tick`.
+    ///
+    /// Executes `FixedStage::PreUpdate`, `RuntimeHook::on_init`,
+    /// `FixedStage::PostUpdate`, and `step_camera()` so `mp snap --tick 0`
+    /// renders initialized state instead of raw authored JSON. Skips
+    /// `FixedStage::Update` and `demo_motion_tick`, keeping `tick() == 0`.
+    /// Idempotent and a no-op when `tick != 0`.
+    pub fn prepare_initial_frame(&mut self) {
+        if self.tick != 0 || self.initial_frame_prepared {
+            return;
+        }
+        self.initial_frame_prepared = true;
+        let pre = self
+            .fixed_systems
+            .get(&FixedStage::PreUpdate)
+            .map_or(0, Vec::len);
+        self.run_fixed_systems(FixedStage::PreUpdate, pre);
+        if let Some(mut hook) = self.runtime_hook.take() {
+            hook.on_init(self);
+            self.runtime_hook = Some(hook);
+        }
+        let post = self
+            .fixed_systems
+            .get(&FixedStage::PostUpdate)
+            .map_or(0, Vec::len);
+        self.run_fixed_systems(FixedStage::PostUpdate, post);
+        self.step_camera();
     }
 
     fn load_entities(&mut self) -> Result<(), BuildError> {
@@ -1384,14 +1659,17 @@ impl GameApp {
         Ok(())
     }
 
+    /// Atlas assets.
     pub fn atlas_assets(&self) -> impl Iterator<Item = &AtlasAsset> {
         runtime_assets::active_first(&self.atlases)
     }
 
+    /// Font assets.
     pub fn font_assets(&self) -> impl Iterator<Item = &FontAsset> {
         runtime_assets::active_first(&self.fonts)
     }
 
+    /// Asset source.
     pub fn asset_source(&self) -> Option<&Arc<dyn AssetSource>> {
         self.asset_source.as_ref()
     }
@@ -1495,6 +1773,7 @@ impl GameApp {
         }
     }
 
+    /// Canonical state string.
     pub fn canonical_state_string(&self) -> String {
         let snapshot = self.snapshot();
         let value = canonical_state_value(
@@ -1554,7 +1833,11 @@ impl GameApp {
             let Some(transform) = self.world_transform(id) else {
                 continue;
             };
-            if transform.scale_x == 0.0 || transform.scale_y == 0.0 {
+            if !transform.scale_x.is_finite()
+                || !transform.scale_y.is_finite()
+                || transform.scale_x == 0.0
+                || transform.scale_y == 0.0
+            {
                 continue;
             }
             let screen_space = self.world.world().get::<&ScreenSpace>(entity).is_ok();
@@ -1729,6 +2012,7 @@ impl GameApp {
         out.extend_from_slice(batch.instances());
     }
 
+    /// Camera view.
     pub fn camera_view(&self) -> CameraView {
         let (w, h) = self.canvas_size();
         self.camera_rig.view([w as f32, h as f32])
@@ -1744,6 +2028,7 @@ impl GameApp {
         self.camera_rig.step(target, [w as f32, h as f32]);
     }
 
+    /// Canvas size.
     pub fn canvas_size(&self) -> (u32, u32) {
         (
             self.scene.canvas.width.max(1),
@@ -1751,15 +2036,18 @@ impl GameApp {
         )
     }
 
+    /// Clear color.
     pub fn clear_color(&self) -> Color {
         let [r, g, b, a] = self.scene.canvas.background;
         Color::new(r, g, b, a)
     }
 
+    /// Clear color linear.
     pub fn clear_color_linear(&self) -> [f32; 4] {
         self.clear_color().to_linear()
     }
 
+    /// Background srgb8.
     pub fn background_srgb8(&self) -> [u8; 4] {
         self.clear_color().to_srgb8()
     }
@@ -1909,8 +2197,11 @@ where
 
 fn check_hierarchy(scene: &Scene) -> Result<(), BuildError> {
     mp_schema::validate_hierarchy(scene).map_err(|report| {
-        let error = &report.errors[0];
-        BuildError::InvalidHierarchy(format!("{}: {}", error.code, error.message))
+        if let Some(error) = report.errors.first() {
+            BuildError::InvalidHierarchy(format!("{}: {}", error.code, error.message))
+        } else {
+            BuildError::InvalidHierarchy("invalid hierarchy".to_owned())
+        }
     })
 }
 

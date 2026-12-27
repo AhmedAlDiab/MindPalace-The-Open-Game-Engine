@@ -50,6 +50,7 @@ pub struct RevealMaskPass {
 
 impl RevealMaskPass {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Create a new instance.
     pub fn new(
         backend: &mut impl AsyncGpuBackend,
         target_format: TextureFormat,
@@ -59,6 +60,7 @@ impl RevealMaskPass {
         pollster::block_on(Self::new_async(backend, target_format, width, height))
     }
 
+    /// New async.
     pub async fn new_async(
         backend: &mut impl AsyncGpuBackend,
         target_format: TextureFormat,
@@ -134,11 +136,13 @@ impl RevealMaskPass {
         })
     }
 
+    /// Format.
     pub fn format(&self) -> TextureFormat {
         self.target_format
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Rebuild for format.
     pub fn rebuild_for_format(
         &mut self,
         backend: &mut impl AsyncGpuBackend,
@@ -147,6 +151,7 @@ impl RevealMaskPass {
         pollster::block_on(self.rebuild_for_format_async(backend, format))
     }
 
+    /// Rebuild for format async.
     pub async fn rebuild_for_format_async(
         &mut self,
         backend: &mut impl AsyncGpuBackend,
@@ -162,10 +167,12 @@ impl RevealMaskPass {
         Ok(())
     }
 
+    /// Begin frame.
     pub fn begin_frame(&mut self) {
         self.poly_pipeline.begin_frame();
     }
 
+    /// Resize.
     pub fn resize(&mut self, backend: &mut dyn GpuBackend, width: u32, height: u32) {
         let width = width.max(1);
         let height = height.max(1);
@@ -238,10 +245,12 @@ impl RevealMaskPass {
         pass.draw(0..3, 0..1);
     }
 
+    /// Mask target.
     pub fn mask_target(&self) -> RenderTargetInfo {
         self.mask_target
     }
 
+    /// Destroy.
     pub fn destroy(self, backend: &mut dyn GpuBackend) {
         backend.destroy_bind_group(self.composite_bg);
         backend.destroy_pipeline(self.composite_pipeline);

@@ -11,10 +11,15 @@ use crate::{ScriptVm, parse_error_line};
 
 /// Callback table extracted from a freshly compiled Luau module chunk.
 pub struct ReloadedCallbacks {
+    /// On init.
     pub on_init: Option<Function>,
+    /// On tick.
     pub on_tick: Option<Function>,
+    /// On gesture.
     pub on_gesture: Option<Function>,
+    /// On UI.
     pub on_ui: Option<Function>,
+    /// On reload.
     pub on_reload: Option<Function>,
 }
 
