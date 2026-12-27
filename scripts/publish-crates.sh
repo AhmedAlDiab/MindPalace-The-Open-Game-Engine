@@ -34,10 +34,16 @@ PUBLISH_ORDER=(
 
 USER_AGENT="mindpalace-publish-script (https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine)"
 MAX_TARBALL_BYTES=$((10 * 1024 * 1024))
+MAX_RATE_LIMIT_RETRIES=3
+RETRY_AFTER_BUFFER_SECS=5
+RETRY_AFTER_MIN_SECS=5
+RETRY_AFTER_MAX_SECS=900
+RETRY_AFTER_FALLBACK_SECS=60
 
 MODE=""
 STRICT=0
 DELAY_SECS=5
+VERSION=""
 
 usage() {
   cat <<'EOF'
@@ -59,43 +65,6 @@ Options:
 EOF
 }
 
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --dry-run)
-      MODE="dry-run"
-      shift
-      ;;
-    --publish)
-      MODE="publish"
-      shift
-      ;;
-    --check-parity)
-      MODE="check-parity"
-      shift
-      ;;
-    --strict)
-      STRICT=1
-      shift
-      ;;
-    --delay-secs)
-      [[ $# -ge 2 ]] || { echo "error: --delay-secs requires a value" >&2; exit 2; }
-      DELAY_SECS="$2"
-      shift 2
-      ;;
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    *)
-      echo "error: unknown argument '$1'" >&2
-      usage >&2
-      exit 2
-      ;;
-  esac
-done
-
-[[ -n "$MODE" ]] || { usage >&2; exit 2; }
-
 workspace_version() {
   awk '
     /^\[workspace\.package\][[:space:]]*$/ { in_sec = 1; next }
@@ -109,8 +78,56 @@ workspace_version() {
   ' Cargo.toml
 }
 
-VERSION="$(workspace_version)"
-[[ -n "$VERSION" ]] || { echo "error: could not parse [workspace.package].version from Cargo.toml" >&2; exit 1; }
+extract_retry_after_ts() {
+  local output="$1"
+  local ts
+  ts="$(printf '%s\n' "$output" | sed -nE 's/.*[Pp]lease try again after ([A-Za-z]{3},[[:space:]]+[0-9]{1,2}[[:space:]]+[A-Za-z]{3}[[:space:]]+[0-9]{4}[[:space:]]+[0-9]{2}:[0-9]{2}:[0-9]{2}[[:space:]]+GMT).*/\1/p' | head -n 1)"
+  printf '%s' "$ts"
+}
+
+parse_retry_after_epoch() {
+  local ts="$1"
+  [[ -n "$ts" ]] || return 1
+  local epoch=""
+  if epoch="$(date -u -d "$ts" +%s 2>/dev/null)" && [[ "$epoch" =~ ^[0-9]+$ ]]; then
+    printf '%s' "$epoch"
+    return 0
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    if epoch="$(python3 - "$ts" <<'PY'
+import sys
+from email.utils import parsedate_to_datetime
+dt = parsedate_to_datetime(sys.argv[1])
+if dt is None or dt.tzinfo is None:
+    sys.exit(1)
+print(int(dt.timestamp()))
+PY
+)" && [[ "$epoch" =~ ^[0-9]+$ ]]; then
+      printf '%s' "$epoch"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+compute_retry_after_wait() {
+  local output="$1"
+  local now_epoch="${2:-$(date -u +%s)}"
+  local ts=""
+  ts="$(extract_retry_after_ts "$output")"
+  local target_epoch=""
+  if ! target_epoch="$(parse_retry_after_epoch "$ts")"; then
+    printf '%s\n' "$RETRY_AFTER_FALLBACK_SECS"
+    return 0
+  fi
+  local wait_secs=$((target_epoch - now_epoch + RETRY_AFTER_BUFFER_SECS))
+  if [[ "$wait_secs" -lt "$RETRY_AFTER_MIN_SECS" ]]; then
+    wait_secs="$RETRY_AFTER_MIN_SECS"
+  elif [[ "$wait_secs" -gt "$RETRY_AFTER_MAX_SECS" ]]; then
+    wait_secs="$RETRY_AFTER_MAX_SECS"
+  fi
+  printf '%s\n' "$wait_secs"
+}
 
 # Print "<http_code> <max_stable_version_or_empty>" for a crate on crates.io.
 query_crates_io() {
@@ -271,13 +288,14 @@ run_publish() {
     exit 1
   fi
   echo "publish-crates: publishing ${#PUBLISH_ORDER[@]} crates at version ${VERSION}"
-  local crate attempt
+  local crate attempt rate_limit_retries
   for crate in "${PUBLISH_ORDER[@]}"; do
     if version_exists_on_crates_io "$crate" "$VERSION"; then
       echo "publish-crates: skipping ${crate}@${VERSION} (already published)"
       continue
     fi
     attempt=1
+    rate_limit_retries=0
     while true; do
       local pub_out=""
       if pub_out="$(cargo publish -j 1 -p "$crate" --locked 2>&1)"; then
@@ -285,7 +303,20 @@ run_publish() {
         break
       fi
       printf '%s\n' "$pub_out" >&2
-      if [[ "$attempt" -lt 3 ]] && grep -qiE "429|too many requests|50[0234]|timeout|timed out|temporarily unavailable|connection reset" <<< "$pub_out"; then
+      if grep -qiE "429|too many requests" <<< "$pub_out"; then
+        if [[ "$rate_limit_retries" -lt "$MAX_RATE_LIMIT_RETRIES" ]]; then
+          rate_limit_retries=$((rate_limit_retries + 1))
+          local retry_ts="" wait_secs=""
+          retry_ts="$(extract_retry_after_ts "$pub_out")"
+          wait_secs="$(compute_retry_after_wait "$pub_out")"
+          echo "publish-crates: HTTP 429 rate-limited publishing ${crate} (rate-limit retry ${rate_limit_retries}/${MAX_RATE_LIMIT_RETRIES}, retry-after: ${retry_ts:-unknown}); sleeping ${wait_secs}s"
+          sleep "$wait_secs"
+          continue
+        fi
+        echo "error: exceeded ${MAX_RATE_LIMIT_RETRIES} HTTP 429 retries publishing ${crate}@${VERSION}" >&2
+        exit 1
+      fi
+      if [[ "$attempt" -lt 3 ]] && grep -qiE "50[0234]|timeout|timed out|temporarily unavailable|connection reset" <<< "$pub_out"; then
         echo "publish-crates: transient error publishing ${crate} (attempt ${attempt}/3); retrying in 30s"
         sleep 30
         attempt=$((attempt + 1))
@@ -364,8 +395,54 @@ run_check_parity() {
   echo "publish-crates: all ${#PUBLISH_ORDER[@]} crates match version ${VERSION} on crates.io."
 }
 
-case "$MODE" in
-  dry-run) run_dry_run ;;
-  publish) run_publish ;;
-  check-parity) run_check_parity ;;
-esac
+main() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --dry-run)
+        MODE="dry-run"
+        shift
+        ;;
+      --publish)
+        MODE="publish"
+        shift
+        ;;
+      --check-parity)
+        MODE="check-parity"
+        shift
+        ;;
+      --strict)
+        STRICT=1
+        shift
+        ;;
+      --delay-secs)
+        [[ $# -ge 2 ]] || { echo "error: --delay-secs requires a value" >&2; exit 2; }
+        DELAY_SECS="$2"
+        shift 2
+        ;;
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      *)
+        echo "error: unknown argument '$1'" >&2
+        usage >&2
+        exit 2
+        ;;
+    esac
+  done
+
+  [[ -n "$MODE" ]] || { usage >&2; exit 2; }
+
+  VERSION="$(workspace_version)"
+  [[ -n "$VERSION" ]] || { echo "error: could not parse [workspace.package].version from Cargo.toml" >&2; exit 1; }
+
+  case "$MODE" in
+    dry-run) run_dry_run ;;
+    publish) run_publish ;;
+    check-parity) run_check_parity ;;
+  esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

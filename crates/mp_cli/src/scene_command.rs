@@ -36,12 +36,13 @@ pub(crate) fn run_set(
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
+    let scene_path = crate::project::resolve_scene(path)?;
     let _write_lock = if dry_run {
         None
     } else {
-        Some(write::SceneWriteLock::acquire(path)?)
+        Some(write::SceneWriteLock::acquire(&scene_path)?)
     };
-    let loaded = load(path)?;
+    let loaded = load_resolved(scene_path)?;
     let actual_rev = check_expect_rev(&loaded, expect_rev, json_output, verbose)?;
     let value: Value = serde_json::from_str(raw_value)
         .map_err(|error| CliError::validation(format!("invalid JSON value: {error}")))?;
@@ -73,12 +74,13 @@ pub(crate) fn run_patch(
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
+    let scene_path = crate::project::resolve_scene(path)?;
     let _write_lock = if dry_run {
         None
     } else {
-        Some(write::SceneWriteLock::acquire(path)?)
+        Some(write::SceneWriteLock::acquire(&scene_path)?)
     };
-    let loaded = load(path)?;
+    let loaded = load_resolved(scene_path)?;
     let actual_rev = check_expect_rev(&loaded, expect_rev, json_output, verbose)?;
     let patch: Value = serde_json::from_str(raw_patch)
         .map_err(|error| CliError::validation(format!("invalid JSON patch: {error}")))?;
@@ -211,8 +213,7 @@ fn check_expect_rev(
     Err(CliError::conflict(msg).reported_if(json_output))
 }
 
-fn load(path: &Path) -> Result<LoadedScene, CliError> {
-    let scene_path = crate::project::resolve_scene(path)?;
+fn load_resolved(scene_path: PathBuf) -> Result<LoadedScene, CliError> {
     let bytes = std::fs::read(&scene_path).map_err(|error| {
         CliError::asset(format!("could not read {}: {error}", scene_path.display()))
     })?;
@@ -226,6 +227,11 @@ fn load(path: &Path) -> Result<LoadedScene, CliError> {
         bytes,
         document,
     })
+}
+
+#[cfg(test)]
+fn load(path: &Path) -> Result<LoadedScene, CliError> {
+    load_resolved(crate::project::resolve_scene(path)?)
 }
 
 #[allow(clippy::too_many_arguments)] // internal result envelope mirrors the command flags

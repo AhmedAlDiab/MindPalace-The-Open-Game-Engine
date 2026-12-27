@@ -102,7 +102,14 @@ fn is_stale_lock(lock_path: &Path) -> bool {
 
 #[cfg(unix)]
 fn pid_is_alive(pid: u32) -> bool {
-    Path::new(&format!("/proc/{pid}")).exists()
+    if pid == 0 {
+        return false;
+    }
+    if Path::new("/proc").is_dir() {
+        Path::new(&format!("/proc/{pid}")).exists()
+    } else {
+        true
+    }
 }
 
 #[cfg(not(unix))]

@@ -192,3 +192,45 @@ fn batch_rejects_traversal_unknown_fields_and_excess_ticks() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn batch_applies_manifest_sim_default_seed_and_date() {
+    let dir = fixture_dir("defaults");
+    let scene = dir.join("scene.json");
+    let spec = dir.join("verify.json");
+    std::fs::write(&scene, valid_scene()).unwrap();
+    std::fs::write(
+        dir.join("mindpalace.toml"),
+        "[project]\nname = \"batch_defaults\"\nmain_scene = \"scene.json\"\n[sim]\ndefault_seed = 77\ndefault_date = \"2026-07-04\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &spec,
+        r#"{ "scene": "scene.json", "validate": true, "sim": { "ticks": 2 } }"#,
+    )
+    .unwrap();
+    let batch_out = Command::new(mp())
+        .args(["batch", spec.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    let batch_json = parse_json(&batch_out.stdout);
+    assert_eq!(batch_out.status.code(), Some(0), "{batch_json}");
+    let sim_out = Command::new(mp())
+        .args([
+            "sim",
+            scene.to_str().unwrap(),
+            "--ticks",
+            "2",
+            "--seed",
+            "77",
+            "--date",
+            "2026-07-04",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let sim_json = parse_json(&sim_out.stdout);
+    assert_eq!(sim_out.status.code(), Some(0), "{sim_json}");
+    assert_eq!(batch_json["state_hash"], sim_json["state_hash"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}

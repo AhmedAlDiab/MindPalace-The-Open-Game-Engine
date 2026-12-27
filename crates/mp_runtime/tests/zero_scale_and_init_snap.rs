@@ -225,9 +225,16 @@ fn prepare_initial_frame_runs_init_and_present_once_without_advancing_tick() {
     assert_eq!(HOOK_INITS.load(Ordering::Relaxed), 1);
     assert_eq!(POST_RUNS.load(Ordering::Relaxed), 1);
 
-    // Stepping to tick 1 advances Update normally without re-running hook on_init.
+    // Stepping to tick 1 advances Update normally without re-running PreUpdate or hook on_init.
     app.step();
     assert_eq!(app.tick(), 1);
+    assert_eq!(PRE_RUNS.load(Ordering::Relaxed), 1);
     assert_eq!(UPDATE_RUNS.load(Ordering::Relaxed), 1);
     assert_eq!(HOOK_INITS.load(Ordering::Relaxed), 1);
+
+    // Tick 2 resumes running PreUpdate normally.
+    app.step();
+    assert_eq!(app.tick(), 2);
+    assert_eq!(PRE_RUNS.load(Ordering::Relaxed), 2);
+    assert_eq!(UPDATE_RUNS.load(Ordering::Relaxed), 2);
 }

@@ -293,7 +293,9 @@ impl GameApp {
                     StorageReply::Value { key, value }
                 } else {
                     match self.storage.set(&key, &value) {
-                        Ok(()) => StorageReply::Value { key, value },
+                        Ok(()) | Err(StorageError::QuotaExceeded(_)) => {
+                            StorageReply::Value { key, value }
+                        }
                         Err(error) => storage_error_reply(Some(key), error),
                     }
                 }

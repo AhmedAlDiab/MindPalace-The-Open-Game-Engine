@@ -412,7 +412,7 @@ not cause a saved game to be discarded.
   answers with `EXIT_TO_HOME (0x0008)` and Java calls
   `Activity.moveTaskToBack(true)`. A game that owns its own back stack handles
   the event instead.
-- `host.json` may set `quit_on_back` (default `false`). `back_action(has_modal, quit_on_back)` resolves Back as: an open modal always dismisses, otherwise `quit_on_back: true` finishes the activity (`FINISH_ACTIVITY`) and `false` moves the task to the background (`EXIT_TO_HOME` / `moveTaskToBack`), so the default leaves the game resumable.
+- `mp_host.json` may set `quit_on_back` (default `false`). `back_action(has_modal, quit_on_back)` resolves Back as: an open modal always dismisses, otherwise `quit_on_back: true` finishes the activity (`FINISH_ACTIVITY`) and `false` moves the task to the background (`EXIT_TO_HOME` / `moveTaskToBack`), so the default leaves the game resumable.
 - `StorageService::{read, save, delete, list}` send `0x0009–0x000C` and the
   result arrives as one `STORAGE_EVENT (0x0007)` per command. Payloads are
   UTF-8 JSON; values cross the bridge as lower-case hex:

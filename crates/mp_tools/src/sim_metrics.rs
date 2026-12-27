@@ -140,4 +140,23 @@ mod tests {
         ));
         assert!(csv.contains(",3,1,0,10,0,0123456789abcdef\n"));
     }
+
+    #[test]
+    fn format_csv_escapes_commas_quotes_and_newlines_per_rfc4180() {
+        let rows = vec![FrameMetric {
+            tick: 2,
+            time_seconds: 2.0 / 60.0,
+            entity_count: 1,
+            spawned: 0,
+            despawned: 0,
+            score: None,
+            dropped_colliders: 0,
+            state_hash: "a,b\"c\nd\re".to_owned(),
+        }];
+        let csv = format_csv(&rows);
+        assert!(
+            csv.ends_with(",1,0,0,,0,\"a,b\"\"c\nd\re\"\n"),
+            "unexpected CSV output: {csv:?}"
+        );
+    }
 }

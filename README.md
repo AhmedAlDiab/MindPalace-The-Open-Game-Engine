@@ -94,7 +94,7 @@ Other commands can have different limits. Branch on exit codes **0–5**:
 
 - **Shipping:** Android ships APK/AAB builds. Web ships scriptless (Phase A) and opt-in Luau-scripted (Phase B) 2D and hybrid 3D bundles for HTTP(S) hosting without Play SDKs or `file://` launch; live Chromium WebGPU and forced-WebGL2 pixel smoke runs in CI. The desktop preview is for development only.
 - **3D:** Basic hybrid rendering, without shadows or rigged characters.
-- **2D physics:** Up to 256 rigid bodies, without continuous collision detection (CCD) or sensors in the rigid-body solver.
+- **2D physics:** Up to 512 rigid bodies and 1,024 contacts (`MAX_BODIES = 512`, `MAX_CONTACTS = 1,024`; `mp bench --physics` benchmarks up to 256 bodies), without continuous collision detection (CCD) or sensors in the rigid-body solver.
 - **Networking:** No built-in online play or multiplayer.
 - **Text:** No string-table localization, contextual Arabic shaping, or bidirectional text layout (bidi).
 - **Authoring:** No visual editor. Work in scene files, Rust, or Luau.
