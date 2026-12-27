@@ -318,13 +318,11 @@ impl InputScript {
         serde_json::to_string_pretty(self)
     }
 
-    /// Return `true` if `held` is empty or at least one held interval covers `tick`.
+    /// Return `true` if at least one held interval covers `tick`.
     pub fn is_held_active(&self, tick: u64) -> bool {
-        self.held.is_empty()
-            || self
-                .held
-                .iter()
-                .any(|h| tick >= h.start_tick && tick <= h.end_tick)
+        self.held
+            .iter()
+            .any(|h| tick >= h.start_tick && tick <= h.end_tick)
     }
 
     /// Validate that every `held[*].action` is either built-in or in `defined_actions`.
@@ -1286,7 +1284,11 @@ impl GameApp {
             self.tick_touches.rotate_right(deferred);
             self.gestures.process(self.tick, &self.tick_touches);
             self.strokes.process(&self.tick_touches);
-            self.run_fixed_systems(FixedStage::PreUpdate, pre);
+            if self.tick == 1 && self.initial_frame_prepared {
+                // `prepare_initial_frame()` already ran `PreUpdate` before tick 1.
+            } else {
+                self.run_fixed_systems(FixedStage::PreUpdate, pre);
+            }
             self.run_fixed_systems(FixedStage::Update, update);
             if let Some(mut hook) = self.runtime_hook.take() {
                 hook.on_fixed_tick(self);
@@ -2099,8 +2101,11 @@ where
 
 fn check_hierarchy(scene: &Scene) -> Result<(), BuildError> {
     mp_schema::validate_hierarchy(scene).map_err(|report| {
-        let error = &report.errors[0];
-        BuildError::InvalidHierarchy(format!("{}: {}", error.code, error.message))
+        if let Some(error) = report.errors.first() {
+            BuildError::InvalidHierarchy(format!("{}: {}", error.code, error.message))
+        } else {
+            BuildError::InvalidHierarchy("invalid hierarchy".to_owned())
+        }
     })
 }
 

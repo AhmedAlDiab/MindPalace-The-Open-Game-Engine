@@ -135,12 +135,52 @@ pub fn enforce(value: Value, verbose: bool) -> Budget {
             omitted_bytes: 0,
         };
     }
-    let Value::Object(map) = value else {
-        return Budget {
-            value,
-            truncated: false,
-            omitted_bytes: 0,
-        };
+    let map = match value {
+        Value::Object(map) => map,
+        Value::Array(items) => {
+            let reserved = envelope_bytes(full);
+            let budget = STDOUT_JSON_CAP_BYTES.saturating_sub(reserved);
+            let mut kept_items = Vec::new();
+            for item in items {
+                let mut candidate = kept_items.clone();
+                candidate.push(item);
+                let mut wrap = Map::new();
+                wrap.insert("items".to_owned(), Value::Array(candidate.clone()));
+                if measure(&Value::Object(wrap)) > budget {
+                    break;
+                }
+                kept_items = candidate;
+            }
+            let mut kept = Map::new();
+            kept.insert("items".to_owned(), Value::Array(kept_items));
+            let kept_bytes = measure(&Value::Object(kept.clone()));
+            let omitted = full.saturating_sub(kept_bytes);
+            kept.insert(TRUNCATED_KEY.to_owned(), Value::Bool(true));
+            kept.insert(OMITTED_KEY.to_owned(), Value::from(omitted));
+            kept.insert(HINT_KEY.to_owned(), Value::String(HINT.to_owned()));
+            return Budget {
+                value: Value::Object(kept),
+                truncated: true,
+                omitted_bytes: omitted,
+            };
+        }
+        scalar => {
+            let reserved = envelope_bytes(full);
+            let budget = STDOUT_JSON_CAP_BYTES.saturating_sub(reserved);
+            let mut kept = Map::new();
+            kept.insert("value".to_owned(), scalar);
+            fit_scalars(&mut kept, budget);
+            let kept_bytes = measure(&Value::Object(kept.clone()));
+            let omitted = full.saturating_sub(kept_bytes);
+            kept.insert(TRUNCATED_KEY.to_owned(), Value::Bool(true));
+            kept.insert(OMITTED_KEY.to_owned(), Value::from(omitted));
+            kept.insert(HINT_KEY.to_owned(), Value::String(HINT.to_owned()));
+            return Budget {
+                value: Value::Object(kept),
+                truncated: true,
+                omitted_bytes: omitted,
+            };
+        }
     };
 
     let mut scalars: Vec<(String, Value)> = Vec::new();

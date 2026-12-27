@@ -65,6 +65,7 @@ pub fn format_csv(rows: &[FrameMetric]) -> String {
     );
     for r in rows {
         let score = r.score.map_or_else(String::new, |s| s.to_string());
+        let state_hash = csv_escape(&r.state_hash);
         out.push_str(&format!(
             "{},{:.6},{},{},{},{},{},{}\n",
             r.tick,
@@ -74,10 +75,18 @@ pub fn format_csv(rows: &[FrameMetric]) -> String {
             r.despawned,
             score,
             r.dropped_colliders,
-            r.state_hash
+            state_hash
         ));
     }
     out
+}
+
+fn csv_escape(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_owned()
+    }
 }
 
 /// Convert metrics rows into a `serde_json::Value` array.

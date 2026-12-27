@@ -114,6 +114,9 @@ impl BundleManifest {
                 ));
             }
         }
+        if options.max_ticks_per_frame == 0 {
+            return Err("WebOptions.max_ticks_per_frame must be at least 1".to_owned());
+        }
         if options.backend != WebBackend::Auto
             && self.backend != WebBackend::Auto
             && options.backend != self.backend

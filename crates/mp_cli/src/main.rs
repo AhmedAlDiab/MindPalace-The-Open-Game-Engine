@@ -75,6 +75,7 @@ mod snap_matrix;
 mod snap_perception;
 mod snap_query;
 mod snap_shots;
+mod stage_guard;
 mod suggest;
 mod templates;
 mod test_command;

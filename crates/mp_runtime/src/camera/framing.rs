@@ -84,7 +84,7 @@ impl CameraRig {
     }
 }
 fn converge(value: f32, target: f32, smoothing: f32) -> f32 {
-    if smoothing > 0. && (target - value).abs() < 1e-4 {
+    if smoothing == 0. || (target - value).abs() < 1e-4 {
         target
     } else {
         (f64::from(value) + f64::from(smoothing) * (f64::from(target) - f64::from(value))) as f32
@@ -203,6 +203,6 @@ mod tests {
             rig.step_framing([200., 100.]);
         }
         assert_eq!((rig.position, rig.zoom), ([60., 45.], 2.));
-        assert_eq!(converge(1., 1.00001, 0.), 1.);
+        assert_eq!(converge(1., 1.00001, 0.), 1.00001);
     }
 }

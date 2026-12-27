@@ -35,26 +35,16 @@ fn failed_initial_load_recovers_after_reload_and_runs_on_init() {
     let mut app = GameApp::from_scene_with_plugin(test_scene(), 42, &bad).expect("app");
     app.run_ticks(1);
     let initial = app.snapshot();
-    let state = initial.script_state.as_ref().expect("error state");
-    assert!(
-        state["$script_error"]
-            .as_str()
-            .unwrap()
-            .contains("initial boom")
-    );
-    assert!(state.get("$last_good").is_none());
+    assert!(initial.script_state.is_none());
+    assert!(app.script_error().unwrap().contains("initial boom"));
 
     assert!(
         app.reload_script("bad.luau", "--!strict\nerror('still bad')\nreturn {}")
             .is_err()
     );
     let failed = app.snapshot();
-    assert!(
-        failed.script_state.as_ref().unwrap()["$script_error"]
-            .as_str()
-            .unwrap()
-            .contains("still bad")
-    );
+    assert!(failed.script_state.is_none());
+    assert!(app.script_error().unwrap().contains("still bad"));
 
     let good = r#"--!strict
 local M = {}
@@ -78,14 +68,8 @@ fn failed_on_init_reload_recovers_and_reruns_new_on_init() {
     );
     let mut app = GameApp::from_scene_with_plugin(test_scene(), 42, &bad_init).expect("app");
     app.run_ticks(1);
-    let state = app.snapshot().script_state.expect("init error state");
-    assert!(
-        state["$script_error"]
-            .as_str()
-            .unwrap()
-            .contains("init boom")
-    );
-    assert!(state["$last_good"].is_object());
+    assert!(app.snapshot().script_state.is_none());
+    assert!(app.script_error().unwrap().contains("init boom"));
 
     let good = r#"--!strict
 local M = {}
@@ -126,14 +110,10 @@ return M
     app.run_ticks(1);
     assert_eq!(app.snapshot().script_state.as_ref().unwrap()["score"], 13);
     app.run_ticks(1);
-    let errored = app.snapshot().script_state.expect("runtime error state");
-    assert!(
-        errored["$script_error"]
-            .as_str()
-            .unwrap()
-            .contains("runtime boom")
-    );
-    assert_eq!(errored["$last_good"]["score"], 13);
+    let errored = app.snapshot().script_state.expect("last good state");
+    assert!(app.script_error().unwrap().contains("runtime boom"));
+    assert_eq!(errored["score"], 13);
+    assert!(errored.get("$script_error").is_none());
 
     let recovered = r#"--!strict
 local M = {}

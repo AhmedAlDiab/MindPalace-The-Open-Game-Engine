@@ -123,7 +123,7 @@ impl PlayerHost {
             return false;
         };
         if !self.pending_destroy_textures.is_empty() {
-            use mp_render::RenderBackend;
+            use mp_render::GpuBackend;
             for tex in self.pending_destroy_textures.drain(..) {
                 backend.destroy_texture(tex.id);
             }

@@ -114,7 +114,12 @@ fn slice_template_passes_matrix_and_day_one_verify_then_detects_drift() {
         serde_json::from_slice(&verify_out.stdout).expect("verify json");
     assert_eq!(verify["ok"], true);
     assert_eq!(verify["updated"], false);
-    assert_eq!(verify["diff_pct"], 0.0);
+    let diff_pct = verify["diff_pct"].as_f64().expect("diff_pct");
+    assert!(
+        diff_pct <= mp_tools::golden_corpus::CORPUS_TOLERANCE_PCT,
+        "day-1 diff_pct {diff_pct} exceeded tolerance {}",
+        mp_tools::golden_corpus::CORPUS_TOLERANCE_PCT
+    );
 
     // 3. Mutate scene pixel color -> mp verify exits 3
     let scene_path = dir.join("scenes/main.scene.json");

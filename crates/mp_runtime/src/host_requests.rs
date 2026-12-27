@@ -74,6 +74,10 @@ fn storage_error_reply(key: Option<String>, error: StorageError) -> StorageReply
             key,
             reason: "unsupported".to_owned(),
         },
+        StorageError::QuotaExceeded(message) => StorageReply::Failed {
+            key,
+            reason: format!("quota: {message}"),
+        },
         StorageError::Io(message) => StorageReply::Failed {
             key,
             reason: format!("io: {message}"),

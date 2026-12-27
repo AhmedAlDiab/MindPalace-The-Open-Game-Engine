@@ -66,10 +66,22 @@ pub(crate) fn run_fuzz<G: GamePlugin + Default>(raw: &[String]) -> Result<(), Ru
             run_with_detectors(&mut probe_app, cand, f.tick, max_modal_stall)
                 .is_some_and(|pf| pf.kind == target_kind)
         });
+        let held: Vec<mp_runtime::HeldInput> = shrunk
+            .iter()
+            .filter(|s| s.back)
+            .map(|s| mp_runtime::HeldInput {
+                start_tick: s.tick,
+                end_tick: s.tick,
+                action: "cancel".to_owned(),
+                x: None,
+                y: None,
+            })
+            .collect();
         let flat: Vec<InputEvent> = shrunk.into_iter().flat_map(|s| s.events).collect();
         if let Some(out) = args.value("--repro-out") {
             let script = InputScript {
                 events: flat.clone(),
+                held,
                 seed: Some(seed),
                 date: Some(date_text.to_owned()),
                 insets: None,

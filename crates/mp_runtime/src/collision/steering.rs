@@ -95,9 +95,16 @@ impl CollisionWorld {
         let mut sum = [0.0_f32, 0.0_f32];
         let mut count = 0u32;
         let mut seen = [0u64; BITSET_WORDS];
+        let self_layer = self.entries[..self.len]
+            .iter()
+            .find(|e| e.id == self_id)
+            .map(|e| e.layer);
         let mut visit = |index: usize| {
             let entry = &self.entries[index];
-            if entry.id == self_id || entry.layer & mask == 0 {
+            if entry.id == self_id
+                || entry.layer & mask == 0
+                || self_layer.is_some_and(|layer| layer & entry.mask == 0)
+            {
                 return;
             }
             let dx = pos[0] - entry.center[0];

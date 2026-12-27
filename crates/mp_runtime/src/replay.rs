@@ -17,9 +17,38 @@ impl Replay {
             app.set_safe_area(insets);
         }
         let mut tree = None;
-        if script.is_some() {
+        if let Some(script) = &script {
             // The first input targets the initial presentation, not an empty hit map.
             app.present_headless_ui(&mut tree);
+            // Dispatch any tick-0 events before the first step() increments tick to 1.
+            let mut events = script
+                .events
+                .iter()
+                .filter(|event| event.tick == 0)
+                .peekable();
+            if events.peek().is_some() {
+                app.sync_ui(&mut tree);
+                if let Some(t) = &mut tree {
+                    let (w, h) = app.canvas_size();
+                    t.update([w as f32, h as f32], app.safe_area());
+                    t.update_world_pins(app);
+                }
+                for event in events {
+                    let touch = TouchEvent {
+                        pointer_id: event.pointer_id,
+                        x: event.x,
+                        y: event.y,
+                        phase: event.phase,
+                        timestamp_us: event.timestamp_us.unwrap_or(0),
+                    };
+                    if !tree
+                        .as_mut()
+                        .is_some_and(|t| t.apply_touch(touch, app.ui_events_mut()))
+                    {
+                        app.push_replay_event_ref(event);
+                    }
+                }
+            }
         }
         Self { script, tree }
     }

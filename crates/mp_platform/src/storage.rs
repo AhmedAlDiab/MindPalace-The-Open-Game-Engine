@@ -110,6 +110,8 @@ pub enum StorageError {
     CorruptedOrInvalidated,
     /// The key was rejected by [`validate_key`].
     InvalidKey(String),
+    /// A storage quota (key count, value size, or total bytes) was exceeded.
+    QuotaExceeded(String),
     /// Any other I/O failure, with the message.
     Io(String),
 }
@@ -121,6 +123,7 @@ impl fmt::Display for StorageError {
             Self::NotFound => f.write_str("storage key not found"),
             Self::CorruptedOrInvalidated => f.write_str("storage value is corrupted"),
             Self::InvalidKey(reason) => write!(f, "invalid storage key: {reason}"),
+            Self::QuotaExceeded(message) => write!(f, "storage quota exceeded: {message}"),
             Self::Io(message) => write!(f, "storage I/O failed: {message}"),
         }
     }

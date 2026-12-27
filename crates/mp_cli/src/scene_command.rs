@@ -36,6 +36,11 @@ pub(crate) fn run_set(
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
+    let _write_lock = if dry_run {
+        None
+    } else {
+        Some(write::SceneWriteLock::acquire(path)?)
+    };
     let loaded = load(path)?;
     let actual_rev = check_expect_rev(&loaded, expect_rev, json_output, verbose)?;
     let value: Value = serde_json::from_str(raw_value)
@@ -68,6 +73,11 @@ pub(crate) fn run_patch(
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
+    let _write_lock = if dry_run {
+        None
+    } else {
+        Some(write::SceneWriteLock::acquire(path)?)
+    };
     let loaded = load(path)?;
     let actual_rev = check_expect_rev(&loaded, expect_rev, json_output, verbose)?;
     let patch: Value = serde_json::from_str(raw_patch)
@@ -77,9 +87,11 @@ pub(crate) fn run_patch(
         .map(Vec::len)
         .ok_or_else(|| CliError::validation("patch must be a JSON array of operations"))?;
     let mut candidate = loaded.document.clone();
-    if let Err(err) = mp_tools::scene_patch::apply_patch(&mut candidate, &patch) {
+    if let Err((err, working)) =
+        mp_tools::scene_patch::apply_patch_diagnosed(&mut candidate, &patch)
+    {
         return Err(emit_patch_failure(
-            &loaded.document,
+            &working,
             &patch,
             &err,
             json_output,

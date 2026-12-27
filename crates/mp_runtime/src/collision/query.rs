@@ -191,7 +191,8 @@ impl CollisionWorld {
         let better = match best {
             None => true,
             Some(current) => {
-                hit.t < current.hit.t || (hit.t == current.hit.t && entry.id < current.entity)
+                hit.t < current.hit.t - 1e-6
+                    || ((hit.t - current.hit.t).abs() <= 1e-6 && entry.id < current.entity)
             }
         };
         if better {

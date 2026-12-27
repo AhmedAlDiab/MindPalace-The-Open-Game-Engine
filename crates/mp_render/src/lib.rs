@@ -1065,7 +1065,10 @@ pub use types::{
 mod gpu_error;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use gpu_error::capture_validation;
-pub use gpu_error::{capture_validation_async, first_gpu_error, take_gpu_error};
+pub use gpu_error::{
+    capture_validation_async, first_gpu_error, store_gpu_error_for, take_gpu_error,
+    take_gpu_error_for,
+};
 
 mod capture;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]

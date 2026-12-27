@@ -520,16 +520,16 @@ pub fn cmd_build_android(
 }
 
 fn verify_16kb_failure_class(message: &str) -> ErrorClass {
-    let alignment = if let Some(launch) = message.strip_prefix("could not run ") {
-        let executable = launch.split_once(": ").map_or(launch, |(path, _)| path);
-        matches!(
-            executable.rsplit(['/', '\\']).next(),
-            Some("llvm-readelf" | "llvm-readelf.exe")
-        )
-    } else {
-        message.contains("no LOAD segments") || message.contains("zipalign not found")
-    };
-    if alignment {
+    if message.contains("mp-verify: toolchain") {
+        return ErrorClass::Toolchain;
+    }
+    if message.contains("mp-verify: alignment") {
+        return ErrorClass::AlignmentGate;
+    }
+    if message.starts_with("could not run ") {
+        return ErrorClass::Toolchain;
+    }
+    if message.contains("no LOAD segments") || message.contains("zipalign not found") {
         ErrorClass::AlignmentGate
     } else {
         ErrorClass::Toolchain
@@ -552,8 +552,21 @@ fn verify_apk_failure_class() -> ErrorClass {
         "no APK files",
         "no .so entries",
     ];
+    if log
+        .lines()
+        .any(|line| line.contains("mp-verify: toolchain"))
+    {
+        return ErrorClass::Toolchain;
+    }
+    if log
+        .lines()
+        .any(|line| line.contains("mp-verify: alignment"))
+    {
+        return ErrorClass::AlignmentGate;
+    }
     if log.lines().any(|line| {
-        structural.iter().any(|marker| line.contains(marker))
+        line.contains("mp-verify: structural")
+            || structural.iter().any(|marker| line.contains(marker))
             || ((line.contains("1048576") || line.contains("1 MiB"))
                 && line.contains("truncat")
                 && (line.contains(".so:") || line.contains("ELF") || line.contains("verifyApk:")))
@@ -1702,20 +1715,17 @@ mod tests {
             let class = verify_16kb_failure_class(message);
             build_failure_json(class, message, &[], true, "debug", &manifest)
         };
-        for message in [
-            "no LOAD segments",
-            "could not run llvm-readelf",
-            "could not run llvm-readelf: permission denied",
-            "could not run /Android SDK/ndk/bin/llvm-readelf: permission denied",
-            r"could not run C:\Android SDK\ndk\bin\llvm-readelf.exe: access denied",
-            "zipalign not found",
-        ] {
+        for message in ["no LOAD segments", "zipalign not found"] {
             let report = report_for(message);
             assert_eq!(report["error_class"], "alignment_gate");
             assert_eq!(report["hint"], ErrorClass::AlignmentGate.hint());
             assert!(!report["hint"].as_str().unwrap().is_empty());
         }
         for message in [
+            "could not run llvm-readelf",
+            "could not run llvm-readelf: permission denied",
+            "could not run /Android SDK/ndk/bin/llvm-readelf: permission denied",
+            r"could not run C:\Android SDK\ndk\bin\llvm-readelf.exe: access denied",
             "could not run llvm-readelf-wrapper: permission denied",
             "could not run /Android SDK/bin/clang: llvm-readelf unavailable",
         ] {

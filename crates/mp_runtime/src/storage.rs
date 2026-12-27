@@ -157,7 +157,7 @@ impl MemoryStorage {
         };
         if let Some(message) = rejection {
             self.rejected_writes = self.rejected_writes.saturating_add(1);
-            return Err(StorageError::Io(message));
+            return Err(StorageError::QuotaExceeded(message));
         }
         self.total_bytes = self
             .total_bytes

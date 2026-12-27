@@ -142,14 +142,17 @@ pub(crate) async fn run(
         );
         let touches = input_state.borrow_mut().take_touches(&mapping);
         for touch in touches {
-            app.push_touch_event(touch);
+            if !render.route_touch(&mut app, touch) {
+                app.push_touch_event(touch);
+            }
         }
 
         frame.accumulator += delta;
-        let max_ticks = options.max_ticks_per_frame as usize;
+        let max_ticks = options.max_ticks_per_frame.max(1) as usize;
         let mut steps = 0usize;
         while frame.accumulator >= FIXED_DELTA && steps < max_ticks {
             app.step();
+            render.step_ui(FIXED_DELTA as f32);
             if let Some(error) = app.script_error() {
                 return Err(WebError::new(format!("script runtime error: {error}")));
             }

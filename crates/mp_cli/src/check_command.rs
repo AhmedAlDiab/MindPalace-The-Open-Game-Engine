@@ -143,7 +143,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
 
     let mut ui_problems = None;
     if options.skip_snap {
-        stages.push(json!({"name":"snap", "skipped":true}));
+        stages.push(json!({"name":"snap", "skipped":true, "reason":"--skip-snap requested"}));
     } else {
         let output_path = temporary_png(options.ticks);
         let mut snap_args = vec![
@@ -398,6 +398,14 @@ fn finish(
         "stages":stages,
         "ui_problems":ui_problems,
     });
+    if code == 0 {
+        let skipped_names: Vec<&str> = stages
+            .iter()
+            .filter(|s| s.get("skipped").and_then(Value::as_bool) == Some(true))
+            .filter_map(|s| s.get("name").and_then(Value::as_str))
+            .collect();
+        crate::stage_guard::assert_skipped_stages_declared(&report, &skipped_names)?;
+    }
     if code != 0 {
         report["exit_code"] = json!(code);
         report["error"] = json!("check failed");

@@ -154,7 +154,11 @@ impl CameraRig {
             for (i, t) in target.into_iter().enumerate() {
                 let delta = t - self.position[i];
                 let excess = delta.signum() * (delta.abs() - self.deadzone[i]).max(0.);
-                self.position[i] += self.smoothing * excess;
+                if self.smoothing == 0. {
+                    self.position[i] += excess;
+                } else {
+                    self.position[i] += self.smoothing * excess;
+                }
             }
         }
         if self.trauma > 0. {

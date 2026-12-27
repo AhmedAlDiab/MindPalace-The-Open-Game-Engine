@@ -75,6 +75,7 @@ struct RawPointer {
     pointer_id: u32,
     phase: TouchPhase,
     physical: [f32; 2],
+    backing_size: [u32; 2],
     timestamp_us: u64,
 }
 
@@ -94,7 +95,15 @@ impl InputState {
     pub(crate) fn take_touches(&mut self, mapping: &CanvasMapping) -> Vec<TouchEvent> {
         let mut touches = Vec::with_capacity(self.pending.len());
         for raw in self.pending.drain(..) {
-            if let Some([x, y]) = mapping.map_physical(raw.physical[0], raw.physical[1]) {
+            let [mut px, mut py] = raw.physical;
+            if raw.backing_size[0] > 0
+                && raw.backing_size[1] > 0
+                && raw.backing_size != mapping.physical
+            {
+                px = px * mapping.physical[0] as f32 / raw.backing_size[0] as f32;
+                py = py * mapping.physical[1] as f32 / raw.backing_size[1] as f32;
+            }
+            if let Some([x, y]) = mapping.map_physical(px, py) {
                 touches.push(TouchEvent {
                     pointer_id: raw.pointer_id,
                     x,
@@ -109,7 +118,16 @@ impl InputState {
 
     fn push(&mut self, raw: RawPointer) {
         if self.pending.len() >= MAX_PENDING {
-            self.pending.pop_front();
+            let is_terminal = matches!(raw.phase, TouchPhase::Up | TouchPhase::Cancel);
+            if let Some(pos) = self
+                .pending
+                .iter()
+                .position(|item| matches!(item.phase, TouchPhase::Move))
+            {
+                self.pending.remove(pos);
+            } else if !is_terminal {
+                self.pending.pop_front();
+            }
         }
         self.pending.push_back(raw);
     }
@@ -278,6 +296,7 @@ fn raw_event(
         pointer_id,
         phase,
         physical: [x as f32, y as f32],
+        backing_size: [canvas.width(), canvas.height()],
         timestamp_us,
     })
 }

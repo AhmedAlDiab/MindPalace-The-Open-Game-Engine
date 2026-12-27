@@ -190,27 +190,29 @@ pub fn resolve_aabb_move(
     let lut = build_lut(tm);
     let mut dx = delta[0];
     let mut hit_x = false;
-    let moved_x = Aabb2d::new(
-        [aabb.min[0] + dx, aabb.min[1]],
-        [aabb.max[0] + dx, aabb.max[1]],
-    );
-    if let Some((r0, r1, c0, c1)) = aabb_range(tm, [tr.x, tr.y], tw, th, moved_x) {
-        for r in r0..r1 {
-            let len = tm.rows[r].len();
-            for c in c0.min(len)..c1.min(len) {
-                if lookup_cell(tm, &lut, c, r).is_some_and(|(s, _)| s) {
-                    let tile = cell_aabb([tr.x, tr.y], tw, th, c, r);
-                    if moved_x.min[1] < tile.max[1]
-                        && moved_x.max[1] > tile.min[1]
-                        && moved_x.min[0] < tile.max[0]
-                        && moved_x.max[0] > tile.min[0]
-                    {
-                        if dx > 0.0 {
-                            dx = dx.min(tile.min[0] - aabb.max[0]);
-                        } else if dx < 0.0 {
-                            dx = dx.max(tile.max[0] - aabb.min[0]);
+    if dx != 0.0 {
+        let moved_x = Aabb2d::new(
+            [aabb.min[0] + dx, aabb.min[1]],
+            [aabb.max[0] + dx, aabb.max[1]],
+        );
+        if let Some((r0, r1, c0, c1)) = aabb_range(tm, [tr.x, tr.y], tw, th, moved_x) {
+            for r in r0..r1 {
+                let len = tm.rows[r].len();
+                for c in c0.min(len)..c1.min(len) {
+                    if lookup_cell(tm, &lut, c, r).is_some_and(|(s, _)| s) {
+                        let tile = cell_aabb([tr.x, tr.y], tw, th, c, r);
+                        if moved_x.min[1] < tile.max[1]
+                            && moved_x.max[1] > tile.min[1]
+                            && moved_x.min[0] < tile.max[0]
+                            && moved_x.max[0] > tile.min[0]
+                        {
+                            if dx > 0.0 {
+                                dx = dx.min(tile.min[0] - aabb.max[0]);
+                            } else if dx < 0.0 {
+                                dx = dx.max(tile.max[0] - aabb.min[0]);
+                            }
+                            hit_x = true;
                         }
-                        hit_x = true;
                     }
                 }
             }
@@ -218,27 +220,29 @@ pub fn resolve_aabb_move(
     }
     let mut dy = delta[1];
     let mut hit_y = false;
-    let moved_y = Aabb2d::new(
-        [aabb.min[0] + dx, aabb.min[1] + dy],
-        [aabb.max[0] + dx, aabb.max[1] + dy],
-    );
-    if let Some((r0, r1, c0, c1)) = aabb_range(tm, [tr.x, tr.y], tw, th, moved_y) {
-        for r in r0..r1 {
-            let len = tm.rows[r].len();
-            for c in c0.min(len)..c1.min(len) {
-                if lookup_cell(tm, &lut, c, r).is_some_and(|(s, _)| s) {
-                    let tile = cell_aabb([tr.x, tr.y], tw, th, c, r);
-                    if moved_y.min[0] < tile.max[0]
-                        && moved_y.max[0] > tile.min[0]
-                        && moved_y.min[1] < tile.max[1]
-                        && moved_y.max[1] > tile.min[1]
-                    {
-                        if dy > 0.0 {
-                            dy = dy.min(tile.min[1] - aabb.max[1]);
-                        } else if dy < 0.0 {
-                            dy = dy.max(tile.max[1] - aabb.min[1]);
+    if dy != 0.0 {
+        let moved_y = Aabb2d::new(
+            [aabb.min[0] + dx, aabb.min[1] + dy],
+            [aabb.max[0] + dx, aabb.max[1] + dy],
+        );
+        if let Some((r0, r1, c0, c1)) = aabb_range(tm, [tr.x, tr.y], tw, th, moved_y) {
+            for r in r0..r1 {
+                let len = tm.rows[r].len();
+                for c in c0.min(len)..c1.min(len) {
+                    if lookup_cell(tm, &lut, c, r).is_some_and(|(s, _)| s) {
+                        let tile = cell_aabb([tr.x, tr.y], tw, th, c, r);
+                        if moved_y.min[0] < tile.max[0]
+                            && moved_y.max[0] > tile.min[0]
+                            && moved_y.min[1] < tile.max[1]
+                            && moved_y.max[1] > tile.min[1]
+                        {
+                            if dy > 0.0 {
+                                dy = dy.min(tile.min[1] - aabb.max[1]);
+                            } else if dy < 0.0 {
+                                dy = dy.max(tile.max[1] - aabb.min[1]);
+                            }
+                            hit_y = true;
                         }
-                        hit_y = true;
                     }
                 }
             }

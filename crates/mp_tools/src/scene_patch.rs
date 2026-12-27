@@ -17,13 +17,27 @@ use helpers::{get_mut, get_ref, numbers_equal, parse_index, unescape_token};
 /// Apply a whole patch in order atomically; on failure the document is left
 /// untouched (no caller clone is required).
 pub fn apply_patch(document: &mut Value, patch: &Value) -> Result<(), String> {
-    let operations = patch
-        .as_array()
-        .ok_or_else(|| "patch must be a JSON array of operations".to_owned())?;
+    apply_patch_diagnosed(document, patch).map_err(|(err, _)| err)
+}
+
+/// Apply a whole patch in order atomically, returning the intermediate
+/// document state at the moment an operation fails so diagnostics reflect
+/// earlier operations in the same patch.
+pub fn apply_patch_diagnosed(document: &mut Value, patch: &Value) -> Result<(), (String, Value)> {
+    let operations = match patch.as_array() {
+        Some(ops) => ops,
+        None => {
+            return Err((
+                "patch must be a JSON array of operations".to_owned(),
+                document.clone(),
+            ));
+        }
+    };
     let mut working = document.clone();
     for (index, operation) in operations.iter().enumerate() {
-        apply_operation(&mut working, operation)
-            .map_err(|error| format!("patch operation {index} failed: {error}"))?;
+        if let Err(error) = apply_operation(&mut working, operation) {
+            return Err((format!("patch operation {index} failed: {error}"), working));
+        }
     }
     *document = working;
     Ok(())

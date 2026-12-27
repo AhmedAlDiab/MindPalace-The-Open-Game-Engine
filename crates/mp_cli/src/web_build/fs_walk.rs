@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use super::error::{ErrorClass, Failure};
 
+pub(crate) const MAX_WALK_DEPTH: usize = 64;
+
 pub(crate) fn scan_scripts(root: &Path) -> Result<(), Failure> {
     let scripts = root.join("scripts");
     match fs::symlink_metadata(&scripts) {
@@ -16,7 +18,7 @@ pub(crate) fn scan_scripts(root: &Path) -> Result<(), Failure> {
                 scripts.display()
             ),
         )),
-        Ok(_) => walk_scripts(&scripts),
+        Ok(_) => walk_scripts(&scripts, 0),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(error) => Err(Failure::new(
             ErrorClass::Project,
@@ -25,7 +27,16 @@ pub(crate) fn scan_scripts(root: &Path) -> Result<(), Failure> {
     }
 }
 
-fn walk_scripts(dir: &Path) -> Result<(), Failure> {
+fn walk_scripts(dir: &Path, depth: usize) -> Result<(), Failure> {
+    if depth >= MAX_WALK_DEPTH {
+        return Err(Failure::new(
+            ErrorClass::Project,
+            format!(
+                "scripts directory nesting exceeds maximum depth ({MAX_WALK_DEPTH}) at {}",
+                dir.display()
+            ),
+        ));
+    }
     let entries = fs::read_dir(dir).map_err(|error| {
         Failure::new(
             ErrorClass::Project,
@@ -54,7 +65,7 @@ fn walk_scripts(dir: &Path) -> Result<(), Failure> {
             ));
         }
         if file_type.is_dir() {
-            walk_scripts(&path)?;
+            walk_scripts(&path, depth + 1)?;
         } else if file_type.is_file() {
             let lower = path
                 .file_name()
@@ -96,7 +107,7 @@ pub(crate) fn collect_scripts(root: &Path, out_name: &str) -> Result<Vec<(String
         ));
     }
     let mut collected = Vec::new();
-    walk_collect_scripts(&scripts, "scripts", out_name, &mut collected)?;
+    walk_collect_scripts(&scripts, "scripts", out_name, 0, &mut collected)?;
     collected.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(collected)
 }
@@ -105,8 +116,18 @@ fn walk_collect_scripts(
     dir: &Path,
     relative: &str,
     out_name: &str,
+    depth: usize,
     out: &mut Vec<(String, u64)>,
 ) -> Result<(), Failure> {
+    if depth >= MAX_WALK_DEPTH {
+        return Err(Failure::new(
+            ErrorClass::Project,
+            format!(
+                "scripts directory nesting exceeds maximum depth ({MAX_WALK_DEPTH}) at {}",
+                dir.display()
+            ),
+        ));
+    }
     let entries = fs::read_dir(dir).map_err(|error| {
         Failure::new(
             ErrorClass::Project,
@@ -155,7 +176,7 @@ fn walk_collect_scripts(
             ));
         }
         if file_type.is_dir() {
-            walk_collect_scripts(&path, &bundle_path, out_name, out)?;
+            walk_collect_scripts(&path, &bundle_path, out_name, depth + 1, out)?;
         } else if file_type.is_file() {
             let lower = name.to_ascii_lowercase();
             if lower.ends_with(".lua") {
@@ -180,11 +201,20 @@ fn walk_collect_scripts(
 pub(crate) fn stage_inventory(stage: &Path) -> Result<(u64, usize), Failure> {
     let mut bytes = 0u64;
     let mut count = 0usize;
-    walk_stage(stage, &mut bytes, &mut count)?;
+    walk_stage(stage, 0, &mut bytes, &mut count)?;
     Ok((bytes, count))
 }
 
-fn walk_stage(dir: &Path, bytes: &mut u64, count: &mut usize) -> Result<(), Failure> {
+fn walk_stage(dir: &Path, depth: usize, bytes: &mut u64, count: &mut usize) -> Result<(), Failure> {
+    if depth >= MAX_WALK_DEPTH {
+        return Err(Failure::new(
+            ErrorClass::Publish,
+            format!(
+                "stage directory nesting exceeds maximum depth ({MAX_WALK_DEPTH}) at {}",
+                dir.display()
+            ),
+        ));
+    }
     let mut entries = fs::read_dir(dir)
         .map_err(|error| {
             Failure::new(
@@ -216,7 +246,7 @@ fn walk_stage(dir: &Path, bytes: &mut u64, count: &mut usize) -> Result<(), Fail
             ));
         }
         if file_type.is_dir() {
-            walk_stage(&path, bytes, count)?;
+            walk_stage(&path, depth + 1, bytes, count)?;
         } else if file_type.is_file() {
             *bytes = bytes.checked_add(meta.len()).ok_or_else(|| {
                 Failure::new(ErrorClass::Publish, "staged bundle byte count overflowed")

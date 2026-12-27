@@ -39,16 +39,34 @@ impl ServeSession {
             ))
         })?;
         let lock_path = dir.join("session.lock");
-        let mut lock = OpenOptions::new()
+        let mut lock = match OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&lock_path)
-            .map_err(|e| {
-                CliError::conflict(format!(
+        {
+            Ok(file) => file,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists && is_stale_lock(&lock_path) =>
+            {
+                let _ = fs::remove_file(&lock_path);
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&lock_path)
+                    .map_err(|err| {
+                        CliError::conflict(format!(
+                            "could not acquire session lock {}: {err}",
+                            lock_path.display()
+                        ))
+                    })?
+            }
+            Err(e) => {
+                return Err(CliError::conflict(format!(
                     "could not acquire session lock {}: {e}",
                     lock_path.display()
-                ))
-            })?;
+                )));
+            }
+        };
         writeln!(lock, "pid={}", std::process::id()).map_err(|e| {
             let _ = fs::remove_file(&lock_path);
             CliError::toolchain(format!("could not write session lock: {e}"))
@@ -64,6 +82,32 @@ impl ServeSession {
     pub(super) fn dir(&self) -> &Path {
         &self.dir
     }
+}
+
+fn is_stale_lock(lock_path: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(lock_path) else {
+        return false;
+    };
+    let Some(pid_str) = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("pid="))
+    else {
+        return false;
+    };
+    let Ok(pid) = pid_str.parse::<u32>() else {
+        return false;
+    };
+    !pid_is_alive(pid)
+}
+
+#[cfg(unix)]
+fn pid_is_alive(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
+}
+
+#[cfg(not(unix))]
+fn pid_is_alive(_pid: u32) -> bool {
+    true
 }
 
 impl Drop for ServeSession {

@@ -60,6 +60,17 @@ impl DesktopStorageService {
                 Some(k) => format!(r#"{{"error":"unsupported","key":{}}}"#, json_str(k)),
                 None => r#"{"error":"unsupported"}"#.to_owned(),
             },
+            StorageError::QuotaExceeded(detail) => match key {
+                Some(k) => format!(
+                    r#"{{"error":"quota_exceeded","key":{},"detail":{}}}"#,
+                    json_str(k),
+                    json_str(&detail)
+                ),
+                None => format!(
+                    r#"{{"error":"quota_exceeded","detail":{}}}"#,
+                    json_str(&detail)
+                ),
+            },
             StorageError::Io(detail) => match key {
                 Some(k) => format!(
                     r#"{{"error":"io","key":{},"detail":{}}}"#,

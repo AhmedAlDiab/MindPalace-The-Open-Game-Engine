@@ -123,17 +123,14 @@ fn collect_entity_boxes(
     let scale_visible =
         tr.scale_x.is_finite() && tr.scale_y.is_finite() && tr.scale_x != 0.0 && tr.scale_y != 0.0;
     let mut add_quad = |center, [hw, hh]: [f32; 2], emitted| {
-        if !(has_transform
-            && scale_visible
-            && hw.is_finite()
-            && hh.is_finite()
-            && hw > 0.
-            && hh > 0.)
-        {
+        if !(scale_visible && hw.is_finite() && hh.is_finite() && hw > 0. && hh > 0.) {
             return;
         }
         let corners = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
-        add_corners(corners.map(|p| rotate_about(center, p)), emitted);
+        add_corners(
+            corners.map(|p| rotate_about(center, p)),
+            emitted && has_transform,
+        );
     };
     let [sx, sy] = [tr.scale_x.abs(), tr.scale_y.abs()];
     let atlas = |reference: &str| app.atlas_assets().find(|a| a.reference == reference);

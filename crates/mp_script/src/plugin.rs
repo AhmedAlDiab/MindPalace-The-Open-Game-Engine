@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use mlua::{Function, Table, Value};
 use mp_runtime::{GameApp, GamePlugin, GestureKind, RuntimeHook, WidgetEvent};
-use serde_json::{Value as JsonValue, json};
+use serde_json::Value as JsonValue;
 
 use crate::bridge::with_app_scope;
 use crate::state_sync::{MAX_STATE_DEPTH, lua_value_to_canonical_json};
@@ -183,7 +183,7 @@ impl ScriptRuntimeHook {
             initialized: false,
             init_failed: false,
             last_error: None,
-            last_good_state: RefCell::new(Some(json!({}))),
+            last_good_state: RefCell::new(None),
         })
     }
 
@@ -299,7 +299,7 @@ impl RuntimeHook for ScriptRuntimeHook {
 
     fn snapshot_state(&self) -> Option<JsonValue> {
         if self.last_error.is_some() {
-            return None;
+            return self.last_good_state.borrow().clone();
         }
         match lua_value_to_canonical_json(&Value::Table(self.state.clone())) {
             Ok(val) => {
