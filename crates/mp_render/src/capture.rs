@@ -9,6 +9,14 @@ use crate::{Color, to_wgpu_color};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use crate::{GpuContext, RenderError};
 
+/// Swizzle packed BGRA8 pixels to RGBA8 in place when capturing a BGRA target.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub fn swizzle_bgra_to_rgba(pixels: &mut [u8]) {
+    for px in pixels.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
+    }
+}
+
 /// Clear `view` to `color` using a standalone render pass.
 pub fn clear_color_pass(
     encoder: &mut wgpu::CommandEncoder,

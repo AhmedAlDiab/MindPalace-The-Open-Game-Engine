@@ -47,7 +47,7 @@ struct EmitterState {
 /// All declarative scene effects for one loaded scene.
 pub struct FxState {
     tweens: TweenPool,
-    tween_writes: [TweenWrite; MAX_TWEENS],
+    tween_writes: Box<[TweenWrite]>,
     particles: ParticlePool,
     emitters: Vec<EmitterState>,
     transition: SceneTransition,
@@ -115,11 +115,15 @@ impl FxState {
         );
         Self {
             tweens,
-            tween_writes: [TweenWrite {
-                id: StableId(0),
-                property: TweenProperty::Position,
-                value: [0.0; 4],
-            }; MAX_TWEENS],
+            tween_writes: vec![
+                TweenWrite {
+                    id: StableId(0),
+                    property: TweenProperty::Position,
+                    value: [0.0; 4],
+                };
+                MAX_TWEENS
+            ]
+            .into_boxed_slice(),
             particles: ParticlePool::new(seed),
             emitters,
             transition,

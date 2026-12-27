@@ -36,3 +36,18 @@ fn validates_declared_asset_length() {
         io::ErrorKind::InvalidData
     );
 }
+
+#[test]
+fn read_asset_limited_rejects_oversize_before_io() {
+    struct Unread;
+    impl Read for Unread {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            panic!("should not read past caller cap")
+        }
+    }
+    assert_eq!(read_asset_limited(&b"abc"[..], 3, 3).unwrap(), b"abc");
+    assert_eq!(
+        read_asset_limited(Unread, 4, 3).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+}

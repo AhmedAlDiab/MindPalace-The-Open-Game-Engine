@@ -7,7 +7,11 @@ pub(crate) const MAX_JNI_PAYLOAD: usize = 16 * 1024 * 1024;
 static ACTIVE_SESSION: AtomicU64 = AtomicU64::new(0);
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn is_active() -> bool {
-    ACTIVE_SESSION.load(Ordering::Acquire) != 0
+    active_generation() != 0
+}
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn active_generation() -> u64 {
+    ACTIVE_SESSION.load(Ordering::Acquire)
 }
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn set_active(session: u64) {

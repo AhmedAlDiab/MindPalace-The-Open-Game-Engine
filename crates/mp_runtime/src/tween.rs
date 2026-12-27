@@ -195,7 +195,7 @@ impl TweenPool {
 
     /// Copy every changed value into `out` and apply transform tweens to the
     /// world. Returns the number of writes.
-    pub fn apply_into(&mut self, world: &mut MpWorld, out: &mut [TweenWrite; MAX_TWEENS]) -> usize {
+    pub fn apply_into(&mut self, world: &mut MpWorld, out: &mut [TweenWrite]) -> usize {
         let mut written = 0;
         for slot in &mut self.slots {
             if !slot.dirty {

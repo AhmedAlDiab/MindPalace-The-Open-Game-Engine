@@ -120,8 +120,11 @@ impl UiMutations {
         true
     }
 
-    /// Queue a widget label or Text string, truncating at a UTF-8 boundary.
+    /// Queue a widget label or Text string; rejects values exceeding `MAX_LABEL_BYTES`.
     pub fn set_label(&mut self, name: &str, text: &str) -> bool {
+        if text.len() > super::widgets::MAX_LABEL_BYTES {
+            return false;
+        }
         let mut label = LabelBuf::default();
         label.set(text);
         self.record(name, UiValue::Label(label))
@@ -155,6 +158,10 @@ impl UiMutations {
 
     pub fn set_disabled(&mut self, name: &str, disabled: bool) -> bool {
         self.record(name, UiValue::Disabled(disabled))
+    }
+
+    pub fn note_dropped(&mut self) {
+        self.dropped = self.dropped.saturating_add(1);
     }
 
     /// Queue a unit RGBA tint. Only Image widgets can apply it.

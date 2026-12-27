@@ -82,7 +82,7 @@ fn storage_error_reply(key: Option<String>, error: StorageError) -> StorageReply
 }
 
 pub(crate) struct Queue<T, const N: usize> {
-    slots: [Option<T>; N],
+    slots: Box<[Option<T>]>,
     head: usize,
     len: usize,
     dropped: u32,
@@ -90,8 +90,10 @@ pub(crate) struct Queue<T, const N: usize> {
 
 impl<T, const N: usize> Queue<T, N> {
     pub(crate) fn new() -> Self {
+        let mut slots = Vec::with_capacity(N);
+        slots.resize_with(N, || None);
         Self {
-            slots: std::array::from_fn(|_| None),
+            slots: slots.into_boxed_slice(),
             head: 0,
             len: 0,
             dropped: 0,
@@ -251,6 +253,44 @@ impl GameApp {
     /// Consume each reply once, in host delivery order.
     pub fn take_storage_reply(&mut self) -> Option<StorageReply> {
         self.host_requests.replies.pop()
+    }
+    /// Consume the next `script.`-namespaced storage reply without disturbing host-owned keys.
+    pub fn take_script_storage_reply(&mut self) -> Option<StorageReply> {
+        let len = self.host_requests.replies.len;
+        let head = self.host_requests.replies.head;
+        let cap = self.host_requests.replies.slots.len();
+        for offset in 0..len {
+            let idx = (head + offset) % cap;
+            let is_script = self.host_requests.replies.slots[idx]
+                .as_ref()
+                .and_then(|reply| match reply {
+                    StorageReply::Written { key }
+                    | StorageReply::Value { key, .. }
+                    | StorageReply::Missing { key }
+                    | StorageReply::Deleted { key }
+                    | StorageReply::Corrupted { key } => Some(key.as_str()),
+                    StorageReply::BadPayload { key } | StorageReply::Failed { key, .. } => {
+                        key.as_deref()
+                    }
+                    StorageReply::Keys(_)
+                    | StorageReply::ListFailed
+                    | StorageReply::Flushed
+                    | StorageReply::Invalid => None,
+                })
+                .is_some_and(|key| key.starts_with("script."));
+            if is_script {
+                let taken = self.host_requests.replies.slots[idx].take();
+                for shift in offset..len.saturating_sub(1) {
+                    let dst = (head + shift) % cap;
+                    let src = (head + shift + 1) % cap;
+                    self.host_requests.replies.slots[dst] =
+                        self.host_requests.replies.slots[src].take();
+                }
+                self.host_requests.replies.len -= 1;
+                return taken;
+            }
+        }
+        None
     }
     pub fn dropped_storage_reply_count(&self) -> u32 {
         self.host_requests.replies.dropped

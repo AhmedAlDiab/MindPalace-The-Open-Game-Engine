@@ -6,23 +6,27 @@ use mp_runtime::GameApp;
 use mp_schema::{Canvas, Components, EntityDef, Scene, Transform};
 use mp_script::{ScriptConfig, ScriptPlugin};
 
-thread_local! {
-    static ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+static COUNTING: AtomicBool = AtomicBool::new(false);
+static ALLOC_LOCK: Mutex<()> = Mutex::new(());
 
 fn counting() -> bool {
-    COUNTING.try_with(std::cell::Cell::get).unwrap_or(false)
+    COUNTING.load(Ordering::Acquire)
 }
 
-fn begin() -> usize {
-    COUNTING.with(|flag| flag.set(true));
-    ALLOCATIONS.with(std::cell::Cell::get)
+fn begin() -> (std::sync::MutexGuard<'static, ()>, usize) {
+    let guard = ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let start = ALLOCATIONS.load(Ordering::Acquire);
+    COUNTING.store(true, Ordering::Release);
+    (guard, start)
 }
 
-fn end() -> usize {
-    COUNTING.with(|flag| flag.set(false));
-    ALLOCATIONS.with(std::cell::Cell::get)
+fn end(_guard: std::sync::MutexGuard<'static, ()>) -> usize {
+    COUNTING.store(false, Ordering::Release);
+    ALLOCATIONS.load(Ordering::Acquire)
 }
 
 struct CountingAllocator;
@@ -31,7 +35,7 @@ struct CountingAllocator;
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if counting() {
-            ALLOCATIONS.with(|c| c.set(c.get() + 1));
+            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
         }
         // SAFETY: forwarded under the original allocation contract.
         unsafe { System.alloc(layout) }
@@ -44,7 +48,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if counting() {
-            ALLOCATIONS.with(|c| c.set(c.get() + 1));
+            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
         }
         // SAFETY: forwarded under the original reallocation contract.
         unsafe { System.realloc(ptr, layout, new_size) }
@@ -114,9 +118,9 @@ fn six_hundred_script_ticks_do_not_allocate_rust_heap_and_bound_lua_memory() {
     app.run_ticks(60);
     let mem_before = app.runtime_hook_used_memory();
 
-    let allocs_before = begin();
+    let (guard, allocs_before) = begin();
     app.run_ticks(600);
-    let allocs_after = end();
+    let allocs_after = end(guard);
 
     let mem_after = app.runtime_hook_used_memory();
     assert_eq!(

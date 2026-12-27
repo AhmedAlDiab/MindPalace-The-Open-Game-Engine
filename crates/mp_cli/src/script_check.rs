@@ -193,7 +193,10 @@ fn script_stage_with_probe(
     let mut sources = BTreeMap::new();
     let mut conflicts = false;
     for file in &files {
-        let relative = file.strip_prefix(root).expect("discovered under project");
+        let Ok(relative) = file.strip_prefix(root) else {
+            diagnostics.push(io_error("scripts", std::io::ErrorKind::InvalidData.into()));
+            continue;
+        };
         let Some(name) = relative
             .to_str()
             .filter(|name| !name.contains(['\n', '\r']) && (cfg!(windows) || !name.contains('\\')))

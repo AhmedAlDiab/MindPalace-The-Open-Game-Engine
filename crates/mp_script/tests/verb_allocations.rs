@@ -1,20 +1,33 @@
 //! Independent hot-path guard for successful scoped Luau verbs.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use mp_core::StableId;
 use mp_runtime::{GameApp, UiTree};
 use mp_schema::{ShapeSdf, SpriteRenderer, Tilemap, Transform};
 use mp_script::{ScriptConfig, ScriptError, ScriptVm, with_app_scope};
 
-thread_local! {
-    static REQUESTED: Cell<usize> = const { Cell::new(0) };
-}
+static REQUESTED: AtomicUsize = AtomicUsize::new(0);
+static COUNTING: AtomicBool = AtomicBool::new(false);
+static ALLOC_LOCK: Mutex<()> = Mutex::new(());
 
 fn record(bytes: usize) {
-    let _ = REQUESTED.try_with(|counter| counter.set(counter.get().saturating_add(bytes)));
+    if COUNTING.load(Ordering::Acquire) {
+        let mut cur = REQUESTED.load(Ordering::Relaxed);
+        while REQUESTED
+            .compare_exchange_weak(
+                cur,
+                cur.saturating_add(bytes),
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            cur = REQUESTED.load(Ordering::Relaxed);
+        }
+    }
 }
 
 struct CountingAllocator;
@@ -84,10 +97,13 @@ end }
 "#;
 
 fn measure(vm: &ScriptVm, run: impl FnOnce() -> Result<(), ScriptError>) {
+    let _guard = ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let before = vm.used_memory();
-    let rust_before = REQUESTED.get();
+    let rust_before = REQUESTED.load(Ordering::Acquire);
+    COUNTING.store(true, Ordering::Release);
     let result = run();
-    let rust_after = REQUESTED.get();
+    COUNTING.store(false, Ordering::Release);
+    let rust_after = REQUESTED.load(Ordering::Acquire);
     let after = vm.used_memory();
     assert_ne!(rust_after, usize::MAX, "allocation counter saturated");
     result.expect("all measured callbacks must succeed");

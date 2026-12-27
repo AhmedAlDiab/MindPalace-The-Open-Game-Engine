@@ -35,7 +35,7 @@ public final class Drivers {
         EngineShim shim = new EngineShim(activity);
         shim.emitEvent(EventIds.BACK_PRESS, "");
         check(TestSink.events.isEmpty(), "must not emit before onNativeReady");
-        shim.onNativeReady();
+        shim.onNativeReady(1L);
         check(FeatureRegistry.created, "FeatureRegistry.create must run onNativeReady");
         TestSink.events.clear();
         return shim;

@@ -108,11 +108,15 @@ pub(crate) fn gpgs_snapshot_commit_fits(
     value_len: usize,
     policy: SnapshotConflictPolicy,
 ) -> bool {
+    let encoded_name_len = serde_json::to_string(name)
+        .map(|s| s.len())
+        .unwrap_or(usize::MAX);
+    // Wrapper: `{"name":,"hex":"","policy":""}` = 32 bytes (quotes around name included in encoded_name_len).
     value_len
         .checked_mul(2)
-        .and_then(|hex_len| hex_len.checked_add(name.len()))
+        .and_then(|hex_len| hex_len.checked_add(encoded_name_len))
         .and_then(|len| len.checked_add(policy.as_str().len()))
-        .and_then(|len| len.checked_add(34))
+        .and_then(|len| len.checked_add(32))
         .is_some_and(|len| len <= crate::session::MAX_JNI_PAYLOAD)
 }
 

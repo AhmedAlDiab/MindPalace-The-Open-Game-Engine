@@ -702,3 +702,9 @@ allocation. Read `GameApp::dropped_colliders()` after scene changes; nonzero
 means capacity was exceeded and collision results may omit colliders.
 `mp sim`/`mp snap --json` include `dropped_colliders` in diagnostics only when
 nonzero.
+
+## Luau scripting hardening (`mp.storage_poll` and sandbox invariants)
+
+- `mp.storage_poll()` drains one pending storage reply per call (returning `nil` when idle) with bounded payload handling and zero hot-loop allocations.
+- `mp.rng_range(min, max)` enforces valid bounds and deterministic integer/float sampling.
+- Script error paths, visibility rules, and allocation counters are enforced consistently across `mp_script` so release zero-allocation checks stay at `0 B` delta.

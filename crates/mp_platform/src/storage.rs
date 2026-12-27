@@ -245,6 +245,10 @@ pub fn decode_reply(payload: &[u8]) -> StorageReply {
                     .and_then(|detail| detail.as_str())
                     .map_or_else(|| "io".to_owned(), |detail| format!("io: {detail}")),
             },
+            ("value_too_large", _) => StorageReply::Failed {
+                key: key.map(str::to_owned),
+                reason: "value_too_large".to_owned(),
+            },
             ("bad_payload", _) => StorageReply::BadPayload {
                 key: key.map(str::to_owned),
             },
@@ -446,6 +450,17 @@ mod tests {
         assert!(!state.is_corrupted("slot2"));
         assert_eq!(state.corrupted_keys().count(), 0);
     }
+}
+
+#[test]
+fn value_too_large_decodes_as_keyed_failure() {
+    assert_eq!(
+        decode_reply(br#"{"key":"save1","error":"value_too_large"}"#),
+        StorageReply::Failed {
+            key: Some("save1".to_owned()),
+            reason: "value_too_large".to_owned(),
+        }
+    );
 }
 
 #[test]

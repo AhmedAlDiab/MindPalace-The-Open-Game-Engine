@@ -53,6 +53,7 @@ public final class EngineShim {
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
     private volatile boolean nativeReady = false;
+    private volatile long sessionGeneration = 0L;
     private volatile boolean hasAudioFocus = false;
     private volatile boolean activityResumed;
     private volatile boolean destroyed;
@@ -76,7 +77,7 @@ public final class EngineShim {
     // ------------------------------------------------------------------
 
     /** Registered from Rust via {@code RegisterNatives} in android_on_create. */
-    static native void nativeOnEvent(int id, byte[] payload);
+    static native void nativeOnEvent(long generation, int id, byte[] payload);
 
     /** Emit one raw event to the native queue under teardown/readiness guard. */
     void emitNative(int id, byte[] bytes) {
@@ -85,7 +86,7 @@ public final class EngineShim {
         }
         synchronized (nativeLock) {
             if (!destroyed && nativeReady) {
-                nativeOnEvent(id, bytes);
+                nativeOnEvent(sessionGeneration, id, bytes);
             }
         }
     }
@@ -97,7 +98,11 @@ public final class EngineShim {
     }
 
     /** Called by Rust once the dispatch/nativeOnEvent handles are cached. */
-    public void onNativeReady() {
+    public void onNativeReady(long generation) {
+        synchronized (nativeLock) {
+            if (destroyed) return;
+            sessionGeneration = generation;
+        }
         ui.post(() -> {
             if (destroyed || nativeReady) return;
             installBackHandler();

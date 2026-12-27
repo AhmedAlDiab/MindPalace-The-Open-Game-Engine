@@ -28,12 +28,7 @@ fn bounded(stack: &Stack, index: i32, min: f64, max: f64) -> Option<f32> {
 fn sfx_args(stack: &Stack) -> Option<(ClipId, AudioBus, f32, f32)> {
     match stack.arity() {
         1 | 2 => {
-            // Match mlua's legacy numeric-string conversion and truncating
-            // float-to-u32 cast, rejecting overflow rather than saturating.
-            let clip = stack.legacy_number(1)?.trunc();
-            if !(0.0..=u32::MAX as f64).contains(&clip) {
-                return None;
-            }
+            let clip = ClipId(u32::try_from(exact_id(stack.number(1)?)?.0).ok()?);
             let gain = if stack.omitted(2) {
                 1.0
             } else {
@@ -42,12 +37,7 @@ fn sfx_args(stack: &Stack) -> Option<(ClipId, AudioBus, f32, f32)> {
             if !gain.is_finite() {
                 return None;
             }
-            Some((
-                ClipId(clip as u32),
-                AudioBus::Sfx,
-                gain.clamp(0.0, 2.0),
-                1.0,
-            ))
+            Some((clip, AudioBus::Sfx, gain.clamp(0.0, 2.0), 1.0))
         }
         3 | 4 => {
             let clip = ClipId(u32::try_from(exact_id(stack.number(1)?)?.0).ok()?);

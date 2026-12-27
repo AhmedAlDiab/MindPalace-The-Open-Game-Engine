@@ -237,11 +237,11 @@ where
                 .native_window()
                 .map(|window| (window.width().max(1) as u32, window.height().max(1) as u32));
             if let Ok(mut iter) = app.input_events_iter() {
-                // `Cancel` must reach every pointer, so the clear happens once
-                // after the whole motion event, never inside the pointer loop.
-                let mut clear_all_pointers = false;
                 while iter.next(|event| {
                     if let InputEvent::MotionEvent(motion) = event {
+                        // `Cancel` must reach every pointer, so the clear happens once
+                        // after the whole motion event, never inside the pointer loop.
+                        let mut clear_all_pointers = false;
                         let action = motion.action();
                         let phase = match action {
                             MotionAction::Down | MotionAction::PointerDown => TouchPhase::Down,
@@ -336,14 +336,14 @@ where
                                 timestamp_us,
                             });
                         }
+                        if clear_all_pointers {
+                            active_pointers.fill(None);
+                        }
                         InputStatus::Handled
                     } else {
                         InputStatus::Unhandled
                     }
                 }) {}
-                if clear_all_pointers {
-                    active_pointers.fill(None);
-                }
             } else {
                 log::warn!("failed to acquire Android input event iterator");
             }

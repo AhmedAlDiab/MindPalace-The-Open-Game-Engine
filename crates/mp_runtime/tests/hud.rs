@@ -109,7 +109,8 @@ fn full_queue_coalesces_by_kind_and_keeps_complete_utf8() {
     assert_eq!(app.ui_mutations().len(), 256);
     assert!(app.ui_set_color("image253", [0.; 4]));
     let prefix = "x".repeat(95);
-    assert!(app.ui_set_label(&name, &format!("{prefix}é")));
+    assert!(!app.ui_set_label(&name, &format!("{prefix}é")));
+    assert!(app.ui_set_label(&name, &prefix));
     assert!(app.ui_set_visible(&name, false));
     assert!(!app.ui_set_disabled(&name, true));
     assert_eq!(app.ui_mutations().dropped(), 1);

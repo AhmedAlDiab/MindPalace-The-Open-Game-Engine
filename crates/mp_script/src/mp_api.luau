@@ -31,6 +31,7 @@ local mp: {
     storage_delete: (key: string) -> boolean,
     storage_get: (key: string) -> string?,
     storage_load: (key: string) -> boolean,
+    storage_poll: () -> (string?, string?, string?),
     storage_save: (key: string, value: string) -> boolean,
     storage_set: (key: string, value: string) -> boolean,
     tick: () -> number,

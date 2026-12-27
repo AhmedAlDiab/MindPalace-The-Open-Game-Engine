@@ -51,10 +51,12 @@ fn clip_defaults_coercions_clamps_and_pitch_match_native_playback() {
         audio.set_bus_gain(AudioBus::Music, 0.25).unwrap();
         render(audio);
     }
+    for args in ["'0', nil", "0.75, '0.5'"] {
+        eval(&mut app, &format!("assert(mp.play_sfx({args}) == false)"));
+    }
     for (args, gain, pitch, bus) in [
         ("0", 1., 1., AudioBus::Sfx),
-        ("'0', nil", 1., 1., AudioBus::Sfx),
-        ("0.75, '0.5'", 0.5, 1., AudioBus::Sfx),
+        ("0, '0.5'", 0.5, 1., AudioBus::Sfx),
         ("0, 8", 2., 1., AudioBus::Sfx),
         ("0, -1", 0., 1., AudioBus::Sfx),
         ("0, nil, nil, nil", 1., 1., AudioBus::Sfx),

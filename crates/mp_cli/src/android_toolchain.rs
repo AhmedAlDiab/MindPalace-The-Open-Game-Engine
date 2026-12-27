@@ -131,6 +131,10 @@ pub fn build_tools_dirs(sdk: &Path) -> Vec<PathBuf> {
 }
 
 fn highest_ndk(sdk: &Path) -> Option<PathBuf> {
+    let preferred = sdk.join("ndk").join("28.2.13676358");
+    if preferred.is_dir() {
+        return Some(preferred);
+    }
     std::fs::read_dir(sdk.join("ndk"))
         .ok()?
         .filter_map(Result::ok)
@@ -165,7 +169,7 @@ mod tests {
     #[test]
     fn discovers_highest_numeric_installed_ndk() {
         let root = temp_dir("mp-ndk-discovery");
-        for version in ["9.0.999", "28.2.13676358", "30.0.14904198", "broken"] {
+        for version in ["9.0.999", "28.1.13356709", "30.0.14904198", "broken"] {
             std::fs::create_dir_all(root.join("ndk").join(version)).unwrap();
         }
         std::fs::write(root.join("ndk/99.0.0"), "not a directory").unwrap();

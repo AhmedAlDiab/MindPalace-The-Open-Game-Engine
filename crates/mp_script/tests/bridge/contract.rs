@@ -83,6 +83,7 @@ fn vm_registers_exactly_the_expected_mp_functions() {
             "storage_delete",
             "storage_get",
             "storage_load",
+            "storage_poll",
             "storage_save",
             "storage_set",
             "tick",

@@ -1068,9 +1068,17 @@ impl PreviewApp {
             if let (Some(mut backend), Some(graphics)) = (renderer.backend(), graphics.as_mut()) {
                 graphics.materials.begin_frame();
                 let renderer2d = &mut graphics.renderer2d;
+                let live_format = renderer.surface_texture_format();
+                let mut captured_is_bgra = false;
                 let (canvas, camera, viewport, clear_color) = (*canvas, *camera, *viewport, *clear);
                 let result =
                     backend.capture_offscreen_rgba(width, height, |b, cmd, target_ref, fmt| {
+                        captured_is_bgra = matches!(
+                            fmt,
+                            mp_render::TextureFormat::Bgra8Unorm
+                                | mp_render::TextureFormat::Bgra8UnormSrgb
+                        );
+                        let _ = renderer2d.rebuild_for_format(b, fmt);
                         renderer2d.begin_frame();
                         if let Some(stage) = graphics.render_stage.as_mut() {
                             stage.prepare(app, width, height);
@@ -1125,7 +1133,15 @@ impl PreviewApp {
                             );
                         }
                     });
-                match result {
+                if let Some(format) = live_format {
+                    let _ = renderer2d.rebuild_for_format(&mut backend, format);
+                }
+                match result.map(|mut rgba| {
+                    if captured_is_bgra {
+                        mp_render::swizzle_bgra_to_rgba(&mut rgba);
+                    }
+                    rgba
+                }) {
                     Ok(rgba) => {
                         let saved = if req.action.wants_save() || req.action.wants_share() {
                             let path = screenshot::output_path(&req.label, app.tick());

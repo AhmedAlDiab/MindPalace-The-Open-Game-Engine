@@ -135,6 +135,13 @@ mp_runner = {{ path = "{child_engine}/mp_runner" }}
     );
     std::fs::write(root.join("host/src/main.rs"), host_main).map_err(io_error)?;
 
+    let host_build = "fn main() {\n\
+        \x20   if std::env::var(\"CARGO_CFG_TARGET_ENV\").as_deref() == Ok(\"msvc\") {\n\
+        \x20       println!(\"cargo:rustc-link-arg=/STACK:8388608\");\n\
+        \x20   }\n\
+        }\n";
+    std::fs::write(root.join("host/build.rs"), host_build).map_err(io_error)?;
+
     let config =
         std::fs::read_to_string(engine_root.join(".cargo/config.toml")).map_err(|error| {
             CliError::asset(format!("could not read engine .cargo/config.toml: {error}"))

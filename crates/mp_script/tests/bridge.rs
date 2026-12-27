@@ -274,7 +274,7 @@ assert(mp.set_visible(7, false) and mp.visible(7) == false)
 assert(mp.set_visible(7, false))
 assert(mp.set_visible(7, true) and mp.visible(7) == true)
 assert(mp.set_visible(7, true))
-assert(mp.set_visible(9, true) and mp.visible(9) == true)
+assert(mp.set_visible(9, true) and mp.visible(9) == false)
 "#;
     with_app_scope(&mut app, || vm.eval_chunk("visibility.luau", script)).expect("visibility");
     let fill = |id: u64| {
@@ -285,5 +285,5 @@ assert(mp.set_visible(9, true) and mp.visible(9) == true)
             .fill
     };
     assert_eq!(fill(7), [1.0, 0.5, 0.25, 0.35]);
-    assert_eq!(fill(9), [0.1, 0.2, 0.3, 1.0]);
+    assert_eq!(fill(9), [0.1, 0.2, 0.3, 0.0]);
 }

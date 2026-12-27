@@ -1071,6 +1071,8 @@ mod capture;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use capture::capture_offscreen_rgba;
 pub use capture::clear_color_pass;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use capture::swizzle_bgra_to_rgba;
 
 mod texture;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]

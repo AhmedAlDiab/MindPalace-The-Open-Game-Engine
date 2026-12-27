@@ -125,11 +125,18 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
             ..
         } = host;
         let renderer2d = renderer2d.as_mut().expect("renderer checked");
-        mp_render::WgpuBackend::capture_offscreen_rgba(
+        let live_format = renderer.surface_texture_format();
+        let mut captured_is_bgra = false;
+        let result = mp_render::WgpuBackend::capture_offscreen_rgba(
             &mut backend,
             width,
             height,
             |backend, cmd, target, fmt| {
+                captured_is_bgra = matches!(
+                    fmt,
+                    mp_render::TextureFormat::Bgra8Unorm | mp_render::TextureFormat::Bgra8UnormSrgb
+                );
+                let _ = renderer2d.rebuild_for_format(backend, fmt);
                 renderer2d.begin_frame();
                 if !stage_clears {
                     cmd.clear_color(target, clear);
@@ -173,7 +180,16 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
                     );
                 }
             },
-        )
+        );
+        if let Some(format) = live_format {
+            let _ = renderer2d.rebuild_for_format(&mut backend, format);
+        }
+        result.map(|mut rgba| {
+            if captured_is_bgra {
+                mp_render::swizzle_bgra_to_rgba(&mut rgba);
+            }
+            rgba
+        })
     };
     match result {
         Ok(rgba) => {

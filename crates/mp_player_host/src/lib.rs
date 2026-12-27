@@ -158,6 +158,45 @@ pub fn build_app_with_plugin(
     .map_err(|error| format!("could not build {scene_path}: {error}"))
 }
 
+/// No-op plugin installed when the packaged scene fails to load and the host
+/// drops back to [`fallback_scene`].
+pub struct DataOnlyPlugin;
+
+impl GamePlugin for DataOnlyPlugin {
+    fn register(&self, _: &mut GameApp) {}
+}
+
+/// Build the app from `settings.scene`, or fall back to [`fallback_scene`]
+/// without the custom plugin when the packaged project cannot be loaded.
+///
+/// Returns `(app, used_fallback)`. When `used_fallback` is `true`, callers
+/// must drop the custom plugin so it never runs against the fallback scene.
+pub fn load_app_or_fallback(
+    settings: &HostSettings,
+    source: std::sync::Arc<dyn AssetSource>,
+    plugin: &dyn GamePlugin,
+) -> (GameApp, bool) {
+    match build_app_with_plugin(settings, source.clone(), &settings.scene, plugin) {
+        Ok(app) => (app, false),
+        Err(error) => {
+            #[cfg(target_os = "android")]
+            log::error!(
+                "packaged project failed to load: {error}; drawing the built-in fallback scene"
+            );
+            let _ = error;
+            let app = GameApp::from_scene_with_source_and_plugin(
+                fallback_scene(),
+                settings.seed,
+                source,
+                DEFAULT_SCENE,
+                &DataOnlyPlugin,
+            )
+            .expect("the built-in fallback scene has no asset references and must build");
+            (app, true)
+        }
+    }
+}
+
 /// Bounded transition logger: logs the first failure of a streak only.
 #[cfg(any(target_os = "android", test))]
 #[derive(Debug, Default)]

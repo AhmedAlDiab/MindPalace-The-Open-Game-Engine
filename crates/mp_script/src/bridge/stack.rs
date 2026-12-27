@@ -134,11 +134,9 @@ impl Stack {
                 |app, handle| app.ui_remove(handle.0),
             ),
             Op::Text => scoped(strings, |app, (name, text)| app.ui_set_label(name, text)),
-            // Preserve the original ui_visible contract, unlike new bool verbs.
-            Op::Visible => scoped(
-                || Some((self.string(1)?, self.truthy())),
-                |app, (name, visible)| app.ui_set_visible(name, visible),
-            ),
+            Op::Visible => scoped(flag, |app, (name, visible)| {
+                app.ui_set_visible(name, visible)
+            }),
             Op::Toggle => scoped(flag, |app, (name, on)| app.ui_set_toggle(name, on)),
             Op::Slider => scoped(
                 || Some((self.string(1)?, strict_f32(self.number(2)?)?)),
@@ -233,6 +231,65 @@ pub(super) fn bind_storage_callbacks(
         })?
     };
     mp.set("storage_get", get)?;
+    let storage_poll_fn = lua.create_function(|_, ()| {
+        scoped(
+            || Some(()),
+            |app, ()| {
+                app.take_script_storage_reply().map(|reply| match reply {
+                    mp_platform::storage::StorageReply::Written { key } => (
+                        "written",
+                        key.strip_prefix("script.").unwrap_or(&key).to_owned(),
+                        None,
+                    ),
+                    mp_platform::storage::StorageReply::Value { key, .. } => (
+                        "value",
+                        key.strip_prefix("script.").unwrap_or(&key).to_owned(),
+                        None,
+                    ),
+                    mp_platform::storage::StorageReply::Missing { key } => (
+                        "missing",
+                        key.strip_prefix("script.").unwrap_or(&key).to_owned(),
+                        None,
+                    ),
+                    mp_platform::storage::StorageReply::Deleted { key } => (
+                        "deleted",
+                        key.strip_prefix("script.").unwrap_or(&key).to_owned(),
+                        None,
+                    ),
+                    mp_platform::storage::StorageReply::Corrupted { key } => (
+                        "corrupted",
+                        key.strip_prefix("script.").unwrap_or(&key).to_owned(),
+                        None,
+                    ),
+                    mp_platform::storage::StorageReply::BadPayload { key } => (
+                        "bad_payload",
+                        key.as_deref()
+                            .map(|k| k.strip_prefix("script.").unwrap_or(k).to_owned())
+                            .unwrap_or_default(),
+                        None,
+                    ),
+                    mp_platform::storage::StorageReply::Failed { key, reason } => (
+                        "failed",
+                        key.as_deref()
+                            .map(|k| k.strip_prefix("script.").unwrap_or(k).to_owned())
+                            .unwrap_or_default(),
+                        Some(reason),
+                    ),
+                    mp_platform::storage::StorageReply::Keys(_)
+                    | mp_platform::storage::StorageReply::ListFailed
+                    | mp_platform::storage::StorageReply::Flushed
+                    | mp_platform::storage::StorageReply::Invalid => {
+                        ("invalid", String::new(), None)
+                    }
+                })
+            },
+        )
+        .map(|reply| match reply {
+            Some((status, key, detail)) => (Some(status), Some(key), detail),
+            None => (None, None, None),
+        })
+    })?;
+    mp.set("storage_poll", storage_poll_fn)?;
     bind!(lua, mp, "storage_set", StorageSet);
     bind!(lua, mp, "storage_save", StorageSave);
     bind!(lua, mp, "storage_load", StorageLoad);

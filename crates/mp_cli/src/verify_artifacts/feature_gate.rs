@@ -98,9 +98,11 @@ pub fn evaluate_feature_gate(
         } else {
             true
         };
-        let no_extras = detected
-            .iter()
-            .all(|k| k == expect || (k == "ump" && (expect == "admob" || expect == "levelplay")));
+        let no_extras = detected.iter().all(|k| {
+            k == expect
+                || k == "scripting"
+                || (k == "ump" && (expect == "admob" || expect == "levelplay"))
+        });
         has_expected && ump_ok && no_extras
     };
     Ok((detected.into_iter().collect(), passed))
@@ -126,6 +128,19 @@ mod tests {
         let (found, ok) =
             evaluate_feature_gate(b"clean dex", &utf16, b"luau_open", "none").unwrap();
         assert!(!ok);
+        assert_eq!(found, vec!["billing", "scripting"]);
+    }
+
+    #[test]
+    fn allows_scripting_alongside_expected_sdk() {
+        let mut utf16 = Vec::new();
+        for b in b"com.android.vending.BILLING" {
+            utf16.push(*b);
+            utf16.push(0);
+        }
+        let (found, ok) =
+            evaluate_feature_gate(b"clean dex", &utf16, b"luau_open", "billing").unwrap();
+        assert!(ok, "scripting must be allowed alongside billing: {found:?}");
         assert_eq!(found, vec!["billing", "scripting"]);
     }
 }

@@ -34,8 +34,6 @@ pub struct AndroidStarSweeper {
     quads: Vec<mp_render_2d::QuadInstance>,
     clock: FixedClock,
     hud_dirty: bool,
-    /// Activity/window is in a state where audio may be audible.
-    paused: bool,
     /// Android audio focus is held (or ducking, which keeps focus).
     audio_focus_held: bool,
     /// Focus is held but another app asked us to duck.
@@ -78,7 +76,6 @@ impl AndroidStarSweeper {
             quads: Vec::with_capacity(4096),
             clock: FixedClock::new(),
             hud_dirty: true,
-            paused: true,
             audio_focus_held: false,
             ducked: false,
             storage_probed: false,
@@ -254,7 +251,6 @@ impl Game for AndroidStarSweeper {
                     self.shim.storage_save("mp.launch.probe", b"1");
                     self.shim.storage_read("mp.launch.probe");
                 }
-                self.paused = false;
                 // A duck survives a pause/resume; restore the quiet gain so a
                 // later focus gain does not accidentally un-duck.
                 if self.ducked
@@ -268,7 +264,6 @@ impl Game for AndroidStarSweeper {
             | LifecycleEvent::Stop
             | LifecycleEvent::FocusLost
             | LifecycleEvent::Destroy => {
-                self.paused = true;
                 // No `Up` arrives after a pause or focus loss, so drop any
                 // tracked pointer instead of leaving the ship stuck steering
                 // or firing bombs on the next touch.

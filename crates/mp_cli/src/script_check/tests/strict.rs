@@ -71,6 +71,7 @@ mp.tile_set(id, 0, 0, mp.tile_get(id, 0, 0) or 32)
 mp.storage_set("key", mp.storage_get("key") or "value")
 mp.storage_save("key", "value")
 mp.storage_load("key")
+mp.storage_poll()
 mp.storage_delete("key")
 mp.log(tostring(mp.utc_secs() + mp.tick() + mp.dt()))
 mp.play_note("sine", 440, 1, 0.5, "music")
@@ -102,7 +103,7 @@ fn scaffold_and_all_declared_calls_pass() {
         .skip(1)
         .map(|call| call.split_once('(').unwrap().0)
         .collect();
-    assert_eq!(declared.len(), 48);
+    assert_eq!(declared.len(), 49);
     assert_eq!(called, declared);
     positive(&[
         ("scripts/main.luau", STARTER_LUAU),

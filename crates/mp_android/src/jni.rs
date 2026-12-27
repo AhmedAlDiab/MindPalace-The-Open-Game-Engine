@@ -39,7 +39,7 @@ use android_activity::OnCreateState;
 
 use jni::objects::{Global, JByteArray, JClass, JMethodID, JObject};
 use jni::signature::{JavaType, Primitive};
-use jni::sys::{jint, jobject};
+use jni::sys::{jint, jlong, jobject};
 use jni::{Env, JValue, JavaVM, NativeMethod, native_method};
 use mp_platform::{MessageId, PlatformEvent};
 
@@ -61,16 +61,18 @@ static BRIDGE: RwLock<Option<Arc<Bridge>>> = RwLock::new(None);
 // jni 0.22.4's macro expands AtomicBool::fetch_update, deprecated in Rust 1.99+.
 #[allow(deprecated)]
 const NATIVE_ON_EVENT: NativeMethod = native_method! {
-    static fn native_on_event(event_type: jint, payload: [jbyte]),
+    static fn native_on_event(generation: jlong, event_type: jint, payload: [jbyte]),
 };
 
 fn native_on_event<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
+    generation: jlong,
     event_type: jint,
     payload: JByteArray<'local>,
 ) -> jni::errors::Result<()> {
-    if !crate::session::is_active() {
+    let active = crate::session::active_generation();
+    if active == 0 || generation as u64 != active {
         return Ok(());
     }
     let len = if payload.is_null() {
@@ -176,8 +178,8 @@ fn install(env: &mut Env<'_>, state: &OnCreateState, vm: &JavaVM) -> jni::errors
     if let Err(error) = env.call_method(
         &*bridge.shim,
         jni::jni_str!("onNativeReady"),
-        jni::jni_sig!("()V"),
-        &[],
+        jni::jni_sig!("(J)V"),
+        &[JValue::Long(generation as jlong)],
     ) {
         crate::session::clear_active_if(generation);
         crate::session::remove(&BRIDGE, generation, |b| b.generation);
