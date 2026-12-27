@@ -119,6 +119,7 @@ pub fn bake_font(
         .map_err(|error| format!("could not read {}: {error}", input.display()))?;
     let face = Face::parse(&bytes, 0)
         .map_err(|error| format!("could not parse {}: {error}", input.display()))?;
+    crate::font_gate::check_font_source(input, &face, &options.charset)?;
 
     let units_per_em = face.units_per_em() as f64;
     if units_per_em <= 0.0 {

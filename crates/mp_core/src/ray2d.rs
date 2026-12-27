@@ -63,6 +63,9 @@ pub struct RayHit2d {
 /// An origin inside the box returns `t = 0` with `normal = -unit_dir`.
 pub fn raycast_aabb(ray: &Ray2d, aabb: &Aabb2d) -> Option<RayHit2d> {
     let unit = ray.unit_dir()?;
+    if !aabb.is_valid() {
+        return None;
+    }
     let mut near = 0.0f32;
     let mut far = ray.max_distance;
     let mut entry: Option<(usize, f32)> = None;

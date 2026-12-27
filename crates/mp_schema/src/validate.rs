@@ -153,15 +153,18 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
         ui::validate_ui(file, doc, report);
     }
 
-    if scene.root_entities.len() > 100_000 {
+    let total_entities = scene
+        .instances
+        .iter()
+        .fold(scene.root_entities.len(), |acc, table| {
+            acc.saturating_add(table.rows.len())
+        });
+    if total_entities > 100_000 {
         report.error(
             file,
             "$.root_entities",
             "TOO_MANY_ENTITIES",
-            format!(
-                "{} entities exceeds the 100000 limit",
-                scene.root_entities.len()
-            ),
+            format!("{total_entities} entities exceeds the 100000 limit"),
         );
         return;
     }

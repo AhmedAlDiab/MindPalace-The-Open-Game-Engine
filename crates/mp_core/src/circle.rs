@@ -44,6 +44,9 @@ impl Circle2d {
 
 /// True when a box and a circle share interior area.
 pub fn aabb_circle_overlaps(aabb: &Aabb2d, circle: &Circle2d) -> bool {
+    if !aabb.is_valid() || !circle.radius.is_finite() || circle.radius <= 0.0 {
+        return false;
+    }
     let closest = closest_point(aabb, circle.center);
     let distance = distance_squared(closest, circle.center);
     distance < circle.radius * circle.radius

@@ -267,9 +267,12 @@ fn execute(
         .and_then(|s| s.seed)
         .or_else(|| manifest.sim.as_ref().map(|s| s.default_seed))
         .unwrap_or(42);
-    let date = sim_spec
-        .and_then(|s| s.date.as_deref())
-        .or_else(|| manifest.sim.as_ref().and_then(|s| s.default_date.as_deref()));
+    let date = sim_spec.and_then(|s| s.date.as_deref()).or_else(|| {
+        manifest
+            .sim
+            .as_ref()
+            .and_then(|s| s.default_date.as_deref())
+    });
     let mut app = steps::build_app(scene, scene_path, seed, date)?;
     if let Some(sim) = sim_spec {
         app.run_ticks(sim.ticks);

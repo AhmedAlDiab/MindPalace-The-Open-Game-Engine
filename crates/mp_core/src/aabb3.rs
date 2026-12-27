@@ -65,6 +65,23 @@ impl Aabb3 {
         }
     }
 
+    /// Returns the smallest box expanded symmetrically by `margin` on every axis.
+    #[inline]
+    pub fn pad(&self, margin: f32) -> Self {
+        Self {
+            min: [
+                self.min[0] - margin,
+                self.min[1] - margin,
+                self.min[2] - margin,
+            ],
+            max: [
+                self.max[0] + margin,
+                self.max[1] + margin,
+                self.max[2] + margin,
+            ],
+        }
+    }
+
     /// Returns the smallest box containing both `self` and `other`.
     #[inline]
     pub fn union(&self, other: &Self) -> Self {

@@ -176,7 +176,8 @@ impl SyncStorage for FileStorage {
             Err(error) => return Err(io(error)),
         };
         let mut keys = Vec::new();
-        for entry in entries.flatten() {
+        for entry in entries {
+            let entry = entry.map_err(io)?;
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') || validate_key(&name).is_err() {
                 continue;

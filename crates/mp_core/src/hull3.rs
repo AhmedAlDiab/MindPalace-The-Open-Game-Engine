@@ -81,12 +81,10 @@ pub fn fit_capsule3(points: &[[f32; 3]]) -> Option<Capsule3> {
         };
         radius = radius.max((dx * dx + dy * dy).sqrt());
     }
-    let half_span = (bounds.max[axis] - bounds.min[axis]) * 0.5;
-    let inner = (half_span - radius).max(0.0);
     let mut a = center;
     let mut b = center;
-    a[axis] = center[axis] - inner;
-    b[axis] = center[axis] + inner;
+    a[axis] = bounds.min[axis];
+    b[axis] = bounds.max[axis];
     Some(Capsule3 { a, b, radius })
 }
 

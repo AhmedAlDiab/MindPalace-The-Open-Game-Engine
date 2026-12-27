@@ -62,7 +62,15 @@ pub fn parse_animations(
                 let Some(&sidx) = slot_index.get(sname) else {
                     continue;
                 };
-                if let Some(arr) = stracks.get("attachment").and_then(Value::as_array) {
+                let Some(sobj) = stracks.as_object() else {
+                    continue;
+                };
+                for tk in sobj.keys() {
+                    if tk != "attachment" {
+                        warnings.insert(format!("unsupported slot track: {tk}"));
+                    }
+                }
+                if let Some(arr) = sobj.get("attachment").and_then(Value::as_array) {
                     let mut keys = Vec::with_capacity(arr.len());
                     for item in arr {
                         let obj = item.as_object().ok_or("attachment key must be object")?;

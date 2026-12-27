@@ -214,4 +214,44 @@ impl RigidBody2D {
             self.vel[1] + self.ang_vel * r[0],
         ]
     }
+
+    /// Recomputes mass and rotational inertia for `BodyType::Dynamic` from `density`.
+    pub fn recompute_mass_for_density(&mut self, density: f32) -> bool {
+        if self.body_type != BodyType::Dynamic || !density.is_finite() || density <= 0.0 {
+            return false;
+        }
+        let mass = self.shape.area() * density;
+        let inertia = self.shape.unit_inertia() * density;
+        if !mass.is_finite() || mass <= 0.0 || !inertia.is_finite() || inertia <= 0.0 {
+            return false;
+        }
+        self.mass = mass;
+        self.inv_mass = 1.0 / mass;
+        self.inertia = inertia;
+        self.inv_inertia = 1.0 / inertia;
+        self.material.density = density;
+        true
+    }
+
+    /// Advances pose by `(vel * dt, ang_vel * dt)`, rotating about the center of mass.
+    /// Fast-paths symmetric shapes (`local_centroid == [0.0, 0.0]`) for bit-exact determinism.
+    pub fn integrate_pose(&mut self, dt: f32) {
+        self.apply_position_correction([self.vel[0] * dt, self.vel[1] * dt], self.ang_vel * dt);
+    }
+
+    /// Applies linear and angular position deltas about the body's center of mass.
+    /// Fast-paths symmetric shapes (`local_centroid == [0.0, 0.0]`) for bit-exact determinism.
+    pub fn apply_position_correction(&mut self, d_pos: [f32; 2], d_rot: f32) {
+        if self.local_centroid == [0.0, 0.0] {
+            self.pos[0] += d_pos[0];
+            self.pos[1] += d_pos[1];
+            self.rot += d_rot;
+            return;
+        }
+        let com = add(self.world_center_of_mass(), d_pos);
+        self.rot += d_rot;
+        let (sin, cos) = sin_cos_rad(self.rot);
+        let offset = rotate(self.local_centroid, cos, sin);
+        self.pos = sub(com, offset);
+    }
 }

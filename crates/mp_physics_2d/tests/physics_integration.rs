@@ -218,7 +218,7 @@ fn locked_600_tick_world_hash_is_compiler_and_profile_invariant() {
     }
     let actual = format!("{:016x}", w.state_hash());
     assert_eq!(
-        actual, "3eb3386135df6a62",
+        actual, "fa0e4d70d541df7e",
         "locked 600-tick mp_physics_2d world_hash diverged"
     );
 }

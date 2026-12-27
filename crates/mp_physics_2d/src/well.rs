@@ -75,7 +75,7 @@ pub fn apply_gravity_well(well: &GravityWell2D, body: &mut RigidBody2D) {
     } else {
         MIN_SOFTENING_EPS
     };
-    let d = sub(well.pos, body.pos);
+    let d = sub(well.pos, body.world_center_of_mass());
     let r_sq = d[0] * d[0] + d[1] * d[1];
     let r = libm::sqrtf(r_sq);
     if !r.is_finite()

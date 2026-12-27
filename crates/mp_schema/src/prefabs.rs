@@ -269,7 +269,7 @@ pub fn validate_prefabs(file: &str, scene: &Scene, report: &mut ValidationReport
         .root_entities
         .iter()
         .any(|e| e.components.camera_2d.is_some());
-    let mut seen_rows: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut seen_rows: BTreeSet<(usize, String, Vec<String>, String)> = BTreeSet::new();
     for (name, prefab) in &scene.prefabs {
         if name.trim().is_empty() {
             report.error(
@@ -337,7 +337,9 @@ pub fn validate_prefabs(file: &str, scene: &Scene, report: &mut ValidationReport
                 continue;
             }
             let key = (
+                t_idx,
                 table.prefab.clone(),
+                table.fields.clone(),
                 serde_json::to_string(row).unwrap_or_default(),
             );
             if !seen_rows.insert(key) {

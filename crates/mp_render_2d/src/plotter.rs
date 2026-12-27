@@ -172,7 +172,7 @@ pub fn plot_radar(
         );
     }
     if let Some(fill) = style.fill_color {
-        batch.push_convex_fan(&data_pts[..n], fill);
+        batch.push_polygon(&data_pts[..n], fill);
     }
     push_polyline(
         batch,

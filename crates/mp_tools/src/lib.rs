@@ -16,6 +16,7 @@ pub mod bake;
 pub mod bake_mesh;
 pub mod bake_spine;
 pub mod font_charset;
+pub mod font_gate;
 pub mod fuzz;
 pub mod golden_corpus;
 pub mod launch_defaults;

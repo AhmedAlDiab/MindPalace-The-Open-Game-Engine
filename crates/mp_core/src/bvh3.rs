@@ -89,7 +89,7 @@ impl Bvh3 {
             return;
         }
         // Canonical initial order guarantees identical trees for shuffled inputs.
-        self.order.sort_by(|&a, &b| {
+        self.order.sort_unstable_by(|&a, &b| {
             let id_a = items[a as usize].0;
             let id_b = items[b as usize].0;
             id_a.cmp(&id_b).then_with(|| a.cmp(&b))
@@ -120,7 +120,7 @@ impl Bvh3 {
             }
             let axis = self.nodes[task.node_idx].bounds.longest_axis();
             let centroids = &self.work_centroids;
-            self.order[task.start..task.end].sort_by(|&a, &b| {
+            self.order[task.start..task.end].sort_unstable_by(|&a, &b| {
                 centroids[a as usize][axis]
                     .total_cmp(&centroids[b as usize][axis])
                     .then_with(|| items[a as usize].0.cmp(&items[b as usize].0))

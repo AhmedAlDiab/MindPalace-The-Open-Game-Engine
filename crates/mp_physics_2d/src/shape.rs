@@ -69,6 +69,20 @@ impl ConvexPolygon2D {
         if pos_turns < 3 {
             return Err(ShapeError::DegenerateArea);
         }
+        // Reject self-crossing star polygons: every vertex must lie on or left of every edge.
+        for i in 0..n {
+            let a = out[i];
+            let b = out[(i + 1) % n];
+            let edge = sub(b, a);
+            for (k, &v) in out[..n].iter().enumerate() {
+                if k == i || k == (i + 1) % n {
+                    continue;
+                }
+                if cross(edge, sub(v, a)) < -1e-5 {
+                    return Err(ShapeError::NonConvex);
+                }
+            }
+        }
         Ok(Self { verts: out, len: n })
     }
 

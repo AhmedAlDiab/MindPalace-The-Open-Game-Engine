@@ -26,17 +26,17 @@ static ALLOC: Counting = Counting;
 
 #[test]
 fn warmed_bvh3_and_mesh_pick_allocate_nothing() {
-    let mut items = Vec::with_capacity(64);
-    for i in 0..64u32 {
+    let mut items = Vec::with_capacity(256);
+    for i in 0..256u32 {
         let x = (i % 8) as f32 * 2.0;
         let y = ((i / 8) % 8) as f32 * 2.0;
-        let z = (i % 4) as f32 * 1.5;
+        let z = (i / 64) as f32 * 1.5;
         items.push((i, Aabb3::new([x, y, z], [x + 1.0, y + 1.0, z + 1.0])));
     }
     let query = Aabb3::new([1.0, 1.0, 0.0], [7.0, 7.0, 3.0]);
     let ray = Ray3::new([2.5, 2.5, -5.0], [0.0, 0.0, 1.0], 50.0);
     let mut bvh = Bvh3::new();
-    let mut out = Vec::with_capacity(64);
+    let mut out = Vec::with_capacity(256);
 
     // Warm up BVH internal storage.
     bvh.rebuild(&items);

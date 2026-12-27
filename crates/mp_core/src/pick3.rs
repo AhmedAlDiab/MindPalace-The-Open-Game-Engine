@@ -154,7 +154,10 @@ impl MeshBvh3 {
             let mut box3 = Aabb3::from_point(a);
             box3.expand_point(b);
             box3.expand_point(c);
-            self.tri_bounds.push((ti as u32, box3));
+            let e = box3.extents();
+            let max_extent = e[0].max(e[1]).max(e[2]);
+            let margin = TRI_EPSILON * (1.0 + max_extent);
+            self.tri_bounds.push((ti as u32, box3.pad(margin)));
         }
         self.bvh.rebuild(&self.tri_bounds);
     }
