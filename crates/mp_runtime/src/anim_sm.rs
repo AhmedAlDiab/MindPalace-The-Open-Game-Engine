@@ -5,24 +5,36 @@ mod playback;
 mod pool;
 pub use playback::AnimEvent;
 pub use pool::{AnimHandle, AnimSmPool};
+/// Maximum anim states constant.
 pub const MAX_ANIM_STATES: usize = 8;
+/// Maximum anim transitions constant.
 pub const MAX_ANIM_TRANSITIONS: usize = 16;
+/// Maximum frame markers constant.
 pub const MAX_FRAME_MARKERS: usize = 8;
+/// Maximum anim events constant.
 pub const MAX_ANIM_EVENTS: usize = 128;
 #[derive(Clone, Copy, Debug)]
+/// Frame marker.
 pub struct FrameMarker {
+    /// Frame.
     pub frame: u16,
+    /// Tag.
     pub tag: u32,
 }
 #[derive(Clone, Copy, Debug)]
+/// Anim state.
 pub struct AnimState {
+    /// Clip.
     pub clip: FlipbookClipId,
+    /// Speed.
     pub speed: f32,
+    /// On complete.
     pub on_complete: Option<u8>,
     pub(crate) markers: [Option<FrameMarker>; MAX_FRAME_MARKERS],
     error: Option<MotionError>,
 }
 impl AnimState {
+    /// Create a new instance.
     pub fn new(clip: FlipbookClipId) -> Self {
         Self {
             clip,
@@ -32,6 +44,7 @@ impl AnimState {
             error: None,
         }
     }
+    /// Marker.
     pub fn marker(mut self, frame: u16, tag: u32) -> Self {
         if self.markers.iter().flatten().any(|m| m.frame == frame) {
             self.error = Some(MotionError::InvalidValue);
@@ -50,6 +63,7 @@ pub(crate) struct Transition {
     pub to: u8,
 }
 #[derive(Clone, Copy, Debug)]
+/// Anim state machine.
 pub struct AnimStateMachine {
     pub(crate) states: [Option<AnimState>; MAX_ANIM_STATES],
     pub(crate) transitions: [Option<Transition>; MAX_ANIM_TRANSITIONS],
@@ -61,6 +75,7 @@ impl Default for AnimStateMachine {
     }
 }
 impl AnimStateMachine {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
             states: [None; MAX_ANIM_STATES],
@@ -68,6 +83,7 @@ impl AnimStateMachine {
             error: None,
         }
     }
+    /// State.
     pub fn state(mut self, id: u8, state: AnimState) -> Self {
         if let Some(error) = state.error {
             self.error.get_or_insert(error);
@@ -80,6 +96,7 @@ impl AnimStateMachine {
         }
         self
     }
+    /// Transition.
     pub fn transition(mut self, from: u8, trigger: u32, to: u8) -> Self {
         if self
             .transitions

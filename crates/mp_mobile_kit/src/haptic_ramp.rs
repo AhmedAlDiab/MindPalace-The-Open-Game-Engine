@@ -14,6 +14,7 @@ pub struct HapticRamp {
 }
 
 impl HapticRamp {
+    /// Create a new instance.
     pub fn new(min_interval_secs: f32) -> Self {
         let min_interval_secs = if min_interval_secs.is_finite() {
             min_interval_secs.max(0.0)
@@ -28,14 +29,17 @@ impl HapticRamp {
         }
     }
 
+    /// Emitted count.
     pub fn emitted_count(&self) -> u32 {
         self.emitted
     }
 
+    /// Throttled count.
     pub fn throttled_count(&self) -> u32 {
         self.throttled
     }
 
+    /// Reset state to initial defaults.
     pub fn reset(&mut self) {
         self.last_emit_secs = None;
         self.emitted = 0;

@@ -7,10 +7,15 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Easing {
     #[default]
+    /// Linear variant.
     Linear,
+    /// Ease in quad variant.
     EaseInQuad,
+    /// Ease out quad variant.
     EaseOutQuad,
+    /// Ease in out quad variant.
     EaseInOutQuad,
+    /// Ease out cubic variant.
     EaseOutCubic,
     /// Overshoots past `1.0` near the end, then settles.
     EaseOutBack,

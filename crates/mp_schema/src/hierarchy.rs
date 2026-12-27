@@ -3,15 +3,19 @@ use crate::{EntityDef, Scene, ValidationReport};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Maximum parent depth constant.
 pub const MAX_PARENT_DEPTH: usize = 16;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+/// Parent.
 pub struct Parent {
+    /// Entity.
     pub entity: u64,
 }
 
+/// Validate hierarchy.
 pub fn validate_hierarchy(scene: &Scene) -> Result<(), ValidationReport> {
     let mut report = ValidationReport::default();
     validate("scene", scene, &mut report);

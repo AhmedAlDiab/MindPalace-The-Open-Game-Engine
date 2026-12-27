@@ -18,21 +18,30 @@ pub use crate::camera_view::CameraView;
 /// `mp preview --phone-frame` to letterbox the 9:20 content area.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewportRect {
+    /// X component.
     pub x: f32,
+    /// Y component.
     pub y: f32,
+    /// Width.
     pub width: f32,
+    /// Height.
     pub height: f32,
 }
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+/// Viewport uniform.
 pub struct ViewportUniform {
+    /// Size.
     pub size: [f32; 4],
+    /// Camera.
     pub camera: [f32; 4],
+    /// Params.
     pub params: [f32; 4],
 }
 
 impl ViewportUniform {
+    /// Create a new instance.
     pub fn new(canvas: (u32, u32), camera: CameraView) -> Self {
         let (sin, cos) = mp_core::sin_cos_rad(camera.rotation_rad);
         Self {
@@ -47,12 +56,15 @@ impl ViewportUniform {
 /// caller-owned dynamic offset viewport uniform slots.
 pub struct QuadPipeline {
     pipelines: [PipelineId; 3],
+    /// Bind group layout.
     pub bind_group_layout: BindGroupLayoutId,
+    /// Sampler.
     pub sampler: SamplerId,
 }
 
 impl QuadPipeline {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Create a new instance.
     pub fn new(
         backend: &mut impl AsyncGpuBackend,
         format: TextureFormat,
@@ -132,6 +144,7 @@ impl QuadPipeline {
         })
     }
 
+    /// Create bind group.
     pub fn create_bind_group(
         &self,
         backend: &mut dyn GpuBackend,
@@ -162,6 +175,7 @@ impl QuadPipeline {
             .map_err(|e| e.to_string())
     }
 
+    /// Destroy.
     pub fn destroy(self, backend: &mut dyn GpuBackend) {
         for pipe in self.pipelines {
             backend.destroy_pipeline(pipe);
@@ -170,10 +184,12 @@ impl QuadPipeline {
         backend.destroy_bind_group_layout(self.bind_group_layout);
     }
 
+    /// Pipeline.
     pub fn pipeline(&self) -> PipelineId {
         self.pipelines[0]
     }
 
+    /// Pipeline for.
     pub fn pipeline_for(&self, blend: BlendMode2D) -> PipelineId {
         self.pipelines[blend.index()]
     }

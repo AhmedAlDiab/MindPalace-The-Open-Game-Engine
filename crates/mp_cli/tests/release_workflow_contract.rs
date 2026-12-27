@@ -65,6 +65,11 @@ fn release_workflow_pins_only_verified_ci_actions_and_covers_all_targets() {
         "LICENSE-APACHE",
         "LICENSE-MIT",
         "cargo build --release --locked -p mp_cli --bin mp",
+        "publish-crates:",
+        "CARGO_REGISTRY_TOKEN",
+        "bash scripts/publish-crates.sh --publish",
+        "bash scripts/publish-crates.sh --check-parity --strict",
+        "needs: [build, publish-crates]",
     ] {
         assert!(
             release.contains(required),

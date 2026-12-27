@@ -19,27 +19,44 @@ pub const MAX_MORPH_TARGETS: usize = 8;
 /// Decoded RGBA8 image extracted from a glTF asset.
 #[derive(Clone, Debug)]
 pub struct ImportedImage {
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
+    /// RGBA.
     pub rgba: Vec<u8>,
 }
 
 /// Complete imported glTF scene payload flattened for `MPM2` baking.
 #[derive(Clone, Debug)]
 pub struct ImportedGltf {
+    /// Positions.
     pub positions: Vec<[f32; 3]>,
+    /// Normals.
     pub normals: Vec<[f32; 3]>,
+    /// UV coordinates.
     pub uvs: Vec<[f32; 2]>,
+    /// Colors.
     pub colors: Vec<[u8; 4]>,
+    /// Indices.
     pub indices: Vec<u32>,
+    /// Base color.
     pub base_color: [f32; 4],
+    /// Base color image.
     pub base_color_image: Option<ImportedImage>,
+    /// Skin.
     pub skin: Option<BakeSkin>,
+    /// Morphs.
     pub morphs: Vec<BakeMorphTarget>,
+    /// Animations.
     pub animations: Vec<BakeAnimClip>,
+    /// Primitive count.
     pub primitive_count: usize,
+    /// Mesh count.
     pub mesh_count: usize,
+    /// Camera count.
     pub camera_count: usize,
+    /// Node count.
     pub node_count: usize,
 }
 

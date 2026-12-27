@@ -3,6 +3,7 @@ use mp_runtime::prelude::{AudioHandle, ClipBank};
 use mp_runtime::{GameApp, GamePlugin};
 use std::sync::Arc;
 
+/// Install audio.
 pub fn install_audio(
     app: &mut GameApp,
     plugin: &dyn GamePlugin,

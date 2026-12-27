@@ -49,8 +49,11 @@ impl TextureSlotAllocator {
 /// One committed CPU texture description. A generation is local to this app;
 /// it survives a push but changes on active reload and numeric slot reuse.
 pub struct TextureUpload<'a> {
+    /// Slot.
     pub slot: u32,
+    /// Generation.
     pub generation: u64,
+    /// Whether frozen is enabled.
     pub frozen: bool,
     source: &'a dyn mp_platform::AssetSource,
     image: &'a Path,
@@ -198,9 +201,11 @@ impl GameApp {
         self.texture_slots.next = 1;
     }
 
+    /// Particles.
     pub fn particles(&self) -> &crate::particles::ParticlePool {
         self.fx.particles()
     }
+    /// Particles mut.
     pub fn particles_mut(&mut self) -> &mut crate::particles::ParticlePool {
         self.fx.particles_mut()
     }

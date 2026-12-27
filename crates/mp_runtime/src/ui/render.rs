@@ -16,15 +16,20 @@ use super::widgets::{LabelBuf, WidgetKind};
 /// Font metadata + texture slot a text label is drawn with.
 #[derive(Clone, Copy, Debug)]
 pub struct FontRef<'a> {
+    /// Meta.
     pub meta: &'a MsdfFontMeta,
+    /// Slot.
     pub slot: u32,
 }
 
 /// Which ordered layer an emission pass belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiPass {
+    /// Base variant.
     Base,
+    /// Scroll variant.
     Scroll(u16),
+    /// Overlay variant.
     Overlay,
 }
 

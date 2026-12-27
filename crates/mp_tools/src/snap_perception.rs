@@ -4,37 +4,58 @@ use serde::Serialize;
 
 use crate::snap_query::SpatialBox;
 
+/// Ascii width constant.
 pub const ASCII_WIDTH: usize = 40;
+/// Ascii height constant.
 pub const ASCII_HEIGHT: usize = 24;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+/// Ascii legend entry.
 pub struct AsciiLegendEntry {
+    /// Symbol.
     pub symbol: String,
+    /// Name.
     pub name: String,
+    /// Kind.
     pub kind: String,
+    /// Rectangle.
     pub rect: [f32; 4],
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+/// Ascii map.
 pub struct AsciiMap {
+    /// Width.
     pub width: usize,
+    /// Height.
     pub height: usize,
+    /// Rows.
     pub rows: Vec<String>,
+    /// Legend.
     pub legend: Vec<AsciiLegendEntry>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
+/// Dom node.
 pub struct DomNode {
+    /// Identifier.
     pub id: usize,
+    /// Name.
     pub name: String,
+    /// Kind.
     pub kind: String,
+    /// Rectangle.
     pub rect: [f32; 4],
+    /// Whether visible is enabled.
     pub visible: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// Crop spec enumeration.
 pub enum CropSpec {
+    /// Rectangle variant.
     Rect([f32; 4]),
+    /// Target variant.
     Target(String),
 }
 

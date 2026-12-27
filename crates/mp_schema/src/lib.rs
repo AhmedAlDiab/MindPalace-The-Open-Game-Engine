@@ -4,6 +4,12 @@
 //! in a component or field is an error rather than silently ignored data. The
 //! same types are deserialised by `mp sim`/`mp snap` and serialised back out by
 //! `mp sim --dump-state`, which keeps round trips honest.
+//!
+//! Primary types: [`Scene`], [`EntityDef`], [`Components`], [`Transform`],
+//! [`WidgetDef`], and [`validate_scene`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 use serde::{Deserialize, Serialize};
 
@@ -40,11 +46,14 @@ pub use widgets::{
 
 /// URL embedded in every scene and snapshot for editor/agent tooling.
 pub const SCENE_SCHEMA_URL: &str = "https://mindpalace.dev/schemas/v1/scene.json";
+/// Snapshot schema url constant.
 pub const SNAPSHOT_SCHEMA_URL: &str = "https://mindpalace.dev/schemas/v1/snapshot.json";
+/// Scene version constant.
 pub const SCENE_VERSION: u32 = 1;
 
 /// Inclusive camera zoom bounds shared with the runtime camera rig.
 pub const MIN_ZOOM: f32 = 0.01;
+/// Maximum reasonable zoom constant.
 pub const MAX_REASONABLE_ZOOM: f32 = 1024.0;
 
 fn default_one() -> f32 {
@@ -75,12 +84,16 @@ pub struct Scene {
     /// Format version. M1 understands only `1`.
     #[serde(default = "Scene::default_version")]
     pub version: u32,
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub name: String,
     /// Built-in deterministic motion, useful for smoke tests and demos.
     #[serde(default)]
     pub demo_motion: bool,
+    /// Canvas.
     pub canvas: Canvas,
     #[serde(default)]
+    /// Root entities.
     pub root_entities: Vec<EntityDef>,
     /// Authored screen tree, drawn and driven by the runtime.
     #[serde(default)]
@@ -118,7 +131,9 @@ impl Scene {
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Canvas {
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
     /// sRGB background colour.
     #[serde(default = "default_background")]
@@ -138,6 +153,8 @@ pub struct EntityDef {
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub components: Components,
 }
 
@@ -153,42 +170,53 @@ pub struct ScreenSpace {}
 #[serde(deny_unknown_fields)]
 pub struct Components {
     #[serde(rename = "Parent", default, skip_serializing_if = "Option::is_none")]
+    /// Parent.
     pub parent: Option<Parent>,
     #[serde(rename = "Transform", default, skip_serializing_if = "Option::is_none")]
+    /// Transform.
     pub transform: Option<Transform>,
     #[serde(rename = "Camera2D", default, skip_serializing_if = "Option::is_none")]
+    /// Camera 2d.
     pub camera_2d: Option<Camera2D>,
     #[serde(rename = "ShapeSdf", default, skip_serializing_if = "Option::is_none")]
+    /// Shape SDF.
     pub shape_sdf: Option<ShapeSdf>,
     #[serde(
         rename = "SpriteRenderer",
         default,
         skip_serializing_if = "Option::is_none"
     )]
+    /// Sprite renderer.
     pub sprite_renderer: Option<SpriteRenderer>,
     #[serde(rename = "NineSlice", default, skip_serializing_if = "Option::is_none")]
+    /// Nine slice.
     pub nine_slice: Option<NineSlice>,
     #[serde(rename = "TextMsdf", default, skip_serializing_if = "Option::is_none")]
+    /// Text MSDF.
     pub text_msdf: Option<TextMsdf>,
     #[serde(
         rename = "ScreenSpace",
         default,
         skip_serializing_if = "Option::is_none"
     )]
+    /// Screen space.
     pub screen_space: Option<ScreenSpace>,
     #[serde(
         rename = "Collider2d",
         default,
         skip_serializing_if = "Option::is_none"
     )]
+    /// Collider.
     pub collider: Option<Collider2d>,
     #[serde(rename = "Tilemap", default, skip_serializing_if = "Option::is_none")]
+    /// Tilemap.
     pub tilemap: Option<Tilemap>,
     #[serde(
         rename = "Material2d",
         default,
         skip_serializing_if = "Option::is_none"
     )]
+    /// Material 2d.
     pub material_2d: Option<Material2d>,
 }
 
@@ -198,14 +226,19 @@ pub struct Components {
 #[serde(deny_unknown_fields)]
 pub struct Transform {
     #[serde(default)]
+    /// X component.
     pub x: f32,
     #[serde(default)]
+    /// Y component.
     pub y: f32,
     #[serde(default)]
+    /// Rotation.
     pub rot: f32,
     #[serde(default = "default_one")]
+    /// Scale X.
     pub scale_x: f32,
     #[serde(default = "default_one")]
+    /// Scale Y.
     pub scale_y: f32,
 }
 
@@ -227,14 +260,18 @@ impl Default for Transform {
 #[serde(deny_unknown_fields)]
 pub struct Camera2D {
     #[serde(default)]
+    /// X component.
     pub x: f32,
     #[serde(default)]
+    /// Y component.
     pub y: f32,
     #[serde(default = "default_one")]
+    /// Zoom.
     pub zoom: f32,
 }
 
 impl Camera2D {
+    /// Centered on.
     pub fn centered_on(width: u32, height: u32) -> Self {
         Self {
             x: width as f32 * 0.5,
@@ -247,7 +284,10 @@ impl Camera2D {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+/// Shape kind enumeration.
+#[allow(missing_docs)] // schemars 0.8 rewrites documented enum variants into oneOf, changing the locked scene schema.
 pub enum ShapeKind {
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     RoundedRect,
     Circle,
 }
@@ -260,6 +300,8 @@ pub struct ShapeSdf {
     /// Draw-order layer; larger values draw later.
     #[serde(default, skip_serializing_if = "is_f32_zero")]
     pub z_layer: f32,
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub shape: ShapeKind,
     /// Width and height in canvas pixels.
     pub size: [f32; 2],
@@ -300,7 +342,9 @@ pub struct ShapeSdf {
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SpriteRenderer {
+    /// Atlas.
     pub atlas: String,
+    /// Frame.
     pub frame: String,
     /// sRGB tint multiplied with the sampled texel.
     #[serde(default = "default_white")]
@@ -315,13 +359,17 @@ pub struct SpriteRenderer {
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NineSlice {
+    /// Atlas.
     pub atlas: String,
+    /// Frame.
     pub frame: String,
     /// Source border sizes `[left, top, right, bottom]` in atlas pixels.
     pub border: [f32; 4],
     #[serde(default = "default_white")]
+    /// Color.
     pub color: [f32; 4],
     #[serde(default)]
+    /// Z layer.
     pub z_layer: f32,
 }
 
@@ -333,8 +381,10 @@ fn default_text_size() -> f32 {
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[allow(missing_docs)] // schemars 0.8 rewrites documented enum variants into oneOf, changing the locked scene schema.
 pub enum TextAlign {
     #[default]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     Left,
     Center,
     Right,
@@ -347,13 +397,16 @@ pub enum TextAlign {
 pub struct TextMsdf {
     /// `.msdf.json` path relative to the scene file (or project `assets/`).
     pub font: String,
+    /// Text.
     pub text: String,
     /// Rendered em size in canvas pixels.
     #[serde(default = "default_text_size")]
     pub size: f32,
     #[serde(default = "default_white")]
+    /// Color.
     pub color: [f32; 4],
     #[serde(default)]
+    /// Z layer.
     pub z_layer: f32,
     /// Optional wrap width in canvas pixels.
     #[serde(default)]

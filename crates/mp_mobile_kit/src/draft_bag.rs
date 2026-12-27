@@ -23,6 +23,7 @@ impl<T: Copy, const N: usize> Default for DraftBag<T, N> {
 }
 
 impl<T: Copy, const N: usize> DraftBag<T, N> {
+    /// Create a new instance.
     pub const fn new() -> Self {
         Self {
             entries: [None; N],
@@ -31,14 +32,17 @@ impl<T: Copy, const N: usize> DraftBag<T, N> {
         }
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
+    /// Remaining.
     pub fn remaining(&self) -> usize {
         self.len.saturating_sub(self.cursor)
     }

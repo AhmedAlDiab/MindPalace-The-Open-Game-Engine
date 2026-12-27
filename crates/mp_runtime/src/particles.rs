@@ -18,9 +18,13 @@ pub struct EmitterSpec {
     pub speed: [f32; 2],
     /// Constant acceleration in pixels per second squared.
     pub gravity: [f32; 2],
+    /// Start size.
     pub start_size: f32,
+    /// End size.
     pub end_size: f32,
+    /// Start color.
     pub start_color: [f32; 4],
+    /// End color.
     pub end_color: [f32; 4],
     /// Particles emitted per second; `0.0` disables automatic emission.
     pub rate: f32,

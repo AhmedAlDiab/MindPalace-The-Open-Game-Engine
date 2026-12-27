@@ -29,9 +29,13 @@ impl Default for Pipeline3DConfig {
 
 /// GLES3-safe RGBA8 3D texture plus linear-filtering sampler (`@group(2)`).
 pub struct Texture3D {
+    /// Identifier.
     pub id: TextureId,
+    /// Sampler.
     pub sampler: SamplerId,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
 }
 
@@ -103,6 +107,7 @@ impl Texture3D {
             .expect("1x1 white texture must always succeed")
     }
 
+    /// Destroy.
     pub fn destroy(self, backend: &mut dyn GpuBackend) {
         backend.destroy_sampler(self.sampler);
         backend.destroy_texture(self.id);

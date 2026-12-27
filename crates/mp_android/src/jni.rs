@@ -14,9 +14,11 @@
 use crate::router::Router;
 use std::sync::atomic::{AtomicU32, Ordering};
 static REJECTED: AtomicU32 = AtomicU32::new(0);
+/// Count of JNI payloads rejected for invalid event ID or exceeding size limits.
 pub fn rejected_payloads() -> u32 {
     REJECTED.load(Ordering::Relaxed)
 }
+/// Count of platform events dropped due to queue overflow in the current session.
 pub fn dropped_events() -> u32 {
     router().dropped_events()
 }
@@ -248,9 +250,11 @@ pub fn dispatch(id: MessageId, payload: &[u8]) {
     }
 }
 
+/// Poll the next queued [`PlatformEvent`] from the session router.
 pub fn poll_event() -> Option<PlatformEvent> {
     router().poll()
 }
+/// Push a [`PlatformEvent`] into the session router; returns `false` if dropped.
 pub fn push_event(event: PlatformEvent) -> bool {
     router().push(event)
 }

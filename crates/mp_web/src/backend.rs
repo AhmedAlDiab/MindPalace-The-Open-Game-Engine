@@ -12,14 +12,18 @@ use crate::bundle::{BundleManifest, WebOptions};
 pub enum WebBackend {
     #[default]
     #[serde(rename = "auto")]
+    /// Auto variant.
     Auto,
     #[serde(rename = "webgpu")]
+    /// Web GPU variant.
     WebGpu,
     #[serde(rename = "webgl2")]
+    /// Web gl2 variant.
     WebGl2,
 }
 
 impl WebBackend {
+    /// Borrow as string.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",

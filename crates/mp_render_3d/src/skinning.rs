@@ -11,13 +11,16 @@ use mp_render::{
     GpuBackend,
 };
 
+/// Maximum skin joints constant.
 pub const MAX_SKIN_JOINTS: usize = 64;
 
 /// Per-vertex skinning attributes (slot 1: `@location(4) joints`, `@location(5) weights`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct SkinVertex3D {
+    /// Joints.
     pub joints: [u32; 4],
+    /// Weights.
     pub weights: [f32; 4],
 }
 
@@ -25,6 +28,7 @@ pub struct SkinVertex3D {
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct SkinUniform {
+    /// Joints.
     pub joints: [[[f32; 4]; 4]; MAX_SKIN_JOINTS],
 }
 
@@ -43,25 +47,34 @@ impl Default for SkinUniform {
 pub struct Joint3D {
     /// Parent joint index, or `-1` for roots.
     pub parent: i16,
+    /// Inverse bind.
     pub inverse_bind: [[f32; 4]; 4],
+    /// Rest translation.
     pub rest_translation: [f32; 3],
+    /// Rest rotation.
     pub rest_rotation: [f32; 4],
+    /// Rest scale.
     pub rest_scale: [f32; 3],
 }
 
 /// Static skeleton definition loaded from an `MPM2` asset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Skeleton3D {
+    /// Joints.
     pub joints: Vec<Joint3D>,
 }
 
 /// Reusable zero-allocation local/world/skin evaluation workspace.
 #[derive(Clone, Debug)]
 pub struct SkeletonPose3D {
+    /// Translations.
     pub translations: Vec<[f32; 3]>,
+    /// Rotations.
     pub rotations: Vec<[f32; 4]>,
+    /// Scales.
     pub scales: Vec<[f32; 3]>,
     world: Vec<Mat4>,
+    /// Uniform.
     pub uniform: SkinUniform,
 }
 
@@ -125,9 +138,13 @@ pub fn eval_skin_matrices(skeleton: &Skeleton3D, pose: &mut SkeletonPose3D) {
 /// Reset `cursor = 0` in `begin_frame()` so multiple skinned draws in a single
 /// `CommandList` never overwrite earlier joint palettes.
 pub struct SkinUniformRing {
+    /// Buffer.
     pub buffer: BufferId,
+    /// Bind group.
     pub bind_group: BindGroupId,
+    /// Stride.
     pub stride: u64,
+    /// Capacity.
     pub capacity: u32,
     cursor: u32,
 }

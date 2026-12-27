@@ -6,11 +6,14 @@
 /// An axis-aligned box in canvas pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Aabb2d {
+    /// Minimum.
     pub min: [f32; 2],
+    /// Maximum.
     pub max: [f32; 2],
 }
 
 impl Aabb2d {
+    /// Create a new instance.
     pub fn new(min: [f32; 2], max: [f32; 2]) -> Self {
         Self { min, max }
     }
@@ -23,6 +26,7 @@ impl Aabb2d {
         }
     }
 
+    /// Center.
     pub fn center(&self) -> [f32; 2] {
         [
             (self.min[0] + self.max[0]) * 0.5,
@@ -30,6 +34,7 @@ impl Aabb2d {
         ]
     }
 
+    /// Half.
     pub fn half(&self) -> [f32; 2] {
         [
             (self.max[0] - self.min[0]) * 0.5,
@@ -47,6 +52,7 @@ impl Aabb2d {
             && self.min[1] <= self.max[1]
     }
 
+    /// Contains point.
     pub fn contains_point(&self, point: [f32; 2]) -> bool {
         self.is_valid()
             && point[0] >= self.min[0]

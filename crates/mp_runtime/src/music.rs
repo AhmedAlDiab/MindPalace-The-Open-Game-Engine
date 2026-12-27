@@ -30,6 +30,7 @@ pub enum MusicError {
     AlreadyStreaming,
     /// The track could not be decoded.
     Decode(OggError),
+    /// Control variant.
     Control(mp_audio::AudioError),
 }
 

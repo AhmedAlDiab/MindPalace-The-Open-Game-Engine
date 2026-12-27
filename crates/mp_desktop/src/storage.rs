@@ -24,6 +24,7 @@ pub struct FileStorage {
 }
 
 impl FileStorage {
+    /// Create a new instance.
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
     }
@@ -60,6 +61,7 @@ impl FileStorage {
         Self::new(base.join("mindpalace").join(folder).join("saves"))
     }
 
+    /// Root.
     pub fn root(&self) -> &Path {
         &self.root
     }

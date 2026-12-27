@@ -5,11 +5,14 @@ use crate::aabb::Aabb2d;
 /// A circle in canvas pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Circle2d {
+    /// Center.
     pub center: [f32; 2],
+    /// Radius.
     pub radius: f32,
 }
 
 impl Circle2d {
+    /// Create a new instance.
     pub fn new(center: [f32; 2], radius: f32) -> Self {
         Self { center, radius }
     }

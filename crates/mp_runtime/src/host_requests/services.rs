@@ -10,19 +10,30 @@ use crate::GameApp;
 /// Outbound Billing command queued by game systems for the platform host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BillingRequest {
+    /// Query products variant.
     QueryProducts {
+        /// Product type.
         product_type: BillingProductType,
+        /// Product identifiers.
         product_ids: Vec<String>,
     },
+    /// Purchase variant.
     Purchase {
+        /// Product type.
         product_type: BillingProductType,
+        /// Product identifier.
         product_id: String,
     },
+    /// Restore variant.
     Restore,
+    /// Acknowledge variant.
     Acknowledge {
+        /// Token.
         token: String,
     },
+    /// Consume variant.
     Consume {
+        /// Token.
         token: String,
     },
 }
@@ -30,36 +41,60 @@ pub enum BillingRequest {
 /// Outbound Play Games command queued by game systems for the platform host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GamesRequest {
+    /// Sign in variant.
     SignIn,
+    /// Unlock achievement variant.
     UnlockAchievement {
+        /// Identifier.
         id: String,
     },
+    /// Increment achievement variant.
     IncrementAchievement {
+        /// Identifier.
         id: String,
+        /// Steps.
         steps: u32,
     },
+    /// Show achievements variant.
     ShowAchievements,
+    /// Submit score variant.
     SubmitScore {
+        /// Leaderboard identifier.
         leaderboard_id: String,
+        /// Score.
         score: i64,
     },
+    /// Show leaderboard variant.
     ShowLeaderboard {
+        /// Leaderboard identifier.
         leaderboard_id: Option<String>,
     },
+    /// Submit event variant.
     SubmitEvent {
+        /// Event identifier.
         event_id: String,
+        /// Amount.
         amount: u64,
     },
+    /// Snapshot open variant.
     SnapshotOpen {
+        /// Name.
         name: String,
+        /// Whether create is enabled.
         create: bool,
     },
+    /// Snapshot read variant.
     SnapshotRead {
+        /// Name.
         name: String,
     },
+    /// Snapshot commit variant.
     SnapshotCommit {
+        /// Name.
         name: String,
+        /// Value.
         value: Vec<u8>,
+        /// Policy.
         policy: SnapshotConflictPolicy,
     },
 }

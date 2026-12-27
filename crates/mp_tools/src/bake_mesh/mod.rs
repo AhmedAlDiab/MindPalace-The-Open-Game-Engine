@@ -21,18 +21,27 @@ pub use mpm2_encode::{
 pub use optimize_lod::{MAX_LOD_LEVELS, VERTEX_STRIDE_BYTES, build_optimized_lods};
 pub use stats::{AnimStats, LodStats, MeshBakeStats, MorphStats, SkinStats, TextureStats};
 
+/// Mesh magic constant.
 pub const MESH_MAGIC: [u8; 4] = *b"MPM1";
+/// Mesh version constant.
 pub const MESH_VERSION: u32 = 1;
+/// Maximum mesh vertices constant.
 pub const MAX_MESH_VERTICES: usize = 65_535;
+/// Maximum mesh indices constant.
 pub const MAX_MESH_INDICES: usize = 196_608;
 
 /// Options controlling `MPM2` baking, LOD simplification, and KTX2/Basis packing.
 #[derive(Clone, Copy, Debug)]
 pub struct MeshBakeOptions {
+    /// Maximum levels of detail.
     pub max_lods: u8,
+    /// Whether compress meshopt is enabled.
     pub compress_meshopt: bool,
+    /// Whether pack ktx2 is enabled.
     pub pack_ktx2: bool,
+    /// Whether use basis is enabled.
     pub use_basis: bool,
+    /// Whether legacy mpm1 is enabled.
     pub legacy_mpm1: bool,
 }
 
@@ -51,25 +60,40 @@ impl Default for MeshBakeOptions {
 /// Companion metadata emitted alongside every baked `.mesh` binary.
 #[derive(Clone, Debug, Serialize)]
 pub struct MeshMeta {
+    /// Version.
     pub version: u32,
+    /// Format.
     pub format: String,
+    /// Mesh.
     pub mesh: String,
+    /// Vertices.
     pub vertices: usize,
+    /// Indices.
     pub indices: usize,
+    /// Bounds minimum.
     pub bounds_min: [f32; 3],
+    /// Bounds maximum.
     pub bounds_max: [f32; 3],
+    /// Base color.
     pub base_color: [f32; 4],
+    /// Base color texture.
     pub base_color_texture: Option<String>,
+    /// Digest.
     pub digest: String,
 }
 
 /// Output summary returned by [`bake_mesh`] and [`bake_mesh_with_options`].
 #[derive(Clone, Debug)]
 pub struct MeshBakeReport {
+    /// Mesh path.
     pub mesh_path: PathBuf,
+    /// Meta path.
     pub meta_path: PathBuf,
+    /// Texture paths.
     pub texture_paths: Vec<PathBuf>,
+    /// Meta.
     pub meta: MeshMeta,
+    /// Stats.
     pub stats: MeshBakeStats,
 }
 

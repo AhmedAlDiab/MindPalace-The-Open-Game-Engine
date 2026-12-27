@@ -7,7 +7,16 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/mp_core"
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+include = ["Cargo.toml", "README.md", "src/**/*"]
 
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 bytemuck.workspace = true
 glam.workspace = true

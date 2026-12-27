@@ -13,17 +13,25 @@ use crate::hybrid_render::HybridRenderHost;
 
 /// Per-frame callback view of the hybrid renderer.
 pub struct Hybrid3DView<'a> {
+    /// Loaded MSDF font used for the 2D HUD overlay.
     pub font: &'a mp_render_2d::Font,
+    /// Texture slot bound to [`Self::font`].
     pub font_slot: u32,
+    /// Current backing-store canvas width in pixels.
     pub width: u32,
+    /// Current backing-store canvas height in pixels.
     pub height: u32,
+    /// Clamped frame delta time in seconds.
     pub delta_seconds: f32,
 }
 
 /// Uniforms and clear colour returned by a hybrid 3D frame callback.
 pub struct Hybrid3DFrame {
+    /// Camera and lighting uniform block for the 3D stage.
     pub scene: mp_render_3d::SceneUniform,
+    /// Per-object transform uniform block for the 3D mesh.
     pub object: mp_render_3d::ObjectUniform,
+    /// Background clear colour for the colour attachment.
     pub clear_color: mp_render::Color,
 }
 

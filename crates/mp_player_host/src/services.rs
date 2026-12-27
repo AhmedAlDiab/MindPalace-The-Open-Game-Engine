@@ -101,6 +101,7 @@ pub fn deliver_service_event(app: &mut GameApp, event: &mp_platform::PlatformEve
     }
 }
 
+/// Drain platform.
 pub fn drain_platform(app: &mut GameApp, shim: &EngineShim<impl PlatformServices>) {
     for request in app.take_haptics() {
         match request {

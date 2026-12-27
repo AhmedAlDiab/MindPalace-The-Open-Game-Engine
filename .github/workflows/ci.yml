@@ -1073,3 +1073,42 @@ jobs:
           if failed:
               sys.exit(1)
           PY
+
+  publish-and-docs:
+    name: crates.io packaging, docs.rs & parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux audio dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config
+
+      - name: Install Rust and wasm32 target
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.CI_TOOLCHAIN }}
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Verify docs.rs-equivalent rustdoc builds
+        env:
+          RUSTDOCFLAGS: "--cfg docsrs -D warnings"
+        run: |
+          cargo doc --no-deps --locked --all-features \
+            -p mp_core -p mp_platform -p mp_audio -p mp_schema -p mp_ecs \
+            -p mp_physics_2d -p mp_render -p mp_ui -p mp_tools \
+            -p mp_render_2d -p mp_render_3d -p mp_runtime -p mp_desktop \
+            -p mp_mobile_kit -p mp_script -p mp_player_host -p mp_runner
+          cargo doc --no-deps --locked -p mp_android --features admob,play-billing,play-games
+          cargo doc --no-deps --locked -p mp_web
+          cargo doc --no-deps --locked --target wasm32-unknown-unknown -p mp_web
+
+      - name: Verify crate tarballs and workspace publish dry-run
+        run: bash scripts/publish-crates.sh --dry-run
+
+      - name: Check crates.io published version parity
+        run: bash scripts/publish-crates.sh --check-parity

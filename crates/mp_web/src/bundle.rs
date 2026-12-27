@@ -58,23 +58,34 @@ fn default_seed() -> u64 {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BundleManifest {
+    /// Format.
     pub format: u32,
+    /// Project identifier.
     pub project_id: String,
+    /// Scene.
     pub scene: String,
     #[serde(default = "default_seed")]
+    /// Seed.
     pub seed: u64,
     #[serde(default)]
+    /// Whether scripting is enabled.
     pub scripting: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Script entry.
     pub script_entry: Option<String>,
     #[serde(default)]
+    /// Whether ads is enabled.
     pub ads: bool,
     #[serde(default)]
+    /// Whether billing is enabled.
     pub billing: bool,
     #[serde(default)]
+    /// Whether play games is enabled.
     pub play_games: bool,
     #[serde(default)]
+    /// Backend.
     pub backend: WebBackend,
+    /// Assets.
     pub assets: Vec<String>,
 }
 

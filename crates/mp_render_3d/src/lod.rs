@@ -3,6 +3,7 @@
 use crate::camera::{Camera3D, Projection3D};
 use crate::mesh::MeshSlice3D;
 
+/// Maximum level of detail levels constant.
 pub const MAX_LOD_LEVELS: usize = 4;
 
 /// Fixed-capacity LOD chain (`LOD 0` highest detail -> `LOD N-1` lowest detail).
@@ -31,14 +32,17 @@ impl LodChain3D {
         }
     }
 
+    /// Return the number of items.
     pub const fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub const fn is_empty(&self) -> bool {
         self.len == 0
     }
 
+    /// Level.
     pub const fn level(&self, index: usize) -> Option<MeshSlice3D> {
         if index < self.len {
             self.levels[index]

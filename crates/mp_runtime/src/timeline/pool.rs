@@ -2,6 +2,7 @@ use super::*;
 use crate::tween::{TweenWrite, apply_write};
 use mp_ecs::MpWorld;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Timeline handle.
 pub struct TimelineHandle {
     scene: u64,
     slot: u8,
@@ -13,6 +14,7 @@ struct Run {
     elapsed: u64,
     done: [bool; MAX_TIMELINE_STEPS],
 }
+/// Timeline pool.
 pub struct TimelinePool {
     slots: Box<[Option<Run>]>,
     pub(crate) scene: u64,
@@ -27,6 +29,7 @@ impl Default for TimelinePool {
     }
 }
 impl TimelinePool {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
             // Allocate once without constructing a large array on the host stack.
@@ -38,6 +41,7 @@ impl TimelinePool {
             dropped: 0,
         }
     }
+    /// Start.
     pub fn start(&mut self, timeline: TweenTimeline) -> Result<TimelineHandle, MotionError> {
         if let Some(error) = timeline.error {
             if error == MotionError::Capacity {
@@ -65,6 +69,7 @@ impl TimelinePool {
             generation: self.generations[slot],
         })
     }
+    /// Cancel.
     pub fn cancel(&mut self, handle: TimelineHandle) -> bool {
         let slot = usize::from(handle.slot);
         if self.scene != handle.scene || self.generations.get(slot) != Some(&handle.generation) {
@@ -72,16 +77,20 @@ impl TimelinePool {
         }
         self.slots.get_mut(slot).and_then(Option::take).is_some()
     }
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.slots.fill(None);
         self.completed_len = 0;
     }
+    /// Active.
     pub fn active(&self) -> usize {
         self.slots.iter().flatten().count()
     }
+    /// Dropped timelines.
     pub fn dropped_timelines(&self) -> u32 {
         self.dropped
     }
+    /// Completed tags.
     pub fn completed_tags(&self) -> &[u32] {
         &self.completed[..self.completed_len]
     }

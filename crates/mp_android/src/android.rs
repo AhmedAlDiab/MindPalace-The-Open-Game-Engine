@@ -484,6 +484,7 @@ pub struct AndroidPlatform {
 }
 
 impl AndroidPlatform {
+    /// Wrap the `GameActivity` handle and initialize storage recovery state.
     pub fn new(app: AndroidApp) -> Self {
         Self {
             app,
@@ -491,6 +492,7 @@ impl AndroidPlatform {
         }
     }
 
+    /// Borrow the underlying `AndroidApp` handle.
     pub fn app(&self) -> &AndroidApp {
         &self.app
     }

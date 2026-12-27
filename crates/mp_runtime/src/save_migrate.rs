@@ -16,8 +16,11 @@ pub type MigrationFn = fn(Value) -> Result<Value, String>;
 /// One strictly forward migration step (`from < to`).
 #[derive(Clone, Copy, Debug)]
 pub struct MigrationStep {
+    /// From.
     pub from: u32,
+    /// To.
     pub to: u32,
+    /// Apply.
     pub apply: MigrationFn,
 }
 
@@ -25,33 +28,62 @@ pub struct MigrationStep {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MigrationError {
     /// A step does not strictly advance the version (`to <= from`).
-    InvalidStep { from: u32, to: u32 },
+    InvalidStep {
+        /// From.
+        from: u32,
+        /// To.
+        to: u32,
+    },
     /// More than one step starts from the same source version.
     DuplicateFrom(u32),
     /// The table or resolved chain exceeds [`MAX_MIGRATION_HOPS`].
-    TooManyHops { max: usize },
+    TooManyHops {
+        /// Maximum.
+        max: usize,
+    },
     /// No valid forward path connects `from` to `target`.
-    NoPath { from: u32, target: u32 },
+    NoPath {
+        /// From.
+        from: u32,
+        /// Target.
+        target: u32,
+    },
     /// The save slot was written by a newer version than this build supports.
     NewerThanBuild {
+        /// Found.
         found: u32,
+        /// Target.
         target: u32,
+        /// Known versions.
         known_versions: Vec<u32>,
     },
     /// The save slot's version is not present anywhere in the migration table.
     UnknownVersion {
+        /// Found.
         found: u32,
+        /// Target.
         target: u32,
+        /// Known versions.
         known_versions: Vec<u32>,
     },
     /// A forward migration step needed to bridge `from` to `target` is missing.
     MissingStep {
+        /// From.
         from: u32,
+        /// Target.
         target: u32,
+        /// Known versions.
         known_versions: Vec<u32>,
     },
     /// A step's transform function returned an error.
-    TransformFailed { from: u32, to: u32, reason: String },
+    TransformFailed {
+        /// From.
+        from: u32,
+        /// To.
+        to: u32,
+        /// Reason.
+        reason: String,
+    },
 }
 
 impl fmt::Display for MigrationError {
@@ -123,6 +155,7 @@ impl<'a> MigrationTable<'a> {
         Self { steps }
     }
 
+    /// Steps.
     pub const fn steps(&self) -> &'a [MigrationStep] {
         self.steps
     }

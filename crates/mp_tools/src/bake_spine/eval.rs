@@ -18,6 +18,7 @@ struct WorldPose {
     scale_y: f32,
 }
 
+/// Flatten spine.
 pub fn flatten_spine(
     parsed: &ParsedSpine,
     options: &SpineBakeOptions,

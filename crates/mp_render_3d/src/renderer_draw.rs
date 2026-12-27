@@ -34,6 +34,7 @@ impl Renderer3D {
         Ok(())
     }
 
+    /// Create material.
     pub fn create_material(
         &mut self,
         backend: &mut dyn GpuBackend,
@@ -46,6 +47,7 @@ impl Renderer3D {
             .create_material(backend, desc)
     }
 
+    /// Update material.
     pub fn update_material(
         &mut self,
         backend: &mut dyn GpuBackend,
@@ -59,12 +61,14 @@ impl Renderer3D {
             .update_material(backend, id, desc)
     }
 
+    /// Destroy material.
     pub fn destroy_material(&mut self, backend: &mut dyn GpuBackend, id: MaterialId) {
         if let Some(md) = self.multi_draw.as_mut() {
             md.destroy_material(backend, id);
         }
     }
 
+    /// Default material identifier.
     pub fn default_material_id(
         &mut self,
         backend: &mut dyn GpuBackend,

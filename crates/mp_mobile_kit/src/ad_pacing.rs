@@ -40,11 +40,14 @@ impl Default for AdPacingConfig {
     }
 }
 
-/// Zero-allocation pacing verdict returned by [`AdPacingPolicy::evaluate`].
+/// Zero-allocation pacing verdict returned by [`AdPacingPolicy::tick`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AdPacingDecision {
+    /// Whether show interstitial is enabled.
     pub show_interstitial: bool,
+    /// Whether request banner is enabled.
     pub request_banner: bool,
+    /// Whether release stale banner is enabled.
     pub release_stale_banner: bool,
 }
 
@@ -65,6 +68,7 @@ pub struct AdPacingPolicy {
 }
 
 impl AdPacingPolicy {
+    /// Create a new instance.
     pub fn new(config: AdPacingConfig) -> Self {
         Self {
             config,
@@ -81,22 +85,27 @@ impl AdPacingPolicy {
         }
     }
 
+    /// Set tutorial active.
     pub fn set_tutorial_active(&mut self, active: bool) {
         self.tutorial_active = active;
     }
 
+    /// Record round end.
     pub fn record_round_end(&mut self) {
         self.rounds_since_interstitial = self.rounds_since_interstitial.saturating_add(1);
     }
 
+    /// Unknown event count.
     pub fn unknown_event_count(&self) -> u32 {
         self.unknown_events
     }
 
+    /// Banner pending.
     pub fn banner_pending(&self) -> bool {
         self.banner_requested && !self.banner_visible
     }
 
+    /// Can show interstitial.
     pub fn can_show_interstitial(&self) -> bool {
         let cadence = self.config.interstitial_cadence.max(1);
         !self.tutorial_active
@@ -105,6 +114,7 @@ impl AdPacingPolicy {
             && self.retry_remaining[AdKind::Interstitial.index()] <= 0.0
     }
 
+    /// Should request banner.
     pub fn should_request_banner(&self) -> bool {
         let tut_ok = !self.config.defer_banner_during_tutorial || !self.tutorial_active;
         tut_ok

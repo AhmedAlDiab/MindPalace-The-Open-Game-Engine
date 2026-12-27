@@ -5,30 +5,47 @@ use crate::{TouchEvent, TouchPhase};
 #[path = "gestures/multi.rs"]
 mod multi;
 
+/// Maximum gesture pointers constant.
 pub const MAX_GESTURE_POINTERS: usize = 4;
+/// Maximum gesture events constant.
 pub const MAX_GESTURE_EVENTS: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Swipe dir4 enumeration.
 pub enum SwipeDir4 {
+    /// Up variant.
     Up,
+    /// Right variant.
     Right,
+    /// Down variant.
     Down,
+    /// Left variant.
     Left,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Swipe dir8 enumeration.
 pub enum SwipeDir8 {
+    /// Up variant.
     Up,
+    /// Up right variant.
     UpRight,
+    /// Right variant.
     Right,
+    /// Down right variant.
     DownRight,
+    /// Down variant.
     Down,
+    /// Down left variant.
     DownLeft,
+    /// Left variant.
     Left,
+    /// Up left variant.
     UpLeft,
 }
 
 impl SwipeDir4 {
+    /// Construct from delta.
     pub fn from_delta(dx: f32, dy: f32) -> Self {
         if dx.abs() >= dy.abs() {
             if dx >= 0.0 { Self::Right } else { Self::Left }
@@ -41,6 +58,7 @@ impl SwipeDir4 {
 }
 
 impl SwipeDir8 {
+    /// Construct from delta.
     pub fn from_delta(dx: f32, dy: f32) -> Self {
         // Avoid libm/trigonometry in the fixed input path.  The diagonal
         // boundaries are tan(22.5 degrees) and its reciprocal.
@@ -78,49 +96,76 @@ impl SwipeDir8 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Gesture kind enumeration.
 pub enum GestureKind {
+    /// Tap variant.
     Tap,
+    /// Long press variant.
     LongPress {
+        /// Position.
         pos: [f32; 2],
+        /// Held ticks.
         held_ticks: u64,
     },
+    /// Swipe variant.
     Swipe {
+        /// Dir4.
         dir4: SwipeDir4,
+        /// Dir8.
         dir8: SwipeDir8,
     },
+    /// Drag start variant.
     DragStart,
+    /// Drag move variant.
     DragMove,
+    /// Drag end variant.
     DragEnd {
+        /// Whether cancelled is enabled.
         cancelled: bool,
     },
     /// Two-finger pinch emitted only when [`GestureConfig::multi_touch`] is `true`.
     Pinch {
+        /// Center.
         center: [f32; 2],
+        /// Scale.
         scale: f32,
+        /// Delta.
         delta: f32,
     },
     /// Two-finger tap emitted only when [`GestureConfig::multi_touch`] is `true`.
     TwoFingerTap {
+        /// Center.
         center: [f32; 2],
     },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Gesture event.
 pub struct GestureEvent {
+    /// Pointer identifier.
     pub pointer_id: u32,
+    /// Kind.
     pub kind: GestureKind,
+    /// Start.
     pub start: [f32; 2],
+    /// End.
     pub end: [f32; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Gesture config.
 pub struct GestureConfig {
+    /// Tap maximum ticks.
     pub tap_max_ticks: u64,
+    /// Tap maximum distance.
     pub tap_max_distance: f32,
+    /// Drag start distance.
     pub drag_start_distance: f32,
+    /// Swipe minimum distance.
     pub swipe_min_distance: f32,
     /// Maximum ticks between pointer down and up for a gesture to qualify as a swipe.
     pub swipe_max_ticks: u64,
+    /// Long press ticks.
     pub long_press_ticks: u64,
     /// When `false` (default), a second pointer preserves an established drag
     /// but suppresses new gestures until all tracked pointers lift or cancel.
@@ -196,6 +241,7 @@ pub struct GestureRecognizer {
 }
 
 impl GestureRecognizer {
+    /// Create a new instance.
     pub fn new(config: GestureConfig) -> Self {
         let config = if config.is_valid() {
             config
@@ -214,10 +260,12 @@ impl GestureRecognizer {
         }
     }
 
+    /// Config.
     pub fn config(&self) -> GestureConfig {
         self.config
     }
 
+    /// Set config.
     pub fn set_config(&mut self, config: GestureConfig) -> bool {
         if !config.is_valid() {
             log::warn!("invalid GestureConfig rejected in GestureRecognizer::set_config");
@@ -227,10 +275,12 @@ impl GestureRecognizer {
         true
     }
 
+    /// Events.
     pub fn events(&self) -> &[GestureEvent] {
         &self.events[..self.events_len]
     }
 
+    /// Dropped.
     pub fn dropped(&self) -> u32 {
         self.dropped
     }
@@ -252,6 +302,7 @@ impl GestureRecognizer {
         self.events_len = 0;
     }
 
+    /// Process.
     pub fn process(&mut self, tick: u64, touches: &[TouchEvent]) {
         self.clear_events();
         for &touch in touches {

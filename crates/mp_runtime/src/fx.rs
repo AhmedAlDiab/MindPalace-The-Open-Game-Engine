@@ -76,6 +76,7 @@ impl FxState {
     pub(crate) fn set_transition(&mut self, transition: SceneTransition) {
         self.transition = transition;
     }
+    /// Construct from scene.
     pub fn from_scene(scene: &Scene, seed: u64) -> Self {
         let mut tweens = TweenPool::new();
         for def in &scene.tweens {
@@ -140,6 +141,7 @@ impl FxState {
         self.step_scaled(world, dt, dt)
     }
 
+    /// Step scaled.
     pub fn step_scaled(
         &mut self,
         world: &mut MpWorld,

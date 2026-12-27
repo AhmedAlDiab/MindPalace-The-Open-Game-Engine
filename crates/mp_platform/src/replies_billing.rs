@@ -8,22 +8,30 @@ use serde::Deserialize;
 /// One product from a `product_details` reply.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProductInfo {
+    /// Product identifier.
     pub product_id: String,
+    /// Product type.
     pub product_type: String,
+    /// Title.
     pub title: String,
+    /// Price.
     pub price: String,
 }
 
 /// Purchase state mirroring BillingClient (`1`=PURCHASED, `2`=PENDING).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PurchaseState {
+    /// Purchased variant.
     Purchased,
+    /// Pending variant.
     Pending,
     #[default]
+    /// Unknown variant.
     Unknown,
 }
 
 impl PurchaseState {
+    /// Construct from code.
     pub fn from_code(code: i32) -> Self {
         match code {
             1 => Self::Purchased,
@@ -36,29 +44,44 @@ impl PurchaseState {
 /// One purchase from a purchases reply.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PurchaseInfo {
+    /// Product identifier.
     pub product_id: String,
+    /// Purchase token.
     pub purchase_token: String,
+    /// State.
     pub state: PurchaseState,
+    /// Whether acknowledged is enabled.
     pub acknowledged: bool,
 }
 
 /// Decoded billing result.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum BillingReply {
+    /// Products variant.
     Products {
+        /// Response code.
         response_code: i32,
+        /// Products.
         products: Vec<ProductInfo>,
     },
+    /// Purchases variant.
     Purchases {
+        /// Response code.
         response_code: i32,
+        /// Purchases.
         purchases: Vec<PurchaseInfo>,
     },
+    /// Error variant.
     Error {
+        /// Event.
         event: String,
+        /// Response code.
         response_code: i32,
+        /// Detail.
         detail: String,
     },
     #[default]
+    /// Unknown variant.
     Unknown,
 }
 
@@ -148,7 +171,9 @@ pub fn decode_billing_reply(payload: &[u8]) -> BillingReply {
 /// Which callback supplied a purchase list, even when the list is empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PurchaseSource {
+    /// Update variant.
     Update,
+    /// Restore variant.
     Restore(crate::BillingProductType),
 }
 
@@ -210,15 +235,22 @@ pub fn decode_billing_reply_with_source(payload: &[u8]) -> (BillingReply, Option
 /// Decoded sign-in result.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum AuthReply {
+    /// Signed in variant.
     SignedIn {
+        /// Player identifier.
         player_id: Option<String>,
+        /// Display name.
         display_name: Option<String>,
+        /// Error.
         error: Option<String>,
     },
+    /// Signed out variant.
     SignedOut {
+        /// Error.
         error: Option<String>,
     },
     #[default]
+    /// Unknown variant.
     Unknown,
 }
 
@@ -254,12 +286,19 @@ pub fn decode_auth_reply(payload: &[u8]) -> AuthReply {
 /// snapshots). `data` carries decoded snapshot bytes on `snapshot_read`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpgsOpReply {
+    /// Op.
     pub op: String,
+    /// Whether success flag is enabled.
     pub ok: bool,
+    /// Target.
     pub target: Option<String>,
+    /// Name.
     pub name: Option<String>,
+    /// Data.
     pub data: Option<Vec<u8>>,
+    /// Whether conflict is enabled.
     pub conflict: bool,
+    /// Error.
     pub error: Option<String>,
 }
 

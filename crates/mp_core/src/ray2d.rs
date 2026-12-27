@@ -16,6 +16,7 @@ const PARALLEL: f32 = 1e-12;
 /// A ray with a maximum travel distance.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Ray2d {
+    /// Origin.
     pub origin: [f32; 2],
     /// Direction; normalized internally.
     pub dir: [f32; 2],
@@ -24,6 +25,7 @@ pub struct Ray2d {
 }
 
 impl Ray2d {
+    /// Create a new instance.
     pub fn new(origin: [f32; 2], dir: [f32; 2], max_distance: f32) -> Self {
         Self {
             origin,
@@ -53,6 +55,7 @@ impl Ray2d {
 pub struct RayHit2d {
     /// Distance along the normalized direction, `0.0..=max_distance`.
     pub t: f32,
+    /// Point.
     pub point: [f32; 2],
     /// Outward surface normal of the shape at `point`.
     pub normal: [f32; 2],

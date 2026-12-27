@@ -5,9 +5,12 @@ use crate::tween::TweenProperty;
 use mp_core::{Easing, StableId};
 mod pool;
 pub use pool::{TimelineHandle, TimelinePool};
+/// Maximum timelines constant.
 pub const MAX_TIMELINES: usize = 32;
+/// Maximum timeline steps constant.
 pub const MAX_TIMELINE_STEPS: usize = 16;
 #[derive(Clone, Copy, Debug)]
+/// Tween spec.
 pub struct TweenSpec {
     pub(crate) entity: StableId,
     pub(crate) property: TweenProperty,
@@ -17,6 +20,7 @@ pub struct TweenSpec {
     pub(crate) easing: Easing,
 }
 impl TweenSpec {
+    /// Create a new instance.
     pub fn new(
         entity: StableId,
         property: TweenProperty,
@@ -44,6 +48,7 @@ pub(crate) struct Scheduled {
     pub start: u64,
 }
 #[derive(Clone, Copy, Debug)]
+/// Tween timeline.
 pub struct TweenTimeline {
     pub(crate) tag: u32,
     pub(crate) steps: [Option<Scheduled>; MAX_TIMELINE_STEPS],
@@ -53,6 +58,7 @@ pub struct TweenTimeline {
     pub(crate) error: Option<MotionError>,
 }
 impl TweenTimeline {
+    /// Create a new instance.
     pub fn new(tag: u32) -> Self {
         Self {
             tag,
@@ -63,12 +69,14 @@ impl TweenTimeline {
             error: None,
         }
     }
+    /// Then.
     pub fn then(mut self, tween: TweenSpec) -> Self {
         let start = self.end;
         self.group_start = Some(start);
         self.push(tween, start);
         self
     }
+    /// With.
     pub fn with(mut self, tween: TweenSpec) -> Self {
         if let Some(start) = self.group_start {
             self.push(tween, start);
@@ -93,6 +101,7 @@ impl TweenTimeline {
         self.len += 1;
         self.end = self.end.max(end);
     }
+    /// Delay.
     pub fn delay(mut self, seconds: f32) -> Self {
         match duration(seconds).and_then(|d| self.end.checked_add(d).ok_or(MotionError::Overflow)) {
             Ok(end) => {

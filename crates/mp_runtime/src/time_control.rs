@@ -2,6 +2,7 @@
 use mp_core::FIXED_TIMESTEP_SECS;
 
 #[derive(Clone, Debug)]
+/// Time control.
 pub struct TimeControl {
     scale: f32,
     hitstop_ticks: u32,
@@ -23,11 +24,13 @@ impl Default for TimeControl {
 }
 
 impl TimeControl {
+    /// Set time scale.
     pub fn set_time_scale(&mut self, scale: f32) {
         if scale.is_finite() {
             self.scale = scale.clamp(0., 4.);
         }
     }
+    /// Time scale.
     pub fn time_scale(&self) -> f32 {
         self.scale
     }
@@ -35,15 +38,19 @@ impl TimeControl {
     pub fn hitstop(&mut self, ticks: u32) {
         self.hitstop_ticks = self.hitstop_ticks.max(ticks);
     }
+    /// Hitstop remaining.
     pub fn hitstop_remaining(&self) -> u32 {
         self.hitstop_ticks
     }
+    /// World delta time.
     pub fn world_dt(&self) -> f32 {
         self.world_dt
     }
+    /// Unscaled delta time.
     pub fn unscaled_dt(&self) -> f32 {
         FIXED_TIMESTEP_SECS as f32
     }
+    /// World time seconds.
     pub fn world_time_seconds(&self) -> f64 {
         self.world_ticks * FIXED_TIMESTEP_SECS
     }

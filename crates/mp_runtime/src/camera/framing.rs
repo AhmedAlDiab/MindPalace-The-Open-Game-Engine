@@ -9,6 +9,7 @@ pub(super) struct Framing {
     viewport: [f32; 2],
 }
 impl CameraRig {
+    /// Set zoom limits.
     pub fn set_zoom_limits(&mut self, min_zoom: f32, max_zoom: f32) -> bool {
         if !min_zoom.is_finite()
             || !max_zoom.is_finite()
@@ -23,9 +24,11 @@ impl CameraRig {
         self.zoom = self.zoom.clamp(min_zoom, max_zoom);
         true
     }
+    /// Zoom limits.
     pub fn zoom_limits(&self) -> [f32; 2] {
         [self.min_zoom, self.max_zoom]
     }
+    /// Fit bounds.
     pub fn fit_bounds(
         &mut self,
         min: [f32; 2],
@@ -46,6 +49,7 @@ impl CameraRig {
         self.follow = None;
         true
     }
+    /// Snap to bounds.
     pub fn snap_to_bounds(
         &mut self,
         min: [f32; 2],

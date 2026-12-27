@@ -5,42 +5,63 @@ use crate::launch_defaults::{SimSection, WindowSection};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+/// Manifest.
 pub struct Manifest {
+    /// Project.
     pub project: ProjectSection,
+    /// Game.
     pub game: GameSection,
+    /// Features.
     pub features: FeaturesSection,
+    /// Scripting.
     pub scripting: ScriptingSection,
+    /// Android.
     pub android: AndroidSection,
+    /// Ads.
     pub ads: AdsSection,
+    /// Window.
     pub window: Option<WindowSection>,
+    /// Sim.
     pub sim: Option<SimSection>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+/// Ads section.
 pub struct AdsSection {
+    /// Levelplay.
     pub levelplay: LevelPlaySection,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+/// Level play section.
 pub struct LevelPlaySection {
+    /// Adapters.
     pub adapters: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+/// Project section.
 pub struct ProjectSection {
+    /// Name.
     pub name: Option<String>,
+    /// Main scene.
     pub main_scene: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+/// Game section.
 pub struct GameSection {
+    /// Identifier.
     pub id: Option<String>,
+    /// Name.
     pub name: Option<String>,
+    /// Version.
     pub version: String,
+    /// Orientation.
     pub orientation: String,
 }
 
@@ -57,36 +78,59 @@ impl Default for GameSection {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+/// Features section.
 pub struct FeaturesSection {
+    /// Whether ads is enabled.
     pub ads: bool,
+    /// Ad provider.
     pub ad_provider: Option<String>,
+    /// Whether billing is enabled.
     pub billing: bool,
+    /// Whether play games is enabled.
     pub play_games: bool,
+    /// Whether audio is enabled.
     pub audio: bool,
+    /// Whether complex text is enabled.
     pub complex_text: bool,
+    /// Whether scripting is enabled.
     pub scripting: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+/// Scripting section.
 pub struct ScriptingSection {
+    /// Entry.
     pub entry: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+/// Android section.
 pub struct AndroidSection {
+    /// Locales.
     pub locales: Vec<String>,
+    /// Minimum SDK.
     pub min_sdk: u32,
+    /// Target SDK.
     pub target_sdk: u32,
+    /// Version code.
     pub version_code: u32,
+    /// Version name.
     pub version_name: String,
+    /// App name.
     pub app_name: Option<String>,
+    /// Orientation.
     pub orientation: Option<String>,
+    /// Icon foreground.
     pub icon_foreground: Option<String>,
+    /// Icon background.
     pub icon_background: Option<String>,
+    /// AdMob app identifier.
     pub admob_app_id: Option<String>,
+    /// Levelplay app key.
     pub levelplay_app_key: Option<String>,
+    /// Play games app identifier.
     pub play_games_app_id: Option<String>,
 }
 

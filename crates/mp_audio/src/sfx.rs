@@ -8,18 +8,28 @@ use crate::{CHANNELS, Clip, DEFAULT_SAMPLE_RATE, MAX_CLIP_FRAMES, finite};
 /// Built-in procedural SFX presets for `mp gen sfx` and runtime baking.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SfxPreset {
+    /// Chime variant.
     Chime,
+    /// Click variant.
     Click,
+    /// Fail variant.
     Fail,
+    /// Impact variant.
     Impact,
+    /// Ping variant.
     Ping,
+    /// Pluck variant.
     Pluck,
+    /// Pop variant.
     Pop,
+    /// Slice variant.
     Slice,
+    /// Win variant.
     Win,
 }
 
 impl SfxPreset {
+    /// All constant.
     pub const ALL: [Self; 9] = [
         Self::Click,
         Self::Pop,
@@ -32,6 +42,7 @@ impl SfxPreset {
         Self::Pluck,
     ];
 
+    /// Name.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Click => "click",
@@ -46,6 +57,7 @@ impl SfxPreset {
         }
     }
 
+    /// Parse.
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "click" => Some(Self::Click),

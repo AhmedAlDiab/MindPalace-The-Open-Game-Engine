@@ -4,7 +4,9 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FlexAxis {
     #[default]
+    /// Column variant.
     Column,
+    /// Row variant.
     Row,
 }
 
@@ -12,9 +14,13 @@ pub enum FlexAxis {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Align {
     #[default]
+    /// Start variant.
     Start,
+    /// Center variant.
     Center,
+    /// End variant.
     End,
+    /// Stretch variant.
     Stretch,
 }
 
@@ -22,25 +28,36 @@ pub enum Align {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Justify {
     #[default]
+    /// Start variant.
     Start,
+    /// Center variant.
     Center,
+    /// End variant.
     End,
+    /// Space between variant.
     SpaceBetween,
 }
 
 /// One node's layout style, in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UIStyle {
+    /// Width.
     pub width: Option<f32>,
+    /// Height.
     pub height: Option<f32>,
     /// `[left, top, right, bottom]`.
     pub padding: [f32; 4],
     /// `[left, top, right, bottom]`.
     pub margin: [f32; 4],
+    /// Gap.
     pub gap: f32,
+    /// Flex direction.
     pub flex_direction: FlexAxis,
+    /// Align items.
     pub align_items: Align,
+    /// Justify content.
     pub justify_content: Justify,
+    /// Flex grow.
     pub flex_grow: f32,
 }
 
@@ -61,6 +78,7 @@ impl Default for UIStyle {
 }
 
 impl UIStyle {
+    /// Row.
     pub fn row() -> Self {
         Self {
             flex_direction: FlexAxis::Row,
@@ -68,10 +86,12 @@ impl UIStyle {
         }
     }
 
+    /// Column.
     pub fn column() -> Self {
         Self::default()
     }
 
+    /// Sized.
     pub fn sized(width: f32, height: f32) -> Self {
         Self {
             width: Some(width),
@@ -80,31 +100,37 @@ impl UIStyle {
         }
     }
 
+    /// Return a copy configured with padding.
     pub fn with_padding(mut self, padding: [f32; 4]) -> Self {
         self.padding = padding;
         self
     }
 
+    /// Return a copy configured with margin.
     pub fn with_margin(mut self, margin: [f32; 4]) -> Self {
         self.margin = margin;
         self
     }
 
+    /// Return a copy configured with gap.
     pub fn with_gap(mut self, gap: f32) -> Self {
         self.gap = gap;
         self
     }
 
+    /// Return a copy configured with align.
     pub fn with_align(mut self, align: Align) -> Self {
         self.align_items = align;
         self
     }
 
+    /// Return a copy configured with justify.
     pub fn with_justify(mut self, justify: Justify) -> Self {
         self.justify_content = justify;
         self
     }
 
+    /// Return a copy configured with grow.
     pub fn with_grow(mut self, flex_grow: f32) -> Self {
         self.flex_grow = flex_grow;
         self
@@ -115,7 +141,9 @@ impl UIStyle {
 /// children and a flex direction.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UINode {
+    /// Style.
     pub style: UIStyle,
+    /// Children.
     pub children: Vec<UINode>,
     /// When true, the node and its whole subtree are hidden from layout
     /// (`Display::None`), rendering and hit-testing.
@@ -123,6 +151,7 @@ pub struct UINode {
 }
 
 impl UINode {
+    /// Create a new instance.
     pub fn new(style: UIStyle) -> Self {
         Self {
             style,
@@ -131,10 +160,12 @@ impl UINode {
         }
     }
 
+    /// Leaf.
     pub fn leaf(width: f32, height: f32) -> Self {
         Self::new(UIStyle::sized(width, height))
     }
 
+    /// Return a copy configured with children.
     pub fn with_children(style: UIStyle, children: Vec<UINode>) -> Self {
         Self {
             style,
@@ -143,6 +174,7 @@ impl UINode {
         }
     }
 
+    /// Push.
     pub fn push(&mut self, child: UINode) -> &mut Self {
         self.children.push(child);
         self
@@ -175,17 +207,23 @@ impl UINode {
 /// An absolute rectangle in physical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct UIRect {
+    /// X component.
     pub x: f32,
+    /// Y component.
     pub y: f32,
+    /// Width.
     pub width: f32,
+    /// Height.
     pub height: f32,
 }
 
 impl UIRect {
+    /// Center.
     pub fn center(&self) -> [f32; 2] {
         [self.x + self.width * 0.5, self.y + self.height * 0.5]
     }
 
+    /// Contains.
     pub fn contains(&self, point: [f32; 2]) -> bool {
         point[0] >= self.x
             && point[0] <= self.x + self.width
@@ -197,22 +235,27 @@ impl UIRect {
 /// Computed rectangles in pre-order (root first, then depth-first children).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UILayout {
+    /// Rects.
     pub rects: Vec<UIRect>,
 }
 
 impl UILayout {
+    /// Root.
     pub fn root(&self) -> Option<UIRect> {
         self.rects.first().copied()
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.rects.len()
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.rects.is_empty()
     }
 
+    /// Get.
     pub fn get(&self, index: usize) -> Option<UIRect> {
         self.rects.get(index).copied()
     }

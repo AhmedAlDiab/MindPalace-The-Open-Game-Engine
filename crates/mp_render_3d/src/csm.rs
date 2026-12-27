@@ -8,8 +8,11 @@ use crate::lights::{CsmConfig, MAX_CSM_CASCADES};
 /// Computed CSM cascade matrices and view-space far split distances.
 #[derive(Clone, Copy, Debug)]
 pub struct CsmCascades {
+    /// View proj.
     pub view_proj: [Mat4; MAX_CSM_CASCADES],
+    /// Splits.
     pub splits: [f32; MAX_CSM_CASCADES],
+    /// Count.
     pub count: u32,
 }
 

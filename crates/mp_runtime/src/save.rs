@@ -24,7 +24,12 @@ pub enum SaveError {
     /// The JSON envelope or payload is malformed.
     Json(serde_json::Error),
     /// The save was written by a different format version.
-    VersionMismatch { found: u32, expected: u32 },
+    VersionMismatch {
+        /// Found.
+        found: u32,
+        /// Expected.
+        expected: u32,
+    },
     /// A declarative migration failed validation or execution.
     Migration(MigrationError),
 }
@@ -69,7 +74,9 @@ impl From<MigrationError> for SaveError {
 /// how a game migrates old slots instead of silently misreading them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VersionedSave<T> {
+    /// Version.
     pub version: u32,
+    /// Data.
     pub data: T,
 }
 
@@ -92,6 +99,7 @@ struct EnvelopeHeader {
 }
 
 impl<T> VersionedSave<T> {
+    /// Create a new instance.
     pub const fn new(version: u32, data: T) -> Self {
         Self { version, data }
     }

@@ -45,7 +45,7 @@ pub fn ascii_charset() -> Vec<char> {
     (32u8..=126).map(char::from).collect()
 }
 
-/// Options for [`bake_atlas`] and [`bake_atlas_directory`].
+/// Options for [`bake_atlas`] and `bake_atlas_directory`.
 #[derive(Clone, Debug)]
 pub struct AtlasBakeOptions {
     /// Optional explicit frames. Defaults to a single `full` frame.
@@ -78,15 +78,23 @@ impl Default for AtlasBakeOptions {
 /// What a bake produced.
 #[derive(Clone, Debug, Default)]
 pub struct BakeReport {
+    /// Files.
     pub files: Vec<PathBuf>,
     /// Metadata JSON and runtime RGBA outputs, independent of `files` order.
     pub json_path: Option<PathBuf>,
+    /// RGBA path.
     pub rgba_path: Option<PathBuf>,
+    /// Requested chars.
     pub requested_chars: usize,
+    /// Glyphs.
     pub glyphs: usize,
+    /// No ink.
     pub no_ink: Vec<char>,
+    /// Missing.
     pub missing: Vec<char>,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
     /// Frames written by a directory atlas bake.
     pub frame_count: usize,

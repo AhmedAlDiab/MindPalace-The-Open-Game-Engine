@@ -7,18 +7,26 @@
 /// One rectangle to pack. `w`/`h` already include the bleed and padding ring.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PackRect {
+    /// Name.
     pub name: String,
+    /// W component (or width where applicable).
     pub w: u32,
+    /// Height.
     pub h: u32,
 }
 
 /// One placed rectangle, in atlas pixels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlacedRect {
+    /// Name.
     pub name: String,
+    /// X component.
     pub x: u32,
+    /// Y component.
     pub y: u32,
+    /// W component (or width where applicable).
     pub w: u32,
+    /// Height.
     pub h: u32,
 }
 

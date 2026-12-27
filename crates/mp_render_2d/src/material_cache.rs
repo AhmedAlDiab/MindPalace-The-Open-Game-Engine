@@ -16,8 +16,11 @@ use crate::pipeline::{CameraView, ViewportRect, ViewportUniform};
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct MaterialQuadUniform {
+    /// Center size.
     pub center_size: [f32; 4],
+    /// Color.
     pub color: [f32; 4],
+    /// Rotation.
     pub rot: [f32; 4],
 }
 
@@ -81,6 +84,7 @@ pub struct Material2dPipeline {
 
 impl Material2dPipeline {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Compile.
     pub fn compile(
         backend: &mut impl AsyncGpuBackend,
         format: TextureFormat,
@@ -115,18 +119,22 @@ impl Material2dPipeline {
         })
     }
 
+    /// Format.
     pub fn format(&self) -> TextureFormat {
         self.format
     }
 
+    /// Source.
     pub fn source(&self) -> &str {
         &self.source
     }
 
+    /// Begin frame.
     pub fn begin_frame(&mut self) {
         self.next = 0;
     }
 
+    /// Flush deferred.
     pub fn flush_deferred(&mut self, backend: &mut dyn GpuBackend) {
         for gen_old in self.deferred_gens.drain(..) {
             gen_old.destroy(backend);
@@ -134,6 +142,7 @@ impl Material2dPipeline {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Record quad.
     pub fn record_quad(
         &mut self,
         backend: &mut dyn GpuBackend,
@@ -175,6 +184,7 @@ impl Material2dPipeline {
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Rebuild for format.
     pub fn rebuild_for_format(
         &mut self,
         backend: &mut impl AsyncGpuBackend,
@@ -183,6 +193,7 @@ impl Material2dPipeline {
         pollster::block_on(self.rebuild_for_format_async(backend, format))
     }
 
+    /// Rebuild for format async.
     pub async fn rebuild_for_format_async(
         &mut self,
         backend: &mut impl AsyncGpuBackend,
@@ -211,6 +222,7 @@ impl Material2dPipeline {
         Ok(())
     }
 
+    /// Destroy.
     pub fn destroy(mut self, backend: &mut dyn GpuBackend) {
         self.flush_deferred(backend);
         self.current.destroy(backend);
@@ -241,6 +253,7 @@ pub struct Material2dCache {
 }
 
 impl Material2dCache {
+    /// Create a new instance.
     pub fn new(format: TextureFormat) -> Self {
         Self {
             format,
@@ -248,27 +261,33 @@ impl Material2dCache {
         }
     }
 
+    /// Format.
     pub fn format(&self) -> TextureFormat {
         self.format
     }
 
+    /// Get.
     pub fn get(&self, key: &str) -> Option<&Material2dPipeline> {
         self.pipelines.get(key)
     }
 
+    /// Get mut.
     pub fn get_mut(&mut self, key: &str) -> Option<&mut Material2dPipeline> {
         self.pipelines.get_mut(key)
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.pipelines.len()
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.pipelines.is_empty()
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Load or reload.
     pub fn load_or_reload(
         &mut self,
         backend: &mut impl AsyncGpuBackend,
@@ -278,6 +297,7 @@ impl Material2dCache {
         pollster::block_on(self.load_or_reload_async(backend, key, user_src))
     }
 
+    /// Load or reload async.
     pub async fn load_or_reload_async(
         &mut self,
         backend: &mut impl AsyncGpuBackend,
@@ -292,6 +312,7 @@ impl Material2dCache {
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Rebuild for format.
     pub fn rebuild_for_format(
         &mut self,
         backend: &mut impl AsyncGpuBackend,
@@ -300,6 +321,7 @@ impl Material2dCache {
         pollster::block_on(self.rebuild_for_format_async(backend, format))
     }
 
+    /// Rebuild for format async.
     pub async fn rebuild_for_format_async(
         &mut self,
         backend: &mut impl AsyncGpuBackend,
@@ -315,12 +337,14 @@ impl Material2dCache {
         Ok(())
     }
 
+    /// Begin frame.
     pub fn begin_frame(&mut self) {
         for pipe in self.pipelines.values_mut() {
             pipe.begin_frame();
         }
     }
 
+    /// Destroy.
     pub fn destroy(self, backend: &mut dyn GpuBackend) {
         for pipe in self.pipelines.into_values() {
             pipe.destroy(backend);

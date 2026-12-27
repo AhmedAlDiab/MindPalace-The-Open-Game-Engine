@@ -84,11 +84,17 @@ pub fn midi_to_hz(midi: u8) -> f32 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Scale {
     #[default]
+    /// Major variant.
     Major,
+    /// Minor variant.
     Minor,
+    /// Pentatonic major variant.
     PentatonicMajor,
+    /// Pentatonic minor variant.
     PentatonicMinor,
+    /// Dorian variant.
     Dorian,
+    /// Chromatic variant.
     Chromatic,
 }
 
@@ -120,9 +126,13 @@ pub fn scale_midi(root: u8, scale: Scale, degree: i32) -> u8 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Chord {
     #[default]
+    /// Major variant.
     Major,
+    /// Minor variant.
     Minor,
+    /// Seventh variant.
     Seventh,
+    /// Sus4 variant.
     Sus4,
 }
 

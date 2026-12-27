@@ -12,13 +12,18 @@ pub const STENCIL_FORMAT: TextureFormat = TextureFormat::Depth24PlusStencil8;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MaskMode {
     #[default]
+    /// None variant.
     None,
+    /// Write mask variant.
     WriteMask,
+    /// Draw inside mask variant.
     DrawInsideMask,
+    /// Draw outside mask variant.
     DrawOutsideMask,
 }
 
 impl MaskMode {
+    /// All constant.
     pub const ALL: [Self; 4] = [
         Self::None,
         Self::WriteMask,
@@ -26,6 +31,7 @@ impl MaskMode {
         Self::DrawOutsideMask,
     ];
 
+    /// Index.
     pub const fn index(self) -> usize {
         match self {
             Self::None => 0,
@@ -35,6 +41,7 @@ impl MaskMode {
         }
     }
 
+    /// Depth stencil descriptor.
     pub const fn depth_stencil_desc(self) -> Option<DepthStencilDesc> {
         let (compare, pass_op) = match self {
             Self::None => return None,
@@ -75,6 +82,7 @@ pub struct StencilMaskTarget {
 }
 
 impl StencilMaskTarget {
+    /// Create a new instance.
     pub fn new(backend: &mut impl GpuBackend, width: u32, height: u32) -> Self {
         let width = width.max(1);
         let height = height.max(1);
@@ -100,14 +108,17 @@ impl StencilMaskTarget {
         self.height = height;
     }
 
+    /// Texture identifier.
     pub fn texture_id(&self) -> TextureId {
         self.texture
     }
 
+    /// Size.
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
 
+    /// Destroy.
     pub fn destroy(self, backend: &mut impl GpuBackend) {
         backend.destroy_texture(self.texture);
     }

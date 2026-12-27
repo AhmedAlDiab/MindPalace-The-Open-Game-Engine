@@ -20,10 +20,15 @@ pub struct MessageId(pub u16);
 
 impl MessageId {
     // Core: 0x0001-0x000F
+    /// Haptic constant.
     pub const HAPTIC: Self = Self(0x0001);
+    /// Audio focus constant.
     pub const AUDIO_FOCUS: Self = Self(0x0002);
+    /// Insets constant.
     pub const INSETS: Self = Self(0x0003);
+    /// Open url constant.
     pub const OPEN_URL: Self = Self(0x0004);
+    /// Toast constant.
     pub const TOAST: Self = Self(0x0005);
     /// System back gesture/button, JVM → engine.
     pub const BACK_PRESS: Self = Self(0x0006);
@@ -33,8 +38,11 @@ impl MessageId {
     pub const EXIT_TO_HOME: Self = Self(0x0008);
     /// Encrypted storage commands, engine → JVM.
     pub const STORAGE_READ: Self = Self(0x0009);
+    /// Storage write constant.
     pub const STORAGE_WRITE: Self = Self(0x000A);
+    /// Storage delete constant.
     pub const STORAGE_DELETE: Self = Self(0x000B);
+    /// Storage list constant.
     pub const STORAGE_LIST: Self = Self(0x000C);
     /// Engine → JVM: close the activity. Only sent on an explicit game request.
     pub const FINISH_ACTIVITY: Self = Self(0x000D);
@@ -45,34 +53,52 @@ impl MessageId {
     pub const HAPTIC_PRIMITIVE: Self = Self(0x000F);
 
     // Ads: 0x0010-0x001F
+    /// Ad load interstitial constant.
     pub const AD_LOAD_INTERSTITIAL: Self = Self(0x0010);
+    /// Ad show interstitial constant.
     pub const AD_SHOW_INTERSTITIAL: Self = Self(0x0011);
+    /// Ad show rewarded constant.
     pub const AD_SHOW_REWARDED: Self = Self(0x0012);
+    /// Ad load rewarded constant.
     pub const AD_LOAD_REWARDED: Self = Self(0x0013);
     /// User Messaging Platform consent commands, engine → JVM, and their
     /// single result event.
     pub const CONSENT_REQUEST: Self = Self(0x0014);
+    /// Consent status constant.
     pub const CONSENT_STATUS: Self = Self(0x0015);
+    /// Consent privacy options constant.
     pub const CONSENT_PRIVACY_OPTIONS: Self = Self(0x0016);
+    /// Consent event constant.
     pub const CONSENT_EVENT: Self = Self(0x0017);
     /// Banner commands (engine → JVM) and their result event (JVM → engine).
     pub const AD_LOAD_BANNER: Self = Self(0x0018);
+    /// Ad show banner constant.
     pub const AD_SHOW_BANNER: Self = Self(0x0019);
+    /// Ad hide banner constant.
     pub const AD_HIDE_BANNER: Self = Self(0x001A);
+    /// Ad destroy banner constant.
     pub const AD_DESTROY_BANNER: Self = Self(0x001B);
     /// Banner result. Payload is UTF-8 JSON:
     /// `{"event":"loaded","placement":"<id>","height_px":<int>}` or
     /// `{"event":"load_error","placement":"<id>","detail":"..."}`.
     pub const BANNER_EVENT: Self = Self(0x001C);
+    /// Ad event constant.
     pub const AD_EVENT: Self = Self(0x001F);
 
     // Extended ads: 0x0040-0x0046. Existing wire IDs never move.
+    /// Ad load app open constant.
     pub const AD_LOAD_APP_OPEN: Self = Self(0x0040);
+    /// Ad show app open constant.
     pub const AD_SHOW_APP_OPEN: Self = Self(0x0041);
+    /// Ad load rewarded interstitial constant.
     pub const AD_LOAD_REWARDED_INTERSTITIAL: Self = Self(0x0042);
+    /// Ad show rewarded interstitial constant.
     pub const AD_SHOW_REWARDED_INTERSTITIAL: Self = Self(0x0043);
+    /// Ad load native constant.
     pub const AD_LOAD_NATIVE: Self = Self(0x0044);
+    /// Ad show native constant.
     pub const AD_SHOW_NATIVE: Self = Self(0x0045);
+    /// Ad hide native constant.
     pub const AD_HIDE_NATIVE: Self = Self(0x0046);
     /// Engine -> JVM: encode, save, and/or share a captured RGBA screenshot.
     pub const SCREENSHOT_HANDLE: Self = Self(0x0048);
@@ -90,27 +116,44 @@ impl MessageId {
     pub const IME_EVENT: Self = Self(0x004E);
 
     // Billing: 0x0020-0x002F
+    /// Billing query products constant.
     pub const BILLING_QUERY_PRODUCTS: Self = Self(0x0020);
+    /// Billing purchase constant.
     pub const BILLING_PURCHASE: Self = Self(0x0021);
+    /// Billing restore constant.
     pub const BILLING_RESTORE: Self = Self(0x0022);
+    /// Billing acknowledge constant.
     pub const BILLING_ACKNOWLEDGE: Self = Self(0x0023);
+    /// Billing consume constant.
     pub const BILLING_CONSUME: Self = Self(0x0024);
+    /// Billing result constant.
     pub const BILLING_RESULT: Self = Self(0x002F);
 
     // Play Games Services v2: 0x0030-0x003F
+    /// Gpgs sign in constant.
     pub const GPGS_SIGN_IN: Self = Self(0x0030);
+    /// Gpgs auth result constant.
     pub const GPGS_AUTH_RESULT: Self = Self(0x0031);
+    /// Gpgs unlock achievement constant.
     pub const GPGS_UNLOCK_ACHIEVEMENT: Self = Self(0x0032);
+    /// Gpgs increment achievement constant.
     pub const GPGS_INCREMENT_ACHIEVEMENT: Self = Self(0x0033);
+    /// Gpgs show achievements constant.
     pub const GPGS_SHOW_ACHIEVEMENTS: Self = Self(0x0034);
+    /// Gpgs submit score constant.
     pub const GPGS_SUBMIT_SCORE: Self = Self(0x0035);
+    /// Gpgs show leaderboard constant.
     pub const GPGS_SHOW_LEADERBOARD: Self = Self(0x0036);
+    /// Gpgs submit event constant.
     pub const GPGS_SUBMIT_EVENT: Self = Self(0x0037);
     /// Saved-game snapshot commands. Every result returns on
     /// [`MessageId::GPGS_OP_RESULT`]; there is no per-command result id.
     pub const GPGS_SNAPSHOT_OPEN: Self = Self(0x0038);
+    /// Gpgs snapshot read constant.
     pub const GPGS_SNAPSHOT_READ: Self = Self(0x0039);
+    /// Gpgs snapshot commit constant.
     pub const GPGS_SNAPSHOT_COMMIT: Self = Self(0x003A);
+    /// Gpgs op result constant.
     pub const GPGS_OP_RESULT: Self = Self(0x003F);
 
     /// Raw JNI `int` value.
@@ -134,17 +177,23 @@ impl MessageId {
 /// Haptic feedback strength. Encoded as one byte on the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HapticKind {
+    /// Light variant.
     Light = 0,
+    /// Medium variant.
     Medium = 1,
+    /// Heavy variant.
     Heavy = 2,
+    /// Selection variant.
     Selection = 3,
 }
 
 impl HapticKind {
+    /// Convert to byte.
     pub const fn to_byte(self) -> u8 {
         self as u8
     }
 
+    /// Construct from byte.
     pub const fn from_byte(byte: u8) -> Option<Self> {
         match byte {
             0 => Some(Self::Light),
@@ -164,18 +213,25 @@ impl HapticKind {
 /// on a landing. Intensity is separate (`0.0..=1.0`) and travels beside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HapticPrimitive {
+    /// Tick variant.
     Tick = 0,
+    /// Click variant.
     Click = 1,
+    /// Low tick variant.
     LowTick = 2,
+    /// Thud variant.
     Thud = 3,
+    /// Heavy impact variant.
     HeavyImpact = 4,
 }
 
 impl HapticPrimitive {
+    /// Convert to byte.
     pub const fn to_byte(self) -> u8 {
         self as u8
     }
 
+    /// Construct from byte.
     pub const fn from_byte(byte: u8) -> Option<Self> {
         match byte {
             0 => Some(Self::Tick),
@@ -191,18 +247,25 @@ impl HapticPrimitive {
 /// Android audio focus state. Encoded as one byte on the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioFocus {
+    /// Gain variant.
     Gain = 0,
+    /// Loss variant.
     Loss = 1,
+    /// Loss transient variant.
     LossTransient = 2,
+    /// Loss transient can duck variant.
     LossTransientCanDuck = 3,
+    /// Loss permanent variant.
     LossPermanent = 4,
 }
 
 impl AudioFocus {
+    /// Convert to byte.
     pub const fn to_byte(self) -> u8 {
         self as u8
     }
 
+    /// Construct from byte.
     pub const fn from_byte(byte: u8) -> Option<Self> {
         match byte {
             0 => Some(Self::Gain),
@@ -220,11 +283,17 @@ impl AudioFocus {
 /// their JSON payload bytes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlatformEvent {
+    /// Audio focus variant.
     AudioFocus(AudioFocus),
+    /// Insets variant.
     Insets([f32; 4]),
+    /// Ad event variant.
     AdEvent(Vec<u8>),
+    /// Purchase result variant.
     PurchaseResult(Vec<u8>),
+    /// Auth result variant.
     AuthResult(Vec<u8>),
+    /// Op result variant.
     OpResult(Vec<u8>),
     /// UMP consent result. Payload is UTF-8 JSON:
     /// `{"canRequestAds":true,"privacyOptionsRequired":false}` or
@@ -248,8 +317,11 @@ pub enum PlatformEvent {
     /// Single-line IME event. Payload is UTF-8 JSON:
     /// `{"kind":"text"|"submit"|"cancel","text":"..."}`.
     ImeEvent(Vec<u8>),
+    /// Unknown variant.
     Unknown {
+        /// Identifier.
         id: u16,
+        /// Payload.
         payload: Vec<u8>,
     },
 }
@@ -297,10 +369,14 @@ impl PlatformEvent {
 /// A command that must run on the Android UI thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiCommand {
+    /// Open url variant.
     OpenUrl {
+        /// Url.
         url: String,
     },
+    /// Toast variant.
     Toast {
+        /// Message.
         message: String,
     },
     /// Move the activity to the background (default back-press action).
@@ -308,38 +384,64 @@ pub enum UiCommand {
     /// Close the activity. The game must ask for this explicitly; Back alone
     /// never finishes the task.
     FinishActivity,
+    /// Show interstitial ad variant.
     ShowInterstitialAd {
+        /// Placement.
         placement: String,
     },
+    /// Show rewarded ad variant.
     ShowRewardedAd {
+        /// Placement.
         placement: String,
     },
+    /// Purchase variant.
     Purchase {
+        /// Product type.
         product_type: BillingProductType,
+        /// SKU.
         sku: String,
     },
+    /// Restore purchases variant.
     RestorePurchases,
+    /// Sign in play games variant.
     SignInPlayGames,
+    /// Show leaderboard variant.
     ShowLeaderboard {
+        /// Board identifier.
         board_id: String,
     },
+    /// Submit score variant.
     SubmitScore {
+        /// Board identifier.
         board_id: String,
+        /// Score.
         score: i64,
     },
+    /// Handle screenshot variant.
     HandleScreenshot {
+        /// File.
         file: String,
+        /// Width.
         width: u32,
+        /// Height.
         height: u32,
+        /// Label.
         label: String,
+        /// Action.
         action: String,
     },
+    /// Read clipboard variant.
     ReadClipboard,
+    /// Show ime variant.
     ShowIme {
+        /// Initial.
         initial: String,
+        /// Hint.
         hint: String,
+        /// Maximum length.
         max_len: u32,
     },
+    /// Hide ime variant.
     HideIme,
 }
 
@@ -349,12 +451,14 @@ pub enum UiCommand {
 /// `AndroidApp` and uses the JNI `EngineShim.dispatch(int, byte[])` hop.
 /// Tests use [`NoopPlatform`].
 pub trait UiDispatcher {
+    /// Dispatch.
     fn dispatch(&self, command: UiCommand);
 }
 
 /// Haptic feedback service. Always available; no Android SDK object is touched
 /// on the game thread.
 pub trait HapticService: Send + Sync {
+    /// Play.
     fn play(&self, kind: HapticKind);
 
     /// Plays a hardware primitive at `intensity`, clamped to `0.0..=1.0`.
@@ -386,6 +490,7 @@ pub trait HapticService: Send + Sync {
 /// later [`StorageService::save`] or [`StorageService::delete`] for the same
 /// key clears the flag, so the game recovers by writing the value again.
 pub trait StorageService: Send + Sync {
+    /// Internal data directory.
     fn internal_data_dir(&self) -> Option<PathBuf>;
 
     /// Read the encrypted value for `key`.
@@ -413,19 +518,28 @@ pub trait StorageService: Send + Sync {
 
 /// Advertisement service. Only present when an ad feature is enabled.
 pub trait AdService: Send + Sync {
+    /// Load interstitial.
     fn load_interstitial(&self, placement: &str);
+    /// Show interstitial.
     fn show_interstitial(&self, placement: &str);
+    /// Load rewarded.
     fn load_rewarded(&self, placement: &str);
+    /// Show rewarded.
     fn show_rewarded(&self, placement: &str);
 
     /// Load an App Open ad; showing remains an explicit game decision.
     fn load_app_open(&self, placement: &str);
+    /// Show app open.
     fn show_app_open(&self, placement: &str);
+    /// Load rewarded interstitial.
     fn load_rewarded_interstitial(&self, placement: &str);
+    /// Show rewarded interstitial.
     fn show_rewarded_interstitial(&self, placement: &str);
+    /// Load native.
     fn load_native(&self, placement: &str);
     /// Show a native card in physical `[x, y, width, height]` pixels.
     fn show_native(&self, placement: &str, rect: [i32; 4], dark: bool);
+    /// Hide native.
     fn hide_native(&self);
 
     /// Ask UMP for fresh consent. The result arrives as
@@ -455,7 +569,9 @@ pub trait AdService: Send + Sync {
 /// Billing product type for Google Play Billing 8+ `ProductDetails` queries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BillingProductType {
+    /// In app variant.
     InApp,
+    /// Subscription variant.
     Subscription,
 }
 
@@ -464,6 +580,7 @@ impl BillingProductType {
     #[allow(non_upper_case_globals)]
     pub const Subs: Self = Self::Subscription;
 
+    /// Borrow as string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::InApp => "inapp",
@@ -474,17 +591,24 @@ impl BillingProductType {
 
 /// Google Play Billing service. Only present when `billing-googleplay` is on.
 pub trait BillingService: Send + Sync {
+    /// Query products.
     fn query_products(&self, product_type: BillingProductType, product_ids: &[&str]);
+    /// Purchase.
     fn purchase(&self, product_type: BillingProductType, product_id: &str);
+    /// Restore.
     fn restore(&self);
+    /// Acknowledge purchase.
     fn acknowledge_purchase(&self, token: &str);
+    /// Consume purchase.
     fn consume_purchase(&self, token: &str);
 }
 
 /// What to do when a cloud save conflicts with a newer snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnapshotConflictPolicy {
+    /// Most recently modified variant.
     MostRecentlyModified,
+    /// Longest playtime variant.
     LongestPlaytime,
     /// Android immediately returns `ok:false, error:manual_conflict_resolution_unsupported`
     /// before opening the slot.
@@ -492,6 +616,7 @@ pub enum SnapshotConflictPolicy {
 }
 
 impl SnapshotConflictPolicy {
+    /// Borrow as string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::MostRecentlyModified => "most_recently_modified",
@@ -503,12 +628,19 @@ impl SnapshotConflictPolicy {
 
 /// Play Games Services v2 trait.
 pub trait GameServices: Send + Sync {
+    /// Request sign in.
     fn request_sign_in(&self);
+    /// Unlock achievement.
     fn unlock_achievement(&self, id: &str);
+    /// Increment achievement.
     fn increment_achievement(&self, id: &str, steps: u32);
+    /// Show achievements UI.
     fn show_achievements_ui(&self);
+    /// Submit score.
     fn submit_score(&self, leaderboard_id: &str, score: i64);
+    /// Show leaderboard UI.
     fn show_leaderboard_ui(&self, leaderboard_id: Option<&str>);
+    /// Submit event.
     fn submit_event(&self, event_id: &str, amount: u64);
 
     /// Open (and optionally create) a saved-game snapshot. The result arrives
@@ -579,10 +711,12 @@ pub struct EngineShim<P: PlatformServices> {
 }
 
 impl<P: PlatformServices> EngineShim<P> {
+    /// Create a new instance.
     pub fn new(platform: P) -> Self {
         Self { platform }
     }
 
+    /// Platform.
     pub fn platform(&self) -> &P {
         &self.platform
     }
@@ -593,10 +727,12 @@ impl<P: PlatformServices> EngineShim<P> {
         self.platform.dispatch(command);
     }
 
+    /// Haptics.
     pub fn haptics(&self) -> &dyn HapticService {
         self.platform.haptics()
     }
 
+    /// Storage.
     pub fn storage(&self) -> &dyn StorageService {
         self.platform.storage()
     }
@@ -628,14 +764,17 @@ impl<P: PlatformServices> EngineShim<P> {
         self.platform.storage().flush();
     }
 
+    /// Ads.
     pub fn ads(&self) -> Option<&dyn AdService> {
         self.platform.ads()
     }
 
+    /// Billing.
     pub fn billing(&self) -> Option<&dyn BillingService> {
         self.platform.billing()
     }
 
+    /// Game services.
     pub fn game_services(&self) -> Option<&dyn GameServices> {
         self.platform.game_services()
     }

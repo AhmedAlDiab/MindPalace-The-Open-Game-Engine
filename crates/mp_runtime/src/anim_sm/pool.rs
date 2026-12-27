@@ -2,6 +2,7 @@ use super::*;
 use crate::{StableId, flipbook::FlipbookPool};
 pub const MAX_ANIM_MACHINES: usize = 32;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Anim handle.
 pub struct AnimHandle {
     scene: u64,
     slot: u8,
@@ -83,6 +84,7 @@ pub(super) struct Run {
     pub entered: bool,
     pub finished: bool,
 }
+/// Anim sm pool.
 pub struct AnimSmPool {
     pub(super) slots: Box<[Option<Run>]>,
     pub(crate) scene: u64,
@@ -97,6 +99,7 @@ impl Default for AnimSmPool {
     }
 }
 impl AnimSmPool {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
             // Allocate once; moving GameApp must not copy all machine slots.
@@ -177,6 +180,7 @@ impl AnimSmPool {
             .and_then(Option::as_mut)
             .ok_or(MotionError::InvalidHandle)
     }
+    /// Set state.
     pub fn set_state(&mut self, handle: AnimHandle, state: u8) -> Result<(), MotionError> {
         let run = self.run_mut(handle)?;
         run.machine.get(state)?;
@@ -187,6 +191,7 @@ impl AnimSmPool {
         run.finished = false;
         Ok(())
     }
+    /// Trigger.
     pub fn trigger(&mut self, handle: AnimHandle, trigger: u32) -> Result<(), MotionError> {
         let run = self.run_mut(handle)?;
         let next = run
@@ -199,15 +204,19 @@ impl AnimSmPool {
             .ok_or(MotionError::InvalidState)?;
         self.set_state(handle, next)
     }
+    /// State.
     pub fn state(&mut self, handle: AnimHandle) -> Result<u8, MotionError> {
         Ok(self.run_mut(handle)?.state)
     }
+    /// Active.
     pub fn active(&self) -> usize {
         self.slots.iter().flatten().count()
     }
+    /// Events.
     pub fn events(&self) -> &[AnimEvent] {
         &self.events[..self.event_len]
     }
+    /// Dropped anim events.
     pub fn dropped_anim_events(&self) -> u32 {
         self.dropped
     }

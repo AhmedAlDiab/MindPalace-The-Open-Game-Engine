@@ -95,16 +95,27 @@ pub struct ShotEntry {
 /// Fully validated, project-root-resolved shot ready for headless rendering.
 #[derive(Clone, Debug)]
 pub struct ResolvedShot {
+    /// Name.
     pub name: String,
+    /// Scene.
     pub scene: PathBuf,
+    /// Out path.
     pub out_path: PathBuf,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
+    /// Tick.
     pub tick: u64,
+    /// Seed.
     pub seed: Option<u64>,
+    /// Date.
     pub date: Option<String>,
+    /// Input.
     pub input: Option<PathBuf>,
+    /// Safe area.
     pub safe_area: Option<[f32; 4]>,
+    /// Whether hide ui is enabled.
     pub hide_ui: bool,
 }
 

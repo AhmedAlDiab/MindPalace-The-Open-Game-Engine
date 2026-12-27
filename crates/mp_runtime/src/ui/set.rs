@@ -17,8 +17,11 @@ pub use super::widgets::{MAX_WIDGETS, WidgetSlot};
 pub const MAX_NAMED_NODES: usize = mp_schema::MAX_UI_NAMED_NODES;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// Named node.
 pub struct NamedNode {
+    /// Name.
     pub name: NameBuf,
+    /// Node.
     pub node: u16,
 }
 
@@ -51,6 +54,7 @@ impl Default for WidgetSet {
 }
 
 impl WidgetSet {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
             slots: vec![WidgetSlot::new(WidgetKind::Button, 0); MAX_WIDGETS].into_boxed_slice(),
@@ -71,6 +75,7 @@ impl WidgetSet {
         }
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.len = 0;
         self.drag = None;
@@ -95,10 +100,12 @@ impl WidgetSet {
         self.dropped_events
     }
 
+    /// Truncated labels.
     pub fn truncated_labels(&self) -> u32 {
         self.truncated_labels
     }
 
+    /// Dropped texts.
     pub fn dropped_texts(&self) -> usize {
         self.dropped_texts
     }
@@ -116,12 +123,14 @@ impl WidgetSet {
     pub fn push_text(&mut self, node: u16, text: &str) {
         self.push_sized_text(node, text, None);
     }
+    /// Text size.
     pub fn text_size(&self, node: u16) -> Option<f32> {
         self.texts[..self.texts_len]
             .iter()
             .position(|t| t.node == node)
             .and_then(|i| self.sizes[i])
     }
+    /// Texts.
     pub fn texts(&self) -> &[TextSlot] {
         &self.texts[..self.texts_len]
     }
@@ -197,6 +206,7 @@ impl WidgetSet {
             .and_then(|node| self.widget_for_node(node))
     }
 
+    /// Name for node.
     pub fn name_for_node(&self, node: u16) -> Option<&str> {
         self.named[..self.named_len]
             .iter()
@@ -204,11 +214,13 @@ impl WidgetSet {
             .map(|entry| entry.name.as_str())
     }
 
+    /// Name for widget.
     pub fn name_for_widget(&self, widget: u16) -> Option<&str> {
         self.slot(widget)
             .and_then(|slot| self.name_for_node(slot.node))
     }
 
+    /// Dropped names.
     pub fn dropped_names(&self) -> usize {
         self.dropped_names
     }
@@ -344,10 +356,12 @@ impl WidgetSet {
         matched
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -371,10 +385,12 @@ impl WidgetSet {
         Some(index)
     }
 
+    /// Slot.
     pub fn slot(&self, widget: u16) -> Option<&WidgetSlot> {
         self.slots[..self.len].get(widget as usize)
     }
 
+    /// Slot mut.
     pub fn slot_mut(&mut self, widget: u16) -> Option<&mut WidgetSlot> {
         self.slots[..self.len].get_mut(widget as usize)
     }
@@ -395,10 +411,12 @@ impl WidgetSet {
         self.modal_stack.push(widget, start, start);
     }
 
+    /// Modal.
     pub fn modal(&self) -> Option<u16> {
         self.modal_stack.top().map(|entry| entry.widget)
     }
 
+    /// Modal is open.
     pub fn modal_is_open(&self, widget: u16) -> bool {
         self.modal_stack.contains(widget)
     }
@@ -408,6 +426,7 @@ impl WidgetSet {
         self.modal_stack.top()
     }
 
+    /// Modal stack mut.
     pub fn modal_stack_mut(&mut self) -> &mut ModalStack {
         &mut self.modal_stack
     }

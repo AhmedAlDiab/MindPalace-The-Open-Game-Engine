@@ -9,11 +9,17 @@ pub const MAX_POLY_VERTS: usize = 16;
 /// Errors returned when constructing invalid collider shapes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShapeError {
+    /// Non finite variant.
     NonFinite,
+    /// Non positive variant.
     NonPositive,
+    /// Too few vertices variant.
     TooFewVertices,
+    /// Too many vertices variant.
     TooManyVertices,
+    /// Degenerate area variant.
     DegenerateArea,
+    /// Non convex variant.
     NonConvex,
 }
 
@@ -102,18 +108,22 @@ impl ConvexPolygon2D {
         ])
     }
 
+    /// Vertices.
     pub fn vertices(&self) -> &[[f32; 2]] {
         &self.verts[..self.len]
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
+    /// Area.
     pub fn area(&self) -> f32 {
         signed_area(self.vertices()).abs()
     }
@@ -171,12 +181,22 @@ impl ConvexPolygon2D {
 /// Supported rigid-body collider shapes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ColliderShape {
-    Circle { radius: f32 },
-    Box { half_extents: [f32; 2] },
+    /// Circle collider variant.
+    Circle {
+        /// Radius.
+        radius: f32,
+    },
+    /// Axis-aligned box collider variant.
+    Box {
+        /// Half extents.
+        half_extents: [f32; 2],
+    },
+    /// Convex polygon variant.
     ConvexPolygon(ConvexPolygon2D),
 }
 
 impl ColliderShape {
+    /// Validate.
     pub fn validate(&self) -> Result<(), ShapeError> {
         match *self {
             Self::Circle { radius } => {
@@ -206,6 +226,7 @@ impl ColliderShape {
         }
     }
 
+    /// Area.
     pub fn area(&self) -> f32 {
         match *self {
             Self::Circle { radius } => core::f32::consts::PI * radius * radius,
@@ -265,6 +286,7 @@ impl ColliderShape {
         }
     }
 
+    /// AABB.
     pub fn aabb(&self, pos: [f32; 2], rot: f32) -> Aabb2d {
         match *self {
             Self::Circle { radius } => Aabb2d::new(

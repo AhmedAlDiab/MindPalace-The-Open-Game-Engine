@@ -8,13 +8,21 @@ use super::widgets::{LabelBuf, MAX_WIDGET_NAME_BYTES, MAX_WIDGETS, NameBuf};
 /// A value written to a named widget or node.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UiValue {
+    /// Label variant.
     Label(LabelBuf),
+    /// Toggle variant.
     Toggle(bool),
+    /// Slider variant.
     Slider(f32),
+    /// Scroll offset variant.
     ScrollOffset(f32),
+    /// Modal open variant.
     ModalOpen(bool),
+    /// Visible variant.
     Visible(bool),
+    /// Disabled variant.
     Disabled(bool),
+    /// Color variant.
     Color([f32; 4]),
 }
 
@@ -27,7 +35,9 @@ impl Default for UiValue {
 /// One queued mutation: a target name and the value to write.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct UiMutation {
+    /// Name.
     pub name: NameBuf,
+    /// Value.
     pub value: UiValue,
 }
 
@@ -48,6 +58,7 @@ impl Default for UiMutations {
 }
 
 impl UiMutations {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
             entries: vec![UiMutation::default(); MAX_WIDGETS].into_boxed_slice(),
@@ -57,6 +68,7 @@ impl UiMutations {
         }
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.len = 0;
         self.dropped = 0;
@@ -77,18 +89,22 @@ impl UiMutations {
         self.len = kept;
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
+    /// Dropped.
     pub fn dropped(&self) -> u32 {
         self.dropped
     }
 
+    /// Entries.
     pub fn entries(&self) -> &[UiMutation] {
         &self.entries[..self.len]
     }
@@ -130,10 +146,12 @@ impl UiMutations {
         self.record(name, UiValue::Label(label))
     }
 
+    /// Set toggle.
     pub fn set_toggle(&mut self, name: &str, on: bool) -> bool {
         self.record(name, UiValue::Toggle(on))
     }
 
+    /// Set slider.
     pub fn set_slider(&mut self, name: &str, value: f32) -> bool {
         if !value.is_finite() {
             return false;
@@ -141,6 +159,7 @@ impl UiMutations {
         self.record(name, UiValue::Slider(value))
     }
 
+    /// Set scroll offset.
     pub fn set_scroll_offset(&mut self, name: &str, offset: f32) -> bool {
         if !offset.is_finite() {
             return false;
@@ -148,18 +167,22 @@ impl UiMutations {
         self.record(name, UiValue::ScrollOffset(offset))
     }
 
+    /// Set modal open.
     pub fn set_modal_open(&mut self, name: &str, open: bool) -> bool {
         self.record(name, UiValue::ModalOpen(open))
     }
 
+    /// Set visible.
     pub fn set_visible(&mut self, name: &str, visible: bool) -> bool {
         self.record(name, UiValue::Visible(visible))
     }
 
+    /// Set disabled.
     pub fn set_disabled(&mut self, name: &str, disabled: bool) -> bool {
         self.record(name, UiValue::Disabled(disabled))
     }
 
+    /// Note dropped.
     pub fn note_dropped(&mut self) {
         self.dropped = self.dropped.saturating_add(1);
     }
@@ -175,42 +198,52 @@ pub(super) fn valid_color(rgba: [f32; 4]) -> bool {
 }
 
 impl GameApp {
+    /// UI mutations.
     pub fn ui_mutations(&self) -> &UiMutations {
         &self.ui_mutations
     }
 
+    /// UI mutations mut.
     pub fn ui_mutations_mut(&mut self) -> &mut UiMutations {
         &mut self.ui_mutations
     }
 
+    /// UI set label.
     pub fn ui_set_label(&mut self, name: &str, text: &str) -> bool {
         self.ui_mutations.set_label(name, text)
     }
 
+    /// UI set toggle.
     pub fn ui_set_toggle(&mut self, name: &str, on: bool) -> bool {
         self.ui_mutations.set_toggle(name, on)
     }
 
+    /// UI set slider.
     pub fn ui_set_slider(&mut self, name: &str, value: f32) -> bool {
         self.ui_mutations.set_slider(name, value)
     }
 
+    /// UI set scroll offset.
     pub fn ui_set_scroll_offset(&mut self, name: &str, offset: f32) -> bool {
         self.ui_mutations.set_scroll_offset(name, offset)
     }
 
+    /// UI set modal open.
     pub fn ui_set_modal_open(&mut self, name: &str, open: bool) -> bool {
         self.ui_mutations.set_modal_open(name, open)
     }
 
+    /// UI set visible.
     pub fn ui_set_visible(&mut self, name: &str, visible: bool) -> bool {
         self.ui_mutations.set_visible(name, visible)
     }
 
+    /// UI set disabled.
     pub fn ui_set_disabled(&mut self, name: &str, disabled: bool) -> bool {
         self.ui_mutations.set_disabled(name, disabled)
     }
 
+    /// UI set color.
     pub fn ui_set_color(&mut self, name: &str, rgba: [f32; 4]) -> bool {
         self.ui_mutations.set_color(name, rgba)
     }

@@ -11,6 +11,12 @@
 //! ```json
 //! { "scene": "scenes/main.scene.json", "seed": 42 }
 //! ```
+//!
+//! Primary types: [`HostSettings`], [`build_app`], [`BackAction`],
+//! [`ViewportMode`], and on Android `PlayerHost`.
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 pub mod audio;
 pub mod back;
@@ -137,6 +143,7 @@ pub fn build_app(
     build_app_with_plugin(settings, source, scene_path, &DataOnly)
 }
 
+/// Build app with plugin.
 pub fn build_app_with_plugin(
     settings: &HostSettings,
     source: std::sync::Arc<dyn AssetSource>,

@@ -1,10 +1,15 @@
 use super::*;
 use crate::{StableId, flipbook::FlipbookPool};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Anim event.
 pub struct AnimEvent {
+    /// Entity.
     pub entity: StableId,
+    /// State.
     pub state: u8,
+    /// Frame.
     pub frame: u16,
+    /// Tag.
     pub tag: Option<u32>,
 }
 impl AnimEvent {

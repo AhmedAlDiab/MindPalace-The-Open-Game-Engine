@@ -2,23 +2,29 @@
 //! `Spring1d` and `crate::Spring2d` require fixed-tick dt for replay determinism;
 //! never step them with variable frame dt.
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Spring config.
 pub struct SpringConfig {
+    /// Angular frequency.
     pub angular_frequency: f32,
+    /// Damping ratio.
     pub damping_ratio: f32,
 }
 impl SpringConfig {
+    /// Snappy.
     pub const fn snappy() -> Self {
         Self {
             angular_frequency: 30.,
             damping_ratio: 1.,
         }
     }
+    /// Bouncy.
     pub const fn bouncy() -> Self {
         Self {
             angular_frequency: 18.,
             damping_ratio: 0.35,
         }
     }
+    /// Critically damped.
     pub const fn critically_damped() -> Self {
         Self {
             angular_frequency: 18.,
@@ -34,8 +40,11 @@ impl SpringConfig {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Spring error enumeration.
 pub enum SpringError {
+    /// Invalid config variant.
     InvalidConfig,
+    /// Non finite variant.
     NonFinite,
 }
 impl std::fmt::Display for SpringError {
@@ -53,6 +62,7 @@ pub(crate) fn canonical(value: f32) -> f32 {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Spring1d.
 pub struct Spring1d {
     position: f32,
     velocity: f32,
@@ -60,6 +70,7 @@ pub struct Spring1d {
     config: SpringConfig,
 }
 impl Spring1d {
+    /// Create a new instance.
     pub fn new(position: f32, config: SpringConfig) -> Result<Self, SpringError> {
         if !config.valid() {
             return Err(SpringError::InvalidConfig);
@@ -75,15 +86,19 @@ impl Spring1d {
             config,
         })
     }
+    /// Position.
     pub fn position(&self) -> f32 {
         self.position
     }
+    /// Velocity.
     pub fn velocity(&self) -> f32 {
         self.velocity
     }
+    /// Target.
     pub fn target(&self) -> f32 {
         self.target
     }
+    /// Set target.
     pub fn set_target(&mut self, target: f32) -> bool {
         if !target.is_finite() {
             return false;
@@ -91,6 +106,7 @@ impl Spring1d {
         self.target = canonical(target);
         true
     }
+    /// Impulse.
     pub fn impulse(&mut self, delta_velocity: f32) -> bool {
         let velocity = self.velocity + delta_velocity;
         if !delta_velocity.is_finite() || !velocity.is_finite() {
@@ -146,6 +162,7 @@ impl Spring1d {
             ..self
         })
     }
+    /// Return `true` if settled.
     pub fn is_settled(&self, pos_eps: f32, vel_eps: f32) -> bool {
         pos_eps.is_finite()
             && vel_eps.is_finite()

@@ -10,24 +10,40 @@ use mp_schema::UiThemeDef;
 /// Stock UI palette and metrics. Copy-cheap; store one per screen/host.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiTheme {
+    /// Background.
     pub bg: [f32; 4],
+    /// Surface.
     pub surface: [f32; 4],
+    /// Surface pressed.
     pub surface_pressed: [f32; 4],
+    /// Surface disabled.
     pub surface_disabled: [f32; 4],
+    /// Text.
     pub text: [f32; 4],
+    /// Text disabled.
     pub text_disabled: [f32; 4],
+    /// Accent.
     pub accent: [f32; 4],
+    /// Border.
     pub border: [f32; 4],
+    /// Scrim.
     pub scrim: [f32; 4],
+    /// Corner radius.
     pub corner_radius: f32,
+    /// Border width.
     pub border_width: f32,
+    /// Spacing.
     pub spacing: f32,
+    /// Font size.
     pub font_size: f32,
+    /// Font scale.
     pub font_scale: f32,
+    /// Shadow feather.
     pub shadow_feather: f32,
 }
 
 impl UiTheme {
+    /// Dark constant.
     pub const DARK: Self = Self {
         bg: [0.05, 0.05, 0.08, 1.0],
         surface: [0.13, 0.14, 0.20, 1.0],
@@ -46,6 +62,7 @@ impl UiTheme {
         shadow_feather: 8.0,
     };
 
+    /// Light constant.
     pub const LIGHT: Self = Self {
         bg: [0.96, 0.96, 0.98, 1.0],
         surface: [1.0, 1.0, 1.0, 1.0],

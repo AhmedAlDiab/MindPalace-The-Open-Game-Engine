@@ -9,9 +9,13 @@ use mp_render::{GpuBackend, TextureDesc, TextureFormat, TextureId, TextureUsage}
 /// Loaded GPU texture metadata returned by [`load_ktx2_bytes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoadedTexture3D {
+    /// Identifier.
     pub id: TextureId,
+    /// Format.
     pub format: TextureFormat,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
 }
 

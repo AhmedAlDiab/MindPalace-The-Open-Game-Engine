@@ -10,13 +10,18 @@ use crate::ui::UIRect;
 /// Integer pixel rectangle used for scissor clipping.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScissorRect {
+    /// X component.
     pub x: u32,
+    /// Y component.
     pub y: u32,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
 }
 
 impl ScissorRect {
+    /// Create a new instance.
     pub fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
         Self {
             x,

@@ -15,11 +15,14 @@ pub const GAIN_RAMP_FRAMES: usize = 64;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AudioBus {
     #[default]
+    /// Sound effect variant.
     Sfx,
+    /// Music variant.
     Music,
 }
 
 impl AudioBus {
+    /// Index.
     pub const fn index(self) -> usize {
         match self {
             AudioBus::Sfx => 0,
@@ -260,6 +263,7 @@ fn sanitize_sample_rate(sample_rate: u32) -> u32 {
     }
 }
 
+/// Mixer.
 pub struct Mixer {
     pub(crate) voices: [Voice; MAX_VOICES],
     pub(crate) bank: Arc<ClipBank>,

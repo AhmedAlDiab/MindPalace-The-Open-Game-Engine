@@ -34,6 +34,7 @@ pub struct AutoResumeSlot<'a, T> {
 }
 
 impl<'a, T> AutoResumeSlot<'a, T> {
+    /// Create a new instance.
     pub const fn new(key: &'a str, version: u32) -> Self {
         Self {
             key,
@@ -42,10 +43,12 @@ impl<'a, T> AutoResumeSlot<'a, T> {
         }
     }
 
+    /// Key.
     pub const fn key(&self) -> &'a str {
         self.key
     }
 
+    /// Version.
     pub const fn version(&self) -> u32 {
         self.version
     }

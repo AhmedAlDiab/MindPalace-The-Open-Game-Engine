@@ -136,14 +136,17 @@ impl<const SAMPLES: usize> ArcLengthTable<SAMPLES> {
         table
     }
 
+    /// Total length.
     pub fn total_length(&self) -> f32 {
         self.total_length
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }

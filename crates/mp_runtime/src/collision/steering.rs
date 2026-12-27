@@ -7,8 +7,11 @@ use super::{BITSET_WORDS, CollisionWorld};
 /// Parameters controlling crowd separation forces.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SeparationConfig {
+    /// Desired separation.
     pub desired_separation: f32,
+    /// Maximum force.
     pub max_force: f32,
+    /// Weight.
     pub weight: f32,
 }
 
@@ -25,10 +28,15 @@ impl Default for SeparationConfig {
 /// Parameters controlling lane/waypoint path-following steering.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WaypointFlowConfig {
+    /// Lane radius.
     pub lane_radius: f32,
+    /// Lookahead.
     pub lookahead: f32,
+    /// Maximum speed.
     pub max_speed: f32,
+    /// Maximum force.
     pub max_force: f32,
+    /// Whether loop path is enabled.
     pub loop_path: bool,
 }
 

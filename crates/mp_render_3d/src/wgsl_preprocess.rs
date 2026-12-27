@@ -7,23 +7,38 @@ use std::fmt;
 pub const MAX_INCLUDE_DEPTH: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// Preprocess error enumeration.
 pub enum PreprocessError {
+    /// Invalid path variant.
     InvalidPath {
+        /// File.
         file: String,
+        /// Line.
         line: u32,
+        /// Path.
         path: String,
     },
+    /// Missing module variant.
     MissingModule {
+        /// File.
         file: String,
+        /// Line.
         line: u32,
+        /// Path.
         path: String,
     },
+    /// Cyclic include variant.
     CyclicInclude {
+        /// Path.
         path: String,
     },
+    /// Include depth exceeded variant.
     IncludeDepthExceeded {
+        /// File.
         file: String,
+        /// Line.
         line: u32,
+        /// Path.
         path: String,
     },
 }
@@ -55,14 +70,21 @@ impl std::error::Error for PreprocessError {}
 /// Contiguous expanded lines mapped back to an original source file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceSpan {
+    /// Expanded start line.
     pub expanded_start_line: u32,
+    /// Line count.
     pub line_count: u32,
+    /// File.
     pub file: String,
+    /// Orig start line.
     pub orig_start_line: u32,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// Source location.
 pub struct SourceLocation {
+    /// File.
     pub file: String,
+    /// Line.
     pub line: u32,
 }
 impl fmt::Display for SourceLocation {
@@ -71,11 +93,13 @@ impl fmt::Display for SourceLocation {
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// WGSL source map.
 pub struct WgslSourceMap {
     spans: Vec<SourceSpan>,
 }
 
 impl WgslSourceMap {
+    /// Spans.
     pub fn spans(&self) -> &[SourceSpan] {
         &self.spans
     }
@@ -153,7 +177,9 @@ impl WgslSourceMap {
 /// Result of preprocessing a root WGSL shader module.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreprocessedWgsl {
+    /// Source.
     pub source: String,
+    /// Source map.
     pub source_map: WgslSourceMap,
 }
 
@@ -164,6 +190,7 @@ pub struct WgslPreprocessor {
 }
 
 impl WgslPreprocessor {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self::default()
     }

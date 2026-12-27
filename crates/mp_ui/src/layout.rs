@@ -47,6 +47,7 @@ impl Default for LayoutEngine {
 }
 
 impl LayoutEngine {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
             tree: TaffyTree::new(),

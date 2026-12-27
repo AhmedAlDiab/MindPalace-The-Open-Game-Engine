@@ -7,17 +7,24 @@ use std::path::Path;
 /// Tightly packed RGBA8 image decoded from a PNG file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PngImage {
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
+    /// RGBA.
     pub rgba: Vec<u8>,
 }
 
 /// Summary of pixel differences between two equal-sized RGBA8 buffers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RgbaDiff {
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
+    /// Changed pixels.
     pub changed_pixels: u64,
+    /// Changed percentage.
     pub changed_pct: f64,
     /// `[x, y, width, height]` bounding box of differing pixels, if any.
     pub dirty_bbox: Option<[u32; 4]>,

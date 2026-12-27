@@ -10,6 +10,11 @@
 //! always watched, so editing `scenes/main.scene.json` updates the live window.
 //! Saves wake the event loop through an [`EventLoopProxy`] even when the window
 //! is unfocused; the normal loop also keeps redrawing at 60 Hz.
+//!
+//! Primary types: [`run`], [`PreviewOptions`], and [`OverlayFlags`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 mod hot_reload;
 mod input;
@@ -56,6 +61,7 @@ use crate::input::{PointerState, TouchEvent, TouchPhase};
 /// Wake-up signal sent from the filesystem watcher thread.
 #[derive(Clone, Copy, Debug)]
 pub enum UserEvent {
+    /// Reload variant.
     Reload,
 }
 
@@ -63,30 +69,41 @@ pub enum UserEvent {
 #[derive(Debug, thiserror::Error)]
 pub enum DesktopError {
     #[error("event loop failed: {0}")]
+    /// Event loop variant.
     EventLoop(String),
     #[error("window creation failed: {0}")]
+    /// Window variant.
     Window(String),
     #[error("could not read shader {}: {source}", path.display())]
+    /// Shader variant.
     Shader {
+        /// Path.
         path: PathBuf,
+        /// Source.
         source: std::io::Error,
     },
     #[error("could not record input: {0}")]
+    /// Record variant.
     Record(String),
     #[error("scene build failed: {0}")]
+    /// Scene variant.
     Scene(String),
     #[error("preview startup failed: {0}")]
+    /// Startup variant.
     Startup(String),
     #[error("renderer failed: {0}")]
+    /// Render variant.
     Render(#[from] mp_render::RenderError),
 }
 
 /// Options for [`run`].
 #[derive(Clone)]
 pub struct PreviewOptions {
+    /// Title.
     pub title: String,
     /// Initial logical window size; independent of the scene canvas.
     pub initial_window_size: (u32, u32),
+    /// Scene.
     pub scene: Scene,
     /// Deterministic seed used to construct the preview world.
     pub seed: u64,
@@ -96,6 +113,7 @@ pub struct PreviewOptions {
     pub record_out: Option<PathBuf>,
     /// Scene file on disk. Its parent directory is watched for hot reload.
     pub scene_path: PathBuf,
+    /// Whether phone frame is enabled.
     pub phone_frame: bool,
     /// Optional WGSL file that is loaded and watched for hot reload.
     pub shader_path: Option<PathBuf>,

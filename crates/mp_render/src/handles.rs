@@ -16,10 +16,12 @@ macro_rules! define_handle {
                 Self { index, generation }
             }
 
+            /// Index.
             pub const fn index(self) -> u32 {
                 self.index
             }
 
+            /// Generation.
             pub const fn generation(self) -> NonZeroU32 {
                 self.generation
             }
@@ -58,7 +60,7 @@ define_handle!(
     "Handle to an offscreen render target (color + optional depth)."
 );
 
-/// Identifier for a [`ViewportNode`] within a single frame's `RenderGraph`.
+/// Identifier for a `ViewportNode` within a single frame's `RenderGraph`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(pub u16);
 

@@ -6,9 +6,13 @@ use crate::ribbon::{RibbonStyle, push_polyline};
 /// Visual styling shared by vector plotters.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlotStyle {
+    /// Stroke width.
     pub stroke_width: f32,
+    /// Stroke color.
     pub stroke_color: [f32; 4],
+    /// Fill color.
     pub fill_color: Option<[f32; 4]>,
+    /// Guide color.
     pub guide_color: Option<[f32; 4]>,
 }
 

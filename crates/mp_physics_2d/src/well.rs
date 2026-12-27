@@ -14,23 +14,31 @@ pub const MIN_SOFTENING_EPS: f32 = 1e-3;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Falloff {
     #[default]
+    /// Inverse square variant.
     InverseSquare,
+    /// Linear variant.
     Linear,
 }
 
 /// Radial attractor (positive `strength`) or repulsor (negative `strength`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GravityWell2D {
+    /// Identifier.
     pub id: WellId,
+    /// Position.
     pub pos: [f32; 2],
+    /// Strength.
     pub strength: f32,
+    /// Softening eps.
     pub softening_eps: f32,
     /// Maximum influence radius (`<= 0` means infinite range).
     pub max_radius: f32,
+    /// Falloff.
     pub falloff: Falloff,
 }
 
 impl GravityWell2D {
+    /// Create a new instance.
     pub fn new(
         id: WellId,
         pos: [f32; 2],

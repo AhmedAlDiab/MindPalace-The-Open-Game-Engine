@@ -6,12 +6,14 @@ use crate::{GameApp, InputScript, TouchEvent, ui::UiTree};
 /// overflow tick counters.
 pub const MAX_SIM_TICKS: u64 = 1_000_000;
 
+/// Replay.
 pub struct Replay {
     script: Option<InputScript>,
     tree: Option<UiTree>,
 }
 
 impl Replay {
+    /// Create a new instance.
     pub fn new(app: &mut GameApp, script: Option<InputScript>) -> Self {
         if let Some(insets) = script.as_ref().and_then(|script| script.insets) {
             app.set_safe_area(insets);
@@ -53,6 +55,7 @@ impl Replay {
         Self { script, tree }
     }
 
+    /// Step.
     pub fn step(&mut self, app: &mut GameApp) {
         let tick = app.tick() + 1;
         if let Some(script) = &self.script {
@@ -107,6 +110,7 @@ impl Replay {
     }
 }
 
+/// Run replay.
 pub fn run_replay(app: &mut GameApp, script: Option<InputScript>, ticks: u64) {
     run(app, script, ticks);
 }

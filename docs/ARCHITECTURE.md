@@ -276,3 +276,40 @@ callback never calls `AAudioStream_close`.
   `Space` pauses and `Period` steps one tick.
 - Desktop preview resume restores a missing window surface and rebuilds its
   graphics resources, preserving the last valid shader across suspension.
+
+## Published crates & docs.rs
+
+20 workspace crates are configured for publication to `crates.io` in strict
+topological dependency order (zero cycles across normal, build, target-gated,
+and dev dependencies; `mp_render_2d` precedes `mp_render_3d` because of the
+latter's dev-dependency):
+
+1. Layer 0: `mp_core`, `mp_platform`, `mp_audio`, `mp_schema`
+2. Layer 1: `mp_ecs`, `mp_physics_2d`, `mp_render`, `mp_ui`, `mp_tools`
+3. Layer 2: `mp_render_2d`
+4. Layer 3: `mp_render_3d`, `mp_runtime`
+5. Layer 4: `mp_android`, `mp_desktop`, `mp_mobile_kit`, `mp_script`
+6. Layer 5: `mp_player_host`, `mp_runner`, `mp_web`
+7. Layer 6: `mp_cli` (binary-only `mp` CLI)
+
+Four internal/example members set `publish = false`: `mp_player`,
+`m0_surface`, `m2_arcade`, and `m4_hybrid_3d`.
+
+- **Lean tarballs & READMEs:** Every publishable crate uses an explicit
+  `include` allowlist (`Cargo.toml`, `README.md`, `src/**/*`, plus `build.rs`
+  for `mp_audio`/`mp_cli` and `templates/**/*` for `mp_cli`) and ships a
+  self-contained `crates/<crate>/README.md`.
+- **`docs.rs` policy:** All 19 publishable library crates enforce
+  `#![deny(missing_docs)]` (with surgical `#[allow(missing_docs)]` only on
+  `schemars 0.8` enum variants and `$ref`/`Option` fields whose generated
+  JSON Schema shape is locked) and pin `rustdoc-args = ["--cfg", "docsrs"]`.
+  17 library crates document with `all-features = true`. `mp_android` sets
+  `features = ["admob", "play-billing", "play-games"]` (never `all-features`,
+  because `admob` and `levelplay` are mutually exclusive). `mp_web` sets
+  `default-target = "wasm32-unknown-unknown"` and omits `scripting` on docs.rs
+  because Luau wasm compilation requires `wasi-sdk`.
+- **CI & release parity:** CI runs docs.rs-equivalent rustdoc checks,
+  `scripts/publish-crates.sh --dry-run`, and non-blocking pre-publish
+  `scripts/publish-crates.sh --check-parity`. Tagged releases (`refs/tags/v*`)
+  publish in topological order via `scripts/publish-crates.sh --publish` and
+  gate release finalization on `scripts/publish-crates.sh --check-parity --strict`.

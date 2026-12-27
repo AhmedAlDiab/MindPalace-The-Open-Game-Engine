@@ -23,21 +23,31 @@ use crate::types::{
 /// One recorded buffer upload inside a [`RecordedFrame`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordedUpload {
+    /// Buffer.
     pub buffer: BufferId,
+    /// Dst offset.
     pub dst_offset: u64,
+    /// Byte length.
     pub byte_len: usize,
 }
 
 /// Kind of draw call recorded in a [`RecordedDraw`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordedDrawKind {
+    /// Draw variant.
     Draw {
+        /// Vertices.
         vertices: std::ops::Range<u32>,
+        /// Instances.
         instances: std::ops::Range<u32>,
     },
+    /// Draw indexed variant.
     DrawIndexed {
+        /// Indices.
         indices: std::ops::Range<u32>,
+        /// Base vertex.
         base_vertex: i32,
+        /// Instances.
         instances: std::ops::Range<u32>,
     },
 }
@@ -45,41 +55,62 @@ pub enum RecordedDrawKind {
 /// Bound group snapshot attached to a [`RecordedDraw`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordedBindGroup {
+    /// Group.
     pub group: BindGroupId,
+    /// Dynamic offsets.
     pub dynamic_offsets: [u32; MAX_DYNAMIC_OFFSETS],
+    /// Dynamic offset count.
     pub dynamic_offset_count: u8,
 }
 
 /// One recorded draw call with full bound state snapshot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecordedDraw {
+    /// Pipeline.
     pub pipeline: Option<PipelineId>,
+    /// Pipeline label.
     pub pipeline_label: String,
+    /// Bind groups.
     pub bind_groups: [Option<RecordedBindGroup>; 4],
+    /// Vertex buffers.
     pub vertex_buffers: [Option<(BufferId, u64, u64)>; 2],
+    /// Index buffer.
     pub index_buffer: Option<(BufferId, u64, u64, IndexFormat)>,
+    /// Stencil reference.
     pub stencil_ref: u32,
+    /// Kind.
     pub kind: RecordedDrawKind,
 }
 
 /// Trace of one executed render pass.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecordedPassTrace {
+    /// Label.
     pub label: &'static str,
+    /// Target.
     pub target: Option<RenderTargetRef>,
+    /// Resolve target.
     pub resolve_target: Option<RenderTargetRef>,
+    /// Color load.
     pub color_load: Option<LoadOp<Color>>,
+    /// Color store.
     pub color_store: Option<StoreOp>,
+    /// Depth stencil.
     pub depth_stencil: Option<DepthStencilAttachmentDesc>,
+    /// Viewport.
     pub viewport: Option<Viewport>,
+    /// Scissor.
     pub scissor: Option<Scissor>,
+    /// Draws.
     pub draws: Vec<RecordedDraw>,
 }
 
 /// Complete trace of one submitted frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RecordedFrame {
+    /// Uploads.
     pub uploads: Vec<RecordedUpload>,
+    /// Passes.
     pub passes: Vec<RecordedPassTrace>,
 }
 
@@ -107,6 +138,7 @@ impl Default for HeadlessRecorderBackend {
 }
 
 impl HeadlessRecorderBackend {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
             limits: BackendLimits::default(),
@@ -125,52 +157,66 @@ impl HeadlessRecorderBackend {
         }
     }
 
+    /// Set limits.
     pub fn set_limits(&mut self, limits: BackendLimits) {
         self.limits = limits;
     }
 
+    /// Set format features.
     pub fn set_format_features(&mut self, format: TextureFormat, features: FormatFeatures) {
         self.format_features.insert(format, features);
     }
 
+    /// Set fail format.
     pub fn set_fail_format(&mut self, format: Option<TextureFormat>) {
         self.fail_format = format;
     }
 
+    /// Set recording.
     pub fn set_recording(&mut self, enabled: bool) {
         self.recording = enabled;
     }
 
+    /// Frames.
     pub fn frames(&self) -> &[RecordedFrame] {
         &self.frames
     }
 
+    /// Last frame.
     pub fn last_frame(&self) -> Option<&RecordedFrame> {
         self.frames.last()
     }
 
+    /// Clear frames.
     pub fn clear_frames(&mut self) {
         self.frames.clear();
     }
 
+    /// Live buffers.
     pub fn live_buffers(&self) -> usize {
         self.buffers.live_count()
     }
+    /// Live textures.
     pub fn live_textures(&self) -> usize {
         self.textures.live_count()
     }
+    /// Live samplers.
     pub fn live_samplers(&self) -> usize {
         self.samplers.live_count()
     }
+    /// Live bind group layouts.
     pub fn live_bind_group_layouts(&self) -> usize {
         self.bgls.live_count()
     }
+    /// Live bind groups.
     pub fn live_bind_groups(&self) -> usize {
         self.bind_groups.live_count()
     }
+    /// Live pipelines.
     pub fn live_pipelines(&self) -> usize {
         self.pipelines.live_count()
     }
+    /// Live render targets.
     pub fn live_render_targets(&self) -> usize {
         self.targets.live_count()
     }

@@ -408,6 +408,13 @@ fn ci_workflow_runs_the_documented_gates() {
         "cargo ndk -t arm64-v8a --platform 27 check --locked -p mp_player --features",
         "JAVA_HOME_21_X64",
         "MP_REQUIRE_JAVA: \"1\"",
+        "publish-and-docs:",
+        "RUSTDOCFLAGS: \"--cfg docsrs -D warnings\"",
+        "cargo doc --no-deps --locked --all-features",
+        "cargo doc --no-deps --locked -p mp_android --features admob,play-billing,play-games",
+        "cargo doc --no-deps --locked --target wasm32-unknown-unknown -p mp_web",
+        "bash scripts/publish-crates.sh --dry-run",
+        "bash scripts/publish-crates.sh --check-parity",
     ] {
         assert!(
             workflow.contains(required),
@@ -700,4 +707,152 @@ fn mcp_tools_schema_stays_within_context_budget() {
     );
     let parsed: serde_json::Value = serde_json::from_str(&normalized).expect("valid JSON");
     assert_eq!(parsed.as_array().expect("tools array").len(), 8);
+}
+
+#[test]
+fn publish_metadata_docs_rs_and_topological_order_stay_valid() {
+    let root = repo_root();
+    const PUBLISHABLE: &[&str] = &[
+        "mp_core",
+        "mp_platform",
+        "mp_audio",
+        "mp_schema",
+        "mp_ecs",
+        "mp_physics_2d",
+        "mp_render",
+        "mp_ui",
+        "mp_tools",
+        "mp_render_2d",
+        "mp_render_3d",
+        "mp_runtime",
+        "mp_android",
+        "mp_desktop",
+        "mp_mobile_kit",
+        "mp_script",
+        "mp_player_host",
+        "mp_runner",
+        "mp_web",
+        "mp_cli",
+    ];
+    const NON_PUBLISHABLE: &[&str] = &[
+        "crates/mp_player/Cargo.toml",
+        "examples/m0_surface/Cargo.toml",
+        "examples/m2_arcade/Cargo.toml",
+        "examples/m4_hybrid_3d/Cargo.toml",
+    ];
+
+    for rel in NON_PUBLISHABLE {
+        let toml_text = read(&root.join(rel));
+        assert!(
+            toml_text.contains("publish = false"),
+            "{rel} must declare `publish = false`"
+        );
+    }
+
+    let script = read(&root.join("scripts/publish-crates.sh"));
+    let order_start = script
+        .find("PUBLISH_ORDER=(")
+        .expect("publish-crates.sh missing PUBLISH_ORDER");
+    let order_end = script[order_start..]
+        .find(')')
+        .expect("unterminated PUBLISH_ORDER");
+    let order: Vec<&str> = script[order_start + "PUBLISH_ORDER=(".len()..order_start + order_end]
+        .split_whitespace()
+        .collect();
+    assert_eq!(
+        order, PUBLISHABLE,
+        "PUBLISH_ORDER must match the canonical 20-crate topological list"
+    );
+
+    let index_of = |name: &str| order.iter().position(|c| *c == name);
+    let mut deps_checked = 0usize;
+    for crate_name in PUBLISHABLE {
+        let manifest_path = root.join("crates").join(crate_name).join("Cargo.toml");
+        let manifest = read(&manifest_path);
+        for field in [
+            "description =",
+            "license.workspace = true",
+            "repository.workspace = true",
+            "homepage.workspace = true",
+            "readme = \"README.md\"",
+            "documentation = \"https://docs.rs/",
+            "keywords.workspace = true",
+            "include = [",
+        ] {
+            assert!(
+                manifest.contains(field),
+                "{crate_name}/Cargo.toml missing `{field}`"
+            );
+        }
+        assert!(
+            manifest.contains("categories.workspace = true") || manifest.contains("categories = ["),
+            "{crate_name}/Cargo.toml missing categories"
+        );
+        assert!(
+            !manifest.contains("path = \"../mp_"),
+            "{crate_name}/Cargo.toml must use workspace version+path pins, not bare path deps"
+        );
+
+        let readme = read(&root.join("crates").join(crate_name).join("README.md"));
+        assert!(
+            readme.contains("llms.txt") && readme.contains("/wiki"),
+            "crates/{crate_name}/README.md must link the wiki and llms.txt"
+        );
+        for (head, tail) in [
+            ("Code_", "Indexer.md"),
+            ("Code_", "Review.md"),
+            ("/ho", "me/"),
+        ] {
+            let leak = format!("{head}{tail}");
+            assert!(
+                !readme.contains(&leak),
+                "crates/{crate_name}/README.md leaked `{leak}`"
+            );
+        }
+
+        if *crate_name != "mp_cli" {
+            assert!(
+                manifest.contains("[package.metadata.docs.rs]"),
+                "{crate_name}/Cargo.toml missing [package.metadata.docs.rs]"
+            );
+            assert!(
+                manifest.contains("rustdoc-args = [\"--cfg\", \"docsrs\"]"),
+                "{crate_name}/Cargo.toml must pin rustdoc-args = [\"--cfg\", \"docsrs\"]"
+            );
+            if matches!(*crate_name, "mp_android" | "mp_web") {
+                assert!(
+                    !manifest.contains("all-features = true"),
+                    "{crate_name}/Cargo.toml must not set docs.rs all-features = true"
+                );
+            } else {
+                assert!(
+                    manifest.contains("all-features = true"),
+                    "{crate_name}/Cargo.toml should set docs.rs all-features = true"
+                );
+            }
+            let lib_rs = read(&root.join("crates").join(crate_name).join("src/lib.rs"));
+            assert!(
+                lib_rs.contains("#![deny(missing_docs)]"),
+                "crates/{crate_name}/src/lib.rs missing #![deny(missing_docs)]"
+            );
+        }
+
+        // Confirm every referenced workspace mp_* crate precedes this crate.
+        let my_idx = index_of(crate_name).unwrap();
+        for line in manifest.lines() {
+            let trimmed = line.trim();
+            if let Some(dep) = trimmed
+                .strip_suffix(".workspace = true")
+                .or_else(|| trimmed.split_once(" = { workspace = true").map(|(k, _)| k))
+                && let Some(dep_idx) = index_of(dep)
+            {
+                deps_checked += 1;
+                assert!(
+                    dep_idx < my_idx,
+                    "topological violation: {crate_name} ({my_idx}) depends on {dep} ({dep_idx})"
+                );
+            }
+        }
+    }
+    assert!(deps_checked > 0, "no workspace crate deps verified");
 }

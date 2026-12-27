@@ -22,16 +22,23 @@ pub struct UiWidgetDiag {
     /// across edits by `kind` + `rect`, or by walking the scene `ui` tree.
     pub widget: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Name.
     pub name: Option<String>,
+    /// Kind.
     pub kind: &'static str,
     /// `[x, y, width, height]` in canvas px (scroll offset applied).
     pub rect: [f32; 4],
+    /// Whether truncated is enabled.
     pub truncated: bool,
+    /// Whether overflowed is enabled.
     pub overflowed: bool,
+    /// Whether out of bounds is enabled.
     pub out_of_bounds: bool,
     #[serde(skip_serializing_if = "is_false")]
+    /// Whether disabled is enabled.
     pub disabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Open.
     pub open: Option<bool>,
 }
 
@@ -39,34 +46,50 @@ pub struct UiWidgetDiag {
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct UiDiagnostics {
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped colliders.
     pub dropped_colliders: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped anim events.
     pub dropped_anim_events: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped tweens.
     pub dropped_tweens: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped timelines.
     pub dropped_timelines: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped gesture count.
     pub dropped_gesture_count: u32,
+    /// Widgets.
     pub widgets: Vec<UiWidgetDiag>,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped widgets.
     pub dropped_widgets: usize,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped names.
     pub dropped_names: usize,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped pins.
     pub dropped_pins: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped events.
     pub dropped_events: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped texts.
     pub dropped_texts: usize,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped hit targets.
     pub dropped_hit_targets: usize,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Truncated labels.
     pub truncated_labels: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Pinned widgets.
     pub pinned_widgets: usize,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Offscreen pins.
     pub offscreen_pins: usize,
+    /// Warnings.
     pub warnings: Vec<String>,
     /// Labelled widgets whose label could not be measured (no font resolved).
     pub unmeasured_labels: usize,
@@ -85,34 +108,48 @@ pub const MAX_SUMMARY_WARNINGS: usize = 4;
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct UiSummary {
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped colliders.
     pub dropped_colliders: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped anim events.
     pub dropped_anim_events: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped tweens.
     pub dropped_tweens: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped timelines.
     pub dropped_timelines: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped gesture count.
     pub dropped_gesture_count: u32,
     /// Total widgets laid out.
     pub widget_count: usize,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped widgets.
     pub dropped_widgets: usize,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped names.
     pub dropped_names: usize,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped pins.
     pub dropped_pins: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped events.
     pub dropped_events: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped texts.
     pub dropped_texts: usize,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped hit targets.
     pub dropped_hit_targets: usize,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Truncated labels.
     pub truncated_labels: u32,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Pinned widgets.
     pub pinned_widgets: usize,
     #[serde(skip_serializing_if = "is_zero")]
+    /// Offscreen pins.
     pub offscreen_pins: usize,
     /// Widgets that are truncated, overflowed, or out of bounds.
     pub problem_count: usize,

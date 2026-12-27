@@ -9,12 +9,16 @@ use serde_json::Value;
 /// Output format selected by `mp sim --metrics <FORMAT>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetricsFormat {
+    /// JSON variant.
     Json,
+    /// Jsonl variant.
     Jsonl,
+    /// Csv variant.
     Csv,
 }
 
 impl MetricsFormat {
+    /// Parse.
     pub fn parse(raw: &str) -> Result<Self, String> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "json" => Ok(Self::Json),
@@ -26,6 +30,7 @@ impl MetricsFormat {
         }
     }
 
+    /// Borrow as string.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Json => "json",
@@ -38,13 +43,21 @@ impl MetricsFormat {
 /// One deterministic per-tick telemetry record.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FrameMetric {
+    /// Tick.
     pub tick: u64,
+    /// Time seconds.
     pub time_seconds: f64,
+    /// Entity count.
     pub entity_count: usize,
+    /// Spawned.
     pub spawned: usize,
+    /// Despawned.
     pub despawned: usize,
+    /// Score.
     pub score: Option<i64>,
+    /// Dropped colliders.
     pub dropped_colliders: u32,
+    /// State hash.
     pub state_hash: String,
 }
 

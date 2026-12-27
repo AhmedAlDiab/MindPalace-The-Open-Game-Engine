@@ -14,6 +14,7 @@ pub struct RenderPipeline2D<'a> {
 }
 
 impl<'a> RenderPipeline2D<'a> {
+    /// Create a new instance.
     pub fn new(
         renderer: &'a mut Renderer2D,
         batch: &'a mut QuadBatch,

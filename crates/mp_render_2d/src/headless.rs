@@ -1,7 +1,7 @@
 //! Offscreen 2D renderer used by `mp snap` and screenshot tests.
 //!
-//! Owns a [`WgpuBackend`], a primary offscreen [`RenderTargetInfo`], a
-//! [`Renderer2D`], and a reusable [`CommandList`]. `RenderTargetRef::Surface`
+//! Owns a [`mp_render::WgpuBackend`], a primary offscreen [`mp_render::RenderTargetInfo`], a
+//! [`Renderer2D`], and a reusable [`mp_render::CommandList`]. `RenderTargetRef::Surface`
 //! resolves internally to the primary offscreen target.
 
 use mp_core::Color;
@@ -29,6 +29,7 @@ pub struct HeadlessRenderer {
 }
 
 impl HeadlessRenderer {
+    /// Create a new instance.
     pub fn new(width: u32, height: u32) -> Result<Self, RenderError> {
         let width = width.max(1);
         let height = height.max(1);
@@ -66,30 +67,37 @@ impl HeadlessRenderer {
         })
     }
 
+    /// Size.
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
 
+    /// GPU.
     pub fn gpu(&self) -> &GpuContext {
         self.backend.gpu()
     }
 
+    /// Backend.
     pub fn backend(&self) -> &WgpuBackend {
         &self.backend
     }
 
+    /// Backend mut.
     pub fn backend_mut(&mut self) -> &mut WgpuBackend {
         &mut self.backend
     }
 
+    /// Target info.
     pub fn target_info(&self) -> RenderTargetInfo {
         self.target
     }
 
+    /// Renderer.
     pub fn renderer(&self) -> &Renderer2D {
         &self.renderer
     }
 
+    /// Renderer mut.
     pub fn renderer_mut(&mut self) -> &mut Renderer2D {
         &mut self.renderer
     }
@@ -196,6 +204,7 @@ impl HeadlessRenderer {
         self.renderer.set_shader(&mut self.backend, source)
     }
 
+    /// Adapter info.
     pub fn adapter_info(&self) -> mp_render::AdapterInfo {
         self.backend.adapter_info()
     }

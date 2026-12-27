@@ -18,10 +18,12 @@ impl From<Producer<StereoFrame>> for StreamFeed {
 }
 
 impl StreamFeed {
+    /// Slots.
     pub fn slots(&self) -> usize {
         self.frames.slots()
     }
 
+    /// Push.
     pub fn push(&mut self, frame: StereoFrame) -> Result<(), PushError<StereoFrame>> {
         self.frames.push(frame)?;
         self.published += 1;

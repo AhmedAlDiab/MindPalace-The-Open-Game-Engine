@@ -20,9 +20,13 @@ fn default_asset_version() -> u32 {
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AtlasFrame {
+    /// X component.
     pub x: u32,
+    /// Y component.
     pub y: u32,
+    /// W component (or width where applicable).
     pub w: u32,
+    /// Height.
     pub h: u32,
     /// Untrimmed source width, omitted when the sprite was not trimmed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,12 +64,16 @@ impl AtlasFrame {
 #[serde(deny_unknown_fields)]
 pub struct AtlasMeta {
     #[serde(default = "default_asset_version")]
+    /// Version.
     pub version: u32,
     /// Raw image file name, relative to the JSON file.
     pub image: String,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
     #[serde(default)]
+    /// Frames.
     pub frames: BTreeMap<String, AtlasFrame>,
 }
 
@@ -91,14 +99,21 @@ impl Default for AtlasMeta {
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MsdfGlyph {
+    /// X component.
     pub x: u32,
+    /// Y component.
     pub y: u32,
+    /// W component (or width where applicable).
     pub w: u32,
+    /// Height.
     pub h: u32,
+    /// Advance.
     pub advance: f32,
     #[serde(default)]
+    /// Offset X.
     pub offset_x: f32,
     #[serde(default)]
+    /// Offset Y.
     pub offset_y: f32,
 }
 
@@ -108,10 +123,13 @@ pub struct MsdfGlyph {
 #[serde(deny_unknown_fields)]
 pub struct MsdfFontMeta {
     #[serde(default = "default_asset_version")]
+    /// Version.
     pub version: u32,
     /// Raw distance-field image file name, relative to the JSON file.
     pub image: String,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
     /// Em size the glyphs were baked at.
     pub size: f32,

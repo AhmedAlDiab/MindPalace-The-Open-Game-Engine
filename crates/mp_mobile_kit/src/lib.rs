@@ -2,6 +2,11 @@
 //!
 //! Link this crate explicitly from a game crate when needed; core engine
 //! crates and base examples never depend on `mp_mobile_kit`.
+//!
+//! Primary modules: [`ad_pacing`], [`draft_bag`], [`fsrs6`], [`ghost`], and [`tutorial`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 pub mod ad_pacing;
 pub mod draft_bag;
@@ -28,6 +33,7 @@ pub use lifecycle::{AutoResumeSlot, decode_versioned_or_migrate};
 pub use tutorial::{TUTORIAL_SAVE_VERSION, TutorialSequencer, TutorialState, TutorialStep};
 pub use undo::UndoStack;
 
+/// Prelude module.
 pub mod prelude {
     pub use crate::ad_pacing::{AdPacingConfig, AdPacingDecision, AdPacingPolicy};
     pub use crate::draft_bag::DraftBag;

@@ -20,6 +20,7 @@ pub struct DesktopStorageService {
 }
 
 impl DesktopStorageService {
+    /// Create a new instance.
     pub fn new(storage: FileStorage) -> Self {
         Self {
             storage,
@@ -27,6 +28,7 @@ impl DesktopStorageService {
         }
     }
 
+    /// File storage.
     pub fn file_storage(&self) -> &FileStorage {
         &self.storage
     }

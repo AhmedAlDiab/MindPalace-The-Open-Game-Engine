@@ -6,19 +6,30 @@ pub const GHOST_MAGIC: [u8; 4] = *b"MPGH";
 pub const GHOST_HEADER_BYTES: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Ghost header.
 pub struct GhostHeader {
+    /// Version.
     pub version: u16,
+    /// Payload length.
     pub payload_len: u16,
+    /// Crc32.
     pub crc32: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Ghost codec error enumeration.
 pub enum GhostCodecError {
+    /// Buffer too small variant.
     BufferTooSmall,
+    /// Payload too large variant.
     PayloadTooLarge,
+    /// Truncated header variant.
     TruncatedHeader,
+    /// Bad magic variant.
     BadMagic,
+    /// Truncated payload variant.
     TruncatedPayload,
+    /// Checksum mismatch variant.
     ChecksumMismatch,
 }
 

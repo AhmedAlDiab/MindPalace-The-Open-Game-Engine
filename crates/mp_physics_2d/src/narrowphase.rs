@@ -7,28 +7,46 @@ use crate::shape::{ColliderShape, MAX_POLY_VERTS, dot, sub};
 /// One flattened contact point (normal points from `a` toward `b`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Contact2D {
+    /// A.
     pub a: BodyId,
+    /// B.
     pub b: BodyId,
+    /// Normal.
     pub normal: [f32; 2],
+    /// Point.
     pub point: [f32; 2],
+    /// Local a.
     pub local_a: [f32; 2],
+    /// Local b.
     pub local_b: [f32; 2],
+    /// Penetration.
     pub penetration: f32,
+    /// Normal impulse.
     pub normal_impulse: f32,
+    /// Tangent impulse.
     pub tangent_impulse: f32,
+    /// Bounce bias.
     pub bounce_bias: f32,
 }
 
 /// Up to two contact points sharing a single collision normal.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContactManifold {
+    /// A.
     pub a: BodyId,
+    /// B.
     pub b: BodyId,
+    /// Normal.
     pub normal: [f32; 2],
+    /// Points.
     pub points: [[f32; 2]; 2],
+    /// Local a.
     pub local_a: [[f32; 2]; 2],
+    /// Local b.
     pub local_b: [[f32; 2]; 2],
+    /// Penetrations.
     pub penetrations: [f32; 2],
+    /// Count.
     pub count: u8,
 }
 
@@ -66,6 +84,7 @@ impl ContactManifold {
         })
     }
 
+    /// Push into.
     pub fn push_into(&self, out: &mut [Contact2D]) -> usize {
         let needed = (self.count as usize).min(2);
         if out.len() < needed {

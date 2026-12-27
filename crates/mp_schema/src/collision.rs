@@ -23,9 +23,15 @@ fn default_mask() -> u32 {
 #[serde(deny_unknown_fields)]
 pub enum ColliderShape2d {
     /// Box described by half extents, so `[8.0, 8.0]` is 16x16 pixels.
-    Aabb { half_extents: [f32; 2] },
+    Aabb {
+        /// Half extents.
+        half_extents: [f32; 2],
+    },
     /// Circle of this radius in pixels.
-    Circle { radius: f32 },
+    Circle {
+        /// Radius.
+        radius: f32,
+    },
 }
 
 impl Default for ColliderShape2d {
@@ -41,6 +47,8 @@ impl Default for ColliderShape2d {
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Collider2d {
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub shape: ColliderShape2d,
     /// Local offset from the entity origin, before the transform scale.
     #[serde(default)]

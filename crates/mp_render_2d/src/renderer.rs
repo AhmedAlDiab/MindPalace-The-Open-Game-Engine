@@ -104,6 +104,7 @@ impl Renderer2D {
         })
     }
 
+    /// Format.
     pub fn format(&self) -> TextureFormat {
         self.format
     }
@@ -226,6 +227,7 @@ impl Renderer2D {
         });
     }
 
+    /// Return `true` if it has texture.
     pub fn has_texture(&self, slot: u32) -> bool {
         self.slots.contains_key(&slot)
     }
@@ -302,6 +304,7 @@ impl Renderer2D {
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Rebuild for format.
     pub fn rebuild_for_format(
         &mut self,
         backend: &mut impl AsyncGpuBackend,
@@ -311,6 +314,7 @@ impl Renderer2D {
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Rebuild for format sync.
     pub fn rebuild_for_format_sync(
         &mut self,
         backend: &mut dyn GpuBackend,
@@ -340,6 +344,7 @@ impl Renderer2D {
         Ok(())
     }
 
+    /// Shader source.
     pub fn shader_source(&self) -> &str {
         &self.shader_source
     }
@@ -466,6 +471,7 @@ impl Renderer2D {
         }
     }
 
+    /// Destroy.
     pub fn destroy(mut self, backend: &mut dyn GpuBackend) {
         self.flush_deferred(backend);
         for slot in self.slots.into_values() {

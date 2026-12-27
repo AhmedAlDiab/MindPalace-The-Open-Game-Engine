@@ -8,6 +8,11 @@
 //! The wrapper stays deliberately thin. Game code still talks to
 //! `hecs::World` directly for queries and mutation; only spawning and the
 //! id→entity lookup go through [`MpWorld`].
+//!
+//! Primary types: [`MpWorld`] and [`StableId`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 use std::collections::BTreeMap;
 
@@ -24,7 +29,9 @@ pub enum ComponentError {
     NoSuchId(StableId),
     /// The entity exists but carries no component of that type.
     Missing {
+        /// Identifier.
         id: StableId,
+        /// Component.
         component: &'static str,
     },
 }
@@ -116,6 +123,7 @@ impl MpWorld {
         self.world.despawn(entity).is_ok()
     }
 
+    /// Entity.
     pub fn entity(&self, id: StableId) -> Option<Entity> {
         self.by_id.get(&id).copied()
     }
@@ -133,14 +141,17 @@ impl MpWorld {
         self.by_id.keys().copied()
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.by_id.len()
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.by_id.is_empty()
     }
 
+    /// World.
     pub fn world(&self) -> &World {
         &self.world
     }

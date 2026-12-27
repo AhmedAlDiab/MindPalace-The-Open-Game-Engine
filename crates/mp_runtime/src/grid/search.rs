@@ -5,11 +5,14 @@ use super::heap::{HEAP_NONE, indexed_pop, indexed_push_or_decrease};
 /// Weighted directed neighbor edge yielded to [`astar_path`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NeighborEdge {
+    /// Node.
     pub node: usize,
+    /// Cost.
     pub cost: u32,
 }
 
 impl NeighborEdge {
+    /// Create a new instance.
     pub const fn new(node: usize, cost: u32) -> Self {
         Self { node, cost }
     }
@@ -37,6 +40,7 @@ impl<const MAX_NODES: usize> Default for GridSearchScratch<MAX_NODES> {
 }
 
 impl<const MAX_NODES: usize> GridSearchScratch<MAX_NODES> {
+    /// Create a new instance.
     pub const fn new() -> Self {
         Self {
             visited_gen: [0; MAX_NODES],

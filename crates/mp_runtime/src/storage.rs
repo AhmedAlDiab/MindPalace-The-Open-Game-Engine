@@ -38,6 +38,7 @@ impl Default for MemoryStorage {
 }
 
 impl MemoryStorage {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self::with_limits(MAX_STORAGE_KEYS, MAX_VALUE_BYTES, MAX_TOTAL_BYTES)
     }
@@ -69,6 +70,7 @@ impl MemoryStorage {
         self.entries.len()
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }

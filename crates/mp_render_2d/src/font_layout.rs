@@ -14,8 +14,11 @@ use crate::font::glyph_for;
 /// Bounds for one text block. `None` maxes mean unbounded.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextLayoutOptions {
+    /// Maximum width.
     pub max_width: Option<f32>,
+    /// Maximum height.
     pub max_height: Option<f32>,
+    /// Align.
     pub align: TextAlign,
     /// Word-wrap at `max_width` (character-break fallback for words wider
     /// than a whole line). `false` keeps one logical line per `\n`.
@@ -44,6 +47,7 @@ impl Default for TextLayoutOptions {
 pub struct TextLayoutMetrics {
     /// `[x, y, width, height]` union of emitted glyph rects (canvas px).
     pub bounds: [f32; 4],
+    /// Line count.
     pub line_count: u32,
     /// Effective size factor applied by shrink-to-fit (`1.0` = untouched).
     pub applied_scale: f32,

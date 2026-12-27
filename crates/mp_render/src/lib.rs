@@ -27,6 +27,12 @@
 //! `Lost` is reported to the caller, which owns the native window and can
 //! rebuild the surface. `DeviceLost` also requires rebuilding the device and
 //! all resources created on it.
+//!
+//! Primary types: [`GpuContext`], [`RenderManager`], [`RenderPipeline`],
+//! [`FrameContext`], [`FrameStatus`], and [`GpuBackend`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 use std::fmt;
 use std::sync::Arc;
@@ -40,12 +46,19 @@ use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 /// Why the renderer could not be initialised.
 #[derive(Debug)]
 pub enum RenderError {
+    /// Surface creation variant.
     SurfaceCreation(String),
+    /// Adapter request variant.
     AdapterRequest(String),
+    /// Device request variant.
     DeviceRequest(String),
+    /// Backend unavailable variant.
     BackendUnavailable(String),
+    /// No compatible format variant.
     NoCompatibleFormat,
+    /// Shader variant.
     Shader(String),
+    /// Readback variant.
     Readback(String),
 }
 
@@ -82,6 +95,7 @@ pub enum BrowserBackend {
 }
 
 impl BrowserBackend {
+    /// Borrow as string.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",
@@ -154,8 +168,11 @@ pub enum FrameStatus {
 /// Adapter, device and queue. Kept alive across surface teardown.
 #[derive(Clone)]
 pub struct GpuContext {
+    /// Adapter.
     pub adapter: wgpu::Adapter,
+    /// Device.
     pub device: wgpu::Device,
+    /// Queue.
     pub queue: wgpu::Queue,
     device_lost: Arc<AtomicBool>,
     depth_failed: Arc<AtomicBool>,
@@ -282,7 +299,9 @@ impl GpuContext {
 
 /// A configured window surface.
 pub struct SurfaceState {
+    /// Surface.
     pub surface: wgpu::Surface<'static>,
+    /// Config.
     pub config: wgpu::SurfaceConfiguration,
 }
 
@@ -292,25 +311,34 @@ pub struct SurfaceState {
 /// Higher layers record backend-agnostic commands into [`Self::cmd`] targeting
 /// [`Self::target`] without touching `wgpu` directly.
 pub struct FrameContext<'a> {
+    /// Backend.
     pub backend: &'a mut dyn GpuBackend,
+    /// Command.
     pub cmd: &'a mut CommandList,
+    /// Target.
     pub target: RenderTargetRef,
+    /// Format.
     pub format: TextureFormat,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
     /// Only the first owning pipeline may clear the color attachment.
     pub clear_this_pass: bool,
+    /// Clear color.
     pub clear_color: Color,
 }
 
 /// A composable draw stage that records into the framework's single
 /// command encoder.
 pub trait RenderPipeline {
+    /// Name.
     fn name(&self) -> &'static str;
     /// Whether this stage initializes the colour attachment itself.
     fn clears_color(&self) -> bool {
         false
     }
+    /// Draw.
     fn draw(&mut self, frame: &mut FrameContext<'_>);
 }
 /// Format-keyed bookkeeping for pipelines owned by higher layers.
@@ -324,20 +352,24 @@ pub struct PipelineCache {
 }
 
 impl PipelineCache {
+    /// Contains.
     pub fn contains(&self, format: wgpu::TextureFormat) -> bool {
         self.formats.contains(&format)
     }
 
+    /// Register.
     pub fn register(&mut self, format: wgpu::TextureFormat) {
         if !self.contains(format) {
             self.formats.push(format);
         }
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.formats.clear();
     }
 
+    /// Formats.
     pub fn formats(&self) -> &[wgpu::TextureFormat] {
         &self.formats
     }
@@ -558,6 +590,7 @@ impl RenderManager {
         self.clear_color = color;
     }
 
+    /// Clear color.
     pub fn clear_color(&self) -> Color {
         self.clear_color
     }
@@ -792,24 +825,29 @@ impl RenderManager {
         self.render_command_list(cmd)
     }
 
+    /// GPU.
     pub fn gpu(&self) -> Option<&GpuContext> {
         self.gpu.as_ref()
     }
 
+    /// Surface format.
     pub fn surface_format(&self) -> Option<wgpu::TextureFormat> {
         self.surface.as_ref().map(|state| state.config.format)
     }
 
+    /// Size.
     pub fn size(&self) -> Option<(u32, u32)> {
         self.surface
             .as_ref()
             .map(|state| (state.config.width, state.config.height))
     }
 
+    /// Return `true` if it has surface.
     pub fn has_surface(&self) -> bool {
         self.surface.is_some()
     }
 
+    /// Pipelines.
     pub fn pipelines(&self) -> &PipelineCache {
         &self.pipelines
     }

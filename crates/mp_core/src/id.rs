@@ -8,10 +8,12 @@ use core::fmt;
 pub struct StableId(pub u64);
 
 impl StableId {
+    /// Create a new instance.
     pub const fn new(raw: u64) -> Self {
         Self(raw)
     }
 
+    /// Raw.
     pub const fn raw(self) -> u64 {
         self.0
     }
@@ -36,10 +38,12 @@ pub struct StableIdAllocator {
 }
 
 impl StableIdAllocator {
+    /// Create a new instance.
     pub fn new(first: u64) -> Self {
         Self { next: first }
     }
 
+    /// Allocate.
     pub fn allocate(&mut self) -> StableId {
         self.try_allocate().expect("stable id space exhausted")
     }

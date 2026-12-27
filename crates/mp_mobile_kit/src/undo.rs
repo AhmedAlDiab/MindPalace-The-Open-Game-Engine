@@ -17,6 +17,7 @@ impl<S: Copy, const N: usize> Default for UndoStack<S, N> {
 }
 
 impl<S: Copy, const N: usize> UndoStack<S, N> {
+    /// Create a new instance.
     pub const fn new() -> Self {
         Self {
             slots: [None; N],
@@ -26,18 +27,22 @@ impl<S: Copy, const N: usize> UndoStack<S, N> {
         }
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
+    /// Can undo.
     pub fn can_undo(&self) -> bool {
         self.cursor > 0
     }
 
+    /// Can redo.
     pub fn can_redo(&self) -> bool {
         self.cursor < self.len
     }
@@ -81,6 +86,7 @@ impl<S: Copy, const N: usize> UndoStack<S, N> {
         self.slots[idx]
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.slots = [None; N];
         self.head = 0;

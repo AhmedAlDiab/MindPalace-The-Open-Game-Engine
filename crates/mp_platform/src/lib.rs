@@ -7,6 +7,12 @@
 //!
 //! The Android adapter lives in `mp_android`; this crate only defines the
 //! vocabulary.
+//!
+//! Primary types: [`PlatformEvent`], [`SafeAreaInsets`], [`AssetSource`],
+//! [`FsAssetSource`], [`StorageService`], and [`MessageId`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 pub mod ads;
 pub mod assets;

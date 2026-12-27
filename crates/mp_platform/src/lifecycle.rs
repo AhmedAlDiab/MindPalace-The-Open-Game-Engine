@@ -8,13 +8,18 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SafeAreaInsets {
+    /// Left.
     pub left: u32,
+    /// Top.
     pub top: u32,
+    /// Right.
     pub right: u32,
+    /// Bottom.
     pub bottom: u32,
 }
 
 impl SafeAreaInsets {
+    /// Zero constant.
     pub const ZERO: Self = Self {
         left: 0,
         top: 0,
@@ -22,6 +27,7 @@ impl SafeAreaInsets {
         bottom: 0,
     };
 
+    /// Create a new instance.
     pub const fn new(left: u32, top: u32, right: u32, bottom: u32) -> Self {
         Self {
             left,
@@ -64,18 +70,24 @@ impl SafeAreaInsets {
 /// leaking that dependency into the rest of the engine.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ContentRect {
+    /// Left.
     pub left: i32,
+    /// Top.
     pub top: i32,
+    /// Right.
     pub right: i32,
+    /// Bottom.
     pub bottom: i32,
 }
 
 impl ContentRect {
+    /// Width.
     pub const fn width(self) -> u32 {
         let width = self.right - self.left;
         if width > 0 { width as u32 } else { 0 }
     }
 
+    /// Height.
     pub const fn height(self) -> u32 {
         let height = self.bottom - self.top;
         if height > 0 { height as u32 } else { 0 }

@@ -18,19 +18,24 @@ const INITIAL_UNIFORM_SLOTS: u32 = 64;
 /// Depth attachment load/store policy for a 3D render pass.
 #[derive(Clone, Copy, Debug)]
 pub struct DepthOps3D {
+    /// Load.
     pub load: LoadOp<f32>,
+    /// Store.
     pub store: StoreOp,
 }
 
 impl DepthOps3D {
+    /// Clear discard constant.
     pub const CLEAR_DISCARD: Self = Self {
         load: LoadOp::Clear(crate::pipeline::DEPTH_CLEAR_VALUE),
         store: StoreOp::Discard,
     };
+    /// Clear store constant.
     pub const CLEAR_STORE: Self = Self {
         load: LoadOp::Clear(crate::pipeline::DEPTH_CLEAR_VALUE),
         store: StoreOp::Store,
     };
+    /// Load store constant.
     pub const LOAD_STORE: Self = Self {
         load: LoadOp::Load,
         store: StoreOp::Store,
@@ -113,6 +118,7 @@ fn create_uniform_bind_group(
 }
 
 impl Renderer3D {
+    /// Default clear color constant.
     pub const DEFAULT_CLEAR_COLOR: Color = Color::rgb(0.15170372, 0.15170372, 0.24780053);
 
     /// Reset per-frame dynamic uniform rings and instance buffer append cursor.
@@ -135,6 +141,7 @@ impl Renderer3D {
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Create a new instance.
     pub fn new(backend: &mut dyn GpuBackend, format: TextureFormat) -> Result<Self, String> {
         Self::create_sync(backend, format, Pipeline3DConfig::default())
     }
@@ -432,6 +439,7 @@ impl Renderer3D {
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Rebuild for format.
     pub fn rebuild_for_format(
         &mut self,
         backend: &mut dyn GpuBackend,
@@ -544,47 +552,58 @@ impl Renderer3D {
         Ok(())
     }
 
+    /// Format.
     pub fn format(&self) -> TextureFormat {
         self.format
     }
 
+    /// Pipeline identifier.
     pub fn pipeline_id(&self) -> mp_render::PipelineId {
         self.pipeline.pipeline_id()
     }
 
+    /// Depth texture identifier.
     pub fn depth_texture_id(&self) -> Option<TextureId> {
         self.depth.as_ref().map(|d| d.id)
     }
 
+    /// Depth size.
     pub fn depth_size(&self) -> Option<(u32, u32)> {
         self.depth.as_ref().map(|d| d.size)
     }
 
+    /// Mesh.
     pub fn mesh(&self) -> &Mesh3D {
         &self.mesh
     }
 
+    /// Set mesh.
     pub fn set_mesh(&mut self, backend: &mut dyn GpuBackend, mesh: Mesh3D) {
         let old = core::mem::replace(&mut self.mesh, mesh);
         old.destroy(backend);
     }
 
+    /// Replace mesh.
     pub fn replace_mesh(&mut self, mesh: Mesh3D) -> Mesh3D {
         core::mem::replace(&mut self.mesh, mesh)
     }
 
+    /// Set scene uniform.
     pub fn set_scene_uniform(&mut self, scene: SceneUniform) {
         self.scene = scene;
     }
 
+    /// Set object uniform.
     pub fn set_object_uniform(&mut self, object: ObjectUniform) {
         self.object = object;
     }
 
+    /// Scene uniform.
     pub fn scene_uniform(&self) -> &SceneUniform {
         &self.scene
     }
 
+    /// Object uniform.
     pub fn object_uniform(&self) -> &ObjectUniform {
         &self.object
     }
@@ -715,6 +734,7 @@ impl Renderer3D {
         pass.draw_indexed(0..self.mesh.index_count, 0, 0..1);
     }
 
+    /// Destroy.
     pub fn destroy(mut self, backend: &mut dyn GpuBackend) {
         if let Some(md) = self.multi_draw.take() {
             md.destroy(backend);

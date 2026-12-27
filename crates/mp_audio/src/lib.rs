@@ -8,6 +8,12 @@
 //!
 //! Playback uses linear resampling and short gain ramps. Rendering, command
 //! consumption, and sample-format conversion perform no heap allocation.
+//!
+//! Primary types: [`AudioHandle`], [`AudioError`], [`ClipBank`], [`Mixer`],
+//! [`AudioClock`], [`MusicStream`], and [`StereoFrame`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 mod backend;
 mod bus;

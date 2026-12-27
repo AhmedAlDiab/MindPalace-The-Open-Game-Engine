@@ -1,7 +1,7 @@
 //! Authored UI widget tree.
 //!
 //! A [`UiDoc`] is the JSON form of a screen: one widget tree that the runtime
-//! turns into a [`mp_ui::UINode`] tree plus widget state. Widgets are leaves or
+//! turns into a `mp_ui::UINode` tree plus widget state. Widgets are leaves or
 //! containers; buttons, toggles, sliders, progress bars, gauges, badges,
 //! radial dials, scroll containers and modals carry behaviour or state.
 
@@ -24,6 +24,8 @@ pub const MAX_UI_NAMED_NODES: usize = MAX_UI_WIDGETS;
 #[serde(deny_unknown_fields)]
 pub struct UiDoc {
     #[serde(default)]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub root: WidgetDef,
     /// Optional theme overrides; absent fields keep the dark defaults, so
     /// `{}` (or omitting `theme`) renders the polished stock look.
@@ -38,34 +40,64 @@ pub struct UiDoc {
 #[serde(deny_unknown_fields)]
 pub struct UiThemeDef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub bg: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub surface: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub surface_pressed: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub surface_disabled: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub text: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub text_disabled: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub accent: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub border: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub scrim: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub corner_radius: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub border_width: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub spacing: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub font_size: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub font_scale: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub shadow_feather: Option<f32>,
 }
 
@@ -74,18 +106,31 @@ pub struct UiThemeDef {
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WidgetDef {
+    /// Stack variant.
     Stack(StackDef),
+    /// Text variant.
     Text(TextDef),
+    /// Button variant.
     Button(ButtonDef),
+    /// Toggle variant.
     Toggle(ToggleDef),
+    /// Slider variant.
     Slider(SliderDef),
+    /// Scroll variant.
     Scroll(ScrollDef),
+    /// Image variant.
     Image(ImageDef),
+    /// Modal variant.
     Modal(ModalDef),
+    /// Progress bar variant.
     ProgressBar(ProgressBarDef),
+    /// Gauge variant.
     Gauge(ProgressBarDef),
+    /// Badge variant.
     Badge(BadgeDef),
+    /// Grid layout variant.
     GridLayout(GridLayoutDef),
+    /// Radial dial variant.
     RadialDial(RadialDialDef),
 }
 
@@ -98,8 +143,11 @@ impl Default for WidgetDef {
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+/// Stack direction enumeration.
+#[allow(missing_docs)] // schemars 0.8 rewrites documented enum variants into oneOf, changing the locked scene schema.
 pub enum StackDirection {
     #[default]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     Column,
     Row,
 }
@@ -110,107 +158,157 @@ pub enum StackDirection {
 #[serde(deny_unknown_fields)]
 pub struct StackDef {
     #[serde(default)]
+    /// Direction.
     pub direction: StackDirection,
     #[serde(default)]
+    /// Width.
     pub width: Option<f32>,
     #[serde(default)]
+    /// Height.
     pub height: Option<f32>,
     #[serde(default)]
+    /// Padding.
     pub padding: [f32; 4],
     #[serde(default)]
+    /// Gap.
     pub gap: f32,
     #[serde(default)]
+    /// Grow.
     pub grow: f32,
     #[serde(default)]
+    /// Children.
     pub children: Vec<WidgetDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Name.
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Fill.
     pub fill: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub corner_radius: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub border: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub border_width: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Shadow offset.
     pub shadow_offset: Option<[f32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub shadow_feather: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Shadow strength.
     pub shadow_strength: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+/// Text def.
 pub struct TextDef {
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub text: String,
     #[serde(default = "default_font_size")]
+    /// Size.
     pub size: f32,
     #[serde(default)]
+    /// Width.
     pub width: Option<f32>,
     #[serde(default)]
+    /// Height.
     pub height: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Name.
     pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+/// Button def.
 pub struct ButtonDef {
+    /// Label.
     pub label: String,
     #[serde(default)]
+    /// Width.
     pub width: Option<f32>,
     #[serde(default = "default_row_height")]
+    /// Height.
     pub height: Option<f32>,
     #[serde(default)]
+    /// Whether disabled is enabled.
     pub disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Name.
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Icon.
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Icon atlas.
     pub icon_atlas: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Icon size.
     pub icon_size: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Icon tint.
     pub icon_tint: Option<[f32; 4]>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+/// Toggle def.
 pub struct ToggleDef {
+    /// Label.
     pub label: String,
     #[serde(default)]
+    /// Whether on is enabled.
     pub on: bool,
     #[serde(default)]
+    /// Width.
     pub width: Option<f32>,
     #[serde(default = "default_row_height")]
+    /// Height.
     pub height: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Name.
     pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+/// Slider def.
 pub struct SliderDef {
     #[serde(default)]
+    /// Value.
     pub value: f32,
     #[serde(default)]
+    /// Minimum.
     pub min: f32,
     #[serde(default = "default_one")]
+    /// Maximum.
     pub max: f32,
     #[serde(default)]
+    /// Detents.
     pub detents: u16,
     #[serde(default)]
+    /// Width.
     pub width: Option<f32>,
     #[serde(default = "default_row_height")]
+    /// Height.
     pub height: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Name.
     pub name: Option<String>,
 }
 
@@ -234,18 +332,25 @@ impl Default for SliderDef {
 #[serde(deny_unknown_fields)]
 pub struct ProgressBarDef {
     #[serde(default)]
+    /// Value.
     pub value: f32,
     #[serde(default)]
+    /// Minimum.
     pub min: f32,
     #[serde(default = "default_one")]
+    /// Maximum.
     pub max: f32,
     #[serde(default = "default_true")]
+    /// Whether show value is enabled.
     pub show_value: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Width.
     pub width: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Height.
     pub height: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Name.
     pub name: Option<String>,
 }
 
@@ -269,12 +374,16 @@ impl Default for ProgressBarDef {
 #[serde(deny_unknown_fields)]
 pub struct BadgeDef {
     #[serde(default)]
+    /// Label.
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Width.
     pub width: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Height.
     pub height: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Name.
     pub name: Option<String>,
 }
 
@@ -284,34 +393,53 @@ pub struct BadgeDef {
 #[serde(deny_unknown_fields)]
 pub struct GridLayoutDef {
     #[serde(default = "default_grid_columns")]
+    /// Columns.
     pub columns: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Width.
     pub width: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Height.
     pub height: Option<f32>,
     #[serde(default)]
+    /// Padding.
     pub padding: [f32; 4],
     #[serde(default)]
+    /// Gap.
     pub gap: f32,
     #[serde(default)]
+    /// Grow.
     pub grow: f32,
     #[serde(default)]
+    /// Children.
     pub children: Vec<WidgetDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Name.
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Fill.
     pub fill: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub corner_radius: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub border: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub border_width: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Shadow offset.
     pub shadow_offset: Option<[f32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub shadow_feather: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Shadow strength.
     pub shadow_strength: Option<f32>,
 }
 
@@ -343,20 +471,28 @@ impl Default for GridLayoutDef {
 #[serde(deny_unknown_fields)]
 pub struct RadialDialDef {
     #[serde(default)]
+    /// Value.
     pub value: f32,
     #[serde(default)]
+    /// Minimum.
     pub min: f32,
     #[serde(default = "default_one")]
+    /// Maximum.
     pub max: f32,
     #[serde(default)]
+    /// Detents.
     pub detents: u16,
     #[serde(default = "default_true")]
+    /// Whether show value is enabled.
     pub show_value: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Width.
     pub width: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Height.
     pub height: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Name.
     pub name: Option<String>,
 }
 
@@ -381,14 +517,19 @@ impl Default for RadialDialDef {
 #[serde(deny_unknown_fields)]
 pub struct ScrollDef {
     #[serde(default)]
+    /// Width.
     pub width: Option<f32>,
     #[serde(default)]
+    /// Height.
     pub height: Option<f32>,
     #[serde(default)]
+    /// Maximum offset.
     pub max_offset: f32,
     #[serde(default)]
+    /// Children.
     pub children: Vec<WidgetDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Name.
     pub name: Option<String>,
 }
 
@@ -413,6 +554,7 @@ pub struct ImageDef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tint: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Name.
     pub name: Option<String>,
 }
 
@@ -422,10 +564,13 @@ pub struct ImageDef {
 #[serde(deny_unknown_fields)]
 pub struct ModalDef {
     #[serde(default)]
+    /// Whether open is enabled.
     pub open: bool,
     #[serde(default)]
+    /// Children.
     pub children: Vec<WidgetDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Name.
     pub name: Option<String>,
 }
 

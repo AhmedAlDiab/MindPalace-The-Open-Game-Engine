@@ -59,6 +59,7 @@ impl FlipbookPool {
         }
     }
 
+    /// Active.
     pub fn active(&self) -> usize {
         self.slots.len() + self.managed.iter().flatten().count()
     }

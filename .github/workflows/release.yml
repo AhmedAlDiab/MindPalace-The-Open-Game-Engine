@@ -124,9 +124,54 @@ jobs:
         run: |
           gh release upload "$GITHUB_REF_NAME" dist/*.${{ matrix.archive }} dist/*.sha256 --clobber
 
+  publish-crates:
+    name: publish crates.io packages in topological order
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux audio dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RELEASE_TOOLCHAIN }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Verify release tag matches workspace version and token is configured
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        shell: bash
+        run: |
+          if [[ -z "${CARGO_REGISTRY_TOKEN:-}" ]]; then
+            echo "error: CARGO_REGISTRY_TOKEN secret is required for tagged releases" >&2
+            exit 1
+          fi
+          tag_ver="${GITHUB_REF_NAME#v}"
+          ws_ver="$(awk '/^\[workspace\.package\][[:space:]]*$/{s=1;next}/^\[/{s=0}s&&/^version[[:space:]]*=/{sub(/^[^"]*"/,"");sub(/".*$/,"");print;exit}' Cargo.toml)"
+          if [[ "$tag_ver" != "$ws_ver" ]]; then
+            echo "error: tag version '$tag_ver' does not match Cargo.toml workspace version '$ws_ver'" >&2
+            exit 1
+          fi
+
+      - name: Publish workspace crates in topological order
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: bash scripts/publish-crates.sh --publish
+
+      - name: Verify crates.io published surface parity
+        run: bash scripts/publish-crates.sh --check-parity --strict
+
   publish:
     name: publish checksums and finalize release
-    needs: build
+    needs: [build, publish-crates]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:

@@ -11,28 +11,41 @@
 
 use super::optimize_lod::EncodedLod;
 
+/// Mpm2 magic constant.
 pub const MPM2_MAGIC: [u8; 4] = *b"MPM2";
+/// Mpm2 version constant.
 pub const MPM2_VERSION: u32 = 2;
 
+/// Flag meshopt compressed constant.
 pub const FLAG_MESHOPT_COMPRESSED: u32 = 1 << 0;
+/// Flag has skin constant.
 pub const FLAG_HAS_SKIN: u32 = 1 << 1;
+/// Flag has morphs constant.
 pub const FLAG_HAS_MORPHS: u32 = 1 << 2;
+/// Flag has animations constant.
 pub const FLAG_HAS_ANIMATIONS: u32 = 1 << 3;
+/// Flag has levels of detail constant.
 pub const FLAG_HAS_LODS: u32 = 1 << 4;
 
 /// Joint definition written to the `MPM2` skin section.
 #[derive(Clone, Debug)]
 pub struct BakeJoint {
+    /// Parent.
     pub parent: i16,
+    /// Inverse bind.
     pub inverse_bind: [[f32; 4]; 4],
+    /// Rest translation.
     pub rest_translation: [f32; 3],
+    /// Rest rotation.
     pub rest_rotation: [f32; 4],
+    /// Rest scale.
     pub rest_scale: [f32; 3],
 }
 
 /// Optional skeletal skin section payload.
 #[derive(Clone, Debug, Default)]
 pub struct BakeSkin {
+    /// Joints.
     pub joints: Vec<BakeJoint>,
     /// Per-vertex joint indices (`[u16; 4]`) matching LOD 0 order.
     pub vertex_joints: Vec<[u16; 4]>,
@@ -43,7 +56,9 @@ pub struct BakeSkin {
 /// One morph target holding per-vertex position and normal deltas.
 #[derive(Clone, Debug, Default)]
 pub struct BakeMorphTarget {
+    /// Position deltas.
     pub position_deltas: Vec<[f32; 3]>,
+    /// Normal deltas.
     pub normal_deltas: Vec<[f32; 3]>,
 }
 
@@ -51,9 +66,13 @@ pub struct BakeMorphTarget {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum BakeChannelPath {
+    /// Translation variant.
     Translation = 0,
+    /// Rotation variant.
     Rotation = 1,
+    /// Scale variant.
     Scale = 2,
+    /// Morph weights variant.
     MorphWeights = 3,
 }
 
@@ -61,17 +80,24 @@ pub enum BakeChannelPath {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum BakeInterpolation {
+    /// Step variant.
     Step = 0,
+    /// Linear variant.
     Linear = 1,
+    /// Cubic spline variant.
     CubicSpline = 2,
 }
 
 /// One animation channel.
 #[derive(Clone, Debug)]
 pub struct BakeAnimChannel {
+    /// Target index.
     pub target_index: u16,
+    /// Path.
     pub path: BakeChannelPath,
+    /// Interpolation.
     pub interpolation: BakeInterpolation,
+    /// Times.
     pub times: Vec<f32>,
     /// Flattened float values (`3` for T/S, `4` for R, `morph_count` for weights).
     pub values: Vec<f32>,
@@ -80,8 +106,11 @@ pub struct BakeAnimChannel {
 /// One animation clip.
 #[derive(Clone, Debug)]
 pub struct BakeAnimClip {
+    /// Name.
     pub name: String,
+    /// Duration in seconds.
     pub duration_secs: f32,
+    /// Channels.
     pub channels: Vec<BakeAnimChannel>,
 }
 

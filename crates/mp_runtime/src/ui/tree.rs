@@ -106,27 +106,33 @@ impl UiTree {
         self.mark_dirty();
     }
 
+    /// Root.
     pub fn root(&self) -> &UINode {
         &self.root
     }
 
+    /// Root mut.
     pub fn root_mut(&mut self) -> &mut UINode {
         self.mark_dirty();
         &mut self.root
     }
 
+    /// Layout.
     pub fn layout(&self) -> &UILayout {
         &self.layout
     }
 
+    /// Widgets.
     pub fn widgets(&self) -> &WidgetSet {
         &self.widgets
     }
 
+    /// Widgets mut.
     pub fn widgets_mut(&mut self) -> &mut WidgetSet {
         &mut self.widgets
     }
 
+    /// Hit map.
     pub fn hit_map(&self) -> &HitMap {
         &self.hit
     }
@@ -218,18 +224,22 @@ impl UiTree {
         self.toasts.update(dt);
     }
 
+    /// Toasts.
     pub fn toasts(&self) -> &ToastQueue {
         &self.toasts
     }
 
+    /// Toasts mut.
     pub fn toasts_mut(&mut self) -> &mut ToastQueue {
         &mut self.toasts
     }
 
+    /// Spotlight.
     pub fn spotlight(&self) -> &Spotlight {
         &self.spotlight
     }
 
+    /// Spotlight mut.
     pub fn spotlight_mut(&mut self) -> &mut Spotlight {
         &mut self.spotlight
     }

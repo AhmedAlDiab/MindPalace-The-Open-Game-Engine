@@ -12,7 +12,9 @@ const PARALLEL_3D: f32 = 1e-12;
 /// Axis-aligned bounding box in 3D world or local space.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Aabb3 {
+    /// Minimum.
     pub min: [f32; 3],
+    /// Maximum.
     pub max: [f32; 3],
 }
 
@@ -166,6 +168,7 @@ impl Aabb3 {
 /// A 3D ray with a finite maximum travel distance.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Ray3 {
+    /// Origin.
     pub origin: [f32; 3],
     /// Direction vector; normalized internally when queried.
     pub dir: [f32; 3],
@@ -203,6 +206,7 @@ impl Ray3 {
 pub struct RayHit3 {
     /// Distance along the normalized ray direction, `0.0..=max_distance`.
     pub t: f32,
+    /// Point.
     pub point: [f32; 3],
     /// Outward surface normal at `point`.
     pub normal: [f32; 3],

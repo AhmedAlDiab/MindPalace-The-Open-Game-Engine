@@ -5,8 +5,11 @@ use crate::aabb::Aabb2d;
 /// Intersection point between two finite 2D line segments.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SegmentHit {
+    /// T.
     pub t: f32,
+    /// U.
     pub u: f32,
+    /// Point.
     pub point: [f32; 2],
 }
 

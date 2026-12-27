@@ -6,7 +6,9 @@
 use super::Queue;
 use crate::GameApp;
 
+/// Maximum screenshot requests constant.
 pub const MAX_SCREENSHOT_REQUESTS: usize = 4;
+/// Maximum screenshot replies constant.
 pub const MAX_SCREENSHOT_REPLIES: usize = 4;
 
 /// Host action taken once a screenshot has been captured.
@@ -24,6 +26,7 @@ pub enum ScreenshotAction {
 }
 
 impl ScreenshotAction {
+    /// Borrow as string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::MemoryOnly => "memory_only",
@@ -33,10 +36,12 @@ impl ScreenshotAction {
         }
     }
 
+    /// Wants save.
     pub const fn wants_save(self) -> bool {
         matches!(self, Self::Save | Self::SaveAndShare)
     }
 
+    /// Wants share.
     pub const fn wants_share(self) -> bool {
         matches!(self, Self::Share | Self::SaveAndShare)
     }
@@ -45,12 +50,16 @@ impl ScreenshotAction {
 /// Game-to-host screenshot request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScreenshotRequest {
+    /// Label.
     pub label: String,
+    /// Whether hide ui is enabled.
     pub hide_ui: bool,
+    /// Action.
     pub action: ScreenshotAction,
 }
 
 impl ScreenshotRequest {
+    /// Create a new instance.
     pub fn new(label: impl Into<String>, hide_ui: bool, action: ScreenshotAction) -> Self {
         Self {
             label: label.into(),
@@ -59,10 +68,12 @@ impl ScreenshotRequest {
         }
     }
 
+    /// Save.
     pub fn save(label: impl Into<String>) -> Self {
         Self::new(label, false, ScreenshotAction::Save)
     }
 
+    /// Share.
     pub fn share(label: impl Into<String>, hide_ui: bool) -> Self {
         Self::new(label, hide_ui, ScreenshotAction::Share)
     }
@@ -71,18 +82,26 @@ impl ScreenshotRequest {
 /// Tightly packed RGBA8 pixel capture returned to the game.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScreenshotCapture {
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
+    /// RGBA.
     pub rgba: Vec<u8>,
+    /// Label.
     pub label: String,
 }
 
 /// Result reported by the host after handling a save/share request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScreenshotReply {
+    /// Whether success flag is enabled.
     pub ok: bool,
+    /// Label.
     pub label: String,
+    /// Path.
     pub path: Option<String>,
+    /// Error.
     pub error: Option<String>,
 }
 

@@ -15,6 +15,7 @@ impl<T: Copy + Default, const N: usize> Default for GhostRecorder<T, N> {
 }
 
 impl<T: Copy + Default, const N: usize> GhostRecorder<T, N> {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
             slots: [T::default(); N],
@@ -23,14 +24,17 @@ impl<T: Copy + Default, const N: usize> GhostRecorder<T, N> {
         }
     }
 
+    /// Capacity.
     pub const fn capacity(&self) -> usize {
         N
     }
 
+    /// Return the number of items.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Return `true` when empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -57,6 +61,7 @@ impl<T: Copy + Default, const N: usize> GhostRecorder<T, N> {
         Some(self.slots[(self.head + index) % N])
     }
 
+    /// Latest.
     pub fn latest(&self) -> Option<T> {
         if self.len == 0 {
             None
@@ -80,6 +85,7 @@ impl<T: Copy + Default, const N: usize> GhostRecorder<T, N> {
         count
     }
 
+    /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.head = 0;
         self.len = 0;
@@ -101,12 +107,14 @@ impl<T: Copy + Default, const AGENTS: usize, const N: usize> Default
 }
 
 impl<T: Copy + Default, const AGENTS: usize, const N: usize> MultiAgentTrail<T, AGENTS, N> {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self {
             agents: core::array::from_fn(|_| GhostRecorder::new()),
         }
     }
 
+    /// Record.
     pub fn record(&mut self, agent: usize, sample: T) -> bool {
         let Some(rec) = self.agents.get_mut(agent) else {
             return false;
@@ -115,6 +123,7 @@ impl<T: Copy + Default, const AGENTS: usize, const N: usize> MultiAgentTrail<T, 
         true
     }
 
+    /// Agent.
     pub fn agent(&self, agent: usize) -> Option<&GhostRecorder<T, N>> {
         self.agents.get(agent)
     }
@@ -126,6 +135,7 @@ impl<T: Copy + Default, const AGENTS: usize, const N: usize> MultiAgentTrail<T, 
         }
     }
 
+    /// Clear all.
     pub fn clear_all(&mut self) {
         for rec in &mut self.agents {
             rec.clear();

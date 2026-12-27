@@ -1,4 +1,11 @@
 //! GLES3-safe depth-buffered 3D rendering: vertex/index/uniform buffers only.
+//!
+//! Primary types: [`Renderer3D`], [`Camera3D`], [`Mesh3D`], [`Material3D`],
+//! [`LightRig3D`], and [`Pipeline3D`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
+
 pub mod animation;
 pub mod camera;
 pub mod capabilities;
@@ -11,6 +18,7 @@ pub mod ktx2_load;
 pub mod lights;
 pub mod lod;
 pub mod material;
+/// Mesh module.
 pub mod mesh;
 pub mod mesh_io;
 pub mod morph;
@@ -20,14 +28,18 @@ mod msaa;
 mod multi_draw_helpers;
 mod multi_draw_pipelines;
 mod multi_draw_state;
+/// Pipeline module.
 pub mod pipeline;
+/// Renderer module.
 pub mod renderer;
 mod renderer_draw;
+/// Shader module.
 pub mod shader;
 mod shader_lighting;
 pub mod shader_modules;
 pub mod skinning;
 pub mod textured;
+/// Uniforms module.
 pub mod uniforms;
 pub mod wgsl_preprocess;
 

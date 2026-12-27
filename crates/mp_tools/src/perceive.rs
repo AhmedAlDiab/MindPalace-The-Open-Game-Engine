@@ -10,58 +10,86 @@ pub const MAX_PERCEIVE_JSON_BYTES: usize = 32_768;
 /// One entity or UI target in the semantic scene graph.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PerceivedEntity {
+    /// Identifier.
     pub id: u64,
+    /// Name.
     pub name: String,
+    /// Bounds.
     pub bounds: [f32; 4],
+    /// Whether visible is enabled.
     pub visible: bool,
+    /// Occluded by.
     pub occluded_by: Vec<String>,
 }
 
 /// One pairwise spatial relation between two perceived targets.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SpatialRelation {
+    /// A.
     pub a: String,
+    /// B.
     pub b: String,
+    /// Relative path.
     pub rel: &'static str,
 }
 
 /// One interactive affordance exposed by the scene or UI.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Affordance {
+    /// Target.
     pub target: String,
+    /// Kind.
     pub kind: String,
+    /// Action.
     pub action: String,
+    /// Bounds.
     pub bounds: [f32; 4],
 }
 
 /// One active audio cue recorded during headless perception.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PerceivedAudioCue {
+    /// Tick.
     pub tick: u64,
+    /// Clip identifier.
     pub clip_id: u32,
+    /// Gain.
     pub gain: f32,
+    /// Pitch.
     pub pitch: f32,
+    /// Whether looping is enabled.
     pub looping: bool,
 }
 
 /// One physics contact pair present at the perceived tick.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PhysicsContact {
+    /// A.
     pub a: String,
+    /// B.
     pub b: String,
 }
 
 /// Inputs required to assemble a deterministic `mp perceive` JSON report.
 #[derive(Clone, Debug)]
 pub struct PerceiveInput {
+    /// Scene.
     pub scene: String,
+    /// Tick.
     pub tick: u64,
+    /// Seed.
     pub seed: u64,
+    /// Canvas.
     pub canvas: [u32; 2],
+    /// Entities.
     pub entities: Vec<PerceivedEntity>,
+    /// Affordances.
     pub affordances: Vec<Affordance>,
+    /// UI tree.
     pub ui_tree: Vec<Value>,
+    /// Audio cues.
     pub audio_cues: Vec<PerceivedAudioCue>,
+    /// Physics contacts.
     pub physics_contacts: Vec<PhysicsContact>,
 }
 

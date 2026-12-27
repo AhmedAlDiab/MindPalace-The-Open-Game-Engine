@@ -6,9 +6,13 @@ use mp_render::{
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+/// Vertex3 d.
 pub struct Vertex3D {
+    /// Position.
     pub position: [f32; 3],
+    /// Normal.
     pub normal: [f32; 3],
+    /// UV.
     pub uv: [f32; 2],
     /// Packed RGBA vertex color (normalized `[0, 1]` in the shader).
     /// Defaults to opaque white `[255, 255, 255, 255]`.
@@ -18,8 +22,10 @@ pub struct Vertex3D {
 const _: () = assert!(core::mem::size_of::<Vertex3D>() == 36);
 
 impl Vertex3D {
+    /// White constant.
     pub const WHITE: [u8; 4] = [255, 255, 255, 255];
 
+    /// Create a new instance.
     pub const fn new(position: [f32; 3], normal: [f32; 3], uv: [f32; 2]) -> Self {
         Self {
             position,
@@ -29,6 +35,7 @@ impl Vertex3D {
         }
     }
 
+    /// Return a copy configured with color.
     pub const fn with_color(
         position: [f32; 3],
         normal: [f32; 3],
@@ -66,6 +73,7 @@ impl Vertex3D {
         },
     ];
 
+    /// Vertex layout constant.
     pub const VERTEX_LAYOUT: VertexBufferLayoutDesc<'static> = VertexBufferLayoutDesc {
         array_stride: 36,
         step_mode: VertexStepMode::Vertex,
@@ -75,15 +83,20 @@ impl Vertex3D {
 
 /// GPU vertex + index buffers for an indexed triangle list.
 pub struct Mesh3D {
+    /// Vertex buffer.
     pub vertex_buffer: BufferId,
+    /// Index buffer.
     pub index_buffer: BufferId,
+    /// Vertex count.
     pub vertex_count: u32,
+    /// Index count.
     pub index_count: u32,
     vertex_cap: usize,
     index_cap: usize,
 }
 
 impl Mesh3D {
+    /// Construct from raw.
     pub fn from_raw(backend: &mut dyn GpuBackend, vertices: &[Vertex3D], indices: &[u32]) -> Self {
         let vbytes = bytemuck::cast_slice(vertices);
         let ibytes = bytemuck::cast_slice(indices);
@@ -173,10 +186,12 @@ impl Mesh3D {
         Ok(())
     }
 
+    /// Vertex capacity.
     pub fn vertex_capacity(&self) -> usize {
         self.vertex_cap
     }
 
+    /// Index capacity.
     pub fn index_capacity(&self) -> usize {
         self.index_cap
     }
@@ -192,6 +207,7 @@ impl Mesh3D {
         }
     }
 
+    /// Destroy.
     pub fn destroy(self, backend: &mut dyn GpuBackend) {
         backend.destroy_buffer(self.vertex_buffer);
         backend.destroy_buffer(self.index_buffer);
@@ -201,10 +217,15 @@ impl Mesh3D {
 /// Lightweight zero-allocation draw handle extracted from [`Mesh3D::slice`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MeshSlice3D {
+    /// Vertex buffer.
     pub vertex_buffer: BufferId,
+    /// Index buffer.
     pub index_buffer: BufferId,
+    /// Vertex count.
     pub vertex_count: u32,
+    /// Index count.
     pub index_count: u32,
+    /// Mesh identifier.
     pub mesh_id: u16,
 }
 

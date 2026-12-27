@@ -1,16 +1,24 @@
 //! Cold clip registration and fixed managed render slots.
 use super::*;
 use crate::motion::MotionError;
+/// Maximum clips constant.
 pub const MAX_CLIPS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Flipbook clip identifier.
 pub struct FlipbookClipId(pub(crate) u8);
 #[derive(Clone, Debug)]
+/// Flipbook clip.
 pub struct FlipbookClip {
+    /// Atlas.
     pub atlas: String,
+    /// Frames.
     pub frames: Vec<String>,
+    /// Frames per second.
     pub fps: f32,
+    /// Whether looping is enabled.
     pub looping: bool,
+    /// Z layer.
     pub z_layer: f32,
 }
 
@@ -83,6 +91,7 @@ impl FlipbookPool {
         self.clips.push(clip);
         Ok(id)
     }
+    /// Clip.
     pub fn clip(&self, id: FlipbookClipId) -> Option<&FlipbookClip> {
         self.clips.get(usize::from(id.0))
     }

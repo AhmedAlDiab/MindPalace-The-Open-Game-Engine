@@ -51,7 +51,10 @@ fn key_cap_rejects_new_keys_but_allows_overwrite() {
     let mut storage = MemoryStorage::with_limits(2, 8, 64);
     storage.set("a", b"aa").unwrap();
     storage.set("b", b"bb").unwrap();
-    assert!(matches!(storage.set("c", b"cc"), Err(StorageError::QuotaExceeded(_))));
+    assert!(matches!(
+        storage.set("c", b"cc"),
+        Err(StorageError::QuotaExceeded(_))
+    ));
     assert_eq!((storage.len(), storage.total_bytes()), (2, 4));
     // Overwriting at the cap is legal and must not double count bytes.
     storage.set("a", b"aaaa").unwrap();
@@ -70,7 +73,10 @@ fn empty_value_key_can_be_overwritten_at_the_cap() {
     // An existing empty key at the cap is an overwrite, not a new key.
     storage.set("a", b"1234").unwrap();
     assert_eq!(storage.total_bytes(), 6);
-    assert!(matches!(storage.set("c", b"z"), Err(StorageError::QuotaExceeded(_))));
+    assert!(matches!(
+        storage.set("c", b"z"),
+        Err(StorageError::QuotaExceeded(_))
+    ));
     assert_eq!(storage.rejected_writes(), 1);
 }
 

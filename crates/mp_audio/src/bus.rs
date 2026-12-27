@@ -65,6 +65,7 @@ impl Mixer {
         self.bus_gain[bus.index()]
     }
 
+    /// Bus muted.
     pub fn bus_muted(&self, bus: AudioBus) -> bool {
         self.bus_muted[bus.index()]
     }

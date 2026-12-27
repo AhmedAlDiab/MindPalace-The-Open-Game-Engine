@@ -15,6 +15,8 @@
 //! | 3 | simulation divergence |
 //! | 4 | toolchain, GPU or render failure |
 //! | 5 | scene revision conflict |
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
 
 mod agent_pack;
 mod android_toolchain;

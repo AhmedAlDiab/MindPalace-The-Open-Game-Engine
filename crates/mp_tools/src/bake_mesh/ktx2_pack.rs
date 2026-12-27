@@ -5,11 +5,17 @@ use basis_universal::{BasisTextureFormat, ColorSpace, Compressor, CompressorPara
 /// Encoded texture artifact emitted by `mp bake mesh --ktx2`.
 #[derive(Clone, Debug)]
 pub struct PackedTexture {
+    /// Bytes.
     pub bytes: Vec<u8>,
+    /// Format label.
     pub format_label: String,
+    /// Extension.
     pub extension: &'static str,
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
+    /// Mips.
     pub mips: u32,
 }
 

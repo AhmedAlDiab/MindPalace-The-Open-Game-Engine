@@ -7,6 +7,12 @@
 //! within [`FixedStage`]. Callers reuse vectors through [`GameApp::quads_into`]
 //! and [`GameApp::reserve_quad_capacity`] to keep the fixed-tick/render hot path
 //! allocation-free.
+//!
+//! Primary types: [`GameApp`], [`GamePlugin`], [`FixedStage`], [`Snapshot`],
+//! [`save::VersionedSave`], and [`ui::UiTree`].
+//!
+//! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
+#![deny(missing_docs)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -119,12 +125,15 @@ pub trait RuntimeHook: Send + 'static {
     /// Optional one-shot initialization invoked before rendering tick 0.
     fn on_init(&mut self, _app: &mut GameApp) {}
 
+    /// On fixed tick.
     fn on_fixed_tick(&mut self, app: &mut GameApp);
 
+    /// Snapshot state.
     fn snapshot_state(&self) -> Option<Value> {
         None
     }
 
+    /// Used memory.
     fn used_memory(&self) -> usize {
         0
     }
@@ -149,6 +158,7 @@ pub trait RuntimeHook: Send + 'static {
 
 /// A hook that registers components and systems before scene entities load.
 pub trait GamePlugin: Send + Sync + 'static {
+    /// Register.
     fn register(&self, app: &mut GameApp);
 
     /// Optional procedural/predecoded clips created during host setup. The
@@ -217,9 +227,13 @@ impl GamePlugin for DeclarativePlugin {
 #[serde(rename_all = "snake_case")]
 pub enum TouchPhase {
     #[default]
+    /// Down variant.
     Down,
+    /// Move variant.
     Move,
+    /// Up variant.
     Up,
+    /// Cancel variant.
     Cancel,
 }
 
@@ -227,13 +241,17 @@ pub enum TouchPhase {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct InputEvent {
+    /// Tick.
     pub tick: u64,
     /// Stable id to move. When omitted, an entity named `player` is moved.
     #[serde(default)]
     pub target: Option<u64>,
+    /// X component.
     pub x: f32,
+    /// Y component.
     pub y: f32,
     #[serde(default)]
+    /// Phase.
     pub phase: TouchPhase,
     /// Multi-touch pointer id. Single-pointer scripts omit it and keep `0`.
     #[serde(default)]
@@ -250,9 +268,13 @@ pub struct InputEvent {
 /// One live multi-touch sample, ingested at the next tick boundary.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchEvent {
+    /// Pointer identifier.
     pub pointer_id: u32,
+    /// X component.
     pub x: f32,
+    /// Y component.
     pub y: f32,
+    /// Phase.
     pub phase: TouchPhase,
     /// Event time in microseconds, monotonic within one run.
     ///
@@ -281,12 +303,17 @@ pub const BUILTIN_ACTIONS: &[&str] = &[
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HeldInput {
+    /// Start tick.
     pub start_tick: u64,
+    /// End tick.
     pub end_tick: u64,
+    /// Action.
     pub action: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// X component.
     pub x: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Y component.
     pub y: Option<f32>,
 }
 
@@ -295,20 +322,28 @@ pub struct HeldInput {
 #[serde(deny_unknown_fields)]
 pub struct InputScript {
     #[serde(default)]
+    /// Events.
     pub events: Vec<InputEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Seed.
     pub seed: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Date.
     pub date: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Insets.
     pub insets: Option<SafeAreaInsets>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Stuck window.
     pub stuck_window: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Stuck threshold in pixels.
     pub stuck_threshold_px: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Held.
     pub held: Vec<HeldInput>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Defined actions.
     pub defined_actions: Vec<String>,
 }
 
@@ -342,9 +377,13 @@ impl InputScript {
 /// Why a scene could not be turned into a live world.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BuildError {
+    /// Invalid hierarchy variant.
     InvalidHierarchy(String),
+    /// Duplicate camera variant.
     DuplicateCamera,
+    /// Duplicate identifier variant.
     DuplicateId(u64),
+    /// Asset variant.
     Asset(String),
 }
 
@@ -372,6 +411,7 @@ pub struct AtlasAsset {
     pub meta_path: PathBuf,
     /// Resolved raw `.rgba` path passed to the asset source.
     pub image_path: PathBuf,
+    /// Meta.
     pub meta: AtlasMeta,
     /// Slot 0 is reserved for the renderer's white texture.
     pub texture_slot_id: u32,
@@ -380,10 +420,15 @@ pub struct AtlasAsset {
 /// CPU-only MSDF metadata and its deterministic renderer texture slot.
 #[derive(Clone, Debug)]
 pub struct FontAsset {
+    /// Reference.
     pub reference: String,
+    /// Meta path.
     pub meta_path: PathBuf,
+    /// Image path.
     pub image_path: PathBuf,
+    /// Meta.
     pub meta: MsdfFontMeta,
+    /// Texture slot identifier.
     pub texture_slot_id: u32,
 }
 
@@ -401,10 +446,12 @@ pub struct ComponentRegistry {
 }
 
 impl ComponentRegistry {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Register.
     pub fn register<T>(&mut self, name: &'static str)
     where
         T: Serialize + DeserializeOwned + Send + Sync + 'static,
@@ -422,10 +469,12 @@ impl ComponentRegistry {
         });
     }
 
+    /// Contains.
     pub fn contains(&self, name: &str) -> bool {
         self.entries.iter().any(|entry| entry.name == name)
     }
 
+    /// Names.
     pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.entries.iter().map(|entry| entry.name)
     }
@@ -470,9 +519,13 @@ pub struct Snapshot {
     /// Always [`SNAPSHOT_SCHEMA_URL`]; ignored when reading.
     #[serde(rename = "$schema", skip_deserializing, default = "snapshot_schema")]
     pub schema: &'static str,
+    /// Tick.
     pub tick: u64,
+    /// Time seconds.
     pub time_seconds: f64,
+    /// State hash.
     pub state_hash: String,
+    /// Entities.
     pub entities: Vec<SnapshotEntity>,
     /// Lazily extracted script state; omitted when no scripting hook is active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -484,10 +537,14 @@ fn snapshot_schema() -> &'static str {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+/// Snapshot entity.
 pub struct SnapshotEntity {
+    /// Identifier.
     pub id: u64,
     #[serde(default)]
+    /// Name.
     pub name: Option<String>,
+    /// Components.
     pub components: BTreeMap<String, Value>,
 }
 
@@ -678,6 +735,7 @@ impl GameApp {
         Ok(app)
     }
 
+    /// Register component.
     pub fn register_component<T>(&mut self, name: &'static str)
     where
         T: Serialize + DeserializeOwned + Send + Sync + 'static,
@@ -685,18 +743,22 @@ impl GameApp {
         self.registry.register::<T>(name);
     }
 
+    /// Registry.
     pub fn registry(&self) -> &ComponentRegistry {
         &self.registry
     }
 
+    /// Scene.
     pub fn scene(&self) -> &Scene {
         &self.scene
     }
 
+    /// Scene path.
     pub fn scene_path(&self) -> &Path {
         &self.scene_path
     }
 
+    /// World.
     pub fn world(&self) -> &MpWorld {
         &self.world
     }
@@ -730,14 +792,17 @@ impl GameApp {
         self.world.despawn(id)
     }
 
+    /// Entity.
     pub fn entity(&self, id: StableId) -> Option<Entity> {
         self.world.entity(id)
     }
 
+    /// Set name.
     pub fn set_name(&mut self, id: StableId, name: Option<String>) {
         self.names.insert(id, name);
     }
 
+    /// Find named.
     pub fn find_named(&self, name: &str) -> Option<StableId> {
         self.names.iter().find_map(|(id, candidate)| {
             candidate
@@ -747,6 +812,7 @@ impl GameApp {
         })
     }
 
+    /// Tick.
     pub fn tick(&self) -> u64 {
         self.tick
     }
@@ -788,46 +854,59 @@ impl GameApp {
             .any(|i| &self.held_actions[i][..self.held_action_lens[i] as usize] == bytes)
     }
 
+    /// Time seconds.
     pub fn time_seconds(&self) -> f64 {
         self.tick as f64 * mp_core::FIXED_TIMESTEP_SECS
     }
 
+    /// Time control.
     pub fn time_control(&self) -> &TimeControl {
         &self.time_control
     }
+    /// Time control mut.
     pub fn time_control_mut(&mut self) -> &mut TimeControl {
         &mut self.time_control
     }
+    /// World delta time.
     pub fn world_dt(&self) -> f32 {
         self.time_control.world_dt()
     }
+    /// Unscaled delta time.
     pub fn unscaled_dt(&self) -> f32 {
         self.time_control.unscaled_dt()
     }
+    /// Set time scale.
     pub fn set_time_scale(&mut self, scale: f32) {
         self.time_control.set_time_scale(scale);
     }
+    /// Hitstop.
     pub fn hitstop(&mut self, ticks: u32) {
         self.time_control.hitstop(ticks);
     }
+    /// Add unscaled system.
     pub fn add_unscaled_system(&mut self, system: FixedSystem) {
         self.unscaled_systems.push(system);
     }
+    /// World transform.
     pub fn world_transform(&self, id: StableId) -> Option<Transform> {
         hierarchy::world_transform(&self.world, id)
     }
 
+    /// Camera.
     pub fn camera(&self) -> &Camera2D {
         &self.camera
     }
 
+    /// Camera rig.
     pub fn camera_rig(&self) -> &CameraRig {
         &self.camera_rig
     }
+    /// Camera rig mut.
     pub fn camera_rig_mut(&mut self) -> &mut CameraRig {
         &mut self.camera_rig
     }
 
+    /// RNG.
     pub fn rng(&self) -> &DeterministicRng {
         &self.rng
     }
@@ -1026,6 +1105,7 @@ impl GameApp {
         })
     }
 
+    /// Set utc timestamp override.
     pub fn set_utc_timestamp_override(&mut self, seconds: Option<i64>) {
         self.utc_timestamp_override = seconds;
     }
@@ -1043,10 +1123,12 @@ impl GameApp {
         calendar::daily_seed(self.utc_date(), salt)
     }
 
+    /// Safe area.
     pub fn safe_area(&self) -> SafeAreaInsets {
         self.safe_area
     }
 
+    /// Set safe area.
     pub fn set_safe_area(&mut self, insets: SafeAreaInsets) {
         self.safe_area = insets;
     }
@@ -1077,10 +1159,12 @@ impl GameApp {
         self.buffered_touches.dropped()
     }
 
+    /// Gesture config.
     pub fn gesture_config(&self) -> GestureConfig {
         self.gestures.config()
     }
 
+    /// Set gesture config.
     pub fn set_gesture_config(&mut self, config: GestureConfig) -> bool {
         self.gestures.set_config(config)
     }
@@ -1095,10 +1179,12 @@ impl GameApp {
         self.strokes.dropped()
     }
 
+    /// Stroke config.
     pub fn stroke_config(&self) -> StrokeConfig {
         self.strokes.config()
     }
 
+    /// Set stroke config.
     pub fn set_stroke_config(&mut self, config: StrokeConfig) -> bool {
         self.strokes.set_config(config)
     }
@@ -1338,6 +1424,7 @@ impl GameApp {
         std::mem::take(&mut self.transition_event)
     }
 
+    /// Run ticks.
     pub fn run_ticks(&mut self, count: u64) {
         for _ in 0..count {
             self.step();
@@ -1572,14 +1659,17 @@ impl GameApp {
         Ok(())
     }
 
+    /// Atlas assets.
     pub fn atlas_assets(&self) -> impl Iterator<Item = &AtlasAsset> {
         runtime_assets::active_first(&self.atlases)
     }
 
+    /// Font assets.
     pub fn font_assets(&self) -> impl Iterator<Item = &FontAsset> {
         runtime_assets::active_first(&self.fonts)
     }
 
+    /// Asset source.
     pub fn asset_source(&self) -> Option<&Arc<dyn AssetSource>> {
         self.asset_source.as_ref()
     }
@@ -1683,6 +1773,7 @@ impl GameApp {
         }
     }
 
+    /// Canonical state string.
     pub fn canonical_state_string(&self) -> String {
         let snapshot = self.snapshot();
         let value = canonical_state_value(
@@ -1921,6 +2012,7 @@ impl GameApp {
         out.extend_from_slice(batch.instances());
     }
 
+    /// Camera view.
     pub fn camera_view(&self) -> CameraView {
         let (w, h) = self.canvas_size();
         self.camera_rig.view([w as f32, h as f32])
@@ -1936,6 +2028,7 @@ impl GameApp {
         self.camera_rig.step(target, [w as f32, h as f32]);
     }
 
+    /// Canvas size.
     pub fn canvas_size(&self) -> (u32, u32) {
         (
             self.scene.canvas.width.max(1),
@@ -1943,15 +2036,18 @@ impl GameApp {
         )
     }
 
+    /// Clear color.
     pub fn clear_color(&self) -> Color {
         let [r, g, b, a] = self.scene.canvas.background;
         Color::new(r, g, b, a)
     }
 
+    /// Clear color linear.
     pub fn clear_color_linear(&self) -> [f32; 4] {
         self.clear_color().to_linear()
     }
 
+    /// Background srgb8.
     pub fn background_srgb8(&self) -> [u8; 4] {
         self.clear_color().to_srgb8()
     }

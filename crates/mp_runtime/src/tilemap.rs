@@ -10,21 +10,32 @@ pub use ray::raycast_solid;
 /// One tile returned by [`tile_at`] or [`query_aabb`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileHit {
+    /// Column.
     pub col: u32,
+    /// Row.
     pub row: u32,
+    /// Tag.
     pub tag: u16,
+    /// Whether solid is enabled.
     pub solid: bool,
+    /// Cell AABB.
     pub cell_aabb: Aabb2d,
 }
 
 /// First solid tile struck by [`raycast_solid`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileRayHit {
+    /// Column.
     pub col: u32,
+    /// Row.
     pub row: u32,
+    /// Tag.
     pub tag: u16,
+    /// Distance.
     pub distance: f32,
+    /// Point.
     pub point: [f32; 2],
+    /// Normal.
     pub normal: [f32; 2],
 }
 

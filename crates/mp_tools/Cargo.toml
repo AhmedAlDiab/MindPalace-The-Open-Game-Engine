@@ -7,7 +7,16 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/mp_tools"
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+include = ["Cargo.toml", "README.md", "src/**/*"]
 
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 basis-universal.workspace = true
 fdsm.workspace = true
@@ -16,8 +25,8 @@ gltf.workspace = true
 image.workspace = true
 ktx2.workspace = true
 meshoptimizer-rs.workspace = true
-mp_platform = { path = "../mp_platform" }
-mp_schema = { path = "../mp_schema", features = ["schema-gen"] }
+mp_platform.workspace = true
+mp_schema = { workspace = true, features = ["schema-gen"] }
 nalgebra.workspace = true
 png.workspace = true
 schemars.workspace = true

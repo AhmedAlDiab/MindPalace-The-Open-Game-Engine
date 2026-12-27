@@ -19,16 +19,25 @@ pub use screenshot::{
 };
 pub use services::{BillingRequest, GamesRequest};
 
+/// Maximum haptic requests constant.
 pub const MAX_HAPTIC_REQUESTS: usize = 32;
+/// Maximum storage requests constant.
 pub const MAX_STORAGE_REQUESTS: usize = 16;
+/// Maximum storage replies constant.
 pub const MAX_STORAGE_REPLIES: usize = 16;
+/// Maximum url requests constant.
 pub const MAX_URL_REQUESTS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Haptic request enumeration.
 pub enum HapticRequest {
+    /// Kind variant.
     Kind(HapticKind),
+    /// Primitive variant.
     Primitive {
+        /// Primitive.
         primitive: HapticPrimitive,
+        /// Intensity.
         intensity: f32,
     },
 }
@@ -49,11 +58,28 @@ impl From<(HapticPrimitive, f32)> for HapticRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// Storage request enumeration.
 pub enum StorageRequest {
-    Read { key: String },
-    Save { key: String, value: Vec<u8> },
-    Delete { key: String },
+    /// Read a stored value by key.
+    Read {
+        /// Key.
+        key: String,
+    },
+    /// Persist a value under a key.
+    Save {
+        /// Key.
+        key: String,
+        /// Value.
+        value: Vec<u8>,
+    },
+    /// Delete a stored key.
+    Delete {
+        /// Key.
+        key: String,
+    },
+    /// List variant.
     List,
+    /// Flush variant.
     Flush,
 }
 
@@ -181,6 +207,7 @@ impl GameApp {
     pub fn set_haptics_enabled(&mut self, enabled: bool) {
         self.host_requests.haptics_enabled = enabled;
     }
+    /// Haptics enabled.
     pub fn haptics_enabled(&self) -> bool {
         self.host_requests.haptics_enabled
     }
@@ -202,9 +229,11 @@ impl GameApp {
     pub fn request_open_url(&mut self, url: impl Into<String>) -> bool {
         self.host_requests.open_urls.push(url.into())
     }
+    /// Take open url requests.
     pub fn take_open_url_requests(&mut self) -> impl Iterator<Item = String> + '_ {
         std::iter::from_fn(|| self.host_requests.open_urls.pop())
     }
+    /// Dropped open url count.
     pub fn dropped_open_url_count(&self) -> u32 {
         self.host_requests.open_urls.dropped
     }
@@ -212,6 +241,7 @@ impl GameApp {
     pub fn request_exit_to_home(&mut self) {
         self.host_requests.exit_to_home = true;
     }
+    /// Take exit to home request.
     pub fn take_exit_to_home_request(&mut self) -> bool {
         std::mem::take(&mut self.host_requests.exit_to_home)
     }
@@ -219,15 +249,19 @@ impl GameApp {
     pub fn take_haptics(&mut self) -> impl Iterator<Item = HapticRequest> + '_ {
         std::iter::from_fn(|| self.host_requests.haptics.pop())
     }
+    /// Dropped haptic count.
     pub fn dropped_haptic_count(&self) -> u32 {
         self.host_requests.haptics.dropped
     }
+    /// Request storage.
     pub fn request_storage(&mut self, request: StorageRequest) -> bool {
         self.host_requests.storage.push(request)
     }
+    /// Take storage requests.
     pub fn take_storage_requests(&mut self) -> impl Iterator<Item = StorageRequest> + '_ {
         std::iter::from_fn(|| self.host_requests.storage.pop())
     }
+    /// Dropped storage count.
     pub fn dropped_storage_count(&self) -> u32 {
         self.host_requests.storage.dropped
     }
@@ -296,6 +330,7 @@ impl GameApp {
         }
         None
     }
+    /// Dropped storage reply count.
     pub fn dropped_storage_reply_count(&self) -> u32 {
         self.host_requests.replies.dropped
     }
@@ -303,6 +338,7 @@ impl GameApp {
     pub fn push_back_press(&mut self) {
         self.host_requests.back = true;
     }
+    /// Back pressed.
     pub fn back_pressed(&self) -> bool {
         self.host_requests.back
     }

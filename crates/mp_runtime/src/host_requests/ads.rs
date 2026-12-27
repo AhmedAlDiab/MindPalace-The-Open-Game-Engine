@@ -3,40 +3,67 @@ use crate::GameApp;
 use mp_platform::{AdEventKind, AdEventReply, AdKind, ConsentReply};
 
 #[derive(Clone, Debug, PartialEq)]
+/// Ad request enumeration.
 pub enum AdRequest {
+    /// Request consent variant.
     RequestConsent,
+    /// Show privacy options variant.
     ShowPrivacyOptions,
+    /// Load variant.
     Load {
+        /// Kind.
         kind: AdKind,
+        /// Placement.
         placement: String,
     },
+    /// Show variant.
     Show {
+        /// Kind.
         kind: AdKind,
+        /// Placement.
         placement: String,
     },
+    /// Show native variant.
     ShowNative {
+        /// Placement.
         placement: String,
+        /// Canvas rectangle.
         canvas_rect: [f32; 4],
+        /// Whether dark is enabled.
         dark: bool,
     },
+    /// Show native physical variant.
     ShowNativePhysical {
+        /// Placement.
         placement: String,
+        /// Rectangle in pixels.
         rect_px: [i32; 4],
+        /// Whether dark is enabled.
         dark: bool,
     },
+    /// Hide banner variant.
     HideBanner,
+    /// Destroy banner variant.
     DestroyBanner,
+    /// Hide native variant.
     HideNative,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Ad state enumeration.
 pub enum AdState {
     #[default]
+    /// Idle variant.
     Idle,
+    /// Loaded variant.
     Loaded,
+    /// Shown variant.
     Shown,
+    /// Closed variant.
     Closed,
+    /// Hidden variant.
     Hidden,
+    /// Failed variant.
     Failed,
 }
 
@@ -120,6 +147,7 @@ impl GameApp {
     pub fn request_ad(&mut self, request: AdRequest) -> bool {
         self.host_requests.ads.push(request)
     }
+    /// Drain ad requests.
     pub fn drain_ad_requests(&mut self) -> impl Iterator<Item = AdRequest> + '_ {
         std::iter::from_fn(|| self.host_requests.ads.pop())
     }
@@ -136,6 +164,7 @@ impl GameApp {
             events.remove(0)
         }
     }
+    /// Dropped ad events.
     pub fn dropped_ad_events(&self) -> u32 {
         self.host_requests.ad_events.dropped
     }
@@ -143,6 +172,7 @@ impl GameApp {
     pub fn ad_state(&self, kind: AdKind) -> AdState {
         self.host_requests.ad_events.states[kind.index()]
     }
+    /// Push consent event.
     pub fn push_consent_event(&mut self, event: ConsentReply) -> bool {
         self.host_requests.consent_state = Some(event.clone());
         self.host_requests.consent_events.push(event)
@@ -151,9 +181,11 @@ impl GameApp {
     pub fn take_consent_event(&mut self) -> Option<ConsentReply> {
         self.host_requests.consent_events.pop()
     }
+    /// Consent state.
     pub fn consent_state(&self) -> Option<&ConsentReply> {
         self.host_requests.consent_state.as_ref()
     }
+    /// Push host resumed.
     pub fn push_host_resumed(&mut self) {
         self.host_requests.resumed = true;
     }

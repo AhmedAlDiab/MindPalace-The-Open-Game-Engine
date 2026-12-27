@@ -15,6 +15,7 @@ pub struct TriangleHit3 {
     pub t: f32,
     /// Barycentric `(u, v)` coordinates (`w = 1 - u - v`).
     pub barycentric: [f32; 2],
+    /// Point.
     pub point: [f32; 3],
     /// Normalized geometric normal facing against the ray direction.
     pub normal: [f32; 3],
@@ -25,6 +26,7 @@ pub struct TriangleHit3 {
 pub struct MeshPickHit {
     /// Zero-based triangle index (`indices[3*i .. 3*i+3]`).
     pub triangle_index: u32,
+    /// Hit.
     pub hit: TriangleHit3,
 }
 

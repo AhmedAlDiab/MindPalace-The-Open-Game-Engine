@@ -12,18 +12,26 @@ use crate::types::{DepthStencilAttachmentDesc, LoadOp, Scissor, Viewport};
 /// Descriptor for one render-graph viewport node (offscreen target or surface).
 #[derive(Clone, Copy, Debug)]
 pub struct ViewportNodeDesc<'a> {
+    /// Label.
     pub label: &'static str,
+    /// Target.
     pub target: RenderTargetRef,
+    /// Viewport.
     pub viewport: Option<Viewport>,
+    /// Scissor.
     pub scissor: Option<Scissor>,
+    /// Clear color.
     pub clear_color: Option<Color>,
+    /// Resolve target.
     pub resolve_target: Option<RenderTargetRef>,
+    /// Depth stencil.
     pub depth_stencil: Option<DepthStencilAttachmentDesc>,
     /// Offscreen targets sampled by this node (creates implicit read-after-write edges).
     pub reads: &'a [RenderTargetId],
 }
 
 impl<'a> ViewportNodeDesc<'a> {
+    /// Create a new instance.
     pub const fn new(label: &'static str, target: RenderTargetRef) -> Self {
         Self {
             label,
@@ -41,8 +49,11 @@ impl<'a> ViewportNodeDesc<'a> {
 /// Validation failure returned by [`RenderGraph::depends_on`] or [`RenderGraph::compile`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderGraphError {
+    /// Self dependency variant.
     SelfDependency(NodeId),
+    /// Cycle detected variant.
     CycleDetected,
+    /// Invalid dependency variant.
     InvalidDependency(NodeId),
 }
 
@@ -92,10 +103,12 @@ pub struct RenderGraph {
 }
 
 impl RenderGraph {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Return a copy configured with capacity.
     pub fn with_capacity(nodes: usize) -> Self {
         let mut node_cmds = Vec::with_capacity(nodes);
         for _ in 0..nodes {
@@ -283,10 +296,12 @@ impl RenderGraph {
         Ok(&self.compiled)
     }
 
+    /// Compiled.
     pub fn compiled(&self) -> &CommandList {
         &self.compiled
     }
 
+    /// Execution order.
     pub fn execution_order(&self) -> &[NodeId] {
         &self.execution_ids
     }

@@ -7,11 +7,14 @@ use serde::{Deserialize, Serialize};
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 pub struct GridCoord {
+    /// Column.
     pub col: i32,
+    /// Row.
     pub row: i32,
 }
 
 impl GridCoord {
+    /// Create a new instance.
     pub const fn new(col: i32, row: i32) -> Self {
         Self { col, row }
     }
@@ -38,13 +41,18 @@ pub(crate) fn to_i32_checked(value: f32) -> Option<i32> {
 /// Rectangular square grid with deterministic N/E/S/W and 8-way topology.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SquareGrid {
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
+    /// Cell size.
     pub cell_size: [f32; 2],
+    /// Origin.
     pub origin: [f32; 2],
 }
 
 impl SquareGrid {
+    /// Create a new instance.
     pub const fn new(width: u32, height: u32, cell_size: [f32; 2], origin: [f32; 2]) -> Self {
         Self {
             width,
@@ -54,10 +62,12 @@ impl SquareGrid {
         }
     }
 
+    /// In bounds.
     pub fn in_bounds(&self, c: GridCoord) -> bool {
         c.col >= 0 && c.row >= 0 && (c.col as u32) < self.width && (c.row as u32) < self.height
     }
 
+    /// Index.
     pub fn index(&self, c: GridCoord) -> Option<usize> {
         if !self.in_bounds(c) {
             return None;
@@ -67,6 +77,7 @@ impl SquareGrid {
             .checked_add(c.col as usize)
     }
 
+    /// Construct from index.
     pub fn from_index(&self, idx: usize) -> Option<GridCoord> {
         let w = self.width as usize;
         let h = self.height as usize;
@@ -111,14 +122,17 @@ impl SquareGrid {
         out
     }
 
+    /// Manhattan.
     pub fn manhattan(a: GridCoord, b: GridCoord) -> u32 {
         a.col.abs_diff(b.col).saturating_add(a.row.abs_diff(b.row))
     }
 
+    /// Chebyshev.
     pub fn chebyshev(a: GridCoord, b: GridCoord) -> u32 {
         a.col.abs_diff(b.col).max(a.row.abs_diff(b.row))
     }
 
+    /// Cell center.
     pub fn cell_center(&self, c: GridCoord) -> [f32; 2] {
         [
             self.origin[0] + (c.col as f32 + 0.5) * self.cell_size[0],
@@ -126,6 +140,7 @@ impl SquareGrid {
         ]
     }
 
+    /// Pick cell.
     pub fn pick_cell(&self, point: [f32; 2]) -> Option<GridCoord> {
         if !valid_point_origin_size(point, self.origin, self.cell_size) {
             return None;
@@ -140,13 +155,18 @@ impl SquareGrid {
 /// Diamond isometric grid with deterministic depth-sort and extrusion helpers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IsoGrid {
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
+    /// Tile size.
     pub tile_size: [f32; 2],
+    /// Origin.
     pub origin: [f32; 2],
 }
 
 impl IsoGrid {
+    /// Create a new instance.
     pub const fn new(width: u32, height: u32, tile_size: [f32; 2], origin: [f32; 2]) -> Self {
         Self {
             width,
@@ -156,10 +176,12 @@ impl IsoGrid {
         }
     }
 
+    /// In bounds.
     pub fn in_bounds(&self, c: GridCoord) -> bool {
         c.col >= 0 && c.row >= 0 && (c.col as u32) < self.width && (c.row as u32) < self.height
     }
 
+    /// Index.
     pub fn index(&self, c: GridCoord) -> Option<usize> {
         if !self.in_bounds(c) {
             return None;
@@ -169,6 +191,7 @@ impl IsoGrid {
             .checked_add(c.col as usize)
     }
 
+    /// Construct from index.
     pub fn from_index(&self, idx: usize) -> Option<GridCoord> {
         let w = self.width as usize;
         let h = self.height as usize;
@@ -178,10 +201,12 @@ impl IsoGrid {
         Some(GridCoord::new((idx % w) as i32, (idx / w) as i32))
     }
 
+    /// Neighbors4.
     pub fn neighbors4(&self, c: GridCoord) -> [Option<GridCoord>; 4] {
         SquareGrid::new(self.width, self.height, self.tile_size, self.origin).neighbors4(c)
     }
 
+    /// Cell center.
     pub fn cell_center(&self, c: GridCoord) -> [f32; 2] {
         let (half_w, half_h) = (self.tile_size[0] * 0.5, self.tile_size[1] * 0.5);
         let (col, row) = (c.col as f32, c.row as f32);
@@ -191,6 +216,7 @@ impl IsoGrid {
         ]
     }
 
+    /// Pick cell.
     pub fn pick_cell(&self, point: [f32; 2]) -> Option<GridCoord> {
         if !valid_point_origin_size(point, self.origin, self.tile_size) {
             return None;

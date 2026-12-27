@@ -135,9 +135,13 @@ impl fmt::Display for StorageError {
 /// JVM; this trait is for backends that can answer immediately, so callers get
 /// values and errors instead of events.
 pub trait SyncStorage {
+    /// Read.
     fn read(&self, key: &str) -> Result<Vec<u8>, StorageError>;
+    /// Save.
     fn save(&self, key: &str, value: &[u8]) -> Result<(), StorageError>;
+    /// Delete.
     fn delete(&self, key: &str) -> Result<(), StorageError>;
+    /// List.
     fn list(&self) -> Result<Vec<String>, StorageError>;
 
     /// Force pending writes to disk. In-memory backends do nothing.
@@ -166,27 +170,52 @@ pub trait SyncStorage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StorageReply {
     /// A value read back from the encrypted store.
-    Value { key: String, value: Vec<u8> },
+    Value {
+        /// Key.
+        key: String,
+        /// Value.
+        value: Vec<u8>,
+    },
     /// The key does not exist.
-    Missing { key: String },
+    Missing {
+        /// Key.
+        key: String,
+    },
     /// A write succeeded.
-    Written { key: String },
+    Written {
+        /// Key.
+        key: String,
+    },
     /// A delete succeeded.
-    Deleted { key: String },
+    Deleted {
+        /// Key.
+        key: String,
+    },
     /// Every stored key.
     Keys(Vec<String>),
     /// The value exists but cannot be decrypted.
-    Corrupted { key: String },
+    Corrupted {
+        /// Key.
+        key: String,
+    },
     /// Every earlier write reached the disk.
     Flushed,
     /// The command was rejected before it reached the store (missing key,
     /// missing/odd `hex`, …). Carries the key when the command named one.
-    BadPayload { key: Option<String> },
+    BadPayload {
+        /// Key.
+        key: Option<String>,
+    },
     /// The directory could not be listed. Distinct from [`Self::Corrupted`]:
     /// no single key failed to decrypt.
     ListFailed,
     /// A storage backend error distinct from malformed commands and damaged data.
-    Failed { key: Option<String>, reason: String },
+    Failed {
+        /// Key.
+        key: Option<String>,
+        /// Reason.
+        reason: String,
+    },
     /// The payload is not a storage reply.
     Invalid,
 }
@@ -308,6 +337,7 @@ pub struct StorageState {
 }
 
 impl StorageState {
+    /// Create a new instance.
     pub fn new() -> Self {
         Self::default()
     }
@@ -322,10 +352,12 @@ impl StorageState {
         self.corrupted.remove(key);
     }
 
+    /// Return `true` if corrupted.
     pub fn is_corrupted(&self, key: &str) -> bool {
         self.corrupted.contains(key)
     }
 
+    /// Corrupted keys.
     pub fn corrupted_keys(&self) -> impl Iterator<Item = &str> {
         self.corrupted.iter().map(String::as_str)
     }

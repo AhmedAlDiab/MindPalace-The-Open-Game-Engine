@@ -8,13 +8,18 @@ use crate::skinning::SkeletonPose3D;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ChannelPath3D {
+    /// Translation variant.
     Translation = 0,
+    /// Rotation variant.
     Rotation = 1,
+    /// Scale variant.
     Scale = 2,
+    /// Morph weights variant.
     MorphWeights = 3,
 }
 
 impl ChannelPath3D {
+    /// Construct from u8.
     pub fn from_u8(v: u8) -> Result<Self, String> {
         match v {
             0 => Ok(Self::Translation),
@@ -30,12 +35,16 @@ impl ChannelPath3D {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Interpolation3D {
+    /// Step variant.
     Step = 0,
+    /// Linear variant.
     Linear = 1,
+    /// Cubic spline variant.
     CubicSpline = 2,
 }
 
 impl Interpolation3D {
+    /// Construct from u8.
     pub fn from_u8(v: u8) -> Result<Self, String> {
         match v {
             0 => Ok(Self::Step),
@@ -49,30 +58,42 @@ impl Interpolation3D {
 /// One sampled animation track.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimationChannel3D {
+    /// Target index.
     pub target_index: u16,
+    /// Path.
     pub path: ChannelPath3D,
+    /// Interpolation.
     pub interpolation: Interpolation3D,
+    /// Times.
     pub times: Vec<f32>,
+    /// Values.
     pub values: Vec<f32>,
 }
 
 /// One named animation clip containing multiple channels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimationClip3D {
+    /// Name.
     pub name: String,
+    /// Duration in seconds.
     pub duration_secs: f32,
+    /// Channels.
     pub channels: Vec<AnimationChannel3D>,
 }
 
 /// Lightweight playback cursor for an [`AnimationClip3D`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnimationPlayer3D {
+    /// Time in seconds.
     pub time_secs: f32,
+    /// Speed.
     pub speed: f32,
+    /// Whether looping is enabled.
     pub looping: bool,
 }
 
 impl AnimationPlayer3D {
+    /// Create a new instance.
     pub const fn new(speed: f32, looping: bool) -> Self {
         Self {
             time_secs: 0.0,
@@ -81,6 +102,7 @@ impl AnimationPlayer3D {
         }
     }
 
+    /// Advance.
     pub fn advance(&mut self, dt_secs: f32, duration_secs: f32) {
         if duration_secs <= 0.0 {
             self.time_secs = 0.0;

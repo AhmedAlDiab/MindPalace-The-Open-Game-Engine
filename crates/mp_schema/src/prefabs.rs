@@ -12,6 +12,8 @@ use crate::{Components, EntityDef, Scene, Transform, ValidationReport};
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PrefabDef {
+    #[allow(missing_docs)]
+    // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub components: Components,
 }
 
@@ -20,9 +22,12 @@ pub struct PrefabDef {
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct InstanceTable {
+    /// Prefab.
     pub prefab: String,
     #[serde(default)]
+    /// Fields.
     pub fields: Vec<String>,
+    /// Rows.
     pub rows: Vec<Vec<Value>>,
 }
 

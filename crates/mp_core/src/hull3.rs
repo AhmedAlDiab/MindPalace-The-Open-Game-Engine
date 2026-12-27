@@ -10,23 +10,31 @@ use crate::aabb3::{Aabb3, finite3};
 /// Bounding sphere in 3D space.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sphere3 {
+    /// Center.
     pub center: [f32; 3],
+    /// Radius.
     pub radius: f32,
 }
 
 /// Bounding capsule defined by segment `a..=b` and `radius`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Capsule3 {
+    /// A.
     pub a: [f32; 3],
+    /// B.
     pub b: [f32; 3],
+    /// Radius.
     pub radius: f32,
 }
 
 /// Deterministic bounded convex hull mesh with outward-facing triangle winding.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConvexHull3 {
+    /// Vertices.
     pub vertices: Vec<[f32; 3]>,
+    /// Triangles.
     pub triangles: Vec<[u32; 3]>,
+    /// Bounds.
     pub bounds: Aabb3,
 }
 

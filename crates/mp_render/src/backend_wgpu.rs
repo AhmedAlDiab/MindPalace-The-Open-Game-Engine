@@ -1,4 +1,4 @@
-//! Concrete `wgpu` implementation of [`GpuBackend`] and [`AsyncGpuBackend`].
+//! Concrete `wgpu` implementation of [`GpuBackend`] and `AsyncGpuBackend`.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -51,6 +51,7 @@ pub struct WgpuBackend {
 }
 
 impl WgpuBackend {
+    /// Create a new instance.
     pub fn new(gpu: GpuContext) -> Self {
         Self {
             gpu,
@@ -60,6 +61,7 @@ impl WgpuBackend {
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// New headless.
     pub fn new_headless() -> Result<Self, RenderError> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
@@ -67,10 +69,12 @@ impl WgpuBackend {
         Ok(Self::new(gpu))
     }
 
+    /// GPU.
     pub fn gpu(&self) -> &GpuContext {
         &self.gpu
     }
 
+    /// Adapter info.
     pub fn adapter_info(&self) -> crate::types::AdapterInfo {
         let info = self.gpu.adapter.get_info();
         crate::types::AdapterInfo {
@@ -84,6 +88,7 @@ impl WgpuBackend {
         }
     }
 
+    /// Set surface target.
     pub fn set_surface_target(&mut self, target: Option<RenderTargetId>) {
         self.lock().surface_target = target;
     }

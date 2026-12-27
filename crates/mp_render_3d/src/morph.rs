@@ -2,19 +2,24 @@
 
 use crate::mesh::Vertex3D;
 
+/// Maximum morph targets constant.
 pub const MAX_MORPH_TARGETS: usize = 8;
 
 /// Position and normal deltas for one morph target.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MorphTarget3D {
+    /// Position deltas.
     pub position_deltas: Vec<[f32; 3]>,
+    /// Normal deltas.
     pub normal_deltas: Vec<[f32; 3]>,
 }
 
 /// Reusable morph blending scratch state (0 heap allocs after warmup).
 #[derive(Clone, Debug, Default)]
 pub struct MorphState3D {
+    /// Weights.
     pub weights: [f32; MAX_MORPH_TARGETS],
+    /// Scratch vertices.
     pub scratch_vertices: Vec<Vertex3D>,
 }
 

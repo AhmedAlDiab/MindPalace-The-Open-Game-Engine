@@ -6,14 +6,23 @@ use crate::tree::UIRect;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PinAnchor {
     #[default]
+    /// Center variant.
     Center,
+    /// Top variant.
     Top,
+    /// Bottom variant.
     Bottom,
+    /// Left variant.
     Left,
+    /// Right variant.
     Right,
+    /// Top left variant.
     TopLeft,
+    /// Top right variant.
     TopRight,
+    /// Bottom left variant.
     BottomLeft,
+    /// Bottom right variant.
     BottomRight,
 }
 

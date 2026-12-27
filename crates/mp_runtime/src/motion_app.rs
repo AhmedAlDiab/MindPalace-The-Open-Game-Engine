@@ -91,21 +91,26 @@ impl GameApp {
             && self.motion.tweens.stop_script_position(id)
     }
 
+    /// Tweens mut.
     pub fn tweens_mut(&mut self) -> &mut TweenPool {
         &mut self.motion.tweens
     }
+    /// Timelines mut.
     pub fn timelines_mut(&mut self) -> &mut TimelinePool {
         &mut self.motion.timelines
     }
+    /// Completed timeline tags.
     pub fn completed_timeline_tags(&self) -> &[u32] {
         self.motion.timelines.completed_tags()
     }
+    /// Dropped tweens.
     pub fn dropped_tweens(&self) -> u32 {
         self.motion
             .tweens
             .dropped_tweens()
             .saturating_add(self.fx.dropped_tweens())
     }
+    /// Dropped timelines.
     pub fn dropped_timelines(&self) -> u32 {
         self.motion.timelines.dropped_timelines()
     }

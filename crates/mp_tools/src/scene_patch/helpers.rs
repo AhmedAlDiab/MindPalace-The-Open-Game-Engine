@@ -4,10 +4,15 @@ use serde_json::{Number, Value};
 /// Structured failure context for an invalid or missing RFC 6901 pointer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PointerDiagnosis {
+    /// Failed pointer.
     pub failed_pointer: String,
+    /// Nearest valid pointer.
     pub nearest_valid_pointer: String,
+    /// Failed token.
     pub failed_token: String,
+    /// Available keys.
     pub available_keys: Vec<String>,
+    /// Array length.
     pub array_len: Option<usize>,
 }
 

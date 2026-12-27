@@ -12,7 +12,9 @@ use super::{BITSET_WORDS, CELL_SIZE, CollisionWorld, Entry};
 /// A raycast hit attributed to an entity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EntityRayHit {
+    /// Entity.
     pub entity: StableId,
+    /// Hit.
     pub hit: RayHit2d,
 }
 
@@ -21,9 +23,11 @@ pub struct EntityRayHit {
 pub struct OverlapPair {
     /// Lower `StableId` of the pair.
     pub a: StableId,
+    /// B.
     pub b: StableId,
     /// Minimum translation vector applied to `a` to separate it from `b`.
     pub mtv: [f32; 2],
+    /// Is trigger.
     pub is_trigger: bool,
 }
 

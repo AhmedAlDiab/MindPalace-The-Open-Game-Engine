@@ -7,11 +7,14 @@ use crate::camera::Camera3D;
 pub struct DirectionalLight {
     /// Direction the light travels (normalised by [`DirectionalLight::new`]).
     pub direction: [f32; 3],
+    /// Color.
     pub color: [f32; 3],
+    /// Ambient.
     pub ambient: [f32; 3],
 }
 
 impl DirectionalLight {
+    /// Create a new instance.
     pub fn new(direction: [f32; 3], color: [f32; 3], ambient: [f32; 3]) -> Self {
         let len = (direction[0] * direction[0]
             + direction[1] * direction[1]
@@ -40,10 +43,15 @@ impl Default for DirectionalLight {
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct SceneUniform {
+    /// View proj.
     pub view_proj: [[f32; 4]; 4],
+    /// Camera position.
     pub camera_pos: [f32; 4],
+    /// Light direction.
     pub light_dir: [f32; 4],
+    /// Light color.
     pub light_color: [f32; 4],
+    /// Ambient.
     pub ambient: [f32; 4],
 }
 
@@ -51,6 +59,7 @@ const _: () = assert!(core::mem::size_of::<SceneUniform>() == 128);
 const _: () = assert!(core::mem::align_of::<SceneUniform>() == 16);
 
 impl SceneUniform {
+    /// Create a new instance.
     pub fn new(camera: &Camera3D, aspect: f32, light: &DirectionalLight) -> Self {
         Self {
             view_proj: camera.view_projection(aspect),
@@ -131,10 +140,12 @@ pub fn normal_matrix_from_model(model: [[f32; 4]; 4]) -> [[f32; 4]; 3] {
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct ObjectUniform {
+    /// Model.
     pub model: [[f32; 4]; 4],
     /// Inverse-transpose of `model`'s rotation/scale (see
     /// [`normal_matrix_from_model`]), as three column-major `vec4` columns.
     pub normal_matrix: [[f32; 4]; 3],
+    /// Base color.
     pub base_color: [f32; 4],
     /// `x` = specular exponent, `y` = specular strength.
     pub params: [f32; 4],
@@ -144,6 +155,7 @@ const _: () = assert!(core::mem::size_of::<ObjectUniform>() == 144);
 const _: () = assert!(core::mem::align_of::<ObjectUniform>() == 16);
 
 impl ObjectUniform {
+    /// Create a new instance.
     pub fn new(
         model: [[f32; 4]; 4],
         base_color: [f32; 4],

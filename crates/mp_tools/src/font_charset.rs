@@ -14,9 +14,13 @@ pub const MAX_CHARSET_LEN: usize = 4_096;
 /// Named Unicode charset presets supported by `mp bake font --preset`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CharsetPreset {
+    /// Ascii variant.
     Ascii,
+    /// Latin1 variant.
     Latin1,
+    /// Cyrillic variant.
     Cyrillic,
+    /// Arabic forms variant.
     ArabicForms,
 }
 

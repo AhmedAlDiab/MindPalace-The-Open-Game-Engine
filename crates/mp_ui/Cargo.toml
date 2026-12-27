@@ -7,8 +7,17 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/mp_ui"
+readme = "README.md"
+keywords.workspace = true
+categories = ["gui", "game-development"]
+include = ["Cargo.toml", "README.md", "src/**/*"]
 
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 log.workspace = true
-mp_platform = { path = "../mp_platform" }
+mp_platform.workspace = true
 taffy.workspace = true

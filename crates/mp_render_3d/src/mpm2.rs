@@ -13,29 +13,44 @@ use crate::morph::MorphTarget3D;
 use crate::mpm2_sections::{parse_animations, parse_morphs, parse_skin, read_f32, read_u32};
 use crate::skinning::{Skeleton3D, SkinVertex3D};
 
+/// Mpm2 magic constant.
 pub const MPM2_MAGIC: [u8; 4] = *b"MPM2";
+/// Mpm2 version constant.
 pub const MPM2_VERSION: u32 = 2;
+/// Flag meshopt compressed constant.
 pub const FLAG_MESHOPT_COMPRESSED: u32 = 1 << 0;
+/// Flag has skin constant.
 pub const FLAG_HAS_SKIN: u32 = 1 << 1;
+/// Flag has morphs constant.
 pub const FLAG_HAS_MORPHS: u32 = 1 << 2;
+/// Flag has animations constant.
 pub const FLAG_HAS_ANIMATIONS: u32 = 1 << 3;
+/// Flag has levels of detail constant.
 pub const FLAG_HAS_LODS: u32 = 1 << 4;
 
 /// Decoded LOD level from an `MPM2` (or `MPM1`) asset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BakedLod3D {
+    /// Vertices.
     pub vertices: Vec<Vertex3D>,
+    /// Indices.
     pub indices: Vec<u32>,
+    /// Screen error.
     pub screen_error: f32,
 }
 
 /// Complete decoded `MPM2` runtime asset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BakedAsset3D {
+    /// Levels of detail.
     pub lods: Vec<BakedLod3D>,
+    /// Skeleton.
     pub skeleton: Option<Skeleton3D>,
+    /// Skin vertices.
     pub skin_vertices: Vec<SkinVertex3D>,
+    /// Morph targets.
     pub morph_targets: Vec<MorphTarget3D>,
+    /// Animations.
     pub animations: Vec<AnimationClip3D>,
 }
 

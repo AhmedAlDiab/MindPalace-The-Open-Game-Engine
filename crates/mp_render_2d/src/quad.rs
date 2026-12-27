@@ -49,6 +49,7 @@ pub const QUAD_FLAG_MSDF_TEXT: u32 = QUAD_MODE_MSDF;
 
 #[repr(C, align(16))]
 #[derive(Copy, Clone, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+/// Quad instance.
 pub struct QuadInstance {
     /// 0..64 — translate * rotate * scale(half_extent)
     pub model_matrix: [f32; 16],
@@ -256,10 +257,12 @@ impl QuadInstance {
         self
     }
 
+    /// Mode.
     pub fn mode(&self) -> u32 {
         self.flags[0]
     }
 
+    /// Atlas identifier.
     pub fn atlas_id(&self) -> u32 {
         self.flags[1]
     }
@@ -273,6 +276,7 @@ impl QuadInstance {
         }
     }
 
+    /// Vertex layout constant.
     pub const VERTEX_LAYOUT: mp_render::VertexBufferLayoutDesc<'static> =
         mp_render::VertexBufferLayoutDesc {
             array_stride: core::mem::size_of::<QuadInstance>() as u64,

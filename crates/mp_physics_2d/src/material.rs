@@ -7,8 +7,11 @@ use crate::shape::{ColliderShape, ConvexPolygon2D, add, cross, dot, finite2, sub
 /// Surface and density properties for a rigid body.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material2D {
+    /// Density.
     pub density: f32,
+    /// Restitution.
     pub restitution: f32,
+    /// Friction.
     pub friction: f32,
 }
 
@@ -23,6 +26,7 @@ impl Default for Material2D {
 }
 
 impl Material2D {
+    /// Sanitized.
     pub fn sanitized(self) -> Option<Self> {
         if !self.density.is_finite() || self.density <= 0.0 {
             return None;
@@ -49,10 +53,15 @@ impl Material2D {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CombineRule {
     #[default]
+    /// Average variant.
     Average,
+    /// Minimum variant.
     Min,
+    /// Maximum variant.
     Max,
+    /// Multiply variant.
     Multiply,
+    /// Geometric mean variant.
     GeometricMean,
 }
 
@@ -99,8 +108,11 @@ pub const MAX_MATERIALS: usize = 64;
 /// Shared physical material paired with explicit combine rules.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SharedMaterial {
+    /// Material.
     pub material: Material2D,
+    /// Friction combine.
     pub friction_combine: CombineRule,
+    /// Restitution combine.
     pub restitution_combine: CombineRule,
 }
 
@@ -115,6 +127,7 @@ impl From<Material2D> for SharedMaterial {
 }
 
 impl SharedMaterial {
+    /// Sanitized.
     pub fn sanitized(self) -> Option<Self> {
         Some(Self {
             material: self.material.sanitized()?,
@@ -137,12 +150,14 @@ impl Default for MaterialTable {
 }
 
 impl MaterialTable {
+    /// Create a new instance.
     pub const fn new() -> Self {
         Self {
             slots: [None; MAX_MATERIALS],
         }
     }
 
+    /// Add.
     pub fn add(&mut self, material: SharedMaterial) -> Option<MaterialId> {
         let sanitized = material.sanitized()?;
         let idx = self.slots.iter().position(Option::is_none)?;
@@ -150,6 +165,7 @@ impl MaterialTable {
         Some(MaterialId(idx as u16))
     }
 
+    /// Set.
     pub fn set(&mut self, id: MaterialId, material: SharedMaterial) -> bool {
         let Some(sanitized) = material.sanitized() else {
             return false;
@@ -161,10 +177,12 @@ impl MaterialTable {
         true
     }
 
+    /// Get.
     pub fn get(&self, id: MaterialId) -> Option<SharedMaterial> {
         self.slots.get(id.0 as usize).copied().flatten()
     }
 
+    /// Remove.
     pub fn remove(&mut self, id: MaterialId) -> bool {
         let Some(slot) = self.slots.get_mut(id.0 as usize) else {
             return false;
@@ -176,16 +194,22 @@ impl MaterialTable {
 /// One sub-shape contribution for [`composite_body_properties`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MaterialPiece {
+    /// Shape.
     pub shape: ColliderShape,
+    /// Offset.
     pub offset: [f32; 2],
+    /// Density.
     pub density: f32,
 }
 
 /// Combined mass, moment of inertia (about centroid), and centroid offset.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CompositeProperties {
+    /// Mass.
     pub mass: f32,
+    /// Inertia.
     pub inertia: f32,
+    /// Centroid.
     pub centroid: [f32; 2],
 }
 
