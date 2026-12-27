@@ -253,6 +253,8 @@ struct PreviewState {
     last_frame: Instant,
     cadence: PreviewCadence,
     pointer: PointerState,
+    /// True only while pointer `0` has an active drag that began inside the viewport.
+    active_viewport_drag: bool,
     phone_frame: bool,
     canvas: (u32, u32),
     camera: CameraView,
@@ -298,12 +300,14 @@ impl PreviewState {
             .graphics
             .as_mut()
             .ok_or("preview graphics unavailable")?;
-        graphics.textures = upload_preview_textures(
+        let next = upload_preview_textures(
             &self.app,
             &mut graphics.renderer2d,
             &mut backend,
             Some(&graphics.textures),
         )?;
+        let old = std::mem::replace(&mut graphics.textures, next);
+        old.destroy(&mut backend);
         Ok(())
     }
 }
@@ -347,6 +351,12 @@ fn apply_initial_shader(
 }
 
 impl PreviewGraphics {
+    fn destroy(self, backend: &mut dyn mp_render::GpuBackend) {
+        self.renderer2d.destroy(backend);
+        self.materials.destroy(backend);
+        self.textures.destroy(backend);
+    }
+
     fn new(
         app: &GameApp,
         renderer: &RenderManager,
@@ -591,6 +601,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             last_frame: now,
             cadence: PreviewCadence::new(now),
             pointer: PointerState::default(),
+            active_viewport_drag: false,
             phone_frame: self.options.phone_frame,
             canvas: (canvas_w, canvas_h),
             camera,
@@ -816,9 +827,9 @@ impl PreviewApp {
             state.ui_preview.step(delta as f32);
         }
         let current = revisions(&state.app);
-        // An unchanged UI document can still contain resolved image slots and
-        // UVs from before a hot reload or an asset change during simulation.
-        if before_reload != current {
+        // Reset UiPreview only when the scene revision changes; preserve live
+        // focus and scroll state across asset-only reloads.
+        if before_reload.0 != current.0 {
             state.ui_preview = UiPreview::new();
         }
         // Attempt once per change, not on every frame of a failed revision.
@@ -832,7 +843,13 @@ impl PreviewApp {
                 previous.map(|g| &g.textures),
                 state.plugin.as_deref(),
             ) {
-                Ok(graphics) => state.graphics = Some(graphics),
+                Ok(graphics) => {
+                    if let (Some(old), Some(mut backend)) =
+                        (state.graphics.replace(graphics), state.renderer.backend())
+                    {
+                        old.destroy(&mut backend);
+                    }
+                }
                 Err(error) => eprintln!("scene rendering setup failed: {error}"),
             }
         } else if before_reload != current
@@ -970,6 +987,18 @@ impl PreviewApp {
             batch,
         );
         let mut first_instance = batch.len() as u32;
+        renderer2d.record_scissored_at(
+            &mut backend,
+            &mut cmd,
+            mp_render::RenderTargetRef::Surface,
+            canvas,
+            camera,
+            viewport,
+            ui_preview.base_batch_mut(),
+            None,
+            first_instance,
+        );
+        first_instance += ui_preview.base_batch_mut().len() as u32;
         for i in 0..ui_preview.scroll_count() {
             let (id, scissor) = ui_preview.scroll_pass(i);
             ui_preview.emit_scroll(app, id, canvas_f, insets);
@@ -1104,6 +1133,18 @@ impl PreviewApp {
                         );
                         if !req.hide_ui {
                             let mut first_instance = batch.len() as u32;
+                            renderer2d.record_scissored_at(
+                                b,
+                                cmd,
+                                target_ref,
+                                canvas,
+                                camera,
+                                viewport,
+                                ui_preview.base_batch_mut(),
+                                None,
+                                first_instance,
+                            );
+                            first_instance += ui_preview.base_batch_mut().len() as u32;
                             for i in 0..ui_preview.scroll_count() {
                                 let (id, scissor) = ui_preview.scroll_pass(i);
                                 ui_preview.emit_scroll(app, id, canvas_f, insets);
@@ -1358,8 +1399,24 @@ fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
         canvas,
     );
     let Some((x, y)) = resolve_canvas_point(canvas, x, y, event.phase) else {
+        if event.pointer_id == 0 && matches!(event.phase, TouchPhase::Down) {
+            state.active_viewport_drag = false;
+        }
         return;
     };
+    if event.pointer_id == 0 {
+        match event.phase {
+            TouchPhase::Down => state.active_viewport_drag = true,
+            TouchPhase::Move if !state.active_viewport_drag => return,
+            TouchPhase::Up | TouchPhase::Cancel => {
+                if !state.active_viewport_drag {
+                    return;
+                }
+                state.active_viewport_drag = false;
+            }
+            _ => {}
+        }
+    }
     let phase = match event.phase {
         TouchPhase::Down => mp_runtime::TouchPhase::Down,
         TouchPhase::Move => mp_runtime::TouchPhase::Move,

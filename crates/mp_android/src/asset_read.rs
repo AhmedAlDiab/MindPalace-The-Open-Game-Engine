@@ -2,10 +2,6 @@ use std::io::{self, Read};
 
 const MAX_APK_ASSET_BYTES: usize = 64 * 1024 * 1024;
 
-pub(crate) fn read_asset(reader: impl Read, length: usize) -> io::Result<Vec<u8>> {
-    read_asset_limited(reader, length, MAX_APK_ASSET_BYTES)
-}
-
 pub(crate) fn read_asset_limited(
     reader: impl Read,
     length: usize,

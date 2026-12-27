@@ -222,7 +222,8 @@ impl RenderHost {
             .ok_or_else(|| WebError::new("webgpu backend unavailable for texture upload"))?;
         let textures =
             load_uploads(app, &mut backend, &mut self.renderer, Some(&self.textures)).await?;
-        self.textures = textures;
+        let old = std::mem::replace(&mut self.textures, textures);
+        crate::render_texture::destroy_cache(old, &mut backend);
         Ok(())
     }
 

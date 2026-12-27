@@ -39,7 +39,7 @@ fn value_over_limit_is_rejected_and_counted() {
     let mut storage = MemoryStorage::with_limits(4, 8, 64);
     assert!(matches!(
         storage.set("a", &[0u8; 9]),
-        Err(StorageError::Io(_))
+        Err(StorageError::QuotaExceeded(_))
     ));
     assert_eq!(storage.rejected_writes(), 1);
     assert_eq!(storage.total_bytes(), 0);
@@ -51,7 +51,7 @@ fn key_cap_rejects_new_keys_but_allows_overwrite() {
     let mut storage = MemoryStorage::with_limits(2, 8, 64);
     storage.set("a", b"aa").unwrap();
     storage.set("b", b"bb").unwrap();
-    assert!(matches!(storage.set("c", b"cc"), Err(StorageError::Io(_))));
+    assert!(matches!(storage.set("c", b"cc"), Err(StorageError::QuotaExceeded(_))));
     assert_eq!((storage.len(), storage.total_bytes()), (2, 4));
     // Overwriting at the cap is legal and must not double count bytes.
     storage.set("a", b"aaaa").unwrap();
@@ -70,7 +70,7 @@ fn empty_value_key_can_be_overwritten_at_the_cap() {
     // An existing empty key at the cap is an overwrite, not a new key.
     storage.set("a", b"1234").unwrap();
     assert_eq!(storage.total_bytes(), 6);
-    assert!(matches!(storage.set("c", b"z"), Err(StorageError::Io(_))));
+    assert!(matches!(storage.set("c", b"z"), Err(StorageError::QuotaExceeded(_))));
     assert_eq!(storage.rejected_writes(), 1);
 }
 
@@ -80,7 +80,7 @@ fn total_byte_cap_is_enforced() {
     storage.set("a", b"12345").unwrap();
     assert!(matches!(
         storage.set("b", b"123456"),
-        Err(StorageError::Io(_))
+        Err(StorageError::QuotaExceeded(_))
     ));
     assert_eq!(storage.total_bytes(), 5);
     storage.remove("a").unwrap();
@@ -103,7 +103,7 @@ fn drain_memory_storage_succeeds_at_key_cap() {
     // A brand-new key cannot land at the cap; the quota error is an `Io`.
     assert!(matches!(
         app.storage_mut().set("brand-new", b"v"),
-        Err(StorageError::Io(_))
+        Err(StorageError::QuotaExceeded(_))
     ));
     // `drain_memory_storage` re-writes a key it just read, so an overwrite at
     // the cap must still succeed end to end.

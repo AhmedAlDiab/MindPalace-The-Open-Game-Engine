@@ -11,6 +11,7 @@ use mp_runtime::{GameApp, TouchEvent, UiTree};
 
 pub struct UiPreview {
     tree: Option<UiTree>,
+    base_batch: QuadBatch,
     scroll_batch: QuadBatch,
     overlay_batch: QuadBatch,
     scroll_passes: [(UiPass, Option<ScissorRect>); MAX_WIDGETS + 1],
@@ -21,6 +22,7 @@ impl UiPreview {
     pub fn new() -> Self {
         Self {
             tree: None,
+            base_batch: QuadBatch::with_capacity(1024),
             scroll_batch: QuadBatch::with_capacity(1024),
             overlay_batch: QuadBatch::with_capacity(1024),
             scroll_passes: [(UiPass::Base, None); MAX_WIDGETS + 1],
@@ -71,8 +73,8 @@ impl UiPreview {
         }
     }
 
-    /// Layout + Base pass into `base` (already holding entity quads), and
-    /// prepare the scroll/overlay batches for the render closure.
+    /// Layout + Base pass into `base_batch`, and prepare the scroll/overlay
+    /// batches for the render closure without mixing UI into scene quads.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
@@ -81,10 +83,11 @@ impl UiPreview {
         target: (u32, u32),
         viewport: Option<ViewportRect>,
         insets: SafeAreaInsets,
-        base: &mut QuadBatch,
+        _scene_batch: &mut QuadBatch,
     ) {
         app.present_ui(&mut self.tree);
         self.scroll_count = 0;
+        self.base_batch.clear();
         self.overlay_batch.clear();
         self.scroll_batch.clear();
         let canvas_f = [canvas.0 as f32, canvas.1 as f32];
@@ -94,7 +97,15 @@ impl UiPreview {
         let (theme, font) = ui_style_for(app);
         tree.update(canvas_f, insets);
         tree.update_world_pins(app);
-        emit_ui_pass(tree, &theme, font, canvas_f, insets, UiPass::Base, base);
+        emit_ui_pass(
+            tree,
+            &theme,
+            font,
+            canvas_f,
+            insets,
+            UiPass::Base,
+            &mut self.base_batch,
+        );
         emit_top(
             tree,
             &theme,
@@ -138,6 +149,10 @@ impl UiPreview {
             let (theme, font) = ui_style_for(app);
             emit_middle(tree, &theme, font, canvas, pass, &mut self.scroll_batch);
         }
+    }
+
+    pub fn base_batch_mut(&mut self) -> &mut QuadBatch {
+        &mut self.base_batch
     }
 
     pub fn scroll_batch_mut(&mut self) -> &mut QuadBatch {

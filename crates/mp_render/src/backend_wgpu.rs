@@ -248,7 +248,9 @@ impl GpuBackend for WgpuBackend {
     fn destroy_texture(&mut self, id: TextureId) {
         let mut store = self.lock();
         store.pending_checks.retain(|(tid, _)| *tid != id);
-        store.textures.remove(id.index(), id.generation());
+        if let Some(entry) = store.textures.remove(id.index(), id.generation()) {
+            entry.texture.destroy();
+        }
     }
 
     fn write_texture(

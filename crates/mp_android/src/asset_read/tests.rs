@@ -1,5 +1,9 @@
 use super::*;
 
+fn read_asset(reader: impl Read, length: usize) -> io::Result<Vec<u8>> {
+    read_asset_limited(reader, length, MAX_APK_ASSET_BYTES)
+}
+
 #[test]
 fn exact_limit_and_oversize_before_io() {
     let n = MAX_APK_ASSET_BYTES;
