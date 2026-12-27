@@ -523,7 +523,7 @@ fun registerCargoNdkBuild(taskName: String, variant: String, defaultRelease: Boo
     doFirst {
         if (ndkHome == null || !File(ndkHome, "toolchains/llvm/prebuilt").isDirectory) {
             throw GradleException(
-                "Android NDK not found (ANDROID_NDK_HOME is unset or invalid); " +
+                "mp-verify: toolchain: Android NDK not found (ANDROID_NDK_HOME is unset or invalid); " +
                     "install NDK 28.2.13676358 (or NDK 27+) and export ANDROID_NDK_HOME=<sdk>/ndk/<version>."
             )
         }
@@ -590,7 +590,7 @@ abstract class VerifyApkTask : DefaultTask() {
     abstract val apkDir: DirectoryProperty
 
     private fun fail(apk: String, entry: String, reason: String): Nothing =
-        throw GradleException("$apk: $entry: $reason")
+        throw GradleException("mp-verify: structural: $apk: $entry: $reason")
 
     private fun verifyElf(apk: String, entry: String, bytes: ByteArray) {
         val size = bytes.size.toLong()

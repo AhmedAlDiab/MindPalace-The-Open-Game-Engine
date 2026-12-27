@@ -1694,6 +1694,18 @@ mod tests {
             let log = format!("Execution failed for task ':app:verifyApk'.\n> {marker}");
             assert_eq!(classify(&log), ErrorClass::AlignmentGate, "{marker}");
         }
+        assert_eq!(
+            classify("mp-verify: structural: opaque failure"),
+            ErrorClass::AlignmentGate
+        );
+        assert_eq!(
+            classify("mp-verify: alignment: bad LOAD segment"),
+            ErrorClass::AlignmentGate
+        );
+        assert_eq!(
+            classify("mp-verify: toolchain: Android NDK not found"),
+            ErrorClass::Toolchain
+        );
         for diagnostic in [
             "Could not resolve dependency",
             "Download failed after 1048576 bytes",
@@ -1731,6 +1743,14 @@ mod tests {
         ] {
             assert_eq!(report_for(message)["error_class"], "toolchain");
         }
+        assert_eq!(
+            report_for("mp-verify: alignment: misaligned segment")["error_class"],
+            "alignment_gate"
+        );
+        assert_eq!(
+            report_for("mp-verify: toolchain: missing readelf")["error_class"],
+            "toolchain"
+        );
     }
 
     #[test]

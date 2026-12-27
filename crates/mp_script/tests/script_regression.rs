@@ -210,3 +210,27 @@ fn check_then_load_and_tick_errors_surface_through_script_error() {
         "expected MP_SCRIPT_SYNTAX diagnostic, got {diags:?}"
     );
 }
+
+#[test]
+fn tick_one_error_without_prior_snapshot_returns_none_and_reloads() {
+    let failing = ScriptPlugin::from_source(
+        "first_tick_err.luau",
+        "--!strict\nlocal M = {}\nfunction M.on_tick(state, _dt)\n    state.partial = 1\n    error('tick one boom')\nend\nreturn M\n",
+        ScriptConfig::default(),
+    );
+    let mut app = GameApp::from_scene_with_plugin(test_scene(), 42, &failing).expect("app");
+    app.run_ticks(1);
+    assert!(app.script_error().unwrap().contains("tick one boom"));
+    assert!(
+        app.snapshot().script_state.is_none(),
+        "snapshot_state must return None rather than a $script_error marker"
+    );
+
+    let recovered = "--!strict\nlocal M = {}\nfunction M.on_tick(state, _dt)\n    state.ok = true\nend\nreturn M\n";
+    app.reload_script("first_tick_err.luau", recovered)
+        .expect("reloading a loaded hook must succeed without unreachable!()");
+    app.run_ticks(1);
+    let state = app.snapshot().script_state.expect("recovered state");
+    assert_eq!(state["ok"], true);
+    assert!(state.get("$script_error").is_none());
+}

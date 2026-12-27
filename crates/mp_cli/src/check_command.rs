@@ -32,6 +32,7 @@ struct StageResult {
 
 pub(crate) fn run(options: Options) -> Result<u8, CliError> {
     let mut stages = Vec::new();
+    let mut recorded_skips: Vec<&'static str> = Vec::new();
     let manifest_root = if options.path.is_file() {
         options.path.parent().unwrap_or(Path::new("."))
     } else {
@@ -48,10 +49,13 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         );
         stages.push(stage);
         if let Some(luau_stage) = analyze_stage {
+            if luau_stage.get("skipped").and_then(Value::as_bool) == Some(true) {
+                recorded_skips.push("luau_analyze");
+            }
             stages.push(luau_stage);
         }
         if code != 0 {
-            return finish(&options, stages, code, None);
+            return finish(&options, stages, &recorded_skips, code, None);
         }
     }
     if let Some(scope) = cargo_scope(&options.path) {
@@ -73,7 +77,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                 "toolchain": true,
                 "diagnostics": diagnostics,
             }));
-            return finish(&options, stages, 4, None);
+            return finish(&options, stages, &recorded_skips, 4, None);
         }
         for (name, args) in rust_stages(&scope) {
             let stage = run_cargo(&scope.root, &args);
@@ -81,10 +85,11 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             stages.push(cargo_stage_json(name, &stage, options.verbose));
             if failed {
                 let code = if stage.toolchain { 4 } else { 1 };
-                return finish(&options, stages, code, None);
+                return finish(&options, stages, &recorded_skips, code, None);
             }
         }
     } else {
+        recorded_skips.push("cargo");
         stages.push(json!({"name":"cargo", "skipped":true, "reason":"no Cargo project"}));
     }
 
@@ -99,7 +104,13 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         options.verbose,
     ));
     if !validate_ok {
-        return finish(&options, stages, validate.code_or_validation(), None);
+        return finish(
+            &options,
+            stages,
+            &recorded_skips,
+            validate.code_or_validation(),
+            None,
+        );
     }
 
     let mut sim_args = vec![
@@ -132,7 +143,13 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
     let sim_ok = sim.code == 0 && sim.value["ok"] == true;
     stages.push(stage_summary("sim", &sim, sim_ok, options.verbose));
     if !sim_ok {
-        return finish(&options, stages, sim.code_or_validation(), None);
+        return finish(
+            &options,
+            stages,
+            &recorded_skips,
+            sim.code_or_validation(),
+            None,
+        );
     }
 
     let snap_seed = sim.value["seed"].as_u64().or(options.seed);
@@ -143,6 +160,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
 
     let mut ui_problems = None;
     if options.skip_snap {
+        recorded_skips.push("snap");
         stages.push(json!({"name":"snap", "skipped":true, "reason":"--skip-snap requested"}));
     } else {
         let output_path = temporary_png(options.ticks);
@@ -169,7 +187,13 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         let snap_ok = snap.code == 0 && snap.value["ok"] == true;
         stages.push(stage_summary("snap", &snap, snap_ok, options.verbose));
         if !snap_ok {
-            return finish(&options, stages, snap.code_or_validation(), ui_problems);
+            return finish(
+                &options,
+                stages,
+                &recorded_skips,
+                snap.code_or_validation(),
+                ui_problems,
+            );
         }
 
         let mut matrix_args = vec![
@@ -207,7 +231,13 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         stages.push(matrix_summary);
         ui_problems = Some(ui_problems.unwrap_or(0) + violations);
         if !matrix_ok {
-            return finish(&options, stages, matrix.code_or_validation(), ui_problems);
+            return finish(
+                &options,
+                stages,
+                &recorded_skips,
+                matrix.code_or_validation(),
+                ui_problems,
+            );
         }
     }
 
@@ -250,10 +280,16 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         include_timings,
     ));
     if !violations.is_empty() {
-        return finish(&options, stages, crate::EXIT_DIVERGENCE, ui_problems);
+        return finish(
+            &options,
+            stages,
+            &recorded_skips,
+            crate::EXIT_DIVERGENCE,
+            ui_problems,
+        );
     }
 
-    finish(&options, stages, 0, ui_problems)
+    finish(&options, stages, &recorded_skips, 0, ui_problems)
 }
 
 fn rust_stages(scope: &CargoScope) -> Vec<(&'static str, Vec<String>)> {
@@ -389,6 +425,7 @@ fn temporary_png(tick: u64) -> PathBuf {
 fn finish(
     options: &Options,
     stages: Vec<Value>,
+    recorded_skips: &[&str],
     code: u8,
     ui_problems: Option<u64>,
 ) -> Result<u8, CliError> {
@@ -399,12 +436,7 @@ fn finish(
         "ui_problems":ui_problems,
     });
     if code == 0 {
-        let skipped_names: Vec<&str> = stages
-            .iter()
-            .filter(|s| s.get("skipped").and_then(Value::as_bool) == Some(true))
-            .filter_map(|s| s.get("name").and_then(Value::as_str))
-            .collect();
-        crate::stage_guard::assert_skipped_stages_declared(&report, &skipped_names)?;
+        crate::stage_guard::assert_skipped_stages_declared(&report, recorded_skips)?;
     }
     if code != 0 {
         report["exit_code"] = json!(code);

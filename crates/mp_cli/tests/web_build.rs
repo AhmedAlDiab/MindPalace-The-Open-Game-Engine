@@ -6,6 +6,8 @@ mod doctor;
 mod helpers;
 #[path = "web_build/preflight.rs"]
 mod preflight;
+#[path = "web_build/recovery.rs"]
+mod recovery;
 
 #[cfg(unix)]
 #[path = "web_build/failures.rs"]

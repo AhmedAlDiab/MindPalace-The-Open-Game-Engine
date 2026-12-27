@@ -16,6 +16,8 @@
 mod backend;
 mod bundle;
 mod error;
+#[allow(dead_code)]
+mod rebuild_budget;
 
 pub use backend::WebBackend;
 pub use bundle::{
