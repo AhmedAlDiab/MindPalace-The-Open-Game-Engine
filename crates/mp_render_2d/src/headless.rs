@@ -135,14 +135,18 @@ impl HeadlessRenderer {
     }
 
     /// Register a texture handle with the owned 2D renderer (slot 0 is white).
-    pub fn register_texture(&mut self, texture: TextureId) -> u32 {
+    pub fn register_texture(&mut self, texture: TextureId) -> Result<u32, String> {
         self.renderer.register_texture(&mut self.backend, texture)
     }
 
     /// Register or replace a texture handle at a specific slot (`slot > 0`).
-    pub fn register_texture_at(&mut self, slot: u32, texture: TextureId) {
+    pub fn register_texture_at(
+        &mut self,
+        slot: u32,
+        texture: TextureId,
+    ) -> Result<Option<TextureId>, String> {
         self.renderer
-            .register_texture_at(&mut self.backend, slot, texture);
+            .register_texture_at(&mut self.backend, slot, texture)
     }
 
     /// Clear the target once, let `record` add passes into the same command list, then submit.

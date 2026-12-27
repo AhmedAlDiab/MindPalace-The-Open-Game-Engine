@@ -59,7 +59,9 @@ async fn build_resources(
     let font = Font::load_from_source_async(&mut backend, source, font_path)
         .await
         .map_err(|error| WebError::new(format!("font load failed for {font_path:?}: {error}")))?;
-    let font_slot = renderer2d.register_texture(&mut backend, font.texture.id);
+    let font_slot = renderer2d
+        .register_texture(&mut backend, font.texture.id)
+        .map_err(|error| WebError::new(format!("font bind group failed: {error}")))?;
     if let Some(error) = mp_render::take_gpu_error() {
         return Err(WebError::new(format!("gpu validation error: {error}")));
     }
@@ -118,6 +120,16 @@ impl HybridRenderHost {
 
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
         self.manager.resize(width, height);
+    }
+
+    /// Active device's 2D texture dimension limit clamped to `MAX_CANVAS_DIM`.
+    pub(crate) fn max_texture_dimension_2d(&self) -> u32 {
+        self.manager
+            .gpu()
+            .map(|gpu| gpu.device.limits().max_texture_dimension_2d)
+            .unwrap_or(crate::host::MAX_CANVAS_DIM)
+            .min(crate::host::MAX_CANVAS_DIM)
+            .max(1)
     }
 
     #[allow(clippy::too_many_arguments)]

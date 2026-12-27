@@ -93,6 +93,7 @@ pub struct Mesh3D {
     pub index_count: u32,
     vertex_cap: usize,
     index_cap: usize,
+    retired_buffers: Vec<BufferId>,
 }
 
 impl Mesh3D {
@@ -131,6 +132,7 @@ impl Mesh3D {
             index_count: indices.len() as u32,
             vertex_cap: vertices.len(),
             index_cap: indices.len(),
+            retired_buffers: Vec::new(),
         }
     }
 
@@ -159,7 +161,7 @@ impl Mesh3D {
                 })
                 .map_err(|e| e.to_string())?;
             let old = core::mem::replace(&mut self.vertex_buffer, buf);
-            backend.destroy_buffer(old);
+            self.retired_buffers.push(old);
             self.vertex_cap = next_cap;
         }
         if indices.len() > self.index_cap {
@@ -172,7 +174,7 @@ impl Mesh3D {
                 })
                 .map_err(|e| e.to_string())?;
             let old = core::mem::replace(&mut self.index_buffer, buf);
-            backend.destroy_buffer(old);
+            self.retired_buffers.push(old);
             self.index_cap = next_cap;
         }
         backend
@@ -203,15 +205,39 @@ impl Mesh3D {
             index_buffer: self.index_buffer,
             vertex_count: self.vertex_count,
             index_count: self.index_count,
-            mesh_id: self.vertex_buffer.index() as u16,
+            mesh_id: mix_mesh_id(self.vertex_buffer, self.index_buffer),
         }
     }
 
+    /// Destroy any vertex/index buffers superseded during prior `upload` calls.
+    pub fn flush_retired(&mut self, backend: &mut dyn GpuBackend) {
+        for buf in self.retired_buffers.drain(..) {
+            backend.destroy_buffer(buf);
+        }
+    }
+
+    pub(crate) fn drain_into(mut self, out: &mut Vec<BufferId>) {
+        out.push(self.vertex_buffer);
+        out.push(self.index_buffer);
+        out.append(&mut self.retired_buffers);
+    }
+
     /// Destroy.
-    pub fn destroy(self, backend: &mut dyn GpuBackend) {
+    pub fn destroy(mut self, backend: &mut dyn GpuBackend) {
+        self.flush_retired(backend);
         backend.destroy_buffer(self.vertex_buffer);
         backend.destroy_buffer(self.index_buffer);
     }
+}
+
+const fn mix_mesh_id(vb: BufferId, ib: BufferId) -> u64 {
+    let mut z = (vb.index() as u64)
+        ^ ((vb.generation().get() as u64) << 32)
+        ^ (ib.index() as u64).rotate_left(17)
+        ^ ((ib.generation().get() as u64) << 32).rotate_left(29);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
 }
 
 /// Lightweight zero-allocation draw handle extracted from [`Mesh3D::slice`].
@@ -225,8 +251,8 @@ pub struct MeshSlice3D {
     pub vertex_count: u32,
     /// Index count.
     pub index_count: u32,
-    /// Mesh identifier.
-    pub mesh_id: u16,
+    /// Stable 64-bit mesh identifier hashed from vertex/index buffer handles.
+    pub mesh_id: u64,
 }
 
 /// Procedural cube: 24 vertices (per-face normals), 36 indices, CCW outward.

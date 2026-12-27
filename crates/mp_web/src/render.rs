@@ -114,6 +114,16 @@ impl RenderHost {
         self.manager.resize(width, height);
     }
 
+    /// Active device's 2D texture dimension limit clamped to `MAX_CANVAS_DIM`.
+    pub(crate) fn max_texture_dimension_2d(&self) -> u32 {
+        self.manager
+            .gpu()
+            .map(|gpu| gpu.device.limits().max_texture_dimension_2d)
+            .unwrap_or(crate::host::MAX_CANVAS_DIM)
+            .min(crate::host::MAX_CANVAS_DIM)
+            .max(1)
+    }
+
     /// Route a touch sample through the live HUD before forwarding to gameplay.
     pub(crate) fn route_touch(&mut self, app: &mut GameApp, touch: mp_runtime::TouchEvent) -> bool {
         app.sync_ui(&mut self.ui);

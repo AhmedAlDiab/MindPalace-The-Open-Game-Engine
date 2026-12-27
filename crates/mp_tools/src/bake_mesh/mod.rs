@@ -109,6 +109,18 @@ pub fn bake_mesh_with_options(
     opts: &MeshBakeOptions,
 ) -> Result<MeshBakeReport, String> {
     let imported = import_gltf(input)?;
+    if imported.positions.len() > MAX_MESH_VERTICES {
+        return Err(format!(
+            "mesh vertex count {} exceeds MAX_MESH_VERTICES ({MAX_MESH_VERTICES})",
+            imported.positions.len()
+        ));
+    }
+    if imported.indices.len() > MAX_MESH_INDICES {
+        return Err(format!(
+            "mesh index count {} exceeds MAX_MESH_INDICES ({MAX_MESH_INDICES})",
+            imported.indices.len()
+        ));
+    }
     if opts.legacy_mpm1 && (imported.mesh_count > 1 || imported.primitive_count > 1) {
         return Err(format!(
             "multi-mesh/multi-primitive glTF is not supported in legacy MPM1 mode (meshes={}, primitives={})",
@@ -193,6 +205,20 @@ pub fn bake_mesh_with_options(
             opts.max_lods,
             opts.compress_meshopt,
         )?;
+        for lod in &lods {
+            if lod.vertex_count as usize > MAX_MESH_VERTICES {
+                return Err(format!(
+                    "baked LOD {} vertex count {} exceeds MAX_MESH_VERTICES ({MAX_MESH_VERTICES})",
+                    lod.level, lod.vertex_count
+                ));
+            }
+            if lod.index_count as usize > MAX_MESH_INDICES {
+                return Err(format!(
+                    "baked LOD {} index count {} exceeds MAX_MESH_INDICES ({MAX_MESH_INDICES})",
+                    lod.level, lod.index_count
+                ));
+            }
+        }
         let remapped_skin = imported.skin.as_ref().map(|s| remap_skin(s, &remap));
         let remapped_morphs = remap_morphs(&imported.morphs, &remap);
         let b = encode_mpm2(

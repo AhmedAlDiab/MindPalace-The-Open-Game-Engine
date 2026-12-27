@@ -77,7 +77,9 @@ pub(super) fn upload_preview_textures(
     }
     // Only a complete staged set can advance the drawable revision.
     for (&slot, binding) in &owners {
-        renderer.register_texture_at(backend, slot, binding.texture.id);
+        renderer
+            .register_texture_at(backend, slot, binding.texture.id)
+            .map_err(|error| format!("texture slot {slot} bind group failed: {error}"))?;
     }
     renderer.retain_texture_slots(backend, |slot| owners.contains_key(&slot));
     Ok(PreviewTextures {

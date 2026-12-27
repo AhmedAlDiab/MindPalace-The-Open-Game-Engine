@@ -114,8 +114,14 @@ pub struct RecordedFrame {
     pub passes: Vec<RecordedPassTrace>,
 }
 
+struct HeadlessTargetEntry {
+    info: RenderTargetInfo,
+    readable_by_shader: bool,
+}
+
 /// GPU-free [`GpuBackend`] stub that validates handles and records exact pass/draw order.
 pub struct HeadlessRecorderBackend {
+    arena_id: NonZeroU32,
     limits: BackendLimits,
     format_features: BTreeMap<TextureFormat, FormatFeatures>,
     buffers: SlotArena<u64>,
@@ -124,7 +130,7 @@ pub struct HeadlessRecorderBackend {
     bgls: SlotArena<()>,
     bind_groups: SlotArena<()>,
     pipelines: SlotArena<String>,
-    targets: SlotArena<RenderTargetInfo>,
+    targets: SlotArena<HeadlessTargetEntry>,
     frames: Vec<RecordedFrame>,
     recording: bool,
     depth_failed: AtomicBool,
@@ -140,16 +146,18 @@ impl Default for HeadlessRecorderBackend {
 impl HeadlessRecorderBackend {
     /// Create a new instance.
     pub fn new() -> Self {
+        let arena_id = crate::handles::next_arena_id();
         Self {
+            arena_id,
             limits: BackendLimits::default(),
             format_features: BTreeMap::new(),
-            buffers: SlotArena::default(),
-            textures: SlotArena::default(),
-            samplers: SlotArena::default(),
-            bgls: SlotArena::default(),
-            bind_groups: SlotArena::default(),
-            pipelines: SlotArena::default(),
-            targets: SlotArena::default(),
+            buffers: SlotArena::with_arena(arena_id),
+            textures: SlotArena::with_arena(arena_id),
+            samplers: SlotArena::with_arena(arena_id),
+            bgls: SlotArena::with_arena(arena_id),
+            bind_groups: SlotArena::with_arena(arena_id),
+            pipelines: SlotArena::with_arena(arena_id),
+            targets: SlotArena::with_arena(arena_id),
             frames: Vec::new(),
             recording: true,
             depth_failed: AtomicBool::new(false),
@@ -221,7 +229,41 @@ impl HeadlessRecorderBackend {
         self.targets.live_count()
     }
 
-    pub(crate) fn record_pass(&self, list: &CommandList, pass: &RecordedPass) -> RecordedPassTrace {
+    pub(crate) fn record_pass(
+        &self,
+        list: &CommandList,
+        pass: &RecordedPass,
+    ) -> Result<RecordedPassTrace, RenderError> {
+        if let Some(color) = pass.desc.color {
+            for target_ref in [Some(color.target), color.resolve_target]
+                .into_iter()
+                .flatten()
+            {
+                if let RenderTargetRef::Offscreen(rt_id) = target_ref {
+                    let entry = self
+                        .targets
+                        .get(rt_id.arena(), rt_id.index(), rt_id.generation())
+                        .ok_or_else(|| RenderError::Readback("offscreen target invalid".into()))?;
+                    let ct = entry.info.color_texture;
+                    self.textures
+                        .get(ct.arena(), ct.index(), ct.generation())
+                        .ok_or_else(|| {
+                            RenderError::Readback("offscreen color texture missing".into())
+                        })?;
+                }
+            }
+        }
+        if let Some(ds) = pass.desc.depth_stencil {
+            self.textures
+                .get(
+                    ds.texture.arena(),
+                    ds.texture.index(),
+                    ds.texture.generation(),
+                )
+                .ok_or_else(|| {
+                    RenderError::Readback("invalid depth stencil texture handle".into())
+                })?;
+        }
         let mut viewport = None;
         let mut scissor = None;
         let mut pipeline: Option<PipelineId> = None;
@@ -236,12 +278,12 @@ impl HeadlessRecorderBackend {
                 DrawCmd::SetViewport(v) => viewport = Some(v),
                 DrawCmd::SetScissor(s) => scissor = Some(s),
                 DrawCmd::SetPipeline(id) => {
-                    pipeline = Some(id);
-                    pipeline_label = self
+                    let label = self
                         .pipelines
-                        .get(id.index(), id.generation())
-                        .cloned()
-                        .unwrap_or_default();
+                        .get(id.arena(), id.index(), id.generation())
+                        .ok_or_else(|| RenderError::Readback("invalid pipeline handle".into()))?;
+                    pipeline = Some(id);
+                    pipeline_label = label.clone();
                 }
                 DrawCmd::SetStencilReference(r) => stencil_ref = r,
                 DrawCmd::SetBindGroup {
@@ -250,6 +292,9 @@ impl HeadlessRecorderBackend {
                     dynamic_offsets,
                     dynamic_offset_count,
                 } => {
+                    self.bind_groups
+                        .get(group.arena(), group.index(), group.generation())
+                        .ok_or_else(|| RenderError::Readback("invalid bind group handle".into()))?;
                     if let Some(dst) = bind_groups.get_mut(slot as usize) {
                         *dst = Some(RecordedBindGroup {
                             group,
@@ -264,6 +309,17 @@ impl HeadlessRecorderBackend {
                     offset,
                     size,
                 } => {
+                    let buf_size = *self
+                        .buffers
+                        .get(buffer.arena(), buffer.index(), buffer.generation())
+                        .ok_or_else(|| {
+                            RenderError::Readback("invalid vertex buffer handle".into())
+                        })?;
+                    if offset.checked_add(size).is_none_or(|end| end > buf_size) {
+                        return Err(RenderError::Readback(
+                            "vertex buffer slice out of bounds".into(),
+                        ));
+                    }
                     if let Some(dst) = vertex_buffers.get_mut(slot as usize) {
                         *dst = Some((buffer, offset, size));
                     }
@@ -273,7 +329,20 @@ impl HeadlessRecorderBackend {
                     offset,
                     size,
                     format,
-                } => index_buffer = Some((buffer, offset, size, format)),
+                } => {
+                    let buf_size = *self
+                        .buffers
+                        .get(buffer.arena(), buffer.index(), buffer.generation())
+                        .ok_or_else(|| {
+                            RenderError::Readback("invalid index buffer handle".into())
+                        })?;
+                    if offset.checked_add(size).is_none_or(|end| end > buf_size) {
+                        return Err(RenderError::Readback(
+                            "index buffer slice out of bounds".into(),
+                        ));
+                    }
+                    index_buffer = Some((buffer, offset, size, format));
+                }
                 DrawCmd::Draw {
                     vertices_start,
                     vertices_end,
@@ -312,7 +381,7 @@ impl HeadlessRecorderBackend {
                 }),
             }
         }
-        RecordedPassTrace {
+        Ok(RecordedPassTrace {
             label: pass.desc.label,
             target: pass.desc.color.map(|c| c.target),
             resolve_target: pass.desc.color.and_then(|c| c.resolve_target),
@@ -322,7 +391,7 @@ impl HeadlessRecorderBackend {
             viewport,
             scissor,
             draws,
-        }
+        })
     }
 }
 
@@ -343,11 +412,11 @@ impl GpuBackend for HeadlessRecorderBackend {
             return Err(RenderError::Readback("buffer exceeds backend limit".into()));
         }
         let (i, g) = self.buffers.insert(desc.size);
-        Ok(BufferId::new(i, g))
+        Ok(BufferId::new(self.arena_id, i, g))
     }
 
     fn destroy_buffer(&mut self, id: BufferId) {
-        self.buffers.remove(id.index(), id.generation());
+        self.buffers.remove(id.arena(), id.index(), id.generation());
     }
 
     fn write_buffer_immediate(
@@ -357,7 +426,7 @@ impl GpuBackend for HeadlessRecorderBackend {
         _data: &[u8],
     ) -> Result<(), RenderError> {
         self.buffers
-            .get(id.index(), id.generation())
+            .get(id.arena(), id.index(), id.generation())
             .ok_or_else(|| RenderError::Readback("invalid buffer handle".into()))?;
         Ok(())
     }
@@ -371,11 +440,12 @@ impl GpuBackend for HeadlessRecorderBackend {
             )));
         }
         let (i, g) = self.textures.insert((desc.width, desc.height, desc.format));
-        Ok(TextureId::new(i, g))
+        Ok(TextureId::new(self.arena_id, i, g))
     }
 
     fn destroy_texture(&mut self, id: TextureId) {
-        self.textures.remove(id.index(), id.generation());
+        self.textures
+            .remove(id.arena(), id.index(), id.generation());
     }
 
     fn write_texture(
@@ -386,7 +456,7 @@ impl GpuBackend for HeadlessRecorderBackend {
         _rgba: &[u8],
     ) -> Result<(), RenderError> {
         self.textures
-            .get(id.index(), id.generation())
+            .get(id.arena(), id.index(), id.generation())
             .ok_or_else(|| RenderError::Readback("invalid texture handle".into()))?;
         Ok(())
     }
@@ -401,18 +471,19 @@ impl GpuBackend for HeadlessRecorderBackend {
         _data: &[u8],
     ) -> Result<(), RenderError> {
         self.textures
-            .get(id.index(), id.generation())
+            .get(id.arena(), id.index(), id.generation())
             .ok_or_else(|| RenderError::Readback("invalid texture handle".into()))?;
         Ok(())
     }
 
     fn create_sampler(&mut self, _desc: &SamplerDesc<'_>) -> Result<SamplerId, RenderError> {
         let (i, g) = self.samplers.insert(());
-        Ok(SamplerId::new(i, g))
+        Ok(SamplerId::new(self.arena_id, i, g))
     }
 
     fn destroy_sampler(&mut self, id: SamplerId) {
-        self.samplers.remove(id.index(), id.generation());
+        self.samplers
+            .remove(id.arena(), id.index(), id.generation());
     }
 
     fn create_bind_group_layout(
@@ -421,31 +492,62 @@ impl GpuBackend for HeadlessRecorderBackend {
         _entries: &[BindGroupLayoutEntryDesc],
     ) -> Result<BindGroupLayoutId, RenderError> {
         let (i, g) = self.bgls.insert(());
-        Ok(BindGroupLayoutId::new(i, g))
+        Ok(BindGroupLayoutId::new(self.arena_id, i, g))
     }
 
     fn destroy_bind_group_layout(&mut self, id: BindGroupLayoutId) {
-        self.bgls.remove(id.index(), id.generation());
+        self.bgls.remove(id.arena(), id.index(), id.generation());
     }
 
     fn create_bind_group(
         &mut self,
         _label: &str,
         layout: BindGroupLayoutId,
-        _entries: &[BindGroupEntryDesc],
+        entries: &[BindGroupEntryDesc],
     ) -> Result<BindGroupId, RenderError> {
         self.bgls
-            .get(layout.index(), layout.generation())
+            .get(layout.arena(), layout.index(), layout.generation())
             .ok_or_else(|| RenderError::Readback("invalid bind group layout handle".into()))?;
+        for entry in entries {
+            match *entry {
+                BindGroupEntryDesc::Buffer { buffer, .. } => {
+                    self.buffers
+                        .get(buffer.arena(), buffer.index(), buffer.generation())
+                        .ok_or_else(|| {
+                            RenderError::Readback("invalid buffer in bind group".into())
+                        })?;
+                }
+                BindGroupEntryDesc::Texture { texture, .. } => {
+                    self.textures
+                        .get(texture.arena(), texture.index(), texture.generation())
+                        .ok_or_else(|| {
+                            RenderError::Readback("invalid texture in bind group".into())
+                        })?;
+                }
+                BindGroupEntryDesc::Sampler { sampler, .. } => {
+                    self.samplers
+                        .get(sampler.arena(), sampler.index(), sampler.generation())
+                        .ok_or_else(|| {
+                            RenderError::Readback("invalid sampler in bind group".into())
+                        })?;
+                }
+            }
+        }
         let (i, g) = self.bind_groups.insert(());
-        Ok(BindGroupId::new(i, g))
+        Ok(BindGroupId::new(self.arena_id, i, g))
     }
 
     fn destroy_bind_group(&mut self, id: BindGroupId) {
-        self.bind_groups.remove(id.index(), id.generation());
+        self.bind_groups
+            .remove(id.arena(), id.index(), id.generation());
     }
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, RenderError> {
+        for &layout in desc.bind_group_layouts {
+            self.bgls
+                .get(layout.arena(), layout.index(), layout.generation())
+                .ok_or_else(|| RenderError::Shader("invalid bind group layout handle".into()))?;
+        }
         if let Some(color_format) = desc.color_format {
             if self.fail_format == Some(color_format) || color_format.is_depth_stencil() {
                 return Err(RenderError::Shader(format!(
@@ -470,11 +572,12 @@ impl GpuBackend for HeadlessRecorderBackend {
             )));
         }
         let (i, g) = self.pipelines.insert(desc.label.to_owned());
-        Ok(PipelineId::new(i, g))
+        Ok(PipelineId::new(self.arena_id, i, g))
     }
 
     fn destroy_pipeline(&mut self, id: PipelineId) {
-        self.pipelines.remove(id.index(), id.generation());
+        self.pipelines
+            .remove(id.arena(), id.index(), id.generation());
     }
 
     fn create_render_target(
@@ -500,19 +603,23 @@ impl GpuBackend for HeadlessRecorderBackend {
             })?),
             None => None,
         };
-        let (i, g) = self.targets.insert(RenderTargetInfo {
-            id: RenderTargetId::new(0, NonZeroU32::MIN),
-            color_texture,
-            depth_texture,
-            width: desc.width.max(1),
-            height: desc.height.max(1),
-            color_format: desc.color_format,
-            depth_format: desc.depth_format,
-            sample_count: desc.sample_count.max(1),
+        let placeholder_id = RenderTargetId::new(self.arena_id, 0, NonZeroU32::MIN);
+        let (i, g) = self.targets.insert(HeadlessTargetEntry {
+            info: RenderTargetInfo {
+                id: placeholder_id,
+                color_texture,
+                depth_texture,
+                width: desc.width.max(1),
+                height: desc.height.max(1),
+                color_format: desc.color_format,
+                depth_format: desc.depth_format,
+                sample_count: desc.sample_count.max(1),
+            },
+            readable_by_shader: desc.readable_by_shader,
         });
-        let id = RenderTargetId::new(i, g);
-        if let Some(slot) = self.targets.get_mut(i, g) {
-            slot.id = id;
+        let id = RenderTargetId::new(self.arena_id, i, g);
+        if let Some(slot) = self.targets.get_mut(self.arena_id, i, g) {
+            slot.info.id = id;
         }
         Ok(RenderTargetInfo {
             id,
@@ -527,16 +634,24 @@ impl GpuBackend for HeadlessRecorderBackend {
     }
 
     fn destroy_render_target(&mut self, id: RenderTargetId) {
-        if let Some(info) = self.targets.remove(id.index(), id.generation()) {
-            self.destroy_texture(info.color_texture);
-            if let Some(dt) = info.depth_texture {
+        if let Some(entry) = self.targets.remove(id.arena(), id.index(), id.generation()) {
+            self.destroy_texture(entry.info.color_texture);
+            if let Some(dt) = entry.info.depth_texture {
                 self.destroy_texture(dt);
             }
         }
     }
 
     fn render_target_info(&self, id: RenderTargetId) -> Option<RenderTargetInfo> {
-        self.targets.get(id.index(), id.generation()).copied()
+        self.targets
+            .get(id.arena(), id.index(), id.generation())
+            .map(|e| e.info)
+    }
+
+    fn render_target_is_readable(&self, id: RenderTargetId) -> bool {
+        self.targets
+            .get(id.arena(), id.index(), id.generation())
+            .is_some_and(|e| e.readable_by_shader)
     }
 
     fn validate_wgsl(&self, _label: &str, wgsl: &str) -> Result<(), RenderError> {
@@ -547,24 +662,34 @@ impl GpuBackend for HeadlessRecorderBackend {
     }
 
     fn submit(&mut self, list: &CommandList) -> Result<(), RenderError> {
-        if !self.recording {
-            return Ok(());
+        for u in list.uploads() {
+            self.buffers
+                .get(u.buffer.arena(), u.buffer.index(), u.buffer.generation())
+                .ok_or_else(|| RenderError::Readback("invalid buffer handle in upload".into()))?;
         }
-        let uploads = list
-            .uploads()
-            .iter()
-            .map(|u| RecordedUpload {
-                buffer: u.buffer,
-                dst_offset: u.dst_offset,
-                byte_len: u.data_len as usize,
-            })
-            .collect();
-        let passes = list
-            .passes()
-            .iter()
-            .map(|p| self.record_pass(list, p))
-            .collect();
-        self.frames.push(RecordedFrame { uploads, passes });
+        let mut passes = if self.recording {
+            Vec::with_capacity(list.passes().len())
+        } else {
+            Vec::new()
+        };
+        for p in list.passes() {
+            let trace = self.record_pass(list, p)?;
+            if self.recording {
+                passes.push(trace);
+            }
+        }
+        if self.recording {
+            let uploads = list
+                .uploads()
+                .iter()
+                .map(|u| RecordedUpload {
+                    buffer: u.buffer,
+                    dst_offset: u.dst_offset,
+                    byte_len: u.data_len as usize,
+                })
+                .collect();
+            self.frames.push(RecordedFrame { uploads, passes });
+        }
         Ok(())
     }
 

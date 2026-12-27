@@ -121,7 +121,9 @@ pub fn import_gltf(path: &Path) -> Result<ImportedGltf, String> {
             }
             primitive_count += 1;
             let reader = prim.reader(|b| Some(&buffers[b.index()]));
-            let base_v = positions.len() as u32;
+            let base_v_usize = positions.len();
+            let base_v = u32::try_from(base_v_usize)
+                .map_err(|_| "glTF vertex count exceeds u32 range".to_owned())?;
             let prim_pos: Vec<[f32; 3]> = reader
                 .read_positions()
                 .ok_or_else(|| "glTF primitive missing POSITION attribute".to_owned())?
@@ -131,47 +133,105 @@ pub fn import_gltf(path: &Path) -> Result<ImportedGltf, String> {
 
             let had_normals = reader.read_normals().is_some();
             if let Some(ns) = reader.read_normals() {
+                let start = normals.len();
                 normals.extend(ns);
+                if normals.len() - start != vcount {
+                    return Err(format!(
+                        "glTF NORMAL count {} does not match POSITION count {vcount}",
+                        normals.len() - start
+                    ));
+                }
             } else {
                 normals.extend(std::iter::repeat_n([0.0, 0.0, 1.0], vcount));
             }
             if let Some(ts) = reader.read_tex_coords(0) {
+                let start = uvs.len();
                 uvs.extend(ts.into_f32());
+                if uvs.len() - start != vcount {
+                    return Err(format!(
+                        "glTF TEXCOORD_0 count {} does not match POSITION count {vcount}",
+                        uvs.len() - start
+                    ));
+                }
             } else {
                 uvs.extend(std::iter::repeat_n([0.0, 0.0], vcount));
             }
             if let Some(cs) = reader.read_colors(0) {
+                let start = colors.len();
                 colors.extend(cs.into_rgba_u8());
+                if colors.len() - start != vcount {
+                    return Err(format!(
+                        "glTF COLOR_0 count {} does not match POSITION count {vcount}",
+                        colors.len() - start
+                    ));
+                }
             } else {
                 colors.extend(std::iter::repeat_n([255, 255, 255, 255], vcount));
             }
             if let Some(js) = reader.read_joints(0) {
+                let start = vertex_joints.len();
                 vertex_joints.extend(js.into_u16());
+                if vertex_joints.len() - start != vcount {
+                    return Err(format!(
+                        "glTF JOINTS_0 count {} does not match POSITION count {vcount}",
+                        vertex_joints.len() - start
+                    ));
+                }
             } else {
                 vertex_joints.extend(std::iter::repeat_n([0, 0, 0, 0], vcount));
             }
             if let Some(ws) = reader.read_weights(0) {
+                let start = vertex_weights.len();
                 vertex_weights.extend(ws.into_f32().map(normalize_weights));
+                if vertex_weights.len() - start != vcount {
+                    return Err(format!(
+                        "glTF WEIGHTS_0 count {} does not match POSITION count {vcount}",
+                        vertex_weights.len() - start
+                    ));
+                }
             } else {
                 vertex_weights.extend(std::iter::repeat_n([1.0, 0.0, 0.0, 0.0], vcount));
             }
 
+            let prim_idx_start = indices.len();
             if let Some(read_idx) = reader.read_indices() {
                 match read_idx {
-                    ReadIndices::U8(iter) => indices.extend(iter.map(|i| base_v + i as u32)),
-                    ReadIndices::U16(iter) => indices.extend(iter.map(|i| base_v + i as u32)),
-                    ReadIndices::U32(iter) => indices.extend(iter.map(|i| base_v + i)),
+                    ReadIndices::U8(iter) => {
+                        for raw_i in iter {
+                            push_validated_index(&mut indices, base_v, u32::from(raw_i), vcount)?;
+                        }
+                    }
+                    ReadIndices::U16(iter) => {
+                        for raw_i in iter {
+                            push_validated_index(&mut indices, base_v, u32::from(raw_i), vcount)?;
+                        }
+                    }
+                    ReadIndices::U32(iter) => {
+                        for raw_i in iter {
+                            push_validated_index(&mut indices, base_v, raw_i, vcount)?;
+                        }
+                    }
                 }
             } else {
-                indices.extend((0..vcount as u32).map(|i| base_v + i));
+                for raw_i in 0..vcount {
+                    let raw_u32 = u32::try_from(raw_i)
+                        .map_err(|_| "glTF vertex count exceeds u32 range".to_owned())?;
+                    push_validated_index(&mut indices, base_v, raw_u32, vcount)?;
+                }
+            }
+            if !(indices.len() - prim_idx_start).is_multiple_of(3) {
+                return Err(format!(
+                    "glTF primitive index count {} must be a multiple of 3",
+                    indices.len() - prim_idx_start
+                ));
             }
 
             if !had_normals {
                 compute_flat_normals_slice(
-                    &positions[base_v as usize..],
-                    &indices[..],
-                    base_v as usize,
-                    &mut normals[base_v as usize..],
+                    &positions[base_v_usize..],
+                    &indices[prim_idx_start..],
+                    base_v_usize,
+                    &mut normals[base_v_usize..],
                 );
             }
             for (ti, disp) in reader
@@ -216,7 +276,7 @@ pub fn import_gltf(path: &Path) -> Result<ImportedGltf, String> {
         m.normal_deltas.resize(total_v, [0.0; 3]);
     }
 
-    let (skin, node_to_joint) = extract_skin(&doc, &buffers, vertex_joints, vertex_weights);
+    let (skin, node_to_joint) = extract_skin(&doc, &buffers, vertex_joints, vertex_weights)?;
     let animations = extract_animations(&doc, &buffers, &node_to_joint, morphs.len());
 
     Ok(ImportedGltf {
@@ -237,22 +297,41 @@ pub fn import_gltf(path: &Path) -> Result<ImportedGltf, String> {
     })
 }
 
+fn push_validated_index(
+    indices: &mut Vec<u32>,
+    base_v: u32,
+    raw_i: u32,
+    vcount: usize,
+) -> Result<(), String> {
+    if (raw_i as usize) >= vcount {
+        return Err(format!(
+            "glTF index {raw_i} out of bounds for primitive with {vcount} vertices"
+        ));
+    }
+    let idx = base_v
+        .checked_add(raw_i)
+        .ok_or_else(|| "glTF vertex index overflowed u32".to_owned())?;
+    indices.push(idx);
+    Ok(())
+}
+
 fn compute_flat_normals_slice(
     positions: &[[f32; 3]],
-    all_indices: &[u32],
+    prim_indices: &[u32],
     base_v: usize,
     out: &mut [[f32; 3]],
 ) {
-    for tri in all_indices.as_chunks::<3>().0 {
+    let vcount = positions.len();
+    for tri in prim_indices.as_chunks::<3>().0 {
         let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
         if i0 < base_v || i1 < base_v || i2 < base_v {
             continue;
         }
-        let (a, b, c) = (
-            positions[i0 - base_v],
-            positions[i1 - base_v],
-            positions[i2 - base_v],
-        );
+        let (li0, li1, li2) = (i0 - base_v, i1 - base_v, i2 - base_v);
+        if li0 >= vcount || li1 >= vcount || li2 >= vcount {
+            continue;
+        }
+        let (a, b, c) = (positions[li0], positions[li1], positions[li2]);
         let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
         let n = [
@@ -263,9 +342,9 @@ fn compute_flat_normals_slice(
         let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         if len > 1e-8 {
             let unit = [n[0] / len, n[1] / len, n[2] / len];
-            out[i0 - base_v] = unit;
-            out[i1 - base_v] = unit;
-            out[i2 - base_v] = unit;
+            out[li0] = unit;
+            out[li1] = unit;
+            out[li2] = unit;
         }
     }
 }

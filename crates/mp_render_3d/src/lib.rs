@@ -25,6 +25,7 @@ pub mod morph;
 pub mod mpm2;
 mod mpm2_sections;
 mod msaa;
+mod msaa_blit;
 mod multi_draw_helpers;
 mod multi_draw_pipelines;
 mod multi_draw_state;
@@ -53,6 +54,7 @@ pub use camera::{
 };
 pub use capabilities::{BASELINE_3D_TEXTURE_FORMAT, validate_baseline_3d};
 pub use csm::{CsmCascades, compute_cascade_splits, compute_cascades};
+pub use csm_pass::MAX_SINGLE_SHADOW_CASTERS;
 pub use culling::{
     Frustum3D, OCCLUDER_HEIGHT, OCCLUDER_WIDTH, SoftwareOccluder3D, frustum_intersects_aabb,
     frustum_intersects_sphere,

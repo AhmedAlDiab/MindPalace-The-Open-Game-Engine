@@ -116,7 +116,10 @@ impl AndroidStarSweeper {
                     }
                 };
             let slot = asset.texture_slot_id;
-            next.register_texture_at(&mut backend, slot, atlas.texture.id);
+            if let Err(error) = next.register_texture_at(&mut backend, slot, atlas.texture.id) {
+                log::error!("atlas bind group failed for slot {slot}: {error}");
+                return false;
+            }
             textures.insert(slot, atlas.texture);
         }
         for asset in self.app.font_assets() {
@@ -129,7 +132,10 @@ impl AndroidStarSweeper {
                 }
             };
             let slot = asset.texture_slot_id;
-            next.register_texture_at(&mut backend, slot, font.texture.id);
+            if let Err(error) = next.register_texture_at(&mut backend, slot, font.texture.id) {
+                log::error!("font bind group failed for slot {slot}: {error}");
+                return false;
+            }
             textures.insert(slot, font.texture);
         }
         self.renderer = Some(next);

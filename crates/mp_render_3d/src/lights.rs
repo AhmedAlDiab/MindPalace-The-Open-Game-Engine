@@ -240,12 +240,19 @@ impl LightRig3D {
             return false;
         }
         let dir = normalize_or(light.direction, [0.0, -1.0, 0.0]);
-        let inner = light
-            .inner_cone_rad
-            .clamp(0.0, core::f32::consts::FRAC_PI_2);
-        let outer = light
-            .outer_cone_rad
-            .clamp(inner + 1e-3, core::f32::consts::FRAC_PI_2);
+        let max_inner = core::f32::consts::FRAC_PI_2 - 1e-3;
+        let raw_inner = if light.inner_cone_rad.is_finite() {
+            light.inner_cone_rad
+        } else {
+            0.0
+        };
+        let raw_outer = if light.outer_cone_rad.is_finite() {
+            light.outer_cone_rad
+        } else {
+            core::f32::consts::FRAC_PI_2
+        };
+        let inner = raw_inner.clamp(0.0, max_inner);
+        let outer = raw_outer.clamp(inner + 1e-3, core::f32::consts::FRAC_PI_2);
         self.lights[self.count] = GpuLight3D {
             pos_range: [
                 light.position[0],
@@ -327,5 +334,36 @@ fn normalize_or(v: [f32; 3], fallback: [f32; 3]) -> [f32; 3] {
         [v[0] * inv, v[1] * inv, v[2] * inv]
     } else {
         fallback
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_spot_clamps_extreme_and_non_finite_cones_without_panicking() {
+        let mut rig = LightRig3D::new();
+        for (inner, outer) in [
+            (core::f32::consts::FRAC_PI_2, 0.1),
+            (10.0, 20.0),
+            (f32::NAN, f32::INFINITY),
+            (f32::NEG_INFINITY, f32::NAN),
+        ] {
+            assert!(rig.push_spot(SpotLight3D {
+                position: [0.0; 3],
+                direction: [0.0, -1.0, 0.0],
+                range: 5.0,
+                color: [1.0; 3],
+                intensity: 1.0,
+                inner_cone_rad: inner,
+                outer_cone_rad: outer,
+            }));
+        }
+        assert_eq!(rig.len(), 4);
+        for l in rig.lights() {
+            assert!(l.cone[0].is_finite() && l.cone[1].is_finite());
+            assert!(l.cone[0] > l.cone[1]);
+        }
     }
 }

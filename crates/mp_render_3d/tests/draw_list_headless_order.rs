@@ -193,3 +193,105 @@ fn shadow_pass_precedes_sorted_opaque_mask_transparent_and_multi_camera_instance
     assert_eq!(backend.live_pipelines(), 0);
     assert_eq!(backend.live_render_targets(), 0);
 }
+
+#[test]
+fn format_rebuild_preserves_materials_and_generates_stale_ids() {
+    let mut backend = HeadlessRecorderBackend::new();
+    let mut r = Renderer3D::new(&mut backend, TextureFormat::Rgba8UnormSrgb).unwrap();
+    let m1 = r
+        .create_material(&mut backend, MaterialDesc3D::default())
+        .unwrap();
+    let m2 = r
+        .create_material(&mut backend, MaterialDesc3D::default())
+        .unwrap();
+    r.destroy_material(&mut backend, m1);
+    let m1_reused = r
+        .create_material(&mut backend, MaterialDesc3D::default())
+        .unwrap();
+    assert_ne!(m1, m1_reused);
+    assert!(
+        r.update_material(&mut backend, m1, MaterialDesc3D::default())
+            .is_err()
+    );
+    r.rebuild_for_format(&mut backend, TextureFormat::Bgra8UnormSrgb)
+        .unwrap();
+    assert!(
+        r.update_material(&mut backend, m2, MaterialDesc3D::default())
+            .is_ok()
+    );
+    assert!(
+        r.update_material(&mut backend, m1_reused, MaterialDesc3D::default())
+            .is_ok()
+    );
+    r.destroy(&mut backend);
+}
+
+#[test]
+fn csm_counts_truncated_casters_and_shares_instance_upload() {
+    let mut backend = HeadlessRecorderBackend::new();
+    let mut r = Renderer3D::new(&mut backend, TextureFormat::Rgba8UnormSrgb).unwrap();
+    let mat = r
+        .create_material(&mut backend, MaterialDesc3D::default())
+        .unwrap();
+    let mesh = r.mesh().slice();
+    let mut list = DrawList3D::new();
+    // 2 non-shadow-casters must not consume caster slots.
+    for _ in 0..2 {
+        list.push(DrawItem3D {
+            mesh,
+            material: mat,
+            object: ObjectUniform::new(model_at(0.0, 0.0, 0.0), [1.0; 4], 16.0, 0.0),
+            cast_shadows: false,
+            depth_override: None,
+        });
+    }
+    // 66 shadow casters -> 2 truncated beyond MAX_SINGLE_SHADOW_CASTERS (64).
+    for i in 0..66 {
+        list.push(DrawItem3D {
+            mesh,
+            material: mat,
+            object: ObjectUniform::new(model_at(i as f32 * 0.1, 0.0, 0.0), [1.0; 4], 16.0, 0.0),
+            cast_shadows: true,
+            depth_override: None,
+        });
+    }
+    let inst = [
+        InstanceData3D::new(model_at(0.0, 1.0, 0.0), [1.0; 4]),
+        InstanceData3D::new(model_at(1.0, 1.0, 0.0), [1.0; 4]),
+    ];
+    list.push_instanced(mesh, mat, &inst, [0.0; 3], true);
+    let mut cmd = CommandList::new();
+    r.begin_frame();
+    r.draw_list_lit(
+        &mut backend,
+        &mut cmd,
+        RenderTargetRef::Surface,
+        128,
+        128,
+        &Camera3D::new([0.0, 2.0, 10.0], [0.0; 3], [0.0, 1.0, 0.0], 0.9, 0.1, 100.0),
+        &DirectionalLight3D::default(),
+        &LightRig3D::new(),
+        &mut list,
+        LoadOp::Clear(Color::BLACK),
+        DepthOps3D::CLEAR_DISCARD,
+    );
+    assert_eq!(r.last_truncated_shadow_casters(), 2);
+    backend.submit(&cmd).unwrap();
+    let frame = backend.last_frame().unwrap();
+    let shadow_inst = frame.passes[0]
+        .draws
+        .iter()
+        .find(|d| matches!(d.kind, RecordedDrawKind::DrawIndexed { ref instances, .. } if instances.end == 2))
+        .unwrap()
+        .vertex_buffers[1]
+        .unwrap();
+    let main_inst = frame.passes[1]
+        .draws
+        .iter()
+        .find(|d| matches!(d.kind, RecordedDrawKind::DrawIndexed { ref instances, .. } if instances.end == 2))
+        .unwrap()
+        .vertex_buffers[1]
+        .unwrap();
+    assert_eq!(shadow_inst, main_inst);
+    r.destroy(&mut backend);
+}

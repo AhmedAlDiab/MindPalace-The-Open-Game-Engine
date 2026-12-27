@@ -99,7 +99,11 @@ pub(crate) async fn load_uploads(
     });
     if !unchanged {
         for (&slot, binding) in &staged {
-            renderer.register_texture_at(backend, slot, binding.texture.id);
+            renderer
+                .register_texture_at(backend, slot, binding.texture.id)
+                .map_err(|error| {
+                    WebError::new(format!("texture slot {slot} bind group failed: {error}"))
+                })?;
         }
         renderer.retain_texture_slots(backend, |slot| staged.contains_key(&slot));
     }

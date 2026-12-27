@@ -150,4 +150,78 @@ fn ktx2_loader_uploads_uncompressed_and_rejects_unsupported_compressed() {
     assert_eq!(loaded.format, TextureFormat::Rgba8UnormSrgb);
     assert_eq!((loaded.width, loaded.height), (4, 4));
     assert!(parse_baked_asset_bytes(&[0u8; 4]).is_err());
+
+    // Compressed BC7_SRGB_BLOCK (vkFormat = 146) must be rejected on a real GPU backend without BC features.
+    let mut gpu = mp_render_2d::HeadlessRenderer::new(8, 8).unwrap();
+    let mut ktx_bc7 = ktx.clone();
+    ktx_bc7[12..16].copy_from_slice(&146u32.to_le_bytes());
+    let bc_err = load_ktx2_bytes(gpu.backend_mut(), "bc7.ktx2", &ktx_bc7).unwrap_err();
+    assert!(
+        bc_err.contains("does not support compressed KTX2"),
+        "unexpected BC7 error: {bc_err}"
+    );
+
+    // Supercompressed KTX2 (BasisLZ = 1, Zstd = 2) must be rejected before uploading raw bytes.
+    for scheme in [1u32, 2u32] {
+        let mut ktx_sc = ktx.clone();
+        ktx_sc[44..48].copy_from_slice(&scheme.to_le_bytes());
+        let sc_err = load_ktx2_bytes(&mut backend, "sc.ktx2", &ktx_sc).unwrap_err();
+        assert!(
+            sc_err.contains("supercompression"),
+            "unexpected supercompression error for scheme {scheme}: {sc_err}"
+        );
+    }
+}
+
+#[test]
+fn mpm2_rejects_malformed_skin_morph_and_anim_sections() {
+    let build_mpm2 = |flags: u32, payload: &[u8]| -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(b"MPM2");
+        b.extend_from_slice(&2u32.to_le_bytes());
+        b.extend_from_slice(&flags.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes()); // lod_count
+        b.extend_from_slice(payload);
+        b
+    };
+    // Truncated skin section (FLAG_HAS_SKIN = 2).
+    assert!(parse_baked_asset_bytes(&build_mpm2(2, &[1, 0, 0, 0])).is_err());
+    // Oversized joint count (65 > MAX_SKIN_JOINTS).
+    let mut bad_skin = Vec::new();
+    bad_skin.extend_from_slice(&65u32.to_le_bytes());
+    bad_skin.extend_from_slice(&0u32.to_le_bytes());
+    assert!(parse_baked_asset_bytes(&build_mpm2(2, &bad_skin)).is_err());
+    // Truncated morph section (FLAG_HAS_MORPHS = 4).
+    let mut bad_morph = Vec::new();
+    bad_morph.extend_from_slice(&1u32.to_le_bytes());
+    bad_morph.extend_from_slice(&2u32.to_le_bytes());
+    assert!(parse_baked_asset_bytes(&build_mpm2(4, &bad_morph)).is_err());
+    // Bogus huge animation clip count (FLAG_HAS_ANIMATIONS = 8).
+    let mut bad_anim = Vec::new();
+    bad_anim.extend_from_slice(&999_999u32.to_le_bytes());
+    assert!(parse_baked_asset_bytes(&build_mpm2(8, &bad_anim)).is_err());
+}
+
+#[test]
+fn sample_clip_uses_declared_morph_stride_when_output_buffer_differs() {
+    let skeleton = Skeleton3D { joints: Vec::new() };
+    let clip = AnimationClip3D {
+        name: "morph_stride".to_owned(),
+        duration_secs: 1.0,
+        channels: vec![AnimationChannel3D {
+            target_index: 0,
+            path: ChannelPath3D::MorphWeights,
+            interpolation: Interpolation3D::Linear,
+            times: vec![0.0, 1.0],
+            // Declared stride = 3 morph targets per keyframe.
+            values: vec![0.0, 1.0, 2.0, 1.0, 3.0, 4.0],
+        }],
+    };
+    assert_eq!(clip.channels[0].morph_target_count(), 3);
+    let mut pose = SkeletonPose3D::from_skeleton(&skeleton);
+    // Caller provides only 2 slots; channel must still stride by 3.
+    let mut weights = [0.0f32; 2];
+    sample_clip_into(&clip, 0.5, false, &mut pose, &mut weights);
+    assert!((weights[0] - 0.5).abs() < 1e-5);
+    assert!((weights[1] - 2.0).abs() < 1e-5);
 }

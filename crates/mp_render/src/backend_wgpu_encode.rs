@@ -4,26 +4,28 @@ use crate::RenderError;
 use crate::backend_wgpu::WgpuStore;
 use crate::backend_wgpu_convert as conv;
 use crate::command_list::{CommandList, DrawCmd, RecordedPass};
-use crate::handles::RenderTargetRef;
+use crate::handles::{RenderTargetId, RenderTargetRef};
 use crate::types::PipelineDesc;
 
 fn resolve_color_view<'a>(
     store: &'a WgpuStore,
     surface_view: Option<&'a wgpu::TextureView>,
+    capture_surface_target: Option<RenderTargetId>,
     target: RenderTargetRef,
 ) -> Result<&'a wgpu::TextureView, RenderError> {
     match target {
         RenderTargetRef::Surface => {
             if let Some(view) = surface_view {
                 Ok(view)
-            } else if let Some(rt_id) = store.surface_target {
-                let info = store
+            } else if let Some(rt_id) = capture_surface_target.or(store.surface_target) {
+                let entry = store
                     .targets
-                    .get(rt_id.index(), rt_id.generation())
+                    .get(rt_id.arena(), rt_id.index(), rt_id.generation())
                     .ok_or_else(|| RenderError::Readback("surface target destroyed".into()))?;
+                let ct = entry.info.color_texture;
                 store
                     .textures
-                    .get(info.color_texture.index(), info.color_texture.generation())
+                    .get(ct.arena(), ct.index(), ct.generation())
                     .map(|t| &t.view)
                     .ok_or_else(|| RenderError::Readback("surface color texture missing".into()))
             } else {
@@ -31,13 +33,14 @@ fn resolve_color_view<'a>(
             }
         }
         RenderTargetRef::Offscreen(rt_id) => {
-            let info = store
+            let entry = store
                 .targets
-                .get(rt_id.index(), rt_id.generation())
+                .get(rt_id.arena(), rt_id.index(), rt_id.generation())
                 .ok_or_else(|| RenderError::Readback("offscreen target invalid".into()))?;
+            let ct = entry.info.color_texture;
             store
                 .textures
-                .get(info.color_texture.index(), info.color_texture.generation())
+                .get(ct.arena(), ct.index(), ct.generation())
                 .map(|t| &t.view)
                 .ok_or_else(|| RenderError::Readback("offscreen color texture missing".into()))
         }
@@ -48,14 +51,22 @@ pub(crate) fn encode_pass(
     store: &WgpuStore,
     encoder: &mut wgpu::CommandEncoder,
     surface_view: Option<&wgpu::TextureView>,
+    capture_surface_target: Option<RenderTargetId>,
     list: &CommandList,
+    pass_index: usize,
     recorded: &RecordedPass,
 ) -> Result<(), RenderError> {
     let color_attachment = match recorded.desc.color {
         Some(color) => {
-            let color_view = resolve_color_view(store, surface_view, color.target)?;
+            let color_view =
+                resolve_color_view(store, surface_view, capture_surface_target, color.target)?;
             let resolve_view = match color.resolve_target {
-                Some(rt) => Some(resolve_color_view(store, surface_view, rt)?),
+                Some(rt) => Some(resolve_color_view(
+                    store,
+                    surface_view,
+                    capture_surface_target,
+                    rt,
+                )?),
                 None => None,
             };
             Some(wgpu::RenderPassColorAttachment {
@@ -77,27 +88,37 @@ pub(crate) fn encode_pass(
         } else {
             &[]
         };
-    let depth_stencil = recorded.desc.depth_stencil.and_then(|ds| {
-        let tex = store
-            .textures
-            .get(ds.texture.index(), ds.texture.generation())?;
-        Some(wgpu::RenderPassDepthStencilAttachment {
-            view: &tex.view,
-            depth_ops: ds
-                .depth_load
-                .zip(ds.depth_store)
-                .map(|(load, store)| wgpu::Operations {
-                    load: conv::to_wgpu_load_f32(load),
-                    store: conv::to_wgpu_store(store),
+    let depth_stencil = match recorded.desc.depth_stencil {
+        Some(ds) => {
+            let tex = store
+                .textures
+                .get(
+                    ds.texture.arena(),
+                    ds.texture.index(),
+                    ds.texture.generation(),
+                )
+                .ok_or_else(|| {
+                    RenderError::Readback("invalid depth stencil texture handle".into())
+                })?;
+            Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &tex.view,
+                depth_ops: ds.depth_load.zip(ds.depth_store).map(|(load, store)| {
+                    wgpu::Operations {
+                        load: conv::to_wgpu_load_f32(load),
+                        store: conv::to_wgpu_store(store),
+                    }
                 }),
-            stencil_ops: ds.stencil_load.zip(ds.stencil_store).map(|(load, store)| {
-                wgpu::Operations {
-                    load: conv::to_wgpu_load_u32(load),
-                    store: conv::to_wgpu_store(store),
-                }
-            }),
-        })
-    });
+                stencil_ops: ds.stencil_load.zip(ds.stencil_store).map(|(load, store)| {
+                    wgpu::Operations {
+                        load: conv::to_wgpu_load_u32(load),
+                        store: conv::to_wgpu_store(store),
+                    }
+                }),
+            })
+        }
+        None => None,
+    };
+    let (vp_override, sc_override) = list.pass_override(pass_index);
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(recorded.desc.label),
         color_attachments,
@@ -106,16 +127,30 @@ pub(crate) fn encode_pass(
         occlusion_query_set: None,
         multiview_mask: None,
     });
+    if let Some(r) = vp_override {
+        pass.set_viewport(r.x, r.y, r.width, r.height, r.min_depth, r.max_depth);
+    }
+    if let Some(s) = sc_override {
+        pass.set_scissor_rect(s.x, s.y, s.width, s.height);
+    }
     for cmd in list.pass_cmds(recorded) {
         match *cmd {
             DrawCmd::SetViewport(r) => {
-                pass.set_viewport(r.x, r.y, r.width, r.height, r.min_depth, r.max_depth);
-            }
-            DrawCmd::SetScissor(s) => pass.set_scissor_rect(s.x, s.y, s.width, s.height),
-            DrawCmd::SetPipeline(id) => {
-                if let Some(p) = store.pipelines.get(id.index(), id.generation()) {
-                    pass.set_pipeline(p);
+                if vp_override.is_none() {
+                    pass.set_viewport(r.x, r.y, r.width, r.height, r.min_depth, r.max_depth);
                 }
+            }
+            DrawCmd::SetScissor(s) => {
+                if sc_override.is_none() {
+                    pass.set_scissor_rect(s.x, s.y, s.width, s.height);
+                }
+            }
+            DrawCmd::SetPipeline(id) => {
+                let p = store
+                    .pipelines
+                    .get(id.arena(), id.index(), id.generation())
+                    .ok_or_else(|| RenderError::Readback("invalid pipeline handle".into()))?;
+                pass.set_pipeline(p);
             }
             DrawCmd::SetStencilReference(r) => pass.set_stencil_reference(r),
             DrawCmd::SetBindGroup {
@@ -124,13 +159,11 @@ pub(crate) fn encode_pass(
                 ref dynamic_offsets,
                 dynamic_offset_count,
             } => {
-                if let Some(bg) = store.bind_groups.get(group.index(), group.generation()) {
-                    pass.set_bind_group(
-                        slot,
-                        bg,
-                        &dynamic_offsets[..dynamic_offset_count as usize],
-                    );
-                }
+                let bg = store
+                    .bind_groups
+                    .get(group.arena(), group.index(), group.generation())
+                    .ok_or_else(|| RenderError::Readback("invalid bind group handle".into()))?;
+                pass.set_bind_group(slot, bg, &dynamic_offsets[..dynamic_offset_count as usize]);
             }
             DrawCmd::SetVertexBuffer {
                 slot,
@@ -138,9 +171,17 @@ pub(crate) fn encode_pass(
                 offset,
                 size,
             } => {
-                if let Some(buf) = store.buffers.get(buffer.index(), buffer.generation()) {
-                    pass.set_vertex_buffer(slot, buf.slice(offset..offset + size));
-                }
+                let buf = store
+                    .buffers
+                    .get(buffer.arena(), buffer.index(), buffer.generation())
+                    .ok_or_else(|| RenderError::Readback("invalid vertex buffer handle".into()))?;
+                let end = offset
+                    .checked_add(size)
+                    .filter(|&e| e <= buf.size())
+                    .ok_or_else(|| {
+                        RenderError::Readback("vertex buffer slice out of bounds".into())
+                    })?;
+                pass.set_vertex_buffer(slot, buf.slice(offset..end));
             }
             DrawCmd::SetIndexBuffer {
                 buffer,
@@ -148,12 +189,17 @@ pub(crate) fn encode_pass(
                 size,
                 format,
             } => {
-                if let Some(buf) = store.buffers.get(buffer.index(), buffer.generation()) {
-                    pass.set_index_buffer(
-                        buf.slice(offset..offset + size),
-                        conv::to_wgpu_index_format(format),
-                    );
-                }
+                let buf = store
+                    .buffers
+                    .get(buffer.arena(), buffer.index(), buffer.generation())
+                    .ok_or_else(|| RenderError::Readback("invalid index buffer handle".into()))?;
+                let end = offset
+                    .checked_add(size)
+                    .filter(|&e| e <= buf.size())
+                    .ok_or_else(|| {
+                        RenderError::Readback("index buffer slice out of bounds".into())
+                    })?;
+                pass.set_index_buffer(buf.slice(offset..end), conv::to_wgpu_index_format(format));
             }
             DrawCmd::Draw {
                 vertices_start,

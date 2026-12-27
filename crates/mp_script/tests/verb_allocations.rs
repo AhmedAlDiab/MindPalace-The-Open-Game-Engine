@@ -1,32 +1,22 @@
 //! Independent hot-path guard for successful scoped Luau verbs.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::cell::Cell;
+use std::sync::Arc;
 
 use mp_core::StableId;
 use mp_runtime::{GameApp, UiTree};
 use mp_schema::{ShapeSdf, SpriteRenderer, Tilemap, Transform};
 use mp_script::{ScriptConfig, ScriptError, ScriptVm, with_app_scope};
 
-static REQUESTED: AtomicUsize = AtomicUsize::new(0);
-static COUNTING: AtomicBool = AtomicBool::new(false);
-static ALLOC_LOCK: Mutex<()> = Mutex::new(());
+thread_local! {
+    static REQUESTED: Cell<usize> = const { Cell::new(0) };
+    static COUNTING: Cell<bool> = const { Cell::new(false) };
+}
 
 fn record(bytes: usize) {
-    if COUNTING.load(Ordering::Acquire) {
-        let mut cur = REQUESTED.load(Ordering::Relaxed);
-        while REQUESTED
-            .compare_exchange_weak(
-                cur,
-                cur.saturating_add(bytes),
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            )
-            .is_err()
-        {
-            cur = REQUESTED.load(Ordering::Relaxed);
-        }
+    if COUNTING.try_with(Cell::get).unwrap_or(false) {
+        let _ = REQUESTED.try_with(|n| n.set(n.get().saturating_add(bytes)));
     }
 }
 
@@ -97,17 +87,16 @@ end }
 "#;
 
 fn measure(vm: &ScriptVm, run: impl FnOnce() -> Result<(), ScriptError>) {
-    let _guard = ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let before = vm.used_memory();
-    let rust_before = REQUESTED.load(Ordering::Acquire);
-    COUNTING.store(true, Ordering::Release);
+    REQUESTED.set(0);
+    COUNTING.set(true);
     let result = run();
-    COUNTING.store(false, Ordering::Release);
-    let rust_after = REQUESTED.load(Ordering::Acquire);
+    COUNTING.set(false);
+    let rust_bytes = REQUESTED.get();
     let after = vm.used_memory();
-    assert_ne!(rust_after, usize::MAX, "allocation counter saturated");
+    assert_ne!(rust_bytes, usize::MAX, "allocation counter saturated");
     result.expect("all measured callbacks must succeed");
-    assert_eq!(rust_after - rust_before, 0, "Rust bytes requested");
+    assert_eq!(rust_bytes, 0, "Rust bytes requested");
     assert_eq!(after, before, "Luau heap changed");
     assert!(after <= 1024 * 1024);
 }

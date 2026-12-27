@@ -2,8 +2,8 @@
 
 use mp_core::Color;
 use mp_render::{
-    CommandList, DepthStencilAttachmentDesc, GpuBackend, LoadOp, PipelineId, RenderPassDesc,
-    RenderTargetRef, TextureId, Viewport,
+    BufferId, CommandList, DepthStencilAttachmentDesc, GpuBackend, LoadOp, PipelineId,
+    RenderPassDesc, RenderTargetRef, TextureId, Viewport,
 };
 
 use crate::camera::Camera3D;
@@ -15,9 +15,7 @@ use crate::renderer::{DepthOps3D, Renderer3D};
 use crate::uniforms::{DirectionalLight, SceneUniform};
 
 fn mat_pass_meta(md: &MultiDrawState, mat_id: MaterialId) -> (PassKind3D, bool) {
-    md.materials
-        .get(mat_id.0 as usize)
-        .and_then(|s| s.as_ref())
+    md.get_material(mat_id)
         .map(|m| (m.desc.pass, m.desc.double_sided))
         .unwrap_or((PassKind3D::Opaque, false))
 }
@@ -104,6 +102,7 @@ impl Renderer3D {
             light,
             &zero_lighting,
             None,
+            None,
             draw_list,
             color_load,
             depth_ops,
@@ -123,6 +122,7 @@ impl Renderer3D {
         light: &DirectionalLight,
         lighting_bytes: &[u8],
         shadow_tex_override: Option<TextureId>,
+        pre_uploaded_instances: Option<(BufferId, u64)>,
         draw_list: &mut DrawList3D,
         color_load: LoadOp<Color>,
         depth_ops: DepthOps3D,
@@ -154,9 +154,9 @@ impl Renderer3D {
             return;
         }
 
-        // Pre-reserve dynamic uniform slots so buffers never grow mid-pass.
+        // Pre-reserve 1 (scene) + item_count (objects) so buffers never grow mid-pass.
         let item_count = draw_list.items().len();
-        self.reserve_uniform_slots(backend, item_count.max(1));
+        self.reserve_uniform_slots(backend, 1usize.saturating_add(item_count));
 
         let aspect = viewport
             .map(|v| v.width / v.height.max(1.0))
@@ -198,7 +198,9 @@ impl Renderer3D {
         }
 
         let inst_slice = draw_list.instance_data();
-        let (inst_buf, inst_base_offset) = if !inst_slice.is_empty() {
+        let (inst_buf, inst_base_offset) = if let Some((buf, off)) = pre_uploaded_instances {
+            (Some(buf), off)
+        } else if !inst_slice.is_empty() {
             let (buf, off) = md.alloc_instances(backend, inst_slice.len() as u32);
             cmd.upload_buffer(buf, off, bytemuck::cast_slice(inst_slice));
             (Some(buf), off)
@@ -225,11 +227,24 @@ impl Renderer3D {
             .ensure_scene_ext_bg(backend, self.scene_buffer, shadow_tex)
             .expect("scene ext bg");
 
+        let msaa_guard = match self
+            .msaa
+            .begin_pass_attachment(backend, cmd, target, color_load)
+        {
+            Ok(g) => g,
+            Err(error) => {
+                log::error!("3D MSAA load preserve: {error}");
+                self.multi_draw = Some(md);
+                if let LoadOp::Clear(color) = color_load {
+                    cmd.clear_color(target, color);
+                }
+                return;
+            }
+        };
         let depth = self.depth.as_ref().unwrap();
-        let color = self.msaa.color_attachment(target, color_load);
         let mut pass = cmd.begin_pass(RenderPassDesc {
             label: "mp-3d-draw-list-pass",
-            color: Some(color),
+            color: Some(msaa_guard.attachment),
             depth_stencil: Some(DepthStencilAttachmentDesc {
                 texture: depth.id,
                 depth_load: Some(depth_ops.load),
@@ -295,6 +310,7 @@ impl Renderer3D {
             }
         }
         drop(pass);
+        self.msaa.finish_load_composite(backend, cmd, msaa_guard);
         self.multi_draw = Some(md);
     }
 }

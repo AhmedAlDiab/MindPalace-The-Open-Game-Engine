@@ -174,6 +174,7 @@ pub struct GpuContext {
     pub device: wgpu::Device,
     /// Queue.
     pub queue: wgpu::Queue,
+    device_id: std::num::NonZeroU32,
     device_lost: Arc<AtomicBool>,
     depth_failed: Arc<AtomicBool>,
 }
@@ -277,9 +278,15 @@ impl GpuContext {
             adapter,
             device,
             queue,
+            device_id: handles::next_arena_id(),
             device_lost,
             depth_failed: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// Unique identifier stamped onto GPU resource handles created on this device.
+    pub fn device_id(&self) -> std::num::NonZeroU32 {
+        self.device_id
     }
 
     /// Record a failed depth attachment without changing interactive rendering.
@@ -566,17 +573,18 @@ impl RenderManager {
         if self.device_lost() {
             return;
         }
-        let width = width.max(1);
-        let height = height.max(1);
+        let Some(gpu) = self.gpu.as_ref() else {
+            return;
+        };
+        let max_dim = gpu.device.limits().max_texture_dimension_2d.max(1);
+        let width = width.clamp(1, max_dim);
+        let height = height.clamp(1, max_dim);
         let Some(surface_state) = self.surface.as_mut() else {
             return;
         };
         if surface_state.config.width == width && surface_state.config.height == height {
             return;
         }
-        let Some(gpu) = self.gpu.as_ref() else {
-            return;
-        };
         let mut config = surface_state.config.clone();
         config.width = width;
         config.height = height;
@@ -869,6 +877,12 @@ fn configure_surface(
     // Capabilities must be re-queried: a new native window can support a
     // different set of formats/present modes than the old one.
     let capabilities = surface.get_capabilities(&gpu.adapter);
+    if !capabilities
+        .usages
+        .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+    {
+        return Err(RenderError::NoCompatibleFormat);
+    }
     let format = choose_format(&capabilities, current).ok_or(RenderError::NoCompatibleFormat)?;
     let present_mode = capabilities
         .present_modes
@@ -882,13 +896,14 @@ fn configure_surface(
         .first()
         .copied()
         .unwrap_or(wgpu::CompositeAlphaMode::Opaque);
+    let max_dim = gpu.device.limits().max_texture_dimension_2d.max(1);
 
     let config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
         color_space: wgpu::SurfaceColorSpace::Auto,
-        width: width.max(1),
-        height: height.max(1),
+        width: width.clamp(1, max_dim),
+        height: height.clamp(1, max_dim),
         present_mode,
         alpha_mode,
         view_formats: Vec::new(),
@@ -907,17 +922,27 @@ fn choose_format(
     capabilities: &wgpu::SurfaceCapabilities,
     current: Option<wgpu::TextureFormat>,
 ) -> Option<wgpu::TextureFormat> {
-    if current.is_some_and(|f| capabilities.formats.contains(&f)) {
-        return current;
+    if let Some(f) = current
+        && capabilities.formats.contains(&f)
+        && backend_wgpu_convert::try_from_wgpu_format(f).is_some()
+    {
+        return Some(f);
     }
     // Prefer an sRGB surface so shader output matches authored colours. Fall
-    // back to the driver's preferred format otherwise.
+    // back to the driver's preferred supported format otherwise.
     capabilities
         .formats
         .iter()
         .copied()
+        .filter(|format| backend_wgpu_convert::try_from_wgpu_format(*format).is_some())
         .find(|format| is_srgb(*format))
-        .or_else(|| capabilities.formats.first().copied())
+        .or_else(|| {
+            capabilities
+                .formats
+                .iter()
+                .copied()
+                .find(|format| backend_wgpu_convert::try_from_wgpu_format(*format).is_some())
+        })
 }
 
 fn is_srgb(format: wgpu::TextureFormat) -> bool {
@@ -1109,6 +1134,8 @@ pub use gpu_error::{
 };
 
 mod capture;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod capture_format;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use capture::capture_offscreen_rgba;
 pub use capture::clear_color_pass;

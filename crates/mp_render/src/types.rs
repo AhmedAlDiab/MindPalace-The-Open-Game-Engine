@@ -74,6 +74,27 @@ impl TextureFormat {
             Self::Depth24Plus | Self::Depth24PlusStencil8 | Self::Depth32Float
         )
     }
+
+    /// Bytes per pixel for uncompressed color formats readable as packed rows.
+    pub const fn bytes_per_pixel(self) -> Option<u32> {
+        match self {
+            Self::Rgba8UnormSrgb
+            | Self::Bgra8UnormSrgb
+            | Self::Rgba8Unorm
+            | Self::Bgra8Unorm
+            | Self::Rgb10a2Unorm => Some(4),
+            Self::Rgba16Float => Some(8),
+            Self::Depth24Plus
+            | Self::Depth24PlusStencil8
+            | Self::Depth32Float
+            | Self::Bc7RgbaUnorm
+            | Self::Bc7RgbaUnormSrgb
+            | Self::Etc2Rgb8Unorm
+            | Self::Etc2Rgb8UnormSrgb
+            | Self::Astc4x4Unorm
+            | Self::Astc4x4UnormSrgb => None,
+        }
+    }
 }
 
 /// Bitflag newtype for GPU buffer usage flags.

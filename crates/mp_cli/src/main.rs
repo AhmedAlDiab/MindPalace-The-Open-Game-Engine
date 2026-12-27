@@ -3093,7 +3093,8 @@ fn upload_headless_assets(
         textures.insert(upload.slot, upload.load(backend).map_err(CliError::asset)?);
     }
     for (&slot, texture) in &textures {
-        r2d.register_texture_at(backend, slot, texture.id);
+        r2d.register_texture_at(backend, slot, texture.id)
+            .map_err(CliError::asset)?;
     }
     r2d.retain_texture_slots(backend, |slot| textures.contains_key(&slot));
     Ok(textures.into_values().collect())

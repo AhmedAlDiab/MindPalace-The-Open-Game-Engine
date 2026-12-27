@@ -70,6 +70,24 @@ pub struct AnimationChannel3D {
     pub values: Vec<f32>,
 }
 
+impl AnimationChannel3D {
+    /// Declared morph target stride inferred from `values.len()` and `times.len()`.
+    ///
+    /// Returns `0` for non-morph channels or empty timestamp arrays.
+    pub fn morph_target_count(&self) -> usize {
+        if self.path != ChannelPath3D::MorphWeights || self.times.is_empty() {
+            return 0;
+        }
+        let mult = if self.interpolation == Interpolation3D::CubicSpline {
+            3
+        } else {
+            1
+        };
+        let denom = self.times.len().saturating_mul(mult);
+        self.values.len().checked_div(denom).unwrap_or(0)
+    }
+}
+
 /// One named animation clip containing multiple channels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimationClip3D {
@@ -154,10 +172,23 @@ pub fn sample_clip_into(
                 pose.rotations[target] = slerp_quat(&ch.values, i0, i1, interp_alpha);
             }
             ChannelPath3D::MorphWeights if !morph_weights.is_empty() => {
-                let stride = morph_weights.len();
-                for (w_idx, slot) in morph_weights.iter_mut().enumerate() {
-                    let a = ch.values.get(i0 * stride + w_idx).copied().unwrap_or(0.0);
-                    let b = ch.values.get(i1 * stride + w_idx).copied().unwrap_or(a);
+                let stride = ch.morph_target_count();
+                if stride == 0 {
+                    continue;
+                }
+                let base = |i: usize| {
+                    if ch.interpolation == Interpolation3D::CubicSpline {
+                        (i * 3 + 1) * stride
+                    } else {
+                        i * stride
+                    }
+                };
+                let b0 = base(i0);
+                let b1 = base(i1);
+                let count = morph_weights.len().min(stride);
+                for (w_idx, slot) in morph_weights[..count].iter_mut().enumerate() {
+                    let a = ch.values.get(b0 + w_idx).copied().unwrap_or(0.0);
+                    let b = ch.values.get(b1 + w_idx).copied().unwrap_or(a);
                     *slot = a + (b - a) * interp_alpha;
                 }
             }

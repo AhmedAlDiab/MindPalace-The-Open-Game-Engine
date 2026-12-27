@@ -110,6 +110,12 @@ pub(crate) async fn run(
     let mut physical = physical_size(&window, &canvas)?;
     let mut render =
         RenderHost::new(canvas.clone(), physical[0], physical[1], &app, backend).await?;
+    let max_dim = render.max_texture_dimension_2d();
+    let clamped = physical_size_clamped(&window, &canvas, max_dim)?;
+    if clamped != physical {
+        physical = clamped;
+        render.resize(physical[0], physical[1]);
+    }
 
     let bridge = audio::create_bridge()?;
     let unlock_bridge = Rc::clone(&bridge);
@@ -126,7 +132,8 @@ pub(crate) async fn run(
         let timestamp = next_frame(&window).await?;
         let delta = frame.begin_frame(timestamp);
 
-        let next_physical = physical_size(&window, &canvas)?;
+        let next_physical =
+            physical_size_clamped(&window, &canvas, render.max_texture_dimension_2d())?;
         if next_physical != physical {
             physical = next_physical;
             render.resize(physical[0], physical[1]);
@@ -175,7 +182,16 @@ pub(crate) fn physical_size(
     window: &Window,
     canvas: &HtmlCanvasElement,
 ) -> Result<[u32; 2], WebError> {
-    let (width, height) = dom::sync_physical_size(window, canvas, MAX_CANVAS_DIM)?;
+    physical_size_clamped(window, canvas, MAX_CANVAS_DIM)
+}
+
+pub(crate) fn physical_size_clamped(
+    window: &Window,
+    canvas: &HtmlCanvasElement,
+    max_dim: u32,
+) -> Result<[u32; 2], WebError> {
+    let limit = max_dim.min(MAX_CANVAS_DIM).max(1);
+    let (width, height) = dom::sync_physical_size(window, canvas, limit)?;
     Ok([width.max(1), height.max(1)])
 }
 

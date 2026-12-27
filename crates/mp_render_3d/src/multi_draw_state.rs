@@ -35,6 +35,7 @@ pub(crate) struct MultiDrawState {
     pub(crate) shadow_sampler: SamplerId,
     pub(crate) default_tex: Texture3D,
     pub(crate) materials: Vec<Option<Material3D>>,
+    pub(crate) material_generations: Vec<u16>,
     pub(crate) default_material: MaterialId,
     pub(crate) instance_buffer: BufferId,
     pub(crate) instance_cap: u32,
@@ -120,6 +121,7 @@ impl MultiDrawState {
             shadow_sampler,
             default_tex,
             materials: Vec::new(),
+            material_generations: Vec::new(),
             default_material: MaterialId(0),
             instance_buffer,
             instance_cap: INITIAL_INSTANCES,
@@ -129,6 +131,22 @@ impl MultiDrawState {
         };
         state.default_material = state.create_material(backend, MaterialDesc3D::default())?;
         Ok(state)
+    }
+
+    pub(crate) fn rebuild_for_format(
+        &mut self,
+        backend: &mut dyn GpuBackend,
+        format: TextureFormat,
+    ) {
+        if self.format == format {
+            return;
+        }
+        for slot in &mut self.pipelines {
+            if let Some(pipe) = slot.take() {
+                backend.destroy_pipeline(pipe);
+            }
+        }
+        self.format = format;
     }
 
     pub(crate) fn flush_deferred(&mut self, backend: &mut dyn GpuBackend) {

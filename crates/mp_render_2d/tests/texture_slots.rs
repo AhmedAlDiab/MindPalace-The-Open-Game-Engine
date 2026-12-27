@@ -20,9 +20,9 @@ fn sparse_register_and_retain_keeps_high_slots_and_skips_gaps() {
     let green = solid_texture(&mut headless, [0, 255, 0, 255]);
     let blue = solid_texture(&mut headless, [0, 0, 255, 255]);
 
-    headless.register_texture_at(1, red.id);
-    headless.register_texture_at(2, green.id);
-    headless.register_texture_at(3, blue.id);
+    headless.register_texture_at(1, red.id).unwrap();
+    headless.register_texture_at(2, green.id).unwrap();
+    headless.register_texture_at(3, blue.id).unwrap();
 
     // Drop middle slot 2 while retaining slots 1 and 3.
     let (backend, r2d) = headless.split_backend_and_renderer();
@@ -94,9 +94,9 @@ fn reused_slot_rebinds_pixels_and_empty_retention_keeps_only_white() {
         2,
         0.0,
     );
-    headless.register_texture_at(7, red.id);
+    headless.register_texture_at(7, red.id).unwrap();
     for (texture, expected) in [(&red, [255, 0, 0, 255]), (&blue, [0, 0, 255, 255])] {
-        headless.register_texture_at(2, texture.id);
+        headless.register_texture_at(2, texture.id).unwrap();
         let (backend, r2d) = headless.split_backend_and_renderer();
         r2d.retain_texture_slots(backend, |id| id == 2);
         assert!(!headless.renderer().has_texture(7));
@@ -121,11 +121,11 @@ fn register_texture_at_leaves_gaps_empty_and_protects_slot_zero() {
     let red = solid_texture(&mut headless, [255, 0, 0, 255]);
 
     // Slot 0 white texture cannot be overwritten.
-    headless.register_texture_at(0, red.id);
+    assert_eq!(headless.register_texture_at(0, red.id).unwrap(), None);
     assert!(headless.renderer().has_texture(0));
 
     // Registering at sparse slot 5 must leave slots 1..=4 unregistered.
-    headless.register_texture_at(5, red.id);
+    assert_eq!(headless.register_texture_at(5, red.id).unwrap(), None);
     for gap in 1..=4 {
         assert!(
             !headless.renderer().has_texture(gap),
@@ -134,7 +134,7 @@ fn register_texture_at_leaves_gaps_empty_and_protects_slot_zero() {
     }
     assert!(headless.renderer().has_texture(5));
 
-    let next = headless.register_texture(red.id);
+    let next = headless.register_texture(red.id).unwrap();
     assert_eq!(
         next, 6,
         "monotonic register_texture must advance past sparse slot 5"

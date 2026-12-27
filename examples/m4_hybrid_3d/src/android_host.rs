@@ -79,7 +79,13 @@ impl Hybrid3DHost {
                 return false;
             }
         };
-        self.font_slot = renderer2d.register_texture(&mut backend, font.texture.id);
+        self.font_slot = match renderer2d.register_texture(&mut backend, font.texture.id) {
+            Ok(slot) => slot,
+            Err(error) => {
+                log::error!("font bind group failed: {error}");
+                return false;
+            }
+        };
         self.font = Some(font);
         self.renderer3d = Some(renderer3d);
         self.renderer2d = Some(renderer2d);

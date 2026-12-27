@@ -133,7 +133,7 @@ pub(crate) fn select_pipe_and_mat(
     cur_pipe: &mut Option<PipelineId>,
     cur_mat: &mut Option<MaterialId>,
 ) -> bool {
-    let Some(mat) = md.materials.get(mat_id.0 as usize).and_then(|s| s.as_ref()) else {
+    let Some(mat) = md.get_material(mat_id) else {
         return false;
     };
     let key = PipelineKey {
@@ -141,9 +141,10 @@ pub(crate) fn select_pipe_and_mat(
         instanced,
         double_sided: mat.desc.double_sided,
     };
-    if let Some(p) = md.pipelines[key.index()]
-        && *cur_pipe != Some(p)
-    {
+    let Some(p) = md.pipelines[key.index()] else {
+        return false;
+    };
+    if *cur_pipe != Some(p) {
         pass.set_pipeline(p);
         *cur_pipe = Some(p);
     }

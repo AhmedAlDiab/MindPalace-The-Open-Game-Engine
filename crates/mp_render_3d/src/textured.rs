@@ -10,8 +10,8 @@ use mp_render::{
 pub struct Pipeline3DConfig {
     /// Enable standard source-alpha blending for translucent meshes.
     pub alpha_blend: bool,
-    /// Sample count. Only `1` is currently supported; non-1/MSAA requests
-    /// are rejected because a multisampled color resolve path is not implemented.
+    /// Sample count. Supports `1` (no MSAA) and `4` (4× MSAA resolved to the
+    /// destination target); all other values are rejected.
     pub sample_count: u32,
     /// Bind a base-color texture + sampler at `@group(2)`.
     pub textured: bool,

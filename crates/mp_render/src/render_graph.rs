@@ -221,14 +221,14 @@ impl RenderGraph {
             push_unique_edge(&mut self.edges, &mut self.in_degree, from, to);
         }
 
-        // Implicit read-after-write edges: offscreen writer -> reader.
+        // Implicit read-after-write edges: any writer (node target, resolve target, or recorded pass) -> reader.
         for reader in 0..n {
             let start = self.nodes[reader].reads_start;
             let end = start + self.nodes[reader].reads_len;
             for r_idx in start..end {
                 let read_rt = self.reads_pool[r_idx];
                 for writer in 0..n {
-                    if self.nodes[writer].target == RenderTargetRef::Offscreen(read_rt) {
+                    if self.node_writes_offscreen(writer, read_rt) {
                         if writer == reader {
                             return Err(RenderGraphError::SelfDependency(NodeId(reader as u16)));
                         }
@@ -304,6 +304,13 @@ impl RenderGraph {
     /// Execution order.
     pub fn execution_order(&self) -> &[NodeId] {
         &self.execution_ids
+    }
+
+    fn node_writes_offscreen(&self, idx: usize, rt: RenderTargetId) -> bool {
+        let needle = RenderTargetRef::Offscreen(rt);
+        self.nodes[idx].target == needle
+            || self.nodes[idx].resolve_target == Some(needle)
+            || self.node_cmds[idx].writes_offscreen_target(rt)
     }
 }
 

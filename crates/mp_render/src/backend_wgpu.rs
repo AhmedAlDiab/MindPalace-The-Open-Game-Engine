@@ -1,6 +1,7 @@
 //! Concrete `wgpu` implementation of [`GpuBackend`] and `AsyncGpuBackend`.
 
 use std::future::Future;
+use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
@@ -30,33 +31,67 @@ pub(crate) struct WgpuTexture {
     pub(crate) view: wgpu::TextureView,
 }
 
-#[derive(Default)]
+pub(crate) struct WgpuTargetEntry {
+    pub(crate) info: RenderTargetInfo,
+    pub(crate) readable_by_shader: bool,
+}
+
 pub(crate) struct WgpuStore {
+    pub(crate) arena_id: NonZeroU32,
     pub(crate) buffers: SlotArena<wgpu::Buffer>,
     pub(crate) textures: SlotArena<WgpuTexture>,
     pub(crate) samplers: SlotArena<wgpu::Sampler>,
     pub(crate) bgls: SlotArena<wgpu::BindGroupLayout>,
     pub(crate) bind_groups: SlotArena<wgpu::BindGroup>,
     pub(crate) pipelines: SlotArena<wgpu::RenderPipeline>,
-    pub(crate) targets: SlotArena<RenderTargetInfo>,
+    pub(crate) targets: SlotArena<WgpuTargetEntry>,
     pub(crate) surface_target: Option<RenderTargetId>,
     pending_checks: Vec<(TextureId, ValidationFuture)>,
 }
 
+impl WgpuStore {
+    fn new(arena_id: NonZeroU32) -> Self {
+        Self {
+            arena_id,
+            buffers: SlotArena::with_arena(arena_id),
+            textures: SlotArena::with_arena(arena_id),
+            samplers: SlotArena::with_arena(arena_id),
+            bgls: SlotArena::with_arena(arena_id),
+            bind_groups: SlotArena::with_arena(arena_id),
+            pipelines: SlotArena::with_arena(arena_id),
+            targets: SlotArena::with_arena(arena_id),
+            surface_target: None,
+            pending_checks: Vec::new(),
+        }
+    }
+}
+
 /// Cloneable handle to a `wgpu` backend with encapsulated resource storage.
-#[derive(Clone)]
 pub struct WgpuBackend {
     pub(crate) gpu: GpuContext,
     pub(crate) store: Arc<Mutex<WgpuStore>>,
+    pub(crate) capture_surface_target: Option<RenderTargetId>,
+}
+
+impl Clone for WgpuBackend {
+    fn clone(&self) -> Self {
+        Self {
+            gpu: self.gpu.clone(),
+            store: Arc::clone(&self.store),
+            capture_surface_target: None,
+        }
+    }
 }
 
 impl WgpuBackend {
     /// Create a new instance.
     pub fn new(gpu: GpuContext) -> Self {
+        let arena_id = gpu.device_id();
         Self {
             gpu,
             #[cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
-            store: Arc::new(Mutex::new(WgpuStore::default())),
+            store: Arc::new(Mutex::new(WgpuStore::new(arena_id))),
+            capture_surface_target: None,
         }
     }
 
@@ -106,7 +141,7 @@ impl WgpuBackend {
         for &id in ids {
             let bgl = store
                 .bgls
-                .get(id.index(), id.generation())
+                .get(id.arena(), id.index(), id.generation())
                 .ok_or_else(|| RenderError::Shader("invalid bind group layout handle".into()))?;
             out.push(bgl.clone());
         }
@@ -120,17 +155,38 @@ impl WgpuBackend {
         list: &CommandList,
     ) -> Result<(), RenderError> {
         let store = self.lock();
+        // Validate every upload buffer handle before issuing any queue writes.
         for upload in list.uploads() {
-            let buf = store
+            store
                 .buffers
-                .get(upload.buffer.index(), upload.buffer.generation())
+                .get(
+                    upload.buffer.arena(),
+                    upload.buffer.index(),
+                    upload.buffer.generation(),
+                )
                 .ok_or_else(|| RenderError::Readback("invalid buffer handle in upload".into()))?;
-            self.gpu
-                .queue
-                .write_buffer(buf, upload.dst_offset, list.upload_bytes(upload));
         }
-        for pass in list.passes() {
-            encode_pass(&store, encoder, surface_view, list, pass)?;
+        for upload in list.uploads() {
+            if let Some(buf) = store.buffers.get(
+                upload.buffer.arena(),
+                upload.buffer.index(),
+                upload.buffer.generation(),
+            ) {
+                self.gpu
+                    .queue
+                    .write_buffer(buf, upload.dst_offset, list.upload_bytes(upload));
+            }
+        }
+        for (pass_index, pass) in list.passes().iter().enumerate() {
+            encode_pass(
+                &store,
+                encoder,
+                surface_view,
+                self.capture_surface_target,
+                list,
+                pass_index,
+                pass,
+            )?;
         }
         Ok(())
     }
@@ -199,12 +255,15 @@ impl GpuBackend for WgpuBackend {
             usage: conv::to_wgpu_buffer_usage(desc.usage),
             mapped_at_creation: false,
         });
-        let (idx, generation) = self.lock().buffers.insert(buffer);
-        Ok(BufferId::new(idx, generation))
+        let store = &mut *self.lock();
+        let (idx, generation) = store.buffers.insert(buffer);
+        Ok(BufferId::new(store.arena_id, idx, generation))
     }
 
     fn destroy_buffer(&mut self, id: BufferId) {
-        self.lock().buffers.remove(id.index(), id.generation());
+        self.lock()
+            .buffers
+            .remove(id.arena(), id.index(), id.generation());
     }
 
     fn write_buffer_immediate(
@@ -219,7 +278,7 @@ impl GpuBackend for WgpuBackend {
         let store = self.lock();
         let buf = store
             .buffers
-            .get(id.index(), id.generation())
+            .get(id.arena(), id.index(), id.generation())
             .ok_or_else(|| RenderError::Readback("invalid buffer handle".into()))?;
         self.gpu.queue.write_buffer(buf, offset, data);
         Ok(())
@@ -246,14 +305,18 @@ impl GpuBackend for WgpuBackend {
         )
         .map_err(RenderError::Readback)?;
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let (idx, generation) = self.lock().textures.insert(WgpuTexture { texture, view });
-        Ok(TextureId::new(idx, generation))
+        let mut store = self.lock();
+        let (idx, generation) = store.textures.insert(WgpuTexture { texture, view });
+        Ok(TextureId::new(store.arena_id, idx, generation))
     }
 
     fn destroy_texture(&mut self, id: TextureId) {
         let mut store = self.lock();
         store.pending_checks.retain(|(tid, _)| *tid != id);
-        if let Some(entry) = store.textures.remove(id.index(), id.generation()) {
+        if let Some(entry) = store
+            .textures
+            .remove(id.arena(), id.index(), id.generation())
+        {
             entry.texture.destroy();
         }
     }
@@ -280,7 +343,7 @@ impl GpuBackend for WgpuBackend {
         let store = self.lock();
         let tex = store
             .textures
-            .get(id.index(), id.generation())
+            .get(id.arena(), id.index(), id.generation())
             .ok_or_else(|| RenderError::Readback("invalid texture handle".into()))?;
         self.gpu.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -336,16 +399,19 @@ impl GpuBackend for WgpuBackend {
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut fut: ValidationFuture = Box::pin(scope.pop());
-        let (idx, generation) = self.lock().textures.insert(WgpuTexture { texture, view });
-        let id = TextureId::new(idx, generation);
+        let mut store = self.lock();
+        let (idx, generation) = store.textures.insert(WgpuTexture { texture, view });
+        let id = TextureId::new(store.arena_id, idx, generation);
         match fut.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
             Poll::Ready(Some(err)) => {
-                self.lock().textures.remove(id.index(), id.generation());
+                store
+                    .textures
+                    .remove(id.arena(), id.index(), id.generation());
                 Err(RenderError::Readback(err.to_string()))
             }
             Poll::Ready(None) => Ok(id),
             Poll::Pending => {
-                self.lock().pending_checks.push((id, fut));
+                store.pending_checks.push((id, fut));
                 Ok(id)
             }
         }
@@ -386,12 +452,15 @@ impl GpuBackend for WgpuBackend {
             compare: desc.compare.map(conv::to_wgpu_compare),
             ..Default::default()
         });
-        let (idx, generation) = self.lock().samplers.insert(sampler);
-        Ok(SamplerId::new(idx, generation))
+        let mut store = self.lock();
+        let (idx, generation) = store.samplers.insert(sampler);
+        Ok(SamplerId::new(store.arena_id, idx, generation))
     }
 
     fn destroy_sampler(&mut self, id: SamplerId) {
-        self.lock().samplers.remove(id.index(), id.generation());
+        self.lock()
+            .samplers
+            .remove(id.arena(), id.index(), id.generation());
     }
 
     fn create_bind_group_layout(
@@ -440,12 +509,15 @@ impl GpuBackend for WgpuBackend {
                 label: Some(label),
                 entries: &wgpu_entries,
             });
-        let (idx, generation) = self.lock().bgls.insert(layout);
-        Ok(BindGroupLayoutId::new(idx, generation))
+        let mut store = self.lock();
+        let (idx, generation) = store.bgls.insert(layout);
+        Ok(BindGroupLayoutId::new(store.arena_id, idx, generation))
     }
 
     fn destroy_bind_group_layout(&mut self, id: BindGroupLayoutId) {
-        self.lock().bgls.remove(id.index(), id.generation());
+        self.lock()
+            .bgls
+            .remove(id.arena(), id.index(), id.generation());
     }
 
     fn create_bind_group(
@@ -457,7 +529,7 @@ impl GpuBackend for WgpuBackend {
         let mut store = self.lock();
         let bgl = store
             .bgls
-            .get(layout.index(), layout.generation())
+            .get(layout.arena(), layout.index(), layout.generation())
             .ok_or_else(|| RenderError::Readback("invalid bind group layout handle".into()))?;
         let mut wgpu_entries = Vec::with_capacity(entries.len());
         for entry in entries {
@@ -470,7 +542,7 @@ impl GpuBackend for WgpuBackend {
                 } => {
                     let buf = store
                         .buffers
-                        .get(buffer.index(), buffer.generation())
+                        .get(buffer.arena(), buffer.index(), buffer.generation())
                         .ok_or_else(|| {
                             RenderError::Readback("invalid buffer in bind group".into())
                         })?;
@@ -486,7 +558,7 @@ impl GpuBackend for WgpuBackend {
                 BindGroupEntryDesc::Texture { binding, texture } => {
                     let tex = store
                         .textures
-                        .get(texture.index(), texture.generation())
+                        .get(texture.arena(), texture.index(), texture.generation())
                         .ok_or_else(|| {
                             RenderError::Readback("invalid texture in bind group".into())
                         })?;
@@ -498,7 +570,7 @@ impl GpuBackend for WgpuBackend {
                 BindGroupEntryDesc::Sampler { binding, sampler } => {
                     let samp = store
                         .samplers
-                        .get(sampler.index(), sampler.generation())
+                        .get(sampler.arena(), sampler.index(), sampler.generation())
                         .ok_or_else(|| {
                             RenderError::Readback("invalid sampler in bind group".into())
                         })?;
@@ -519,11 +591,13 @@ impl GpuBackend for WgpuBackend {
                 entries: &wgpu_entries,
             });
         let (idx, generation) = store.bind_groups.insert(bg);
-        Ok(BindGroupId::new(idx, generation))
+        Ok(BindGroupId::new(store.arena_id, idx, generation))
     }
 
     fn destroy_bind_group(&mut self, id: BindGroupId) {
-        self.lock().bind_groups.remove(id.index(), id.generation());
+        self.lock()
+            .bind_groups
+            .remove(id.arena(), id.index(), id.generation());
     }
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, RenderError> {
@@ -537,13 +611,16 @@ impl GpuBackend for WgpuBackend {
             let layouts = self.snapshot_bgls(desc.bind_group_layouts)?;
             let pipeline =
                 crate::backend_wgpu_encode::build_wgpu_pipeline(&self.gpu.device, desc, &layouts);
-            let (idx, generation) = self.lock().pipelines.insert(pipeline);
-            Ok(PipelineId::new(idx, generation))
+            let mut store = self.lock();
+            let (idx, generation) = store.pipelines.insert(pipeline);
+            Ok(PipelineId::new(store.arena_id, idx, generation))
         }
     }
 
     fn destroy_pipeline(&mut self, id: PipelineId) {
-        self.lock().pipelines.remove(id.index(), id.generation());
+        self.lock()
+            .pipelines
+            .remove(id.arena(), id.index(), id.generation());
     }
 
     fn create_render_target(
@@ -580,19 +657,24 @@ impl GpuBackend for WgpuBackend {
             None => None,
         };
         let mut store = self.lock();
-        let (idx, generation) = store.targets.insert(RenderTargetInfo {
-            id: RenderTargetId::new(0, std::num::NonZeroU32::MIN),
-            color_texture,
-            depth_texture,
-            width: desc.width.max(1),
-            height: desc.height.max(1),
-            color_format: desc.color_format,
-            depth_format: desc.depth_format,
-            sample_count: desc.sample_count.max(1),
+        let arena_id = store.arena_id;
+        let placeholder_id = RenderTargetId::new(arena_id, 0, NonZeroU32::MIN);
+        let (idx, generation) = store.targets.insert(WgpuTargetEntry {
+            info: RenderTargetInfo {
+                id: placeholder_id,
+                color_texture,
+                depth_texture,
+                width: desc.width.max(1),
+                height: desc.height.max(1),
+                color_format: desc.color_format,
+                depth_format: desc.depth_format,
+                sample_count: desc.sample_count.max(1),
+            },
+            readable_by_shader: desc.readable_by_shader,
         });
-        let id = RenderTargetId::new(idx, generation);
-        if let Some(slot) = store.targets.get_mut(idx, generation) {
-            slot.id = id;
+        let id = RenderTargetId::new(arena_id, idx, generation);
+        if let Some(slot) = store.targets.get_mut(arena_id, idx, generation) {
+            slot.info.id = id;
         }
         Ok(RenderTargetInfo {
             id,
@@ -607,10 +689,13 @@ impl GpuBackend for WgpuBackend {
     }
 
     fn destroy_render_target(&mut self, id: RenderTargetId) {
-        let info = self.lock().targets.remove(id.index(), id.generation());
-        if let Some(info) = info {
-            self.destroy_texture(info.color_texture);
-            if let Some(dt) = info.depth_texture {
+        let entry = self
+            .lock()
+            .targets
+            .remove(id.arena(), id.index(), id.generation());
+        if let Some(entry) = entry {
+            self.destroy_texture(entry.info.color_texture);
+            if let Some(dt) = entry.info.depth_texture {
                 self.destroy_texture(dt);
             }
         }
@@ -619,8 +704,15 @@ impl GpuBackend for WgpuBackend {
     fn render_target_info(&self, id: RenderTargetId) -> Option<RenderTargetInfo> {
         self.lock()
             .targets
-            .get(id.index(), id.generation())
-            .copied()
+            .get(id.arena(), id.index(), id.generation())
+            .map(|e| e.info)
+    }
+
+    fn render_target_is_readable(&self, id: RenderTargetId) -> bool {
+        self.lock()
+            .targets
+            .get(id.arena(), id.index(), id.generation())
+            .is_some_and(|e| e.readable_by_shader)
     }
 
     fn validate_wgsl(&self, label: &str, wgsl: &str) -> Result<(), RenderError> {

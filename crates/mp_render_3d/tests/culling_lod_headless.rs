@@ -6,7 +6,7 @@ use mp_render_3d::{
     select_lod,
 };
 
-fn dummy_slice(backend: &mut HeadlessRecorderBackend, id: u16, idx_count: u32) -> MeshSlice3D {
+fn dummy_slice(backend: &mut HeadlessRecorderBackend, id: u64, idx_count: u32) -> MeshSlice3D {
     let vb = mp_render::GpuBackend::create_buffer(
         backend,
         &BufferDesc {

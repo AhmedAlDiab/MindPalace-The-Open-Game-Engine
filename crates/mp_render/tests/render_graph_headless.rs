@@ -213,3 +213,102 @@ fn rejects_self_dependency_and_cycles() {
         RenderGraphError::CycleDetected
     );
 }
+
+#[test]
+fn derives_raw_edges_from_resolve_and_recorded_writes_and_overrides_win() {
+    let mut backend = HeadlessRecorderBackend::new();
+    let rt_msaa = backend
+        .create_render_target(&RenderTargetDesc {
+            label: "msaa-src",
+            width: 64,
+            height: 64,
+            color_format: TextureFormat::Rgba8UnormSrgb,
+            depth_format: None,
+            sample_count: 4,
+            readable_by_shader: false,
+            copy_src: false,
+        })
+        .unwrap();
+    let rt_resolved = make_rt(&mut backend, "resolved", true);
+    let rt_recorded = make_rt(&mut backend, "recorded", true);
+
+    let graph_vp = Viewport {
+        x: 4.0,
+        y: 8.0,
+        width: 32.0,
+        height: 24.0,
+        min_depth: 0.0,
+        max_depth: 1.0,
+    };
+    let inner_vp = Viewport {
+        x: 0.0,
+        y: 0.0,
+        width: 64.0,
+        height: 64.0,
+        min_depth: 0.0,
+        max_depth: 1.0,
+    };
+    let graph_sc = Scissor {
+        x: 4,
+        y: 8,
+        width: 16,
+        height: 16,
+    };
+    let inner_sc = Scissor {
+        x: 0,
+        y: 0,
+        width: 64,
+        height: 64,
+    };
+
+    let mut graph = RenderGraph::new();
+    let reads = [rt_resolved.id, rt_recorded.id];
+    let consumer = graph.add_node(
+        ViewportNodeDesc {
+            reads: &reads,
+            viewport: Some(graph_vp),
+            scissor: Some(graph_sc),
+            ..ViewportNodeDesc::new("consumer", RenderTargetRef::Surface)
+        },
+        |cmd| {
+            let mut p = cmd.begin_pass(RenderPassDesc {
+                label: "consumer-pass",
+                color: Some(ColorAttachmentDesc::clear(
+                    RenderTargetRef::Surface,
+                    Color::BLACK,
+                )),
+                depth_stencil: None,
+            });
+            p.set_viewport(inner_vp);
+            p.set_scissor(inner_sc);
+        },
+    );
+    let producer_resolve = graph.add_node(
+        ViewportNodeDesc {
+            resolve_target: Some(RenderTargetRef::Offscreen(rt_resolved.id)),
+            clear_color: Some(Color::BLACK),
+            ..ViewportNodeDesc::new("resolve-producer", RenderTargetRef::Offscreen(rt_msaa.id))
+        },
+        |_| {},
+    );
+    let producer_recorded = graph.add_node(
+        ViewportNodeDesc::new("recorded-producer", RenderTargetRef::Surface),
+        |cmd| {
+            cmd.clear_target(
+                "recorded-write",
+                RenderTargetRef::Offscreen(rt_recorded.id),
+                Color::BLACK,
+            );
+        },
+    );
+
+    backend.submit_graph(&mut graph).unwrap();
+    let order = graph.execution_order();
+    assert_eq!(order.last().copied(), Some(consumer));
+    assert!(order.contains(&producer_resolve));
+    assert!(order.contains(&producer_recorded));
+    let passes = &backend.last_frame().unwrap().passes;
+    let consumer_pass = passes.iter().find(|p| p.label == "consumer-pass").unwrap();
+    assert_eq!(consumer_pass.viewport, Some(graph_vp));
+    assert_eq!(consumer_pass.scissor, Some(graph_sc));
+}

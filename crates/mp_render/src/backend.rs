@@ -114,6 +114,11 @@ pub trait GpuBackend {
     /// Render target info.
     fn render_target_info(&self, id: RenderTargetId) -> Option<RenderTargetInfo>;
 
+    /// Whether an offscreen render target was created with `readable_by_shader: true`.
+    fn render_target_is_readable(&self, _id: RenderTargetId) -> bool {
+        false
+    }
+
     /// Validate WGSL.
     fn validate_wgsl(&self, label: &str, wgsl: &str) -> Result<(), RenderError>;
 

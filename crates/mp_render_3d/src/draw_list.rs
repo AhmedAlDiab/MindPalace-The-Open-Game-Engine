@@ -85,13 +85,13 @@ impl DrawSortKey {
         instanced: bool,
         double_sided: bool,
         material: MaterialId,
-        mesh_id: u16,
+        mesh_id: u64,
         depth_q16: u16,
         order: u32,
     ) -> Self {
         let p = (pass as u64) & 0x3;
         let m = (material.0 as u64) & 0xFFFF;
-        let g = (mesh_id as u64) & 0xFFFF;
+        let g = (mesh_id ^ (mesh_id >> 16) ^ (mesh_id >> 32) ^ (mesh_id >> 48)) & 0xFFFF;
         let d = depth_q16 as u64;
         match pass {
             PassKind3D::Opaque | PassKind3D::AlphaMask => {

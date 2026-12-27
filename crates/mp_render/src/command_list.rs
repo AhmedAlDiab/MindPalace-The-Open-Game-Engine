@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use mp_core::Color;
 
-use crate::handles::{BindGroupId, BufferId, PipelineId, RenderTargetRef};
+use crate::handles::{BindGroupId, BufferId, PipelineId, RenderTargetId, RenderTargetRef};
 use crate::types::{ColorAttachmentDesc, IndexFormat, RenderPassDesc, Scissor, Viewport};
 
 /// Maximum dynamic uniform offsets carried inline per `SetBindGroup` command.
@@ -111,6 +111,7 @@ pub struct CommandList {
     upload_data: Vec<u8>,
     uploads: Vec<BufferUpload>,
     passes: Vec<RecordedPass>,
+    pass_overrides: Vec<(Option<Viewport>, Option<Scissor>)>,
     cmds: Vec<DrawCmd>,
 }
 
@@ -126,6 +127,7 @@ impl CommandList {
             upload_data: Vec::with_capacity(upload_bytes),
             uploads: Vec::with_capacity(uploads),
             passes: Vec::with_capacity(passes),
+            pass_overrides: Vec::with_capacity(passes),
             cmds: Vec::with_capacity(cmds),
         }
     }
@@ -135,6 +137,7 @@ impl CommandList {
         self.upload_data.clear();
         self.uploads.clear();
         self.passes.clear();
+        self.pass_overrides.clear();
         self.cmds.clear();
     }
 
@@ -184,6 +187,7 @@ impl CommandList {
             cmd_start,
             cmd_count: 0,
         });
+        self.pass_overrides.push((None, None));
         PassRecorder {
             list: self,
             pass_index,
@@ -215,6 +219,22 @@ impl CommandList {
         &self.cmds[start..end]
     }
 
+    pub(crate) fn pass_override(&self, pass_index: usize) -> (Option<Viewport>, Option<Scissor>) {
+        self.pass_overrides
+            .get(pass_index)
+            .copied()
+            .unwrap_or((None, None))
+    }
+
+    pub(crate) fn writes_offscreen_target(&self, rt: RenderTargetId) -> bool {
+        let needle = RenderTargetRef::Offscreen(rt);
+        self.passes.iter().any(|p| {
+            p.desc
+                .color
+                .is_some_and(|c| c.target == needle || c.resolve_target == Some(needle))
+        })
+    }
+
     pub(crate) fn append_with_overrides(
         &mut self,
         src: &CommandList,
@@ -234,10 +254,13 @@ impl CommandList {
                 data_len: upload.data_len,
             });
         }
-        for pass in &src.passes {
+        for (src_idx, pass) in src.passes.iter().enumerate() {
             let mut desc = pass.desc;
-            let matches_target = desc.color.is_some_and(|c| c.target == target);
-            if matches_target {
+            let is_direct_target = desc.color.is_some_and(|c| c.target == target);
+            let matches_target = desc
+                .color
+                .is_some_and(|c| c.target == target || c.resolve_target == Some(target));
+            if is_direct_target {
                 if let Some(ref mut color) = desc.color
                     && resolve_target.is_some()
                 {
@@ -247,6 +270,12 @@ impl CommandList {
                     desc.depth_stencil = depth_stencil;
                 }
             }
+            let (src_vp, src_sc) = src.pass_override(src_idx);
+            let pass_override = if matches_target {
+                (viewport.or(src_vp), scissor.or(src_sc))
+            } else {
+                (src_vp, src_sc)
+            };
             let cmd_start = self.cmds.len() as u32;
             if matches_target {
                 if let Some(vp) = viewport {
@@ -255,14 +284,25 @@ impl CommandList {
                 if let Some(sc) = scissor {
                     self.cmds.push(DrawCmd::SetScissor(sc));
                 }
+                for cmd in src.pass_cmds(pass) {
+                    if matches!(cmd, DrawCmd::SetViewport(_)) && viewport.is_some() {
+                        continue;
+                    }
+                    if matches!(cmd, DrawCmd::SetScissor(_)) && scissor.is_some() {
+                        continue;
+                    }
+                    self.cmds.push(*cmd);
+                }
+            } else {
+                self.cmds.extend_from_slice(src.pass_cmds(pass));
             }
-            self.cmds.extend_from_slice(src.pass_cmds(pass));
             let cmd_count = self.cmds.len() as u32 - cmd_start;
             self.passes.push(RecordedPass {
                 desc,
                 cmd_start,
                 cmd_count,
             });
+            self.pass_overrides.push(pass_override);
         }
     }
 }

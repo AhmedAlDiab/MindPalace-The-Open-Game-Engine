@@ -97,12 +97,18 @@ where
         &font_path,
     )
     .await?;
+    let clamped = host::physical_size_clamped(&window, &canvas, render.max_texture_dimension_2d())?;
+    if clamped != physical {
+        physical = clamped;
+        render.resize(physical[0], physical[1]);
+    }
     let mut frame = host::FrameState::new();
     let mut presented_frames: u64 = 0;
     loop {
         let timestamp = host::next_frame(&window).await?;
         let delta = frame.begin_frame(timestamp);
-        let next_physical = host::physical_size(&window, &canvas)?;
+        let next_physical =
+            host::physical_size_clamped(&window, &canvas, render.max_texture_dimension_2d())?;
         if next_physical != physical {
             physical = next_physical;
             render.resize(physical[0], physical[1]);

@@ -15,7 +15,7 @@ fn mismatched_draw_retains_shader_and_texture() {
         "distinctive",
     )
     .unwrap();
-    let slot = r.register_texture(h.backend_mut(), texture.id);
+    let slot = r.register_texture(h.backend_mut(), texture.id).unwrap();
     let source = r.shader_source().replace(
         "return sampled * input.color_rgba;",
         "return sampled.bgra * input.color_rgba;",
@@ -71,7 +71,7 @@ fn all_four_quad_modes_and_clip_render_non_black_pixels() {
         "quad-modes",
     )
     .unwrap();
-    let slot = r.register_texture(h.backend_mut(), texture.id);
+    let slot = r.register_texture(h.backend_mut(), texture.id).unwrap();
     h.render_with(Color::BLACK, |backend, cmd, target, _, batch| {
         batch.clear();
         batch.push(QuadInstance::sprite(

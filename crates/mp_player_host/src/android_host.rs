@@ -185,7 +185,8 @@ fn build_renderer(
     let mut next = Renderer2D::new(backend, format)
         .map_err(|error| format!("2D pipeline creation failed: {error}"))?;
     for (&slot, texture) in &textures {
-        next.register_texture_at(backend, slot, texture.id);
+        next.register_texture_at(backend, slot, texture.id)
+            .map_err(|error| format!("texture slot {slot} bind group failed: {error}"))?;
     }
     Ok((next, textures))
 }

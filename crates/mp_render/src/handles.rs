@@ -1,19 +1,42 @@
 //! Generational handle IDs and internal slot arena for backend-agnostic GPU resources.
 
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static NEXT_ARENA_ID: AtomicU32 = AtomicU32::new(1);
+
+/// Allocate a process-unique non-zero device/backend arena identifier.
+pub(crate) fn next_arena_id() -> NonZeroU32 {
+    loop {
+        let id = NEXT_ARENA_ID.fetch_add(1, Ordering::Relaxed);
+        if let Some(nz) = NonZeroU32::new(id) {
+            return nz;
+        }
+    }
+}
 
 macro_rules! define_handle {
     ($name:ident, $doc:expr) => {
         #[doc = $doc]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name {
+            arena: NonZeroU32,
             index: u32,
             generation: NonZeroU32,
         }
 
         impl $name {
-            pub(crate) const fn new(index: u32, generation: NonZeroU32) -> Self {
-                Self { index, generation }
+            pub(crate) const fn new(arena: NonZeroU32, index: u32, generation: NonZeroU32) -> Self {
+                Self {
+                    arena,
+                    index,
+                    generation,
+                }
+            }
+
+            /// Device or backend arena identifier.
+            pub const fn arena(self) -> NonZeroU32 {
+                self.arena
             }
 
             /// Index.
@@ -80,6 +103,7 @@ struct SlotEntry<T> {
 
 /// O(1) generational arena backing handle lookups across backends.
 pub(crate) struct SlotArena<T> {
+    arena_id: NonZeroU32,
     entries: Vec<SlotEntry<T>>,
     free: Vec<u32>,
     live: usize,
@@ -87,16 +111,25 @@ pub(crate) struct SlotArena<T> {
 
 impl<T> Default for SlotArena<T> {
     fn default() -> Self {
-        Self {
-            entries: Vec::new(),
-            free: Vec::new(),
-            live: 0,
-        }
+        Self::with_arena(next_arena_id())
     }
 }
 
 #[allow(dead_code)]
 impl<T> SlotArena<T> {
+    pub(crate) fn with_arena(arena_id: NonZeroU32) -> Self {
+        Self {
+            arena_id,
+            entries: Vec::new(),
+            free: Vec::new(),
+            live: 0,
+        }
+    }
+
+    pub(crate) fn arena_id(&self) -> NonZeroU32 {
+        self.arena_id
+    }
+
     pub(crate) fn insert(&mut self, value: T) -> (u32, NonZeroU32) {
         self.live += 1;
         if let Some(index) = self.free.pop() {
@@ -115,7 +148,10 @@ impl<T> SlotArena<T> {
         }
     }
 
-    pub(crate) fn get(&self, index: u32, generation: NonZeroU32) -> Option<&T> {
+    pub(crate) fn get(&self, arena: NonZeroU32, index: u32, generation: NonZeroU32) -> Option<&T> {
+        if arena != self.arena_id {
+            return None;
+        }
         let entry = self.entries.get(index as usize)?;
         if entry.generation == generation {
             entry.value.as_ref()
@@ -124,7 +160,15 @@ impl<T> SlotArena<T> {
         }
     }
 
-    pub(crate) fn get_mut(&mut self, index: u32, generation: NonZeroU32) -> Option<&mut T> {
+    pub(crate) fn get_mut(
+        &mut self,
+        arena: NonZeroU32,
+        index: u32,
+        generation: NonZeroU32,
+    ) -> Option<&mut T> {
+        if arena != self.arena_id {
+            return None;
+        }
         let entry = self.entries.get_mut(index as usize)?;
         if entry.generation == generation {
             entry.value.as_mut()
@@ -133,7 +177,15 @@ impl<T> SlotArena<T> {
         }
     }
 
-    pub(crate) fn remove(&mut self, index: u32, generation: NonZeroU32) -> Option<T> {
+    pub(crate) fn remove(
+        &mut self,
+        arena: NonZeroU32,
+        index: u32,
+        generation: NonZeroU32,
+    ) -> Option<T> {
+        if arena != self.arena_id {
+            return None;
+        }
         let entry = self.entries.get_mut(index as usize)?;
         if entry.generation != generation {
             return None;
