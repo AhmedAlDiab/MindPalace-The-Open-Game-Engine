@@ -9,6 +9,7 @@ mod error;
 mod fs_walk;
 mod project;
 mod publish;
+mod publish_recover;
 mod toolchain;
 
 use std::fs;
@@ -235,6 +236,7 @@ fn build_web(path: &Path, out: Option<&Path>, release: bool) -> Result<BuildRepo
         None
     };
     let artifact = cargo::build_wasm(&plan, release, scripting_toolchain.as_ref())?;
+    publish_recover::recover_backup(&target.target);
     let stage = publish::create_stage(&target.parent)?;
     let metrics = match stage_and_publish(&stage, &target, &plan, &artifact) {
         Ok(metrics) => metrics,

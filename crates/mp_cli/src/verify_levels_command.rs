@@ -53,6 +53,7 @@ pub fn run(opts: VerifyLevelsOptions<'_>) -> Result<u8, CliError> {
         "reason": "no compiled solver",
         "total": 0,
     });
+    crate::stage_guard::assert_skipped_stages_declared(&value, &["verify-levels"])?;
     if opts.json_output {
         if opts.verbose {
             print_json_verbose(&value);

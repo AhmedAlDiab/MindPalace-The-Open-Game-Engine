@@ -10,6 +10,7 @@ mod entities;
 mod math;
 mod scenes;
 mod stack;
+mod stack_err;
 mod storage;
 mod visuals;
 mod world;

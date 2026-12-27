@@ -235,31 +235,7 @@ fn copy_asset(source: &Path, destination: &Path, asset: &str) -> Result<(), Fail
 }
 
 pub(crate) fn commit_stage(stage: &Path, target: &Path) -> Result<(), Failure> {
-    if fs::symlink_metadata(target).is_err_and(|e| e.kind() == ErrorKind::NotFound)
-        && let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty())
-        && let Ok(entries) = fs::read_dir(parent)
-    {
-        let mut newest: Option<(std::time::SystemTime, String, PathBuf)> = None;
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with(".mp-web-backup-")
-                && let Ok(meta) = fs::symlink_metadata(entry.path())
-                && meta.is_dir()
-            {
-                let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-                let replace = match &newest {
-                    None => true,
-                    Some((prev_t, prev_n, _)) => (mtime, &name) > (*prev_t, prev_n),
-                };
-                if replace {
-                    newest = Some((mtime, name, entry.path()));
-                }
-            }
-        }
-        if let Some((_, _, backup)) = newest {
-            let _ = fs::rename(backup, target);
-        }
-    }
+    super::publish_recover::recover_backup(target);
     match fs::symlink_metadata(target) {
         Ok(meta) => {
             if meta.file_type().is_symlink() || !meta.is_dir() {

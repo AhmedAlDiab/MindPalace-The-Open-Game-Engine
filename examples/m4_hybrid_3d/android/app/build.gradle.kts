@@ -362,7 +362,7 @@ abstract class VerifyApkTask : DefaultTask() {
     abstract val apkDir: DirectoryProperty
 
     private fun fail(apk: String, entry: String, reason: String): Nothing =
-        throw GradleException("$apk: $entry: $reason")
+        throw GradleException("mp-verify: structural: $apk: $entry: $reason")
 
     private fun verifyElf(apk: String, entry: String, bytes: ByteArray) {
         val size = bytes.size.toLong()
@@ -410,13 +410,13 @@ abstract class VerifyApkTask : DefaultTask() {
         val dir = apkDir.get().asFile
         val apks = (dir.listFiles { file -> file.isFile && file.extension == "apk" } ?: emptyArray())
             .sortedBy { it.name }
-        if (apks.isEmpty()) throw GradleException("verifyApk: no APK files in $dir")
+        if (apks.isEmpty()) throw GradleException("mp-verify: structural: verifyApk: no APK files in $dir")
         for (apk in apks) {
             ZipFile(apk).use { zip ->
                 val libs = zip.entries().toList()
                     .filter { it.name.startsWith("lib/") && it.name.endsWith(".so") }
                     .sortedBy { it.name }
-                if (libs.isEmpty()) throw GradleException("${apk.name}: no .so entries under lib/")
+                if (libs.isEmpty()) throw GradleException("mp-verify: structural: ${apk.name}: no .so entries under lib/")
                 for (lib in libs) {
                     verifyElf(apk.name, lib.name, zip.getInputStream(lib).use { it.readBytes() })
                 }

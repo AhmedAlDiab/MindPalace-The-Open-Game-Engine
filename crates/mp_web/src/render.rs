@@ -12,7 +12,6 @@ use crate::ui_draw::draw_ui_passes;
 
 const SCENE_CAPACITY: usize = 4096;
 const UI_CAPACITY: usize = 1024;
-const MAX_REBUILDS: u32 = 5;
 
 /// Owns the browser canvas surface, 2D renderer, retained textures, and HUD.
 pub(crate) struct RenderHost {
@@ -27,7 +26,7 @@ pub(crate) struct RenderHost {
     ui_base: QuadBatch,
     ui_scroll: QuadBatch,
     ui_overlay: QuadBatch,
-    consecutive_rebuilds: u32,
+    rebuilds: crate::rebuild_budget::RebuildBudget,
 }
 
 struct Resources {
@@ -97,7 +96,7 @@ impl RenderHost {
             ui_base: QuadBatch::with_capacity(UI_CAPACITY),
             ui_scroll: QuadBatch::with_capacity(UI_CAPACITY),
             ui_overlay: QuadBatch::with_capacity(UI_CAPACITY),
-            consecutive_rebuilds: 0,
+            rebuilds: crate::rebuild_budget::RebuildBudget::default(),
         })
     }
 
@@ -161,7 +160,7 @@ impl RenderHost {
         }
         match status {
             FrameStatus::Presented => {
-                self.consecutive_rebuilds = 0;
+                self.rebuilds.reset();
                 Ok(true)
             }
             FrameStatus::Skipped | FrameStatus::Reconfigured => Ok(false),
@@ -242,12 +241,7 @@ impl RenderHost {
         physical: [u32; 2],
         app: &GameApp,
     ) -> Result<(), WebError> {
-        self.consecutive_rebuilds = self.consecutive_rebuilds.saturating_add(1);
-        if self.consecutive_rebuilds > MAX_REBUILDS {
-            return Err(WebError::new(format!(
-                "render host exceeded maximum consecutive rebuilds ({MAX_REBUILDS})"
-            )));
-        }
+        self.rebuilds.record_rebuild()?;
         let resources =
             build_resources(canvas.clone(), physical[0], physical[1], app, self.backend).await?;
         self.manager = resources.manager;

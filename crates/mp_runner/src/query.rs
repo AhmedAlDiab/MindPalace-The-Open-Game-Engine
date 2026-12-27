@@ -569,4 +569,34 @@ mod tests {
     fn query_pins_sim_default_date_when_unspecified() {
         assert_eq!(resolve_query_date(None, None).unwrap(), SIM_DEFAULT_DATE);
     }
+
+    #[test]
+    fn transformless_drawable_emits_hidden_local_box_at_origin() {
+        let scene: mp_schema::Scene = serde_json::from_value(json!({
+            "name": "transformless",
+            "canvas": {"width": 100, "height": 100},
+            "root_entities": []
+        }))
+        .unwrap();
+        let mut app = GameApp::from_scene(scene, 1).unwrap();
+        let world = app.world_mut();
+        let (bare_id, _) = world.try_spawn().unwrap();
+        world
+            .insert(
+                bare_id,
+                serde_json::from_value::<ScreenSpace>(json!({})).unwrap(),
+            )
+            .unwrap();
+        let shape: ShapeSdf = serde_json::from_value(json!({
+            "shape": "rounded_rect", "size": [20, 10], "fill": [1, 1, 1, 1]
+        }))
+        .unwrap();
+        world.insert(bare_id, shape).unwrap();
+
+        let boxes = collect_spatial_boxes(&app, (100, 100));
+        let label = format!("#{}", bare_id.raw());
+        let bare = boxes.iter().find(|b| b.name == label).expect("bare box");
+        assert!(!bare.visible);
+        assert_eq!(bare.rect, [-10.0, -5.0, 20.0, 10.0]);
+    }
 }

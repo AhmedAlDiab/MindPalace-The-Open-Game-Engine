@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "name": "{name}",
+  "demo_motion": false,
+  "canvas": {
+    "width": 1080,
+    "height": 2400,
+    "background": [0.04, 0.06, 0.12, 1.0]
+  },
+  "ui": {
+    "theme": {
+      "bg": [0.04, 0.06, 0.12, 1.0],
+      "surface": [0.12, 0.18, 0.30, 1.0],
+      "accent": [0.98, 0.72, 0.22, 1.0],
+      "text": [0.96, 0.97, 1.0, 1.0],
+      "font_size": 36.0,
+      "font_scale": 1.0
+    },
+    "root": {
+      "type": "stack",
+      "direction": "column",
+      "padding": [64, 96, 64, 240],
+      "gap": 32,
+      "children": [
+        { "type": "text", "name": "score_label", "text": "Score: 0  Lives: 3", "size": 44, "width": 480, "height": 64 },
+        { "type": "text", "name": "best_label", "text": "Best: 0", "size": 36, "width": 480, "height": 56 },
+        { "type": "button", "name": "play_btn", "label": "Play", "width": 360, "height": 180 },
+        { "type": "button", "name": "reward_btn", "label": "Revive (Ad)", "width": 360, "height": 180 }
+      ]
+    }
+  },
+  "root_entities": [
+    {
+      "id": 1,
+      "name": "camera",
+      "components": {
+        "Transform": { "x": 540.0, "y": 1200.0 },
+        "Camera2D": { "x": 540.0, "y": 1200.0, "zoom": 1.0 }
+      }
+    },
+    {
+      "id": 2,
+      "name": "player",
+      "components": {
+        "Transform": { "x": 540.0, "y": 1760.0 },
+        "ShapeSdf": {
+          "shape": "circle",
+          "size": [150.0, 150.0],
+          "corner_radius": 75.0,
+          "fill": [0.30, 0.82, 0.98, 1.0],
+          "border": [1.0, 1.0, 1.0, 1.0],
+          "border_width": 6.0
+        }
+      }
+    },
+    {
+      "id": 3,
+      "name": "star",
+      "components": {
+        "Transform": { "x": 340.0, "y": 960.0 },
+        "ShapeSdf": {
+          "shape": "rounded_rect",
+          "size": [110.0, 110.0],
+          "corner_radius": 24.0,
+          "fill": [0.99, 0.76, 0.24, 1.0]
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "hazard",
+      "components": {
+        "Transform": { "x": 740.0, "y": 1120.0 },
+        "ShapeSdf": {
+          "shape": "rounded_rect",
+          "size": [120.0, 120.0],
+          "corner_radius": 18.0,
+          "fill": [0.96, 0.30, 0.38, 1.0]
+        }
+      }
+    }
+  ]
+}

@@ -103,6 +103,7 @@ mp_runtime = {{ package = "mindpalace-runtime", path = "{child_engine}/mp_runtim
 mp_schema = {{ package = "mindpalace-schema", path = "{child_engine}/mp_schema" }}
 
 [dev-dependencies]
+mp_platform = {{ package = "mindpalace-platform", path = "{child_engine}/mp_platform" }}
 serde_json = "1"
 "#
     );

@@ -1,0 +1,324 @@
+//! Playable vertical-slice starter game (`{ident}`).
+//! Title -> Playing -> GameOver, touch steering, versioned save, rewarded ad hook.
+use std::cell::RefCell;
+use mp_runtime::prelude::*;
+
+thread_local! {
+    static SLICE_STATE: RefCell<SliceState> = RefCell::new(SliceState::new());
+}
+
+pub const SAVE_KEY_BEST: &str = "slice_best_score";
+pub const SAVE_VERSION: u32 = 1;
+pub const START_LIVES: u32 = 3;
+pub const AD_PLACEMENT_REVIVE: &str = "slice_revive";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SlicePhase {
+    #[default]
+    Title,
+    Playing,
+    GameOver,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SliceState {
+    pub phase: SlicePhase,
+    pub score: u32,
+    pub best_score: u32,
+    pub revive_used: bool,
+    pub invuln_ticks: u32,
+    pub lives: u32,
+    pub player_x: f32,
+    pub star_x: f32,
+    pub star_y: f32,
+    pub hazard_x: f32,
+    pub hazard_y: f32,
+}
+
+impl SliceState {
+    pub fn new() -> Self {
+        Self {
+            phase: SlicePhase::Title,
+            score: 0,
+            best_score: 0,
+            revive_used: false,
+            invuln_ticks: 0,
+            lives: START_LIVES,
+            player_x: 540.0,
+            star_x: 340.0,
+            star_y: 420.0,
+            hazard_x: 740.0,
+            hazard_y: 260.0,
+        }
+    }
+
+    pub fn load_best(app: &GameApp) -> u32 {
+        app.storage()
+            .load_versioned::<u32>(SAVE_KEY_BEST, SAVE_VERSION)
+            .unwrap_or(0)
+    }
+
+    /// Queue a host save (`StorageRequest::Save`) of the best score.
+    pub fn request_save(&self, app: &mut GameApp) -> Result<(), SaveError> {
+        let bytes = VersionedSave::new(SAVE_VERSION, self.best_score).to_bytes()?;
+        let _ = app.request_storage(StorageRequest::Save {
+            key: SAVE_KEY_BEST.to_owned(),
+            value: bytes,
+        });
+        Ok(())
+    }
+
+    /// Queue a host load (`StorageRequest::Read`) of the best score.
+    pub fn request_load(app: &mut GameApp) -> bool {
+        app.request_storage(StorageRequest::Read {
+            key: SAVE_KEY_BEST.to_owned(),
+        })
+    }
+
+    /// Fold host storage replies into the best score; returns replies consumed.
+    pub fn absorb_replies(&mut self, app: &mut GameApp) -> u32 {
+        let mut seen = 0;
+        while app.take_storage_reply().is_some() {
+            seen += 1;
+            self.best_score = self.best_score.max(Self::load_best(app));
+        }
+        seen
+    }
+
+    pub fn request_revive(app: &mut GameApp) -> bool {
+        app.request_ad(AdRequest::Show {
+            kind: AdKind::Rewarded,
+            placement: AD_PLACEMENT_REVIVE.to_owned(),
+        })
+    }
+
+    pub fn handle_ad_event(&mut self, event: &AdEventReply) -> bool {
+        if self.phase == SlicePhase::GameOver
+            && !self.revive_used
+            && event.kind == AdKind::Rewarded
+            && event.event == AdEventKind::Rewarded
+        {
+            self.phase = SlicePhase::Playing;
+            self.revive_used = true;
+            self.invuln_ticks = 90;
+            self.lives = 1;
+            self.hazard_y = 180.0;
+            return true;
+        }
+        false
+    }
+
+    pub fn add_score(&mut self, points: u32, app: &mut GameApp) {
+        self.score = self.score.saturating_add(points);
+        if self.score > self.best_score {
+            self.best_score = self.score;
+            let _ = self.request_save(app);
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct {ident};
+
+impl GamePlugin for {ident} {
+    fn register(&self, app: &mut GameApp) {
+        let initial_best = SliceState::load_best(app);
+        let _ = SliceState::request_load(app);
+        SLICE_STATE.with(|cell| {
+            let mut state = SliceState::new();
+            state.best_score = initial_best;
+            *cell.borrow_mut() = state;
+        });
+        let _ = app.entity(StableId::new(1));
+        app.add_fixed_system(FixedStage::Update, slice_update);
+    }
+}
+
+fn slice_update(app: &mut GameApp) {
+    SLICE_STATE.with(|cell| {
+        let mut state = cell.borrow_mut();
+        // Consume host storage replies so persisted best score updates across restarts.
+        state.absorb_replies(app);
+
+        // Consume rewarded ad callbacks without blocking simulation.
+        while let Some(event) = app.take_ad_event() {
+            state.handle_ad_event(&event);
+        }
+
+        // Steer player horizontally from active touch/pointer events.
+        let mut next_x = None;
+        for touch in app.touch_events() {
+            if matches!(touch.phase, TouchPhase::Down | TouchPhase::Move) {
+                next_x = Some(touch.x.clamp(120.0, 960.0));
+            }
+        }
+        if let Some(x) = next_x {
+            state.player_x = x;
+            if state.phase == SlicePhase::Title {
+                state.phase = SlicePhase::Playing;
+            }
+        }
+
+        if state.phase != SlicePhase::Playing {
+            sync_scene(app, &state);
+            return;
+        }
+
+        if state.invuln_ticks > 0 {
+            state.invuln_ticks -= 1;
+        }
+
+        // Deterministic vertical fall for collectible star and hazard.
+        state.star_y += 6.0;
+        state.hazard_y += 8.0;
+
+        let dx_star = (state.player_x - state.star_x).abs();
+        let dy_star = (1760.0 - state.star_y).abs();
+        if dx_star < 120.0 && dy_star < 120.0 {
+            state.add_score(10, app);
+            state.star_y = 220.0;
+            state.star_x = 180.0 + (app.rng_mut().next_u64() % 720) as f32;
+        } else if state.star_y > 2100.0 {
+            state.star_y = 220.0;
+            state.star_x = 180.0 + (app.rng_mut().next_u64() % 720) as f32;
+        }
+
+        let dx_haz = (state.player_x - state.hazard_x).abs();
+        let dy_haz = (1760.0 - state.hazard_y).abs();
+        if state.invuln_ticks == 0 && dx_haz < 110.0 && dy_haz < 110.0 {
+            state.lives = state.lives.saturating_sub(1);
+            if state.lives == 0 {
+                state.phase = SlicePhase::GameOver;
+                let _ = SliceState::request_revive(app);
+            } else {
+                state.invuln_ticks = 90;
+                state.hazard_y = 180.0;
+            }
+        } else if state.hazard_y > 2100.0 {
+            state.hazard_y = 180.0;
+            state.hazard_x = 180.0 + (app.rng_mut().next_u64() % 720) as f32;
+        }
+        sync_scene(app, &state);
+    });
+}
+
+fn sync_scene(app: &mut GameApp, state: &SliceState) {
+    for (id, x, y) in [
+        (2u64, state.player_x, 1760.0),
+        (3u64, state.star_x, state.star_y),
+        (4u64, state.hazard_x, state.hazard_y),
+    ] {
+        if let Ok(mut tf) = app.world_mut().get::<&mut mp_schema::Transform>(StableId::new(id)) {
+            tf.x = x;
+            tf.y = y;
+        }
+    }
+    let _ = app.ui_set_label(
+        "score_label",
+        &format!("Score: {}  Lives: {}", state.score, state.lives),
+    );
+    let status = match state.phase {
+        SlicePhase::Title => "Play",
+        SlicePhase::Playing => "Playing",
+        SlicePhase::GameOver => "Game Over",
+    };
+    let _ = app.ui_set_label("play_btn", status);
+    let _ = app.ui_set_label("best_label", &format!("Best: {}", state.best_score));
+    if state.phase == SlicePhase::GameOver {
+        let _ = app.storage_mut().set("mp_outcome", b"lost");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene() -> mp_schema::Scene {
+        serde_json::from_str(include_str!("../../scenes/main.scene.json")).expect("valid scene")
+    }
+
+    #[test]
+    fn best_score_persists_across_restart_through_host_save_and_load() {
+        let mut app = GameApp::from_scene(scene(), 42).expect("build app");
+        let mut state = SliceState::new();
+        state.phase = SlicePhase::Playing;
+        state.add_score(30, &mut app);
+        // Host save only: MemoryStorage must not be written directly.
+        assert_eq!(SliceState::load_best(&app), 0);
+
+        let mut disk = std::collections::BTreeMap::<String, Vec<u8>>::new();
+        for req in app.take_storage_requests() {
+            if let StorageRequest::Save { key, value } = req {
+                disk.insert(key, value);
+            }
+        }
+
+        // Restart: fresh app, request_load, host answers from disk.
+        let mut app2 = GameApp::from_scene(scene(), 42).expect("build app2");
+        assert!(SliceState::request_load(&mut app2));
+        let read = app2.take_storage_requests().next().expect("read queued");
+        let StorageRequest::Read { key } = read else {
+            panic!("expected read request");
+        };
+        let reply = match disk.get(&key) {
+            Some(value) => mp_platform::storage::StorageReply::Value { key, value: value.clone() },
+            None => mp_platform::storage::StorageReply::Missing { key },
+        };
+        app2.apply_storage_reply(reply);
+        let mut state2 = SliceState::new();
+        assert_eq!(state2.absorb_replies(&mut app2), 1);
+        assert_eq!(state2.best_score, 30);
+    }
+
+    #[test]
+    fn runtime_state_reaches_the_scene_labels() {
+        let mut app = GameApp::from_scene(scene(), 42).expect("build app");
+        let mut state = SliceState::new();
+        state.score = 20;
+        state.lives = 2;
+        state.phase = SlicePhase::GameOver;
+        sync_scene(&mut app, &state);
+        let mut tree = None;
+        app.present_headless_ui(&mut tree);
+        let tree = tree.expect("scene has a HUD");
+        assert!(
+            tree.widgets()
+                .texts()
+                .iter()
+                .any(|slot| slot.text.as_str() == "Score: 20  Lives: 2"),
+            "score and lives must reach the HUD"
+        );
+        assert!(
+            (0..tree.widgets().len() as u16)
+                .filter_map(|i| tree.widgets().slot(i))
+                .any(|slot| slot.label.as_str() == "Game Over"),
+            "game-over status must reach the HUD"
+        );
+    }
+
+    #[test]
+    fn reward_revives() {
+        let mut app = GameApp::from_scene(scene(), 42).expect("build app");
+        let mut state = SliceState::new();
+        state.phase = SlicePhase::GameOver;
+        state.lives = 0;
+        assert!(SliceState::request_revive(&mut app));
+        let req = app.drain_ad_requests().next().expect("ad request queued");
+        assert_eq!(
+            req,
+            AdRequest::Show {
+                kind: AdKind::Rewarded,
+                placement: AD_PLACEMENT_REVIVE.to_owned(),
+            }
+        );
+        let revived = state.handle_ad_event(&AdEventReply {
+            kind: AdKind::Rewarded,
+            event: AdEventKind::Rewarded,
+            ..AdEventReply::default()
+        });
+        assert!(revived);
+        assert_eq!(state.phase, SlicePhase::Playing);
+        assert_eq!(state.lives, 1);
+        assert!(state.revive_used);
+    }
+}

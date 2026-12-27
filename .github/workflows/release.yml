@@ -32,7 +32,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --draft --generate-notes --title "$GITHUB_REF_NAME"
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
           fi
 
   build:
@@ -57,7 +57,7 @@ jobs:
             bin: mp.exe
           - slug: macos-arm64
             target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15
             archive: tar.gz
             bin: mp
     runs-on: ${{ matrix.os }}
@@ -90,6 +90,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME:-dev}"
           NAME="mp-${VERSION}-${{ matrix.slug }}.tar.gz"
+          rm -rf "dist/pkg"
           mkdir -p "dist/pkg"
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/pkg/${{ matrix.bin }}"
           cp "LICENSE-APACHE" "dist/pkg/LICENSE-APACHE"
@@ -130,7 +131,7 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -184,8 +185,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          mkdir -p "sums"
-          gh release download "$GITHUB_REF_NAME" --pattern "*.sha256" --dir "sums"
+          rm -rf "sums" && mkdir -p "sums"
+          gh release download "$GITHUB_REF_NAME" --pattern "*.sha256" --dir "sums" --clobber
           cat sums/*.sha256 | LC_ALL=C sort -k2 > "SHA256SUMS.txt"
+          for slug in linux-x64 windows-x64 macos-arm64; do
+            grep -qF "mp-${GITHUB_REF_NAME}-${slug}." "SHA256SUMS.txt" || {
+              echo "error: missing checksum for ${slug} in SHA256SUMS.txt" >&2
+              exit 1
+            }
+          done
+          test "$(wc -l < "SHA256SUMS.txt")" -eq 3
           gh release upload "$GITHUB_REF_NAME" "SHA256SUMS.txt" --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false

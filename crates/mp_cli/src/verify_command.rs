@@ -204,6 +204,15 @@ pub(crate) fn run(opts: VerifyOptions) -> Result<u8, CliError> {
         "log_checks": log_checks.to_json(),
     });
     if let Some(script_check) = script_check_json {
+        if ok
+            && script_check
+                .get("luau_analyze")
+                .and_then(|v| v.get("skipped"))
+                .and_then(Value::as_bool)
+                == Some(true)
+        {
+            crate::stage_guard::assert_skipped_stages_declared(&script_check, &["luau_analyze"])?;
+        }
         report["script_check"] = script_check;
     }
     if let Some(msg) = &error_msg {

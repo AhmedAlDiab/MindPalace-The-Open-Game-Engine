@@ -10,6 +10,7 @@ use mp_runtime::GameApp;
 use super::args::{exact_id, scoped, strict_f32, unit_channel};
 use super::{audio, scenes, storage};
 
+#[derive(Clone, Copy)]
 enum Op {
     PlaySfx,
     PlayNote,
@@ -29,6 +30,31 @@ enum Op {
     Slider,
     Disabled,
     Color,
+}
+
+impl Op {
+    const fn verb_name(self) -> &'static str {
+        match self {
+            Self::PlaySfx => "play_sfx",
+            Self::PlayNote => "play_note",
+            Self::SceneLoad => "scene_load",
+            Self::ScenePush => "scene_push",
+            Self::ScenePop => "scene_pop",
+            Self::StorageSet => "storage_set",
+            Self::StorageSave => "storage_save",
+            Self::StorageLoad => "storage_load",
+            Self::StorageDelete => "storage_delete",
+            Self::Frame => "set_frame",
+            Self::CreateBadge => "ui_create_badge",
+            Self::Remove => "ui_remove",
+            Self::Text => "ui_text",
+            Self::Visible => "ui_visible",
+            Self::Toggle => "ui_toggle",
+            Self::Slider => "ui_slider",
+            Self::Disabled => "ui_disabled",
+            Self::Color => "ui_color",
+        }
+    }
 }
 
 enum Reply {
@@ -164,6 +190,7 @@ impl Stack {
 
 // SAFETY: called only by the registered callbacks with their current state.
 unsafe fn invoke(state: *mut ffi::lua_State, op: Op) -> c_int {
+    let verb = op.verb_name();
     let error = match std::panic::catch_unwind(|| Stack(state).dispatch(op)) {
         Ok(Ok(reply)) => {
             // SAFETY: the stack view and app borrow have ended. The callback
@@ -177,15 +204,17 @@ unsafe fn invoke(state: *mut ffi::lua_State, op: Op) -> c_int {
             }
             return 1;
         }
-        Ok(Err(_)) => c"MP_SCRIPT_NO_SCOPE",
-        Err(_) => c"bridge host panic",
+        Ok(Err(err)) => super::stack_err::format_error(verb, &err),
+        Err(_) => c"bridge host panic".to_owned(),
     };
-    // SAFETY: drop all guards and error payloads before raising. No Rust
-    // panic, string reference or active host borrow crosses the ABI.
+    // SAFETY: copy the message into Luau and drop `error` before raising so no
+    // Rust heap allocation, string reference, or host borrow crosses `lua_error`.
+    let bytes = error.as_bytes();
     unsafe {
-        ffi::lua_pushstring(state, error.as_ptr());
-        ffi::lua_error(state)
+        ffi::lua_pushlstring(state, bytes.as_ptr().cast(), bytes.len());
     }
+    drop(error);
+    unsafe { ffi::lua_error(state) }
 }
 
 macro_rules! bind {
@@ -306,8 +335,8 @@ unsafe extern "C-unwind" fn storage_get(state: *mut ffi::lua_State) -> c_int {
             |app, key| storage::get(app, key, &mut out),
         )
     }))
-    .map_err(|_| c"bridge host panic")
-    .and_then(|read| read.map_err(|_| c"MP_SCRIPT_NO_SCOPE"));
+    .map_err(|_| c"bridge host panic".to_owned())
+    .and_then(|read| read.map_err(|err| super::stack_err::format_error("storage_get", &err)));
     let error = match result {
         Ok(Some(len)) => {
             // SAFETY: no host borrow or stack argument remains live. Copy into
@@ -339,11 +368,13 @@ unsafe extern "C-unwind" fn storage_get(state: *mut ffi::lua_State) -> c_int {
         }
         Err(error) => error,
     };
-    // SAFETY: error payloads were dropped before transferring control to Lua.
+    // SAFETY: copy message and drop `error` before transferring control to Lua.
+    let bytes = error.as_bytes();
     unsafe {
-        ffi::lua_pushstring(state, error.as_ptr());
-        ffi::lua_error(state)
+        ffi::lua_pushlstring(state, bytes.as_ptr().cast(), bytes.len());
     }
+    drop(error);
+    unsafe { ffi::lua_error(state) }
 }
 
 pub(crate) fn bind_hud(lua: &Lua, mp: &Table) -> mlua::Result<()> {

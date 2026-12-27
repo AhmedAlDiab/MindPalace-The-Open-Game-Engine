@@ -222,4 +222,27 @@ mod tests {
         assert!(store.slot(1).is_none());
         assert!(store.slot(VISIBILITY_SLOTS as u64 + 4).is_some());
     }
+
+    #[test]
+    fn zero_alpha_is_recorded_and_eviction_preserves_current_alpha() {
+        let mut store = VisibilityMemory::new();
+        let mut zero = 0.0_f32;
+        set_alpha(&mut zero, false, &mut store, 99, 0);
+        assert_eq!(store.slot(99).unwrap().alpha[0], Some(0.0));
+        zero = 0.42;
+        set_alpha(&mut zero, true, &mut store, 99, 0);
+        assert_eq!(zero, 0.0);
+
+        for id in 1..=(VISIBILITY_SLOTS as u64 + 2) {
+            let mut hidden = 0.8_f32;
+            set_alpha(&mut hidden, false, &mut store, id, 0);
+        }
+        assert!(store.slot(1).is_none());
+        let mut evicted_zero = 0.0_f32;
+        set_alpha(&mut evicted_zero, true, &mut store, 1, 0);
+        assert_eq!(evicted_zero, 0.0);
+        let mut evicted_partial = 0.35_f32;
+        set_alpha(&mut evicted_partial, true, &mut store, 1, 0);
+        assert_eq!(evicted_partial, 0.35);
+    }
 }

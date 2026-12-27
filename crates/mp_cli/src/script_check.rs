@@ -101,8 +101,13 @@ pub(crate) fn run_cli(
         "require_analyzer": effective_require,
         "stage": stage,
     });
+    let mut luau_skipped = false;
     if let Some(luau) = analyze_stage {
+        luau_skipped = luau.get("skipped").and_then(Value::as_bool) == Some(true);
         report["luau_analyze"] = luau;
+    }
+    if code == 0 && luau_skipped {
+        crate::stage_guard::assert_skipped_stages_declared(&report, &["luau_analyze"])?;
     }
     if code != 0 {
         report["exit_code"] = json!(code);
