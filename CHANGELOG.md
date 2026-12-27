@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-27
+
+### Added
+- **Crates.io & docs.rs publishing preparation:** Prepared all 20 publishable `mindpalace-*` workspace crates with explicit library names, `docs.rs` metadata, `#![deny(missing_docs)]`, READMEs, topological publish ordering (`scripts/publish-crates.sh`), and CI dry-run/parity gates.
+- **`mp build web` Phase A & Phase B:** Added the `mindpalace-web` browser host, WebGPU/WebGL2 fallback renderer, `mp build web` / `mp doctor --web` CLI commands, and opt-in `wasm32-unknown-unknown` Luau scripting support (`mlua 0.12.3` with `wasi-sdk-34.0` Wasm EH).
+
+### Fixed
+- **Core, 2D, and 3D GPU renderer & mesh baker hardening:** Hardened render graph edges, handles, readback and surface clamps, dynamic rings, MSAA load paths, MPM2/KTX2 handling, and glTF limits/indices/skin truncation/joint order validation.
+- **Audio, platform, ECS, mobile-kit, runner, and example hardening:** Hardened resampling, WAV/OGG/stream safety, storage error handling, path normalization, stale entity errors, ad pacing bounds, draft bag portability, tutorial caps, CLI snap/playtest/fuzz parity, and Android/demo lifecycles.
+- **Allocator & test isolation:** Hardened TLS allocator unwind guards and removed silent-pass Unix symlink skips.
+- **Release workflow & installers:** Added explicit `GH_REPO` context across all `gh release` jobs, bundled `LICENSE-APACHE` and `LICENSE-MIT` in Unix and Windows archives, pinned both installer scripts to `/releases/download/<tag>/`, and enforced strict crates.io parity before un-drafting releases.
+
+### Changed
+- Bumped the Cargo workspace and all 20 publishable `mindpalace-*` crates (plus workspace examples) from `0.1.0` to `0.16.0`.
+
 ### Added (Track 2 M1 — `mp build web` Phase B: Luau Scripting on WASM, target `v0.16.0`)
 
 - **Luau on `wasm32-unknown-unknown` (`mp_script`, `mlua 0.12.3`):** Upgraded `mlua` from `0.11.6` to `0.12.3` (`luau0-src 0.24.1+luau748`, `mlua-sys 0.14.0`, `maybe-dangling 0.1.2`) and added `crates/mp_script/src/wasm_shim.rs` using pinned SHA-256-verified `wasi-sdk-34.0` C++17 Wasm exception handling (`-fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false`), unified Rust-allocator `malloc`/`calloc`/`realloc`/`free`/`aligned_alloc`/`memalign`/`posix_memalign` overrides with a 16-byte header, `init_cpp_runtime()` (`std::sync::Once` over `__wasm_call_ctors`), and zero-import `__wasi_*` stubs (`4e8272f`).

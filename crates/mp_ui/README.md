@@ -8,7 +8,7 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mindpalace-ui = "0.1.0"
+mindpalace-ui = "0.16.0"
 ```
 
 Rust crate import: `use mp_ui::*;`
