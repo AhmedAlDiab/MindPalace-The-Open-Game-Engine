@@ -1,4 +1,4 @@
-# mp_core
+# mindpalace-core
 
 Deterministic maths, colours, fixed clock, stable IDs, spatial queries, and Xoshiro256++ RNG for MindPalace.
 
@@ -8,12 +8,14 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mp_core = "0.1.0"
+mindpalace-core = "0.1.0"
 ```
+
+Rust crate import: `use mp_core::*;`
 
 ## Documentation
 
-- [API Reference (docs.rs/mp_core)](https://docs.rs/mp_core)
+- [API Reference (docs.rs/mindpalace-core)](https://docs.rs/mindpalace-core)
 - [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki)
 - [Agent quick reference (`llms.txt`)](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt)
 

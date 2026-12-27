@@ -1,4 +1,4 @@
-# mp_desktop
+# mindpalace-desktop
 
 Desktop `winit` preview window with phone-frame viewport, pointer-to-touch mapping, hot reload, and debug overlays.
 
@@ -8,12 +8,14 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mp_desktop = "0.1.0"
+mindpalace-desktop = "0.1.0"
 ```
+
+Rust crate import: `use mp_desktop::*;`
 
 ## Documentation
 
-- [API Reference (docs.rs/mp_desktop)](https://docs.rs/mp_desktop)
+- [API Reference (docs.rs/mindpalace-desktop)](https://docs.rs/mindpalace-desktop)
 - [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki)
 - [Agent quick reference (`llms.txt`)](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt)
 

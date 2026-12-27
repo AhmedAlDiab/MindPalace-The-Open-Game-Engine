@@ -1,5 +1,5 @@
 [package]
-name = "mp_render_2d"
+name = "mindpalace-render-2d"
 description = "Four-mode instanced 2D quads, atlases, MSDF text and taffy UI"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/mp_render_2d"
+documentation = "https://docs.rs/mindpalace-render-2d"
 readme = "README.md"
 keywords.workspace = true
 categories = ["rendering::graphics-api", "game-development"]
@@ -17,6 +17,10 @@ include = ["Cargo.toml", "README.md", "src/**/*"]
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+name = "mp_render_2d"
+
 [dependencies]
 bytemuck.workspace = true
 log.workspace = true

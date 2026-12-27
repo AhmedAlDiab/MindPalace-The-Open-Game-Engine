@@ -74,7 +74,7 @@ pub fn write_luau_project(root: &Path, name: &str, engine_root: &Path) -> Result
     );
     let wasm_block = format!(
         "\n[target.'cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))'.dependencies]\n\
-         mp_web = {{ path = \"{engine}/mp_web\", features = [\"scripting\"] }}\n\
+         mp_web = {{ package = \"mindpalace-web\", path = \"{engine}/mp_web\", features = [\"scripting\"] }}\n\
          wasm-bindgen = \"=0.2.130\"\n"
     );
     let cargo = if cargo.contains("[profile.release]") {
@@ -104,8 +104,8 @@ pub fn write_luau_project(root: &Path, name: &str, engine_root: &Path) -> Result
 
     let core_cargo = format!(
         "[package]\nname = \"{core_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-         [dependencies]\nmp_runtime = {{ path = \"{child_engine}/mp_runtime\" }}\n\
-         mp_script = {{ path = \"{child_engine}/mp_script\" }}\n"
+         [dependencies]\nmp_runtime = {{ package = \"mindpalace-runtime\", path = \"{child_engine}/mp_runtime\" }}\n\
+         mp_script = {{ package = \"mindpalace-script\", path = \"{child_engine}/mp_script\" }}\n"
     );
     std::fs::write(root.join("core/Cargo.toml"), core_cargo).map_err(io_error)?;
 
@@ -128,9 +128,9 @@ pub fn write_luau_project(root: &Path, name: &str, engine_root: &Path) -> Result
     let host_cargo_path = root.join("host/Cargo.toml");
     let host_cargo = std::fs::read_to_string(&host_cargo_path).map_err(io_error)?;
     let host_cargo = host_cargo.replace(
-        &format!("mp_runner = {{ path = \"{child_engine}/mp_runner\" }}"),
+        &format!("mp_runner = {{ package = \"mindpalace-runner\", path = \"{child_engine}/mp_runner\" }}"),
         &format!(
-            "mp_runner = {{ path = \"{child_engine}/mp_runner\", features = [\"scripting\"] }}"
+            "mp_runner = {{ package = \"mindpalace-runner\", path = \"{child_engine}/mp_runner\", features = [\"scripting\"] }}"
         ),
     );
     std::fs::write(&host_cargo_path, host_cargo).map_err(io_error)?;

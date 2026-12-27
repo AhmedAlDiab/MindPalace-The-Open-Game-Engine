@@ -1,4 +1,4 @@
-# mp_script
+# mindpalace-script
 
 Opt-in sandboxed Luau `--!strict` scripting runtime with bounded heap and deterministic tick execution.
 
@@ -8,12 +8,14 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mp_script = "0.1.0"
+mindpalace-script = "0.1.0"
 ```
+
+Rust crate import: `use mp_script::*;`
 
 ## Documentation
 
-- [API Reference (docs.rs/mp_script)](https://docs.rs/mp_script)
+- [API Reference (docs.rs/mindpalace-script)](https://docs.rs/mindpalace-script)
 - [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki)
 - [Agent quick reference (`llms.txt`)](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt)
 

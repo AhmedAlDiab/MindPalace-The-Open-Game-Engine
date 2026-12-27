@@ -1,5 +1,5 @@
 [package]
-name = "mp_desktop"
+name = "mindpalace-desktop"
 description = "Desktop preview window for MindPalace scenes"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/mp_desktop"
+documentation = "https://docs.rs/mindpalace-desktop"
 readme = "README.md"
 keywords.workspace = true
 categories.workspace = true
@@ -17,6 +17,10 @@ include = ["Cargo.toml", "README.md", "src/**/*"]
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+name = "mp_desktop"
+
 [dependencies]
 log.workspace = true
 mp_audio.workspace = true

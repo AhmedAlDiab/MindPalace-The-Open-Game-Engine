@@ -39,7 +39,7 @@ mp sim examples/m2_arcade --ticks 600 --seed 42 --date 2026-01-01 --input exampl
 ```
 
 For an optional faster first CLI build, run
-`cargo build --profile fast -p mp_cli --bin mp --locked` and invoke
+`cargo build --profile fast -p mindpalace-cli --bin mp --locked` and invoke
 `target/fast/mp` directly. It is not auto-installed; the `cargo install`
 command above remains the installed workflow, and shipping Android releases
 keep the unchanged size-optimized `release` profile.

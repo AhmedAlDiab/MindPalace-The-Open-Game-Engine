@@ -1,5 +1,5 @@
 [package]
-name = "mp_cli"
+name = "mindpalace-cli"
 description = "The `mp` command line tool: scaffold, validate, simulate, snapshot, preview"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/mp_cli"
+documentation = "https://docs.rs/mindpalace-cli"
 readme = "README.md"
 keywords.workspace = true
 categories = ["command-line-utilities", "game-development"]

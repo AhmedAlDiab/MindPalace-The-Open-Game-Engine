@@ -1,5 +1,5 @@
 [package]
-name = "mp_android"
+name = "mindpalace-android"
 description = "GameActivity host: lifecycle pump, surface recreation, UI-thread dispatch"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/mp_android"
+documentation = "https://docs.rs/mindpalace-android"
 readme = "README.md"
 keywords.workspace = true
 categories.workspace = true
@@ -18,6 +18,10 @@ include = ["Cargo.toml", "README.md", "src/**/*"]
 features = ["admob", "play-billing", "play-games"]
 rustdoc-args = ["--cfg", "docsrs"]
 targets = ["x86_64-unknown-linux-gnu"]
+
+[lib]
+name = "mp_android"
+
 [features]
 default = []
 # Exactly one ad provider may be enabled; `mp build android` enforces this.

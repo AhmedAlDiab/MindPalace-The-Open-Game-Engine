@@ -1,4 +1,4 @@
-# mp_tools
+# mindpalace-tools
 
 Host-only PNG encoding, pixel stats, MSDF font/atlas/mesh/spine bakers, golden corpus constants, and JSON Schema export.
 
@@ -8,12 +8,14 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mp_tools = "0.1.0"
+mindpalace-tools = "0.1.0"
 ```
+
+Rust crate import: `use mp_tools::*;`
 
 ## Documentation
 
-- [API Reference (docs.rs/mp_tools)](https://docs.rs/mp_tools)
+- [API Reference (docs.rs/mindpalace-tools)](https://docs.rs/mindpalace-tools)
 - [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki)
 - [Agent quick reference (`llms.txt`)](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt)
 

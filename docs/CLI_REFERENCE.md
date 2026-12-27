@@ -12,7 +12,7 @@ table retain 1080x2400 defaults. Compiled-runner preview also accepts paired
 `--window-width` and `--window-height` flags.
 
 The `mp` binary (`crates/mp_cli`) is the single entry point for AI agents and
-humans. Build it with `cargo build -p mp_cli --release` (binary:
+humans. Build it with `cargo build -p mindpalace-cli --release` (binary:
 `target/release/mp`).
 
 ## Subcommands

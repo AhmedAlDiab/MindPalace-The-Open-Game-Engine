@@ -279,35 +279,39 @@ callback never calls `AAudioStream_close`.
 
 ## Published crates & docs.rs
 
-20 workspace crates are configured for publication to `crates.io` in strict
-topological dependency order (zero cycles across normal, build, target-gated,
-and dev dependencies; `mp_render_2d` precedes `mp_render_3d` because of the
-latter's dev-dependency):
+20 workspace crates are configured for publication to `crates.io` under the
+`mindpalace-*` package prefix in strict topological dependency order (zero
+cycles across normal, build, target-gated, and dev dependencies;
+`mindpalace-render-2d` precedes `mindpalace-render-3d` because of the latter's
+dev-dependency). Source directories stay `crates/mp_*`, all 19 library crates
+keep `[lib] name = "mp_*"` (so Rust code imports `use mp_*::*;`), and
+`mindpalace-cli` keeps `[[bin]] name = "mp"`:
 
-1. Layer 0: `mp_core`, `mp_platform`, `mp_audio`, `mp_schema`
-2. Layer 1: `mp_ecs`, `mp_physics_2d`, `mp_render`, `mp_ui`, `mp_tools`
-3. Layer 2: `mp_render_2d`
-4. Layer 3: `mp_render_3d`, `mp_runtime`
-5. Layer 4: `mp_android`, `mp_desktop`, `mp_mobile_kit`, `mp_script`
-6. Layer 5: `mp_player_host`, `mp_runner`, `mp_web`
-7. Layer 6: `mp_cli` (binary-only `mp` CLI)
+1. Layer 0: `mindpalace-core` (`mp_core`), `mindpalace-platform` (`mp_platform`), `mindpalace-audio` (`mp_audio`), `mindpalace-schema` (`mp_schema`)
+2. Layer 1: `mindpalace-ecs` (`mp_ecs`), `mindpalace-physics-2d` (`mp_physics_2d`), `mindpalace-render` (`mp_render`), `mindpalace-ui` (`mp_ui`), `mindpalace-tools` (`mp_tools`)
+3. Layer 2: `mindpalace-render-2d` (`mp_render_2d`)
+4. Layer 3: `mindpalace-render-3d` (`mp_render_3d`), `mindpalace-runtime` (`mp_runtime`)
+5. Layer 4: `mindpalace-android` (`mp_android`), `mindpalace-desktop` (`mp_desktop`), `mindpalace-mobile-kit` (`mp_mobile_kit`), `mindpalace-script` (`mp_script`)
+6. Layer 5: `mindpalace-player-host` (`mp_player_host`), `mindpalace-runner` (`mp_runner`), `mindpalace-web` (`mp_web`)
+7. Layer 6: `mindpalace-cli` (binary-only `mp` CLI)
 
 Four internal/example members set `publish = false`: `mp_player`,
 `m0_surface`, `m2_arcade`, and `m4_hybrid_3d`.
 
 - **Lean tarballs & READMEs:** Every publishable crate uses an explicit
   `include` allowlist (`Cargo.toml`, `README.md`, `src/**/*`, plus `build.rs`
-  for `mp_audio`/`mp_cli` and `templates/**/*` for `mp_cli`) and ships a
-  self-contained `crates/<crate>/README.md`.
+  for `mindpalace-audio`/`mindpalace-cli` and `templates/**/*` for
+  `mindpalace-cli`) and ships a self-contained `crates/<crate>/README.md` with
+  `Cargo.toml` dependency snippets and the `use mp_*::*;` import note.
 - **`docs.rs` policy:** All 19 publishable library crates enforce
   `#![deny(missing_docs)]` (with surgical `#[allow(missing_docs)]` only on
   `schemars 0.8` enum variants and `$ref`/`Option` fields whose generated
   JSON Schema shape is locked) and pin `rustdoc-args = ["--cfg", "docsrs"]`.
-  17 library crates document with `all-features = true`. `mp_android` sets
-  `features = ["admob", "play-billing", "play-games"]` (never `all-features`,
-  because `admob` and `levelplay` are mutually exclusive). `mp_web` sets
-  `default-target = "wasm32-unknown-unknown"` and omits `scripting` on docs.rs
-  because Luau wasm compilation requires `wasi-sdk`.
+  17 library crates document with `all-features = true`. `mindpalace-android`
+  sets `features = ["admob", "play-billing", "play-games"]` (never
+  `all-features`, because `admob` and `levelplay` are mutually exclusive).
+  `mindpalace-web` sets `default-target = "wasm32-unknown-unknown"` and omits
+  `scripting` on docs.rs because Luau wasm compilation requires `wasi-sdk`.
 - **CI & release parity:** CI runs docs.rs-equivalent rustdoc checks,
   `scripts/publish-crates.sh --dry-run`, and non-blocking pre-publish
   `scripts/publish-crates.sh --check-parity`. Tagged releases (`refs/tags/v*`)

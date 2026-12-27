@@ -1,4 +1,4 @@
-# mp_ecs
+# mindpalace-ecs
 
 Deterministic `hecs`-backed entity storage iterating in ascending `StableId` order.
 
@@ -8,12 +8,14 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mp_ecs = "0.1.0"
+mindpalace-ecs = "0.1.0"
 ```
+
+Rust crate import: `use mp_ecs::*;`
 
 ## Documentation
 
-- [API Reference (docs.rs/mp_ecs)](https://docs.rs/mp_ecs)
+- [API Reference (docs.rs/mindpalace-ecs)](https://docs.rs/mindpalace-ecs)
 - [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki)
 - [Agent quick reference (`llms.txt`)](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt)
 

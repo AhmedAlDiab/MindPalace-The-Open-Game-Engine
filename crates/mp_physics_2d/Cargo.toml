@@ -1,5 +1,5 @@
 [package]
-name = "mp_physics_2d"
+name = "mindpalace-physics-2d"
 description = "Opt-in deterministic zero-allocation 2D rigid-body physics (0 KB when disabled)"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/mp_physics_2d"
+documentation = "https://docs.rs/mindpalace-physics-2d"
 readme = "README.md"
 keywords.workspace = true
 categories = ["simulation", "game-development"]
@@ -17,6 +17,10 @@ include = ["Cargo.toml", "README.md", "src/**/*"]
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+name = "mp_physics_2d"
+
 [dependencies]
 libm.workspace = true
 mp_core.workspace = true

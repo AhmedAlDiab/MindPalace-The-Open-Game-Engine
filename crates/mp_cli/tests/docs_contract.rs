@@ -373,10 +373,10 @@ fn ci_workflow_runs_the_documented_gates() {
         "cargo clippy --workspace --all-targets --locked",
         "cargo check --workspace --all-targets --locked",
         "cargo test --workspace --locked",
-        "cargo test -p mp_cli --test docs_contract --locked",
-        "cargo check -q -p mp_android --features admob,levelplay --locked",
-        "cargo run -q -p mp_cli --release --locked -- new",
-        "cargo run -q -p mp_cli --release --locked -- sim",
+        "cargo test -p mindpalace-cli --test docs_contract --locked",
+        "cargo check -q -p mindpalace-android --features admob,levelplay --locked",
+        "cargo run -q -p mindpalace-cli --release --locked -- new",
+        "cargo run -q -p mindpalace-cli --release --locked -- sim",
         "taiki-e/install-action@",
         "tool: cargo-ndk",
         "cargo ndk -t arm64-v8a --platform 27 check --locked",
@@ -395,7 +395,7 @@ fn ci_workflow_runs_the_documented_gates() {
         "contents: read",
         "android-signing:",
         "$PSNativeCommandUseErrorActionPreference = $false",
-        "cargo run -q -p mp_cli --locked -- build android --release --apk --json examples/m2_arcade",
+        "cargo run -q -p mindpalace-cli --locked -- build android --release --apk --json examples/m2_arcade",
         "error_class",
         "release_signing",
         "debug-fallback",
@@ -403,16 +403,16 @@ fn ci_workflow_runs_the_documented_gates() {
         "f55156021c8928ca",
         "04f1d8d81584f121",
         "toolchain: [\"1.96.0\", \"1.100.1\"]",
-        "cargo test -p mp_physics_2d --test physics_integration --locked",
-        "cargo test -p mp_script --test determinism --locked",
+        "cargo test -p mindpalace-physics-2d --test physics_integration --locked",
+        "cargo test -p mindpalace-script --test determinism --locked",
         "cargo ndk -t arm64-v8a --platform 27 check --locked -p mp_player --features",
         "JAVA_HOME_21_X64",
         "MP_REQUIRE_JAVA: \"1\"",
         "publish-and-docs:",
         "RUSTDOCFLAGS: \"--cfg docsrs -D warnings\"",
         "cargo doc --no-deps --locked --all-features",
-        "cargo doc --no-deps --locked -p mp_android --features admob,play-billing,play-games",
-        "cargo doc --no-deps --locked --target wasm32-unknown-unknown -p mp_web",
+        "cargo doc --no-deps --locked -p mindpalace-android --features admob,play-billing,play-games",
+        "cargo doc --no-deps --locked --target wasm32-unknown-unknown -p mindpalace-web",
         "bash scripts/publish-crates.sh --dry-run",
         "bash scripts/publish-crates.sh --check-parity",
     ] {
@@ -712,27 +712,27 @@ fn mcp_tools_schema_stays_within_context_budget() {
 #[test]
 fn publish_metadata_docs_rs_and_topological_order_stay_valid() {
     let root = repo_root();
-    const PUBLISHABLE: &[&str] = &[
-        "mp_core",
-        "mp_platform",
-        "mp_audio",
-        "mp_schema",
-        "mp_ecs",
-        "mp_physics_2d",
-        "mp_render",
-        "mp_ui",
-        "mp_tools",
-        "mp_render_2d",
-        "mp_render_3d",
-        "mp_runtime",
-        "mp_android",
-        "mp_desktop",
-        "mp_mobile_kit",
-        "mp_script",
-        "mp_player_host",
-        "mp_runner",
-        "mp_web",
-        "mp_cli",
+    const PUBLISHABLE: &[(&str, &str)] = &[
+        ("mindpalace-core", "mp_core"),
+        ("mindpalace-platform", "mp_platform"),
+        ("mindpalace-audio", "mp_audio"),
+        ("mindpalace-schema", "mp_schema"),
+        ("mindpalace-ecs", "mp_ecs"),
+        ("mindpalace-physics-2d", "mp_physics_2d"),
+        ("mindpalace-render", "mp_render"),
+        ("mindpalace-ui", "mp_ui"),
+        ("mindpalace-tools", "mp_tools"),
+        ("mindpalace-render-2d", "mp_render_2d"),
+        ("mindpalace-render-3d", "mp_render_3d"),
+        ("mindpalace-runtime", "mp_runtime"),
+        ("mindpalace-android", "mp_android"),
+        ("mindpalace-desktop", "mp_desktop"),
+        ("mindpalace-mobile-kit", "mp_mobile_kit"),
+        ("mindpalace-script", "mp_script"),
+        ("mindpalace-player-host", "mp_player_host"),
+        ("mindpalace-runner", "mp_runner"),
+        ("mindpalace-web", "mp_web"),
+        ("mindpalace-cli", "mp_cli"),
     ];
     const NON_PUBLISHABLE: &[&str] = &[
         "crates/mp_player/Cargo.toml",
@@ -759,44 +759,53 @@ fn publish_metadata_docs_rs_and_topological_order_stay_valid() {
     let order: Vec<&str> = script[order_start + "PUBLISH_ORDER=(".len()..order_start + order_end]
         .split_whitespace()
         .collect();
+    let expected_pkgs: Vec<&str> = PUBLISHABLE.iter().map(|(pkg, _)| *pkg).collect();
     assert_eq!(
-        order, PUBLISHABLE,
+        order, expected_pkgs,
         "PUBLISH_ORDER must match the canonical 20-crate topological list"
     );
 
-    let index_of = |name: &str| order.iter().position(|c| *c == name);
+    let index_of_pkg = |name: &str| order.iter().position(|c| *c == name);
+    let index_of_lib = |dep: &str| PUBLISHABLE.iter().position(|(_, lib)| *lib == dep);
     let mut deps_checked = 0usize;
-    for crate_name in PUBLISHABLE {
-        let manifest_path = root.join("crates").join(crate_name).join("Cargo.toml");
+    for &(pkg_name, dir_name) in PUBLISHABLE {
+        let manifest_path = root.join("crates").join(dir_name).join("Cargo.toml");
         let manifest = read(&manifest_path);
+        assert!(
+            manifest.contains(&format!("name = \"{pkg_name}\"")),
+            "{dir_name}/Cargo.toml missing `name = \"{pkg_name}\"`"
+        );
         for field in [
             "description =",
             "license.workspace = true",
             "repository.workspace = true",
             "homepage.workspace = true",
             "readme = \"README.md\"",
-            "documentation = \"https://docs.rs/",
             "keywords.workspace = true",
             "include = [",
         ] {
             assert!(
                 manifest.contains(field),
-                "{crate_name}/Cargo.toml missing `{field}`"
+                "{dir_name}/Cargo.toml missing `{field}`"
             );
         }
         assert!(
+            manifest.contains(&format!("documentation = \"https://docs.rs/{pkg_name}\"")),
+            "{dir_name}/Cargo.toml missing docs.rs URL for {pkg_name}"
+        );
+        assert!(
             manifest.contains("categories.workspace = true") || manifest.contains("categories = ["),
-            "{crate_name}/Cargo.toml missing categories"
+            "{dir_name}/Cargo.toml missing categories"
         );
         assert!(
             !manifest.contains("path = \"../mp_"),
-            "{crate_name}/Cargo.toml must use workspace version+path pins, not bare path deps"
+            "{dir_name}/Cargo.toml must use workspace version+path pins, not bare path deps"
         );
 
-        let readme = read(&root.join("crates").join(crate_name).join("README.md"));
+        let readme = read(&root.join("crates").join(dir_name).join("README.md"));
         assert!(
-            readme.contains("llms.txt") && readme.contains("/wiki"),
-            "crates/{crate_name}/README.md must link the wiki and llms.txt"
+            readme.contains(pkg_name) && readme.contains("llms.txt") && readme.contains("/wiki"),
+            "crates/{dir_name}/README.md must reference {pkg_name} and link the wiki and llms.txt"
         );
         for (head, tail) in [
             ("Code_", "Indexer.md"),
@@ -806,50 +815,54 @@ fn publish_metadata_docs_rs_and_topological_order_stay_valid() {
             let leak = format!("{head}{tail}");
             assert!(
                 !readme.contains(&leak),
-                "crates/{crate_name}/README.md leaked `{leak}`"
+                "crates/{dir_name}/README.md leaked `{leak}`"
             );
         }
 
-        if *crate_name != "mp_cli" {
+        if pkg_name != "mindpalace-cli" {
+            assert!(
+                manifest.contains("[lib]") && manifest.contains(&format!("name = \"{dir_name}\"")),
+                "{dir_name}/Cargo.toml must keep explicit `[lib] name = \"{dir_name}\"`"
+            );
             assert!(
                 manifest.contains("[package.metadata.docs.rs]"),
-                "{crate_name}/Cargo.toml missing [package.metadata.docs.rs]"
+                "{dir_name}/Cargo.toml missing [package.metadata.docs.rs]"
             );
             assert!(
                 manifest.contains("rustdoc-args = [\"--cfg\", \"docsrs\"]"),
-                "{crate_name}/Cargo.toml must pin rustdoc-args = [\"--cfg\", \"docsrs\"]"
+                "{dir_name}/Cargo.toml must pin rustdoc-args = [\"--cfg\", \"docsrs\"]"
             );
-            if matches!(*crate_name, "mp_android" | "mp_web") {
+            if matches!(pkg_name, "mindpalace-android" | "mindpalace-web") {
                 assert!(
                     !manifest.contains("all-features = true"),
-                    "{crate_name}/Cargo.toml must not set docs.rs all-features = true"
+                    "{dir_name}/Cargo.toml must not set docs.rs all-features = true"
                 );
             } else {
                 assert!(
                     manifest.contains("all-features = true"),
-                    "{crate_name}/Cargo.toml should set docs.rs all-features = true"
+                    "{dir_name}/Cargo.toml should set docs.rs all-features = true"
                 );
             }
-            let lib_rs = read(&root.join("crates").join(crate_name).join("src/lib.rs"));
+            let lib_rs = read(&root.join("crates").join(dir_name).join("src/lib.rs"));
             assert!(
                 lib_rs.contains("#![deny(missing_docs)]"),
-                "crates/{crate_name}/src/lib.rs missing #![deny(missing_docs)]"
+                "crates/{dir_name}/src/lib.rs missing #![deny(missing_docs)]"
             );
         }
 
         // Confirm every referenced workspace mp_* crate precedes this crate.
-        let my_idx = index_of(crate_name).unwrap();
+        let my_idx = index_of_pkg(pkg_name).unwrap();
         for line in manifest.lines() {
             let trimmed = line.trim();
             if let Some(dep) = trimmed
                 .strip_suffix(".workspace = true")
                 .or_else(|| trimmed.split_once(" = { workspace = true").map(|(k, _)| k))
-                && let Some(dep_idx) = index_of(dep)
+                && let Some(dep_idx) = index_of_lib(dep)
             {
                 deps_checked += 1;
                 assert!(
                     dep_idx < my_idx,
-                    "topological violation: {crate_name} ({my_idx}) depends on {dep} ({dep_idx})"
+                    "topological violation: {pkg_name} ({my_idx}) depends on {dep} ({dep_idx})"
                 );
             }
         }

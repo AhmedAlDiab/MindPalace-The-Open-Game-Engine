@@ -7,29 +7,29 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 # Single source of truth for topological publish order (layers 0 -> 6).
-# `mp_render_2d` precedes `mp_render_3d` because `mp_render_3d` has a
-# dev-dependency on `mp_render_2d`.
+# `mindpalace-render-2d` precedes `mindpalace-render-3d` because
+# `mindpalace-render-3d` has a dev-dependency on `mindpalace-render-2d`.
 PUBLISH_ORDER=(
-  mp_core
-  mp_platform
-  mp_audio
-  mp_schema
-  mp_ecs
-  mp_physics_2d
-  mp_render
-  mp_ui
-  mp_tools
-  mp_render_2d
-  mp_render_3d
-  mp_runtime
-  mp_android
-  mp_desktop
-  mp_mobile_kit
-  mp_script
-  mp_player_host
-  mp_runner
-  mp_web
-  mp_cli
+  mindpalace-core
+  mindpalace-platform
+  mindpalace-audio
+  mindpalace-schema
+  mindpalace-ecs
+  mindpalace-physics-2d
+  mindpalace-render
+  mindpalace-ui
+  mindpalace-tools
+  mindpalace-render-2d
+  mindpalace-render-3d
+  mindpalace-runtime
+  mindpalace-android
+  mindpalace-desktop
+  mindpalace-mobile-kit
+  mindpalace-script
+  mindpalace-player-host
+  mindpalace-runner
+  mindpalace-web
+  mindpalace-cli
 )
 
 USER_AGENT="mindpalace-publish-script (https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine)"

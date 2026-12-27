@@ -1,4 +1,4 @@
-# mp_physics_2d
+# mindpalace-physics-2d
 
 Opt-in deterministic zero-allocation 2D rigid-body physics (0 KB when disabled).
 
@@ -8,12 +8,14 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mp_physics_2d = "0.1.0"
+mindpalace-physics-2d = "0.1.0"
 ```
+
+Rust crate import: `use mp_physics_2d::*;`
 
 ## Documentation
 
-- [API Reference (docs.rs/mp_physics_2d)](https://docs.rs/mp_physics_2d)
+- [API Reference (docs.rs/mindpalace-physics-2d)](https://docs.rs/mindpalace-physics-2d)
 - [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki)
 - [Agent quick reference (`llms.txt`)](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt)
 

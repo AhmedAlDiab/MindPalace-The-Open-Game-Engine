@@ -1376,10 +1376,10 @@ name = "m0_surface"
 version = "0.1.0"
 dependencies = [
  "log",
- "mp_android",
- "mp_core",
- "mp_platform",
- "mp_render",
+ "mindpalace-android",
+ "mindpalace-core",
+ "mindpalace-platform",
+ "mindpalace-render",
 ]
 
 [[package]]
@@ -1388,17 +1388,17 @@ version = "0.1.0"
 dependencies = [
  "hecs",
  "log",
- "mp_android",
- "mp_audio",
- "mp_core",
- "mp_ecs",
- "mp_platform",
- "mp_render",
- "mp_render_2d",
- "mp_runner",
- "mp_runtime",
- "mp_schema",
- "mp_web",
+ "mindpalace-android",
+ "mindpalace-audio",
+ "mindpalace-core",
+ "mindpalace-ecs",
+ "mindpalace-platform",
+ "mindpalace-render",
+ "mindpalace-render-2d",
+ "mindpalace-runner",
+ "mindpalace-runtime",
+ "mindpalace-schema",
+ "mindpalace-web",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -1409,15 +1409,15 @@ name = "m4_hybrid_3d"
 version = "0.1.0"
 dependencies = [
  "log",
- "mp_android",
- "mp_core",
- "mp_platform",
- "mp_render",
- "mp_render_2d",
- "mp_render_3d",
- "mp_schema",
- "mp_tools",
- "mp_web",
+ "mindpalace-android",
+ "mindpalace-core",
+ "mindpalace-platform",
+ "mindpalace-render",
+ "mindpalace-render-2d",
+ "mindpalace-render-3d",
+ "mindpalace-schema",
+ "mindpalace-tools",
+ "mindpalace-web",
  "wasm-bindgen",
  "wgpu",
 ]
@@ -1482,6 +1482,295 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cab99571085778e066aab135f33893e927ca7d74916ef33ff408b16ce8c652a2"
 dependencies = [
  "libm",
+]
+
+[[package]]
+name = "mindpalace-android"
+version = "0.1.0"
+dependencies = [
+ "android-activity",
+ "android_logger",
+ "crossbeam-queue",
+ "jni",
+ "log",
+ "mindpalace-audio",
+ "mindpalace-core",
+ "mindpalace-platform",
+ "mindpalace-render",
+ "mindpalace-render-2d",
+ "mindpalace-runtime",
+ "ndk",
+ "raw-window-handle",
+ "serde_json",
+]
+
+[[package]]
+name = "mindpalace-audio"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "lewton",
+ "log",
+ "rtrb",
+]
+
+[[package]]
+name = "mindpalace-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "mindpalace-core",
+ "mindpalace-desktop",
+ "mindpalace-platform",
+ "mindpalace-render",
+ "mindpalace-render-2d",
+ "mindpalace-runtime",
+ "mindpalace-schema",
+ "mindpalace-script",
+ "mindpalace-tools",
+ "mindpalace-web",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "mindpalace-core"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glam 0.34.3",
+ "libm",
+]
+
+[[package]]
+name = "mindpalace-desktop"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "mindpalace-audio",
+ "mindpalace-core",
+ "mindpalace-platform",
+ "mindpalace-render",
+ "mindpalace-render-2d",
+ "mindpalace-runtime",
+ "mindpalace-schema",
+ "notify",
+ "thiserror 2.0.21",
+ "winit",
+]
+
+[[package]]
+name = "mindpalace-ecs"
+version = "0.1.0"
+dependencies = [
+ "hecs",
+ "mindpalace-core",
+]
+
+[[package]]
+name = "mindpalace-mobile-kit"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "mindpalace-core",
+ "mindpalace-platform",
+ "mindpalace-runtime",
+ "mindpalace-ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mindpalace-physics-2d"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "mindpalace-core",
+]
+
+[[package]]
+name = "mindpalace-platform"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mindpalace-player-host"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "mindpalace-android",
+ "mindpalace-core",
+ "mindpalace-platform",
+ "mindpalace-render",
+ "mindpalace-render-2d",
+ "mindpalace-runtime",
+ "mindpalace-schema",
+ "mindpalace-script",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mindpalace-render"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "mindpalace-core",
+ "pollster",
+ "web-sys",
+ "wgpu",
+]
+
+[[package]]
+name = "mindpalace-render-2d"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "log",
+ "mindpalace-core",
+ "mindpalace-platform",
+ "mindpalace-render",
+ "mindpalace-schema",
+ "mindpalace-ui",
+ "pollster",
+ "serde_json",
+ "taffy",
+ "wgpu",
+]
+
+[[package]]
+name = "mindpalace-render-3d"
+version = "0.1.0"
+dependencies = [
+ "basisu",
+ "bytemuck",
+ "ktx2",
+ "log",
+ "meshoptimizer-rs",
+ "mindpalace-core",
+ "mindpalace-render",
+ "mindpalace-render-2d",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
+name = "mindpalace-runner"
+version = "0.1.0"
+dependencies = [
+ "mindpalace-audio",
+ "mindpalace-core",
+ "mindpalace-desktop",
+ "mindpalace-platform",
+ "mindpalace-render-2d",
+ "mindpalace-runtime",
+ "mindpalace-schema",
+ "mindpalace-script",
+ "mindpalace-tools",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "mindpalace-runtime"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "log",
+ "mindpalace-audio",
+ "mindpalace-core",
+ "mindpalace-ecs",
+ "mindpalace-platform",
+ "mindpalace-render",
+ "mindpalace-render-2d",
+ "mindpalace-schema",
+ "mindpalace-ui",
+ "rtrb",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mindpalace-schema"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+]
+
+[[package]]
+name = "mindpalace-script"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "mindpalace-audio",
+ "mindpalace-core",
+ "mindpalace-platform",
+ "mindpalace-runtime",
+ "mindpalace-schema",
+ "mlua",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mindpalace-tools"
+version = "0.1.0"
+dependencies = [
+ "basis-universal",
+ "fdsm",
+ "fdsm-ttf-parser",
+ "gltf",
+ "image",
+ "ktx2",
+ "meshoptimizer-rs",
+ "mindpalace-platform",
+ "mindpalace-schema",
+ "nalgebra",
+ "png",
+ "schemars",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "mindpalace-ui"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "mindpalace-platform",
+ "taffy",
+]
+
+[[package]]
+name = "mindpalace-web"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "log",
+ "mindpalace-audio",
+ "mindpalace-platform",
+ "mindpalace-render",
+ "mindpalace-render-2d",
+ "mindpalace-render-3d",
+ "mindpalace-runtime",
+ "mindpalace-schema",
+ "mindpalace-script",
+ "mindpalace-ui",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -1559,306 +1848,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "mp_android"
-version = "0.1.0"
-dependencies = [
- "android-activity",
- "android_logger",
- "crossbeam-queue",
- "jni",
- "log",
- "mp_audio",
- "mp_core",
- "mp_platform",
- "mp_render",
- "mp_render_2d",
- "mp_runtime",
- "ndk",
- "raw-window-handle",
- "serde_json",
-]
-
-[[package]]
-name = "mp_audio"
-version = "0.1.0"
-dependencies = [
- "cpal",
- "lewton",
- "log",
- "rtrb",
-]
-
-[[package]]
-name = "mp_cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "mp_core",
- "mp_desktop",
- "mp_platform",
- "mp_render",
- "mp_render_2d",
- "mp_runtime",
- "mp_schema",
- "mp_script",
- "mp_tools",
- "mp_web",
- "serde",
- "serde_json",
- "toml",
-]
-
-[[package]]
-name = "mp_core"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "glam 0.34.3",
- "libm",
-]
-
-[[package]]
-name = "mp_desktop"
-version = "0.1.0"
-dependencies = [
- "log",
- "mp_audio",
- "mp_core",
- "mp_platform",
- "mp_render",
- "mp_render_2d",
- "mp_runtime",
- "mp_schema",
- "notify",
- "thiserror 2.0.21",
- "winit",
-]
-
-[[package]]
-name = "mp_ecs"
-version = "0.1.0"
-dependencies = [
- "hecs",
- "mp_core",
-]
-
-[[package]]
-name = "mp_mobile_kit"
-version = "0.1.0"
-dependencies = [
- "libm",
- "mp_core",
- "mp_platform",
- "mp_runtime",
- "mp_ui",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mp_physics_2d"
-version = "0.1.0"
-dependencies = [
- "libm",
- "mp_core",
-]
-
-[[package]]
-name = "mp_platform"
-version = "0.1.0"
-dependencies = [
- "log",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "mp_player"
 version = "0.1.0"
 dependencies = [
  "log",
- "mp_android",
- "mp_platform",
- "mp_player_host",
- "mp_runtime",
- "mp_schema",
+ "mindpalace-android",
+ "mindpalace-platform",
+ "mindpalace-player-host",
+ "mindpalace-runtime",
+ "mindpalace-schema",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "mp_player_host"
-version = "0.1.0"
-dependencies = [
- "log",
- "mp_android",
- "mp_core",
- "mp_platform",
- "mp_render",
- "mp_render_2d",
- "mp_runtime",
- "mp_schema",
- "mp_script",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mp_render"
-version = "0.1.0"
-dependencies = [
- "log",
- "mp_core",
- "pollster",
- "web-sys",
- "wgpu",
-]
-
-[[package]]
-name = "mp_render_2d"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "log",
- "mp_core",
- "mp_platform",
- "mp_render",
- "mp_schema",
- "mp_ui",
- "pollster",
- "serde_json",
- "taffy",
- "wgpu",
-]
-
-[[package]]
-name = "mp_render_3d"
-version = "0.1.0"
-dependencies = [
- "basisu",
- "bytemuck",
- "ktx2",
- "log",
- "meshoptimizer-rs",
- "mp_core",
- "mp_render",
- "mp_render_2d",
- "pollster",
- "wgpu",
-]
-
-[[package]]
-name = "mp_runner"
-version = "0.1.0"
-dependencies = [
- "mp_audio",
- "mp_core",
- "mp_desktop",
- "mp_platform",
- "mp_render_2d",
- "mp_runtime",
- "mp_schema",
- "mp_script",
- "mp_tools",
- "serde",
- "serde_json",
- "toml",
-]
-
-[[package]]
-name = "mp_runtime"
-version = "0.1.0"
-dependencies = [
- "js-sys",
- "log",
- "mp_audio",
- "mp_core",
- "mp_ecs",
- "mp_platform",
- "mp_render",
- "mp_render_2d",
- "mp_schema",
- "mp_ui",
- "rtrb",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mp_schema"
-version = "0.1.0"
-dependencies = [
- "schemars",
- "serde",
- "serde_json",
- "serde_path_to_error",
-]
-
-[[package]]
-name = "mp_script"
-version = "0.1.0"
-dependencies = [
- "log",
- "mlua",
- "mp_audio",
- "mp_core",
- "mp_platform",
- "mp_runtime",
- "mp_schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mp_tools"
-version = "0.1.0"
-dependencies = [
- "basis-universal",
- "fdsm",
- "fdsm-ttf-parser",
- "gltf",
- "image",
- "ktx2",
- "meshoptimizer-rs",
- "mp_platform",
- "mp_schema",
- "nalgebra",
- "png",
- "schemars",
- "serde",
- "serde_json",
- "toml",
-]
-
-[[package]]
-name = "mp_ui"
-version = "0.1.0"
-dependencies = [
- "log",
- "mp_platform",
- "taffy",
-]
-
-[[package]]
-name = "mp_web"
-version = "0.1.0"
-dependencies = [
- "js-sys",
- "log",
- "mp_audio",
- "mp_platform",
- "mp_render",
- "mp_render_2d",
- "mp_render_3d",
- "mp_runtime",
- "mp_schema",
- "mp_script",
- "mp_ui",
- "serde",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
 ]
 
 [[package]]

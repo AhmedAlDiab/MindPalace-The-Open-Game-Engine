@@ -42,7 +42,7 @@ pub(crate) fn run(
         "-j",
         "1",
         "-p",
-        "mp_physics_2d",
+        "mindpalace-physics-2d",
         "--example",
         "physics_step",
     ]);

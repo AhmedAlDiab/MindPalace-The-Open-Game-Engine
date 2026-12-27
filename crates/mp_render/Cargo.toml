@@ -1,5 +1,5 @@
 [package]
-name = "mp_render"
+name = "mindpalace-render"
 description = "Lazy, lifecycle-safe wgpu surface and frame loop"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/mp_render"
+documentation = "https://docs.rs/mindpalace-render"
 readme = "README.md"
 keywords.workspace = true
 categories = ["rendering::graphics-api", "game-development"]
@@ -17,6 +17,10 @@ include = ["Cargo.toml", "README.md", "src/**/*"]
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+name = "mp_render"
+
 [dependencies]
 log.workspace = true
 mp_core.workspace = true

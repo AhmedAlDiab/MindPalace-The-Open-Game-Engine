@@ -11,7 +11,7 @@ cargo install --path crates/mp_cli --locked --force
 mp doctor --record-engine-path . --json
 ```
 
-Optional: `cargo build --profile fast -p mp_cli --bin mp --locked` writes `target/fast/mp` (not auto-installed). Android releases retain unchanged `release` profile.
+Optional: `cargo build --profile fast -p mindpalace-cli --bin mp --locked` writes `target/fast/mp` (not auto-installed). Android releases retain unchanged `release` profile.
 
 ## First Commands
 

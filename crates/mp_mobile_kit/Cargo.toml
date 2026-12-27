@@ -1,5 +1,5 @@
 [package]
-name = "mp_mobile_kit"
+name = "mindpalace-mobile-kit"
 description = "Opt-in zero-allocation mobile game helpers (0 KB when unused)"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/mp_mobile_kit"
+documentation = "https://docs.rs/mindpalace-mobile-kit"
 readme = "README.md"
 keywords.workspace = true
 categories.workspace = true
@@ -17,6 +17,10 @@ include = ["Cargo.toml", "README.md", "src/**/*"]
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+name = "mp_mobile_kit"
+
 [dependencies]
 libm.workspace = true
 mp_core.workspace = true

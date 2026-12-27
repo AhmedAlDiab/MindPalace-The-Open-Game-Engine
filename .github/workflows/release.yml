@@ -82,7 +82,7 @@ jobs:
       - name: Build mp binary
         shell: bash
         run: |
-          cargo build --release --locked -p mp_cli --bin mp --target "${{ matrix.target }}"
+          cargo build --release --locked -p mindpalace-cli --bin mp --target "${{ matrix.target }}"
 
       - name: Package archive and checksum (Unix)
         if: matrix.archive == 'tar.gz'

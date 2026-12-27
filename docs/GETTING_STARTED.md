@@ -36,7 +36,7 @@ On Fedora or Nobara, install `alsa-lib-devel` and `pkgconf-pkg-config`
 needs `mesa-vulkan-drivers`.
 
 For an optional faster first CLI build on the host, run
-`cargo build --profile fast -p mp_cli --bin mp --locked` and invoke
+`cargo build --profile fast -p mindpalace-cli --bin mp --locked` and invoke
 `target/fast/mp` directly; it is not auto-installed. The existing
 `cargo install --path crates/mp_cli --locked --force` workflow remains available,
 and shipping Android releases keep the unchanged size-optimized `release`
@@ -50,23 +50,23 @@ profile.
 
 ```powershell
 cargo test --workspace --locked
-cargo run -p mp_cli -- doctor                                 # toolchain + GPU adapter
-cargo run -p mp_cli -- doctor --json                          # machine-readable
+cargo run -p mindpalace-cli -- doctor                                 # toolchain + GPU adapter
+cargo run -p mindpalace-cli -- doctor --json                          # machine-readable
 
 # Run the 13 release suites (13/13 suites, 20/20 tests) that measure Rust heap allocations after warm-up.
-cargo test --release --locked -p mp_render_3d --test zero_allocation
-cargo test --release --locked -p mp_audio --test zero_allocation --test zero_allocation_stream
-cargo test --release --locked -p mp_render_2d -p mp_runtime -p m2_arcade --test zero_allocation
-cargo test --release --locked -p mp_runtime --test zero_allocation_ui --test zero_allocation_collision
-cargo test --release --locked -p mp_runtime --test zero_allocation_motion
+cargo test --release --locked -p mindpalace-render-3d --test zero_allocation
+cargo test --release --locked -p mindpalace-audio --test zero_allocation --test zero_allocation_stream
+cargo test --release --locked -p mindpalace-render-2d -p mindpalace-runtime -p m2_arcade --test zero_allocation
+cargo test --release --locked -p mindpalace-runtime --test zero_allocation_ui --test zero_allocation_collision
+cargo test --release --locked -p mindpalace-runtime --test zero_allocation_motion
 # mp_mobile_kit/tests/zero_allocation.rs
-cargo test --release --locked -p mp_mobile_kit --test zero_allocation
+cargo test --release --locked -p mindpalace-mobile-kit --test zero_allocation
 # mp_physics_2d/tests/zero_allocation.rs
-cargo test --release --locked -p mp_physics_2d --test zero_allocation
+cargo test --release --locked -p mindpalace-physics-2d --test zero_allocation
 # mp_runtime/tests/zero_allocation_grid.rs
-cargo test --release --locked -p mp_runtime --test zero_allocation_grid
+cargo test --release --locked -p mindpalace-runtime --test zero_allocation_grid
 # mp_script/tests/zero_allocation.rs
-cargo test --release --locked -p mp_script --test zero_allocation
+cargo test --release --locked -p mindpalace-script --test zero_allocation
 ```
 
 **Track 1 Wave 1B** passed **1,519 debug** and **1,518 release** workspace tests
@@ -89,14 +89,14 @@ Choose a name that produces a valid Android package ID. For example, use
 derived ID before creating project files.
 
 ```powershell
-cargo run -p mp_cli -- new my-game --name "My Game" --template 2d-arcade
-cargo run -p mp_cli -- new my-game-rs --name "My Game" --template rust   # custom Rust systems
-cargo run -p mp_cli -- validate my-game
-cargo run -p mp_cli -- sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json
-cargo run -p mp_cli -- snap --scene my-game/scenes/main.scene.json --tick 0 --out frame.png
-cargo run -p mp_cli -- preview my-game                        # live desktop preview
-cargo run -p mp_cli -- preview my-game --phone-frame           # 9:20 phone viewport
-cargo run -p mp_cli -- preview my-game --shader my-game/shaders/quad.wgsl
+cargo run -p mindpalace-cli -- new my-game --name "My Game" --template 2d-arcade
+cargo run -p mindpalace-cli -- new my-game-rs --name "My Game" --template rust   # custom Rust systems
+cargo run -p mindpalace-cli -- validate my-game
+cargo run -p mindpalace-cli -- sim my-game --ticks 600 --seed 42 --expect 04f1d8d81584f121 --json
+cargo run -p mindpalace-cli -- snap --scene my-game/scenes/main.scene.json --tick 0 --out frame.png
+cargo run -p mindpalace-cli -- preview my-game                        # live desktop preview
+cargo run -p mindpalace-cli -- preview my-game --phone-frame           # 9:20 phone viewport
+cargo run -p mindpalace-cli -- preview my-game --shader my-game/shaders/quad.wgsl
 ```
 
 The desktop preview runs at a fixed 60 Hz. Saving the scene JSON reloads it
@@ -110,15 +110,15 @@ on screen.
 so a fresh project builds with one command:
 
 ```powershell
-cargo run -p mp_cli --release -- build android --release --json my-game
+cargo run -p mindpalace-cli --release -- build android --release --json my-game
 ```
 
 Each example also ships a project-local Gradle shell (`examples/<name>/android/`):
 
 ```powershell
-cargo run -p mp_cli --release -- build android --release --apk --allow-debug-signing examples/m2_arcade
-cargo run -p mp_cli --release -- build android --release --aab --allow-debug-signing examples/m2_arcade   # also emits app-release.aab
-cargo run -p mp_cli --release -- build android --release --apk --allow-debug-signing --json examples/m2_arcade  # pure JSON on stdout
+cargo run -p mindpalace-cli --release -- build android --release --apk --allow-debug-signing examples/m2_arcade
+cargo run -p mindpalace-cli --release -- build android --release --aab --allow-debug-signing examples/m2_arcade   # also emits app-release.aab
+cargo run -p mindpalace-cli --release -- build android --release --apk --allow-debug-signing --json examples/m2_arcade  # pure JSON on stdout
 ```
 
 Artifacts land in `examples/<name>/android/app/build/outputs/`:

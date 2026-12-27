@@ -1,5 +1,5 @@
 [package]
-name = "mp_script"
+name = "mindpalace-script"
 description = "Opt-in sandboxed Luau --!strict scripting layer (0 KB when disabled)"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/mp_script"
+documentation = "https://docs.rs/mindpalace-script"
 readme = "README.md"
 keywords.workspace = true
 categories.workspace = true
@@ -17,6 +17,10 @@ include = ["Cargo.toml", "README.md", "src/**/*"]
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+name = "mp_script"
+
 [dependencies]
 log.workspace = true
 mlua.workspace = true

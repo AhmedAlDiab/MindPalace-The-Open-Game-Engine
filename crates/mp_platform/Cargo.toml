@@ -1,5 +1,5 @@
 [package]
-name = "mp_platform"
+name = "mindpalace-platform"
 description = "Lifecycle events and platform service seams shared by Android and desktop"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/mp_platform"
+documentation = "https://docs.rs/mindpalace-platform"
 readme = "README.md"
 keywords.workspace = true
 categories.workspace = true
@@ -17,6 +17,10 @@ include = ["Cargo.toml", "README.md", "src/**/*"]
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+name = "mp_platform"
+
 [dependencies]
 log.workspace = true
 serde.workspace = true

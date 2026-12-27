@@ -59,13 +59,13 @@ path = "android/entry.rs"
 
 [dependencies]
 {core_package} = {{ path = "core" }}
-mp_runtime = {{ path = "{engine}/mp_runtime" }}
-mp_schema = {{ path = "{engine}/mp_schema" }}
+mp_runtime = {{ package = "mindpalace-runtime", path = "{engine}/mp_runtime" }}
+mp_schema = {{ package = "mindpalace-schema", path = "{engine}/mp_schema" }}
 
 [target.'cfg(target_os = "android")'.dependencies]
-mp_player_host = {{ path = "{engine}/mp_player_host" }}
+mp_player_host = {{ package = "mindpalace-player-host", path = "{engine}/mp_player_host" }}
 log = "0.4"
-mp_android = {{ path = "{engine}/mp_android" }}
+mp_android = {{ package = "mindpalace-android", path = "{engine}/mp_android" }}
 
 [profile.dev]
 debug = "line-tables-only"
@@ -86,7 +86,7 @@ overflow-checks = false
 [profile.release.package.glam]
 opt-level = 3
 
-[profile.release.package.mp_audio]
+[profile.release.package.mindpalace-audio]
 opt-level = 3
 "#
     );
@@ -99,8 +99,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-mp_runtime = {{ path = "{child_engine}/mp_runtime" }}
-mp_schema = {{ path = "{child_engine}/mp_schema" }}
+mp_runtime = {{ package = "mindpalace-runtime", path = "{child_engine}/mp_runtime" }}
+mp_schema = {{ package = "mindpalace-schema", path = "{child_engine}/mp_schema" }}
 
 [dev-dependencies]
 serde_json = "1"
@@ -122,7 +122,7 @@ path = "src/main.rs"
 
 [dependencies]
 {core_package} = {{ path = "../core" }}
-mp_runner = {{ path = "{child_engine}/mp_runner" }}
+mp_runner = {{ package = "mindpalace-runner", path = "{child_engine}/mp_runner" }}
 "#
     );
     std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;

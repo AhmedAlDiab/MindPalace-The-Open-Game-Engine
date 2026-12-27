@@ -1,5 +1,5 @@
 [package]
-name = "mp_audio"
+name = "mindpalace-audio"
 description = "Real-time stereo mixer with AAudio, cpal, and headless backends"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/mp_audio"
+documentation = "https://docs.rs/mindpalace-audio"
 readme = "README.md"
 keywords.workspace = true
 categories = ["multimedia::audio", "game-development"]
@@ -17,6 +17,10 @@ include = ["Cargo.toml", "README.md", "build.rs", "src/**/*"]
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+name = "mp_audio"
+
 [dependencies]
 lewton = "0.10"
 log.workspace = true

@@ -1,4 +1,4 @@
-# mp_mobile_kit
+# mindpalace-mobile-kit
 
 Opt-in zero-allocation mobile gameplay helpers: ad pacing, draft bags, FSRS review, ghost trails, and tutorials.
 
@@ -8,12 +8,14 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mp_mobile_kit = "0.1.0"
+mindpalace-mobile-kit = "0.1.0"
 ```
+
+Rust crate import: `use mp_mobile_kit::*;`
 
 ## Documentation
 
-- [API Reference (docs.rs/mp_mobile_kit)](https://docs.rs/mp_mobile_kit)
+- [API Reference (docs.rs/mindpalace-mobile-kit)](https://docs.rs/mindpalace-mobile-kit)
 - [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki)
 - [Agent quick reference (`llms.txt`)](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt)
 

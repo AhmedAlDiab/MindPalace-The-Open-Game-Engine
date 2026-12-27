@@ -1,4 +1,4 @@
-# mp_cli
+# mindpalace-cli
 
 The `mp` command-line toolchain for scaffolding, validation, simulation, snapshots, asset baking, Android/Web builds, and MCP automation.
 
@@ -7,7 +7,7 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 ## Install
 
 ```sh
-cargo install mp_cli --locked
+cargo install mindpalace-cli --locked
 mp capabilities --json
 ```
 

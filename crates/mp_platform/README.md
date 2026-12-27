@@ -1,4 +1,4 @@
-# mp_platform
+# mindpalace-platform
 
 Lifecycle events, safe-area insets, asset sources, storage helpers, and locked JNI wire types shared by Android, desktop, and web hosts.
 
@@ -8,12 +8,14 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mp_platform = "0.1.0"
+mindpalace-platform = "0.1.0"
 ```
+
+Rust crate import: `use mp_platform::*;`
 
 ## Documentation
 
-- [API Reference (docs.rs/mp_platform)](https://docs.rs/mp_platform)
+- [API Reference (docs.rs/mindpalace-platform)](https://docs.rs/mindpalace-platform)
 - [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki)
 - [Agent quick reference (`llms.txt`)](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt)
 
