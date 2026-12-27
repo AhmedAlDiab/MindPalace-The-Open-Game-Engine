@@ -16,7 +16,7 @@ editor. Edit JSON scenes, Rust, or Luau, then use the same `mp` commands, JSON
 reports, structured exit codes `0`–`5`, and repair hints; replay ten seconds of
 gameplay after a change and check the result without opening a window.
 
-**v0.15.0 (upcoming)** is not yet published. The Cargo workspace and `mp --version` still report `0.1.0`.
+**v0.16.0** is the current workspace version (`mp --version` reports `0.16.0`).
 
 [Getting started](docs/GETTING_STARTED.md) · [Agent quick reference](llms.txt) · [Game development guide](docs/GAME_DEV_GUIDE.md)
 

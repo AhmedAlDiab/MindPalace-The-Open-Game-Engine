@@ -76,6 +76,18 @@ fn release_workflow_pins_only_verified_ci_actions_and_covers_all_targets() {
             "release.yml missing `{required}`"
         );
     }
+    assert!(
+        release.matches("GH_REPO: ${{ github.repository }}").count() >= 3,
+        "release.yml must set GH_REPO in prepare, build, and publish jobs"
+    );
+    assert!(
+        release.matches("LICENSE-APACHE").count() >= 2,
+        "release.yml must bundle LICENSE-APACHE in both Unix and Windows archives"
+    );
+    assert!(
+        release.matches("LICENSE-MIT").count() >= 2,
+        "release.yml must bundle LICENSE-MIT in both Unix and Windows archives"
+    );
 }
 
 #[test]
