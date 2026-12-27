@@ -40,6 +40,43 @@ impl Default for AdPacingConfig {
     }
 }
 
+impl AdPacingConfig {
+    /// Return a copy with non-finite or out-of-range durations replaced by safe finite defaults.
+    pub fn sanitized(self) -> Self {
+        let defaults = Self::default();
+        let nonneg = |v: f32, d: f32| if v.is_finite() && v >= 0.0 { v } else { d };
+        let at_least = |v: f32, min: f32, d: f32| {
+            if v.is_finite() {
+                v.max(min)
+            } else {
+                d.max(min)
+            }
+        };
+        let retry_base_secs = at_least(self.retry_base_secs, 1.0, defaults.retry_base_secs);
+        let retry_max_secs = at_least(
+            self.retry_max_secs,
+            retry_base_secs,
+            defaults.retry_max_secs.max(retry_base_secs),
+        );
+        Self {
+            interstitial_cadence: self.interstitial_cadence.max(1),
+            post_rewarded_cooldown_secs: nonneg(
+                self.post_rewarded_cooldown_secs,
+                defaults.post_rewarded_cooldown_secs,
+            ),
+            banner_delay_secs: nonneg(self.banner_delay_secs, defaults.banner_delay_secs),
+            defer_banner_during_tutorial: self.defer_banner_during_tutorial,
+            retry_base_secs,
+            retry_max_secs,
+            banner_reservation_timeout_secs: at_least(
+                self.banner_reservation_timeout_secs,
+                1.0,
+                defaults.banner_reservation_timeout_secs,
+            ),
+        }
+    }
+}
+
 /// Zero-allocation pacing verdict returned by [`AdPacingPolicy::tick`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AdPacingDecision {
@@ -71,7 +108,7 @@ impl AdPacingPolicy {
     /// Create a new instance.
     pub fn new(config: AdPacingConfig) -> Self {
         Self {
-            config,
+            config: config.sanitized(),
             session_secs: 0.0,
             tutorial_active: false,
             rounds_since_interstitial: 0,
@@ -129,14 +166,14 @@ impl AdPacingPolicy {
         if !dt_secs.is_finite() || dt_secs <= 0.0 {
             return AdPacingDecision::default();
         }
-        self.session_secs += dt_secs;
+        self.session_secs = (self.session_secs + dt_secs).min(f32::MAX);
         self.rewarded_cooldown_remaining = (self.rewarded_cooldown_remaining - dt_secs).max(0.0);
         for rem in &mut self.retry_remaining {
             *rem = (*rem - dt_secs).max(0.0);
         }
         let mut release_stale_banner = false;
         if self.banner_pending() {
-            self.banner_pending_secs += dt_secs;
+            self.banner_pending_secs = (self.banner_pending_secs + dt_secs).min(f32::MAX);
             if self.banner_pending_secs >= self.config.banner_reservation_timeout_secs.max(1.0) {
                 self.banner_requested = false;
                 self.banner_pending_secs = 0.0;
@@ -180,9 +217,9 @@ impl AdPacingPolicy {
                 let fail = self.retry_failures[idx].saturating_add(1);
                 self.retry_failures[idx] = fail;
                 let shift = (fail - 1).min(8);
-                let base = self.config.retry_base_secs.max(1.0);
-                let max = self.config.retry_max_secs.max(base);
-                self.retry_remaining[idx] = (base * (1u32 << shift) as f32).min(max);
+                let base = f64::from(self.config.retry_base_secs.max(1.0));
+                let max = f64::from(self.config.retry_max_secs).max(base);
+                self.retry_remaining[idx] = (base * f64::from(1u32 << shift)).min(max) as f32;
                 if reply.kind == AdKind::Banner {
                     self.banner_requested = false;
                     self.banner_pending_secs = 0.0;
@@ -229,49 +266,5 @@ impl AdPacingPolicy {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn reply(kind: AdKind, event: AdEventKind) -> AdEventReply {
-        AdEventReply {
-            kind,
-            event,
-            ..AdEventReply::default()
-        }
-    }
-
-    #[test]
-    fn interstitial_cadence_and_rewarded_cooldown() {
-        let mut p = AdPacingPolicy::new(AdPacingConfig::default());
-        p.record_round_end();
-        p.record_round_end();
-        assert!(!p.can_show_interstitial());
-        p.record_round_end();
-        assert!(p.can_show_interstitial());
-        p.on_ad_event(&reply(AdKind::Rewarded, AdEventKind::Rewarded));
-        assert!(!p.can_show_interstitial());
-        p.tick(44.0);
-        assert!(!p.can_show_interstitial());
-        p.tick(2.0);
-        assert!(p.can_show_interstitial());
-    }
-
-    #[test]
-    fn banner_delay_tutorial_deferral_backoff_stale_and_unknown() {
-        let mut p = AdPacingPolicy::new(AdPacingConfig::default());
-        p.set_tutorial_active(true);
-        p.tick(70.0);
-        assert!(!p.should_request_banner());
-        p.set_tutorial_active(false);
-        assert!(p.should_request_banner());
-        p.on_ad_event(&reply(AdKind::Banner, AdEventKind::Failed));
-        assert!(!p.should_request_banner());
-        p.tick(4.0);
-        assert!(p.should_request_banner());
-        p.banner_requested = true;
-        let d = p.tick(21.0);
-        assert!(d.release_stale_banner);
-        p.on_ad_event(&reply(AdKind::Banner, AdEventKind::Unknown));
-        assert_eq!(p.unknown_event_count(), 1);
-    }
-}
+#[path = "ad_pacing_tests.rs"]
+mod tests;

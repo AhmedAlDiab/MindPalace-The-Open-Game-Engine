@@ -9,7 +9,9 @@ use mp_schema::{NineSlice, ScreenSpace, ShapeSdf, SpriteRenderer, TextMsdf, Tile
 use mp_tools::snap_query::{SpatialBox, parse_and_eval_queries};
 use serde_json::json;
 
-use crate::host::{Args, RunnerError, load_app, load_scene, print_json_capped, validate_ticks};
+use crate::host::{
+    Args, RunnerError, SIM_DEFAULT_DATE, load_app, load_scene, print_json_capped, validate_ticks,
+};
 
 pub(crate) fn collect_spatial_boxes(app: &GameApp, canvas: (u32, u32)) -> Vec<SpatialBox> {
     let mut boxes = Vec::new();
@@ -280,16 +282,14 @@ pub(crate) fn run_queries<G: GamePlugin + Default>(
         mp_tools::launch_defaults::effective_seed(None, defaults.sim.as_ref()),
     )?;
     let mut app = load_app::<G>(scene_path, seed)?;
-    if let Some(text) = args.value("--date").or_else(|| {
+    let date = resolve_query_date(
+        args.value("--date"),
         defaults
             .sim
             .as_ref()
-            .and_then(|sim| sim.default_date.as_deref())
-    }) {
-        let date = mp_runtime::calendar::parse_utc_date(text)
-            .ok_or_else(|| RunnerError::validation(format!("invalid --date value: {text}")))?;
-        app.set_utc_date_override(Some(date));
-    }
+            .and_then(|sim| sim.default_date.as_deref()),
+    )?;
+    app.set_utc_date_override(Some(date));
     if tick == 0 {
         app.prepare_initial_frame();
     } else {
@@ -323,6 +323,17 @@ pub(crate) fn run_queries<G: GamePlugin + Default>(
         Err(RunnerError::validation(format!(
             "{failed} spatial query assertion(s) failed"
         )))
+    }
+}
+
+fn resolve_query_date(
+    cli_date: Option<&str>,
+    default_date: Option<&str>,
+) -> Result<(i32, u32, u32), RunnerError> {
+    match cli_date.or(default_date) {
+        Some(text) => mp_runtime::calendar::parse_utc_date(text)
+            .ok_or_else(|| RunnerError::validation(format!("invalid --date value: {text}"))),
+        None => Ok(SIM_DEFAULT_DATE),
     }
 }
 
@@ -552,5 +563,10 @@ mod tests {
         let boxes = collect_spatial_boxes(&app, (100, 100));
         let results = parse_and_eval_queries(&queries, &boxes, [100.; 2]).unwrap();
         assert!(results.iter().all(|result| result.passed), "{results:?}");
+    }
+
+    #[test]
+    fn query_pins_sim_default_date_when_unspecified() {
+        assert_eq!(resolve_query_date(None, None).unwrap(), SIM_DEFAULT_DATE);
     }
 }

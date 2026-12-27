@@ -31,6 +31,7 @@ pub struct AndroidStarSweeper {
     renderer: Option<Renderer2D>,
     textures: BTreeMap<u32, Texture2D>,
     batch: QuadBatch,
+    cmd: mp_render::CommandList,
     quads: Vec<mp_render_2d::QuadInstance>,
     clock: FixedClock,
     hud_dirty: bool,
@@ -73,6 +74,7 @@ impl AndroidStarSweeper {
             renderer: None,
             textures: BTreeMap::new(),
             batch: QuadBatch::with_capacity(4096),
+            cmd: mp_render::CommandList::new(),
             quads: Vec::with_capacity(4096),
             clock: FixedClock::new(),
             hud_dirty: true,
@@ -103,6 +105,7 @@ impl AndroidStarSweeper {
             }
         };
         let Some(source) = self.app.asset_source().cloned() else {
+            next.destroy(&mut backend);
             return false;
         };
         let mut textures = BTreeMap::new();
@@ -112,12 +115,15 @@ impl AndroidStarSweeper {
                     Ok(atlas) => atlas,
                     Err(error) => {
                         log::error!("atlas upload failed: {error}");
+                        destroy_partial_renderer(next, textures, &mut backend);
                         return false;
                     }
                 };
             let slot = asset.texture_slot_id;
             if let Err(error) = next.register_texture_at(&mut backend, slot, atlas.texture.id) {
                 log::error!("atlas bind group failed for slot {slot}: {error}");
+                atlas.texture.destroy(&mut backend);
+                destroy_partial_renderer(next, textures, &mut backend);
                 return false;
             }
             textures.insert(slot, atlas.texture);
@@ -128,12 +134,15 @@ impl AndroidStarSweeper {
                 Ok(font) => font,
                 Err(error) => {
                     log::error!("font upload failed: {error}");
+                    destroy_partial_renderer(next, textures, &mut backend);
                     return false;
                 }
             };
             let slot = asset.texture_slot_id;
             if let Err(error) = next.register_texture_at(&mut backend, slot, font.texture.id) {
                 log::error!("font bind group failed for slot {slot}: {error}");
+                font.texture.destroy(&mut backend);
+                destroy_partial_renderer(next, textures, &mut backend);
                 return false;
             }
             textures.insert(slot, font.texture);
@@ -307,7 +316,8 @@ impl Game for AndroidStarSweeper {
         let mut backend = renderer.backend()?;
         let renderer2d = self.renderer.as_mut().expect("renderer initialized");
         let batch = &mut self.batch;
-        let mut cmd = mp_render::CommandList::new();
+        let cmd = &mut self.cmd;
+        cmd.reset();
         renderer2d.begin_frame();
         cmd.clear_target(
             "m2-clear",
@@ -316,14 +326,14 @@ impl Game for AndroidStarSweeper {
         );
         renderer2d.record(
             &mut backend,
-            &mut cmd,
+            cmd,
             mp_render::RenderTargetRef::Surface,
             canvas,
             camera,
             viewport,
             batch,
         );
-        Some(renderer.render_command_list(&cmd))
+        Some(renderer.render_command_list(cmd))
     }
 
     fn on_device_lost(&mut self) {
@@ -413,4 +423,15 @@ impl Game for AndroidStarSweeper {
     fn audio_mut(&mut self) -> Option<&mut AudioHandle> {
         self.app.audio_mut()
     }
+}
+
+fn destroy_partial_renderer(
+    next: Renderer2D,
+    textures: BTreeMap<u32, Texture2D>,
+    backend: &mut dyn mp_render::GpuBackend,
+) {
+    for tex in textures.into_values() {
+        tex.destroy(backend);
+    }
+    next.destroy(backend);
 }

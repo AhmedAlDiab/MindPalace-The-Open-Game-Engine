@@ -32,7 +32,9 @@ impl Game for M0Game {
     }
 
     fn update(&mut self, delta_seconds: f32) {
-        self.hue = (self.hue + delta_seconds * 0.12).fract();
+        if delta_seconds.is_finite() && delta_seconds > 0.0 {
+            self.hue = (self.hue + delta_seconds * 0.12).rem_euclid(1.0);
+        }
     }
 
     fn render(&mut self, renderer: &mut RenderManager) {
@@ -46,6 +48,24 @@ impl Game for M0Game {
                 self.hue,
                 renderer.size()
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_finite_and_negative_deltas_keep_hue_and_color_valid() {
+        let mut game = M0Game::new();
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -5.0] {
+            game.update(bad);
+            assert!(game.hue.is_finite() && (0.0..1.0).contains(&game.hue));
+            let color = Color::hsv(game.hue, 0.55, 0.85);
+            for ch in [color.r, color.g, color.b, color.a] {
+                assert!(ch.is_finite() && (0.0..=1.0).contains(&ch));
+            }
         }
     }
 }

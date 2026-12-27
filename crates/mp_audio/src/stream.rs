@@ -100,7 +100,10 @@ impl StreamSink {
     #[inline]
     pub(crate) fn next_frame_in_callback(&mut self) -> StereoFrame {
         match self.pop_current() {
-            Some(frame) => StereoFrame::new(frame.left * self.gain, frame.right * self.gain),
+            Some(frame) => StereoFrame::new(
+                crate::finite(crate::finite(frame.left, 0.0) * self.gain, 0.0),
+                crate::finite(crate::finite(frame.right, 0.0) * self.gain, 0.0),
+            ),
             None => {
                 self.underruns = self.underruns.saturating_add(1);
                 StereoFrame::SILENCE
@@ -143,7 +146,10 @@ impl StreamSink {
         for slot in out.iter_mut() {
             match self.pop_current() {
                 Some(frame) => {
-                    *slot = StereoFrame::new(frame.left * self.gain, frame.right * self.gain);
+                    *slot = StereoFrame::new(
+                        crate::finite(crate::finite(frame.left, 0.0) * self.gain, 0.0),
+                        crate::finite(crate::finite(frame.right, 0.0) * self.gain, 0.0),
+                    );
                     written += 1;
                 }
                 None => {

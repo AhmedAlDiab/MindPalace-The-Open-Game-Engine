@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{AssetPathError, normalize_asset_path};
+use super::{AssetPathError, normalize_asset_path, normalize_extended};
 
 pub(super) fn resolve_within(
     root: &Path,
@@ -129,16 +129,6 @@ fn root_relative_base(root: &Path, base: &Path) -> Result<Vec<String>, AssetPath
         .strip_prefix(root)
         .map_err(|_| AssetPathError::Escapes)?;
     Ok(names(&slash(&relative.to_string_lossy())))
-}
-
-fn normalize_extended(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("//?/UNC/") {
-        format!("//{rest}")
-    } else if let Some(rest) = path.strip_prefix("//?/") {
-        rest.to_owned()
-    } else {
-        path.to_owned()
-    }
 }
 
 fn names(text: &str) -> Vec<String> {

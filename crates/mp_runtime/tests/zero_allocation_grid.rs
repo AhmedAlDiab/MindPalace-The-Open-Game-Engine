@@ -13,14 +13,25 @@ fn counting() -> bool {
     COUNTING.try_with(|flag| flag.get()).unwrap_or(false)
 }
 
-fn begin() -> usize {
-    COUNTING.with(|flag| flag.set(true));
-    ALLOCATIONS.get()
+struct CountGuard;
+
+impl Drop for CountGuard {
+    fn drop(&mut self) {
+        let _ = COUNTING.try_with(|flag| flag.set(false));
+    }
 }
 
-fn end() -> usize {
-    COUNTING.with(|flag| flag.set(false));
-    ALLOCATIONS.get()
+fn begin() -> (CountGuard, usize) {
+    let _ = COUNTING.try_with(|flag| flag.set(true));
+    (
+        CountGuard,
+        ALLOCATIONS.try_with(std::cell::Cell::get).unwrap_or(0),
+    )
+}
+
+fn end(guard: CountGuard) -> usize {
+    drop(guard);
+    ALLOCATIONS.try_with(std::cell::Cell::get).unwrap_or(0)
 }
 
 struct CountingAllocator;
@@ -29,7 +40,7 @@ struct CountingAllocator;
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if counting() {
-            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
+            let _ = ALLOCATIONS.try_with(|n| n.set(n.get().wrapping_add(1)));
         }
         // SAFETY: forwarded under the original allocation contract.
         unsafe { System.alloc(layout) }
@@ -40,7 +51,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if counting() {
-            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
+            let _ = ALLOCATIONS.try_with(|n| n.set(n.get().wrapping_add(1)));
         }
         // SAFETY: forwarded under the original reallocation contract.
         unsafe { System.realloc(ptr, layout, new_size) }
@@ -84,7 +95,7 @@ fn grid_search_graph_pulse_and_polyomino_do_not_allocate() {
     let _ = bfs_path(&mut scratch, 0, 63, 64, |_, _| {}, &mut path);
     let _ = graph.topological_sort(&mut order);
 
-    let before = begin();
+    let (guard, before) = begin();
     for iter in 0..100u64 {
         let filled = flood_fill(
             &mut scratch,
@@ -166,7 +177,7 @@ fn grid_search_graph_pulse_and_polyomino_do_not_allocate() {
         let edges = build_door_graph(3, 3, &sockets, |x, y| x == y, &mut door_graph);
         std::hint::black_box(edges);
     }
-    let after = end();
+    let after = end(guard);
     assert_eq!(before, after, "M13.1 grid hot paths allocated on the heap");
 }
 
@@ -201,7 +212,7 @@ fn tilemap_emit_and_collision_do_not_allocate() {
     app.quads_into(&mut quads);
     let _ = app.tilemap_query_aabb(StableId(1), box_q, true, &mut hits);
 
-    let before = begin();
+    let (guard, before) = begin();
     for _ in 0..100 {
         app.quads_into(&mut quads);
         hits.clear();
@@ -214,7 +225,7 @@ fn tilemap_emit_and_collision_do_not_allocate() {
             [4.0, -4.0],
         ));
     }
-    let after = end();
+    let after = end(guard);
     assert_eq!(
         before, after,
         "M13.2 tilemap hot paths allocated on the heap"

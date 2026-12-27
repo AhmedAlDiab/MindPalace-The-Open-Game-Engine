@@ -58,7 +58,7 @@ impl<const N: usize> TutorialSequencer<N> {
 
     /// Append a step. Returns `false` when at capacity `N`.
     pub fn push_step(&mut self, step: TutorialStep) -> bool {
-        if self.len >= N {
+        if self.len >= N || self.len >= usize::from(u16::MAX) {
             return false;
         }
         self.steps[self.len] = Some(step);

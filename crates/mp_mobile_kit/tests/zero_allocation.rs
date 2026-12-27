@@ -17,14 +17,25 @@ fn counting() -> bool {
     COUNTING.try_with(|flag| flag.get()).unwrap_or(false)
 }
 
-fn begin() -> usize {
-    COUNTING.with(|flag| flag.set(true));
-    ALLOCATIONS.get()
+struct CountGuard;
+
+impl Drop for CountGuard {
+    fn drop(&mut self) {
+        let _ = COUNTING.try_with(|flag| flag.set(false));
+    }
 }
 
-fn end() -> usize {
-    COUNTING.with(|flag| flag.set(false));
-    ALLOCATIONS.get()
+fn begin() -> (CountGuard, usize) {
+    let _ = COUNTING.try_with(|flag| flag.set(true));
+    (
+        CountGuard,
+        ALLOCATIONS.try_with(std::cell::Cell::get).unwrap_or(0),
+    )
+}
+
+fn end(guard: CountGuard) -> usize {
+    drop(guard);
+    ALLOCATIONS.try_with(std::cell::Cell::get).unwrap_or(0)
 }
 
 struct CountingAllocator;
@@ -33,7 +44,7 @@ struct CountingAllocator;
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if counting() {
-            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
+            let _ = ALLOCATIONS.try_with(|n| n.set(n.get().wrapping_add(1)));
         }
         // SAFETY: forwarded under the original allocation contract.
         unsafe { System.alloc(layout) }
@@ -44,7 +55,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if counting() {
-            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
+            let _ = ALLOCATIONS.try_with(|n| n.set(n.get().wrapping_add(1)));
         }
         // SAFETY: forwarded under the original reallocation contract.
         unsafe { System.realloc(ptr, layout, new_size) }
@@ -107,7 +118,7 @@ fn mobile_kit_hot_helpers_allocate_zero_heap_bytes() {
     let n = encode_ghost_into(b"payload", 1, &mut buf).unwrap();
     let _ = decode_ghost(&buf[..n]).unwrap();
 
-    let start = begin();
+    let (guard, start) = begin();
     for i in 1..=120u32 {
         flow.push(FlowScreen::Play);
         let _ = flow.on_back_flow(i.is_multiple_of(5));
@@ -137,6 +148,6 @@ fn mobile_kit_hot_helpers_allocate_zero_heap_bytes() {
         let written = encode_ghost_into(b"payload", 1, &mut buf).unwrap();
         let _ = decode_ghost(&buf[..written]).unwrap();
     }
-    let allocated = end() - start;
+    let allocated = end(guard) - start;
     assert_eq!(allocated, 0, "expected 0 allocations, got {allocated}");
 }

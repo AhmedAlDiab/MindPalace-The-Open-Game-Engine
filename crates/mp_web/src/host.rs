@@ -190,7 +190,7 @@ pub(crate) fn physical_size_clamped(
     canvas: &HtmlCanvasElement,
     max_dim: u32,
 ) -> Result<[u32; 2], WebError> {
-    let limit = max_dim.min(MAX_CANVAS_DIM).max(1);
+    let limit = max_dim.clamp(1, MAX_CANVAS_DIM);
     let (width, height) = dom::sync_physical_size(window, canvas, limit)?;
     Ok([width.max(1), height.max(1)])
 }

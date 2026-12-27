@@ -83,13 +83,13 @@ pub struct ContentRect {
 impl ContentRect {
     /// Width.
     pub const fn width(self) -> u32 {
-        let width = self.right - self.left;
+        let width = self.right as i64 - self.left as i64;
         if width > 0 { width as u32 } else { 0 }
     }
 
     /// Height.
     pub const fn height(self) -> u32 {
-        let height = self.bottom - self.top;
+        let height = self.bottom as i64 - self.top as i64;
         if height > 0 { height as u32 } else { 0 }
     }
 }
@@ -134,6 +134,26 @@ mod tests {
         };
         assert_eq!(rect.width(), 0);
         assert_eq!(rect.height(), 0);
+    }
+
+    #[test]
+    fn content_rect_width_and_height_never_overflow_extreme_coords() {
+        let full = ContentRect {
+            left: i32::MIN,
+            top: i32::MIN,
+            right: i32::MAX,
+            bottom: i32::MAX,
+        };
+        assert_eq!(full.width(), u32::MAX);
+        assert_eq!(full.height(), u32::MAX);
+        let inverted = ContentRect {
+            left: i32::MAX,
+            top: i32::MAX,
+            right: i32::MIN,
+            bottom: i32::MIN,
+        };
+        assert_eq!(inverted.width(), 0);
+        assert_eq!(inverted.height(), 0);
     }
 
     #[test]

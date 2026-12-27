@@ -128,8 +128,7 @@ impl HybridRenderHost {
             .gpu()
             .map(|gpu| gpu.device.limits().max_texture_dimension_2d)
             .unwrap_or(crate::host::MAX_CANVAS_DIM)
-            .min(crate::host::MAX_CANVAS_DIM)
-            .max(1)
+            .clamp(1, crate::host::MAX_CANVAS_DIM)
     }
 
     #[allow(clippy::too_many_arguments)]

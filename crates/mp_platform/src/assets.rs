@@ -172,9 +172,14 @@ impl FsAssetSource {
 /// asset bake/snapshot) keep their drive/root prefix; only the lexical parent
 /// traversal is clamped.
 pub fn normalize_asset_path(base: &Path, reference: &str) -> PathBuf {
-    let base_text = base.to_string_lossy().replace('\\', "/");
-    let reference_text = reference.replace('\\', "/");
-    let joined = if Path::new(&reference_text).is_absolute() || base_text.is_empty() {
+    let base_text = normalize_extended(&slash_text(&base.to_string_lossy()));
+    let reference_text = normalize_extended(&slash_text(reference));
+    let reference_is_absolute = reference_text.starts_with('/')
+        || reference_text
+            .split('/')
+            .next()
+            .is_some_and(is_drive_prefix);
+    let joined = if reference_is_absolute || base_text.is_empty() {
         reference_text
     } else {
         format!("{}/{}", base_text.trim_end_matches('/'), reference_text)
@@ -183,7 +188,10 @@ pub fn normalize_asset_path(base: &Path, reference: &str) -> PathBuf {
     let mut segments = joined.split('/');
     let mut root = String::new();
     let mut skip = 0usize;
-    if joined.starts_with('/') {
+    if joined.starts_with("//") && !joined.starts_with("///") {
+        root.push_str("//");
+        skip = 2;
+    } else if joined.starts_with('/') {
         root.push('/');
         // The leading empty segment is the root marker, not a name.
         skip = 1;
@@ -206,6 +214,17 @@ pub fn normalize_asset_path(base: &Path, reference: &str) -> PathBuf {
     }
     root.push_str(&parts.join("/"));
     PathBuf::from(root)
+}
+
+/// Strip Windows extended-length verbatim prefixes (`//?/` and `//?/UNC/`).
+pub(super) fn normalize_extended(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix("//?/UNC/") {
+        format!("//{rest}")
+    } else if let Some(rest) = path.strip_prefix("//?/") {
+        rest.to_owned()
+    } else {
+        path.to_owned()
+    }
 }
 
 /// Whether `part` is a Windows drive prefix such as `C:`.

@@ -119,6 +119,11 @@ pub(crate) fn run_fuzz<G: GamePlugin + Default>(raw: &[String]) -> Result<(), Ru
             value["repro_out"] = json!(out);
         }
         print_json_capped(&value, args.flag("--verbose"));
+    } else {
+        println!(
+            "{}",
+            format_fuzz_summary(fault.as_ref(), shrunk_events.len(), ticks_run, seed)
+        );
     }
     if ok {
         Ok(())
@@ -155,7 +160,7 @@ fn generate_steps(
     while tick <= ticks {
         let roll = rng.next_u64() % 4;
         let (x, y) = if !rects.is_empty() && rng.next_u64().is_multiple_of(2) {
-            let r = rects[(rng.next_u64() as usize) % rects.len()];
+            let r = rects[(rng.next_u64() % rects.len() as u64) as usize];
             (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5)
         } else {
             (
@@ -302,3 +307,18 @@ fn run_with_detectors(
 #[cfg(test)]
 #[path = "fuzz/tests.rs"]
 mod tests;
+
+fn format_fuzz_summary(
+    fault: Option<&FuzzFault>,
+    repro_len: usize,
+    ticks_run: u64,
+    seed: u64,
+) -> String {
+    match fault {
+        Some(f) => format!(
+            "fuzz FAULT [{:?}] at tick {} ({repro_len} repro event(s)): {}",
+            f.kind, f.tick, f.message
+        ),
+        None => format!("fuzz ok: {ticks_run} ticks, seed {seed}"),
+    }
+}

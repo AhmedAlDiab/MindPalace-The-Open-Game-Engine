@@ -142,3 +142,17 @@ fn callback_keeps_one_boundary_and_standalone_pull_refreshes_it() {
     assert_eq!(output[0].left, 0.3);
     assert_eq!(sink.next_frame().left, 0.4);
 }
+
+#[test]
+fn sink_sanitizes_non_finite_frames_on_pull_and_next_frame() {
+    let (mut feed, mut sink) = pair(8);
+    feed.push(StereoFrame::new(f32::NAN, f32::INFINITY))
+        .unwrap();
+    feed.push(StereoFrame::new(f32::NEG_INFINITY, f32::NAN))
+        .unwrap();
+    sink.set_gain(0.0);
+    assert_eq!(sink.next_frame(), StereoFrame::SILENCE);
+    let mut out = [StereoFrame::new(1.0, 1.0)];
+    assert_eq!(sink.pull(&mut out), 1);
+    assert_eq!(out[0], StereoFrame::SILENCE);
+}

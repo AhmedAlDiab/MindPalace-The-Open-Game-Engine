@@ -1,6 +1,6 @@
 //! Compiled-runner entry point for `playtest`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use mp_render_2d::HeadlessRenderer;
 use mp_runtime::GamePlugin;
@@ -16,18 +16,15 @@ mod oracle;
 use oracle::{step_oracle, tracked_json};
 
 pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), RunnerError> {
-    let mut scene_path = args
-        .value("--scene")
-        .or_else(|| args.value("--path"))
-        .or(args.positional.as_deref())
-        .map(PathBuf::from)
-        .ok_or_else(|| RunnerError::validation("playtest requires --scene FILE or PATH"))?;
-    if scene_path.is_dir() {
-        let candidate = scene_path.join("scenes/main.scene.json");
-        if candidate.is_file() {
-            scene_path = candidate;
-        }
+    if args.value("--scene").is_none()
+        && args.value("--path").is_none()
+        && args.positional.is_none()
+    {
+        return Err(RunnerError::validation(
+            "playtest requires --scene FILE or PATH",
+        ));
     }
+    let scene_path = crate::host::scene_path(args)?;
     let ticks = validate_ticks("--ticks", args.number("--ticks", 600u64)?)?;
     let stuck_window = args.number("--stuck-window", 120u64)?;
     if stuck_window == 0 {
@@ -101,24 +98,22 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
                         .world_mut()
                         .get::<&mut mp_schema::Transform>(mp_core::StableId::new(id))
                     {
-                        if let Some(x) = tf.get("x").and_then(serde_json::Value::as_f64) {
-                            comp.x = x as f32;
+                        if let Some(x) = finite_f32(tf.get("x"), "x")? {
+                            comp.x = x;
                         }
-                        if let Some(y) = tf.get("y").and_then(serde_json::Value::as_f64) {
-                            comp.y = y as f32;
+                        if let Some(y) = finite_f32(tf.get("y"), "y")? {
+                            comp.y = y;
                         }
-                        if let Some(r) = tf
-                            .get("rot")
-                            .or_else(|| tf.get("rotation"))
-                            .and_then(serde_json::Value::as_f64)
+                        if let Some(r) =
+                            finite_f32(tf.get("rot").or_else(|| tf.get("rotation")), "rot")?
                         {
-                            comp.rot = r as f32;
+                            comp.rot = r;
                         }
-                        if let Some(sx) = tf.get("scale_x").and_then(serde_json::Value::as_f64) {
-                            comp.scale_x = sx as f32;
+                        if let Some(sx) = finite_f32(tf.get("scale_x"), "scale_x")? {
+                            comp.scale_x = sx;
                         }
-                        if let Some(sy) = tf.get("scale_y").and_then(serde_json::Value::as_f64) {
-                            comp.scale_y = sy as f32;
+                        if let Some(sy) = finite_f32(tf.get("scale_y"), "scale_y")? {
+                            comp.scale_y = sy;
                         }
                     }
                 }
@@ -206,5 +201,71 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
         )))
     } else {
         Ok(())
+    }
+}
+
+fn finite_f32(value: Option<&serde_json::Value>, field: &str) -> Result<Option<f32>, RunnerError> {
+    let Some(raw) = value.and_then(serde_json::Value::as_f64) else {
+        return Ok(None);
+    };
+    let narrowed = raw as f32;
+    if !narrowed.is_finite() {
+        return Err(RunnerError::validation(format!(
+            "non-finite --from snapshot Transform.{field}: {raw}"
+        )));
+    }
+    Ok(Some(narrowed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playtest_resolves_manifest_main_scene_and_rejects_non_finite_from_snapshot() {
+        assert!(finite_f32(Some(&json!(1e40)), "x").is_err());
+        assert_eq!(finite_f32(Some(&json!(12.5)), "x").unwrap(), Some(12.5));
+        let dir = std::env::temp_dir().join(format!("mp-runner-playtest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let game_scene = dir.join("scenes/game.scene.json");
+        std::fs::write(
+            &game_scene,
+            r#"{"version":1,"name":"pt","canvas":{"width":32,"height":32},"root_entities":[{"id":1,"components":{"Transform":{"x":16,"y":16},"ShapeSdf":{"shape":"circle","size":[8,8]}}}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("mindpalace.toml"),
+            "[project]\nname = \"pt\"\nmain_scene = \"scenes/game.scene.json\"\n",
+        )
+        .unwrap();
+        let args = Args::parse("playtest", &["--path".into(), dir.display().to_string()]).unwrap();
+        assert_eq!(crate::host::scene_path(&args).unwrap(), game_scene);
+        let snap = dir.join("bad_from.json");
+        std::fs::write(
+            &snap,
+            r#"{"entities":[{"id":1,"components":{"Transform":{"x":1e40}}}]}"#,
+        )
+        .unwrap();
+        #[derive(Default)]
+        struct Empty;
+        impl GamePlugin for Empty {
+            fn register(&self, _: &mut mp_runtime::GameApp) {}
+        }
+        let pt_args = Args::parse(
+            "playtest",
+            &[
+                "--path".into(),
+                dir.display().to_string(),
+                "--from".into(),
+                snap.display().to_string(),
+                "--ticks".into(),
+                "1".into(),
+            ],
+        )
+        .unwrap();
+        let err = run_playtest::<Empty>(&pt_args).unwrap_err();
+        assert!(format!("{err:?}").contains("non-finite"), "{err:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

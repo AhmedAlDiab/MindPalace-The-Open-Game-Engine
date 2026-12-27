@@ -33,18 +33,14 @@ pub(crate) fn run_perception<G: GamePlugin + Default>(args: &Args) -> Result<(),
     let scene = load_scene(scene_path)?;
     let plugin = G::default();
     let mut app = load_app_with_plugin(scene_path.to_path_buf(), scene, seed, &plugin)?;
-    if let Some(text) = args.value("--date").or_else(|| {
+    let date = resolve_perception_date(
+        args.value("--date"),
         defaults
             .sim
             .as_ref()
-            .and_then(|sim| sim.default_date.as_deref())
-    }) {
-        let date = mp_runtime::calendar::parse_utc_date(text)
-            .ok_or_else(|| RunnerError::validation(format!("invalid --date value: {text}")))?;
-        app.set_utc_date_override(Some(date));
-    } else if args.value("--crop").is_some() {
-        app.set_utc_date_override(Some(SIM_DEFAULT_DATE));
-    }
+            .and_then(|sim| sim.default_date.as_deref()),
+    )?;
+    app.set_utc_date_override(Some(date));
     if tick == 0 {
         app.prepare_initial_frame();
     } else {
@@ -126,9 +122,114 @@ pub(crate) fn run_perception<G: GamePlugin + Default>(args: &Args) -> Result<(),
         payload["width"] = json!(cw);
         payload["height"] = json!(ch);
         payload["crop_rect"] = json!(phys_rect);
+        if args.flag("--json") {
+            apply_crop_stats(&mut payload, &cropped, app.background_srgb8());
+        }
     }
     if args.flag("--json") {
         print_json_capped(&payload, args.flag("--verbose"));
+    } else {
+        if args.flag("--ascii")
+            && let Some(rows) = payload["ascii"]["rows"].as_array()
+        {
+            for r in rows {
+                println!("{}", r.as_str().unwrap_or_default());
+            }
+        }
+        if args.flag("--dom")
+            && let Some(nodes) = payload["dom"].as_array()
+        {
+            for n in nodes {
+                println!(
+                    "{} {} {:?} visible={}",
+                    n["id"], n["name"], n["rect"], n["visible"]
+                );
+            }
+        }
+        if args.value("--crop").is_some() {
+            println!(
+                "wrote {} ({}x{})",
+                payload["out"].as_str().unwrap_or("snap.png"),
+                payload["width"],
+                payload["height"]
+            );
+        }
     }
     Ok(())
+}
+
+fn apply_crop_stats(payload: &mut serde_json::Value, cropped: &[u8], background: [u8; 4]) {
+    let stats = mp_tools::pixel_stats_within(cropped, background, 1);
+    payload["non_background_pixels"] = json!(stats.non_background);
+    payload["blank"] = json!(stats.non_background == 0);
+}
+
+fn resolve_perception_date(
+    cli_date: Option<&str>,
+    default_date: Option<&str>,
+) -> Result<(i32, u32, u32), RunnerError> {
+    match cli_date.or(default_date) {
+        Some(text) => mp_runtime::calendar::parse_utc_date(text)
+            .ok_or_else(|| RunnerError::validation(format!("invalid --date value: {text}"))),
+        None => Ok(SIM_DEFAULT_DATE),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn perception_pins_sim_default_date_when_unspecified() {
+        assert_eq!(
+            resolve_perception_date(None, None).unwrap(),
+            SIM_DEFAULT_DATE
+        );
+    }
+
+    #[test]
+    fn perception_crop_json_reports_non_background_and_blank() {
+        struct Empty;
+        impl GamePlugin for Empty {
+            fn register(&self, _: &mut mp_runtime::GameApp) {}
+        }
+        impl Default for Empty {
+            fn default() -> Self {
+                Self
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("mp-runner-perception-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let scene = dir.join("main.scene.json");
+        let out = dir.join("crop.png");
+        std::fs::write(
+            &scene,
+            r#"{"version":1,"name":"p","canvas":{"width":32,"height":32,"background":[0,0,0,1]},"root_entities":[{"id":1,"components":{"Transform":{"x":16,"y":16},"ShapeSdf":{"shape":"circle","size":[12,12]}}}]}"#,
+        )
+        .unwrap();
+        let args = Args::parse(
+            "snap",
+            &[
+                "--scene".into(),
+                scene.display().to_string(),
+                "--crop".into(),
+                "0,0,16,16".into(),
+                "--out".into(),
+                out.display().to_string(),
+                "--json".into(),
+            ],
+        )
+        .unwrap();
+        run_perception::<Empty>(&args).unwrap();
+        assert!(out.is_file());
+        let mut payload = json!({});
+        apply_crop_stats(&mut payload, &[0, 0, 0, 255], [0, 0, 0, 255]);
+        assert_eq!(payload["non_background_pixels"], 0);
+        assert_eq!(payload["blank"], true);
+        apply_crop_stats(&mut payload, &[255, 0, 0, 255], [0, 0, 0, 255]);
+        assert_eq!(payload["non_background_pixels"], 1);
+        assert_eq!(payload["blank"], false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

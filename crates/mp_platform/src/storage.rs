@@ -277,6 +277,16 @@ pub fn decode_reply(payload: &[u8]) -> StorageReply {
                     .and_then(|detail| detail.as_str())
                     .map_or_else(|| "io".to_owned(), |detail| format!("io: {detail}")),
             },
+            ("quota_exceeded", _) => StorageReply::Failed {
+                key: key.map(str::to_owned),
+                reason: value
+                    .get("detail")
+                    .and_then(|detail| detail.as_str())
+                    .map_or_else(
+                        || "quota_exceeded".to_owned(),
+                        |detail| format!("quota_exceeded: {detail}"),
+                    ),
+            },
             ("value_too_large", _) => StorageReply::Failed {
                 key: key.map(str::to_owned),
                 reason: "value_too_large".to_owned(),
@@ -506,5 +516,24 @@ fn storage_io_failure_is_not_corruption() {
     let crypto =
         include_str!("../../mp_cli/templates/android/app/src/main/java/StorageCrypto.java");
     assert_eq!(crypto.matches("synchronized (FILE_LOCK)").count(), 4);
+    assert!(crypto.contains("synchronized (FILE_LOCK)"));
     assert!(crypto.contains("error instanceof Corrupted"));
+}
+
+#[test]
+fn quota_exceeded_decodes_as_failed_with_key_and_detail() {
+    assert_eq!(
+        decode_reply(br#"{"key":"save1","error":"quota_exceeded","detail":"limit reached"}"#),
+        StorageReply::Failed {
+            key: Some("save1".to_owned()),
+            reason: "quota_exceeded: limit reached".to_owned(),
+        }
+    );
+    assert_eq!(
+        decode_reply(br#"{"error":"quota_exceeded"}"#),
+        StorageReply::Failed {
+            key: None,
+            reason: "quota_exceeded".to_owned(),
+        }
+    );
 }

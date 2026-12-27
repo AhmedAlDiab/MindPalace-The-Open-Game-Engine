@@ -125,7 +125,10 @@ impl MpWorld {
 
     /// Entity.
     pub fn entity(&self, id: StableId) -> Option<Entity> {
-        self.by_id.get(&id).copied()
+        self.by_id
+            .get(&id)
+            .copied()
+            .filter(|&entity| self.world.contains(entity))
     }
 
     /// Stable id for an entity handle, if it belongs to this world.
@@ -207,23 +210,25 @@ impl MpWorld {
         id: StableId,
     ) -> Result<T::Ref, ComponentError> {
         let entity = self.entity(id).ok_or(ComponentError::NoSuchId(id))?;
-        self.world
-            .get::<T>(entity)
-            .map_err(|_| ComponentError::Missing {
+        self.world.get::<T>(entity).map_err(|err| match err {
+            hecs::ComponentError::NoSuchEntity => ComponentError::NoSuchId(id),
+            hecs::ComponentError::MissingComponent(_) => ComponentError::Missing {
                 id,
                 component: std::any::type_name::<T::Component>(),
-            })
+            },
+        })
     }
 
     /// Remove and return a component from a stable id.
     pub fn remove<T: hecs::Component>(&mut self, id: StableId) -> Result<T, ComponentError> {
         let entity = self.entity(id).ok_or(ComponentError::NoSuchId(id))?;
-        self.world
-            .remove_one::<T>(entity)
-            .map_err(|_| ComponentError::Missing {
+        self.world.remove_one::<T>(entity).map_err(|err| match err {
+            hecs::ComponentError::NoSuchEntity => ComponentError::NoSuchId(id),
+            hecs::ComponentError::MissingComponent(_) => ComponentError::Missing {
                 id,
                 component: std::any::type_name::<T>(),
-            })
+            },
+        })
     }
 
     /// Whether the stable id exists and currently carries `T`.

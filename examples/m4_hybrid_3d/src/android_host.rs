@@ -68,6 +68,7 @@ impl Hybrid3DHost {
             Ok(renderer) => renderer,
             Err(error) => {
                 log::error!("2d renderer init failed: {error}");
+                renderer3d.destroy(&mut backend);
                 return false;
             }
         };
@@ -76,6 +77,8 @@ impl Hybrid3DHost {
             Ok(font) => font,
             Err(error) => {
                 log::error!("font load failed: {error}");
+                renderer2d.destroy(&mut backend);
+                renderer3d.destroy(&mut backend);
                 return false;
             }
         };
@@ -83,6 +86,9 @@ impl Hybrid3DHost {
             Ok(slot) => slot,
             Err(error) => {
                 log::error!("font bind group failed: {error}");
+                font.texture.destroy(&mut backend);
+                renderer2d.destroy(&mut backend);
+                renderer3d.destroy(&mut backend);
                 return false;
             }
         };
@@ -118,7 +124,9 @@ impl Game for Hybrid3DHost {
     }
 
     fn update(&mut self, delta_seconds: f32) {
-        self.angle += delta_seconds * 0.9;
+        if delta_seconds.is_finite() && delta_seconds > 0.0 {
+            self.angle = (self.angle + delta_seconds * 0.9).rem_euclid(std::f32::consts::TAU);
+        }
     }
 
     fn on_lifecycle(&mut self, event: LifecycleEvent) {

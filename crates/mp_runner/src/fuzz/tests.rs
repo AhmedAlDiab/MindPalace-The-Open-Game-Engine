@@ -84,3 +84,20 @@ fn detector_checks_unnamed_runtime_entities() {
     assert_eq!(fault.kind, FuzzFaultKind::NanTransform);
     assert!(fault.message.contains(&format!("StableId {}", id.raw())));
 }
+
+#[test]
+fn summary_formatting_matches_cli_text_output() {
+    assert_eq!(
+        format_fuzz_summary(None, 0, 50, 7),
+        "fuzz ok: 50 ticks, seed 7"
+    );
+    let fault = FuzzFault {
+        kind: FuzzFaultKind::Panic,
+        tick: 12,
+        message: "boom".into(),
+    };
+    assert_eq!(
+        format_fuzz_summary(Some(&fault), 3, 12, 7),
+        "fuzz FAULT [Panic] at tick 12 (3 repro event(s)): boom"
+    );
+}

@@ -598,16 +598,23 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let tick = validate_ticks("--tick", args.number("--tick", 0u64)?)?;
     let defaults = mp_tools::launch_defaults::LaunchDefaults::load(&scene_path)
         .map_err(RunnerError::validation)?;
+    let script = args.value("--input").map(read_input_script).transpose()?;
     let seed = args.number(
         "--seed",
-        mp_tools::launch_defaults::effective_seed(None, defaults.sim.as_ref()),
+        mp_tools::launch_defaults::effective_seed(
+            script.as_ref().and_then(|script| script.seed),
+            defaults.sim.as_ref(),
+        ),
     )?;
-    let date = match args.value("--date").or_else(|| {
-        defaults
-            .sim
-            .as_ref()
-            .and_then(|sim| sim.default_date.as_deref())
-    }) {
+    let date = match args
+        .value("--date")
+        .or_else(|| script.as_ref().and_then(|script| script.date.as_deref()))
+        .or_else(|| {
+            defaults
+                .sim
+                .as_ref()
+                .and_then(|sim| sim.default_date.as_deref())
+        }) {
         Some(text) => mp_runtime::calendar::parse_utc_date(text).ok_or_else(|| {
             RunnerError::validation(format!(
                 "invalid --date {text}: expected YYYY-MM-DD (for example 2026-01-01)"
@@ -617,7 +624,6 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     };
     let out = args.value("--out").unwrap_or("snap.png");
 
-    let script = args.value("--input").map(read_input_script).transpose()?;
     let plugin = G::default();
     let mut app = load_app_with_plugin(scene_path.clone(), scene, seed, &plugin)?;
     app.set_utc_date_override(Some(date));
@@ -911,7 +917,7 @@ pub(crate) fn create_output_parent(path: &Path) -> Result<(), RunnerError> {
     Ok(())
 }
 
-fn scene_path(args: &Args) -> Result<PathBuf, RunnerError> {
+pub(crate) fn scene_path(args: &Args) -> Result<PathBuf, RunnerError> {
     if let Some(scene) = args.value("--scene") {
         return Ok(PathBuf::from(scene));
     }
@@ -1551,6 +1557,80 @@ mod tests {
             .unwrap_err();
             assert_eq!(err.code, EXIT_VALIDATION, "snap {bad}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snap_honors_input_script_seed_and_date_parity_with_sim() {
+        #[derive(Default)]
+        struct SeedDatePlugin;
+        impl GamePlugin for SeedDatePlugin {
+            fn register(&self, app: &mut GameApp) {
+                app.add_fixed_system(mp_runtime::FixedStage::Update, |app| {
+                    let v = (app.daily_seed(7) ^ app.utc_day_index() as u64) as u32;
+                    if let Ok(mut tr) = app.world_mut().get::<&mut mp_runtime::prelude::Transform>(
+                        mp_runtime::prelude::StableId(1),
+                    ) {
+                        tr.x = (v % 24) as f32 + 4.0;
+                    }
+                });
+            }
+        }
+
+        let dir =
+            std::env::temp_dir().join(format!("mp-runner-snap-script-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let scene = dir.join("main.scene.json");
+        std::fs::write(
+            &scene,
+            r#"{"version":1,"name":"parity","canvas":{"width":32,"height":32},"root_entities":[{"id":1,"components":{"Transform":{"x":16,"y":16},"ShapeSdf":{"shape":"circle","size":[12,12]}}}]}"#,
+        )
+        .unwrap();
+        let script = dir.join("input.json");
+        std::fs::write(&script, r#"{"seed":999,"date":"2028-04-12","events":[]}"#).unwrap();
+        let bad_script = dir.join("bad_date.json");
+        std::fs::write(&bad_script, r#"{"date":"not-a-date","events":[]}"#).unwrap();
+
+        let err = snap::<SeedDatePlugin>(&[
+            "--scene".into(),
+            scene.display().to_string(),
+            "--input".into(),
+            bad_script.display().to_string(),
+        ])
+        .unwrap_err();
+        assert_eq!(err.code, EXIT_VALIDATION);
+
+        let snap_png = dir.join("from_script.png");
+        snap::<SeedDatePlugin>(&[
+            "--scene".into(),
+            scene.display().to_string(),
+            "--tick".into(),
+            "2".into(),
+            "--input".into(),
+            script.display().to_string(),
+            "--out".into(),
+            snap_png.display().to_string(),
+        ])
+        .unwrap();
+        let explicit_png = dir.join("explicit.png");
+        snap::<SeedDatePlugin>(&[
+            "--scene".into(),
+            scene.display().to_string(),
+            "--tick".into(),
+            "2".into(),
+            "--seed".into(),
+            "999".into(),
+            "--date".into(),
+            "2028-04-12".into(),
+            "--out".into(),
+            explicit_png.display().to_string(),
+        ])
+        .unwrap();
+        assert_eq!(
+            std::fs::read(&snap_png).unwrap(),
+            std::fs::read(&explicit_png).unwrap()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -23,7 +23,13 @@ impl CpalStream {
         let sample_format = supported.sample_format();
         let sample_rate = supported.sample_rate();
         let channels = usize::from(supported.channels());
+        if channels == 0 {
+            return Err(AudioError::Backend(
+                "audio output device reported zero channels".into(),
+            ));
+        }
         state.mixer_mut().set_sample_rate(sample_rate);
+        let actual_rate = state.mixer().sample_rate();
         let config = StreamConfig::from(supported);
         let error_flags = Arc::clone(&flags);
         let error_callback = move |_error| {
@@ -46,7 +52,7 @@ impl CpalStream {
             SampleFormat::F64 => build::<f64>(device, config, channels, state, error_callback)?,
             format => return Err(AudioError::UnsupportedSampleFormat(format)),
         };
-        Ok((Self(stream), sample_rate))
+        Ok((Self(stream), actual_rate))
     }
 
     pub(crate) fn pause(&self) -> Result<(), AudioError> {

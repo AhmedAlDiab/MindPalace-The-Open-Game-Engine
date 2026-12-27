@@ -21,14 +21,25 @@ fn counting() -> bool {
     COUNTING.try_with(|flag| flag.get()).unwrap_or(false)
 }
 
-fn begin() -> usize {
-    COUNTING.with(|flag| flag.set(true));
-    ALLOCATIONS.get()
+struct CountGuard;
+
+impl Drop for CountGuard {
+    fn drop(&mut self) {
+        let _ = COUNTING.try_with(|flag| flag.set(false));
+    }
 }
 
-fn end() -> usize {
-    COUNTING.with(|flag| flag.set(false));
-    ALLOCATIONS.get()
+fn begin() -> (CountGuard, usize) {
+    let _ = COUNTING.try_with(|flag| flag.set(true));
+    (
+        CountGuard,
+        ALLOCATIONS.try_with(std::cell::Cell::get).unwrap_or(0),
+    )
+}
+
+fn end(guard: CountGuard) -> usize {
+    drop(guard);
+    ALLOCATIONS.try_with(std::cell::Cell::get).unwrap_or(0)
 }
 
 struct CountingAllocator;
@@ -37,7 +48,7 @@ struct CountingAllocator;
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if counting() {
-            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
+            let _ = ALLOCATIONS.try_with(|n| n.set(n.get().wrapping_add(1)));
         }
         // SAFETY: forwarded under the original allocation contract.
         unsafe { System.alloc(layout) }
@@ -48,7 +59,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if counting() {
-            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
+            let _ = ALLOCATIONS.try_with(|n| n.set(n.get().wrapping_add(1)));
         }
         // SAFETY: forwarded under the original reallocation contract.
         unsafe { System.realloc(ptr, layout, new_size) }
@@ -94,9 +105,9 @@ fn two_thousand_ticks_and_systems_do_not_allocate() {
     let mut app = GameApp::from_scene(scene, 42).unwrap();
     app.add_fixed_system(FixedStage::Update, move_system);
     app.step(); // warm lazy/library paths before measuring
-    let before = begin();
+    let (guard, before) = begin();
     app.run_ticks(2_000);
-    let after = end();
+    let after = end(guard);
     assert_eq!(before, after, "fixed tick hot loop allocated on the heap");
 }
 
@@ -115,7 +126,7 @@ fn camera_hierarchy_time_and_pool_stay_allocation_free_together() {
     let mut quads = Vec::with_capacity(512);
     app.step();
     app.quads_into(&mut quads);
-    let before = begin();
+    let (guard, before) = begin();
     for tick in 0..2000 {
         if tick % 17 == 0 {
             app.hitstop(2);
@@ -142,7 +153,7 @@ fn camera_hierarchy_time_and_pool_stay_allocation_free_together() {
         assert_eq!(app.take_haptics().count(), 1);
         std::hint::black_box(app.dropped_gesture_count());
     }
-    let after = end();
+    let after = end(guard);
     assert_eq!(before, after, "M11 hot paths allocated");
 }
 
@@ -215,12 +226,12 @@ fn auto_wired_fx_does_not_allocate_over_warm_frames() {
         app.quads_into(&mut quads);
     }
     app.reserve_quad_capacity(&mut quads, 512);
-    let before = begin();
+    let (guard, before) = begin();
     for _ in 0..120 {
         app.step();
         app.quads_into(&mut quads);
     }
-    let after = end();
+    let after = end(guard);
     assert_eq!(before, after, "auto-wired FX allocated on the heap");
 }
 
@@ -265,7 +276,7 @@ fn gestures_do_not_allocate_over_warm_ticks() {
     for sample in multi_samples {
         multi.process(1, sample);
     }
-    let before = begin();
+    let (guard, before) = begin();
     for tick in 2..2000 {
         for sample in samples {
             recognizer.process(tick, sample);
@@ -276,7 +287,7 @@ fn gestures_do_not_allocate_over_warm_ticks() {
             std::hint::black_box(multi.events());
         }
     }
-    let after = end();
+    let after = end(guard);
     assert_eq!(before, after, "gesture recognizer allocated");
 }
 
@@ -326,12 +337,12 @@ fn strokes_do_not_allocate_over_warm_ticks() {
         timestamp_us: 2,
     };
     buffer.process(&[down, mid, up]);
-    let before = begin();
+    let (guard, before) = begin();
     for _ in 0..2000 {
         buffer.process(&[down, mid, up]);
         std::hint::black_box(buffer.events());
         std::hint::black_box(buffer.path(0));
     }
-    let after = end();
+    let after = end(guard);
     assert_eq!(before, after, "stroke buffer allocated");
 }

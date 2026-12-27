@@ -106,4 +106,25 @@ mod tests {
         assert_eq!(drained.len(), 3);
         assert!(matches!(drained[2], HapticRequest::Kind(HapticKind::Heavy)));
     }
+
+    #[test]
+    fn non_finite_and_backwards_clock_inputs_stay_safe() {
+        let scene = serde_json::from_str(
+            r#"{"version":1,"name":"hap","canvas":{"width":100,"height":100,"background":[0,0,0,1]},"root_entities":[]}"#,
+        )
+        .unwrap();
+        let mut app = GameApp::from_scene(scene, 1).unwrap();
+        let mut ramp = HapticRamp::new(f32::NAN);
+        assert!(!ramp.trigger(f32::NAN, 0.5, &mut app));
+        assert!(!ramp.trigger(0.1, f32::INFINITY, &mut app));
+        assert!(ramp.trigger(1.0, 0.5, &mut app));
+        assert!(!ramp.trigger(0.5, 0.5, &mut app));
+        assert_eq!(ramp.emitted_count(), 1);
+        assert_eq!(ramp.throttled_count(), 3);
+
+        let mut immediate = HapticRamp::new(0.0);
+        assert!(immediate.trigger(0.0, 0.2, &mut app));
+        assert!(immediate.trigger(0.0, 0.2, &mut app));
+        assert_eq!(immediate.emitted_count(), 2);
+    }
 }
