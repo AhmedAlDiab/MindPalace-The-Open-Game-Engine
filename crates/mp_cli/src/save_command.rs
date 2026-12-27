@@ -115,26 +115,6 @@ pub(crate) fn run_migrate(
             }));
             continue;
         }
-        if steps.is_empty() {
-            had_error = true;
-            let kind = if from_version > target {
-                "NewerThanBuild"
-            } else {
-                "MissingStep"
-            };
-            let msg = format!(
-                "{kind}: save version {from_version} cannot reach target {target} (known versions: {known_versions:?})"
-            );
-            slots_json.push(json!({
-                "file": display,
-                "from_version": from_version,
-                "target_version": target,
-                "status": "error",
-                "chain": [],
-                "error": msg,
-            }));
-            continue;
-        }
         match resolve_declarative_chain(from_version, target, &steps, &known_versions) {
             Ok(chain) => {
                 slots_json.push(json!({

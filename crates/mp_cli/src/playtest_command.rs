@@ -15,6 +15,7 @@ use crate::{
 };
 
 mod oracle;
+mod snapshot;
 
 use oracle::{step_oracle, tracked_json};
 
@@ -205,7 +206,12 @@ fn forward_args(
         args.extend(["--entity".to_owned(), entity.to_owned()]);
     }
     if let Some(from) = opts.from {
-        args.extend(["--from".to_owned(), from.to_owned()]);
+        let forwarded_from = if from.parse::<u64>().is_ok() {
+            from.to_owned()
+        } else {
+            absolute_path(Path::new(from))?.display().to_string()
+        };
+        args.extend(["--from".to_owned(), forwarded_from]);
     }
     if let Some(w) = opts.width {
         args.extend(["--width".to_owned(), w.to_string()]);

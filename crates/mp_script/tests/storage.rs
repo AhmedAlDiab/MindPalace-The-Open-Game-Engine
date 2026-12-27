@@ -294,3 +294,93 @@ fn queued_load_does_not_clobber_newer_save_after_drain() {
     drain_storage(&mut app, &disk);
     assert_eq!(app.storage().get("script.k"), Some(b"newer".as_slice()));
 }
+
+#[test]
+fn async_out_of_order_read_and_missing_replies_keep_optimistic_save() {
+    use mp_platform::storage::StorageReply;
+
+    let mut app = GameApp::from_scene(scene(), 42).unwrap();
+    eval(
+        &mut app,
+        r#"
+        assert(mp.storage_load('k') == true)
+        assert(mp.storage_save('k', 'newer') == true)
+        assert(mp.storage_get('k') == 'newer')
+        "#,
+    );
+    app.apply_storage_reply(StorageReply::Missing {
+        key: "script.k".into(),
+    });
+    eval(&mut app, "assert(mp.storage_get('k') == 'newer')");
+    app.apply_storage_reply(StorageReply::Value {
+        key: "script.k".into(),
+        value: b"old".to_vec(),
+    });
+    eval(&mut app, "assert(mp.storage_get('k') == 'newer')");
+    app.apply_storage_reply(StorageReply::Written {
+        key: "script.k".into(),
+    });
+    eval(
+        &mut app,
+        r#"
+        assert(mp.storage_get('k') == 'newer')
+        local s1, k1, d1 = mp.storage_poll()
+        local s2, k2, d2 = mp.storage_poll()
+        local s3, k3, d3 = mp.storage_poll()
+        assert(s1 == 'missing' and k1 == 'k' and d1 == nil)
+        assert(s2 == 'value' and k2 == 'k' and d2 == nil)
+        assert(s3 == 'written' and k3 == 'k' and d3 == nil)
+        "#,
+    );
+}
+
+#[test]
+fn storage_poll_reports_status_distinguishes_failures_and_isolates_host_keys() {
+    use mp_platform::storage::StorageReply;
+
+    let mut app = GameApp::from_scene(scene(), 42).unwrap();
+    app.apply_storage_reply(StorageReply::Written {
+        key: "host_only".into(),
+    });
+    app.apply_storage_reply(StorageReply::Written {
+        key: "script.ok_slot".into(),
+    });
+    app.apply_storage_reply(StorageReply::Failed {
+        key: Some("script.bad_slot".into()),
+        reason: "io: disk full".into(),
+    });
+    app.apply_storage_reply(StorageReply::Deleted {
+        key: "script.gone".into(),
+    });
+    app.apply_storage_reply(StorageReply::Corrupted {
+        key: "script.broken".into(),
+    });
+    app.apply_storage_reply(StorageReply::BadPayload {
+        key: Some("script.malformed".into()),
+    });
+    eval(
+        &mut app,
+        r#"
+        local es, ek, ed = mp.storage_poll('extra')
+        assert(es == nil and ek == nil and ed == nil)
+        local s, k, d = mp.storage_poll()
+        assert(s == 'written' and k == 'ok_slot' and d == nil)
+        s, k, d = mp.storage_poll()
+        assert(s == 'failed' and k == 'bad_slot' and d == 'io: disk full')
+        s, k, d = mp.storage_poll()
+        assert(s == 'deleted' and k == 'gone' and d == nil)
+        s, k, d = mp.storage_poll()
+        assert(s == 'corrupted' and k == 'broken' and d == nil)
+        s, k, d = mp.storage_poll()
+        assert(s == 'bad_payload' and k == 'malformed' and d == nil)
+        s, k, d = mp.storage_poll()
+        assert(s == nil and k == nil and d == nil)
+        "#,
+    );
+    assert_eq!(
+        app.take_storage_reply(),
+        Some(StorageReply::Written {
+            key: "host_only".into()
+        })
+    );
+}

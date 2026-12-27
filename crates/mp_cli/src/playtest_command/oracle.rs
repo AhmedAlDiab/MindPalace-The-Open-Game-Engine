@@ -26,38 +26,7 @@ pub(super) fn apply_from(app: &mut GameApp, from: Option<&str>) -> Result<(), cr
     let snap: Value = serde_json::from_str(&text).map_err(|e| {
         crate::CliError::validation(format!("invalid --from snapshot {from_arg}: {e}"))
     })?;
-    if let Some(entities) = snap.get("entities").and_then(Value::as_array) {
-        for ent in entities {
-            if let (Some(id), Some(tf)) = (
-                ent.get("id").and_then(Value::as_u64),
-                ent.get("components").and_then(|c| c.get("Transform")),
-            ) && let Ok(mut comp) = app
-                .world_mut()
-                .get::<&mut mp_schema::Transform>(mp_core::StableId::new(id))
-            {
-                if let Some(x) = tf.get("x").and_then(Value::as_f64) {
-                    comp.x = x as f32;
-                }
-                if let Some(y) = tf.get("y").and_then(Value::as_f64) {
-                    comp.y = y as f32;
-                }
-                if let Some(r) = tf
-                    .get("rot")
-                    .or_else(|| tf.get("rotation"))
-                    .and_then(Value::as_f64)
-                {
-                    comp.rot = r as f32;
-                }
-                if let Some(sx) = tf.get("scale_x").and_then(Value::as_f64) {
-                    comp.scale_x = sx as f32;
-                }
-                if let Some(sy) = tf.get("scale_y").and_then(Value::as_f64) {
-                    comp.scale_y = sy as f32;
-                }
-            }
-        }
-    }
-    Ok(())
+    super::snapshot::restore_snapshot(app, &snap).map_err(crate::CliError::validation)
 }
 
 pub(super) struct TrackedState {
@@ -102,6 +71,24 @@ pub(super) fn step_oracle(
                 && let Some((cls, why)) = check_ui_outcome(tree)
             {
                 return (cls, None, why, tracked, ui_probe);
+            }
+        }
+        if tracked.is_none() {
+            let snap = app.snapshot();
+            tracked = init_tracked(&snap.entities, entity_sel, cur_tick);
+            if tracked.is_none() {
+                if let Some(sel) = entity_sel
+                    && cur_tick.saturating_sub(base_tick) >= stuck_window
+                {
+                    return (
+                        "stuck",
+                        Some("unreachable"),
+                        format!("tracked entity `{sel}` was not found within {stuck_window} ticks"),
+                        tracked,
+                        ui_probe,
+                    );
+                }
+                continue;
             }
         }
         if let Some(tr) = tracked.as_mut() {
@@ -182,13 +169,19 @@ pub(super) fn step_oracle(
             }
         }
     }
-    (
-        "running",
-        None,
-        "completed max ticks".to_owned(),
-        tracked,
-        ui_probe,
-    )
+    let reason = if tracked.is_none() {
+        match entity_sel {
+            Some(sel) => format!(
+                "completed max ticks (stuck tracking disabled: target entity `{sel}` not found)"
+            ),
+            None => {
+                "completed max ticks (stuck tracking disabled: no entity with Transform)".to_owned()
+            }
+        }
+    } else {
+        "completed max ticks".to_owned()
+    };
+    ("running", None, reason, tracked, ui_probe)
 }
 
 pub(super) fn tracked_json(tracked: Option<&TrackedState>, tick: u64) -> Value {

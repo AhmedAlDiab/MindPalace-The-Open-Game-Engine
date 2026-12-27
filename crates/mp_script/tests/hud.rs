@@ -51,12 +51,14 @@ fn bridge_returns_exact_handles_and_applies_only_supported_writes() {
         assert(not mp.ui_visible('sound', 0)) -- non-boolean returns false
         assert(mp.ui_visible('play', false))
         assert(mp.ui_visible('sound', true))
-        assert(mp.ui_color('play', 1, 1, 1, 1)) -- accepted, not supported
+        assert(not mp.ui_color('play', 1, 1, 1, 1)) -- non-Image rejected & counted dropped
+        assert(not mp.ui_color('unknown', 1, 1, 1, 1)) -- unknown rejected & counted dropped
         assert(mp.ui_toggle('unknown', false))
         "#,
     );
     assert!(app.entity(mp_core::StableId(7)).is_some());
-    assert_eq!(app.ui_mutations().len(), 10);
+    assert_eq!(app.ui_mutations().len(), 9);
+    assert_eq!(app.ui_mutations().dropped(), 2);
     let mut ui = None;
     assert_eq!(app.present_ui(&mut ui), 8);
     let tree = ui.as_ref().unwrap();

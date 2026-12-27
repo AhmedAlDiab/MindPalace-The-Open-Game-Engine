@@ -362,3 +362,107 @@ fn replay_applies_held_actions_per_tick() {
         .unwrap();
     assert_eq!(tf.x, 140.0);
 }
+
+#[test]
+fn playtest_project_root_from_snapshot_tick_and_unresolved_entity_reason() {
+    let dir = temp_dir("c4");
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    let scene_path = dir.join("scenes/game.scene.json");
+    std::fs::write(&scene_path, base_scene("proj", None)).unwrap();
+    std::fs::write(
+        dir.join("mindpalace.toml"),
+        "[project]\nname = \"proj\"\nmain_scene = \"scenes/game.scene.json\"\n",
+    )
+    .unwrap();
+
+    // 1. Open project root directory directly + --from snapshot restores tick
+    let snap = dir.join("snap.json");
+    std::fs::write(
+        &snap,
+        r#"{"tick":15,"time_seconds":0.25,"state_hash":"0000000000000000","entities":[{"id":1,"name":"player","components":{"Transform":{"x":80.0,"y":120.0}}}]}"#,
+    )
+    .unwrap();
+    let out = Command::new(mp())
+        .args([
+            "playtest",
+            dir.to_str().unwrap(),
+            "--from",
+            snap.to_str().unwrap(),
+            "--ticks",
+            "3",
+            "--stuck-window",
+            "10",
+            "--out",
+            dir.join("root.png").to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(val["outcome"], "running");
+    assert_eq!(val["tick"], 18);
+    assert_eq!(
+        val["tracked_entity"]["position"],
+        serde_json::json!([80.0, 120.0])
+    );
+    assert_eq!(val["tracked_entity"]["stuck_ticks"], 3);
+
+    // 2. Unresolved explicit --entity reports disabled reason when ticks < stuck_window
+    let missing_run = Command::new(mp())
+        .args([
+            "playtest",
+            dir.to_str().unwrap(),
+            "--entity",
+            "ghost",
+            "--ticks",
+            "2",
+            "--stuck-window",
+            "10",
+            "--out",
+            dir.join("ghost_run.png").to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(missing_run.status.code(), Some(0));
+    let gr: serde_json::Value = serde_json::from_slice(&missing_run.stdout).unwrap();
+    assert_eq!(gr["outcome"], "running");
+    assert!(
+        gr["reason"]
+            .as_str()
+            .unwrap()
+            .contains("stuck tracking disabled"),
+        "{gr}"
+    );
+
+    // 3. Unresolved explicit --entity becomes stuck/unreachable at stuck_window
+    let missing_stuck = Command::new(mp())
+        .args([
+            "playtest",
+            dir.to_str().unwrap(),
+            "--entity",
+            "ghost",
+            "--ticks",
+            "10",
+            "--stuck-window",
+            "3",
+            "--out",
+            dir.join("ghost_stuck.png").to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(missing_stuck.status.code(), Some(3));
+    let gs: serde_json::Value = serde_json::from_slice(&missing_stuck.stdout).unwrap();
+    assert_eq!(gs["outcome"], "stuck");
+    assert_eq!(gs["stuck_kind"], "unreachable");
+    assert!(gs["reason"].as_str().unwrap().contains("ghost"), "{gs}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

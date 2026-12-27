@@ -64,6 +64,9 @@ impl Replay {
                 for h in &script.held {
                     if tick >= h.start_tick && tick <= h.end_tick {
                         app.set_held_action(&h.action, true);
+                        if h.action == "cancel" && tick == h.start_tick {
+                            app.push_back_press();
+                        }
                     }
                 }
             }

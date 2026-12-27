@@ -165,3 +165,21 @@ fn fuzz_rejects_ticks_above_max_sim_ticks() {
     assert_eq!(json["ok"], false);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn replay_back_ticks_delivers_back_press_to_simulation() {
+    let scene: mp_schema::Scene = serde_json::from_str(clean_scene()).unwrap();
+    let mut app = mp_runtime::GameApp::from_scene(scene, 7).unwrap();
+    app.add_fixed_system(mp_runtime::FixedStage::Update, |app| {
+        if app.consume_back_press() {
+            let tick = app.tick().to_string();
+            app.storage_mut().set("back_tick", tick.as_bytes()).unwrap();
+        }
+    });
+    let script: mp_runtime::InputScript = serde_json::from_str(
+        r#"{"events":[],"held":[{"start_tick":3,"end_tick":3,"action":"cancel"}]}"#,
+    )
+    .unwrap();
+    mp_runtime::replay::run_replay(&mut app, Some(script), 5);
+    assert_eq!(app.storage().get("back_tick"), Some(b"3".as_slice()));
+}
