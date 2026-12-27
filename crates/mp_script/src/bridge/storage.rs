@@ -38,18 +38,35 @@ pub(super) fn set(app: &mut GameApp, (key, value): (&str, &str)) -> bool {
 }
 
 /// Write to session RAM and enqueue a persistent host `Save` request.
+/// Rolls back the optimistic RAM write if the host request queue is full.
 pub(super) fn save(app: &mut GameApp, (key, value): (&str, &str)) -> bool {
     let mut bytes = [0; 64];
     let Some(key) = storage_key(key, &mut bytes) else {
         return false;
     };
-    if value.len() > MAX_VALUE_BYTES || app.storage_mut().set(key, value.as_bytes()).is_err() {
+    if value.len() > MAX_VALUE_BYTES {
         return false;
     }
-    app.request_storage(StorageRequest::Save {
+    let prev = app.storage().get(key).map(|v| v.to_vec());
+    if app.storage_mut().set(key, value.as_bytes()).is_err() {
+        return false;
+    }
+    if app.request_storage(StorageRequest::Save {
         key: key.to_owned(),
         value: value.as_bytes().to_vec(),
-    })
+    }) {
+        true
+    } else {
+        match prev {
+            Some(old) => {
+                let _ = app.storage_mut().set(key, &old);
+            }
+            None => {
+                let _ = app.storage_mut().remove(key);
+            }
+        }
+        false
+    }
 }
 
 /// Enqueue a persistent host `Read` request; replies populate `mp.storage_get`.
@@ -64,17 +81,26 @@ pub(super) fn load(app: &mut GameApp, key: &str) -> bool {
 }
 
 /// Remove from session RAM and enqueue a persistent host `Delete` request.
+/// Rolls back the optimistic RAM removal if the host request queue is full.
 pub(super) fn delete(app: &mut GameApp, key: &str) -> bool {
     let mut bytes = [0; 64];
     let Some(key) = storage_key(key, &mut bytes) else {
         return false;
     };
+    let prev = app.storage().get(key).map(|v| v.to_vec());
     if app.storage_mut().remove(key).is_err() {
         return false;
     }
-    app.request_storage(StorageRequest::Delete {
+    if app.request_storage(StorageRequest::Delete {
         key: key.to_owned(),
-    })
+    }) {
+        true
+    } else {
+        if let Some(old) = prev {
+            let _ = app.storage_mut().set(key, &old);
+        }
+        false
+    }
 }
 
 /// Install app-scoped `mp.storage_get`, `mp.storage_set`, `mp.storage_save`,

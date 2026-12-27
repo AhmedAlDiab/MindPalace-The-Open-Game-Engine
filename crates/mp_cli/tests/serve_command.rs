@@ -134,3 +134,46 @@ fn dual_serve_instances_isolate_session_locks_and_clean_up() {
     let _ = std::fs::remove_dir_all(&dir_a);
     let _ = std::fs::remove_dir_all(&dir_b);
 }
+
+#[test]
+fn serve_rejects_path_escape_and_forwards_expect_rev() {
+    let dir = temp_dir("sec");
+    let scene = dir.join("scene.json");
+    std::fs::write(
+        &scene,
+        r#"{"version":1,"name":"s","canvas":{"width":64,"height":64},"root_entities":[]}"#,
+    )
+    .unwrap();
+    let mut child = Command::new(mp())
+        .args(["serve", dir.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let reqs = [
+        r#"{"type":"hello","protocol_version":1}"#,
+        r#"{"id":1,"op":"validate","params":{"path":"../escape.json"}}"#,
+        r#"{"id":2,"op":"scene_patch","params":{"path":"scene.json","patch":[{"op":"replace","path":"/name","value":"x"}],"expect_rev":"deadbeef"}}"#,
+        r#"{"id":3,"op":"shutdown"}"#,
+    ]
+    .join("\n")
+        + "\n";
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(reqs.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines[1]["ok"], false);
+    assert_eq!(lines[1]["result"]["error_code"], "PATH_ESCAPE");
+    assert_eq!(lines[2]["ok"], false);
+    assert_eq!(lines[2]["exit_code"], 5);
+    let _ = std::fs::remove_dir_all(&dir);
+}

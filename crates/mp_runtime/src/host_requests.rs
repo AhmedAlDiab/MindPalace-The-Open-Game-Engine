@@ -306,7 +306,10 @@ pub fn drain_storage(app: &mut GameApp, storage: &impl SyncStorage) {
                 Err(error) => storage_error_reply(Some(key), error),
             },
             StorageRequest::Save { key, value } => match storage.save(&key, &value) {
-                Ok(()) => StorageReply::Written { key },
+                Ok(()) => {
+                    let _ = app.storage.set(&key, &value);
+                    StorageReply::Written { key }
+                }
                 Err(error) => storage_error_reply(Some(key), error),
             },
             StorageRequest::Delete { key } => match storage.delete(&key) {

@@ -336,3 +336,29 @@ fn playtest_from_tick_and_snapshot_stuck_kinds_and_validate_actions() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn replay_applies_held_actions_per_tick() {
+    let scene: mp_schema::Scene = serde_json::from_str(&base_scene("held_rt", None)).unwrap();
+    let mut app = mp_runtime::GameApp::from_scene(scene, 42).unwrap();
+    fn move_on_hold(app: &mut mp_runtime::GameApp) {
+        if app.is_action_held("move_right")
+            && let Ok(mut tf) = app
+                .world_mut()
+                .get::<&mut mp_schema::Transform>(mp_core::StableId::new(1))
+        {
+            tf.x += 5.0;
+        }
+    }
+    app.add_fixed_system(mp_runtime::FixedStage::Update, move_on_hold);
+    let script: mp_runtime::InputScript = serde_json::from_str(
+        r#"{"events":[],"held":[{"start_tick":1,"end_tick":4,"action":"move_right"}]}"#,
+    )
+    .unwrap();
+    mp_runtime::replay::run_replay(&mut app, Some(script), 5);
+    let tf = app
+        .world()
+        .get::<&mp_schema::Transform>(mp_core::StableId::new(1))
+        .unwrap();
+    assert_eq!(tf.x, 140.0);
+}

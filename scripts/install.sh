@@ -23,13 +23,12 @@ command -v curl >/dev/null 2>&1 || die "curl is required"
 command -v tar >/dev/null 2>&1 || die "tar is required"
 
 if [ "$MP_VERSION" = "latest" ]; then
-  base_url="https://github.com/${MP_REPO}/releases/latest/download"
   tag="$(curl -fsSL "https://api.github.com/repos/${MP_REPO}/releases/latest" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
   [ -n "$tag" ] || die "could not resolve latest release tag from ${MP_REPO}"
 else
   tag="$MP_VERSION"
-  base_url="https://github.com/${MP_REPO}/releases/download/${tag}"
 fi
+base_url="https://github.com/${MP_REPO}/releases/download/${tag}"
 
 archive="mp-${tag}-${slug}.tar.gz"
 tmp_dir="$(mktemp -d)"

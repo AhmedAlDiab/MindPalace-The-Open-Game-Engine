@@ -7,8 +7,15 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use mp_platform::storage::{StorageError, SyncStorage, validate_key};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn next_temp_id() -> (u32, u64) {
+    (std::process::id(), TEMP_SEQ.fetch_add(1, Ordering::Relaxed))
+}
 
 /// One directory, one file per key.
 #[derive(Clone, Debug)]
@@ -68,15 +75,19 @@ impl FileStorage {
     }
 
     fn tmp_for(&self, key: &str) -> PathBuf {
-        self.root.join(format!(".{key}.tmp"))
+        let (pid, seq) = next_temp_id();
+        self.root.join(format!(".{key}.{pid}.{seq}.tmp"))
     }
 
     fn backup_for(&self, key: &str) -> PathBuf {
-        self.root.join(format!(".{key}.pre_migrate.bak"))
+        let (pid, seq) = next_temp_id();
+        self.root
+            .join(format!(".{key}.{pid}.{seq}.pre_migrate.bak"))
     }
 
-    /// Migrate a save slot on disk with a synced pre-migration backup
-    /// (`.<key>.pre_migrate.bak`) and atomic restore if `transform` or writing fails.
+    /// Migrate a save slot on disk with a synced per-attempt pre-migration backup
+    /// (`.<key>.<pid>.<seq>.pre_migrate.bak`) and atomic restore if `transform` or writing fails.
+    /// If restoration fails, the synced backup is preserved on disk.
     pub fn migrate_slot_with_backup<E>(
         &self,
         key: &str,
@@ -93,8 +104,9 @@ impl FileStorage {
         match transform(&raw) {
             Ok(encoded) => {
                 if let Err(err) = self.save(key, &encoded) {
-                    let _ = self.save(key, &raw);
-                    let _ = fs::remove_file(&backup);
+                    if self.save(key, &raw).is_ok() {
+                        let _ = fs::remove_file(&backup);
+                    }
                     return Err(Err(err));
                 }
                 let _ = fs::remove_file(&backup);
@@ -102,8 +114,9 @@ impl FileStorage {
             }
             Err(err) => {
                 let restore_bytes = fs::read(&backup).unwrap_or(raw);
-                let _ = self.save(key, &restore_bytes);
-                let _ = fs::remove_file(&backup);
+                if self.save(key, &restore_bytes).is_ok() {
+                    let _ = fs::remove_file(&backup);
+                }
                 Err(Ok(err))
             }
         }
@@ -305,8 +318,6 @@ mod tests {
         let (storage, dir) = scratch("migrate-fail");
         let original = br#"{"version":1,"data":{"score":41}}"#;
         storage.save("slot1", original).unwrap();
-        // Plant a stale backup to verify it gets truncated/overwritten cleanly.
-        fs::write(storage.backup_for("slot1"), b"STALE").unwrap();
 
         let err = storage
             .migrate_slot_with_backup("slot1", |_raw| -> Result<Vec<u8>, &'static str> {
@@ -324,6 +335,68 @@ mod tests {
             leftovers.is_empty(),
             "leftover temp/bak files: {leftovers:?}"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_saves_on_same_key_leave_no_temp_files() {
+        let (storage, dir) = scratch("concurrent-save");
+        let handles: Vec<_> = (0..4)
+            .map(|t| {
+                let st = storage.clone();
+                std::thread::spawn(move || {
+                    for i in 0..25 {
+                        let payload = format!("thread-{t}-iter-{i}");
+                        st.save("shared", payload.as_bytes()).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let final_val = storage.read("shared").unwrap();
+        assert!(
+            std::str::from_utf8(&final_val)
+                .unwrap()
+                .starts_with("thread-")
+        );
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrate_preserves_backup_when_restore_fails_even_as_root() {
+        let (storage, dir) = scratch("migrate-restore-fail");
+        let original = br#"{"version":1,"data":{"score":99}}"#;
+        storage.save("slot1", original).unwrap();
+        let target = dir.join("slot1");
+        let err = storage
+            .migrate_slot_with_backup("slot1", |_raw| -> Result<Vec<u8>, &'static str> {
+                // Replace the target file with a non-empty directory so fs::rename fails even as root.
+                fs::remove_file(&target).unwrap();
+                fs::create_dir_all(target.join("block")).unwrap();
+                fs::write(target.join("block/keep"), b"x").unwrap();
+                Err("transform boom")
+            })
+            .unwrap_err();
+        assert_eq!(err, Ok("transform boom"));
+        let backups: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .ends_with(".pre_migrate.bak")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1, "expected synced backup to be preserved");
+        assert_eq!(fs::read(backups[0].path()).unwrap(), original);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -100,3 +100,45 @@ fn mcp_stdio_handles_initialize_list_and_tool_call() {
         serde_json::from_str(lines[2]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(body["component"], "Transform");
 }
+
+#[test]
+fn mcp_snap_forwards_query_and_defaults_to_server_root() {
+    let dir = std::env::temp_dir().join(format!("mp-mcp-query-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    std::fs::write(
+        dir.join("scenes/main.scene.json"),
+        r#"{"version":1,"name":"q","canvas":{"width":200,"height":200},"root_entities":[{"id":1,"name":"hero","components":{"Transform":{"x":100.0,"y":100.0},"ShapeSdf":{"shape":"circle","size":[40.0,40.0],"fill":[1.0,0.0,0.0,1.0]}}}]}"#,
+    )
+    .unwrap();
+    let mut child = Command::new(mp())
+        .args(["mcp", dir.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let reqs = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mp_snap","arguments":{"query":"hero inside_canvas"}}}"#,
+    ]
+    .join("\n")
+        + "\n";
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(reqs.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines[1]["result"]["isError"], false, "{}", lines[1]);
+    let body: serde_json::Value =
+        serde_json::from_str(lines[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(body["ok"], true);
+    let _ = std::fs::remove_dir_all(&dir);
+}

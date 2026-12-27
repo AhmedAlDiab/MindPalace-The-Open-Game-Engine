@@ -131,6 +131,42 @@ pub(crate) fn run(path: &Path, session_dir: Option<&Path>) -> Result<u8, CliErro
     Ok(0)
 }
 
+fn contain_path(root: &str, raw: &str) -> Result<String, (u8, Value)> {
+    let root_path = Path::new(root);
+    let candidate = Path::new(raw);
+    let rel_str = if candidate.is_absolute() {
+        let canon_root =
+            std::fs::canonicalize(root_path).unwrap_or_else(|_| root_path.to_path_buf());
+        let canon_cand =
+            std::fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
+        if !canon_cand.starts_with(&canon_root) {
+            return Err((
+                EXIT_VALIDATION,
+                json!({
+                    "ok": false,
+                    "error_code": "PATH_ESCAPE",
+                    "error": format!("path `{raw}` escapes serve root"),
+                }),
+            ));
+        }
+        return Ok(canon_cand.to_string_lossy().into_owned());
+    } else {
+        raw
+    };
+    mp_platform::assets::resolve_within(root_path, Path::new(""), rel_str)
+        .map(|rel| root_path.join(rel).to_string_lossy().into_owned())
+        .map_err(|e| {
+            (
+                EXIT_VALIDATION,
+                json!({
+                    "ok": false,
+                    "error_code": "PATH_ESCAPE",
+                    "error": format!("path `{raw}` escapes serve root: {e}"),
+                }),
+            )
+        })
+}
+
 fn dispatch_op(
     exe: &Path,
     root: &str,
@@ -138,14 +174,16 @@ fn dispatch_op(
     op: &str,
     params: &Value,
 ) -> (u8, Value) {
-    let target = params.get("path").and_then(Value::as_str).unwrap_or(root);
+    let target = match params.get("path").and_then(Value::as_str) {
+        Some(p) => match contain_path(root, p) {
+            Ok(safe) => safe,
+            Err(err) => return err,
+        },
+        None => root.to_owned(),
+    };
     let mut args = match op {
-        "validate" => vec![
-            "validate".to_owned(),
-            target.to_owned(),
-            "--json".to_owned(),
-        ],
-        "map" => vec!["map".to_owned(), target.to_owned(), "--json".to_owned()],
+        "validate" => vec!["validate".to_owned(), target, "--json".to_owned()],
+        "map" => vec!["map".to_owned(), target, "--json".to_owned()],
         "schema" => {
             let comp = params
                 .get("component")
@@ -154,7 +192,7 @@ fn dispatch_op(
             vec!["schema".to_owned(), comp.to_owned(), "--json".to_owned()]
         }
         "sim" => {
-            let mut a = vec!["sim".to_owned(), target.to_owned(), "--json".to_owned()];
+            let mut a = vec!["sim".to_owned(), target, "--json".to_owned()];
             if let Some(t) = params.get("ticks").and_then(Value::as_u64) {
                 a.extend(["--ticks".to_owned(), t.to_string()]);
             }
@@ -164,16 +202,16 @@ fn dispatch_op(
             a
         }
         "playtest" => {
-            let mut a = vec![
-                "playtest".to_owned(),
-                target.to_owned(),
-                "--json".to_owned(),
-            ];
+            let mut a = vec!["playtest".to_owned(), target, "--json".to_owned()];
             if let Some(t) = params.get("ticks").and_then(Value::as_u64) {
                 a.extend(["--ticks".to_owned(), t.to_string()]);
             }
             if let Some(o) = params.get("out").and_then(Value::as_str) {
-                a.extend(["--out".to_owned(), o.to_owned()]);
+                let safe_out = match contain_path(root, o) {
+                    Ok(safe) => safe,
+                    Err(err) => return err,
+                };
+                a.extend(["--out".to_owned(), safe_out]);
             }
             a
         }
@@ -182,13 +220,20 @@ fn dispatch_op(
                 .get("patch")
                 .map(|v| v.to_string())
                 .unwrap_or_else(|| "[]".to_owned());
-            vec![
+            let mut a = vec![
                 "scene".to_owned(),
                 "patch".to_owned(),
-                target.to_owned(),
+                target,
                 patch,
                 "--json".to_owned(),
-            ]
+            ];
+            if let Some(r) = params.get("expect_rev").and_then(Value::as_str) {
+                a.extend(["--expect-rev".to_owned(), r.to_owned()]);
+            }
+            if params.get("dry_run").and_then(Value::as_bool) == Some(true) {
+                a.push("--dry-run".to_owned());
+            }
+            a
         }
         other => {
             return (

@@ -79,7 +79,7 @@ impl Particle {
 /// ~200 KB and overflows main-thread stacks when nested inside `FxState`.
 #[derive(Clone, Debug)]
 pub struct ParticlePool {
-    particles: Box<[Particle; MAX_PARTICLES]>,
+    particles: Box<[Particle]>,
     rng: DeterministicRng,
     carry: f32,
     cursor: usize,
@@ -91,7 +91,7 @@ impl ParticlePool {
     /// Create a pool with a seeded generator, so runs stay reproducible.
     pub fn new(seed: u64) -> Self {
         Self {
-            particles: Box::new([Particle::EMPTY; MAX_PARTICLES]),
+            particles: vec![Particle::EMPTY; MAX_PARTICLES].into_boxed_slice(),
             rng: DeterministicRng::new(seed),
             carry: 0.0,
             cursor: 0,

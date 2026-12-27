@@ -167,10 +167,13 @@ fn call_tool(exe: &Path, root: &str, name: &str, args: &Value) -> (u8, String) {
             a
         }
         "mp_snap" => {
-            let mut a = vec!["snap".to_owned(), "--json".to_owned()];
-            if let Some(s) = args.get("scene").and_then(Value::as_str) {
-                a.extend(["--scene".to_owned(), s.to_owned()]);
-            }
+            let scene = args.get("scene").and_then(Value::as_str).unwrap_or(root);
+            let mut a = vec![
+                "snap".to_owned(),
+                "--scene".to_owned(),
+                scene.to_owned(),
+                "--json".to_owned(),
+            ];
             if let Some(t) = args.get("tick").and_then(Value::as_u64) {
                 a.extend(["--tick".to_owned(), t.to_string()]);
             }
@@ -179,6 +182,9 @@ fn call_tool(exe: &Path, root: &str, name: &str, args: &Value) -> (u8, String) {
             }
             if args.get("matrix").and_then(Value::as_bool) == Some(true) {
                 a.push("--matrix".to_owned());
+            }
+            if let Some(q) = args.get("query").and_then(Value::as_str) {
+                a.extend(["--query".to_owned(), q.to_owned()]);
             }
             if args.get("ascii").and_then(Value::as_bool) == Some(true) {
                 a.push("--ascii".to_owned());

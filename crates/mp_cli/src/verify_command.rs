@@ -67,12 +67,15 @@ pub(crate) fn run(opts: VerifyOptions) -> Result<u8, CliError> {
     let scene_path = project::resolve_scene(&opts.path)?;
     let root = mp_platform::assets::project_root(&scene_path);
     let settings = manifest::Manifest::for_input(&scene_path)?;
-    let seed = mp_tools::launch_defaults::effective_seed(opts.seed, settings.sim.as_ref());
     let script = opts
         .input
         .as_deref()
         .map(crate::diagnostic::read_input_script)
         .transpose()?;
+    let seed = mp_tools::launch_defaults::effective_seed(
+        opts.seed.or_else(|| script.as_ref().and_then(|s| s.seed)),
+        settings.sim.as_ref(),
+    );
     let date = sim_date(
         opts.date.as_deref(),
         script.as_ref().and_then(|s| s.date.as_deref()),
@@ -127,15 +130,6 @@ pub(crate) fn run(opts: VerifyOptions) -> Result<u8, CliError> {
     }
 
     let image_hash = fnv1a_image_hex(&frame.image);
-    let golden = compare_or_update_golden(&golden_abs, &frame.image, opts.tolerance, opts.update)?;
-    let (updated, diff_pct, changed_pixels, dirty_bbox, golden_err) = (
-        golden.updated,
-        golden.diff_pct,
-        golden.changed_pixels,
-        golden.dirty_bbox,
-        golden.error,
-    );
-
     let log_checks = evaluate_logs(&frame.logs, &opts.expect_logs, &opts.forbid_logs);
     let hash_mismatch = opts
         .expect_hash
@@ -145,10 +139,23 @@ pub(crate) fn run(opts: VerifyOptions) -> Result<u8, CliError> {
         .expect_audio_hash
         .as_deref()
         .is_some_and(|exp| frame.audio_hash != exp);
+    let assertions_ok = !hash_mismatch && !audio_hash_mismatch && log_checks.ok;
 
-    let (ok, exit_code, error_msg) = if let Some(msg) = golden_err {
-        (false, EXIT_DIVERGENCE, Some(msg))
-    } else if hash_mismatch {
+    let golden = compare_or_update_golden(
+        &golden_abs,
+        &frame.image,
+        opts.tolerance,
+        opts.update && assertions_ok,
+    )?;
+    let (updated, diff_pct, changed_pixels, dirty_bbox, golden_err) = (
+        golden.updated,
+        golden.diff_pct,
+        golden.changed_pixels,
+        golden.dirty_bbox,
+        golden.error,
+    );
+
+    let (ok, exit_code, error_msg) = if hash_mismatch {
         let exp = opts.expect_hash.as_deref().unwrap_or("");
         (
             false,
@@ -170,6 +177,8 @@ pub(crate) fn run(opts: VerifyOptions) -> Result<u8, CliError> {
         )
     } else if !log_checks.ok {
         (false, EXIT_DIVERGENCE, Some(log_checks.failure_message()))
+    } else if let Some(msg) = golden_err {
+        (false, EXIT_DIVERGENCE, Some(msg))
     } else {
         (true, 0, None)
     };

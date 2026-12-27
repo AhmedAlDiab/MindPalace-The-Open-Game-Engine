@@ -149,8 +149,11 @@ fn batch_atomic_rollback_and_dry_run_preserve_original_scene() {
 #[test]
 fn batch_rejects_traversal_unknown_fields_and_excess_ticks() {
     let dir = fixture_dir("reject");
-    let scene = dir.join("scene.json");
+    let sub = dir.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let scene = sub.join("scene.json");
     std::fs::write(&scene, valid_scene()).unwrap();
+    std::fs::write(dir.join("escape.json"), valid_scene()).unwrap();
     let cases = [
         ("traversal", r#"{"scene":"../escape.json"}"#.to_owned()),
         (
@@ -170,7 +173,7 @@ fn batch_rejects_traversal_unknown_fields_and_excess_ticks() {
         ),
     ];
     for (name, body) in cases {
-        let spec = dir.join(format!("{name}.json"));
+        let spec = sub.join(format!("{name}.json"));
         std::fs::write(&spec, body).unwrap();
         let out = Command::new(mp())
             .args(["verify", "--spec", spec.to_str().unwrap(), "--json"])
@@ -179,6 +182,13 @@ fn batch_rejects_traversal_unknown_fields_and_excess_ticks() {
         let json = parse_json(&out.stdout);
         assert_eq!(out.status.code(), Some(1), "{name}: {json}");
         assert_eq!(json["ok"], false, "{name}: {json}");
+        if name.contains("traversal") {
+            let err = json["error"].as_str().unwrap_or("");
+            assert!(
+                err.contains("..") || err.contains("escape") || err.contains("relative"),
+                "{name}: expected traversal error, got: {json}"
+            );
+        }
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

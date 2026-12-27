@@ -161,6 +161,26 @@ fn verify_update_pass_mismatch_and_missing_golden() {
     assert_eq!(diff_fail["ok"], false);
     assert!(diff_fail["diff_pct"].as_f64().unwrap() > 0.1);
 
+    // --update with wrong --expect-hash must fail and leave golden untouched (updated: false)
+    let golden_path = dir.join("goldens/scene_t0_all.png");
+    let before = std::fs::read(&golden_path).unwrap();
+    let (code, guard_fail) = run_json(&[
+        "verify",
+        sp,
+        "--width",
+        "108",
+        "--height",
+        "192",
+        "--expect-hash",
+        "0000000000000000",
+        "--update",
+        "--json",
+    ]);
+    assert_eq!(code, 3, "{guard_fail}");
+    assert_eq!(guard_fail["ok"], false);
+    assert_eq!(guard_fail["updated"], false);
+    assert_eq!(std::fs::read(&golden_path).unwrap(), before);
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 

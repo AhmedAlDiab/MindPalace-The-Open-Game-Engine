@@ -112,3 +112,88 @@ fn dry_run_fails_closed_on_unknown_and_newer_versions() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn dry_run_validates_data_field_duplicates_and_32_step_boundary() {
+    // 1. Missing `data` field
+    let dir_data = temp_dir("missing-data");
+    let bad = dir_data.join("slot.json");
+    std::fs::write(&bad, r#"{"version":1}"#).unwrap();
+    let out = Command::new(mp())
+        .args([
+            "save",
+            "migrate",
+            bad.to_str().unwrap(),
+            "--dry-run",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("data"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let _ = std::fs::remove_dir_all(&dir_data);
+
+    // 2. Duplicate `from` source
+    let dir_dup = temp_dir("dup-from");
+    std::fs::write(
+        dir_dup.join("save_migrations.json"),
+        r#"[{"from":1,"to":2,"ops":[]},{"from":1,"to":3,"ops":[]}]"#,
+    )
+    .unwrap();
+    std::fs::write(dir_dup.join("slot.json"), r#"{"version":1,"data":{}}"#).unwrap();
+    let out2 = Command::new(mp())
+        .args([
+            "save",
+            "migrate",
+            dir_dup.to_str().unwrap(),
+            "--dry-run",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out2.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out2.stdout).contains("DuplicateFrom"),
+        "{}",
+        String::from_utf8_lossy(&out2.stdout)
+    );
+    let _ = std::fs::remove_dir_all(&dir_dup);
+
+    // 3. Exact 32-step chain arriving on step 32 succeeds
+    let dir_32 = temp_dir("chain-32");
+    let steps: Vec<String> = (1..=32)
+        .map(|i| format!(r#"{{"from":{i},"to":{},"ops":[]}}"#, i + 1))
+        .collect();
+    std::fs::write(
+        dir_32.join("save_migrations.json"),
+        format!("[{}]", steps.join(",")),
+    )
+    .unwrap();
+    std::fs::write(dir_32.join("slot.json"), r#"{"version":1,"data":{}}"#).unwrap();
+    let out3 = Command::new(mp())
+        .args([
+            "save",
+            "migrate",
+            dir_32.to_str().unwrap(),
+            "--dry-run",
+            "--target",
+            "33",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out3.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out3.stdout)
+    );
+    let val: serde_json::Value = serde_json::from_slice(&out3.stdout).unwrap();
+    assert_eq!(val["ok"], true);
+    assert_eq!(val["slots"][0]["chain"].as_array().unwrap().len(), 32);
+    let _ = std::fs::remove_dir_all(&dir_32);
+}

@@ -61,6 +61,9 @@ fn release_workflow_pins_only_verified_ci_actions_and_covers_all_targets() {
         "x86_64-pc-windows-msvc",
         "aarch64-apple-darwin",
         "SHA256SUMS.txt",
+        "GH_REPO: ${{ github.repository }}",
+        "LICENSE-APACHE",
+        "LICENSE-MIT",
         "cargo build --release --locked -p mp_cli --bin mp",
     ] {
         assert!(
@@ -78,6 +81,8 @@ fn installer_scripts_target_public_repo_and_verify_checksums() {
     assert!(sh.contains("SHA256SUMS.txt"));
     assert!(sh.contains("sha256sum"));
     assert!(sh.contains("shasum -a 256"));
+    assert!(!sh.contains("/releases/latest/download"));
+    assert!(sh.contains("/releases/download/"));
 
     let ps1 = read("scripts/install.ps1");
     assert!(ps1.contains("AhmedAlDiab/MindPalace-The-Open-Game-Engine"));
@@ -85,4 +90,6 @@ fn installer_scripts_target_public_repo_and_verify_checksums() {
     assert!(ps1.contains("SHA256SUMS.txt"));
     assert!(ps1.contains("Get-FileHash"));
     assert!(ps1.contains("SHA256"));
+    assert!(!ps1.contains("/releases/latest/download"));
+    assert!(ps1.contains("/releases/download/"));
 }

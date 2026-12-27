@@ -79,5 +79,10 @@ fn verify_levels_compiled_runner_m2_arcade_passes() {
     );
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["ok"], true);
+    assert_ne!(
+        v["skipped"],
+        serde_json::json!(true),
+        "compiled m2_arcade must not fall back to skipped declarative branch: {v}"
+    );
     assert_eq!(v["total"], 0);
 }

@@ -108,6 +108,7 @@ pub(crate) fn tool_definitions() -> Value {
                     "tick": { "type": "integer" },
                     "out": { "type": "string" },
                     "matrix": { "type": "boolean" },
+                    "query": { "type": "string" },
                     "ascii": { "type": "boolean" },
                     "dom": { "type": "boolean" }
                 }

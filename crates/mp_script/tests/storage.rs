@@ -223,3 +223,74 @@ fn persistent_storage_save_load_delete_bridges_across_app_restarts() {
     drain_storage(&mut app3, &disk);
     eval(&mut app3, "assert(mp.storage_get('progress') == nil)");
 }
+
+#[test]
+fn storage_save_and_delete_roll_back_ram_when_request_queue_is_full() {
+    use mp_runtime::StorageRequest;
+    use mp_runtime::host_requests::MAX_STORAGE_REQUESTS;
+
+    let mut app = GameApp::from_scene(scene(), 42).unwrap();
+    eval(&mut app, "assert(mp.storage_set('keep', 'old') == true)");
+    for i in 0..MAX_STORAGE_REQUESTS {
+        assert!(app.request_storage(StorageRequest::Read {
+            key: format!("script.fill{i}"),
+        }));
+    }
+    eval(
+        &mut app,
+        r#"
+        assert(mp.storage_save('keep', 'new') == false)
+        assert(mp.storage_get('keep') == 'old')
+        assert(mp.storage_save('fresh', 'val') == false)
+        assert(mp.storage_get('fresh') == nil)
+        assert(mp.storage_delete('keep') == false)
+        assert(mp.storage_get('keep') == 'old')
+        "#,
+    );
+}
+
+#[test]
+fn queued_load_does_not_clobber_newer_save_after_drain() {
+    use mp_platform::storage::{StorageError, SyncStorage};
+    use mp_runtime::host_requests::drain_storage;
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct DiskMock(RefCell<BTreeMap<String, Vec<u8>>>);
+    impl SyncStorage for DiskMock {
+        fn read(&self, key: &str) -> Result<Vec<u8>, StorageError> {
+            self.0
+                .borrow()
+                .get(key)
+                .cloned()
+                .ok_or(StorageError::NotFound)
+        }
+        fn save(&self, key: &str, value: &[u8]) -> Result<(), StorageError> {
+            self.0.borrow_mut().insert(key.to_owned(), value.to_vec());
+            Ok(())
+        }
+        fn delete(&self, key: &str) -> Result<(), StorageError> {
+            self.0.borrow_mut().remove(key);
+            Ok(())
+        }
+        fn list(&self) -> Result<Vec<String>, StorageError> {
+            Ok(self.0.borrow().keys().cloned().collect())
+        }
+        fn flush(&self) -> Result<(), StorageError> {
+            Ok(())
+        }
+    }
+
+    let disk = DiskMock::default();
+    let mut app = GameApp::from_scene(scene(), 42).unwrap();
+    eval(
+        &mut app,
+        r#"
+        assert(mp.storage_load('k') == true)
+        assert(mp.storage_save('k', 'newer') == true)
+        "#,
+    );
+    drain_storage(&mut app, &disk);
+    assert_eq!(app.storage().get("script.k"), Some(b"newer".as_slice()));
+}

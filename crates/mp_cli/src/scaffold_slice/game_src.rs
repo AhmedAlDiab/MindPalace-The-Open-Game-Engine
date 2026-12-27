@@ -60,8 +60,15 @@ impl SliceState {{
     }}
 
     pub fn save_best(&self, app: &mut GameApp) -> Result<(), SaveError> {{
+        let save = VersionedSave::new(SAVE_VERSION, self.best_score);
+        let bytes = save.to_bytes()?;
         app.storage_mut()
-            .save_versioned(SAVE_KEY_BEST, SAVE_VERSION, &self.best_score)
+            .save_versioned(SAVE_KEY_BEST, SAVE_VERSION, &self.best_score)?;
+        let _ = app.request_storage(StorageRequest::Save {{
+            key: SAVE_KEY_BEST.to_owned(),
+            value: bytes,
+        }});
+        Ok(())
     }}
 
     pub fn request_revive(app: &mut GameApp) -> bool {{
@@ -101,6 +108,9 @@ pub struct {ident};
 impl GamePlugin for {ident} {{
     fn register(&self, app: &mut GameApp) {{
         let initial_best = SliceState::load_best(app);
+        let _ = app.request_storage(StorageRequest::Read {{
+            key: SAVE_KEY_BEST.to_owned(),
+        }});
         SLICE_STATE.with(|cell| {{
             let mut state = SliceState::new();
             state.best_score = initial_best;
@@ -114,6 +124,14 @@ impl GamePlugin for {ident} {{
 fn slice_update(app: &mut GameApp) {{
     SLICE_STATE.with(|cell| {{
         let mut state = cell.borrow_mut();
+        // Consume host storage replies so persisted best score updates across restarts.
+        while app.take_storage_reply().is_some() {{
+            let loaded = SliceState::load_best(app);
+            if loaded > state.best_score {{
+                state.best_score = loaded;
+            }}
+        }}
+
         // Consume rewarded ad callbacks without blocking simulation.
         while let Some(event) = app.take_ad_event() {{
             state.handle_ad_event(&event);
@@ -165,7 +183,26 @@ fn slice_update(app: &mut GameApp) {{
             state.hazard_y = 180.0;
             state.hazard_x = 180.0 + (app.rng_mut().next_u64() % 720) as f32;
         }}
+        sync_scene(app, &state);
     }});
+}}
+
+fn sync_scene(app: &mut GameApp, state: &SliceState) {{
+    for (id, x, y) in [
+        (2u64, state.player_x, 1760.0),
+        (3u64, state.star_x, state.star_y),
+        (4u64, state.hazard_x, state.hazard_y),
+    ] {{
+        if let Ok(mut tf) = app.world_mut().get::<&mut mp_schema::Transform>(StableId::new(id)) {{
+            tf.x = x;
+            tf.y = y;
+        }}
+    }}
+    let _ = app.ui_set_label("score_label", &format!("Score: {{}}", state.score));
+    let _ = app.ui_set_label("best_label", &format!("Best: {{}}", state.best_score));
+    if state.phase == SlicePhase::GameOver {{
+        let _ = app.storage_mut().set("mp_outcome", b"lost");
+    }}
 }}
 
 #[cfg(test)]
@@ -175,12 +212,24 @@ mod tests {{
     #[test]
     fn best_score_persists_and_reward_revives() {{
         let scene: mp_schema::Scene =
-            serde_json::from_str(include_str!("../scenes/main.scene.json")).expect("valid scene");
-        let mut app = GameApp::from_scene(scene, 42).expect("build app");
+            serde_json::from_str(include_str!("../../scenes/main.scene.json")).expect("valid scene");
+        let mut app = GameApp::from_scene(scene.clone(), 42).expect("build app");
         let mut state = SliceState::new();
         state.phase = SlicePhase::Playing;
         state.add_score(30, &mut app);
         assert_eq!(SliceState::load_best(&app), 30);
+
+        // Simulate restart with host storage round-trip.
+        let mut disk = std::collections::BTreeMap::<String, Vec<u8>>::new();
+        for req in app.take_storage_requests() {{
+            if let StorageRequest::Save {{ key, value }} = req {{
+                disk.insert(key, value);
+            }}
+        }}
+        let mut app2 = GameApp::from_scene(scene, 42).expect("build app2");
+        let saved = disk.get(SAVE_KEY_BEST).expect("persisted best score");
+        app2.storage_mut().set(SAVE_KEY_BEST, saved).expect("host restore");
+        assert_eq!(SliceState::load_best(&app2), 30);
 
         state.phase = SlicePhase::GameOver;
         assert!(SliceState::request_revive(&mut app));

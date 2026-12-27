@@ -84,6 +84,11 @@ fn snap_shots_renders_presets_with_hide_ui_and_safe_area() {
 #[test]
 fn snap_shots_rejects_path_traversal_and_duplicates() {
     let dir = fixture_dir("snap-shots-bad");
+    std::fs::write(
+        dir.join("s.json"),
+        r#"{"version":1,"name":"s","canvas":{"width":64,"height":64},"root_entities":[]}"#,
+    )
+    .unwrap();
     let trav = dir.join("trav.json");
     std::fs::write(
         &trav,
@@ -92,7 +97,13 @@ fn snap_shots_rejects_path_traversal_and_duplicates() {
     .unwrap();
     let out = run(&["snap", "--shots", trav.to_str().unwrap(), "--json"]);
     assert_eq!(out.status.code(), Some(1));
-    assert_eq!(stdout_json(&out)["ok"], false);
+    let j = stdout_json(&out);
+    assert_eq!(j["ok"], false);
+    let err = j["error"].as_str().unwrap_or("");
+    assert!(
+        err.contains("..") || err.contains("escape") || err.contains("relative"),
+        "expected traversal error, got: {j}"
+    );
 
     let dup = dir.join("dup.json");
     std::fs::write(
@@ -102,7 +113,13 @@ fn snap_shots_rejects_path_traversal_and_duplicates() {
     .unwrap();
     let out2 = run(&["snap", "--shots", dup.to_str().unwrap(), "--json"]);
     assert_eq!(out2.status.code(), Some(1));
-    assert_eq!(stdout_json(&out2)["ok"], false);
+    let j2 = stdout_json(&out2);
+    assert_eq!(j2["ok"], false);
+    let err2 = j2["error"].as_str().unwrap_or("");
+    assert!(
+        err2.contains("duplicate"),
+        "expected duplicate error, got: {j2}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

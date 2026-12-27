@@ -8,15 +8,14 @@ $installDir = if ($env:MP_INSTALL_DIR) { $env:MP_INSTALL_DIR } else { Join-Path 
 if ($version -eq "latest") {
   $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing
   $tag = $release.tag_name
-  $baseUrl = "https://github.com/$repo/releases/latest/download"
 } else {
   $tag = $version
-  $baseUrl = "https://github.com/$repo/releases/download/$tag"
 }
 
 if ([string]::IsNullOrWhiteSpace($tag)) {
   throw "Could not resolve release tag from $repo"
 }
+$baseUrl = "https://github.com/$repo/releases/download/$tag"
 
 $archive = "mp-$tag-windows-x64.zip"
 $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("mp-install-" + [System.Guid]::NewGuid().ToString("N"))

@@ -16,12 +16,18 @@ mod oracle;
 use oracle::{step_oracle, tracked_json};
 
 pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), RunnerError> {
-    let scene_path = args
+    let mut scene_path = args
         .value("--scene")
         .or_else(|| args.value("--path"))
         .or(args.positional.as_deref())
         .map(PathBuf::from)
         .ok_or_else(|| RunnerError::validation("playtest requires --scene FILE or PATH"))?;
+    if scene_path.is_dir() {
+        let candidate = scene_path.join("scenes/main.scene.json");
+        if candidate.is_file() {
+            scene_path = candidate;
+        }
+    }
     let ticks = validate_ticks("--ticks", args.number("--ticks", 600u64)?)?;
     let stuck_window = args.number("--stuck-window", 120u64)?;
     if stuck_window == 0 {
@@ -100,6 +106,19 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
                         }
                         if let Some(y) = tf.get("y").and_then(serde_json::Value::as_f64) {
                             comp.y = y as f32;
+                        }
+                        if let Some(r) = tf
+                            .get("rot")
+                            .or_else(|| tf.get("rotation"))
+                            .and_then(serde_json::Value::as_f64)
+                        {
+                            comp.rot = r as f32;
+                        }
+                        if let Some(sx) = tf.get("scale_x").and_then(serde_json::Value::as_f64) {
+                            comp.scale_x = sx as f32;
+                        }
+                        if let Some(sy) = tf.get("scale_y").and_then(serde_json::Value::as_f64) {
+                            comp.scale_y = sy as f32;
                         }
                     }
                 }

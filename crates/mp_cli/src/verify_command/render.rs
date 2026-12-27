@@ -116,7 +116,6 @@ fn capture_compiled(
     let stderr = String::from_utf8_lossy(&output.stderr);
     let mut logs: Vec<String> = stderr
         .lines()
-        .chain(stdout.lines())
         .map(|l| l.trim().to_owned())
         .filter(|l| !l.is_empty())
         .collect();

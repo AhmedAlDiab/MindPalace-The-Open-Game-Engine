@@ -83,7 +83,9 @@ fn banner_delivery_has_one_inset_owner_and_consent_is_forwarded() {
     insets.set_safe_area(SafeAreaInsets::new(0, 0, 0, 48));
     let payload = br#"{"event":"shown","placement":"banner","height_px":198}"#.to_vec();
     insets.apply_banner(&mp_platform::decode_banner_reply(&payload));
-    app.set_safe_area(insets.canvas_area(canvas));
+    app.set_safe_area(
+        insets.canvas_area_for(mp_runtime::viewport::ViewportMode::Letterbox, canvas),
+    );
     for _ in 0..2 {
         deliver_ad_event(&mut app, &PlatformEvent::BannerEvent(payload.clone()));
     }

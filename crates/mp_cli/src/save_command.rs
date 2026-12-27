@@ -63,6 +63,7 @@ pub(crate) fn run_migrate(
         )));
     }
     let steps = load_migrations(path, migrations_path)?;
+    validate_migrations(&steps)?;
     let known_versions = collect_known_versions(&steps);
 
     let mut parsed_slots = Vec::with_capacity(files.len());
@@ -80,6 +81,12 @@ pub(crate) fn run_migrate(
             .ok_or_else(|| {
                 CliError::validation(format!("save {} missing integer `version`", file.display()))
             })?;
+        if val.get("data").is_none() {
+            return Err(CliError::validation(format!(
+                "save {} missing `data` field",
+                file.display()
+            )));
+        }
         max_seen = max_seen.max(version);
         parsed_slots.push((file, version));
     }
@@ -237,6 +244,32 @@ fn collect_known_versions(steps: &[DeclarativeMigration]) -> Vec<u32> {
     set.into_iter().collect()
 }
 
+fn validate_migrations(steps: &[DeclarativeMigration]) -> Result<(), CliError> {
+    if steps.len() > mp_runtime::save::MAX_MIGRATION_HOPS {
+        return Err(CliError::validation(format!(
+            "TooManyHops: migration table has {} steps (max {})",
+            steps.len(),
+            mp_runtime::save::MAX_MIGRATION_HOPS
+        )));
+    }
+    let mut seen_from = BTreeSet::new();
+    for s in steps {
+        if s.to <= s.from {
+            return Err(CliError::validation(format!(
+                "InvalidStep: migration {} -> {} must strictly advance version",
+                s.from, s.to
+            )));
+        }
+        if !seen_from.insert(s.from) {
+            return Err(CliError::validation(format!(
+                "DuplicateFrom: duplicate migration step starting at version {}",
+                s.from
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn resolve_declarative_chain(
     found: u32,
     target: u32,
@@ -250,9 +283,10 @@ fn resolve_declarative_chain(
     }
     let mut chain = Vec::new();
     let mut current = found;
-    for hop in 0..mp_runtime::save::MAX_MIGRATION_HOPS {
-        if current == target {
-            return Ok(chain);
+    let mut hop = 0usize;
+    while current < target {
+        if hop >= mp_runtime::save::MAX_MIGRATION_HOPS {
+            return Err("TooManyHops: migration chain exceeded MAX_MIGRATION_HOPS".to_owned());
         }
         let Some(step) = steps.iter().find(|s| s.from == current) else {
             let kind = if hop == 0 && !known.contains(&current) {
@@ -279,6 +313,7 @@ fn resolve_declarative_chain(
         let touched: Vec<String> = fields.into_iter().collect();
         chain.push(json!({ "from": step.from, "to": step.to, "touched_fields": touched }));
         current = step.to;
+        hop += 1;
     }
-    Err("TooManyHops: migration chain exceeded MAX_MIGRATION_HOPS".to_owned())
+    Ok(chain)
 }

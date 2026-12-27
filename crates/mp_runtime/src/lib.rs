@@ -548,6 +548,9 @@ pub struct GameApp {
     utc_timestamp_override: Option<i64>,
     runtime_hook: Option<Box<dyn RuntimeHook>>,
     initial_frame_prepared: bool,
+    held_actions: [[u8; 32]; 8],
+    held_action_lens: [u8; 8],
+    held_action_count: usize,
 }
 
 impl GameApp {
@@ -664,6 +667,9 @@ impl GameApp {
             utc_timestamp_override: None,
             runtime_hook: None,
             initial_frame_prepared: false,
+            held_actions: [[0; 32]; 8],
+            held_action_lens: [0; 8],
+            held_action_count: 0,
         };
         DeclarativePlugin.register(&mut app);
         if let Some(plugin) = plugin {
@@ -745,6 +751,43 @@ impl GameApp {
 
     pub fn tick(&self) -> u64 {
         self.tick
+    }
+
+    /// Clear all active held actions (zero heap allocations).
+    pub fn clear_held_actions(&mut self) {
+        self.held_action_count = 0;
+    }
+
+    /// Mark a named action as held or released for the current tick (zero heap allocations).
+    pub fn set_held_action(&mut self, action: &str, active: bool) {
+        let bytes = action.as_bytes();
+        if bytes.is_empty() || bytes.len() > 32 {
+            return;
+        }
+        if let Some(idx) = (0..self.held_action_count)
+            .find(|&i| &self.held_actions[i][..self.held_action_lens[i] as usize] == bytes)
+        {
+            if !active {
+                let last = self.held_action_count - 1;
+                self.held_actions[idx] = self.held_actions[last];
+                self.held_action_lens[idx] = self.held_action_lens[last];
+                self.held_action_count = last;
+            }
+            return;
+        }
+        if active && self.held_action_count < self.held_actions.len() {
+            let idx = self.held_action_count;
+            self.held_actions[idx][..bytes.len()].copy_from_slice(bytes);
+            self.held_action_lens[idx] = bytes.len() as u8;
+            self.held_action_count += 1;
+        }
+    }
+
+    /// Return `true` if `action` is currently held via replay or host input.
+    pub fn is_action_held(&self, action: &str) -> bool {
+        let bytes = action.as_bytes();
+        (0..self.held_action_count)
+            .any(|i| &self.held_actions[i][..self.held_action_lens[i] as usize] == bytes)
     }
 
     pub fn time_seconds(&self) -> f64 {

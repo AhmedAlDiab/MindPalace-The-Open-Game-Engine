@@ -101,6 +101,9 @@ edition = "2024"
 [dependencies]
 mp_runtime = {{ path = "{child_engine}/mp_runtime" }}
 mp_schema = {{ path = "{child_engine}/mp_schema" }}
+
+[dev-dependencies]
+serde_json = "1"
 "#
     );
     std::fs::write(root.join("core/Cargo.toml"), core_cargo).map_err(io_error)?;

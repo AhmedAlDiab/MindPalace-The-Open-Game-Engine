@@ -41,6 +41,19 @@ pub(super) fn apply_from(app: &mut GameApp, from: Option<&str>) -> Result<(), cr
                 if let Some(y) = tf.get("y").and_then(Value::as_f64) {
                     comp.y = y as f32;
                 }
+                if let Some(r) = tf
+                    .get("rot")
+                    .or_else(|| tf.get("rotation"))
+                    .and_then(Value::as_f64)
+                {
+                    comp.rot = r as f32;
+                }
+                if let Some(sx) = tf.get("scale_x").and_then(Value::as_f64) {
+                    comp.scale_x = sx as f32;
+                }
+                if let Some(sy) = tf.get("scale_y").and_then(Value::as_f64) {
+                    comp.scale_y = sy as f32;
+                }
             }
         }
     }
@@ -69,14 +82,15 @@ pub(super) fn step_oracle(
     Option<TrackedState>,
     Option<UiTree>,
 ) {
-    let mut tracked = init_tracked(&app.snapshot().entities, entity_sel);
+    let base_tick = app.tick();
+    let mut tracked = init_tracked(&app.snapshot().entities, entity_sel, base_tick);
     let held_intervals = script.as_ref().map(|s| s.held.clone()).unwrap_or_default();
     let has_held = !held_intervals.is_empty();
     let mut held_stuck_ticks = 0u64;
     let (canvas_w, canvas_h) = app.canvas_size();
     let mut replay = Replay::new(app, script);
     let mut ui_probe: Option<UiTree> = None;
-    for step_idx in 1..=ticks {
+    for _step_idx in 1..=ticks {
         replay.step(app);
         let cur_tick = app.tick();
         if let Some((cls, why)) = check_storage_outcome(app) {
@@ -133,14 +147,14 @@ pub(super) fn step_oracle(
             }
             if !active {
                 tr.anchor = pos;
-                tr.last_moved_tick = step_idx;
+                tr.last_moved_tick = cur_tick;
                 held_stuck_ticks = 0;
                 continue;
             }
             let delta = (pos[0] - tr.anchor[0]).hypot(pos[1] - tr.anchor[1]);
             if delta >= stuck_threshold_px {
                 tr.anchor = pos;
-                tr.last_moved_tick = step_idx;
+                tr.last_moved_tick = cur_tick;
                 held_stuck_ticks = 0;
             } else {
                 held_stuck_ticks += 1;
@@ -245,7 +259,11 @@ fn check_ui_outcome(tree: &UiTree) -> Option<(&'static str, String)> {
     None
 }
 
-fn init_tracked(entities: &[SnapshotEntity], selector: Option<&str>) -> Option<TrackedState> {
+fn init_tracked(
+    entities: &[SnapshotEntity],
+    selector: Option<&str>,
+    base_tick: u64,
+) -> Option<TrackedState> {
     let chosen = if let Some(sel) = selector {
         let by_id = sel.strip_prefix('#').unwrap_or(sel).parse::<u64>().ok();
         entities.iter().find(|e| {
@@ -275,7 +293,7 @@ fn init_tracked(entities: &[SnapshotEntity], selector: Option<&str>) -> Option<T
         name: chosen.name.clone(),
         anchor: pos,
         position: pos,
-        last_moved_tick: 0,
+        last_moved_tick: base_tick,
     })
 }
 

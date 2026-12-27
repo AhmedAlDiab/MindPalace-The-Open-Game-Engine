@@ -79,41 +79,41 @@ fn project_rejects_luau_scripts_before_cargo() {
 #[test]
 fn project_preflight_rejects_missing_or_bad_cargo_lock_package_scene_and_id() {
     let temp = TempDir::new();
-    type Mutation = (&'static str, fn(&Path));
+    type Mutation = (&'static str, &'static str, fn(&Path));
     let mutations: [Mutation; 9] = [
-        ("missing Cargo.toml", |p| {
+        ("missing Cargo.toml", "Cargo.toml", |p| {
             remove_file(&p.join("Cargo.toml"));
         }),
-        ("rlib crate type", |p| {
+        ("rlib crate type", "cdylib", |p| {
             replace_in_file(&p.join("Cargo.toml"), "\"cdylib\"", "\"rlib\"");
         }),
-        ("invalid package name", |p| {
+        ("invalid package name", "package", |p| {
             replace_in_file(
                 &p.join("Cargo.toml"),
                 "name = \"web-demo\"",
                 "name = \"bad name\"",
             );
         }),
-        ("missing Cargo.lock", |p| {
+        ("missing Cargo.lock", "Cargo.lock", |p| {
             remove_file(&p.join("Cargo.lock"));
         }),
-        ("missing wasm-bindgen dependency", |p| {
+        ("missing wasm-bindgen dependency", "wasm-bindgen", |p| {
             replace_in_file(&p.join("Cargo.toml"), "wasm-bindgen = \"=0.2.130\"\n", "");
         }),
-        ("missing game id", |p| {
+        ("missing game id", "id", |p| {
             replace_in_file(
                 &p.join("mindpalace.toml"),
                 "id = \"com.example.webdemo\"\n",
                 "",
             );
         }),
-        ("missing main scene", |p| {
+        ("missing main scene", "scene", |p| {
             remove_file(&p.join("scenes/main.scene.json"));
         }),
-        ("invalid scene JSON", |p| {
+        ("invalid scene JSON", "scene", |p| {
             write_file(&p.join("scenes/main.scene.json"), "{");
         }),
-        ("escaping main scene", |p| {
+        ("escaping main scene", "main_scene", |p| {
             replace_in_file(
                 &p.join("mindpalace.toml"),
                 "main_scene = \"scenes/main.scene.json\"",
@@ -121,7 +121,7 @@ fn project_preflight_rejects_missing_or_bad_cargo_lock_package_scene_and_id() {
             );
         }),
     ];
-    for (i, (name, mutate)) in mutations.into_iter().enumerate() {
+    for (i, (name, needle, mutate)) in mutations.into_iter().enumerate() {
         let project = temp.join(&format!("p{i}"));
         base_project(&project);
         mutate(&project);
@@ -129,6 +129,10 @@ fn project_preflight_rejects_missing_or_bad_cargo_lock_package_scene_and_id() {
         let value = assert_failure(&output, 1, "build web", "project");
         let error = value["error"].as_str().expect("error string");
         assert!(error.len() <= 1024, "{name}: {value}");
+        assert!(
+            error.contains(needle),
+            "{name}: expected error containing `{needle}`, got {value}"
+        );
     }
 }
 

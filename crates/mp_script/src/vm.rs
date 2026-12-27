@@ -299,4 +299,22 @@ mod tests {
             .expect("call must reset the watchdog");
         assert!(vm.last_instructions() < LIMIT);
     }
+
+    #[test]
+    fn failed_require_does_not_reset_instruction_watchdog() {
+        const LIMIT: u32 = 2_000;
+        let vm = ScriptVm::new(ScriptConfig {
+            instruction_limit_per_tick: LIMIT,
+            root_dir: Some(std::env::temp_dir()),
+            ..ScriptConfig::default()
+        })
+        .expect("vm");
+        let err = vm
+            .eval_chunk(
+                "require_loop.luau",
+                "while true do pcall(require, 'definitely_missing_mod_xyz') end",
+            )
+            .expect_err("must hit instruction limit");
+        assert_eq!(err, ScriptError::InstructionLimit);
+    }
 }

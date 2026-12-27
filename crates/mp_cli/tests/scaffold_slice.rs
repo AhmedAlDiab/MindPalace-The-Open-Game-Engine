@@ -138,5 +138,23 @@ fn slice_template_passes_matrix_and_day_one_verify_then_detects_drift() {
     assert_eq!(drift["ok"], false);
     assert!(drift["diff_pct"].as_f64().unwrap() > 0.1);
 
+    // 4. Execute the generated core crate's unit test offline (scene path + serde_json + restart persistence)
+    let core_test = Command::new("cargo")
+        .current_dir(&dir)
+        .args(["test", "--offline", "-j", "1", "--lib", "-p"])
+        .arg(format!(
+            "{}-core",
+            dir.file_name().unwrap().to_str().unwrap()
+        ))
+        .output()
+        .expect("cargo test generated slice core crate");
+    assert_eq!(
+        core_test.status.code(),
+        Some(0),
+        "generated core test failed:\n{}\n{}",
+        String::from_utf8_lossy(&core_test.stdout),
+        String::from_utf8_lossy(&core_test.stderr)
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
 }

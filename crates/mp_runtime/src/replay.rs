@@ -27,6 +27,14 @@ impl Replay {
     pub fn step(&mut self, app: &mut GameApp) {
         let tick = app.tick() + 1;
         if let Some(script) = &self.script {
+            if !script.held.is_empty() {
+                app.clear_held_actions();
+                for h in &script.held {
+                    if tick >= h.start_tick && tick <= h.end_tick {
+                        app.set_held_action(&h.action, true);
+                    }
+                }
+            }
             let mut events = script
                 .events
                 .iter()
