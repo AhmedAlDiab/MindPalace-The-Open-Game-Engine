@@ -1,0 +1,73 @@
+/* MindPalace Design Tokens — Midnight Navy & Oxidized Bronze */
+
+:root {
+  /* Core Canvas & Surfaces */
+  --bg-canvas: #090D16;
+  --bg-surface: #101726;
+  --bg-elevated: #162033;
+
+  /* Warm Umber / Roasted Bronze Surfaces */
+  --bg-umber: #18130F;
+  --bg-walnut: #221A14;
+
+  /* Primary Bronze Accent (Oxidized Rust) */
+  --bronze: #C8824B;
+  --bronze-hover: #DF9B65;
+  --bronze-glow: rgba(200, 130, 75, 0.16);
+  --bronze-border: rgba(200, 130, 75, 0.24);
+  --bronze-border-strong: rgba(200, 130, 75, 0.45);
+
+  /* Secondary Blue Accent (Steel Blueprint) */
+  --blue: #4D8EFF;
+  --blue-hover: #72A7FF;
+  --blue-glow: rgba(77, 142, 255, 0.16);
+  --blue-border: rgba(77, 142, 255, 0.22);
+  --blue-border-strong: rgba(77, 142, 255, 0.42);
+
+  /* Verification Status */
+  --pass: #34D399;
+  --pass-bg: rgba(52, 211, 153, 0.12);
+  --pass-border: rgba(52, 211, 153, 0.3);
+
+  /* Typography Hierarchy */
+  --text-primary: #F3F5F8;
+  --text-secondary: #B4C0D3;
+  --text-muted: #7F8EA6;
+
+  /* Neutral Hairlines */
+  --border-subtle: rgba(180, 192, 211, 0.12);
+  --border-default: rgba(180, 192, 211, 0.2);
+
+  /* Font Stacks */
+  --font-display: 'Space Grotesk', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Spacing & Sizing */
+  --container-max: 1200px;
+  --nav-height: 70px;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+  --space-20: 5rem;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  /* Elevation & Motion */
+  --shadow-card: 0 12px 32px rgba(3, 6, 12, 0.42);
+  --shadow-stage: 0 24px 64px rgba(3, 5, 10, 0.62);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --transition-fast: 160ms var(--ease);
+  --transition-base: 240ms var(--ease);
+}

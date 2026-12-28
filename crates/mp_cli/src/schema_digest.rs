@@ -9,7 +9,7 @@ use serde_json::Value;
 
 mod render;
 
-pub use render::{render_json, render_text};
+pub use render::{check_digest_ceiling, render_json, render_text};
 
 /// Hard ceiling for the rendered text form.
 pub const MAX_DIGEST_BYTES: usize = 2048;

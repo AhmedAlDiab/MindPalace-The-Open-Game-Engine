@@ -254,7 +254,10 @@ fn release_metrics_and_host_contracts_stay_current() {
         !llms.contains("Priority 5.5.3"),
         "llms.txt contains stale planning target"
     );
-    for claim in ["13/13", "20/20"] {
-        assert!(llms.contains(claim), "llms.txt missing `{claim}`");
-    }
+    assert!(
+        llms.contains(
+            "0 Rust heap allocations in 13/13 `--release --locked` zero-allocation suites (20/20 tests)"
+        ),
+        "llms.txt missing zero-allocation suite claim"
+    );
 }

@@ -117,6 +117,12 @@ fn assert_shell_contract(root: &Path) {
             .contains("${")
     );
     assert!(build.contains("verifyDebugApk"));
+    assert!(
+        build.contains(
+            "tasks.matching { it.name == \"assembleDebug\" }.configureEach { finalizedBy(verifyDebugApk) }"
+        ),
+        "verifyDebugApk must be attached as finalizedBy on assembleDebug"
+    );
     assert!(build.contains("verifyReleaseApk"));
     assert!(build.contains("\"verifyApk\""));
     assert!(build.contains("e_shoff"));
@@ -167,6 +173,14 @@ fn rust_scaffold_ships_the_android_shell_contract() {
     assert!(gradle.contains(
         "val allowDebugSigning = (findProperty(\"mpAllowDebugSigning\") as String?) == \"true\""
     ));
+    assert!(
+        !gradle.contains("mpAllowDebugSigning\") != \"false\""),
+        "debug signing opt-in must strictly equal \"true\" (rejecting false/1)"
+    );
+    assert!(
+        gradle.contains("Use -PmpAllowDebugSigning=true only for local, non-published builds."),
+        "release signing guard must fail closed when debug signing is not opted in"
+    );
     assert!(gradle.contains("val localGoogleSample = allowDebugSigning && feature in setOf(\"monetization-admob\", \"monetization-levelplay\", \"play-games\")"));
     assert!(gradle.contains("if (!localGoogleSample && feature in mpFeatures"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -367,11 +381,17 @@ fn android_build_forwards_the_debug_signing_opt_in() {
                 .any(|arg| arg.trim_matches('"') == locale_arg),
             "{log}"
         );
-        assert_eq!(
-            log.contains("-PmpAllowDebugSigning=true"),
-            allow_debug,
-            "{log}"
-        );
+        if allow_debug {
+            assert!(
+                log.contains("-PmpAllowDebugSigning=true"),
+                "expected debug-signing flag when allow_debug=true: {log}"
+            );
+        } else {
+            assert!(
+                !log.contains("mpAllowDebugSigning"),
+                "debug-signing flag must be absent when allow_debug=false: {log}"
+            );
+        }
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -131,10 +131,10 @@ fn is_relative(target: &str) -> bool {
 
 fn resolve(doc_dir: &Path, target: &str) -> PathBuf {
     let bare = target.split(['#', '?']).next().unwrap_or(target);
-    if doc_dir.join(bare).exists() {
-        return doc_dir.join(bare);
+    if let Some(root_rel) = bare.strip_prefix('/') {
+        return repo_root().join(root_rel);
     }
-    repo_root().join(bare)
+    doc_dir.join(bare)
 }
 
 #[test]
@@ -353,9 +353,19 @@ fn public_docs_never_link_internal_documents() {
 fn readme_links_every_public_docs_page() {
     let path = public_readme().expect("a public README exists");
     let readme = read(&path);
+    let targets: std::collections::BTreeSet<String> = link_targets(&readme)
+        .into_iter()
+        .map(|t| {
+            t.split(['#', '?'])
+                .next()
+                .unwrap_or(&t)
+                .trim_start_matches("./")
+                .to_owned()
+        })
+        .collect();
     let missing: Vec<String> = docs_pages()
         .into_iter()
-        .filter(|page| !readme.contains(&format!("docs/{page}")))
+        .filter(|page| !targets.contains(&format!("docs/{page}")) && !targets.contains(page))
         .collect();
     assert!(
         missing.is_empty(),
@@ -364,11 +374,141 @@ fn readme_links_every_public_docs_page() {
     );
 }
 
+#[derive(Default)]
+struct CiStep {
+    name: String,
+    uses: Option<String>,
+    body: String,
+    continue_on_error: bool,
+}
+
+#[derive(Default)]
+struct CiJob {
+    id: String,
+    steps: Vec<CiStep>,
+    raw: String,
+}
+
+fn parse_ci_jobs(workflow: &str) -> Vec<CiJob> {
+    let mut jobs: Vec<CiJob> = Vec::new();
+    let mut in_jobs = false;
+    let mut in_steps = false;
+    let mut step_indent: Option<usize> = None;
+    for line in workflow.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            if let Some(job) = jobs.last_mut() {
+                job.raw.push('\n');
+                if in_steps && let Some(step) = job.steps.last_mut() {
+                    step.body.push('\n');
+                }
+            }
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if indent == 0 {
+            in_jobs = trimmed == "jobs:";
+            in_steps = false;
+            step_indent = None;
+            continue;
+        }
+        if !in_jobs {
+            continue;
+        }
+        if indent == 2
+            && let Some(name) = trimmed.strip_suffix(':')
+        {
+            jobs.push(CiJob {
+                id: name.to_owned(),
+                ..Default::default()
+            });
+            in_steps = false;
+            step_indent = None;
+            continue;
+        }
+        let Some(job) = jobs.last_mut() else {
+            continue;
+        };
+        job.raw.push_str(line);
+        job.raw.push('\n');
+        if indent == 4 && trimmed == "steps:" {
+            in_steps = true;
+            step_indent = None;
+            continue;
+        }
+        if indent == 4 && trimmed != "steps:" {
+            in_steps = false;
+            step_indent = None;
+            continue;
+        }
+        if !in_steps {
+            continue;
+        }
+        if trimmed.starts_with("- ") && (step_indent.is_none() || step_indent == Some(indent)) {
+            step_indent = Some(indent);
+            let mut step = CiStep::default();
+            let first = trimmed.trim_start_matches("- ").trim();
+            step.body.push_str(first);
+            step.body.push('\n');
+            if let Some(v) = first.strip_prefix("name:") {
+                step.name = v.trim().to_owned();
+            } else if let Some(v) = first.strip_prefix("uses:") {
+                step.uses = Some(v.trim().to_owned());
+            } else if first == "continue-on-error: true" {
+                step.continue_on_error = true;
+            }
+            job.steps.push(step);
+            continue;
+        }
+        if let Some(step) = job.steps.last_mut() {
+            step.body.push_str(line);
+            step.body.push('\n');
+            if let Some(v) = trimmed.strip_prefix("name:") {
+                if step.name.is_empty() {
+                    step.name = v.trim().to_owned();
+                }
+            } else if let Some(v) = trimmed.strip_prefix("uses:") {
+                if step.uses.is_none() {
+                    step.uses = Some(v.trim().to_owned());
+                }
+            } else if trimmed == "continue-on-error: true" {
+                step.continue_on_error = true;
+            }
+        }
+    }
+    jobs
+}
+
 #[test]
 fn ci_workflow_runs_the_documented_gates() {
     let path = repo_root().join(".github").join("workflows").join("ci.yml");
     let workflow = read(&path);
-    for required in [
+    let jobs = parse_ci_jobs(&workflow);
+    assert!(!jobs.is_empty(), "ci.yml parsed zero jobs");
+    let find_job = |id: &str| {
+        jobs.iter()
+            .find(|j| j.id == id)
+            .unwrap_or_else(|| panic!("ci.yml missing job `{id}`"))
+    };
+
+    // Every required gate must live inside a real step NOT marked continue-on-error: true.
+    let assert_blocking_step = |needle: &str| {
+        let mut matched_any = false;
+        for job in &jobs {
+            for step in &job.steps {
+                if step.body.contains(needle) {
+                    matched_any = true;
+                    assert!(
+                        !step.continue_on_error,
+                        "gate `{needle}` in job `{}` step `{}` must not be continue-on-error: true",
+                        job.id, step.name
+                    );
+                }
+            }
+        }
+        assert!(matched_any, "ci.yml has no step containing `{needle}`");
+    };
+    for required_step in [
         "cargo fmt --all -- --check",
         "cargo clippy --workspace --all-targets --locked",
         "cargo check --workspace --all-targets --locked",
@@ -385,15 +525,6 @@ fn ci_workflow_runs_the_documented_gates() {
         "libasound2-dev",
         // Headless `mp bench`/`mp snap` need a Vulkan ICD on a GPU-less runner.
         "mesa-vulkan-drivers",
-        "continue-on-error: true",
-        "windows-latest",
-        "ubuntu-24.04",
-        "CI_TOOLCHAIN: \"1.100.1\"",
-        "toolchain: \"1.96.0\"",
-        "cancel-in-progress: true",
-        "timeout-minutes:",
-        "contents: read",
-        "android-signing:",
         "$PSNativeCommandUseErrorActionPreference = $false",
         "cargo run -q -p mindpalace-cli --locked -- build android --release --apk --json examples/m2_arcade",
         "error_class",
@@ -402,19 +533,53 @@ fn ci_workflow_runs_the_documented_gates() {
         "ed1947465865795a",
         "f55156021c8928ca",
         "04f1d8d81584f121",
-        "toolchain: [\"1.96.0\", \"1.100.1\"]",
         "cargo test -p mindpalace-physics-2d --test physics_integration --locked",
         "cargo test -p mindpalace-script --test determinism --locked",
         "cargo ndk -t arm64-v8a --platform 27 check --locked -p mp_player --features",
         "JAVA_HOME_21_X64",
         "MP_REQUIRE_JAVA: \"1\"",
-        "publish-and-docs:",
         "RUSTDOCFLAGS: \"--cfg docsrs -D warnings\"",
         "cargo doc --no-deps --locked --all-features",
         "cargo doc --no-deps --locked -p mindpalace-android --features admob,play-billing,play-games",
         "cargo doc --no-deps --locked --target wasm32-unknown-unknown -p mindpalace-web",
         "bash scripts/publish-crates.sh --dry-run",
         "bash scripts/publish-crates.sh --check-parity",
+    ] {
+        assert_blocking_step(required_step);
+    }
+    // Only the diagnostic Vulkan ICD listing step may set continue-on-error: true.
+    for job in &jobs {
+        for step in &job.steps {
+            if step.continue_on_error {
+                assert!(
+                    step.name.contains("Vulkan ICD"),
+                    "unexpected continue-on-error: true in job `{}` step `{}`",
+                    job.id,
+                    step.name
+                );
+            }
+        }
+    }
+    for job_id in [
+        "quality",
+        "android-signing",
+        "msrv",
+        "determinism",
+        "android-ndk-check",
+        "web-wasm",
+        "publish-and-docs",
+    ] {
+        let _ = find_job(job_id);
+    }
+    for required in [
+        "windows-latest",
+        "ubuntu-24.04",
+        "CI_TOOLCHAIN: \"1.100.1\"",
+        "toolchain: \"1.96.0\"",
+        "cancel-in-progress: true",
+        "timeout-minutes:",
+        "contents: read",
+        "toolchain: [\"1.96.0\", \"1.100.1\"]",
     ] {
         assert!(
             workflow.contains(required),
@@ -467,13 +632,27 @@ fn public_mirror_publishes_the_ci_workflow_and_security_policy() {
             "{published} is not published"
         );
     }
-    let publisher = repo_root().join("scripts").join("sync-public.ps1");
-    if publisher.is_file() {
+    let is_engine_checkout = repo_root().join("docs/README.public.md").is_file();
+    if is_engine_checkout {
+        let publisher = repo_root().join("scripts").join("sync-public.sh");
+        assert!(
+            publisher.is_file(),
+            "engine checkout missing scripts/sync-public.sh"
+        );
         let script = read(&publisher);
-        for required in ["\"SECURITY.md\"", ".github"] {
+        assert!(
+            script.contains("git -C \"$DEV_ROOT\" ls-files -z"),
+            "sync-public.sh must enumerate tracked files"
+        );
+        let excluded_block = script
+            .split("is_excluded()")
+            .nth(1)
+            .and_then(|s| s.split('}').next())
+            .expect("sync-public.sh missing is_excluded() function");
+        for required in ["SECURITY.md", ".github"] {
             assert!(
-                script.contains(required),
-                "sync-public.ps1 does not copy {required}"
+                !excluded_block.contains(required),
+                "sync-public.sh must not exclude {required}"
             );
         }
     }

@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MindPalace — The game engine your agent can verify</title>
+  <meta name="description" content="MindPalace is an open-source Rust game engine for deterministic 60 Hz 2D and hybrid-3D games, shipping tight Android APKs (&lt; 5 MB) and offline WebAssembly bundles." />
+  <link rel="canonical" href="https://mindpalaceengine.com/" />
+  <meta name="theme-color" content="#090D16" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="MindPalace — The game engine your agent can verify" />
+  <meta property="og:description" content="Deterministic 60 Hz 2D and hybrid-3D Rust game engine with strict JSON scenes, zero-alloc loops, 4.68 MB base Android APKs, and offline WebAssembly bundles." />
+  <meta property="og:url" content="https://mindpalaceengine.com/" />
+  <meta property="og:image" content="https://mindpalaceengine.com/og-image.png" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="MindPalace — The game engine your agent can verify" />
+  <meta name="twitter:description" content="Open-source Rust game engine shipping tight Android APKs and offline WebAssembly bundles, built for developers and AI coding agents." />
+  <meta name="twitter:image" content="https://mindpalaceengine.com/og-image.png" />
+
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" />
+
+  <link rel="stylesheet" href="./css/tokens.css" />
+  <link rel="stylesheet" href="./css/base.css" />
+  <link rel="stylesheet" href="./css/sections.css" />
+  <script src="./js/main.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand-slot" href="./" aria-label="MindPalace home">
+        <span class="brand-mark" aria-hidden="true">MP</span>
+        <span class="brand-wordmark">MINDPALACE</span>
+        <span class="version-pill">v0.16.0</span>
+      </a>
+
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Toggle navigation menu">
+        <span></span>
+      </button>
+
+      <nav class="nav-links" id="primary-nav" aria-label="Primary navigation">
+        <a class="nav-link" href="./games/">Games</a>
+        <a class="nav-link" href="#workflow">Workflow</a>
+        <a class="nav-link" href="#architecture">Architecture</a>
+        <a class="nav-link" href="#crates">Crates</a>
+        <a class="nav-link" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki" target="_blank" rel="noopener noreferrer">Docs</a>
+        <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Section 1: Hero -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container hero-grid">
+        <div>
+          <p class="hero-eyebrow">Open-Source Rust &middot; Edition 2024 &middot; MIT / Apache-2.0</p>
+          <h1 id="hero-title">The game engine your agent can <span>verify.</span></h1>
+          <p class="hero-subhead">
+            Deterministic 60 Hz 2D and hybrid-3D Rust game engine shipping tight Android APKs and offline WebAssembly bundles &mdash; built for game developers and AI coding agents.
+          </p>
+
+          <div class="hero-ctas">
+            <a class="btn btn-primary" href="#quickstart">Quickstart</a>
+            <a class="btn btn-secondary" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine" target="_blank" rel="noopener noreferrer">GitHub</a>
+          </div>
+
+          <div class="install-wrap" id="quickstart" aria-label="Install commands">
+            <div class="install-bar">
+              <pre class="install-cmd"><span class="prompt">$</span><code id="install-code">cargo install mindpalace-cli --locked</code></pre>
+              <button class="copy-btn" type="button" id="install-copy" aria-label="Copy install command">Copy</button>
+            </div>
+            <div class="install-alt" role="group" aria-label="Alternate install methods">
+              <button class="install-mode" type="button" aria-pressed="true" data-cmd="cargo install mindpalace-cli --locked">crates.io</button>
+              <span class="meta-sep" aria-hidden="true">&middot;</span>
+              <button class="install-mode" type="button" aria-pressed="false" data-cmd="git clone https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine.git && cd MindPalace-The-Open-Game-Engine && cargo install --path crates/mp_cli --locked --force">From source</button>
+              <span class="meta-sep" aria-hidden="true">&middot;</span>
+              <button class="install-mode" type="button" aria-pressed="false" data-cmd="cargo build --profile fast -p mindpalace-cli --bin mp --locked">Fast dev build</button>
+              <span class="meta-sep" aria-hidden="true">&middot;</span>
+              <a href="https://crates.io/crates/mindpalace-cli" target="_blank" rel="noopener noreferrer">crates.io &nearr;</a>
+              <span class="meta-sep" aria-hidden="true">&middot;</span>
+              <a href="https://docs.rs/mindpalace-core" target="_blank" rel="noopener noreferrer">docs.rs &nearr;</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-visual" aria-label="Star Sweeper and Hybrid 3D showcase renders">
+          <div class="device-stack">
+            <div class="device-frame device-primary">
+              <img src="./assets/images/star-sweeper.png" alt="Star Sweeper 2D arcade game rendered by MindPalace" width="1080" height="2400" />
+            </div>
+            <div class="device-frame device-secondary">
+              <img src="./assets/images/hybrid-3d.png" alt="Hybrid 3D lit cube with 2D HUD overlay rendered by MindPalace" width="1080" height="2400" />
+            </div>
+          </div>
+          <div class="device-captions">
+            <span>Star Sweeper &middot; 2D</span>
+            <span>Hybrid 3D &middot; Opt-in mp_render_3d</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Open 4-Metric Proof Strip -->
+    <section class="proof-section" id="benchmarks" aria-label="Verified engineering metrics">
+      <div class="container proof-strip">
+        <div class="proof-item">
+          <div class="proof-value">4.68 MB</div>
+          <div class="proof-label">arm64-v8a APK (&lt; 5 MB gate)</div>
+        </div>
+        <div class="proof-item">
+          <div class="proof-value">0</div>
+          <div class="proof-label">Post-warmup Rust heap allocs</div>
+        </div>
+        <div class="proof-item">
+          <div class="proof-value">60 Hz</div>
+          <div class="proof-label">Locked determinism (20/20 checks)</div>
+        </div>
+        <div class="proof-item">
+          <div class="proof-value">20</div>
+          <div class="proof-label">Modular mindpalace-* crates</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: Featured Games Slideshow -->
+    <section class="section" id="games" aria-labelledby="games-title">
+      <div class="container">
+        <div class="section-header-row">
+          <div>
+            <span class="section-kicker">Showcase</span>
+            <h2 class="section-title" id="games-title">Built with MindPalace</h2>
+            <p class="section-desc">Reference demos shipping deterministic replays, 16 KB aligned Android builds, and offline WebAssembly bundles.</p>
+          </div>
+          <a class="btn btn-secondary btn-sm" href="./games/">View all games &rarr;</a>
+        </div>
+
+        <div class="showcase-stage" id="games-slideshow" tabindex="0" aria-roledescription="carousel" aria-label="Featured games slideshow">
+          <div id="stage-slide-mount">
+            <div class="stage-slide">
+              <div class="stage-viewport">
+                <img class="is-portrait" src="./assets/images/star-sweeper.png" alt="Star Sweeper gameplay render" width="1080" height="2400" />
+              </div>
+              <div>
+                <div class="stage-meta">
+                  <span class="badge badge-bronze">Engine Demo</span>
+                  <span class="meta-spec">2D <span class="meta-sep">&middot;</span> Android <span class="meta-sep">&middot;</span> Web</span>
+                </div>
+                <h3 class="stage-title">Star Sweeper</h3>
+                <p class="stage-tagline">Built-in 2D arcade shooter &amp; reference Android/Web build</p>
+                <p class="stage-desc">MindPalace's flagship 2D example game featuring sprites, touch controls, MSDF HUD text, procedural audio, and locked 600-tick deterministic replay verification.</p>
+                <div class="stage-metrics meta-spec meta-spec-pass">
+                  <span>4.68 MB APK</span>
+                  <span class="meta-sep">&middot;</span>
+                  <span>60 Hz Locked</span>
+                  <span class="meta-sep">&middot;</span>
+                  <span>Hash ed1947465865795a</span>
+                </div>
+                <div class="stage-actions">
+                  <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m2_arcade" target="_blank" rel="noopener noreferrer">View Source</a>
+                  <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki" target="_blank" rel="noopener noreferrer">Read Docs</a>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stage-controls">
+            <div class="stage-dots" id="stage-dots" role="tablist" aria-label="Choose slide"></div>
+            <div class="stage-arrows">
+              <button class="btn btn-ghost btn-sm" type="button" id="stage-prev" aria-label="Previous slide">&larr; Prev</button>
+              <button class="btn btn-ghost btn-sm" type="button" id="stage-next" aria-label="Next slide">Next &rarr;</button>
+            </div>
+          </div>
+
+          <div class="stage-cta-bar">
+            <p><strong>Built something with MindPalace?</strong> Shipped game or playable prototype &mdash; share it to get featured in the showcase.</p>
+            <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/issues/new?labels=showcase&amp;title=Showcase%3A+%5BGame+Title%5D&amp;body=**Game+Title%3A**+%0A**Status%3A**+Released+%2F+Playable+Demo%0A**Platforms%3A**+Android+%2F+Web%0A**Dimensions%3A**+2D+%2F+Hybrid+3D%0A**Scripting%3A**+JSON+Scene+%2F+Rust+%2F+Luau%0A**Link%3A**+%0A**Short+Description%3A**+%0A**Screenshot+(attach+below)%3A**+" target="_blank" rel="noopener noreferrer">Share your game &rarr;</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Interactive Agent-First Workflow -->
+    <section class="section" id="workflow" aria-labelledby="workflow-title">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Agent-First Verification</span>
+          <h2 class="section-title" id="workflow-title">One CLI for humans and coding agents</h2>
+          <p class="section-desc">Edit JSON scenes, Rust, or Luau offline, then inspect bounded JSON reports, golden frames, locked simulation hashes, and structured exit codes <code>0</code>&ndash;<code>5</code>.</p>
+          <p class="workflow-callout"><strong>28.2 KB</strong> agent path to first actionable line (2.9&times;&ndash;5.7&times; smaller than Godot 4.8 baseline).</p>
+        </div>
+
+        <div class="workflow-shell">
+          <div class="workflow-tabs" role="tablist" aria-label="mp CLI workflow stages">
+            <button class="workflow-tab" type="button" role="tab" id="wf-tab-new" aria-selected="true" aria-controls="wf-panel-new">
+              <span class="workflow-tab-cmd">mp new</span>
+              <span class="workflow-tab-sub">Scaffold templates</span>
+            </button>
+            <button class="workflow-tab" type="button" role="tab" id="wf-tab-check" aria-selected="false" aria-controls="wf-panel-check">
+              <span class="workflow-tab-cmd">mp check</span>
+              <span class="workflow-tab-sub">Composite gate</span>
+            </button>
+            <button class="workflow-tab" type="button" role="tab" id="wf-tab-snap" aria-selected="false" aria-controls="wf-panel-snap">
+              <span class="workflow-tab-cmd">mp snap</span>
+              <span class="workflow-tab-sub">Golden frames</span>
+            </button>
+            <button class="workflow-tab" type="button" role="tab" id="wf-tab-verify" aria-selected="false" aria-controls="wf-panel-verify">
+              <span class="workflow-tab-cmd">mp verify</span>
+              <span class="workflow-tab-sub">Locked hashes</span>
+            </button>
+            <button class="workflow-tab" type="button" role="tab" id="wf-tab-build" aria-selected="false" aria-controls="wf-panel-build">
+              <span class="workflow-tab-cmd">mp build</span>
+              <span class="workflow-tab-sub">Android &amp; Web</span>
+            </button>
+            <button class="workflow-tab" type="button" role="tab" id="wf-tab-mcp" aria-selected="false" aria-controls="wf-panel-mcp">
+              <span class="workflow-tab-cmd">mp mcp</span>
+              <span class="workflow-tab-sub">8-tool facade</span>
+            </button>
+          </div>
+
+          <div>
+            <div class="workflow-panel" id="wf-panel-new" role="tabpanel" aria-labelledby="wf-tab-new">
+              <span class="panel-kicker">Templates &amp; Genres</span>
+              <p class="section-desc" style="margin-top:0.5rem;">Scaffold a validated project with schema, agent instructions, manifest, and a buildable Gradle shell in one command.</p>
+              <pre class="workflow-terminal"><code><span class="accent">$</span> mp new ./star-sweeper --template 2d-arcade --genre arcade --json
+{
+  <span class="blue">"ok"</span>: <span class="ok">true</span>,
+  <span class="blue">"template"</span>: "2d-arcade",
+  <span class="blue">"android"</span>: true
+}</code></pre>
+              <div class="meta-spec">
+                <span>Templates: empty, 2d-arcade, rust, luau</span>
+                <span class="meta-sep">&middot;</span>
+                <span>Genres: arcade, puzzle, grid, card</span>
+              </div>
+            </div>
+
+            <div class="workflow-panel" id="wf-panel-check" role="tabpanel" aria-labelledby="wf-tab-check" hidden>
+              <span class="panel-kicker is-blue">Strict JSON Scenes &middot; 32,768 B Budget</span>
+              <p class="section-desc" style="margin-top:0.5rem;">Runs <code>script</code>, Rust <code>fmt &rarr; clippy &rarr; test</code> (when applicable), <code>validate</code>, <code>sim</code>, and <code>snap</code> in order &mdash; enforcing <code>deny_unknown_fields</code> and a 32 KB default JSON payload limit.</p>
+              <pre class="workflow-terminal"><code><span class="accent">$</span> mp check ./star-sweeper --ticks 600 --json
+{
+  <span class="blue">"ok"</span>: <span class="ok">true</span>,
+  <span class="blue">"exit_code"</span>: <span class="ok">0</span>,
+  <span class="blue">"payload_truncated"</span>: false,
+  <span class="blue">"stages"</span>: ["validate", "sim", "snap"]
+}</code></pre>
+              <div class="meta-spec">
+                <span>Exit codes 0&ndash;5</span>
+                <span class="meta-sep">&middot;</span>
+                <span>RFC 6902 mp scene patch</span>
+                <span class="meta-sep">&middot;</span>
+                <span>32,768 B default cap</span>
+              </div>
+            </div>
+
+            <div class="workflow-panel" id="wf-panel-snap" role="tabpanel" aria-labelledby="wf-tab-snap" hidden>
+              <span class="panel-kicker">Headless Visual Inspection</span>
+              <p class="section-desc" style="margin-top:0.5rem;">Capture offscreen PNGs, ASCII layouts, DOM summaries, crops, diffs, and multi-aspect phone matrices without opening a window.</p>
+              <pre class="workflow-terminal"><code><span class="accent">$</span> mp snap --scene ./star-sweeper --matrix --json
+<span class="accent">$</span> mp snap --scene ./star-sweeper \
+    --out ./frame.png --ascii --dom \
+    --crop 0,0,270,480 \
+    --diff ./golden.png ./frame.png</code></pre>
+              <div class="golden-strip" aria-label="Sample golden verification frames">
+                <figure class="golden-item">
+                  <img src="./assets/images/goldens/m2_arcade_t0_all.png" alt="Golden frame for m2_arcade at tick 0" width="270" height="480" loading="lazy" />
+                  <figcaption>m2_arcade_t0</figcaption>
+                </figure>
+                <figure class="golden-item">
+                  <img src="./assets/images/goldens/genre_arcade_t0_all.png" alt="Golden frame for genre_arcade template at tick 0" width="270" height="480" loading="lazy" />
+                  <figcaption>genre_arcade_t0</figcaption>
+                </figure>
+                <figure class="golden-item">
+                  <img src="./assets/images/goldens/genre_puzzle_t0_all.png" alt="Golden frame for genre_puzzle template at tick 0" width="270" height="480" loading="lazy" />
+                  <figcaption>genre_puzzle_t0</figcaption>
+                </figure>
+                <figure class="golden-item">
+                  <img src="./assets/images/goldens/luau_t0_all.png" alt="Golden frame for Luau template at tick 0" width="270" height="480" loading="lazy" />
+                  <figcaption>luau_t0</figcaption>
+                </figure>
+              </div>
+            </div>
+
+            <div class="workflow-panel" id="wf-panel-verify" role="tabpanel" aria-labelledby="wf-tab-verify" hidden>
+              <span class="badge badge-pass">20/20 Matrix Hash Checks PASS</span>
+              <p class="section-desc" style="margin-top:0.65rem;">Replay 600 ticks at 60 Hz across debug/release and Rust <code>1.96.0</code> / <code>1.100.1</code> to catch simulation drift immediately.</p>
+              <pre class="workflow-terminal"><code><span class="accent">$</span> mp sim ./star-sweeper --ticks 600 --seed 42 \
+    --date 2026-01-01 --input ./test-input.json \
+    --expect ed1947465865795a --json
+<span class="ok">PASS</span> state_hash=ed1947465865795a (exit 0)</code></pre>
+              <div class="hash-list" aria-label="Locked 600-tick determinism hashes">
+                <div class="hash-row"><span>Star Sweeper, replay</span><code>ed1947465865795a</code></div>
+                <div class="hash-row"><span>Star Sweeper, no input</span><code>f55156021c8928ca</code></div>
+                <div class="hash-row"><span>Fresh 2d-arcade</span><code>04f1d8d81584f121</code></div>
+                <div class="hash-row"><span>2D physics world</span><code>fa0e4d70d541df7e</code></div>
+                <div class="hash-row"><span>Luau state</span><code>a323325b725f8342</code></div>
+              </div>
+            </div>
+
+            <div class="workflow-panel" id="wf-panel-build" role="tabpanel" aria-labelledby="wf-tab-build" hidden>
+              <span class="panel-kicker is-blue">Android APK / AAB &amp; Offline WASM</span>
+              <p class="section-desc" style="margin-top:0.5rem;">Release builds enforce 16 KB ELF alignment, <code>zipalign -c -P 16 4</code>, and the base <code>&lt; 5,000,000 B</code> APK ceiling. Web builds output offline WebGPU/WebGL2 bundles.</p>
+              <pre class="workflow-terminal"><code><span class="accent">$</span> mp build android --release --apk --abi arm64-v8a ./star-sweeper
+<span class="accent">$</span> mp build android --release --aab --abi all ./star-sweeper
+<span class="accent">$</span> mp build web --release ./star-sweeper</code></pre>
+              <div class="meta-spec">
+                <span class="meta-spec-pass">Base APK &lt; 5,000,000 B</span>
+                <span class="meta-sep">&middot;</span>
+                <span>4/4 LOAD at 0x4000</span>
+                <span class="meta-sep">&middot;</span>
+                <span>WebGPU + WebGL2</span>
+              </div>
+            </div>
+
+            <div class="workflow-panel" id="wf-panel-mcp" role="tabpanel" aria-labelledby="wf-tab-mcp" hidden>
+              <span class="panel-kicker">JSON-RPC 2.0 MCP &middot; &le; 8,192 B Schema</span>
+              <p class="section-desc" style="margin-top:0.5rem;">Run <code>mp mcp ./star-sweeper</code> over stdio to give AI coding agents a lean, cache-stable 8-tool surface verified within the 8,192 B context budget.</p>
+              <pre class="workflow-terminal"><code><span class="accent">$</span> mp mcp ./star-sweeper --tools
+<span class="ok">8 tools</span> serialized within &lt;= 8,192 B schema cap</code></pre>
+              <div class="tool-grid" aria-label="Verified MCP tools">
+                <code class="tool-chip">mp_check</code>
+                <code class="tool-chip">mp_perceive</code>
+                <code class="tool-chip">mp_playtest</code>
+                <code class="tool-chip">mp_scene_patch</code>
+                <code class="tool-chip">mp_schema</code>
+                <code class="tool-chip">mp_sim</code>
+                <code class="tool-chip">mp_snap</code>
+                <code class="tool-chip">mp_validate</code>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <details class="exit-codes">
+          <summary>Structured Exit Codes Reference (0&ndash;5)</summary>
+          <div class="exit-codes-grid">
+            <div class="exit-code-row"><code>0</code><span>Success &mdash; bounded JSON reports may include warnings.</span></div>
+            <div class="exit-code-row"><code>1</code><span>Validation or usage error &mdash; fix scene JSON, asset refs, or flags.</span></div>
+            <div class="exit-code-row"><code>2</code><span>Missing or unreadable direct input or other I/O error.</span></div>
+            <div class="exit-code-row"><code>3</code><span>Simulation divergence (or <code>lost</code>/<code>stuck</code> in <code>mp playtest</code>).</span></div>
+            <div class="exit-code-row"><code>4</code><span>Toolchain, GPU, rendering, signing, size, or 16 KB gate failure.</span></div>
+            <div class="exit-code-row"><code>5</code><span>Scene revision conflict (<code>REV_MISMATCH</code>) &mdash; revalidate and retry.</span></div>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Section 5: Architecture Hairline-Divided 3x2 Grid -->
+    <section class="section" id="architecture" aria-labelledby="arch-title">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Architecture</span>
+          <h2 class="section-title" id="arch-title">Small, deterministic, and fail-closed.</h2>
+          <p class="section-desc">Every optional subsystem compiles completely out when unused. Ship only the bytes your game actually needs.</p>
+        </div>
+
+        <div class="arch-grid">
+          <article class="arch-item is-bronze">
+            <span class="arch-kicker">01 &middot; Rendering</span>
+            <h3>2D Core &amp; Opt-In Hybrid 3D</h3>
+            <p>Four-mode instanced 2D quads, MSDF text, and taffy flexbox HUDs. Enable <code>mp_render_3d</code> for depth-buffered lit geometry when you need it.</p>
+            <span class="arch-proof">0 KB for 2D-only games</span>
+          </article>
+          <article class="arch-item is-blue">
+            <span class="arch-kicker">02 &middot; Simulation</span>
+            <h3>Deterministic 60 Hz &amp; 2D Physics</h3>
+            <p>Locked 1/60 s simulation steps with up to 256 rigid bodies and zero Rust heap allocations after warm-up across measured hot loops.</p>
+            <span class="arch-proof">0.27 ms/step at 256 bodies</span>
+          </article>
+          <article class="arch-item is-blue">
+            <span class="arch-kicker">03 &middot; Targets</span>
+            <h3>Android &amp; Offline WebAssembly</h3>
+            <p>Ship <code>minSdk 27</code> / <code>targetSdk 36</code> APKs and multi-ABI AABs, plus offline WebGPU/WebGL2 bundles. Iterate live in the <code>winit</code>/<code>wgpu</code> desktop preview.</p>
+            <span class="arch-proof">3 MiB max gzipped scriptless WASM (WebGPU + WebGL2)</span>
+          </article>
+          <article class="arch-item is-bronze">
+            <span class="arch-kicker">04 &middot; Authoring</span>
+            <h3>JSON Scenes, Rust, &amp; Sandboxed Luau</h3>
+            <p>Author data-only strict JSON scenes, custom Rust systems, or opt-in Luau scripts with bounded memory growth and strict typing checks.</p>
+            <span class="arch-proof">0 B Lua delta / 600 ticks &middot; 5.76 MB opt-in APK</span>
+          </article>
+          <article class="arch-item">
+            <span class="arch-kicker">05 &middot; Services</span>
+            <h3>Zero-Bloat Monetization &amp; Services</h3>
+            <p>AdMob XOR LevelPlay, Play Billing, and Play Games are compiled completely out of the base APK and absent on Web. Enabled SDKs require manifest IDs and consent gating.</p>
+            <span class="arch-proof">Fail-closed opt-in SDKs</span>
+          </article>
+          <article class="arch-item">
+            <span class="arch-kicker">06 &middot; Verification</span>
+            <h3>Built for Offline Verification</h3>
+            <p>Verify changes without opening a window using RFC 6902 scene patching, deterministic replays, fuzzing, and <code>mp bisect</code>.</p>
+            <span class="arch-proof">1,519 host tests &middot; 7/7 Java 21 scenarios</span>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 6: Workspace Crates Directory -->
+    <section class="section" id="crates" aria-labelledby="crates-title">
+      <div class="container">
+        <div class="section-header-row">
+          <div>
+            <span class="section-kicker">Workspace Crates</span>
+            <h2 class="section-title" id="crates-title">20 publishable crates, topologically ordered</h2>
+            <p class="section-desc">Dual-licensed under MIT OR Apache-2.0 with docs.rs parity and explicit dependency layering.</p>
+          </div>
+        </div>
+
+        <div class="crates-toolbar">
+          <label class="sr-only" for="crates-search">Filter crates</label>
+          <input class="crates-search" type="search" id="crates-search" placeholder="Filter crates (e.g. physics, audio, web)..." />
+          <button class="btn btn-secondary btn-sm" type="button" id="crates-toggle" aria-expanded="false" aria-controls="crates-grid">Show all 20 crates</button>
+          <span class="crates-count" id="crates-count">20 / 20</span>
+        </div>
+
+        <div class="crates-grid" id="crates-grid">
+          <article class="crate-card" data-crate="mindpalace-core deterministic maths colours time rng">
+            <div class="crate-top"><span class="crate-name">mindpalace-core</span><span class="crate-order">01</span></div>
+            <p class="crate-desc">Deterministic maths, colours, time and RNG for MindPalace</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-core" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-core" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card" data-crate="mindpalace-platform lifecycle events platform service seams android desktop">
+            <div class="crate-top"><span class="crate-name">mindpalace-platform</span><span class="crate-order">02</span></div>
+            <p class="crate-desc">Lifecycle events and platform service seams shared by Android and desktop</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-platform" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-platform" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card" data-crate="mindpalace-audio real-time stereo mixer aaudio cpal headless">
+            <div class="crate-top"><span class="crate-name">mindpalace-audio</span><span class="crate-order">03</span></div>
+            <p class="crate-desc">Real-time stereo mixer with AAudio, cpal, and headless backends</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-audio" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-audio" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card" data-crate="mindpalace-schema strict declarative scene manifest types">
+            <div class="crate-top"><span class="crate-name">mindpalace-schema</span><span class="crate-order">04</span></div>
+            <p class="crate-desc">Strict declarative scene and manifest types</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-schema" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-schema" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card" data-crate="mindpalace-ecs deterministic entity storage hecs">
+            <div class="crate-top"><span class="crate-name">mindpalace-ecs</span><span class="crate-order">05</span></div>
+            <p class="crate-desc">Deterministic entity storage on top of hecs</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-ecs" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-ecs" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card" data-crate="mindpalace-physics-2d opt-in deterministic zero-allocation rigid-body physics">
+            <div class="crate-top"><span class="crate-name">mindpalace-physics-2d</span><span class="crate-order">06</span></div>
+            <p class="crate-desc">Opt-in deterministic zero-allocation 2D rigid-body physics (0 KB when disabled)</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-physics-2d" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-physics-2d" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card is-collapsed" data-crate="mindpalace-render lazy lifecycle-safe wgpu surface frame loop">
+            <div class="crate-top"><span class="crate-name">mindpalace-render</span><span class="crate-order">07</span></div>
+            <p class="crate-desc">Lazy, lifecycle-safe wgpu surface and frame loop</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-render" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-render" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card is-collapsed" data-crate="mindpalace-ui gpu-free taffy flexbox layout 2d ui hud">
+            <div class="crate-top"><span class="crate-name">mindpalace-ui</span><span class="crate-order">08</span></div>
+            <p class="crate-desc">GPU-free taffy flexbox layout for the 2D UI and runtime HUD</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-ui" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-ui" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card is-collapsed" data-crate="mindpalace-tools host-only png encoding asset baking json schema">
+            <div class="crate-top"><span class="crate-name">mindpalace-tools</span><span class="crate-order">09</span></div>
+            <p class="crate-desc">Host-only PNG encoding, asset baking and JSON Schema generation</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-tools" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-tools" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card is-collapsed" data-crate="mindpalace-render-2d instanced quads atlases msdf text taffy ui">
+            <div class="crate-top"><span class="crate-name">mindpalace-render-2d</span><span class="crate-order">10</span></div>
+            <p class="crate-desc">Four-mode instanced 2D quads, atlases, MSDF text and taffy UI</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-render-2d" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-render-2d" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card is-collapsed" data-crate="mindpalace-render-3d gles3 depth-buffered 3d pipeline">
+            <div class="crate-top"><span class="crate-name">mindpalace-render-3d</span><span class="crate-order">11</span></div>
+            <p class="crate-desc">GLES3-safe depth-buffered 3D pipeline (vertex/index/uniform buffers only)</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-render-3d" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-render-3d" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card is-collapsed" data-crate="mindpalace-runtime deterministic game app component registry canonical snapshots">
+            <div class="crate-top"><span class="crate-name">mindpalace-runtime</span><span class="crate-order">12</span></div>
+            <p class="crate-desc">Deterministic game app, component registry and canonical snapshots</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-runtime" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-runtime" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card is-collapsed" data-crate="mindpalace-android gameactivity host lifecycle surface recreation ui-thread">
+            <div class="crate-top"><span class="crate-name">mindpalace-android</span><span class="crate-order">13</span></div>
+            <p class="crate-desc">GameActivity host: lifecycle pump, surface recreation, UI-thread dispatch</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-android" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-android" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card is-collapsed" data-crate="mindpalace-desktop preview window scenes">
+            <div class="crate-top"><span class="crate-name">mindpalace-desktop</span><span class="crate-order">14</span></div>
+            <p class="crate-desc">Desktop preview window for MindPalace scenes</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-desktop" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-desktop" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card is-collapsed" data-crate="mindpalace-mobile-kit opt-in zero-allocation mobile game helpers">
+            <div class="crate-top"><span class="crate-name">mindpalace-mobile-kit</span><span class="crate-order">15</span></div>
+            <p class="crate-desc">Opt-in zero-allocation mobile game helpers (0 KB when unused)</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-mobile-kit" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-mobile-kit" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card is-collapsed" data-crate="mindpalace-script opt-in sandboxed luau strict scripting">
+            <div class="crate-top"><span class="crate-name">mindpalace-script</span><span class="crate-order">16</span></div>
+            <p class="crate-desc">Opt-in sandboxed Luau --!strict scripting layer (0 KB when disabled)</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-script" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-script" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card is-collapsed" data-crate="mindpalace-player-host reusable player host data-only projects">
+            <div class="crate-top"><span class="crate-name">mindpalace-player-host</span><span class="crate-order">17</span></div>
+            <p class="crate-desc">Reusable player host (settings, scene loading, Android presentation) for data-only projects</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-player-host" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-player-host" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card is-collapsed" data-crate="mindpalace-runner static host runner compiled gameplugin">
+            <div class="crate-top"><span class="crate-name">mindpalace-runner</span><span class="crate-order">18</span></div>
+            <p class="crate-desc">Static host runner for games with a compiled GamePlugin</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-runner" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-runner" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card is-collapsed" data-crate="mindpalace-web browser host foundation web builds wasm">
+            <div class="crate-top"><span class="crate-name">mindpalace-web</span><span class="crate-order">19</span></div>
+            <p class="crate-desc">Browser host foundation for MindPalace web builds</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-web" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-web" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+          <article class="crate-card is-collapsed" data-crate="mindpalace-cli mp command line tool scaffold validate simulate snapshot preview">
+            <div class="crate-top"><span class="crate-name">mindpalace-cli</span><span class="crate-order">20</span></div>
+            <p class="crate-desc">The <code>mp</code> command line tool: scaffold, validate, simulate, snapshot, preview</p>
+            <div class="crate-links"><a href="https://docs.rs/mindpalace-cli" target="_blank" rel="noopener noreferrer">docs.rs</a><a href="https://crates.io/crates/mindpalace-cli" target="_blank" rel="noopener noreferrer">crates.io</a></div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <a class="brand-slot" href="./">
+            <span class="brand-mark" aria-hidden="true">MP</span>
+            <span class="brand-wordmark">MINDPALACE</span>
+          </a>
+          <p class="footer-note">Deterministic 60 Hz Rust game engine for Android, WebAssembly, and AI agents.</p>
+        </div>
+
+        <div class="footer-col">
+          <h3>Resources</h3>
+          <ul>
+            <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki" target="_blank" rel="noopener noreferrer">GitHub Wiki</a></li>
+            <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki/CLI-Reference" target="_blank" rel="noopener noreferrer">CLI Reference</a></li>
+            <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a></li>
+            <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt" target="_blank" rel="noopener noreferrer">llms.txt</a></li>
+            <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/releases" target="_blank" rel="noopener noreferrer">Releases</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Ecosystem</h3>
+          <ul>
+            <li><a href="https://crates.io/crates/mindpalace-cli" target="_blank" rel="noopener noreferrer">crates.io</a></li>
+            <li><a href="https://docs.rs/mindpalace-core" target="_blank" rel="noopener noreferrer">docs.rs</a></li>
+            <li><a href="./games/">Games Showcase</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Community</h3>
+          <ul>
+            <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/issues" target="_blank" rel="noopener noreferrer">Issues</a></li>
+            <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/discussions" target="_blank" rel="noopener noreferrer">Discussions</a></li>
+          </ul>
+          <p class="footer-soon">More community channels coming soon.</p>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>Dual-licensed under MIT OR Apache-2.0</span>
+        <span>MSRV 1.96 &middot; v0.16.0</span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
