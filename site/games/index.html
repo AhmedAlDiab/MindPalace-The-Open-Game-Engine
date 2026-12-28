@@ -22,7 +22,7 @@
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" />
 
   <link rel="stylesheet" href="../css/tokens.css" />
   <link rel="stylesheet" href="../css/base.css" />
@@ -37,7 +37,7 @@
       <a class="brand-slot" href="../" aria-label="MindPalace home">
         <span class="brand-mark" aria-hidden="true">MP</span>
         <span class="brand-wordmark">MINDPALACE</span>
-        <span class="version-pill">v0.16.0</span>
+        <span class="version-pill">v0.17.0</span>
       </a>
 
       <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Toggle navigation menu">
@@ -46,9 +46,9 @@
 
       <nav class="nav-links" id="primary-nav" aria-label="Primary navigation">
         <a class="nav-link" href="./" aria-current="page">Games</a>
-        <a class="nav-link" href="../#workflow">Workflow</a>
-        <a class="nav-link" href="../#architecture">Architecture</a>
-        <a class="nav-link" href="../#crates">Crates</a>
+        <a class="nav-link" href="../#features">Features</a>
+        <a class="nav-link" href="../#workflow">AI Workflow</a>
+        <a class="nav-link" href="../#whats-new">What&rsquo;s New</a>
         <a class="nav-link" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki" target="_blank" rel="noopener noreferrer">Docs</a>
         <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine" target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
@@ -56,7 +56,7 @@
   </header>
 
   <main id="main">
-    <section class="games-hero" aria-labelledby="games-page-title">
+    <section class="games-hero dot-matrix" aria-labelledby="games-page-title">
       <div class="container games-hero-row">
         <div>
           <span class="section-kicker">Showcase Directory</span>
@@ -87,15 +87,15 @@
             </div>
             <div class="game-card-body">
               <div class="stage-meta">
-                <span class="badge badge-bronze">Engine Demo</span>
+                <span class="badge badge-blue">Engine Demo</span>
                 <span class="meta-spec">2D <span class="meta-sep">&middot;</span> Android <span class="meta-sep">&middot;</span> Web</span>
               </div>
               <h2>Star Sweeper</h2>
-              <p>MindPalace's flagship 2D example game featuring sprites, touch controls, MSDF HUD text, procedural audio, and locked 600-tick deterministic replay verification.</p>
-              <div class="meta-spec meta-spec-pass">4.68 MB APK <span class="meta-sep">&middot;</span> 60 Hz Locked <span class="meta-sep">&middot;</span> Hash ed1947465865795a</div>
+              <p>A complete 2D arcade reference game featuring responsive controls, particle effects, sound, and deterministic replays that run identically on Android and the Web.</p>
+              <div class="meta-spec meta-spec-pass">4.68 MB Android Build <span class="meta-sep">&middot;</span> 60 Hz Deterministic <span class="meta-sep">&middot;</span> 2D + Audio</div>
               <div class="game-card-actions">
-                <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m2_arcade" target="_blank" rel="noopener noreferrer">View Source</a>
-                <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki" target="_blank" rel="noopener noreferrer">Read Docs</a>
+                <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m2_arcade" target="_blank" rel="noopener noreferrer">Explore Demo Code</a>
+                <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki" target="_blank" rel="noopener noreferrer">Engine Docs</a>
               </div>
             </div>
           </article>
@@ -106,21 +106,21 @@
             </div>
             <div class="game-card-body">
               <div class="stage-meta">
-                <span class="badge badge-bronze">Engine Demo</span>
+                <span class="badge badge-blue">Engine Demo</span>
                 <span class="meta-spec">Hybrid 3D <span class="meta-sep">&middot;</span> Android <span class="meta-sep">&middot;</span> Web</span>
               </div>
               <h2>Hybrid 3D Showcase</h2>
-              <p>Demonstrates MindPalace's composable 3D pipeline (mp_render_3d) with depth-buffered lit geometry and a 2D UI overlay in a single render encoder.</p>
-              <div class="meta-spec meta-spec-pass">0 KB When Unused <span class="meta-sep">&middot;</span> WebGPU + WebGL2 <span class="meta-sep">&middot;</span> 16 KB Aligned</div>
+              <p>Shows how MindPalace combines lit 3D geometry with a crisp 2D UI layer in one lightweight package. If your game is 2D-only, the 3D engine is completely left out.</p>
+              <div class="meta-spec meta-spec-pass">0 KB in 2D Games <span class="meta-sep">&middot;</span> Android &amp; Web <span class="meta-sep">&middot;</span> WebGPU + WebGL2</div>
               <div class="game-card-actions">
-                <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m4_hybrid_3d" target="_blank" rel="noopener noreferrer">View Source</a>
-                <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki/Architecture" target="_blank" rel="noopener noreferrer">Architecture</a>
+                <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m4_hybrid_3d" target="_blank" rel="noopener noreferrer">Explore Demo Code</a>
+                <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki/Architecture" target="_blank" rel="noopener noreferrer">Engine Docs</a>
               </div>
             </div>
           </article>
 
           <article class="submit-card">
-            <span class="badge badge-bronze">Open Submissions</span>
+            <span class="badge badge-blue">Open Submissions</span>
             <h2>Share your game</h2>
             <p>Shipped a title or built a playable prototype with MindPalace? Open a showcase issue and get featured here.</p>
             <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/issues/new?labels=showcase&amp;title=Showcase%3A+%5BGame+Title%5D&amp;body=**Game+Title%3A**+%0A**Status%3A**+Released+%2F+Playable+Demo%0A**Platforms%3A**+Android+%2F+Web%0A**Dimensions%3A**+2D+%2F+Hybrid+3D%0A**Scripting%3A**+JSON+Scene+%2F+Rust+%2F+Luau%0A**Link%3A**+%0A**Short+Description%3A**+%0A**Screenshot+(attach+below)%3A**+" target="_blank" rel="noopener noreferrer">Submit your game &rarr;</a>
@@ -174,7 +174,7 @@
 
       <div class="footer-bottom">
         <span>Dual-licensed under MIT OR Apache-2.0</span>
-        <span>MSRV 1.96 &middot; v0.16.0</span>
+        <span>MSRV 1.96 &middot; v0.17.0</span>
       </div>
     </div>
   </footer>

@@ -111,7 +111,7 @@ function initWorkflowTabs() {
 
 function renderSlideMarkup(item) {
   const statusLabel = item.status === 'released' ? 'Released' : 'Engine Demo';
-  const statusClass = item.status === 'released' ? 'badge-pass' : 'badge-bronze';
+  const statusClass = item.status === 'released' ? 'badge-pass' : 'badge-blue';
   const orientClass = item.imageOrientation === 'landscape' ? 'is-landscape' : 'is-portrait';
   const specs = [item.dimensions, ...(item.platforms || [])]
     .map((s) => escapeHtml(s))
@@ -229,9 +229,10 @@ async function initSlideshow() {
 function initCratesDirectory() {
   const search = document.getElementById('crates-search');
   const toggle = document.getElementById('crates-toggle');
+  const drawer = document.getElementById('crates-drawer');
   const grid = document.getElementById('crates-grid');
   const count = document.getElementById('crates-count');
-  if (!search || !toggle || !grid || !count) return;
+  if (!search || !toggle || !drawer || !grid || !count) return;
 
   const cards = Array.from(grid.querySelectorAll('.crate-card'));
 
@@ -241,19 +242,14 @@ function initCratesDirectory() {
   };
 
   toggle.addEventListener('click', () => {
-    const expanded = grid.classList.toggle('is-expanded');
-    toggle.setAttribute('aria-expanded', String(expanded));
-    toggle.textContent = expanded ? 'Show compact list' : `Show all ${cards.length} crates`;
+    const open = drawer.hidden;
+    drawer.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.textContent = open ? 'Hide Rust packages' : `Browse all ${cards.length} Rust packages`;
   });
 
   search.addEventListener('input', () => {
     const q = search.value.trim().toLowerCase();
-    if (q) {
-      grid.classList.add('is-expanded');
-    } else {
-      const expanded = toggle.getAttribute('aria-expanded') === 'true';
-      grid.classList.toggle('is-expanded', expanded);
-    }
     cards.forEach((card) => {
       const hay = (card.dataset.crate || '').toLowerCase();
       card.hidden = Boolean(q) && !hay.includes(q);
