@@ -54,6 +54,7 @@ pub(crate) fn finish_stage(
     root: &Path,
     plan: &ProjectPlan,
     wasm_bytes: u64,
+    portal: super::portal::PortalTarget,
 ) -> Result<BundleMetrics, Failure> {
     debug_assert!(
         plan.out_name
@@ -116,6 +117,16 @@ pub(crate) fn finish_stage(
             format!("could not write {}: {error}", manifest_path.display()),
         )
     })?;
+    if let Some(bridge) = portal.bridge_js() {
+        let portal_path = stage.join("portal.js");
+        fs::write(&portal_path, bridge).map_err(|error| {
+            Failure::new(
+                ErrorClass::Publish,
+                format!("could not write {}: {error}", portal_path.display()),
+            )
+        })?;
+    }
+    let portal_tags = portal.html_script_tags();
     let html = format!(
         "<!doctype html>\n\
          <html lang=\"en\">\n\
@@ -129,7 +140,7 @@ pub(crate) fn finish_stage(
          </head>\n\
          <body>\n\
          <canvas id=\"{canvas_id}\"></canvas>\n\
-         <script type=\"module\">\n\
+         {portal_tags}<script type=\"module\">\n\
          const ERROR_STYLE = \"position:fixed;left:0;right:0;bottom:0;z-index:2147483647;margin:0;padding:12px 16px;max-height:50vh;overflow:auto;color:#ff5555;background:#000;font:13px/1.4 monospace;white-space:pre-wrap;word-break:break-word;\";\n\
          function showBootError(err) {{\n\
            console.error(err);\n\
@@ -168,6 +179,7 @@ pub(crate) fn finish_stage(
         canvas_id = mp_web::DEFAULT_CANVAS_ID,
         out_name = plan.out_name,
     );
+    portal.verify_external_urls(&html)?;
     let html_path = stage.join("index.html");
     fs::write(&html_path, html).map_err(|error| {
         Failure::new(

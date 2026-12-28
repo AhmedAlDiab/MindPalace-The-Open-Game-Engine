@@ -8,7 +8,7 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mindpalace-mobile-kit = "0.17.0"
+mindpalace-mobile-kit = "0.18.0"
 ```
 
 Rust crate import: `use mp_mobile_kit::*;`

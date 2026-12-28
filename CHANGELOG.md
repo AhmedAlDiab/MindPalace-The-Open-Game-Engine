@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-28
+
+### Added
+- **Deterministic rewind scrubber (`mp rewind`):** Added `mp rewind` tick-window scrubber and causal state diff (`--at`, `--window`, `--step`, `--watch`, `--snap-out`) with deterministic JSON output bounded to `<= 16,384 B`.
+- **Web portal packaging & runtime bridge (`mp build web`, `mp_web`):** Added `--portal <none|itch|poki|crazygames>` packaging adapters and the `window.MPPortal` ad and deduplicated lifecycle bridge (`gameplayStart`/`gameplayStop`, `commercialBreak`, `rewardedBreak`) with fail-closed fallback replies.
+- **Visual PNG diff (`mp diff`):** Added a pure-Rust visual PNG comparator and diff image generator (`--out`, `--threshold`, `--max-diff-pct`) with bounding-box deltas and exit codes `0`/`2`/`3`.
+- **Asset budget auditor (`mp budget`):** Added native project asset-size and preset ceiling auditing (`playable`, `web`, `android`, `custom`) with deterministic category reporting and scratch-directory skipping.
+- **Read-only MCP tool expansion (`mp mcp`):** Exposed `mp_rewind`, `mp_explain`, `mp_diff`, and `mp_budget` as read-only MCP tools (`readOnlyHint: true`, `destructiveHint: false`, 12 tools total) within the `8,192 B` schema ceiling.
+
+### Changed
+- Bumped the Cargo workspace and all 20 publishable `mindpalace-*` crates (plus workspace examples) from `0.17.0` to `0.18.0`.
+
 ## [0.17.0] - 2026-12-28
 
 ### Added

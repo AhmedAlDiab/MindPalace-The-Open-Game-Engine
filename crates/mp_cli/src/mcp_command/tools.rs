@@ -1,13 +1,17 @@
-//! Lean, cache-stable 8-tool MCP schema definitions (`<= 8,192 B`).
+//! Lean, cache-stable 12-tool MCP schema definitions (`<= 8,192 B`).
 
 use serde_json::{Value, json};
 
-/// Sorted names of the 8 domain tools exposed by `mp mcp`.
+/// Sorted names of the 12 domain tools exposed by `mp mcp`.
 pub(crate) fn tool_names() -> Vec<&'static str> {
     vec![
+        "mp_budget",
         "mp_check",
+        "mp_diff",
+        "mp_explain",
         "mp_perceive",
         "mp_playtest",
+        "mp_rewind",
         "mp_scene_patch",
         "mp_schema",
         "mp_sim",
@@ -25,6 +29,19 @@ pub(crate) fn is_mutating_tool(name: &str) -> bool {
 pub(crate) fn tool_definitions() -> Value {
     json!([
         {
+            "name": "mp_budget",
+            "description": "Audit project asset sizes against preset ceilings.",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "preset": { "type": "string" },
+                    "max_bytes": { "type": "integer" }
+                }
+            }
+        },
+        {
             "name": "mp_check",
             "description": "Run Rust, script, validate, sim, snap, matrix, and budget checks.",
             "annotations": { "readOnlyHint": true, "destructiveHint": false },
@@ -34,6 +51,34 @@ pub(crate) fn tool_definitions() -> Value {
                     "path": { "type": "string" },
                     "ticks": { "type": "integer" },
                     "skip_snap": { "type": "boolean" }
+                }
+            }
+        },
+        {
+            "name": "mp_diff",
+            "description": "Compare two PNG images and report pixel diff stats.",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
+            "inputSchema": {
+                "type": "object",
+                "required": ["a", "b"],
+                "properties": {
+                    "a": { "type": "string" },
+                    "b": { "type": "string" },
+                    "out": { "type": "string" },
+                    "threshold": { "type": "integer" },
+                    "max_diff_pct": { "type": "number" }
+                }
+            }
+        },
+        {
+            "name": "mp_explain",
+            "description": "Explain an mp exit code or structured error code.",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
+            "inputSchema": {
+                "type": "object",
+                "required": ["code"],
+                "properties": {
+                    "code": { "type": "string" }
                 }
             }
         },
@@ -64,6 +109,23 @@ pub(crate) fn tool_definitions() -> Value {
                     "from": { "type": "string" },
                     "stuck_window": { "type": "integer" },
                     "out": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "mp_rewind",
+            "description": "Scrub a deterministic tick window ending at --at with causal diffs.",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "at": { "type": "integer" },
+                    "window": { "type": "integer" },
+                    "step": { "type": "integer" },
+                    "seed": { "type": "integer" },
+                    "input": { "type": "string" },
+                    "watch": { "type": "string" }
                 }
             }
         },

@@ -10,6 +10,8 @@ mod fake_exe;
 mod fake_tools;
 #[path = "web_build/helpers.rs"]
 mod helpers;
+#[path = "web_build/portal.rs"]
+mod portal;
 #[path = "web_build/preflight.rs"]
 mod preflight;
 #[path = "web_build/recovery.rs"]

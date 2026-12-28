@@ -23,6 +23,9 @@ fn payload_ceiling(label: &str) -> usize {
         "capabilities" => 24_576,
         "perceive" => 8_192,
         "explain" => 8_192,
+        "diff_png" => 8_192,
+        "budget" => 16_384,
+        "rewind" => 16_384,
         l if l == "snap" || l.starts_with("snap_") => 16_384,
         _ => 32_768,
     }

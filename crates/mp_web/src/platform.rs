@@ -110,6 +110,7 @@ impl PlatformServices for BrowserPlatform {
 pub(crate) fn drain_platform(
     app: &mut GameApp,
     platform: &BrowserPlatform,
+    window: &web_sys::Window,
 ) -> Result<(), crate::WebError> {
     for request in app.take_haptics() {
         match request {
@@ -146,7 +147,9 @@ pub(crate) fn drain_platform(
             StorageRequest::Flush => platform.storage().flush(),
         }
     }
-    app.drain_ad_requests().for_each(drop);
+    for request in app.drain_ad_requests() {
+        crate::portal_bridge::dispatch_ad_request(window, &request, platform);
+    }
     app.drain_billing_requests().for_each(drop);
     app.drain_games_requests().for_each(drop);
     while app.take_screenshot_request().is_some() {
@@ -156,6 +159,11 @@ pub(crate) fn drain_platform(
         match event {
             PlatformEvent::StorageEvent(payload) => {
                 app.apply_storage_reply(mp_platform::decode_reply(&payload));
+            }
+            PlatformEvent::AdEvent(_) | PlatformEvent::BannerEvent(_) => {
+                if let Some(reply) = mp_platform::decode_ad_event(&event) {
+                    app.push_ad_event(reply);
+                }
             }
             PlatformEvent::BackPress => app.push_back_press(),
             other => log::debug!("browser platform ignores event: {other:?}"),

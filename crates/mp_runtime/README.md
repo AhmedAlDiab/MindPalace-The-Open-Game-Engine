@@ -8,7 +8,7 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mindpalace-runtime = "0.17.0"
+mindpalace-runtime = "0.18.0"
 ```
 
 Rust crate import: `use mp_runtime::*;`

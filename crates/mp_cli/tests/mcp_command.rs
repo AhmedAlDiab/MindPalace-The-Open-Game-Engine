@@ -46,7 +46,9 @@ fn mcp_tools_matches_capabilities_and_budget() {
         .map(|c| c["name"].as_str().unwrap())
         .collect();
     for (tool, cmd) in [
+        ("mp_budget", "budget"),
         ("mp_check", "check"),
+        ("mp_diff", "diff"),
         ("mp_perceive", "perceive"),
         ("mp_playtest", "playtest"),
         ("mp_scene_patch", "scene patch"),
@@ -93,7 +95,7 @@ fn mcp_stdio_handles_initialize_list_and_tool_call() {
     assert_eq!(lines[0]["id"], 1);
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "mp");
     assert_eq!(lines[1]["id"], 2);
-    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 12);
     assert_eq!(lines[2]["id"], 3);
     assert_eq!(lines[2]["result"]["isError"], false);
     let body: serde_json::Value =
@@ -372,6 +374,62 @@ fn mcp_configure_emits_exact_configs_for_all_four_clients() {
             .unwrap();
         assert_eq!(wrote.status.code(), Some(0), "write client={client}");
         assert!(dir.join(expected_rel).is_file(), "missing {expected_rel}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_read_only_and_strict_allow_mp_budget_and_mp_diff() {
+    let dir = std::env::temp_dir().join(format!("mp-mcp-bd-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    let img = dir.join("assets/a.png");
+    std::fs::write(&img, b"fake").unwrap();
+
+    for flag in [vec!["--read-only"], vec!["--mode", "strict"]] {
+        let mut args = vec!["mcp", dir.to_str().unwrap()];
+        args.extend(flag.iter().copied());
+        let mut child = Command::new(mp())
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let reqs = [
+            serde_json::json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": "mp_budget", "arguments": { "path": dir.to_str().unwrap() } }
+            }),
+            serde_json::json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": { "name": "mp_diff", "arguments": { "a": img.to_str().unwrap(), "b": img.to_str().unwrap() } }
+            }),
+        ]
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+            + "\n";
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(reqs.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "flag={flag:?}");
+        let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        let lines: Vec<serde_json::Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["result"]["isError"], false, "budget={}", lines[0]);
+        assert!(
+            lines[1].get("error").is_none(),
+            "diff blocked by policy: {}",
+            lines[1]
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

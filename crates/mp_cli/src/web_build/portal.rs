@@ -1,0 +1,163 @@
+//! Web portal SDK packaging adapters for `mp build web --portal`.
+
+use clap::ValueEnum;
+
+use super::error::{ErrorClass, Failure};
+
+/// Official Poki v2 SDK script URL.
+pub(crate) const POKI_SDK_URL: &str = "https://game-cdn.poki.com/scripts/v2/poki-sdk.js";
+/// Official CrazyGames v3 SDK script URL.
+pub(crate) const CRAZYGAMES_SDK_URL: &str = "https://sdk.crazygames.com/crazygames-sdk-v3.js";
+
+/// Supported web portal packaging targets for `mp build web`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub(crate) enum PortalTarget {
+    /// No portal wrapper; preserves zero-external-URL output verbatim.
+    #[default]
+    None,
+    /// itch.io sandboxed iframe packaging (`0` external URLs, offline-safe bridge).
+    Itch,
+    /// Poki SDK packaging with offline-safe no-op fallback.
+    Poki,
+    /// CrazyGames SDK v3 packaging with offline-safe no-op fallback.
+    #[value(name = "crazygames")]
+    CrazyGames,
+}
+
+impl PortalTarget {
+    /// Canonical lowercase CLI/JSON identifier.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Itch => "itch",
+            Self::Poki => "poki",
+            Self::CrazyGames => "crazygames",
+        }
+    }
+
+    /// Returns `true` if this target references an external portal SDK script.
+    pub(crate) fn requires_external_sdk(self) -> bool {
+        matches!(self, Self::Poki | Self::CrazyGames)
+    }
+
+    /// Declared external SDK `<script>` URLs for this target (empty for `none`/`itch`).
+    pub(crate) fn external_sdk_scripts(self) -> &'static [&'static str] {
+        match self {
+            Self::None | Self::Itch => &[],
+            Self::Poki => &[POKI_SDK_URL],
+            Self::CrazyGames => &[CRAZYGAMES_SDK_URL],
+        }
+    }
+
+    /// Validate flag combinations involving `--portal` and `--playable`.
+    pub(crate) fn validate(self, playable: bool) -> Result<(), Failure> {
+        if playable && self.requires_external_sdk() {
+            return Err(Failure::new(
+                ErrorClass::Assets,
+                format!(
+                    "--playable cannot be combined with --portal {}: playable ads must stay offline with 0 external URLs",
+                    self.as_str()
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Deterministic `window.MPPortal` adapter script (`None` for `PortalTarget::None`).
+    pub(crate) fn bridge_js(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Itch => Some(ITCH_BRIDGE_JS),
+            Self::Poki => Some(POKI_BRIDGE_JS),
+            Self::CrazyGames => Some(CRAZYGAMES_BRIDGE_JS),
+        }
+    }
+
+    /// HTML `<script>` tags to insert before the module boot script.
+    pub(crate) fn html_script_tags(self) -> String {
+        let mut out = String::new();
+        for url in self.external_sdk_scripts() {
+            out.push_str(&format!("  <script src=\"{url}\"></script>\n"));
+        }
+        if self.bridge_js().is_some() {
+            out.push_str("  <script src=\"./portal.js\"></script>\n");
+        }
+        out
+    }
+
+    /// Verify that generated HTML/JS only contains allowlisted external URLs for `self`.
+    pub(crate) fn verify_external_urls(self, content: &str) -> Result<(), Failure> {
+        let allow = self.external_sdk_scripts();
+        let mut rest = content;
+        while let Some(idx) = rest.find("http://").or_else(|| rest.find("https://")) {
+            let candidate = &rest[idx..];
+            let end = candidate
+                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')'))
+                .unwrap_or(candidate.len());
+            let url = &candidate[..end];
+            if !allow.contains(&url) {
+                return Err(Failure::new(
+                    ErrorClass::Publish,
+                    format!(
+                        "bundle for --portal {} contains disallowed external URL: {url}",
+                        self.as_str()
+                    ),
+                ));
+            }
+            rest = &candidate[end..];
+        }
+        Ok(())
+    }
+}
+
+const ITCH_BRIDGE_JS: &str = r#"(function () {
+  "use strict";
+  function fitViewport() {
+    var d = document.documentElement;
+    d.style.margin = "0";
+    d.style.padding = "0";
+    d.style.overflow = "hidden";
+    d.style.width = "100%";
+    d.style.height = "100%";
+  }
+  window.MPPortal = {
+    name: "itch",
+    init: function () { fitViewport(); window.addEventListener("resize", fitViewport); return Promise.resolve(); },
+    gameplayStart: function () {},
+    gameplayStop: function () {},
+    happyTime: function () {},
+    commercialBreak: function () { return Promise.resolve(); },
+    rewardedBreak: function () { return Promise.resolve(false); }
+  };
+})();
+"#;
+
+const POKI_BRIDGE_JS: &str = r#"(function () {
+  "use strict";
+  function sdk() { return window.PokiSDK || null; }
+  window.MPPortal = {
+    name: "poki",
+    init: function () { var s = sdk(); return s && s.init ? s.init() : Promise.resolve(); },
+    gameplayStart: function () { var s = sdk(); if (s && s.gameplayStart) s.gameplayStart(); },
+    gameplayStop: function () { var s = sdk(); if (s && s.gameplayStop) s.gameplayStop(); },
+    happyTime: function (v) { var s = sdk(); if (s && s.happyTime) s.happyTime(v == null ? 1 : v); },
+    commercialBreak: function () { var s = sdk(); return s && s.commercialBreak ? s.commercialBreak() : Promise.resolve(); },
+    rewardedBreak: function () { var s = sdk(); return s && s.rewardedBreak ? s.rewardedBreak() : Promise.resolve(false); }
+  };
+})();
+"#;
+
+const CRAZYGAMES_BRIDGE_JS: &str = r#"(function () {
+  "use strict";
+  function sdk() { return window.CrazyGames && window.CrazyGames.SDK ? window.CrazyGames.SDK : null; }
+  window.MPPortal = {
+    name: "crazygames",
+    init: function () { var s = sdk(); return s && s.init ? s.init() : Promise.resolve(); },
+    gameplayStart: function () { var s = sdk(); if (s && s.game && s.game.gameplayStart) s.game.gameplayStart(); },
+    gameplayStop: function () { var s = sdk(); if (s && s.game && s.game.gameplayStop) s.game.gameplayStop(); },
+    happyTime: function () { var s = sdk(); if (s && s.game && s.game.happytime) s.game.happytime(); },
+    commercialBreak: function () { var s = sdk(); return s && s.ad && s.ad.requestAd ? s.ad.requestAd("midgame") : Promise.resolve(); },
+    rewardedBreak: function () { var s = sdk(); return s && s.ad && s.ad.requestAd ? s.ad.requestAd("rewarded").then(function () { return true; }, function () { return false; }) : Promise.resolve(false); }
+  };
+})();
+"#;
