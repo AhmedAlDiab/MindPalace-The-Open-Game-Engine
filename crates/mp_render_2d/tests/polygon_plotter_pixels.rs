@@ -188,3 +188,28 @@ fn polygon_pipeline_overflow_mid_frame_preserves_prior_pass() {
         "second pass must be blue after overflow: {blue:?}"
     );
 }
+
+#[test]
+fn concave_radar_plot_uses_ear_clipping_without_notch_spill() {
+    let mut batch = PolygonBatch::with_capacity(512, 1024);
+    let style = PlotStyle {
+        stroke_width: 0.0,
+        stroke_color: [0.0; 4],
+        fill_color: Some([1.0, 0.0, 0.0, 1.0]),
+        guide_color: None,
+    };
+    plot_radar(
+        &mut batch,
+        [80.0, 60.0],
+        40.0,
+        &[1.0, 0.15, 1.0, 0.15, 1.0, 0.15],
+        style,
+    );
+    let pixels = render_batch(&batch);
+    assert!(px(&pixels, 80, 60)[0] > 200, "radar centre must be filled");
+    // Notch between spikes 0 and 2 lies along -30 degrees; radius 20 is outside the polygon.
+    assert!(
+        px(&pixels, 97, 50)[0] < 20,
+        "concave radar notch must stay empty"
+    );
+}

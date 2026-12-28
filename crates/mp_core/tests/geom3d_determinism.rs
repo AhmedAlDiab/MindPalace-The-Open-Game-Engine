@@ -104,6 +104,19 @@ fn hull_fitters_are_deterministic_under_reordering() {
     let c1 = fit_capsule3(&pts).unwrap();
     let c2 = fit_capsule3(&rev).unwrap();
     assert_eq!(c1, c2);
+    for p in &pts {
+        let ab = [c1.b[0] - c1.a[0], c1.b[1] - c1.a[1], c1.b[2] - c1.a[2]];
+        let ap = [p[0] - c1.a[0], p[1] - c1.a[1], p[2] - c1.a[2]];
+        let len_sq = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+        let t = if len_sq > 0.0 {
+            ((ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / len_sq).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let d = [ap[0] - ab[0] * t, ap[1] - ab[1] * t, ap[2] - ab[2] * t];
+        let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        assert!(dist <= c1.radius + 1e-5, "vertex {p:?} outside capsule");
+    }
 
     let h1 = fit_convex_hull3(&pts, 12).unwrap();
     let h2 = fit_convex_hull3(&rev, 12).unwrap();
@@ -124,6 +137,18 @@ fn mesh_bvh3_pick_matches_bruteforce() {
     assert_eq!(brute.triangle_index, accel.triangle_index);
     assert!((brute.hit.t - accel.hit.t).abs() < 1e-5);
     assert!((accel.hit.t - 4.0).abs() < 1e-5);
+
+    // Near-edge ray just outside the unpadded slab, inside triangle tolerance.
+    let edge = Ray3::new([1.0 + 5e-8, 0.0, 5.0], [0.0, 0.0, -1.0], 20.0);
+    let brute_edge = pick_mesh_triangles(&edge, &positions, &indices);
+    let accel_edge = picker.pick(&edge, &positions, &indices);
+    assert_eq!(
+        brute_edge.map(|h| h.triangle_index),
+        accel_edge.map(|h| h.triangle_index)
+    );
+    if let (Some(b), Some(a)) = (brute_edge, accel_edge) {
+        assert!((b.hit.t - a.hit.t).abs() < 1e-5);
+    }
 
     let tri_hit = ray_triangle(
         &ray,

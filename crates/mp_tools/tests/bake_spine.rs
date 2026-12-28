@@ -93,3 +93,36 @@ fn rejects_cycles_missing_parents_and_negative_times() {
     let _ = std::fs::remove_file(&src);
     let _ = std::fs::remove_file(&out);
 }
+
+#[test]
+fn warns_on_unsupported_slot_color_twocolor_and_draw_order_tracks() {
+    let fixture = r#"{
+        "skeleton": { "spine": "4.1.0" },
+        "bones": [{ "name": "root" }],
+        "slots": [{ "name": "s", "bone": "root", "attachment": "a" }],
+        "animations": {
+            "fx": {
+                "slots": { "s": {
+                    "color": [{ "time": 0, "color": "ffffffff" }],
+                    "twoColor": [{ "time": 0, "light": "ffffffff", "dark": "000000" }]
+                } },
+                "drawOrder": [{ "time": 0 }]
+            }
+        }
+    }"#;
+    let src = temp_file("tracks.json");
+    let out = temp_file("tracks.out.json");
+    std::fs::write(&src, fixture).expect("write fixture");
+    let rep = bake_spine(&src, &out, &SpineBakeOptions::default()).expect("bake");
+    let baked: BakedSpine = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+    for w in [
+        "unsupported slot track: color",
+        "unsupported slot track: twoColor",
+        "unsupported animation track: drawOrder",
+    ] {
+        assert!(rep.warnings.iter().any(|x| x == w), "report missing {w}");
+        assert!(baked.warnings.iter().any(|x| x == w), "baked missing {w}");
+    }
+    let _ = std::fs::remove_file(&src);
+    let _ = std::fs::remove_file(&out);
+}
