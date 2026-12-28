@@ -2,8 +2,8 @@
   {
     "id": "star-sweeper",
     "title": "Star Sweeper",
-    "tagline": "Built-in 2D arcade shooter & reference Android/Web build",
-    "description": "MindPalace's flagship 2D example game featuring sprites, touch controls, MSDF HUD text, procedural audio, and locked 600-tick deterministic replay verification.",
+    "tagline": "Fast-paced 2D arcade shooter built to prove tiny builds and smooth performance",
+    "description": "A complete 2D arcade reference game featuring responsive controls, particle effects, sound, and deterministic replays that run identically on Android and the Web.",
     "status": "demo",
     "featured": true,
     "platforms": ["Android", "Web"],
@@ -11,14 +11,14 @@
     "scripting": "Rust + JSON Scene",
     "image": "assets/images/star-sweeper.png",
     "imageOrientation": "portrait",
-    "metrics": ["4.68 MB APK", "60 Hz Locked", "Hash ed1947465865795a"],
+    "metrics": ["4.68 MB Android Build", "60 Hz Deterministic", "2D + Audio"],
     "links": [
       {
-        "label": "View Source",
+        "label": "Explore Demo Code",
         "url": "https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m2_arcade"
       },
       {
-        "label": "Read Docs",
+        "label": "Engine Docs",
         "url": "https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki"
       }
     ]
@@ -26,23 +26,23 @@
   {
     "id": "hybrid-3d",
     "title": "Hybrid 3D Showcase",
-    "tagline": "Opt-in GLES3-safe 3D pass beneath a crisp 2D HUD",
-    "description": "Demonstrates MindPalace's composable 3D pipeline (mp_render_3d) with depth-buffered lit geometry and a 2D UI overlay in a single render encoder. Completely compiled out of 2D-only games.",
+    "tagline": "Real-time 3D scenes paired with sharp 2D menus — zero bloat for 2D games",
+    "description": "Shows how MindPalace combines lit 3D geometry with a crisp 2D UI layer in one lightweight package. If your game is 2D-only, the 3D engine is completely left out.",
     "status": "demo",
     "featured": true,
     "platforms": ["Android", "Web"],
     "dimensions": "Hybrid 3D",
-    "scripting": "Opt-In mp_render_3d",
+    "scripting": "Opt-In 3D",
     "image": "assets/images/hybrid-3d.png",
     "imageOrientation": "portrait",
-    "metrics": ["0 KB When Unused", "WebGPU + WebGL2", "16 KB Aligned"],
+    "metrics": ["0 KB in 2D Games", "Android & Web", "WebGPU + WebGL2"],
     "links": [
       {
-        "label": "View Source",
+        "label": "Explore Demo Code",
         "url": "https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m4_hybrid_3d"
       },
       {
-        "label": "Architecture",
+        "label": "Engine Docs",
         "url": "https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki/Architecture"
       }
     ]
