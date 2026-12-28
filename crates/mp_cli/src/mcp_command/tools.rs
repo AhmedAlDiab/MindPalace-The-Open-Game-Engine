@@ -1,13 +1,15 @@
-//! Lean, cache-stable 8-tool MCP schema definitions (`<= 8,192 B`).
+//! Lean, cache-stable 10-tool MCP schema definitions (`<= 8,192 B`).
 
 use serde_json::{Value, json};
 
-/// Sorted names of the 8 domain tools exposed by `mp mcp`.
+/// Sorted names of the 10 domain tools exposed by `mp mcp`.
 pub(crate) fn tool_names() -> Vec<&'static str> {
     vec![
         "mp_check",
+        "mp_explain",
         "mp_perceive",
         "mp_playtest",
+        "mp_rewind",
         "mp_scene_patch",
         "mp_schema",
         "mp_sim",
@@ -38,6 +40,18 @@ pub(crate) fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "mp_explain",
+            "description": "Explain an mp exit code or structured error code.",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
+            "inputSchema": {
+                "type": "object",
+                "required": ["code"],
+                "properties": {
+                    "code": { "type": "string" }
+                }
+            }
+        },
+        {
             "name": "mp_perceive",
             "description": "Emit a compact semantic scene graph (entities, relations, affordances, UI).",
             "annotations": { "readOnlyHint": true, "destructiveHint": false },
@@ -64,6 +78,23 @@ pub(crate) fn tool_definitions() -> Value {
                     "from": { "type": "string" },
                     "stuck_window": { "type": "integer" },
                     "out": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "mp_rewind",
+            "description": "Scrub a deterministic tick window ending at --at with causal diffs.",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "at": { "type": "integer" },
+                    "window": { "type": "integer" },
+                    "step": { "type": "integer" },
+                    "seed": { "type": "integer" },
+                    "input": { "type": "string" },
+                    "watch": { "type": "string" }
                 }
             }
         },

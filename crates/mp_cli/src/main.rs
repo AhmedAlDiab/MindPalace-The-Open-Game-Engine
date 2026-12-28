@@ -59,6 +59,7 @@ mod perceive_command;
 mod playtest_command;
 mod preview_server;
 mod project;
+mod rewind_command;
 mod runner;
 mod rust_tools;
 mod save_command;
@@ -430,6 +431,42 @@ enum Command {
         #[arg(long)]
         json: bool,
         /// Bypass the compact JSON budget.
+        #[arg(long)]
+        verbose: bool,
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Inspect a deterministic tick window ending at `--at` with causal state diffs.
+    Rewind {
+        /// Target tick `T` to inspect.
+        #[arg(long, default_value_t = 0)]
+        at: u64,
+        /// Number of sampled ticks ending at `--at` (`1..=64`).
+        #[arg(long, default_value_t = rewind_command::DEFAULT_WINDOW)]
+        window: u64,
+        /// Tick stride between samples (`>= 1`).
+        #[arg(long, default_value_t = 1)]
+        step: u64,
+        /// Deterministic RNG seed.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Input replay JSON.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// UTC date observed by the simulation.
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        date: Option<String>,
+        /// Filter diffs to a single entity name or numeric id.
+        #[arg(long)]
+        watch: Option<String>,
+        /// Optional PNG capture rendered at target tick `--at`.
+        #[arg(long, value_name = "PNG")]
+        snap_out: Option<PathBuf>,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Include full frame diffs up to the 16 KB JSON ceiling.
         #[arg(long)]
         verbose: bool,
         /// Project directory or scene file.
@@ -1226,6 +1263,9 @@ enum BuildCommand {
         /// Optional maximum byte ceiling for `--playable` (default `5,242,880`).
         #[arg(long = "max-bytes")]
         max_bytes: Option<u64>,
+        /// Target web portal packaging wrapper (`none`, `itch`, `poki`, `crazygames`).
+        #[arg(long, value_enum, default_value_t = web_build::PortalTarget::None)]
+        portal: web_build::PortalTarget,
         #[arg(long)]
         json: bool,
         #[arg(long)]
@@ -1624,6 +1664,31 @@ fn main() -> ExitCode {
             baseline_input,
             expect_state,
             date,
+            json,
+            verbose,
+        }),
+        Command::Rewind {
+            at,
+            window,
+            step,
+            seed,
+            input,
+            date,
+            watch,
+            snap_out,
+            json,
+            verbose,
+            path,
+        } => rewind_command::run(rewind_command::Options {
+            path,
+            at,
+            window,
+            step,
+            input,
+            seed,
+            date,
+            watch,
+            snap_out,
             json,
             verbose,
         }),
@@ -2249,6 +2314,7 @@ fn main() -> ExitCode {
                 single_file,
                 playable,
                 max_bytes,
+                portal,
                 json,
                 verbose,
             } => web_build::cmd_build_web(web_build::WebBuildOptions {
@@ -2258,6 +2324,7 @@ fn main() -> ExitCode {
                 single_file,
                 playable,
                 max_bytes,
+                portal,
                 json_output: json,
                 verbose,
             }),

@@ -218,7 +218,7 @@ pub struct SnapshotDiff {
     pub first: Option<FirstDiff>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct FirstDiff {
     pub entity_id: u64,
     pub name: Option<String>,

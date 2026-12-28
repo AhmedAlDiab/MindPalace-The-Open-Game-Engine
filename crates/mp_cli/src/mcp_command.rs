@@ -272,6 +272,32 @@ fn call_tool(exe: &Path, root: &str, name: &str, args: &Value) -> (u8, String) {
             }
             a
         }
+        "mp_explain" => {
+            let code = args.get("code").and_then(Value::as_str).unwrap_or("");
+            vec!["explain".to_owned(), code.to_owned(), "--json".to_owned()]
+        }
+        "mp_rewind" => {
+            let mut a = vec!["rewind".to_owned(), target.to_owned(), "--json".to_owned()];
+            if let Some(t) = args.get("at").and_then(Value::as_u64) {
+                a.extend(["--at".to_owned(), t.to_string()]);
+            }
+            if let Some(w) = args.get("window").and_then(Value::as_u64) {
+                a.extend(["--window".to_owned(), w.to_string()]);
+            }
+            if let Some(s) = args.get("step").and_then(Value::as_u64) {
+                a.extend(["--step".to_owned(), s.to_string()]);
+            }
+            if let Some(s) = args.get("seed").and_then(Value::as_u64) {
+                a.extend(["--seed".to_owned(), s.to_string()]);
+            }
+            if let Some(i) = args.get("input").and_then(Value::as_str) {
+                a.extend(["--input".to_owned(), i.to_owned()]);
+            }
+            if let Some(w) = args.get("watch").and_then(Value::as_str) {
+                a.extend(["--watch".to_owned(), w.to_owned()]);
+            }
+            a
+        }
         "mp_perceive" => {
             let mut a = vec![
                 "perceive".to_owned(),

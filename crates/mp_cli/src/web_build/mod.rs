@@ -8,6 +8,7 @@ mod doctor;
 mod error;
 mod fs_walk;
 mod out_path;
+mod portal;
 mod project;
 mod publish;
 mod publish_recover;
@@ -23,6 +24,7 @@ use self::error::{ErrorClass, Failure};
 use self::out_path::{OutTarget, resolve_out};
 use crate::CliError;
 
+pub(crate) use self::portal::PortalTarget;
 pub(crate) use self::single_file::PLAYABLE_DEFAULT_MAX_BYTES;
 
 /// Parsed CLI options for `mp build web`.
@@ -33,6 +35,7 @@ pub(crate) struct WebBuildOptions<'a> {
     pub(crate) single_file: bool,
     pub(crate) playable: bool,
     pub(crate) max_bytes: Option<u64>,
+    pub(crate) portal: PortalTarget,
     pub(crate) json_output: bool,
     pub(crate) verbose: bool,
 }
@@ -44,6 +47,7 @@ struct BuildReport {
     single_file_bytes: Option<u64>,
     playable: bool,
     playable_max_bytes: Option<u64>,
+    portal: PortalTarget,
     metrics: publish::BundleMetrics,
     cargo_wasm_bytes: u64,
     assets: Vec<String>,
@@ -63,6 +67,8 @@ pub(crate) fn cmd_build_web(opts: WebBuildOptions<'_>) -> Result<u8, CliError> {
                     "release": opts.release,
                     "scripting": report.scripting,
                     "single_file": report.single_file,
+                    "portal": report.portal.as_str(),
+                    "external_sdk_scripts": report.portal.external_sdk_scripts(),
                     "out_dir": report.target.display().to_string(),
                     "wasm_bytes": report.metrics.wasm_bytes,
                     "cargo_wasm_bytes": report.cargo_wasm_bytes,
@@ -133,6 +139,7 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
             "--max-bytes requires --playable",
         ));
     }
+    opts.portal.validate(opts.playable)?;
     let effective_single_file = opts.single_file || opts.playable;
     let playable_max_bytes = opts
         .playable
@@ -156,6 +163,7 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
         &artifact,
         effective_single_file,
         playable_max_bytes,
+        opts.portal,
     ) {
         Ok(res) => res,
         Err(failure) => {
@@ -172,6 +180,7 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
         single_file_bytes,
         playable: opts.playable,
         playable_max_bytes,
+        portal: opts.portal,
         metrics,
         cargo_wasm_bytes: artifact.cargo_wasm_bytes,
         assets,
@@ -187,11 +196,12 @@ fn stage_and_publish(
     artifact: &cargo::CargoArtifact,
     single_file: bool,
     playable_max_bytes: Option<u64>,
+    portal: PortalTarget,
 ) -> Result<(publish::BundleMetrics, Option<u64>), Failure> {
     let wasm_bytes = bindgen::run_bindgen(&artifact.path, &plan.out_name, stage)?;
-    let mut metrics = publish::finish_stage(stage, &plan.root, plan, wasm_bytes)?;
+    let mut metrics = publish::finish_stage(stage, &plan.root, plan, wasm_bytes, portal)?;
     let single_file_bytes = if single_file {
-        let bytes = single_file::bundle_stage(stage, &plan.out_name, playable_max_bytes)?;
+        let bytes = single_file::bundle_stage(stage, &plan.out_name, playable_max_bytes, portal)?;
         metrics.bundle_bytes = bytes;
         metrics.bundle_file_count = 1;
         Some(bytes)

@@ -57,7 +57,7 @@ function matchesFilter(game, filter) {
 
 function renderGameCard(game) {
   const statusLabel = game.status === 'released' ? 'Released' : 'Engine Demo';
-  const statusClass = game.status === 'released' ? 'badge-pass' : 'badge-bronze';
+  const statusClass = game.status === 'released' ? 'badge-pass' : 'badge-blue';
   const orientClass = game.imageOrientation === 'landscape' ? 'is-landscape' : 'is-portrait';
   const specs = [game.dimensions, ...(game.platforms || [])]
     .map((s) => escapeHtml(s))
@@ -93,7 +93,7 @@ function renderGameCard(game) {
 function renderSubmitCard() {
   return `
     <article class="submit-card">
-      <span class="badge badge-bronze">Open Submissions</span>
+      <span class="badge badge-blue">Open Submissions</span>
       <h2>Share your game</h2>
       <p>Shipped a title or built a playable prototype with MindPalace? Open a showcase issue and get featured here.</p>
       <a class="btn btn-primary btn-sm" href="${SUBMIT_GAME_URL}" target="_blank" rel="noopener noreferrer">Submit your game &rarr;</a>

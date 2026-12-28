@@ -22,7 +22,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "bake atlas",
         args: "<INPUT> --out <PREFIX> [--frames <FILE>] [--padding N] [--extrude N] [--max-size N] [--pot] [--no-trim] [--json] [--verbose]",
-        purpose: "Bake a PNG or directory of PNGs into raw .rgba plus .atlas.json.",
+        purpose: "Bake a PNG or directory of PNGs into raw .",
         exit_codes: &[0, 1, 2],
         reference: REF_SCENE,
         keywords: &["atlas", "sprite", "spritesheet", "pack", "png", "bake"],
@@ -30,7 +30,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "bake font",
         args: "<INPUT> --out <PREFIX> [--size F] [--px-range F] [--charset S] [--preset P] [--chars-file F] [--json] [--verbose]",
-        purpose: "Bake a TTF/OTF font into .msdf.rgba, .msdf.json, and .msdf.png.",
+        purpose: "Bake a TTF/OTF font into .",
         exit_codes: &[0, 1, 2],
         reference: REF_SCENE,
         keywords: &["font", "msdf", "glyph", "ttf", "otf", "text", "bake"],
@@ -38,7 +38,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "bake mesh",
         args: "<INPUT> --out <PREFIX> [--stats] [--lods N] [--ktx2 true|false] [--legacy-mpm1] [--json] [--verbose]",
-        purpose: "Bake a glTF 2.0 .glb/.gltf into binary MPM2 .mesh plus .mesh.json.",
+        purpose: "Bake a glTF 2.",
         exit_codes: &[0, 1, 2],
         reference: REF_RUST,
         keywords: &["mesh", "3d", "gltf", "glb", "mpm2", "mpm1", "model", "bake"],
@@ -46,7 +46,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "bake spine",
         args: "<INPUT> --out <PATH> [--fps N] [--scale F] [--json] [--verbose]",
-        purpose: "Flatten a Spine JSON v3.8/v4.x skeleton into .spine.baked.json tracks.",
+        purpose: "Flatten a Spine JSON v3.",
         exit_codes: &[0, 1, 2],
         reference: REF_SCENE,
         keywords: &["spine", "skeleton", "animation", "bone", "slot", "bake"],
@@ -136,7 +136,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "checkpoint delete",
         args: "<ID> [PATH] [--json]",
-        purpose: "Delete a saved checkpoint directory under .mp/checkpoints/.",
+        purpose: "Delete a saved checkpoint directory under .",
         exit_codes: &[0, 1, 2],
         reference: REF_SCENE,
         keywords: &["checkpoint", "delete", "remove"],
@@ -160,7 +160,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "checkpoint prune",
         args: "--keep <N> [PATH] [--json]",
-        purpose: "Keep the newest N checkpoints and delete older ones under .mp/checkpoints/.",
+        purpose: "Keep the newest N checkpoints and delete older ones under .",
         exit_codes: &[0, 1, 2],
         reference: REF_SCENE,
         keywords: &["checkpoint", "prune", "cleanup", "keep"],
@@ -176,7 +176,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "checkpoint save",
         args: "<ID> [PATH] [--json]",
-        purpose: "Save tracked scenes, scripts, goldens, and baseline hashes under .mp/checkpoints/.",
+        purpose: "Save tracked scenes, scripts, goldens, and baseline hashes under .",
         exit_codes: &[0, 1, 2],
         reference: REF_SCENE,
         keywords: &["checkpoint", "save", "snapshot"],
@@ -270,7 +270,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "mcp",
         args: "[PATH] [--tools] [--read-only] [--mode open|cautious|strict]",
-        purpose: "Run the lean 8-tool JSON-RPC 2.0 MCP facade over stdio or print its tool schemas.",
+        purpose: "Run the lean 8-tool JSON-RPC 2.",
         exit_codes: &[0, 1, 4, 5],
         reference: REF_SKILL,
         keywords: &["mcp", "jsonrpc", "tools", "agent", "stdio", "facade"],
@@ -343,6 +343,14 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
         exit_codes: &[0, 1, 2, 4],
         reference: REF_RUST,
         keywords: &["record", "replay", "input", "desktop", "capture"],
+    },
+    CommandMeta {
+        name: "rewind",
+        args: "[PATH] --at T [--window N] [--step K] [--watch ID] [--snap-out PNG] [--json]",
+        purpose: "Scrub tick window ending at --at with causal diffs.",
+        exit_codes: &[0, 1, 2, 4],
+        reference: REF_RUST,
+        keywords: &["rewind", "scrub", "diff"],
     },
     CommandMeta {
         name: "save migrate",
@@ -482,7 +490,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "validate",
         args: "[PATH] [--json] [--verbose]",
-        purpose: "Strictly validate a .scene.json or .scene3d.json file and its assets.",
+        purpose: "Strictly validate a .",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_SCENE,
         keywords: &[
