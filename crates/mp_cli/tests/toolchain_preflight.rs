@@ -219,7 +219,9 @@ fn check_fails_upfront_exit_4_when_rustfmt_or_clippy_missing() {
 
     // Verify scaffolded Cargo.toml carries [profile.dev] tuning while leaving
     // engine .cargo/config.toml byte-identical.
+    assert!(!dir.join("rust-toolchain.toml").exists());
     let cargo_toml = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+    assert!(cargo_toml.contains("rust-version = \"1.96.0\""));
     assert!(cargo_toml.contains("[profile.dev]"));
     assert!(cargo_toml.contains("line-tables-only"));
     assert!(cargo_toml.contains("[profile.dev.package.\"*\"]"));

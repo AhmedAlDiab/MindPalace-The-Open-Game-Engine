@@ -18,11 +18,17 @@ pub fn write_3d_project(root: &Path, name: &str, engine_root: &Path) -> Result<(
     let package = package_name(name);
     let ident = ident_for(name);
     let engine = crate::scaffold_paths::engine_crates(root, engine_root);
-    let child_engine = if Path::new(&engine).is_absolute() {
-        engine.clone()
-    } else {
-        format!("../{engine}")
-    };
+    let dep =
+        |dir: &str, child: bool| crate::scaffold_paths::engine_crate_toml_path(&engine, dir, child);
+    let runtime_path = dep("mp_runtime", false);
+    let schema_path = dep("mp_schema", false);
+    let player_host_path = dep("mp_player_host", false);
+    let android_path = dep("mp_android", false);
+    let child_core_path = dep("mp_core", true);
+    let child_render_path = dep("mp_render", true);
+    let child_render_3d_path = dep("mp_render_3d", true);
+    let child_runtime_path = dep("mp_runtime", true);
+    let child_runner_path = dep("mp_runner", true);
     let crate_ident = package.replace('-', "_");
     let core_package = format!("{package}-core");
     let core_ident = format!("{crate_ident}_core");
@@ -33,13 +39,14 @@ pub fn write_3d_project(root: &Path, name: &str, engine_root: &Path) -> Result<(
     std::fs::create_dir_all(root.join("core/src")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("host/src")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("scenes")).map_err(io_error)?;
-    crate::scaffold::write_rust_toolchain(root)?;
+    let msrv = crate::scaffold::SCAFFOLD_RUST_VERSION;
 
     let cargo = format!(
         r#"[package]
 name = "{package}"
 version = "0.1.0"
 edition = "2024"
+rust-version = "{msrv}"
 
 # Standalone workspace: stops Cargo from walking up to another workspace.
 [workspace]
@@ -58,13 +65,13 @@ path = "src/lib.rs"
 
 [dependencies]
 {core_package} = {{ path = "core" }}
-mp_runtime = {{ package = "mindpalace-runtime", path = "{engine}/mp_runtime" }}
-mp_schema = {{ package = "mindpalace-schema", path = "{engine}/mp_schema" }}
+mp_runtime = {{ package = "mindpalace-runtime", path = {runtime_path} }}
+mp_schema = {{ package = "mindpalace-schema", path = {schema_path} }}
 
 [target.'cfg(target_os = "android")'.dependencies]
-mp_player_host = {{ package = "mindpalace-player-host", path = "{engine}/mp_player_host" }}
+mp_player_host = {{ package = "mindpalace-player-host", path = {player_host_path} }}
 log = "0.4"
-mp_android = {{ package = "mindpalace-android", path = "{engine}/mp_android" }}
+mp_android = {{ package = "mindpalace-android", path = {android_path} }}
 
 [profile.dev]
 debug = "line-tables-only"
@@ -102,12 +109,13 @@ strip = false
 name = "{core_package}"
 version = "0.1.0"
 edition = "2024"
+rust-version = "{msrv}"
 
 [dependencies]
-mp_core = {{ package = "mindpalace-core", path = "{child_engine}/mp_core" }}
-mp_render = {{ package = "mindpalace-render", path = "{child_engine}/mp_render" }}
-mp_render_3d = {{ package = "mindpalace-render-3d", path = "{child_engine}/mp_render_3d" }}
-mp_runtime = {{ package = "mindpalace-runtime", path = "{child_engine}/mp_runtime" }}
+mp_core = {{ package = "mindpalace-core", path = {child_core_path} }}
+mp_render = {{ package = "mindpalace-render", path = {child_render_path} }}
+mp_render_3d = {{ package = "mindpalace-render-3d", path = {child_render_3d_path} }}
+mp_runtime = {{ package = "mindpalace-runtime", path = {child_runtime_path} }}
 "#
     );
     std::fs::write(root.join("core/Cargo.toml"), core_cargo).map_err(io_error)?;
@@ -205,6 +213,7 @@ impl RenderStage for Stage3d {{
 name = "{host_package}"
 version = "0.1.0"
 edition = "2024"
+rust-version = "{msrv}"
 
 [[bin]]
 name = "{package}"
@@ -212,7 +221,7 @@ path = "src/main.rs"
 
 [dependencies]
 {core_package} = {{ path = "../core" }}
-mp_runner = {{ package = "mindpalace-runner", path = "{child_engine}/mp_runner" }}
+mp_runner = {{ package = "mindpalace-runner", path = {child_runner_path} }}
 "#
     );
     std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;

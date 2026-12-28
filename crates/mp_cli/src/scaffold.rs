@@ -7,62 +7,11 @@ use crate::CliError;
 use crate::manifest::DEFAULT_SCENE;
 use crate::templates;
 
-/// `com.mindpalace.my_game` style application id.
-///
-/// Android rejects a `namespace` whose segments are not valid Java
-/// identifiers, so hyphens become underscores here (the Cargo package name
-/// keeps them).
-pub fn app_id(name: &str) -> String {
-    let segment: String = name
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() {
-                ch.to_ascii_lowercase()
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let segment = segment.trim_matches('_').to_owned();
-    let segment = if segment.is_empty() {
-        "game".to_owned()
-    } else {
-        segment
-    };
-    let segment = if segment.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
-        format!("g{segment}")
-    } else {
-        segment
-    };
-    format!("com.mindpalace.{segment}")
-}
+#[path = "scaffold_names.rs"]
+mod names;
 
-/// Lower-case, hyphen-separated Cargo/package name.
-pub fn package_name(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() {
-                ch.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let trimmed = cleaned.trim_matches('-').to_owned();
-    if trimmed.is_empty() {
-        "game".to_owned()
-    } else if needs_prefix(&trimmed) {
-        format!("game-{trimmed}")
-    } else {
-        trimmed
-    }
-}
-
-/// Directory-name form of the package (used for the `namespace`).
-pub fn namespace(name: &str) -> String {
-    app_id(name)
-}
+pub(crate) use names::ident_for;
+pub use names::{app_id, namespace, package_name};
 
 /// Data-only project: scene + assets + `android/` shell + `mp_host.json`.
 pub fn write_data_project(root: &Path, name: &str) -> Result<(), CliError> {
@@ -80,14 +29,8 @@ pub fn write_data_project(root: &Path, name: &str) -> Result<(), CliError> {
     )
 }
 
-/// Default Rust toolchain channel written into scaffolded Cargo projects.
-pub const RUST_TOOLCHAIN_TOML: &str =
-    "[toolchain]\nchannel = \"1.96.0\"\ncomponents = [\"rustfmt\", \"clippy\"]\n";
-
-/// Write `rust-toolchain.toml` into `root` so fresh clones use the tested MSRV.
-pub(crate) fn write_rust_toolchain(root: &Path) -> Result<(), CliError> {
-    std::fs::write(root.join("rust-toolchain.toml"), RUST_TOOLCHAIN_TOML).map_err(io_error)
-}
+/// Minimum supported Rust version emitted in scaffolded `Cargo.toml` manifests.
+pub const SCAFFOLD_RUST_VERSION: &str = "1.96.0";
 
 /// Embedded fallback `.cargo/config.toml` for standalone `crates.io` scaffolds.
 pub const DEFAULT_CARGO_CONFIG_TOML: &str = "\
@@ -116,15 +59,9 @@ pub(crate) fn engine_dep_line(
 ) -> String {
     match mode {
         EngineDepMode::LocalPath(_) => {
-            let prefix = if child {
-                format!("../{dir}")
-            } else {
-                dir.to_owned()
-            };
-            format!(
-                "{alias} = {{ package = \"{pkg}\", path = \"{prefix}/{dir_name}\" }}",
-                dir_name = pkg.replace("mindpalace-", "mp_").replace('-', "_")
-            )
+            let dir_name = pkg.replace("mindpalace-", "mp_").replace('-', "_");
+            let path_lit = crate::scaffold_paths::engine_crate_toml_path(dir, &dir_name, child);
+            format!("{alias} = {{ package = \"{pkg}\", path = {path_lit} }}")
         }
         EngineDepMode::CratesIo(ver) => {
             format!("{alias} = {{ package = \"{pkg}\", version = \"{ver}\" }}")
@@ -160,7 +97,6 @@ pub fn write_rust_project_with_mode(
     std::fs::create_dir_all(root.join(".cargo")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("core/src")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("host/src")).map_err(io_error)?;
-    write_rust_toolchain(root)?;
 
     let dep_runtime = engine_dep_line("mp_runtime", "mindpalace-runtime", &engine, mode, false);
     let dep_schema = engine_dep_line("mp_schema", "mindpalace-schema", &engine, mode, false);
@@ -180,6 +116,7 @@ pub fn write_rust_project_with_mode(
 name = "{package}"
 version = "0.1.0"
 edition = "2024"
+rust-version = "{SCAFFOLD_RUST_VERSION}"
 
 # Standalone workspace: stops Cargo from walking up to another workspace, so
 # this directory is the Gradle `mpRepoRoot`.
@@ -250,6 +187,7 @@ strip = false
 name = "{core_package}"
 version = "0.1.0"
 edition = "2024"
+rust-version = "{SCAFFOLD_RUST_VERSION}"
 
 [dependencies]
 {child_runtime}
@@ -278,6 +216,7 @@ edition = "2024"
 name = "{host_package}"
 version = "0.1.0"
 edition = "2024"
+rust-version = "{SCAFFOLD_RUST_VERSION}"
 
 [[bin]]
 name = "{package}"
@@ -325,52 +264,21 @@ path = "src/main.rs"
     templates::write_android_shell(root, &namespace(name), &app_id(name), name, &package)
 }
 
-pub(crate) fn ident_for(name: &str) -> String {
-    let mut ident = String::new();
-    let mut upper = true;
-    for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() {
-            if upper {
-                ident.push(ch.to_ascii_uppercase());
-                upper = false;
-            } else {
-                ident.push(ch);
-            }
-        } else {
-            upper = true;
-        }
-    }
-    if ident.is_empty() {
-        "Game".to_owned()
-    } else if needs_prefix(&ident) {
-        format!("Game{ident}")
-    } else {
-        ident
-    }
-}
-
-fn needs_prefix(s: &str) -> bool {
-    s.as_bytes()[0].is_ascii_digit()||"as break const continue crate else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while async await dyn abstract become box do final macro override priv typeof unsized virtual yield try gen test build deps examples incremental".split_ascii_whitespace().any(|k|k==s)
-}
 #[test]
-fn scaffold_names_are_valid_for_java_and_rust() {
-    for n in ["123 game", "match", "Self", "---"] {
-        assert!(crate::manifest::validate_game_id(&app_id(n)).is_ok());
-        assert!(!needs_prefix(&package_name(n)));
-        assert!(!needs_prefix(&ident_for(n)));
-    }
-}
-
-#[test]
-fn crates_io_mode_emits_versioned_deps_and_toolchain_file() {
+fn crates_io_mode_emits_versioned_deps_and_msrv() {
     let root = std::env::temp_dir().join(format!("mp-crates-io-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     crate::project::scaffold(&root, "demo").unwrap();
     write_rust_project_with_mode(&root, "demo", EngineDepMode::CratesIo("0.20.0")).unwrap();
+    assert!(!root.join("rust-toolchain.toml").exists());
+    for rel in ["Cargo.toml", "core/Cargo.toml", "host/Cargo.toml"] {
+        let text = std::fs::read_to_string(root.join(rel)).unwrap();
+        let parsed: toml::Value =
+            toml::from_str(&text).unwrap_or_else(|e| panic!("invalid TOML in {rel}: {e}\n{text}"));
+        assert_eq!(parsed["package"]["rust-version"].as_str(), Some("1.96.0"));
+    }
     let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
     assert!(cargo.contains(r#"package = "mindpalace-runtime", version = "0.20.0""#));
-    let tc = std::fs::read_to_string(root.join("rust-toolchain.toml")).unwrap();
-    assert!(tc.contains("channel = \"1.96.0\""));
     let _ = std::fs::remove_dir_all(&root);
 }
 pub(crate) fn io_error(error: std::io::Error) -> CliError {
