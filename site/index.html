@@ -37,7 +37,7 @@
       <a class="brand-slot" href="./" aria-label="MindPalace home">
         <span class="brand-mark" aria-hidden="true">MP</span>
         <span class="brand-wordmark">MINDPALACE</span>
-        <span class="version-pill">v0.18.0</span>
+        <span class="version-pill">v0.19.0</span>
       </a>
 
       <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Toggle navigation menu">
@@ -60,7 +60,7 @@
     <section class="hero dot-matrix" aria-labelledby="hero-title">
       <div class="container hero-grid">
         <div>
-          <p class="hero-eyebrow">v0.18.0 &middot; Open-Source Game Engine &middot; Free &amp; MIT / Apache-2.0</p>
+          <p class="hero-eyebrow">v0.19.0 &middot; Open-Source Game Engine &middot; Free &amp; MIT / Apache-2.0</p>
           <h1 id="hero-title">The game engine your agent can <span>verify.</span></h1>
           <p class="hero-subhead">
             Build fast, lightweight 2D and 3D games for Android and the Web &mdash; powered by Rust, with built-in tools for both human creators and AI coding agents.
@@ -89,7 +89,7 @@
                 <span class="meta-sep" aria-hidden="true">&middot;</span>
                 <a href="https://docs.rs/mindpalace-core" target="_blank" rel="noopener noreferrer">docs.rs &nearr;</a>
                 <span class="meta-sep" aria-hidden="true">&middot;</span>
-                <a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">v0.18.0 Changelog &nearr;</a>
+                <a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">v0.19.0 Changelog &nearr;</a>
               </div>
             </div>
           </div>
@@ -134,48 +134,36 @@
       </div>
     </section>
 
-    <!-- Section 3: What's New in v0.18.0 -->
+    <!-- Section 3: What's New in v0.19.0 -->
     <section class="section" id="whats-new" aria-labelledby="whats-new-title">
       <div class="container">
         <div class="section-header-row">
           <div>
             <span class="section-kicker">What&rsquo;s New</span>
-            <h2 class="section-title" id="whats-new-title">What&rsquo;s new in v0.18.0</h2>
-            <p class="section-desc">Web portal publishing, deterministic rewind scrubbing, visual screenshot diffs, asset budget audits, and 12 read-only/safety-annotated AI agent tools.</p>
+            <h2 class="section-title" id="whats-new-title">What&rsquo;s new in v0.19.0</h2>
+            <p class="section-desc">Baked asset inspection with budget gates, deterministic Luau instruction profiling, and scene capacity auditing.</p>
           </div>
-          <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Read full v0.18.0 release notes &rarr;</a>
+          <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Read full v0.19.0 release notes &rarr;</a>
         </div>
 
         <div class="release-grid">
           <article class="release-item">
-            <span class="release-tag">Web Export</span>
-            <h3>Web Portal Publishing</h3>
-            <p>Export ready-to-upload web builds for itch.io, Poki, and CrazyGames with a built-in ad and gameplay lifecycle bridge.</p>
-            <pre class="release-cmd"><code>mp build web --release --portal poki ./star-sweeper</code></pre>
+            <span class="release-tag">Asset Pipeline</span>
+            <h3>Baked Asset Inspection &amp; Budgets</h3>
+            <p>Inspect baked meshes, fonts, sprite atlases, and Spine rigs with deterministic checksums and triangle, sprite, bone, or byte limits.</p>
+            <pre class="release-cmd"><code>mp bake atlas ./assets/hero.atlas.json --inspect --max-sprites 64</code></pre>
           </article>
           <article class="release-item">
-            <span class="release-tag">Debugging</span>
-            <h3>Deterministic Rewind Scrubber</h3>
-            <p>Scrub backward across gameplay ticks to see the exact frame and field where state changed.</p>
-            <pre class="release-cmd"><code>mp rewind ./star-sweeper --at 600 --window 8</code></pre>
+            <span class="release-tag">Luau Performance</span>
+            <h3>Deterministic Script Profiler</h3>
+            <p>Measure per-tick Luau instruction usage, peak frames, and watchdog headroom so scripts stay fast on every device.</p>
+            <pre class="release-cmd"><code>mp script profile ./star-sweeper --ticks 60 --max-instructions 100000</code></pre>
           </article>
           <article class="release-item">
-            <span class="release-tag">Visual QA</span>
-            <h3>Visual Screenshot Diff</h3>
-            <p>Compare two PNG screenshots with a highlighted diff image and bounding box to catch visual regressions fast.</p>
-            <pre class="release-cmd"><code>mp diff ./before.png ./after.png --out ./diff.png</code></pre>
-          </article>
-          <article class="release-item">
-            <span class="release-tag">Size Control</span>
-            <h3>Asset Budget Auditor</h3>
-            <p>Audit textures, audio, fonts, scenes, and scripts against built-in playable, web, or Android size ceilings.</p>
-            <pre class="release-cmd"><code>mp budget ./star-sweeper --preset playable</code></pre>
-          </article>
-          <article class="release-item">
-            <span class="release-tag">AI Agents</span>
-            <h3>12-Tool AI Agent Surface</h3>
-            <p>Adds read-only rewind, visual diff, budget, and error-explanation tools to MCP while staying within the 8 KB schema cap.</p>
-            <pre class="release-cmd"><code>mp mcp ./star-sweeper --mode cautious --tools</code></pre>
+            <span class="release-tag">Scene Health</span>
+            <h3>Scene Capacity &amp; Asset Auditor</h3>
+            <p>Audit entity counts, UI widget headroom, and strict asset containment before you ship.</p>
+            <pre class="release-cmd"><code>mp scene stats ./star-sweeper --strict-assets</code></pre>
           </article>
         </div>
       </div>
@@ -231,7 +219,7 @@
           </div>
 
           <div class="stage-cta-bar">
-            <p><strong>Built something with MindPalace?</strong> Shipped game or playable prototype &mdash; share it to get featured in the showcase.</p>
+            <p><strong>Built something with MindPalace?</strong> Share it for the showcase or join creators on <a href="https://www.reddit.com/r/MindpalaceEngine/" target="_blank" rel="noopener noreferrer" style="color:var(--blue-light);text-decoration:underline;">r/MindpalaceEngine</a>.</p>
             <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/issues/new?labels=showcase&amp;title=Showcase%3A+%5BGame+Title%5D&amp;body=**Game+Title%3A**+%0A**Status%3A**+Released+%2F+Playable+Demo%0A**Platforms%3A**+Android+%2F+Web%0A**Dimensions%3A**+2D+%2F+Hybrid+3D%0A**Scripting%3A**+JSON+Scene+%2F+Rust+%2F+Luau%0A**Link%3A**+%0A**Short+Description%3A**+%0A**Screenshot+(attach+below)%3A**+" target="_blank" rel="noopener noreferrer">Share your game &rarr;</a>
           </div>
         </div>
@@ -441,7 +429,7 @@
             <span class="arch-kicker">06 &middot; Quality</span>
             <h3>Tested Offline, End to End</h3>
             <p>Validate scenes, record replays, capture screenshots, and verify final builds offline before you ever upload to a store.</p>
-            <span class="arch-proof">1,519 automated host tests + verified replay hashes</span>
+            <span class="arch-proof">1,519 automated host tests &middot; asset, scene &amp; script budget checks</span>
           </article>
         </div>
       </div>
@@ -611,17 +599,18 @@
         <div class="footer-col">
           <h3>Community</h3>
           <ul>
+            <li><a href="https://www.reddit.com/r/MindpalaceEngine/" target="_blank" rel="noopener noreferrer">Reddit (r/MindpalaceEngine)</a></li>
             <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
             <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/issues" target="_blank" rel="noopener noreferrer">Issues</a></li>
             <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/discussions" target="_blank" rel="noopener noreferrer">Discussions</a></li>
           </ul>
-          <p class="footer-soon">More community channels coming soon.</p>
+          <p class="footer-soon">Discord and more channels coming soon.</p>
         </div>
       </div>
 
       <div class="footer-bottom">
         <span>Dual-licensed under MIT OR Apache-2.0</span>
-        <span>MSRV 1.96 &middot; v0.18.0</span>
+        <span>MSRV 1.96 &middot; v0.19.0</span>
       </div>
     </div>
   </footer>
