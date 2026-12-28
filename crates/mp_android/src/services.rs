@@ -101,6 +101,18 @@ pub fn gpgs_snapshot_read_payload(name: &str) -> Vec<u8> {
     json!({ "name": name }).to_string().into_bytes()
 }
 
+/// `{"name":"<name>","create":<bool>}` fits within the JNI payload limit.
+#[cfg(any(test, target_os = "android"))]
+pub(crate) fn gpgs_snapshot_open_fits(name: &str, create: bool) -> bool {
+    gpgs_snapshot_open_payload(name, create).len() <= crate::session::MAX_JNI_PAYLOAD
+}
+
+/// `{"name":"<name>"}` fits within the JNI payload limit.
+#[cfg(any(test, target_os = "android"))]
+pub(crate) fn gpgs_snapshot_read_fits(name: &str) -> bool {
+    gpgs_snapshot_read_payload(name).len() <= crate::session::MAX_JNI_PAYLOAD
+}
+
 /// `{"name":"<name>","hex":"<hex>","policy":"<policy>"}` for commit.
 #[cfg(any(test, target_os = "android"))]
 pub(crate) fn gpgs_snapshot_commit_fits(
@@ -108,15 +120,10 @@ pub(crate) fn gpgs_snapshot_commit_fits(
     value_len: usize,
     policy: SnapshotConflictPolicy,
 ) -> bool {
-    let encoded_name_len = serde_json::to_string(name)
-        .map(|s| s.len())
-        .unwrap_or(usize::MAX);
-    // Wrapper: `{"name":,"hex":"","policy":""}` = 32 bytes (quotes around name included in encoded_name_len).
+    let base_len = gpgs_snapshot_commit_payload(name, &[], policy).len();
     value_len
         .checked_mul(2)
-        .and_then(|hex_len| hex_len.checked_add(encoded_name_len))
-        .and_then(|len| len.checked_add(policy.as_str().len()))
-        .and_then(|len| len.checked_add(32))
+        .and_then(|hex_len| base_len.checked_add(hex_len))
         .is_some_and(|len| len <= crate::session::MAX_JNI_PAYLOAD)
 }
 
@@ -187,13 +194,46 @@ mod tests {
 
     #[test]
     fn snapshot_commit_fits_checks_exact_limit_and_overflow() {
-        let name = "save1";
         let policy = SnapshotConflictPolicy::MostRecentlyModified;
-        let max_bytes =
-            (crate::session::MAX_JNI_PAYLOAD - 34 - name.len() - policy.as_str().len()) / 2;
-        assert!(gpgs_snapshot_commit_fits(name, max_bytes, policy));
-        assert!(!gpgs_snapshot_commit_fits(name, max_bytes + 1, policy));
-        assert!(!gpgs_snapshot_commit_fits(name, usize::MAX, policy));
+        for name in ["save1", "save\"1\\slot\n"] {
+            let base_len = gpgs_snapshot_commit_payload(name, &[], policy).len();
+            let max_bytes = (crate::session::MAX_JNI_PAYLOAD - base_len) / 2;
+            assert!(gpgs_snapshot_commit_fits(name, max_bytes, policy));
+            assert_eq!(
+                gpgs_snapshot_commit_payload(name, &vec![0; max_bytes], policy).len(),
+                base_len + max_bytes * 2
+            );
+            assert!(
+                gpgs_snapshot_commit_payload(name, &vec![0; max_bytes], policy).len()
+                    <= crate::session::MAX_JNI_PAYLOAD
+            );
+            assert!(!gpgs_snapshot_commit_fits(name, max_bytes + 1, policy));
+            assert!(!gpgs_snapshot_commit_fits(name, usize::MAX, policy));
+        }
+        assert!(gpgs_snapshot_open_fits("save1", true));
+        assert!(gpgs_snapshot_read_fits("save1"));
+        let too_long = "x".repeat(crate::session::MAX_JNI_PAYLOAD);
+        assert!(!gpgs_snapshot_open_fits(&too_long, false));
+        assert!(!gpgs_snapshot_read_fits(&too_long));
+    }
+
+    #[test]
+    fn oversized_save_rejection_routes_as_keyed_value_too_large() {
+        let router = crate::router::Router::new();
+        let key = "slot";
+        assert!(!storage_value_fits(key, crate::session::MAX_JNI_PAYLOAD));
+        let reply = json!({ "key": key, "error": "value_too_large" }).to_string();
+        assert!(router.push(mp_platform::PlatformEvent::StorageEvent(reply.into_bytes())));
+        let Some(mp_platform::PlatformEvent::StorageEvent(reply)) = router.poll() else {
+            panic!("missing storage rejection");
+        };
+        assert_eq!(
+            mp_platform::decode_reply(&reply),
+            mp_platform::StorageReply::Failed {
+                key: Some(key.into()),
+                reason: "value_too_large".into(),
+            }
+        );
     }
 
     #[test]

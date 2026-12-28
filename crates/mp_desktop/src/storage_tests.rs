@@ -232,3 +232,20 @@ fn migrate_reports_restore_failure_and_preserves_backup_on_unwritable_target() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn list_and_read_report_unreadable_save_root_or_slot_errors() {
+    let dir = std::env::temp_dir().join(format!("mp-filestorage-badroot-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let not_a_dir = dir.join("file_root");
+    fs::write(&not_a_dir, b"not a directory").unwrap();
+    let bad_root = FileStorage::new(&not_a_dir);
+    assert!(matches!(bad_root.list(), Err(StorageError::Io(_))));
+
+    let storage_dir = dir.join("saves");
+    fs::create_dir_all(storage_dir.join("slot_dir")).unwrap();
+    let storage = FileStorage::new(&storage_dir);
+    assert!(matches!(storage.read("slot_dir"), Err(StorageError::Io(_))));
+    let _ = fs::remove_dir_all(&dir);
+}

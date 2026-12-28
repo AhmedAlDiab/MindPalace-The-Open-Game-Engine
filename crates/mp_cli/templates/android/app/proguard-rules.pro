@@ -30,8 +30,8 @@
 }
 -keep class **.EngineShim {
     public void dispatch(int, byte[]);
-    static native void nativeOnEvent(int, byte[]);
-    public void onNativeReady();
+    static native void nativeOnEvent(long, int, byte[]);
+    public void onNativeReady(long);
     public void releaseAudioFocus();
     public void onBackPressed();
 }

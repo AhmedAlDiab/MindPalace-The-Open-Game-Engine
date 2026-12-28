@@ -14,6 +14,11 @@ pub(crate) fn active_generation() -> u64 {
     ACTIVE_SESSION.load(Ordering::Acquire)
 }
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn accepts_generation(generation: u64) -> bool {
+    let active = active_generation();
+    active != 0 && generation == active
+}
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn set_active(session: u64) {
     ACTIVE_SESSION.store(session, Ordering::Release);
 }
@@ -75,4 +80,20 @@ fn jni_payload_accepts_empty_and_exact_limit() {
 #[test]
 fn jni_payload_rejects_null_and_limit_plus_one_before_copy() {
     assert!(!accepts(None) && !accepts(Some(MAX_JNI_PAYLOAD + 1)));
+}
+#[test]
+fn session_generation_accepts_only_active_owner() {
+    let first = next_generation();
+    let second = next_generation();
+    set_active(first);
+    assert!(accepts_generation(first));
+    assert!(!accepts_generation(0));
+    assert!(!accepts_generation(second));
+    set_active(second);
+    assert!(!accepts_generation(first));
+    assert!(accepts_generation(second));
+    clear_active_if(first);
+    assert!(accepts_generation(second));
+    clear_active_if(second);
+    assert!(!accepts_generation(second));
 }

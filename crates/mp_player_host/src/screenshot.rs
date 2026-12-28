@@ -126,27 +126,39 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
         } = host;
         let renderer2d = renderer2d.as_mut().expect("renderer checked");
         let live_format = renderer.surface_texture_format();
-        let mut captured_is_bgra = false;
-        let result = mp_render::WgpuBackend::capture_offscreen_rgba(
-            &mut backend,
+        let target_format = live_format
+            .filter(|f| f.bytes_per_pixel().is_some())
+            .unwrap_or(mp_render::TextureFormat::Rgba8UnormSrgb);
+        use mp_render::GpuBackend;
+        let rt_result = backend.create_render_target(&mp_render::RenderTargetDesc {
+            label: "mp-player-screenshot",
             width,
             height,
-            |backend, cmd, target, fmt| {
-                captured_is_bgra = matches!(
-                    fmt,
-                    mp_render::TextureFormat::Bgra8Unorm | mp_render::TextureFormat::Bgra8UnormSrgb
-                );
-                let _ = renderer2d.rebuild_for_format(backend, fmt);
+            color_format: target_format,
+            depth_format: None,
+            sample_count: 1,
+            readable_by_shader: false,
+            copy_src: true,
+        });
+        match rt_result {
+            Err(err) => Err(err),
+            Ok(rt) => {
+                let target = mp_render::RenderTargetRef::Offscreen(rt.id);
+                let prev_format = renderer2d.format();
+                if prev_format != target_format {
+                    let _ = renderer2d.rebuild_for_format(&mut backend, target_format);
+                }
+                let mut cmd = mp_render::CommandList::new();
                 renderer2d.begin_frame();
                 if !stage_clears {
                     cmd.clear_color(target, clear);
                 }
                 if let Some(stage) = render_stage.as_mut() {
                     let mut frame = mp_render::FrameContext {
-                        backend,
-                        cmd,
+                        backend: &mut backend,
+                        cmd: &mut cmd,
                         target,
-                        format: fmt,
+                        format: target_format,
                         width,
                         height,
                         clear_this_pass: stage_clears,
@@ -154,7 +166,15 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
                     };
                     stage.draw(&mut frame);
                 }
-                renderer2d.record(backend, cmd, target, canvas, camera, viewport, batch);
+                renderer2d.record(
+                    &mut backend,
+                    &mut cmd,
+                    target,
+                    canvas,
+                    camera,
+                    viewport,
+                    batch,
+                );
                 if hide_ui {
                     ui_base.clear();
                     ui_scroll.clear();
@@ -169,8 +189,8 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
                         camera,
                         viewport,
                         insets,
-                        backend,
-                        cmd,
+                        &mut backend,
+                        &mut cmd,
                         target,
                         renderer2d,
                         first_instance,
@@ -179,17 +199,16 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
                         ui_overlay,
                     );
                 }
-            },
-        );
-        if let Some(format) = live_format {
-            let _ = renderer2d.rebuild_for_format(&mut backend, format);
-        }
-        result.map(|mut rgba| {
-            if captured_is_bgra {
-                mp_render::swizzle_bgra_to_rgba(&mut rgba);
+                let readback = backend
+                    .submit(&cmd)
+                    .and_then(|()| backend.read_render_target_rgba(rt.id));
+                backend.destroy_render_target(rt.id);
+                if renderer2d.format() != prev_format {
+                    let _ = renderer2d.rebuild_for_format(&mut backend, prev_format);
+                }
+                readback
             }
-            rgba
-        })
+        }
     };
     match result {
         Ok(rgba) => {

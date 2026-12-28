@@ -285,4 +285,81 @@ mod tests {
         app.reload_scene(app.scene().clone()).unwrap();
         assert!(!draw(&mut preview, &mut app));
     }
+
+    #[test]
+    fn prepare_keeps_scene_batch_free_of_base_ui_quads() {
+        let doc = mp_schema::validate_scene(
+            "hide_ui.scene.json",
+            r#"{"name":"hide_ui","canvas":{"width":200,"height":200},
+                "ui":{"root":{"type":"button","name":"play","label":"Play","height":60}}}"#,
+        )
+        .unwrap();
+        let mut app = GameApp::from_scene(doc, 1).unwrap();
+        let mut preview = UiPreview::new();
+        let mut scene_batch = QuadBatch::with_capacity(16);
+        preview.prepare(
+            &mut app,
+            (200, 200),
+            (200, 200),
+            None,
+            SafeAreaInsets::ZERO,
+            &mut scene_batch,
+        );
+        assert!(scene_batch.is_empty(), "Base UI must not enter scene_batch");
+        assert!(!preview.base_batch_mut().is_empty());
+    }
+
+    #[test]
+    fn asset_reload_preserves_live_ui_state() {
+        let doc = mp_schema::validate_scene(
+            "asset_reload_ui.scene.json",
+            r#"{"name":"asset_reload_ui","canvas":{"width":200,"height":200},
+                "ui":{"root":{"type":"toggle","name":"sound","label":"Sound","height":60}}}"#,
+        )
+        .unwrap();
+        let mut app = GameApp::from_scene(doc, 1).unwrap();
+        let mut preview = UiPreview::new();
+        let mut base = QuadBatch::with_capacity(16);
+        assert!(app.ui_set_toggle("sound", true));
+        preview.prepare(
+            &mut app,
+            (200, 200),
+            (200, 200),
+            None,
+            SafeAreaInsets::ZERO,
+            &mut base,
+        );
+        assert!(
+            preview
+                .tree
+                .as_ref()
+                .unwrap()
+                .widgets()
+                .slot(0)
+                .unwrap()
+                .toggle
+                .on
+        );
+        app.reload_assets().unwrap();
+        preview.prepare(
+            &mut app,
+            (200, 200),
+            (200, 200),
+            None,
+            SafeAreaInsets::ZERO,
+            &mut base,
+        );
+        assert!(
+            preview
+                .tree
+                .as_ref()
+                .unwrap()
+                .widgets()
+                .slot(0)
+                .unwrap()
+                .toggle
+                .on,
+            "live UI toggle state must survive asset-only reloads"
+        );
+    }
 }

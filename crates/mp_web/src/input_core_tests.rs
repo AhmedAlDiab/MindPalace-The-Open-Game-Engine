@@ -1,0 +1,61 @@
+use super::*;
+
+fn raw(id: u32, phase: PointerPhase, physical: [f32; 2], backing: [u32; 2]) -> RawPointer {
+    RawPointer {
+        pointer_id: id,
+        phase,
+        physical,
+        backing_size: backing,
+        timestamp_us: 0,
+    }
+}
+
+#[test]
+fn overflow_full_of_moves_preserves_up_and_cancel() {
+    let mut q = PointerQueue::new();
+    q.pointer_down(raw(1, PointerPhase::Down, [10.0, 10.0], [100, 100]));
+    q.pointer_down(raw(2, PointerPhase::Down, [20.0, 20.0], [100, 100]));
+    for i in 0..MAX_PENDING {
+        let pid = (i as u32) + 10;
+        q.active.insert(pid);
+        q.pending
+            .push_back(raw(pid, PointerPhase::Move, [i as f32, 0.0], [100, 100]));
+    }
+    q.pointer_up(raw(1, PointerPhase::Up, [11.0, 11.0], [100, 100]));
+    q.pointer_cancel(raw(2, PointerPhase::Cancel, [21.0, 21.0], [100, 100]));
+    assert!(
+        q.pending
+            .iter()
+            .any(|e| e.pointer_id == 1 && e.phase == PointerPhase::Up)
+    );
+    assert!(
+        q.pending
+            .iter()
+            .any(|e| e.pointer_id == 2 && e.phase == PointerPhase::Cancel)
+    );
+}
+
+#[test]
+fn overflow_full_of_terminals_never_evicts_release_or_strands_down() {
+    let mut q = PointerQueue::new();
+    for i in 0..MAX_PENDING {
+        q.pending
+            .push_back(raw(i as u32, PointerPhase::Up, [0.0, 0.0], [100, 100]));
+    }
+    q.pointer_down(raw(999, PointerPhase::Down, [5.0, 5.0], [100, 100]));
+    assert_eq!(q.pending.len(), MAX_PENDING);
+    assert!(!q.active.contains(&999));
+    assert!(q.pending.iter().all(|e| e.phase == PointerPhase::Up));
+}
+
+#[test]
+fn mid_queue_resize_uses_recorded_backing_dimensions() {
+    let mut q = PointerQueue::new();
+    q.pointer_down(raw(1, PointerPhase::Down, [50.0, 50.0], [200, 100]));
+    let after_resize =
+        CanvasMapping::new([100, 200], fit_viewport_box(100, 200, 1.0), [100.0, 100.0]);
+    let mapped = q.drain_mapped(&after_resize);
+    assert_eq!(mapped.len(), 1);
+    assert!((mapped[0].x - 0.0).abs() < 1e-4, "{:?}", mapped[0]);
+    assert!((mapped[0].y - 50.0).abs() < 1e-4, "{:?}", mapped[0]);
+}

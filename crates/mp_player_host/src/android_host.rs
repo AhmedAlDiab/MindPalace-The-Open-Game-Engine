@@ -27,6 +27,7 @@ pub struct PlayerHost {
     pub(crate) shim: EngineShim<AndroidPlatform>,
     pub(crate) renderer_failures: crate::FailureLog,
     pub(crate) renderer: Option<Renderer2D>,
+    pub(crate) pending_destroy_renderers: Vec<Renderer2D>,
     pub(crate) plugin: Arc<dyn GamePlugin>,
     pub(crate) render_stage: Option<Box<dyn RenderStage>>,
     pub(crate) render_stage_format: Option<mp_render::TextureFormat>,
@@ -94,6 +95,7 @@ impl PlayerHost {
             shim: EngineShim::new(AndroidPlatform::new(android.clone())),
             renderer_failures: crate::FailureLog::default(),
             renderer: None,
+            pending_destroy_renderers: Vec::new(),
             plugin,
             render_stage: None,
             render_stage_format: None,
@@ -123,9 +125,13 @@ impl PlayerHost {
             return false;
         };
         if !self.pending_destroy_textures.is_empty() {
-            use mp_render::GpuBackend;
             for tex in self.pending_destroy_textures.drain(..) {
-                backend.destroy_texture(tex.id);
+                tex.destroy(&mut backend);
+            }
+        }
+        if !self.pending_destroy_renderers.is_empty() {
+            for old_renderer in self.pending_destroy_renderers.drain(..) {
+                old_renderer.destroy(&mut backend);
             }
         }
         if let Some(current) = self.renderer.as_mut() {
@@ -171,22 +177,48 @@ fn build_renderer(
         .asset_source()
         .cloned()
         .ok_or_else(|| "asset source unavailable".to_owned())?;
-    let mut textures = BTreeMap::new();
+    let mut textures: BTreeMap<u32, Texture2D> = BTreeMap::new();
     for asset in app.atlas_assets() {
-        let atlas = Atlas::load_from_source(backend, source.as_ref(), &asset.meta_path)
-            .map_err(|error| format!("atlas upload failed: {error}"))?;
+        let atlas = match Atlas::load_from_source(backend, source.as_ref(), &asset.meta_path) {
+            Ok(atlas) => atlas,
+            Err(error) => {
+                for tex in textures.into_values() {
+                    tex.destroy(backend);
+                }
+                return Err(format!("atlas upload failed: {error}"));
+            }
+        };
         textures.insert(asset.texture_slot_id, atlas.texture);
     }
     for asset in app.font_assets() {
-        let font = Font::load_from_source(backend, source.as_ref(), &asset.meta_path)
-            .map_err(|error| format!("font upload failed: {error}"))?;
+        let font = match Font::load_from_source(backend, source.as_ref(), &asset.meta_path) {
+            Ok(font) => font,
+            Err(error) => {
+                for tex in textures.into_values() {
+                    tex.destroy(backend);
+                }
+                return Err(format!("font upload failed: {error}"));
+            }
+        };
         textures.insert(asset.texture_slot_id, font.texture);
     }
-    let mut next = Renderer2D::new(backend, format)
-        .map_err(|error| format!("2D pipeline creation failed: {error}"))?;
+    let mut next = match Renderer2D::new(backend, format) {
+        Ok(next) => next,
+        Err(error) => {
+            for tex in textures.into_values() {
+                tex.destroy(backend);
+            }
+            return Err(format!("2D pipeline creation failed: {error}"));
+        }
+    };
     for (&slot, texture) in &textures {
-        next.register_texture_at(backend, slot, texture.id)
-            .map_err(|error| format!("texture slot {slot} bind group failed: {error}"))?;
+        if let Err(error) = next.register_texture_at(backend, slot, texture.id) {
+            next.destroy(backend);
+            for tex in textures.into_values() {
+                tex.destroy(backend);
+            }
+            return Err(format!("texture slot {slot} bind group failed: {error}"));
+        }
     }
     Ok((next, textures))
 }
@@ -239,7 +271,9 @@ impl Game for PlayerHost {
         }
         if revision != self.app.scene_revision() || assets != self.app.asset_revision() {
             self.renderer_failures.reset();
-            self.renderer = None;
+            if let Some(old_renderer) = self.renderer.take() {
+                self.pending_destroy_renderers.push(old_renderer);
+            }
             self.render_stage = None;
             self.render_stage_format = None;
             let old = std::mem::take(&mut self.textures);
@@ -265,6 +299,8 @@ impl Game for PlayerHost {
     fn on_device_lost(&mut self) {
         self.renderer_failures.reset();
         self.renderer = None;
+        self.pending_destroy_renderers.clear();
+        self.pending_destroy_textures.clear();
         self.render_stage = None;
         self.render_stage_format = None;
         self.textures.clear();

@@ -105,6 +105,11 @@ abstract class SyncGameAssetsTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val assetsDir: DirectoryProperty
 
+    @get:org.gradle.api.tasks.Optional
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val scriptsDir: DirectoryProperty
+
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
@@ -126,6 +131,12 @@ abstract class SyncGameAssetsTask : DefaultTask() {
                     into("assets")
                 }
             }
+            if (scriptsDir.isPresent) {
+                from(scriptsDir) {
+                    include("**/*.luau")
+                    into("scripts")
+                }
+            }
         }
     }
 }
@@ -137,6 +148,8 @@ val syncGameAssets = tasks.register("syncGameAssets", SyncGameAssetsTask::class.
     scenesDir.set(mpProjectRoot.resolve("scenes"))
     val assets = mpProjectRoot.resolve("assets")
     if (assets.isDirectory) assetsDir.set(assets)
+    val scripts = mpProjectRoot.resolve("scripts")
+    if (scripts.isDirectory) scriptsDir.set(scripts)
     outputDir.set(layout.buildDirectory.dir("generated/mindpalaceAssets"))
 }
 
@@ -458,11 +471,37 @@ fun registerCargoNdkBuild(taskName: String, variant: String, defaultRelease: Boo
             file.inputStream().use { load(it) }
         }
     }
-    val ndkHome = System.getenv("ANDROID_NDK_HOME")
-        ?: System.getenv("ANDROID_NDK_ROOT")
-        ?: localProperties.getProperty("sdk.dir")?.let { "$it/ndk/28.2.13676358" }
+    fun resolveNdkFromSdk(sdkPath: String?): String? {
+        if (sdkPath.isNullOrBlank()) return null
+        val preferred = File(sdkPath, "ndk/28.2.13676358")
+        if (preferred.isDirectory) return preferred.absolutePath
+        val ndkRoot = File(sdkPath, "ndk")
+        val candidates = ndkRoot.listFiles { f -> f.isDirectory } ?: return null
+        return candidates
+            .sortedByDescending { dir ->
+                dir.name.split('.').map { it.toIntOrNull() ?: -1 }.let { parts ->
+                    parts.fold(0L) { acc, part -> acc * 10000L + part.coerceAtLeast(0) }
+                }
+            }
+            .firstOrNull()
+            ?.absolutePath
+    }
+    val ndkHome = System.getenv("ANDROID_NDK_HOME")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("ANDROID_NDK_ROOT")?.takeIf { it.isNotBlank() }
+        ?: resolveNdkFromSdk(localProperties.getProperty("sdk.dir"))
+        ?: resolveNdkFromSdk(System.getenv("ANDROID_HOME"))
+        ?: resolveNdkFromSdk(System.getenv("ANDROID_SDK_ROOT"))
     if (ndkHome != null) {
         environment("ANDROID_NDK_HOME", ndkHome)
+        environment("ANDROID_NDK_ROOT", ndkHome)
+    }
+    doFirst {
+        if (ndkHome == null || !File(ndkHome, "toolchains/llvm/prebuilt").isDirectory) {
+            throw GradleException(
+                "mp-verify: toolchain: Android NDK not found (ANDROID_NDK_HOME is unset or invalid); " +
+                    "install NDK 28.2.13676358 (or NDK 27+) and export ANDROID_NDK_HOME=<sdk>/ndk/<version>."
+            )
+        }
     }
 
     val jniLibsDir = layout.buildDirectory.dir("generated/mpJniLibs/$variant").get().asFile
