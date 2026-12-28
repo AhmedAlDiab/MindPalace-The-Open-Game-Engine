@@ -236,7 +236,32 @@ check_tarball() {
   echo "tarball ok: ${crate}-${VERSION}.crate (${count} entries, ${size} B)"
 }
 
+purge_stale_dry_run_caches() {
+  local cargo_home="${CARGO_HOME:-${HOME}/.cargo}"
+  rm -rf "target/package/tmp-registry"
+  local crate entry
+  for crate in "${PUBLISH_ORDER[@]}"; do
+    rm -rf "target/package/${crate}-${VERSION}" "target/package/${crate}-${VERSION}.crate"
+    for entry in "${cargo_home}/registry/src/"*"/${crate}-${VERSION}" "${cargo_home}/registry/cache/"*"/${crate}-${VERSION}.crate"; do
+      if [[ -e "$entry" ]]; then
+        rm -rf "$entry"
+      fi
+    done
+    local crate_under="${crate//-/_}"
+    local mp_lib="mp_${crate_under#mindpalace_}"
+    for entry in \
+      "target/debug/.fingerprint/${crate}-"* \
+      "target/debug/deps/lib${mp_lib}-"* \
+      "target/debug/deps/lib${crate_under}-"*; do
+      if [[ -e "$entry" ]]; then
+        rm -rf "$entry"
+      fi
+    done
+  done
+}
+
 run_dry_run() {
+  purge_stale_dry_run_caches
   echo "publish-crates: packaging ${#PUBLISH_ORDER[@]} crates (version ${VERSION})"
   local exclude_args=(
     --exclude mp_player
