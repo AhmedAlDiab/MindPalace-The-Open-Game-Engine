@@ -95,11 +95,19 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     },
     CommandMeta {
         name: "build web",
-        args: "[PATH] [--out DIR] [--release] [--json] [--verbose]",
-        purpose: "Build a scriptless offline WebAssembly bundle with JSON report and atomic publish.",
+        args: "[PATH] [--out DIR] [--release] [--single-file] [--json] [--verbose]",
+        purpose: "Build a scriptless offline WebAssembly bundle (or single-file HTML) with atomic publish.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_RUST,
-        keywords: &["browser", "build", "bundle", "wasm", "web", "webassembly"],
+        keywords: &[
+            "browser",
+            "build",
+            "bundle",
+            "single-file",
+            "wasm",
+            "web",
+            "webassembly",
+        ],
     },
     CommandMeta {
         name: "capabilities",
@@ -167,7 +175,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "doctor",
         args: "[PATH] [--web] [--timing] [--record-engine-path DIR] [--api-diff] [--repair-shell] [--dry-run] [--force] [--json] [--verbose]",
-        purpose: "Check toolchain/GPU, WebAssembly, or Android prerequisites, measure cold/warm build timing, record engine root, diff skill pack, or repair android/.",
+        purpose: "Check toolchain/GPU, WebAssembly, or Android prerequisites, report per-probe timings and hints, record engine root, diff skill pack, or repair android/.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_ANDROID,
         keywords: &[
@@ -296,8 +304,8 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     },
     CommandMeta {
         name: "preview",
-        args: "[PATH] [--phone-frame] [--overlays CSV] [--shader FILE]",
-        purpose: "Open the interactive desktop preview window with hot reload.",
+        args: "[PATH] [--phone-frame] [--overlays CSV] [--shader FILE] [--port N] [--lan]",
+        purpose: "Open the desktop preview window with hot reload, or serve a web bundle over HTTP.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_SCENE,
         keywords: &[
@@ -307,6 +315,8 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
             "hot-reload",
             "shader",
             "overlays",
+            "lan",
+            "port",
         ],
     },
     CommandMeta {
@@ -416,8 +426,8 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     },
     CommandMeta {
         name: "snap",
-        args: "[--scene FILE] [--shots FILE] [--tick N] [--seed N] [--date YYYY-MM-DD] [--out PNG] [--width N] [--height N] [--matrix] [--query EXPR]... [--ascii] [--dom] [--crop SPEC] [--diff A B [--fail-on-change]] [--verbose] [--json]",
-        purpose: "Render frames, store shots, PNG diffs, or run matrix/query/ASCII/DOM UI audits.",
+        args: "[--scene FILE] [--shots FILE] [--tick N] [--seed N] [--date YYYY-MM-DD] [--out PNG] [--width N] [--height N] [--matrix] [--query EXPR]... [--ascii] [--dom] [--crop SPEC] [--diff A B [--fail-on-change]] [--debug-overlay LAYERS] [--filmstrip|--gif [--delay-ms MS]] [--count N] [--step K] [--ticks CSV] [--verbose] [--json]",
+        purpose: "Render frames, overlays, filmstrips, GIFs, diffs, or run matrix/query/ASCII/DOM UI audits.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_SCENE,
         keywords: &[
@@ -430,6 +440,9 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
             "crop",
             "diff",
             "fail-on-change",
+            "debug-overlay",
+            "filmstrip",
+            "gif",
             "ui",
         ],
     },
@@ -482,8 +495,8 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     },
     CommandMeta {
         name: "verify-artifacts",
-        args: "[--apk FILE] [--aab FILE] [--so FILE] [--symbols FILE] [--expect-feature NAME] [--skip-size-gate] [--strict] [--json] [--verbose]",
-        purpose: "Cross-OS Android artifact verifier (ELF 16 KB, ZIP alignment, size gate, feature gating).",
+        args: "[PATH] [--apk FILE] [--aab FILE] [--so FILE] [--symbols FILE] [--max-bytes N] [--require-abi ABI]... [--allow-unsigned|--require-signed] [--expect-feature NAME] [--skip-size-gate] [--strict] [--json] [--verbose]",
+        purpose: "Cross-OS Android artifact verifier (ELF 16 KB, signatures, ABIs, size gate, feature gating).",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_ANDROID,
         keywords: &[

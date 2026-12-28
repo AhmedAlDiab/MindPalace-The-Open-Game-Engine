@@ -57,6 +57,7 @@ mod new_project;
 mod perceive_analysis;
 mod perceive_command;
 mod playtest_command;
+mod preview_server;
 mod project;
 mod runner;
 mod rust_tools;
@@ -76,7 +77,9 @@ mod serve_command;
 mod signing;
 mod snap_diff;
 mod snap_filmstrip;
+mod snap_gif;
 mod snap_matrix;
+mod snap_overlay;
 mod snap_perception;
 mod snap_query;
 mod snap_shots;
@@ -138,6 +141,8 @@ struct Cli {
 
 #[derive(clap::Args)]
 struct VerifyArtifactsArgs {
+    /// Positional `.apk` or `.aab` archive path.
+    path: Option<PathBuf>,
     #[arg(long)]
     apk: Option<PathBuf>,
     #[arg(long)]
@@ -152,6 +157,18 @@ struct VerifyArtifactsArgs {
     skip_size_gate: bool,
     #[arg(long)]
     strict: bool,
+    /// Optional explicit archive size ceiling in bytes.
+    #[arg(long = "max-bytes")]
+    max_bytes: Option<u64>,
+    /// Required ABI directory name (repeatable, e.g. `arm64-v8a`).
+    #[arg(long = "require-abi")]
+    require_abi: Vec<String>,
+    /// Explicitly allow unsigned archives.
+    #[arg(long = "allow-unsigned", conflicts_with = "require_signed")]
+    allow_unsigned: bool,
+    /// Fail closed with exit 3 when the archive is unsigned.
+    #[arg(long = "require-signed", conflicts_with = "allow_unsigned")]
+    require_signed: bool,
     #[arg(long)]
     json: bool,
     #[arg(long)]
@@ -449,7 +466,7 @@ enum Command {
         #[arg(long)]
         scene: Option<PathBuf>,
         /// Batch store screenshot specification JSON.
-        #[arg(long, value_name = "FILE", conflicts_with_all = ["diff", "matrix", "queries", "ascii", "dom", "crop", "out", "width", "height"])]
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["diff", "matrix", "queries", "ascii", "dom", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         shots: Option<PathBuf>,
         /// Tick to simulate before rendering.
         #[arg(long, default_value_t = 0)]
@@ -470,40 +487,49 @@ enum Command {
         #[arg(long, conflicts_with = "matrix")]
         height: Option<u32>,
         /// Audit UI across phone aspect ratios, font scale, banner safe area, and WCAG contrast.
-        #[arg(long, conflicts_with_all = ["shots", "diff", "queries", "ascii", "dom", "crop", "out", "width", "height"])]
+        #[arg(long, conflicts_with_all = ["shots", "diff", "queries", "ascii", "dom", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         matrix: bool,
         /// Repeatable deterministic spatial assertion (`<a> <op> <b>` or `<name> <pred>`).
-        #[arg(long = "query", value_name = "EXPR", conflicts_with_all = ["shots", "diff", "matrix", "ascii", "dom", "crop", "out", "width", "height"])]
+        #[arg(long = "query", value_name = "EXPR", conflicts_with_all = ["shots", "diff", "matrix", "ascii", "dom", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         queries: Vec<String>,
         /// Emit a CPU-only 40x24 ASCII layout map and legend.
-        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "dom", "crop", "out", "width", "height"])]
+        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "dom", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         ascii: bool,
         /// Emit a CPU-only indexed semantic DOM list.
-        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "crop", "out", "width", "height"])]
+        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         dom: bool,
         /// Crop the rendered frame to `<widget>` or `x,y,w,h`.
-        #[arg(long, value_name = "SPEC", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "out", "width", "height"])]
+        #[arg(long, value_name = "SPEC", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "out", "width", "height", "gif", "debug_overlay"])]
         crop: Option<String>,
         /// Compare two PNG files and report pixel delta, dirty bbox, and optional affected entities.
-        #[arg(long, num_args = 2, value_names = ["A", "B"], conflicts_with_all = ["shots", "matrix", "queries", "ascii", "dom", "crop", "out", "width", "height"])]
+        #[arg(long, num_args = 2, value_names = ["A", "B"], conflicts_with_all = ["shots", "matrix", "queries", "ascii", "dom", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         diff: Vec<PathBuf>,
         /// Exit 3 when the two PNGs differ, retaining the pixel report.
         #[arg(long, requires = "diff")]
         fail_on_change: bool,
         /// Fail with exit 3 if canonical simulation state differs from the JSON file.
-        #[arg(long = "expect-state", value_name = "FILE", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "filmstrip"])]
+        #[arg(long = "expect-state", value_name = "FILE", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "filmstrip", "gif"])]
         expect_state: Option<PathBuf>,
         /// Render multiple ticks into a single labelled contact-sheet PNG.
-        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "expect_state"])]
+        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "expect_state", "gif"])]
         filmstrip: bool,
-        /// Number of frames to render with `--filmstrip` (default 8, 1..=32).
-        #[arg(long, requires = "filmstrip", conflicts_with = "ticks")]
+        /// Render multiple ticks into an animated GIF89a file.
+        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "expect_state", "filmstrip"])]
+        gif: bool,
+        /// Frame delay in milliseconds for `--gif` (default 100, 10..=10000).
+        #[arg(long = "delay-ms", requires = "gif")]
+        delay_ms: Option<u32>,
+        /// Composite debug outlines onto the capture (`bounds`, `colliders`, `ui`, `all`).
+        #[arg(long = "debug-overlay", value_name = "LAYERS", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop"])]
+        debug_overlay: Option<String>,
+        /// Number of frames to render with `--filmstrip` or `--gif` (default 8, 1..=32).
+        #[arg(long, conflicts_with = "ticks")]
         count: Option<usize>,
-        /// Tick step between consecutive `--filmstrip` frames (default 6).
-        #[arg(long, requires = "filmstrip", conflicts_with = "ticks")]
+        /// Tick step between consecutive `--filmstrip` or `--gif` frames (default 6).
+        #[arg(long, conflicts_with = "ticks")]
         step: Option<u64>,
-        /// Explicit comma-separated tick list for `--filmstrip` (e.g. `0,10,20`).
-        #[arg(long, requires = "filmstrip", value_name = "T0,T1,...")]
+        /// Explicit comma-separated tick list for `--filmstrip` or `--gif` (e.g. `0,10,20`).
+        #[arg(long, value_name = "T0,T1,...")]
         ticks: Option<String>,
         /// Emit the full per-widget diagnostics instead of the summary.
         #[arg(long)]
@@ -731,6 +757,12 @@ enum Command {
         /// WGSL file to load and hot reload.
         #[arg(long)]
         shader: Option<PathBuf>,
+        /// Serve a built web bundle over HTTP on this port (default 8080 with `--lan`).
+        #[arg(long)]
+        port: Option<u16>,
+        /// Opt into binding the web preview server to `0.0.0.0` for LAN access.
+        #[arg(long)]
+        lan: bool,
         /// Project directory or scene file.
         #[arg(default_value = ".")]
         path: PathBuf,
@@ -1159,6 +1191,9 @@ enum BuildCommand {
         out: Option<PathBuf>,
         #[arg(long)]
         release: bool,
+        /// Bundle HTML, JS glue, base64 `.wasm`, and assets into one deterministic `index.html`.
+        #[arg(long = "single-file")]
+        single_file: bool,
         #[arg(long)]
         json: bool,
         #[arg(long)]
@@ -1602,6 +1637,9 @@ fn main() -> ExitCode {
             fail_on_change,
             expect_state,
             filmstrip,
+            gif,
+            delay_ms,
+            debug_overlay,
             count,
             step,
             ticks,
@@ -1612,6 +1650,28 @@ fn main() -> ExitCode {
                 Err(CliError::validation(
                     "snap --matrix cannot be combined with --out, --width or --height",
                 ))
+            } else if (count.is_some() || step.is_some() || ticks.is_some()) && !filmstrip && !gif {
+                Err(CliError::validation(
+                    "--count, --step, and --ticks require --filmstrip or --gif",
+                ))
+            } else if gif {
+                match scene {
+                    Some(scene) => snap_gif::run(snap_gif::GifOptions {
+                        scene_path: &scene,
+                        seed,
+                        date: date.as_deref(),
+                        out: out.as_deref().unwrap_or_else(|| Path::new("snap.gif")),
+                        width,
+                        height,
+                        count,
+                        step,
+                        ticks: ticks.as_deref(),
+                        delay_ms,
+                        debug_overlay: debug_overlay.as_deref(),
+                        json_output: json,
+                    }),
+                    None => Err(CliError::validation("snap --gif requires --scene FILE")),
+                }
             } else if filmstrip {
                 match scene {
                     Some(scene) => snap_filmstrip::run(snap_filmstrip::FilmstripOptions {
@@ -1709,6 +1769,7 @@ fn main() -> ExitCode {
                         width,
                         height,
                         expect_state.as_deref(),
+                        debug_overlay.as_deref(),
                         verbose,
                         json,
                     ),
@@ -1941,6 +2002,7 @@ fn main() -> ExitCode {
         } => batch_command::run(&spec, dry_run, json, verbose),
         Command::VerifyArtifacts(a) => {
             verify_artifacts::run(&verify_artifacts::VerifyArtifactsOptions {
+                path: a.path,
                 apk: a.apk,
                 aab: a.aab,
                 so: a.so,
@@ -1948,6 +2010,10 @@ fn main() -> ExitCode {
                 expect_feature: a.expect_feature,
                 skip_size_gate: a.skip_size_gate,
                 strict: a.strict,
+                max_bytes: a.max_bytes,
+                require_abi: a.require_abi,
+                allow_unsigned: a.allow_unsigned,
+                require_signed: a.require_signed,
             })
             .map(|(report, code)| {
                 if a.json {
@@ -2011,8 +2077,20 @@ fn main() -> ExitCode {
             phone_frame,
             overlays,
             shader,
+            port,
+            lan,
             path,
-        } => cmd_preview(&path, phone_frame, &overlays, shader.as_deref()),
+        } => {
+            if port.is_some() || lan {
+                preview_server::serve_web_dir(
+                    &path,
+                    port.unwrap_or(preview_server::DEFAULT_PORT),
+                    lan,
+                )
+            } else {
+                cmd_preview(&path, phone_frame, &overlays, shader.as_deref())
+            }
+        }
         Command::Record {
             out,
             seed,
@@ -2129,9 +2207,12 @@ fn main() -> ExitCode {
                 path,
                 out,
                 release,
+                single_file,
                 json,
                 verbose,
-            } => web_build::cmd_build_web(&path, out.as_deref(), release, json, verbose),
+            } => {
+                web_build::cmd_build_web(&path, out.as_deref(), release, single_file, json, verbose)
+            }
         },
     };
 
@@ -2931,9 +3012,13 @@ fn cmd_snap(
     width: Option<u32>,
     height: Option<u32>,
     expect_state: Option<&Path>,
+    debug_overlay: Option<&str>,
     verbose: bool,
     json_output: bool,
 ) -> Result<u8, CliError> {
+    let overlay_layers = debug_overlay
+        .map(snap_overlay::OverlayLayers::parse)
+        .transpose()?;
     let settings = manifest::Manifest::for_input(scene_path)?;
     if tick > mp_runtime::MAX_SIM_TICKS {
         return Err(CliError::validation(format!(
@@ -3066,9 +3151,21 @@ fn cmd_snap(
             app.safe_area(),
         );
     }
-    let rgba = renderer
+    let mut rgba = renderer
         .read_rgba()
         .map_err(|error| CliError::toolchain(error.to_string()))?;
+    let overlay_counts = overlay_layers.map(|layers| {
+        snap_overlay::composite(
+            &mut rgba,
+            width,
+            height,
+            (canvas_width, canvas_height),
+            viewport,
+            &app,
+            ui.as_ref(),
+            layers,
+        )
+    });
 
     // Compare against the authored clear colour with a +-1 sRGB tolerance for
     // linear-to-sRGB hardware quantization so uniform non-clear frames pass.
@@ -3188,6 +3285,16 @@ fn cmd_snap(
             } else {
                 serde_json::to_value(diag.summary()).expect("ui summary serialises")
             };
+        }
+        if let (Some(layers), Some(counts)) = (overlay_layers, overlay_counts) {
+            value["overlay_layers"] = json!(layers.names());
+            value["overlay_counts"] = json!({
+                "bounds": counts.bounds,
+                "colliders": counts.colliders,
+                "ui": counts.ui,
+                "safe_area": counts.safe_area,
+                "pixels_drawn": counts.pixels_drawn,
+            });
         }
         if verbose {
             print_json_verbose(&value);

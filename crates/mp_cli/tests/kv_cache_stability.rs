@@ -240,6 +240,44 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
         &["snap", "--diff", op, op, "--scene", sp, "--json"],
     );
     assert_stable(
+        "snap_overlay",
+        &[
+            "snap",
+            "--scene",
+            sp,
+            "--debug-overlay",
+            "bounds,ui",
+            "--width",
+            "108",
+            "--height",
+            "240",
+            "--out",
+            op,
+            "--json",
+        ],
+    );
+    let gif_out = dir.join("snap.gif");
+    assert_stable(
+        "snap_gif",
+        &[
+            "snap",
+            "--scene",
+            sp,
+            "--gif",
+            "--count",
+            "2",
+            "--step",
+            "1",
+            "--width",
+            "54",
+            "--height",
+            "120",
+            "--out",
+            gif_out.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert_stable(
         "check",
         &[
             "check",

@@ -113,6 +113,76 @@ fn doctor_reports_preflight_and_android_prereq_fields() {
 }
 
 #[test]
+fn doctor_timing_emits_probe_timings_and_hints() {
+    let n = DIRS.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("mp-doctor-timing-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+
+    fake_exe::compile(
+        &bin,
+        "rustc",
+        r#"fn main() { println!("rustc 1.96.0 (test)"); }"#,
+    );
+    fake_exe::compile(
+        &bin,
+        "cargo",
+        r#"fn main() { println!("cargo 1.96.0 (test)"); }"#,
+    );
+    fake_exe::compile(&bin, "javac", r#"fn main() { println!("javac 21.0.5"); }"#);
+    fake_exe::compile(
+        &bin,
+        "wasm-bindgen",
+        r#"fn main() { println!("wasm-bindgen 0.2.130"); }"#,
+    );
+    fake_exe::compile(
+        &bin,
+        "adb",
+        r#"fn main() { println!("Android Debug Bridge version 1.0.41"); }"#,
+    );
+
+    let out = Command::new(mp())
+        .env("PATH", fake_exe::isolated_path(&bin))
+        .env_remove("CARGO")
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("RUSTC_WRAPPER")
+        .env_remove("SCCACHE")
+        .args(["doctor", "--timing", "--json"])
+        .output()
+        .expect("run mp doctor --timing --json");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid json");
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["sccache"], false);
+    for key in [
+        "rustc",
+        "cargo",
+        "javac",
+        "sccache",
+        "wasm-bindgen",
+        "luau-analyze",
+        "adb",
+        "total",
+    ] {
+        assert!(
+            value["timings_ms"][key].as_u64().is_some(),
+            "missing numeric timings_ms.{key}: {value}"
+        );
+    }
+    let hints = value["hints"].as_array().expect("hints array");
+    assert!(
+        hints
+            .iter()
+            .filter_map(|h| h.as_str())
+            .any(|h| h.contains("sccache")),
+        "expected sccache hint: {hints:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn doctor_timing_rejects_conflicting_flags() {
     for args in [
         &["doctor", "--timing", "--web", "--json"][..],

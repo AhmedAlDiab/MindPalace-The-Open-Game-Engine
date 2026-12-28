@@ -14,5 +14,7 @@ mod helpers;
 mod preflight;
 #[path = "web_build/recovery.rs"]
 mod recovery;
+#[path = "web_build/single_file.rs"]
+mod single_file;
 #[path = "web_build/toolchain.rs"]
 mod toolchain;
