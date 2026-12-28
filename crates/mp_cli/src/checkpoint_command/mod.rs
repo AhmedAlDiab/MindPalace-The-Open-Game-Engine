@@ -1,4 +1,4 @@
-//! `mp checkpoint save|restore|diff|list`: local project snapshots without touching `.git`.
+//! `mp checkpoint save|restore|diff|list|delete|prune`: local project snapshots without touching `.git`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -9,20 +9,25 @@ use serde_json::json;
 
 use crate::CliError;
 
+mod manage;
 mod sha256;
+
+pub(crate) use self::manage::{run_delete, run_list, run_prune};
 
 const CHECKPOINTS_REL: &str = ".mp/checkpoints";
 const MAX_ID_LEN: usize = 64;
 
 #[derive(Debug, Serialize, Deserialize)]
-struct Manifest {
-    version: u32,
-    id: String,
-    files: BTreeMap<String, String>,
+pub(super) struct Manifest {
+    pub(super) version: u32,
+    pub(super) id: String,
+    #[serde(default)]
+    pub(super) created_seq: u64,
+    pub(super) files: BTreeMap<String, String>,
 }
 
 /// Validate a checkpoint identifier against traversal and unsafe characters.
-fn validate_id(id: &str) -> Result<(), CliError> {
+pub(super) fn validate_id(id: &str) -> Result<(), CliError> {
     if id.is_empty() || id.len() > MAX_ID_LEN {
         return Err(CliError::validation(format!(
             "invalid checkpoint id `{id}`: must be 1..={MAX_ID_LEN} characters"
@@ -66,11 +71,11 @@ fn safe_rel_path(rel: &str) -> Result<PathBuf, CliError> {
     Ok(out)
 }
 
-fn checkpoints_dir(root: &Path) -> PathBuf {
+pub(super) fn checkpoints_dir(root: &Path) -> PathBuf {
     root.join(CHECKPOINTS_REL)
 }
 
-fn checkpoint_dir(root: &Path, id: &str) -> Result<PathBuf, CliError> {
+pub(super) fn checkpoint_dir(root: &Path, id: &str) -> Result<PathBuf, CliError> {
     validate_id(id)?;
     Ok(checkpoints_dir(root).join(id))
 }
@@ -141,7 +146,7 @@ fn walk_dir(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) -> Res
     Ok(())
 }
 
-fn load_manifest(cp_dir: &Path) -> Result<Manifest, CliError> {
+pub(super) fn load_manifest(cp_dir: &Path) -> Result<Manifest, CliError> {
     let path = cp_dir.join("manifest.json");
     let raw = fs::read_to_string(&path).map_err(|e| {
         CliError::asset(format!(
@@ -153,8 +158,25 @@ fn load_manifest(cp_dir: &Path) -> Result<Manifest, CliError> {
         .map_err(|e| CliError::validation(format!("corrupt checkpoint manifest: {e}")))
 }
 
+fn next_created_seq(root: &Path) -> u64 {
+    let dir = checkpoints_dir(root);
+    let mut max_seq = 0u64;
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir()
+                && let Ok(m) = load_manifest(&p)
+            {
+                max_seq = max_seq.max(m.created_seq);
+            }
+        }
+    }
+    max_seq + 1
+}
+
 pub(crate) fn run_save(id: &str, path: &Path, json_output: bool) -> Result<u8, CliError> {
     let cp_dir = checkpoint_dir(path, id)?;
+    let created_seq = next_created_seq(path);
     let files_dir = cp_dir.join("files");
     if cp_dir.exists() {
         fs::remove_dir_all(&cp_dir).map_err(|e| CliError::asset(e.to_string()))?;
@@ -174,6 +196,7 @@ pub(crate) fn run_save(id: &str, path: &Path, json_output: bool) -> Result<u8, C
     let manifest = Manifest {
         version: 1,
         id: id.to_owned(),
+        created_seq,
         files: hashes,
     };
     let encoded = serde_json::to_string_pretty(&manifest)
@@ -182,11 +205,8 @@ pub(crate) fn run_save(id: &str, path: &Path, json_output: bool) -> Result<u8, C
         .map_err(|e| CliError::asset(e.to_string()))?;
     if json_output {
         crate::print_json(&json!({
-            "ok": true,
-            "command": "checkpoint save",
-            "id": id,
-            "file_count": manifest.files.len(),
-            "files": manifest.files,
+            "ok": true, "command": "checkpoint save", "id": id,
+            "file_count": manifest.files.len(), "files": manifest.files,
         }));
     } else {
         println!("saved checkpoint `{id}` ({} files)", manifest.files.len());
@@ -205,15 +225,13 @@ pub(crate) fn run_restore(id: &str, path: &Path, json_output: bool) -> Result<u8
     let mut removed = Vec::new();
     for rel in current.keys() {
         if !manifest.files.contains_key(rel) {
-            let target = path.join(safe_rel_path(rel)?);
-            let _ = fs::remove_file(&target);
+            let _ = fs::remove_file(path.join(safe_rel_path(rel)?));
             removed.push(rel.clone());
         }
     }
     for rel in manifest.files.keys() {
         let safe = safe_rel_path(rel)?;
-        let src = files_dir.join(&safe);
-        let dst = path.join(&safe);
+        let (src, dst) = (files_dir.join(&safe), path.join(&safe));
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(|e| CliError::asset(e.to_string()))?;
         }
@@ -224,11 +242,8 @@ pub(crate) fn run_restore(id: &str, path: &Path, json_output: bool) -> Result<u8
     }
     if json_output {
         crate::print_json(&json!({
-            "ok": true,
-            "command": "checkpoint restore",
-            "id": id,
-            "restored_count": manifest.files.len(),
-            "removed_files": removed,
+            "ok": true, "command": "checkpoint restore", "id": id,
+            "restored_count": manifest.files.len(), "removed_files": removed,
         }));
     } else {
         println!(
@@ -244,19 +259,14 @@ pub(crate) fn run_diff(id: &str, path: &Path, json_output: bool) -> Result<u8, C
     let cp_dir = checkpoint_dir(path, id)?;
     let manifest = load_manifest(&cp_dir)?;
     let current = collect_tracked_files(path)?;
-    let mut changed = Vec::new();
-    let mut added = Vec::new();
-    let mut removed = Vec::new();
+    let (mut changed, mut added, mut removed) = (Vec::new(), Vec::new(), Vec::new());
     for (rel, before) in &manifest.files {
         match current.get(rel) {
             Some(bytes) => {
                 let after = sha256::hex(bytes);
                 if &after != before {
-                    changed.push(json!({
-                        "path": rel,
-                        "before_sha256": before,
-                        "after_sha256": after,
-                    }));
+                    changed
+                        .push(json!({"path": rel, "before_sha256": before, "after_sha256": after}));
                 }
             }
             None => removed.push(json!({ "path": rel, "sha256": before })),
@@ -269,12 +279,8 @@ pub(crate) fn run_diff(id: &str, path: &Path, json_output: bool) -> Result<u8, C
     }
     if json_output {
         crate::print_json(&json!({
-            "ok": true,
-            "command": "checkpoint diff",
-            "id": id,
-            "changed": changed,
-            "added": added,
-            "removed": removed,
+            "ok": true, "command": "checkpoint diff", "id": id,
+            "changed": changed, "added": added, "removed": removed,
         }));
     } else {
         println!(
@@ -283,39 +289,6 @@ pub(crate) fn run_diff(id: &str, path: &Path, json_output: bool) -> Result<u8, C
             added.len(),
             removed.len()
         );
-    }
-    Ok(0)
-}
-
-pub(crate) fn run_list(path: &Path, json_output: bool) -> Result<u8, CliError> {
-    let dir = checkpoints_dir(path);
-    let mut items = Vec::new();
-    if dir.is_dir() {
-        let mut entries: Vec<_> = fs::read_dir(&dir)
-            .map_err(|e| CliError::asset(e.to_string()))?
-            .filter_map(Result::ok)
-            .collect();
-        entries.sort_by_key(|e| e.file_name());
-        for entry in entries {
-            let p = entry.path();
-            if p.is_dir()
-                && let Ok(manifest) = load_manifest(&p)
-            {
-                items.push(json!({
-                    "id": manifest.id,
-                    "file_count": manifest.files.len(),
-                }));
-            }
-        }
-    }
-    if json_output {
-        crate::print_json(&json!({
-            "ok": true,
-            "command": "checkpoint list",
-            "checkpoints": items,
-        }));
-    } else {
-        println!("{} checkpoint(s)", items.len());
     }
     Ok(0)
 }

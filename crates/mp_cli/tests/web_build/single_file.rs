@@ -128,3 +128,175 @@ fn build_web_single_file_is_deterministic_offline_and_embeds_exact_wasm() {
         "embedded wasm must decode to exact bytes"
     );
 }
+
+#[test]
+fn build_web_playable_enforces_budget_and_offline_gates() {
+    let temp = TempDir::new();
+    let project = temp.join("project");
+    base_project(&project);
+    let bin = temp.join("bin");
+    write_tool(&bin, "cargo", FAKE_CARGO_OK);
+    write_tool(&bin, "wasm-bindgen", FAKE_BINDGEN_OK);
+    let envs = vec![("PATH", path_with(&bin))];
+
+    // 1. Passing --playable implies --single-file and reports headroom.
+    let out_ok = temp.join("playable_ok");
+    let ok = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            project.to_str().unwrap(),
+            "--out",
+            out_ok.to_str().unwrap(),
+            "--playable",
+            "--json",
+        ],
+        &envs,
+    );
+    assert_eq!(
+        ok.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let jo = stdout_json(&ok);
+    let sf_bytes = jo["single_file_bytes"].as_u64().expect("single_file_bytes");
+    let default_max = 5u64 * 1024 * 1024;
+    assert_eq!(jo["single_file"], true);
+    assert_eq!(jo["playable"], true);
+    assert_eq!(jo["playable_max_bytes"], default_max);
+    assert_eq!(jo["playable_headroom_bytes"], default_max - sf_bytes);
+    assert_eq!(jo["bundle_file_count"], 1);
+    assert_eq!(
+        fs::canonicalize(jo["out_dir"].as_str().unwrap()).unwrap(),
+        fs::canonicalize(&out_ok).unwrap()
+    );
+    let html = fs::read_to_string(out_ok.join("index.html")).unwrap();
+    assert!(!html.contains("http://"));
+    assert!(!html.contains("https://"));
+    assert!(!html.contains("wasi_snapshot_preview1"));
+
+    // 2. Failing closed when --max-bytes is exceeded.
+    let out_over = temp.join("playable_over");
+    let over = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            project.to_str().unwrap(),
+            "--out",
+            out_over.to_str().unwrap(),
+            "--playable",
+            "--max-bytes",
+            "128",
+            "--json",
+        ],
+        &envs,
+    );
+    assert_eq!(over.status.code(), Some(4));
+    let jover = stdout_json(&over);
+    assert_eq!(jover["ok"], false);
+    assert_eq!(jover["error_class"], "publish");
+    assert!(jover["error"].as_str().unwrap().contains("exceeds"));
+    assert!(
+        !out_over.exists(),
+        "oversized playable must not be published"
+    );
+
+    // 3. Reject --max-bytes without --playable.
+    let bad_flag = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            project.to_str().unwrap(),
+            "--max-bytes",
+            "1024",
+            "--json",
+        ],
+        &envs,
+    );
+    assert_eq!(bad_flag.status.code(), Some(1));
+
+    // 4. Failing closed on wasi_snapshot_preview1 import in wasm.
+    let wasi_bin = temp.join("wasi_bin");
+    write_tool(&wasi_bin, "cargo", FAKE_CARGO_OK);
+    write_tool(
+        &wasi_bin,
+        "wasm-bindgen",
+        r#"use std::fs;
+use std::path::Path;
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--version") {
+        println!("wasm-bindgen 0.2.130");
+        return;
+    }
+    let out = Path::new(&args[args.iter().position(|a| a == "--out-dir").unwrap() + 1]);
+    let name = &args[args.iter().position(|a| a == "--out-name").unwrap() + 1];
+    fs::write(out.join(format!("{name}.js")), "export default async function init() {}\n").unwrap();
+    fs::write(out.join(format!("{name}_bg.wasm")), b"\x00asm\x01\x00\x00\x00wasi_snapshot_preview1").unwrap();
+}
+"#,
+    );
+    let wasi_res = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            project.to_str().unwrap(),
+            "--out",
+            temp.join("playable_wasi").to_str().unwrap(),
+            "--playable",
+            "--json",
+        ],
+        &[("PATH", path_with(&wasi_bin))],
+    );
+    assert_eq!(wasi_res.status.code(), Some(4));
+    let jwasi = stdout_json(&wasi_res);
+    assert_eq!(jwasi["error_class"], "publish");
+    assert!(
+        jwasi["error"]
+            .as_str()
+            .unwrap()
+            .contains("wasi_snapshot_preview1")
+    );
+
+    // 5. Failing closed on external https:// URL in JS glue.
+    let url_bin = temp.join("url_bin");
+    write_tool(&url_bin, "cargo", FAKE_CARGO_OK);
+    write_tool(
+        &url_bin,
+        "wasm-bindgen",
+        r#"use std::fs;
+use std::path::Path;
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--version") {
+        println!("wasm-bindgen 0.2.130");
+        return;
+    }
+    let out = Path::new(&args[args.iter().position(|a| a == "--out-dir").unwrap() + 1]);
+    let name = &args[args.iter().position(|a| a == "--out-name").unwrap() + 1];
+    fs::write(out.join(format!("{name}.js")), "export const u = 'https://example.com'; export default async function init() {}\n").unwrap();
+    fs::write(out.join(format!("{name}_bg.wasm")), b"\x00asm\x01\x00\x00\x00").unwrap();
+}
+"#,
+    );
+    let url_res = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            project.to_str().unwrap(),
+            "--out",
+            temp.join("playable_url").to_str().unwrap(),
+            "--playable",
+            "--json",
+        ],
+        &[("PATH", path_with(&url_bin))],
+    );
+    assert_eq!(url_res.status.code(), Some(4));
+    assert_eq!(stdout_json(&url_res)["error_class"], "publish");
+}

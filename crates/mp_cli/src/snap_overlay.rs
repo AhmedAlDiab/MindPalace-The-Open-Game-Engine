@@ -130,8 +130,7 @@ impl<'a> Canvas<'a> {
         let y0 = (self.vp_y + rect[1] * self.scale_y).round() as i32;
         let x1 = ((self.vp_x + (rect[0] + rect[2]) * self.scale_x).round() as i32).max(x0 + 1);
         let y1 = ((self.vp_y + (rect[1] + rect[3]) * self.scale_y).round() as i32).max(y0 + 1);
-        let t = thickness.max(1);
-        for d in 0..t {
+        for d in 0..thickness.max(1) {
             for x in x0..x1 {
                 self.set_px(x, y0 + d, color);
                 self.set_px(x, y1 - 1 - d, color);
@@ -144,10 +143,11 @@ impl<'a> Canvas<'a> {
     }
 
     fn stroke_circle(&mut self, center: [f32; 2], rx: f32, ry: f32, color: [u8; 4]) {
-        let cx = self.vp_x + center[0] * self.scale_x;
-        let cy = self.vp_y + center[1] * self.scale_y;
-        let sx = (rx * self.scale_x).max(1.0);
-        let sy = (ry * self.scale_y).max(1.0);
+        let (cx, cy) = (
+            self.vp_x + center[0] * self.scale_x,
+            self.vp_y + center[1] * self.scale_y,
+        );
+        let (sx, sy) = ((rx * self.scale_x).max(1.0), (ry * self.scale_y).max(1.0));
         let steps = ((sx + sy) * 3.0).clamp(24.0, 256.0) as usize;
         for i in 0..steps {
             let angle = (i as f32 / steps as f32) * std::f32::consts::TAU;
@@ -174,7 +174,6 @@ pub(crate) fn composite(
 ) -> OverlayCounts {
     let mut canvas = Canvas::new(rgba, width, height, canvas_size, viewport);
     let mut counts = OverlayCounts::default();
-
     if layers.bounds {
         for b in crate::snap_query::collect_entity_spatial_boxes(app, canvas_size) {
             if b.visible && b.rect[2] > 0.0 && b.rect[3] > 0.0 {
@@ -213,27 +212,23 @@ fn draw_colliders(
             .get::<&ScreenSpace>(entity)
             .is_err()
             .then(|| app.camera_view());
-        let center = [
-            tr.x + col.offset[0] * tr.scale_x,
-            tr.y + col.offset[1] * tr.scale_y,
-        ];
+        let cx = tr.x + col.offset[0] * tr.scale_x;
+        let cy = tr.y + col.offset[1] * tr.scale_y;
         let (hw, hh, is_circle) = match col.shape {
-            ColliderShape2d::Aabb { half_extents } => (
-                (half_extents[0] * tr.scale_x).abs(),
-                (half_extents[1] * tr.scale_y).abs(),
-                false,
-            ),
+            ColliderShape2d::Aabb { half_extents: h } => {
+                ((h[0] * tr.scale_x).abs(), (h[1] * tr.scale_y).abs(), false)
+            }
             ColliderShape2d::Circle { radius } => (
                 (radius * tr.scale_x).abs(),
                 (radius * tr.scale_y).abs(),
                 true,
             ),
         };
-        let s0 = camera.map_or([center[0] - hw, center[1] - hh], |v| {
-            v.world_to_screen([center[0] - hw, center[1] - hh], canvas_f)
+        let s0 = camera.map_or([cx - hw, cy - hh], |v| {
+            v.world_to_screen([cx - hw, cy - hh], canvas_f)
         });
-        let s1 = camera.map_or([center[0] + hw, center[1] + hh], |v| {
-            v.world_to_screen([center[0] + hw, center[1] + hh], canvas_f)
+        let s1 = camera.map_or([cx + hw, cy + hh], |v| {
+            v.world_to_screen([cx + hw, cy + hh], canvas_f)
         });
         let (rx, ry) = ((s1[0] - s0[0]).abs() * 0.5, (s1[1] - s0[1]).abs() * 0.5);
         let rect = [s0[0].min(s1[0]), s0[1].min(s1[1]), rx * 2.0, ry * 2.0];
@@ -262,23 +257,16 @@ fn draw_ui(
             if tree.node_hidden(slot.node) || tree.inside_closed_modal(slot.node) {
                 continue;
             }
-            let Some(r) = tree.effective_rect(slot.node) else {
-                continue;
-            };
-            if r.width > 0.0 && r.height > 0.0 {
-                let interactive = matches!(
+            if let Some(r) = tree.effective_rect(slot.node)
+                && r.width > 0.0
+                && r.height > 0.0
+            {
+                let touch = matches!(
                     slot.kind,
                     WidgetKind::Button | WidgetKind::Toggle | WidgetKind::Slider
                 );
-                canvas.stroke_rect(
-                    [r.x, r.y, r.width, r.height],
-                    STROKE_PX,
-                    if interactive {
-                        COLOR_TOUCH_TARGET
-                    } else {
-                        COLOR_UI
-                    },
-                );
+                let color = if touch { COLOR_TOUCH_TARGET } else { COLOR_UI };
+                canvas.stroke_rect([r.x, r.y, r.width, r.height], STROKE_PX, color);
                 counts.ui += 1;
             }
         }

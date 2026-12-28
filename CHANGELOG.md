@@ -6,11 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-28
+
+### Added
+- **Playable & single-file web bundles (`mp build web`):** Added `--single-file` deterministic offline HTML bundling (pure-Rust base64 encoder and virtual `fetch` shim) and `--playable [--max-bytes <N>]` enforcing a default `5 MiB` playable-ad ceiling, `0` external `http://`/`https://` URLs, and `0` `wasi_snapshot_preview1` imports, reporting `playable`, `playable_max_bytes`, and `playable_headroom_bytes` in `--json`.
+- **LAN preview & doctor timing (`mp preview`, `mp doctor`):** Added opt-in `mp preview --lan` for local HTTP web bundle serving (`127.0.0.1` by default, `0.0.0.0` only with `--lan`) and `mp doctor --timing` for per-probe wall-clock timings and actionable hints.
+- **Native cross-OS Android verification (`mp verify-artifacts`, `mp verify-device`):** Added native cross-OS `mp verify-artifacts` (ELF64 16 KB alignment, v1/v2 signatures, ABI checks, size ceilings, feature gating) and `mp verify-device --test-back` (Android Back press, background/relaunch foreground checks, and lifecycle/surface/frame logcat marker assertions).
+- **Agentic visual debugging & checkpoints (`mp snap`, `mp checkpoint`):** Added `mp snap --filmstrip`, `--debug-overlay` (`bounds`, `colliders`, `ui`, `all`), and deterministic pure-Rust GIF89a `--gif` capture, plus local SHA-256 `mp checkpoint save|restore|diff|list|delete|prune` with deterministic `created_seq` ordering and strict traversal rejection.
+- **MCP safety, explanations & payload ceilings (`mp mcp`, `mp explain`):** Added tool safety annotations (`readOnlyHint`, `destructiveHint`), server-enforced execution modes (`--read-only`, `--mode open|cautious|strict`), `mp mcp configure <claude|cursor|codex|opencode>`, `mp explain <code>` for exit codes `0`–`5` and structured error codes, JSON patch nearest-pointer hints, and per-command JSON payload ceilings.
+
 ### Changed
-- Bumped the Cargo workspace and all 20 publishable `mindpalace-*` crates (plus workspace examples) from `0.16.0` to `0.17.0` for the next development cycle.
+- Bumped the Cargo workspace and all 20 publishable `mindpalace-*` crates (plus workspace examples) from `0.16.0` to `0.17.0`.
 
 ### Fixed
-- **Windows CI & stale-PID lock recovery:** Replaced `.cmd`/`.bat` and Unix shell fake-tool shims across `crates/mp_cli/tests/` with native cross-platform `rustc`-compiled executables, and implemented Win32 `kernel32` `pid_is_alive` detection in `mp serve` for stale `session.lock` recovery on Windows.
+- **Engine, renderer, runtime, physics & tooling audit fixes:** Hardened runtime init tick, collider masks, hierarchy depth, camera snap, tilemap axes, JSON budget, web pointer lifecycle/tick cap/canvas sizing/UI routing/error scoping, Android JNI sessions/bounded asset reads/swapchain captures/ELF and Gradle checks, desktop preview materials/hide-UI capture/nested watches/GPU cleanup, core CCD/capsule/BVH/spline/pick3 bounds, 2D physics CoM rotation/zero-alloc contact sort/convex validation/pin joints, and schema/UI/render-2d/Spine validation.
+- **Fail-closed font baking (`mp bake font`):** Rejected variable fonts containing `fvar` tables and self-overlapping glyph contours with actionable diagnostics.
+- **Windows CI & stale-PID lock recovery:** Canonicalized temp paths in Windows tests, replaced `.cmd`/`.bat` and Unix shell fake-tool shims across `crates/mp_cli/tests/` with native cross-platform `rustc`-compiled executables, braced PowerShell variable references before colons in `scripts/install.ps1`, and implemented Win32 `kernel32` `pid_is_alive` detection in `mp serve` for stale `session.lock` recovery on Windows.
+- **Release publishing resilience (`scripts/publish-crates.sh`):** Added HTTP 429 `retry-after` timestamp waiting when publishing crates to crates.io.
 
 ## [0.16.0] - 2026-12-27
 
