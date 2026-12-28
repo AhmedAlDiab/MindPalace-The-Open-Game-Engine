@@ -138,10 +138,7 @@ pub(crate) async fn run(
     loop {
         let timestamp = next_frame(&window).await?;
         let delta = frame.begin_frame(timestamp);
-        let hidden = window
-            .document()
-            .map(|doc| doc.visibility_state() == web_sys::VisibilityState::Hidden)
-            .unwrap_or(false);
+        let hidden = window.document().map(|doc| doc.hidden()).unwrap_or(false);
         let lifecycle_action = if hidden {
             portal_lifecycle.on_pause()
         } else {

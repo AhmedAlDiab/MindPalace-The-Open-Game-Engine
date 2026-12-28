@@ -54,7 +54,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "batch",
         args: "<SPEC> [--dry-run] [--json] [--verbose]",
-        purpose: "Alias for mp verify --spec <FILE> running a single-process pipeline.",
+        purpose: "Alias for mp verify --spec <FILE>.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_SCENE,
         keywords: &["batch", "pipeline", "compound", "verify", "spec"],

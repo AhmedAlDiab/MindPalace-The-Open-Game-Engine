@@ -249,50 +249,9 @@ pub fn missing_portal_reply(action: &PortalAdAction) -> PortalAdReply {
     })
 }
 
-/// Deduplicated lifecycle hook emitted to `window.MPPortal`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PortalLifecycleAction {
-    /// Invoke `window.MPPortal.gameplayStart()`.
-    GameplayStart,
-    /// Invoke `window.MPPortal.gameplayStop()`.
-    GameplayStop,
-}
-
-/// Deduplicates visibility/pause/resume transitions for `window.MPPortal`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PortalLifecycleState {
-    gameplay_active: bool,
-}
-
-impl PortalLifecycleState {
-    /// Create a lifecycle tracker with gameplay initially inactive.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Returns `true` when gameplay is currently marked active.
-    pub fn is_gameplay_active(&self) -> bool {
-        self.gameplay_active
-    }
-
-    /// Transition to visible/resumed, emitting `GameplayStart` only once.
-    pub fn on_resume(&mut self) -> Option<PortalLifecycleAction> {
-        if self.gameplay_active {
-            return None;
-        }
-        self.gameplay_active = true;
-        Some(PortalLifecycleAction::GameplayStart)
-    }
-
-    /// Transition to hidden/paused, emitting `GameplayStop` only once.
-    pub fn on_pause(&mut self) -> Option<PortalLifecycleAction> {
-        if !self.gameplay_active {
-            return None;
-        }
-        self.gameplay_active = false;
-        Some(PortalLifecycleAction::GameplayStop)
-    }
-}
+#[path = "portal_lifecycle.rs"]
+mod lifecycle;
+pub use lifecycle::{PortalLifecycleAction, PortalLifecycleState};
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[path = "portal_bridge_js.rs"]
@@ -302,63 +261,5 @@ mod js;
 pub(crate) use js::{call_gameplay_start, call_gameplay_stop, dispatch_ad_request};
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn maps_interstitial_and_rewarded_requests() {
-        assert_eq!(
-            map_show_request(PortalAdKind::Interstitial, "level_end"),
-            PortalAdAction::CommercialBreak {
-                placement: "level_end".to_owned(),
-            }
-        );
-        assert_eq!(
-            map_show_request(PortalAdKind::Rewarded, "revive"),
-            PortalAdAction::RewardedBreak {
-                kind: PortalAdKind::Rewarded,
-                placement: "revive".to_owned(),
-            }
-        );
-        assert_eq!(
-            map_load_request(PortalAdKind::RewardedInterstitial, "bonus"),
-            PortalAdAction::Preload {
-                kind: PortalAdKind::RewardedInterstitial,
-                placement: "bonus".to_owned(),
-            }
-        );
-    }
-
-    #[test]
-    fn missing_portal_reply_fails_closed_as_valid_json() {
-        let action = map_show_request(PortalAdKind::Rewarded, "extra_life");
-        let reply = missing_portal_reply(&action);
-        assert_eq!(reply.kind, PortalAdKind::Rewarded);
-        assert_eq!(reply.event, "failed");
-        assert_eq!(reply.placement, "extra_life");
-        assert_eq!(reply.reason, "portal_unavailable");
-
-        let parsed: serde_json::Value =
-            serde_json::from_slice(&reply.to_json_bytes()).expect("valid json");
-        assert_eq!(parsed["kind"], "rewarded");
-        assert_eq!(parsed["event"], "failed");
-        assert_eq!(parsed["placement"], "extra_life");
-        assert_eq!(parsed["reason"], "portal_unavailable");
-    }
-
-    #[test]
-    fn lifecycle_transitions_deduplicate_start_and_stop() {
-        let mut state = PortalLifecycleState::new();
-        assert!(!state.is_gameplay_active());
-        assert_eq!(state.on_pause(), None);
-        assert_eq!(
-            state.on_resume(),
-            Some(PortalLifecycleAction::GameplayStart)
-        );
-        assert!(state.is_gameplay_active());
-        assert_eq!(state.on_resume(), None);
-        assert_eq!(state.on_pause(), Some(PortalLifecycleAction::GameplayStop));
-        assert!(!state.is_gameplay_active());
-        assert_eq!(state.on_pause(), None);
-    }
-}
+#[path = "portal_bridge_tests.rs"]
+mod tests;
