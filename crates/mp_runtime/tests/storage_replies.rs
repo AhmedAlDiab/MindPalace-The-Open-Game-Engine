@@ -42,3 +42,26 @@ fn unsupported_storage_is_not_reported_as_bad_payload_or_success() {
         })
     );
 }
+
+#[test]
+fn oversized_cached_value_delivers_host_value_instead_of_failed() {
+    let scene: Scene = serde_json::from_str(
+        r#"{"version":1,"name":"storage","canvas":{"width":10,"height":10},"root_entities":[]}"#,
+    )
+    .unwrap();
+    let mut app = GameApp::from_scene(scene, 1).unwrap();
+    let oversized = vec![b'x'; mp_runtime::storage::MAX_VALUE_BYTES + 1];
+    app.apply_storage_reply(StorageReply::Value {
+        key: "big".into(),
+        value: oversized.clone(),
+    });
+    assert_eq!(
+        app.take_storage_reply(),
+        Some(StorageReply::Value {
+            key: "big".into(),
+            value: oversized
+        })
+    );
+    assert_eq!(app.storage().get("big"), None);
+    assert_eq!(app.storage().rejected_writes(), 1);
+}

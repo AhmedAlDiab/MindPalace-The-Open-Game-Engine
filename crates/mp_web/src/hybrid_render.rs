@@ -19,6 +19,7 @@ struct HybridResources {
     font: Font,
     font_slot: u32,
     format: TextureFormat,
+    error_scope: u64,
 }
 
 async fn build_resources(
@@ -39,6 +40,20 @@ async fn build_resources(
                 backend.as_str()
             ))
         })?;
+    let error_scope = manager
+        .gpu()
+        .map(|gpu| {
+            let scope = u64::from(gpu.device_id().get());
+            gpu.device
+                .on_uncaptured_error(std::sync::Arc::new(move |error| {
+                    mp_render::store_gpu_error_for(
+                        scope,
+                        format!("uncaptured wgpu error: {error}"),
+                    );
+                }));
+            scope
+        })
+        .unwrap_or(0);
     let format = manager
         .surface_texture_format()
         .ok_or_else(|| WebError::new("browser surface has no configured format"))?;
@@ -62,7 +77,7 @@ async fn build_resources(
     let font_slot = renderer2d
         .register_texture(&mut backend, font.texture.id)
         .map_err(|error| WebError::new(format!("font bind group failed: {error}")))?;
-    if let Some(error) = mp_render::take_gpu_error() {
+    if let Some(error) = mp_render::take_gpu_error_for(error_scope) {
         return Err(WebError::new(format!("gpu validation error: {error}")));
     }
     Ok(HybridResources {
@@ -72,6 +87,7 @@ async fn build_resources(
         font,
         font_slot,
         format,
+        error_scope,
     })
 }
 
@@ -86,6 +102,13 @@ pub(crate) struct HybridRenderHost {
     backend: WebBackend,
     batch: QuadBatch,
     quads: Vec<QuadInstance>,
+    error_scope: u64,
+}
+
+impl Drop for HybridRenderHost {
+    fn drop(&mut self) {
+        let _ = mp_render::take_gpu_error_for(self.error_scope);
+    }
 }
 
 impl HybridRenderHost {
@@ -108,6 +131,7 @@ impl HybridRenderHost {
             backend,
             batch: QuadBatch::with_capacity(HUD_CAPACITY),
             quads: Vec::with_capacity(HUD_CAPACITY),
+            error_scope: resources.error_scope,
         })
     }
 
@@ -231,17 +255,19 @@ impl HybridRenderHost {
             font_path,
         )
         .await?;
+        let _ = mp_render::take_gpu_error_for(self.error_scope);
         self.manager = resources.manager;
         self.renderer2d = resources.renderer2d;
         self.renderer3d = resources.renderer3d;
         self.font = resources.font;
         self.font_slot = resources.font_slot;
         self.format = resources.format;
+        self.error_scope = resources.error_scope;
         Ok(())
     }
 
     fn visible_failure(&self) -> Option<WebError> {
-        if let Some(error) = mp_render::take_gpu_error() {
+        if let Some(error) = mp_render::take_gpu_error_for(self.error_scope) {
             return Some(WebError::new(format!("gpu validation error: {error}")));
         }
         if let Some(format) = self.renderer3d.failed_format() {

@@ -372,3 +372,35 @@ fn restricted_visibility_keeps_item_kind_and_name() {
     assert!(parse_symbol("pub(inside) fn invalid()").is_none());
     assert!(parse_symbol("// pub(crate) fn ignored()").is_none());
 }
+
+#[test]
+fn rust_index_expands_virtual_workspace_members() {
+    let root = std::env::temp_dir().join(format!("mp-map-vws-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("crates/sim/src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/*\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("crates/sim/Cargo.toml"),
+        "[package]\nname = \"vws-sim\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("crates/sim/src/lib.rs"),
+        "pub fn step_world() {}\n",
+    )
+    .unwrap();
+    let index = rust_index(&root);
+    assert_eq!(index.packages, vec!["vws-sim"]);
+    assert_eq!(index.files, vec!["crates/sim/src/lib.rs"]);
+    assert!(
+        index
+            .symbols
+            .iter()
+            .any(|s| s["name"] == "step_world" && s["kind"] == "fn")
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}

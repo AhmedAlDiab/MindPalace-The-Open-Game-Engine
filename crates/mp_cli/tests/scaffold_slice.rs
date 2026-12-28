@@ -53,15 +53,10 @@ fn slice_template_passes_matrix_and_day_one_verify_then_detects_drift() {
             .contains("mp-slice-it-")
     );
     assert!(
-        report["entry_source"]
-            .as_str()
-            .unwrap()
-            .ends_with("core/src/lib.rs")
+        std::path::Path::new(report["entry_source"].as_str().unwrap()).ends_with("core/src/lib.rs")
     );
     assert!(
-        report["scene_path"]
-            .as_str()
-            .unwrap()
+        std::path::Path::new(report["scene_path"].as_str().unwrap())
             .ends_with("scenes/main.scene.json")
     );
 

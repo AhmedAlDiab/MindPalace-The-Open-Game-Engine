@@ -50,6 +50,23 @@ pub(super) fn step_oracle(
                 return (cls, None, why, tracked);
             }
         }
+        if tracked.is_none() {
+            let snap = app.snapshot();
+            tracked = init_tracked(&snap.entities, entity_sel, cur_tick);
+            if tracked.is_none() {
+                if let Some(sel) = entity_sel
+                    && cur_tick.saturating_sub(base_tick) >= stuck_window
+                {
+                    return (
+                        "stuck",
+                        Some("unreachable"),
+                        format!("tracked entity `{sel}` was not found within {stuck_window} ticks"),
+                        tracked,
+                    );
+                }
+                continue;
+            }
+        }
         if let Some(tr) = tracked.as_mut() {
             let active = !has_held
                 || held_intervals
@@ -125,7 +142,19 @@ pub(super) fn step_oracle(
             }
         }
     }
-    ("running", None, "completed max ticks".to_owned(), tracked)
+    let reason = if tracked.is_none() {
+        match entity_sel {
+            Some(sel) => format!(
+                "completed max ticks (stuck tracking disabled: target entity `{sel}` not found)"
+            ),
+            None => {
+                "completed max ticks (stuck tracking disabled: no entity with Transform)".to_owned()
+            }
+        }
+    } else {
+        "completed max ticks".to_owned()
+    };
+    ("running", None, reason, tracked)
 }
 
 pub(super) fn tracked_json(tracked: Option<&TrackedState>, tick: u64) -> Value {

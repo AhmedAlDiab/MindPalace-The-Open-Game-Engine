@@ -65,3 +65,37 @@ fn collider_overflow_is_visible_without_affecting_state_hash() {
             .is_none()
     );
 }
+
+#[test]
+fn empty_held_is_inactive_and_tick_zero_held_applies_before_step() {
+    use mp_runtime::{HeldInput, InputScript, replay::Replay};
+
+    let empty = InputScript {
+        held: Vec::new(),
+        ..InputScript::default()
+    };
+    assert!(!empty.is_held_active(0));
+    assert!(!empty.is_held_active(1));
+
+    let scene = serde_json::from_str(
+        r#"{"name":"tick0","canvas":{"width":100,"height":100},"root_entities":[]}"#,
+    )
+    .unwrap();
+    let mut app = GameApp::from_scene(scene, 7).unwrap();
+    let script = InputScript {
+        held: vec![HeldInput {
+            action: "cancel".to_owned(),
+            start_tick: 0,
+            end_tick: 0,
+            x: None,
+            y: None,
+        }],
+        ..InputScript::default()
+    };
+    assert!(script.is_held_active(0));
+    assert!(!script.is_held_active(1));
+    let _replay = Replay::new(&mut app, Some(script));
+    assert_eq!(app.tick(), 0);
+    assert!(app.is_action_held("cancel"));
+    assert!(app.back_pressed());
+}

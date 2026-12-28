@@ -165,7 +165,7 @@ fn normalize_spec(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     let trimmed = trimmed.strip_prefix('=').unwrap_or(trimmed).trim();
     let parts: Vec<&str> = trimmed.split('.').collect();
-    if parts.len() < 2
+    if parts.len() != 3
         || parts
             .iter()
             .any(|part| part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()))
@@ -173,4 +173,26 @@ fn normalize_spec(raw: &str) -> Option<String> {
         return None;
     }
     Some(trimmed.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_spec_requires_three_component_semver() {
+        assert_eq!(normalize_spec("0.2.130").as_deref(), Some("0.2.130"));
+        assert_eq!(normalize_spec("=0.2.130").as_deref(), Some("0.2.130"));
+        for bad in ["0.2", "=0.2", "0", "^0.2.130", "0.2.130.1", "0.2.x", ""] {
+            assert_eq!(normalize_spec(bad), None, "expected None for `{bad}`");
+        }
+    }
+
+    #[test]
+    fn resolve_from_spec_rejects_two_component_pin() {
+        let err = resolve_from_spec(Some("0.2")).unwrap_err();
+        assert_eq!(err.class, ErrorClass::Bindgen);
+        assert!(err.message.contains("x.y.z"));
+        assert_eq!(resolve_from_spec(Some("=0.2.130")).unwrap(), "0.2.130");
+    }
 }

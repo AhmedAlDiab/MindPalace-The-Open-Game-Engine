@@ -18,6 +18,7 @@
 
 mod hot_reload;
 mod input;
+mod material_draw;
 pub mod overlay;
 mod preview_loop;
 mod preview_textures;
@@ -388,8 +389,17 @@ impl PreviewGraphics {
         let mut backend = renderer.backend().ok_or("GPU backend unavailable")?;
         let mut renderer2d = Renderer2D::new(&mut backend, format)
             .map_err(|error| format!("2D pipeline creation failed: {error}"))?;
-        apply_initial_shader(&mut renderer2d, &mut backend, shader)?;
-        let textures = upload_preview_textures(app, &mut renderer2d, &mut backend, previous)?;
+        if let Err(error) = apply_initial_shader(&mut renderer2d, &mut backend, shader) {
+            renderer2d.destroy(&mut backend);
+            return Err(error);
+        }
+        let textures = match upload_preview_textures(app, &mut renderer2d, &mut backend, previous) {
+            Ok(textures) => textures,
+            Err(error) => {
+                renderer2d.destroy(&mut backend);
+                return Err(error);
+            }
+        };
         let mut materials = mp_render_2d::Material2dCache::new(format);
         for key in app.material_shader_refs() {
             if let Ok(bytes) = app.load_data_bytes(&key)
@@ -765,12 +775,13 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                     if button == winit::event::MouseButton::Right
                         && button_state == ElementState::Pressed
                     {
-                        if let Some([down, up]) = state.pointer.secondary_tap() {
-                            apply_touch(state, down);
-                            apply_touch(state, up);
+                        if let Some([down, up]) = state.pointer.secondary_tap()
+                            && apply_touch(state, down)
+                        {
+                            let _ = apply_touch(state, up);
                         }
                     } else if let Some(event) = state.pointer.mouse_input(button_state, button) {
-                        apply_touch(state, event);
+                        let _ = apply_touch(state, event);
                     }
                     state.window.request_redraw();
                 }
@@ -1004,6 +1015,16 @@ impl PreviewApp {
             viewport,
             batch,
         );
+        material_draw::record_material_quads(
+            app,
+            &mut graphics.materials,
+            &mut backend,
+            &mut cmd,
+            mp_render::RenderTargetRef::Surface,
+            canvas,
+            camera,
+            viewport,
+        );
         let mut first_instance = batch.len() as u32;
         renderer2d.record_scissored_at(
             &mut backend,
@@ -1116,16 +1137,11 @@ impl PreviewApp {
                 graphics.materials.begin_frame();
                 let renderer2d = &mut graphics.renderer2d;
                 let live_format = renderer.surface_texture_format();
-                let mut captured_is_bgra = false;
                 let (canvas, camera, viewport, clear_color) = (*canvas, *camera, *viewport, *clear);
                 let result =
                     backend.capture_offscreen_rgba(width, height, |b, cmd, target_ref, fmt| {
-                        captured_is_bgra = matches!(
-                            fmt,
-                            mp_render::TextureFormat::Bgra8Unorm
-                                | mp_render::TextureFormat::Bgra8UnormSrgb
-                        );
                         let _ = renderer2d.rebuild_for_format(b, fmt);
+                        let _ = graphics.materials.rebuild_for_format(b, fmt);
                         renderer2d.begin_frame();
                         if let Some(stage) = graphics.render_stage.as_mut() {
                             stage.prepare(app, width, height);
@@ -1148,6 +1164,16 @@ impl PreviewApp {
                         }
                         renderer2d.record_scissored_at(
                             b, cmd, target_ref, canvas, camera, viewport, batch, None, 0,
+                        );
+                        material_draw::record_material_quads(
+                            app,
+                            &mut graphics.materials,
+                            b,
+                            cmd,
+                            target_ref,
+                            canvas,
+                            camera,
+                            viewport,
                         );
                         if !req.hide_ui {
                             let mut first_instance = batch.len() as u32;
@@ -1194,13 +1220,9 @@ impl PreviewApp {
                     });
                 if let Some(format) = live_format {
                     let _ = renderer2d.rebuild_for_format(&mut backend, format);
+                    let _ = graphics.materials.rebuild_for_format(&mut backend, format);
                 }
-                match result.map(|mut rgba| {
-                    if captured_is_bgra {
-                        mp_render::swizzle_bgra_to_rgba(&mut rgba);
-                    }
-                    rgba
-                }) {
+                match result {
                     Ok(rgba) => {
                         let saved = if req.action.wants_save() || req.action.wants_share() {
                             let path = screenshot::output_path(&req.label, app.tick());
@@ -1366,7 +1388,11 @@ fn restore_preview_on_resume(state: &mut PreviewState) -> Result<(), String> {
         previous,
         state.plugin.as_deref(),
     )?;
-    state.graphics = Some(graphics);
+    if let (Some(old), Some(mut backend)) =
+        (state.graphics.replace(graphics), state.renderer.backend())
+    {
+        old.destroy(&mut backend);
+    }
     Ok(())
 }
 
@@ -1406,7 +1432,37 @@ fn input_timestamp_us() -> u64 {
         .unwrap_or(u64::MAX)
 }
 
-fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
+fn accept_viewport_touch(
+    active_drag: &mut bool,
+    canvas: (u32, u32),
+    x: f32,
+    y: f32,
+    phase: TouchPhase,
+    pointer_id: u32,
+) -> Option<(f32, f32)> {
+    let Some((x, y)) = resolve_canvas_point(canvas, x, y, phase) else {
+        if pointer_id == 0 && matches!(phase, TouchPhase::Down) {
+            *active_drag = false;
+        }
+        return None;
+    };
+    if pointer_id == 0 {
+        match phase {
+            TouchPhase::Down => *active_drag = true,
+            TouchPhase::Move if !*active_drag => return None,
+            TouchPhase::Up | TouchPhase::Cancel => {
+                if !*active_drag {
+                    return None;
+                }
+                *active_drag = false;
+            }
+            _ => {}
+        }
+    }
+    Some((x, y))
+}
+
+fn apply_touch(state: &mut PreviewState, event: TouchEvent) -> bool {
     let (width, height) = state.renderer.size().unwrap_or((1, 1));
     let canvas = state.app.canvas_size();
     let (x, y) = canvas_position(
@@ -1416,25 +1472,16 @@ fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
         height,
         canvas,
     );
-    let Some((x, y)) = resolve_canvas_point(canvas, x, y, event.phase) else {
-        if event.pointer_id == 0 && matches!(event.phase, TouchPhase::Down) {
-            state.active_viewport_drag = false;
-        }
-        return;
+    let Some((x, y)) = accept_viewport_touch(
+        &mut state.active_viewport_drag,
+        canvas,
+        x,
+        y,
+        event.phase,
+        event.pointer_id,
+    ) else {
+        return false;
     };
-    if event.pointer_id == 0 {
-        match event.phase {
-            TouchPhase::Down => state.active_viewport_drag = true,
-            TouchPhase::Move if !state.active_viewport_drag => return,
-            TouchPhase::Up | TouchPhase::Cancel => {
-                if !state.active_viewport_drag {
-                    return;
-                }
-                state.active_viewport_drag = false;
-            }
-            _ => {}
-        }
-    }
     let phase = match event.phase {
         TouchPhase::Down => mp_runtime::TouchPhase::Down,
         TouchPhase::Move => mp_runtime::TouchPhase::Move,
@@ -1452,7 +1499,7 @@ fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
         state.record_pending.push(touch);
     }
     if state.ui_preview.touch(&mut state.app, touch) {
-        return;
+        return true;
     }
     state.app.push_touch_event(touch);
     if state.declarative_pointer && matches!(event.phase, TouchPhase::Down | TouchPhase::Move) {
@@ -1460,6 +1507,7 @@ fn apply_touch(state: &mut PreviewState, event: TouchEvent) {
         // through the typed event above instead of a `player` name teleport.
         state.app.apply_pointer(x, y);
     }
+    true
 }
 
 fn capture_recorded_input(state: &mut PreviewState) {
@@ -1501,19 +1549,10 @@ fn apply_reload(state: &mut PreviewState, event: ReloadEvent) {
         },
         ReloadEvent::Shader { path, source } => {
             let is_material = source.contains("fn fs_material");
-            let key = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-                .to_owned();
             let accepted = match (state.renderer.backend(), state.graphics.as_mut()) {
                 (Some(mut backend), Some(graphics)) if is_material => {
-                    let matched_key = state
-                        .app
-                        .material_shader_refs()
-                        .into_iter()
-                        .find(|r| r == &key || r.ends_with(&format!("/{key}")))
-                        .unwrap_or(key);
+                    let refs = state.app.material_shader_refs();
+                    let matched_key = material_draw::resolve_material_key(&refs, &path);
                     graphics
                         .materials
                         .load_or_reload(&mut backend, &matched_key, &source)
@@ -1696,6 +1735,39 @@ mod tests {
         );
         assert_eq!(renderer2d.format(), mp_render::TextureFormat::Rgba8Unorm);
         assert_eq!(materials.format(), mp_render::TextureFormat::Rgba8Unorm);
+    }
+
+    #[test]
+    fn letterbox_down_blocks_drag_into_canvas_until_accepted_down() {
+        use super::accept_viewport_touch;
+        let mut active = false;
+        assert_eq!(
+            accept_viewport_touch(&mut active, (100, 100), -10.0, 50.0, TouchPhase::Down, 0),
+            None
+        );
+        assert!(!active);
+        assert_eq!(
+            accept_viewport_touch(&mut active, (100, 100), 50.0, 50.0, TouchPhase::Move, 0),
+            None
+        );
+        assert_eq!(
+            accept_viewport_touch(&mut active, (100, 100), 50.0, 50.0, TouchPhase::Up, 0),
+            None
+        );
+        assert_eq!(
+            accept_viewport_touch(&mut active, (100, 100), 25.0, 50.0, TouchPhase::Down, 0),
+            Some((25.0, 50.0))
+        );
+        assert!(active);
+        assert_eq!(
+            accept_viewport_touch(&mut active, (100, 100), -5.0, 50.0, TouchPhase::Move, 0),
+            Some((0.0, 50.0))
+        );
+        assert_eq!(
+            accept_viewport_touch(&mut active, (100, 100), 120.0, 50.0, TouchPhase::Up, 0),
+            Some((100.0, 50.0))
+        );
+        assert!(!active);
     }
 }
 

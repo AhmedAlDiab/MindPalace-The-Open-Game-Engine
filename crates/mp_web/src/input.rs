@@ -5,7 +5,6 @@
 //! living inside `BrowserPlatform`, which is shared as a `Send + Sync` service.
 
 use std::cell::RefCell;
-use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
 use mp_render_2d::ViewportRect;
@@ -15,144 +14,90 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlCanvasElement, PointerEvent, Window};
 
 use crate::error::WebError;
+use crate::input_core::{
+    CanvasMapping as CoreMapping, PointerPhase, PointerQueue, RawPointer, ViewportBox,
+};
 
-const MAX_PENDING: usize = 256;
+fn to_core_phase(phase: TouchPhase) -> PointerPhase {
+    match phase {
+        TouchPhase::Down => PointerPhase::Down,
+        TouchPhase::Move => PointerPhase::Move,
+        TouchPhase::Up => PointerPhase::Up,
+        TouchPhase::Cancel => PointerPhase::Cancel,
+    }
+}
+
+fn from_core_phase(phase: PointerPhase) -> TouchPhase {
+    match phase {
+        PointerPhase::Down => TouchPhase::Down,
+        PointerPhase::Move => TouchPhase::Move,
+        PointerPhase::Up => TouchPhase::Up,
+        PointerPhase::Cancel => TouchPhase::Cancel,
+    }
+}
 
 /// Layout state used to convert canvas physical pixels into logical touches.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct CanvasMapping {
-    pub physical: [u32; 2],
-    pub viewport: ViewportRect,
-    pub canvas_size: [f32; 2],
-}
+pub(crate) struct CanvasMapping(CoreMapping);
 
 impl CanvasMapping {
     pub(crate) fn new(physical: [u32; 2], viewport: ViewportRect, canvas_size: [f32; 2]) -> Self {
-        Self {
+        Self(CoreMapping::new(
             physical,
-            viewport,
+            ViewportBox {
+                x: viewport.x,
+                y: viewport.y,
+                width: viewport.width,
+                height: viewport.height,
+            },
             canvas_size,
-        }
+        ))
     }
 
-    /// Map a canvas-local physical pixel point through the letterboxed viewport.
-    ///
-    /// Coordinates outside the content rectangle are clamped into the logical
-    /// canvas; invalid or non-finite geometry yields `None`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn map_physical(&self, x: f32, y: f32) -> Option<[f32; 2]> {
-        if !self.valid() || !x.is_finite() || !y.is_finite() {
-            return None;
-        }
-        let x = (x - self.viewport.x) / self.viewport.width * self.canvas_size[0];
-        let y = (y - self.viewport.y) / self.viewport.height * self.canvas_size[1];
-        if !x.is_finite() || !y.is_finite() {
-            return None;
-        }
-        Some([
-            x.clamp(0.0, self.canvas_size[0]),
-            y.clamp(0.0, self.canvas_size[1]),
-        ])
+        self.0.map_physical(x, y)
     }
-
-    fn valid(&self) -> bool {
-        self.physical[0] > 0
-            && self.physical[1] > 0
-            && self.viewport.x.is_finite()
-            && self.viewport.y.is_finite()
-            && self.viewport.width.is_finite()
-            && self.viewport.height.is_finite()
-            && self.viewport.width > 0.0
-            && self.viewport.height > 0.0
-            && self.canvas_size[0].is_finite()
-            && self.canvas_size[1].is_finite()
-            && self.canvas_size[0] > 0.0
-            && self.canvas_size[1] > 0.0
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-struct RawPointer {
-    pointer_id: u32,
-    phase: TouchPhase,
-    physical: [f32; 2],
-    backing_size: [u32; 2],
-    timestamp_us: u64,
 }
 
 /// Bounded pending touch queue and the set of active pointer ids.
 #[derive(Default)]
-pub(crate) struct InputState {
-    pending: VecDeque<RawPointer>,
-    active: HashSet<u32>,
-}
+pub(crate) struct InputState(PointerQueue);
 
 impl InputState {
     pub(crate) fn new() -> Self {
-        Self::default()
+        Self(PointerQueue::new())
     }
 
-    /// Drain pending events, mapping them into logical canvas touch samples.
+    /// Drain pending events, mapping them with each event's recorded backing size.
     pub(crate) fn take_touches(&mut self, mapping: &CanvasMapping) -> Vec<TouchEvent> {
-        let mut touches = Vec::with_capacity(self.pending.len());
-        for raw in self.pending.drain(..) {
-            let [mut px, mut py] = raw.physical;
-            if raw.backing_size[0] > 0
-                && raw.backing_size[1] > 0
-                && raw.backing_size != mapping.physical
-            {
-                px = px * mapping.physical[0] as f32 / raw.backing_size[0] as f32;
-                py = py * mapping.physical[1] as f32 / raw.backing_size[1] as f32;
-            }
-            if let Some([x, y]) = mapping.map_physical(px, py) {
-                touches.push(TouchEvent {
-                    pointer_id: raw.pointer_id,
-                    x,
-                    y,
-                    phase: raw.phase,
-                    timestamp_us: raw.timestamp_us,
-                });
-            }
-        }
-        touches
-    }
-
-    fn push(&mut self, raw: RawPointer) {
-        if self.pending.len() >= MAX_PENDING {
-            let is_terminal = matches!(raw.phase, TouchPhase::Up | TouchPhase::Cancel);
-            if let Some(pos) = self
-                .pending
-                .iter()
-                .position(|item| matches!(item.phase, TouchPhase::Move))
-            {
-                self.pending.remove(pos);
-            } else if !is_terminal {
-                self.pending.pop_front();
-            }
-        }
-        self.pending.push_back(raw);
+        self.0
+            .drain_mapped(&mapping.0)
+            .into_iter()
+            .map(|touch| TouchEvent {
+                pointer_id: touch.pointer_id,
+                x: touch.x,
+                y: touch.y,
+                phase: from_core_phase(touch.phase),
+                timestamp_us: touch.timestamp_us,
+            })
+            .collect()
     }
 
     fn pointer_down(&mut self, raw: RawPointer) {
-        self.active.insert(raw.pointer_id);
-        self.push(raw);
+        self.0.pointer_down(raw);
     }
 
     fn pointer_move(&mut self, raw: RawPointer) {
-        if self.active.contains(&raw.pointer_id) {
-            self.push(raw);
-        }
+        self.0.pointer_move(raw);
     }
 
     fn pointer_up(&mut self, raw: RawPointer) {
-        if self.active.remove(&raw.pointer_id) {
-            self.push(raw);
-        }
+        self.0.pointer_up(raw);
     }
 
     fn pointer_cancel(&mut self, raw: RawPointer) {
-        if self.active.remove(&raw.pointer_id) {
-            self.push(raw);
-        }
+        self.0.pointer_cancel(raw);
     }
 }
 
@@ -267,8 +212,10 @@ fn raw_event(
 ) -> Option<RawPointer> {
     let pointer_id = u32::try_from(event.pointer_id()).ok()?;
     let rect = crate::dom::element_rect(canvas)?;
-    let backing_width = f64::from(canvas.width());
-    let backing_height = f64::from(canvas.height());
+    let backing_w = canvas.width();
+    let backing_h = canvas.height();
+    let backing_width = f64::from(backing_w);
+    let backing_height = f64::from(backing_h);
     let client_x = f64::from(event.client_x());
     let client_y = f64::from(event.client_y());
     if !client_x.is_finite()
@@ -294,9 +241,9 @@ fn raw_event(
     };
     Some(RawPointer {
         pointer_id,
-        phase,
+        phase: to_core_phase(phase),
         physical: [x as f32, y as f32],
-        backing_size: [canvas.width(), canvas.height()],
+        backing_size: [backing_w, backing_h],
         timestamp_us,
     })
 }

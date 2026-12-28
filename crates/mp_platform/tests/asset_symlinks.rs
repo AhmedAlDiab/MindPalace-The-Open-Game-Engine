@@ -27,7 +27,10 @@ fn create_link(target: &Path, at: &Path, directory: bool) -> bool {
     match link(target, at, directory) {
         Ok(()) => true,
         Err(error) if cfg!(windows) && error.raw_os_error() == Some(1314) => {
-            eprintln!("skipping symlink assertions: Windows symlink privilege error 1314");
+            if std::env::var_os("MP_REQUIRE_SYMLINKS").is_some() {
+                panic!("MP_REQUIRE_SYMLINKS set but Windows symlink privilege error 1314");
+            }
+            eprintln!("[SKIP] asset_symlinks: Windows symlink privilege error 1314");
             false
         }
         Err(error) => panic!("could not create symlink {at:?}: {error}"),

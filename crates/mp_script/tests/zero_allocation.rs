@@ -6,30 +6,28 @@ use mp_runtime::GameApp;
 use mp_schema::{Canvas, Components, EntityDef, Scene, Transform};
 use mp_script::{ScriptConfig, ScriptPlugin};
 
-use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-thread_local! {
-    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
-}
+static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+static COUNTING: AtomicBool = AtomicBool::new(false);
 
 fn counting() -> bool {
-    COUNTING.try_with(Cell::get).unwrap_or(false)
+    COUNTING.load(Ordering::SeqCst)
 }
 
 fn count_allocation() {
-    let _ = ALLOCATIONS.try_with(|n| n.set(n.get().wrapping_add(1)));
+    ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
 }
 
 fn begin() -> usize {
-    ALLOCATIONS.set(0);
-    COUNTING.set(true);
+    ALLOCATIONS.store(0, Ordering::SeqCst);
+    COUNTING.store(true, Ordering::SeqCst);
     0
 }
 
 fn end() -> usize {
-    COUNTING.set(false);
-    ALLOCATIONS.get()
+    COUNTING.store(false, Ordering::SeqCst);
+    ALLOCATIONS.load(Ordering::SeqCst)
 }
 
 struct CountingAllocator;

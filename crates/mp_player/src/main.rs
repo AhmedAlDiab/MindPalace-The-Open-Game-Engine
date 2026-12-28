@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use mp_platform::AssetSource;
+use mp_runtime::viewport::ViewportMode;
 use mp_runtime::{GameApp, MAX_SIM_TICKS};
 use mp_schema::validate_scene;
 use serde::Deserialize;
@@ -24,6 +25,8 @@ struct HostSettings {
     scene: String,
     seed: u64,
     quit_on_back: bool,
+    script: Option<String>,
+    viewport_mode: ViewportMode,
 }
 
 impl Default for HostSettings {
@@ -32,8 +35,21 @@ impl Default for HostSettings {
             scene: DEFAULT_SCENE.to_owned(),
             seed: 42,
             quit_on_back: false,
+            script: None,
+            viewport_mode: ViewportMode::default(),
         }
     }
+}
+
+fn parse_host_settings(text: &str) -> Result<HostSettings, String> {
+    let settings: HostSettings = serde_json::from_str(text).map_err(|error| error.to_string())?;
+    if settings.script.is_some() {
+        return Err(
+            "unsupported field `script` in mp_host.json: headless mp_player is data-only (use `mp sim` for scripted projects)"
+                .to_owned(),
+        );
+    }
+    Ok(settings)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -122,7 +138,8 @@ fn main() -> ExitCode {
     let host_path = root.join(HOST_FILE);
     if host_path.is_file() {
         match std::fs::read_to_string(&host_path)
-            .and_then(|text| serde_json::from_str(&text).map_err(std::io::Error::other))
+            .map_err(|error| error.to_string())
+            .and_then(|text| parse_host_settings(&text))
         {
             Ok(parsed) => settings = parsed,
             Err(error) => {
@@ -220,5 +237,25 @@ mod tests {
         ] {
             assert!(parse_args(bad.into_iter().map(str::to_owned)).is_err());
         }
+    }
+
+    #[test]
+    fn parses_documented_host_settings_and_rejects_script_field() {
+        let parsed = parse_host_settings(
+            r#"{"scene":"scenes/a.json","seed":7,"quit_on_back":true,"viewport_mode":"edge_to_edge"}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.scene, "scenes/a.json");
+        assert_eq!(parsed.seed, 7);
+        assert!(parsed.quit_on_back);
+        assert_eq!(parsed.viewport_mode, ViewportMode::EdgeToEdge);
+
+        let script_err = parse_host_settings(r#"{"script":"scripts/main.luau"}"#).unwrap_err();
+        assert!(
+            script_err.contains("script"),
+            "error must name unsupported field: {script_err}"
+        );
+        assert!(parse_host_settings(r#"{"viewport_mode":"stretch"}"#).is_err());
+        assert!(parse_host_settings(r#"{"unknown":1}"#).is_err());
     }
 }

@@ -106,9 +106,9 @@ mod tests {
             "  LOAD           0x010000 0x0000000000010000 0x0000000000010000 0x004000 0x004000 R E 0x10000",
         ]);
         assert!(all_load_segments_aligned(&text));
-        // 0x3000 is below the floor and not a multiple; 0x1000 is the 4 KB
-        // page size the 16 KB gate exists to catch.
-        for align in ["0x3000", "0x1000", "0x2000"] {
+        // 0x3000 is below the floor; 0x1000/0x2000 are smaller page sizes;
+        // 0xc000/0x14000/49152 are multiples of 0x4000 but not powers of two.
+        for align in ["0x3000", "0x1000", "0x2000", "0xc000", "0x14000", "49152"] {
             let text = readelf(&[&format!(
                 "  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x000400 0x000400 R   {align}"
             )]);

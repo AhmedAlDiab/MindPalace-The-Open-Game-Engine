@@ -164,7 +164,7 @@ pub fn check_font_source(input: &Path, face: &Face<'_>, charset: &[char]) -> Res
         if let Some(glyph_id) = face.glyph_index(ch)
             && glyph_has_overlap(face, glyph_id)
         {
-            offending.push(format!("{ch:?}(g{})", glyph_id.0));
+            offending.push(format!("{ch:?}(U+{:04X},g{})", ch as u32, glyph_id.0));
         }
     }
     if !offending.is_empty() {
@@ -224,3 +224,7 @@ mod tests {
         assert!(proper_interior_crossing(s0, s2, 4));
     }
 }
+
+#[cfg(test)]
+#[path = "font_gate_tests.rs"]
+mod extra_tests;

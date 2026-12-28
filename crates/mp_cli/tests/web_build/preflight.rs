@@ -107,10 +107,10 @@ fn project_preflight_rejects_missing_or_bad_cargo_lock_package_scene_and_id() {
                 "",
             );
         }),
-        ("missing main scene", "scene", |p| {
+        ("missing main scene", "is missing", |p| {
             remove_file(&p.join("scenes/main.scene.json"));
         }),
-        ("invalid scene JSON", "scene", |p| {
+        ("invalid scene JSON", "failed validation", |p| {
             write_file(&p.join("scenes/main.scene.json"), "{");
         }),
         ("escaping main scene", "main_scene", |p| {
@@ -121,6 +121,12 @@ fn project_preflight_rejects_missing_or_bad_cargo_lock_package_scene_and_id() {
             );
         }),
     ];
+    let distinct: std::collections::BTreeSet<&str> = mutations.iter().map(|m| m.1).collect();
+    assert_eq!(
+        distinct.len(),
+        mutations.len(),
+        "preflight rejection needles must be distinct"
+    );
     for (i, (name, needle, mutate)) in mutations.into_iter().enumerate() {
         let project = temp.join(&format!("p{i}"));
         base_project(&project);

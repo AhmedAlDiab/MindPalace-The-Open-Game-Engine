@@ -4,12 +4,58 @@
 //! only then renamed over the target. A crash therefore leaves either the old
 //! value or the new one, never a half-written file.
 
+use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mp_platform::storage::{StorageError, SyncStorage, validate_key};
+
+/// Error returned by [`FileStorage::migrate_slot_with_backup`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum MigrateSlotError<E> {
+    /// Reading, backing up, or saving failed, and any restore succeeded.
+    Storage(StorageError),
+    /// The migration transform failed, and the original bytes were restored cleanly.
+    Transform(E),
+    /// Both migration and restoring the original bytes failed; the synced backup
+    /// remains on disk at `backup_path`.
+    RestoreFailed {
+        /// Initial transform (`Ok`) or save (`Err`) error that triggered rollback.
+        cause: Result<E, StorageError>,
+        /// Error returned while attempting to restore the slot.
+        restore_error: StorageError,
+        /// Path to the preserved synced pre-migration backup file.
+        backup_path: PathBuf,
+    },
+}
+
+impl<E: fmt::Display> fmt::Display for MigrateSlotError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Storage(err) => write!(f, "{err}"),
+            Self::Transform(err) => write!(f, "{err}"),
+            Self::RestoreFailed {
+                cause,
+                restore_error,
+                backup_path,
+            } => {
+                match cause {
+                    Ok(err) => write!(f, "migration failed ({err})"),
+                    Err(err) => write!(f, "migration save failed ({err})"),
+                }?;
+                write!(
+                    f,
+                    " and restore failed ({restore_error}); backup preserved at {}",
+                    backup_path.display()
+                )
+            }
+        }
+    }
+}
+
+impl<E: fmt::Display + fmt::Debug> std::error::Error for MigrateSlotError<E> {}
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -89,37 +135,56 @@ impl FileStorage {
 
     /// Migrate a save slot on disk with a synced per-attempt pre-migration backup
     /// (`.<key>.<pid>.<seq>.pre_migrate.bak`) and atomic restore if `transform` or writing fails.
-    /// If restoration fails, the synced backup is preserved on disk.
+    /// If restoration fails, returns [`MigrateSlotError::RestoreFailed`] and preserves the backup.
     pub fn migrate_slot_with_backup<E>(
         &self,
         key: &str,
         transform: impl FnOnce(&[u8]) -> Result<Vec<u8>, E>,
-    ) -> Result<Vec<u8>, Result<E, StorageError>> {
-        let raw = self.read(key).map_err(Err)?;
+    ) -> Result<Vec<u8>, MigrateSlotError<E>> {
+        let raw = self.read(key).map_err(MigrateSlotError::Storage)?;
         let backup = self.backup_for(key);
-        self.ensure_dir().map_err(Err)?;
-        {
-            let mut file = fs::File::create(&backup).map_err(|e| Err(io(e)))?;
-            file.write_all(&raw).map_err(|e| Err(io(e)))?;
-            file.sync_all().map_err(|e| Err(io(e)))?;
+        self.ensure_dir().map_err(MigrateSlotError::Storage)?;
+        let backup_result = (|| -> std::io::Result<()> {
+            let mut file = fs::File::create(&backup)?;
+            file.write_all(&raw)?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(err) = backup_result {
+            let _ = fs::remove_file(&backup);
+            return Err(MigrateSlotError::Storage(io(err)));
         }
         match transform(&raw) {
             Ok(encoded) => {
-                if let Err(err) = self.save(key, &encoded) {
-                    if self.save(key, &raw).is_ok() {
-                        let _ = fs::remove_file(&backup);
-                    }
-                    return Err(Err(err));
+                if let Err(save_err) = self.save(key, &encoded) {
+                    return match self.save(key, &raw) {
+                        Ok(()) => {
+                            let _ = fs::remove_file(&backup);
+                            Err(MigrateSlotError::Storage(save_err))
+                        }
+                        Err(restore_error) => Err(MigrateSlotError::RestoreFailed {
+                            cause: Err(save_err),
+                            restore_error,
+                            backup_path: backup,
+                        }),
+                    };
                 }
                 let _ = fs::remove_file(&backup);
                 Ok(encoded)
             }
-            Err(err) => {
+            Err(transform_err) => {
                 let restore_bytes = fs::read(&backup).unwrap_or(raw);
-                if self.save(key, &restore_bytes).is_ok() {
-                    let _ = fs::remove_file(&backup);
+                match self.save(key, &restore_bytes) {
+                    Ok(()) => {
+                        let _ = fs::remove_file(&backup);
+                        Err(MigrateSlotError::Transform(transform_err))
+                    }
+                    Err(restore_error) => Err(MigrateSlotError::RestoreFailed {
+                        cause: Ok(transform_err),
+                        restore_error,
+                        backup_path: backup,
+                    }),
                 }
-                Err(Ok(err))
             }
         }
     }
@@ -198,208 +263,5 @@ impl SyncStorage for FileStorage {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn scratch(name: &str) -> (FileStorage, PathBuf) {
-        let dir =
-            std::env::temp_dir().join(format!("mp-filestorage-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        (FileStorage::new(&dir), dir)
-    }
-
-    #[test]
-    fn round_trip_overwrite_and_delete() {
-        let (storage, dir) = scratch("roundtrip");
-        storage.save("slot1", b"one").unwrap();
-        assert_eq!(storage.read("slot1").unwrap(), b"one");
-        storage.save("slot1", b"two").unwrap();
-        assert_eq!(storage.read("slot1").unwrap(), b"two");
-        storage.delete("slot1").unwrap();
-        assert_eq!(storage.read("slot1"), Err(StorageError::NotFound));
-        storage.delete("slot1").unwrap();
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn invalid_keys_are_rejected() {
-        let (storage, dir) = scratch("keys");
-        for key in ["../escape", "a/b", ".hidden", "a..b", ""] {
-            assert!(
-                matches!(storage.read(key), Err(StorageError::InvalidKey(_))),
-                "read {key:?}"
-            );
-            assert!(
-                matches!(storage.save(key, b"x"), Err(StorageError::InvalidKey(_))),
-                "save {key:?}"
-            );
-            assert!(
-                matches!(storage.delete(key), Err(StorageError::InvalidKey(_))),
-                "delete {key:?}"
-            );
-        }
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn json_round_trips_and_reports_corruption() {
-        let (storage, dir) = scratch("json");
-        storage.save_json("cfg", &vec![1u32, 2, 3]).unwrap();
-        assert_eq!(storage.load_json::<Vec<u32>>("cfg").unwrap(), vec![1, 2, 3]);
-        storage.save("bad", b"{not json").unwrap();
-        assert_eq!(
-            storage.load_json::<Vec<u32>>("bad"),
-            Err(StorageError::CorruptedOrInvalidated)
-        );
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn list_is_sorted_and_skips_temporaries() {
-        let (storage, dir) = scratch("list");
-        storage.save("b", b"2").unwrap();
-        storage.save("a", b"1").unwrap();
-        assert_eq!(
-            storage.list().unwrap(),
-            vec!["a".to_owned(), "b".to_owned()]
-        );
-        assert!(storage.flush().is_ok());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn no_temporary_file_survives_a_save() {
-        let (storage, dir) = scratch("tmp");
-        storage.save("slot", b"value").unwrap();
-        let leftovers: Vec<_> = fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .filter(|entry| entry.file_name().to_string_lossy().starts_with('.'))
-            .collect();
-        assert!(leftovers.is_empty());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn host_queue_round_trips_through_files_into_game_storage() {
-        use mp_runtime::{GameApp, StorageRequest};
-        let (storage, dir) = scratch("host-queue");
-        let scene = mp_schema::Scene {
-            version: mp_schema::SCENE_VERSION,
-            name: "storage".into(),
-            demo_motion: false,
-            canvas: mp_schema::Canvas {
-                width: 64,
-                height: 64,
-                background: [0.; 4],
-            },
-            root_entities: Vec::new(),
-            ui: None,
-            tweens: Vec::new(),
-            transitions: Vec::new(),
-            particle_emitters: Vec::new(),
-            flipbooks: Vec::new(),
-            prefabs: Default::default(),
-            instances: Vec::new(),
-        };
-        let mut app = GameApp::from_scene(scene, 42).unwrap();
-        app.request_storage(StorageRequest::Save {
-            key: "slot".into(),
-            value: b"data".to_vec(),
-        });
-        app.request_storage(StorageRequest::Read { key: "slot".into() });
-        mp_runtime::host_requests::drain_storage(&mut app, &storage);
-        assert_eq!(app.storage().get("slot"), Some(b"data".as_slice()));
-        app.request_storage(StorageRequest::Delete { key: "slot".into() });
-        mp_runtime::host_requests::drain_storage(&mut app, &storage);
-        assert!(app.storage().get("slot").is_none());
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn migrate_slot_restores_original_bytes_on_injected_step_failure() {
-        let (storage, dir) = scratch("migrate-fail");
-        let original = br#"{"version":1,"data":{"score":41}}"#;
-        storage.save("slot1", original).unwrap();
-
-        let err = storage
-            .migrate_slot_with_backup("slot1", |_raw| -> Result<Vec<u8>, &'static str> {
-                Err("injected failure")
-            })
-            .unwrap_err();
-        assert_eq!(err, Ok("injected failure"));
-        assert_eq!(storage.read("slot1").unwrap(), original);
-        let leftovers: Vec<_> = fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
-            .collect();
-        assert!(
-            leftovers.is_empty(),
-            "leftover temp/bak files: {leftovers:?}"
-        );
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn concurrent_saves_on_same_key_leave_no_temp_files() {
-        let (storage, dir) = scratch("concurrent-save");
-        let handles: Vec<_> = (0..4)
-            .map(|t| {
-                let st = storage.clone();
-                std::thread::spawn(move || {
-                    for i in 0..25 {
-                        let payload = format!("thread-{t}-iter-{i}");
-                        st.save("shared", payload.as_bytes()).unwrap();
-                    }
-                })
-            })
-            .collect();
-        for h in handles {
-            h.join().unwrap();
-        }
-        let final_val = storage.read("shared").unwrap();
-        assert!(
-            std::str::from_utf8(&final_val)
-                .unwrap()
-                .starts_with("thread-")
-        );
-        let leftovers: Vec<_> = fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
-            .collect();
-        assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn migrate_preserves_backup_when_restore_fails_even_as_root() {
-        let (storage, dir) = scratch("migrate-restore-fail");
-        let original = br#"{"version":1,"data":{"score":99}}"#;
-        storage.save("slot1", original).unwrap();
-        let target = dir.join("slot1");
-        let err = storage
-            .migrate_slot_with_backup("slot1", |_raw| -> Result<Vec<u8>, &'static str> {
-                // Replace the target file with a non-empty directory so fs::rename fails even as root.
-                fs::remove_file(&target).unwrap();
-                fs::create_dir_all(target.join("block")).unwrap();
-                fs::write(target.join("block/keep"), b"x").unwrap();
-                Err("transform boom")
-            })
-            .unwrap_err();
-        assert_eq!(err, Ok("transform boom"));
-        let backups: Vec<_> = fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .ends_with(".pre_migrate.bak")
-            })
-            .collect();
-        assert_eq!(backups.len(), 1, "expected synced backup to be preserved");
-        assert_eq!(fs::read(backups[0].path()).unwrap(), original);
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
+#[path = "storage_tests.rs"]
+mod tests;

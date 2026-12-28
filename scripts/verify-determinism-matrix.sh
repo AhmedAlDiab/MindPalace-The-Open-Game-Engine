@@ -15,7 +15,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-TOOLCHAINS=(1.96.0 1.100.1)
+if [[ -n "${MP_DETERMINISM_TOOLCHAINS:-}" ]]; then
+  read -r -a TOOLCHAINS <<< "$MP_DETERMINISM_TOOLCHAINS"
+else
+  TOOLCHAINS=(1.96.0 1.100.1)
+fi
 PROFILES=(debug release)
 
 M2_INPUT_HASH="ed1947465865795a"
@@ -24,6 +28,37 @@ SCAFFOLD_HASH="04f1d8d81584f121"
 PHYSICS_HASH="fa0e4d70d541df7e"
 SCRIPT_HASH="a323325b725f8342"
 SCENE_COMP_HASH="9e9b590658d43904"
+
+assert_file_locks_hash() {
+  local file="$1"
+  local expected="$2"
+  grep -qF "\"$expected\"" "$file" || {
+    printf 'FAIL: %s does not lock expected hash %s\n' "$file" "$expected" >&2
+    exit 1
+  }
+}
+
+assert_file_locks_hash "crates/mp_physics_2d/tests/physics_integration.rs" "$PHYSICS_HASH"
+assert_file_locks_hash "crates/mp_script/tests/determinism.rs" "$SCRIPT_HASH"
+assert_file_locks_hash "crates/mp_runtime/tests/snapshot_components.rs" "$SCENE_COMP_HASH"
+
+extract_state_hash() {
+  sed -nE 's/.*"state_hash"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n 1
+}
+
+check_sim_hash() {
+  local label="$1"
+  local expected="$2"
+  shift 2
+  local json_out actual
+  json_out="$("$@")"
+  actual="$(printf '%s' "$json_out" | extract_state_hash)"
+  if [[ "$actual" != "$expected" ]]; then
+    printf 'FAIL: %s expected %s, got %s\n' "$label" "$expected" "$actual" >&2
+    exit 1
+  fi
+  printf '%s' "$actual"
+}
 
 printf "%-10s %-8s %-18s %-18s %-18s %-18s %-18s %-18s\n" \
   "Toolchain" "Profile" "m2_input" "m2_no_input" "scaffold" "mp_physics_2d" "mp_script" "mp_runtime_scene"
@@ -38,23 +73,26 @@ for tc in "${TOOLCHAINS[@]}"; do
     fi
 
     # 1. m2_arcade with test-input.json
-    cargo +"$tc" run -q -j 1 -p mindpalace-cli $prof_flag --locked -- \
-      sim examples/m2_arcade --ticks 600 --seed 42 \
-      --input examples/m2_arcade/test-input.json \
-      --expect "$M2_INPUT_HASH" --json >/dev/null
+    got_m2_input=$(check_sim_hash "m2_input ($tc/$prof)" "$M2_INPUT_HASH" \
+      cargo +"$tc" run -q -j 1 -p mindpalace-cli $prof_flag --locked -- \
+        sim examples/m2_arcade --ticks 600 --seed 42 \
+        --input examples/m2_arcade/test-input.json \
+        --expect "$M2_INPUT_HASH" --json)
 
     # 2. m2_arcade without replay input
-    cargo +"$tc" run -q -j 1 -p mindpalace-cli $prof_flag --locked -- \
-      sim examples/m2_arcade --ticks 600 --seed 42 \
-      --expect "$M2_NOINPUT_HASH" --json >/dev/null
+    got_m2_noinput=$(check_sim_hash "m2_no_input ($tc/$prof)" "$M2_NOINPUT_HASH" \
+      cargo +"$tc" run -q -j 1 -p mindpalace-cli $prof_flag --locked -- \
+        sim examples/m2_arcade --ticks 600 --seed 42 \
+        --expect "$M2_NOINPUT_HASH" --json)
 
     # 3. Fresh 2d-arcade scaffold
     scaffold_dir="$WORK_ROOT/scaffold-${tc}-${prof}"
     cargo +"$tc" run -q -j 1 -p mindpalace-cli $prof_flag --locked -- \
       new "$scaffold_dir" --template 2d-arcade --json >/dev/null
-    cargo +"$tc" run -q -j 1 -p mindpalace-cli $prof_flag --locked -- \
-      sim "$scaffold_dir" --ticks 600 --seed 42 --date 2026-01-01 \
-      --expect "$SCAFFOLD_HASH" --json >/dev/null
+    got_scaffold=$(check_sim_hash "scaffold ($tc/$prof)" "$SCAFFOLD_HASH" \
+      cargo +"$tc" run -q -j 1 -p mindpalace-cli $prof_flag --locked -- \
+        sim "$scaffold_dir" --ticks 600 --seed 42 --date 2026-01-01 \
+        --expect "$SCAFFOLD_HASH" --json)
 
     # 4. mp_physics_2d locked 600-tick world_hash
     physics_output=$(cargo +"$tc" test -j 1 $prof_flag -p mindpalace-physics-2d \
@@ -75,8 +113,10 @@ for tc in "${TOOLCHAINS[@]}"; do
     [[ "$scene_count" -eq 1 ]] || { printf 'FAIL: expected exactly one mp_runtime locked_600_tick success, got %s\n' "$scene_count" >&2; exit 1; }
 
     printf "%-10s %-8s %-18s %-18s %-18s %-18s %-18s %-18s\n" \
-      "$tc" "$prof" "$M2_INPUT_HASH" "$M2_NOINPUT_HASH" "$SCAFFOLD_HASH" "$PHYSICS_HASH" "$SCRIPT_HASH" "$SCENE_COMP_HASH"
+      "$tc" "$prof" "$got_m2_input" "$got_m2_noinput" "$got_scaffold" "$PHYSICS_HASH" "$SCRIPT_HASH" "$SCENE_COMP_HASH"
   done
 done
 
-echo "PASS: all 4 compiler x profile cells match all 6 locked determinism hashes (24/24)."
+cells=$(( ${#TOOLCHAINS[@]} * ${#PROFILES[@]} ))
+checks=$(( cells * 6 ))
+echo "PASS: all $cells compiler x profile cells match all 6 locked determinism hashes ($checks/$checks)."

@@ -167,6 +167,8 @@ fn world_bridges_require_scope_while_pure_helpers_and_standalone_rng_work() {
         "mp.storage_load()",
         "mp.storage_delete('slot')",
         "mp.storage_delete()",
+        "mp.storage_poll()",
+        "mp.storage_poll(1)",
         "mp.tick()",
         "mp.dt()",
         "mp.utc_secs()",

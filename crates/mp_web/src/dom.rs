@@ -75,7 +75,7 @@ pub(crate) fn ensure_canvas(window: &Window, id: &str) -> Result<HtmlCanvasEleme
             })?;
         (canvas, true)
     };
-    if created || canvas.get_attribute("style").is_none() {
+    if created {
         canvas
             .set_attribute("style", CANVAS_STYLE)
             .map_err(|error| {
@@ -226,12 +226,7 @@ fn device_pixel_ratio(window: &Window) -> f64 {
 }
 
 fn css_size(window: &Window, canvas: &HtmlCanvasElement) -> (f64, f64) {
-    let rect = element_rect(canvas).unwrap_or([0.0; 4]);
-    let rect_width = rect[2];
-    let rect_height = rect[3];
-    if usable(rect_width) && usable(rect_height) {
-        return (rect_width, rect_height);
-    }
+    let rect = element_rect(canvas);
     let inner_width = window
         .inner_width()
         .ok()
@@ -242,20 +237,9 @@ fn css_size(window: &Window, canvas: &HtmlCanvasElement) -> (f64, f64) {
         .ok()
         .and_then(|value| value.as_f64())
         .unwrap_or(0.0);
-    if usable(inner_width) && usable(inner_height) {
-        return (inner_width, inner_height);
-    }
-    (rect_width.max(inner_width), rect_height.max(inner_height))
-}
-
-fn usable(value: f64) -> bool {
-    value.is_finite() && value > 0.0
+    crate::canvas_math::resolve_css_size(rect, (inner_width, inner_height))
 }
 
 fn scale_dimension(css: f64, dpr: f64, max_dim: u32) -> u32 {
-    let scaled = (css * dpr).round();
-    if !css.is_finite() || !scaled.is_finite() || scaled < 1.0 {
-        return 1;
-    }
-    scaled.min(f64::from(max_dim)) as u32
+    crate::canvas_math::scale_dimension(css, dpr, max_dim)
 }

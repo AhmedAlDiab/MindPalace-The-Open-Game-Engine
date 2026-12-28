@@ -12,6 +12,7 @@ fn wrap(root_children: &str) -> String {
 
 #[test]
 fn widget_cap_accepts_64_and_rejects_65() {
+    assert_eq!(MAX_UI_WIDGETS, 256);
     let ok_items: Vec<String> = (0..MAX_UI_WIDGETS)
         .map(|i| format!(r#"{{"type":"button","label":"b{i}"}}"#))
         .collect();
@@ -26,6 +27,7 @@ fn widget_cap_accepts_64_and_rejects_65() {
 
 #[test]
 fn text_cap_accepts_32_and_rejects_33() {
+    assert_eq!(MAX_UI_TEXTS, 128);
     let ok_items: Vec<String> = (0..MAX_UI_TEXTS)
         .map(|i| format!(r#"{{"type":"text","text":"t{i}"}}"#))
         .collect();
@@ -40,6 +42,7 @@ fn text_cap_accepts_32_and_rejects_33() {
 
 #[test]
 fn named_node_cap_accepts_64_and_rejects_65() {
+    assert_eq!(MAX_UI_NAMED_NODES, 256);
     let ok_items: Vec<String> = (0..MAX_UI_NAMED_NODES)
         .map(|i| format!(r#"{{"type":"button","name":"n{i}","label":"ok"}}"#))
         .collect();
@@ -63,6 +66,7 @@ fn named_node_cap_accepts_64_and_rejects_65() {
 
 #[test]
 fn label_and_text_utf8_byte_cap_enforced() {
+    assert_eq!(MAX_UI_LABEL_BYTES, 96);
     let exact = "a".repeat(MAX_UI_LABEL_BYTES);
     let over = "a".repeat(MAX_UI_LABEL_BYTES + 1);
     let multibyte_over = "é".repeat((MAX_UI_LABEL_BYTES / 2) + 1);

@@ -35,6 +35,65 @@ fn pinned_uses(workflow: &str) -> BTreeSet<String> {
         .collect()
 }
 
+#[derive(Default)]
+struct JobSpec {
+    contents_perm: Option<String>,
+    uses: Vec<String>,
+}
+
+fn parse_release_jobs(workflow: &str) -> std::collections::BTreeMap<String, JobSpec> {
+    let mut jobs = std::collections::BTreeMap::new();
+    let mut in_jobs = false;
+    let mut current_job: Option<String> = None;
+    let mut in_perms = false;
+    for line in workflow.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if indent == 0 {
+            in_jobs = trimmed == "jobs:";
+            current_job = None;
+            in_perms = false;
+            continue;
+        }
+        if !in_jobs {
+            continue;
+        }
+        if indent == 2
+            && let Some(name) = trimmed.strip_suffix(':')
+        {
+            current_job = Some(name.to_owned());
+            jobs.entry(name.to_owned()).or_insert_with(JobSpec::default);
+            in_perms = false;
+            continue;
+        }
+        let Some(job_name) = current_job.as_ref() else {
+            continue;
+        };
+        let spec = jobs.get_mut(job_name).unwrap();
+        if indent == 4 {
+            in_perms = trimmed == "permissions:";
+        } else if in_perms
+            && indent == 6
+            && let Some(val) = trimmed.strip_prefix("contents:")
+        {
+            spec.contents_perm = Some(val.trim().to_owned());
+        }
+        let stripped = trimmed.trim_start_matches('-').trim();
+        if let Some(rest) = stripped.strip_prefix("uses:") {
+            let action = rest
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .trim_matches(['"', '\'']);
+            spec.uses.push(action.to_owned());
+        }
+    }
+    jobs
+}
+
 #[test]
 fn release_workflow_pins_only_verified_ci_actions_and_covers_all_targets() {
     let ci = read(".github/workflows/ci.yml");
@@ -50,6 +109,36 @@ fn release_workflow_pins_only_verified_ci_actions_and_covers_all_targets() {
         assert!(
             ci_actions.contains(action),
             "release.yml action `{action}` is not verified in ci.yml"
+        );
+    }
+    let jobs = parse_release_jobs(&release);
+    for write_job in ["prepare", "build", "publish"] {
+        let spec = jobs
+            .get(write_job)
+            .unwrap_or_else(|| panic!("release.yml missing job `{write_job}`"));
+        assert_eq!(
+            spec.contents_perm.as_deref(),
+            Some("write"),
+            "job `{write_job}` must declare permissions.contents: write"
+        );
+    }
+    let publish_crates = jobs
+        .get("publish-crates")
+        .expect("release.yml missing job `publish-crates`");
+    assert_ne!(
+        publish_crates.contents_perm.as_deref(),
+        Some("write"),
+        "publish-crates must not request contents: write"
+    );
+    for checkout_job in ["build", "publish-crates"] {
+        let spec = jobs.get(checkout_job).unwrap();
+        assert!(
+            spec.uses.iter().any(|u| {
+                u.strip_prefix("actions/checkout@").is_some_and(|sha| {
+                    sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+            }),
+            "job `{checkout_job}` must run a SHA-pinned actions/checkout step"
         );
     }
     for required in [

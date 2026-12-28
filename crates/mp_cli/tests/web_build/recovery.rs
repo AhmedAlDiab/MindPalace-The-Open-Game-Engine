@@ -71,10 +71,9 @@ fn walk_depth_cap_rejects_deep_assets_and_scripts() {
     assert!(error.contains("depth") && error.contains("64"), "{value}");
 }
 
-#[cfg(unix)]
 #[test]
 fn backup_recovery_restores_missing_target_before_stage_creation() {
-    use super::fake_tools::{FAKE_BINDGEN_FAIL, FAKE_CARGO_OK, path_with, run_mp, write_script};
+    use super::fake_tools::{FAKE_BINDGEN_FAIL, FAKE_CARGO_OK, path_with, run_mp, write_tool};
 
     let temp = TempDir::new();
     let project = temp.join("recover");
@@ -87,8 +86,8 @@ fn backup_recovery_restores_missing_target_before_stage_creation() {
     assert!(!project.join("dist/web").exists());
 
     let bin = temp.join("bin");
-    write_script(&bin, "cargo", FAKE_CARGO_OK);
-    write_script(&bin, "wasm-bindgen", FAKE_BINDGEN_FAIL);
+    write_tool(&bin, "cargo", FAKE_CARGO_OK);
+    write_tool(&bin, "wasm-bindgen", FAKE_BINDGEN_FAIL);
     let envs = vec![("PATH", path_with(&bin))];
     let output = run_mp(
         None,

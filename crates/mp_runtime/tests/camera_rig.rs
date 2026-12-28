@@ -147,3 +147,14 @@ fn plugin_initial_state_survives_build_reload_preserves_config_and_reseeds() {
     app.step();
     assert_eq!(app.camera_view(), first);
 }
+
+#[test]
+fn set_smoothing_zero_snaps_immediately() {
+    let mut app = GameApp::from_scene(scene(), 42).unwrap();
+    app.camera_rig_mut().set_position([0.0, 0.0]);
+    app.camera_rig_mut()
+        .set_follow(Some(CameraFollow::Point([320.0, 240.0])));
+    app.camera_rig_mut().set_smoothing(0.0);
+    app.step();
+    assert_eq!((app.camera_view().x, app.camera_view().y), (320.0, 240.0));
+}

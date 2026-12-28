@@ -49,6 +49,27 @@ fn ray_aabb_edge_cases() {
     assert!(ray_aabb(&Ray3::new([0.0, 0.0, 5.0], [0.0, 0.0, -1.0], -1.0), &box3).is_none());
 }
 
+fn bruteforce_raycast(ray: &Ray3, items: &[(u32, Aabb3)]) -> Option<(u32, mp_core::RayHit3)> {
+    let mut best: Option<(u32, mp_core::RayHit3)> = None;
+    for &(id, bounds) in items {
+        let Some(hit) = ray_aabb(ray, &bounds) else {
+            continue;
+        };
+        let is_better = match best {
+            None => true,
+            Some((best_id, best_hit)) => match hit.t.total_cmp(&best_hit.t) {
+                core::cmp::Ordering::Less => true,
+                core::cmp::Ordering::Equal => id < best_id,
+                core::cmp::Ordering::Greater => false,
+            },
+        };
+        if is_better {
+            best = Some((id, hit));
+        }
+    }
+    best
+}
+
 #[test]
 fn bvh3_matches_bruteforce_and_is_permutation_invariant() {
     let mut items = Vec::new();
@@ -83,8 +104,45 @@ fn bvh3_matches_bruteforce_and_is_permutation_invariant() {
     assert_eq!(out_a, expected);
     assert_eq!(out_b, expected);
 
-    let ray = Ray3::new([3.0, 3.0, -5.0], [0.0, 0.0, 1.0], 50.0);
-    assert_eq!(bvh_a.raycast(&ray, &items), bvh_b.raycast(&ray, &reversed));
+    // Differential test Bvh3::raycast against brute-force closest-hit.
+    for ray in [
+        Ray3::new([3.0, 3.0, -5.0], [0.0, 0.0, 1.0], 50.0),
+        Ray3::new([-1.0, 0.5, 0.5], [1.0, 0.0, 0.0], 50.0),
+        Ray3::new([0.5, 0.5, 0.5], [0.0, 1.0, 0.0], 20.0),
+        Ray3::new([100.0, 100.0, 100.0], [1.0, 0.0, 0.0], 50.0),
+        Ray3::new([0.2, 0.2, -3.0], [0.7, 0.5, 0.5], 50.0),
+    ] {
+        let brute = bruteforce_raycast(&ray, &items);
+        let hit_a = bvh_a.raycast(&ray, &items);
+        let hit_b = bvh_b.raycast(&ray, &reversed);
+        assert_eq!(hit_a, brute, "bvh_a diverged for ray {ray:?}");
+        assert_eq!(hit_b, brute, "bvh_b diverged for ray {ray:?}");
+    }
+
+    // Tie-break: identical boxes always pick the lowest id regardless of input order.
+    let shared = Aabb3::new([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
+    for order in [[10u32, 3, 7], [7, 10, 3], [3, 7, 10]] {
+        let tied: Vec<(u32, Aabb3)> = order.into_iter().map(|id| (id, shared)).collect();
+        let mut bvh = Bvh3::new();
+        bvh.rebuild(&tied);
+        let ray = Ray3::new([1.0, 1.0, -5.0], [0.0, 0.0, 1.0], 20.0);
+        let brute = bruteforce_raycast(&ray, &tied).expect("tied hit");
+        let got = bvh.raycast(&ray, &tied).expect("bvh tied hit");
+        assert_eq!(got, brute);
+        assert_eq!(got.0, 3);
+    }
+
+    // max_distance clamp: stop before near face misses; extending hits and matches brute-force.
+    let near_miss = Ray3::new([1.0, 1.0, -5.0], [0.0, 0.0, 1.0], 4.99);
+    let single = [(5u32, shared)];
+    let mut bvh_single = Bvh3::new();
+    bvh_single.rebuild(&single);
+    assert_eq!(bruteforce_raycast(&near_miss, &single), None);
+    assert_eq!(bvh_single.raycast(&near_miss, &single), None);
+    let just_hit = Ray3::new([1.0, 1.0, -5.0], [0.0, 0.0, 1.0], 5.01);
+    let expected_hit = bruteforce_raycast(&just_hit, &single).expect("just hit");
+    assert_eq!(bvh_single.raycast(&just_hit, &single), Some(expected_hit));
+    assert!((expected_hit.1.t - 5.0).abs() < 1e-5);
 }
 
 #[test]
@@ -104,6 +162,19 @@ fn hull_fitters_are_deterministic_under_reordering() {
     let c1 = fit_capsule3(&pts).unwrap();
     let c2 = fit_capsule3(&rev).unwrap();
     assert_eq!(c1, c2);
+    for p in &pts {
+        let ab = [c1.b[0] - c1.a[0], c1.b[1] - c1.a[1], c1.b[2] - c1.a[2]];
+        let ap = [p[0] - c1.a[0], p[1] - c1.a[1], p[2] - c1.a[2]];
+        let len_sq = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+        let t = if len_sq > 0.0 {
+            ((ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / len_sq).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let d = [ap[0] - ab[0] * t, ap[1] - ab[1] * t, ap[2] - ab[2] * t];
+        let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        assert!(dist <= c1.radius + 1e-5, "vertex {p:?} outside capsule");
+    }
 
     let h1 = fit_convex_hull3(&pts, 12).unwrap();
     let h2 = fit_convex_hull3(&rev, 12).unwrap();
@@ -124,6 +195,18 @@ fn mesh_bvh3_pick_matches_bruteforce() {
     assert_eq!(brute.triangle_index, accel.triangle_index);
     assert!((brute.hit.t - accel.hit.t).abs() < 1e-5);
     assert!((accel.hit.t - 4.0).abs() < 1e-5);
+
+    // Near-edge ray just outside the unpadded slab, inside triangle tolerance.
+    let edge = Ray3::new([1.0 + 5e-8, 0.0, 5.0], [0.0, 0.0, -1.0], 20.0);
+    let brute_edge = pick_mesh_triangles(&edge, &positions, &indices);
+    let accel_edge = picker.pick(&edge, &positions, &indices);
+    assert_eq!(
+        brute_edge.map(|h| h.triangle_index),
+        accel_edge.map(|h| h.triangle_index)
+    );
+    if let (Some(b), Some(a)) = (brute_edge, accel_edge) {
+        assert!((b.hit.t - a.hit.t).abs() < 1e-5);
+    }
 
     let tri_hit = ray_triangle(
         &ray,

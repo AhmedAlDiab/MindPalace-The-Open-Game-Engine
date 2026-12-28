@@ -894,6 +894,18 @@ impl mp_platform::GameServices for AndroidPlatform {
     }
 
     fn snapshot_open(&self, name: &str, create: bool) {
+        if !services::gpgs_snapshot_open_fits(name, create) {
+            let reply = serde_json::json!({
+                "op": "snapshot_open",
+                "name": name,
+                "ok": false,
+                "error": "payload_too_large"
+            })
+            .to_string()
+            .into_bytes();
+            crate::jni::push_event(PlatformEvent::OpResult(reply));
+            return;
+        }
         self.dispatch_games(
             MessageId::GPGS_SNAPSHOT_OPEN,
             &services::gpgs_snapshot_open_payload(name, create),
@@ -901,6 +913,18 @@ impl mp_platform::GameServices for AndroidPlatform {
     }
 
     fn snapshot_read(&self, name: &str) {
+        if !services::gpgs_snapshot_read_fits(name) {
+            let reply = serde_json::json!({
+                "op": "snapshot_read",
+                "name": name,
+                "ok": false,
+                "error": "payload_too_large"
+            })
+            .to_string()
+            .into_bytes();
+            crate::jni::push_event(PlatformEvent::OpResult(reply));
+            return;
+        }
         self.dispatch_games(
             MessageId::GPGS_SNAPSHOT_READ,
             &services::gpgs_snapshot_read_payload(name),

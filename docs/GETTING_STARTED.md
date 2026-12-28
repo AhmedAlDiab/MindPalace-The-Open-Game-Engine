@@ -110,8 +110,12 @@ on screen.
 so a fresh project builds with one command:
 
 ```powershell
-cargo run -p mindpalace-cli --release -- build android --release --json my-game
+cargo run -p mindpalace-cli --release -- build android --release --allow-debug-signing --json my-game
 ```
+
+Release builds without a configured release keystore fail closed (exit 4,
+`error_class: "signing"`) unless `--allow-debug-signing` is passed for local
+verification.
 
 Each example also ships a project-local Gradle shell (`examples/<name>/android/`):
 

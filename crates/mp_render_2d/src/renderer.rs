@@ -71,12 +71,36 @@ impl Renderer2D {
         );
         let viewport_capacity = INITIAL_VIEWPORT_CAPACITY;
         let viewport_buffer =
-            create_viewport_buffer(backend, u64::from(viewport_capacity) * viewport_stride)?;
+            match create_viewport_buffer(backend, u64::from(viewport_capacity) * viewport_stride) {
+                Ok(buf) => buf,
+                Err(error) => {
+                    white_texture.destroy(backend);
+                    pipeline.destroy(backend);
+                    return Err(error);
+                }
+            };
         let instance_capacity =
             INITIAL_INSTANCE_COUNT * core::mem::size_of::<QuadInstance>() as u64;
-        let instance_buffer = create_instance_buffer(backend, instance_capacity)?;
+        let instance_buffer = match create_instance_buffer(backend, instance_capacity) {
+            Ok(buf) => buf,
+            Err(error) => {
+                backend.destroy_buffer(viewport_buffer);
+                white_texture.destroy(backend);
+                pipeline.destroy(backend);
+                return Err(error);
+            }
+        };
         let white_bind_group =
-            pipeline.create_bind_group(backend, viewport_buffer, white_texture.id)?;
+            match pipeline.create_bind_group(backend, viewport_buffer, white_texture.id) {
+                Ok(bg) => bg,
+                Err(error) => {
+                    backend.destroy_buffer(instance_buffer);
+                    backend.destroy_buffer(viewport_buffer);
+                    white_texture.destroy(backend);
+                    pipeline.destroy(backend);
+                    return Err(error);
+                }
+            };
         let mut slots = BTreeMap::new();
         slots.insert(
             0,
@@ -683,5 +707,34 @@ mod tests {
         r.destroy(&mut backend);
         a.destroy(&mut backend);
         b.destroy(&mut backend);
+    }
+
+    #[test]
+    fn repeated_texture_and_format_churn_leaves_zero_live_handles() {
+        let mut backend = HeadlessRecorderBackend::new();
+        let mut r = Renderer2D::new(&mut backend, TextureFormat::Rgba8UnormSrgb).unwrap();
+        let mut live: Option<Texture2D> = None;
+        for gen_idx in 0..5 {
+            let next = Texture2D::white(&mut backend).unwrap();
+            let prev = r.register_texture_at(&mut backend, 1, next.id).unwrap();
+            assert_eq!(prev, live.as_ref().map(|t| t.id));
+            if let Some(old) = live.replace(next) {
+                old.destroy(&mut backend);
+            }
+            let fmt = if gen_idx % 2 == 0 {
+                TextureFormat::Rgba8Unorm
+            } else {
+                TextureFormat::Rgba8UnormSrgb
+            };
+            r.rebuild_for_format(&mut backend, fmt).unwrap();
+        }
+        r.retain_texture_slots(&mut backend, |_| false);
+        if let Some(old) = live {
+            old.destroy(&mut backend);
+        }
+        r.destroy(&mut backend);
+        assert_eq!(backend.live_textures(), 0);
+        assert_eq!(backend.live_bind_groups(), 0);
+        assert_eq!(backend.live_pipelines(), 0);
     }
 }

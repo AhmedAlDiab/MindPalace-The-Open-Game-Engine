@@ -15,7 +15,11 @@
 
 mod backend;
 mod bundle;
+#[allow(dead_code)]
+mod canvas_math;
 mod error;
+#[allow(dead_code)]
+mod input_core;
 #[allow(dead_code)]
 mod rebuild_budget;
 

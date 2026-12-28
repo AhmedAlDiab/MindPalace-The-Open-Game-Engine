@@ -9,17 +9,24 @@ use super::super::luau_analyze_available;
 use super::check;
 use crate::scaffold_luau::STARTER_LUAU;
 
-fn installed() -> bool {
+fn installed(test_name: &str) -> bool {
     let present = luau_analyze_available();
     assert!(
         present || std::env::var("MP_REQUIRE_LUAU_ANALYZER").as_deref() != Ok("1"),
         "MP_REQUIRE_LUAU_ANALYZER=1 requires luau-analyze --help to succeed"
     );
+    if !present {
+        eprintln!("[SKIP] {test_name}: luau-analyze not installed");
+    }
     present
 }
 
-fn positive(files: &[(&str, &str)]) {
-    let expected = if installed() { "ok" } else { "not_installed" };
+fn positive(test_name: &str, files: &[(&str, &str)]) {
+    let expected = if installed(test_name) {
+        "ok"
+    } else {
+        "not_installed"
+    };
     let stage = check(files, true);
     assert_eq!(stage["luau_analyze"], expected, "{stage}");
     assert_eq!(stage["ok"], true, "{stage}");
@@ -105,10 +112,13 @@ fn scaffold_and_all_declared_calls_pass() {
         .collect();
     assert_eq!(declared.len(), 49);
     assert_eq!(called, declared);
-    positive(&[
-        ("scripts/main.luau", STARTER_LUAU),
-        ("scripts/bridge.luau", ALL_CALLS),
-    ]);
+    positive(
+        "scaffold_and_all_declared_calls_pass",
+        &[
+            ("scripts/main.luau", STARTER_LUAU),
+            ("scripts/bridge.luau", ALL_CALLS),
+        ],
+    );
 }
 
 #[test]
@@ -118,7 +128,10 @@ type MpApi = { foo: number }
 local value: MpApi = { foo = mp.tick() }
 return mp.sin(value.foo)
 "#;
-    positive(&[("scripts/main.luau", source)]);
+    positive(
+        "user_mp_api_alias_coexists_with_typed_bridge",
+        &[("scripts/main.luau", source)],
+    );
 }
 
 #[test]
@@ -135,19 +148,22 @@ local other = require( -- preserved
     --[[ root relative ]] 'lib/clock')
 return { time = clock.now + alias.now + other.now }
 "#;
-    positive(&[
-        ("scripts/main.luau", main),
-        ("scripts/views/panel.luau", panel),
-        (
-            "scripts/lib/clock.luau",
-            "--!strict\nreturn { now = mp.dt() }\n",
-        ),
-    ]);
+    positive(
+        "root_relative_modules_resolve_from_nested_importers",
+        &[
+            ("scripts/main.luau", main),
+            ("scripts/views/panel.luau", panel),
+            (
+                "scripts/lib/clock.luau",
+                "--!strict\nreturn { now = mp.dt() }\n",
+            ),
+        ],
+    );
 }
 
 #[test]
 fn wrong_type_arity_member_and_optional_results_fail_strict_analysis() {
-    if !installed() {
+    if !installed("wrong_type_arity_member_and_optional_results_fail_strict_analysis") {
         return;
     }
     let file = "scripts/main.luau";
@@ -164,7 +180,7 @@ fn wrong_type_arity_member_and_optional_results_fail_strict_analysis() {
 
 #[test]
 fn nested_crlf_error_maps_to_original_line_after_long_comment() {
-    if !installed() {
+    if !installed("nested_crlf_error_maps_to_original_line_after_long_comment") {
         return;
     }
     let file = "scripts/lib/nested/bad.luau";
@@ -185,7 +201,7 @@ fn nested_crlf_error_maps_to_original_line_after_long_comment() {
 
 #[test]
 fn required_module_retains_return_type_in_importer() {
-    if !installed() {
+    if !installed("required_module_retains_return_type_in_importer") {
         return;
     }
     let file = "scripts/views/panel.luau";

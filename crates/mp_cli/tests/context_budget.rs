@@ -124,9 +124,14 @@ fn diff_envelope_stays_small() {
         "tick": 601,
         "entities": (0..64).map(|i| serde_json::json!({"id": i, "x": i as f64 + 0.5, "y": 1.0})).collect::<Vec<_>>(),
     });
-    let diff = mp_runtime::state_diff::diff_values(&left, &right, 4);
+    let diff = mp_runtime::state_diff::diff_values(
+        &left,
+        &right,
+        mp_runtime::state_diff::DEFAULT_DIFF_LIMIT,
+    );
     assert_eq!(diff.total, 65);
     assert!(diff.truncated);
+    assert_eq!(diff.first.len(), mp_runtime::state_diff::DEFAULT_DIFF_LIMIT);
     let bytes = serde_json::to_string(&diff.to_json("a.json", "b.json"))
         .unwrap()
         .len();
@@ -135,10 +140,28 @@ fn diff_envelope_stays_small() {
 
 #[test]
 fn stdout_json_cap_matches_the_documented_budget() {
-    // `black_box` keeps clippy from folding these into a constant assertion.
-    let cap = std::hint::black_box(mp_runtime::json_budget::STDOUT_JSON_CAP_BYTES);
-    assert_eq!(cap, 32 * 1024);
+    let mp = env!("CARGO_BIN_EXE_mp");
+    let cap = mp_runtime::json_budget::STDOUT_JSON_CAP_BYTES;
     assert!(SCHEMA_DIGEST_MAX < cap, "digest must fit the stdout cap");
+    for args in [
+        &["capabilities", "--json"][..],
+        &["schema", "digest", "--json"][..],
+    ] {
+        let out = std::process::Command::new(mp)
+            .args(args)
+            .output()
+            .expect("run mp CLI");
+        assert!(
+            out.status.success(),
+            "{args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.stdout.len() <= cap,
+            "{args:?} stdout {} B exceeds cap {cap} B",
+            out.stdout.len()
+        );
+    }
 }
 
 #[test]

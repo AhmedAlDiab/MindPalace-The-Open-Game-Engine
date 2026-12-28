@@ -35,6 +35,20 @@ impl PreviewTextures {
     }
 }
 
+fn cleanup_staged(
+    owners: BTreeMap<u32, Binding>,
+    uploaded: Vec<Arc<Texture2D>>,
+    backend: &mut dyn mp_render::GpuBackend,
+) {
+    // Drop the staged map first so newly uploaded Arcs drop to strong_count 1.
+    drop(owners);
+    for tex in uploaded {
+        if let Ok(owned) = Arc::try_unwrap(tex) {
+            owned.destroy(backend);
+        }
+    }
+}
+
 pub(super) fn upload_preview_textures(
     app: &GameApp,
     renderer: &mut Renderer2D,
@@ -58,11 +72,7 @@ pub(super) fn upload_preview_textures(
                     arc
                 }
                 Err(error) => {
-                    for tex in newly_uploaded {
-                        if let Ok(owned) = Arc::try_unwrap(tex) {
-                            owned.destroy(backend);
-                        }
-                    }
+                    cleanup_staged(owners, newly_uploaded, backend);
                     return Err(error);
                 }
             },
@@ -77,9 +87,10 @@ pub(super) fn upload_preview_textures(
     }
     // Only a complete staged set can advance the drawable revision.
     for (&slot, binding) in &owners {
-        renderer
-            .register_texture_at(backend, slot, binding.texture.id)
-            .map_err(|error| format!("texture slot {slot} bind group failed: {error}"))?;
+        if let Err(error) = renderer.register_texture_at(backend, slot, binding.texture.id) {
+            cleanup_staged(owners, newly_uploaded, backend);
+            return Err(format!("texture slot {slot} bind group failed: {error}"));
+        }
     }
     renderer.retain_texture_slots(backend, |slot| owners.contains_key(&slot));
     Ok(PreviewTextures {
@@ -189,5 +200,26 @@ mod tests {
             &first.owners[&1].texture,
             &recovered.owners[&1].texture
         ));
+    }
+
+    #[test]
+    fn cleanup_staged_drops_owners_before_destroying_new_uploads() {
+        let mut h = mp_render_2d::HeadlessRenderer::new(8, 8).unwrap();
+        let backend = h.backend_mut();
+        let tex = Arc::new(Texture2D::white(backend).unwrap());
+        let id = tex.id;
+        let mut owners = BTreeMap::new();
+        owners.insert(
+            1,
+            Binding {
+                generation: 1,
+                texture: Arc::clone(&tex),
+            },
+        );
+        cleanup_staged(owners, vec![tex], backend);
+        // If owners had not been dropped first, Arc::try_unwrap would have left
+        // the texture alive and binding it would still succeed.
+        let mut r = Renderer2D::new(backend, mp_render::TextureFormat::Rgba8UnormSrgb).unwrap();
+        assert!(r.register_texture_at(backend, 1, id).is_err());
     }
 }

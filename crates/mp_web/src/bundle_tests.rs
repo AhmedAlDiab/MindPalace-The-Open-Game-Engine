@@ -163,3 +163,16 @@ fn manifest_validation_enforces_assets_and_caps() {
     options.max_total_asset_bytes = 3;
     assert!(manifest(&["s.json"], "s.json").validate(&options).is_err());
 }
+
+#[test]
+fn manifest_validation_rejects_zero_max_ticks_per_frame() {
+    let valid = manifest(&["s.json"], "s.json");
+    let mut options = WebOptions {
+        max_ticks_per_frame: 0,
+        ..Default::default()
+    };
+    let error = valid.validate(&options).unwrap_err();
+    assert!(error.contains("max_ticks_per_frame"), "{error}");
+    options.max_ticks_per_frame = 1;
+    assert_eq!(valid.validate(&options), Ok(()));
+}

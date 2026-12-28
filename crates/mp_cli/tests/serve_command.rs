@@ -150,11 +150,16 @@ fn serve_rejects_path_escape_and_forwards_expect_rev() {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
+    let abs_escape = format!("{}/../escape.json", dir.to_str().unwrap());
     let reqs = [
-        r#"{"type":"hello","protocol_version":1}"#,
-        r#"{"id":1,"op":"validate","params":{"path":"../escape.json"}}"#,
-        r#"{"id":2,"op":"scene_patch","params":{"path":"scene.json","patch":[{"op":"replace","path":"/name","value":"x"}],"expect_rev":"deadbeef"}}"#,
-        r#"{"id":3,"op":"shutdown"}"#,
+        r#"{"type":"hello","protocol_version":1}"#.to_owned(),
+        r#"{"id":1,"op":"validate","params":{"path":"../escape.json"}}"#.to_owned(),
+        format!(
+            r#"{{"id":2,"op":"validate","params":{{"path":{}}}}}"#,
+            serde_json::to_string(&abs_escape).unwrap()
+        ),
+        r#"{"id":3,"op":"scene_patch","params":{"path":"scene.json","patch":[{"op":"replace","path":"/name","value":"x"}],"expect_rev":"deadbeef"}}"#.to_owned(),
+        r#"{"id":4,"op":"shutdown"}"#.to_owned(),
     ]
     .join("\n")
         + "\n";
@@ -174,6 +179,69 @@ fn serve_rejects_path_escape_and_forwards_expect_rev() {
     assert_eq!(lines[1]["ok"], false);
     assert_eq!(lines[1]["result"]["error_code"], "PATH_ESCAPE");
     assert_eq!(lines[2]["ok"], false);
-    assert_eq!(lines[2]["exit_code"], 5);
+    assert_eq!(lines[2]["result"]["error_code"], "PATH_ESCAPE");
+    assert_eq!(lines[3]["ok"], false);
+    assert_eq!(lines[3]["exit_code"], 5);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn serve_recovers_stale_pid_session_lock() {
+    let dir = temp_dir("stale");
+    let sess = dir.join("session");
+    std::fs::create_dir_all(&sess).unwrap();
+    let lock_path = sess.join("session.lock");
+
+    // Obtain a guaranteed-dead PID by spawning and waiting on a short-lived process.
+    let dead_pid = Command::new(mp())
+        .arg("--version")
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = dead_pid.id();
+    let _ = dead_pid.wait_with_output().unwrap();
+
+    std::fs::write(&lock_path, format!("pid={pid}\n")).unwrap();
+    let mut child = Command::new(mp())
+        .args([
+            "serve",
+            dir.to_str().unwrap(),
+            "--session-dir",
+            sess.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"{\"type\":\"hello\",\"protocol_version\":1}\n{\"id\":1,\"op\":\"ping\"}\n{\"id\":2,\"op\":\"shutdown\"}\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        !lock_path.exists(),
+        "recovered stale session lock should be cleaned up on exit"
+    );
+
+    // Live PID lock must still fail closed with exit 5 and remain untouched.
+    let live_contents = format!("pid={}\n", std::process::id());
+    std::fs::write(&lock_path, &live_contents).unwrap();
+    let blocked = Command::new(mp())
+        .args([
+            "serve",
+            dir.to_str().unwrap(),
+            "--session-dir",
+            sess.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(blocked.status.code(), Some(5));
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), live_contents);
     let _ = std::fs::remove_dir_all(&dir);
 }

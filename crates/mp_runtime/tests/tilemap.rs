@@ -215,6 +215,16 @@ fn collision_queries_dda_safeguards_slide_and_reload_parity() {
     assert!((moved[0] - 10.0).abs() < 1e-4);
     assert!((moved[1] + 2.0).abs() < 1e-4); // stops flush at y = 32.0
 
+    // Stationary zero-delta axes never report a collision hit even when overlapping a solid cell.
+    let (still, still_hits) = resolve_aabb_move(
+        &tm,
+        &tr,
+        Aabb2d::new([16.0, 16.0], [28.0, 28.0]),
+        [0.0, 0.0],
+    );
+    assert_eq!(still, [0.0, 0.0]);
+    assert_eq!(still_hits, [false, false]);
+
     // GameApp wrappers + reload parity.
     let mut app = GameApp::from_scene(scene.clone(), 42).unwrap();
     assert!(app.tilemap_is_solid(StableId(1), [20.0, 20.0]));

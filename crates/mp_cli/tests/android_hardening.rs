@@ -97,6 +97,9 @@ fn bridge_and_keystore_teardown_contracts_are_present_in_templates() {
     let crypto = template("app/src/main/java/StorageCrypto.java");
     assert!(crypto.contains("private static final Object KEY_LOCK = new Object();"));
     assert!(crypto.contains("synchronized (KEY_LOCK)"));
+    let proguard = template("app/proguard-rules.pro");
+    assert!(proguard.contains("static native void nativeOnEvent(long, int, byte[]);"));
+    assert!(proguard.contains("public void onNativeReady(long);"));
 }
 
 #[test]

@@ -41,18 +41,18 @@ pub(crate) async fn load_uploads(
     let mut newly_uploaded = Vec::new();
     for upload in app.texture_uploads() {
         if upload.slot == 0 {
-            destroy_uploaded(newly_uploaded, backend);
+            cleanup_staged(staged, newly_uploaded, backend);
             return Err(WebError::new("texture upload uses reserved slot 0"));
         }
         if upload.generation == 0 {
-            destroy_uploaded(newly_uploaded, backend);
+            cleanup_staged(staged, newly_uploaded, backend);
             return Err(WebError::new(format!(
                 "texture upload slot {} has invalid generation 0",
                 upload.slot
             )));
         }
         if staged.contains_key(&upload.slot) {
-            destroy_uploaded(newly_uploaded, backend);
+            cleanup_staged(staged, newly_uploaded, backend);
             return Err(WebError::new(format!(
                 "duplicate texture upload for slot {} (generation {})",
                 upload.slot, upload.generation
@@ -68,7 +68,7 @@ pub(crate) async fn load_uploads(
                 let loaded = match upload.load_async(backend).await {
                     Ok(tex) => Rc::new(tex),
                     Err(error) => {
-                        destroy_uploaded(newly_uploaded, backend);
+                        cleanup_staged(staged, newly_uploaded, backend);
                         return Err(WebError::new(format!(
                             "texture upload failed for slot {} generation {}: {error}",
                             upload.slot, upload.generation
@@ -99,18 +99,21 @@ pub(crate) async fn load_uploads(
     });
     if !unchanged {
         for (&slot, binding) in &staged {
-            renderer
-                .register_texture_at(backend, slot, binding.texture.id)
-                .map_err(|error| {
-                    WebError::new(format!("texture slot {slot} bind group failed: {error}"))
-                })?;
+            if let Err(error) = renderer.register_texture_at(backend, slot, binding.texture.id) {
+                cleanup_staged(staged, newly_uploaded, backend);
+                return Err(WebError::new(format!(
+                    "texture slot {slot} bind group failed: {error}"
+                )));
+            }
         }
         renderer.retain_texture_slots(backend, |slot| staged.contains_key(&slot));
     }
     Ok(staged)
 }
 
-fn destroy_uploaded(uploaded: Vec<Rc<Texture2D>>, backend: &mut WgpuBackend) {
+fn cleanup_staged(staged: TextureCache, uploaded: Vec<Rc<Texture2D>>, backend: &mut WgpuBackend) {
+    // Drop the staged map first so newly uploaded Rcs drop to strong_count 1.
+    drop(staged);
     for tex in uploaded {
         if let Ok(owned) = Rc::try_unwrap(tex) {
             owned.destroy(backend);

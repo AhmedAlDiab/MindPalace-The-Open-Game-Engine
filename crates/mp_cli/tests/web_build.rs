@@ -2,19 +2,17 @@
 
 #[path = "web_build/doctor.rs"]
 mod doctor;
+#[path = "web_build/failures.rs"]
+mod failures;
+#[path = "fake_exe/mod.rs"]
+mod fake_exe;
+#[path = "web_build/fake_tools.rs"]
+mod fake_tools;
 #[path = "web_build/helpers.rs"]
 mod helpers;
 #[path = "web_build/preflight.rs"]
 mod preflight;
 #[path = "web_build/recovery.rs"]
 mod recovery;
-
-#[cfg(unix)]
-#[path = "web_build/failures.rs"]
-mod failures;
-#[cfg(unix)]
-#[path = "web_build/fake_tools.rs"]
-mod fake_tools;
-#[cfg(unix)]
 #[path = "web_build/toolchain.rs"]
 mod toolchain;

@@ -16,6 +16,7 @@ param(
     [string]$Apk = "",
     [string]$Aab = "",
     [string]$Symbols = "",
+    [string]$ExpectedCertSha256 = "",
     [switch]$Strict
 )
 
@@ -114,8 +115,25 @@ if ($Apk) {
         }
 
         Write-Host "--- apksigner verify"
-        $signOut = & $apksigner verify --verbose $Apk 2>&1 | Out-String
-        if ($LASTEXITCODE -eq 0 -and $signOut -match "Verifies") { Pass "apksigner verify" }
+        $signOut = & $apksigner verify --verbose --print-certs $Apk 2>&1 | Out-String
+        if ($LASTEXITCODE -eq 0 -and $signOut -match "Verifies") {
+            if ($signOut -match "CN=Android Debug") {
+                Fail "APK is signed with Android Debug certificate (not upload-ready)"
+            } else {
+                Pass "apksigner verify (non-debug cert)"
+            }
+            if ($ExpectedCertSha256) {
+                $want = ($ExpectedCertSha256 -replace ":", "").ToLowerInvariant()
+                $certMatch = [regex]::Match($signOut, "SHA-256 digest:\s*([0-9a-fA-F:]+)")
+                if (-not $certMatch.Success) {
+                    Fail "could not extract APK signing certificate SHA-256"
+                } else {
+                    $got = ($certMatch.Groups[1].Value -replace ":", "").ToLowerInvariant()
+                    if ($got -eq $want) { Pass "APK signing certificate SHA-256 matches expected" }
+                    else { Fail "APK signing cert SHA-256 mismatch: got $got, expected $want" }
+                }
+            }
+        }
         else { Fail "apksigner verify failed (exit $LASTEXITCODE)" }
     }
 } else {
@@ -130,11 +148,38 @@ if ($Aab) {
         if (-not $jarsigner) {
             Fail "jarsigner not found (set JAVA_HOME)"
         } else {
-            $jarOut = & $jarsigner -verify $Aab 2>&1 | Out-String
-            # Self-signed debug/release-test keys produce PKIX warnings on
-            # stderr; the exit code + "jar verified" line are the verdict.
-            if ($jarOut -match "jar verified") { Pass "jarsigner -verify (jar verified)" }
-            else { Fail "jarsigner -verify did not report 'jar verified' (exit $LASTEXITCODE)" }
+            $jarOut = & $jarsigner -verify -verbose -certs $Aab 2>&1 | Out-String
+            $jarExit = $LASTEXITCODE
+            if ($jarExit -eq 0 -and $jarOut -match "jar verified") {
+                if ($jarOut -match "CN=Android Debug") {
+                    Fail "AAB is signed with Android Debug certificate (not upload-ready)"
+                } else {
+                    Pass "jarsigner -verify (exit 0, jar verified, non-debug cert)"
+                }
+                if ($ExpectedCertSha256) {
+                    $keytool = Join-Path (Split-Path $jarsigner -Parent) "keytool.exe"
+                    if (-not (Test-Path $keytool)) {
+                        $ktCmd = Get-Command keytool -ErrorAction SilentlyContinue
+                        if ($ktCmd) { $keytool = $ktCmd.Source }
+                    }
+                    if (-not $keytool -or -not (Test-Path $keytool)) {
+                        Fail "keytool not found to verify AAB certificate SHA-256"
+                    } else {
+                        $ktOut = & $keytool -printcert -jarfile $Aab 2>&1 | Out-String
+                        $want = ($ExpectedCertSha256 -replace ":", "").ToLowerInvariant()
+                        $certMatch = [regex]::Match($ktOut, "SHA256:\s*([0-9a-fA-F:]+)")
+                        if ($LASTEXITCODE -ne 0 -or -not $certMatch.Success) {
+                            Fail "could not extract AAB signing certificate SHA-256"
+                        } else {
+                            $got = ($certMatch.Groups[1].Value -replace ":", "").ToLowerInvariant()
+                            if ($got -eq $want) { Pass "AAB signing certificate SHA-256 matches expected" }
+                            else { Fail "AAB signing cert SHA-256 mismatch: got $got, expected $want" }
+                        }
+                    }
+                }
+            } else {
+                Fail "jarsigner -verify failed (exit $jarExit)"
+            }
         }
     }
 } else {

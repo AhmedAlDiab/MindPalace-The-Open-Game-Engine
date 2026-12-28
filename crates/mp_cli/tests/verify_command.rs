@@ -181,6 +181,31 @@ fn verify_update_pass_mismatch_and_missing_golden() {
     assert_eq!(guard_fail["updated"], false);
     assert_eq!(std::fs::read(&golden_path).unwrap(), before);
 
+    // --update with wrong --expect-hash when golden does NOT exist yet must exit 3
+    // with updated: false and must NOT create the golden PNG.
+    let missing_golden = dir.join("goldens/never_created.png");
+    let (code, missing_guard_fail) = run_json(&[
+        "verify",
+        sp,
+        "--width",
+        "108",
+        "--height",
+        "192",
+        "--golden",
+        missing_golden.to_str().unwrap(),
+        "--expect-hash",
+        "0000000000000000",
+        "--update",
+        "--json",
+    ]);
+    assert_eq!(code, 3, "{missing_guard_fail}");
+    assert_eq!(missing_guard_fail["ok"], false);
+    assert_eq!(missing_guard_fail["updated"], false);
+    assert!(
+        !missing_golden.exists(),
+        "failed assertion must not create a missing golden PNG"
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 

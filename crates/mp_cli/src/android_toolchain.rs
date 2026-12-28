@@ -1,11 +1,89 @@
 //! Shared SDK/NDK discovery for doctor, Gradle and ELF verification.
 use std::path::{Path, PathBuf};
 
-pub fn sdk() -> Option<PathBuf> {
-    std::env::var_os("ANDROID_HOME")
-        .or_else(|| std::env::var_os("ANDROID_SDK_ROOT"))
+fn non_empty_env(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.to_string_lossy().trim().is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Android/Sdk")))
+}
+
+fn unescape_properties_value(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some(other) => out.push(other),
+                None => {}
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+pub(crate) fn read_local_properties_sdk(android_dir: &Path) -> Option<PathBuf> {
+    let content = std::fs::read_to_string(android_dir.join("local.properties")).ok()?;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+            continue;
+        }
+        let Some((key, value)) = trimmed.split_once('=').or_else(|| trimmed.split_once(':')) else {
+            continue;
+        };
+        if key.trim() == "sdk.dir" {
+            let decoded = unescape_properties_value(value.trim());
+            if !decoded.is_empty() {
+                return Some(PathBuf::from(decoded));
+            }
+        }
+    }
+    None
+}
+
+fn sdk_candidates(android_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = android_dir
+        && let Some(sdk_dir) = read_local_properties_sdk(dir)
+    {
+        candidates.push(sdk_dir);
+    }
+    if let Some(path) = non_empty_env("ANDROID_HOME") {
+        candidates.push(path);
+    }
+    if let Some(path) = non_empty_env("ANDROID_SDK_ROOT") {
+        candidates.push(path);
+    }
+    if let Some(path) = non_empty_env("LOCALAPPDATA") {
+        candidates.push(path.join("Android/Sdk"));
+    }
+    if let Some(path) = non_empty_env("HOME") {
+        candidates.push(path.join("Android/Sdk"));
+    }
+    candidates
+}
+
+pub fn sdk() -> Option<PathBuf> {
+    let candidates = sdk_candidates(None);
+    candidates
+        .iter()
+        .find(|p| p.is_dir())
+        .cloned()
+        .or_else(|| candidates.into_iter().next())
+}
+
+pub(crate) fn sdk_for_android_dir(android_dir: &Path) -> Option<PathBuf> {
+    let candidates = sdk_candidates(Some(android_dir));
+    candidates
+        .iter()
+        .find(|p| p.is_dir())
+        .cloned()
+        .or_else(|| candidates.into_iter().next())
 }
 
 /// Resolve the `adb` binary, honoring `MP_ADB_BIN` for deterministic testing.
@@ -32,10 +110,23 @@ pub fn adb() -> Option<PathBuf> {
 }
 
 pub fn ndk() -> Option<PathBuf> {
-    std::env::var_os("ANDROID_NDK_HOME")
-        .or_else(|| std::env::var_os("ANDROID_NDK_ROOT"))
-        .map(PathBuf::from)
-        .or_else(|| sdk().and_then(|sdk| highest_ndk(&sdk)))
+    non_empty_env("ANDROID_NDK_HOME")
+        .or_else(|| non_empty_env("ANDROID_NDK_ROOT"))
+        .or_else(|| {
+            sdk_candidates(None)
+                .into_iter()
+                .find_map(|sdk| highest_ndk(&sdk))
+        })
+}
+
+pub(crate) fn ndk_for_android_dir(android_dir: &Path) -> Option<PathBuf> {
+    non_empty_env("ANDROID_NDK_HOME")
+        .or_else(|| non_empty_env("ANDROID_NDK_ROOT"))
+        .or_else(|| {
+            sdk_candidates(Some(android_dir))
+                .into_iter()
+                .find_map(|sdk| highest_ndk(&sdk))
+        })
 }
 
 const NDK_MISSING_MESSAGE: &str = "Android NDK not found (ANDROID_NDK_HOME is unset or invalid); \
@@ -43,8 +134,15 @@ install NDK 28.2.13676358 (or NDK 27+) and export ANDROID_NDK_HOME=<sdk>/ndk/<ve
 
 /// Validate that the resolved Android NDK directory exists and contains
 /// `toolchains/llvm/prebuilt`.
+#[allow(dead_code)]
 pub fn validate_ndk() -> Result<PathBuf, String> {
     validate_ndk_dir(ndk())
+}
+
+/// Validate the Android NDK using the same `local.properties` and SDK fallback
+/// order as the Gradle shell.
+pub(crate) fn validate_ndk_for(android_dir: &Path) -> Result<PathBuf, String> {
+    validate_ndk_dir(ndk_for_android_dir(android_dir))
 }
 
 pub(crate) fn validate_ndk_dir(ndk: Option<PathBuf>) -> Result<PathBuf, String> {
@@ -149,87 +247,5 @@ fn highest_ndk(sdk: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
-
-    fn temp_dir(prefix: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "{prefix}-{}-{}",
-            std::process::id(),
-            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn discovers_highest_numeric_installed_ndk() {
-        let root = temp_dir("mp-ndk-discovery");
-        for version in ["9.0.999", "28.1.13356709", "30.0.14904198", "broken"] {
-            std::fs::create_dir_all(root.join("ndk").join(version)).unwrap();
-        }
-        std::fs::write(root.join("ndk/99.0.0"), "not a directory").unwrap();
-        assert_eq!(highest_ndk(&root), Some(root.join("ndk/30.0.14904198")));
-        assert_eq!(highest_ndk(&root.join("absent")), None);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn sorts_build_tools_numerically_with_prereleases() {
-        let root = temp_dir("mp-bt-sort");
-        for version in [
-            "9.0.0",
-            "35.0.2",
-            "35.0.10",
-            "35.0.0-rc1",
-            "35.0.0-rc2",
-            "35.0.0",
-            "36.0.0",
-            "broken",
-        ] {
-            std::fs::create_dir_all(root.join("build-tools").join(version)).unwrap();
-        }
-        let names: Vec<String> = build_tools_dirs(&root)
-            .into_iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(
-            names,
-            vec![
-                "36.0.0",
-                "35.0.10",
-                "35.0.2",
-                "35.0.0",
-                "35.0.0-rc2",
-                "35.0.0-rc1",
-                "9.0.0",
-                "broken",
-            ]
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn validate_ndk_dir_rejects_missing_or_incomplete_layout() {
-        assert!(
-            validate_ndk_dir(None)
-                .unwrap_err()
-                .contains("ANDROID_NDK_HOME")
-        );
-
-        let missing = temp_dir("mp-ndk-missing");
-        let absent = missing.join("does-not-exist");
-        assert!(validate_ndk_dir(Some(absent)).is_err());
-
-        assert!(validate_ndk_dir(Some(missing.clone())).is_err());
-
-        let prebuilt = missing.join("toolchains/llvm/prebuilt");
-        std::fs::create_dir_all(&prebuilt).unwrap();
-        assert_eq!(validate_ndk_dir(Some(missing.clone())), Ok(missing.clone()));
-        std::fs::remove_dir_all(missing).unwrap();
-    }
-}
+#[path = "android_toolchain_tests.rs"]
+mod tests;

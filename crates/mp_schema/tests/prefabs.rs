@@ -317,3 +317,29 @@ fn path_aware_expansion_pairs_rows_with_paths() {
     assert_eq!(rows[0].0, "$.instances[0].rows[0]");
     assert_eq!(rows[0].1.components.transform.as_ref().unwrap().x, 2.0);
 }
+
+#[test]
+fn two_tables_same_prefab_different_headers_are_not_duplicates() {
+    let json = r#"{
+        "version": 1, "name": "p", "canvas": { "width": 64, "height": 64 },
+        "prefabs": { "t": { "components": { "Transform": {} } } },
+        "instances": [
+            { "prefab": "t", "fields": ["x"], "rows": [[1.0]] },
+            { "prefab": "t", "fields": ["y"], "rows": [[1.0]] }
+        ]
+    }"#;
+    assert!(validate_scene("p.scene.json", json).is_ok());
+}
+
+#[test]
+fn prefab_expanded_rows_count_toward_entity_limit() {
+    let rows = vec!["[1.0]"; 100_001].join(",");
+    let json = format!(
+        r#"{{
+        "version": 1, "name": "p", "canvas": {{ "width": 64, "height": 64 }},
+        "prefabs": {{ "t": {{ "components": {{ "Transform": {{}} }} }} }},
+        "instances": [{{ "prefab": "t", "fields": ["x"], "rows": [{rows}] }}]
+    }}"#
+    );
+    assert!(codes(&json).contains(&"TOO_MANY_ENTITIES".to_owned()));
+}

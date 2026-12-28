@@ -71,3 +71,24 @@ fn color_reexport_matches_mp_core() {
     assert_eq!(color, mp_core::Color::BLACK);
     assert_eq!(mp_render::to_wgpu_color(mp_render::Color::WHITE).a, 1.0);
 }
+
+#[test]
+fn scoped_gpu_errors_are_isolated_and_first_wins() {
+    let scope_a = 10_001;
+    let scope_b = 10_002;
+    let _ = mp_render::take_gpu_error_for(scope_a);
+    let _ = mp_render::take_gpu_error_for(scope_b);
+    mp_render::store_gpu_error_for(scope_a, "first-a".to_owned());
+    mp_render::store_gpu_error_for(scope_a, "second-a".to_owned());
+    mp_render::store_gpu_error_for(scope_b, "first-b".to_owned());
+    assert_eq!(
+        mp_render::take_gpu_error_for(scope_a).as_deref(),
+        Some("first-a")
+    );
+    assert_eq!(mp_render::take_gpu_error_for(scope_a), None);
+    assert_eq!(
+        mp_render::take_gpu_error_for(scope_b).as_deref(),
+        Some("first-b")
+    );
+    assert_eq!(mp_render::take_gpu_error_for(scope_b), None);
+}

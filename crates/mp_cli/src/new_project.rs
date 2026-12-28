@@ -189,11 +189,6 @@ mod tests {
         assert_eq!(value["files_written"], json!(7));
         assert!(value["path"].as_str().unwrap().contains("out"));
         assert!(value["project_dir"].as_str().unwrap().contains("out"));
-        assert!(
-            value["entry_source"]
-                .as_str()
-                .unwrap()
-                .ends_with("core/src/lib.rs")
-        );
+        assert!(Path::new(value["entry_source"].as_str().unwrap()).ends_with("core/src/lib.rs"));
     }
 }

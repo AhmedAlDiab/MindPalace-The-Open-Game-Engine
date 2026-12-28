@@ -27,6 +27,13 @@ pub(crate) struct RenderHost {
     ui_scroll: QuadBatch,
     ui_overlay: QuadBatch,
     rebuilds: crate::rebuild_budget::RebuildBudget,
+    error_scope: u64,
+}
+
+impl Drop for RenderHost {
+    fn drop(&mut self) {
+        let _ = mp_render::take_gpu_error_for(self.error_scope);
+    }
 }
 
 struct Resources {
@@ -34,6 +41,7 @@ struct Resources {
     renderer: Renderer2D,
     format: TextureFormat,
     textures: TextureCache,
+    error_scope: u64,
 }
 
 async fn build_resources(
@@ -53,6 +61,20 @@ async fn build_resources(
                 backend.as_str()
             ))
         })?;
+    let error_scope = manager
+        .gpu()
+        .map(|gpu| {
+            let scope = u64::from(gpu.device_id().get());
+            gpu.device
+                .on_uncaptured_error(std::sync::Arc::new(move |error| {
+                    mp_render::store_gpu_error_for(
+                        scope,
+                        format!("uncaptured wgpu error: {error}"),
+                    );
+                }));
+            scope
+        })
+        .unwrap_or(0);
     let format = manager
         .surface_texture_format()
         .ok_or_else(|| WebError::new("webgpu surface has no configured format"))?;
@@ -62,8 +84,16 @@ async fn build_resources(
     let mut renderer = Renderer2D::new_async(&mut backend, format)
         .await
         .map_err(|error| WebError::new(format!("2D renderer initialization failed: {error}")))?;
-    let textures = load_uploads(app, &mut backend, &mut renderer, None).await?;
-    if let Some(error) = mp_render::take_gpu_error() {
+    let textures = match load_uploads(app, &mut backend, &mut renderer, None).await {
+        Ok(textures) => textures,
+        Err(error) => {
+            renderer.destroy(&mut backend);
+            return Err(error);
+        }
+    };
+    if let Some(error) = mp_render::take_gpu_error_for(error_scope) {
+        crate::render_texture::destroy_cache(textures, &mut backend);
+        renderer.destroy(&mut backend);
         return Err(WebError::new(format!("gpu validation error: {error}")));
     }
     Ok(Resources {
@@ -71,6 +101,7 @@ async fn build_resources(
         renderer,
         format,
         textures,
+        error_scope,
     })
 }
 
@@ -97,6 +128,7 @@ impl RenderHost {
             ui_scroll: QuadBatch::with_capacity(UI_CAPACITY),
             ui_overlay: QuadBatch::with_capacity(UI_CAPACITY),
             rebuilds: crate::rebuild_budget::RebuildBudget::default(),
+            error_scope: resources.error_scope,
         })
     }
 
@@ -149,13 +181,13 @@ impl RenderHost {
         physical: [u32; 2],
         app: &mut GameApp,
     ) -> Result<bool, WebError> {
-        if let Some(error) = mp_render::take_gpu_error() {
+        if let Some(error) = mp_render::take_gpu_error_for(self.error_scope) {
             return Err(WebError::new(format!("gpu validation error: {error}")));
         }
         self.reconcile_format().await?;
         self.sync_assets(app).await?;
         let status = self.present(app);
-        if let Some(error) = mp_render::take_gpu_error() {
+        if let Some(error) = mp_render::take_gpu_error_for(self.error_scope) {
             return Err(WebError::new(format!("gpu validation error: {error}")));
         }
         match status {
@@ -244,10 +276,12 @@ impl RenderHost {
         self.rebuilds.record_rebuild()?;
         let resources =
             build_resources(canvas.clone(), physical[0], physical[1], app, self.backend).await?;
+        let _ = mp_render::take_gpu_error_for(self.error_scope);
         self.manager = resources.manager;
         self.renderer = resources.renderer;
         self.format = resources.format;
         self.textures = resources.textures;
+        self.error_scope = resources.error_scope;
         Ok(())
     }
 
