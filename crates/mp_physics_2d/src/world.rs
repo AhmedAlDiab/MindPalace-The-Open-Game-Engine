@@ -68,6 +68,22 @@ pub struct PhysicsWorld2D {
     next_well_id: Option<u32>,
 }
 
+impl core::fmt::Debug for PhysicsWorld2D {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let bodies = self.bodies.iter().filter(|b| b.is_some()).count();
+        let joints = self.joints.iter().filter(|j| j.is_some()).count();
+        let wells = self.wells.iter().filter(|w| w.is_some()).count();
+        f.debug_struct("PhysicsWorld2D")
+            .field("config", &self.config)
+            .field("bodies", &bodies)
+            .field("joints", &joints)
+            .field("wells", &wells)
+            .field("contact_count", &self.contact_count)
+            .field("dropped_contacts", &self.dropped_contacts)
+            .finish()
+    }
+}
+
 impl PhysicsWorld2D {
     /// Create a new instance.
     pub fn new(config: PhysicsConfig) -> Self {

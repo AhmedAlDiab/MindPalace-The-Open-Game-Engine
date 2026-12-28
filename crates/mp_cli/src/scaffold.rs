@@ -162,6 +162,12 @@ opt-level = 3
 
 [profile.release.package.mindpalace-audio]
 opt-level = 3
+
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+strip = false
 "#
     );
     std::fs::write(root.join("Cargo.toml"), cargo).map_err(io_error)?;

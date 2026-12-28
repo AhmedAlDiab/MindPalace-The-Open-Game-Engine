@@ -14,6 +14,9 @@
 //! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
 #![deny(missing_docs)]
 
+pub mod keyboard;
+pub mod overlay;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -616,6 +619,10 @@ pub struct GameApp {
     held_actions: [[u8; 32]; 8],
     held_action_lens: [u8; 8],
     held_action_count: usize,
+    keyboard: keyboard::KeyboardState,
+    overlay: overlay::OverlayState,
+    resources: BTreeMap<std::any::TypeId, Box<dyn std::any::Any + Send + Sync>>,
+    runtime_components: BTreeSet<std::any::TypeId>,
 }
 
 impl GameApp {
@@ -735,6 +742,10 @@ impl GameApp {
             held_actions: [[0; 32]; 8],
             held_action_lens: [0; 8],
             held_action_count: 0,
+            keyboard: keyboard::KeyboardState::new(),
+            overlay: overlay::OverlayState::new(),
+            resources: BTreeMap::new(),
+            runtime_components: BTreeSet::new(),
         };
         DeclarativePlugin.register(&mut app);
         if let Some(plugin) = plugin {
@@ -751,6 +762,127 @@ impl GameApp {
         T: Serialize + DeserializeOwned + Send + Sync + 'static,
     {
         self.registry.register::<T>(name);
+    }
+
+    /// Register a non-serializable runtime-only component type (Any-erased).
+    pub fn register_runtime_component<T: Send + Sync + 'static>(&mut self) {
+        self.runtime_components.insert(std::any::TypeId::of::<T>());
+    }
+
+    /// Insert or replace a singleton resource on this app.
+    pub fn insert_resource<T: Send + Sync + 'static>(&mut self, value: T) -> Option<T> {
+        self.resources
+            .insert(std::any::TypeId::of::<T>(), Box::new(value))
+            .and_then(|old| old.downcast::<T>().ok().map(|b| *b))
+    }
+
+    /// Borrow a singleton resource by type.
+    pub fn resource<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.resources
+            .get(&std::any::TypeId::of::<T>())
+            .and_then(|b| b.downcast_ref::<T>())
+    }
+
+    /// Mutably borrow a singleton resource by type.
+    pub fn resource_mut<T: Send + Sync + 'static>(&mut self) -> Option<&mut T> {
+        self.resources
+            .get_mut(&std::any::TypeId::of::<T>())
+            .and_then(|b| b.downcast_mut::<T>())
+    }
+
+    /// Remove and return a singleton resource by type.
+    pub fn remove_resource<T: Send + Sync + 'static>(&mut self) -> Option<T> {
+        self.resources
+            .remove(&std::any::TypeId::of::<T>())
+            .and_then(|b| b.downcast::<T>().ok().map(|b| *b))
+    }
+
+    /// Find an entity handle by its scene name.
+    pub fn find(&self, name: &str) -> Option<Entity> {
+        self.names.iter().find_map(|(id, n)| {
+            if n.as_deref() == Some(name) {
+                self.world.entity(*id)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Insert a single component onto an entity without unary-tuple `(T,)` syntax.
+    pub fn insert_component<T: mp_ecs::Component>(
+        &mut self,
+        entity: Entity,
+        component: T,
+    ) -> Result<(), mp_ecs::NoSuchEntity> {
+        self.world.world_mut().insert_one(entity, component)
+    }
+
+    /// Borrow a single component from an entity without triple-`Option` boilerplate.
+    pub fn try_get<T: mp_ecs::Component>(&self, entity: Entity) -> Option<mp_ecs::Ref<'_, T>> {
+        self.world.world().get::<&T>(entity).ok()
+    }
+
+    /// Mutably borrow a single component from an entity without triple-`Option` boilerplate.
+    pub fn try_get_mut<T: mp_ecs::Component>(
+        &mut self,
+        entity: Entity,
+    ) -> Option<mp_ecs::RefMut<'_, T>> {
+        self.world.world_mut().get::<&mut T>(entity).ok()
+    }
+
+    /// Run a closure with mutable access to a single component on `entity`, avoiding borrow fights.
+    pub fn with_entity_mut<T: mp_ecs::Component, R>(
+        &mut self,
+        entity: Entity,
+        f: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
+        let mut comp = self.world.world_mut().get::<&mut T>(entity).ok()?;
+        Some(f(&mut comp))
+    }
+
+    /// Return `true` while the named canonical key code (e.g. `"ArrowRight"`, `"KeyW"`) is held.
+    pub fn is_key_down(&self, code: &str) -> bool {
+        self.keyboard.is_key_down(code)
+    }
+
+    /// Return `true` if `code` was pressed during the current tick.
+    pub fn is_key_just_pressed(&self, code: &str) -> bool {
+        self.keyboard.is_key_just_pressed(code)
+    }
+
+    /// Iterate over all currently held canonical key codes.
+    pub fn keys_pressed(&self) -> impl Iterator<Item = &str> {
+        self.keyboard.keys_pressed()
+    }
+
+    /// Record a key-down event from the host platform.
+    pub fn on_key_down(&mut self, code: &str) {
+        self.keyboard.on_key_down(code);
+    }
+
+    /// Record a key-up event from the host platform.
+    pub fn on_key_up(&mut self, code: &str) {
+        self.keyboard.on_key_up(code);
+    }
+
+    /// Clear all held and just-pressed keys (e.g. on window blur/focus loss).
+    pub fn clear_keys(&mut self) {
+        self.keyboard.clear();
+    }
+
+    /// Set persistent overlay text, or clear it with `None`.
+    pub fn set_overlay_text(&mut self, text: Option<&str>) {
+        self.overlay.set_text(text);
+    }
+
+    /// Show a self-clearing banner for `ttl_ticks` fixed ticks.
+    pub fn show_banner(&mut self, text: &str, ttl_ticks: u32) {
+        self.overlay.show_banner(text, ttl_ticks);
+    }
+
+    /// Return the currently visible overlay/banner text, if any.
+    pub fn overlay_text(&self) -> Option<&str> {
+        self.overlay.text()
     }
 
     /// Registry.
@@ -1429,6 +1561,8 @@ impl GameApp {
             self.flush_ui_detent_haptics();
         }
         self.apply_scene_requests(transition_event);
+        self.keyboard.end_tick();
+        self.overlay.tick();
         // Keep the music ring ahead of the device. Inert without a stream.
         self.auto_pump_music();
         self.step_camera();
@@ -1536,6 +1670,7 @@ impl GameApp {
         sync_component(&mut self.world, entity, &def.components.nine_slice);
         sync_component(&mut self.world, entity, &def.components.text_msdf);
         sync_component(&mut self.world, entity, &def.components.screen_space);
+        sync_component(&mut self.world, entity, &def.components.visible);
         sync_component(&mut self.world, entity, &def.components.collider);
         sync_component(&mut self.world, entity, &def.components.tilemap);
         sync_component(&mut self.world, entity, &def.components.material_2d);
@@ -1861,6 +1996,14 @@ impl GameApp {
                 || !transform.scale_y.is_finite()
                 || transform.scale_x == 0.0
                 || transform.scale_y == 0.0
+            {
+                continue;
+            }
+            if self
+                .world
+                .world()
+                .get::<&mp_schema::Visible>(entity)
+                .is_ok_and(|v| !v.0)
             {
                 continue;
             }

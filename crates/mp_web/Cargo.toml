@@ -53,6 +53,7 @@ web-sys = { version = "0.3.107", features = [
     "Headers",
     "HtmlCanvasElement",
     "HtmlElement",
+    "KeyboardEvent",
     "MouseEvent",
     "Node",
     "PointerEvent",

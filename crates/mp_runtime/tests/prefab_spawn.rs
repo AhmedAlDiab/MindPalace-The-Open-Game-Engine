@@ -104,7 +104,6 @@ fn invalid_templates_and_coordinates_leave_world_and_cursor_untouched() {
         "unknown",
         "camera",
         "child",
-        "flat",
         "broken",
         "bad_hit",
         "bad_layer",

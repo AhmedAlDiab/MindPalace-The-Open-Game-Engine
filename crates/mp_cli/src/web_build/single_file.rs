@@ -196,7 +196,20 @@ pub(crate) fn bundle_stage(
              el.setAttribute(\"style\", ERROR_STYLE);\n\
              if (document.body) document.body.appendChild(el);\n\
            }}\n\
-           el.textContent = message;\n\
+           el.textContent = formatBootError(message);\n\
+         }}\n\
+         function formatBootError(message) {{\n\
+           const lower = String(message).toLowerCase();\n\
+           if (location.protocol === \"file:\") {{\n\
+             return \"WebAssembly cannot boot reliably from file://. Serve this bundle over HTTP with `mp preview` instead.\\n\\n\" + message;\n\
+           }}\n\
+           if (lower.includes(\"wasm-unsafe-eval\") || lower.includes(\"unsafe-eval\") || lower.includes(\"content security policy\") || lower.includes(\"compileerror\")) {{\n\
+             return \"WebAssembly was blocked by Content Security Policy (missing wasm-unsafe-eval / unsafe-eval) or failed to compile. Serve via `mp preview` or an HTTP server with WASM allowed.\\n\\n\" + message;\n\
+           }}\n\
+           return message;\n\
+         }}\n\
+         if (location.protocol === \"file:\") {{\n\
+           showBootError(\"Opened via file:// protocol. Use `mp preview` or a local HTTP server.\");\n\
          }}\n\
          function decodeB64(b64) {{\n\
            const bin = atob(b64);\n\

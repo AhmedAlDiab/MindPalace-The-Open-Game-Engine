@@ -22,6 +22,15 @@ impl DeterministicRng {
         Self { state }
     }
 
+    /// Alias for [`Self::new`] for symmetry with [`Self::from_state`].
+    ///
+    /// Use `from_seed(u64)` to start a fresh stream from a single seed; use
+    /// [`Self::from_state`] to restore an exact 256-bit Xoshiro256++ state
+    /// captured from [`Self::state`].
+    pub fn from_seed(seed: u64) -> Self {
+        Self::new(seed)
+    }
+
     /// Derive an order-independent stream for a specific `(seed, tick, entity_id)` tuple.
     pub fn for_entity(seed: u64, tick: u64, entity_id: u64) -> Self {
         let mut s = seed;

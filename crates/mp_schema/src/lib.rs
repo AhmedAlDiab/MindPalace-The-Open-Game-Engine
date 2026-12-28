@@ -164,6 +164,17 @@ pub struct EntityDef {
 #[serde(deny_unknown_fields)]
 pub struct ScreenSpace {}
 
+/// Visibility flag component. Defaults to `true` when omitted.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct Visible(pub bool);
+
+impl Default for Visible {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
 /// The registered component set for scene v1.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
@@ -218,6 +229,9 @@ pub struct Components {
     )]
     /// Material 2d.
     pub material_2d: Option<Material2d>,
+    #[serde(rename = "Visible", default, skip_serializing_if = "Option::is_none")]
+    /// Visibility flag.
+    pub visible: Option<Visible>,
 }
 
 /// 2D transform in canvas pixels, counter-clockwise rotation in radians.

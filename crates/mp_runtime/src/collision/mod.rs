@@ -108,6 +108,17 @@ impl Default for CollisionWorld {
     }
 }
 
+impl core::fmt::Debug for CollisionWorld {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("CollisionWorld")
+            .field("len", &self.len)
+            .field("nodes_used", &self.nodes_used)
+            .field("overflow_len", &self.overflow_len)
+            .field("dropped", &self.dropped)
+            .finish()
+    }
+}
+
 impl CollisionWorld {
     /// Allocate the fixed buffers. No further allocation happens afterwards.
     pub fn new() -> Self {

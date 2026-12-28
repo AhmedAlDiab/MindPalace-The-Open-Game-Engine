@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use mp_core::StableId;
 
-pub use hecs::{Entity, World};
+pub use hecs::{Component, Entity, NoSuchEntity, Ref, RefMut, World};
 
 /// A failed stable-id component operation.
 ///

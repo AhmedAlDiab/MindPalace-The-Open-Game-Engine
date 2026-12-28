@@ -39,6 +39,15 @@ impl<const MAX_NODES: usize> Default for GridSearchScratch<MAX_NODES> {
     }
 }
 
+impl<const MAX_NODES: usize> core::fmt::Debug for GridSearchScratch<MAX_NODES> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("GridSearchScratch")
+            .field("max_nodes", &MAX_NODES)
+            .field("generation", &self.generation)
+            .finish()
+    }
+}
+
 impl<const MAX_NODES: usize> GridSearchScratch<MAX_NODES> {
     /// Create a new instance.
     pub const fn new() -> Self {

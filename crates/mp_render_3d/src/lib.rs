@@ -8,6 +8,7 @@
 
 pub mod animation;
 pub mod camera;
+pub mod camera_rig;
 pub mod capabilities;
 pub mod csm;
 mod csm_pass;
