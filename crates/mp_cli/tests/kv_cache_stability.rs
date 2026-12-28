@@ -176,6 +176,7 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
 
     assert_stable("capabilities", &["capabilities", "--json"]);
     assert_stable("explain", &["explain", "MISSING_FIELD", "--json"]);
+    assert_stable("checkpoint_list", &["checkpoint", "list", dir_p, "--json"]);
     assert_stable("perceive", &["perceive", sp, "--json"]);
     assert_stable("mcp_tools", &["mcp", "--tools"]);
     assert_stable(

@@ -112,6 +112,7 @@ pub(crate) fn build_manifest() -> Value {
             "max_ui_texts": mp_schema::MAX_UI_TEXTS,
             "max_ui_widgets": mp_schema::MAX_UI_WIDGETS,
             "pack_budget_bytes": PACK_TOTAL_MAX_BYTES,
+            "playable_max_bytes": crate::web_build::PLAYABLE_DEFAULT_MAX_BYTES,
             "reference_max_bytes": REFERENCE_MAX_BYTES,
             "references_max_bytes": REFERENCES_TOTAL_MAX_BYTES,
             "root_agents_max_bytes": ROOT_AGENTS_MAX_BYTES,

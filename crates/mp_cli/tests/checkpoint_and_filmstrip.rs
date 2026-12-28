@@ -225,3 +225,106 @@ fn snap_filmstrip_renders_contact_sheet_and_supports_ticks_mode() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn checkpoint_delete_and_prune_keep_newest_and_reject_unsafe_ids() {
+    let dir = temp_dir("del-prune");
+    std::fs::write(
+        dir.join("scenes/main.scene.json"),
+        br#"{"version":1,"name":"cp","canvas":{"width":64,"height":64},"root_entities":[]}"#,
+    )
+    .unwrap();
+    let git_dir = dir.join(".git");
+    std::fs::create_dir_all(&git_dir).unwrap();
+    std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+
+    // Traversal rejection on delete.
+    for bad in ["../evil", "a/b", "a\\b", "..", ".hidden", ""] {
+        let out = Command::new(mp())
+            .args(["checkpoint", "delete", bad, dir.to_str().unwrap(), "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "bad delete id={bad:?}");
+    }
+
+    // Missing ID error on delete.
+    let missing = Command::new(mp())
+        .args([
+            "checkpoint",
+            "delete",
+            "does_not_exist",
+            dir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+
+    // Save 4 checkpoints in deterministic order (names deliberately unsorted).
+    for id in ["z_first", "m_second", "a_third", "b_fourth"] {
+        let out = Command::new(mp())
+            .args(["checkpoint", "save", id, dir.to_str().unwrap(), "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0));
+    }
+
+    // Delete one explicitly.
+    let del = Command::new(mp())
+        .args([
+            "checkpoint",
+            "delete",
+            "m_second",
+            dir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(del.status.code(), Some(0));
+    let dj: serde_json::Value = serde_json::from_slice(&del.stdout).unwrap();
+    assert_eq!(dj["ok"], true);
+    assert_eq!(dj["id"], "m_second");
+    assert_eq!(dj["deleted"], true);
+
+    // Prune keeping newest 2 -> keeps b_fourth, a_third; deletes z_first.
+    let prune = Command::new(mp())
+        .args([
+            "checkpoint",
+            "prune",
+            "--keep",
+            "2",
+            dir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(prune.status.code(), Some(0));
+    let pj: serde_json::Value = serde_json::from_slice(&prune.stdout).unwrap();
+    assert_eq!(pj["ok"], true);
+    assert_eq!(pj["keep"], 2);
+    assert_eq!(pj["kept"], serde_json::json!(["b_fourth", "a_third"]));
+    assert_eq!(pj["deleted"], serde_json::json!(["z_first"]));
+
+    // Prune --keep 0 clears the rest without touching .git.
+    let clear = Command::new(mp())
+        .args([
+            "checkpoint",
+            "prune",
+            "--keep",
+            "0",
+            dir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(clear.status.code(), Some(0));
+    let cj: serde_json::Value = serde_json::from_slice(&clear.stdout).unwrap();
+    assert_eq!(cj["kept"], serde_json::json!([]));
+    assert_eq!(cj["deleted"], serde_json::json!(["b_fourth", "a_third"]));
+    assert_eq!(
+        std::fs::read_to_string(git_dir.join("HEAD")).unwrap(),
+        "ref: refs/heads/main\n"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

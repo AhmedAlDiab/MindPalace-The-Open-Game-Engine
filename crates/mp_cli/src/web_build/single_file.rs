@@ -12,6 +12,9 @@ use super::error::{ErrorClass, Failure};
 
 /// Maximum permitted size for a single-file HTML bundle (`64 MiB`).
 pub(crate) const MAX_SINGLE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Default maximum permitted size for a `--playable` HTML bundle (`5 MiB`).
+pub(crate) const PLAYABLE_DEFAULT_MAX_BYTES: u64 = 5 * 1024 * 1024;
+const WASI_IMPORT: &[u8] = b"wasi_snapshot_preview1";
 
 const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -96,7 +99,11 @@ fn escape_script_tag(js: &str) -> String {
 }
 
 /// Collapse a staged web output directory into a single deterministic `index.html`.
-pub(crate) fn bundle_stage(stage: &Path, out_name: &str) -> Result<u64, Failure> {
+pub(crate) fn bundle_stage(
+    stage: &Path,
+    out_name: &str,
+    playable_max_bytes: Option<u64>,
+) -> Result<u64, Failure> {
     let mut files = BTreeMap::new();
     collect_files(stage, stage, &mut files)?;
 
@@ -105,40 +112,41 @@ pub(crate) fn bundle_stage(stage: &Path, out_name: &str) -> Result<u64, Failure>
     let js_bytes = files.remove(&js_key).ok_or_else(|| {
         Failure::new(
             ErrorClass::Publish,
-            format!("missing staged JS glue `{js_key}` for --single-file"),
+            format!("missing staged JS glue `{js_key}`"),
         )
     })?;
     let wasm_bytes = files.remove(&wasm_key).ok_or_else(|| {
         Failure::new(
             ErrorClass::Publish,
-            format!("missing staged wasm `{wasm_key}` for --single-file"),
+            format!("missing staged wasm `{wasm_key}`"),
         )
     })?;
-
     let js_text = String::from_utf8(js_bytes).map_err(|_| {
         Failure::new(
             ErrorClass::Publish,
             format!("staged JS glue `{js_key}` is not valid UTF-8"),
         )
     })?;
+    if playable_max_bytes.is_some()
+        && (wasm_bytes
+            .windows(WASI_IMPORT.len())
+            .any(|w| w == WASI_IMPORT)
+            || js_text.contains("wasi_snapshot_preview1"))
+    {
+        return Err(Failure::new(
+            ErrorClass::Publish,
+            "--playable bundle must not import wasi_snapshot_preview1",
+        ));
+    }
     let wasm_b64 = encode_base64(&wasm_bytes);
-
     let mut asset_map = BTreeMap::new();
     for (key, bytes) in &files {
         asset_map.insert(key.clone(), encode_base64(bytes));
     }
-    let assets_json = serde_json::to_string(&asset_map).map_err(|error| {
-        Failure::new(
-            ErrorClass::Publish,
-            format!("could not serialize bundled assets: {error}"),
-        )
-    })?;
-    let js_json = serde_json::to_string(&escape_script_tag(&js_text)).map_err(|error| {
-        Failure::new(
-            ErrorClass::Publish,
-            format!("could not serialize bundled JS glue: {error}"),
-        )
-    })?;
+    let assets_json = serde_json::to_string(&asset_map)
+        .map_err(|e| Failure::new(ErrorClass::Publish, format!("serialize assets: {e}")))?;
+    let js_json = serde_json::to_string(&escape_script_tag(&js_text))
+        .map_err(|e| Failure::new(ErrorClass::Publish, format!("serialize JS glue: {e}")))?;
     let canvas_id = mp_web::DEFAULT_CANVAS_ID;
 
     let html = format!(
@@ -234,7 +242,16 @@ pub(crate) fn bundle_stage(stage: &Path, out_name: &str) -> Result<u64, Failure>
         ));
     }
     let total_bytes = html.len() as u64;
-    if total_bytes > MAX_SINGLE_FILE_BYTES {
+    if let Some(limit) = playable_max_bytes {
+        if total_bytes > limit {
+            return Err(Failure::new(
+                ErrorClass::Publish,
+                format!(
+                    "--playable bundle ({total_bytes} B) exceeds --max-bytes ceiling ({limit} B)"
+                ),
+            ));
+        }
+    } else if total_bytes > MAX_SINGLE_FILE_BYTES {
         return Err(Failure::new(
             ErrorClass::Publish,
             format!(

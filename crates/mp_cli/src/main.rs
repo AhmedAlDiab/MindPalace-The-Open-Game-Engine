@@ -195,6 +195,9 @@ struct VerifyDeviceArgs {
     skip_install: bool,
     #[arg(long)]
     expect_bridge: bool,
+    /// Press Android Back, verify backgrounding, relaunch, and check lifecycle/surface/frame markers.
+    #[arg(long = "test-back")]
+    test_back: bool,
     #[arg(long)]
     json: bool,
     #[arg(long)]
@@ -1092,6 +1095,29 @@ enum CheckpointAction {
         #[arg(long)]
         json: bool,
     },
+    /// Delete a saved checkpoint under `.mp/checkpoints/<id>/`.
+    Delete {
+        /// Saved checkpoint identifier.
+        id: String,
+        /// Project directory.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Prune old checkpoints, keeping the newest `--keep <N>`.
+    Prune {
+        /// Number of newest checkpoints to keep.
+        #[arg(long)]
+        keep: usize,
+        /// Project directory.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1194,6 +1220,12 @@ enum BuildCommand {
         /// Bundle HTML, JS glue, base64 `.wasm`, and assets into one deterministic `index.html`.
         #[arg(long = "single-file")]
         single_file: bool,
+        /// Playable-ad preset: enables `--single-file`, enforces a 5 MiB ceiling (or `--max-bytes`), `0` external URLs, and `0` WASI imports.
+        #[arg(long)]
+        playable: bool,
+        /// Optional maximum byte ceiling for `--playable` (default `5,242,880`).
+        #[arg(long = "max-bytes")]
+        max_bytes: Option<u64>,
         #[arg(long)]
         json: bool,
         #[arg(long)]
@@ -1874,6 +1906,12 @@ fn main() -> ExitCode {
                 checkpoint_command::run_diff(&id, &path, json)
             }
             CheckpointAction::List { path, json } => checkpoint_command::run_list(&path, json),
+            CheckpointAction::Delete { id, path, json } => {
+                checkpoint_command::run_delete(&id, &path, json)
+            }
+            CheckpointAction::Prune { keep, path, json } => {
+                checkpoint_command::run_prune(keep, &path, json)
+            }
         },
         Command::Explain { code, json } => explain_command::run(&code, json),
         Command::Fuzz {
@@ -2034,6 +2072,7 @@ fn main() -> ExitCode {
             lock_cycles: a.lock_cycles,
             skip_install: a.skip_install,
             expect_bridge: a.expect_bridge,
+            test_back: a.test_back,
         })
         .map(|(report, code)| {
             if a.json {
@@ -2208,11 +2247,20 @@ fn main() -> ExitCode {
                 out,
                 release,
                 single_file,
+                playable,
+                max_bytes,
                 json,
                 verbose,
-            } => {
-                web_build::cmd_build_web(&path, out.as_deref(), release, single_file, json, verbose)
-            }
+            } => web_build::cmd_build_web(web_build::WebBuildOptions {
+                path: &path,
+                out: out.as_deref(),
+                release,
+                single_file,
+                playable,
+                max_bytes,
+                json_output: json,
+                verbose,
+            }),
         },
     };
 
