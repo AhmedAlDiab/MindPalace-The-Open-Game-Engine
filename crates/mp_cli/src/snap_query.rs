@@ -58,6 +58,13 @@ pub(crate) fn collect_spatial_boxes(app: &GameApp, canvas: (u32, u32)) -> Vec<Sp
             });
         }
     }
+    boxes.extend(collect_entity_spatial_boxes(app, canvas));
+    boxes
+}
+
+/// Collect bounding boxes for live drawable entities in canvas space.
+pub(crate) fn collect_entity_spatial_boxes(app: &GameApp, canvas: (u32, u32)) -> Vec<SpatialBox> {
+    let mut boxes = Vec::new();
     // The snapshot exposes the runtime's ID-to-name mapping, not just authored root names.
     let names: BTreeMap<_, _> = app
         .snapshot()

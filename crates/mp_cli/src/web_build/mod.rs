@@ -10,6 +10,7 @@ mod fs_walk;
 mod project;
 mod publish;
 mod publish_recover;
+mod single_file;
 mod toolchain;
 
 use std::fs;
@@ -159,6 +160,8 @@ fn check_output_path(target: &Path) -> Result<(), Failure> {
 struct BuildReport {
     target: PathBuf,
     scripting: bool,
+    single_file: bool,
+    single_file_bytes: Option<u64>,
     metrics: publish::BundleMetrics,
     cargo_wasm_bytes: u64,
     assets: Vec<String>,
@@ -170,30 +173,33 @@ pub(crate) fn cmd_build_web(
     path: &Path,
     out: Option<&Path>,
     release: bool,
+    single_file: bool,
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
-    match build_web(path, out, release) {
+    match build_web(path, out, release, single_file) {
         Ok(report) => {
             if json_output {
-                crate::print_json_with(
-                    &json!({
-                        "ok": true,
-                        "exit_code": 0,
-                        "command": "build web",
-                        "mode": "web",
-                        "release": release,
-                        "scripting": report.scripting,
-                        "out_dir": report.target.display().to_string(),
-                        "wasm_bytes": report.metrics.wasm_bytes,
-                        "cargo_wasm_bytes": report.cargo_wasm_bytes,
-                        "assets": report.assets,
-                        "bundle_bytes": report.metrics.bundle_bytes,
-                        "bundle_file_count": report.metrics.bundle_file_count,
-                        "wasm_bindgen_version": report.version,
-                    }),
-                    verbose,
-                );
+                let mut payload = json!({
+                    "ok": true,
+                    "exit_code": 0,
+                    "command": "build web",
+                    "mode": "web",
+                    "release": release,
+                    "scripting": report.scripting,
+                    "single_file": report.single_file,
+                    "out_dir": report.target.display().to_string(),
+                    "wasm_bytes": report.metrics.wasm_bytes,
+                    "cargo_wasm_bytes": report.cargo_wasm_bytes,
+                    "assets": report.assets,
+                    "bundle_bytes": report.metrics.bundle_bytes,
+                    "bundle_file_count": report.metrics.bundle_file_count,
+                    "wasm_bindgen_version": report.version,
+                });
+                if let Some(sf_bytes) = report.single_file_bytes {
+                    payload["single_file_bytes"] = json!(sf_bytes);
+                }
+                crate::print_json_with(&payload, verbose);
             } else {
                 println!("out              {}", report.target.display());
                 println!(
@@ -226,7 +232,12 @@ pub(crate) fn cmd_build_web(
     }
 }
 
-fn build_web(path: &Path, out: Option<&Path>, release: bool) -> Result<BuildReport, Failure> {
+fn build_web(
+    path: &Path,
+    out: Option<&Path>,
+    release: bool,
+    single_file: bool,
+) -> Result<BuildReport, Failure> {
     let plan = project::preflight(path)?;
     let target = resolve_out(&plan.root, out)?;
     let version = bindgen::verify_cli(&plan.required_bindgen)?;
@@ -238,18 +249,21 @@ fn build_web(path: &Path, out: Option<&Path>, release: bool) -> Result<BuildRepo
     let artifact = cargo::build_wasm(&plan, release, scripting_toolchain.as_ref())?;
     publish_recover::recover_backup(&target.target);
     let stage = publish::create_stage(&target.parent)?;
-    let metrics = match stage_and_publish(&stage, &target, &plan, &artifact) {
-        Ok(metrics) => metrics,
-        Err(failure) => {
-            let _ = fs::remove_dir_all(&stage);
-            return Err(failure);
-        }
-    };
+    let (metrics, single_file_bytes) =
+        match stage_and_publish(&stage, &target, &plan, &artifact, single_file) {
+            Ok(res) => res,
+            Err(failure) => {
+                let _ = fs::remove_dir_all(&stage);
+                return Err(failure);
+            }
+        };
     let mut assets = plan.assets;
     assets.sort();
     Ok(BuildReport {
         target: target.target,
         scripting: plan.scripting,
+        single_file,
+        single_file_bytes,
         metrics,
         cargo_wasm_bytes: artifact.cargo_wasm_bytes,
         assets,
@@ -263,11 +277,20 @@ fn stage_and_publish(
     target: &OutTarget,
     plan: &project::ProjectPlan,
     artifact: &cargo::CargoArtifact,
-) -> Result<publish::BundleMetrics, Failure> {
+    single_file: bool,
+) -> Result<(publish::BundleMetrics, Option<u64>), Failure> {
     let wasm_bytes = bindgen::run_bindgen(&artifact.path, &plan.out_name, stage)?;
-    let metrics = publish::finish_stage(stage, &plan.root, plan, wasm_bytes)?;
+    let mut metrics = publish::finish_stage(stage, &plan.root, plan, wasm_bytes)?;
+    let single_file_bytes = if single_file {
+        let bytes = single_file::bundle_stage(stage, &plan.out_name)?;
+        metrics.bundle_bytes = bytes;
+        metrics.bundle_file_count = 1;
+        Some(bytes)
+    } else {
+        None
+    };
     publish::commit_stage(stage, &target.target)?;
-    Ok(metrics)
+    Ok((metrics, single_file_bytes))
 }
 
 pub(crate) fn doctor_usage(
