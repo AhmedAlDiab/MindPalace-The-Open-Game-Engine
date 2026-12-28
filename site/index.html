@@ -37,7 +37,7 @@
       <a class="brand-slot" href="./" aria-label="MindPalace home">
         <span class="brand-mark" aria-hidden="true">MP</span>
         <span class="brand-wordmark">MINDPALACE</span>
-        <span class="version-pill">v0.17.0</span>
+        <span class="version-pill">v0.18.0</span>
       </a>
 
       <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Toggle navigation menu">
@@ -60,7 +60,7 @@
     <section class="hero dot-matrix" aria-labelledby="hero-title">
       <div class="container hero-grid">
         <div>
-          <p class="hero-eyebrow">v0.17.0 &middot; Open-Source Game Engine &middot; Free &amp; MIT / Apache-2.0</p>
+          <p class="hero-eyebrow">v0.18.0 &middot; Open-Source Game Engine &middot; Free &amp; MIT / Apache-2.0</p>
           <h1 id="hero-title">The game engine your agent can <span>verify.</span></h1>
           <p class="hero-subhead">
             Build fast, lightweight 2D and 3D games for Android and the Web &mdash; powered by Rust, with built-in tools for both human creators and AI coding agents.
@@ -89,7 +89,7 @@
                 <span class="meta-sep" aria-hidden="true">&middot;</span>
                 <a href="https://docs.rs/mindpalace-core" target="_blank" rel="noopener noreferrer">docs.rs &nearr;</a>
                 <span class="meta-sep" aria-hidden="true">&middot;</span>
-                <a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">v0.17.0 Changelog &nearr;</a>
+                <a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">v0.18.0 Changelog &nearr;</a>
               </div>
             </div>
           </div>
@@ -134,48 +134,48 @@
       </div>
     </section>
 
-    <!-- Section 3: What's New in v0.17.0 -->
+    <!-- Section 3: What's New in v0.18.0 -->
     <section class="section" id="whats-new" aria-labelledby="whats-new-title">
       <div class="container">
         <div class="section-header-row">
           <div>
             <span class="section-kicker">What&rsquo;s New</span>
-            <h2 class="section-title" id="whats-new-title">What&rsquo;s new in v0.17.0</h2>
-            <p class="section-desc">Single-file web exports, visual debugging, local checkpoints, safer AI agent controls, and live Wi-Fi phone previews.</p>
+            <h2 class="section-title" id="whats-new-title">What&rsquo;s new in v0.18.0</h2>
+            <p class="section-desc">Web portal publishing, deterministic rewind scrubbing, visual screenshot diffs, asset budget audits, and 12 read-only/safety-annotated AI agent tools.</p>
           </div>
-          <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Read full v0.17.0 release notes &rarr;</a>
+          <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Read full v0.18.0 release notes &rarr;</a>
         </div>
 
         <div class="release-grid">
           <article class="release-item">
             <span class="release-tag">Web Export</span>
-            <h3>Single-File Web Games</h3>
-            <p>Export a full game as one self-contained offline HTML file ready for web portals and playable ads.</p>
-            <pre class="release-cmd"><code>mp build web --single-file</code></pre>
+            <h3>Web Portal Publishing</h3>
+            <p>Export ready-to-upload web builds for itch.io, Poki, and CrazyGames with a built-in ad and gameplay lifecycle bridge.</p>
+            <pre class="release-cmd"><code>mp build web --release --portal poki ./star-sweeper</code></pre>
           </article>
           <article class="release-item">
-            <span class="release-tag">Visual Debug</span>
-            <h3>Visual Debugging &amp; GIF Capture</h3>
-            <p>Generate frame filmstrips, hitbox/UI debug overlays, and deterministic GIFs straight from the CLI.</p>
-            <pre class="release-cmd"><code>mp snap --scene ./star-sweeper --filmstrip --gif</code></pre>
+            <span class="release-tag">Debugging</span>
+            <h3>Deterministic Rewind Scrubber</h3>
+            <p>Scrub backward across gameplay ticks to see the exact frame and field where state changed.</p>
+            <pre class="release-cmd"><code>mp rewind ./star-sweeper --at 600 --window 8</code></pre>
           </article>
           <article class="release-item">
-            <span class="release-tag">Checkpoints</span>
-            <h3>Instant Local Checkpoints</h3>
-            <p>Save, compare, and roll back game snapshots locally without cluttering your Git history.</p>
-            <pre class="release-cmd"><code>mp checkpoint save baseline ./star-sweeper</code></pre>
+            <span class="release-tag">Visual QA</span>
+            <h3>Visual Screenshot Diff</h3>
+            <p>Compare two PNG screenshots with a highlighted diff image and bounding box to catch visual regressions fast.</p>
+            <pre class="release-cmd"><code>mp diff ./before.png ./after.png --out ./diff.png</code></pre>
+          </article>
+          <article class="release-item">
+            <span class="release-tag">Size Control</span>
+            <h3>Asset Budget Auditor</h3>
+            <p>Audit textures, audio, fonts, scenes, and scripts against built-in playable, web, or Android size ceilings.</p>
+            <pre class="release-cmd"><code>mp budget ./star-sweeper --preset playable</code></pre>
           </article>
           <article class="release-item">
             <span class="release-tag">AI Agents</span>
-            <h3>Safer AI Agent Controls</h3>
-            <p>Connect Claude, Cursor, Codex, or OpenCode in one command with built-in read-only and strict safety modes.</p>
-            <pre class="release-cmd"><code>mp mcp configure cursor</code></pre>
-          </article>
-          <article class="release-item">
-            <span class="release-tag">Device Preview</span>
-            <h3>Live Phone Preview on Wi-Fi</h3>
-            <p>Test your web build directly on a phone over your local network, plus faster cross-OS build checks.</p>
-            <pre class="release-cmd"><code>mp preview --lan ./star-sweeper</code></pre>
+            <h3>12-Tool AI Agent Surface</h3>
+            <p>Adds read-only rewind, visual diff, budget, and error-explanation tools to MCP while staying within the 8 KB schema cap.</p>
+            <pre class="release-cmd"><code>mp mcp ./star-sweeper --mode cautious --tools</code></pre>
           </article>
         </div>
       </div>
@@ -344,11 +344,11 @@
               <span class="panel-kicker">Ship Everywhere You Target</span>
               <p class="section-desc" style="margin-top:0.5rem;">Package compact Google Play-ready Android builds or self-contained offline Web games straight from one command.</p>
               <pre class="workflow-terminal"><code><span class="accent">$</span> mp build android --release --apk --abi arm64-v8a ./star-sweeper
-<span class="accent">$</span> mp build web --release --single-file ./star-sweeper</code></pre>
+<span class="accent">$</span> mp build web --release --single-file --portal poki ./star-sweeper</code></pre>
               <div class="meta-spec">
                 <span class="meta-spec-pass">Base Android APK &lt; 5 MB</span>
                 <span class="meta-sep">&middot;</span>
-                <span>Offline WebAssembly</span>
+                <span>itch.io / Poki / CrazyGames</span>
                 <span class="meta-sep">&middot;</span>
                 <span>Playable HTML bundle</span>
               </div>
@@ -358,13 +358,17 @@
               <span class="panel-kicker">Plug Into Your AI Editor</span>
               <p class="section-desc" style="margin-top:0.5rem;">Generate ready-to-use MCP configuration for Claude, Cursor, Codex, or OpenCode with safety modes that control what an AI agent can run.</p>
               <pre class="workflow-terminal"><code><span class="accent">$</span> mp mcp configure cursor --mode cautious
-<span class="ok">Ready</span> 8 safety-annotated tools configured</code></pre>
+<span class="ok">Ready</span> 12 safety-annotated tools configured</code></pre>
               <details class="tech-details">
-                <summary>View MCP tool names &amp; context budget</summary>
+                <summary>View 12 MCP tool names &amp; context budget (&le; 8,192 B)</summary>
                 <div class="tool-grid" aria-label="Verified MCP tools">
+                  <code class="tool-chip">mp_budget</code>
                   <code class="tool-chip">mp_check</code>
+                  <code class="tool-chip">mp_diff</code>
+                  <code class="tool-chip">mp_explain</code>
                   <code class="tool-chip">mp_perceive</code>
                   <code class="tool-chip">mp_playtest</code>
+                  <code class="tool-chip">mp_rewind</code>
                   <code class="tool-chip">mp_scene_patch</code>
                   <code class="tool-chip">mp_schema</code>
                   <code class="tool-chip">mp_sim</code>
@@ -419,7 +423,7 @@
             <span class="arch-kicker">03 &middot; Platforms</span>
             <h3>Publish to Android &amp; the Web</h3>
             <p>Ship compact, Google Play-ready Android apps and offline WebAssembly games that run smoothly across modern browsers, with a live desktop window while you build.</p>
-            <span class="arch-proof">4.68 MB base Android APK &middot; &le; 3 MiB gzipped WebAssembly</span>
+            <span class="arch-proof">4.68 MB base Android APK &middot; itch.io / Poki / CrazyGames web portals &middot; &le; 3 MiB gzipped WebAssembly</span>
           </article>
           <article class="arch-item">
             <span class="arch-kicker">04 &middot; Authoring</span>
@@ -617,7 +621,7 @@
 
       <div class="footer-bottom">
         <span>Dual-licensed under MIT OR Apache-2.0</span>
-        <span>MSRV 1.96 &middot; v0.17.0</span>
+        <span>MSRV 1.96 &middot; v0.18.0</span>
       </div>
     </div>
   </footer>
