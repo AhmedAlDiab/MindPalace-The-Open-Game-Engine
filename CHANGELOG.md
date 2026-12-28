@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Bumped the Cargo workspace and all 20 publishable `mindpalace-*` crates (plus workspace examples) from `0.16.0` to `0.17.0` for the next development cycle.
+
+### Fixed
+- **Windows CI & stale-PID lock recovery:** Replaced `.cmd`/`.bat` and Unix shell fake-tool shims across `crates/mp_cli/tests/` with native cross-platform `rustc`-compiled executables, and implemented Win32 `kernel32` `pid_is_alive` detection in `mp serve` for stale `session.lock` recovery on Windows.
+
 ## [0.16.0] - 2026-12-27
 
 ### Added

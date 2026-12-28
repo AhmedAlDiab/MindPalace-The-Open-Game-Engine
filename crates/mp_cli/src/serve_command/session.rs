@@ -112,9 +112,44 @@ fn pid_is_alive(pid: u32) -> bool {
     }
 }
 
-#[cfg(not(unix))]
-fn pid_is_alive(_pid: u32) -> bool {
-    true
+#[cfg(windows)]
+fn pid_is_alive(pid: u32) -> bool {
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    const ERROR_ACCESS_DENIED: u32 = 5;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(
+            desired_access: u32,
+            inherit_handle: i32,
+            process_id: u32,
+        ) -> *mut core::ffi::c_void;
+        fn GetExitCodeProcess(process: *mut core::ffi::c_void, exit_code: *mut u32) -> i32;
+        fn CloseHandle(object: *mut core::ffi::c_void) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    if pid == 0 {
+        return false;
+    }
+    // SAFETY: Standard Win32 handle lifecycle; non-null handles returned by
+    // OpenProcess are closed unconditionally before returning.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        }
+        let mut exit_code: u32 = 0;
+        let ok = GetExitCodeProcess(handle, &mut exit_code);
+        CloseHandle(handle);
+        ok != 0 && exit_code == STILL_ACTIVE
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn pid_is_alive(pid: u32) -> bool {
+    pid != 0
 }
 
 impl Drop for ServeSession {
@@ -123,5 +158,33 @@ impl Drop for ServeSession {
         if self.owned_dir {
             let _ = fs::remove_dir_all(&self.dir);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pid_zero_is_dead_and_current_pid_is_alive() {
+        assert!(!pid_is_alive(0));
+        assert!(pid_is_alive(std::process::id()));
+    }
+
+    #[test]
+    fn is_stale_lock_distinguishes_dead_and_live_pids() {
+        let dir =
+            std::env::temp_dir().join(format!("mp-serve-session-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let lock_path = dir.join("session.lock");
+
+        fs::write(&lock_path, "pid=0\n").unwrap();
+        assert!(is_stale_lock(&lock_path));
+
+        fs::write(&lock_path, format!("pid={}\n", std::process::id())).unwrap();
+        assert!(!is_stale_lock(&lock_path));
+
+        let _ = fs::remove_file(&lock_path);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
