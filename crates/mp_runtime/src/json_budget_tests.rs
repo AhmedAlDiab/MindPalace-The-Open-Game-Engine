@@ -79,6 +79,27 @@ fn non_object_payloads_are_left_alone() {
 }
 
 #[test]
+fn oversized_array_and_scalar_payloads_respect_cap() {
+    let big_array = Value::Array(
+        (0..2_000)
+            .map(|i| serde_json::json!({ "id": i, "label": "item-payload-value" }))
+            .collect(),
+    );
+    let arr_budget = enforce(big_array, false);
+    assert!(arr_budget.truncated);
+    assert!(arr_budget.omitted_bytes > 0);
+    assert!(measure(&arr_budget.value) <= STDOUT_JSON_CAP_BYTES);
+    assert_eq!(arr_budget.value["payload_truncated"], true);
+
+    let big_scalar = Value::String("z".repeat(120_000));
+    let scalar_budget = enforce(big_scalar, false);
+    assert!(scalar_budget.truncated);
+    assert!(scalar_budget.omitted_bytes > 0);
+    assert!(measure(&scalar_budget.value) <= STDOUT_JSON_CAP_BYTES);
+    assert_eq!(scalar_budget.value["payload_truncated"], true);
+}
+
+#[test]
 fn a_700_object_array_is_shed_and_the_envelope_fits_the_cap() {
     let items: Vec<Value> = (0..700)
         .map(|i| {

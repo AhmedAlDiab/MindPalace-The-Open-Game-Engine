@@ -129,3 +129,29 @@ fn invalid_authored_reload_is_atomic() {
     assert_eq!(app.canonical_state_string(), before);
     assert!(GameApp::from_scene(bad, 42).is_err());
 }
+
+#[test]
+fn world_transform_returns_none_past_max_parent_depth() {
+    let mut world = mp_ecs::MpWorld::new();
+    let total = mp_schema::MAX_PARENT_DEPTH + 2;
+    let mut prev = None;
+    let mut last_id = StableId(0);
+    for _ in 0..total {
+        let (id, _) = world.spawn();
+        world
+            .insert(
+                id,
+                Transform {
+                    x: 1.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        if let Some(parent_id) = prev {
+            world.insert(id, Parent { entity: parent_id }).unwrap();
+        }
+        prev = Some(id.raw());
+        last_id = id;
+    }
+    assert!(mp_runtime::hierarchy::world_transform(&world, last_id).is_none());
+}

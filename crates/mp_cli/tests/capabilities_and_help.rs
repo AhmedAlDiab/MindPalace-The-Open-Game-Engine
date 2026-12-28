@@ -61,6 +61,29 @@ fn capabilities_json_is_complete_bounded_and_sorted() {
     assert!(codes.contains(&"UNKNOWN_COMPONENT"));
     assert!(codes.contains(&"UNREADABLE_ASSET"));
     assert_eq!(value["limits"]["max_diagnostic_ticks"], 20_000);
+
+    for args in [
+        &["schema", "digest", "--json"][..],
+        &["schema", "digest", "--3d", "--json"][..],
+    ] {
+        let digest_out = Command::new(mp())
+            .args(args)
+            .output()
+            .expect("run mp schema digest");
+        assert!(
+            digest_out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&digest_out.stderr)
+        );
+        assert!(
+            digest_out.stdout.len() <= mp_runtime::json_budget::STDOUT_JSON_CAP_BYTES,
+            "{args:?} stdout {} B exceeds cap",
+            digest_out.stdout.len()
+        );
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&digest_out.stdout).expect("valid digest JSON");
+        assert_eq!(parsed["ok"], true);
+    }
 }
 
 #[test]
@@ -151,22 +174,32 @@ fn capabilities_covers_all_commands_components_widgets_and_luau_verbs() {
         );
     }
 
-    // 4. Every Luau verb in MP_API_DECLARATION appears in capabilities["luau_verbs"].
-    let mut expected_verbs: Vec<String> = mp_script::MP_API_DECLARATION
-        .lines()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            let (name, _) = trimmed.split_once(':')?;
-            if !name.is_empty()
-                && !name.starts_with("local ")
-                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            {
-                Some(name.to_owned())
-            } else {
-                None
-            }
-        })
-        .collect();
+    // 4. Every Luau verb in MP_API_DECLARATION appears verbatim in capabilities["luau_verbs"].
+    let normalized_decl = mp_script::MP_API_DECLARATION.replace("\r\n", "\n");
+    let (_, after_open) = normalized_decl
+        .split_once("local mp: {\n")
+        .expect("MP_API_DECLARATION opening block");
+    let (body, _) = after_open
+        .split_once("\n} = nil :: any")
+        .expect("MP_API_DECLARATION closing block");
+    let mut expected_verbs = Vec::new();
+    for line in body.lines() {
+        let rest = line
+            .strip_prefix("    ")
+            .unwrap_or_else(|| panic!("unexpected indent in MP_API_DECLARATION line: {line:?}"));
+        let (name, sig) = rest
+            .split_once(": ")
+            .unwrap_or_else(|| panic!("unexpected MP_API_DECLARATION line: {line:?}"));
+        assert!(
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+            "invalid verb name in MP_API_DECLARATION: {name:?}"
+        );
+        assert!(
+            sig.starts_with('('),
+            "expected function signature for `{name}` in MP_API_DECLARATION: {sig:?}"
+        );
+        expected_verbs.push(name.to_owned());
+    }
     expected_verbs.sort_unstable();
     expected_verbs.dedup();
     let got_verbs: Vec<String> = value["luau_verbs"]
@@ -176,6 +209,13 @@ fn capabilities_covers_all_commands_components_widgets_and_luau_verbs() {
         .map(|v| v.as_str().unwrap().to_owned())
         .collect();
     assert_eq!(got_verbs, expected_verbs);
+    for verb in &got_verbs {
+        let needle = format!("    {verb}: (");
+        assert!(
+            normalized_decl.contains(&needle),
+            "reported verb `{verb}` missing from MP_API_DECLARATION"
+        );
+    }
 }
 
 #[test]
@@ -184,10 +224,23 @@ fn help_search_ranks_deterministically_and_preserves_clap_help() {
         .args(["help", "search", "atlas", "--limit", "3", "--json"])
         .output()
         .expect("run mp help search");
+    let out_second = Command::new(mp())
+        .args(["help", "search", "atlas", "--limit", "3", "--json"])
+        .output()
+        .expect("run mp help search second time");
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out_second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out_second.stderr)
+    );
+    assert_eq!(
+        out.stdout, out_second.stdout,
+        "mp help search output must be deterministic across runs"
     );
     let value: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
     assert_eq!(value["ok"], true);

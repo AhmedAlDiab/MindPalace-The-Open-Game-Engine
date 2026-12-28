@@ -101,19 +101,49 @@ fn synth_honors_bus_gain_mute_and_audio_clock_scheduling() {
 fn voice_stealing_protects_looping_music_from_synth_bursts() {
     let mut bank = ClipBank::new();
     let bed = bank
-        .add_samples(vec![0.25; 4800].into_boxed_slice())
+        .add_samples(vec![0.02; 4800].into_boxed_slice())
         .unwrap();
     let mut mixer = Mixer::new(DEFAULT_SAMPLE_RATE, bank.into_shared());
     mixer.set_master_gain(1.0);
-    for _ in 0..MAX_VOICES {
-        mixer.play_on_bus(bed, AudioBus::Music, 0.5, 1.0, true);
+    for _ in 0..(MAX_VOICES - 1) {
+        mixer.play_on_bus(bed, AudioBus::Music, 1.0, 1.0, true);
     }
-    assert_eq!(mixer.active_voices(), MAX_VOICES);
+    // Occupy the final slot with a long synth note on Sfx.
     mixer.play_note(
-        SynthNote::new(Waveform::Sine, 880.0, 0.1, 0.5),
+        SynthNote::new(Waveform::Sine, 440.0, 10.0, 0.5),
         AudioBus::Sfx,
     );
     assert_eq!(mixer.active_voices(), MAX_VOICES);
+    mixer.mix(&mut [StereoFrame::SILENCE; GAIN_RAMP_FRAMES + 4]);
+
+    // A burst of short synth notes must steal the synth slot, never a looping music voice.
+    for _ in 0..4 {
+        mixer.play_note(
+            SynthNote::new(Waveform::Sine, 880.0, 0.005, 0.5),
+            AudioBus::Sfx,
+        );
+    }
+    assert_eq!(mixer.active_voices(), MAX_VOICES);
+
+    // Wait longer than the 5 ms short note (but far shorter than the 10 s evicted note).
+    mixer.mix(&mut [StereoFrame::SILENCE; 400]);
+    assert_eq!(
+        mixer.active_voices(),
+        MAX_VOICES - 1,
+        "short synth note must have stolen the long synth slot while all looping music voices survived"
+    );
+
+    // Mute Sfx and confirm every single looping Music voice is still sounding at full level.
+    mixer.set_bus_muted(AudioBus::Sfx, true);
+    mixer.mix(&mut [StereoFrame::SILENCE; GAIN_RAMP_FRAMES + 2]);
+    let expected = (MAX_VOICES - 1) as f32 * 0.02;
+    let frame = mixer.next_frame();
+    assert!(
+        (frame.left - expected).abs() < 1e-4,
+        "expected {expected} from {} surviving music voices, got {}",
+        MAX_VOICES - 1,
+        frame.left
+    );
 }
 
 #[test]

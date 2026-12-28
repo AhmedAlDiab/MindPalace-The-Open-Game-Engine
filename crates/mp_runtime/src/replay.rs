@@ -22,6 +22,17 @@ impl Replay {
         if let Some(script) = &script {
             // The first input targets the initial presentation, not an empty hit map.
             app.present_headless_ui(&mut tree);
+            // Apply any tick-0 held actions before the first step() increments tick to 1.
+            if !script.held.is_empty() {
+                for h in &script.held {
+                    if h.start_tick == 0 {
+                        app.set_held_action(&h.action, true);
+                        if h.action == "cancel" {
+                            app.push_back_press();
+                        }
+                    }
+                }
+            }
             // Dispatch any tick-0 events before the first step() increments tick to 1.
             let mut events = script
                 .events
@@ -64,6 +75,9 @@ impl Replay {
                 for h in &script.held {
                     if tick >= h.start_tick && tick <= h.end_tick {
                         app.set_held_action(&h.action, true);
+                        if h.action == "cancel" && tick == h.start_tick {
+                            app.push_back_press();
+                        }
                     }
                 }
             }

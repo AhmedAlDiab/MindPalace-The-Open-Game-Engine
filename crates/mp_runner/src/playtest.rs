@@ -12,6 +12,7 @@ use crate::host::{
 };
 
 mod oracle;
+mod snapshot;
 
 use oracle::{step_oracle, tracked_json};
 
@@ -89,35 +90,7 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
             let snap: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
                 RunnerError::validation(format!("invalid --from snapshot {from_arg}: {e}"))
             })?;
-            if let Some(entities) = snap.get("entities").and_then(serde_json::Value::as_array) {
-                for ent in entities {
-                    if let (Some(id), Some(tf)) = (
-                        ent.get("id").and_then(serde_json::Value::as_u64),
-                        ent.get("components").and_then(|c| c.get("Transform")),
-                    ) && let Ok(mut comp) = app
-                        .world_mut()
-                        .get::<&mut mp_schema::Transform>(mp_core::StableId::new(id))
-                    {
-                        if let Some(x) = finite_f32(tf.get("x"), "x")? {
-                            comp.x = x;
-                        }
-                        if let Some(y) = finite_f32(tf.get("y"), "y")? {
-                            comp.y = y;
-                        }
-                        if let Some(r) =
-                            finite_f32(tf.get("rot").or_else(|| tf.get("rotation")), "rot")?
-                        {
-                            comp.rot = r;
-                        }
-                        if let Some(sx) = finite_f32(tf.get("scale_x"), "scale_x")? {
-                            comp.scale_x = sx;
-                        }
-                        if let Some(sy) = finite_f32(tf.get("scale_y"), "scale_y")? {
-                            comp.scale_y = sy;
-                        }
-                    }
-                }
-            }
+            snapshot::restore_snapshot(&mut app, &snap).map_err(RunnerError::validation)?;
         }
     }
 
@@ -204,27 +177,12 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
     }
 }
 
-fn finite_f32(value: Option<&serde_json::Value>, field: &str) -> Result<Option<f32>, RunnerError> {
-    let Some(raw) = value.and_then(serde_json::Value::as_f64) else {
-        return Ok(None);
-    };
-    let narrowed = raw as f32;
-    if !narrowed.is_finite() {
-        return Err(RunnerError::validation(format!(
-            "non-finite --from snapshot Transform.{field}: {raw}"
-        )));
-    }
-    Ok(Some(narrowed))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn playtest_resolves_manifest_main_scene_and_rejects_non_finite_from_snapshot() {
-        assert!(finite_f32(Some(&json!(1e40)), "x").is_err());
-        assert_eq!(finite_f32(Some(&json!(12.5)), "x").unwrap(), Some(12.5));
         let dir = std::env::temp_dir().join(format!("mp-runner-playtest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("scenes")).unwrap();

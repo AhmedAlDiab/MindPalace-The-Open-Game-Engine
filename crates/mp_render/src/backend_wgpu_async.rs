@@ -66,6 +66,7 @@ impl AsyncGpuBackend for WgpuBackend {
         if let Some(s) = scope
             && let Some(err) = s.pop().await
         {
+            texture.destroy();
             return Err(RenderError::Readback(err.to_string()));
         }
         let mut store = self.lock();

@@ -34,7 +34,7 @@ import java.util.concurrent.RejectedExecutionException;
  * a command is queued; this class hops every command to the UI thread with
  * {@code runOnUiThread}/{@link Handler} because haptics, intents, toasts and
  * every monetization SDK require it. SDK and binder callbacks call
- * {@link #nativeOnEvent(int, byte[])}, which Rust registers via
+ * {@link #nativeOnEvent(long, int, byte[])}, which Rust registers via
  * {@code RegisterNatives} and pushes into a lock-free queue drained at tick
  * start — there is no polling loop.
  *
@@ -701,7 +701,7 @@ public final class EngineShim {
      * <p>Never steals focus from media that is currently playing: if
      * {@link AudioManager#isMusicActive()} is true (YouTube/Spotify owns the
      * output), this leaves {@code hasAudioFocus} false and emits LOSS so Rust
-     * keeps AAudio paused. Runs on the UI thread via {@link #onNativeReady()},
+     * keeps AAudio paused. Runs on the UI thread via {@link #onNativeReady(long)},
      * {@link #onActivityResume()} and {@link #onWindowFocusChanged(boolean)}.
      */
     private void requestAudioFocusIfIdle() {

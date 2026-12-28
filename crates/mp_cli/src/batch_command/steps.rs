@@ -205,8 +205,9 @@ pub(super) fn build_app(
     scene_path: &Path,
     seed: u64,
     date_text: Option<&str>,
+    default_date: Option<&str>,
 ) -> Result<GameApp, StepFail> {
-    let date = crate::sim_date(date_text, None, None).map_err(|e| {
+    let date = crate::sim_date(date_text, None, default_date).map_err(|e| {
         StepFail::new(
             "sim",
             EXIT_VALIDATION,

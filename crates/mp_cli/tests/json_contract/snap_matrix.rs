@@ -116,6 +116,27 @@ fn snap_matrix_detects_143px_touch_target_and_allows_144px() {
         "--json",
     ]);
     let j_exact = stdout_json(&out_exact);
+    // 144px passes all three 1080x2400 profiles, and fails phone_9_16 (scaled to 38.4dp < 48dp).
+    assert_eq!(out_exact.status.code(), Some(1), "{j_exact}");
+    assert_eq!(j_exact["ok"], false, "{j_exact}");
+    assert_eq!(j_exact["violation_count"], 1, "{j_exact}");
+    for (profile_name, expected_count) in [
+        ("phone_9_16", 1),
+        ("phone_9_20", 0),
+        ("phone_9_20_scale_112", 0),
+        ("phone_9_20_banner_150", 0),
+    ] {
+        let p = j_exact["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["profile"] == profile_name)
+            .unwrap();
+        assert_eq!(
+            p["violation_count"], expected_count,
+            "profile {profile_name}: {p}"
+        );
+    }
     let p_exact = j_exact["profiles"]
         .as_array()
         .unwrap()
@@ -152,7 +173,7 @@ fn snap_matrix_detects_banner_collision_and_low_contrast() {
     "root": {
       "type": "stack",
       "direction": "column",
-      "padding": [0, 2250, 0, 0],
+      "padding": [0, 2260, 0, 0],
       "children": [
         { "name": "low_btn", "type": "button", "label": "Low", "width": 300, "height": 150 }
       ]
@@ -180,10 +201,8 @@ fn snap_matrix_detects_banner_collision_and_low_contrast() {
         "expected low_contrast_wcag: {banner}"
     );
     assert!(
-        b_viols
-            .iter()
-            .any(|v| v["kind"] == "touch_target_too_small"),
-        "expected banner safe-area squash to trigger touch_target_too_small: {banner}"
+        b_viols.iter().any(|v| v["kind"] == "banner_collision"),
+        "expected banner_collision on phone_9_20_banner_150: {banner}"
     );
     std::fs::remove_dir_all(dir).unwrap();
 }

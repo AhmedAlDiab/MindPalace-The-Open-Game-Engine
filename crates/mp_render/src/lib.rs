@@ -260,9 +260,12 @@ impl GpuContext {
                 log::error!("GPU device lost ({reason:?}): {message}");
             }
         });
+        let device_id = handles::next_arena_id();
         let uncaptured: Arc<dyn wgpu::UncapturedErrorHandler> =
             Arc::new(move |error: wgpu::Error| {
-                crate::gpu_error::store_gpu_error(format!("uncaptured wgpu error: {error}"));
+                let message = format!("uncaptured wgpu error: {error}");
+                crate::gpu_error::store_gpu_error_for(u64::from(device_id.get()), message.clone());
+                crate::gpu_error::store_gpu_error(message);
             });
         device.on_uncaptured_error(uncaptured);
 
@@ -278,7 +281,7 @@ impl GpuContext {
             adapter,
             device,
             queue,
-            device_id: handles::next_arena_id(),
+            device_id,
             device_lost,
             depth_failed: Arc::new(AtomicBool::new(false)),
         })

@@ -303,18 +303,35 @@ mod tests {
     #[test]
     fn failed_require_does_not_reset_instruction_watchdog() {
         const LIMIT: u32 = 2_000;
+        let root =
+            std::env::temp_dir().join(format!("mp-script-req-budget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("create require root");
+        std::fs::write(
+            root.join("heavy.luau"),
+            "local s = 0 for i = 1, 5000 do s += i end return { sum = s }\n",
+        )
+        .expect("write heavy module");
         let vm = ScriptVm::new(ScriptConfig {
             instruction_limit_per_tick: LIMIT,
-            root_dir: Some(std::env::temp_dir()),
+            root_dir: Some(root.clone()),
             ..ScriptConfig::default()
         })
         .expect("vm");
         let err = vm
             .eval_chunk(
                 "require_loop.luau",
-                "while true do pcall(require, 'definitely_missing_mod_xyz') end",
+                "local n = 0 while true do n += 1 pcall(require, 'missing' .. n) end",
             )
-            .expect_err("must hit instruction limit");
+            .expect_err("varying missing requires must hit instruction limit");
         assert_eq!(err, ScriptError::InstructionLimit);
+        let body_err = vm
+            .eval_chunk("heavy_caller.luau", "return require('heavy')")
+            .expect_err("valid module body must share the caller's instruction budget");
+        assert!(
+            matches!(body_err, ScriptError::Runtime(ref msg) if msg.contains("heavy.luau") && msg.contains("instruction limit")),
+            "expected heavy.luau instruction limit, got {body_err:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -1,0 +1,273 @@
+// MindPalace landing page interactions (vanilla ES6, zero dependencies)
+
+const REDUCED_MOTION = () =>
+  window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function initNav() {
+  const toggle = document.querySelector('.nav-toggle');
+  const nav = document.getElementById('primary-nav');
+  if (!toggle || !nav) return;
+
+  const setOpen = (open) => {
+    toggle.setAttribute('aria-expanded', String(open));
+    nav.classList.toggle('is-open', open);
+  };
+
+  toggle.addEventListener('click', () => {
+    setOpen(toggle.getAttribute('aria-expanded') !== 'true');
+  });
+
+  nav.querySelectorAll('a').forEach((link) => {
+    link.addEventListener('click', () => setOpen(false));
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') setOpen(false);
+  });
+
+  document.addEventListener('click', (event) => {
+    if (!nav.classList.contains('is-open')) return;
+    if (!nav.contains(event.target) && !toggle.contains(event.target)) {
+      setOpen(false);
+    }
+  });
+}
+
+function initInstallBar() {
+  const modes = Array.from(document.querySelectorAll('.install-mode'));
+  const codeEl = document.getElementById('install-code');
+  const copyBtn = document.getElementById('install-copy');
+  if (!modes.length || !codeEl || !copyBtn) return;
+
+  let activeCmd = codeEl.textContent.trim();
+
+  const selectMode = (btn) => {
+    modes.forEach((m) => m.setAttribute('aria-pressed', String(m === btn)));
+    activeCmd = btn.dataset.cmd || '';
+    codeEl.textContent = activeCmd;
+    copyBtn.textContent = 'Copy';
+    copyBtn.classList.remove('is-copied');
+  };
+
+  modes.forEach((btn) => {
+    btn.addEventListener('click', () => selectMode(btn));
+  });
+
+  copyBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(activeCmd);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = activeCmd;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    copyBtn.textContent = 'Copied';
+    copyBtn.classList.add('is-copied');
+    window.setTimeout(() => {
+      copyBtn.textContent = 'Copy';
+      copyBtn.classList.remove('is-copied');
+    }, 1800);
+  });
+}
+
+function initWorkflowTabs() {
+  const tabs = Array.from(document.querySelectorAll('.workflow-tab'));
+  if (!tabs.length) return;
+
+  const activate = (tab) => {
+    tabs.forEach((t) => {
+      const selected = t === tab;
+      t.setAttribute('aria-selected', String(selected));
+      const panel = document.getElementById(t.getAttribute('aria-controls'));
+      if (panel) panel.hidden = !selected;
+    });
+  };
+
+  tabs.forEach((tab, idx) => {
+    tab.addEventListener('click', () => activate(tab));
+    tab.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      event.preventDefault();
+      const next = (idx + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+      tabs[next].focus();
+      activate(tabs[next]);
+    });
+  });
+}
+
+function renderSlideMarkup(item) {
+  const statusLabel = item.status === 'released' ? 'Released' : 'Engine Demo';
+  const statusClass = item.status === 'released' ? 'badge-pass' : 'badge-bronze';
+  const orientClass = item.imageOrientation === 'landscape' ? 'is-landscape' : 'is-portrait';
+  const specs = [item.dimensions, ...(item.platforms || [])]
+    .map((s) => escapeHtml(s))
+    .join(' <span class="meta-sep" aria-hidden="true">&middot;</span> ');
+  const metrics = (item.metrics || [])
+    .map((m) => escapeHtml(m))
+    .join(' <span class="meta-sep" aria-hidden="true">&middot;</span> ');
+  const links = (item.links || [])
+    .map((link, i) => {
+      const cls = i === 0 ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+      return `<a class="${cls}" href="${escapeHtml(link.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link.label)}</a>`;
+    })
+    .join('');
+
+  return `
+    <div class="stage-slide">
+      <div class="stage-viewport">
+        <img class="${orientClass}" src="./${escapeHtml(item.image)}" alt="${escapeHtml(item.title)} showcase render" width="1080" height="2400" />
+      </div>
+      <div>
+        <div class="stage-meta">
+          <span class="badge ${statusClass}">${statusLabel}</span>
+          <span class="meta-spec">${specs}</span>
+        </div>
+        <h3 class="stage-title">${escapeHtml(item.title)}</h3>
+        <p class="stage-tagline">${escapeHtml(item.tagline)}</p>
+        <p class="stage-desc">${escapeHtml(item.description)}</p>
+        <div class="stage-metrics meta-spec meta-spec-pass">${metrics}</div>
+        <div class="stage-actions">${links}</div>
+      </div>
+    </div>`;
+}
+
+async function initSlideshow() {
+  const root = document.getElementById('games-slideshow');
+  const mount = document.getElementById('stage-slide-mount');
+  const dotsEl = document.getElementById('stage-dots');
+  const prevBtn = document.getElementById('stage-prev');
+  const nextBtn = document.getElementById('stage-next');
+  if (!root || !mount || !dotsEl || !prevBtn || !nextBtn) return;
+
+  let items = [];
+  try {
+    const res = await fetch('./data/games.json');
+    if (!res.ok) return;
+    const data = await res.json();
+    items = Array.isArray(data) ? data.filter((g) => g.featured) : [];
+  } catch {
+    return;
+  }
+  if (!items.length) return;
+
+  let index = 0;
+  let timer = null;
+
+  const renderDots = () => {
+    dotsEl.innerHTML = items
+      .map(
+        (item, i) =>
+          `<button class="stage-dot${i === index ? ' is-active' : ''}" type="button" role="tab" aria-selected="${i === index}" aria-label="Show ${escapeHtml(item.title)}"></button>`
+      )
+      .join('');
+    Array.from(dotsEl.querySelectorAll('.stage-dot')).forEach((dot, i) => {
+      dot.addEventListener('click', () => goTo(i));
+    });
+  };
+
+  const goTo = (nextIdx) => {
+    index = (nextIdx + items.length) % items.length;
+    mount.innerHTML = renderSlideMarkup(items[index]);
+    renderDots();
+  };
+
+  const stopAuto = () => {
+    if (timer !== null) {
+      window.clearInterval(timer);
+      timer = null;
+    }
+  };
+
+  const startAuto = () => {
+    stopAuto();
+    if (items.length < 2 || REDUCED_MOTION()) return;
+    timer = window.setInterval(() => goTo(index + 1), 7000);
+  };
+
+  prevBtn.addEventListener('click', () => {
+    goTo(index - 1);
+    startAuto();
+  });
+  nextBtn.addEventListener('click', () => {
+    goTo(index + 1);
+    startAuto();
+  });
+
+  root.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowLeft') {
+      goTo(index - 1);
+      startAuto();
+    } else if (event.key === 'ArrowRight') {
+      goTo(index + 1);
+      startAuto();
+    }
+  });
+
+  root.addEventListener('mouseenter', stopAuto);
+  root.addEventListener('mouseleave', startAuto);
+  root.addEventListener('focusin', stopAuto);
+  root.addEventListener('focusout', startAuto);
+
+  goTo(0);
+  startAuto();
+}
+
+function initCratesDirectory() {
+  const search = document.getElementById('crates-search');
+  const toggle = document.getElementById('crates-toggle');
+  const grid = document.getElementById('crates-grid');
+  const count = document.getElementById('crates-count');
+  if (!search || !toggle || !grid || !count) return;
+
+  const cards = Array.from(grid.querySelectorAll('.crate-card'));
+
+  const updateCount = () => {
+    const visible = cards.filter((c) => !c.hidden).length;
+    count.textContent = `${visible} / ${cards.length}`;
+  };
+
+  toggle.addEventListener('click', () => {
+    const expanded = grid.classList.toggle('is-expanded');
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.textContent = expanded ? 'Show compact list' : `Show all ${cards.length} crates`;
+  });
+
+  search.addEventListener('input', () => {
+    const q = search.value.trim().toLowerCase();
+    if (q) {
+      grid.classList.add('is-expanded');
+    } else {
+      const expanded = toggle.getAttribute('aria-expanded') === 'true';
+      grid.classList.toggle('is-expanded', expanded);
+    }
+    cards.forEach((card) => {
+      const hay = (card.dataset.crate || '').toLowerCase();
+      card.hidden = Boolean(q) && !hay.includes(q);
+    });
+    updateCount();
+  });
+
+  updateCount();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  initNav();
+  initInstallBar();
+  initWorkflowTabs();
+  initSlideshow();
+  initCratesDirectory();
+});

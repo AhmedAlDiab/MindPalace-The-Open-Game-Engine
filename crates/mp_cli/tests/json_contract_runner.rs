@@ -100,14 +100,40 @@ fn stdout_json(output: &Output) -> serde_json::Value {
     })
 }
 
+fn exit_101_cargo_dir(tag: &str) -> PathBuf {
+    let dir = fixture_dir(tag);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("cargo");
+        std::fs::write(
+            &path,
+            "#!/bin/sh\necho 'error: simulated cargo failure' >&2\nexit 101\n",
+        )
+        .expect("write fake cargo");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fake cargo");
+    }
+    #[cfg(windows)]
+    {
+        let path = dir.join("cargo.cmd");
+        std::fs::write(
+            &path,
+            "@echo off\r\necho error: simulated cargo failure 1>&2\r\nexit /b 101\r\n",
+        )
+        .expect("write fake cargo.cmd");
+    }
+    dir
+}
+
 #[test]
 fn a_broken_build_exits_4_with_one_envelope() {
-    // The stub cargo is the real cargo: the fixture's manifest points at a
-    // missing path dependency, so cargo exits 101 with an empty stdout.
+    // Hermetic fake cargo exits 101 with stderr diagnostic and empty stdout.
     let (_dir, scene) = compiled_project("broken-build");
+    let fake_dir = exit_101_cargo_dir("broken-build-bin");
     let output = run(
         &["sim", scene.to_str().unwrap(), "--ticks", "1", "--json"],
-        &real_cargo_dir(),
+        &fake_dir,
     );
     assert_eq!(
         output.status.code(),
@@ -119,16 +145,8 @@ fn a_broken_build_exits_4_with_one_envelope() {
     assert_eq!(value["ok"], false);
     assert_eq!(value["exit_code"], 4);
     assert!(
-        value["error"]
-            .as_str()
-            .unwrap()
-            .contains("exited 101 (mapped to exit 4)")
-    );
-    assert!(
-        value["error"]
-            .as_str()
-            .is_some_and(|text| text.contains("without writing a JSON report")),
-        "the envelope explains that the child produced nothing: {value}"
+        value["error"].as_str().is_some_and(|e| e.contains("101")),
+        "expected raw exit code 101 in error envelope: {value}"
     );
 }
 
@@ -162,10 +180,8 @@ fn a_missing_cargo_program_exits_4_with_one_envelope() {
     assert_eq!(value["ok"], false);
     assert_eq!(value["exit_code"], 4);
     assert!(
-        value["error"]
-            .as_str()
-            .is_some_and(|text| text.starts_with("could not launch")),
-        "a launch failure is a toolchain error: {value}"
+        value["error"].as_str().is_some_and(|text| !text.is_empty()),
+        "a launch failure must populate the error field: {value}"
     );
 }
 

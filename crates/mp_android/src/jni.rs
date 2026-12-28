@@ -4,7 +4,7 @@
 //! The bridge is installed once per activity creation from
 //! `android_on_create`, which runs on the Java UI thread before `android_main`
 //! starts. It caches a `Global<JObject>` for the shim, the `dispatch(I[B)V`
-//! method ID, and registers `nativeOnEvent(I[B)V` with `RegisterNatives` so the
+//! method ID, and registers `nativeOnEvent(JI[B)V` with `RegisterNatives` so the
 //! Java package name is never hardcoded in Rust. JVM callbacks enter a
 //! process-static router: critical signals are latched, service completions share
 //! a bounded FIFO, and ordinary SDK events use a fixed-capacity queue drained
@@ -73,8 +73,7 @@ fn native_on_event<'local>(
     event_type: jint,
     payload: JByteArray<'local>,
 ) -> jni::errors::Result<()> {
-    let active = crate::session::active_generation();
-    if active == 0 || generation as u64 != active {
+    if !crate::session::accepts_generation(generation as u64) {
         return Ok(());
     }
     let len = if payload.is_null() {
@@ -154,7 +153,7 @@ fn install(env: &mut Env<'_>, state: &OnCreateState, vm: &JavaVM) -> jni::errors
     let class = env.get_object_class(&*shim)?;
     let dispatch = env.get_method_id(&class, jni::jni_str!("dispatch"), jni::jni_sig!("(I[B)V"))?;
 
-    // SAFETY: `native_on_event` is a static method matching `(I[B)V`; the
+    // SAFETY: `native_on_event` is a static method matching `(JI[B)V`; the
     // generated `NativeMethod` wrapper performs the static/instance ABI check.
     unsafe {
         env.register_native_methods(&class, &[NATIVE_ON_EVENT])?;

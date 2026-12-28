@@ -17,6 +17,15 @@ fn snap_shots_renders_presets_with_hide_ui_and_safe_area() {
             "version": 1,
             "name": "shot_demo",
             "canvas": { "width": 120, "height": 80, "background": [0.1, 0.1, 0.2, 1.0] },
+            "ui": {
+                "root": {
+                    "type": "stack",
+                    "direction": "column",
+                    "children": [
+                        { "type": "button", "name": "hud_btn", "label": "Go", "width": 60, "height": 24 }
+                    ]
+                }
+            },
             "root_entities": [
                 {
                     "id": 1,
@@ -47,7 +56,10 @@ fn snap_shots_renders_presets_with_hide_ui_and_safe_area() {
             "shots": [
                 { "name": "phone", "preset": "play-phone-1080x1920", "tick": 2 },
                 { "name": "feature", "preset": "play-feature-1024x500", "tick": 2, "hide_ui": true },
-                { "name": "phone_again", "preset": "play-phone-1080x1920", "tick": 2 }
+                { "name": "phone_again", "preset": "play-phone-1080x1920", "tick": 2 },
+                { "name": "ui_safe", "width": 120, "height": 80, "tick": 2 },
+                { "name": "ui_nosafe", "width": 120, "height": 80, "tick": 2, "safe_area": [0, 0, 0, 0] },
+                { "name": "ui_hidden", "width": 120, "height": 80, "tick": 2, "hide_ui": true }
             ]
         }"#,
     )
@@ -62,7 +74,7 @@ fn snap_shots_renders_presets_with_hide_ui_and_safe_area() {
     );
     let value = stdout_json(&output);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["count"], 3);
+    assert_eq!(value["count"], 6);
     let shots = value["shots"].as_array().unwrap();
     assert_eq!(shots[0]["name"], "phone");
     assert_eq!(shots[0]["width"], 1080);
@@ -73,11 +85,34 @@ fn snap_shots_renders_presets_with_hide_ui_and_safe_area() {
     assert_eq!(shots[1]["hide_ui"], true);
     // Identical scene/seed/date/tick produce the exact same state hash.
     assert_eq!(shots[0]["state_hash"], shots[2]["state_hash"]);
-    for name in ["phone.png", "feature.png", "phone_again.png"] {
+    for name in [
+        "phone.png",
+        "feature.png",
+        "phone_again.png",
+        "ui_safe.png",
+        "ui_nosafe.png",
+        "ui_hidden.png",
+    ] {
         let p = dir.join("out").join(name);
         let bytes = std::fs::read(&p).unwrap();
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "{name} must be PNG");
     }
+
+    // hide_ui removes UI pixels from the capture.
+    let img_safe = mp_tools::png_ops::read_png(dir.join("out/ui_safe.png")).unwrap();
+    let img_nosafe = mp_tools::png_ops::read_png(dir.join("out/ui_nosafe.png")).unwrap();
+    let img_hidden = mp_tools::png_ops::read_png(dir.join("out/ui_hidden.png")).unwrap();
+    let non_bg_safe = shots[3]["non_background_pixels"].as_u64().unwrap();
+    let non_bg_hidden = shots[5]["non_background_pixels"].as_u64().unwrap();
+    assert!(
+        non_bg_hidden < non_bg_safe,
+        "hide_ui must remove UI pixels: hidden={non_bg_hidden}, safe={non_bg_safe}"
+    );
+    assert_ne!(img_safe.rgba, img_hidden.rgba, "hide_ui must change pixels");
+    assert_ne!(
+        img_safe.rgba, img_nosafe.rgba,
+        "safe_area [4,8,4,8] must shift UI layout pixels"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

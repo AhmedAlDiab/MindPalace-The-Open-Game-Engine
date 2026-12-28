@@ -137,9 +137,8 @@ fn contain_path(root: &str, raw: &str) -> Result<String, (u8, Value)> {
     let rel_str = if candidate.is_absolute() {
         let canon_root =
             std::fs::canonicalize(root_path).unwrap_or_else(|_| root_path.to_path_buf());
-        let canon_cand =
-            std::fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
-        if !canon_cand.starts_with(&canon_root) {
+        let resolved = resolve_absolute_path(candidate);
+        if !resolved.starts_with(&canon_root) {
             return Err((
                 EXIT_VALIDATION,
                 json!({
@@ -149,7 +148,7 @@ fn contain_path(root: &str, raw: &str) -> Result<String, (u8, Value)> {
                 }),
             ));
         }
-        return Ok(canon_cand.to_string_lossy().into_owned());
+        return Ok(resolved.to_string_lossy().into_owned());
     } else {
         raw
     };
@@ -165,6 +164,51 @@ fn contain_path(root: &str, raw: &str) -> Result<String, (u8, Value)> {
                 }),
             )
         })
+}
+
+fn resolve_absolute_path(path: &Path) -> std::path::PathBuf {
+    use std::path::{Component, PathBuf};
+
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    let mut existing = path.to_path_buf();
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        tail.push(name.to_os_string());
+        if !existing.pop() {
+            break;
+        }
+    }
+    let mut resolved = std::fs::canonicalize(&existing).unwrap_or(existing);
+    for seg in tail.into_iter().rev() {
+        let seg_path = Path::new(&seg);
+        if let Some(comp) = seg_path.components().next() {
+            match comp {
+                Component::ParentDir => {
+                    resolved.pop();
+                }
+                Component::CurDir => {}
+                Component::Normal(n) => resolved.push(n),
+                _ => resolved.push(&seg),
+            }
+        }
+    }
+    // Also fold any `..` / `.` components that appeared before the missing prefix.
+    let mut normalized = PathBuf::new();
+    for comp in resolved.components() {
+        match comp {
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::CurDir => {}
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
 }
 
 fn dispatch_op(

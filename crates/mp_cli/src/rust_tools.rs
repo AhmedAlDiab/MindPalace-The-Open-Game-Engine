@@ -26,6 +26,7 @@ pub(crate) struct CargoStage {
 pub(crate) struct CargoScope {
     pub root: PathBuf,
     packages: Option<Vec<String>>,
+    indexed_packages: Vec<String>,
     package_dirs: Vec<PathBuf>,
     locked: bool,
 }
@@ -46,13 +47,13 @@ impl CargoScope {
         self.packages.is_some()
     }
 
-    /// Owned package directories (`root`, plus concrete workspace members).
+    /// Owned package directories (`root`, plus concrete and glob-expanded workspace members).
     pub fn package_dirs(&self) -> Vec<PathBuf> {
         self.package_dirs.clone()
     }
 
     pub fn package_names(&self) -> Vec<String> {
-        self.packages.clone().unwrap_or_default()
+        self.indexed_packages.clone()
     }
 
     /// Preserve `--locked` for established projects. A fresh scaffold has no
@@ -136,50 +137,34 @@ pub(crate) fn cargo_scope(input: &Path) -> Option<CargoScope> {
                 .and_then(|manifest| manifest.workspace.as_ref())
                 .map(|workspace| workspace.members.clone())
                 .unwrap_or_default();
+            let member_dirs = expand_workspace_members(&current, &workspace_members);
+            let mut indexed_packages = Vec::new();
+            let mut package_dirs = Vec::new();
+            if let Some(package) = manifest.as_ref().and_then(|item| item.package.as_ref()) {
+                indexed_packages.push(package.name.clone());
+                package_dirs.push(current.clone());
+            }
+            for dir in member_dirs {
+                if let Ok(member_manifest) = CargoManifest::read(&dir.join("Cargo.toml"))
+                    && let Some(package) = member_manifest.package
+                {
+                    indexed_packages.push(package.name);
+                    package_dirs.push(dir);
+                }
+            }
+            indexed_packages.sort();
+            indexed_packages.dedup();
+            package_dirs.sort();
+            package_dirs.dedup();
             let packages = manifest
                 .as_ref()
                 .and_then(|manifest| manifest.package.as_ref())
-                .map(|package| {
-                    let mut packages = vec![package.name.clone()];
-                    for member in &workspace_members {
-                        // Game scaffolds list concrete `core` and `host`
-                        // paths. Ignore wildcard entries rather than scanning
-                        // outside the declared workspace boundary.
-                        if member.contains('*') || member.contains('?') {
-                            continue;
-                        }
-                        let child = current.join(member).join("Cargo.toml");
-                        if let Ok(manifest) = CargoManifest::read(&child)
-                            && let Some(package) = manifest.package
-                        {
-                            packages.push(package.name);
-                        }
-                    }
-                    packages.sort();
-                    packages.dedup();
-                    packages
-                });
-            let mut package_dirs = Vec::new();
-            if manifest.as_ref().is_some_and(|item| item.package.is_some()) {
-                package_dirs.push(current.clone());
-                for member in &workspace_members {
-                    if member.contains('*') || member.contains('?') {
-                        continue;
-                    }
-                    let dir = current.join(member);
-                    if CargoManifest::read(&dir.join("Cargo.toml"))
-                        .is_ok_and(|item| item.package.is_some())
-                    {
-                        package_dirs.push(dir);
-                    }
-                }
-            }
-            package_dirs.sort();
-            package_dirs.dedup();
+                .map(|_| indexed_packages.clone());
             let locked = has_workspace_lockfile(&current);
             return Some(CargoScope {
                 root: current,
                 packages,
+                indexed_packages,
                 package_dirs,
                 locked,
             });
@@ -193,6 +178,87 @@ pub(crate) fn cargo_scope(input: &Path) -> Option<CargoScope> {
             return None;
         }
     }
+}
+
+fn expand_workspace_members(root: &Path, members: &[String]) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for member in members {
+        let normalized = member.replace('\\', "/");
+        if normalized.split('/').any(|seg| seg == "..") {
+            continue;
+        }
+        if normalized.contains('*') || normalized.contains('?') {
+            let (base_rel, pattern) = match normalized.rsplit_once('/') {
+                Some((prefix, pat)) if !prefix.contains('*') && !prefix.contains('?') => {
+                    (prefix, pat)
+                }
+                None => ("", normalized.as_str()),
+                _ => continue,
+            };
+            let scan_dir = if base_rel.is_empty() {
+                root.to_path_buf()
+            } else {
+                root.join(base_rel)
+            };
+            let Ok(entries) = std::fs::read_dir(&scan_dir) else {
+                continue;
+            };
+            let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            children.sort();
+            for child in children {
+                let Ok(meta) = std::fs::symlink_metadata(&child) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    continue;
+                }
+                let Some(name) = child.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if wildcard_match(pattern, name) && child.join("Cargo.toml").is_file() {
+                    dirs.push(child);
+                }
+            }
+        } else {
+            let dir = root.join(member);
+            if let Ok(meta) = std::fs::symlink_metadata(&dir)
+                && !meta.file_type().is_symlink()
+                && meta.is_dir()
+                && dir.join("Cargo.toml").is_file()
+            {
+                dirs.push(dir);
+            }
+        }
+    }
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let (p, t) = (pattern.as_bytes(), text.as_bytes());
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star, mut match_ti) = (None, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == b'?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == b'*' {
+            star = Some(pi);
+            match_ti = ti;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            match_ti += 1;
+            ti = match_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == b'*' {
+        pi += 1;
+    }
+    pi == p.len()
 }
 
 pub(crate) fn run_cargo(root: &Path, args: &[String]) -> CargoStage {

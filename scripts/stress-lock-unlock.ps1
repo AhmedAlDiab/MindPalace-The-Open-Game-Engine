@@ -127,6 +127,35 @@ if ($crashes -match "FATAL EXCEPTION" -or $fatal -match "FATAL EXCEPTION") {
     $failures++
 }
 
+$mpLog = Invoke-Adb logcat -d -s MindPalace:V
+$mpLogText = ($mpLog | Out-String)
+if ($mpLogText -match "surface initialised") {
+    Write-Host "PASS: surface initialised marker observed" -ForegroundColor Green
+} else {
+    Write-Host "FAIL: missing 'surface initialised' marker in MindPalace log" -ForegroundColor Red
+    $failures++
+}
+if ($mpLogText -match "surface terminated; device retained") {
+    Write-Host "PASS: surface terminated marker observed" -ForegroundColor Green
+} else {
+    Write-Host "FAIL: missing 'surface terminated; device retained' marker in MindPalace log" -ForegroundColor Red
+    $failures++
+}
+if ($Package -eq "com.mindpalace.m0") {
+    if ($mpLogText -match "m0 lifecycle: Resumed") {
+        Write-Host "PASS: m0 lifecycle Resumed marker observed" -ForegroundColor Green
+    } else {
+        Write-Host "FAIL: missing 'm0 lifecycle: Resumed' marker in MindPalace log" -ForegroundColor Red
+        $failures++
+    }
+    if ($mpLogText -match "m0 frame ") {
+        Write-Host "PASS: m0 frame marker observed" -ForegroundColor Green
+    } else {
+        Write-Host "FAIL: missing 'm0 frame ' marker in MindPalace log" -ForegroundColor Red
+        $failures++
+    }
+}
+
 if ($failures -gt 0) {
     Write-Host "STRESS FAILED ($failures failure(s))" -ForegroundColor Red
     exit 1
@@ -134,4 +163,4 @@ if ($failures -gt 0) {
 
 Write-Host "STRESS PASSED: $Cycles lock/unlock cycles survived" -ForegroundColor Green
 Write-Host "Log excerpt (MindPalace):"
-Invoke-Adb logcat -d -s MindPalace:V | Select-Object -Last 20
+$mpLog | Select-Object -Last 20

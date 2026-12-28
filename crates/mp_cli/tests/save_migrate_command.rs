@@ -196,4 +196,33 @@ fn dry_run_validates_data_field_duplicates_and_32_step_boundary() {
     assert_eq!(val["ok"], true);
     assert_eq!(val["slots"][0]["chain"].as_array().unwrap().len(), 32);
     let _ = std::fs::remove_dir_all(&dir_32);
+
+    // 4. Oversized migration table (33 steps) fails with TooManyHops
+    let dir_33 = temp_dir("chain-33");
+    let steps_33: Vec<String> = (1..=33)
+        .map(|i| format!(r#"{{"from":{i},"to":{},"ops":[]}}"#, i + 1))
+        .collect();
+    std::fs::write(
+        dir_33.join("save_migrations.json"),
+        format!("[{}]", steps_33.join(",")),
+    )
+    .unwrap();
+    std::fs::write(dir_33.join("slot.json"), r#"{"version":1,"data":{}}"#).unwrap();
+    let out4 = Command::new(mp())
+        .args([
+            "save",
+            "migrate",
+            dir_33.to_str().unwrap(),
+            "--dry-run",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out4.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out4.stdout).contains("TooManyHops"),
+        "{}",
+        String::from_utf8_lossy(&out4.stdout)
+    );
+    let _ = std::fs::remove_dir_all(&dir_33);
 }

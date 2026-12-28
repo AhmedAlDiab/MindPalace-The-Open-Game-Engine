@@ -215,7 +215,7 @@ pub fn cmd_build_android(
         manifest.android.icon_foreground.as_deref(),
         manifest.android.icon_background.as_deref(),
     )?;
-    let validated_ndk = crate::android_toolchain::validate_ndk()
+    let validated_ndk = crate::android_toolchain::validate_ndk_for(&android_dir)
         .map_err(|message| report_failure(ErrorClass::Toolchain, message))?;
     let gradle = locate_gradle(&android_dir)
         .map_err(|error| report_failure(ErrorClass::Toolchain, error.message))?;
@@ -1191,7 +1191,7 @@ fn verify_16kb(
         )));
     }
 
-    let readelf = locate_llvm_readelf()?;
+    let readelf = locate_llvm_readelf(android_dir)?;
     let mut passed = true;
     let mut details = Vec::new();
     let inspect = |abi: &str, label: &str, so: &Path| {
@@ -1236,10 +1236,10 @@ fn verify_16kb(
 
     let mut zipalign_ok = true;
     let mut zipalign_details = Vec::new();
-    let zipalign = match locate_zipalign() {
+    let zipalign = match locate_zipalign(android_dir) {
         Some(path) => Some(path),
         None if require_zipalign => {
-            let searched: Vec<String> = zipalign_candidates()
+            let searched: Vec<String> = zipalign_candidates_for(android_dir)
                 .iter()
                 .map(|path| path.display().to_string())
                 .collect();
@@ -1284,14 +1284,18 @@ fn verify_16kb(
     }))
 }
 
-fn locate_llvm_readelf() -> Result<PathBuf, CliError> {
-    // Same fallback chain as run_gradle: env vars, then the conventional
-    // per-user SDK layout under LOCALAPPDATA.
-    let ndk_dir = crate::android_toolchain::ndk();
+fn locate_llvm_readelf(android_dir: &Path) -> Result<PathBuf, CliError> {
+    // Same fallback chain as run_gradle and Gradle local.properties.
+    let ndk_dir = crate::android_toolchain::ndk_for_android_dir(android_dir);
     if let Some(ndk) = ndk_dir
         && ndk.is_dir()
     {
-        for host in ["windows-x86_64", "linux-x86_64", "darwin-x86_64"] {
+        for host in [
+            "windows-x86_64",
+            "linux-x86_64",
+            "darwin-arm64",
+            "darwin-x86_64",
+        ] {
             let candidate = Path::new(&ndk)
                 .join("toolchains/llvm/prebuilt")
                 .join(host)
@@ -1328,8 +1332,8 @@ fn locate_llvm_readelf() -> Result<PathBuf, CliError> {
     }
 }
 
-fn locate_zipalign() -> Option<PathBuf> {
-    locate_zipalign_with(zipalign_candidates(), |exe| {
+fn locate_zipalign(android_dir: &Path) -> Option<PathBuf> {
+    locate_zipalign_with(zipalign_candidates_for(android_dir), |exe| {
         ProcessCommand::new(exe)
             .arg("-h")
             .stdout(Stdio::null())
@@ -1368,8 +1372,8 @@ fn check_readelf_status(success: bool, stderr: &[u8], so: &str) -> Result<(), Cl
 }
 
 /// Every location the 16 KB gate probes for `zipalign`, most specific first.
-fn zipalign_candidates() -> Vec<PathBuf> {
-    zipalign_candidates_in(crate::android_toolchain::sdk().as_deref())
+fn zipalign_candidates_for(android_dir: &Path) -> Vec<PathBuf> {
+    zipalign_candidates_in(crate::android_toolchain::sdk_for_android_dir(android_dir).as_deref())
 }
 
 fn zipalign_candidates_in(sdk: Option<&Path>) -> Vec<PathBuf> {

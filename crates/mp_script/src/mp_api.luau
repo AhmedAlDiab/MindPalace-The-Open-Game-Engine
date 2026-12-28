@@ -1,3 +1,10 @@
+-- Async storage contract
+-- `storage_set` and `storage_get` access session RAM synchronously.
+-- `storage_save`, `storage_load`, and `storage_delete` enqueue async host I/O on a 16-entry queue;
+-- returning true means queued, not durable. Full-queue save/delete rolls back optimistic RAM writes.
+-- `storage_poll` drains one `script.`-namespaced host reply as `(status, key, detail)` where status
+-- is "written", "value", "missing", "deleted", "corrupted", "bad_payload", or "failed" with detail,
+-- or `(nil, nil, nil)` when empty. Use `storage_poll` to distinguish failed writes from durable ones.
 local mp: {
     camera_follow: (id: number) -> boolean,
     camera_set_position: (x: number, y: number) -> boolean,

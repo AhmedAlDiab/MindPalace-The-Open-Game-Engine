@@ -41,7 +41,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
         purpose: "Bake a glTF 2.0 .glb/.gltf into binary MPM2 .mesh plus .mesh.json.",
         exit_codes: &[0, 1, 2],
         reference: REF_RUST,
-        keywords: &["mesh", "3d", "gltf", "glb", "mpm1", "model", "bake"],
+        keywords: &["mesh", "3d", "gltf", "glb", "mpm2", "mpm1", "model", "bake"],
     },
     CommandMeta {
         name: "bake spine",

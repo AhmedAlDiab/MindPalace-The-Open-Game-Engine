@@ -3259,6 +3259,15 @@ fn snap_modes_reject_direct_conflicts() {
         assert!(command.clone().try_get_matches_from(args).is_err());
     }
 }
+fn bench_verdict(profile: &str, measured_ok: bool) -> (bool, bool, Option<&'static str>, u8) {
+    let gate_applies = profile == "release";
+    let pass = measured_ok || !gate_applies;
+    let note =
+        (!gate_applies).then_some("timing gates target --release builds; this is a debug run");
+    let exit_code = if pass { 0 } else { EXIT_TOOLCHAIN };
+    (gate_applies, pass, note, exit_code)
+}
+
 fn bench_status(report: &mut Value, pass: bool) {
     if !pass {
         failure_fields(report, EXIT_TOOLCHAIN, "benchmark timing gate failed");
@@ -3319,11 +3328,8 @@ fn cmd_bench(quads: usize, frames: u64, json_output: bool, verbose: bool) -> Res
     } else {
         "release"
     };
-    let gate_applies = profile == "release";
     let measured = avg_build_ms < 1.0 && max_build_ms < 1.0 && p95_frame_ms < 16.6;
-    let pass = measured || !gate_applies;
-    let note =
-        (!gate_applies).then_some("timing gates target --release builds; this is a debug run");
+    let (gate_applies, pass, note, _exit_code) = bench_verdict(profile, measured);
     if json_output {
         let mut report = json!({
             "ok": pass,
@@ -3907,20 +3913,40 @@ fn cmd_schema_digest(three_d: bool, json_output: bool, verbose: bool) -> Result<
         mp_tools::scene_schema_value()
     };
     let digest = schema_digest::digest(&schema);
+    let text =
+        schema_digest::check_digest_ceiling(&digest, three_d).map_err(CliError::validation)?;
     if json_output {
         print_json_with(&schema_digest::render_json(&digest), verbose);
     } else {
-        let text = schema_digest::render_text(&digest);
-        if three_d && text.len() > schema_digest::MAX_DIGEST_3D_BYTES {
-            return Err(CliError::validation(format!(
-                "3D schema digest is {} B, exceeding ceiling {} B",
-                text.len(),
-                schema_digest::MAX_DIGEST_3D_BYTES
-            )));
-        }
         print!("{text}");
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod bench_verdict_tests {
+    use super::*;
+
+    #[test]
+    fn bench_verdict_enforces_release_timing_gate_and_debug_note() {
+        let (gate, pass, note, code) = bench_verdict("release", true);
+        assert!(gate);
+        assert!(pass);
+        assert!(note.is_none());
+        assert_eq!(code, 0);
+
+        let (gate, pass, note, code) = bench_verdict("release", false);
+        assert!(gate);
+        assert!(!pass);
+        assert!(note.is_none());
+        assert_eq!(code, EXIT_TOOLCHAIN);
+
+        let (gate, pass, note, code) = bench_verdict("debug", false);
+        assert!(!gate);
+        assert!(pass);
+        assert!(note.is_some_and(|n| n.contains("debug")));
+        assert_eq!(code, 0);
+    }
 }
 
 #[cfg(test)]

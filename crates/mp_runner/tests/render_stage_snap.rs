@@ -210,8 +210,19 @@ fn clearing_render_stage_survives_under_2d_overlay_in_snap() {
     let code = run_with_args::<ClearingStagePlugin>(&args);
     assert_eq!(code, std::process::ExitCode::SUCCESS);
     let crop = mp_tools::png_ops::read_png(&out).unwrap();
-    let expected = mp_tools::png_ops::crop_rgba(&img.rgba, 64, 64, [8, 12, 36, 32]).unwrap();
-    assert_eq!((crop.width, crop.height, crop.rgba), expected);
+    assert_eq!((crop.width, crop.height), (36, 32));
+    assert_eq!(crop.rgba.len(), 36 * 32 * 4);
+    for y in 0..32usize {
+        for x in 0..36usize {
+            let dst = (y * 36 + x) * 4;
+            let src = ((y + 12) * 64 + (x + 8)) * 4;
+            assert_eq!(
+                &crop.rgba[dst..dst + 4],
+                &img.rgba[src..src + 4],
+                "crop pixel mismatch at ({x}, {y})"
+            );
+        }
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

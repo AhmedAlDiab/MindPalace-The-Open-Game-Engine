@@ -123,7 +123,10 @@ impl HotReload {
         }
 
         for parent in parents {
-            let mode = if asset_dirs.contains(&parent) || shader_dirs.contains(&parent) {
+            let mode = if asset_dirs.contains(&parent)
+                || shader_dirs.contains(&parent)
+                || script_dirs.contains(&parent)
+            {
                 RecursiveMode::Recursive
             } else {
                 RecursiveMode::NonRecursive
@@ -517,5 +520,56 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(dir);
         panic!("material WGSL hot reload did not emit ReloadEvent::Shader within 5s");
+    }
+
+    #[test]
+    fn watcher_detects_nested_asset_and_shader_subdirectories() {
+        let dir = temp_dir("nested_watch");
+        let assets = dir.join("assets");
+        let assets_sub = assets.join("ui/sub");
+        let shaders = dir.join("shaders");
+        let shaders_sub = shaders.join("fx");
+        std::fs::create_dir_all(&assets_sub).unwrap();
+        std::fs::create_dir_all(&shaders_sub).unwrap();
+        let scene = dir.join("main.scene.json");
+        std::fs::write(&scene, scene_json("0.5, 0.5, 0.5, 1.0")).unwrap();
+        let nested_asset = assets_sub.join("hero.atlas.json");
+        let nested_shader = shaders_sub.join("tint.wgsl");
+        std::fs::write(&nested_asset, "{}").unwrap();
+        std::fs::write(&nested_shader, "fn fs_material() {}").unwrap();
+
+        let mut hot_reload = HotReload::new(
+            &scene,
+            None,
+            std::slice::from_ref(&assets),
+            std::slice::from_ref(&shaders),
+            &[],
+            || {},
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        std::fs::write(&nested_asset, r#"{"width":1}"#).unwrap();
+        std::fs::write(&nested_shader, "fn fs_material() { /* updated */ }").unwrap();
+
+        let mut saw_asset = false;
+        let mut saw_shader = false;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && !(saw_asset && saw_shader) {
+            for event in hot_reload.poll(Instant::now()) {
+                match event {
+                    ReloadEvent::Asset { path } if path.ends_with("hero.atlas.json") => {
+                        saw_asset = true;
+                    }
+                    ReloadEvent::Shader { path, .. } if path.ends_with("tint.wgsl") => {
+                        saw_shader = true;
+                    }
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(saw_asset, "expected nested asset reload event");
+        assert!(saw_shader, "expected nested shader reload event");
     }
 }

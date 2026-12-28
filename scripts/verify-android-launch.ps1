@@ -396,8 +396,36 @@ try {
                 Write-Host "FAIL: process died or restarted on Back (pid '$backBefore' -> '$backPid')" -ForegroundColor Red
                 $failed = $true
             }
+            $backActivities = (Invoke-Adb shell dumpsys activity activities | Out-String)
+            $backWindow = (Invoke-Adb shell dumpsys window | Out-String)
+            $escapedPkg = [regex]::Escape($Package)
+            $stillForeground = @($resumedPatterns | Where-Object { $backActivities -match $_ }).Count -gt 0 -or
+                ($backWindow -match "mCurrentFocus=.*$escapedPkg")
+            if (-not $stillForeground) {
+                Write-Host "PASS: $Package left foreground after Back" -ForegroundColor Green
+            } else {
+                Write-Host "FAIL: $Package remained in foreground after Back" -ForegroundColor Red
+                $failed = $true
+            }
             Invoke-Adb shell am start -W -n "$Package/$Activity" | Out-Null
             Start-Sleep -Seconds 2
+            $relaunchActivities = (Invoke-Adb shell dumpsys activity activities | Out-String)
+            $relaunchWindow = (Invoke-Adb shell dumpsys window | Out-String)
+            $relaunched = @($resumedPatterns | Where-Object { $relaunchActivities -match $_ }).Count -gt 0 -or
+                ($relaunchWindow -match "mCurrentFocus=.*$escapedPkg")
+            if ($relaunched) {
+                Write-Host "PASS: $Package returned to foreground after relaunch" -ForegroundColor Green
+            } else {
+                Write-Host "FAIL: $Package did not return to foreground after relaunch" -ForegroundColor Red
+                $failed = $true
+            }
+            $relaunchLog = (Invoke-Adb logcat -d -v brief "--pid=$backBefore" | Out-String)
+            if ($relaunchLog -match "surface initialised|Resumed|WindowCreated") {
+                Write-Host "PASS: lifecycle resume / surface recreation marker observed" -ForegroundColor Green
+            } else {
+                Write-Host "FAIL: missing lifecycle resume / surface recreation marker after relaunch" -ForegroundColor Red
+                $failed = $true
+            }
         }
     }
 

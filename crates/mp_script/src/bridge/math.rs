@@ -43,13 +43,7 @@ pub(super) fn bind_math_rng_clock(
                 .map_err(|_| mlua::Error::RuntimeError("rng lock poisoned".to_owned()))?
                 .next_u64(),
         };
-        let span = (max as i128 - min as i128) as u128 + 1;
-        let offset = if span > u64::MAX as u128 {
-            raw as u128
-        } else {
-            raw as u128 % span
-        };
-        Ok((min as i128 + offset as i128) as i64)
+        Ok(rng_range_sample(min, max, raw))
     })?;
     mp.set("rng_range", rng_range_fn)?;
 
@@ -63,6 +57,19 @@ pub(super) fn bind_math_rng_clock(
     mp.set("utc_secs", utc_fn)
 }
 
+fn rng_range_sample(min: i64, max: i64, raw: u64) -> i64 {
+    if max <= min {
+        return min;
+    }
+    let span = (max as i128 - min as i128) as u128 + 1;
+    let offset = if span > u64::MAX as u128 {
+        raw as u128
+    } else {
+        raw as u128 % span
+    };
+    (min as i128 + offset as i128) as i64
+}
+
 // Only clocks need exact arity: even a single explicit nil is an error.
 fn clock<R>(args: MultiValue, read: impl FnOnce(&GameApp) -> R) -> mlua::Result<R> {
     with_current_app(|app| {
@@ -74,4 +81,25 @@ fn clock<R>(args: MultiValue, read: impl FnOnce(&GameApp) -> R) -> mlua::Result<
         Ok(read(app))
     })
     .ok_or_else(no_scope)?
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn rng_range_spans_full_i64_range_without_overflow() {
+        assert_eq!(rng_range_sample(i64::MIN, i64::MAX, 0), i64::MIN);
+        assert_eq!(rng_range_sample(i64::MIN, i64::MAX, u64::MAX), i64::MAX);
+        assert_eq!(rng_range_sample(7, 7, 12345), 7);
+        assert_eq!(rng_range_sample(10, 5, 12345), 10);
+
+        let mut rng = DeterministicRng::new(42);
+        let values: BTreeSet<i64> = (0..16)
+            .map(|_| rng_range_sample(i64::MIN, i64::MAX, rng.next_u64()))
+            .collect();
+        assert!(values.len() > 8, "expected varied samples, got {values:?}");
+    }
 }

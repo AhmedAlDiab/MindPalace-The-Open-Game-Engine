@@ -181,7 +181,21 @@ impl Stack {
                     ];
                     Some((self.string(1)?, rgba))
                 },
-                |app, (name, rgba)| app.ui_set_color(name, rgba),
+                |app, (name, rgba)| {
+                    if name.is_empty() || name.len() > mp_schema::MAX_WIDGET_NAME_BYTES {
+                        return false;
+                    }
+                    let is_image = app
+                        .scene()
+                        .ui
+                        .as_ref()
+                        .is_some_and(|doc| widget_has_named_image(&doc.root, name));
+                    if !is_image {
+                        app.ui_mutations_mut().note_dropped();
+                        return false;
+                    }
+                    app.ui_set_color(name, rgba)
+                },
             ),
         }?;
         Ok(Reply::Bool(changed))
@@ -260,58 +274,10 @@ pub(super) fn bind_storage_callbacks(
         })?
     };
     mp.set("storage_get", get)?;
-    let storage_poll_fn = lua.create_function(|_, ()| {
+    let storage_poll_fn = lua.create_function(|_, args: mlua::MultiValue| {
         scoped(
-            || Some(()),
-            |app, ()| {
-                app.take_script_storage_reply().map(|reply| match reply {
-                    mp_platform::storage::StorageReply::Written { key } => (
-                        "written",
-                        key.strip_prefix("script.").unwrap_or(&key).to_owned(),
-                        None,
-                    ),
-                    mp_platform::storage::StorageReply::Value { key, .. } => (
-                        "value",
-                        key.strip_prefix("script.").unwrap_or(&key).to_owned(),
-                        None,
-                    ),
-                    mp_platform::storage::StorageReply::Missing { key } => (
-                        "missing",
-                        key.strip_prefix("script.").unwrap_or(&key).to_owned(),
-                        None,
-                    ),
-                    mp_platform::storage::StorageReply::Deleted { key } => (
-                        "deleted",
-                        key.strip_prefix("script.").unwrap_or(&key).to_owned(),
-                        None,
-                    ),
-                    mp_platform::storage::StorageReply::Corrupted { key } => (
-                        "corrupted",
-                        key.strip_prefix("script.").unwrap_or(&key).to_owned(),
-                        None,
-                    ),
-                    mp_platform::storage::StorageReply::BadPayload { key } => (
-                        "bad_payload",
-                        key.as_deref()
-                            .map(|k| k.strip_prefix("script.").unwrap_or(k).to_owned())
-                            .unwrap_or_default(),
-                        None,
-                    ),
-                    mp_platform::storage::StorageReply::Failed { key, reason } => (
-                        "failed",
-                        key.as_deref()
-                            .map(|k| k.strip_prefix("script.").unwrap_or(k).to_owned())
-                            .unwrap_or_default(),
-                        Some(reason),
-                    ),
-                    mp_platform::storage::StorageReply::Keys(_)
-                    | mp_platform::storage::StorageReply::ListFailed
-                    | mp_platform::storage::StorageReply::Flushed
-                    | mp_platform::storage::StorageReply::Invalid => {
-                        ("invalid", String::new(), None)
-                    }
-                })
-            },
+            || args.is_empty().then_some(()),
+            |app, ()| storage::poll(app),
         )
         .map(|reply| match reply {
             Some((status, key, detail)) => (Some(status), Some(key), detail),
@@ -387,4 +353,16 @@ pub(crate) fn bind_hud(lua: &Lua, mp: &Table) -> mlua::Result<()> {
     bind!(lua, mp, "ui_disabled", Disabled);
     bind!(lua, mp, "ui_color", Color);
     Ok(())
+}
+
+fn widget_has_named_image(widget: &mp_schema::WidgetDef, name: &str) -> bool {
+    use mp_schema::WidgetDef;
+    match widget {
+        WidgetDef::Image(img) => img.name.as_deref() == Some(name),
+        WidgetDef::Stack(s) => s.children.iter().any(|c| widget_has_named_image(c, name)),
+        WidgetDef::GridLayout(g) => g.children.iter().any(|c| widget_has_named_image(c, name)),
+        WidgetDef::Scroll(s) => s.children.iter().any(|c| widget_has_named_image(c, name)),
+        WidgetDef::Modal(m) => m.children.iter().any(|c| widget_has_named_image(c, name)),
+        _ => false,
+    }
 }

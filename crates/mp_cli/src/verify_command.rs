@@ -141,12 +141,22 @@ pub(crate) fn run(opts: VerifyOptions) -> Result<u8, CliError> {
         .is_some_and(|exp| frame.audio_hash != exp);
     let assertions_ok = !hash_mismatch && !audio_hash_mismatch && log_checks.ok;
 
-    let golden = compare_or_update_golden(
-        &golden_abs,
-        &frame.image,
-        opts.tolerance,
-        opts.update && assertions_ok,
-    )?;
+    let golden = if opts.update && !assertions_ok && !golden_abs.exists() {
+        GoldenOutcome {
+            updated: false,
+            diff_pct: 0.0,
+            changed_pixels: 0,
+            dirty_bbox: None,
+            error: None,
+        }
+    } else {
+        compare_or_update_golden(
+            &golden_abs,
+            &frame.image,
+            opts.tolerance,
+            opts.update && assertions_ok,
+        )?
+    };
     let (updated, diff_pct, changed_pixels, dirty_bbox, golden_err) = (
         golden.updated,
         golden.diff_pct,

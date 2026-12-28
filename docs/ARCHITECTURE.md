@@ -101,9 +101,11 @@ buffers or compute, `Features::empty()` under `downlevel_webgl2_defaults()`,
 
 `mp_render_3d` stays opt-in: a 2D-only game adds `0 KB` for it and never links
 the crate. It is GLES3-safe by construction (vertex/index/uniform buffers only,
-`Depth24Plus`, `Features::empty()` under WebGL2 downlevel defaults) and today
-draws procedural lit meshes only; declarative 3D scenes and glTF/OBJ baking
-remain on the roadmap.
+`Depth24Plus`, `Features::empty()` under WebGL2 downlevel defaults) and renders
+both procedural lit meshes and baked `MPM2` assets produced by `mp bake mesh`
+(glTF 2.0/GLB with meshopt compression, LODs, skinning/morphs/animations, and
+KTX2/Basis textures, plus `--legacy-mpm1`), alongside declarative
+`.scene3d.json` scenes.
 
 The hybrid pattern is authoritative: one `wgpu::CommandEncoder`, leading stage
 clears, a depth-tested 3D pass, then a 2D `LoadOp::Load` HUD overlay.

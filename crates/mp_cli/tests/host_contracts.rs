@@ -120,3 +120,43 @@ fn desktop_storage_service_persists_and_cleans_up_temp_files() {
     assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn failed_format_rebuild_and_preview_shader_retain_working_pipeline() {
+    use mp_render::TextureFormat;
+    use mp_render_2d::Renderer2D;
+
+    let mut h = HeadlessRenderer::new(8, 8).expect("headless renderer");
+    let mut r =
+        Renderer2D::new(h.backend_mut(), TextureFormat::Rgba8UnormSrgb).expect("renderer2d");
+    assert!(
+        r.rebuild_for_format(h.backend_mut(), TextureFormat::Depth24Plus)
+            .is_err(),
+        "depth-only format must fail rebuild"
+    );
+    assert_eq!(
+        r.format(),
+        TextureFormat::Rgba8UnormSrgb,
+        "failed rebuild must preserve previous format"
+    );
+
+    let swapped = r.shader_source().replace(
+        "return sampled * input.color_rgba;",
+        "return sampled.bgra * input.color_rgba;",
+    );
+    assert_ne!(swapped, r.shader_source());
+    assert!(
+        r.set_shader(h.backend_mut(), &swapped),
+        "valid preview shader swap must succeed"
+    );
+    assert_eq!(r.shader_source(), swapped);
+    assert!(
+        !r.set_shader(h.backend_mut(), "not valid wgsl"),
+        "invalid preview shader must be rejected"
+    );
+    assert_eq!(
+        r.shader_source(),
+        swapped,
+        "rejected shader must preserve the active shader"
+    );
+}

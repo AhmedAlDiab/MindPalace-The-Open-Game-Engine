@@ -244,3 +244,29 @@ fn undo_detects_conflict_force_corrupt_and_wrong_scene() {
 
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn write_lock_blocks_concurrent_edits_via_file_or_project_dir() {
+    let dir = fixture_dir();
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    let scene = dir.join("scenes/main.scene.json");
+    std::fs::write(&scene, SCENE_LF).unwrap();
+    std::fs::write(
+        dir.join("mindpalace.toml"),
+        "[project]\nname = \"lock_test\"\nmain_scene = \"scenes/main.scene.json\"\n",
+    )
+    .unwrap();
+    let mut lock_os = scene.as_os_str().to_os_string();
+    lock_os.push(".mp-write.lock");
+    let lock_path = PathBuf::from(lock_os);
+    std::fs::write(&lock_path, format!("pid={}\n", std::process::id())).unwrap();
+
+    for target in [scene.to_str().unwrap(), dir.to_str().unwrap()] {
+        let (code, err) = run_json(&["scene", "set", target, "canvas.width", "720", "--json"]);
+        assert_eq!(code, Some(5), "{target}: {err}");
+        assert_eq!(err["ok"], false);
+    }
+    assert_eq!(std::fs::read_to_string(&scene).unwrap(), SCENE_LF);
+    std::fs::remove_file(&lock_path).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}

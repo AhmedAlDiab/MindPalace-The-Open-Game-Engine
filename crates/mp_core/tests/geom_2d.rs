@@ -112,11 +112,20 @@ fn ear_clipping_and_arc_length_splines() {
         .sum();
     assert!((area_sum - 12.0).abs() < 1e-3);
 
-    // Self-intersecting bowtie terminates cleanly under iteration bound.
+    // Self-intersecting bowtie terminates cleanly under iteration bound and is deterministic.
     let bowtie = [[0.0, 0.0], [2.0, 2.0], [2.0, 0.0], [0.0, 2.0]];
     let mut bw = [0usize; 4];
     let mut bt = [[0usize; 3]; 2];
-    let _ = triangulate_ear_clip(&bowtie, &mut bw, &mut bt);
+    let bc = triangulate_ear_clip(&bowtie, &mut bw, &mut bt);
+    assert!(bc <= bt.len(), "triangle count {bc} exceeded output cap");
+    for &[i0, i1, i2] in &bt[..bc] {
+        assert!(i0 < bowtie.len() && i1 < bowtie.len() && i2 < bowtie.len());
+    }
+    let mut bw2 = [0usize; 4];
+    let mut bt2 = [[0usize; 3]; 2];
+    let bc2 = triangulate_ear_clip(&bowtie, &mut bw2, &mut bt2);
+    assert_eq!(bc2, bc);
+    assert_eq!(&bt2[..bc2], &bt[..bc]);
 
     // Non-uniform cubic Bezier sampled uniformly by arc length.
     let bez = ArcLengthTable::<65>::build_cubic_bezier(

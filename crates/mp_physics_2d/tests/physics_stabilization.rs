@@ -311,13 +311,15 @@ fn build_indexed_world() -> (PhysicsWorld2D, BodyId) {
         |pos: [f32; 2]| RigidBody2D::new_dynamic(BodyId(0), boxed, mat, pos, 0.0).unwrap();
     let anchor_body = RigidBody2D::new_static(BodyId(0), boxed, mat, [0.0, 0.0], 0.0).unwrap();
     let anchor = w.add_body(anchor_body).unwrap();
-    let _early = w.add_body(dynamic([0.3, 0.3])).unwrap();
+    let early = w.add_body(dynamic([0.3, 0.3])).unwrap();
     // Advance next_body_id so the next live id probe-collides with `_early`.
-    for _ in 0..511 {
+    for _ in 0..1023 {
         let dummy = w.add_body(dynamic([50.0, 50.0])).unwrap();
         w.remove_body(dummy);
     }
     let target = w.add_body(dynamic([0.6, 0.1])).unwrap();
+    let bucket = |id: BodyId| (id.0.wrapping_mul(0x9E37_79B1) as usize) & 1023;
+    assert_eq!(bucket(early), bucket(target), "ids must share a bucket");
     for i in 0..8 {
         let pos = [(i % 4) as f32 * 0.35, (i / 4) as f32 * 0.35];
         w.add_body(dynamic(pos)).unwrap();
@@ -614,4 +616,18 @@ fn linear_falloff_nonpositive_radius_and_iteration_clamp_stay_finite() {
     world.step(1.0 / 60.0);
     let b = world.body(id).unwrap();
     assert!(b.pos[0].is_finite() && b.vel[0].is_finite() && b.vel[0] < 0.0);
+}
+
+#[test]
+fn convex_polygon_rejects_star_and_double_wound_rings() {
+    use mp_physics_2d::ShapeError;
+    let mut star = [[0.0_f32; 2]; 5];
+    for (i, v) in star.iter_mut().enumerate() {
+        let a = (i * 2) as f32 * core::f32::consts::TAU / 5.0;
+        *v = [a.cos(), a.sin()];
+    }
+    assert_eq!(ConvexPolygon2D::new(&star), Err(ShapeError::NonConvex));
+    let tri = [[0.0, 0.0], [2.0, 0.0], [1.0, 2.0]];
+    let wound = [tri[0], tri[1], tri[2], tri[0], tri[1], tri[2]];
+    assert!(ConvexPolygon2D::new(&wound).is_err());
 }

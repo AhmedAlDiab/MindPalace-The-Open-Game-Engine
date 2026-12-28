@@ -8,6 +8,7 @@ mod ads;
 mod input_bridge;
 mod screenshot;
 mod services;
+mod storage_pending;
 pub use ads::{AdRequest, AdState};
 pub use input_bridge::{
     ClipboardReply, ImeEvent, ImeEventKind, ImeRequest, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_REPLIES,
@@ -129,6 +130,9 @@ impl<T, const N: usize> Queue<T, N> {
             dropped: 0,
         }
     }
+    pub(crate) fn is_full(&self) -> bool {
+        self.len == N
+    }
     pub(crate) fn push(&mut self, value: T) -> bool {
         if self.len == N {
             self.dropped = self.dropped.saturating_add(1);
@@ -155,6 +159,7 @@ pub(crate) struct HostRequests {
     open_urls: Queue<String, MAX_URL_REQUESTS>,
     exit_to_home: bool,
     storage: Queue<StorageRequest, MAX_STORAGE_REQUESTS>,
+    pending_storage: storage_pending::PendingStorage,
     pub(crate) back: bool,
     replies: Queue<StorageReply, MAX_STORAGE_REPLIES>,
     ads: Queue<AdRequest, 16>,
@@ -175,6 +180,7 @@ impl HostRequests {
             open_urls: Queue::new(),
             exit_to_home: false,
             storage: Queue::new(),
+            pending_storage: storage_pending::PendingStorage::new(),
             back: false,
             replies: Queue::new(),
             ads: Queue::new(),
@@ -255,6 +261,19 @@ impl GameApp {
     }
     /// Request storage.
     pub fn request_storage(&mut self, request: StorageRequest) -> bool {
+        if self.host_requests.storage.is_full() {
+            self.host_requests.storage.dropped =
+                self.host_requests.storage.dropped.saturating_add(1);
+            return false;
+        }
+        match &request {
+            StorageRequest::Read { key } => self.host_requests.pending_storage.record_read(key),
+            StorageRequest::Save { key, value } => {
+                self.host_requests.pending_storage.record_save(key, value)
+            }
+            StorageRequest::Delete { key } => self.host_requests.pending_storage.record_delete(key),
+            StorageRequest::List | StorageRequest::Flush => {}
+        }
         self.host_requests.storage.push(request)
     }
     /// Take storage requests.
@@ -268,22 +287,73 @@ impl GameApp {
     /// Deliver a platform result into the app-owned memory view.
     pub fn apply_storage_reply(&mut self, reply: StorageReply) {
         let reply = match reply {
-            StorageReply::Value { key, value } => match self.storage.set(&key, &value) {
-                Ok(()) => StorageReply::Value { key, value },
-                Err(error) => storage_error_reply(Some(key), error),
-            },
-            StorageReply::Missing { key } => match self.storage.remove(&key) {
-                Ok(()) => StorageReply::Missing { key },
-                Err(error) => storage_error_reply(Some(key), error),
-            },
-            StorageReply::Deleted { key } => match self.storage.remove(&key) {
-                Ok(()) => StorageReply::Deleted { key },
-                Err(error) => storage_error_reply(Some(key), error),
-            },
-            StorageReply::Corrupted { key } => match self.storage.remove(&key) {
-                Ok(()) => StorageReply::Corrupted { key },
-                Err(error) => storage_error_reply(Some(key), error),
-            },
+            StorageReply::Value { key, value } => {
+                self.host_requests.pending_storage.pop_read(&key);
+                if self.host_requests.pending_storage.has_mutation(&key) {
+                    StorageReply::Value { key, value }
+                } else {
+                    match self.storage.set(&key, &value) {
+                        Ok(()) | Err(StorageError::QuotaExceeded(_)) => {
+                            StorageReply::Value { key, value }
+                        }
+                        Err(error) => storage_error_reply(Some(key), error),
+                    }
+                }
+            }
+            StorageReply::Missing { key } => {
+                self.host_requests.pending_storage.pop_read(&key);
+                if self.host_requests.pending_storage.has_mutation(&key) {
+                    StorageReply::Missing { key }
+                } else {
+                    match self.storage.remove(&key) {
+                        Ok(()) => StorageReply::Missing { key },
+                        Err(error) => storage_error_reply(Some(key), error),
+                    }
+                }
+            }
+            StorageReply::Written { key } => {
+                let saved = self.host_requests.pending_storage.pop_save(&key);
+                if !self.host_requests.pending_storage.has_mutation(&key)
+                    && let Some(bytes) = saved
+                {
+                    let _ = self.storage.set(&key, &bytes);
+                }
+                StorageReply::Written { key }
+            }
+            StorageReply::Deleted { key } => {
+                self.host_requests.pending_storage.pop_delete(&key);
+                if self.host_requests.pending_storage.has_save(&key) {
+                    StorageReply::Deleted { key }
+                } else {
+                    match self.storage.remove(&key) {
+                        Ok(()) => StorageReply::Deleted { key },
+                        Err(error) => storage_error_reply(Some(key), error),
+                    }
+                }
+            }
+            StorageReply::Corrupted { key } => {
+                self.host_requests.pending_storage.pop_read(&key);
+                if self.host_requests.pending_storage.has_mutation(&key) {
+                    StorageReply::Corrupted { key }
+                } else {
+                    match self.storage.remove(&key) {
+                        Ok(()) => StorageReply::Corrupted { key },
+                        Err(error) => storage_error_reply(Some(key), error),
+                    }
+                }
+            }
+            StorageReply::Failed { key, reason } => {
+                if let Some(k) = key.as_deref() {
+                    self.host_requests.pending_storage.pop_any(k);
+                }
+                StorageReply::Failed { key, reason }
+            }
+            StorageReply::BadPayload { key } => {
+                if let Some(k) = key.as_deref() {
+                    self.host_requests.pending_storage.pop_any(k);
+                }
+                StorageReply::BadPayload { key }
+            }
             other => other,
         };
         self.host_requests.replies.push(reply);
@@ -386,10 +456,7 @@ pub fn drain_storage(app: &mut GameApp, storage: &impl SyncStorage) {
                 Err(error) => storage_error_reply(Some(key), error),
             },
             StorageRequest::Save { key, value } => match storage.save(&key, &value) {
-                Ok(()) => {
-                    let _ = app.storage.set(&key, &value);
-                    StorageReply::Written { key }
-                }
+                Ok(()) => StorageReply::Written { key },
                 Err(error) => storage_error_reply(Some(key), error),
             },
             StorageRequest::Delete { key } => match storage.delete(&key) {

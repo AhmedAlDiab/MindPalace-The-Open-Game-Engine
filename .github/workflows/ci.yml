@@ -103,10 +103,61 @@ jobs:
           $jdkBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           & (Join-Path $jdkBin 'javac.exe') -version
 
+      - name: Install pinned luau-analyze 0.751 (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          LUAU_URL="https://github.com/luau-lang/luau/releases/download/0.751/luau-ubuntu.zip"
+          LUAU_SHA="5078ded062b0fbc9a9250974b4bcaa6cd10886c24ca4cefa75ef6ab6bd4af1e9"
+          curl -fsSL "$LUAU_URL" -o "$RUNNER_TEMP/luau-ubuntu.zip"
+          echo "$LUAU_SHA  $RUNNER_TEMP/luau-ubuntu.zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/luau"
+          unzip -o "$RUNNER_TEMP/luau-ubuntu.zip" luau-analyze -d "$RUNNER_TEMP/luau"
+          chmod +x "$RUNNER_TEMP/luau/luau-analyze"
+          rm -f "$RUNNER_TEMP/luau-ubuntu.zip"
+          echo "$RUNNER_TEMP/luau" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/luau/luau-analyze" --help >/dev/null
+
+      - name: Syntax-check shell scripts
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash -n "scripts/install.sh" "scripts/verify-determinism-matrix.sh" "scripts/publish-crates.sh"
+
+      - name: Syntax-check PowerShell scripts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $scripts = @(
+            "scripts/install.ps1",
+            "scripts/verify-16kb.ps1",
+            "scripts/verify-android-launch.ps1",
+            "scripts/verify-feature-gating.ps1",
+            "scripts/verify-release-artifacts.ps1",
+            "scripts/stress-lock-unlock.ps1"
+          )
+          $bad = 0
+          foreach ($s in $scripts) {
+            $tokens = $null
+            $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $s).Path, [ref]$tokens, [ref]$errs)
+            if ($errs.Count -gt 0) {
+              Write-Host "FAIL: PowerShell parse errors in $s" -ForegroundColor Red
+              foreach ($e in $errs) { Write-Host "  $($e.Message)" }
+              $bad++
+            }
+          }
+          if ($bad -gt 0) { exit 1 }
+
       - name: Test
         env:
           MP_REQUIRE_JAVA: "1"
         run: cargo test --workspace --locked
+
+      - name: Strict Luau analyzer tests
+        if: runner.os == 'Linux'
+        env:
+          MP_REQUIRE_LUAU_ANALYZER: "1"
+        run: cargo test -p mindpalace-cli --bin mp script_check --locked
 
   android-signing:
     name: Windows release signing gate
@@ -254,6 +305,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "mp_runtime snapshot_components debug determinism diverged" }
           cargo test -p mindpalace-runtime --release --test snapshot_components --locked
           if ($LASTEXITCODE -ne 0) { throw "mp_runtime snapshot_components release determinism diverged" }
+
+      - name: Verify determinism matrix script
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          MP_DETERMINISM_TOOLCHAINS: ${{ matrix.toolchain }}
+        run: bash "scripts/verify-determinism-matrix.sh"
 
   android-ndk-check:
     name: Android Rust cross-check (arm64-v8a)
@@ -721,8 +779,10 @@ jobs:
           };
 
           const cases = [
+            { name: "m2_arcade", src: path.resolve("examples", "m2_arcade", "dist", "web"), backend: "auto", expectedBackend: ["webgpu", "webgl"], tap: false },
             { name: "m2_arcade", src: path.resolve("examples", "m2_arcade", "dist", "web"), backend: "webgpu", expectedBackend: "webgpu", tap: false },
             { name: "m2_arcade", src: path.resolve("examples", "m2_arcade", "dist", "web"), backend: "webgl2", expectedBackend: "webgl", tap: false },
+            { name: "m4_hybrid_3d", src: path.resolve("examples", "m4_hybrid_3d", "dist", "web"), backend: "auto", expectedBackend: ["webgpu", "webgl"], tap: false },
             { name: "m4_hybrid_3d", src: path.resolve("examples", "m4_hybrid_3d", "dist", "web"), backend: "webgpu", expectedBackend: "webgpu", tap: false },
             { name: "m4_hybrid_3d", src: path.resolve("examples", "m4_hybrid_3d", "dist", "web"), backend: "webgl2", expectedBackend: "webgl", tap: false },
             { name: "luau_web_smoke", src: path.join(process.env.RUNNER_TEMP, "luau_web_smoke", "dist", "web"), backend: "webgpu", expectedBackend: "webgpu", tap: true },
@@ -737,8 +797,14 @@ jobs:
             fs.cpSync(src, dir, { recursive: true });
             const manifestPath = path.join(dir, "mp_web.json");
             const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-            manifest.backend = backend;
-            fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+            if (backend === "auto") {
+              if (manifest.backend !== "auto") {
+                throw new Error(`${name}: shipped mp_web.json backend must be "auto", got ${JSON.stringify(manifest.backend)}`);
+              }
+            } else {
+              manifest.backend = backend;
+              fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+            }
 
             const server = http.createServer((req, res) => {
               const reqPath = decodeURIComponent((req.url || "/").split("?")[0]);
@@ -756,8 +822,17 @@ jobs:
             const { port } = server.address();
             const origin = `http://127.0.0.1:${port}`;
 
-            const args = backend === "webgpu"
+            const args = backend === "webgl2"
               ? [
+                  "--no-sandbox",
+                  "--disable-setuid-sandbox",
+                  "--use-gl=angle",
+                  "--use-angle=swiftshader",
+                  "--enable-unsafe-swiftshader",
+                  "--enable-webgl",
+                  "--ignore-gpu-blocklist",
+                ]
+              : [
                   "--no-sandbox",
                   "--disable-setuid-sandbox",
                   "--headless=new",
@@ -766,15 +841,6 @@ jobs:
                   "--enable-features=Vulkan",
                   "--use-angle=vulkan",
                   "--use-vulkan=swiftshader",
-                  "--ignore-gpu-blocklist",
-                ]
-              : [
-                  "--no-sandbox",
-                  "--disable-setuid-sandbox",
-                  "--use-gl=angle",
-                  "--use-angle=swiftshader",
-                  "--enable-unsafe-swiftshader",
-                  "--enable-webgl",
                   "--ignore-gpu-blocklist",
                 ];
 
@@ -862,7 +928,10 @@ jobs:
             const failures = [];
             if (waitError) failures.push(`wait timeout: ${waitError}`);
             if (telemetry.state !== "ready") failures.push(`state=${telemetry.state}`);
-            if (telemetry.backend !== expectedBackend) failures.push(`backend=${telemetry.backend} expected=${expectedBackend}`);
+            const backendOk = Array.isArray(expectedBackend)
+              ? expectedBackend.includes(telemetry.backend)
+              : telemetry.backend === expectedBackend;
+            if (!backendOk) failures.push(`backend=${telemetry.backend} expected=${JSON.stringify(expectedBackend)}`);
             if (telemetry.frames < 15) failures.push(`frames=${telemetry.frames} < 15`);
             if (telemetry.width <= 0 || telemetry.height <= 0) failures.push(`canvas=${telemetry.width}x${telemetry.height}`);
             if (telemetry.bodyText.length > 0) failures.push(`overlay=${telemetry.bodyText}`);

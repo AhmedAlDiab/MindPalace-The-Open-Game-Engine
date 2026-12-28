@@ -49,10 +49,22 @@ fn readme_and_changelog_describe_m121() {
         assert!(changelog.contains(heading), "CHANGELOG missing {heading}");
     }
     let verification = section_text(&changelog, "### Verification (M12.1)");
-    for token in ["946", "945", "nine zero-allocation suites", "1,712"] {
+    for claim in [
+        "946 workspace tests passed in the default profile and 945 passed in release.",
+        "All 12 release tests across nine zero-allocation suites passed with zero observed Rust heap allocations.",
+        "raw `mp schema digest` stayed at 1,712 bytes.",
+    ] {
         assert!(
-            verification.contains(token),
-            "M12.1 verification section missing {token}"
+            verification.contains(claim),
+            "M12.1 verification section missing `{claim}`"
         );
     }
+    let fixture_len =
+        std::fs::read(repo_root().join("crates/mp_cli/tests/fixtures/schema-digest.txt"))
+            .expect("read schema-digest fixture")
+            .len();
+    assert!(
+        fixture_len <= 2_048,
+        "schema-digest fixture {fixture_len} B exceeds 2,048 B ceiling"
+    );
 }

@@ -166,3 +166,51 @@ fn scaffold_workspace_scope_selects_root_core_and_host_only() {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn virtual_workspace_expands_concrete_and_wildcard_members() {
+    let root = std::env::temp_dir().join(format!(
+        "mp-virtual-ws-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    for (dir, pkg) in [
+        ("crates/alpha", "ws-alpha"),
+        ("crates/beta", "ws-beta"),
+        ("game", "ws-game"),
+    ] {
+        let full = root.join(dir);
+        std::fs::create_dir_all(full.join("src")).unwrap();
+        std::fs::write(
+            full.join("Cargo.toml"),
+            format!("[package]\nname = \"{pkg}\"\nversion = \"0.1.0\"\n"),
+        )
+        .unwrap();
+        std::fs::write(full.join("src/lib.rs"), "pub fn entry() {}\n").unwrap();
+    }
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/*\", \"game\"]\n",
+    )
+    .unwrap();
+
+    let scope = cargo_scope(&root).expect("virtual workspace scope");
+    assert!(!scope.is_package_scoped());
+    assert_eq!(
+        scope.package_names(),
+        vec!["ws-alpha", "ws-beta", "ws-game"]
+    );
+    assert_eq!(
+        scope.package_dirs(),
+        vec![
+            root.join("crates/alpha"),
+            root.join("crates/beta"),
+            root.join("game"),
+        ]
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}

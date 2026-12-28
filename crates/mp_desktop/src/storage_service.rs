@@ -221,4 +221,20 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn list_emits_list_failed_when_save_root_is_not_a_directory() {
+        let dir = std::env::temp_dir().join(format!(
+            "mp-desktop-storage-service-badroot-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file_root = dir.join("not_a_dir");
+        std::fs::write(&file_root, b"x").unwrap();
+        let service = DesktopStorageService::new(FileStorage::new(&file_root));
+        service.list();
+        assert_eq!(next_reply(&service), StorageReply::ListFailed);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

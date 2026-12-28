@@ -23,7 +23,9 @@ pub enum ShapeError {
     NonConvex,
 }
 
-pub(crate) use crate::vec2::{add, cross, dot, finite2, inv_rotate, rotate, sub};
+pub(crate) use crate::vec2::{
+    add, cross, dot, finite2, inv_rotate, rotate, segments_intersect, sub,
+};
 
 /// Fixed-capacity CCW-canonicalized convex polygon (`3..=16` vertices).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,6 +87,17 @@ impl ConvexPolygon2D {
                     continue;
                 }
                 if cross(edge, sub(v, a)) < -1e-5 {
+                    return Err(ShapeError::NonConvex);
+                }
+            }
+        }
+        // Reject rings whose non-adjacent edges cross or touch (double-wound / star rings).
+        for i in 0..n {
+            for j in (i + 2)..n {
+                if i == 0 && j == n - 1 {
+                    continue;
+                }
+                if segments_intersect(out[i], out[(i + 1) % n], out[j], out[(j + 1) % n]) {
                     return Err(ShapeError::NonConvex);
                 }
             }

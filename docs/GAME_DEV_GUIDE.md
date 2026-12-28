@@ -192,7 +192,9 @@ runs once; gestures, UI events and `on_tick(state, dt)` follow in that order.
 `on_gesture(state, kind, x, y, dx, dy)` receives the end point and displacement.
 `on_ui(state, widget_id, kind)` receives a numeric widget ID and event name,
 not a badge handle or the control's value. Keep `state` serializable for
-snapshots. A callback error stops further dispatch; inspect `$script_error`.
+snapshots. An `on_init` error halts ticks until reload; a gesture, UI, or
+`on_tick` error aborts the rest of that tick, preserves the last good snapshot,
+surfaces through `app.script_error()`, and attempts clean recovery on the next tick.
 Defaults are a 16 MiB VM limit and a watchdog counting up to 1,000,000 Luau
 interrupts per invocation, not a wall-clock timeout.
 
@@ -279,11 +281,11 @@ are matched when applying the queue; presentation drains even unmatched writes.
 
 | Call | Target and value |
 |---|---|
-| `mp.ui_text(name,text)` | Button, Toggle, Badge or Text; truncates UTF-8 at a character boundary within 96 bytes |
+| `mp.ui_text(name,text)` | Button, Toggle, Badge or Text; UTF-8 string up to 96 bytes (longer strings return `false`) |
 | `mp.ui_toggle(name,on)` | Toggle; boolean |
 | `mp.ui_slider(name,value)` | Slider, ProgressBar, Gauge or RadialDial; finite number snapped to control settings |
-| `mp.ui_color(name,r,g,b,a)` | Image only; each channel 0–1 |
-| `mp.ui_visible(name,visible)` | Named subtree or badge; pass a boolean (legacy runtime uses truthiness) |
+| `mp.ui_color(name,r,g,b,a)` | Image only; each channel 0–1 (unknown or non-Image returns `false` and increments `dropped`) |
+| `mp.ui_visible(name,visible)` | Named subtree or badge; strict boolean |
 | `mp.ui_disabled(name,disabled)` | Boolean; affects buttons, toggles, sliders, scroll containers, radial dials, progress bars, gauges and badges in the subtree |
 
 #### 6. Camera
@@ -326,17 +328,20 @@ if mp.storage_set("level.last", "3") then
 end
 ```
 
-This is app-session RAM across scene and script reloads, **not** host save I/O
-or automatic snapshot state. A new app doesn't recover it. Keep replay-relevant
-values in `state` and provide identical inputs to each run.
+This is app-session RAM across scene and script reloads, **not** automatic
+snapshot state. For persistent host I/O, use `mp.storage_save(key,value)`,
+`mp.storage_load(key)`, and `mp.storage_delete(key)` (16-entry async queue;
+full-queue save/delete rolls back optimistic RAM writes), and drain host
+replies with `mp.storage_poll()` returning `(status, key, detail)` to
+distinguish failed writes from durable ones. Keep replay-relevant values in
+`state` and provide identical inputs to each run.
 
 #### 9. One-shot audio and haptics
 
-- `mp.play_sfx(clip,gain?,pitch?,bus?)`: prefer a numeric `u32` clip ID. The
-  legacy one/two-argument form still accepts numeric strings and truncates
-  the clip toward zero before checking `u32` range. With three/four arguments
-  the clip must be an exact `u32` and numeric options cannot be strings. Finite
-  gain clamps to 0–2 in both forms. Pitch must be 0.25–4.
+- `mp.play_sfx(clip,gain?,pitch?,bus?)`: `clip` must be an exact `u32` number
+  across all 1–4 argument forms. Only `gain` in the legacy 1–2 argument form
+  still accepts numeric strings; in 3–4 argument calls all numeric options must
+  be numbers. Finite gain clamps to 0–2 in both forms. Pitch must be 0.25–4.
 - `mp.play_note(wave,hz,seconds,gain?,bus?)`: `sine`, `square`, `triangle`, `saw`
   or `noise`; 20–20000 Hz, 0.001–30 seconds, gain 0–1. Out-of-range values fail.
 - Omit optional arguments or pass `nil`. Gain and SFX pitch default to 1;

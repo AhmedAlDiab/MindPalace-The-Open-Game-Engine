@@ -187,13 +187,13 @@ impl ScriptRuntimeHook {
         })
     }
 
-    fn dispatch_gestures(&mut self, app: &mut GameApp) {
+    fn dispatch_gestures(&mut self, app: &mut GameApp) -> bool {
         let Some(on_gesture) = self.on_gesture.clone() else {
-            return;
+            return true;
         };
         let count = app.gesture_events().len();
         if count == 0 {
-            return;
+            return true;
         }
         for i in 0..count {
             let ev = app.gesture_events()[i];
@@ -219,18 +219,19 @@ impl ScriptRuntimeHook {
             });
             if let Err(err) = res {
                 self.last_error = Some(err.to_string());
-                break;
+                return false;
             }
         }
+        true
     }
 
-    fn dispatch_ui(&mut self, app: &mut GameApp) {
+    fn dispatch_ui(&mut self, app: &mut GameApp) -> bool {
         let Some(on_ui) = self.on_ui.clone() else {
-            return;
+            return true;
         };
         let count = app.ui_events().len();
         if count == 0 {
-            return;
+            return true;
         }
         for i in 0..count {
             let ev = app.ui_events()[i];
@@ -248,9 +249,10 @@ impl ScriptRuntimeHook {
             });
             if let Err(err) = res {
                 self.last_error = Some(err.to_string());
-                break;
+                return false;
             }
         }
+        true
     }
 }
 
@@ -283,8 +285,10 @@ impl RuntimeHook for ScriptRuntimeHook {
                 return;
             }
         }
-        self.dispatch_gestures(app);
-        self.dispatch_ui(app);
+        self.last_error = None;
+        if !self.dispatch_gestures(app) || !self.dispatch_ui(app) {
+            return;
+        }
         if let Some(on_tick) = &self.on_tick {
             let dt = app.world_dt();
             let res = with_app_scope(app, || {

@@ -191,7 +191,12 @@ fn a_symlink_outside_the_root_is_rejected() {
     match link_res {
         Ok(()) => {}
         Err(err) if cfg!(windows) && err.raw_os_error() == Some(1314) => {
-            eprintln!("skipping symlink assertions: Windows symlink privilege error 1314");
+            if std::env::var_os("MP_REQUIRE_SYMLINKS").is_some() {
+                panic!("MP_REQUIRE_SYMLINKS set but Windows symlink privilege error 1314");
+            }
+            eprintln!(
+                "[SKIP] a_symlink_outside_the_root_is_rejected: Windows symlink privilege error 1314"
+            );
             let _ = std::fs::remove_dir_all(&dir);
             return;
         }
@@ -278,12 +283,10 @@ fn no_project_marker_yields_no_root() {
     let dir = temp_dir("root-none");
     let scene = dir.join("main.scene.json");
     std::fs::write(&scene, "{}").expect("scene");
-    // The temp dir must not contain a project marker; guard against a host that
-    // happens to place one there by asserting on the nearest marker only.
     let found = find_project_root(&scene);
-    assert!(
-        found.is_none() || !found.as_ref().unwrap().starts_with(&dir),
-        "no marker inside the fixture means no root inside it: {found:?}"
+    assert_eq!(
+        found, None,
+        "no project marker above fixture must yield None, got {found:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

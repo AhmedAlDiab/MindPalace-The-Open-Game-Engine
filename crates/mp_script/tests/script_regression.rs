@@ -234,3 +234,78 @@ fn tick_one_error_without_prior_snapshot_returns_none_and_reloads() {
     assert_eq!(state["ok"], true);
     assert!(state.get("$script_error").is_none());
 }
+
+#[test]
+fn transient_tick_error_recovers_cleanly_on_next_tick() {
+    let plugin = ScriptPlugin::from_source(
+        "transient.luau",
+        r#"--!strict
+local M = {}
+function M.on_init(state) state.count = 0 end
+function M.on_tick(state, _dt)
+    state.count += 1
+    if state.count == 2 then error('transient boom') end
+end
+return M
+"#,
+        ScriptConfig::default(),
+    );
+    let mut app = GameApp::from_scene_with_plugin(test_scene(), 42, &plugin).expect("app");
+    app.run_ticks(1);
+    assert_eq!(app.snapshot().script_state.unwrap()["count"], 1);
+    assert!(app.script_error().is_none());
+
+    app.run_ticks(1);
+    assert!(app.script_error().unwrap().contains("transient boom"));
+    assert_eq!(app.snapshot().script_state.unwrap()["count"], 1);
+
+    app.run_ticks(1);
+    assert!(app.script_error().is_none());
+    assert_eq!(app.snapshot().script_state.unwrap()["count"], 3);
+}
+
+#[test]
+fn gesture_error_aborts_same_tick_and_recovers_next_tick() {
+    use mp_runtime::{TouchEvent, TouchPhase};
+
+    let plugin = ScriptPlugin::from_source(
+        "gesture_err.luau",
+        r#"--!strict
+local M = {}
+function M.on_init(state) state.ticks = 0 end
+function M.on_gesture(_state, _kind, _x, _y, _dx, _dy)
+    error('gesture boom')
+end
+function M.on_tick(state, _dt)
+    state.ticks += 1
+end
+return M
+"#,
+        ScriptConfig::default(),
+    );
+    let mut app = GameApp::from_scene_with_plugin(test_scene(), 42, &plugin).expect("app");
+    app.run_ticks(1);
+    assert_eq!(app.snapshot().script_state.unwrap()["ticks"], 1);
+
+    app.push_touch_event(TouchEvent {
+        pointer_id: 1,
+        x: 10.0,
+        y: 10.0,
+        phase: TouchPhase::Down,
+        timestamp_us: 1000,
+    });
+    app.push_touch_event(TouchEvent {
+        pointer_id: 1,
+        x: 10.0,
+        y: 10.0,
+        phase: TouchPhase::Up,
+        timestamp_us: 2000,
+    });
+    app.run_ticks(1);
+    assert!(app.script_error().unwrap().contains("gesture boom"));
+    assert_eq!(app.snapshot().script_state.unwrap()["ticks"], 1);
+
+    app.run_ticks(1);
+    assert!(app.script_error().is_none());
+    assert_eq!(app.snapshot().script_state.unwrap()["ticks"], 2);
+}

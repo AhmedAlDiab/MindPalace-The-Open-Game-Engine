@@ -404,9 +404,12 @@ impl GpuBackend for WgpuBackend {
         let id = TextureId::new(store.arena_id, idx, generation);
         match fut.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
             Poll::Ready(Some(err)) => {
-                store
+                if let Some(entry) = store
                     .textures
-                    .remove(id.arena(), id.index(), id.generation());
+                    .remove(id.arena(), id.index(), id.generation())
+                {
+                    entry.texture.destroy();
+                }
                 Err(RenderError::Readback(err.to_string()))
             }
             Poll::Ready(None) => Ok(id),
@@ -435,6 +438,12 @@ impl GpuBackend for WgpuBackend {
             }
             Poll::Ready(Some(err)) => {
                 let _ = store.pending_checks.swap_remove(pos);
+                if let Some(entry) = store
+                    .textures
+                    .remove(id.arena(), id.index(), id.generation())
+                {
+                    entry.texture.destroy();
+                }
                 Some(Err(err.to_string()))
             }
         }

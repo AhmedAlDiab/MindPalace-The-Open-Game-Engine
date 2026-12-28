@@ -137,7 +137,7 @@ fn malformed_calls_consume_no_slots_and_full_ring_recovers_after_drain() {
             assert(n('sine', 440, 1, x) == false)
         end
         for _, x in {-1, 0.5, 4294967296, 4294967295.5} do
-            assert(s(x, nil, 1) == false)
+            assert(s(x) == false and s(x, 1) == false and s(x, nil, 1) == false)
         end
         for _, x in {0.2499999999, 4.000000001, 1e100} do
             assert(s(0, 1, x) == false)

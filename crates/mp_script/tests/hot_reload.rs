@@ -280,8 +280,21 @@ function M.on_reload(state)
     assert(state.first.value == 0)
     state.first.value = 1
 end
+function M.on_tick(state, _dt)
+    mp.storage_set("migrated_value", tostring(state.first.value))
+    mp.storage_set("aliased", tostring(state.first == state.second))
+end
 return M
 "#;
     app.reload_script("graph.luau", successful)
         .expect("cycle-safe migration with cloned table keys");
+    app.run_ticks(1);
+    assert_eq!(
+        app.storage().get("script.migrated_value"),
+        Some(b"1".as_slice())
+    );
+    assert_eq!(
+        app.storage().get("script.aliased"),
+        Some(b"true".as_slice())
+    );
 }

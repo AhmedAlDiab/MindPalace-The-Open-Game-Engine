@@ -117,8 +117,8 @@ fn fit_scalars(map: &mut Map<String, Value>, budget: usize) {
 ///
 /// Object payloads keep every scalar (`ok`, `tick`, `state_hash`, …) and then
 /// as many containers as fit, smallest first, so the most expensive detail is
-/// the detail that goes. Non-object payloads are already bounded by their
-/// producers and pass through untouched.
+/// the detail that goes. Oversized arrays and scalars are wrapped in a
+/// truncated envelope and shortened to fit [`STDOUT_JSON_CAP_BYTES`].
 pub fn enforce(value: Value, verbose: bool) -> Budget {
     if verbose {
         return Budget {
