@@ -2,6 +2,8 @@ use mp_schema::{MAX_REASONABLE_ZOOM, MIN_ZOOM, Scene, validate_scene};
 
 #[test]
 fn camera_zoom_endpoints_are_accepted_and_neighbors_rejected() {
+    assert_eq!(MIN_ZOOM, 0.01);
+    assert_eq!(MAX_REASONABLE_ZOOM, 1024.0);
     for (zoom, accepted) in [
         (MIN_ZOOM, true),
         (MAX_REASONABLE_ZOOM, true),

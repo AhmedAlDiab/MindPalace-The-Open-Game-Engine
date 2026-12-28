@@ -19,7 +19,11 @@ fn temp_dir(label: &str) -> PathBuf {
 #[test]
 fn bake_font_rejects_escaping_chars_file_and_unknown_preset() {
     let dir = temp_dir("reject");
-    let dummy_ttf = dir.join("dummy.ttf");
+    let proj = dir.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    // Create the escaping target on disk so containment causes rejection, not missing file.
+    std::fs::write(dir.join("secret.txt"), "leaked-charset\n").unwrap();
+    let dummy_ttf = proj.join("dummy.ttf");
     std::fs::write(&dummy_ttf, b"not-a-font").unwrap();
 
     for bad_file in [
@@ -31,7 +35,7 @@ fn bake_font_rejects_escaping_chars_file_and_unknown_preset() {
         "\\\\server\\share\\evil.txt",
     ] {
         let out = Command::new(mp_bin())
-            .current_dir(&dir)
+            .current_dir(&proj)
             .args([
                 "bake",
                 "font",
@@ -47,10 +51,15 @@ fn bake_font_rejects_escaping_chars_file_and_unknown_preset() {
         assert_eq!(out.status.code(), Some(1), "expected exit 1 for {bad_file}");
         let j: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(j["ok"], false);
+        let err = j["error"].as_str().unwrap_or("");
+        assert!(
+            !err.contains("No such file") && !err.contains("not found"),
+            "bad_file={bad_file} should fail on containment, got: {j}"
+        );
     }
 
     let bad_preset = Command::new(mp_bin())
-        .current_dir(&dir)
+        .current_dir(&proj)
         .args([
             "bake",
             "font",

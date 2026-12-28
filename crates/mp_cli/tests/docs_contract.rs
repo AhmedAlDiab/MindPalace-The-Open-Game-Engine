@@ -653,6 +653,28 @@ fn cli_reference_matches_schema_digest_fixture() {
         cli_ref.contains(&digest),
         "docs/CLI_REFERENCE.md missing raw schema digest SHA-256 `{digest}`"
     );
+    let out_3d = std::process::Command::new(env!("CARGO_BIN_EXE_mp"))
+        .args(["schema", "digest", "--3d"])
+        .output()
+        .expect("run mp schema digest --3d");
+    assert!(
+        out_3d.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out_3d.stderr)
+    );
+    let normalized_3d = String::from_utf8(out_3d.stdout)
+        .expect("utf8")
+        .replace("\r\n", "\n");
+    let bytes_3d = normalized_3d.len();
+    assert!(
+        bytes_3d <= 1_024,
+        "mp schema digest --3d is {bytes_3d} B > 1,024 B ceiling"
+    );
+    let token_3d = format!("`mp schema digest --3d` is {} bytes", comma_usize(bytes_3d));
+    assert!(
+        cli_ref.contains(&token_3d),
+        "docs/CLI_REFERENCE.md missing 3D schema digest size `{token_3d}`"
+    );
 }
 
 #[test]

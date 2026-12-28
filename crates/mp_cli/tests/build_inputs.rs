@@ -55,13 +55,16 @@ fn release_allows_single_abi_apk_but_aab_requires_all() {
     let dir = project();
     for abi in ["arm64-v8a", "x86_64"] {
         let out = build(&dir, &["--release", "--abi", abi]);
-        assert_eq!(
-            out.status.code(),
-            Some(4),
-            "{}",
-            String::from_utf8_lossy(&out.stdout)
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(4), "{stdout}");
+        let j: serde_json::Value = serde_json::from_str(&stdout).expect("json");
+        assert_eq!(j["ok"], false, "{j}");
+        assert_eq!(j["error_class"], "toolchain", "{j}");
+        let err = j["error"].as_str().unwrap_or("");
+        assert!(
+            err.contains("has no android/ Gradle shell"),
+            "abi={abi}: {j}"
         );
-        assert!(!String::from_utf8_lossy(&out.stdout).contains("require --abi all"));
     }
     let out = build(&dir, &["--aab", "--abi", "x86_64"]);
     assert_eq!(out.status.code(), Some(1));
@@ -78,7 +81,18 @@ fn release_allows_single_abi_apk_but_aab_requires_all() {
     )
     .unwrap();
     let out = build(&dir, &["--abi", "x86_64"]);
-    assert_eq!(out.status.code(), Some(4));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(4), "{stdout}");
+    let j: serde_json::Value = serde_json::from_str(&stdout).expect("json");
+    assert_eq!(j["ok"], false, "{j}");
+    assert_eq!(j["error_class"], "toolchain", "{j}");
+    assert!(
+        j["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("has no android/ Gradle shell"),
+        "{j}"
+    );
     assert!(String::from_utf8_lossy(&out.stderr).contains("deprecated and ignored"));
     std::fs::remove_dir_all(dir).unwrap();
 }

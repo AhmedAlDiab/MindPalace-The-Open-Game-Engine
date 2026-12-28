@@ -374,6 +374,208 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
         assert_eq!(a.stdout, b.stdout, "{label}: stdout differed");
     };
     run_mesh("bake_mesh");
+
+    // bake atlas
+    let sprite_png = dir.join("sprite.png");
+    let pixels = vec![255u8; 4 * 4 * 4];
+    mp_tools::write_png(&sprite_png, 4, 4, &pixels).expect("write sprite.png");
+    let atlas_json = assert_bake_stable(
+        &dir,
+        "bake_atlas",
+        &sprite_png,
+        "bake atlas @input --out assets/sprite --json",
+    );
+    assert_eq!(atlas_json["ok"], true);
+
+    // save migrate --dry-run
+    let save_dir = dir.join("saves");
+    std::fs::create_dir_all(&save_dir).unwrap();
+    std::fs::write(
+        save_dir.join("save_migrations.json"),
+        r#"[{"from":1,"to":2,"ops":[{"op":"set_default","field":"lives","value":3}]}]"#,
+    )
+    .unwrap();
+    std::fs::write(save_dir.join("slot.json"), r#"{"version":1,"data":{}}"#).unwrap();
+    assert_stable(
+        "save_migrate",
+        &[
+            "save",
+            "migrate",
+            save_dir.to_str().unwrap(),
+            "--dry-run",
+            "--target",
+            "2",
+            "--json",
+        ],
+    );
+
+    // scene set / patch / undo
+    let sc_copy = dir.join("scene_edit.json");
+    let sc_orig = std::fs::read(&scene).unwrap();
+    let assert_scene_op = |label: &str, args: &[&str], prime: Option<&[&str]>| {
+        let run_once = || {
+            std::fs::write(&sc_copy, &sc_orig).unwrap();
+            let _ = std::fs::remove_file(dir.join(".mindpalace/scene_undo.json"));
+            if let Some(p) = prime {
+                let pr = Command::new(mp()).args(p).output().expect("prime");
+                assert_eq!(pr.status.code(), Some(0), "{label} prime failed");
+            }
+            Command::new(mp()).args(args).output().expect(label)
+        };
+        let a = run_once();
+        let b = run_once();
+        assert_eq!(a.status.code(), Some(0), "{label}: {:?}", a.status.code());
+        assert_eq!(a.status.code(), b.status.code(), "{label}: status differed");
+        assert!(
+            a.stderr.is_empty() && b.stderr.is_empty(),
+            "{label}: stderr"
+        );
+        assert_eq!(a.stdout, b.stdout, "{label}: stdout differed");
+        let parsed: serde_json::Value = serde_json::from_slice(&a.stdout).expect("json");
+        assert_eq!(parsed["ok"], true, "{label}: {parsed}");
+    };
+    let scp = sc_copy.to_str().unwrap();
+    assert_scene_op(
+        "scene_set",
+        &["scene", "set", scp, "hero.Transform.x", "540.0", "--json"],
+        None,
+    );
+    assert_scene_op(
+        "scene_patch",
+        &[
+            "scene",
+            "patch",
+            scp,
+            r#"[{"op":"replace","path":"/name","value":"kv_scene"}]"#,
+            "--json",
+        ],
+        None,
+    );
+    assert_scene_op(
+        "scene_undo",
+        &["scene", "undo", scp, "--json"],
+        Some(&["scene", "set", scp, "hero.Transform.x", "541.0", "--json"]),
+    );
+
+    // script check, trace, bisect
+    assert_stable(
+        "script_check",
+        &["script", "check", doctor_dir.to_str().unwrap(), "--json"],
+    );
+    assert_stable(
+        "trace",
+        &[
+            "trace",
+            sp,
+            "--entity",
+            "hero",
+            "--ticks",
+            "5",
+            "--seed",
+            "42",
+            "--date",
+            "2026-01-01",
+            "--json",
+        ],
+    );
+    assert_stable(
+        "bisect",
+        &[
+            "bisect",
+            sp,
+            "--ticks",
+            "5",
+            "--seed",
+            "42",
+            "--baseline-seed",
+            "42",
+            "--date",
+            "2026-01-01",
+            "--json",
+        ],
+    );
+
+    // new (clean target before each run)
+    let new_dir = dir.join("new_proj");
+    let run_new = || {
+        let _ = std::fs::remove_dir_all(&new_dir);
+        Command::new(mp())
+            .args([
+                "new",
+                new_dir.to_str().unwrap(),
+                "--template",
+                "luau",
+                "--json",
+            ])
+            .output()
+            .expect("mp new")
+    };
+    let (na, nb) = (run_new(), run_new());
+    assert_eq!(na.status.code(), Some(0), "new");
+    assert_eq!(na.status.code(), nb.status.code(), "new status");
+    assert!(na.stderr.is_empty() && nb.stderr.is_empty(), "new stderr");
+    assert_eq!(na.stdout, nb.stdout, "new stdout differed");
+    let nj: serde_json::Value = serde_json::from_slice(&na.stdout).expect("new json");
+    assert_eq!(nj["ok"], true, "new: {nj}");
+
+    // serve (hello + ping + shutdown over stdin)
+    let sess_dir = dir.join("serve_sess");
+    let serve_input =
+        b"{\"type\":\"hello\",\"protocol_version\":1}\n{\"id\":1,\"op\":\"ping\"}\n{\"id\":2,\"op\":\"shutdown\"}\n";
+    let run_serve = || {
+        use std::io::Write;
+        use std::process::Stdio;
+        let _ = std::fs::remove_dir_all(&sess_dir);
+        let mut child = Command::new(mp())
+            .args(["serve", dir_p, "--session-dir", sess_dir.to_str().unwrap()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn mp serve");
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(serve_input)
+            .expect("write serve input");
+        drop(child.stdin.take());
+        child.wait_with_output().expect("wait mp serve")
+    };
+    let (sva, svb) = (run_serve(), run_serve());
+    assert_eq!(sva.status.code(), Some(0), "serve");
+    assert_eq!(sva.status.code(), svb.status.code(), "serve status");
+    assert!(
+        sva.stderr.is_empty() && svb.stderr.is_empty(),
+        "serve stderr"
+    );
+    assert_eq!(sva.stdout, svb.stdout, "serve stdout differed");
+    let sv_lines: Vec<serde_json::Value> = String::from_utf8(sva.stdout)
+        .expect("utf8")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("serve line json"))
+        .collect();
+    assert_eq!(sv_lines.len(), 3, "serve lines: {sv_lines:?}");
+    assert_eq!(sv_lines[0]["type"], "hello_ack");
+    assert_eq!(sv_lines[1]["ok"], true);
+    assert_eq!(sv_lines[2]["ok"], true);
+
+    // External-toolchain / interactive commands: verify help search JSON + --help determinism.
+    for cmd in ["build", "preview", "record", "test"] {
+        assert_stable(
+            &format!("help_search_{cmd}"),
+            &["help", "search", cmd, "--limit", "1", "--json"],
+        );
+        let ha = Command::new(mp()).args([cmd, "--help"]).output().unwrap();
+        let hb = Command::new(mp()).args([cmd, "--help"]).output().unwrap();
+        assert_eq!(ha.status.code(), Some(0), "{cmd} --help");
+        assert_eq!(ha.status.code(), hb.status.code(), "{cmd} --help status");
+        assert!(
+            ha.stderr.is_empty() && hb.stderr.is_empty(),
+            "{cmd} --help stderr"
+        );
+        assert_eq!(ha.stdout, hb.stdout, "{cmd} --help stdout differed");
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

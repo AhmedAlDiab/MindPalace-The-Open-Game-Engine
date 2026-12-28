@@ -58,7 +58,7 @@ fn write_atlas(dir: &Path, frame: &str) {
 
 #[test]
 fn missing_frame_is_reported() {
-    let dir = std::env::temp_dir().join("mp-assets-frame-test");
+    let dir = std::env::temp_dir().join(format!("mp-assets-frame-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     write_atlas(&dir, "button");
@@ -84,7 +84,7 @@ fn missing_frame_is_reported() {
 
 #[test]
 fn missing_glyph_is_reported() {
-    let dir = std::env::temp_dir().join("mp-assets-glyph-test");
+    let dir = std::env::temp_dir().join(format!("mp-assets-glyph-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let meta = MsdfFontMeta {
@@ -128,7 +128,7 @@ fn missing_glyph_is_reported() {
 
 #[test]
 fn bad_texture_size_is_reported() {
-    let dir = std::env::temp_dir().join("mp-assets-size-test");
+    let dir = std::env::temp_dir().join(format!("mp-assets-size-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     write_atlas(&dir, "button");
@@ -168,7 +168,8 @@ fn sprite_scene(atlas: &str) -> Scene {
 
 #[test]
 fn absolute_atlas_reference_is_reported_outside_project() {
-    let dir = std::env::temp_dir().join("mp-assets-contain-absolute");
+    let dir =
+        std::env::temp_dir().join(format!("mp-assets-contain-absolute-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     write_atlas(&dir, "button");
@@ -191,7 +192,7 @@ fn absolute_atlas_reference_is_reported_outside_project() {
 
 #[test]
 fn parent_traversal_is_reported_outside_project() {
-    let dir = std::env::temp_dir().join("mp-assets-contain-escape");
+    let dir = std::env::temp_dir().join(format!("mp-assets-contain-escape-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     write_atlas(&dir, "button");
@@ -221,7 +222,7 @@ fn parent_traversal_is_reported_outside_project() {
 
 #[test]
 fn an_atlas_image_that_escapes_is_reported() {
-    let dir = std::env::temp_dir().join("mp-assets-contain-image");
+    let dir = std::env::temp_dir().join(format!("mp-assets-contain-image-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     write_atlas(&dir, "button");

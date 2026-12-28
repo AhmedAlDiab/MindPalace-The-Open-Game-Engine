@@ -127,6 +127,12 @@ fn check_fails_upfront_exit_4_when_rustfmt_or_clippy_missing() {
                 .any(|d| d["remediation"] == "rustup component add clippy")
         );
     }
+    #[cfg(not(unix))]
+    {
+        eprintln!(
+            "[SKIP] check_fails_upfront_exit_4_when_rustfmt_or_clippy_missing: unix PATH shim required"
+        );
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }

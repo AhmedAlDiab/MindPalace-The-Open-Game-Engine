@@ -141,6 +141,38 @@ fn fuzz_detects_stuck_modal_writes_repro_and_replays_cleanly() {
         .output()
         .unwrap();
     assert_eq!(sim.status.code(), Some(0));
+
+    // Re-running `mp fuzz` with the same --max-modal-stall reproduces the exact same fault.
+    let rerun = Command::new(mp())
+        .args([
+            "fuzz",
+            scene.to_str().unwrap(),
+            "--ticks",
+            "50",
+            "--seed",
+            "42",
+            "--max-modal-stall",
+            "5",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let rerun_json = parse_json(&rerun.stdout);
+    assert_eq!(rerun.status.code(), Some(1), "{rerun_json}");
+    assert_eq!(rerun_json["ok"], false);
+    assert_eq!(rerun_json["fault"]["kind"], json["fault"]["kind"]);
+    assert_eq!(rerun_json["fault"]["tick"], json["fault"]["tick"]);
+
+    // Replay the written repro InputScript directly and confirm the modal remains open for 5 ticks.
+    let parsed_scene: mp_schema::Scene = serde_json::from_str(stuck_modal_scene()).unwrap();
+    let mut app = mp_runtime::GameApp::from_scene(parsed_scene, 42).unwrap();
+    let mut ui_tree = None;
+    mp_runtime::replay::run_replay(&mut app, Some(script), 5);
+    app.present_headless_ui(&mut ui_tree);
+    assert!(
+        ui_tree.expect("ui tree").has_open_modal(),
+        "repro script must keep the modal stalled open"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

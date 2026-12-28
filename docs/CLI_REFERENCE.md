@@ -145,7 +145,7 @@ both version `22` and digest `2529117f38b85996`; its version header alone is
 insufficient. Use `mp doctor --api-diff --json` to inspect compatibility.
 
 Raw `mp schema digest` is locked at 2,025 bytes (ceiling 2,048 bytes), SHA-256
-`ba06a37b1a18bb9ee24c7f713184d0505e9a77a76027fbd0b139ab7a214700e5` (`mp schema digest --3d` is 281 bytes, ceiling 1,024 bytes).
+`ba06a37b1a18bb9ee24c7f713184d0505e9a77a76027fbd0b139ab7a214700e5` (`mp schema digest --3d` is 569 bytes, ceiling 1,024 bytes).
 
 Rust scaffolds use relative engine dependency paths; `--engine-path` selects
 the checkout and `PlayerHost::new_with_plugin` loads the plugin.

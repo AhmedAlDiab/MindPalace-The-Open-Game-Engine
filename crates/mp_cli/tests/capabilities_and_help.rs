@@ -151,22 +151,32 @@ fn capabilities_covers_all_commands_components_widgets_and_luau_verbs() {
         );
     }
 
-    // 4. Every Luau verb in MP_API_DECLARATION appears in capabilities["luau_verbs"].
-    let mut expected_verbs: Vec<String> = mp_script::MP_API_DECLARATION
-        .lines()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            let (name, _) = trimmed.split_once(':')?;
-            if !name.is_empty()
-                && !name.starts_with("local ")
-                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            {
-                Some(name.to_owned())
-            } else {
-                None
-            }
-        })
-        .collect();
+    // 4. Every Luau verb in MP_API_DECLARATION appears verbatim in capabilities["luau_verbs"].
+    let normalized_decl = mp_script::MP_API_DECLARATION.replace("\r\n", "\n");
+    let (_, after_open) = normalized_decl
+        .split_once("local mp: {\n")
+        .expect("MP_API_DECLARATION opening block");
+    let (body, _) = after_open
+        .split_once("\n} = nil :: any")
+        .expect("MP_API_DECLARATION closing block");
+    let mut expected_verbs = Vec::new();
+    for line in body.lines() {
+        let rest = line
+            .strip_prefix("    ")
+            .unwrap_or_else(|| panic!("unexpected indent in MP_API_DECLARATION line: {line:?}"));
+        let (name, sig) = rest
+            .split_once(": ")
+            .unwrap_or_else(|| panic!("unexpected MP_API_DECLARATION line: {line:?}"));
+        assert!(
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+            "invalid verb name in MP_API_DECLARATION: {name:?}"
+        );
+        assert!(
+            sig.starts_with('('),
+            "expected function signature for `{name}` in MP_API_DECLARATION: {sig:?}"
+        );
+        expected_verbs.push(name.to_owned());
+    }
     expected_verbs.sort_unstable();
     expected_verbs.dedup();
     let got_verbs: Vec<String> = value["luau_verbs"]
@@ -176,6 +186,13 @@ fn capabilities_covers_all_commands_components_widgets_and_luau_verbs() {
         .map(|v| v.as_str().unwrap().to_owned())
         .collect();
     assert_eq!(got_verbs, expected_verbs);
+    for verb in &got_verbs {
+        let needle = format!("    {verb}: (");
+        assert!(
+            normalized_decl.contains(&needle),
+            "reported verb `{verb}` missing from MP_API_DECLARATION"
+        );
+    }
 }
 
 #[test]

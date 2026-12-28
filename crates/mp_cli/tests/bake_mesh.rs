@@ -258,9 +258,13 @@ fn nested_mesh_output_is_project_relative() {
 #[test]
 fn rejects_escaping_bin_uris_and_out_paths() {
     let dir = temp_dir("escape");
+    let proj = dir.join("proj");
+    fs::create_dir_all(&proj).unwrap();
     let bin = tri_bin();
+    // Create the escaping target on disk so containment causes rejection, not missing file.
+    fs::write(dir.join("secret.bin"), &bin).unwrap();
     fs::write(
-        dir.join("good.glb"),
+        proj.join("good.glb"),
         build_glb(&gltf_json(bin.len(), None), &bin),
     )
     .unwrap();
@@ -272,7 +276,7 @@ fn rejects_escaping_bin_uris_and_out_paths() {
         "C:\\escape.mesh",
     ] {
         let out = Command::new(mp())
-            .current_dir(&dir)
+            .current_dir(&proj)
             .args(["bake", "mesh", "good.glb", "--out", bad_out, "--json"])
             .output()
             .unwrap();
@@ -288,16 +292,21 @@ fn rejects_escaping_bin_uris_and_out_paths() {
         "C:\\\\evil.bin",
     ] {
         let gltf = gltf_json(bin.len(), Some(bad_uri));
-        let path = dir.join("evil.gltf");
+        let path = proj.join("evil.gltf");
         fs::write(&path, gltf).unwrap();
         let out = Command::new(mp())
-            .current_dir(&dir)
+            .current_dir(&proj)
             .args(["bake", "mesh", "evil.gltf", "--out", "out/evil", "--json"])
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(1), "bad_uri={bad_uri}");
         let v: Value = serde_json::from_slice(&out.stdout).expect("single json");
         assert_eq!(v["ok"], false);
+        let err = v["error"].as_str().unwrap_or("");
+        assert!(
+            !err.contains("No such file") && !err.contains("not found"),
+            "bad_uri={bad_uri} should fail on containment, got: {v}"
+        );
     }
 
     let _ = fs::remove_dir_all(&dir);

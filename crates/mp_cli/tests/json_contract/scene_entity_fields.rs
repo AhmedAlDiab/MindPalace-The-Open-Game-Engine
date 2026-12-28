@@ -67,6 +67,25 @@ fn scene_set_supports_entity_id_and_name_fields() {
     assert_eq!(json["ok"], true);
     assert_eq!(json["pointer"], "/root_entities/2/id");
 
+    // Read the scene back and verify id 42 persisted, then address #42 in a follow-up edit.
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&scene).unwrap()).unwrap();
+    assert_eq!(saved["root_entities"][2]["id"], 42);
+    let out = Command::new(env!("CARGO_BIN_EXE_mp"))
+        .args(["scene", "set"])
+        .arg(&scene)
+        .args(["#42.name", "\"auto_renamed\"", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["pointer"], "/root_entities/2/name");
+
     // 3. Clear optional name with null.
     let out = Command::new(env!("CARGO_BIN_EXE_mp"))
         .args(["scene", "set"])
