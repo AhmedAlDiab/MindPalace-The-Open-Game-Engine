@@ -5,26 +5,34 @@ use std::path::Path;
 
 use super::fake_tools::{
     FAKE_BINDGEN_OK, FAKE_CARGO_OK, assert_no_temp_dirs, path_with, run_mp, snapshot_dir,
-    write_script,
+    write_tool,
 };
 use super::helpers::{TempDir, base_project, stdout_json, write_file};
 
-const FAKE_CARGO_VERSION: &str = r#"if [ "$1" = "--version" ]; then
-  printf 'cargo 1.96.0 (fake)\n'
-  exit 0
-fi
-exit 1
+const FAKE_CARGO_VERSION: &str = r#"fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--version") {
+        println!("cargo 1.96.0 (fake)");
+        return;
+    }
+    std::process::exit(1);
+}
 "#;
 
-const FAKE_RUSTC: &str = r#"if [ "$1" = "--version" ]; then
-  printf 'rustc 1.96.0 (fake)\n'
-  exit 0
-fi
-if [ "$1" = "--print" ] && [ "$2" = "sysroot" ]; then
-  printf '%s\n' "$MP_TEST_SYSROOT"
-  exit 0
-fi
-exit 1
+const FAKE_RUSTC: &str = r#"fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--version") {
+        println!("rustc 1.96.0 (fake)");
+        return;
+    }
+    if args.first().map(String::as_str) == Some("--print")
+        && args.get(1).map(String::as_str) == Some("sysroot")
+    {
+        println!("{}", std::env::var("MP_TEST_SYSROOT").unwrap_or_default());
+        return;
+    }
+    std::process::exit(1);
+}
 "#;
 
 #[test]
@@ -33,8 +41,8 @@ fn build_web_publishes_contract_bundle_and_reports_metrics() {
     let project = temp.join("project");
     base_project(&project);
     let bin = temp.join("bin");
-    write_script(&bin, "cargo", FAKE_CARGO_OK);
-    write_script(&bin, "wasm-bindgen", FAKE_BINDGEN_OK);
+    write_tool(&bin, "cargo", FAKE_CARGO_OK);
+    write_tool(&bin, "wasm-bindgen", FAKE_BINDGEN_OK);
     let cargo_log = temp.join("cargo-args.txt");
     let envs = vec![
         ("PATH", path_with(&bin)),
@@ -159,8 +167,8 @@ fn build_web_release_relative_out_and_atomic_replace_are_deterministic() {
     let project = temp.join("project");
     base_project(&project);
     let bin = temp.join("bin");
-    write_script(&bin, "cargo", FAKE_CARGO_OK);
-    write_script(&bin, "wasm-bindgen", FAKE_BINDGEN_OK);
+    write_tool(&bin, "cargo", FAKE_CARGO_OK);
+    write_tool(&bin, "wasm-bindgen", FAKE_BINDGEN_OK);
     let cargo_log = temp.join("cargo-args.txt");
     let envs = vec![
         ("PATH", path_with(&bin)),
@@ -231,9 +239,9 @@ fn doctor_web_success_with_fake_toolchain() {
     let lib_dir = sysroot.join("lib/rustlib/wasm32-unknown-unknown/lib");
     fs::create_dir_all(&lib_dir).unwrap();
     let bin = temp.join("bin");
-    write_script(&bin, "rustc", FAKE_RUSTC);
-    write_script(&bin, "cargo", FAKE_CARGO_VERSION);
-    write_script(&bin, "wasm-bindgen", FAKE_BINDGEN_OK);
+    write_tool(&bin, "rustc", FAKE_RUSTC);
+    write_tool(&bin, "cargo", FAKE_CARGO_VERSION);
+    write_tool(&bin, "wasm-bindgen", FAKE_BINDGEN_OK);
     let envs = vec![
         ("PATH", path_with(&bin)),
         ("MP_TEST_SYSROOT", sysroot.as_os_str().to_os_string()),

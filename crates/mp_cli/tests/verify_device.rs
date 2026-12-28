@@ -1,6 +1,9 @@
 //! Cross-platform mock-`adb` tests for `mp verify-device`.
 
-use std::path::{Path, PathBuf};
+#[path = "fake_exe/mod.rs"]
+mod fake_exe;
+
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -20,25 +23,6 @@ fn temp_dir(label: &str) -> PathBuf {
     dir
 }
 
-#[cfg(unix)]
-fn write_mock_adb(dir: &Path, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let path = dir.join("mock_adb.sh");
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write mock adb");
-    let mut perms = std::fs::metadata(&path).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&path, perms).unwrap();
-    path
-}
-
-#[cfg(windows)]
-#[allow(dead_code)]
-fn write_mock_adb(dir: &Path, body: &str) -> PathBuf {
-    let path = dir.join("mock_adb.cmd");
-    std::fs::write(&path, format!("@echo off\r\n{body}\r\n")).expect("write mock adb");
-    path
-}
-
 #[test]
 fn verify_device_missing_adb_fails_closed_exit_4() {
     let dir = temp_dir("missing-adb");
@@ -56,19 +40,25 @@ fn verify_device_missing_adb_fails_closed_exit_4() {
     assert_eq!(v["exit_code"], 4);
 }
 
-#[cfg(unix)]
 #[test]
 fn verify_device_passes_with_mock_adb_and_lock_cycles() {
     let dir = temp_dir("mock-ok");
-    let adb = write_mock_adb(
+    let adb = fake_exe::compile(
         &dir,
-        r#"case "$*" in
-  *"devices"*) printf "List of devices attached\nMOCK1\tdevice\n" ;;
-  *"getprop ro.product.cpu.abi"*) echo "arm64-v8a" ;;
-  *"pidof"*) echo "9001" ;;
-  *"logcat -d"*) printf "I/MindPalace: EngineShim bridge installed\n" ;;
-  *) exit 0 ;;
-esac"#,
+        "mock_adb",
+        r#"fn main() {
+    let joined = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
+    if joined.contains("devices") {
+        print!("List of devices attached\nMOCK1\tdevice\n");
+    } else if joined.contains("getprop ro.product.cpu.abi") {
+        println!("arm64-v8a");
+    } else if joined.contains("pidof") {
+        println!("9001");
+    } else if joined.contains("logcat -d") {
+        print!("I/MindPalace: EngineShim bridge installed\n");
+    }
+}
+"#,
     );
     let out = Command::new(mp())
         .current_dir(&dir)

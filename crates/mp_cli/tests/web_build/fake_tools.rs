@@ -1,4 +1,4 @@
-//! Unix fake-tool scripts and bundle snapshot helpers for web build tests.
+//! Cross-platform native fake-tool executables and bundle snapshot helpers for web build tests.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -80,23 +80,15 @@ pub fn assert_no_temp_dirs(parent: &Path) {
 }
 
 pub fn path_with(fake_bin: &Path) -> OsString {
-    let mut paths = vec![fake_bin.to_path_buf()];
-    if let Some(path) = std::env::var_os("PATH") {
-        paths.extend(std::env::split_paths(&path));
-    }
-    std::env::join_paths(paths).expect("valid PATH")
+    super::fake_exe::prepend_path(fake_bin)
 }
 
-pub fn write_script(bin: &Path, name: &str, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::create_dir_all(bin).expect("create fake bin dir");
-    let path = bin.join(name);
-    fs::write(&path, format!("#!/bin/sh\n{body}")).expect("write fake script");
-    let mut permissions = fs::metadata(&path)
-        .expect("fake script metadata")
-        .permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&path, permissions).expect("chmod fake script");
+pub fn isolated_path(fake_bin: &Path) -> OsString {
+    super::fake_exe::isolated_path(fake_bin)
+}
+
+pub fn write_tool(bin: &Path, name: &str, rust_source: &str) {
+    super::fake_exe::compile(bin, name, rust_source);
 }
 
 pub fn run_mp(cwd: Option<&Path>, args: &[&str], envs: &[(&str, OsString)]) -> Output {
@@ -104,64 +96,90 @@ pub fn run_mp(cwd: Option<&Path>, args: &[&str], envs: &[(&str, OsString)]) -> O
     if let Some(dir) = cwd {
         command.current_dir(dir);
     }
+    let has_env = |key: &str| envs.iter().any(|(k, _)| *k == key);
+    if !has_env("CARGO") {
+        command.env_remove("CARGO");
+    }
+    if !has_env("RUSTC_WRAPPER") {
+        command.env_remove("RUSTC_WRAPPER");
+    }
     for (key, value) in envs {
         command.env(key, value);
     }
     command.args(args).output().expect("mp runs")
 }
 
-pub const FAKE_CARGO_OK: &str = r#"if [ -n "$MP_TEST_CARGO_ARGS" ]; then
-  printf '%s\n' "$@" > "$MP_TEST_CARGO_ARGS"
-fi
-if [ -n "$MP_TEST_CARGO_MARKER" ]; then
-  : > "$MP_TEST_CARGO_MARKER"
-fi
-mkdir -p artifacts
-printf '\000\141\163\155\001\000\000\000' > artifacts/web_demo.wasm
-printf '{"reason":"compiler-artifact","manifest_path":"Cargo.toml","target":{"kind":["cdylib"],"crate_types":["cdylib"]},"filenames":["artifacts/web_demo.wasm"]}\n'
+pub const FAKE_CARGO_OK: &str = r##"use std::fs;
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(path) = std::env::var_os("MP_TEST_CARGO_ARGS") {
+        fs::write(path, format!("{}\n", args.join("\n"))).expect("write cargo args");
+    }
+    if let Some(path) = std::env::var_os("MP_TEST_CARGO_MARKER") {
+        fs::write(path, b"").expect("write cargo marker");
+    }
+    fs::create_dir_all("artifacts").expect("create artifacts");
+    fs::write("artifacts/web_demo.wasm", b"\x00asm\x01\x00\x00\x00").expect("write wasm");
+    println!("{}", r#"{"reason":"compiler-artifact","manifest_path":"Cargo.toml","target":{"kind":["cdylib"],"crate_types":["cdylib"]},"filenames":["artifacts/web_demo.wasm"]}"#);
+}
+"##;
+
+pub const FAKE_BINDGEN_OK: &str = r#"use std::fs;
+use std::path::Path;
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--version") {
+        println!("wasm-bindgen 0.2.130");
+        return;
+    }
+    if let Some(path) = std::env::var_os("MP_TEST_BINDGEN_MARKER") {
+        fs::write(path, b"").expect("write bindgen marker");
+    }
+    let mut out_dir = None;
+    let mut out_name = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out-dir" if i + 1 < args.len() => { out_dir = Some(args[i + 1].clone()); i += 2; }
+            "--out-name" if i + 1 < args.len() => { out_name = Some(args[i + 1].clone()); i += 2; }
+            _ => i += 1,
+        }
+    }
+    let (Some(out_dir), Some(out_name)) = (out_dir, out_name) else {
+        eprintln!("missing --out-dir or --out-name");
+        std::process::exit(2);
+    };
+    let out = Path::new(&out_dir);
+    let snippets = out.join("snippets").join(&out_name);
+    fs::create_dir_all(&snippets).expect("create snippets dir");
+    fs::write(out.join(format!("{out_name}.js")), "export default async function init() {}\n").expect("write js");
+    fs::write(out.join(format!("{out_name}_bg.wasm")), b"\x00asm\x01\x00\x00\x00EXTRA").expect("write bg wasm");
+    fs::write(snippets.join("helper.js"), "export const helper = 1;\n").expect("write helper");
+}
 "#;
 
-pub const FAKE_BINDGEN_OK: &str = r#"if [ "$1" = "--version" ]; then
-  printf 'wasm-bindgen 0.2.130\n'
-  exit 0
-fi
-if [ -n "$MP_TEST_BINDGEN_MARKER" ]; then
-  : > "$MP_TEST_BINDGEN_MARKER"
-fi
-out_dir=
-out_name=
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --out-dir) out_dir=$2; shift 2 ;;
-    --out-name) out_name=$2; shift 2 ;;
-    *) shift ;;
-  esac
-done
-if [ -z "$out_dir" ] || [ -z "$out_name" ]; then
-  printf 'missing --out-dir or --out-name\n' >&2
-  exit 2
-fi
-mkdir -p "$out_dir/snippets/$out_name"
-printf 'export default async function init() {}\n' > "$out_dir/$out_name.js"
-printf '\000\141\163\155\001\000\000\000EXTRA' > "$out_dir/${out_name}_bg.wasm"
-printf 'export const helper = 1;\n' > "$out_dir/snippets/$out_name/helper.js"
+pub const FAKE_BINDGEN_MISMATCH: &str = r#"fn main() {
+    println!("wasm-bindgen 0.2.129");
+}
 "#;
 
-pub const FAKE_BINDGEN_MISMATCH: &str = r#"printf 'wasm-bindgen 0.2.129\n'
+pub const FAKE_BINDGEN_FAIL: &str = r#"fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--version") {
+        println!("wasm-bindgen 0.2.130");
+        return;
+    }
+    eprintln!("bindgen exploded");
+    std::process::exit(3);
+}
 "#;
 
-pub const FAKE_BINDGEN_FAIL: &str = r#"if [ "$1" = "--version" ]; then
-  printf 'wasm-bindgen 0.2.130\n'
-  exit 0
-fi
-printf 'bindgen exploded\n' >&2
-exit 3
-"#;
-
-pub const FAKE_CARGO_FAIL: &str = r#"if [ -n "$MP_TEST_CARGO_MARKER" ]; then
-  : > "$MP_TEST_CARGO_MARKER"
-fi
-printf '%s\n' '{"reason":"compiler-message","message":{"rendered":"\u001b[31merror[E0425]\u001b[0m: fake compile failed\n"}}'
-printf 'stderr from fake cargo\n' >&2
-exit 101
-"#;
+pub const FAKE_CARGO_FAIL: &str = r##"fn main() {
+    if let Some(path) = std::env::var_os("MP_TEST_CARGO_MARKER") {
+        std::fs::write(path, b"").expect("write cargo marker");
+    }
+    println!("{}", r#"{"reason":"compiler-message","message":{"rendered":"\u001b[31merror[E0425]\u001b[0m: fake compile failed\n"}}"#);
+    eprintln!("stderr from fake cargo");
+    std::process::exit(101);
+}
+"##;
