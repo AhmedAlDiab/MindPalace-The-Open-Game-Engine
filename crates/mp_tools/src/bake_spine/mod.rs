@@ -73,6 +73,9 @@ pub struct BakedSpine {
     pub scale: f32,
     /// Slot order.
     pub slot_order: Vec<String>,
+    /// Number of bones in the source skeleton.
+    #[serde(default)]
+    pub bone_count: usize,
     /// Animations.
     pub animations: std::collections::BTreeMap<String, BakedAnimation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

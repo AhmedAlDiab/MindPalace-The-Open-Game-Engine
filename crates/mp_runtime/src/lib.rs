@@ -154,6 +154,16 @@ pub trait RuntimeHook: Send + 'static {
     fn last_error(&self) -> Option<&str> {
         None
     }
+
+    /// Number of VM interrupt callbacks executed during the most recent fixed tick.
+    fn last_tick_instructions(&self) -> u32 {
+        0
+    }
+
+    /// Configured per-tick VM instruction watchdog limit (`0` if uninstrumented).
+    fn instruction_limit(&self) -> u32 {
+        0
+    }
 }
 
 /// A hook that registers components and systems before scene entities load.
@@ -1245,6 +1255,20 @@ impl GameApp {
         self.runtime_hook
             .as_deref()
             .and_then(RuntimeHook::last_error)
+    }
+
+    /// Number of VM interrupt callbacks executed during the most recent fixed tick.
+    pub fn last_tick_script_instructions(&self) -> u32 {
+        self.runtime_hook
+            .as_deref()
+            .map_or(0, RuntimeHook::last_tick_instructions)
+    }
+
+    /// Configured per-tick VM instruction watchdog limit (`0` if uninstrumented).
+    pub fn script_instruction_limit(&self) -> u32 {
+        self.runtime_hook
+            .as_deref()
+            .map_or(0, RuntimeHook::instruction_limit)
     }
 
     /// Memory currently reported by the installed [`RuntimeHook`], or `0`.

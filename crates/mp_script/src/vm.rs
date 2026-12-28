@@ -83,6 +83,11 @@ impl ScriptVm {
         self.instructions.load(Ordering::Relaxed)
     }
 
+    /// Configured per-tick instruction watchdog limit.
+    pub fn instruction_limit(&self) -> u32 {
+        self.config.instruction_limit_per_tick
+    }
+
     /// Drain only this VM's `mp.log` records into caller-owned buffers without allocating.
     ///
     /// `record_lengths[..count]` contains each record's byte length in `bytes`.

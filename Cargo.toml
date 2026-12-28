@@ -28,7 +28,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.18.0"
+version = "0.19.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
@@ -86,23 +86,23 @@ android_logger = "0.15.1"
 jni = "0.22.4"
 
 # Workspace engine crates (version + path for crates.io packaging).
-mp_core = { package = "mindpalace-core", version = "0.18.0", path = "crates/mp_core" }
-mp_platform = { package = "mindpalace-platform", version = "0.18.0", path = "crates/mp_platform" }
-mp_audio = { package = "mindpalace-audio", version = "0.18.0", path = "crates/mp_audio" }
-mp_schema = { package = "mindpalace-schema", version = "0.18.0", path = "crates/mp_schema" }
-mp_ecs = { package = "mindpalace-ecs", version = "0.18.0", path = "crates/mp_ecs" }
-mp_render = { package = "mindpalace-render", version = "0.18.0", path = "crates/mp_render" }
-mp_ui = { package = "mindpalace-ui", version = "0.18.0", path = "crates/mp_ui" }
-mp_tools = { package = "mindpalace-tools", version = "0.18.0", path = "crates/mp_tools" }
-mp_render_2d = { package = "mindpalace-render-2d", version = "0.18.0", path = "crates/mp_render_2d" }
-mp_render_3d = { package = "mindpalace-render-3d", version = "0.18.0", path = "crates/mp_render_3d" }
-mp_runtime = { package = "mindpalace-runtime", version = "0.18.0", path = "crates/mp_runtime" }
-mp_android = { package = "mindpalace-android", version = "0.18.0", path = "crates/mp_android" }
-mp_desktop = { package = "mindpalace-desktop", version = "0.18.0", path = "crates/mp_desktop" }
-mp_script = { package = "mindpalace-script", version = "0.18.0", path = "crates/mp_script" }
-mp_player_host = { package = "mindpalace-player-host", version = "0.18.0", path = "crates/mp_player_host" }
-mp_runner = { package = "mindpalace-runner", version = "0.18.0", path = "crates/mp_runner" }
-mp_web = { package = "mindpalace-web", version = "0.18.0", path = "crates/mp_web" }
+mp_core = { package = "mindpalace-core", version = "0.19.0", path = "crates/mp_core" }
+mp_platform = { package = "mindpalace-platform", version = "0.19.0", path = "crates/mp_platform" }
+mp_audio = { package = "mindpalace-audio", version = "0.19.0", path = "crates/mp_audio" }
+mp_schema = { package = "mindpalace-schema", version = "0.19.0", path = "crates/mp_schema" }
+mp_ecs = { package = "mindpalace-ecs", version = "0.19.0", path = "crates/mp_ecs" }
+mp_render = { package = "mindpalace-render", version = "0.19.0", path = "crates/mp_render" }
+mp_ui = { package = "mindpalace-ui", version = "0.19.0", path = "crates/mp_ui" }
+mp_tools = { package = "mindpalace-tools", version = "0.19.0", path = "crates/mp_tools" }
+mp_render_2d = { package = "mindpalace-render-2d", version = "0.19.0", path = "crates/mp_render_2d" }
+mp_render_3d = { package = "mindpalace-render-3d", version = "0.19.0", path = "crates/mp_render_3d" }
+mp_runtime = { package = "mindpalace-runtime", version = "0.19.0", path = "crates/mp_runtime" }
+mp_android = { package = "mindpalace-android", version = "0.19.0", path = "crates/mp_android" }
+mp_desktop = { package = "mindpalace-desktop", version = "0.19.0", path = "crates/mp_desktop" }
+mp_script = { package = "mindpalace-script", version = "0.19.0", path = "crates/mp_script" }
+mp_player_host = { package = "mindpalace-player-host", version = "0.19.0", path = "crates/mp_player_host" }
+mp_runner = { package = "mindpalace-runner", version = "0.19.0", path = "crates/mp_runner" }
+mp_web = { package = "mindpalace-web", version = "0.19.0", path = "crates/mp_web" }
 
 # --- Size is a feature -------------------------------------------------------
 # Global size-optimised release profile. The only crates allowed to trade size
