@@ -8,7 +8,7 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mindpalace-android = { version = "0.18.0", features = ["admob"] }
+mindpalace-android = { version = "0.19.0", features = ["admob"] }
 ```
 
 Rust crate import: `use mp_android::*;`

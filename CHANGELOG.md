@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Started the `0.19.0` development cycle and bumped all 20 publishable `mindpalace-*` crates (plus workspace examples) from `0.18.0` to `0.19.0`.
+
 ## [0.18.0] - 2026-12-28
 
 ### Added

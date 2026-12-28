@@ -76,6 +76,7 @@ mod scene_command;
 mod schema_component;
 mod schema_digest;
 mod script_check;
+mod script_profile;
 mod serve_command;
 mod signing;
 mod snap_diff;
@@ -1061,6 +1062,21 @@ enum SceneCommand {
         #[arg(long = "allow-invalid")]
         allow_invalid: bool,
     },
+    /// Audit scene entity, component, UI, and asset-reference counts.
+    Stats {
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Exit 3 if any referenced asset is missing or escapes the project root.
+        #[arg(long = "strict-assets")]
+        strict_assets: bool,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 8 KB `--json` cap.
+        #[arg(long)]
+        verbose: bool,
+    },
     /// Restore the previous scene bytes from the single-step undo snapshot.
     Undo {
         /// Project directory or scene file.
@@ -1116,6 +1132,33 @@ enum ScriptCommand {
         #[arg(long)]
         json: bool,
         /// Show all diagnostics and bypass the 32 KB `--json` cap.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Profile deterministic per-tick Luau instruction usage against the watchdog limit.
+    Profile {
+        /// Project directory, scene file, or `.luau` script path.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Number of fixed ticks to profile (`1..=10000`).
+        #[arg(long, default_value_t = 60)]
+        ticks: u64,
+        /// Optional deterministic RNG seed override.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Optional fixed date override (`YYYY-MM-DD`).
+        #[arg(long)]
+        date: Option<String>,
+        /// Optional replay JSON input file.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// Optional peak-tick instruction ceiling (exit 3 if exceeded).
+        #[arg(long = "max-instructions")]
+        max_instructions: Option<u32>,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 8 KB `--json` cap.
         #[arg(long)]
         verbose: bool,
     },
@@ -1372,11 +1415,20 @@ enum BakeCommand {
     },
     /// Bake a glTF 2.0 `.glb`/`.gltf` into binary `MPM2` `.mesh` plus `.mesh.json`.
     Mesh {
-        /// Input `.glb` or `.gltf` file.
+        /// Input `.glb`, `.gltf`, or (with `--inspect`) `.mpm2`/`.mesh` file.
         input: PathBuf,
-        /// Relative output path prefix (or `.mesh` path).
+        /// Relative output path prefix (or `.mesh` path). Required unless `--inspect`.
         #[arg(long)]
-        out: String,
+        out: Option<String>,
+        /// Inspect an existing `MPM2` binary without baking.
+        #[arg(long)]
+        inspect: bool,
+        /// Fail with exit 3 if LOD 0 triangle count exceeds this ceiling.
+        #[arg(long = "max-triangles")]
+        max_triangles: Option<u32>,
+        /// Fail with exit 3 if LOD 0 vertex count exceeds this ceiling.
+        #[arg(long = "max-vertices")]
+        max_vertices: Option<u32>,
         /// Emit full triangle/vertex/LOD/skin/morph/anim/texture budget stats.
         #[arg(long)]
         stats: bool,
@@ -2011,6 +2063,12 @@ fn main() -> ExitCode {
                 json,
                 verbose,
             } => scene_command::run_undo(&path, dry_run, force, json, verbose),
+            SceneCommand::Stats {
+                path,
+                strict_assets,
+                json,
+                verbose,
+            } => scene_command::run_stats(&path, strict_assets, json, verbose),
         },
         Command::Schema { command } => match command {
             SchemaCommand::Digest {
@@ -2027,6 +2085,25 @@ fn main() -> ExitCode {
                 json,
                 verbose,
             } => script_check::run_cli(&path, require, json, verbose),
+            ScriptCommand::Profile {
+                path,
+                ticks,
+                seed,
+                date,
+                input,
+                max_instructions,
+                json,
+                verbose,
+            } => script_profile::run(script_profile::ScriptProfileOptions {
+                path,
+                ticks,
+                seed,
+                date,
+                input,
+                max_instructions,
+                json,
+                verbose,
+            }),
         },
         Command::Serve { path, session_dir } => serve_command::run(&path, session_dir.as_deref()),
         Command::Checkpoint { action } => match action {
@@ -4129,6 +4206,9 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
         BakeCommand::Mesh {
             input,
             out,
+            inspect,
+            max_triangles,
+            max_vertices,
             stats,
             lods,
             ktx2,
@@ -4138,6 +4218,9 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
         } => bake_mesh_command::run(bake_mesh_command::BakeMeshOptions {
             input,
             out,
+            inspect,
+            max_triangles,
+            max_vertices,
             stats,
             lods,
             ktx2,

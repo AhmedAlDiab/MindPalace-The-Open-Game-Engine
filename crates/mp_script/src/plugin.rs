@@ -111,6 +111,20 @@ impl RuntimeHook for ScriptHook {
         }
     }
 
+    fn last_tick_instructions(&self) -> u32 {
+        match self {
+            ScriptHook::Loaded(hook) => hook.last_tick_instructions(),
+            ScriptHook::Failed(_) => 0,
+        }
+    }
+
+    fn instruction_limit(&self) -> u32 {
+        match self {
+            ScriptHook::Loaded(hook) => hook.instruction_limit(),
+            ScriptHook::Failed(failed) => failed.config.instruction_limit_per_tick,
+        }
+    }
+
     fn drain_logs(&mut self, bytes: &mut [u8], record_lengths: &mut [usize]) -> usize {
         match self {
             ScriptHook::Loaded(hook) => hook.drain_logs(bytes, record_lengths),
@@ -156,6 +170,7 @@ struct ScriptRuntimeHook {
     on_ui: Option<Function>,
     initialized: bool,
     init_failed: bool,
+    last_tick_instructions: u32,
     last_error: Option<String>,
     last_good_state: RefCell<Option<JsonValue>>,
 }
@@ -182,6 +197,7 @@ impl ScriptRuntimeHook {
             on_ui,
             initialized: false,
             init_failed: false,
+            last_tick_instructions: 0,
             last_error: None,
             last_good_state: RefCell::new(None),
         })
@@ -217,6 +233,9 @@ impl ScriptRuntimeHook {
                     &self.name,
                 )
             });
+            self.last_tick_instructions = self
+                .last_tick_instructions
+                .saturating_add(self.vm.last_instructions());
             if let Err(err) = res {
                 self.last_error = Some(err.to_string());
                 return false;
@@ -247,6 +266,9 @@ impl ScriptRuntimeHook {
                 self.vm
                     .call::<_, ()>(&on_ui, (&self.state, widget, kind), &self.name)
             });
+            self.last_tick_instructions = self
+                .last_tick_instructions
+                .saturating_add(self.vm.last_instructions());
             if let Err(err) = res {
                 self.last_error = Some(err.to_string());
                 return false;
@@ -286,6 +308,7 @@ impl RuntimeHook for ScriptRuntimeHook {
             }
         }
         self.last_error = None;
+        self.last_tick_instructions = 0;
         if !self.dispatch_gestures(app) || !self.dispatch_ui(app) {
             return;
         }
@@ -295,6 +318,9 @@ impl RuntimeHook for ScriptRuntimeHook {
                 self.vm
                     .call::<_, ()>(on_tick, (&self.state, dt), &self.name)
             });
+            self.last_tick_instructions = self
+                .last_tick_instructions
+                .saturating_add(self.vm.last_instructions());
             if let Err(err) = res {
                 self.last_error = Some(err.to_string());
             }
@@ -320,6 +346,14 @@ impl RuntimeHook for ScriptRuntimeHook {
 
     fn last_error(&self) -> Option<&str> {
         self.last_error.as_deref()
+    }
+
+    fn last_tick_instructions(&self) -> u32 {
+        self.last_tick_instructions
+    }
+
+    fn instruction_limit(&self) -> u32 {
+        self.vm.instruction_limit()
     }
 
     fn drain_logs(&mut self, bytes: &mut [u8], record_lengths: &mut [usize]) -> usize {

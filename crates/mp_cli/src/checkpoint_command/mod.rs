@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::CliError;
 
 mod manage;
-mod sha256;
+pub(crate) mod sha256;
 
 pub(crate) use self::manage::{run_delete, run_list, run_prune};
 

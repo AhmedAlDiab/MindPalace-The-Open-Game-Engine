@@ -27,6 +27,7 @@ pub mod fuzz;
 pub mod golden_corpus;
 pub mod launch_defaults;
 pub mod manifest;
+pub mod mesh_inspect;
 pub mod perceive;
 pub mod png_ops;
 pub mod scene_patch;

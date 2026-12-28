@@ -431,3 +431,119 @@ fn rejects_multi_primitive_and_honors_declared_material_index() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn inspect_mpm2_reports_deterministic_metrics_and_enforces_budgets() {
+    let dir = temp_dir("inspect");
+    let bin = tri_bin();
+    fs::write(dir.join("tri.bin"), &bin).unwrap();
+    fs::write(dir.join("tri.gltf"), gltf_json(bin.len(), Some("tri.bin"))).unwrap();
+
+    // Bake to MPM2
+    let bake_out = Command::new(mp())
+        .current_dir(&dir)
+        .args(["bake", "mesh", "tri.gltf", "--out", "out/tri", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        bake_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&bake_out.stdout)
+    );
+
+    // Inspect twice and verify byte-identical deterministic JSON <= 8,192 B
+    let inspect1 = Command::new(mp())
+        .current_dir(&dir)
+        .args(["bake", "mesh", "out/tri.mesh", "--inspect", "--json"])
+        .output()
+        .unwrap();
+    let inspect2 = Command::new(mp())
+        .current_dir(&dir)
+        .args(["bake", "mesh", "out/tri.mesh", "--inspect", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(inspect1.status.code(), Some(0));
+    assert_eq!(inspect1.stdout, inspect2.stdout);
+    assert!(inspect1.stdout.len() <= 8_192);
+    let v: Value = serde_json::from_slice(&inspect1.stdout).expect("inspect json");
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["format"], "MPM2");
+    assert_eq!(v["vertex_count"], 3);
+    assert_eq!(v["triangle_count"], 1);
+    assert!(v["sha256"].as_str().unwrap().len() == 64);
+    assert!(v["bounding_sphere_radius"].as_f64().unwrap().is_finite());
+
+    // Budget failure in inspect mode (exit 3)
+    let over_tris_i = Command::new(mp())
+        .current_dir(&dir)
+        .args([
+            "bake",
+            "mesh",
+            "out/tri.mesh",
+            "--inspect",
+            "--max-triangles",
+            "0",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(over_tris_i.status.code(), Some(3));
+    let over_verts_i = Command::new(mp())
+        .current_dir(&dir)
+        .args([
+            "bake",
+            "mesh",
+            "out/tri.mesh",
+            "--inspect",
+            "--max-vertices",
+            "2",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(over_verts_i.status.code(), Some(3));
+
+    // Budget failure in bake mode (exit 3)
+    let over_tris_b = Command::new(mp())
+        .current_dir(&dir)
+        .args([
+            "bake",
+            "mesh",
+            "tri.gltf",
+            "--out",
+            "out/tri_b",
+            "--max-triangles",
+            "0",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(over_tris_b.status.code(), Some(3));
+    let over_verts_b = Command::new(mp())
+        .current_dir(&dir)
+        .args([
+            "bake",
+            "mesh",
+            "tri.gltf",
+            "--out",
+            "out/tri_v",
+            "--max-vertices",
+            "2",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(over_verts_b.status.code(), Some(3));
+
+    // Corrupt/truncated MPM2 fails closed with exit 2
+    fs::write(dir.join("bad.mesh"), b"MPM2truncated").unwrap();
+    let bad = Command::new(mp())
+        .current_dir(&dir)
+        .args(["bake", "mesh", "bad.mesh", "--inspect", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+
+    let _ = fs::remove_dir_all(&dir);
+}

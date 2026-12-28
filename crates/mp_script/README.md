@@ -8,7 +8,7 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mindpalace-script = "0.18.0"
+mindpalace-script = "0.19.0"
 ```
 
 Rust crate import: `use mp_script::*;`

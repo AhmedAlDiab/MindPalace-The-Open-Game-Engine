@@ -24,6 +24,9 @@ fn payload_ceiling(label: &str) -> usize {
         "perceive" => 8_192,
         "explain" => 8_192,
         "diff_png" => 8_192,
+        "scene_stats" => 8_192,
+        "script_profile" => 8_192,
+        "bake_mesh_inspect" => 8_192,
         "budget" => 16_384,
         "rewind" => 16_384,
         l if l == "snap" || l.starts_with("snap_") => 16_384,
@@ -181,6 +184,26 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
     assert_stable("explain", &["explain", "MISSING_FIELD", "--json"]);
     assert_stable("checkpoint_list", &["checkpoint", "list", dir_p, "--json"]);
     assert_stable("perceive", &["perceive", sp, "--json"]);
+    assert_stable("scene_stats", &["scene", "stats", sp, "--json"]);
+    let script_path = dir.join("profile.luau");
+    std::fs::write(
+        &script_path,
+        "--!strict\nlocal M = {}\nfunction M.on_tick(state, _dt)\n  state.n = (state.n or 0) + 1\nend\nreturn M\n",
+    )
+    .unwrap();
+    assert_stable(
+        "script_profile",
+        &[
+            "script",
+            "profile",
+            script_path.to_str().unwrap(),
+            "--ticks",
+            "5",
+            "--seed",
+            "42",
+            "--json",
+        ],
+    );
     assert_stable("mcp_tools", &["mcp", "--tools"]);
     assert_stable(
         "help_search",
