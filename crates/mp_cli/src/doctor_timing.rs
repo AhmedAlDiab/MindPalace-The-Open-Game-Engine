@@ -1,159 +1,144 @@
-//! `mp doctor --timing`: cold vs warm `mp new --template rust && mp check` benchmark.
+//! `mp doctor --timing`: per-probe wall-clock toolchain timing and optimization hints.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
-use crate::{CliError, EXIT_TOOLCHAIN, engine_path, print_json_with, toolchain_preflight};
+use crate::{CliError, EXIT_TOOLCHAIN, print_json_with, toolchain_preflight};
 
-struct TempDir(PathBuf);
+const PROBES: &[(&str, &str, &str)] = &[
+    ("rustc", "rustc", "--version"),
+    ("cargo", "cargo", "--version"),
+    ("javac", "javac", "-version"),
+    ("sccache", "sccache", "--version"),
+    ("wasm-bindgen", "wasm-bindgen", "--version"),
+    ("luau-analyze", "luau-analyze", "--version"),
+    ("adb", "adb", "version"),
+];
 
-impl TempDir {
-    fn create(prefix: &str) -> Result<Self, CliError> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!(
-            "{prefix}-{}-{nonce}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| CliError::asset(format!("could not create {}: {e}", dir.display())))?;
-        Ok(Self(dir))
+struct ProbeResult {
+    name: &'static str,
+    available: bool,
+    version: Option<String>,
+    ms: u64,
+}
+
+fn run_probe(name: &'static str, bin: &str, arg: &str) -> ProbeResult {
+    let start = Instant::now();
+    let output = Command::new(bin).arg(arg).output();
+    let ms = start.elapsed().as_millis() as u64;
+    match output {
+        Ok(out) if out.status.success() => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let line = stdout
+                .lines()
+                .chain(stderr.lines())
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .map(str::to_owned);
+            ProbeResult {
+                name,
+                available: true,
+                version: line,
+                ms,
+            }
+        }
+        _ => ProbeResult {
+            name,
+            available: false,
+            version: None,
+            ms,
+        },
     }
 }
 
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+fn build_hints(results: &[ProbeResult], shared_target_dir: Option<&str>) -> Vec<&'static str> {
+    let has = |key: &str| results.iter().any(|r| r.name == key && r.available);
+    let mut hints = Vec::new();
+    if !has("sccache") {
+        hints.push("install sccache and set RUSTC_WRAPPER=sccache to speed up rebuilds");
     }
-}
-
-struct RunSample {
-    new_ms: u64,
-    check_ms: u64,
-    total_ms: u64,
-    ok: bool,
+    if shared_target_dir.is_none() && std::env::var_os("CARGO_TARGET_DIR").is_none() {
+        hints.push("set CARGO_TARGET_DIR to a shared cache directory to reuse compiled artifacts");
+    }
+    if !has("javac") {
+        hints.push("install JDK 17 or 21 to enable Android Gradle builds and Java tests");
+    }
+    if !has("wasm-bindgen") {
+        hints.push("install wasm-bindgen-cli matching Cargo.lock to enable `mp build web`");
+    }
+    if !has("luau-analyze") {
+        hints.push("install luau-analyze to enable strict Luau script analysis");
+    }
+    if !has("adb") {
+        hints.push("install Android platform-tools (adb) for device deployment and logcat");
+    }
+    hints
 }
 
 pub(crate) fn run(
-    engine_flag: Option<&Path>,
+    _engine_flag: Option<&Path>,
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
-    let engine = engine_path::resolve_engine_root(engine_flag).map_err(CliError::toolchain)?;
-    let engine_root = std::path::absolute(&engine.path)
-        .map_err(|e| CliError::asset(format!("could not resolve engine root: {e}")))?;
-    let exe = std::env::current_exe()
-        .map_err(|e| CliError::toolchain(format!("could not locate mp executable: {e}")))?;
+    let total_start = Instant::now();
+    let results: Vec<ProbeResult> = PROBES
+        .iter()
+        .map(|&(name, bin, arg)| run_probe(name, bin, arg))
+        .collect();
+    let total_ms = total_start.elapsed().as_millis() as u64;
 
-    let temp = TempDir::create("mp-doctor-timing")?;
-    let shared_target = temp.0.join("shared_target");
-    let cold_dir = temp.0.join("cold_proj");
-    let warm_dir = temp.0.join("warm_proj");
-
-    let cold = measure_run(&exe, &engine_root, &cold_dir, &shared_target, true)?;
-    let warm = measure_run(&exe, &engine_root, &warm_dir, &shared_target, false)?;
-
-    let ok = cold.ok && warm.ok;
-    let speedup_x = if warm.check_ms > 0 {
-        ((cold.check_ms as f64 / warm.check_ms as f64) * 100.0).round() / 100.0
-    } else {
-        0.0
-    };
-    let sccache = toolchain_preflight::sccache_available();
+    let rustc_ok = results.iter().any(|r| r.name == "rustc" && r.available);
+    let cargo_ok = results.iter().any(|r| r.name == "cargo" && r.available);
+    let sccache_ok = results.iter().any(|r| r.name == "sccache" && r.available);
     let shared_dir = toolchain_preflight::shared_target_dir().map(|p| p.display().to_string());
+    let hints = build_hints(&results, shared_dir.as_deref());
+    let ok = rustc_ok && cargo_ok;
 
     if json_output {
+        let mut timings = Map::new();
+        let mut probes = Map::new();
+        for r in &results {
+            timings.insert(r.name.to_owned(), json!(r.ms));
+            probes.insert(
+                r.name.to_owned(),
+                json!({
+                    "available": r.available,
+                    "version": r.version,
+                    "ms": r.ms,
+                }),
+            );
+        }
+        timings.insert("total".to_owned(), json!(total_ms));
         let mut report = json!({
             "ok": ok,
             "command": "doctor --timing",
-            "template": "rust",
-            "cold": {
-                "ok": cold.ok,
-                "new_ms": cold.new_ms,
-                "check_ms": cold.check_ms,
-                "total_ms": cold.total_ms,
-            },
-            "warm": {
-                "ok": warm.ok,
-                "new_ms": warm.new_ms,
-                "check_ms": warm.check_ms,
-                "total_ms": warm.total_ms,
-            },
-            "speedup_x": speedup_x,
-            "sccache": sccache,
+            "timings_ms": Value::Object(timings),
+            "probes": Value::Object(probes),
+            "sccache": sccache_ok,
             "shared_target_dir": shared_dir,
+            "hints": hints,
         });
         if !ok {
             report["exit_code"] = json!(EXIT_TOOLCHAIN);
-            report["error"] = json!("timing benchmark command failed");
+            report["error"] = json!("required Rust toolchain probe (rustc/cargo) missing");
         }
         print_json_with(&report, verbose);
     } else {
-        println!("mp doctor --timing (template: rust)");
-        println!(
-            "  cold  new={} ms  check={} ms  total={} ms  (ok={})",
-            cold.new_ms, cold.check_ms, cold.total_ms, cold.ok
-        );
-        println!(
-            "  warm  new={} ms  check={} ms  total={} ms  (ok={})",
-            warm.new_ms, warm.check_ms, warm.total_ms, warm.ok
-        );
-        println!("  check speedup: {speedup_x:.2}x  sccache={sccache}");
+        println!("mp doctor --timing");
+        for r in &results {
+            let status = if r.available { "ok" } else { "missing" };
+            let ver = r.version.as_deref().unwrap_or("-");
+            println!("  {:<14} {:<7} {:>4} ms  {ver}", r.name, status, r.ms);
+        }
+        println!("  total          {total_ms} ms");
+        for hint in &hints {
+            println!("  hint: {hint}");
+        }
     }
 
     Ok(if ok { 0 } else { EXIT_TOOLCHAIN })
-}
-
-fn measure_run(
-    exe: &Path,
-    engine_root: &Path,
-    project_dir: &Path,
-    target_dir: &Path,
-    cold: bool,
-) -> Result<RunSample, CliError> {
-    let t_new = Instant::now();
-    let new_out = Command::new(exe)
-        .arg("--engine-path")
-        .arg(engine_root)
-        .args(["new"])
-        .arg(project_dir)
-        .args(["--template", "rust", "--json"])
-        .output()
-        .map_err(|e| CliError::toolchain(format!("failed to run mp new: {e}")))?;
-    let new_ms = t_new.elapsed().as_millis() as u64;
-    if !new_out.status.success() {
-        return Ok(RunSample {
-            new_ms,
-            check_ms: 0,
-            total_ms: new_ms,
-            ok: false,
-        });
-    }
-
-    let t_check = Instant::now();
-    let mut cmd = Command::new(exe);
-    cmd.args(["check"])
-        .arg(project_dir)
-        .args(["--skip-snap", "--json"])
-        .env("CARGO_TARGET_DIR", target_dir);
-    if cold {
-        cmd.env("MP_NO_SHARED_CACHE", "1");
-    }
-    let check_out = cmd
-        .output()
-        .map_err(|e| CliError::toolchain(format!("failed to run mp check: {e}")))?;
-    let check_ms = t_check.elapsed().as_millis() as u64;
-    Ok(RunSample {
-        new_ms,
-        check_ms,
-        total_ms: new_ms + check_ms,
-        ok: check_out.status.success(),
-    })
 }

@@ -1,5 +1,8 @@
 //! Determinism (`--date`) and `clear_color` blank-frame verdict contracts for `mp snap`.
 
+#[path = "fake_exe/mod.rs"]
+mod fake_exe;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -166,100 +169,99 @@ fn sim_and_snap_match_state_hash_on_date_dependent_scene_and_reject_bad_date() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "Unix PATH shim required")]
 fn compiled_runner_date_forwarding_changes_sim_and_snap_state_hash() {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = fixture_dir("date-runner-shim");
-        write(
-            &dir.join("mindpalace.toml"),
-            "[project]\nname = \"date_shim\"\nmain_scene = \"scenes/main.scene.json\"\n",
-        );
-        write(
-            &dir.join("Cargo.toml"),
-            "[package]\nname = \"date_shim\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
-             [[bin]]\nname = \"date_shim\"\npath = \"src/main.rs\"\n\n\
-             [dependencies]\nmp_runner = { path = \"missing/mp_runner\" }\n",
-        );
-        write(&dir.join("src/main.rs"), "fn main() {}\n");
-        let scene = dir.join("scenes/main.scene.json");
-        write(
-            &scene,
-            r#"{"version":1,"name":"date_shim","canvas":{"width":32,"height":32},"root_entities":[{"id":1,"components":{"Transform":{"x":16,"y":16}}}]}"#,
-        );
-        let bin = dir.join("fake_bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        let fake_cargo = bin.join("cargo");
-        std::fs::write(
-            &fake_cargo,
-            "#!/bin/sh\n\
-             prev=''\n\
-             date='missing'\n\
-             for arg in \"$@\"; do\n\
-               if [ \"$prev\" = '--date' ]; then date=\"$arg\"; fi\n\
-               prev=\"$arg\"\n\
-             done\n\
-             printf '{\"ok\":true,\"utc_date\":\"%s\",\"state_hash\":\"date-%s\"}\\n' \"$date\" \"$date\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake_cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        let run_shim = |args: &[&str]| {
-            parse_json(
-                &Command::new(mp())
-                    .env("PATH", &bin)
-                    .args(args)
-                    .output()
-                    .expect("run mp with date shim"),
-            )
-        };
-        let scene_str = scene.to_str().unwrap();
-        let out_png = dir.join("out.png");
-        let out_str = out_png.to_str().unwrap();
-
-        let sim_def = run_shim(&["sim", scene_str, "--ticks", "2", "--json"]);
-        let snap_def = run_shim(&["snap", "--scene", scene_str, "--out", out_str, "--json"]);
-        assert_eq!(sim_def["state_hash"], "date-2026-01-01");
-        assert_eq!(snap_def["state_hash"], sim_def["state_hash"]);
-
-        write(
-            &dir.join("mindpalace.toml"),
-            "[project]\nname = \"date_shim\"\nmain_scene = \"scenes/main.scene.json\"\n\n[sim]\ndefault_date = \"2026-06-15\"\n",
-        );
-        let sim_man = run_shim(&["sim", scene_str, "--ticks", "2", "--json"]);
-        let snap_man = run_shim(&["snap", "--scene", scene_str, "--out", out_str, "--json"]);
-        assert_eq!(sim_man["state_hash"], "date-2026-06-15");
-        assert_eq!(snap_man["state_hash"], sim_man["state_hash"]);
-        assert_ne!(sim_man["state_hash"], sim_def["state_hash"]);
-        assert_ne!(snap_man["state_hash"], snap_def["state_hash"]);
-
-        let sim_exp = run_shim(&[
-            "sim",
-            scene_str,
-            "--ticks",
-            "2",
-            "--date",
-            "2027-03-09",
-            "--json",
-        ]);
-        let snap_exp = run_shim(&[
-            "snap",
-            "--scene",
-            scene_str,
-            "--date",
-            "2027-03-09",
-            "--out",
-            out_str,
-            "--json",
-        ]);
-        assert_eq!(sim_exp["state_hash"], "date-2027-03-09");
-        assert_eq!(snap_exp["state_hash"], sim_exp["state_hash"]);
-        assert_ne!(sim_exp["state_hash"], sim_man["state_hash"]);
-        assert_ne!(snap_exp["state_hash"], snap_man["state_hash"]);
-
-        let _ = std::fs::remove_dir_all(&dir);
+    let dir = fixture_dir("date-runner-shim");
+    write(
+        &dir.join("mindpalace.toml"),
+        "[project]\nname = \"date_shim\"\nmain_scene = \"scenes/main.scene.json\"\n",
+    );
+    write(
+        &dir.join("Cargo.toml"),
+        "[package]\nname = \"date_shim\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [[bin]]\nname = \"date_shim\"\npath = \"src/main.rs\"\n\n\
+         [dependencies]\nmp_runner = { path = \"missing/mp_runner\" }\n",
+    );
+    write(&dir.join("src/main.rs"), "fn main() {}\n");
+    let scene = dir.join("scenes/main.scene.json");
+    write(
+        &scene,
+        r#"{"version":1,"name":"date_shim","canvas":{"width":32,"height":32},"root_entities":[{"id":1,"components":{"Transform":{"x":16,"y":16}}}]}"#,
+    );
+    let bin = dir.join("fake_bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    fake_exe::compile(
+        &bin,
+        "cargo",
+        r#"fn main() {
+    let mut prev = String::new();
+    let mut date = String::from("missing");
+    for arg in std::env::args().skip(1) {
+        if prev == "--date" {
+            date = arg.clone();
+        }
+        prev = arg;
     }
+    println!("{{\"ok\":true,\"utc_date\":\"{date}\",\"state_hash\":\"date-{date}\"}}");
+}
+"#,
+    );
+
+    let run_shim = |args: &[&str]| {
+        parse_json(
+            &Command::new(mp())
+                .env("PATH", fake_exe::prepend_path(&bin))
+                .env_remove("CARGO")
+                .env_remove("RUSTC_WRAPPER")
+                .args(args)
+                .output()
+                .expect("run mp with date shim"),
+        )
+    };
+    let scene_str = scene.to_str().unwrap();
+    let out_png = dir.join("out.png");
+    let out_str = out_png.to_str().unwrap();
+
+    let sim_def = run_shim(&["sim", scene_str, "--ticks", "2", "--json"]);
+    let snap_def = run_shim(&["snap", "--scene", scene_str, "--out", out_str, "--json"]);
+    assert_eq!(sim_def["state_hash"], "date-2026-01-01");
+    assert_eq!(snap_def["state_hash"], sim_def["state_hash"]);
+
+    write(
+        &dir.join("mindpalace.toml"),
+        "[project]\nname = \"date_shim\"\nmain_scene = \"scenes/main.scene.json\"\n\n[sim]\ndefault_date = \"2026-06-15\"\n",
+    );
+    let sim_man = run_shim(&["sim", scene_str, "--ticks", "2", "--json"]);
+    let snap_man = run_shim(&["snap", "--scene", scene_str, "--out", out_str, "--json"]);
+    assert_eq!(sim_man["state_hash"], "date-2026-06-15");
+    assert_eq!(snap_man["state_hash"], sim_man["state_hash"]);
+    assert_ne!(sim_man["state_hash"], sim_def["state_hash"]);
+    assert_ne!(snap_man["state_hash"], snap_def["state_hash"]);
+
+    let sim_exp = run_shim(&[
+        "sim",
+        scene_str,
+        "--ticks",
+        "2",
+        "--date",
+        "2027-03-09",
+        "--json",
+    ]);
+    let snap_exp = run_shim(&[
+        "snap",
+        "--scene",
+        scene_str,
+        "--date",
+        "2027-03-09",
+        "--out",
+        out_str,
+        "--json",
+    ]);
+    assert_eq!(sim_exp["state_hash"], "date-2027-03-09");
+    assert_eq!(snap_exp["state_hash"], sim_exp["state_hash"]);
+    assert_ne!(sim_exp["state_hash"], sim_man["state_hash"]);
+    assert_ne!(snap_exp["state_hash"], snap_man["state_hash"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

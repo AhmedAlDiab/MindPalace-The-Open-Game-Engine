@@ -1,4 +1,6 @@
-//! Cross-OS Android device verifier (`mp verify-device`, `EG-03`).
+//! Cross-OS Android device verifier (`mp verify-device`).
+
+mod back;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -22,25 +24,36 @@ const FATAL_SIGNATURES: &[&str] = &[
 /// Options for `mp verify-device`.
 #[derive(Clone, Debug, Default)]
 pub struct VerifyDeviceOptions {
+    /// Optional project directory used to resolve `package` when `--package` is omitted.
     pub project: Option<PathBuf>,
+    /// Optional APK file path to pre-check and install.
     pub apk: Option<PathBuf>,
+    /// Optional Android package identifier override.
     pub package: Option<String>,
+    /// Activity component name to launch (defaults to `.MainActivity`).
     pub activity: String,
+    /// Optional explicit `adb` device serial.
     pub serial: Option<String>,
+    /// Seconds to wait after launch before inspecting process state and logcat.
     pub wait_seconds: u64,
+    /// Number of power lock/unlock smoke cycles to run.
     pub lock_cycles: u32,
+    /// Skip APK installation even when `--apk` is provided.
     pub skip_install: bool,
+    /// Require the `EngineShim bridge installed` logcat marker.
     pub expect_bridge: bool,
+    /// Press Android Back, verify backgrounding, relaunch, and check lifecycle/surface/frame markers.
+    pub test_back: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
-struct DeviceCheck {
-    name: String,
-    status: &'static str,
-    detail: String,
+pub(super) struct DeviceCheck {
+    pub(super) name: String,
+    pub(super) status: &'static str,
+    pub(super) detail: String,
 }
 
-fn adb_cmd(adb: &PathBuf, serial: &str, args: &[&str]) -> Result<String, CliError> {
+pub(super) fn adb_cmd(adb: &PathBuf, serial: &str, args: &[&str]) -> Result<String, CliError> {
     let out = Command::new(adb)
         .arg("-s")
         .arg(serial)
@@ -181,21 +194,9 @@ pub fn run(opts: &VerifyDeviceOptions) -> Result<(serde_json::Value, i32), CliEr
 
     let mut pid_after = pid_before.clone();
     for _ in 0..opts.lock_cycles {
-        let _ = adb_cmd(
-            &adb,
-            &serial,
-            &["shell", "input", "keyevent", "KEYCODE_POWER"],
-        );
-        let _ = adb_cmd(
-            &adb,
-            &serial,
-            &["shell", "input", "keyevent", "KEYCODE_WAKEUP"],
-        );
-        let _ = adb_cmd(
-            &adb,
-            &serial,
-            &["shell", "input", "keyevent", "KEYCODE_MENU"],
-        );
+        for key in ["KEYCODE_POWER", "KEYCODE_WAKEUP", "KEYCODE_MENU"] {
+            let _ = adb_cmd(&adb, &serial, &["shell", "input", "keyevent", key]);
+        }
         pid_after = adb_cmd(&adb, &serial, &["shell", "pidof", &package])
             .unwrap_or_default()
             .trim()
@@ -207,13 +208,14 @@ pub fn run(opts: &VerifyDeviceOptions) -> Result<(serde_json::Value, i32), CliEr
     }
     if opts.lock_cycles > 0 {
         let ok = !pid_after.is_empty() && pid_after == pid_before;
+        let detail = format!(
+            "cycles={} before={pid_before} after={pid_after}",
+            opts.lock_cycles
+        );
         checks.push(DeviceCheck {
             name: "lock_unlock".into(),
             status: if ok { "pass" } else { "fail" },
-            detail: format!(
-                "cycles={} before={pid_before} after={pid_after}",
-                opts.lock_cycles
-            ),
+            detail,
         });
     }
 
@@ -227,38 +229,48 @@ pub fn run(opts: &VerifyDeviceOptions) -> Result<(serde_json::Value, i32), CliEr
     let fatal_hits: Vec<&'static str> = FATAL_SIGNATURES
         .iter()
         .copied()
-        .filter(|sig| log.contains(sig))
+        .filter(|s| log.contains(s))
         .collect();
     if !fatal_hits.is_empty() {
         gate_failed = true;
     }
+    let (fs, fd) = if fatal_hits.is_empty() {
+        ("pass", "none".into())
+    } else {
+        ("fail", fatal_hits.join(", "))
+    };
     checks.push(DeviceCheck {
         name: "fatal_logcat".into(),
-        status: if fatal_hits.is_empty() {
-            "pass"
-        } else {
-            "fail"
-        },
-        detail: if fatal_hits.is_empty() {
-            "none".into()
-        } else {
-            fatal_hits.join(", ")
-        },
+        status: fs,
+        detail: fd,
     });
     if opts.expect_bridge {
         let found = log.contains("EngineShim bridge installed");
         if !found {
             gate_failed = true;
         }
+        let (bs, bd) = if found {
+            ("pass", "installed")
+        } else {
+            ("fail", "missing EngineShim bridge installed")
+        };
         checks.push(DeviceCheck {
             name: "jni_bridge".into(),
-            status: if found { "pass" } else { "fail" },
-            detail: if found {
-                "installed".into()
-            } else {
-                "missing EngineShim bridge installed".into()
-            },
+            status: bs,
+            detail: bd.into(),
         });
+    }
+    if opts.test_back {
+        back::run_back_check(
+            &adb,
+            &serial,
+            &package,
+            activity,
+            &pid_before,
+            opts.wait_seconds,
+            &mut checks,
+            &mut gate_failed,
+        );
     }
 
     let exit_code = if gate_failed { 3 } else { 0 };
@@ -271,6 +283,7 @@ pub fn run(opts: &VerifyDeviceOptions) -> Result<(serde_json::Value, i32), CliEr
         "pid_before": pid_before,
         "pid_after": pid_after,
         "lock_cycles": opts.lock_cycles,
+        "test_back": opts.test_back,
         "fatal_hits": fatal_hits,
         "checks": checks,
         "exit_code": exit_code,

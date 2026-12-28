@@ -36,7 +36,7 @@ try {
   $expected = ($sumLine -split "\s+")[0].ToLowerInvariant()
   $actual = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($expected -ne $actual) {
-    throw "SHA-256 mismatch for $archive: expected $expected, got $actual"
+    throw "SHA-256 mismatch for ${archive}: expected $expected, got $actual"
   }
 
   $extractDir = Join-Path $tmpDir "extract"

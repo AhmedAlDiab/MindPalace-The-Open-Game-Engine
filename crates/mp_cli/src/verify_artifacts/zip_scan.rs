@@ -40,6 +40,19 @@ impl ZipEntryMeta {
     }
 }
 
+/// Return the central-directory byte offset from the ZIP EOCD record.
+pub fn central_directory_offset(archive: &[u8]) -> Result<usize, String> {
+    if archive.len() < 22 {
+        return Err("file too short to be a ZIP archive".to_owned());
+    }
+    let search_start = archive.len().saturating_sub(65_557);
+    let eocd = (search_start..=archive.len() - 22)
+        .rev()
+        .find(|&i| &archive[i..i + 4] == b"PK\x05\x06")
+        .ok_or_else(|| "ZIP end-of-central-directory record not found".to_owned())?;
+    Ok(u32::from_le_bytes(archive[eocd + 16..eocd + 20].try_into().unwrap()) as usize)
+}
+
 /// Parse all central-directory entries from a ZIP/APK/AAB buffer.
 pub fn parse_central_directory(archive: &[u8]) -> Result<Vec<ZipEntryMeta>, String> {
     if archive.len() < 22 {

@@ -4,7 +4,7 @@ use std::fs;
 
 use super::fake_tools::{
     FAKE_BINDGEN_FAIL, FAKE_BINDGEN_MISMATCH, FAKE_BINDGEN_OK, FAKE_CARGO_FAIL, FAKE_CARGO_OK,
-    assert_bounded_excerpt, assert_no_temp_dirs, path_with, run_mp, write_script,
+    assert_bounded_excerpt, assert_no_temp_dirs, isolated_path, path_with, run_mp, write_tool,
 };
 use super::helpers::{TempDir, assert_failure, base_project};
 
@@ -17,8 +17,8 @@ fn bindgen_version_mismatch_and_missing_tool_fail_before_cargo() {
     let cargo_log = temp.join("cargo-args.txt");
 
     let mismatch_bin = temp.join("mismatch-bin");
-    write_script(&mismatch_bin, "cargo", FAKE_CARGO_OK);
-    write_script(&mismatch_bin, "wasm-bindgen", FAKE_BINDGEN_MISMATCH);
+    write_tool(&mismatch_bin, "cargo", FAKE_CARGO_OK);
+    write_tool(&mismatch_bin, "wasm-bindgen", FAKE_BINDGEN_MISMATCH);
     let envs = vec![
         ("PATH", path_with(&mismatch_bin)),
         (
@@ -46,9 +46,9 @@ fn bindgen_version_mismatch_and_missing_tool_fail_before_cargo() {
     assert!(!project.join("dist").exists());
 
     let missing_bin = temp.join("missing-bin");
-    write_script(&missing_bin, "cargo", FAKE_CARGO_OK);
+    write_tool(&missing_bin, "cargo", FAKE_CARGO_OK);
     let envs = vec![
-        ("PATH", missing_bin.as_os_str().to_os_string()),
+        ("PATH", isolated_path(&missing_bin)),
         (
             "MP_TEST_CARGO_MARKER",
             cargo_marker.as_os_str().to_os_string(),
@@ -75,8 +75,8 @@ fn bindgen_failure_cleans_stage_and_reports_bounded_excerpt() {
     let project = temp.join("project");
     base_project(&project);
     let bin = temp.join("bin");
-    write_script(&bin, "cargo", FAKE_CARGO_OK);
-    write_script(&bin, "wasm-bindgen", FAKE_BINDGEN_FAIL);
+    write_tool(&bin, "cargo", FAKE_CARGO_OK);
+    write_tool(&bin, "wasm-bindgen", FAKE_BINDGEN_FAIL);
     let cargo_marker = temp.join("cargo-ran");
     let envs = vec![
         ("PATH", path_with(&bin)),
@@ -112,8 +112,8 @@ fn cargo_failure_reports_cargo_class_and_bounded_excerpt() {
     let project = temp.join("project");
     base_project(&project);
     let bin = temp.join("bin");
-    write_script(&bin, "cargo", FAKE_CARGO_FAIL);
-    write_script(&bin, "wasm-bindgen", FAKE_BINDGEN_OK);
+    write_tool(&bin, "cargo", FAKE_CARGO_FAIL);
+    write_tool(&bin, "wasm-bindgen", FAKE_BINDGEN_OK);
     let cargo_marker = temp.join("cargo-ran");
     let bindgen_marker = temp.join("bindgen-ran");
     let envs = vec![
@@ -155,38 +155,28 @@ fn artifact_selection_rejects_missing_wrong_manifest_non_wasm_multiple_and_ambig
     let cases: [(&str, &str, &str); 5] = [
         (
             "missing",
-            r#"printf '%s\n' '{"reason":"build-finished","success":true}'
-exit 0
-"#,
+            r##"println!("{}", r#"{"reason":"build-finished","success":true}"#);"##,
             "found 0",
         ),
         (
             "wrong manifest",
-            r#"printf '%s\n' '{"reason":"compiler-artifact","manifest_path":"other/Cargo.toml","target":{"kind":["cdylib"],"crate_types":["cdylib"]},"filenames":["artifacts/a.wasm"]}'
-exit 0
-"#,
+            r##"println!("{}", r#"{"reason":"compiler-artifact","manifest_path":"other/Cargo.toml","target":{"kind":["cdylib"],"crate_types":["cdylib"]},"filenames":["artifacts/a.wasm"]}"#);"##,
             "found 0",
         ),
         (
             "non wasm",
-            r#"printf '%s\n' '{"reason":"compiler-artifact","manifest_path":"Cargo.toml","target":{"kind":["rlib"],"crate_types":["rlib"]},"filenames":["artifacts/a.wasm"]}'
-exit 0
-"#,
+            r##"println!("{}", r#"{"reason":"compiler-artifact","manifest_path":"Cargo.toml","target":{"kind":["rlib"],"crate_types":["rlib"]},"filenames":["artifacts/a.wasm"]}"#);"##,
             "found 0",
         ),
         (
             "multiple",
-            r#"printf '%s\n' '{"reason":"compiler-artifact","manifest_path":"Cargo.toml","target":{"kind":["cdylib"],"crate_types":["cdylib"]},"filenames":["artifacts/a.wasm"]}'
-printf '%s\n' '{"reason":"compiler-artifact","manifest_path":"Cargo.toml","target":{"kind":["cdylib"],"crate_types":["cdylib"]},"filenames":["artifacts/b.wasm"]}'
-exit 0
-"#,
+            r##"println!("{}", r#"{"reason":"compiler-artifact","manifest_path":"Cargo.toml","target":{"kind":["cdylib"],"crate_types":["cdylib"]},"filenames":["artifacts/a.wasm"]}"#);
+    println!("{}", r#"{"reason":"compiler-artifact","manifest_path":"Cargo.toml","target":{"kind":["cdylib"],"crate_types":["cdylib"]},"filenames":["artifacts/b.wasm"]}"#);"##,
             "found 2",
         ),
         (
             "ambiguous",
-            r#"printf '%s\n' '{"reason":"compiler-artifact","manifest_path":"Cargo.toml","target":{"kind":["cdylib"],"crate_types":["cdylib"]},"filenames":["artifacts/a.wasm","artifacts/b.wasm"]}'
-exit 0
-"#,
+            r##"println!("{}", r#"{"reason":"compiler-artifact","manifest_path":"Cargo.toml","target":{"kind":["cdylib"],"crate_types":["cdylib"]},"filenames":["artifacts/a.wasm","artifacts/b.wasm"]}"#);"##,
             "exactly one wasm filename",
         ),
     ];
@@ -195,7 +185,7 @@ exit 0
     let project = temp.join("project");
     base_project(&project);
     let bin = temp.join("bin");
-    write_script(&bin, "wasm-bindgen", FAKE_BINDGEN_OK);
+    write_tool(&bin, "wasm-bindgen", FAKE_BINDGEN_OK);
     let cargo_marker = temp.join("cargo-ran");
     let bindgen_marker = temp.join("bindgen-ran");
     let envs = vec![
@@ -209,12 +199,12 @@ exit 0
             bindgen_marker.as_os_str().to_os_string(),
         ),
     ];
-    for (name, script, needle) in cases {
+    for (name, stmt, needle) in cases {
         let _ = fs::remove_file(&cargo_marker);
         let body = format!(
-            "if [ -n \"$MP_TEST_CARGO_MARKER\" ]; then\n  : > \"$MP_TEST_CARGO_MARKER\"\nfi\n{script}"
+            "fn main() {{\n    if let Some(path) = std::env::var_os(\"MP_TEST_CARGO_MARKER\") {{\n        std::fs::write(path, b\"\").expect(\"write cargo marker\");\n    }}\n    {stmt}\n}}\n"
         );
-        write_script(&bin, "cargo", &body);
+        write_tool(&bin, "cargo", &body);
         let output = run_mp(
             None,
             &["build", "web", project.to_str().unwrap(), "--json"],

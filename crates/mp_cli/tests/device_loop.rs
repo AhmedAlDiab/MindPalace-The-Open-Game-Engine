@@ -1,6 +1,9 @@
 //! Cross-platform mock-`adb` tests for `mp install` and `mp logcat`.
 
-use std::path::{Path, PathBuf};
+#[path = "fake_exe/mod.rs"]
+mod fake_exe;
+
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -16,25 +19,6 @@ fn temp_dir(label: &str) -> PathBuf {
         std::env::temp_dir().join(format!("mp-device-loop-{label}-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     dir
-}
-
-#[cfg(unix)]
-fn write_mock_adb(dir: &Path, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let path = dir.join("mock_adb.sh");
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write mock adb");
-    let mut perms = std::fs::metadata(&path).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&path, perms).unwrap();
-    path
-}
-
-#[cfg(windows)]
-#[allow(dead_code)]
-fn write_mock_adb(dir: &Path, body: &str) -> PathBuf {
-    let path = dir.join("mock_adb.cmd");
-    std::fs::write(&path, format!("@echo off\r\n{body}\r\n")).expect("write mock adb");
-    path
 }
 
 #[test]
@@ -55,7 +39,6 @@ fn missing_adb_fails_closed_with_exit_4_toolchain_json() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn install_and_logcat_json_succeed_and_are_stable_with_mock_adb() {
     let dir = temp_dir("mock-ok");
@@ -63,15 +46,24 @@ fn install_and_logcat_json_succeed_and_are_stable_with_mock_adb() {
     std::fs::write(&apk, b"fake").unwrap();
     std::fs::write(dir.join("mp.toml"), "package = \"com.example.game\"\n").unwrap();
 
-    let adb = write_mock_adb(
+    let adb = fake_exe::compile(
         &dir,
-        r#"case "$*" in
-  *"devices"*) printf "List of devices attached\nFAKE123\tdevice\n" ;;
-  *"install -r"*) echo "Success" ;;
-  *"pidof"*) echo "4242" ;;
-  *"logcat"*) printf "I/Test: hello\r\nE/AndroidRuntime: FATAL EXCEPTION: main\r\n" ;;
-  *"monkey"*) echo "Events injected: 1" ;;
-esac"#,
+        "mock_adb",
+        r#"fn main() {
+    let joined = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
+    if joined.contains("devices") {
+        print!("List of devices attached\nFAKE123\tdevice\n");
+    } else if joined.contains("install -r") {
+        println!("Success");
+    } else if joined.contains("pidof") {
+        println!("4242");
+    } else if joined.contains("logcat") {
+        print!("I/Test: hello\r\nE/AndroidRuntime: FATAL EXCEPTION: main\r\n");
+    } else if joined.contains("monkey") {
+        println!("Events injected: 1");
+    }
+}
+"#,
     );
 
     let install_out = Command::new(mp())

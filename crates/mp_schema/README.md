@@ -8,7 +8,7 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mindpalace-schema = { version = "0.16.0", features = ["schema-gen"] }
+mindpalace-schema = { version = "0.17.0", features = ["schema-gen"] }
 ```
 
 Rust crate import: `use mp_schema::*;`

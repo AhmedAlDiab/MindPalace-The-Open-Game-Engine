@@ -8,7 +8,7 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mindpalace-audio = "0.16.0"
+mindpalace-audio = "0.17.0"
 ```
 
 Rust crate import: `use mp_audio::*;`

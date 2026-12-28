@@ -142,3 +142,236 @@ fn mcp_snap_forwards_query_and_defaults_to_server_root() {
     assert_eq!(body["ok"], true);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn mcp_tools_carry_explicit_safety_annotations_within_ceiling() {
+    let tools_out = Command::new(mp())
+        .args(["mcp", "--tools"])
+        .output()
+        .unwrap();
+    assert!(tools_out.status.success());
+    let tools_text = String::from_utf8(tools_out.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+    assert!(
+        tools_text.len() <= 8_192,
+        "schema {} B > 8,192 B",
+        tools_text.len()
+    );
+    let tools: Vec<serde_json::Value> = serde_json::from_str(&tools_text).unwrap();
+    for tool in &tools {
+        let name = tool["name"].as_str().unwrap();
+        let ann = tool["annotations"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{name} missing annotations"));
+        let read_only = ann["readOnlyHint"]
+            .as_bool()
+            .unwrap_or_else(|| panic!("{name} missing readOnlyHint bool"));
+        assert!(
+            ann["destructiveHint"].is_boolean(),
+            "{name} missing destructiveHint bool"
+        );
+        if name == "mp_scene_patch" {
+            assert!(!read_only, "mp_scene_patch must be readOnlyHint: false");
+        } else {
+            assert!(read_only, "{name} must be readOnlyHint: true");
+        }
+    }
+}
+
+fn make_patch_scene(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, Vec<u8>) {
+    let dir = std::env::temp_dir().join(format!("mp-mcp-mode-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    let scene = dir.join("scenes/main.scene.json");
+    let bytes =
+        br#"{"version":1,"name":"m","canvas":{"width":200,"height":200},"root_entities":[]}"#
+            .to_vec();
+    std::fs::write(&scene, &bytes).unwrap();
+    (dir, scene, bytes)
+}
+
+#[test]
+fn mcp_mode_strict_and_read_only_reject_mutating_calls_without_touching_disk() {
+    for flag in [vec!["--read-only"], vec!["--mode", "strict"]] {
+        let (dir, scene, original) = make_patch_scene(flag[0].trim_start_matches('-'));
+        let mut args = vec!["mcp", dir.to_str().unwrap()];
+        args.extend(flag.iter().copied());
+        let mut child = Command::new(mp())
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "mp_scene_patch",
+                "arguments": {
+                    "path": scene.to_str().unwrap(),
+                    "patch": [{"op": "replace", "path": "/name", "value": "hacked"}]
+                }
+            }
+        });
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(format!("{req}\n").as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(5), "flag={flag:?}");
+        let resp: serde_json::Value =
+            serde_json::from_str(String::from_utf8(out.stdout).unwrap().trim()).unwrap();
+        assert_eq!(resp["error"]["data"]["error_code"], "read_only_violation");
+        assert_eq!(std::fs::read(&scene).unwrap(), original);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn mcp_mode_cautious_blocks_writes_but_allows_dry_run() {
+    let (dir, scene, original) = make_patch_scene("cautious");
+    let mut child = Command::new(mp())
+        .args(["mcp", dir.to_str().unwrap(), "--mode", "cautious"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let req1 = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "mp_scene_patch", "arguments": {
+            "path": scene.to_str().unwrap(),
+            "patch": [{"op": "replace", "path": "/name", "value": "blocked"}]
+        }}
+    });
+    let req2 = serde_json::json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": { "name": "mp_scene_patch", "arguments": {
+            "path": scene.to_str().unwrap(),
+            "patch": [{"op": "replace", "path": "/name", "value": "preview"}],
+            "dry_run": true
+        }}
+    });
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(format!("{req1}\n{req2}\n").as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(
+        lines[0]["error"]["data"]["error_code"],
+        "read_only_violation"
+    );
+    assert_eq!(lines[1]["result"]["isError"], false, "{}", lines[1]);
+    assert_eq!(std::fs::read(&scene).unwrap(), original);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_mode_open_allows_mutating_calls() {
+    let (dir, scene, _original) = make_patch_scene("open");
+    let mut child = Command::new(mp())
+        .args(["mcp", dir.to_str().unwrap(), "--mode", "open"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let req = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "mp_scene_patch", "arguments": {
+            "path": scene.to_str().unwrap(),
+            "patch": [{"op": "replace", "path": "/name", "value": "updated"}]
+        }}
+    });
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(format!("{req}\n").as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let resp: serde_json::Value =
+        serde_json::from_str(String::from_utf8(out.stdout).unwrap().trim()).unwrap();
+    assert_eq!(resp["result"]["isError"], false, "{resp}");
+    let updated: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&scene).unwrap()).unwrap();
+    assert_eq!(updated["name"], "updated");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_configure_emits_exact_configs_for_all_four_clients() {
+    let dir = std::env::temp_dir().join(format!("mp-mcp-cfg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    for (client, expected_rel, fmt) in [
+        ("claude", ".mcp.json", "json"),
+        ("cursor", ".cursor/mcp.json", "json"),
+        ("codex", ".codex/config.toml", "toml"),
+        ("opencode", "opencode.json", "json"),
+    ] {
+        let dry = Command::new(mp())
+            .args([
+                "mcp",
+                "configure",
+                client,
+                "--dry-run",
+                "--project",
+                "mygame",
+                "--mode",
+                "cautious",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(dry.status.code(), Some(0), "client={client}");
+        let j: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+        assert_eq!(j["ok"], true);
+        assert_eq!(j["client"], client);
+        assert_eq!(j["dry_run"], true);
+        assert_eq!(j["format"], fmt);
+        let content = j["content"].as_str().unwrap();
+        assert!(content.contains("mygame"), "{client}: {content}");
+        assert!(content.contains("cautious"), "{client}: {content}");
+
+        if fmt == "json" {
+            let parsed: serde_json::Value = serde_json::from_str(content).unwrap();
+            if client == "opencode" {
+                assert_eq!(parsed["mcp"]["mindpalace"]["type"], "local");
+            } else {
+                assert_eq!(parsed["mcpServers"]["mindpalace"]["command"], "mp");
+            }
+        } else {
+            assert!(content.contains("[mcp_servers.mindpalace]"));
+            assert!(content.contains("command = \"mp\""));
+        }
+
+        let wrote = Command::new(mp())
+            .args([
+                "mcp",
+                "configure",
+                client,
+                "--project",
+                dir.to_str().unwrap(),
+                "--mode",
+                "strict",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(wrote.status.code(), Some(0), "write client={client}");
+        assert!(dir.join(expected_rel).is_file(), "missing {expected_rel}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

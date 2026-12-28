@@ -1172,13 +1172,13 @@ fn physics_bench_validates_frames_before_engine_lookup() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "Unix PATH shim required")]
 fn physics_bench_missing_cargo_is_one_toolchain_error() {
     let dir = fixture_dir("no-cargo");
     let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new(mp())
         .current_dir(&dir)
-        .env("PATH", &dir)
+        .env("PATH", std::env::join_paths([&dir]).expect("join PATH"))
+        .env_remove("CARGO")
         .arg("--engine-path")
         .arg(engine)
         .args(["bench", "--physics", "--json"])

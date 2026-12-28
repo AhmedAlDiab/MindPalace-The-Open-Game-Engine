@@ -33,6 +33,7 @@ mod capabilities_command;
 mod cargo;
 mod cargo_manifest;
 mod check_command;
+mod checkpoint_command;
 mod command_catalog;
 mod diagnostic;
 mod diagnostic_json;
@@ -40,6 +41,7 @@ mod diff;
 mod doctor_timing;
 mod elf_align;
 mod engine_path;
+mod explain_command;
 mod fuzz_command;
 mod gen_sfx_command;
 mod genre_templates;
@@ -55,6 +57,7 @@ mod new_project;
 mod perceive_analysis;
 mod perceive_command;
 mod playtest_command;
+mod preview_server;
 mod project;
 mod runner;
 mod rust_tools;
@@ -73,7 +76,10 @@ mod script_check;
 mod serve_command;
 mod signing;
 mod snap_diff;
+mod snap_filmstrip;
+mod snap_gif;
 mod snap_matrix;
+mod snap_overlay;
 mod snap_perception;
 mod snap_query;
 mod snap_shots;
@@ -135,6 +141,8 @@ struct Cli {
 
 #[derive(clap::Args)]
 struct VerifyArtifactsArgs {
+    /// Positional `.apk` or `.aab` archive path.
+    path: Option<PathBuf>,
     #[arg(long)]
     apk: Option<PathBuf>,
     #[arg(long)]
@@ -149,6 +157,18 @@ struct VerifyArtifactsArgs {
     skip_size_gate: bool,
     #[arg(long)]
     strict: bool,
+    /// Optional explicit archive size ceiling in bytes.
+    #[arg(long = "max-bytes")]
+    max_bytes: Option<u64>,
+    /// Required ABI directory name (repeatable, e.g. `arm64-v8a`).
+    #[arg(long = "require-abi")]
+    require_abi: Vec<String>,
+    /// Explicitly allow unsigned archives.
+    #[arg(long = "allow-unsigned", conflicts_with = "require_signed")]
+    allow_unsigned: bool,
+    /// Fail closed with exit 3 when the archive is unsigned.
+    #[arg(long = "require-signed", conflicts_with = "allow_unsigned")]
+    require_signed: bool,
     #[arg(long)]
     json: bool,
     #[arg(long)]
@@ -175,6 +195,9 @@ struct VerifyDeviceArgs {
     skip_install: bool,
     #[arg(long)]
     expect_bridge: bool,
+    /// Press Android Back, verify backgrounding, relaunch, and check lifecycle/surface/frame markers.
+    #[arg(long = "test-back")]
+    test_back: bool,
     #[arg(long)]
     json: bool,
     #[arg(long)]
@@ -275,6 +298,12 @@ enum Command {
         #[arg(long)]
         verbose: bool,
     },
+    /// Save, restore, diff, or list local project checkpoints (never touches `.git`).
+    Checkpoint {
+        /// Checkpoint operation.
+        #[command(subcommand)]
+        action: CheckpointAction,
+    },
     /// Run Rust, scene, simulation and snapshot checks as one gate.
     Check {
         #[arg(default_value = ".")]
@@ -311,7 +340,7 @@ enum Command {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
-    /// Run the lean 7-tool JSON-RPC 2.0 MCP facade over stdio.
+    /// Run the lean 8-tool JSON-RPC 2.0 MCP facade over stdio.
     Mcp {
         /// Project directory or scene file.
         #[arg(default_value = ".")]
@@ -319,6 +348,15 @@ enum Command {
         /// Print the serialized MCP tool definitions (JSON) and exit.
         #[arg(long)]
         tools: bool,
+        /// Enforce strict read-only mode (alias for `--mode strict`).
+        #[arg(long)]
+        read_only: bool,
+        /// Execution policy mode (`open`, `cautious`, or `strict`).
+        #[arg(long, value_enum, default_value_t = mcp_command::McpMode::Open)]
+        mode: mcp_command::McpMode,
+        /// Optional MCP helper subcommand (e.g. `configure`).
+        #[command(subcommand)]
+        subcommand: Option<McpSubcommand>,
     },
     /// Run the deterministic simulation.
     Sim {
@@ -431,7 +469,7 @@ enum Command {
         #[arg(long)]
         scene: Option<PathBuf>,
         /// Batch store screenshot specification JSON.
-        #[arg(long, value_name = "FILE", conflicts_with_all = ["diff", "matrix", "queries", "ascii", "dom", "crop", "out", "width", "height"])]
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["diff", "matrix", "queries", "ascii", "dom", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         shots: Option<PathBuf>,
         /// Tick to simulate before rendering.
         #[arg(long, default_value_t = 0)]
@@ -452,32 +490,61 @@ enum Command {
         #[arg(long, conflicts_with = "matrix")]
         height: Option<u32>,
         /// Audit UI across phone aspect ratios, font scale, banner safe area, and WCAG contrast.
-        #[arg(long, conflicts_with_all = ["shots", "diff", "queries", "ascii", "dom", "crop", "out", "width", "height"])]
+        #[arg(long, conflicts_with_all = ["shots", "diff", "queries", "ascii", "dom", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         matrix: bool,
         /// Repeatable deterministic spatial assertion (`<a> <op> <b>` or `<name> <pred>`).
-        #[arg(long = "query", value_name = "EXPR", conflicts_with_all = ["shots", "diff", "matrix", "ascii", "dom", "crop", "out", "width", "height"])]
+        #[arg(long = "query", value_name = "EXPR", conflicts_with_all = ["shots", "diff", "matrix", "ascii", "dom", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         queries: Vec<String>,
         /// Emit a CPU-only 40x24 ASCII layout map and legend.
-        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "dom", "crop", "out", "width", "height"])]
+        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "dom", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         ascii: bool,
         /// Emit a CPU-only indexed semantic DOM list.
-        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "crop", "out", "width", "height"])]
+        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         dom: bool,
         /// Crop the rendered frame to `<widget>` or `x,y,w,h`.
-        #[arg(long, value_name = "SPEC", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "out", "width", "height"])]
+        #[arg(long, value_name = "SPEC", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "out", "width", "height", "gif", "debug_overlay"])]
         crop: Option<String>,
         /// Compare two PNG files and report pixel delta, dirty bbox, and optional affected entities.
-        #[arg(long, num_args = 2, value_names = ["A", "B"], conflicts_with_all = ["shots", "matrix", "queries", "ascii", "dom", "crop", "out", "width", "height"])]
+        #[arg(long, num_args = 2, value_names = ["A", "B"], conflicts_with_all = ["shots", "matrix", "queries", "ascii", "dom", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         diff: Vec<PathBuf>,
         /// Exit 3 when the two PNGs differ, retaining the pixel report.
         #[arg(long, requires = "diff")]
         fail_on_change: bool,
         /// Fail with exit 3 if canonical simulation state differs from the JSON file.
-        #[arg(long = "expect-state", value_name = "FILE", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop"])]
+        #[arg(long = "expect-state", value_name = "FILE", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "filmstrip", "gif"])]
         expect_state: Option<PathBuf>,
+        /// Render multiple ticks into a single labelled contact-sheet PNG.
+        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "expect_state", "gif"])]
+        filmstrip: bool,
+        /// Render multiple ticks into an animated GIF89a file.
+        #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "expect_state", "filmstrip"])]
+        gif: bool,
+        /// Frame delay in milliseconds for `--gif` (default 100, 10..=10000).
+        #[arg(long = "delay-ms", requires = "gif")]
+        delay_ms: Option<u32>,
+        /// Composite debug outlines onto the capture (`bounds`, `colliders`, `ui`, `all`).
+        #[arg(long = "debug-overlay", value_name = "LAYERS", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop"])]
+        debug_overlay: Option<String>,
+        /// Number of frames to render with `--filmstrip` or `--gif` (default 8, 1..=32).
+        #[arg(long, conflicts_with = "ticks")]
+        count: Option<usize>,
+        /// Tick step between consecutive `--filmstrip` or `--gif` frames (default 6).
+        #[arg(long, conflicts_with = "ticks")]
+        step: Option<u64>,
+        /// Explicit comma-separated tick list for `--filmstrip` or `--gif` (e.g. `0,10,20`).
+        #[arg(long, value_name = "T0,T1,...")]
+        ticks: Option<String>,
         /// Emit the full per-widget diagnostics instead of the summary.
         #[arg(long)]
         verbose: bool,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Explain a CLI exit code (`0`–`5`) or structured error code.
+    Explain {
+        /// Exit code (`0`–`5`) or error code identifier.
+        code: String,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -693,6 +760,12 @@ enum Command {
         /// WGSL file to load and hot reload.
         #[arg(long)]
         shader: Option<PathBuf>,
+        /// Serve a built web bundle over HTTP on this port (default 8080 with `--lan`).
+        #[arg(long)]
+        port: Option<u16>,
+        /// Opt into binding the web preview server to `0.0.0.0` for LAN access.
+        #[arg(long)]
+        lan: bool,
         /// Project directory or scene file.
         #[arg(default_value = ".")]
         path: PathBuf,
@@ -979,6 +1052,100 @@ enum ScriptCommand {
 }
 
 #[derive(Subcommand)]
+enum CheckpointAction {
+    /// Save tracked scenes, scripts, goldens, and baseline hashes under `.mp/checkpoints/<id>/`.
+    Save {
+        /// Safe checkpoint identifier (ASCII `[A-Za-z0-9._-]`).
+        id: String,
+        /// Project directory.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Restore a saved checkpoint byte-for-byte.
+    Restore {
+        /// Saved checkpoint identifier.
+        id: String,
+        /// Project directory.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Diff current tracked files against a saved checkpoint.
+    Diff {
+        /// Saved checkpoint identifier.
+        id: String,
+        /// Project directory.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List saved checkpoints.
+    List {
+        /// Project directory.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a saved checkpoint under `.mp/checkpoints/<id>/`.
+    Delete {
+        /// Saved checkpoint identifier.
+        id: String,
+        /// Project directory.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Prune old checkpoints, keeping the newest `--keep <N>`.
+    Prune {
+        /// Number of newest checkpoints to keep.
+        #[arg(long)]
+        keep: usize,
+        /// Project directory.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum McpSubcommand {
+    /// Emit client configuration JSON/TOML for `claude`, `cursor`, `codex`, or `opencode`.
+    Configure {
+        /// Target MCP client.
+        #[arg(value_enum)]
+        client: mcp_command::McpClient,
+        /// Print generated config without writing to disk.
+        #[arg(long)]
+        dry_run: bool,
+        /// Project directory passed to `mp mcp`.
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Optional execution policy mode forwarded to `mp mcp --mode`.
+        #[arg(long, value_enum)]
+        mode: Option<mcp_command::McpMode>,
+        /// Override output file path.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Emit machine-readable JSON wrapper.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum HelpCommand {
     /// Rank mp commands matching a phrase and return their skill-pack reference paths.
     Search {
@@ -1050,6 +1217,15 @@ enum BuildCommand {
         out: Option<PathBuf>,
         #[arg(long)]
         release: bool,
+        /// Bundle HTML, JS glue, base64 `.wasm`, and assets into one deterministic `index.html`.
+        #[arg(long = "single-file")]
+        single_file: bool,
+        /// Playable-ad preset: enables `--single-file`, enforces a 5 MiB ceiling (or `--max-bytes`), `0` external URLs, and `0` WASI imports.
+        #[arg(long)]
+        playable: bool,
+        /// Optional maximum byte ceiling for `--playable` (default `5,242,880`).
+        #[arg(long = "max-bytes")]
+        max_bytes: Option<u64>,
         #[arg(long)]
         json: bool,
         #[arg(long)]
@@ -1373,7 +1549,30 @@ fn main() -> ExitCode {
             verbose,
             path,
         } => map_command::run(&path, json, verbose),
-        Command::Mcp { path, tools } => mcp_command::run(&path, tools),
+        Command::Mcp {
+            path,
+            tools,
+            read_only,
+            mode,
+            subcommand,
+        } => match subcommand {
+            Some(McpSubcommand::Configure {
+                client,
+                dry_run,
+                project,
+                mode: cfg_mode,
+                out,
+                json,
+            }) => mcp_command::run_configure(mcp_command::ConfigureOptions {
+                client,
+                dry_run,
+                project: project.as_deref(),
+                mode: cfg_mode,
+                out: out.as_deref(),
+                json_output: json,
+            }),
+            None => mcp_command::run(&path, tools, read_only, mode),
+        },
         Command::Sim {
             ticks,
             seed,
@@ -1469,6 +1668,13 @@ fn main() -> ExitCode {
             diff,
             fail_on_change,
             expect_state,
+            filmstrip,
+            gif,
+            delay_ms,
+            debug_overlay,
+            count,
+            step,
+            ticks,
             verbose,
             json,
         } => {
@@ -1476,6 +1682,46 @@ fn main() -> ExitCode {
                 Err(CliError::validation(
                     "snap --matrix cannot be combined with --out, --width or --height",
                 ))
+            } else if (count.is_some() || step.is_some() || ticks.is_some()) && !filmstrip && !gif {
+                Err(CliError::validation(
+                    "--count, --step, and --ticks require --filmstrip or --gif",
+                ))
+            } else if gif {
+                match scene {
+                    Some(scene) => snap_gif::run(snap_gif::GifOptions {
+                        scene_path: &scene,
+                        seed,
+                        date: date.as_deref(),
+                        out: out.as_deref().unwrap_or_else(|| Path::new("snap.gif")),
+                        width,
+                        height,
+                        count,
+                        step,
+                        ticks: ticks.as_deref(),
+                        delay_ms,
+                        debug_overlay: debug_overlay.as_deref(),
+                        json_output: json,
+                    }),
+                    None => Err(CliError::validation("snap --gif requires --scene FILE")),
+                }
+            } else if filmstrip {
+                match scene {
+                    Some(scene) => snap_filmstrip::run(snap_filmstrip::FilmstripOptions {
+                        scene_path: &scene,
+                        seed,
+                        date: date.as_deref(),
+                        out: out.as_deref().unwrap_or_else(|| Path::new("filmstrip.png")),
+                        width,
+                        height,
+                        count,
+                        step,
+                        ticks: ticks.as_deref(),
+                        json_output: json,
+                    }),
+                    None => Err(CliError::validation(
+                        "snap --filmstrip requires --scene FILE",
+                    )),
+                }
             } else if let Some(spec) = shots {
                 snap_shots::run_shots(
                     &spec,
@@ -1555,6 +1801,7 @@ fn main() -> ExitCode {
                         width,
                         height,
                         expect_state.as_deref(),
+                        debug_overlay.as_deref(),
                         verbose,
                         json,
                     ),
@@ -1648,6 +1895,25 @@ fn main() -> ExitCode {
             } => script_check::run_cli(&path, require, json, verbose),
         },
         Command::Serve { path, session_dir } => serve_command::run(&path, session_dir.as_deref()),
+        Command::Checkpoint { action } => match action {
+            CheckpointAction::Save { id, path, json } => {
+                checkpoint_command::run_save(&id, &path, json)
+            }
+            CheckpointAction::Restore { id, path, json } => {
+                checkpoint_command::run_restore(&id, &path, json)
+            }
+            CheckpointAction::Diff { id, path, json } => {
+                checkpoint_command::run_diff(&id, &path, json)
+            }
+            CheckpointAction::List { path, json } => checkpoint_command::run_list(&path, json),
+            CheckpointAction::Delete { id, path, json } => {
+                checkpoint_command::run_delete(&id, &path, json)
+            }
+            CheckpointAction::Prune { keep, path, json } => {
+                checkpoint_command::run_prune(keep, &path, json)
+            }
+        },
+        Command::Explain { code, json } => explain_command::run(&code, json),
         Command::Fuzz {
             path,
             ticks,
@@ -1774,6 +2040,7 @@ fn main() -> ExitCode {
         } => batch_command::run(&spec, dry_run, json, verbose),
         Command::VerifyArtifacts(a) => {
             verify_artifacts::run(&verify_artifacts::VerifyArtifactsOptions {
+                path: a.path,
                 apk: a.apk,
                 aab: a.aab,
                 so: a.so,
@@ -1781,6 +2048,10 @@ fn main() -> ExitCode {
                 expect_feature: a.expect_feature,
                 skip_size_gate: a.skip_size_gate,
                 strict: a.strict,
+                max_bytes: a.max_bytes,
+                require_abi: a.require_abi,
+                allow_unsigned: a.allow_unsigned,
+                require_signed: a.require_signed,
             })
             .map(|(report, code)| {
                 if a.json {
@@ -1801,6 +2072,7 @@ fn main() -> ExitCode {
             lock_cycles: a.lock_cycles,
             skip_install: a.skip_install,
             expect_bridge: a.expect_bridge,
+            test_back: a.test_back,
         })
         .map(|(report, code)| {
             if a.json {
@@ -1844,8 +2116,20 @@ fn main() -> ExitCode {
             phone_frame,
             overlays,
             shader,
+            port,
+            lan,
             path,
-        } => cmd_preview(&path, phone_frame, &overlays, shader.as_deref()),
+        } => {
+            if port.is_some() || lan {
+                preview_server::serve_web_dir(
+                    &path,
+                    port.unwrap_or(preview_server::DEFAULT_PORT),
+                    lan,
+                )
+            } else {
+                cmd_preview(&path, phone_frame, &overlays, shader.as_deref())
+            }
+        }
         Command::Record {
             out,
             seed,
@@ -1962,9 +2246,21 @@ fn main() -> ExitCode {
                 path,
                 out,
                 release,
+                single_file,
+                playable,
+                max_bytes,
                 json,
                 verbose,
-            } => web_build::cmd_build_web(&path, out.as_deref(), release, json, verbose),
+            } => web_build::cmd_build_web(web_build::WebBuildOptions {
+                path: &path,
+                out: out.as_deref(),
+                release,
+                single_file,
+                playable,
+                max_bytes,
+                json_output: json,
+                verbose,
+            }),
         },
     };
 
@@ -2764,9 +3060,13 @@ fn cmd_snap(
     width: Option<u32>,
     height: Option<u32>,
     expect_state: Option<&Path>,
+    debug_overlay: Option<&str>,
     verbose: bool,
     json_output: bool,
 ) -> Result<u8, CliError> {
+    let overlay_layers = debug_overlay
+        .map(snap_overlay::OverlayLayers::parse)
+        .transpose()?;
     let settings = manifest::Manifest::for_input(scene_path)?;
     if tick > mp_runtime::MAX_SIM_TICKS {
         return Err(CliError::validation(format!(
@@ -2899,9 +3199,21 @@ fn cmd_snap(
             app.safe_area(),
         );
     }
-    let rgba = renderer
+    let mut rgba = renderer
         .read_rgba()
         .map_err(|error| CliError::toolchain(error.to_string()))?;
+    let overlay_counts = overlay_layers.map(|layers| {
+        snap_overlay::composite(
+            &mut rgba,
+            width,
+            height,
+            (canvas_width, canvas_height),
+            viewport,
+            &app,
+            ui.as_ref(),
+            layers,
+        )
+    });
 
     // Compare against the authored clear colour with a +-1 sRGB tolerance for
     // linear-to-sRGB hardware quantization so uniform non-clear frames pass.
@@ -3021,6 +3333,16 @@ fn cmd_snap(
             } else {
                 serde_json::to_value(diag.summary()).expect("ui summary serialises")
             };
+        }
+        if let (Some(layers), Some(counts)) = (overlay_layers, overlay_counts) {
+            value["overlay_layers"] = json!(layers.names());
+            value["overlay_counts"] = json!({
+                "bounds": counts.bounds,
+                "colliders": counts.colliders,
+                "ui": counts.ui,
+                "safe_area": counts.safe_area,
+                "pixels_drawn": counts.pixels_drawn,
+            });
         }
         if verbose {
             print_json_verbose(&value);
@@ -3249,15 +3571,22 @@ fn bench_gate_failure_has_complete_json_envelope() {
 
 #[test]
 fn snap_modes_reject_direct_conflicts() {
-    use clap::CommandFactory;
-    let command = Cli::command();
-    for args in [
-        vec!["mp", "snap", "--shots", "shots.json", "--matrix"],
-        vec!["mp", "snap", "--ascii", "--dom"],
-        vec!["mp", "snap", "--matrix", "--width", "320"],
-    ] {
-        assert!(command.clone().try_get_matches_from(args).is_err());
-    }
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            use clap::CommandFactory;
+            let command = Cli::command();
+            for args in [
+                vec!["mp", "snap", "--shots", "shots.json", "--matrix"],
+                vec!["mp", "snap", "--ascii", "--dom"],
+                vec!["mp", "snap", "--matrix", "--width", "320"],
+            ] {
+                assert!(command.clone().try_get_matches_from(args).is_err());
+            }
+        })
+        .expect("spawn snap modes thread")
+        .join()
+        .expect("snap modes thread panicked");
 }
 fn bench_verdict(profile: &str, measured_ok: bool) -> (bool, bool, Option<&'static str>, u8) {
     let gate_applies = profile == "release";
@@ -3970,37 +4299,45 @@ mod catalog_parity_tests {
             };
             collect_leaves(sub, &full, out);
         }
-        if !has_sub && !prefix.is_empty() {
+        if (!has_sub || !cmd.is_subcommand_required_set()) && !prefix.is_empty() && prefix != "help"
+        {
             out.insert(prefix.to_owned());
         }
     }
 
     #[test]
     fn cli_subcommands_match_command_catalog_and_pack_refs() {
-        let mut cli_leaves = BTreeSet::new();
-        collect_leaves(&Cli::command(), "", &mut cli_leaves);
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let mut cli_leaves = BTreeSet::new();
+                collect_leaves(&Cli::command(), "", &mut cli_leaves);
 
-        let catalog_names: BTreeSet<String> = command_catalog::COMMAND_CATALOG
-            .iter()
-            .filter(|m| m.name != "schema <component>")
-            .map(|m| m.name.to_owned())
-            .collect();
-        assert_eq!(
-            cli_leaves, catalog_names,
-            "Cli::command() leaf subcommands drifted from command_catalog::COMMAND_CATALOG"
-        );
+                let catalog_names: BTreeSet<String> = command_catalog::COMMAND_CATALOG
+                    .iter()
+                    .filter(|m| m.name != "schema <component>")
+                    .map(|m| m.name.to_owned())
+                    .collect();
+                assert_eq!(
+                    cli_leaves, catalog_names,
+                    "Cli::command() leaf subcommands drifted from command_catalog::COMMAND_CATALOG"
+                );
 
-        let pack_paths: BTreeSet<&str> = agent_pack::pack_files()
-            .into_iter()
-            .map(|f| f.relative)
-            .collect();
-        for meta in command_catalog::COMMAND_CATALOG {
-            assert!(
-                pack_paths.contains(meta.reference),
-                "command `{}` references missing pack file `{}`",
-                meta.name,
-                meta.reference
-            );
-        }
+                let pack_paths: BTreeSet<&str> = agent_pack::pack_files()
+                    .into_iter()
+                    .map(|f| f.relative)
+                    .collect();
+                for meta in command_catalog::COMMAND_CATALOG {
+                    assert!(
+                        pack_paths.contains(meta.reference),
+                        "command `{}` references missing pack file `{}`",
+                        meta.name,
+                        meta.reference
+                    );
+                }
+            })
+            .expect("spawn catalog parity thread")
+            .join()
+            .expect("catalog parity thread panicked");
     }
 }

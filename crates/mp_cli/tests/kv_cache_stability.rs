@@ -18,6 +18,16 @@ fn fixture_dir() -> PathBuf {
     dir
 }
 
+fn payload_ceiling(label: &str) -> usize {
+    match label {
+        "capabilities" => 24_576,
+        "perceive" => 8_192,
+        "explain" => 8_192,
+        l if l == "snap" || l.starts_with("snap_") => 16_384,
+        _ => 32_768,
+    }
+}
+
 fn assert_stable(label: &str, args: &[&str]) {
     let a = Command::new(mp()).args(args).output().expect("run 1");
     let b = Command::new(mp()).args(args).output().expect("run 2");
@@ -37,6 +47,13 @@ fn assert_stable(label: &str, args: &[&str]) {
         "{label}: non-empty stderr: {ea:?} / {eb:?}"
     );
     assert_eq!(sa, sb, "{label}: stdout differed between back-to-back runs");
+    let ceiling = payload_ceiling(label);
+    let bytes = sa.len();
+    assert!(
+        bytes <= ceiling,
+        "{label}: payload {bytes} B exceeds ceiling {ceiling} B (+{} B delta)",
+        bytes - ceiling
+    );
     let parsed: serde_json::Value = serde_json::from_str(sa.trim())
         .unwrap_or_else(|e| panic!("{label}: stdout not single JSON ({e}): {sa:?}"));
     if parsed.is_object() {
@@ -158,6 +175,9 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
     let dir_p = dir.to_str().unwrap();
 
     assert_stable("capabilities", &["capabilities", "--json"]);
+    assert_stable("explain", &["explain", "MISSING_FIELD", "--json"]);
+    assert_stable("checkpoint_list", &["checkpoint", "list", dir_p, "--json"]);
+    assert_stable("perceive", &["perceive", sp, "--json"]);
     assert_stable("mcp_tools", &["mcp", "--tools"]);
     assert_stable(
         "help_search",
@@ -219,6 +239,44 @@ fn all_json_cli_commands_are_byte_identical_across_runs() {
     assert_stable(
         "snap_diff",
         &["snap", "--diff", op, op, "--scene", sp, "--json"],
+    );
+    assert_stable(
+        "snap_overlay",
+        &[
+            "snap",
+            "--scene",
+            sp,
+            "--debug-overlay",
+            "bounds,ui",
+            "--width",
+            "108",
+            "--height",
+            "240",
+            "--out",
+            op,
+            "--json",
+        ],
+    );
+    let gif_out = dir.join("snap.gif");
+    assert_stable(
+        "snap_gif",
+        &[
+            "snap",
+            "--scene",
+            sp,
+            "--gif",
+            "--count",
+            "2",
+            "--step",
+            "1",
+            "--width",
+            "54",
+            "--height",
+            "120",
+            "--out",
+            gif_out.to_str().unwrap(),
+            "--json",
+        ],
     );
     assert_stable(
         "check",
@@ -598,4 +656,39 @@ fn bake_spine_and_font_preset_chars_file_json_is_stable() {
     let spine_json = assert_bake_stable(&dir, "bake_spine", &hero, spine_spec);
     assert_eq!(spine_json["ok"], true);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn explain_covers_exit_codes_and_unknown_exits_2() {
+    for code in [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "MISSING_FIELD",
+        "REV_MISMATCH",
+    ] {
+        let out = Command::new(mp())
+            .args(["explain", code, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "code={code}");
+        let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(j["ok"], true);
+        assert_eq!(j["code"], code);
+        assert!(!j["cause"].as_str().unwrap().is_empty());
+        assert!(!j["fix"].as_str().unwrap().is_empty());
+        assert!(!j["doc_anchor"].as_str().unwrap().is_empty());
+        assert!(out.stdout.len() <= 8_192, "explain {code} exceeded 8 KB");
+    }
+    let bad = Command::new(mp())
+        .args(["explain", "NOT_A_REAL_CODE", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+    let j: serde_json::Value = serde_json::from_slice(&bad.stdout).unwrap();
+    assert_eq!(j["ok"], false);
+    assert_eq!(j["exit_code"], 2);
 }

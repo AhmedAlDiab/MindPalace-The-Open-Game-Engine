@@ -6,6 +6,9 @@
 //! starts prints nothing on stdout. These tests pin both behaviours: the CLI
 //! must still exit `4` with exactly one JSON object.
 
+#[path = "fake_exe/mod.rs"]
+mod fake_exe;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -61,26 +64,22 @@ fn compiled_project(tag: &str) -> (PathBuf, PathBuf) {
 fn path_fixture(tag: &str, stub: bool) -> PathBuf {
     let dir = fixture_dir(tag);
     if stub {
-        let name = if cfg!(windows) { "cargo.exe" } else { "cargo" };
-        std::fs::copy(mp(), dir.join(name)).expect("copy cargo stub");
+        std::fs::copy(mp(), fake_exe::exe_path(&dir, "cargo")).expect("copy cargo stub");
     }
     dir
 }
 
-fn run(args: &[&str], path_dir: &Path) -> Output {
-    let path = if path_dir == real_cargo_dir() {
-        std::env::join_paths(
-            std::iter::once(path_dir.to_owned()).chain(std::env::split_paths(
-                &std::env::var_os("PATH").unwrap_or_default(),
-            )),
-        )
-        .unwrap()
+fn run(args: &[&str], path_dir: &Path, prepend_existing: bool) -> Output {
+    let path = if prepend_existing {
+        fake_exe::prepend_path(path_dir)
     } else {
-        path_dir.to_owned().into_os_string()
+        fake_exe::isolated_path(path_dir)
     };
     Command::new(mp())
         .args(args)
         .env("PATH", path)
+        .env_remove("CARGO")
+        .env_remove("RUSTC_WRAPPER")
         .env("MP_CARGO", "this-value-must-be-ignored")
         .output()
         .expect("mp binary runs")
@@ -102,27 +101,15 @@ fn stdout_json(output: &Output) -> serde_json::Value {
 
 fn exit_101_cargo_dir(tag: &str) -> PathBuf {
     let dir = fixture_dir(tag);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let path = dir.join("cargo");
-        std::fs::write(
-            &path,
-            "#!/bin/sh\necho 'error: simulated cargo failure' >&2\nexit 101\n",
-        )
-        .expect("write fake cargo");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod fake cargo");
-    }
-    #[cfg(windows)]
-    {
-        let path = dir.join("cargo.cmd");
-        std::fs::write(
-            &path,
-            "@echo off\r\necho error: simulated cargo failure 1>&2\r\nexit /b 101\r\n",
-        )
-        .expect("write fake cargo.cmd");
-    }
+    fake_exe::compile(
+        &dir,
+        "cargo",
+        r#"fn main() {
+    eprintln!("error: simulated cargo failure");
+    std::process::exit(101);
+}
+"#,
+    );
     dir
 }
 
@@ -134,6 +121,7 @@ fn a_broken_build_exits_4_with_one_envelope() {
     let output = run(
         &["sim", scene.to_str().unwrap(), "--ticks", "1", "--json"],
         &fake_dir,
+        true,
     );
     assert_eq!(
         output.status.code(),
@@ -161,6 +149,7 @@ fn bogus_mp_cargo_cannot_override_real_cargo_for_test() {
     let result = run(
         &["test", root.to_str().unwrap(), "--json"],
         &real_cargo_dir(),
+        true,
     );
     assert!(result.status.success(), "{result:?}");
     assert_eq!(stdout_json(&result)["ok"], true);
@@ -174,6 +163,7 @@ fn a_missing_cargo_program_exits_4_with_one_envelope() {
     let output = run(
         &["sim", scene.to_str().unwrap(), "--ticks", "1", "--json"],
         &missing,
+        false,
     );
     assert_eq!(output.status.code(), Some(4));
     let value = stdout_json(&output);
@@ -194,6 +184,7 @@ fn a_child_that_prints_nothing_still_yields_one_envelope() {
     let output = run(
         &["sim", scene.to_str().unwrap(), "--ticks", "1", "--json"],
         &stub_dir,
+        true,
     );
     assert_eq!(
         output.status.code(),
@@ -210,7 +201,11 @@ fn a_child_that_prints_nothing_still_yields_one_envelope() {
 fn text_mode_forwards_the_child_code_without_json() {
     let (_dir, scene) = compiled_project("text-mode");
     let stub_dir = path_fixture("text-mode-bin", true);
-    let output = run(&["sim", scene.to_str().unwrap(), "--ticks", "1"], &stub_dir);
+    let output = run(
+        &["sim", scene.to_str().unwrap(), "--ticks", "1"],
+        &stub_dir,
+        true,
+    );
     assert_eq!(output.status.code(), Some(1));
     assert!(
         output.stdout.is_empty(),
