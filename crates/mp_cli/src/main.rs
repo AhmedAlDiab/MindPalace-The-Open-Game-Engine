@@ -21,6 +21,8 @@
 mod agent_pack;
 mod android_toolchain;
 mod api_diff;
+mod bake_atlas_command;
+mod bake_font_command;
 mod bake_mesh_command;
 mod bake_spine_command;
 mod batch_command;
@@ -110,7 +112,6 @@ use clap::{Parser, Subcommand};
 use mp_core::Color;
 use mp_platform::FsAssetSource;
 use mp_render_2d::{HeadlessRenderer, Texture2D, fit_viewport};
-use mp_schema::assets::AtlasFrame;
 use mp_schema::{ValidationReport, validate_scene};
 use serde_json::{Value, json};
 
@@ -1325,7 +1326,7 @@ enum BuildCommand {
         /// Project directory.
         #[arg(default_value = ".")]
         path: PathBuf,
-        /// Output directory (defaults to <project>/dist/web; relative explicit paths resolve against cwd).
+        /// Output directory (defaults to `<project>/dist/web`; relative explicit paths resolve against cwd).
         #[arg(long)]
         out: Option<PathBuf>,
         #[arg(long)]
@@ -1354,11 +1355,20 @@ enum BuildCommand {
 enum BakeCommand {
     /// Bake a TTF/OTF into `.msdf.rgba`, `.msdf.json` and a host-only `.msdf.png`.
     Font {
-        /// Input TTF or OTF file.
+        /// Input TTF or OTF file, or (with `--inspect`) a baked `.msdf.json` file.
         input: PathBuf,
-        /// Output prefix without extension, e.g. `assets/font`.
+        /// Output prefix without extension, e.g. `assets/font`. Required unless `--inspect`.
         #[arg(long)]
-        out: PathBuf,
+        out: Option<PathBuf>,
+        /// Inspect an existing `.msdf.json` + `.msdf.rgba` artifact without baking.
+        #[arg(long)]
+        inspect: bool,
+        /// Fail with exit 3 if glyph count exceeds this ceiling.
+        #[arg(long = "max-glyphs")]
+        max_glyphs: Option<usize>,
+        /// Fail with exit 3 if combined JSON+image byte size exceeds this ceiling.
+        #[arg(long = "max-bytes")]
+        max_bytes: Option<u64>,
         /// Em size in pixels.
         #[arg(long, default_value_t = 48.0)]
         size: f32,
@@ -1383,11 +1393,20 @@ enum BakeCommand {
     },
     /// Bake a PNG atlas into raw `.rgba` plus `.atlas.json`.
     Atlas {
-        /// Input PNG file, or a directory of PNGs to pack.
+        /// Input PNG file, directory of PNGs, or (with `--inspect`) a baked `.atlas.json` file.
         input: PathBuf,
-        /// Output prefix without extension, e.g. `assets/ui`.
+        /// Output prefix without extension, e.g. `assets/ui`. Required unless `--inspect`.
         #[arg(long)]
-        out: PathBuf,
+        out: Option<PathBuf>,
+        /// Inspect an existing `.atlas.json` + `.rgba` artifact without baking.
+        #[arg(long)]
+        inspect: bool,
+        /// Fail with exit 3 if sprite count exceeds this ceiling.
+        #[arg(long = "max-sprites")]
+        max_sprites: Option<usize>,
+        /// Fail with exit 3 if combined JSON+image byte size exceeds this ceiling.
+        #[arg(long = "max-bytes")]
+        max_bytes: Option<u64>,
         /// Optional JSON map of frame name -> `{ "x", "y", "w", "h" }`.
         #[arg(long)]
         frames: Option<PathBuf>,
@@ -1450,11 +1469,23 @@ enum BakeCommand {
     },
     /// Flatten a Spine JSON (v3.8 & v4.x) skeleton into `.spine.baked.json`.
     Spine {
-        /// Input Spine skeleton JSON file.
+        /// Input Spine skeleton JSON file, or (with `--inspect`) a `.spine.baked.json` file.
         input: PathBuf,
-        /// Relative output path (e.g. `assets/hero.spine.baked.json`).
+        /// Relative output path (e.g. `assets/hero.spine.baked.json`). Required unless `--inspect`.
         #[arg(long)]
-        out: String,
+        out: Option<String>,
+        /// Inspect an existing `.spine.baked.json` artifact without baking.
+        #[arg(long)]
+        inspect: bool,
+        /// Fail with exit 3 if bone count exceeds this ceiling.
+        #[arg(long = "max-bones")]
+        max_bones: Option<usize>,
+        /// Fail with exit 3 if slot count exceeds this ceiling.
+        #[arg(long = "max-slots")]
+        max_slots: Option<usize>,
+        /// Fail with exit 3 if artifact byte size exceeds this ceiling.
+        #[arg(long = "max-bytes")]
+        max_bytes: Option<u64>,
         /// Sampling rate in frames per second (`1..=120`).
         #[arg(long, default_value_t = 60)]
         fps: u32,
@@ -4191,6 +4222,10 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
         BakeCommand::Spine {
             input,
             out,
+            inspect,
+            max_bones,
+            max_slots,
+            max_bytes,
             fps,
             scale,
             json,
@@ -4198,6 +4233,10 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
         } => bake_spine_command::run(bake_spine_command::BakeSpineCliOptions {
             input,
             out,
+            inspect,
+            max_bones,
+            max_slots,
+            max_bytes,
             fps,
             scale,
             json,
@@ -4231,6 +4270,9 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
         BakeCommand::Font {
             input,
             out,
+            inspect,
+            max_glyphs,
+            max_bytes,
             size,
             px_range,
             charset,
@@ -4238,65 +4280,26 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             chars_file,
             json,
             verbose,
-        } => {
-            let parsed_preset = preset
-                .as_deref()
-                .map(mp_tools::font_charset::CharsetPreset::parse)
-                .transpose()
-                .map_err(CliError::validation)?;
-            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-            let file_chars = match chars_file.as_deref() {
-                Some(rel) => Some(
-                    mp_tools::font_charset::extract_chars_from_file(&cwd, rel)
-                        .map_err(CliError::validation)?,
-                ),
-                None => None,
-            };
-            let resolved_charset = mp_tools::font_charset::merge_charsets(
-                parsed_preset,
-                file_chars.as_deref(),
-                &charset,
-            )
-            .map_err(CliError::validation)?;
-            let options = mp_tools::FontBakeOptions {
-                size,
-                px_range,
-                charset: resolved_charset,
-            };
-            let report = mp_tools::bake_font(&input, &out, &options).map_err(CliError::asset)?;
-            if json {
-                print_json_with(
-                    &json!({
-                        "ok": true,
-                        "font_path": report.json_path.as_ref().map(|path| path.display().to_string()),
-                        "rgba_path": report.rgba_path.as_ref().map(|path| path.display().to_string()),
-                        "width": report.width,
-                        "height": report.height,
-                        "requested_chars": report.requested_chars,
-                        "glyphs": report.glyphs,
-                        "no_ink": report.no_ink,
-                        "missing": report.missing,
-                    }),
-                    verbose,
-                );
-                return Ok(0);
-            }
-            if !report.missing.is_empty() {
-                let missing: String = report.missing.iter().collect();
-                eprintln!("mp: font has no glyphs for: {missing:?}");
-            }
-            println!(
-                "baked {} glyphs into a {}x{} MSDF atlas",
-                report.glyphs, report.width, report.height
-            );
-            for file in &report.files {
-                println!("  {}", file.display());
-            }
-            Ok(0)
-        }
+        } => bake_font_command::run(bake_font_command::BakeFontOptions {
+            input,
+            out,
+            inspect,
+            max_glyphs,
+            max_bytes,
+            size,
+            px_range,
+            charset,
+            preset,
+            chars_file,
+            json,
+            verbose,
+        }),
         BakeCommand::Atlas {
             input,
             out,
+            inspect,
+            max_sprites,
+            max_bytes,
             frames,
             padding,
             extrude,
@@ -4305,89 +4308,21 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             no_trim,
             json,
             verbose,
-        } => {
-            let mut options = mp_tools::AtlasBakeOptions {
-                padding,
-                extrude,
-                max_size,
-                pot,
-                trim: !no_trim,
-                ..mp_tools::AtlasBakeOptions::default()
-            };
-            if let Some(frames_path) = frames {
-                let text = std::fs::read_to_string(&frames_path).map_err(|error| {
-                    CliError::asset(format!("could not read {}: {error}", frames_path.display()))
-                })?;
-                let parsed: BTreeMap<String, AtlasFrame> =
-                    serde_json::from_str(&text).map_err(|error| {
-                        CliError::asset(format!(
-                            "invalid frames {}: {error}",
-                            frames_path.display()
-                        ))
-                    })?;
-                options.frames = parsed;
-            }
-
-            let directory = input.is_dir();
-            let baked = if directory {
-                mp_tools::bake_atlas_directory(&input, &out, &options)
-            } else {
-                mp_tools::bake_atlas(&input, &out, &options)
-            };
-            let report = match baked {
-                Ok(report) => report,
-                Err(message) => {
-                    if json {
-                        print_json_with(
-                            &json!({
-                                "ok": false,
-                                "exit_code": EXIT_VALIDATION,
-                                "error": message,
-                            }),
-                            verbose,
-                        );
-                    }
-                    return Err(CliError::validation(message).reported_if(json));
-                }
-            };
-
-            let frame_count = if directory {
-                report.frame_count
-            } else {
-                options.frames.len().max(1)
-            };
-            if json {
-                let atlas_path = report.files.get(1).or(report.files.first());
-                let mut value = json!({
-                    "ok": true,
-                    "atlas_path": atlas_path.map(|path| path.display().to_string()),
-                    "rgba_path": report.files.first().map(|path| path.display().to_string()),
-                    "width": report.width,
-                    "height": report.height,
-                    "frame_count": frame_count,
-                    "occupancy": report.occupancy,
-                    "trimmed": report.trimmed,
-                    "padding": report.padding,
-                });
-                if verbose
-                    && let Some(path) = atlas_path
-                    && let Ok(text) = std::fs::read_to_string(path)
-                    && let Ok(meta) = serde_json::from_str::<mp_schema::assets::AtlasMeta>(&text)
-                {
-                    value["frames"] = json!(meta.frames);
-                }
-                print_json_with(&value, verbose);
-                return Ok(0);
-            }
-            println!(
-                "baked a {}x{} atlas with {frame_count} frame(s)",
-                report.width, report.height
-            );
-            for file in &report.files {
-                println!("  {}", file.display());
-            }
-            Ok(0)
-        }
+        } => bake_atlas_command::run(bake_atlas_command::BakeAtlasOptions {
+            input,
+            out,
+            inspect,
+            max_sprites,
+            max_bytes,
+            frames,
+            padding,
+            extrude,
+            max_size,
+            pot,
+            no_trim,
+            json,
+            verbose,
+        }),
     }
 }
 

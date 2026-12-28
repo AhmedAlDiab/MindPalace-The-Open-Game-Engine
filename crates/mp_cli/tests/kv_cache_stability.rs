@@ -26,7 +26,10 @@ fn payload_ceiling(label: &str) -> usize {
         "diff_png" => 8_192,
         "scene_stats" => 8_192,
         "script_profile" => 8_192,
+        "bake_atlas_inspect" => 8_192,
+        "bake_font_inspect" => 8_192,
         "bake_mesh_inspect" => 8_192,
+        "bake_spine_inspect" => 8_192,
         "budget" => 16_384,
         "rewind" => 16_384,
         l if l == "snap" || l.starts_with("snap_") => 16_384,
@@ -675,12 +678,52 @@ fn bake_spine_and_font_preset_chars_file_json_is_stable() {
     let font_json = assert_bake_stable(&dir, "bake_font_preset", &font, font_spec);
     assert_eq!(font_json["ok"], true);
     assert!(font_json["requested_chars"].as_u64().unwrap() >= 191);
+    let font_meta = dir.join("assets/font.msdf.json");
+    assert_stable(
+        "bake_font_inspect",
+        &[
+            "bake",
+            "font",
+            font_meta.to_str().unwrap(),
+            "--inspect",
+            "--json",
+        ],
+    );
+
+    let atlas_meta = dir.join("assets/sample.atlas.json");
+    std::fs::write(dir.join("assets/sample.rgba"), vec![0u8; 4 * 4 * 4]).unwrap();
+    std::fs::write(
+        &atlas_meta,
+        r#"{"version":1,"image":"sample.rgba","width":4,"height":4,"frames":{"full":{"x":0,"y":0,"w":4,"h":4}}}"#,
+    )
+    .unwrap();
+    assert_stable(
+        "bake_atlas_inspect",
+        &[
+            "bake",
+            "atlas",
+            atlas_meta.to_str().unwrap(),
+            "--inspect",
+            "--json",
+        ],
+    );
 
     let hero = dir.join("hero.json");
     std::fs::write(&hero, SPINE_FIXTURE).unwrap();
     let spine_spec = "bake spine @input --out assets/hero.spine.baked.json --fps 30 --json";
     let spine_json = assert_bake_stable(&dir, "bake_spine", &hero, spine_spec);
     assert_eq!(spine_json["ok"], true);
+    let spine_baked = dir.join("assets/hero.spine.baked.json");
+    assert_stable(
+        "bake_spine_inspect",
+        &[
+            "bake",
+            "spine",
+            spine_baked.to_str().unwrap(),
+            "--inspect",
+            "--json",
+        ],
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

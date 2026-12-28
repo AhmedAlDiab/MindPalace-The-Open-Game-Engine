@@ -4,10 +4,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.19.0] - 2026-12-28
+
+### Added
+- **Binary asset inspection & budget gates (`mp bake`):** Added `--inspect` and budget gates across all four bakers (`mp bake mesh --inspect`, `mp bake font --inspect`, `mp bake atlas --inspect`, `mp bake spine --inspect` with `--max-triangles`, `--max-vertices`, `--max-glyphs`, `--max-sprites`, `--max-bones`, `--max-slots`, and `--max-bytes`), emitting deterministic `<= 8,192 B` JSON with pure-Rust SHA-256 digests and exiting `3` on budget overruns or `2` on missing/corrupt artifacts.
+- **Deterministic Luau instruction-budget profiler (`mp script profile`):** Added `mp script profile` reporting per-tick min/avg/p95/max Luau instructions, peak tick, watchdog headroom, state hash, and `--max-instructions` budget gate.
+- **Scene capacity & asset-reference auditor (`mp scene stats`):** Added `mp scene stats` auditing entity/component counts, UI `256`/`128` headroom, and `--strict-assets` containment checks.
 
 ### Changed
-- Started the `0.19.0` development cycle and bumped all 20 publishable `mindpalace-*` crates (plus workspace examples) from `0.18.0` to `0.19.0`.
+- Bumped the Cargo workspace and all 20 publishable `mindpalace-*` crates (plus workspace examples) from `0.18.0` to `0.19.0`.
 
 ## [0.18.0] - 2026-12-28
 

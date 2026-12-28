@@ -139,6 +139,7 @@ pub fn flatten_spine(
         fps: options.fps,
         scale: options.scale,
         slot_order: parsed.slots.iter().map(|s| s.name.clone()).collect(),
+        bone_count: parsed.bones.len(),
         animations,
         warnings: parsed.warnings.clone(),
     })
