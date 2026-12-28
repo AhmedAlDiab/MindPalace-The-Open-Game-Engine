@@ -88,7 +88,7 @@ impl OverlayState {
         while !s.is_char_boundary(end) {
             end -= 1;
         }
-        let raw = s[..end].as_bytes();
+        let raw = &s.as_bytes()[..end];
         self.buf[..raw.len()].copy_from_slice(raw);
         self.len = raw.len();
     }

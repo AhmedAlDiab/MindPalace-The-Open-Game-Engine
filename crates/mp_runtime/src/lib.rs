@@ -95,6 +95,7 @@ pub mod storage;
 pub mod stroke;
 mod stroke_geom;
 pub mod tilemap;
+pub mod tilemap_grid;
 pub mod timeline;
 pub mod transition;
 pub mod tween;

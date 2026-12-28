@@ -81,7 +81,7 @@ pub(crate) fn build_manifest() -> Value {
             { "code": 1, "meaning": "validation or usage error" },
             { "code": 2, "meaning": "missing or unreadable asset" },
             { "code": 3, "meaning": "simulation divergence" },
-            { "code": 4, "meaning": "toolchain, GPU, or render failure" },
+            { "code": 4, "meaning": "toolchain, GPU, render error" },
             { "code": 5, "meaning": "scene revision conflict" },
         ],
         "features": [

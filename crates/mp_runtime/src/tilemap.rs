@@ -39,7 +39,7 @@ pub struct TileRayHit {
     pub normal: [f32; 2],
 }
 
-fn build_lut(tm: &Tilemap) -> [(bool, u16, bool); 128] {
+pub(crate) fn build_lut(tm: &Tilemap) -> [(bool, u16, bool); 128] {
     // (solid, tag, present_in_legend)
     let mut lut = [(false, 0u16, false); 128];
     for (key, def) in &tm.legend {
@@ -51,7 +51,7 @@ fn build_lut(tm: &Tilemap) -> [(bool, u16, bool); 128] {
     lut
 }
 
-fn eff_tile_size(tm: &Tilemap, tr: &Transform) -> Option<(f32, f32)> {
+pub(crate) fn eff_tile_size(tm: &Tilemap, tr: &Transform) -> Option<(f32, f32)> {
     if !tr.x.is_finite()
         || !tr.y.is_finite()
         || !tr.scale_x.is_finite()
@@ -72,7 +72,7 @@ fn cell_aabb(origin: [f32; 2], tw: f32, th: f32, col: usize, row: usize) -> Aabb
     Aabb2d::new([x0, y0], [x0 + tw, y0 + th])
 }
 
-fn lookup_cell(
+pub(crate) fn lookup_cell(
     tm: &Tilemap,
     lut: &[(bool, u16, bool); 128],
     col: usize,

@@ -327,18 +327,46 @@ impl HybridRenderHost {
             batch,
             ..
         } = self;
+        let dispatch =
+            crate::hybrid_plan::plan_hybrid_dispatch(frame.draw_list.as_ref().map(|dl| dl.len()));
         renderer3d.set_scene_uniform(frame.scene);
-        renderer3d.set_object_uniform(frame.object);
+        if matches!(
+            dispatch,
+            crate::hybrid_plan::HybridDispatchPlan::SingleObject
+        ) {
+            renderer3d.set_object_uniform(frame.object);
+        }
         manager.render_frame_with_clear(false, |ctx| {
             renderer3d.begin_frame();
-            renderer3d.draw_frame(
-                ctx.backend,
-                ctx.cmd,
-                ctx.target,
-                width,
-                height,
-                mp_render::LoadOp::Clear(clear_color),
-            );
+            match dispatch {
+                crate::hybrid_plan::HybridDispatchPlan::MultiObject(_) => {
+                    if let Some(draw_list) = frame.draw_list.as_ref() {
+                        renderer3d.draw_list(
+                            ctx.backend,
+                            ctx.cmd,
+                            ctx.target,
+                            width,
+                            height,
+                            mp_render::LoadOp::Clear(clear_color),
+                            draw_list,
+                        );
+                    }
+                }
+                crate::hybrid_plan::HybridDispatchPlan::SingleObject => {
+                    renderer3d.draw_frame(
+                        ctx.backend,
+                        ctx.cmd,
+                        ctx.target,
+                        width,
+                        height,
+                        mp_render::LoadOp::Clear(clear_color),
+                    );
+                }
+                crate::hybrid_plan::HybridDispatchPlan::EmptyDrawList => {
+                    ctx.cmd
+                        .clear_target("mp-web-hybrid-clear", ctx.target, clear_color);
+                }
+            }
             renderer2d.begin_frame();
             renderer2d.record(
                 ctx.backend,

@@ -25,14 +25,33 @@ pub struct Hybrid3DView<'a> {
     pub delta_seconds: f32,
 }
 
-/// Uniforms and clear colour returned by a hybrid 3D frame callback.
+/// Uniforms, optional multi-object draw list, and clear colour returned by a
+/// hybrid 3D frame callback.
 pub struct Hybrid3DFrame {
     /// Camera and lighting uniform block for the 3D stage.
     pub scene: mp_render_3d::SceneUniform,
-    /// Per-object transform uniform block for the 3D mesh.
+    /// Per-object transform uniform block for the single-object 3D mesh path.
     pub object: mp_render_3d::ObjectUniform,
+    /// Optional multi-object draw list rendered via `Renderer3D::draw_list`.
+    pub draw_list: Option<mp_render_3d::DrawList3D>,
     /// Background clear colour for the colour attachment.
     pub clear_color: mp_render::Color,
+}
+
+impl Hybrid3DFrame {
+    /// Construct a multi-object hybrid frame backed by a [`mp_render_3d::DrawList3D`].
+    pub fn from_draw_list(
+        scene: mp_render_3d::SceneUniform,
+        draw_list: mp_render_3d::DrawList3D,
+        clear_color: mp_render::Color,
+    ) -> Self {
+        Self {
+            scene,
+            object: mp_render_3d::ObjectUniform::default(),
+            draw_list: Some(draw_list),
+            clear_color,
+        }
+    }
 }
 
 /// Start the hybrid 3D browser host with default options.

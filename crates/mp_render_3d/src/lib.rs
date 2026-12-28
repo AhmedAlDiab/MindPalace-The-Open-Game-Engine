@@ -8,6 +8,8 @@
 
 pub mod animation;
 pub mod camera;
+#[path = "camera_project.rs"]
+mod camera_project;
 pub mod camera_rig;
 pub mod capabilities;
 pub mod csm;

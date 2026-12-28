@@ -26,7 +26,7 @@ fn capabilities_json_is_complete_bounded_and_sorted() {
     assert_eq!(value["ok"], true);
     assert_eq!(value["command"], "capabilities");
     assert_eq!(value["schema_version"], 1);
-    assert_eq!(value["schema_digest"]["bytes"], 2025);
+    assert_eq!(value["schema_digest"]["bytes"], 2047);
     assert_eq!(value["schema_digest"]["max_bytes"], 2048);
     assert_eq!(value["schema_3d_digest"]["bytes"], 569);
     assert_eq!(value["schema_3d_digest"]["max_bytes"], 1024);
