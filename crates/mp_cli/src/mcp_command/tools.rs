@@ -16,12 +16,18 @@ pub(crate) fn tool_names() -> Vec<&'static str> {
     ]
 }
 
+/// Returns `true` if `name` is a mutating MCP tool (`readOnlyHint: false`).
+pub(crate) fn is_mutating_tool(name: &str) -> bool {
+    name == "mp_scene_patch"
+}
+
 /// Deterministic JSON array of MCP tool definitions.
 pub(crate) fn tool_definitions() -> Value {
     json!([
         {
             "name": "mp_check",
             "description": "Run Rust, script, validate, sim, snap, matrix, and budget checks.",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -34,6 +40,7 @@ pub(crate) fn tool_definitions() -> Value {
         {
             "name": "mp_perceive",
             "description": "Emit a compact semantic scene graph (entities, relations, affordances, UI).",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -47,6 +54,7 @@ pub(crate) fn tool_definitions() -> Value {
         {
             "name": "mp_playtest",
             "description": "Run the deterministic playtest oracle (won|lost|stuck|running).",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -62,6 +70,7 @@ pub(crate) fn tool_definitions() -> Value {
         {
             "name": "mp_scene_patch",
             "description": "Apply a validated atomic RFC 6902 JSON patch to a scene.",
+            "annotations": { "readOnlyHint": false, "destructiveHint": false },
             "inputSchema": {
                 "type": "object",
                 "required": ["path", "patch"],
@@ -76,6 +85,7 @@ pub(crate) fn tool_definitions() -> Value {
         {
             "name": "mp_schema",
             "description": "Print Scene v1/Scene3d digest or inspect one component.",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -87,6 +97,7 @@ pub(crate) fn tool_definitions() -> Value {
         {
             "name": "mp_sim",
             "description": "Run the deterministic 60 Hz simulation and emit state_hash.",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -101,6 +112,7 @@ pub(crate) fn tool_definitions() -> Value {
         {
             "name": "mp_snap",
             "description": "Render an offscreen PNG or run matrix/query/ASCII/DOM UI audits.",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -117,6 +129,7 @@ pub(crate) fn tool_definitions() -> Value {
         {
             "name": "mp_validate",
             "description": "Strictly validate a scene, manifest, assets, or input script.",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
             "inputSchema": {
                 "type": "object",
                 "properties": {

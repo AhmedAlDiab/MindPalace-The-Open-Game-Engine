@@ -195,13 +195,14 @@ fn build_web_release_relative_out_and_atomic_replace_are_deterministic() {
     let first_value = stdout_json(&first);
     assert_eq!(first_value["release"], true, "{first_value}");
     let out = Path::new(first_value["out_dir"].as_str().expect("out_dir string"));
+    assert!(out.is_dir(), "out_dir must exist: {}", out.display());
+    let canonical_out = out.canonicalize().expect("canonical out_dir");
     let expected_out = project
         .canonicalize()
         .expect("canonical project")
         .join("built")
         .join("web");
-    assert_eq!(out, expected_out.as_path(), "out_dir must resolve from cwd");
-    assert!(out.is_dir());
+    assert_eq!(canonical_out, expected_out, "out_dir must resolve from cwd");
     let recorded = fs::read_to_string(&cargo_log).expect("cargo args recorded");
     let recorded_args: Vec<&str> = recorded.lines().collect();
     assert!(recorded_args.contains(&"--release"), "{recorded_args:?}");
