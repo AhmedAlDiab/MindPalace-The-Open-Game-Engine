@@ -160,7 +160,12 @@ fn sampled_ticks(target: u64, window: u64, step: u64) -> Vec<u64> {
     out
 }
 
-type LoadedApp = (u64, (i32, u32, u32), GameApp, Option<mp_runtime::InputScript>);
+type LoadedApp = (
+    u64,
+    (i32, u32, u32),
+    GameApp,
+    Option<mp_runtime::InputScript>,
+);
 
 fn load_app(options: &RunOptions) -> Result<LoadedApp, CliError> {
     let script = options

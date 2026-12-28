@@ -126,11 +126,36 @@ pub(crate) async fn run(
     let _bindings = InputBindings::new(&window, &canvas, Rc::clone(&input_state), unlock_audio)?;
 
     let mut frame = FrameState::new();
+    let mut portal_lifecycle = crate::portal_bridge::PortalLifecycleState::new();
+    if matches!(
+        portal_lifecycle.on_resume(),
+        Some(crate::portal_bridge::PortalLifecycleAction::GameplayStart)
+    ) {
+        crate::portal_bridge::call_gameplay_start(&window);
+    }
     let mut scratch = Vec::new();
     let mut presented_frames: u64 = 0;
     loop {
         let timestamp = next_frame(&window).await?;
         let delta = frame.begin_frame(timestamp);
+        let hidden = window
+            .document()
+            .map(|doc| doc.visibility_state() == web_sys::VisibilityState::Hidden)
+            .unwrap_or(false);
+        let lifecycle_action = if hidden {
+            portal_lifecycle.on_pause()
+        } else {
+            portal_lifecycle.on_resume()
+        };
+        match lifecycle_action {
+            Some(crate::portal_bridge::PortalLifecycleAction::GameplayStart) => {
+                crate::portal_bridge::call_gameplay_start(&window);
+            }
+            Some(crate::portal_bridge::PortalLifecycleAction::GameplayStop) => {
+                crate::portal_bridge::call_gameplay_stop(&window);
+            }
+            None => {}
+        }
 
         let next_physical =
             physical_size_clamped(&window, &canvas, render.max_texture_dimension_2d())?;
@@ -169,7 +194,7 @@ pub(crate) async fn run(
         if frame.accumulator >= FIXED_DELTA {
             frame.accumulator = 0.0;
         }
-        platform::drain_platform(&mut app, &platform)?;
+        platform::drain_platform(&mut app, &platform, &window)?;
         audio::pump_audio(&mut app, &bridge, delta, &mut scratch);
         if render.render_frame(&canvas, physical, &mut app).await? {
             presented_frames = presented_frames.saturating_add(1);

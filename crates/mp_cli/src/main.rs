@@ -26,6 +26,7 @@ mod bake_spine_command;
 mod batch_command;
 mod bench_physics;
 mod bisect_command;
+mod budget_command;
 mod build;
 mod build_inputs;
 mod build_log;
@@ -38,6 +39,7 @@ mod command_catalog;
 mod diagnostic;
 mod diagnostic_json;
 mod diff;
+mod diff_command;
 mod doctor_timing;
 mod elf_align;
 mod engine_path;
@@ -844,14 +846,45 @@ enum Command {
         verbose: bool,
     },
     /// Compare two canonical state dumps and report the first differences.
+    /// Audit shippable project asset sizes against a target byte budget.
+    Budget {
+        /// Project directory to audit.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Built-in target ceiling preset (`custom`, `playable`, `web`, `android`).
+        #[arg(long, value_enum, default_value_t = budget_command::BudgetPreset::Web)]
+        preset: budget_command::BudgetPreset,
+        /// Override total byte ceiling.
+        #[arg(long = "max-bytes")]
+        max_bytes: Option<u64>,
+        /// Number of largest files to report (clamped 1..=50).
+        #[arg(long, default_value_t = 10)]
+        top: usize,
+        /// Emit compact machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Compare two canonical state JSON dumps or two PNG images.
     Diff {
-        /// Left-hand canonical state JSON.
+        /// Left-hand canonical state JSON or baseline PNG.
         a: PathBuf,
-        /// Right-hand canonical state JSON.
+        /// Right-hand canonical state JSON or candidate PNG.
         b: PathBuf,
-        /// Maximum differing paths to report.
+        /// Maximum differing paths to report (JSON mode).
         #[arg(long)]
         limit: Option<usize>,
+        /// Optional visual diff PNG output path (PNG mode).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Per-channel tolerance 0..=255 (PNG mode).
+        #[arg(long)]
+        threshold: Option<u8>,
+        /// Optional fail threshold percentage 0.0..=100.0 (PNG mode).
+        #[arg(long = "max-diff-pct")]
+        max_diff_pct: Option<f64>,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -1874,13 +1907,49 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Command::Budget {
+            path,
+            preset,
+            max_bytes,
+            top,
+            json,
+            verbose,
+        } => budget_command::run(budget_command::BudgetOptions {
+            dir: &path,
+            preset,
+            max_bytes,
+            top,
+            json_output: json,
+            verbose,
+        }),
         Command::Diff {
             a,
             b,
             limit,
+            out,
+            threshold,
+            max_diff_pct,
             json,
             verbose,
-        } => diff::cmd_diff(&a, &b, json, limit, verbose),
+        } => {
+            let png_mode = out.is_some()
+                || threshold.is_some()
+                || max_diff_pct.is_some()
+                || diff_command::looks_like_png(&a, &b);
+            if png_mode {
+                diff_command::run(diff_command::DiffPngOptions {
+                    baseline: &a,
+                    candidate: &b,
+                    out: out.as_deref(),
+                    threshold: threshold.unwrap_or(0),
+                    max_diff_pct,
+                    json_output: json,
+                    verbose,
+                })
+            } else {
+                diff::cmd_diff(&a, &b, json, limit, verbose)
+            }
+        }
         Command::Save { command } => match command {
             SaveCommand::Migrate {
                 path,

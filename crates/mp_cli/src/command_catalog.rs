@@ -84,6 +84,16 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
         keywords: &["bisect", "diverge", "determinism", "hash", "debug", "tick"],
     },
     CommandMeta {
+        name: "budget",
+        args: "[PATH] [--preset custom|playable|web|android] [--max-bytes N] [--top N] [--json]",
+        purpose: "Audit project asset sizes by category against a target byte ceiling.",
+        exit_codes: &[0, 2, 3],
+        reference: REF_SKILL,
+        keywords: &[
+            "budget", "size", "assets", "ceiling", "playable", "web", "android",
+        ],
+    },
+    CommandMeta {
         name: "build android",
         args: "[PATH] [--abi arm64-v8a|x86_64|all] [--release] [--apk] [--aab] [--allow-debug-signing] [--features CSV] [--json]",
         purpose: "Build and gate the Android APK/AAB through the project-local Gradle shell.",
@@ -96,7 +106,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "build web",
         args: "[PATH] [--out DIR] [--release] [--single-file] [--playable [--max-bytes N]] [--json] [--verbose]",
-        purpose: "Build a scriptless offline WebAssembly bundle (or single-file / playable-ad HTML) with atomic publish.",
+        purpose: "Build offline WebAssembly, single-file, or playable-ad bundle.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_RUST,
         keywords: &[
@@ -176,23 +186,23 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "checkpoint save",
         args: "<ID> [PATH] [--json]",
-        purpose: "Save tracked scenes, scripts, goldens, and baseline hashes under .",
+        purpose: "Save tracked files and hashes under .mp/checkpoints/.",
         exit_codes: &[0, 1, 2],
         reference: REF_SCENE,
         keywords: &["checkpoint", "save", "snapshot"],
     },
     CommandMeta {
         name: "diff",
-        args: "<A> <B> [--limit N] [--json] [--verbose]",
-        purpose: "Compare two canonical simulation state JSON dumps.",
+        args: "<A> <B> [--limit N] [--out PNG] [--threshold U8] [--max-diff-pct F] [--json]",
+        purpose: "Compare two canonical state JSON dumps or two PNG images.",
         exit_codes: &[0, 1, 2, 3],
         reference: REF_RUST,
-        keywords: &["diff", "state", "compare", "dump", "divergence"],
+        keywords: &["diff", "state", "png", "image", "compare", "divergence"],
     },
     CommandMeta {
         name: "doctor",
         args: "[PATH] [--web] [--timing] [--record-engine-path DIR] [--api-diff] [--repair-shell] [--dry-run] [--force] [--json] [--verbose]",
-        purpose: "Check toolchain/GPU, WebAssembly, or Android prerequisites, report per-probe timings and hints, record engine root, diff skill pack, or repair android/.",
+        purpose: "Check toolchain, GPU, Web, or Android prerequisites and repair android/.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_ANDROID,
         keywords: &[
@@ -214,7 +224,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "explain",
         args: "<CODE> [--json]",
-        purpose: "Explain a CLI exit code (0-5) or structured error code with cause, fix, and docs anchor.",
+        purpose: "Explain a CLI exit code (0-5) or structured error code.",
         exit_codes: &[0, 2],
         reference: REF_SKILL,
         keywords: &["explain", "error", "exit", "code", "fix", "help"],
@@ -238,7 +248,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "help search",
         args: "<PHRASE> [--limit N] [--json] [--verbose]",
-        purpose: "Search mp commands by intent and return matching args and skill references.",
+        purpose: "Search mp commands by intent and return matching args.",
         exit_codes: &[0, 1],
         reference: REF_SKILL,
         keywords: &["help", "search", "discover", "find", "command", "reference"],
@@ -286,7 +296,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "new",
         args: "<PATH> [--name N] [--template empty|2d-arcade|rust|luau|3d|slice] [--genre arcade|puzzle|grid|card] [--json] [--verbose]",
-        purpose: "Scaffold a new MindPalace project with scene, skill pack, and android/ shell.",
+        purpose: "Scaffold a MindPalace project with scene, skills, and android/.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_SKILL,
         keywords: &[
@@ -355,7 +365,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "save migrate",
         args: "<PATH> --dry-run [--target N] [--migrations FILE] [--json] [--verbose]",
-        purpose: "Inspect save slots and report exact forward migration chains and touched fields without writing.",
+        purpose: "Dry-run forward save migrations and report touched fields.",
         exit_codes: &[0, 1, 2],
         reference: REF_RUST,
         keywords: &[
@@ -425,7 +435,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "serve",
         args: "[PATH] [--session-dir DIR]",
-        purpose: "Run a long-lived JSON-line protocol server over stdio with version handshake and per-session lock.",
+        purpose: "Long-lived JSON-line stdio server with version handshake.",
         exit_codes: &[0, 1, 2, 3, 4, 5],
         reference: REF_SKILL,
         keywords: &[
@@ -500,7 +510,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "verify",
         args: "[PATH] [--tick N] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--width N] [--height N] [--golden FILE] [--tolerance PCT] [--update] [--hide-ui|--hide-gameplay] [--expect-hash HASH] [--expect-audio-hash HASH] [--expect-log S]... [--forbid-log S]... | --spec <FILE> [--dry-run] [--json] [--verbose]",
-        purpose: "Verify state hash, golden PNG diff, layer toggles, and logs (or run a compound --spec pipeline).",
+        purpose: "Verify state hash, golden PNG, layer toggles, logs, or --spec.",
         exit_codes: &[0, 1, 2, 3, 4, 5],
         reference: REF_SCENE,
         keywords: &[
@@ -521,7 +531,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "verify-artifacts",
         args: "[PATH] [--apk FILE] [--aab FILE] [--so FILE] [--symbols FILE] [--max-bytes N] [--require-abi ABI]... [--allow-unsigned|--require-signed] [--expect-feature NAME] [--skip-size-gate] [--strict] [--json] [--verbose]",
-        purpose: "Cross-OS Android artifact verifier (ELF 16 KB, signatures, ABIs, size gate, feature gating).",
+        purpose: "Verify Android APK/AAB ELF 16 KB, signatures, ABIs, and size.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_ANDROID,
         keywords: &[
@@ -537,7 +547,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "verify-device",
         args: "[PATH] [--apk FILE] [--package ID] [--activity NAME] [--serial ID] [--wait-seconds N] [--lock-cycles N] [--skip-install] [--expect-bridge] [--test-back] [--json] [--verbose]",
-        purpose: "Cross-OS Android device verifier (ABI pre-check, launch, fatal logcat, lock/unlock, back lifecycle).",
+        purpose: "Verify Android device launch, logcat, lock/unlock, and back.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_ANDROID,
         keywords: &[

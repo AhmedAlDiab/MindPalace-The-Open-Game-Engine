@@ -20,6 +20,7 @@ mod canvas_math;
 mod error;
 #[allow(dead_code)]
 mod input_core;
+pub mod portal_bridge;
 #[allow(dead_code)]
 mod rebuild_budget;
 
