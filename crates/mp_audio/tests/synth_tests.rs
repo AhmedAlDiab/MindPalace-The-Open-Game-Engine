@@ -240,3 +240,35 @@ fn non_finite_source_samples_cannot_poison_other_voices() {
     }));
     assert!(frames.iter().any(|f| f.left > 0.0 && f.right > 0.0));
 }
+
+#[test]
+fn tone_sweep_and_noise_burst_are_deterministic_bounded_and_audible() {
+    let env = mp_audio::AdsrEnvelope::new(0.005, 0.02, 0.5, 0.03);
+    let sweep_a = mp_audio::tone_sweep(220.0, 880.0, 0.1, Waveform::Sine, env, 0.8);
+    let sweep_b = mp_audio::tone_sweep(220.0, 880.0, 0.1, Waveform::Sine, env, 0.8);
+    assert_eq!(sweep_a.samples().len(), 4_800 * 2);
+    assert_eq!(sweep_a.samples(), sweep_b.samples());
+    assert!(
+        sweep_a
+            .samples()
+            .iter()
+            .all(|s| s.is_finite() && (-1.0..=1.0).contains(s))
+    );
+    assert!(sweep_a.samples().iter().any(|s| s.abs() > 0.1));
+
+    let noise_a = mp_audio::noise_burst(0xC0FF_EE42, 0.05, env, 0.6);
+    let noise_b = mp_audio::noise_burst(0xC0FF_EE42, 0.05, env, 0.6);
+    let noise_c = mp_audio::noise_burst(0xDEAD_BEEF, 0.05, env, 0.6);
+    assert_eq!(noise_a.samples().len(), 2_400 * 2);
+    assert_eq!(noise_a.samples(), noise_b.samples());
+    assert_ne!(noise_a.samples(), noise_c.samples());
+    assert!(
+        noise_a
+            .samples()
+            .iter()
+            .all(|s| s.is_finite() && (-1.0..=1.0).contains(s))
+    );
+    assert!(noise_a.samples().iter().any(|s| s.abs() > 0.05));
+    assert!(env.gain_at_48k(0, 4_800) <= env.gain_at_48k(240, 4_800));
+    assert_eq!(env.gain_at_48k(4_800, 4_800), 0.0);
+}

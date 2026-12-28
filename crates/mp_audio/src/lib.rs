@@ -19,6 +19,7 @@ mod backend;
 mod bus;
 pub mod clip;
 pub mod clock;
+pub mod cue_queue;
 pub mod ladder;
 pub mod mixer;
 pub mod offline;
@@ -28,6 +29,7 @@ pub mod sfx;
 pub mod state;
 pub mod stream;
 pub mod synth;
+mod synth_builders;
 mod synth_math;
 pub mod wav;
 pub mod wav_encode;
@@ -35,6 +37,7 @@ pub mod wav_encode;
 pub use backend::BackendKind;
 pub use clip::{Clip, ClipBank, ClipError, ClipId, MAX_CLIP_FRAMES};
 pub use clock::AudioClock;
+pub use cue_queue::{AudioCue, AudioCueQueue, MAX_AUDIO_CUES};
 pub use ladder::{ComboLadderConfig, ComboPitchLadder, CooldownGate};
 pub use mixer::{AudioBus, GAIN_RAMP_FRAMES, MAX_VOICES, Mixer};
 pub use offline::{
@@ -45,9 +48,9 @@ pub use sfx::{SfxPreset, bake_sfx_preset};
 pub use state::{AudioCommand, COMMAND_CAPACITY, MAX_PENDING_PLAYS, MixState};
 pub use stream::{MusicStream, STREAM_RING_FRAMES, StreamFeed, StreamSink};
 pub use synth::{
-    Adsr, Chord, MAX_ADSR_SECS, MAX_NOTE_SECS, MAX_SYNTH_FREQ_HZ, MIN_NOTE_SECS, MIN_SYNTH_FREQ_HZ,
-    Scale, SynthNote, SynthVoiceState, Waveform, bake_synth_clip, chord_midi, midi_to_hz,
-    scale_midi, semitone_ratio,
+    Adsr, AdsrEnvelope, Chord, MAX_ADSR_SECS, MAX_NOTE_SECS, MAX_SYNTH_FREQ_HZ, MIN_NOTE_SECS,
+    MIN_SYNTH_FREQ_HZ, Scale, SynthNote, SynthVoiceState, Waveform, bake_synth_clip, chord_midi,
+    midi_to_hz, noise_burst, scale_midi, semitone_ratio, tone_sweep,
 };
 pub use wav::{WavError, decode_wav};
 pub use wav_encode::encode_wav_pcm16;

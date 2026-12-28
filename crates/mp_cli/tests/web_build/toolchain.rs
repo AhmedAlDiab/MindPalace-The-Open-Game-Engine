@@ -309,3 +309,120 @@ fn luau_template_wires_wasm_start_and_scripting_manifest() {
     assert!(manifest.contains("scripting = true"));
     assert!(manifest.contains("entry = \"scripts/main.luau\""));
 }
+
+#[test]
+fn bindgen_version_mismatch_fails_with_install_hint() {
+    let temp = TempDir::new();
+    let project = temp.join("project");
+    base_project(&project);
+    let bin = temp.join("bin");
+    let fake_bindgen_old = r#"fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--version") {
+        println!("wasm-bindgen 0.2.99");
+        return;
+    }
+    std::process::exit(1);
+}
+"#;
+    write_tool(&bin, "cargo", FAKE_CARGO_OK);
+    write_tool(&bin, "wasm-bindgen", fake_bindgen_old);
+    let envs = vec![("PATH", path_with(&bin))];
+    let output = run_mp(
+        None,
+        &["build", "web", project.to_str().unwrap(), "--json"],
+        &envs,
+    );
+    assert_eq!(output.status.code(), Some(4));
+    let value = stdout_json(&output);
+    let msg = value["error"].as_str().unwrap_or("");
+    assert!(
+        msg.contains("cargo install wasm-bindgen-cli --version 0.2.130 --locked"),
+        "expected install hint, got: {value}"
+    );
+}
+
+#[test]
+fn build_web_validate_only_accepts_valid_and_rejects_bad_bundles() {
+    let temp = TempDir::new();
+    let bundle = temp.join("bundle");
+    fs::create_dir_all(bundle.join("assets")).unwrap();
+    write_file(&bundle.join("assets/a.txt"), "ok");
+    write_file(&bundle.join("index.html"), "<!doctype html><html></html>");
+    write_file(
+        &bundle.join("mp_web.json"),
+        r#"{"format":1,"ads":false,"billing":false,"play_games":false,"assets":["assets/a.txt"]}"#,
+    );
+
+    let ok = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            bundle.to_str().unwrap(),
+            "--validate-only",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(
+        ok.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ok.stdout)
+    );
+    let ok_json = stdout_json(&ok);
+    assert_eq!(ok_json["ok"], true);
+    assert_eq!(ok_json["asset_count"], 1);
+
+    // Missing declared asset -> exit 3.
+    write_file(
+        &bundle.join("mp_web.json"),
+        r#"{"format":1,"ads":false,"billing":false,"play_games":false,"assets":["assets/missing.txt"]}"#,
+    );
+    let missing = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            bundle.to_str().unwrap(),
+            "--validate-only",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(missing.status.code(), Some(3));
+
+    // Forbidden mobile flag -> exit 3.
+    write_file(
+        &bundle.join("mp_web.json"),
+        r#"{"format":1,"ads":true,"billing":false,"play_games":false,"assets":["assets/a.txt"]}"#,
+    );
+    let ads = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            bundle.to_str().unwrap(),
+            "--validate-only",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(ads.status.code(), Some(3));
+
+    // Missing directory -> exit 2.
+    let gone = temp.join("does-not-exist");
+    let bad_dir = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            gone.to_str().unwrap(),
+            "--validate-only",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(bad_dir.status.code(), Some(2));
+}

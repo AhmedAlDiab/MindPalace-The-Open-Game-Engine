@@ -210,7 +210,11 @@ impl GameApp {
 
     /// UI set label.
     pub fn ui_set_label(&mut self, name: &str, text: &str) -> bool {
-        self.ui_mutations.set_label(name, text)
+        let ok = self.ui_mutations.set_label(name, text);
+        if !ok {
+            self.record_missed_name_lookup("ui_label", name);
+        }
+        ok
     }
 
     /// UI set toggle.
@@ -230,7 +234,11 @@ impl GameApp {
 
     /// UI set modal open.
     pub fn ui_set_modal_open(&mut self, name: &str, open: bool) -> bool {
-        self.ui_mutations.set_modal_open(name, open)
+        let ok = self.ui_mutations.set_modal_open(name, open);
+        if !ok {
+            self.record_missed_name_lookup("ui_modal", name);
+        }
+        ok
     }
 
     /// UI set visible.

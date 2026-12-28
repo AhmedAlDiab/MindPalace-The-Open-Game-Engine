@@ -36,6 +36,7 @@ pub fn write_slice_project(root: &Path, name: &str, engine_root: &Path) -> Resul
     std::fs::create_dir_all(root.join("core/src")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("host/src")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("goldens")).map_err(io_error)?;
+    crate::scaffold::write_rust_toolchain(root)?;
 
     let cargo = format!(
         r#"[package]

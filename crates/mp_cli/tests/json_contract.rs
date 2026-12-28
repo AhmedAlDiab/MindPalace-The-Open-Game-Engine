@@ -103,11 +103,11 @@ fn sha256_hex(data: &[u8]) -> String {
 fn schema_digest_raw_bytes_are_locked() {
     let output = run(&["schema", "digest"]);
     assert!(output.status.success());
-    assert_eq!(output.stdout.len(), 2_025);
+    assert_eq!(output.stdout.len(), 2_047);
     assert!(output.stdout.len() <= 2_048);
     assert_eq!(
         sha256_hex(&output.stdout),
-        "ba06a37b1a18bb9ee24c7f713184d0505e9a77a76027fbd0b139ab7a214700e5"
+        "2d468808be3907b6dbe1922900f10dea5a5e6778366f1d5f484c22188ee3dbf0"
     );
     assert_eq!(output.stdout, include_bytes!("fixtures/schema-digest.txt"));
 }

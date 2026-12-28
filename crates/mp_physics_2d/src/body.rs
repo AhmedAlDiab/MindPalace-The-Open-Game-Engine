@@ -65,6 +65,46 @@ pub struct RigidBody2D {
 }
 
 impl RigidBody2D {
+    /// Creates a dynamic body without specifying an ID (uses `BodyId(0)` placeholder).
+    ///
+    /// [`crate::PhysicsWorld2D::add_body`] assigns the authoritative [`BodyId`].
+    pub fn dynamic_body(
+        shape: ColliderShape,
+        material: Material2D,
+        pos: [f32; 2],
+        rot: f32,
+    ) -> Result<Self, crate::shape::ShapeError> {
+        shape.validate()?;
+        let material = material
+            .sanitized()
+            .ok_or(crate::shape::ShapeError::NonPositive)?;
+        if !finite2(pos) || !rot.is_finite() {
+            return Err(crate::shape::ShapeError::NonFinite);
+        }
+        Self::new_dynamic(BodyId(0), shape, material, pos, rot)
+            .ok_or(crate::shape::ShapeError::NonPositive)
+    }
+
+    /// Creates a static body without specifying an ID (uses `BodyId(0)` placeholder).
+    ///
+    /// [`crate::PhysicsWorld2D::add_body`] assigns the authoritative [`BodyId`].
+    pub fn static_body(
+        shape: ColliderShape,
+        material: Material2D,
+        pos: [f32; 2],
+        rot: f32,
+    ) -> Result<Self, crate::shape::ShapeError> {
+        shape.validate()?;
+        let material = material
+            .sanitized()
+            .ok_or(crate::shape::ShapeError::NonPositive)?;
+        if !finite2(pos) || !rot.is_finite() {
+            return Err(crate::shape::ShapeError::NonFinite);
+        }
+        Self::new_static(BodyId(0), shape, material, pos, rot)
+            .ok_or(crate::shape::ShapeError::NonPositive)
+    }
+
     /// Creates a dynamic rigid body, returning `None` for invalid shape, material, or pose.
     pub fn new_dynamic(
         id: BodyId,

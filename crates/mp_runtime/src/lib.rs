@@ -620,6 +620,7 @@ pub struct GameApp {
     held_actions: [[u8; 32]; 8],
     held_action_lens: [u8; 8],
     held_action_count: usize,
+    missed_name_lookups: std::cell::Cell<u32>,
     keyboard: keyboard::KeyboardState,
     overlay: overlay::OverlayState,
     resources: BTreeMap<std::any::TypeId, Box<dyn std::any::Any + Send + Sync>>,
@@ -743,6 +744,7 @@ impl GameApp {
             held_actions: [[0; 32]; 8],
             held_action_lens: [0; 8],
             held_action_count: 0,
+            missed_name_lookups: std::cell::Cell::new(0),
             keyboard: keyboard::KeyboardState::new(),
             overlay: overlay::OverlayState::new(),
             resources: BTreeMap::new(),
@@ -947,12 +949,32 @@ impl GameApp {
 
     /// Find named.
     pub fn find_named(&self, name: &str) -> Option<StableId> {
-        self.names.iter().find_map(|(id, candidate)| {
+        let found = self.names.iter().find_map(|(id, candidate)| {
             candidate
                 .as_deref()
                 .filter(|value| *value == name)
                 .map(|_| *id)
-        })
+        });
+        if found.is_none() {
+            self.record_missed_name_lookup("entity", name);
+        }
+        found
+    }
+
+    pub(crate) fn record_missed_name_lookup(&self, kind: &str, name: &str) {
+        let next = self.missed_name_lookups.get().saturating_add(1);
+        self.missed_name_lookups.set(next);
+        log::debug!("missed {kind} name lookup: `{name}` (total={next})");
+    }
+
+    /// Number of missed entity or UI widget name lookups recorded since creation or reset.
+    pub fn missed_name_lookups(&self) -> u32 {
+        self.missed_name_lookups.get()
+    }
+
+    /// Resets the missed name lookup counter to `0`.
+    pub fn reset_missed_name_lookups(&self) {
+        self.missed_name_lookups.set(0);
     }
 
     /// Tick.

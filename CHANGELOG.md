@@ -4,10 +4,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.20.0] - 2026-12-28
 
 ### Added
-- Planned for `0.20.0` development cycle.
+- **First-class Web 3D host & input (`mp_web`, `mp_runtime`):** Added `GamePlugin::render_stage()`, multi-object `DrawList3D` in `Hybrid3DFrame`, `mp_web::start_3d`, gameplay keyboard API (`GameApp::is_key_down`/`keys_pressed` + `mp_web` `keydown`/`keyup`/`blur`), `[profile.web]` scaffold, CSP/`file://` diagnostic overlay, and `mp build web --validate-only <dir>`.
+- **Core ECS, physics & validation ergonomics:** Added `StableId` serde, `DeterministicRng::from_seed`, `Debug` derives on physics/collision/grid types, non-serde `register_runtime_component`, singleton resources, single-component `GameApp` helpers, `Visible` component, softened `EMPTY_TEXT`/`ZERO_SCALE` warnings, unified `RigidBody2D::dynamic_body`/`static_body` and `Spring2d` preset constructors (`SpringConfig::validate`), and `GameApp::missed_name_lookups()`.
+- **Gameplay & 3D rigs:** Added `Banner`/`set_overlay_text`, zero-alloc `TilemapGrid` + `GameApp::tilemap_astar`, `Camera3DRig`, and `Camera3D::project_to_canvas`/`unproject_ray`.
+- **Deterministic procedural SFX & host-agnostic audio queue (`mp_audio`):** Added `AdsrEnvelope`, `tone_sweep`, and `noise_burst` 48 kHz stereo builders plus bounded zero-alloc `AudioCueQueue`.
+- **Standalone templates & `mp doctor` checks (`mp_cli`):** Emitted `rust-toolchain.toml` (`1.96.0`) and standalone `crates.io` dependency mode in `mp new`, recorded `Project Root:` in scaffolded `AGENTS.md`, added `rustc >= 1.96.0` and Linux `alsa` probes in `mp doctor`, and added exact `cargo install wasm-bindgen-cli --version <ver> --locked` mismatch hints in `mp build web`.
+
+### Changed
+- Bumped the Cargo workspace and all 20 publishable `mindpalace-*` crates (plus workspace examples) from `0.19.0` to `0.20.0`.
+- Reclaimed `mp capabilities --json` headroom by tightening redundant descriptions in `command_catalog.rs`.
 
 ## [0.19.0] - 2026-12-28
 

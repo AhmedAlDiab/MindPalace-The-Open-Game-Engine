@@ -49,7 +49,11 @@ mod host;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod hybrid;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod hybrid_draw;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod hybrid_render;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod hybrid_resources;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[allow(dead_code)]
 mod input;
@@ -60,6 +64,9 @@ mod platform_storage;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[allow(dead_code)]
 mod render;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[allow(dead_code)]
+mod render_resources;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[allow(dead_code)]
 mod render_texture;

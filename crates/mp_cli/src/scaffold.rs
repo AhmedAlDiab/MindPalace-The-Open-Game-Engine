@@ -80,17 +80,76 @@ pub fn write_data_project(root: &Path, name: &str) -> Result<(), CliError> {
     )
 }
 
+/// Default Rust toolchain channel written into scaffolded Cargo projects.
+pub const RUST_TOOLCHAIN_TOML: &str =
+    "[toolchain]\nchannel = \"1.96.0\"\ncomponents = [\"rustfmt\", \"clippy\"]\n";
+
+/// Write `rust-toolchain.toml` into `root` so fresh clones use the tested MSRV.
+pub(crate) fn write_rust_toolchain(root: &Path) -> Result<(), CliError> {
+    std::fs::write(root.join("rust-toolchain.toml"), RUST_TOOLCHAIN_TOML).map_err(io_error)
+}
+
+/// Embedded fallback `.cargo/config.toml` for standalone `crates.io` scaffolds.
+pub const DEFAULT_CARGO_CONFIG_TOML: &str = "\
+[target.aarch64-linux-android]\n\
+rustflags = [\"-C\", \"link-arg=-Wl,-z,max-page-size=16384\"]\n\
+\n\
+[target.x86_64-linux-android]\n\
+rustflags = [\"-C\", \"link-arg=-Wl,-z,max-page-size=16384\"]\n";
+
+/// Dependency mode used when scaffolding Cargo manifests.
+#[derive(Clone, Copy, Debug)]
+pub enum EngineDepMode<'a> {
+    /// Local engine checkout path dependencies (default inside the workspace or with `--engine-path`).
+    LocalPath(&'a Path),
+    /// Standalone versioned `crates.io` dependencies (default when no engine checkout is resolved).
+    CratesIo(&'a str),
+}
+
+/// Format a dependency line for an engine crate in either local-path or crates.io mode.
+pub(crate) fn engine_dep_line(
+    alias: &str,
+    pkg: &str,
+    dir: &str,
+    mode: EngineDepMode<'_>,
+    child: bool,
+) -> String {
+    match mode {
+        EngineDepMode::LocalPath(_) => {
+            let prefix = if child {
+                format!("../{dir}")
+            } else {
+                dir.to_owned()
+            };
+            format!(
+                "{alias} = {{ package = \"{pkg}\", path = \"{prefix}/{dir_name}\" }}",
+                dir_name = pkg.replace("mindpalace-", "mp_").replace('-', "_")
+            )
+        }
+        EngineDepMode::CratesIo(ver) => {
+            format!("{alias} = {{ package = \"{pkg}\", version = \"{ver}\" }}")
+        }
+    }
+}
+
 /// `--template rust`: a standalone Cargo project with the engine as path
 /// dependencies, its own empty `[workspace]`, the 16 KB cargo config, and the
 /// Android shell. Its directory is the Gradle `mpRepoRoot`.
 pub fn write_rust_project(root: &Path, name: &str, engine_root: &Path) -> Result<(), CliError> {
+    write_rust_project_with_mode(root, name, EngineDepMode::LocalPath(engine_root))
+}
+
+/// `--template rust` parameterized by [`EngineDepMode`].
+pub fn write_rust_project_with_mode(
+    root: &Path,
+    name: &str,
+    mode: EngineDepMode<'_>,
+) -> Result<(), CliError> {
     let package = package_name(name);
     let ident = ident_for(name);
-    let engine = crate::scaffold_paths::engine_crates(root, engine_root);
-    let child_engine = if std::path::Path::new(&engine).is_absolute() {
-        engine.clone()
-    } else {
-        format!("../{engine}")
+    let engine = match mode {
+        EngineDepMode::LocalPath(p) => crate::scaffold_paths::engine_crates(root, p),
+        EngineDepMode::CratesIo(_) => String::new(),
     };
     let crate_ident = package.replace('-', "_");
     let core_package = format!("{package}-core");
@@ -101,6 +160,20 @@ pub fn write_rust_project(root: &Path, name: &str, engine_root: &Path) -> Result
     std::fs::create_dir_all(root.join(".cargo")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("core/src")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("host/src")).map_err(io_error)?;
+    write_rust_toolchain(root)?;
+
+    let dep_runtime = engine_dep_line("mp_runtime", "mindpalace-runtime", &engine, mode, false);
+    let dep_schema = engine_dep_line("mp_schema", "mindpalace-schema", &engine, mode, false);
+    let dep_player_host = engine_dep_line(
+        "mp_player_host",
+        "mindpalace-player-host",
+        &engine,
+        mode,
+        false,
+    );
+    let dep_android = engine_dep_line("mp_android", "mindpalace-android", &engine, mode, false);
+    let child_runtime = engine_dep_line("mp_runtime", "mindpalace-runtime", &engine, mode, true);
+    let child_runner = engine_dep_line("mp_runner", "mindpalace-runner", &engine, mode, true);
 
     let cargo = format!(
         r#"[package]
@@ -131,13 +204,13 @@ path = "android/entry.rs"
 
 [dependencies]
 {core_package} = {{ path = "core" }}
-mp_runtime = {{ package = "mindpalace-runtime", path = "{engine}/mp_runtime" }}
-mp_schema = {{ package = "mindpalace-schema", path = "{engine}/mp_schema" }}
+{dep_runtime}
+{dep_schema}
 
 [target.'cfg(target_os = "android")'.dependencies]
-mp_player_host = {{ package = "mindpalace-player-host", path = "{engine}/mp_player_host" }}
+{dep_player_host}
 log = "0.4"
-mp_android = {{ package = "mindpalace-android", path = "{engine}/mp_android" }}
+{dep_android}
 
 [profile.dev]
 debug = "line-tables-only"
@@ -179,7 +252,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-mp_runtime = {{ package = "mindpalace-runtime", path = "{child_engine}/mp_runtime" }}
+{child_runtime}
 "#
     );
     std::fs::write(root.join("core/Cargo.toml"), core_cargo).map_err(io_error)?;
@@ -212,7 +285,7 @@ path = "src/main.rs"
 
 [dependencies]
 {core_package} = {{ path = "../core" }}
-mp_runner = {{ package = "mindpalace-runner", path = "{child_engine}/mp_runner" }}
+{child_runner}
 "#
     );
     std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;
@@ -226,10 +299,14 @@ mp_runner = {{ package = "mindpalace-runner", path = "{child_engine}/mp_runner" 
     std::fs::write(root.join("host/src/main.rs"), host_main).map_err(io_error)?;
 
     // 16 KB page-size link flags for both shipped ABIs.
-    let config =
-        std::fs::read_to_string(engine_root.join(".cargo/config.toml")).map_err(|error| {
-            CliError::asset(format!("could not read engine .cargo/config.toml: {error}"))
-        })?;
+    let config = match mode {
+        EngineDepMode::LocalPath(engine_root) => {
+            std::fs::read_to_string(engine_root.join(".cargo/config.toml")).map_err(|error| {
+                CliError::asset(format!("could not read engine .cargo/config.toml: {error}"))
+            })?
+        }
+        EngineDepMode::CratesIo(_) => DEFAULT_CARGO_CONFIG_TOML.to_owned(),
+    };
     std::fs::write(root.join(".cargo/config.toml"), config).map_err(io_error)?;
 
     let entry = format!(
@@ -282,6 +359,19 @@ fn scaffold_names_are_valid_for_java_and_rust() {
         assert!(!needs_prefix(&package_name(n)));
         assert!(!needs_prefix(&ident_for(n)));
     }
+}
+
+#[test]
+fn crates_io_mode_emits_versioned_deps_and_toolchain_file() {
+    let root = std::env::temp_dir().join(format!("mp-crates-io-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    crate::project::scaffold(&root, "demo").unwrap();
+    write_rust_project_with_mode(&root, "demo", EngineDepMode::CratesIo("0.20.0")).unwrap();
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains(r#"package = "mindpalace-runtime", version = "0.20.0""#));
+    let tc = std::fs::read_to_string(root.join("rust-toolchain.toml")).unwrap();
+    assert!(tc.contains("channel = \"1.96.0\""));
+    let _ = std::fs::remove_dir_all(&root);
 }
 pub(crate) fn io_error(error: std::io::Error) -> CliError {
     CliError::asset(format!("I/O failed: {error}"))

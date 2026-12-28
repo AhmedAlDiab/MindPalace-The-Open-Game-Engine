@@ -32,6 +32,12 @@ pub struct Hybrid3DFrame {
     pub scene: mp_render_3d::SceneUniform,
     /// Per-object transform uniform block for the single-object 3D mesh path.
     pub object: mp_render_3d::ObjectUniform,
+    /// Optional 3D camera used when rendering [`Self::draw_list`] (defaults to
+    /// [`mp_render_3d::Camera3D::default`]).
+    pub camera: Option<mp_render_3d::Camera3D>,
+    /// Optional directional light used when rendering [`Self::draw_list`]
+    /// (defaults to [`mp_render_3d::DirectionalLight::default`]).
+    pub light: Option<mp_render_3d::DirectionalLight>,
     /// Optional multi-object draw list rendered via `Renderer3D::draw_list`.
     pub draw_list: Option<mp_render_3d::DrawList3D>,
     /// Background clear colour for the colour attachment.
@@ -39,15 +45,40 @@ pub struct Hybrid3DFrame {
 }
 
 impl Hybrid3DFrame {
-    /// Construct a multi-object hybrid frame backed by a [`mp_render_3d::DrawList3D`].
-    pub fn from_draw_list(
+    /// Construct a single-object hybrid frame from pre-built uniforms.
+    pub fn single(
         scene: mp_render_3d::SceneUniform,
-        draw_list: mp_render_3d::DrawList3D,
+        object: mp_render_3d::ObjectUniform,
         clear_color: mp_render::Color,
     ) -> Self {
         Self {
             scene,
-            object: mp_render_3d::ObjectUniform::default(),
+            object,
+            camera: None,
+            light: None,
+            draw_list: None,
+            clear_color,
+        }
+    }
+
+    /// Construct a multi-object hybrid frame backed by a [`mp_render_3d::DrawList3D`].
+    pub fn from_draw_list(
+        camera: mp_render_3d::Camera3D,
+        light: mp_render_3d::DirectionalLight,
+        draw_list: mp_render_3d::DrawList3D,
+        clear_color: mp_render::Color,
+    ) -> Self {
+        let scene = mp_render_3d::SceneUniform::new(&camera, 1.0, &light);
+        Self {
+            scene,
+            object: mp_render_3d::ObjectUniform::new(
+                mp_render_3d::camera::IDENTITY,
+                [1.0, 1.0, 1.0, 1.0],
+                32.0,
+                0.5,
+            ),
+            camera: Some(camera),
+            light: Some(light),
             draw_list: Some(draw_list),
             clear_color,
         }

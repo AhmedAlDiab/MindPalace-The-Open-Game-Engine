@@ -79,12 +79,22 @@ pub fn scaffold_with_options(
             crate::scaffold::write_data_project(root, name)?;
         }
         "rust" => {
-            let engine = crate::engine_path::resolve_engine_root(engine_flag)
-                .map_err(CliError::toolchain)?;
-            let path = std::path::absolute(engine.path)
-                .map_err(|error| CliError::asset(error.to_string()))?;
             crate::project::scaffold(root, name)?;
-            crate::scaffold::write_rust_project(root, name, &path)?;
+            match crate::engine_path::resolve_engine_root(engine_flag) {
+                Ok(engine) => {
+                    let path = std::path::absolute(engine.path)
+                        .map_err(|error| CliError::asset(error.to_string()))?;
+                    crate::scaffold::write_rust_project(root, name, &path)?;
+                }
+                Err(_) if engine_flag.is_none() => {
+                    crate::scaffold::write_rust_project_with_mode(
+                        root,
+                        name,
+                        crate::scaffold::EngineDepMode::CratesIo(env!("CARGO_PKG_VERSION")),
+                    )?;
+                }
+                Err(msg) => return Err(CliError::toolchain(msg)),
+            }
         }
         "luau" => {
             let engine = crate::engine_path::resolve_engine_root(engine_flag)

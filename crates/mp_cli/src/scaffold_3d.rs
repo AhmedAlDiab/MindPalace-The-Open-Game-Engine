@@ -33,6 +33,7 @@ pub fn write_3d_project(root: &Path, name: &str, engine_root: &Path) -> Result<(
     std::fs::create_dir_all(root.join("core/src")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("host/src")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("scenes")).map_err(io_error)?;
+    crate::scaffold::write_rust_toolchain(root)?;
 
     let cargo = format!(
         r#"[package]

@@ -14,6 +14,7 @@ mod publish;
 mod publish_recover;
 mod single_file;
 mod toolchain;
+pub(crate) mod validate;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,6 +37,7 @@ pub(crate) struct WebBuildOptions<'a> {
     pub(crate) playable: bool,
     pub(crate) max_bytes: Option<u64>,
     pub(crate) portal: PortalTarget,
+    pub(crate) validate_only: bool,
     pub(crate) json_output: bool,
     pub(crate) verbose: bool,
 }
@@ -56,6 +58,9 @@ struct BuildReport {
 }
 
 pub(crate) fn cmd_build_web(opts: WebBuildOptions<'_>) -> Result<u8, CliError> {
+    if opts.validate_only {
+        return validate::run(opts.path, opts.json_output, opts.verbose);
+    }
     match build_web(&opts) {
         Ok(report) => {
             if opts.json_output {

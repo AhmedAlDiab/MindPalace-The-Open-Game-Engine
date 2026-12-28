@@ -31,6 +31,14 @@ impl SpringConfig {
             damping_ratio: 1.,
         }
     }
+    /// Validate spring frequency and damping bounds.
+    pub fn validate(&self) -> Result<(), SpringError> {
+        if self.valid() {
+            Ok(())
+        } else {
+            Err(SpringError::InvalidConfig)
+        }
+    }
     fn valid(self) -> bool {
         self.angular_frequency.is_finite()
             && self.angular_frequency > 0.

@@ -25,7 +25,7 @@ fn spawn_app() -> GameApp {
     // Inject a malformed typed prefab after scene validation so the runtime
     // still rejects it independently of the scene validator.
     let broken: mp_schema::PrefabDef = serde_json::from_value(serde_json::json!({
-        "components":{"Transform":{"scale_x":0}}
+        "components":{"ShapeSdf":{"shape":"circle","size":[0,8]}}
     }))
     .unwrap();
     scene.prefabs.insert("broken".into(), broken);

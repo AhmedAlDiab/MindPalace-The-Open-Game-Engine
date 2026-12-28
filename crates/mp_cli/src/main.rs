@@ -1343,6 +1343,9 @@ enum BuildCommand {
         /// Target web portal packaging wrapper (`none`, `itch`, `poki`, `crazygames`).
         #[arg(long, value_enum, default_value_t = web_build::PortalTarget::None)]
         portal: web_build::PortalTarget,
+        /// Validate an existing staged web bundle directory (`mp_web.json`) without rebuilding.
+        #[arg(long = "validate-only")]
+        validate_only: bool,
         #[arg(long)]
         json: bool,
         #[arg(long)]
@@ -2492,6 +2495,7 @@ fn main() -> ExitCode {
                 playable,
                 max_bytes,
                 portal,
+                validate_only,
                 json,
                 verbose,
             } => web_build::cmd_build_web(web_build::WebBuildOptions {
@@ -2502,6 +2506,7 @@ fn main() -> ExitCode {
                 playable,
                 max_bytes,
                 portal,
+                validate_only,
                 json_output: json,
                 verbose,
             }),

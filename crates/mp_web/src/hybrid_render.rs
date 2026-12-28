@@ -2,94 +2,17 @@
 
 use mp_platform::AssetSource;
 use mp_render::{FrameStatus, RenderManager, TextureFormat};
-use mp_render_2d::{CameraView, Font, QuadBatch, QuadInstance, Renderer2D};
+use mp_render_2d::{Font, QuadBatch, QuadInstance, Renderer2D};
 use mp_render_3d::{Pipeline3DConfig, Renderer3D, validate_baseline_3d};
 use web_sys::HtmlCanvasElement;
 
 use crate::WebBackend;
 use crate::error::WebError;
 use crate::hybrid::{Hybrid3DFrame, Hybrid3DView};
+use crate::hybrid_draw::draw_hybrid_frame;
+use crate::hybrid_resources::build_resources;
 
 const HUD_CAPACITY: usize = 256;
-
-struct HybridResources {
-    manager: RenderManager,
-    renderer2d: Renderer2D,
-    renderer3d: Renderer3D,
-    font: Font,
-    font_slot: u32,
-    format: TextureFormat,
-    error_scope: u64,
-}
-
-async fn build_resources(
-    canvas: HtmlCanvasElement,
-    width: u32,
-    height: u32,
-    backend: WebBackend,
-    source: &dyn AssetSource,
-    font_path: &str,
-) -> Result<HybridResources, WebError> {
-    let mut manager = RenderManager::new_browser(backend.into()).await;
-    manager
-        .init_canvas(canvas, width, height)
-        .await
-        .map_err(|error| {
-            WebError::new(format!(
-                "canvas initialization failed for backend {}: {error}",
-                backend.as_str()
-            ))
-        })?;
-    let error_scope = manager
-        .gpu()
-        .map(|gpu| {
-            let scope = u64::from(gpu.device_id().get());
-            gpu.device
-                .on_uncaptured_error(std::sync::Arc::new(move |error| {
-                    mp_render::store_gpu_error_for(
-                        scope,
-                        format!("uncaptured wgpu error: {error}"),
-                    );
-                }));
-            scope
-        })
-        .unwrap_or(0);
-    let format = manager
-        .surface_texture_format()
-        .ok_or_else(|| WebError::new("browser surface has no configured format"))?;
-    let mut backend = manager
-        .backend()
-        .ok_or_else(|| WebError::new("browser backend unavailable after canvas initialization"))?;
-    validate_baseline_3d(&backend, format, Pipeline3DConfig::default()).map_err(|error| {
-        WebError::new(format!(
-            "3D capabilities unsupported for format {format:?}: {error}"
-        ))
-    })?;
-    let mut renderer2d = Renderer2D::new_async(&mut backend, format)
-        .await
-        .map_err(|error| WebError::new(format!("2D renderer initialization failed: {error}")))?;
-    let renderer3d = Renderer3D::new_async(&mut backend, format)
-        .await
-        .map_err(|error| WebError::new(format!("3D renderer initialization failed: {error}")))?;
-    let font = Font::load_from_source_async(&mut backend, source, font_path)
-        .await
-        .map_err(|error| WebError::new(format!("font load failed for {font_path:?}: {error}")))?;
-    let font_slot = renderer2d
-        .register_texture(&mut backend, font.texture.id)
-        .map_err(|error| WebError::new(format!("font bind group failed: {error}")))?;
-    if let Some(error) = mp_render::take_gpu_error_for(error_scope) {
-        return Err(WebError::new(format!("gpu validation error: {error}")));
-    }
-    Ok(HybridResources {
-        manager,
-        renderer2d,
-        renderer3d,
-        font,
-        font_slot,
-        format,
-        error_scope,
-    })
-}
 
 /// Owns the browser canvas surface, 3D renderer, 2D renderer, and font.
 pub(crate) struct HybridRenderHost {
@@ -176,7 +99,19 @@ impl HybridRenderHost {
             .manager
             .size()
             .unwrap_or((physical[0].max(1), physical[1].max(1)));
-        let status = self.draw(width, height, delta_seconds, frame_cb);
+        let status = draw_hybrid_frame(
+            &mut self.manager,
+            &mut self.renderer2d,
+            &mut self.renderer3d,
+            &self.font,
+            self.font_slot,
+            &mut self.batch,
+            &mut self.quads,
+            width,
+            height,
+            delta_seconds,
+            frame_cb,
+        );
         if let Some(error) = self.visible_failure() {
             return Err(error);
         }
@@ -288,95 +223,5 @@ impl HybridRenderHost {
             ));
         }
         None
-    }
-
-    fn draw<F>(
-        &mut self,
-        width: u32,
-        height: u32,
-        delta_seconds: f32,
-        frame_cb: &mut F,
-    ) -> FrameStatus
-    where
-        F: for<'a> FnMut(&Hybrid3DView<'a>, &mut Vec<QuadInstance>) -> Hybrid3DFrame,
-    {
-        self.quads.clear();
-        let frame = {
-            let view = Hybrid3DView {
-                font: &self.font,
-                font_slot: self.font_slot,
-                width,
-                height,
-                delta_seconds,
-            };
-            frame_cb(&view, &mut self.quads)
-        };
-        self.batch.clear();
-        self.batch.extend(self.quads.iter().copied());
-        let clear_color = frame.clear_color;
-        let camera = CameraView {
-            x: width as f32 * 0.5,
-            y: height as f32 * 0.5,
-            zoom: 1.0,
-            rotation_rad: 0.0,
-        };
-        let HybridRenderHost {
-            manager,
-            renderer2d,
-            renderer3d,
-            batch,
-            ..
-        } = self;
-        let dispatch =
-            crate::hybrid_plan::plan_hybrid_dispatch(frame.draw_list.as_ref().map(|dl| dl.len()));
-        renderer3d.set_scene_uniform(frame.scene);
-        if matches!(
-            dispatch,
-            crate::hybrid_plan::HybridDispatchPlan::SingleObject
-        ) {
-            renderer3d.set_object_uniform(frame.object);
-        }
-        manager.render_frame_with_clear(false, |ctx| {
-            renderer3d.begin_frame();
-            match dispatch {
-                crate::hybrid_plan::HybridDispatchPlan::MultiObject(_) => {
-                    if let Some(draw_list) = frame.draw_list.as_ref() {
-                        renderer3d.draw_list(
-                            ctx.backend,
-                            ctx.cmd,
-                            ctx.target,
-                            width,
-                            height,
-                            mp_render::LoadOp::Clear(clear_color),
-                            draw_list,
-                        );
-                    }
-                }
-                crate::hybrid_plan::HybridDispatchPlan::SingleObject => {
-                    renderer3d.draw_frame(
-                        ctx.backend,
-                        ctx.cmd,
-                        ctx.target,
-                        width,
-                        height,
-                        mp_render::LoadOp::Clear(clear_color),
-                    );
-                }
-                crate::hybrid_plan::HybridDispatchPlan::EmptyDrawList => {
-                    ctx.cmd
-                        .clear_target("mp-web-hybrid-clear", ctx.target, clear_color);
-                }
-            }
-            renderer2d.begin_frame();
-            renderer2d.record(
-                ctx.backend,
-                ctx.cmd,
-                ctx.target,
-                (width, height),
-                camera,
-                None,
-                batch,
-            );
-        })
     }
 }
