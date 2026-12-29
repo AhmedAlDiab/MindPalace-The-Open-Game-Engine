@@ -1,10 +1,13 @@
 //! Semantic validator for declarative `.scene3d.json` documents.
 
 use std::collections::BTreeSet;
-use std::path::{Component, Path};
 
 use super::{MAX_LOCAL_LIGHTS_3D, SCENE3D_VERSION, Scene3d};
 use crate::ValidationReport;
+use crate::validate::is_safe_relative_asset;
+
+/// Maximum number of entities allowed in one `.scene3d.json` document.
+pub const MAX_SCENE_3D_ENTITIES: usize = 100_000;
 
 fn check_finite(report: &mut ValidationReport, file: &str, path: &str, values: &[f32]) {
     if values.iter().any(|v| !v.is_finite()) {
@@ -14,30 +17,6 @@ fn check_finite(report: &mut ValidationReport, file: &str, path: &str, values: &
 
 fn is_nonzero_vec3(v: [f32; 3]) -> bool {
     v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > 1e-12
-}
-
-fn is_safe_relative_asset(raw: &str) -> bool {
-    if raw.is_empty() {
-        return false;
-    }
-    let bytes = raw.as_bytes();
-    let has_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
-    if raw.starts_with('/') || raw.starts_with('\\') || has_drive {
-        return false;
-    }
-    if raw.split(['/', '\\']).any(|seg| seg == "..") {
-        return false;
-    }
-    let path = Path::new(raw);
-    if path.is_absolute() || path.has_root() {
-        return false;
-    }
-    path.components().all(|c| {
-        !matches!(
-            c,
-            Component::ParentDir | Component::RootDir | Component::Prefix(_)
-        )
-    })
 }
 
 /// Parse and semantically validate a `.scene3d.json` document.
@@ -197,85 +176,98 @@ pub fn validate_scene_3d(file: &str, json: &str) -> Result<Scene3d, ValidationRe
         }
     }
 
-    let mut seen_ids = BTreeSet::new();
-    for (i, entity) in scene.entities.iter().enumerate() {
-        let base = format!("$.entities[{i}]");
-        if entity.id.trim().is_empty() {
-            report.error(file, format!("{base}.id"), "EMPTY_ID", "must not be empty");
-        } else if !seen_ids.insert(entity.id.as_str()) {
-            report.error(
-                file,
-                format!("{base}.id"),
-                "DUPLICATE_ID",
-                format!("duplicate entity id `{}`", entity.id),
-            );
-        }
-        check_finite(
-            &mut report,
+    if scene.entities.len() > MAX_SCENE_3D_ENTITIES {
+        report.error(
             file,
-            &format!("{base}.transform.pos"),
-            &entity.transform.pos,
+            "$.entities",
+            "TOO_MANY_ENTITIES",
+            format!(
+                "{} entities exceeds the {MAX_SCENE_3D_ENTITIES} limit",
+                scene.entities.len()
+            ),
         );
-        check_finite(
-            &mut report,
-            file,
-            &format!("{base}.transform.rot_deg"),
-            &entity.transform.rot_deg,
-        );
-        check_finite(
-            &mut report,
-            file,
-            &format!("{base}.transform.scale"),
-            &entity.transform.scale,
-        );
-        check_finite(
-            &mut report,
-            file,
-            &format!("{base}.mesh.color"),
-            &entity.mesh.color,
-        );
-        if !entity.mesh.alpha_cutoff.is_finite() || !(0.0..=1.0).contains(&entity.mesh.alpha_cutoff)
-        {
-            report.error(
+    } else {
+        let mut seen_ids = BTreeSet::new();
+        for (i, entity) in scene.entities.iter().enumerate() {
+            let base = format!("$.entities[{i}]");
+            if entity.id.trim().is_empty() {
+                report.error(file, format!("{base}.id"), "EMPTY_ID", "must not be empty");
+            } else if !seen_ids.insert(entity.id.as_str()) {
+                report.error(
+                    file,
+                    format!("{base}.id"),
+                    "DUPLICATE_ID",
+                    format!("duplicate entity id `{}`", entity.id),
+                );
+            }
+            check_finite(
+                &mut report,
                 file,
-                format!("{base}.mesh.alpha_cutoff"),
-                "INVALID_MATERIAL",
-                "must be finite and in 0.0..=1.0",
+                &format!("{base}.transform.pos"),
+                &entity.transform.pos,
             );
-        }
-        if !entity.mesh.specular_exponent.is_finite() || entity.mesh.specular_exponent < 0.0 {
-            report.error(
+            check_finite(
+                &mut report,
                 file,
-                format!("{base}.mesh.specular_exponent"),
-                "INVALID_MATERIAL",
-                "must be finite and >= 0",
+                &format!("{base}.transform.rot_deg"),
+                &entity.transform.rot_deg,
             );
-        }
-        if !entity.mesh.specular_strength.is_finite() || entity.mesh.specular_strength < 0.0 {
-            report.error(
+            check_finite(
+                &mut report,
                 file,
-                format!("{base}.mesh.specular_strength"),
-                "INVALID_MATERIAL",
-                "must be finite and >= 0",
+                &format!("{base}.transform.scale"),
+                &entity.transform.scale,
             );
-        }
-        if !is_safe_relative_asset(&entity.mesh.src) {
-            report.error(
+            check_finite(
+                &mut report,
                 file,
-                format!("{base}.mesh.src"),
-                "UNSAFE_PATH",
-                "must be a safe relative path",
+                &format!("{base}.mesh.color"),
+                &entity.mesh.color,
             );
-        }
-        if let Some(ref tex) = entity.mesh.texture
-            && !is_safe_relative_asset(tex)
-        {
-            report.error(
-                file,
-                format!("{base}.mesh.texture"),
-                "UNSAFE_PATH",
-                "must be a safe relative path",
-            );
+            if !entity.mesh.alpha_cutoff.is_finite()
+                || !(0.0..=1.0).contains(&entity.mesh.alpha_cutoff)
+            {
+                report.error(
+                    file,
+                    format!("{base}.mesh.alpha_cutoff"),
+                    "INVALID_MATERIAL",
+                    "must be finite and in 0.0..=1.0",
+                );
+            }
+            if !entity.mesh.specular_exponent.is_finite() || entity.mesh.specular_exponent < 0.0 {
+                report.error(
+                    file,
+                    format!("{base}.mesh.specular_exponent"),
+                    "INVALID_MATERIAL",
+                    "must be finite and >= 0",
+                );
+            }
+            if !entity.mesh.specular_strength.is_finite() || entity.mesh.specular_strength < 0.0 {
+                report.error(
+                    file,
+                    format!("{base}.mesh.specular_strength"),
+                    "INVALID_MATERIAL",
+                    "must be finite and >= 0",
+                );
+            }
+            if !is_safe_relative_asset(&entity.mesh.src) {
+                report.error(
+                    file,
+                    format!("{base}.mesh.src"),
+                    "UNSAFE_PATH",
+                    "must be a safe relative path",
+                );
+            }
+            if let Some(ref tex) = entity.mesh.texture
+                && !is_safe_relative_asset(tex)
+            {
+                report.error(
+                    file,
+                    format!("{base}.mesh.texture"),
+                    "UNSAFE_PATH",
+                    "must be a safe relative path",
+                );
+            }
         }
     }
     if report.errors.is_empty() {

@@ -485,7 +485,14 @@ impl Renderer2D {
         let inst_size = core::mem::size_of::<QuadInstance>() as u64;
         let offset = u64::from(base) * inst_size;
         let byte_len = bytes.len() as u64;
-        self.ensure_instance_capacity(backend, offset + byte_len);
+        if let Err(error) = self.ensure_instance_capacity(backend, offset + byte_len) {
+            log::error!("2D instance buffer growth failed: {error}");
+            return;
+        }
+        let Ok(viewport_offset_u32) = u32::try_from(viewport_offset) else {
+            log::error!("2D viewport offset overflow: {viewport_offset}");
+            return;
+        };
         cmd.upload_buffer(self.instance_buffer, offset, bytes);
         self.instance_next = base.saturating_add(batch.len() as u32);
 
@@ -529,7 +536,7 @@ impl Renderer2D {
                 pass.set_pipeline(self.pipeline.pipeline_for(range.blend));
                 current_blend = Some(range.blend);
             }
-            pass.set_bind_group(0, slot.bind_group, &[viewport_offset as u32]);
+            pass.set_bind_group(0, slot.bind_group, &[viewport_offset_u32]);
             pass.draw(0..6, range.start..range.start + range.count);
         }
     }
@@ -581,17 +588,22 @@ impl Renderer2D {
         Ok(offset)
     }
 
-    fn ensure_instance_capacity(&mut self, backend: &mut dyn GpuBackend, bytes: u64) {
+    fn ensure_instance_capacity(
+        &mut self,
+        backend: &mut dyn GpuBackend,
+        bytes: u64,
+    ) -> Result<(), String> {
         if bytes <= self.instance_capacity {
-            return;
+            return Ok(());
         }
         let capacity = bytes
             .next_power_of_two()
             .max(core::mem::size_of::<QuadInstance>() as u64);
-        let next = create_instance_buffer(backend, capacity).expect("instance buffer growth");
+        let next = create_instance_buffer(backend, capacity)?;
         let old = core::mem::replace(&mut self.instance_buffer, next);
         self.deferred_buffers.push(old);
         self.instance_capacity = capacity;
+        Ok(())
     }
 }
 

@@ -151,6 +151,12 @@ impl CommandList {
         if bytes.is_empty() {
             return;
         }
+        let total = self
+            .upload_data
+            .len()
+            .checked_add(bytes.len())
+            .expect("upload staging overflow");
+        let _ = u32::try_from(total).expect("upload staging overflow");
         let data_start = u32::try_from(self.upload_data.len()).expect("upload staging overflow");
         let data_len = u32::try_from(bytes.len()).expect("upload slice overflow");
         self.upload_data.extend_from_slice(bytes);
@@ -243,14 +249,25 @@ impl CommandList {
         scissor: Option<Scissor>,
         resolve_target: Option<RenderTargetRef>,
         depth_stencil: Option<crate::types::DepthStencilAttachmentDesc>,
-    ) {
-        let base_data = self.upload_data.len() as u32;
+    ) -> Result<(), crate::render_graph::RenderGraphError> {
+        let base_data = u32::try_from(self.upload_data.len())
+            .map_err(|_| crate::render_graph::RenderGraphError::CommandOverflow)?;
+        let next_upload_len = self
+            .upload_data
+            .len()
+            .checked_add(src.upload_data.len())
+            .ok_or(crate::render_graph::RenderGraphError::CommandOverflow)?;
+        let _ = u32::try_from(next_upload_len)
+            .map_err(|_| crate::render_graph::RenderGraphError::CommandOverflow)?;
         self.upload_data.extend_from_slice(&src.upload_data);
         for upload in &src.uploads {
+            let data_start = base_data
+                .checked_add(upload.data_start)
+                .ok_or(crate::render_graph::RenderGraphError::CommandOverflow)?;
             self.uploads.push(BufferUpload {
                 buffer: upload.buffer,
                 dst_offset: upload.dst_offset,
-                data_start: base_data + upload.data_start,
+                data_start,
                 data_len: upload.data_len,
             });
         }
@@ -276,7 +293,8 @@ impl CommandList {
             } else {
                 (src_vp, src_sc)
             };
-            let cmd_start = self.cmds.len() as u32;
+            let cmd_start = u32::try_from(self.cmds.len())
+                .map_err(|_| crate::render_graph::RenderGraphError::CommandOverflow)?;
             if matches_target {
                 if let Some(vp) = viewport {
                     self.cmds.push(DrawCmd::SetViewport(vp));
@@ -296,7 +314,11 @@ impl CommandList {
             } else {
                 self.cmds.extend_from_slice(src.pass_cmds(pass));
             }
-            let cmd_count = self.cmds.len() as u32 - cmd_start;
+            let cmd_end = u32::try_from(self.cmds.len())
+                .map_err(|_| crate::render_graph::RenderGraphError::CommandOverflow)?;
+            let cmd_count = cmd_end
+                .checked_sub(cmd_start)
+                .ok_or(crate::render_graph::RenderGraphError::CommandOverflow)?;
             self.passes.push(RecordedPass {
                 desc,
                 cmd_start,
@@ -304,6 +326,7 @@ impl CommandList {
             });
             self.pass_overrides.push(pass_override);
         }
+        Ok(())
     }
 }
 
@@ -406,7 +429,10 @@ impl PassRecorder<'_> {
 
 impl Drop for PassRecorder<'_> {
     fn drop(&mut self) {
-        let count = self.list.cmds.len() as u32 - self.cmd_start;
+        let count = u32::try_from(self.list.cmds.len())
+            .expect("command buffer overflow")
+            .checked_sub(self.cmd_start)
+            .expect("command buffer underflow");
         self.list.passes[self.pass_index].cmd_count = count;
     }
 }

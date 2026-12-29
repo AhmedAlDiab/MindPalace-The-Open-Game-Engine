@@ -123,14 +123,14 @@ impl RenderHost {
         app: &mut GameApp,
         plugin: Option<&dyn GamePlugin>,
     ) -> Result<bool, WebError> {
-        if let Some(error) = mp_render::take_gpu_error_for(self.error_scope) {
-            return Err(WebError::new(format!("gpu validation error: {error}")));
+        if let Some(error) = self.visible_failure() {
+            return Err(error);
         }
         self.reconcile_format(plugin).await?;
         self.sync_assets(app).await?;
         let status = self.present(app);
-        if let Some(error) = mp_render::take_gpu_error_for(self.error_scope) {
-            return Err(WebError::new(format!("gpu validation error: {error}")));
+        if let Some(error) = self.visible_failure() {
+            return Err(error);
         }
         match status {
             FrameStatus::Presented => {
@@ -227,6 +227,20 @@ impl RenderHost {
         self.textures = resources.textures;
         self.error_scope = resources.error_scope;
         Ok(())
+    }
+
+    fn visible_failure(&self) -> Option<WebError> {
+        if let Some(error) = mp_render::take_gpu_error_for(self.error_scope) {
+            return Some(WebError::new(format!("gpu validation error: {error}")));
+        }
+        if let Some(gpu) = self.manager.gpu()
+            && gpu.take_depth_failed()
+        {
+            return Some(WebError::new(
+                "depth target failure reported by the browser GPU context",
+            ));
+        }
+        None
     }
 
     fn present(&mut self, app: &mut GameApp) -> FrameStatus {

@@ -167,6 +167,77 @@ pub fn storage_value_payload(key: &str, value: &[u8]) -> Vec<u8> {
         .into_bytes()
 }
 
+/// Synthesize an immediate failure reply for awaited storage and snapshot
+/// commands when the JNI bridge is unavailable or a dispatch fails.
+#[cfg(any(test, target_os = "android"))]
+pub(crate) fn bridge_unavailable_reply(
+    id: MessageId,
+    payload: &[u8],
+) -> Option<mp_platform::PlatformEvent> {
+    let key = || {
+        serde_json::from_slice::<serde_json::Value>(payload)
+            .ok()
+            .and_then(|v| v.get("key").and_then(|k| k.as_str()).map(str::to_owned))
+    };
+    let name = || {
+        serde_json::from_slice::<serde_json::Value>(payload)
+            .ok()
+            .and_then(|v| v.get("name").and_then(|k| k.as_str()).map(str::to_owned))
+    };
+    match id {
+        MessageId::STORAGE_READ | MessageId::STORAGE_WRITE | MessageId::STORAGE_DELETE => {
+            let reply = match key() {
+                Some(k) => json!({ "key": k, "error": "io", "detail": "bridge_unavailable" }),
+                None => json!({ "error": "io", "detail": "bridge_unavailable" }),
+            };
+            Some(mp_platform::PlatformEvent::StorageEvent(
+                reply.to_string().into_bytes(),
+            ))
+        }
+        MessageId::STORAGE_LIST | MessageId::STORAGE_FLUSH => {
+            Some(mp_platform::PlatformEvent::StorageEvent(
+                json!({ "error": "io", "detail": "bridge_unavailable" })
+                    .to_string()
+                    .into_bytes(),
+            ))
+        }
+        MessageId::GPGS_SNAPSHOT_OPEN => {
+            let reply = json!({
+                "op": "snapshot_open",
+                "name": name().unwrap_or_default(),
+                "ok": false,
+                "error": "bridge_unavailable",
+            });
+            Some(mp_platform::PlatformEvent::OpResult(
+                reply.to_string().into_bytes(),
+            ))
+        }
+        MessageId::GPGS_SNAPSHOT_READ => {
+            let reply = json!({
+                "op": "snapshot_read",
+                "name": name().unwrap_or_default(),
+                "ok": false,
+                "error": "bridge_unavailable",
+            });
+            Some(mp_platform::PlatformEvent::OpResult(
+                reply.to_string().into_bytes(),
+            ))
+        }
+        MessageId::GPGS_SNAPSHOT_COMMIT => {
+            let reply = json!({
+                "op": "snapshot_commit",
+                "name": name().unwrap_or_default(),
+                "ok": false,
+                "error": "bridge_unavailable",
+            });
+            Some(mp_platform::PlatformEvent::OpResult(
+                reply.to_string().into_bytes(),
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// Message ID paired with an encoded payload, for tests and dispatch logs.
 pub fn command(id: MessageId, payload: &[u8]) -> (MessageId, Vec<u8>) {
     (id, payload.to_vec())
@@ -352,5 +423,60 @@ mod tests {
         assert_eq!(MessageId::GPGS_SNAPSHOT_COMMIT.raw(), 0x003A);
         assert_eq!(MessageId::GPGS_OP_RESULT.raw(), 0x003F);
         assert_eq!(SnapshotConflictPolicy::Manual.as_str(), "manual");
+    }
+
+    #[test]
+    fn bridge_unavailable_synthesizes_storage_and_snapshot_replies() {
+        let router = crate::router::Router::new();
+        for id in [
+            MessageId::STORAGE_READ,
+            MessageId::STORAGE_WRITE,
+            MessageId::STORAGE_DELETE,
+        ] {
+            let event = bridge_unavailable_reply(id, &storage_key_payload("slot_a"))
+                .expect("expected storage reply");
+            assert!(router.push(event));
+            let Some(mp_platform::PlatformEvent::StorageEvent(bytes)) = router.poll() else {
+                panic!("missing StorageEvent");
+            };
+            assert_eq!(
+                mp_platform::decode_reply(&bytes),
+                mp_platform::StorageReply::Failed {
+                    key: Some("slot_a".into()),
+                    reason: "io: bridge_unavailable".into(),
+                }
+            );
+        }
+        for id in [MessageId::STORAGE_LIST, MessageId::STORAGE_FLUSH] {
+            let event = bridge_unavailable_reply(id, b"{}").expect("expected storage reply");
+            assert!(router.push(event));
+            let Some(mp_platform::PlatformEvent::StorageEvent(bytes)) = router.poll() else {
+                panic!("missing StorageEvent");
+            };
+            assert_eq!(
+                mp_platform::decode_reply(&bytes),
+                mp_platform::StorageReply::Failed {
+                    key: None,
+                    reason: "io: bridge_unavailable".into(),
+                }
+            );
+        }
+        for (id, op) in [
+            (MessageId::GPGS_SNAPSHOT_OPEN, "snapshot_open"),
+            (MessageId::GPGS_SNAPSHOT_READ, "snapshot_read"),
+            (MessageId::GPGS_SNAPSHOT_COMMIT, "snapshot_commit"),
+        ] {
+            let event = bridge_unavailable_reply(id, &gpgs_snapshot_read_payload("cloud_1"))
+                .expect("expected OpResult reply");
+            let mp_platform::PlatformEvent::OpResult(bytes) = event else {
+                panic!("expected OpResult");
+            };
+            let parsed = as_json(&bytes);
+            assert_eq!(parsed["op"], op);
+            assert_eq!(parsed["name"], "cloud_1");
+            assert_eq!(parsed["ok"], false);
+            assert_eq!(parsed["error"], "bridge_unavailable");
+        }
+        assert!(bridge_unavailable_reply(MessageId::HAPTIC, &[0]).is_none());
     }
 }

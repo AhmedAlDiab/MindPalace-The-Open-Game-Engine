@@ -70,7 +70,7 @@ fn halfplane_slice_clipping_and_overlap_checks() {
     );
 
     let clip = [[2.0, 2.0], [8.0, 2.0], [8.0, 8.0], [2.0, 8.0]];
-    let (mut sa, mut sb) = ([[0.0; 2]; 16], [[0.0; 2]; 16]);
+    let (mut sa, mut sb) = ([[0.0; 2]; 8], [[0.0; 2]; 8]);
     let nc = clip_polygon_sutherland_hodgman(&sq, &clip, &mut sa, &mut sb);
     assert!((signed_area(&sa[..nc]) - 36.0).abs() < 1e-3);
 

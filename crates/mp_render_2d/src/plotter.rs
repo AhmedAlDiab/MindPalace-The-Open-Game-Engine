@@ -119,19 +119,28 @@ pub fn plot_waveform(
     let count = samples.len().min(256);
     let slot_w = bw / count as f32;
     let bar_hw = (slot_w * 0.35).max(0.5);
+    let half_height = bh * 0.48;
     for (i, &raw) in samples.iter().take(count).enumerate() {
-        let amp = if raw.is_finite() {
-            raw.abs().clamp(0.02, 1.0)
+        let sample = if raw.is_finite() {
+            raw.clamp(-1.0, 1.0)
         } else {
-            0.02
+            0.0
         };
-        let half_h = bh * 0.48 * amp;
+        if sample == 0.0 {
+            continue;
+        }
+        let y_end = mid_y + sample * half_height;
+        let (y_top, y_bot) = if y_end < mid_y {
+            (y_end, mid_y)
+        } else {
+            (mid_y, y_end)
+        };
         let cx = bx + (i as f32 + 0.5) * slot_w;
         batch.push_quad(
-            PolygonVertex::new([cx - bar_hw, mid_y - half_h], style.stroke_color),
-            PolygonVertex::new([cx + bar_hw, mid_y - half_h], style.stroke_color),
-            PolygonVertex::new([cx + bar_hw, mid_y + half_h], style.stroke_color),
-            PolygonVertex::new([cx - bar_hw, mid_y + half_h], style.stroke_color),
+            PolygonVertex::new([cx - bar_hw, y_top], style.stroke_color),
+            PolygonVertex::new([cx + bar_hw, y_top], style.stroke_color),
+            PolygonVertex::new([cx + bar_hw, y_bot], style.stroke_color),
+            PolygonVertex::new([cx - bar_hw, y_bot], style.stroke_color),
         );
     }
 }
@@ -186,4 +195,31 @@ pub fn plot_radar(
             color: style.stroke_color,
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plot_waveform_renders_signed_bipolar_bars_and_skips_silence() {
+        let mut batch = PolygonBatch::with_capacity(32, 64);
+        let style = PlotStyle {
+            guide_color: None,
+            ..PlotStyle::default()
+        };
+        plot_waveform(
+            &mut batch,
+            [0.0, 0.0, 90.0, 100.0],
+            &[0.0, 0.5, -0.5],
+            style,
+        );
+        // Silence emits no quad; +0.5 and -0.5 emit one quad (4 verts) each.
+        assert_eq!(batch.vertices().len(), 8);
+        let mid_y = 50.0;
+        let pos_ys: Vec<f32> = batch.vertices()[..4].iter().map(|v| v.pos[1]).collect();
+        let neg_ys: Vec<f32> = batch.vertices()[4..].iter().map(|v| v.pos[1]).collect();
+        assert!(pos_ys.iter().all(|&y| y >= mid_y));
+        assert!(neg_ys.iter().all(|&y| y <= mid_y));
+    }
 }

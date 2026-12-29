@@ -83,29 +83,35 @@ pub struct StencilMaskTarget {
 
 impl StencilMaskTarget {
     /// Create a new instance.
-    pub fn new(backend: &mut impl GpuBackend, width: u32, height: u32) -> Self {
+    pub fn new(backend: &mut impl GpuBackend, width: u32, height: u32) -> Result<Self, String> {
         let width = width.max(1);
         let height = height.max(1);
-        let texture = create_stencil_tex(backend, width, height);
-        Self {
+        let texture = create_stencil_tex(backend, width, height)?;
+        Ok(Self {
             texture,
             width,
             height,
-        }
+        })
     }
 
     /// Resize the stencil texture only if dimensions changed.
-    pub fn ensure(&mut self, backend: &mut impl GpuBackend, width: u32, height: u32) {
+    pub fn ensure(
+        &mut self,
+        backend: &mut impl GpuBackend,
+        width: u32,
+        height: u32,
+    ) -> Result<(), String> {
         let width = width.max(1);
         let height = height.max(1);
         if self.width == width && self.height == height {
-            return;
+            return Ok(());
         }
-        let next = create_stencil_tex(backend, width, height);
+        let next = create_stencil_tex(backend, width, height)?;
         backend.destroy_texture(self.texture);
         self.texture = next;
         self.width = width;
         self.height = height;
+        Ok(())
     }
 
     /// Texture identifier.
@@ -124,7 +130,11 @@ impl StencilMaskTarget {
     }
 }
 
-fn create_stencil_tex(backend: &mut impl GpuBackend, width: u32, height: u32) -> TextureId {
+fn create_stencil_tex(
+    backend: &mut impl GpuBackend,
+    width: u32,
+    height: u32,
+) -> Result<TextureId, String> {
     backend
         .create_texture(&TextureDesc {
             label: "mp-stencil-mask",
@@ -134,5 +144,5 @@ fn create_stencil_tex(backend: &mut impl GpuBackend, width: u32, height: u32) ->
             usage: TextureUsage::RENDER_ATTACHMENT,
             sample_count: 1,
         })
-        .expect("stencil mask texture creation")
+        .map_err(|e| e.to_string())
 }

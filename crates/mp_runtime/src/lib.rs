@@ -229,7 +229,8 @@ impl GamePlugin for DeclarativePlugin {
         app.register_component::<SpriteRenderer>("SpriteRenderer");
         app.register_component::<NineSlice>("NineSlice");
         app.register_component::<TextMsdf>("TextMsdf");
-        app.register_component::<ScreenSpace>("ScreenSpace");
+        app.register_component::<mp_schema::ScreenSpace>("ScreenSpace");
+        app.register_component::<mp_schema::Visible>("Visible");
         app.register_component::<mp_schema::Collider2d>("Collider2d");
         app.register_component::<Tilemap>("Tilemap");
         app.register_component::<mp_schema::Material2d>("Material2d");
@@ -770,6 +771,12 @@ impl GameApp {
     /// Register a non-serializable runtime-only component type (Any-erased).
     pub fn register_runtime_component<T: Send + Sync + 'static>(&mut self) {
         self.runtime_components.insert(std::any::TypeId::of::<T>());
+    }
+
+    /// Return `true` if runtime-only component `T` was registered via [`GameApp::register_runtime_component`].
+    pub fn has_runtime_component<T: 'static>(&self) -> bool {
+        self.runtime_components
+            .contains(&std::any::TypeId::of::<T>())
     }
 
     /// Insert or replace a singleton resource on this app.
@@ -1442,6 +1449,40 @@ impl GameApp {
             .map_or(0, |hook| hook.drain_logs(bytes, record_lengths))
     }
 
+    /// Drain all queued runtime hook log records, emit each via
+    /// `log::info!(target: "mp_script", ...)`, and forward the decoded UTF-8
+    /// message to `sink`. Returns the number of drained records.
+    pub fn emit_runtime_hook_logs_to<F: FnMut(&str)>(&mut self, mut sink: F) -> usize {
+        if self.runtime_hook.is_none() {
+            return 0;
+        }
+        let mut bytes = [0u8; 4096];
+        let mut lengths = [0usize; 16];
+        let mut total = 0usize;
+        loop {
+            let count = self.drain_runtime_hook_logs(&mut bytes, &mut lengths);
+            if count == 0 {
+                break;
+            }
+            let mut offset = 0usize;
+            for &len in &lengths[..count] {
+                let end = offset.saturating_add(len).min(bytes.len());
+                let text = std::str::from_utf8(&bytes[offset..end]).unwrap_or("<invalid utf8>");
+                log::info!(target: "mp_script", "{text}");
+                sink(text);
+                offset = end;
+            }
+            total = total.saturating_add(count);
+        }
+        total
+    }
+
+    /// Drain all queued runtime hook log records and emit each via
+    /// `log::info!(target: "mp_script", ...)`. Returns the number of records.
+    pub fn emit_runtime_hook_logs(&mut self) -> usize {
+        self.emit_runtime_hook_logs_to(|_| {})
+    }
+
     /// Hot-reload an active script hook without resetting ECS entities or state.
     pub fn reload_script(&mut self, name: &str, source: &str) -> Result<(), String> {
         match self.runtime_hook.as_deref_mut() {
@@ -1578,8 +1619,10 @@ impl GameApp {
             self.flush_ui_detent_haptics();
         }
         self.apply_scene_requests(transition_event);
-        self.keyboard.end_tick();
-        self.overlay.tick();
+        if !self.time_control.buffering_touches() && world_dt > 0. {
+            self.keyboard.end_tick();
+            self.overlay.tick();
+        }
         // Keep the music ring ahead of the device. Inert without a stream.
         self.auto_pump_music();
         self.step_camera();

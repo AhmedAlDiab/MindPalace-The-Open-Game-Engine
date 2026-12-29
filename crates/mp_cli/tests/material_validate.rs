@@ -86,7 +86,7 @@ fn bad_entry_point_and_traversal_fail_closed() {
         .unwrap();
     assert!(!out2.status.success());
     let text2 = String::from_utf8_lossy(&out2.stdout);
-    assert!(text2.contains("ASSET_OUTSIDE_PROJECT"), "{text2}");
+    assert!(text2.contains("UNSAFE_PATH"), "{text2}");
 
     fs::write(
         dir.join("syntax.wgsl"),

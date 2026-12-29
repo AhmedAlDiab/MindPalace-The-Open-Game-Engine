@@ -55,6 +55,7 @@ pub use camera::{
     Camera3D, Projection3D, look_at, mat_mul, orthographic, orthographic_standard_z, perspective,
     rotation_y,
 };
+pub use camera_rig::Camera3DRig;
 pub use capabilities::{BASELINE_3D_TEXTURE_FORMAT, validate_baseline_3d};
 pub use csm::{CsmCascades, compute_cascade_splits, compute_cascades};
 pub use csm_pass::MAX_SINGLE_SHADOW_CASTERS;

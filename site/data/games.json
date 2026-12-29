@@ -1,21 +1,47 @@
 [
   {
-    "id": "star-sweeper",
-    "title": "Star Sweeper",
-    "tagline": "Fast-paced 2D arcade shooter built to prove tiny builds and smooth performance",
-    "description": "A complete 2D arcade reference game featuring responsive controls, particle effects, sound, and deterministic replays that run identically on Android and the Web.",
+    "id": "obsidian-sanctum",
+    "title": "Obsidian Sanctum",
+    "tagline": "3D Action · Hybrid 2D HUD",
+    "description": "Real-engine 3D stone courtyard rendered with 4x MSAA, 3-cascade CSM directional moonlight, 12 dynamic point lights, procedural stone/bronze/rune textures, alpha_blend obelisk rings, and a crisp Renderer2D HUD overlay.",
     "status": "demo",
     "featured": true,
-    "platforms": ["Android", "Web"],
-    "dimensions": "2D",
-    "scripting": "Rust + JSON Scene",
-    "image": "assets/images/star-sweeper.png",
-    "imageOrientation": "portrait",
-    "metrics": ["4.68 MB Android Build", "60 Hz Deterministic", "2D + Audio"],
+    "platforms": ["Desktop", "Android", "Web"],
+    "dimensions": "3D",
+    "scripting": "Rust · Renderer3D + Renderer2D",
+    "image": "assets/images/obsidian-sanctum.png",
+    "imageOrientation": "landscape",
+    "reproCommand": "cargo run --release --locked -p m4_hybrid_3d --example showcase_obsidian_sanctum",
+    "metrics": ["4x MSAA + 3-Cascade CSM", "12 Dynamic Point Lights", "Renderer2D HUD"],
     "links": [
       {
-        "label": "Explore Demo Code",
-        "url": "https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m2_arcade"
+        "label": "Explore Showcase Code",
+        "url": "https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m4_hybrid_3d/examples/showcase_sanctum"
+      },
+      {
+        "label": "Engine Docs",
+        "url": "https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki/Architecture"
+      }
+    ]
+  },
+  {
+    "id": "lantern-harbor",
+    "title": "Lantern Harbor",
+    "tagline": "HD-2D Atmospheric RPG",
+    "description": "Atmospheric twilight harbor featuring custom WGSL Material2d sky, shimmering water reflections, and volumetric lantern glow shaders paired with a layered procedural painterly atlas, drifting particles, and a cozy-RPG SDF HUD.",
+    "status": "demo",
+    "featured": true,
+    "platforms": ["Desktop", "Android", "Web"],
+    "dimensions": "HD-2D",
+    "scripting": "Rust · Material2d WGSL",
+    "image": "assets/images/lantern-harbor.png",
+    "imageOrientation": "landscape",
+    "reproCommand": "cargo run --release --locked -p m4_hybrid_3d --example showcase_lantern_harbor",
+    "metrics": ["Custom WGSL Shaders", "Water Reflections + Glow", "Layered Atlas + SDF HUD"],
+    "links": [
+      {
+        "label": "Explore Showcase Code",
+        "url": "https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m4_hybrid_3d/examples/showcase_harbor"
       },
       {
         "label": "Engine Docs",
@@ -24,22 +50,23 @@
     ]
   },
   {
-    "id": "hybrid-3d",
-    "title": "Hybrid 3D Showcase",
-    "tagline": "Real-time 3D scenes paired with sharp 2D menus — zero bloat for 2D games",
-    "description": "Shows how MindPalace combines lit 3D geometry with a crisp 2D UI layer in one lightweight package. If your game is 2D-only, the 3D engine is completely left out.",
+    "id": "aegis-protocol",
+    "title": "Aegis Protocol",
+    "tagline": "Isometric 3D Mech Tactics",
+    "description": "Isometric tactical battle powered by orthographic Camera3D, 4x MSAA, CSM shadows, articulated 3D mechs, tactical holographic overlays, and Camera3D::project_to_canvas floating unit plates.",
     "status": "demo",
     "featured": true,
-    "platforms": ["Android", "Web"],
-    "dimensions": "Hybrid 3D",
-    "scripting": "Opt-In 3D",
-    "image": "assets/images/hybrid-3d.png",
-    "imageOrientation": "portrait",
-    "metrics": ["0 KB in 2D Games", "Android & Web", "WebGPU + WebGL2"],
+    "platforms": ["Desktop", "Android", "Web"],
+    "dimensions": "Isometric 3D",
+    "scripting": "Rust · Orthographic Camera3D",
+    "image": "assets/images/aegis-protocol.png",
+    "imageOrientation": "landscape",
+    "reproCommand": "cargo run --release --locked -p m4_hybrid_3d --example showcase_aegis_protocol",
+    "metrics": ["Orthographic Camera3D", "4x MSAA + CSM Shadows", "Projected 3D→2D Plates"],
     "links": [
       {
-        "label": "Explore Demo Code",
-        "url": "https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m4_hybrid_3d"
+        "label": "Explore Showcase Code",
+        "url": "https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m4_hybrid_3d/examples/showcase_aegis"
       },
       {
         "label": "Engine Docs",

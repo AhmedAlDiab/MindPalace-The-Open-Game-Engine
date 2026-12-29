@@ -13,6 +13,7 @@ pub use doors::{CardinalDir, EdgeSockets, build_door_graph, edge_matches};
 pub use graph::{FixedGraph, GraphEdge, Pulse, PulseRouter};
 pub use hex::{HexCoord, HexGrid, HexOrientation};
 pub use polyomino::{OccupancyBoard, Polyomino};
+pub(crate) use search::astar_path_mapped;
 pub use search::{
     GridSearchScratch, NeighborEdge, astar_path, bfs_path, connected_components, flood_fill,
 };

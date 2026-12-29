@@ -249,3 +249,13 @@ fn list_and_read_report_unreadable_save_root_or_slot_errors() {
     assert!(matches!(storage.read("slot_dir"), Err(StorageError::Io(_))));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn flush_succeeds_before_and_after_save() {
+    let (storage, dir) = scratch("flush-durability");
+    assert!(storage.flush().is_ok());
+    storage.save("slot1", b"hello").unwrap();
+    assert!(storage.flush().is_ok());
+    assert_eq!(storage.read("slot1").unwrap(), b"hello");
+    let _ = fs::remove_dir_all(&dir);
+}

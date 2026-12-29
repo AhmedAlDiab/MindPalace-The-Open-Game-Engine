@@ -5,7 +5,7 @@
 
 use mp_schema::{Tilemap, Transform};
 
-use crate::grid::{GridSearchScratch, NeighborEdge, astar_path};
+use crate::grid::{GridSearchScratch, NeighborEdge, astar_path_mapped};
 use crate::tilemap::{build_lut, eff_tile_size, lookup_cell};
 
 /// Zero-allocation borrowed grid view over a [`Tilemap`] and its [`Transform`].
@@ -23,8 +23,18 @@ pub struct TilemapGrid<'a> {
 impl<'a> TilemapGrid<'a> {
     /// Construct a grid view from a tilemap and its transform.
     ///
-    /// Returns `None` if the tilemap is empty or has non-finite / zero tile size.
+    /// Returns `None` if the tilemap is empty, rotated, has non-finite /
+    /// non-positive scale, or has non-finite / zero tile size.
     pub fn from_tilemap(tilemap: &'a Tilemap, transform: &Transform) -> Option<Self> {
+        if !transform.rot.is_finite()
+            || transform.rot != 0.0
+            || !transform.scale_x.is_finite()
+            || !transform.scale_y.is_finite()
+            || transform.scale_x <= 0.0
+            || transform.scale_y <= 0.0
+        {
+            return None;
+        }
         let (tile_w, tile_h) = eff_tile_size(tilemap, transform)?;
         let rows = tilemap.rows.len();
         let cols = tilemap.rows.iter().map(|r| r.len()).max().unwrap_or(0);
@@ -118,9 +128,7 @@ impl<'a> TilemapGrid<'a> {
         let goal = gr * self.cols + gc;
         let cols = self.cols;
         let rows = self.rows;
-        let mut node_buf = [0usize; N];
-        let max_len = out.len().min(N);
-        let (len, _cost) = astar_path(
+        let (len, _cost) = astar_path_mapped(
             scratch,
             start,
             goal,
@@ -146,11 +154,9 @@ impl<'a> TilemapGrid<'a> {
                 let c = node % cols;
                 (c.abs_diff(gc) + r.abs_diff(gr)) as u32
             },
-            &mut node_buf[..max_len],
+            out,
+            |node| self.cell_center_world(node % cols, node / cols),
         )?;
-        for (dst, &node) in out[..len].iter_mut().zip(&node_buf[..len]) {
-            *dst = self.cell_center_world(node % cols, node / cols);
-        }
         Some(len)
     }
 }
@@ -167,11 +173,7 @@ impl crate::GameApp {
         out: &mut [[f32; 2]],
     ) -> Option<usize> {
         let tm = self.world.get::<&Tilemap>(entity).ok()?;
-        let tr = self
-            .world
-            .get::<&Transform>(entity)
-            .map(|r| (*r).clone())
-            .unwrap_or_default();
+        let tr = self.world_transform(entity)?;
         let grid = TilemapGrid::from_tilemap(&tm, &tr)?;
         grid.astar_path_world(start_world, goal_world, scratch, out)
     }
@@ -235,5 +237,59 @@ mod tests {
             bgrid.astar_path_world([5.0, 5.0], [25.0, 5.0], &mut scratch, &mut out),
             None
         );
+    }
+
+    #[test]
+    fn rejects_rotated_or_non_positive_scale_and_uses_parent_world_transform() {
+        let tm = make_map(&["...", "...", "..."]);
+        for bad in [
+            Transform {
+                rot: 0.25,
+                ..Transform::default()
+            },
+            Transform {
+                scale_x: 0.0,
+                ..Transform::default()
+            },
+            Transform {
+                scale_y: -1.0,
+                ..Transform::default()
+            },
+        ] {
+            assert!(TilemapGrid::from_tilemap(&tm, &bad).is_none());
+        }
+
+        let scene = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "name": "parented_tilemap",
+            "canvas": { "width": 200, "height": 200 },
+            "root_entities": [
+                { "id": 1, "components": { "Transform": { "x": 100.0, "y": 50.0 } } },
+                { "id": 2, "components": {
+                    "Parent": { "entity": 1 },
+                    "Transform": { "x": 10.0, "y": 20.0 },
+                    "Tilemap": {
+                        "tile_size": [10.0, 10.0],
+                        "rows": ["...", ".#.", "..."],
+                        "legend": { "#": { "solid": true }, ".": {} }
+                    }
+                }}
+            ]
+        }))
+        .unwrap();
+        let app = crate::GameApp::from_scene(scene, 7).unwrap();
+        let mut scratch = GridSearchScratch::<16>::new();
+        let mut out = [[0.0f32; 2]; 16];
+        let len = app
+            .tilemap_astar(
+                mp_core::StableId(2),
+                [115.0, 75.0],
+                [135.0, 95.0],
+                &mut scratch,
+                &mut out,
+            )
+            .expect("parented world-space path");
+        assert_eq!(out[0], [115.0, 75.0]);
+        assert_eq!(out[len - 1], [135.0, 95.0]);
     }
 }

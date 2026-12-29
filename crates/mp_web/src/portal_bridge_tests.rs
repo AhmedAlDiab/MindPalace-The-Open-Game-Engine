@@ -56,3 +56,20 @@ fn lifecycle_transitions_deduplicate_start_and_stop() {
     assert!(!state.is_gameplay_active());
     assert_eq!(state.on_pause(), None);
 }
+
+#[test]
+fn unsupported_actions_preserve_placement_in_fallback_reply() {
+    let banner = map_show_request(PortalAdKind::Banner, "bottom_bar");
+    let reply = missing_portal_reply(&banner);
+    assert_eq!(reply.kind, PortalAdKind::Banner);
+    assert_eq!(reply.event, "failed");
+    assert_eq!(reply.placement, "bottom_bar");
+    assert_eq!(reply.reason, "portal_unsupported_ad_kind");
+
+    let native = map_load_request(PortalAdKind::Native, "feed_card");
+    let native_reply = missing_portal_reply(&native);
+    assert_eq!(native_reply.kind, PortalAdKind::Native);
+    assert_eq!(native_reply.event, "failed");
+    assert_eq!(native_reply.placement, "feed_card");
+    assert_eq!(native_reply.reason, "portal_unsupported_ad_kind");
+}

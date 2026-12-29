@@ -144,11 +144,23 @@ input {
 .site-header {
   position: sticky;
   top: 0;
-  z-index: 100;
+  z-index: 200;
+  isolation: isolate;
   height: var(--nav-height);
-  background: rgba(11, 15, 23, 0.90);
+  background: rgba(11, 15, 23, 0.98);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border-default);
+}
+
+main,
+main > section {
+  position: relative;
+  z-index: 1;
+}
+
+section[id],
+#quickstart {
+  scroll-margin-top: calc(var(--nav-height) + 1rem);
 }
 
 .nav-inner {
@@ -229,11 +241,13 @@ input {
 }
 
 .nav-link:hover,
-.nav-link[aria-current="page"] {
+.nav-link[aria-current="page"],
+.nav-link.is-active {
   color: var(--text-primary);
 }
 
-.nav-link[aria-current="page"] {
+.nav-link[aria-current="page"],
+.nav-link.is-active {
   color: var(--blue-light);
 }
 
@@ -374,6 +388,10 @@ input {
 
 .meta-spec-pass {
   color: var(--pass);
+}
+
+.meta-token {
+  white-space: nowrap;
 }
 
 .meta-sep {

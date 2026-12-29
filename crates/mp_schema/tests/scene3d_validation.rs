@@ -147,3 +147,23 @@ fn validates_phase1_materials_and_local_lights() {
         );
     }
 }
+
+#[test]
+fn rejects_more_than_max_scene_3d_entities() {
+    let mut entities = String::new();
+    for i in 0..=mp_schema::scene3d::MAX_SCENE_3D_ENTITIES {
+        if i > 0 {
+            entities.push(',');
+        }
+        entities.push_str(r#"{"id":"e","mesh":{"src":"a.mesh"}}"#);
+    }
+    let json = format!(
+        r#"{{"version":1,"camera":{{"eye":[0,0,5],"target":[0,0,0]}},"entities":[{entities}]}}"#
+    );
+    let report = validate_scene_3d("big.scene3d.json", &json).unwrap_err();
+    assert!(
+        report.errors.iter().any(|e| e.code == "TOO_MANY_ENTITIES"),
+        "{:?}",
+        report.errors
+    );
+}

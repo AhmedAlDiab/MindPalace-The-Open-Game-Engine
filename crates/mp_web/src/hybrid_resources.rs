@@ -76,22 +76,57 @@ where
     let mut renderer2d = Renderer2D::new_async(&mut backend, format)
         .await
         .map_err(|error| WebError::new(format!("2D renderer initialization failed: {error}")))?;
-    let mut renderer3d = Renderer3D::new_async(&mut backend, format)
-        .await
-        .map_err(|error| WebError::new(format!("3D renderer initialization failed: {error}")))?;
-    let default_material = renderer3d
-        .default_material_id(&mut backend)
-        .map_err(|error| WebError::new(format!("3D default material init failed: {error}")))?;
+    let mut renderer3d = match Renderer3D::new_async(&mut backend, format).await {
+        Ok(renderer) => renderer,
+        Err(error) => {
+            renderer2d.destroy(&mut backend);
+            return Err(WebError::new(format!(
+                "3D renderer initialization failed: {error}"
+            )));
+        }
+    };
+    let default_material = match renderer3d.default_material_id(&mut backend) {
+        Ok(material) => material,
+        Err(error) => {
+            renderer3d.destroy(&mut backend);
+            renderer2d.destroy(&mut backend);
+            return Err(WebError::new(format!(
+                "3D default material init failed: {error}"
+            )));
+        }
+    };
     let default_mesh = renderer3d.mesh().slice();
-    let user_state = setup(&mut backend, &mut renderer3d, source)
-        .map_err(|error| WebError::new(format!("hybrid 3D setup failed: {error}")))?;
-    let font = Font::load_from_source_async(&mut backend, source, font_path)
-        .await
-        .map_err(|error| WebError::new(format!("font load failed for {font_path:?}: {error}")))?;
-    let font_slot = renderer2d
-        .register_texture(&mut backend, font.texture.id)
-        .map_err(|error| WebError::new(format!("font bind group failed: {error}")))?;
+    let user_state = match setup(&mut backend, &mut renderer3d, source) {
+        Ok(state) => state,
+        Err(error) => {
+            renderer3d.destroy(&mut backend);
+            renderer2d.destroy(&mut backend);
+            return Err(WebError::new(format!("hybrid 3D setup failed: {error}")));
+        }
+    };
+    let font = match Font::load_from_source_async(&mut backend, source, font_path).await {
+        Ok(font) => font,
+        Err(error) => {
+            renderer3d.destroy(&mut backend);
+            renderer2d.destroy(&mut backend);
+            return Err(WebError::new(format!(
+                "font load failed for {font_path:?}: {error}"
+            )));
+        }
+    };
+    let font_slot = match renderer2d.register_texture(&mut backend, font.texture.id) {
+        Ok(slot) => slot,
+        Err(error) => {
+            font.texture.destroy(&mut backend);
+            renderer3d.destroy(&mut backend);
+            renderer2d.destroy(&mut backend);
+            return Err(WebError::new(format!("font bind group failed: {error}")));
+        }
+    };
     if let Some(error) = mp_render::take_gpu_error_for(error_scope) {
+        font.texture.destroy(&mut backend);
+        renderer3d.destroy(&mut backend);
+        renderer2d.destroy(&mut backend);
         return Err(WebError::new(format!("gpu validation error: {error}")));
     }
     Ok(HybridResources {

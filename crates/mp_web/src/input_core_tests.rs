@@ -17,9 +17,9 @@ fn overflow_full_of_moves_preserves_up_and_cancel() {
     q.pointer_down(raw(2, PointerPhase::Down, [20.0, 20.0], [100, 100]));
     for i in 0..MAX_PENDING {
         let pid = (i as u32) + 10;
-        q.active.insert(pid);
-        q.pending
-            .push_back(raw(pid, PointerPhase::Move, [i as f32, 0.0], [100, 100]));
+        let sample = raw(pid, PointerPhase::Move, [i as f32, 0.0], [100, 100]);
+        q.active.insert(pid, sample);
+        q.pending.push_back(sample);
     }
     q.pointer_up(raw(1, PointerPhase::Up, [11.0, 11.0], [100, 100]));
     q.pointer_cancel(raw(2, PointerPhase::Cancel, [21.0, 21.0], [100, 100]));
@@ -44,7 +44,7 @@ fn overflow_full_of_terminals_never_evicts_release_or_strands_down() {
     }
     q.pointer_down(raw(999, PointerPhase::Down, [5.0, 5.0], [100, 100]));
     assert_eq!(q.pending.len(), MAX_PENDING);
-    assert!(!q.active.contains(&999));
+    assert!(!q.active.contains_key(&999));
     assert!(q.pending.iter().all(|e| e.phase == PointerPhase::Up));
 }
 
@@ -58,4 +58,25 @@ fn mid_queue_resize_uses_recorded_backing_dimensions() {
     assert_eq!(mapped.len(), 1);
     assert!((mapped[0].x - 0.0).abs() < 1e-4, "{:?}", mapped[0]);
     assert!((mapped[0].y - 50.0).abs() < 1e-4, "{:?}", mapped[0]);
+}
+
+#[test]
+fn blur_cancel_all_emits_cancel_for_active_pointers() {
+    let mut q = PointerQueue::new();
+    q.pointer_down(raw(1, PointerPhase::Down, [10.0, 20.0], [100, 100]));
+    q.pointer_move(raw(1, PointerPhase::Move, [30.0, 40.0], [100, 100]));
+    q.pointer_down(raw(2, PointerPhase::Down, [50.0, 60.0], [100, 100]));
+    q.cancel_all();
+    assert!(q.active.is_empty());
+    let mapping = CanvasMapping::new([100, 100], fit_viewport_box(100, 100, 1.0), [100.0, 100.0]);
+    let mapped = q.drain_mapped(&mapping);
+    let cancels: Vec<_> = mapped
+        .iter()
+        .filter(|m| m.phase == PointerPhase::Cancel)
+        .collect();
+    assert_eq!(cancels.len(), 2);
+    assert_eq!(cancels[0].pointer_id, 1);
+    assert!((cancels[0].x - 30.0).abs() < 1e-4);
+    assert!((cancels[0].y - 40.0).abs() < 1e-4);
+    assert_eq!(cancels[1].pointer_id, 2);
 }

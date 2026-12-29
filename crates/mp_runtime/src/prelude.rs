@@ -19,8 +19,9 @@ pub use crate::{
 };
 pub use crate::{EntityPool, TimeControl};
 pub use mp_audio::{
-    Adsr, AudioBus, AudioHandle, Chord, ClipBank, ClipId, ComboLadderConfig, ComboPitchLadder,
-    CooldownGate, Scale, SynthNote, Waveform, bake_synth_clip, chord_midi, midi_to_hz, scale_midi,
+    Adsr, AdsrEnvelope, AudioBus, AudioCue, AudioCueQueue, AudioHandle, Chord, ClipBank, ClipId,
+    ComboLadderConfig, ComboPitchLadder, CooldownGate, MAX_AUDIO_CUES, Scale, SynthNote, Waveform,
+    bake_synth_clip, chord_midi, midi_to_hz, noise_burst, scale_midi, tone_sweep,
 };
 pub use mp_core::geom::{
     ArcLengthTable, CircleSweepHit, SegmentHit, catmull_rom_eval, clip_polygon_sutherland_hodgman,
@@ -50,7 +51,7 @@ pub use mp_platform::{
 };
 pub use mp_schema::{
     Collider2d, ColliderShape2d, Material2d, Parent, ScreenSpace, ShapeKind, ShapeSdf, TextAlign,
-    TextMsdf, TileDef, Tilemap, Transform,
+    TextMsdf, TileDef, Tilemap, Transform, Visible,
 };
 
 pub use crate::anim_sm::{
@@ -69,13 +70,16 @@ pub use crate::grid::{
     SquareGrid, astar_path, bfs_path, build_door_graph, connected_components, edge_matches,
     flood_fill, iso_extruded_pos, iso_sort_key, iso_z_layer,
 };
+pub use crate::keyboard::{KeyboardState, MAX_KEY_LEN, MAX_KEYS};
 pub use crate::motion::MotionError;
+pub use crate::overlay::{MAX_OVERLAY_BYTES, OverlayState};
 pub use crate::particles::{EmitterSpec, ParticlePool};
 pub use crate::save::{
     MAX_MIGRATION_HOPS, MigrationError, MigrationFn, MigrationStep, MigrationTable,
 };
 pub use crate::storage::{SaveError, VersionedSave};
 pub use crate::tilemap::{TileHit, TileRayHit};
+pub use crate::tilemap_grid::TilemapGrid;
 pub use crate::timeline::{TimelineHandle, TimelinePool, TweenSpec, TweenTimeline};
 pub use crate::transition::{SceneTransition, TransitionEvent, TransitionKind};
 pub use crate::tween::{TweenPool, TweenProperty};

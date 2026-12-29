@@ -13,29 +13,13 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Event, HtmlCanvasElement, KeyboardEvent, PointerEvent, Window};
 
+#[path = "input_raw.rs"]
+mod raw;
+
 use crate::error::WebError;
-use crate::input_core::{
-    CanvasMapping as CoreMapping, PointerPhase, PointerQueue, RawPointer, ViewportBox,
-};
+use crate::input_core::{CanvasMapping as CoreMapping, PointerQueue, RawPointer, ViewportBox};
 use crate::keyboard_core::{KeyAction, KeyQueue};
-
-fn to_core_phase(phase: TouchPhase) -> PointerPhase {
-    match phase {
-        TouchPhase::Down => PointerPhase::Down,
-        TouchPhase::Move => PointerPhase::Move,
-        TouchPhase::Up => PointerPhase::Up,
-        TouchPhase::Cancel => PointerPhase::Cancel,
-    }
-}
-
-fn from_core_phase(phase: PointerPhase) -> TouchPhase {
-    match phase {
-        PointerPhase::Down => TouchPhase::Down,
-        PointerPhase::Move => TouchPhase::Move,
-        PointerPhase::Up => TouchPhase::Up,
-        PointerPhase::Cancel => TouchPhase::Cancel,
-    }
-}
+use raw::{from_core_phase, raw_event};
 
 /// Layout state used to convert canvas physical pixels into logical touches.
 #[derive(Clone, Copy, Debug)]
@@ -121,6 +105,7 @@ impl InputState {
     }
 
     fn blur(&mut self) {
+        self.pointers.cancel_all();
         self.keys.push_blur();
     }
 }
@@ -170,7 +155,12 @@ impl InputBindings {
             canvas: canvas.clone(),
             listeners: Vec::with_capacity(7),
         };
-        let down = listener(canvas, &state, TouchPhase::Down, Some(unlock_audio));
+        let down = listener(
+            canvas,
+            &state,
+            TouchPhase::Down,
+            Some(Rc::clone(&unlock_audio)),
+        );
         bindings.listen(
             ListenerTarget::Canvas,
             "pointerdown",
@@ -190,9 +180,9 @@ impl InputBindings {
             "pointercancel",
             AnyClosure::Pointer(cancel),
         )?;
-        let key_down = key_listener(&state, true);
+        let key_down = key_listener(&state, true, Some(unlock_audio));
         bindings.listen(ListenerTarget::Window, "keydown", AnyClosure::Key(key_down))?;
-        let key_up = key_listener(&state, false);
+        let key_up = key_listener(&state, false, None);
         bindings.listen(ListenerTarget::Window, "keyup", AnyClosure::Key(key_up))?;
         let blur = blur_listener(&state);
         bindings.listen(ListenerTarget::Window, "blur", AnyClosure::Event(blur))?;
@@ -241,9 +231,16 @@ impl Drop for InputBindings {
     }
 }
 
-fn key_listener(state: &Rc<RefCell<InputState>>, down: bool) -> KeyClosure {
+fn key_listener(
+    state: &Rc<RefCell<InputState>>,
+    down: bool,
+    before: Option<Rc<dyn Fn()>>,
+) -> KeyClosure {
     let state = Rc::clone(state);
     Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+        if let Some(before) = before.as_ref() {
+            before();
+        }
         let code = event.code();
         let mut state = state.borrow_mut();
         if down {
@@ -282,48 +279,5 @@ fn listener(
                 TouchPhase::Cancel => state.pointer_cancel(raw),
             }
         }
-    })
-}
-
-fn raw_event(
-    event: &PointerEvent,
-    canvas: &HtmlCanvasElement,
-    phase: TouchPhase,
-) -> Option<RawPointer> {
-    let pointer_id = u32::try_from(event.pointer_id()).ok()?;
-    let rect = crate::dom::element_rect(canvas)?;
-    let backing_w = canvas.width();
-    let backing_h = canvas.height();
-    let backing_width = f64::from(backing_w);
-    let backing_height = f64::from(backing_h);
-    let client_x = f64::from(event.client_x());
-    let client_y = f64::from(event.client_y());
-    if !client_x.is_finite()
-        || !client_y.is_finite()
-        || !rect.iter().all(|value| value.is_finite())
-        || rect[2] <= 0.0
-        || rect[3] <= 0.0
-        || backing_width <= 0.0
-        || backing_height <= 0.0
-    {
-        return None;
-    }
-    let x = (client_x - rect[0]) * backing_width / rect[2];
-    let y = (client_y - rect[1]) * backing_height / rect[3];
-    if !x.is_finite() || !y.is_finite() {
-        return None;
-    }
-    let stamp = event.time_stamp();
-    let timestamp_us = if stamp.is_finite() && stamp > 0.0 {
-        (stamp * 1000.0).min(u64::MAX as f64) as u64
-    } else {
-        0
-    };
-    Some(RawPointer {
-        pointer_id,
-        phase: to_core_phase(phase),
-        physical: [x as f32, y as f32],
-        backing_size: [backing_w, backing_h],
-        timestamp_us,
     })
 }

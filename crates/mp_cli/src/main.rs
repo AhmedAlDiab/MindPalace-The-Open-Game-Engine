@@ -112,7 +112,7 @@ use clap::{Parser, Subcommand};
 use mp_core::Color;
 use mp_platform::FsAssetSource;
 use mp_render_2d::{HeadlessRenderer, Texture2D, fit_viewport};
-use mp_schema::{ValidationReport, validate_scene};
+use mp_schema::ValidationReport;
 use serde_json::{Value, json};
 
 /// Exit code for a scene or manifest that fails validation.
@@ -513,8 +513,8 @@ enum Command {
         #[arg(long, value_name = "FILE", conflicts_with_all = ["diff", "matrix", "queries", "ascii", "dom", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         shots: Option<PathBuf>,
         /// Tick to simulate before rendering.
-        #[arg(long, default_value_t = 0)]
-        tick: u64,
+        #[arg(long, conflicts_with_all = ["gif", "filmstrip"])]
+        tick: Option<u64>,
         /// Deterministic RNG seed.
         #[arg(long)]
         seed: Option<u64>,
@@ -1862,6 +1862,7 @@ fn main() -> ExitCode {
             verbose,
             json,
         } => {
+            let tick = tick.unwrap_or(0);
             if matrix && (out.is_some() || width.is_some() || height.is_some()) {
                 Err(CliError::validation(
                     "snap --matrix cannot be combined with --out, --width or --height",
@@ -1884,6 +1885,7 @@ fn main() -> ExitCode {
                         ticks: ticks.as_deref(),
                         delay_ms,
                         debug_overlay: debug_overlay.as_deref(),
+                        verbose,
                         json_output: json,
                     }),
                     None => Err(CliError::validation("snap --gif requires --scene FILE")),
@@ -1900,6 +1902,8 @@ fn main() -> ExitCode {
                         count,
                         step,
                         ticks: ticks.as_deref(),
+                        debug_overlay: debug_overlay.as_deref(),
+                        verbose,
                         json_output: json,
                     }),
                     None => Err(CliError::validation(
@@ -2676,6 +2680,7 @@ enum GenKind {
 }
 
 fn validation_success_json(mut output: Value, mut report: ValidationReport) -> Value {
+    validate_hints::enrich(&mut report);
     if validate_hints::cap_for_json(&mut report) {
         output["truncated"] = json!(true);
     }
@@ -2877,10 +2882,14 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
         };
     }
 
-    match validate_scene(&file, &text) {
-        Ok(scene) => {
+    match mp_schema::validate_scene_with_warnings(&file, &text) {
+        Ok((scene, mut schema_warnings)) => {
             // Schema is valid; now verify every referenced atlas/font asset.
             let mut asset_report = mp_tools::validate_scene_assets(&scene, &scene_path);
+            if !schema_warnings.is_empty() {
+                schema_warnings.append(&mut asset_report.warnings);
+                asset_report.warnings = schema_warnings;
+            }
             mp_runtime::fx::append_transition_warnings(&file, &scene, &mut asset_report);
             if asset_report.errors.is_empty() {
                 validate_material_shaders_gpu(&scene, &scene_path, &file, &mut asset_report);
@@ -3804,7 +3813,7 @@ fn cmd_preview_with(
     Ok(0)
 }
 
-fn failure_fields(report: &mut Value, code: u8, message: &str) {
+pub(crate) fn failure_fields(report: &mut Value, code: u8, message: &str) {
     report["exit_code"] = json!(code);
     report["error"] = json!(message);
 }

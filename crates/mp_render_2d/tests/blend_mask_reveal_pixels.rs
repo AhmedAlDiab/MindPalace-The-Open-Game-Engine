@@ -77,7 +77,7 @@ fn stencil_mask_clips_inside_and_outside_cleanly() {
     let mut h = HeadlessRenderer::new(128, 128).expect("headless");
     let mut poly = PolygonPipeline::new(h.backend_mut(), mp_render::TextureFormat::Rgba8UnormSrgb)
         .expect("pipe");
-    let stencil = StencilMaskTarget::new(h.backend_mut(), 128, 128);
+    let stencil = StencilMaskTarget::new(h.backend_mut(), 128, 128).expect("stencil");
     let mut mask_shape = PolygonBatch::with_capacity(8, 12);
     mask_shape.push_convex_fan(
         &[[32.0, 32.0], [96.0, 32.0], [96.0, 96.0], [32.0, 96.0]],

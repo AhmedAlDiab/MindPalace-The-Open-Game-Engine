@@ -1,4 +1,4 @@
-//! Frame budget reporting and per-scene `budgets.json` / `[budgets]` gating for `mp check`.
+//! Frame budget reporting and per-scene `budgets.json` gating for `mp check`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -6,7 +6,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// Per-scene budget ceilings loaded from `budgets.json` or `[budgets]` in `mindpalace.toml`.
+/// Per-scene budget ceilings loaded from `budgets.json`.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub(crate) struct SceneBudgetCeiling {
     pub draw_calls: Option<u64>,
@@ -47,15 +47,32 @@ fn normalize_scene_key(raw: &str) -> String {
 }
 
 /// Loads the optional per-scene ceiling from `<root>/budgets.json`.
-pub(crate) fn load_scene_ceiling(root: &Path, scene_rel: &str) -> Option<SceneBudgetCeiling> {
+///
+/// Missing files return `Ok(None)`; unreadable or malformed JSON fails closed
+/// with a validation error so a corrupt budget file never disables gating.
+pub(crate) fn load_scene_ceiling(
+    root: &Path,
+    scene_rel: &str,
+) -> Result<Option<SceneBudgetCeiling>, crate::CliError> {
     let path = root.join("budgets.json");
-    let text = std::fs::read_to_string(path).ok()?;
-    let file: BudgetsFile = serde_json::from_str(&text).ok()?;
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(crate::CliError::validation(format!(
+                "could not read {}: {err}",
+                path.display()
+            )));
+        }
+    };
+    let file: BudgetsFile = serde_json::from_str(&text)
+        .map_err(|err| crate::CliError::validation(format!("invalid {}: {err}", path.display())))?;
     let target = normalize_scene_key(scene_rel);
-    file.scenes
+    Ok(file
+        .scenes
         .into_iter()
         .find(|(k, _)| normalize_scene_key(k) == target)
-        .map(|(_, v)| v)
+        .map(|(_, v)| v))
 }
 
 /// Evaluates measured metrics against an optional ceiling.
@@ -141,6 +158,7 @@ pub(crate) fn budget_stage_json(
         obj["p99_ms"] = json!(measured.p99_ms);
     }
     if !violations.is_empty() {
+        obj["error_code"] = json!("BUDGET_EXCEEDED");
         obj["violations"] = json!(violations);
         let first = &violations[0];
         obj["error"] = json!(format!(
@@ -183,11 +201,24 @@ mod tests {
         assert_eq!(v.len(), 3);
         let stage = budget_stage_json(&measured, &v, true);
         assert_eq!(stage["ok"], false);
+        assert_eq!(stage["error_code"], "BUDGET_EXCEEDED");
         assert!(
             stage["error"]
                 .as_str()
                 .unwrap()
                 .contains("over budget: draw_calls measured 12 > ceiling 4")
         );
+    }
+
+    #[test]
+    fn malformed_budgets_json_fails_closed() {
+        let dir = std::env::temp_dir().join(format!("mp-budgets-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("budgets.json"), "{not json").unwrap();
+        let err = load_scene_ceiling(&dir, "scenes/main.scene.json").expect_err("must fail closed");
+        assert_eq!(err.code, crate::EXIT_VALIDATION);
+        assert!(err.message.contains("invalid"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

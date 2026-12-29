@@ -23,9 +23,12 @@ after a change and check the result without opening a window.
 
 [Getting started](docs/GETTING_STARTED.md) · [Agent quick reference](llms.txt) · [Game development guide](docs/GAME_DEV_GUIDE.md)
 
-| Star Sweeper · `m2_arcade` | Hybrid 3D · `m4_hybrid_3d` |
-|:---:|:---:|
-| <img src="docs/images/star-sweeper.png" width="210" alt="A ship firing at asteroids below the score and health display" /> | <img src="docs/images/hybrid-3d.png" width="210" alt="A lit 3D cube beneath a 2D title panel" /> |
+| Obsidian Sanctum · 3D Action | Lantern Harbor · 2D RPG | Aegis Protocol · Isometric 3D |
+|:---:|:---:|:---:|
+| <img src="docs/images/obsidian-sanctum.png" width="280" alt="Obsidian Sanctum: a dark stone courtyard lit by warm braziers and a glowing cyan obelisk with 4x MSAA, CSM shadows, 12 point lights, and a 2D hybrid HUD" /> | <img src="docs/images/lantern-harbor.png" width="280" alt="Lantern Harbor: a twilight harbor scene with custom WGSL water reflections, lantern glow, particles, catenary lantern ropes, and a cozy-RPG SDF HUD" /> | <img src="docs/images/aegis-protocol.png" width="280" alt="Aegis Protocol: an isometric orthographic 3D mech tactics battle with CSM shadows, tactical holographic grid, plasma targeting arc, and projected 3D-to-2D HUD" /> |
+| `4x MSAA` · CSM · 12 Lights · Hybrid HUD | Custom WGSL Water & Glow · Particles · SDF UI | Orthographic `Camera3D` · Projected 3D→2D HUD |
+
+All three `1280×720` screenshots are **100% live engine captures rendered directly by MindPalace v0.20.0** (reproduce with `cargo run --release --locked -p m4_hybrid_3d --example showcase_obsidian_sanctum`, `showcase_lantern_harbor`, or `showcase_aegis_protocol`).
 
 ## Quickstart: verify Star Sweeper
 
@@ -71,7 +74,7 @@ mp preview ../my-game --phone-frame
 ```
 
 - **2D:** Build an arcade shooter, tile puzzle, or card game with sprites, touch controls, UI widgets, and procedural sound. Use `--template rust` for custom systems, `--template luau` for sandboxed scripts, or `--template slice` for a playable vertical-slice starter.
-- **Hybrid 3D:** Bake meshes to `MPM2` with `mp bake mesh` (skeletal skinning, morphs, animations, LODs, KTX2/Basis), light with CSM directional shadows and up to 16 point/spot lights, drive cameras with `Camera3DRig`, and overlay a 2D HUD. Use `--template 3d` for a starter, or render the cube example with `cargo run --locked -p m4_hybrid_3d --release -- --snapshot hybrid-3d.png`. Snapshots need a graphics adapter or software renderer.
+- **Hybrid 3D:** Bake meshes to `MPM2` with `mp bake mesh` (skeletal skinning, morphs, animations, LODs, KTX2/Basis), light with CSM directional shadows and up to 16 point/spot lights, drive cameras with `Camera3DRig`, and overlay a 2D HUD. Use `--template 3d` for a starter, or render the showcases with `cargo run --release --locked -p m4_hybrid_3d --example showcase_obsidian_sanctum` (or `showcase_aegis_protocol`). Snapshots need a graphics adapter or software renderer.
 - **Android:** After [Android setup](docs/ANDROID_AND_MONETIZATION.md), run `mp build android --release --apk --abi arm64-v8a ../my-game` with a release key; build a Play bundle with `mp build android --release --aab --abi all ../my-game`. Verify outputs cross-platform with `mp verify-artifacts` and `mp verify-device`. Ads, billing, and Play Games are fail-closed opt-in features: all SDK code is compiled out of the base APK, each enabled SDK requires its manifest IDs, and AdMob and LevelPlay are mutually exclusive. Play SDK opt-ins require network access and do not gate consent automatically; request consent and wait for `can_request_ads: true` before loading ads.
 - **Web (Phase A & B):** With `wasm32-unknown-unknown` and exact `wasm-bindgen-cli 0.2.130` installed, run `mp doctor --web examples/m2_arcade --json` and `mp build web --release examples/m2_arcade` (or `examples/m4_hybrid_3d`). Output lands in `dist/web/` as an offline bundle (WebGPU with WebGL2 fallback, `mp_web::start_3d` / `DrawList3D` for Web 3D, zero Luau overhead for scriptless builds, no Play SDKs, optional `--portal itch|poki|crazygames` and `--validate-only`). Opt-in Luau scripting (`features.scripting = true`, `mp new --template luau`) additionally uses `wasi-sdk` 34+ via `WASI_SDK_PATH` and stages `scripts/**/*.luau`. Preview locally over loopback HTTP (never `file://`): `mp preview examples/m2_arcade --port 8080`.
 

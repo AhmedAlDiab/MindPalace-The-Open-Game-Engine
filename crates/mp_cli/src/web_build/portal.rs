@@ -53,7 +53,7 @@ impl PortalTarget {
     pub(crate) fn validate(self, playable: bool) -> Result<(), Failure> {
         if playable && self.requires_external_sdk() {
             return Err(Failure::new(
-                ErrorClass::Assets,
+                ErrorClass::Usage,
                 format!(
                     "--playable cannot be combined with --portal {}: playable ads must stay offline with 0 external URLs",
                     self.as_str()

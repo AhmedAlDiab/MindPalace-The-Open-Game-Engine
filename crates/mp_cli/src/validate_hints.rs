@@ -75,6 +75,7 @@ pub const ERROR_CODES: &[&str] = &[
     "TOO_MANY_NAMED_NODES",
     "TOO_MANY_TEXTS",
     "TOO_MANY_UI_NODES",
+    "TOO_MANY_WARNINGS",
     "TOO_MANY_WIDGETS",
     "UNKNOWN_ACTION",
     "UNKNOWN_COMPONENT",
@@ -83,6 +84,7 @@ pub const ERROR_CODES: &[&str] = &[
     "UNKNOWN_PREFAB",
     "UNKNOWN_TILE_CHAR",
     "UNREADABLE_ASSET",
+    "UNSAFE_PATH",
     "UNSUPPORTED_VERSION",
     "ZERO_SCALE",
 ];
@@ -147,9 +149,9 @@ fn hint_for(path: &str, code: &str, message: &str) -> String {
             "keep exactly one Camera2D, or omit cameras for the centered default".to_owned()
         }
         "EMPTY_NAME" => "give the scene/entity a non-empty name".to_owned(),
-        "EMPTY_TEXT" => "provide non-empty text, or remove the component".to_owned(),
+        "EMPTY_TEXT" => "empty text renders nothing; populate at runtime".to_owned(),
         "EMPTY_ASSET_PATH" => "point this at a baked asset (see `mp bake`)".to_owned(),
-        "ZERO_SCALE" => "scale must be non-zero; use a small positive value".to_owned(),
+        "ZERO_SCALE" => "entity is hidden at zero scale; prefer `Visible: false`".to_owned(),
         "INVALID_ZOOM" => "zoom must be positive (1.0 = canvas-native)".to_owned(),
         "INVALID_TEXT_SIZE" | "INVALID_UI_SIZE" => {
             "size must be finite and in (0, 4096]".to_owned()
@@ -224,6 +226,11 @@ fn hint_for(path: &str, code: &str, message: &str) -> String {
         }
         "LABEL_TOO_LONG" => {
             "shorten UI label/text to at most 96 UTF-8 bytes".to_owned()
+        }
+        "TOO_MANY_WARNINGS" => "fix earlier warnings to see remaining diagnostics".to_owned(),
+        "UNSAFE_PATH" => {
+            "use a relative asset path inside the project root (no absolute, drive, UNC, or escaping `..` segments)"
+                .to_owned()
         }
         _ => String::new(),
     }

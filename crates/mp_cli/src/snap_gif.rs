@@ -30,6 +30,7 @@ pub(crate) struct GifOptions<'a> {
     pub(crate) ticks: Option<&'a str>,
     pub(crate) delay_ms: Option<u32>,
     pub(crate) debug_overlay: Option<&'a str>,
+    pub(crate) verbose: bool,
     pub(crate) json_output: bool,
 }
 
@@ -220,7 +221,7 @@ pub(crate) fn run(opts: GifOptions<'_>) -> Result<u8, CliError> {
         if let Some(layers) = overlay_layers {
             report["overlay_layers"] = json!(layers.names());
         }
-        crate::print_json(&report);
+        crate::print_json_with(&report, opts.verbose);
     } else {
         println!(
             "wrote gif {} ({} frames, {}x{}, {} B)",

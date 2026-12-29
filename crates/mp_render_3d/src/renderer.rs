@@ -77,6 +77,7 @@ pub struct Renderer3D {
     pub(super) failed_format: Option<TextureFormat>,
     pub(super) pending_depth_check: Option<(TextureId, (u32, u32))>,
     pub(super) last_truncated_shadow_casters: usize,
+    pub(super) obj_offsets_overflow: Vec<u32>,
 }
 
 fn aligned_stride(size: usize, align: u64) -> u64 {
@@ -299,6 +300,7 @@ impl Renderer3D {
             failed_format: None,
             pending_depth_check: None,
             last_truncated_shadow_casters: 0,
+            obj_offsets_overflow: Vec::new(),
         })
     }
 

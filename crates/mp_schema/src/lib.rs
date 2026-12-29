@@ -37,7 +37,9 @@ pub use effects::{
     EasingName, EmitterDef, FlipbookDef, TransitionDef, TransitionKindName, TweenDef,
     TweenPropertyName,
 };
-pub use validate::{MAX_ERRORS, ValidationError, ValidationReport, validate_scene};
+pub use validate::{
+    MAX_ERRORS, ValidationError, ValidationReport, validate_scene, validate_scene_with_warnings,
+};
 pub use widgets::{
     BadgeDef, ButtonDef, GridLayoutDef, MAX_UI_LABEL_BYTES, MAX_UI_NAMED_NODES, MAX_UI_NODES,
     MAX_UI_TEXTS, MAX_UI_WIDGETS, MAX_WIDGET_NAME_BYTES, ModalDef, ProgressBarDef, RadialDialDef,

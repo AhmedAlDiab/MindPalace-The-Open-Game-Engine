@@ -1,5 +1,7 @@
 // MindPalace landing page interactions (vanilla ES6, zero dependencies)
 
+const ASSET_VERSION = '0.20.0-r2';
+
 const REDUCED_MOTION = () =>
   window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -121,13 +123,19 @@ function initWorkflowTabs() {
 function renderSlideMarkup(item) {
   const statusLabel = item.status === 'released' ? 'Released' : 'Engine Demo';
   const statusClass = item.status === 'released' ? 'badge-pass' : 'badge-blue';
-  const orientClass = item.imageOrientation === 'landscape' ? 'is-landscape' : 'is-portrait';
+  const isLandscape = item.imageOrientation === 'landscape';
+  const orientClass = isLandscape ? 'is-landscape' : 'is-portrait';
+  const imgW = isLandscape ? 1280 : 1080;
+  const imgH = isLandscape ? 720 : 2400;
   const specs = [item.dimensions, ...(item.platforms || [])]
-    .map((s) => escapeHtml(s))
+    .map((s) => `<span class="meta-token">${escapeHtml(s)}</span>`)
     .join(' <span class="meta-sep" aria-hidden="true">&middot;</span> ');
   const metrics = (item.metrics || [])
     .map((m) => escapeHtml(m))
     .join(' <span class="meta-sep" aria-hidden="true">&middot;</span> ');
+  const repro = item.reproCommand
+    ? `<pre class="stage-repro"><code>${escapeHtml(item.reproCommand)}</code></pre>`
+    : '';
   const links = (item.links || [])
     .map((link, i) => {
       const cls = i === 0 ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
@@ -142,7 +150,7 @@ function renderSlideMarkup(item) {
         <span class="tick tick-tr" aria-hidden="true"></span>
         <span class="tick tick-bl" aria-hidden="true"></span>
         <span class="tick tick-br" aria-hidden="true"></span>
-        <img class="${orientClass}" src="./${escapeHtml(item.image)}" alt="${escapeHtml(item.title)} showcase render" width="1080" height="2400" />
+        <img class="${orientClass}" src="./${escapeHtml(item.image)}?v=${ASSET_VERSION}" alt="${escapeHtml(item.title)} showcase render" width="${imgW}" height="${imgH}" />
       </div>
       <div>
         <div class="stage-meta">
@@ -153,6 +161,7 @@ function renderSlideMarkup(item) {
         <p class="stage-tagline">${escapeHtml(item.tagline)}</p>
         <p class="stage-desc">${escapeHtml(item.description)}</p>
         <div class="stage-metrics meta-spec meta-spec-pass">${metrics}</div>
+        ${repro}
         <div class="stage-actions">${links}</div>
       </div>
     </div>`;
@@ -162,13 +171,14 @@ async function initSlideshow() {
   const root = document.getElementById('games-slideshow');
   const mount = document.getElementById('stage-slide-mount');
   const dotsEl = document.getElementById('stage-dots');
+  const counterEl = document.getElementById('stage-counter');
   const prevBtn = document.getElementById('stage-prev');
   const nextBtn = document.getElementById('stage-next');
   if (!root || !mount || !dotsEl || !prevBtn || !nextBtn) return;
 
   let items = [];
   try {
-    const res = await fetch('./data/games.json');
+    const res = await fetch(`./data/games.json?v=${ASSET_VERSION}`, { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
     items = Array.isArray(data) ? data.filter((g) => g.featured) : [];
@@ -195,6 +205,9 @@ async function initSlideshow() {
   const goTo = (nextIdx) => {
     index = (nextIdx + items.length) % items.length;
     mount.innerHTML = renderSlideMarkup(items[index]);
+    if (counterEl) {
+      counterEl.textContent = `${index + 1} / ${items.length}`;
+    }
     if (!REDUCED_MOTION()) {
       const slide = mount.querySelector('.stage-slide');
       if (slide) {
@@ -282,8 +295,146 @@ function initCratesDirectory() {
   updateCount();
 }
 
+function initHeroTriptych() {
+  const root = document.getElementById('hero-triptych');
+  if (!root) return;
+  const shots = Array.from(root.querySelectorAll('.hero-shot'));
+  const captions = Array.from(document.querySelectorAll('.hero-caption-btn'));
+  if (shots.length < 3) return;
+
+  const catalog = shots.map((btn) => {
+    const img = btn.querySelector('img');
+    return {
+      id: btn.dataset.heroId || '',
+      src: img ? img.getAttribute('src') || '' : '',
+      alt: img ? img.getAttribute('alt') || '' : '',
+    };
+  });
+
+  let activeId = catalog[0].id;
+
+  const renderOrder = (selectedId) => {
+    activeId = selectedId;
+    const primary = catalog.find((item) => item.id === selectedId) || catalog[0];
+    const others = catalog.filter((item) => item.id !== primary.id);
+    const ordered = [primary, ...others];
+
+    shots.forEach((btn, idx) => {
+      const item = ordered[idx];
+      const img = btn.querySelector('img');
+      btn.dataset.heroId = item.id;
+      const isPrimary = idx === 0;
+      btn.classList.toggle('is-primary', isPrimary);
+      btn.classList.toggle('is-active', isPrimary);
+      btn.setAttribute('aria-pressed', String(isPrimary));
+      if (img) {
+        img.setAttribute('src', item.src);
+        img.setAttribute('alt', item.alt);
+      }
+      const labelTitle = captions.find((c) => c.dataset.heroId === item.id)?.querySelector('strong')?.textContent || item.id;
+      btn.setAttribute('aria-label', isPrimary ? `Featured preview: ${labelTitle}` : `Preview ${labelTitle}`);
+    });
+
+    captions.forEach((cap) => {
+      const isActive = cap.dataset.heroId === primary.id;
+      cap.classList.toggle('is-active', isActive);
+      cap.setAttribute('aria-pressed', String(isActive));
+    });
+  };
+
+  shots.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.heroId || '';
+      if (id && id !== activeId) renderOrder(id);
+    });
+  });
+
+  captions.forEach((cap) => {
+    cap.addEventListener('click', () => {
+      const id = cap.dataset.heroId || '';
+      if (id && id !== activeId) renderOrder(id);
+    });
+  });
+}
+
+function initNavScrollSpy() {
+  const links = Array.from(document.querySelectorAll('#primary-nav .nav-link[href^="#"]'));
+  if (!links.length) return;
+
+  const sections = links
+    .map((link) => {
+      const id = (link.getAttribute('href') || '').slice(1);
+      const el = id ? document.getElementById(id) : null;
+      return el ? { id, el, link } : null;
+    })
+    .filter(Boolean);
+  if (!sections.length) return;
+
+  const setActive = (activeId) => {
+    sections.forEach(({ id, link }) => {
+      const match = id === activeId;
+      link.classList.toggle('is-active', match);
+      if (match) {
+        link.setAttribute('aria-current', 'location');
+      } else {
+        link.removeAttribute('aria-current');
+      }
+    });
+  };
+
+  const syncFromScroll = () => {
+    const marker = window.scrollY + 140;
+    const heroBottom = document.querySelector('.hero')?.getBoundingClientRect().bottom;
+    if (typeof heroBottom === 'number' && heroBottom > 180) {
+      setActive('');
+      return;
+    }
+    let current = '';
+    let bestTop = -Infinity;
+    for (const { id, el } of sections) {
+      const top = el.offsetTop;
+      if (top <= marker && top >= bestTop) {
+        bestTop = top;
+        current = id;
+      }
+    }
+    setActive(current);
+  };
+
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver(
+      () => syncFromScroll(),
+      { rootMargin: '-15% 0px -55% 0px', threshold: [0, 0.15, 0.5] }
+    );
+    sections.forEach(({ el }) => observer.observe(el));
+  }
+
+  links.forEach((link) => {
+    link.addEventListener('click', () => {
+      const id = (link.getAttribute('href') || '').slice(1);
+      setActive(id);
+    });
+  });
+
+  window.addEventListener('hashchange', () => {
+    const id = window.location.hash.replace(/^#/, '');
+    if (sections.some((s) => s.id === id)) setActive(id);
+  });
+
+  window.addEventListener('scroll', syncFromScroll, { passive: true });
+
+  const initial = window.location.hash.replace(/^#/, '');
+  if (sections.some((s) => s.id === initial)) {
+    setActive(initial);
+  } else {
+    syncFromScroll();
+  }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   initNav();
+  initNavScrollSpy();
+  initHeroTriptych();
   initInstallBar();
   initWorkflowTabs();
   initSlideshow();

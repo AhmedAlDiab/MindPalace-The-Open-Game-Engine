@@ -76,11 +76,12 @@ impl<const MAX_NODES: usize> GridSearchScratch<MAX_NODES> {
     }
 }
 
-fn reconstruct_path(
+fn reconstruct_mapped<T>(
     came_from: &[u32],
     start: usize,
     goal: usize,
-    out: &mut [usize],
+    out: &mut [T],
+    mut map: impl FnMut(usize) -> T,
 ) -> Option<usize> {
     let mut len = 0usize;
     let mut cur = goal;
@@ -88,7 +89,7 @@ fn reconstruct_path(
         if len >= out.len() {
             return None;
         }
-        out[len] = cur;
+        out[len] = map(cur);
         len += 1;
         if cur == start {
             break;
@@ -97,6 +98,15 @@ fn reconstruct_path(
     }
     out[..len].reverse();
     Some(len)
+}
+
+fn reconstruct_path(
+    came_from: &[u32],
+    start: usize,
+    goal: usize,
+    out: &mut [usize],
+) -> Option<usize> {
+    reconstruct_mapped(came_from, start, goal, out, |n| n)
 }
 
 /// Deterministic BFS flood-fill starting from `start`, writing visited nodes to `out`.
@@ -221,16 +231,18 @@ pub fn bfs_path<const N: usize>(
     None
 }
 
-/// Shortest weighted path via A* with deterministic `(f, g, node)` tie-breaking.
-/// Returns `(path_len, total_cost)` written into `out_path`.
-pub fn astar_path<const N: usize>(
+/// Shortest weighted path via A* with deterministic `(f, g, node)` tie-breaking,
+/// mapping reconstructed node indices directly into `out`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn astar_path_mapped<const N: usize, T>(
     scratch: &mut GridSearchScratch<N>,
     start: usize,
     goal: usize,
     node_count: usize,
     mut neighbors_fn: impl FnMut(usize, &mut dyn FnMut(NeighborEdge)),
     mut heuristic_fn: impl FnMut(usize) -> u32,
-    out_path: &mut [usize],
+    out_path: &mut [T],
+    mut map: impl FnMut(usize) -> T,
 ) -> Option<(usize, u32)> {
     let limit = node_count.min(N);
     if start >= limit || goal >= limit {
@@ -238,7 +250,7 @@ pub fn astar_path<const N: usize>(
     }
     if start == goal {
         return (!out_path.is_empty()).then(|| {
-            out_path[0] = start;
+            out_path[0] = map(start);
             (1, 0)
         });
     }
@@ -263,8 +275,8 @@ pub fn astar_path<const N: usize>(
             continue;
         }
         if cur == goal {
-            result =
-                reconstruct_path(&scratch.came_from, start, goal, out_path).map(|len| (len, g));
+            result = reconstruct_mapped(&scratch.came_from, start, goal, out_path, &mut map)
+                .map(|len| (len, g));
             break;
         }
         scratch.closed_gen[cur] = stamp;
@@ -297,6 +309,29 @@ pub fn astar_path<const N: usize>(
         scratch.heap_pos[n as usize] = HEAP_NONE;
     }
     result
+}
+
+/// Shortest weighted path via A* with deterministic `(f, g, node)` tie-breaking.
+/// Returns `(path_len, total_cost)` written into `out_path`.
+pub fn astar_path<const N: usize>(
+    scratch: &mut GridSearchScratch<N>,
+    start: usize,
+    goal: usize,
+    node_count: usize,
+    neighbors_fn: impl FnMut(usize, &mut dyn FnMut(NeighborEdge)),
+    heuristic_fn: impl FnMut(usize) -> u32,
+    out_path: &mut [usize],
+) -> Option<(usize, u32)> {
+    astar_path_mapped(
+        scratch,
+        start,
+        goal,
+        node_count,
+        neighbors_fn,
+        heuristic_fn,
+        out_path,
+        |n| n,
+    )
 }
 
 #[cfg(test)]

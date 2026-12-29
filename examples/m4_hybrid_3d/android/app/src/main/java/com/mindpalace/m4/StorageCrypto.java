@@ -168,7 +168,11 @@ final class StorageCrypto {
             try {
                 store.load(null);
                 if (store.containsAlias(KEY_ALIAS)) {
-                    return (SecretKey) store.getKey(KEY_ALIAS, null);
+                    SecretKey existing = (SecretKey) store.getKey(KEY_ALIAS, null);
+                    if (existing != null) {
+                        return existing;
+                    }
+                    store.deleteEntry(KEY_ALIAS);
                 }
             } catch (IOException error) {
                 throw new GeneralSecurityException("keystore load failed", error);

@@ -219,6 +219,14 @@ pub(crate) fn attach_game_thread() -> Session {
 pub fn dispatch(id: MessageId, payload: &[u8]) {
     let Some(bridge) = BRIDGE.read().unwrap_or_else(|e| e.into_inner()).clone() else {
         log::warn!("[jni] dispatch {:?} dropped: bridge not installed", id);
+        if let Some(reply) = crate::services::bridge_unavailable_reply(id, payload)
+            && !router().push(reply)
+        {
+            log::warn!(
+                "[jni] bridge_unavailable reply for {:?} dropped: queue full",
+                id
+            );
+        }
         return;
     };
     let vm = bridge.vm.clone();
@@ -246,6 +254,14 @@ pub fn dispatch(id: MessageId, payload: &[u8]) {
     });
     if let Err(error) = result {
         log::error!("[jni] dispatch {:?} failed: {error:?}", id);
+        if let Some(reply) = crate::services::bridge_unavailable_reply(id, payload)
+            && !router().push(reply)
+        {
+            log::warn!(
+                "[jni] bridge_unavailable reply for {:?} dropped: queue full",
+                id
+            );
+        }
     }
 }
 

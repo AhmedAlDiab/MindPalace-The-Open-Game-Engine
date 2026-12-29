@@ -193,3 +193,45 @@ fn readme_version_matches_workspace_cargo_toml() {
         "public README must match [workspace.package].version ({version}): expected `{bold}` and `{reported}`"
     );
 }
+
+#[test]
+fn showcase_images_are_present_non_empty_and_referenced_in_readme() {
+    const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    let root = repo_root();
+    let img_dir = root.join("docs").join("images");
+    let readme = read(&public_readme().expect("a public README exists"));
+    for name in [
+        "obsidian-sanctum.png",
+        "lantern-harbor.png",
+        "aegis-protocol.png",
+    ] {
+        let path = img_dir.join(name);
+        let bytes = std::fs::read(&path)
+            .unwrap_or_else(|e| panic!("missing showcase image {}: {e}", path.display()));
+        assert!(
+            bytes.len() > 8,
+            "showcase image {} is empty",
+            path.display()
+        );
+        assert_eq!(
+            &bytes[..8],
+            PNG_MAGIC,
+            "showcase image {} lacks PNG magic header",
+            path.display()
+        );
+        assert!(
+            readme.contains(&format!("docs/images/{name}")),
+            "public README must reference docs/images/{name}"
+        );
+    }
+    for stale in ["star-sweeper.png", "hybrid-3d.png"] {
+        assert!(
+            !img_dir.join(stale).exists(),
+            "stale showcase image docs/images/{stale} must be removed"
+        );
+        assert!(
+            !readme.contains(stale),
+            "public README must not reference stale showcase image {stale}"
+        );
+    }
+}

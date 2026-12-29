@@ -150,18 +150,18 @@ pub(crate) fn bundle_stage(
         .map_err(|e| Failure::new(ErrorClass::Publish, format!("serialize JS glue: {e}")))?;
     let canvas_id = mp_web::DEFAULT_CANVAS_ID;
 
-    let portal_inline = if playable_max_bytes.is_none() {
+    let portal_inline = {
         let mut s = String::new();
-        for url in portal.external_sdk_scripts() {
-            s.push_str(&format!("<script src=\"{url}\"></script>\n"));
+        if playable_max_bytes.is_none() {
+            for url in portal.external_sdk_scripts() {
+                s.push_str(&format!("<script src=\"{url}\"></script>\n"));
+            }
         }
         if let Some(bridge) = portal.bridge_js() {
             let safe = escape_script_tag(bridge);
             s.push_str(&format!("<script>\n{safe}</script>\n"));
         }
         s
-    } else {
-        String::new()
     };
     let html = format!(
         "<!doctype html>\n\

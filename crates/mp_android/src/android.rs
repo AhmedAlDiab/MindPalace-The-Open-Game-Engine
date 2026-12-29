@@ -228,6 +228,8 @@ where
             }
             if matches!(event, LifecycleEvent::Resume) {
                 platform.set_keep_screen_on(true);
+            } else if matches!(event, LifecycleEvent::Pause | LifecycleEvent::Stop) {
+                platform.set_keep_screen_on(false);
             }
             game.on_lifecycle(event);
         }
@@ -491,9 +493,12 @@ fn sync_audio<G: Game>(game: &mut G, active: bool) {
 
 /// Android implementation of the platform seam.
 ///
-/// Guard rail: `dispatch` never touches an Android SDK object on the game
-/// thread. It posts the command with `run_on_java_main_thread`, which
-/// `GameActivity` implements as `activity.runOnUiThread { ... }`.
+/// Guard rail: `UiDispatcher::dispatch` never touches an Android SDK object on
+/// the game thread — it posts the command via JNI `EngineShim.dispatch` to
+/// `activity.runOnUiThread { ... }`. `set_keep_screen_on` delegates to
+/// `AndroidApp::set_window_flags` (`GameActivity_setWindowFlags`, which
+/// marshals window-flag updates onto the UI thread internally without changing
+/// the locked 61-ID `MessageId` wire table).
 #[derive(Clone)]
 pub struct AndroidPlatform {
     app: AndroidApp,

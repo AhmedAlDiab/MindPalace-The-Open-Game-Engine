@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 #[path = "validate_scene3d.rs"]
 mod validate;
 
-pub use validate::validate_scene_3d;
+pub use validate::{MAX_SCENE_3D_ENTITIES, validate_scene_3d};
 
 /// Supported `.scene3d.json` schema version.
 pub const SCENE3D_VERSION: u32 = 1;

@@ -26,7 +26,7 @@ pub(crate) struct OverlayLayers {
 }
 
 impl OverlayLayers {
-    /// Parse a comma-separated layer list (`bounds`, `colliders`, `ui`, `all`); unknown exits `2`.
+    /// Parse a comma-separated layer list (`bounds`, `colliders`, `ui`, `all`); unknown exits `1`.
     pub(crate) fn parse(raw: &str) -> Result<Self, CliError> {
         let mut layers = Self::default();
         for part in raw.split(',') {
@@ -42,12 +42,12 @@ impl OverlayLayers {
                     }
                 }
                 "" => {
-                    return Err(CliError::asset(format!(
+                    return Err(CliError::validation(format!(
                         "empty layer name in --debug-overlay `{raw}` (valid: bounds, colliders, ui, all)"
                     )));
                 }
                 other => {
-                    return Err(CliError::asset(format!(
+                    return Err(CliError::validation(format!(
                         "unknown --debug-overlay layer `{other}` (valid: bounds, colliders, ui, all)"
                     )));
                 }

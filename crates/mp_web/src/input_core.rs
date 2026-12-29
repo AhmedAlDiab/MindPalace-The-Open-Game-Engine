@@ -1,6 +1,6 @@
 //! Portable pointer queue and resize-safe coordinate mapping for the browser host.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 pub(crate) const MAX_PENDING: usize = 256;
 
@@ -156,7 +156,7 @@ pub(crate) struct MappedTouch {
 #[derive(Default)]
 pub(crate) struct PointerQueue {
     pending: VecDeque<RawPointer>,
-    active: HashSet<u32>,
+    active: BTreeMap<u32, RawPointer>,
 }
 
 impl PointerQueue {
@@ -169,14 +169,15 @@ impl PointerQueue {
             // Do not evict terminal releases or strand an active pointer id.
             return;
         }
-        self.active.insert(raw.pointer_id);
+        self.active.insert(raw.pointer_id, raw);
         self.pending.push_back(raw);
     }
 
     pub(crate) fn pointer_move(&mut self, raw: RawPointer) {
-        if !self.active.contains(&raw.pointer_id) {
+        if !self.active.contains_key(&raw.pointer_id) {
             return;
         }
+        self.active.insert(raw.pointer_id, raw);
         for item in self.pending.iter_mut().rev() {
             if item.pointer_id == raw.pointer_id {
                 if item.phase == PointerPhase::Move {
@@ -202,14 +203,23 @@ impl PointerQueue {
     }
 
     pub(crate) fn pointer_up(&mut self, raw: RawPointer) {
-        if self.active.remove(&raw.pointer_id) {
+        if self.active.remove(&raw.pointer_id).is_some() {
             self.push_terminal(raw);
         }
     }
 
     pub(crate) fn pointer_cancel(&mut self, raw: RawPointer) {
-        if self.active.remove(&raw.pointer_id) {
+        if self.active.remove(&raw.pointer_id).is_some() {
             self.push_terminal(raw);
+        }
+    }
+
+    /// Emit a terminal `Cancel` for every currently active pointer (e.g. on blur).
+    pub(crate) fn cancel_all(&mut self) {
+        let active = std::mem::take(&mut self.active);
+        for (_, mut last) in active {
+            last.phase = PointerPhase::Cancel;
+            self.push_terminal(last);
         }
     }
 

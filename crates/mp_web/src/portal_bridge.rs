@@ -65,6 +65,8 @@ pub enum PortalAdAction {
     Unsupported {
         /// Requested ad format if known.
         kind: PortalAdKind,
+        /// Logical placement name reported by the game, if any.
+        placement: String,
         /// Human-readable reason for the failure reply.
         reason: &'static str,
     },
@@ -157,6 +159,7 @@ pub fn map_show_request(kind: PortalAdKind, placement: impl Into<String>) -> Por
         }
         other => PortalAdAction::Unsupported {
             kind: other,
+            placement: placement.into(),
             reason: "portal_unsupported_ad_kind",
         },
     }
@@ -173,6 +176,7 @@ pub fn map_load_request(kind: PortalAdKind, placement: impl Into<String>) -> Por
         },
         other => PortalAdAction::Unsupported {
             kind: other,
+            placement: placement.into(),
             reason: "portal_unsupported_ad_kind",
         },
     }
@@ -240,7 +244,11 @@ pub fn missing_portal_reply(action: &PortalAdAction) -> PortalAdReply {
         | PortalAdAction::Preload { kind, placement } => {
             (*kind, placement.as_str(), "portal_unavailable")
         }
-        PortalAdAction::Unsupported { kind, reason } => (*kind, "", *reason),
+        PortalAdAction::Unsupported {
+            kind,
+            placement,
+            reason,
+        } => (*kind, placement.as_str(), *reason),
     };
     outcome_to_reply(PortalAdOutcome::Unavailable {
         kind,
@@ -258,7 +266,7 @@ pub use lifecycle::{PortalLifecycleAction, PortalLifecycleState};
 mod js;
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) use js::{call_gameplay_start, call_gameplay_stop, dispatch_ad_request};
+pub(crate) use js::{call_gameplay_start, dispatch_ad_request, sync_portal_visibility};
 
 #[cfg(test)]
 #[path = "portal_bridge_tests.rs"]

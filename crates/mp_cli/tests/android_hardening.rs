@@ -262,3 +262,8 @@ fn compiled_java_screenshot_save_and_share() {
 fn compiled_java_clipboard_and_ime_bridge() {
     android_java_harness::run_scenario("clipboard_and_ime_bridge");
 }
+
+#[test]
+fn compiled_java_storage_crypto_null_key_recovery() {
+    android_java_harness::run_scenario("storage_crypto_null_key_recovery");
+}
