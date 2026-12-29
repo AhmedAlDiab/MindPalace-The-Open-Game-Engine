@@ -38,16 +38,11 @@ pub(crate) async fn build_resources<S, Setup>(
 where
     Setup: FnMut(&mut dyn GpuBackend, &mut Renderer3D, &dyn AssetSource) -> Result<S, String>,
 {
-    let mut manager = RenderManager::new_browser(backend.into()).await;
-    manager
-        .init_canvas(canvas, width, height)
-        .await
-        .map_err(|error| {
-            WebError::new(format!(
-                "canvas initialization failed for backend {}: {error}",
-                backend.as_str()
-            ))
-        })?;
+    let manager = crate::backend_init::init_browser_manager(canvas, width, height, backend).await?;
+    let active = manager
+        .gpu()
+        .map(|gpu| crate::dom::backend_label(gpu.adapter.get_info().backend, backend))
+        .unwrap_or_else(|| backend.as_str());
     let error_scope = manager
         .gpu()
         .map(|gpu| {
@@ -64,10 +59,12 @@ where
         .unwrap_or(0);
     let format = manager
         .surface_texture_format()
-        .ok_or_else(|| WebError::new("browser surface has no configured format"))?;
-    let mut backend = manager
-        .backend()
-        .ok_or_else(|| WebError::new("browser backend unavailable after canvas initialization"))?;
+        .ok_or_else(|| WebError::new(format!("{active} surface has no configured format")))?;
+    let mut backend = manager.backend().ok_or_else(|| {
+        WebError::new(format!(
+            "{active} backend unavailable after canvas initialization"
+        ))
+    })?;
     validate_baseline_3d(&backend, format, Pipeline3DConfig::default()).map_err(|error| {
         WebError::new(format!(
             "3D capabilities unsupported for format {format:?}: {error}"

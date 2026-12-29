@@ -59,7 +59,11 @@ where
     let aspect = width as f32 / height.max(1) as f32;
     let scene_uniform = if matches!(dispatch, HybridDispatchPlan::MultiObject(_)) {
         let camera = frame.camera.unwrap_or_default();
-        let light = frame.light.unwrap_or_default();
+        let light = frame
+            .directional_light_3d
+            .map(mp_render_3d::DirectionalLight3D::to_legacy)
+            .or(frame.light)
+            .unwrap_or_default();
         SceneUniform::new(&camera, aspect, &light)
     } else {
         frame.scene
@@ -74,19 +78,39 @@ where
             HybridDispatchPlan::MultiObject(_) => {
                 if let Some(draw_list) = frame.draw_list.as_mut() {
                     let camera = frame.camera.unwrap_or_default();
-                    let light = frame.light.unwrap_or_default();
-                    renderer3d.draw_list(
-                        ctx.backend,
-                        ctx.cmd,
-                        ctx.target,
-                        width,
-                        height,
-                        &camera,
-                        &light,
-                        draw_list,
-                        LoadOp::Clear(clear_color),
-                        DepthOps3D::CLEAR_DISCARD,
-                    );
+                    if frame.light_rig.is_some() || frame.directional_light_3d.is_some() {
+                        let rig = frame.light_rig.unwrap_or_default();
+                        let dir_light = frame.directional_light_3d.unwrap_or_else(|| {
+                            mp_render_3d::DirectionalLight3D::from(frame.light.unwrap_or_default())
+                        });
+                        renderer3d.draw_list_lit(
+                            ctx.backend,
+                            ctx.cmd,
+                            ctx.target,
+                            width,
+                            height,
+                            &camera,
+                            &dir_light,
+                            &rig,
+                            draw_list,
+                            LoadOp::Clear(clear_color),
+                            DepthOps3D::CLEAR_DISCARD,
+                        );
+                    } else {
+                        let light = frame.light.unwrap_or_default();
+                        renderer3d.draw_list(
+                            ctx.backend,
+                            ctx.cmd,
+                            ctx.target,
+                            width,
+                            height,
+                            &camera,
+                            &light,
+                            draw_list,
+                            LoadOp::Clear(clear_color),
+                            DepthOps3D::CLEAR_DISCARD,
+                        );
+                    }
                 }
             }
             HybridDispatchPlan::SingleObject => {

@@ -83,7 +83,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         for (name, args) in rust_stages(&scope) {
             let stage = run_cargo(&scope.root, &args);
             let failed = !stage.ok;
-            stages.push(cargo_stage_json(name, &stage, options.verbose));
+            stages.push(cargo_stage_json(name, &args, &stage, options.verbose));
             if failed {
                 let code = if stage.toolchain { 4 } else { 1 };
                 return finish(&options, stages, &recorded_skips, code, None, None);
@@ -346,18 +346,22 @@ fn rust_stages(scope: &CargoScope) -> Vec<(&'static str, Vec<String>)> {
     vec![("fmt", fmt), ("clippy", clippy), ("test", test)]
 }
 
-fn cargo_stage_json(name: &str, stage: &CargoStage, verbose: bool) -> Value {
+fn cargo_stage_json(name: &str, args: &[String], stage: &CargoStage, verbose: bool) -> Value {
     let diagnostics: Vec<Value> = if verbose {
         stage.diagnostics.clone()
     } else {
         stage.diagnostics.iter().take(2).cloned().collect()
     };
-    json!({
+    let mut obj = json!({
         "name":name,
         "ok":stage.ok,
         "toolchain":stage.toolchain,
         "diagnostics":diagnostics,
-    })
+    });
+    if !stage.ok {
+        obj["command"] = json!(format!("cargo {}", args.join(" ")));
+    }
+    obj
 }
 
 fn run_cli_stage(name: &str, args: &[String]) -> Result<StageResult, CliError> {
@@ -479,6 +483,15 @@ fn finish(
         crate::print_json_with(&report, options.verbose);
     } else {
         println!("mp check: {}", if code == 0 { "ok" } else { "failed" });
+        if code != 0 {
+            for stage in &stages {
+                if stage["ok"] == false
+                    && let Some(cmd) = stage.get("command").and_then(Value::as_str)
+                {
+                    eprintln!("mp check: failed command: {cmd}");
+                }
+            }
+        }
     }
     if code == 0 {
         Ok(0)
@@ -489,5 +502,34 @@ fn finish(
             report: None,
             json_emitted: options.json,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rust_tools::TestCounts;
+
+    #[test]
+    fn failed_cargo_stage_includes_exact_invocation_command() {
+        let args = vec![
+            "clippy".to_owned(),
+            "--all-targets".to_owned(),
+            "--locked".to_owned(),
+            "--".to_owned(),
+            "-D".to_owned(),
+            "warnings".to_owned(),
+        ];
+        let stage = CargoStage {
+            ok: false,
+            toolchain: false,
+            counts: TestCounts::default(),
+            diagnostics: Vec::new(),
+        };
+        let value = cargo_stage_json("clippy", &args, &stage, false);
+        assert_eq!(
+            value["command"],
+            "cargo clippy --all-targets --locked -- -D warnings"
+        );
     }
 }

@@ -49,13 +49,15 @@ pub(crate) fn run(
     let is_single_file = html_opt.as_deref().is_some_and(looks_single_file);
 
     if !has_manifest_file && !is_single_file {
-        return emit_err(
-            EXIT_INVALID_PATH,
-            dir,
-            &[format!("could not read {}", manifest_path.display())],
-            json_output,
-            verbose,
-        );
+        let msg = if root.join("mindpalace.toml").is_file() && html_opt.is_none() {
+            format!(
+                "could not read {} (this looks like a project root; pass the built web bundle directory, e.g. dist/web)",
+                manifest_path.display()
+            )
+        } else {
+            format!("could not read {}", manifest_path.display())
+        };
+        return emit_err(EXIT_INVALID_PATH, dir, &[msg], json_output, verbose);
     }
 
     let mut errors = Vec::new();

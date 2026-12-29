@@ -10,9 +10,12 @@ pub(crate) struct ProjectPlan {
     pub(crate) root: PathBuf,
     pub(crate) package: String,
     pub(crate) out_name: String,
+    pub(crate) manifest_path: PathBuf,
     pub(crate) scene: String,
     pub(crate) scripting: bool,
     pub(crate) assets: Vec<String>,
+    pub(crate) asset_sizes: Vec<(String, u64)>,
+    pub(crate) excluded_assets: usize,
     pub(crate) asset_bytes: u64,
     pub(crate) storage_bytes: u64,
     pub(crate) manifest: mp_web::BundleManifest,
@@ -20,7 +23,10 @@ pub(crate) struct ProjectPlan {
     pub(crate) has_web_profile: bool,
 }
 
-pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
+pub(crate) fn preflight(
+    path: &Path,
+    requested_package: Option<&str>,
+) -> Result<ProjectPlan, Failure> {
     let (root, manifest) = crate::manifest::Manifest::find(path)
         .map_err(|error| Failure::new(ErrorClass::Project, error.message))?;
     for (name, enabled) in [
@@ -54,63 +60,6 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
         super::fs_walk::scan_scripts(&root)?;
     }
 
-    let cargo_path = root.join("Cargo.toml");
-    if !cargo_path.is_file() {
-        return Err(Failure::new(
-            ErrorClass::Project,
-            format!("{} is required for web builds", cargo_path.display()),
-        ));
-    }
-    let cargo = crate::cargo_manifest::CargoManifest::read(&cargo_path)
-        .map_err(|error| Failure::new(ErrorClass::Project, error.message))?;
-    if !cargo.is_cdylib() {
-        return Err(Failure::new(
-            ErrorClass::Project,
-            format!(
-                "{} must build a cdylib `[lib] crate-type = [\"cdylib\"]`",
-                cargo_path.display()
-            ),
-        ));
-    }
-    let package = cargo
-        .package
-        .as_ref()
-        .map(|package| package.name.clone())
-        .ok_or_else(|| {
-            Failure::new(
-                ErrorClass::Project,
-                format!("{} must declare [package] name", cargo_path.display()),
-            )
-        })?;
-    if package.is_empty()
-        || !package
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
-    {
-        return Err(Failure::new(
-            ErrorClass::Project,
-            format!(
-                "Cargo package name `{package}` must contain only ASCII letters, digits, '-' or '_'"
-            ),
-        ));
-    }
-    let out_name = package.replace('-', "_");
-    let Some(first) = out_name.chars().next() else {
-        return Err(Failure::new(
-            ErrorClass::Project,
-            "Cargo package name is empty",
-        ));
-    };
-    if !(first.is_ascii_alphabetic() || first == '_')
-        || !out_name
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-    {
-        return Err(Failure::new(
-            ErrorClass::Project,
-            format!("Cargo package name `{package}` cannot form a safe wasm output name"),
-        ));
-    }
     let lockfile = crate::rust_tools::owning_lockfile(&root).ok_or_else(|| {
         Failure::new(
             ErrorClass::Project,
@@ -120,13 +69,11 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
             ),
         )
     })?;
-    let has_web_profile = cargo.has_web_profile()
-        || lockfile
-            .parent()
-            .map(|dir| dir.join("Cargo.toml"))
-            .filter(|ws| ws != &cargo_path && ws.is_file())
-            .and_then(|ws| crate::cargo_manifest::CargoManifest::read(&ws).ok())
-            .is_some_and(|ws| ws.has_web_profile());
+    let resolved_pkg = super::package::resolve_package(&root, requested_package, &lockfile)?;
+    let package = resolved_pkg.package;
+    let out_name = resolved_pkg.out_name;
+    let manifest_path = resolved_pkg.manifest_path;
+    let has_web_profile = resolved_pkg.has_web_profile;
 
     let project_id = manifest.game.id.clone().ok_or_else(|| {
         Failure::new(
@@ -279,15 +226,19 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
         scripting,
         script_entry,
         extra_scripts,
+        &manifest.web,
     )?;
-    let required_bindgen = super::bindgen_resolve::resolve_required_version(&root)?;
+    let required_bindgen = super::bindgen_resolve::resolve_required_version(&root, &manifest_path)?;
     Ok(ProjectPlan {
         root,
         package,
         out_name,
+        manifest_path,
         scene,
         scripting,
         assets: resolved.assets,
+        asset_sizes: resolved.asset_sizes,
+        excluded_assets: resolved.excluded_assets,
         asset_bytes: resolved.asset_bytes,
         storage_bytes: resolved.storage_bytes,
         manifest: resolved.manifest,

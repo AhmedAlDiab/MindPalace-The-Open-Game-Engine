@@ -21,6 +21,8 @@ pub(crate) struct BuildReport {
     pub(crate) budget: budget::WebBudget,
     pub(crate) cargo_wasm_bytes: u64,
     pub(crate) assets: Vec<String>,
+    pub(crate) excluded_assets: usize,
+    pub(crate) warnings: Vec<serde_json::Value>,
     pub(crate) asset_bytes: u64,
     pub(crate) version: String,
 }
@@ -44,6 +46,8 @@ impl BuildReport {
                 "wasm_bytes": self.metrics.wasm_bytes,
                 "cargo_wasm_bytes": self.cargo_wasm_bytes,
                 "assets": self.assets,
+                "excluded_assets": self.excluded_assets,
+                "warnings": self.warnings,
                 "bundle_bytes": self.metrics.bundle_bytes,
                 "bundle_file_count": self.metrics.bundle_file_count,
                 "wasm_bindgen_version": self.version,
@@ -93,6 +97,11 @@ impl BuildReport {
                 );
             }
             println!("wasm-bindgen     {}", self.version);
+            for warning in &self.warnings {
+                if let Some(msg) = warning.get("message").and_then(serde_json::Value::as_str) {
+                    println!("warning          {msg}");
+                }
+            }
         }
     }
 }

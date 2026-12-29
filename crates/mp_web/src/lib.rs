@@ -43,6 +43,8 @@ pub use error::WebError;
 #[allow(dead_code)]
 mod audio;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod backend_init;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[allow(dead_code)]
 mod dom;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -57,6 +59,8 @@ mod hybrid_draw;
 mod hybrid_render;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod hybrid_resources;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod hybrid_types;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[allow(dead_code)]
 mod input;

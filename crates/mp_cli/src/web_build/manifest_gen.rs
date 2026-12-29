@@ -12,6 +12,8 @@ use super::error::{ErrorClass, Failure};
 pub(crate) struct ResolvedWebManifest {
     pub(crate) manifest: mp_web::BundleManifest,
     pub(crate) assets: Vec<String>,
+    pub(crate) asset_sizes: Vec<(String, u64)>,
+    pub(crate) excluded_assets: usize,
     pub(crate) asset_bytes: u64,
     pub(crate) storage_bytes: u64,
     #[allow(dead_code)] // exposed for diagnostics and unit tests
@@ -31,6 +33,7 @@ pub(crate) fn resolve_or_generate(
     scripting: bool,
     script_entry: Option<String>,
     extra_scripts: Vec<(String, u64)>,
+    web: &crate::manifest::WebSection,
 ) -> Result<ResolvedWebManifest, Failure> {
     let manifest_path = root.join(mp_web::DEFAULT_MANIFEST_PATH);
     match fs::symlink_metadata(&manifest_path) {
@@ -53,6 +56,7 @@ pub(crate) fn resolve_or_generate(
             scripting,
             script_entry,
             extra_scripts,
+            web,
         ),
         Err(error) => Err(Failure::new(
             ErrorClass::Project,
@@ -87,6 +91,7 @@ fn load_existing(
     }
     let mut asset_bytes = 0u64;
     let mut storage_bytes = 0u64;
+    let mut asset_sizes = Vec::with_capacity(manifest.assets.len());
     let mut lower_seen = BTreeSet::new();
     for asset in &manifest.assets {
         if assets::is_reserved(asset, out_name) {
@@ -130,11 +135,14 @@ fn load_existing(
                 ));
             }
         }
+        asset_sizes.push((asset.clone(), meta.len()));
         accumulate_bytes(asset, meta.len(), &mut asset_bytes, &mut storage_bytes)?;
     }
     check_storage_limit(storage_bytes, options.max_total_asset_bytes)?;
     Ok(ResolvedWebManifest {
         assets: manifest.assets.clone(),
+        asset_sizes,
+        excluded_assets: 0,
         asset_bytes,
         storage_bytes,
         manifest,
@@ -153,11 +161,15 @@ fn generate_manifest(
     scripting: bool,
     script_entry: Option<String>,
     extra_scripts: Vec<(String, u64)>,
+    web: &crate::manifest::WebSection,
 ) -> Result<ResolvedWebManifest, Failure> {
-    let mut inv = assets::inventory(root, out_name, scene, scene_bytes)?;
+    let mut inv = assets::inventory(root, out_name, scene, scene_bytes, web)?;
     let mut combined: BTreeSet<String> = inv.assets.into_iter().collect();
+    let mut sizes_map: std::collections::BTreeMap<String, u64> =
+        inv.asset_sizes.into_iter().collect();
     for (script, bytes) in extra_scripts {
         if combined.insert(script.clone()) {
+            sizes_map.insert(script.clone(), bytes);
             accumulate_bytes(&script, bytes, &mut inv.asset_bytes, &mut inv.storage_bytes)?;
         }
     }
@@ -196,6 +208,8 @@ fn generate_manifest(
     Ok(ResolvedWebManifest {
         manifest,
         assets,
+        asset_sizes: sizes_map.into_iter().collect(),
+        excluded_assets: inv.excluded_assets,
         asset_bytes: inv.asset_bytes,
         storage_bytes: inv.storage_bytes,
         auto_generated: true,

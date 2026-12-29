@@ -30,6 +30,7 @@ fn auto_generates_for_scriptless_and_scripted_and_honors_existing() {
         false,
         None,
         Vec::new(),
+        &crate::manifest::WebSection::default(),
     )
     .unwrap();
     assert!(generated.auto_generated);
@@ -53,6 +54,7 @@ fn auto_generates_for_scriptless_and_scripted_and_honors_existing() {
         true,
         Some("scripts/main.luau".into()),
         vec![("scripts/main.luau".into(), 19)],
+        &crate::manifest::WebSection::default(),
     )
     .unwrap();
     assert!(sgen.auto_generated);
@@ -72,6 +74,7 @@ fn auto_generates_for_scriptless_and_scripted_and_honors_existing() {
         false,
         None,
         Vec::new(),
+        &crate::manifest::WebSection::default(),
     )
     .unwrap();
     assert!(!honored.auto_generated);

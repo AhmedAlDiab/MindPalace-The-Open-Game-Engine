@@ -797,7 +797,7 @@ enum Command {
         #[command(subcommand)]
         kind: GenKind,
     },
-    /// Open the interactive desktop preview.
+    /// Open the interactive desktop preview, or serve a web bundle built with `mp build web` via `--port` / `--lan`.
     Preview {
         /// Draw a 9:20 phone frame around the content.
         #[arg(long)]
@@ -1351,6 +1351,9 @@ enum BuildCommand {
         /// Project directory.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// Cargo package name to build from a workspace containing a `cdylib` member.
+        #[arg(short = 'p', long)]
+        package: Option<String>,
         /// Output directory (defaults to `<project>/dist/web`; relative explicit paths resolve against cwd).
         #[arg(long)]
         out: Option<PathBuf>,
@@ -2532,6 +2535,7 @@ fn main() -> ExitCode {
             ),
             BuildCommand::Web {
                 path,
+                package,
                 out,
                 release,
                 debug,
@@ -2544,6 +2548,7 @@ fn main() -> ExitCode {
                 verbose,
             } => web_build::cmd_build_web(web_build::WebBuildOptions {
                 path: &path,
+                package: package.as_deref(),
                 out: out.as_deref(),
                 release,
                 debug,

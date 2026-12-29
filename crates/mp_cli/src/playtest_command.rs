@@ -14,6 +14,7 @@ use crate::{
     print_json_with, project, run_compiled, sim_date, upload_headless_assets,
 };
 
+mod bounds;
 mod oracle;
 mod snapshot;
 

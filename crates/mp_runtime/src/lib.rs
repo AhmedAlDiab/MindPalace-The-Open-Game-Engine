@@ -200,7 +200,9 @@ pub trait GamePlugin: Send + Sync + 'static {
     /// Optional custom render stage executed before the 2D sprite and UI passes.
     ///
     /// Returning `None` (the default) keeps pure 2D games free of any 3D or
-    /// custom pipeline overhead.
+    /// custom pipeline overhead. Inside `RenderStage::prepare`, use
+    /// `app.unscaled_dt()` or `app.world_dt()` instead of
+    /// `std::time::Instant::now()` (which panics on `wasm32-unknown-unknown`).
     fn render_stage(
         &self,
         _backend: &mut dyn mp_render::GpuBackend,
@@ -215,7 +217,9 @@ pub trait GamePlugin: Send + Sync + 'static {
     /// `Renderer2D::new_async`).
     ///
     /// The default implementation delegates to [`Self::render_stage`], keeping
-    /// all existing plugins backwards-compatible.
+    /// all existing plugins backwards-compatible. Inside `RenderStage::prepare`,
+    /// use `app.unscaled_dt()` or `app.world_dt()` instead of
+    /// `std::time::Instant::now()` (which panics on `wasm32-unknown-unknown`).
     fn render_stage_async<'a>(
         &'a self,
         mut backend: mp_render::AsyncBackend<'a>,

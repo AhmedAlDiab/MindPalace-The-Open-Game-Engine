@@ -1,5 +1,6 @@
 //! `mp build web` and `mp doctor --web` orchestration.
 
+mod asset_filter;
 mod assets;
 mod bindgen;
 mod bindgen_resolve;
@@ -9,8 +10,10 @@ mod doctor;
 mod error;
 mod fs_walk;
 mod gzip;
+mod html;
 mod manifest_gen;
 mod out_path;
+mod package;
 mod portal;
 mod project;
 mod publish;
@@ -35,6 +38,7 @@ pub(crate) use self::single_file::PLAYABLE_DEFAULT_MAX_BYTES;
 /// Parsed CLI options for `mp build web`.
 pub(crate) struct WebBuildOptions<'a> {
     pub(crate) path: &'a Path,
+    pub(crate) package: Option<&'a str>,
     pub(crate) out: Option<&'a Path>,
     pub(crate) release: bool,
     pub(crate) debug: bool,
@@ -52,6 +56,9 @@ pub(crate) fn cmd_build_web(opts: WebBuildOptions<'_>) -> Result<u8, CliError> {
         let mut conflicts = Vec::new();
         if opts.out.is_some() {
             conflicts.push("--out");
+        }
+        if opts.package.is_some() {
+            conflicts.push("--package");
         }
         if opts.release {
             conflicts.push("--release");
@@ -120,7 +127,7 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
         .playable
         .then(|| opts.max_bytes.unwrap_or(PLAYABLE_DEFAULT_MAX_BYTES));
 
-    let plan = project::preflight(opts.path)?;
+    let plan = project::preflight(opts.path, opts.package)?;
     let target = resolve_out(&plan.root, opts.out)?;
     let version = bindgen::verify_cli(&plan.required_bindgen)?;
     let scripting_toolchain = if plan.scripting {
@@ -156,6 +163,16 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
             return Err(failure);
         }
     };
+    let max_storage =
+        u64::try_from(mp_web::WebOptions::default().max_total_asset_bytes).unwrap_or(u64::MAX);
+    let warnings = budget::budget_warnings(
+        &plan.asset_sizes,
+        metrics.bundle_bytes,
+        budget,
+        playable_max_bytes,
+        plan.storage_bytes,
+        max_storage,
+    );
     let mut assets = plan.assets;
     assets.sort();
     Ok(BuildReport {
@@ -172,6 +189,8 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
         budget,
         cargo_wasm_bytes: artifact.cargo_wasm_bytes,
         assets,
+        excluded_assets: plan.excluded_assets,
+        warnings,
         asset_bytes: plan.asset_bytes,
         version,
     })
@@ -199,7 +218,13 @@ fn stage_and_publish(
     })?;
     let web_budget = budget::WebBudget::measure(&staged_wasm, plan.scripting);
     let single_file_bytes = if single_file {
-        let bytes = single_file::bundle_stage(stage, &plan.out_name, playable_max_bytes, portal)?;
+        let bytes = single_file::bundle_stage(
+            stage,
+            &plan.out_name,
+            playable_max_bytes,
+            portal,
+            &plan.asset_sizes,
+        )?;
         metrics.bundle_bytes = bytes;
         metrics.bundle_file_count = 1;
         Some(bytes)
@@ -210,10 +235,30 @@ fn stage_and_publish(
         profile,
         cargo::WebBuildProfile::Release | cargo::WebBuildProfile::Web
     ) {
-        web_budget.enforce(plan.scripting)?;
+        web_budget.enforce(plan.scripting, &plan.asset_sizes)?;
     }
     publish::commit_stage(stage, &target.target)?;
+    record_last_web_out(&plan.root, &target.target);
     Ok((metrics, web_budget, single_file_bytes))
+}
+
+fn record_last_web_out(project_root: &Path, target: &Path) {
+    let (Ok(root_canon), Ok(target_canon)) = (project_root.canonicalize(), target.canonicalize())
+    else {
+        return;
+    };
+    let Ok(rel) = target_canon.strip_prefix(&root_canon) else {
+        return;
+    };
+    if rel.as_os_str().is_empty() {
+        return;
+    }
+    let normalized = rel.to_string_lossy().replace('\\', "/");
+    let marker = root_canon.join(".mp").join("last-web-out");
+    if let Some(parent) = marker.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = crate::headless_env::write_atomic(&marker, normalized.as_bytes());
 }
 
 pub(crate) fn doctor_usage(

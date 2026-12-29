@@ -9,6 +9,8 @@ use super::error::{ErrorClass, Failure};
 
 pub(crate) struct Inventory {
     pub(crate) assets: Vec<String>,
+    pub(crate) asset_sizes: Vec<(String, u64)>,
+    pub(crate) excluded_assets: usize,
     pub(crate) asset_bytes: u64,
     pub(crate) storage_bytes: u64,
 }
@@ -28,6 +30,7 @@ pub(crate) fn inventory(
     out_name: &str,
     scene: &str,
     scene_bytes: u64,
+    web: &crate::manifest::WebSection,
 ) -> Result<Inventory, Failure> {
     let mut files = BTreeMap::new();
     let mut lower_seen = BTreeMap::<String, String>::new();
@@ -58,6 +61,8 @@ pub(crate) fn inventory(
     }
     lower_seen.insert(scene_lower, scene.to_owned());
     files.insert(scene.to_owned(), scene_bytes);
+
+    let excluded_assets = super::asset_filter::prune_assets(&mut files, scene, web);
 
     let options = mp_web::WebOptions::default();
     if files.len() > options.max_assets {
@@ -98,8 +103,11 @@ pub(crate) fn inventory(
             ),
         ));
     }
+    let asset_sizes: Vec<(String, u64)> = files.iter().map(|(k, v)| (k.clone(), *v)).collect();
     Ok(Inventory {
         assets: files.into_keys().collect(),
+        asset_sizes,
+        excluded_assets,
         asset_bytes,
         storage_bytes,
     })

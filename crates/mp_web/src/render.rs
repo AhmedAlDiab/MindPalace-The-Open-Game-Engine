@@ -187,10 +187,10 @@ impl RenderHost {
         format: TextureFormat,
         plugin: Option<&dyn GamePlugin>,
     ) -> Result<(), WebError> {
-        let mut backend = self
-            .manager
-            .backend()
-            .ok_or_else(|| WebError::new("webgpu backend unavailable for format rebuild"))?;
+        let active = self.active_backend();
+        let mut backend = self.manager.backend().ok_or_else(|| {
+            WebError::new(format!("{active} backend unavailable for format rebuild"))
+        })?;
         self.renderer
             .rebuild_for_format_async(&mut backend, format)
             .await
@@ -212,10 +212,10 @@ impl RenderHost {
     }
 
     async fn sync_assets(&mut self, app: &GameApp) -> Result<(), WebError> {
-        let mut backend = self
-            .manager
-            .backend()
-            .ok_or_else(|| WebError::new("webgpu backend unavailable for texture upload"))?;
+        let active = self.active_backend();
+        let mut backend = self.manager.backend().ok_or_else(|| {
+            WebError::new(format!("{active} backend unavailable for texture upload"))
+        })?;
         let textures =
             load_uploads(app, &mut backend, &mut self.renderer, Some(&self.textures)).await?;
         let old = std::mem::replace(&mut self.textures, textures);

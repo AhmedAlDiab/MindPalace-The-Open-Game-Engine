@@ -104,3 +104,92 @@ fn static_handler_decodes_spaces_and_rejects_encoded_traversal() {
     server.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn concurrent_requests_and_atomic_swap_serve_fresh_bundle_with_no_store() {
+    let base = std::env::temp_dir().join(format!("mp-preview-swap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let web_dir = base.join("web");
+    let backup_dir = base.join("web-old");
+    let next_dir = base.join("web-next");
+    std::fs::create_dir_all(&web_dir).unwrap();
+    std::fs::write(web_dir.join("index.html"), "<h1>v1</h1>").unwrap();
+    std::fs::create_dir_all(&next_dir).unwrap();
+    std::fs::write(next_dir.join("index.html"), "<h1>v2</h1>").unwrap();
+
+    let root = Arc::new(web_dir.clone());
+    let active = Arc::new(AtomicUsize::new(0));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let srv_root = Arc::clone(&root);
+    let srv_active = Arc::clone(&active);
+    let server = std::thread::spawn(move || {
+        let mut handles = Vec::new();
+        for _ in 0..9 {
+            if let Ok((stream, _)) = listener.accept()
+                && let Some(h) = dispatch_client(&srv_root, &srv_active, stream)
+            {
+                handles.push(h);
+            }
+        }
+        for h in handles {
+            let _ = h.join();
+        }
+    });
+
+    let mut clients = Vec::new();
+    for _ in 0..8 {
+        clients.push(std::thread::spawn(move || {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            stream
+                .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
+            assert!(resp.contains("Cache-Control: no-store"), "{resp}");
+            assert!(resp.ends_with("<h1>v1</h1>"), "{resp}");
+        }));
+    }
+    for c in clients {
+        c.join().unwrap();
+    }
+
+    // Simulate atomic `mp build web` directory swap while server stays alive.
+    std::fs::rename(&web_dir, &backup_dir).unwrap();
+    std::fs::rename(&next_dir, &web_dir).unwrap();
+
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let mut resp = String::new();
+    stream.read_to_string(&mut resp).unwrap();
+    assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
+    assert!(resp.contains("Cache-Control: no-store"), "{resp}");
+    assert!(resp.ends_with("<h1>v2</h1>"), "{resp}");
+
+    server.join().unwrap();
+    assert_eq!(active.load(Ordering::Acquire), 0);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn resolve_web_root_discovers_last_web_out_and_rejects_escape() {
+    let base = std::env::temp_dir().join(format!("mp-preview-last-out-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let custom = base.join("custom").join("web");
+    std::fs::create_dir_all(&custom).unwrap();
+    std::fs::write(custom.join("index.html"), "<h1>custom</h1>").unwrap();
+    std::fs::create_dir_all(base.join(".mp")).unwrap();
+    std::fs::write(base.join(".mp/last-web-out"), "custom/web\n").unwrap();
+
+    let resolved = resolve_web_root(&base).unwrap();
+    assert_eq!(resolved, custom.canonicalize().unwrap());
+
+    std::fs::write(base.join(".mp/last-web-out"), "../escape\n").unwrap();
+    assert!(resolve_web_root(&base).is_err());
+
+    let _ = std::fs::remove_dir_all(&base);
+}

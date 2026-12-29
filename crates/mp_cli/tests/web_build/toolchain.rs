@@ -108,6 +108,9 @@ fn build_web_publishes_contract_bundle_and_reports_metrics() {
     let html = String::from_utf8(files["index.html"].clone()).expect("index utf8");
     for needle in [
         "mindpalace-canvas",
+        "id=\"mp-loading\"",
+        "role=\"status\"",
+        "aria-live=\"polite\"",
         "<script type=\"module\">",
         "await import('./web_demo.js')",
         "try {",
@@ -122,6 +125,10 @@ fn build_web_publishes_contract_bundle_and_reports_metrics() {
             "index.html missing {needle:?}: {html}"
         );
     }
+    assert!(
+        !html.contains("http://") && !html.contains("https://"),
+        "index.html must not contain external URLs: {html}"
+    );
     let manifest: serde_json::Value =
         serde_json::from_slice(&files["mp_web.json"]).expect("mp_web.json parses");
     assert_eq!(manifest["format"], 1);
@@ -266,6 +273,13 @@ fn doctor_web_success_with_fake_toolchain() {
     assert_eq!(value["wasm_bindgen"]["version"], "0.2.130");
     assert_eq!(value["wasm_bindgen"]["required"], "0.2.130");
     assert_eq!(value["wasm_bindgen"]["matches"], true);
+    assert!(
+        matches!(
+            value["web_scripting"]["status"].as_str(),
+            Some("ok" | "optional_missing")
+        ),
+        "unexpected web_scripting.status: {value}"
+    );
     assert_eq!(value["project"]["ok"], true);
     assert_eq!(value["project"]["asset_count"], 2);
     assert_eq!(value["warnings"], serde_json::json!([]), "{value}");
@@ -421,6 +435,32 @@ fn build_web_validate_only_accepts_valid_and_rejects_bad_bundles() {
         &[],
     );
     assert_eq!(evil.status.code(), Some(3));
+
+    // Passing a project root (mindpalace.toml, no index.html) gives an explicit dist/web hint.
+    let proj_root = temp.join("proj-root");
+    write_file(
+        &proj_root.join("mindpalace.toml"),
+        "[project]\nname = \"x\"\n",
+    );
+    let root_err = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            proj_root.to_str().unwrap(),
+            "--validate-only",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(root_err.status.code(), Some(2));
+    let root_json = stdout_json(&root_err);
+    assert!(
+        root_json["errors"][0]
+            .as_str()
+            .is_some_and(|msg| msg.contains("dist/web")),
+        "expected dist/web hint: {root_json}"
+    );
 
     // Restore valid HTML, then remove wasm entrypoint -> exit 3.
     write_file(&bundle.join("index.html"), valid_html);

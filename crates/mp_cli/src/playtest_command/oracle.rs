@@ -117,8 +117,7 @@ pub(super) fn step_oracle(
                 );
             };
             tr.position = pos;
-            if pos[0] < 0.0 || pos[1] < 0.0 || pos[0] > canvas_w as f64 || pos[1] > canvas_h as f64
-            {
+            if super::bounds::is_out_of_bounds(app, pos, canvas_w, canvas_h) {
                 let label = tr
                     .name
                     .as_deref()

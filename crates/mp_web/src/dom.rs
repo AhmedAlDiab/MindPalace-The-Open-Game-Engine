@@ -134,11 +134,20 @@ pub(crate) fn mark_ready(canvas: &HtmlCanvasElement, backend: &str, frames: u64)
     let _ = canvas.set_attribute("data-mp-frames", &frames_text);
     if let Some(window) = web_sys::window()
         && let Some(document) = window.document()
-        && let Some(root) = document.document_element()
     {
-        let _ = root.set_attribute("data-mp-state", "ready");
-        let _ = root.set_attribute("data-mp-backend", backend);
-        let _ = root.set_attribute("data-mp-frames", &frames_text);
+        if let Some(root) = document.document_element() {
+            let _ = root.set_attribute("data-mp-state", "ready");
+            let _ = root.set_attribute("data-mp-backend", backend);
+            let _ = root.set_attribute("data-mp-frames", &frames_text);
+        }
+        hide_loading(&document);
+    }
+}
+
+/// Hide the default `#mp-loading` overlay when booting finishes or fails.
+fn hide_loading(document: &Document) {
+    if let Some(el) = document.get_element_by_id("mp-loading") {
+        let _ = el.set_attribute("hidden", "");
     }
 }
 
@@ -149,7 +158,7 @@ pub(crate) fn backend_label(
 ) -> &'static str {
     match backend {
         mp_render::wgpu::Backend::BrowserWebGpu => "webgpu",
-        mp_render::wgpu::Backend::Gl => "webgl",
+        mp_render::wgpu::Backend::Gl => "webgl2",
         _ => fallback.as_str(),
     }
 }
@@ -172,6 +181,7 @@ pub(crate) fn show_error_for(canvas_id: &str, message: &str) {
     if let Some(root) = document.document_element() {
         let _ = root.set_attribute("data-mp-state", "error");
     }
+    hide_loading(&document);
     if let Some(canvas) = document.get_element_by_id(canvas_id) {
         let _ = canvas.set_attribute("data-mp-state", "error");
     }

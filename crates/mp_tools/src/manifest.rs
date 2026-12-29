@@ -23,6 +23,18 @@ pub struct Manifest {
     pub window: Option<WindowSection>,
     /// Sim.
     pub sim: Option<SimSection>,
+    /// Web.
+    pub web: WebSection,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+/// Web build configuration section.
+pub struct WebSection {
+    /// Glob, suffix, or prefix patterns excluded from generated web bundles.
+    pub exclude_assets: Vec<String>,
+    /// Glob, suffix, or prefix patterns explicitly kept in generated web bundles.
+    pub include_assets: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]

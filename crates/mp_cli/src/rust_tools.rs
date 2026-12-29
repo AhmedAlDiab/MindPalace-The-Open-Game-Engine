@@ -180,7 +180,7 @@ pub(crate) fn cargo_scope(input: &Path) -> Option<CargoScope> {
     }
 }
 
-fn expand_workspace_members(root: &Path, members: &[String]) -> Vec<PathBuf> {
+pub(crate) fn expand_workspace_members(root: &Path, members: &[String]) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     for member in members {
         let normalized = member.replace('\\', "/");
@@ -235,7 +235,7 @@ fn expand_workspace_members(root: &Path, members: &[String]) -> Vec<PathBuf> {
     dirs
 }
 
-fn wildcard_match(pattern: &str, text: &str) -> bool {
+pub(crate) fn wildcard_match(pattern: &str, text: &str) -> bool {
     let (p, t) = (pattern.as_bytes(), text.as_bytes());
     let (mut pi, mut ti) = (0usize, 0usize);
     let (mut star, mut match_ti) = (None, 0usize);

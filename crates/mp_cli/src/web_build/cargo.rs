@@ -110,8 +110,8 @@ fn cargo_failure_log(stdout: &str, stderr: &str) -> String {
 }
 
 fn select_artifact(plan: &ProjectPlan, stdout: &str) -> Result<CargoArtifact, Failure> {
-    let manifest = plan.root.join("Cargo.toml");
-    let expected_manifest = fs::canonicalize(&manifest).map_err(|error| {
+    let manifest = &plan.manifest_path;
+    let expected_manifest = fs::canonicalize(manifest).map_err(|error| {
         Failure::new(
             ErrorClass::Artifact,
             format!("could not resolve {}: {error}", manifest.display()),
@@ -161,10 +161,22 @@ fn select_artifact(plan: &ProjectPlan, stdout: &str) -> Result<CargoArtifact, Fa
     }
     let artifact = &matches[0];
     let filenames = artifact.get("filenames").and_then(Value::as_array);
-    let filename = match filenames {
-        Some(files) if files.len() == 1 => files[0].as_str(),
-        _ => None,
-    };
+    let filename = filenames.and_then(|files| {
+        let wasm_files: Vec<&str> = files
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|name| Path::new(name).extension().and_then(|e| e.to_str()) == Some("wasm"))
+            .collect();
+        if wasm_files.len() == 1 {
+            return Some(wasm_files[0]);
+        }
+        let expected = format!("{}.wasm", plan.out_name);
+        let exact: Vec<&str> = wasm_files
+            .into_iter()
+            .filter(|name| Path::new(name).file_name().and_then(|f| f.to_str()) == Some(&expected))
+            .collect();
+        (exact.len() == 1).then(|| exact[0])
+    });
     let Some(filename) = filename else {
         return Err(Failure::new(
             ErrorClass::Artifact,

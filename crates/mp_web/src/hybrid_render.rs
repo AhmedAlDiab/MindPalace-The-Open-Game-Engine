@@ -175,10 +175,10 @@ impl<S> HybridRenderHost<S> {
     }
 
     async fn rebuild_format(&mut self, format: TextureFormat) -> Result<(), WebError> {
-        let mut backend = self
-            .manager
-            .backend()
-            .ok_or_else(|| WebError::new("browser backend unavailable for format rebuild"))?;
+        let active = self.active_backend();
+        let mut backend = self.manager.backend().ok_or_else(|| {
+            WebError::new(format!("{active} backend unavailable for format rebuild"))
+        })?;
         validate_baseline_3d(&backend, format, Pipeline3DConfig::default()).map_err(|error| {
             WebError::new(format!(
                 "3D capabilities unsupported for format {format:?}: {error}"

@@ -29,6 +29,10 @@ pub trait RenderStage: Send {
 
     /// Update CPU-side uniforms or dynamic geometry from the simulation state
     /// before the frame command encoder starts.
+    ///
+    /// Use `app.unscaled_dt()`, `app.world_dt()`, or `app.tick()` for timing
+    /// instead of `std::time::Instant::now()`, which panics on
+    /// `wasm32-unknown-unknown`.
     fn prepare(&mut self, app: &GameApp, width: u32, height: u32);
 
     /// Record draw commands into the shared frame command encoder.

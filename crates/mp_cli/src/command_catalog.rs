@@ -105,7 +105,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     },
     CommandMeta {
         name: "build web",
-        args: "[PATH] [--out DIR] [--release] [--single-file] [--playable [--max-bytes N]] [--portal <PORTAL>] [--validate-only] [--json] [--verbose]",
+        args: "[PATH] [-p|--package NAME] [--out DIR] [--release] [--single-file] [--playable [--max-bytes N]] [--portal <PORTAL>] [--validate-only] [--json] [--verbose]",
         purpose: "Build or validate web bundle.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_RUST,

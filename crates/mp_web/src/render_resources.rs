@@ -35,16 +35,11 @@ pub(crate) async fn build_resources(
     app: &GameApp,
     backend: WebBackend,
 ) -> Result<Resources, WebError> {
-    let mut manager = RenderManager::new_browser(backend.into()).await;
-    manager
-        .init_canvas(canvas, width, height)
-        .await
-        .map_err(|error| {
-            WebError::new(format!(
-                "webgpu canvas initialization failed for backend {}: {error}",
-                backend.as_str()
-            ))
-        })?;
+    let manager = crate::backend_init::init_browser_manager(canvas, width, height, backend).await?;
+    let active = manager
+        .gpu()
+        .map(|gpu| crate::dom::backend_label(gpu.adapter.get_info().backend, backend))
+        .unwrap_or_else(|| backend.as_str());
     let error_scope = manager
         .gpu()
         .map(|gpu| {
@@ -61,10 +56,12 @@ pub(crate) async fn build_resources(
         .unwrap_or(0);
     let format = manager
         .surface_texture_format()
-        .ok_or_else(|| WebError::new("webgpu surface has no configured format"))?;
-    let mut backend = manager
-        .backend()
-        .ok_or_else(|| WebError::new("webgpu backend unavailable after canvas initialization"))?;
+        .ok_or_else(|| WebError::new(format!("{active} surface has no configured format")))?;
+    let mut backend = manager.backend().ok_or_else(|| {
+        WebError::new(format!(
+            "{active} backend unavailable after canvas initialization"
+        ))
+    })?;
     let mut renderer = Renderer2D::new_async(&mut backend, format)
         .await
         .map_err(|error| WebError::new(format!("2D renderer initialization failed: {error}")))?;
