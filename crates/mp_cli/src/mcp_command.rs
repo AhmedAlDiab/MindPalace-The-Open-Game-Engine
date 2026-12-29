@@ -1,4 +1,4 @@
-//! `mp mcp`: lean 12-tool JSON-RPC 2.0 MCP facade over stdio.
+//! `mp mcp`: lean 13-tool JSON-RPC 2.0 MCP facade over stdio.
 
 use std::io::Write;
 use std::path::Path;

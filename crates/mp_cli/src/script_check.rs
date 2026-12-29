@@ -3,7 +3,7 @@
 mod analyzer;
 mod diagnostics;
 mod imports;
-mod lex;
+pub(crate) mod lex;
 mod staging;
 #[cfg(test)]
 mod tests;

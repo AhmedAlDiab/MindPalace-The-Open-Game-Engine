@@ -15,9 +15,15 @@ use crate::{CliError, EXIT_CONFLICT, EXIT_DIVERGENCE, EXIT_VALIDATION};
 
 pub(crate) mod artifact;
 pub(crate) mod data_extract;
+pub(crate) mod luau_extract;
+pub(crate) mod luau_extract_helpers;
 pub(crate) mod model;
 pub(crate) mod query;
 pub(crate) mod query_ops;
+pub(crate) mod resolve;
+pub(crate) mod resolve_paths;
+pub(crate) mod rust_extract;
+pub(crate) mod rust_extract_helpers;
 pub(crate) mod scan;
 pub(crate) mod scene_extract;
 
@@ -60,11 +66,12 @@ pub(crate) fn run_build(opts: GraphBuildOptions) -> Result<u8, CliError> {
 
     if opts.timings {
         eprintln!(
-            "graph timings: scan={}ms build={}ms cache_hits={} cache_misses={}",
+            "graph timings: scan={}ms build={}ms cache_hits={} cache_misses={} rust_parsed={}",
             t_scan.duration_since(t_start).as_millis(),
             t_build.duration_since(t_scan).as_millis(),
             built.cache_hits,
-            built.cache_misses
+            built.cache_misses,
+            built.rust_parsed
         );
     }
 
@@ -122,63 +129,65 @@ pub(crate) fn run_build(opts: GraphBuildOptions) -> Result<u8, CliError> {
         return Ok(EXIT_VALIDATION);
     }
 
-    let node_cap = if opts.verbose {
-        usize::MAX
+    let (mut node_cap, mut edge_cap, mut diag_cap) = if opts.verbose {
+        (usize::MAX, usize::MAX, usize::MAX)
     } else {
-        DEFAULT_NODE_CAP
+        (DEFAULT_NODE_CAP, DEFAULT_EDGE_CAP, DEFAULT_DIAG_CAP)
     };
-    let edge_cap = if opts.verbose {
-        usize::MAX
-    } else {
-        DEFAULT_EDGE_CAP
-    };
-    let diag_cap = if opts.verbose {
-        usize::MAX
-    } else {
-        DEFAULT_DIAG_CAP
-    };
-    let shown_nodes = art.nodes.len().min(node_cap);
-    let shown_edges = art.edges.len().min(edge_cap);
-    let shown_diags = art.diagnostics.len().min(diag_cap);
-
-    let nodes_json: Vec<serde_json::Value> = art
-        .nodes
-        .iter()
-        .take(node_cap)
-        .map(|n| {
-            if opts.verbose {
-                json!(n)
-            } else {
-                json!({ "id": n.id, "kind": n.kind })
-            }
+    let build_payload = |nc: usize, ec: usize, dc: usize| {
+        let sn = art.nodes.len().min(nc);
+        let se = art.edges.len().min(ec);
+        let sd = art.diagnostics.len().min(dc);
+        let nodes_j: Vec<serde_json::Value> = art
+            .nodes
+            .iter()
+            .take(nc)
+            .map(|n| {
+                if opts.verbose {
+                    json!(n)
+                } else {
+                    json!({ "id": n.id, "kind": n.kind })
+                }
+            })
+            .collect();
+        let edges_j: Vec<serde_json::Value> = art
+            .edges
+            .iter()
+            .take(ec)
+            .map(|e| {
+                if opts.verbose {
+                    json!(e)
+                } else {
+                    json!({ "kind": e.kind, "from": e.from, "to": e.to })
+                }
+            })
+            .collect();
+        json!({
+            "ok": true, "command": "graph build", "graph_schema": art.graph_schema,
+            "project": art.project, "artifact": rel_art, "digest": art.digest, "complete": art.complete,
+            "counts": art.counts,
+            "omitted": { "nodes": art.nodes.len() - sn, "edges": art.edges.len() - se, "diagnostics": art.diagnostics.len() - sd },
+            "nodes": nodes_j, "edges": edges_j,
+            "diagnostics": art.diagnostics.iter().take(dc).collect::<Vec<_>>(),
         })
-        .collect();
-    let edges_json: Vec<serde_json::Value> = art
-        .edges
-        .iter()
-        .take(edge_cap)
-        .map(|e| {
-            if opts.verbose {
-                json!(e)
-            } else {
-                json!({ "kind": e.kind, "from": e.from, "to": e.to })
-            }
-        })
-        .collect();
-
-    let payload = json!({
-        "ok": true, "command": "graph build", "graph_schema": art.graph_schema,
-        "project": art.project, "artifact": rel_art, "digest": art.digest, "complete": art.complete,
-        "counts": art.counts,
-        "omitted": { "nodes": art.nodes.len() - shown_nodes, "edges": art.edges.len() - shown_edges, "diagnostics": art.diagnostics.len() - shown_diags },
-        "nodes": nodes_json, "edges": edges_json,
-        "diagnostics": art.diagnostics.iter().take(diag_cap).collect::<Vec<_>>(),
-    });
+    };
     if opts.json {
         if opts.verbose {
-            crate::print_json_with(&payload, true);
+            crate::print_json_with(&build_payload(node_cap, edge_cap, diag_cap), true);
         } else {
-            let line = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
+            let mut line = serde_json::to_string(&build_payload(node_cap, edge_cap, diag_cap))
+                .unwrap_or_else(|_| "{}".to_owned());
+            while line.len() + 1 >= 2_048 && (edge_cap > 0 || node_cap > 0 || diag_cap > 0) {
+                if edge_cap > 0 {
+                    edge_cap -= 1;
+                } else if node_cap > 0 {
+                    node_cap -= 1;
+                } else {
+                    diag_cap -= 1;
+                }
+                line = serde_json::to_string(&build_payload(node_cap, edge_cap, diag_cap))
+                    .unwrap_or_else(|_| "{}".to_owned());
+            }
             println!("{line}");
         }
     } else {
@@ -216,40 +225,37 @@ pub(crate) fn run_status(opts: GraphStatusOptions) -> Result<u8, CliError> {
     };
     let stale_files = detect_staleness(&root, &art)?;
     let stale = !stale_files.is_empty();
-    let cap = if opts.verbose {
+    let mut cap = if opts.verbose {
         usize::MAX
     } else {
         DEFAULT_STALE_CAP
     };
-    let shown: Vec<&String> = stale_files.iter().take(cap).collect();
     let hint = if stale {
         "run mp graph build"
     } else {
         "graph is up to date"
     };
     let rel_art = rel_slash(&root, &out_path);
-    let payload = json!({
-        "ok": true,
-        "command": "graph status",
-        "artifact": rel_art,
-        "digest": art.digest,
-        "stale": stale,
-        "stale_files": shown,
-        "counts": {
-            "files": art.counts.files,
-            "nodes": art.counts.nodes,
-            "edges": art.counts.edges,
-            "diagnostics": art.counts.diagnostics,
-        },
-        "by_kind": art.counts.by_kind,
-        "unparsed": art.counts.unparsed,
-        "hint": hint,
-    });
+    let status_payload = |c: usize| {
+        let shown: Vec<&String> = stale_files.iter().take(c).collect();
+        json!({
+            "ok": true, "command": "graph status", "artifact": rel_art, "digest": art.digest,
+            "stale": stale, "stale_files": shown,
+            "counts": { "files": art.counts.files, "nodes": art.counts.nodes, "edges": art.counts.edges, "diagnostics": art.counts.diagnostics },
+            "by_kind": art.counts.by_kind, "unparsed": art.counts.unparsed, "hint": hint,
+        })
+    };
     if opts.json {
         if opts.verbose {
-            crate::print_json_with(&payload, true);
+            crate::print_json_with(&status_payload(cap), true);
         } else {
-            let line = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
+            let mut line =
+                serde_json::to_string(&status_payload(cap)).unwrap_or_else(|_| "{}".to_owned());
+            while line.len() + 1 >= 1_024 && cap > 0 {
+                cap -= 1;
+                line =
+                    serde_json::to_string(&status_payload(cap)).unwrap_or_else(|_| "{}".to_owned());
+            }
             println!("{line}");
         }
     } else {

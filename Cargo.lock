@@ -1529,8 +1529,10 @@ dependencies = [
  "mindpalace-script",
  "mindpalace-tools",
  "mindpalace-web",
+ "proc-macro2",
  "serde",
  "serde_json",
+ "syn 2.0.119",
  "toml",
 ]
 

@@ -99,11 +99,69 @@ pub(crate) fn run_query(opts: GraphQueryOptions) -> Result<u8, CliError> {
         payload["stale_files"] = json!(stale_files);
     }
     if opts.json {
-        crate::print_json_with(&payload, opts.verbose);
+        if opts.verbose {
+            crate::print_json_with(&payload, true);
+        } else {
+            fit_query_json(&mut payload);
+            let line = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
+            println!("{line}");
+        }
     } else {
         println!("graph query {} ok", opts.op);
     }
     Ok(0)
+}
+
+fn fit_query_json(payload: &mut Value) {
+    let encoded_len = |v: &Value| serde_json::to_string(v).map_or(0, |s| s.len() + 1);
+    while encoded_len(payload) >= 2_048 {
+        if let Some(arr) = payload.get_mut("stale_files").and_then(Value::as_array_mut)
+            && !arr.is_empty()
+        {
+            arr.pop();
+            continue;
+        }
+        let trimmed = trim_list(payload, "matches")
+            || trim_list(payload, "edges")
+            || trim_list(payload, "affected");
+        if trimmed {
+            continue;
+        }
+        if let Some(text) = payload
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            && !text.is_empty()
+        {
+            let mut end = text.len().saturating_sub(64.max(text.len() / 4));
+            while end > 0 && !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            let added = text.len() - end;
+            let prev = payload["omitted_bytes"].as_u64().unwrap_or(0) as usize;
+            let next_omitted = prev + added;
+            payload["text"] = json!(&text[..end]);
+            payload["truncated"] = json!(true);
+            payload["omitted_bytes"] = json!(next_omitted);
+            payload["counts"]["bytes"] = json!(end);
+            payload["omitted"]["bytes"] = json!(next_omitted);
+            continue;
+        }
+        break;
+    }
+}
+
+fn trim_list(payload: &mut Value, key: &str) -> bool {
+    let omitted_key = if key == "affected" { "nodes" } else { key };
+    if let Some(arr) = payload.get_mut(key).and_then(Value::as_array_mut)
+        && !arr.is_empty()
+    {
+        arr.pop();
+        let prev = payload["omitted"][omitted_key].as_u64().unwrap_or(0);
+        payload["omitted"][omitted_key] = json!(prev + 1);
+        return true;
+    }
+    false
 }
 
 fn op_find(art: &GraphArtifact, opts: &GraphQueryOptions, graph: Value) -> Value {

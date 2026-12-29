@@ -12,6 +12,7 @@ use crate::graph_command::data_extract::{FileExtract, extract_file, finalize_str
 use crate::graph_command::model::{
     GRAPH_SCHEMA_VERSION, GraphArtifact, GraphEdge, GraphNode, compute_counts, sort_and_dedup,
 };
+use crate::graph_command::resolve::resolve_edges;
 use crate::graph_command::scan::{ScannedProject, scan_project};
 use crate::headless_env::write_atomic;
 use crate::mcp_command::guard::{canonicalize_root, contain_path};
@@ -21,7 +22,7 @@ pub(crate) const DEFAULT_GRAPH_REL: &str = ".mp/graph/graph.json";
 /// Default project-relative path for the incremental extraction cache.
 pub(crate) const DEFAULT_CACHE_REL: &str = ".mp/graph/cache.json";
 
-const CACHE_SCHEMA_VERSION: u32 = 1;
+const CACHE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Serialize)]
 struct DigestInput<'a> {
@@ -53,6 +54,7 @@ pub(crate) struct BuiltGraph {
     pub(crate) cache_json: Vec<u8>,
     pub(crate) cache_hits: usize,
     pub(crate) cache_misses: usize,
+    pub(crate) rust_parsed: usize,
 }
 
 /// Compute the deterministic `sha256:<hex>` digest over structural graph fields.
@@ -90,9 +92,14 @@ pub(crate) fn build_graph(
     let mut diagnostics = project.diagnostics.clone();
     let mut cache_hits = 0usize;
     let mut cache_misses = 0usize;
+    let mut rust_parsed = 0usize;
 
     for scanned in &project.files {
         files.insert(scanned.rel_path.clone(), scanned.sha256.clone());
+        let in_cargo_scope = project
+            .crates
+            .values()
+            .any(|d| d == "." || scanned.rel_path.starts_with(&format!("{d}/")));
         let cached = prev
             .entries
             .get(&scanned.rel_path)
@@ -102,7 +109,10 @@ pub(crate) fn build_graph(
             hit.extract.clone()
         } else {
             cache_misses += 1;
-            extract_file(scanned)
+            if in_cargo_scope && scanned.rel_path.ends_with(".rs") && !scanned.too_large {
+                rust_parsed += 1;
+            }
+            extract_file(scanned, in_cargo_scope)
         };
         if !scanned.too_large {
             next.entries.insert(
@@ -122,6 +132,7 @@ pub(crate) fn build_graph(
     }
 
     finalize_structure(project, &extracts, &mut nodes, &mut edges);
+    resolve_edges(project, &nodes, &mut edges);
     sort_and_dedup(&mut nodes, &mut edges, &mut diagnostics);
     let counts = compute_counts(&files, &nodes, &edges, &diagnostics);
     let complete = diagnostics.is_empty();
@@ -145,6 +156,7 @@ pub(crate) fn build_graph(
         cache_json,
         cache_hits,
         cache_misses,
+        rust_parsed,
     })
 }
 

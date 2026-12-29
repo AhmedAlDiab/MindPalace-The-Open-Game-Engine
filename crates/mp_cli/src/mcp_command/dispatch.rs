@@ -135,6 +135,46 @@ fn build_cli_args(canon_root: &Path, name: &str, args: &Value) -> Result<Vec<Str
             reject_flag_injection("code", code)?;
             vec!["explain".to_owned(), code.to_owned(), "--json".to_owned()]
         }
+        "mp_graph" => {
+            let op = args.get("op").and_then(Value::as_str).unwrap_or("");
+            reject_flag_injection("op", op)?;
+            let mut a = vec![
+                "graph".to_owned(),
+                "query".to_owned(),
+                target,
+                "--op".to_owned(),
+                op.to_owned(),
+                "--json".to_owned(),
+            ];
+            for (field, flag) in [
+                ("symbol", "--symbol"),
+                ("kind", "--kind"),
+                ("direction", "--direction"),
+                ("scope", "--scope"),
+            ] {
+                if let Some(val) = safe_flag(args, field)? {
+                    a.extend([flag.to_owned(), val.to_owned()]);
+                }
+            }
+            for (field, flag) in [
+                ("depth", "--depth"),
+                ("limit", "--limit"),
+                ("max_bytes", "--max-bytes"),
+            ] {
+                if let Some(n) = args.get(field).and_then(Value::as_u64) {
+                    a.extend([flag.to_owned(), n.to_string()]);
+                }
+            }
+            for (field, flag) in [
+                ("exclude_tests", "--exclude-tests"),
+                ("allow_stale", "--allow-stale"),
+            ] {
+                if args.get(field).and_then(Value::as_bool) == Some(true) {
+                    a.push(flag.to_owned());
+                }
+            }
+            a
+        }
         "mp_rewind" => {
             let mut a = vec!["rewind".to_owned(), target, "--json".to_owned()];
             if let Some(t) = args.get("at").and_then(Value::as_u64) {

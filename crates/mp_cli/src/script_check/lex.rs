@@ -1,7 +1,7 @@
 //! Byte offsets for leading trivia and simple literal calls, not a Luau parser.
 
 /// Return the opening delimiter length and end of a long bracket token.
-pub(super) fn long_bracket(text: &str) -> Option<(usize, usize)> {
+pub(crate) fn long_bracket(text: &str) -> Option<(usize, usize)> {
     let rest = text.strip_prefix('[')?;
     let equals = rest.len() - rest.trim_start_matches('=').len();
     if !rest[equals..].starts_with('[') {
@@ -16,7 +16,7 @@ pub(super) fn long_bracket(text: &str) -> Option<(usize, usize)> {
 }
 
 /// Consume whitespace and comments. Only actual line comments can set the mode.
-pub(super) fn trivia(source: &str, mut at: usize) -> Result<usize, u32> {
+pub(crate) fn trivia(source: &str, mut at: usize) -> Result<usize, u32> {
     let leading = at == 0;
     loop {
         let rest = source[at..].trim_start_matches(|c: char| c.is_ascii_whitespace());
@@ -42,12 +42,12 @@ pub(super) fn trivia(source: &str, mut at: usize) -> Result<usize, u32> {
     }
 }
 
-pub(super) fn line_number(source: &str, at: usize) -> u32 {
+pub(crate) fn line_number(source: &str, at: usize) -> u32 {
     source[..at].bytes().filter(|&b| b == b'\n').count() as u32 + 1
 }
 
 /// Treat interpolated strings as opaque, including nested strings in expressions.
-pub(super) fn quoted_end(text: &str) -> usize {
+pub(crate) fn quoted_end(text: &str) -> usize {
     let bytes = text.as_bytes();
     let mut stack = vec![bytes[0]];
     let mut i = 1;

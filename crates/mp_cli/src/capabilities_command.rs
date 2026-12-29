@@ -78,8 +78,8 @@ pub(crate) fn build_manifest() -> Value {
         "error_codes": validate_hints::ERROR_CODES,
         "exit_codes": [
             { "code": 0, "meaning": "success" },
-            { "code": 1, "meaning": "validation or usage error" },
-            { "code": 2, "meaning": "missing or unreadable asset" },
+            { "code": 1, "meaning": "validation/usage error" },
+            { "code": 2, "meaning": "missing/unreadable asset" },
             { "code": 3, "meaning": "simulation divergence" },
             { "code": 4, "meaning": "toolchain, GPU, render error" },
             { "code": 5, "meaning": "scene revision conflict" },

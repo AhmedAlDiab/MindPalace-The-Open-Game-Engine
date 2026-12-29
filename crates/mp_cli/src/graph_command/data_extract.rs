@@ -6,9 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::graph_command::luau_extract::extract_luau;
 use crate::graph_command::model::{
     GraphDiagnostic, GraphEdge, GraphNode, data_edge, normalize_project_ref,
 };
+use crate::graph_command::rust_extract::extract_rust;
 use crate::graph_command::scan::{ScannedFile, ScannedProject, normalize_lf};
 use crate::graph_command::scene_extract::extract_scene;
 
@@ -21,8 +23,8 @@ pub(crate) struct FileExtract {
     pub(crate) component_usages: BTreeMap<String, usize>,
 }
 
-/// Extract verified data-layer nodes and edges from a single scanned file.
-pub(crate) fn extract_file(file: &ScannedFile) -> FileExtract {
+/// Extract verified data-layer and AST-layer nodes and edges from one scanned file.
+pub(crate) fn extract_file(file: &ScannedFile, in_cargo_scope: bool) -> FileExtract {
     let mut out = FileExtract::default();
     let rel = file.rel_path.as_str();
     let mod_dir = parent_dir(rel);
@@ -61,6 +63,12 @@ pub(crate) fn extract_file(file: &ScannedFile) -> FileExtract {
             file_node.meta.insert("parsed".to_owned(), json!(ok));
         } else if is_asset_file(rel) {
             extract_asset(file, &mut out);
+        } else if in_cargo_scope && rel.ends_with(".rs") {
+            let ok = extract_rust(file, &mut out);
+            file_node.meta.insert("parsed".to_owned(), json!(ok));
+        } else if rel.starts_with("scripts/") && rel.ends_with(".luau") {
+            let ok = extract_luau(file, &mut out);
+            file_node.meta.insert("parsed".to_owned(), json!(ok));
         }
     }
     out.nodes.push(file_node);

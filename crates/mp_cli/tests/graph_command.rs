@@ -290,3 +290,25 @@ fn graph_query_find_callers_callees_blast_and_omitted() {
     assert_eq!((ce, je["code"].as_str()), (0, Some("GRAPH_STALE")));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn graph_build_adaptive_cap_stays_under_2kb_with_long_paths() {
+    let dir = copy_fixture("graph-project", false);
+    let icon_dir = dir.join("android/app/src/main/res/mipmap-xxxhdpi-very-long-resource-dir");
+    std::fs::create_dir_all(&icon_dir).unwrap();
+    for i in 0..16 {
+        let name = format!("ic_launcher_foreground_adaptive_icon_variant_{i:02}.png");
+        std::fs::write(icon_dir.join(name), b"\x89PNG").unwrap();
+    }
+    let (code, j, stdout, stderr) = mp_graph(&dir, "build", &[]);
+    assert_eq!(code, 0, "stderr={stderr} stdout={stdout}");
+    assert!(
+        stdout.len() < 2_048,
+        "build JSON with long paths {} B >= 2048",
+        stdout.len()
+    );
+    assert!(
+        j["omitted"]["nodes"].as_u64().unwrap() > 0 || j["omitted"]["edges"].as_u64().unwrap() > 0
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

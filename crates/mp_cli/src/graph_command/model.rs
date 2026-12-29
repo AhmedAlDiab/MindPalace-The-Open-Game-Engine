@@ -7,7 +7,6 @@ use serde_json::Value;
 
 /// Current on-disk schema version for `.mp/graph/graph.json`.
 pub(crate) const GRAPH_SCHEMA_VERSION: u32 = 1;
-
 /// Complete deterministic project graph artifact.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct GraphArtifact {
@@ -22,7 +21,6 @@ pub(crate) struct GraphArtifact {
     pub(crate) edges: Vec<GraphEdge>,
     pub(crate) diagnostics: Vec<GraphDiagnostic>,
 }
-
 /// Summary counters stored in a graph artifact and status payloads.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct GraphCounts {
@@ -33,9 +31,7 @@ pub(crate) struct GraphCounts {
     pub(crate) by_kind: BTreeMap<String, usize>,
     pub(crate) unparsed: usize,
 }
-
-/// One node in the project graph (`crate`, `file`, `module`, `scene`, `entity`,
-/// `prefab`, `component`, `asset`, plus Wave 9 `function` and `class`).
+/// One node in the project graph.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct GraphNode {
     pub(crate) id: String,
@@ -48,7 +44,6 @@ pub(crate) struct GraphNode {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) meta: BTreeMap<String, Value>,
 }
-
 /// Optional 1-based source span for a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct NodeSpan {
@@ -95,17 +90,9 @@ pub(crate) struct GraphDiagnostic {
 }
 
 /// Total deterministic sort key for a [`GraphEdge`] (`to: None` sorts first).
-pub(crate) fn edge_sort_key(edge: &GraphEdge) -> (&str, &str, bool, &str, &str, u32, &str, &str) {
-    (
-        edge.kind.as_str(),
-        edge.from.as_str(),
-        edge.to.is_some(),
-        edge.to.as_deref().unwrap_or(""),
-        edge.site.file.as_str(),
-        edge.site.line.unwrap_or(0),
-        edge.site.pointer.as_deref().unwrap_or(""),
-        edge.target.as_str(),
-    )
+#[rustfmt::skip]
+pub(crate) fn edge_sort_key(e: &GraphEdge) -> (&str, &str, bool, &str, &str, u32, u32, &str, &str) {
+    (e.kind.as_str(), e.from.as_str(), e.to.is_some(), e.to.as_deref().unwrap_or(""), e.site.file.as_str(), e.site.line.unwrap_or(0), e.site.col.unwrap_or(0), e.site.pointer.as_deref().unwrap_or(""), e.target.as_str())
 }
 
 /// Sort and deduplicate nodes, edges, and diagnostics into canonical byte order.
@@ -152,6 +139,42 @@ pub(crate) fn compute_counts(
         diagnostics: diagnostics.len(),
         by_kind,
         unparsed,
+    }
+}
+
+/// Construct a code-origin edge site with 1-based line and column.
+pub(crate) fn code_site(file: &str, line: u32, col: u32) -> EdgeSite {
+    EdgeSite {
+        file: file.to_owned(),
+        line: Some(line),
+        col: Some(col),
+        pointer: None,
+    }
+}
+
+/// Construct a code-origin [`GraphEdge`] with explicit origin and confidence.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn code_edge(
+    kind: &str,
+    from: String,
+    to: Option<String>,
+    target: String,
+    origin: &str,
+    confidence: &str,
+    file: &str,
+    line: u32,
+    col: u32,
+) -> GraphEdge {
+    GraphEdge {
+        kind: kind.to_owned(),
+        from,
+        to,
+        target,
+        origin: origin.to_owned(),
+        confidence: confidence.to_owned(),
+        external: None,
+        candidates: None,
+        site: code_site(file, line, col),
     }
 }
 

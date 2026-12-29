@@ -795,7 +795,7 @@ fn mcp_tools_schema_stays_within_context_budget() {
         "mp mcp --tools schema is {bytes} B > 8,192 B ceiling"
     );
     let parsed: serde_json::Value = serde_json::from_str(&normalized).expect("valid JSON");
-    assert_eq!(parsed.as_array().expect("tools array").len(), 12);
+    assert_eq!(parsed.as_array().expect("tools array").len(), 13);
 }
 
 #[test]

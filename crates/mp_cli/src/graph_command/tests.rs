@@ -43,7 +43,7 @@ fn broken_scene_degrades_with_diagnostic() {
         .iter()
         .find(|f| f.rel_path == "scenes/broken.scene.json")
         .expect("broken scene scanned");
-    let ext = extract_file(scene);
+    let ext = extract_file(scene, false);
     assert!(
         ext.nodes
             .iter()
@@ -51,6 +51,54 @@ fn broken_scene_degrades_with_diagnostic() {
     );
     assert!(
         ext.diagnostics
+            .iter()
+            .any(|d| d.code == "GRAPH_PARSE_FAILED")
+    );
+}
+
+#[test]
+fn luau_extract_handles_fixtures_scaffold_and_broken() {
+    use super::data_extract::FileExtract;
+    use super::luau_extract::extract_luau_text;
+
+    for rel in ["scripts/main.luau", "scripts/lib/clock.luau"] {
+        let path = fixture("graph-project").join(rel);
+        let text = std::fs::read_to_string(&path).expect("read fixture luau");
+        let mut out = FileExtract::default();
+        assert!(
+            extract_luau_text(rel, &text, &mut out),
+            "{rel}: {:?}",
+            out.diagnostics
+        );
+        assert!(
+            out.nodes.iter().any(|n| n.kind == "function"),
+            "{rel} missing fn"
+        );
+    }
+
+    let mut starter_out = FileExtract::default();
+    assert!(
+        extract_luau_text(
+            "scripts/main.luau",
+            crate::scaffold_luau::STARTER_LUAU,
+            &mut starter_out
+        ),
+        "scaffold starter: {:?}",
+        starter_out.diagnostics
+    );
+    assert!(starter_out.nodes.len() >= 3);
+
+    let broken_path = fixture("graph-broken").join("scripts/broken.luau");
+    let broken_text = std::fs::read_to_string(&broken_path).expect("read broken.luau");
+    let mut broken_out = FileExtract::default();
+    assert!(!extract_luau_text(
+        "scripts/broken.luau",
+        &broken_text,
+        &mut broken_out
+    ));
+    assert!(
+        broken_out
+            .diagnostics
             .iter()
             .any(|d| d.code == "GRAPH_PARSE_FAILED")
     );
