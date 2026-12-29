@@ -134,8 +134,7 @@ impl Camera3DRig {
         self.phase = (phase + dt * 47.0).rem_euclid(core::f32::consts::TAU);
     }
 
-    /// Apply the rig's focus, zoomed offset, and deterministic shake to `camera`.
-    pub fn apply_to_camera(&self, camera: &mut Camera3D) {
+    fn shake_offset(&self) -> [f32; 3] {
         let trauma = if self.trauma.is_finite() {
             self.trauma.clamp(0.0, 1.0)
         } else {
@@ -155,31 +154,67 @@ impl Camera3DRig {
         let (sx, _) = mp_core::sin_cos_rad(phase * 1.13);
         let (_, sy) = mp_core::sin_cos_rad(phase * 1.71);
         let (sz, _) = mp_core::sin_cos_rad(phase * 2.09);
-        let z = if self.zoom.is_finite() {
+        [sx * mag, sy * mag, sz * mag * 0.5]
+    }
+
+    fn sanitized_zoom(&self) -> f32 {
+        if self.zoom.is_finite() {
             self.zoom.max(0.01)
         } else {
             1.0
-        };
-        let focus = if self.focus.iter().all(|v| v.is_finite()) {
+        }
+    }
+
+    fn sanitized_focus(&self) -> [f32; 3] {
+        if self.focus.iter().all(|v| v.is_finite()) {
             self.focus
         } else {
             [0.0; 3]
-        };
+        }
+    }
+
+    /// Apply the rig's focus, zoomed offset, and deterministic shake to `camera`.
+    pub fn apply_to_camera(&self, camera: &mut Camera3D) {
+        let shake = self.shake_offset();
+        let z = self.sanitized_zoom();
+        let focus = self.sanitized_focus();
         let offset = if self.offset.iter().all(|v| v.is_finite()) {
             self.offset
         } else {
             [0.0; 3]
         };
         camera.target = [
-            focus[0] + sx * mag,
-            focus[1] + sy * mag,
-            focus[2] + sz * mag * 0.5,
+            focus[0] + shake[0],
+            focus[1] + shake[1],
+            focus[2] + shake[2],
         ];
         camera.eye = [
             camera.target[0] + offset[0] * z,
             camera.target[1] + offset[1] * z,
             camera.target[2] + offset[2] * z,
         ];
+    }
+
+    /// Compose the rig's smoothed focus, zoom, and shake with a 3rd-person
+    /// [`crate::spring_arm::SpringArm3D`] and write the resolved view into `camera`.
+    pub fn apply_spring_arm(
+        &self,
+        arm: &crate::spring_arm::SpringArm3D,
+        occluders: &[mp_core::Aabb3],
+        camera: &mut Camera3D,
+    ) {
+        let shake = self.shake_offset();
+        let focus = self.sanitized_focus();
+        let z = self.sanitized_zoom();
+        let pivot = [
+            focus[0] + shake[0],
+            focus[1] + shake[1],
+            focus[2] + shake[2],
+        ];
+        let mut scaled = *arm;
+        scaled.arm_length *= z;
+        scaled.min_arm_length *= z;
+        scaled.apply_to_camera(pivot, occluders, camera);
     }
 }
 

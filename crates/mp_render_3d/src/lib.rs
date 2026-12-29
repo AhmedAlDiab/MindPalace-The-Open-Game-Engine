@@ -42,6 +42,7 @@ pub mod shader;
 mod shader_lighting;
 pub mod shader_modules;
 pub mod skinning;
+pub mod spring_arm;
 pub mod textured;
 /// Uniforms module.
 pub mod uniforms;
@@ -93,6 +94,7 @@ pub use skinning::{
     Joint3D, MAX_SKIN_JOINTS, Skeleton3D, SkeletonPose3D, SkinUniform, SkinUniformRing,
     SkinVertex3D, eval_skin_matrices,
 };
+pub use spring_arm::SpringArm3D;
 pub use textured::{DEFAULT_3D_TEXTURED_SHADER, Pipeline3DConfig, Texture3D};
 pub use uniforms::{DirectionalLight, ObjectUniform, SceneUniform, normal_matrix_from_model};
 pub use wgsl_preprocess::{

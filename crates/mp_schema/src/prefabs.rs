@@ -274,6 +274,10 @@ pub fn validate_prefabs(file: &str, scene: &Scene, report: &mut ValidationReport
         .root_entities
         .iter()
         .any(|e| e.components.camera_2d.is_some());
+    let mut seen_camera_3d = scene
+        .root_entities
+        .iter()
+        .any(|e| e.components.camera_3d.is_some());
     let mut seen_rows: BTreeSet<(usize, String, Vec<String>, String)> = BTreeSet::new();
     for (name, prefab) in &scene.prefabs {
         if name.trim().is_empty() {
@@ -411,6 +415,15 @@ pub fn validate_prefabs(file: &str, scene: &Scene, report: &mut ValidationReport
                     format!("{r_path}.components.Camera2D"),
                     "DUPLICATE_CAMERA",
                     "at most one Camera2D is allowed",
+                );
+            }
+            if entity.components.camera_3d.is_some() && std::mem::replace(&mut seen_camera_3d, true)
+            {
+                report.error(
+                    file,
+                    format!("{r_path}.components.Camera3D"),
+                    "DUPLICATE_CAMERA",
+                    "at most one Camera3D is allowed",
                 );
             }
             if let Some(name) = &entity.name

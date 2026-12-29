@@ -218,6 +218,7 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
     } else {
         let mut seen_ids = std::collections::BTreeSet::new();
         let mut seen_camera = false;
+        let mut seen_camera_3d = false;
         for (index, entity) in scene.root_entities.iter().enumerate() {
             let base = format!("$.root_entities[{index}]");
             if entity.components.camera_2d.is_some() && std::mem::replace(&mut seen_camera, true) {
@@ -226,6 +227,15 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
                     format!("{base}.components.Camera2D"),
                     "DUPLICATE_CAMERA",
                     "at most one Camera2D is allowed",
+                );
+            }
+            if entity.components.camera_3d.is_some() && std::mem::replace(&mut seen_camera_3d, true)
+            {
+                report.error(
+                    file,
+                    format!("{base}.components.Camera3D"),
+                    "DUPLICATE_CAMERA",
+                    "at most one Camera3D is allowed",
                 );
             }
             if entity.id == Some(u64::MAX) {
@@ -284,6 +294,9 @@ pub(crate) fn validate_entity(
         collider,
         tilemap: tm,
         material_2d,
+        mesh_3d,
+        camera_3d,
+        custom,
         ..
     } = &entity.components;
 
@@ -333,6 +346,25 @@ pub(crate) fn validate_entity(
             mat,
             report,
         );
+    }
+    if let Some(mesh) = mesh_3d {
+        crate::hybrid_3d::validate_mesh_3d(
+            file,
+            &format!("{base}.components.Mesh3D"),
+            mesh,
+            report,
+        );
+    }
+    if let Some(cam) = camera_3d {
+        crate::hybrid_3d::validate_camera_3d(
+            file,
+            &format!("{base}.components.Camera3D"),
+            cam,
+            report,
+        );
+    }
+    if let Some(custom) = custom {
+        crate::custom::validate_custom(file, &format!("{base}.components.Custom"), custom, report);
     }
 }
 
@@ -703,13 +735,13 @@ fn validate_text(file: &str, base: &str, text: &TextMsdf, report: &mut Validatio
     }
 }
 
-fn check_finite(file: &str, path: &str, value: f32, report: &mut ValidationReport) {
+pub(crate) fn check_finite(file: &str, path: &str, value: f32, report: &mut ValidationReport) {
     if !value.is_finite() {
         report.error(file, path, "NON_FINITE", "value must be finite");
     }
 }
 
-fn check_color(file: &str, path: &str, color: &[f32; 4], report: &mut ValidationReport) {
+pub(crate) fn check_color(file: &str, path: &str, color: &[f32; 4], report: &mut ValidationReport) {
     for (index, channel) in color.iter().enumerate() {
         if !channel.is_finite() || !(0.0..=1.0).contains(channel) {
             report.error(

@@ -50,8 +50,9 @@ pub use mp_platform::{
     PlatformEvent, SafeAreaInsets, UiCommand, decode_ad_event,
 };
 pub use mp_schema::{
-    Collider2d, ColliderShape2d, Material2d, Parent, ScreenSpace, ShapeKind, ShapeSdf, TextAlign,
-    TextMsdf, TileDef, Tilemap, Transform, Visible,
+    Camera3DComponent, Collider2d, ColliderShape2d, CustomData, Material2d, Mesh3D, Parent,
+    Primitive3D, ScreenSpace, ShapeKind, ShapeSdf, TextAlign, TextMsdf, TileDef, Tilemap,
+    Transform, Visible,
 };
 
 pub use crate::anim_sm::{

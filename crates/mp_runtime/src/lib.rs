@@ -45,10 +45,12 @@ use serde_json::Value;
 
 pub mod audio_trace;
 pub mod calendar;
+mod entity_ops;
 pub mod entity_pool;
 pub mod gestures;
 pub mod hierarchy;
 pub mod host_requests;
+mod hybrid_3d;
 pub mod replay;
 pub use replay::MAX_SIM_TICKS;
 mod runtime_assets;
@@ -251,6 +253,9 @@ impl GamePlugin for DeclarativePlugin {
         app.register_component::<mp_schema::Collider2d>("Collider2d");
         app.register_component::<Tilemap>("Tilemap");
         app.register_component::<mp_schema::Material2d>("Material2d");
+        app.register_component::<mp_schema::Mesh3D>("Mesh3D");
+        app.register_component::<mp_schema::Camera3DComponent>("Camera3D");
+        app.register_component::<mp_schema::CustomData>("Custom");
     }
 }
 
@@ -599,6 +604,7 @@ pub struct GameApp {
     unscaled_systems: Vec<FixedSystem>,
     names: BTreeMap<StableId, Option<String>>,
     scene_owned: BTreeSet<StableId>,
+    custom_data: BTreeMap<StableId, mp_schema::CustomData>,
     input: BTreeMap<u64, Vec<InputEvent>>,
     fixed_systems: BTreeMap<FixedStage, Vec<FixedSystem>>,
     pending_touches: Vec<TouchEvent>,
@@ -727,6 +733,7 @@ impl GameApp {
             tick: 0,
             names: BTreeMap::new(),
             scene_owned: BTreeSet::new(),
+            custom_data: BTreeMap::new(),
             input: BTreeMap::new(),
             fixed_systems: BTreeMap::new(),
             pending_touches: Vec::with_capacity(64),
@@ -987,6 +994,7 @@ impl GameApp {
         self.cancel_entity_motion(id);
         self.names.remove(&id);
         self.scene_owned.remove(&id);
+        self.custom_data.remove(&id);
         self.world.despawn(id)
     }
 
@@ -1746,6 +1754,13 @@ impl GameApp {
             .filter(|e| e.components.camera_2d.is_some())
             .count()
             > 1
+            || self
+                .scene
+                .root_entities
+                .iter()
+                .filter(|e| e.components.camera_3d.is_some())
+                .count()
+                > 1
         {
             return Err(BuildError::DuplicateCamera);
         }
@@ -1769,12 +1784,12 @@ impl GameApp {
         };
         self.names.insert(id, def.name.clone());
         self.scene_owned.insert(id);
-        self.sync_scene_components(entity, def);
+        self.sync_scene_components(id, entity, def);
         Ok(())
     }
 
     /// Apply built-in component values while leaving custom components intact.
-    fn sync_scene_components(&mut self, entity: Entity, def: &EntityDef) {
+    fn sync_scene_components(&mut self, id: StableId, entity: Entity, def: &EntityDef) {
         sync_component(&mut self.world, entity, &def.components.transform);
         sync_component(&mut self.world, entity, &def.components.parent);
         sync_component(&mut self.world, entity, &def.components.camera_2d);
@@ -1787,6 +1802,14 @@ impl GameApp {
         sync_component(&mut self.world, entity, &def.components.collider);
         sync_component(&mut self.world, entity, &def.components.tilemap);
         sync_component(&mut self.world, entity, &def.components.material_2d);
+        sync_component(&mut self.world, entity, &def.components.mesh_3d);
+        sync_component(&mut self.world, entity, &def.components.camera_3d);
+        sync_component(&mut self.world, entity, &def.components.custom);
+        if let Some(custom) = &def.components.custom {
+            self.custom_data.insert(id, custom.clone());
+        } else {
+            self.custom_data.remove(&id);
+        }
         if let Some(camera) = &def.components.camera_2d {
             self.camera = camera.clone();
         }
@@ -1830,6 +1853,12 @@ impl GameApp {
             .filter(|e| e.components.camera_2d.is_some())
             .count()
             > 1
+            || scene
+                .root_entities
+                .iter()
+                .filter(|e| e.components.camera_3d.is_some())
+                .count()
+                > 1
         {
             return Err(BuildError::DuplicateCamera);
         }
@@ -1877,7 +1906,7 @@ impl GameApp {
             let id = StableId(raw_id);
             if let Some(entity) = self.world.entity(id) {
                 self.names.insert(id, def.name.clone());
-                self.sync_scene_components(entity, def);
+                self.sync_scene_components(id, entity, def);
             } else {
                 self.spawn_scene_entity(id, def)?;
             }

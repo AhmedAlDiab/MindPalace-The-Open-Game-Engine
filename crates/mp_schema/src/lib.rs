@@ -15,9 +15,13 @@ use serde::{Deserialize, Serialize};
 
 pub mod assets;
 pub mod collision;
+pub mod custom;
+pub use custom::{CustomData, MAX_CUSTOM_DEPTH, MAX_CUSTOM_KEY_BYTES, MAX_CUSTOM_KEYS};
 pub mod effects;
 mod hierarchy;
 pub use hierarchy::{MAX_PARENT_DEPTH, Parent, assign_ids, validate_hierarchy};
+pub mod hybrid_3d;
+pub use hybrid_3d::{Camera3DComponent, Mesh3D, Primitive3D};
 pub mod material;
 pub use material::{MAX_MATERIAL_SHADER_BYTES, Material2d};
 pub mod prefabs;
@@ -235,6 +239,18 @@ pub struct Components {
     #[serde(rename = "Visible", default, skip_serializing_if = "Option::is_none")]
     /// Visibility flag.
     pub visible: Option<Visible>,
+    #[serde(rename = "Mesh3D", default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    /// Optional 3D mesh component for hybrid 2D+3D scenes.
+    pub mesh_3d: Option<Mesh3D>,
+    #[serde(rename = "Camera3D", default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    /// Optional 3D camera component for hybrid 2D+3D scenes.
+    pub camera_3d: Option<Camera3DComponent>,
+    #[serde(rename = "Custom", default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    /// Optional bounded extensible JSON property bag for game-specific data.
+    pub custom: Option<CustomData>,
 }
 
 /// 2D transform in canvas pixels, counter-clockwise rotation in radians.
