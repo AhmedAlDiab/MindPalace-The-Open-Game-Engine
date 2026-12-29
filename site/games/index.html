@@ -10,13 +10,13 @@
 
   <meta property="og:type" content="website" />
   <meta property="og:title" content="Games Showcase — Built with MindPalace" />
-  <meta property="og:description" content="Reference demos and shipped games built with MindPalace across Android, Web, 2D, and Hybrid 3D." />
+  <meta property="og:description" content="Reference demos and shipped games built with MindPalace across Desktop, Android, Web, 2D, and 3D." />
   <meta property="og:url" content="https://mindpalaceengine.com/games/" />
   <meta property="og:image" content="https://mindpalaceengine.com/og-image.png" />
 
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Games Showcase — Built with MindPalace" />
-  <meta name="twitter:description" content="Reference demos and shipped games built with MindPalace across Android, Web, 2D, and Hybrid 3D." />
+  <meta name="twitter:description" content="Reference demos and shipped games built with MindPalace across Desktop, Android, Web, 2D, and 3D." />
   <meta name="twitter:image" content="https://mindpalaceengine.com/og-image.png" />
 
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
@@ -63,7 +63,7 @@
           <h1 class="section-title" id="games-page-title">Built with MindPalace</h1>
           <p class="section-desc">Reference demos and community titles running deterministic 60 Hz Rust gameplay on Android and WebAssembly. Share builds or chat with creators on <a class="inline-link" href="https://www.reddit.com/r/MindpalaceEngine/" target="_blank" rel="noopener noreferrer">r/MindpalaceEngine</a>.</p>
         </div>
-        <a class="btn btn-primary" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/issues/new?labels=showcase&amp;title=Showcase%3A+%5BGame+Title%5D&amp;body=**Game+Title%3A**+%0A**Status%3A**+Released+%2F+Playable+Demo%0A**Platforms%3A**+Android+%2F+Web%0A**Dimensions%3A**+2D+%2F+Hybrid+3D%0A**Scripting%3A**+JSON+Scene+%2F+Rust+%2F+Luau%0A**Link%3A**+%0A**Short+Description%3A**+%0A**Screenshot+(attach+below)%3A**+" target="_blank" rel="noopener noreferrer">Submit your game &rarr;</a>
+        <a class="btn btn-primary" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/issues/new?labels=showcase&amp;title=Showcase%3A+%5BGame+Title%5D&amp;body=**Game+Title%3A**+%0A**Status%3A**+Released+%2F+Playable+Demo%0A**Platforms%3A**+Android+%2F+Web%0A**Dimensions%3A**+2D+%2F+3D%0A**Scripting%3A**+JSON+Scene+%2F+Rust+%2F+Luau%0A**Link%3A**+%0A**Short+Description%3A**+%0A**Screenshot+(attach+below)%3A**+" target="_blank" rel="noopener noreferrer">Submit your game &rarr;</a>
       </div>
     </section>
 
@@ -76,25 +76,46 @@
           <button class="filter-pill" type="button" data-filter="android" aria-pressed="false">Android</button>
           <button class="filter-pill" type="button" data-filter="web" aria-pressed="false">Web</button>
           <button class="filter-pill" type="button" data-filter="2d" aria-pressed="false">2D</button>
-          <button class="filter-pill" type="button" data-filter="hybrid-3d" aria-pressed="false">Hybrid 3D</button>
+          <button class="filter-pill" type="button" data-filter="3d" aria-pressed="false">3D</button>
         </div>
 
         <div class="games-grid" id="games-grid">
           <!-- Static fallback rendered immediately before JS hydrates -->
           <article class="game-card">
             <div class="game-card-media">
-              <img class="is-portrait" src="../assets/images/star-sweeper.png" alt="Star Sweeper gameplay render" width="1080" height="2400" />
+              <img class="is-landscape" src="../assets/images/obsidian-sanctum.png" alt="Obsidian Sanctum showcase render" width="1280" height="720" />
             </div>
             <div class="game-card-body">
               <div class="stage-meta">
                 <span class="badge badge-blue">Engine Demo</span>
-                <span class="meta-spec">2D <span class="meta-sep">&middot;</span> Android <span class="meta-sep">&middot;</span> Web</span>
+                <span class="meta-spec">3D <span class="meta-sep">&middot;</span> Desktop <span class="meta-sep">&middot;</span> Android <span class="meta-sep">&middot;</span> Web</span>
               </div>
-              <h2>Star Sweeper</h2>
-              <p>A complete 2D arcade reference game featuring responsive controls, particle effects, sound, and deterministic replays that run identically on Android and the Web.</p>
-              <div class="meta-spec meta-spec-pass">4.68 MB Android Build <span class="meta-sep">&middot;</span> 60 Hz Deterministic <span class="meta-sep">&middot;</span> 2D + Audio</div>
+              <h2>Obsidian Sanctum</h2>
+              <p>Real-engine 3D stone courtyard rendered with 4x MSAA, 3-cascade CSM directional moonlight, 12 dynamic point lights, procedural stone/bronze/rune textures, alpha_blend obelisk rings, and a crisp Renderer2D HUD overlay.</p>
+              <div class="meta-spec meta-spec-pass">4x MSAA + 3-Cascade CSM <span class="meta-sep">&middot;</span> 12 Dynamic Point Lights <span class="meta-sep">&middot;</span> Renderer2D HUD</div>
+              <pre class="game-card-cmd"><code>cargo run --release --locked -p m4_hybrid_3d --example showcase_obsidian_sanctum</code></pre>
               <div class="game-card-actions">
-                <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m2_arcade" target="_blank" rel="noopener noreferrer">Explore Demo Code</a>
+                <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m4_hybrid_3d/examples/showcase_sanctum" target="_blank" rel="noopener noreferrer">Explore Showcase Code</a>
+                <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki/Architecture" target="_blank" rel="noopener noreferrer">Engine Docs</a>
+              </div>
+            </div>
+          </article>
+
+          <article class="game-card">
+            <div class="game-card-media">
+              <img class="is-landscape" src="../assets/images/lantern-harbor.png" alt="Lantern Harbor showcase render" width="1280" height="720" />
+            </div>
+            <div class="game-card-body">
+              <div class="stage-meta">
+                <span class="badge badge-blue">Engine Demo</span>
+                <span class="meta-spec">HD-2D <span class="meta-sep">&middot;</span> Desktop <span class="meta-sep">&middot;</span> Android <span class="meta-sep">&middot;</span> Web</span>
+              </div>
+              <h2>Lantern Harbor</h2>
+              <p>Atmospheric twilight harbor featuring custom WGSL Material2d sky, shimmering water reflections, and volumetric lantern glow shaders paired with a layered procedural painterly atlas, drifting particles, and a cozy-RPG SDF HUD.</p>
+              <div class="meta-spec meta-spec-pass">Custom WGSL Shaders <span class="meta-sep">&middot;</span> Water Reflections + Glow <span class="meta-sep">&middot;</span> Layered Atlas + SDF HUD</div>
+              <pre class="game-card-cmd"><code>cargo run --release --locked -p m4_hybrid_3d --example showcase_lantern_harbor</code></pre>
+              <div class="game-card-actions">
+                <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m4_hybrid_3d/examples/showcase_harbor" target="_blank" rel="noopener noreferrer">Explore Showcase Code</a>
                 <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki" target="_blank" rel="noopener noreferrer">Engine Docs</a>
               </div>
             </div>
@@ -102,18 +123,19 @@
 
           <article class="game-card">
             <div class="game-card-media">
-              <img class="is-portrait" src="../assets/images/hybrid-3d.png" alt="Hybrid 3D Showcase render" width="1080" height="2400" />
+              <img class="is-landscape" src="../assets/images/aegis-protocol.png" alt="Aegis Protocol showcase render" width="1280" height="720" />
             </div>
             <div class="game-card-body">
               <div class="stage-meta">
                 <span class="badge badge-blue">Engine Demo</span>
-                <span class="meta-spec">Hybrid 3D <span class="meta-sep">&middot;</span> Android <span class="meta-sep">&middot;</span> Web</span>
+                <span class="meta-spec">Isometric 3D <span class="meta-sep">&middot;</span> Desktop <span class="meta-sep">&middot;</span> Android <span class="meta-sep">&middot;</span> Web</span>
               </div>
-              <h2>Hybrid 3D Showcase</h2>
-              <p>Shows how MindPalace combines lit 3D geometry with a crisp 2D UI layer in one lightweight package. If your game is 2D-only, the 3D engine is completely left out.</p>
-              <div class="meta-spec meta-spec-pass">0 KB in 2D Games <span class="meta-sep">&middot;</span> Android &amp; Web <span class="meta-sep">&middot;</span> WebGPU + WebGL2</div>
+              <h2>Aegis Protocol</h2>
+              <p>Isometric tactical battle powered by orthographic Camera3D, 4x MSAA, CSM shadows, articulated 3D mechs, tactical holographic overlays, and Camera3D::project_to_canvas floating unit plates.</p>
+              <div class="meta-spec meta-spec-pass">Orthographic Camera3D <span class="meta-sep">&middot;</span> 4x MSAA + CSM Shadows <span class="meta-sep">&middot;</span> Projected 3D&rarr;2D Plates</div>
+              <pre class="game-card-cmd"><code>cargo run --release --locked -p m4_hybrid_3d --example showcase_aegis_protocol</code></pre>
               <div class="game-card-actions">
-                <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m4_hybrid_3d" target="_blank" rel="noopener noreferrer">Explore Demo Code</a>
+                <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m4_hybrid_3d/examples/showcase_aegis" target="_blank" rel="noopener noreferrer">Explore Showcase Code</a>
                 <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki/Architecture" target="_blank" rel="noopener noreferrer">Engine Docs</a>
               </div>
             </div>
@@ -123,7 +145,7 @@
             <span class="badge badge-blue">Open Submissions</span>
             <h2>Share your game</h2>
             <p>Shipped a title or built a playable prototype with MindPalace? Open a showcase issue and get featured here.</p>
-            <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/issues/new?labels=showcase&amp;title=Showcase%3A+%5BGame+Title%5D&amp;body=**Game+Title%3A**+%0A**Status%3A**+Released+%2F+Playable+Demo%0A**Platforms%3A**+Android+%2F+Web%0A**Dimensions%3A**+2D+%2F+Hybrid+3D%0A**Scripting%3A**+JSON+Scene+%2F+Rust+%2F+Luau%0A**Link%3A**+%0A**Short+Description%3A**+%0A**Screenshot+(attach+below)%3A**+" target="_blank" rel="noopener noreferrer">Submit your game &rarr;</a>
+            <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/issues/new?labels=showcase&amp;title=Showcase%3A+%5BGame+Title%5D&amp;body=**Game+Title%3A**+%0A**Status%3A**+Released+%2F+Playable+Demo%0A**Platforms%3A**+Android+%2F+Web%0A**Dimensions%3A**+2D+%2F+3D%0A**Scripting%3A**+JSON+Scene+%2F+Rust+%2F+Luau%0A**Link%3A**+%0A**Short+Description%3A**+%0A**Screenshot+(attach+below)%3A**+" target="_blank" rel="noopener noreferrer">Submit your game &rarr;</a>
           </article>
         </div>
       </div>

@@ -89,28 +89,34 @@
                 <span class="meta-sep" aria-hidden="true">&middot;</span>
                 <a href="https://docs.rs/mindpalace-core" target="_blank" rel="noopener noreferrer">docs.rs &nearr;</a>
                 <span class="meta-sep" aria-hidden="true">&middot;</span>
-                <a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">v0.20.0 Changelog &nearr;</a>
+                <a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/releases/tag/v0.20.0" target="_blank" rel="noopener noreferrer">v0.20.0 Release &nearr;</a>
               </div>
             </div>
           </div>
         </div>
 
-        <div class="hero-visual corner-ticks" aria-label="Star Sweeper and Hybrid 3D showcase renders">
+        <div class="hero-visual corner-ticks" aria-label="Obsidian Sanctum, Lantern Harbor, and Aegis Protocol real-engine renders">
           <span class="tick tick-tl" aria-hidden="true"></span>
           <span class="tick tick-tr" aria-hidden="true"></span>
           <span class="tick tick-bl" aria-hidden="true"></span>
           <span class="tick tick-br" aria-hidden="true"></span>
-          <div class="device-stack">
-            <div class="device-frame device-primary">
-              <img src="./assets/images/star-sweeper.png" alt="Star Sweeper 2D arcade game rendered by MindPalace" width="1080" height="2400" />
+          <div class="hero-showcase">
+            <div class="hero-shot is-primary">
+              <img src="./assets/images/obsidian-sanctum.png" alt="Obsidian Sanctum: 3D stone courtyard with 4x MSAA, CSM shadows, 12 point lights, glowing cyan obelisk, and Renderer2D HUD" width="1280" height="720" />
             </div>
-            <div class="device-frame device-secondary">
-              <img src="./assets/images/hybrid-3d.png" alt="Hybrid 3D lit cube with 2D HUD overlay rendered by MindPalace" width="1080" height="2400" />
+            <div class="hero-shot-pair">
+              <div class="hero-shot">
+                <img src="./assets/images/lantern-harbor.png" alt="Lantern Harbor: HD-2D twilight harbor with custom WGSL water reflections, lantern glow, particles, and SDF RPG HUD" width="1280" height="720" />
+              </div>
+              <div class="hero-shot">
+                <img src="./assets/images/aegis-protocol.png" alt="Aegis Protocol: isometric orthographic 3D mech tactics battle with CSM shadows and projected 3D-to-2D unit plates" width="1280" height="720" />
+              </div>
             </div>
           </div>
-          <div class="device-captions">
-            <span>Star Sweeper &middot; 2D Arcade</span>
-            <span>Hybrid 3D &middot; 3D + Crisp 2D UI</span>
+          <div class="hero-captions">
+            <span>Obsidian Sanctum &middot; 3D Action</span>
+            <span>Lantern Harbor &middot; HD-2D RPG</span>
+            <span>Aegis Protocol &middot; Isometric 3D</span>
           </div>
         </div>
       </div>
@@ -121,19 +127,19 @@
       <div class="container proof-strip">
         <div class="proof-item">
           <div class="proof-value">4.68 MB</div>
-          <div class="proof-label">Tiny Android game size (under 5 MB base)</div>
+          <div class="proof-label">Base Android APK (&lt; 5 MB gate)</div>
         </div>
         <div class="proof-item">
-          <div class="proof-value">0</div>
-          <div class="proof-label">Runtime memory stutters (18/18 suites)</div>
+          <div class="proof-value">18/18 &times; 2</div>
+          <div class="proof-label">Zero-alloc suites (0 heap B &times; 2 toolchains)</div>
         </div>
         <div class="proof-item">
-          <div class="proof-value">60 Hz</div>
-          <div class="proof-label">Identical replays (24/24 matrix checks)</div>
+          <div class="proof-value">24/24</div>
+          <div class="proof-label">Determinism matrix checks at 60 Hz</div>
         </div>
         <div class="proof-item">
           <div class="proof-value">20</div>
-          <div class="proof-label">Modular open-source Rust packages</div>
+          <div class="proof-label">Modular crates published on crates.io</div>
         </div>
       </div>
     </section>
@@ -145,7 +151,7 @@
           <div>
             <span class="section-kicker">Showcase</span>
             <h2 class="section-title" id="games-title">Built with MindPalace</h2>
-            <p class="section-desc">Playable demos built with MindPalace &mdash; and space for games from the community.</p>
+            <p class="section-desc">Live 1280&times;720 real-engine renders across 3D Action, HD-2D RPG, and Isometric 3D Tactics &mdash; plus space for community games.</p>
           </div>
           <a class="btn btn-secondary btn-sm" href="./games/">View all games &rarr;</a>
         </div>
@@ -158,33 +164,37 @@
                 <span class="tick tick-tr" aria-hidden="true"></span>
                 <span class="tick tick-bl" aria-hidden="true"></span>
                 <span class="tick tick-br" aria-hidden="true"></span>
-                <img class="is-portrait" src="./assets/images/star-sweeper.png" alt="Star Sweeper gameplay render" width="1080" height="2400" />
+                <img class="is-landscape" src="./assets/images/obsidian-sanctum.png" alt="Obsidian Sanctum showcase render" width="1280" height="720" />
               </div>
               <div>
                 <div class="stage-meta">
                   <span class="badge badge-blue">Engine Demo</span>
-                  <span class="meta-spec">2D <span class="meta-sep">&middot;</span> Android <span class="meta-sep">&middot;</span> Web</span>
+                  <span class="meta-spec">3D <span class="meta-sep">&middot;</span> Desktop <span class="meta-sep">&middot;</span> Android <span class="meta-sep">&middot;</span> Web</span>
                 </div>
-                <h3 class="stage-title">Star Sweeper</h3>
-                <p class="stage-tagline">Fast-paced 2D arcade shooter built to prove tiny builds and smooth performance</p>
-                <p class="stage-desc">A complete 2D arcade reference game featuring responsive controls, particle effects, sound, and deterministic replays that run identically on Android and the Web.</p>
+                <h3 class="stage-title">Obsidian Sanctum</h3>
+                <p class="stage-tagline">3D Action &middot; Hybrid 2D HUD</p>
+                <p class="stage-desc">Real-engine 3D stone courtyard rendered with 4x MSAA, 3-cascade CSM directional moonlight, 12 dynamic point lights, procedural stone/bronze/rune textures, alpha_blend obelisk rings, and a crisp Renderer2D HUD overlay.</p>
                 <div class="stage-metrics meta-spec meta-spec-pass">
-                  <span>4.68 MB Android Build</span>
+                  <span>4x MSAA + 3-Cascade CSM</span>
                   <span class="meta-sep">&middot;</span>
-                  <span>60 Hz Deterministic</span>
+                  <span>12 Dynamic Point Lights</span>
                   <span class="meta-sep">&middot;</span>
-                  <span>2D + Audio</span>
+                  <span>Renderer2D HUD</span>
                 </div>
+                <pre class="stage-repro"><code>cargo run --release --locked -p m4_hybrid_3d --example showcase_obsidian_sanctum</code></pre>
                 <div class="stage-actions">
-                  <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m2_arcade" target="_blank" rel="noopener noreferrer">Explore Demo Code</a>
-                  <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki" target="_blank" rel="noopener noreferrer">Engine Docs</a>
+                  <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/tree/main/examples/m4_hybrid_3d/examples/showcase_sanctum" target="_blank" rel="noopener noreferrer">Explore Showcase Code</a>
+                  <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki/Architecture" target="_blank" rel="noopener noreferrer">Engine Docs</a>
                 </div>
               </div>
             </div>
           </div>
 
           <div class="stage-controls">
-            <div class="stage-dots" id="stage-dots" role="tablist" aria-label="Choose slide"></div>
+            <div class="stage-indicator">
+              <div class="stage-dots" id="stage-dots" role="tablist" aria-label="Choose slide"></div>
+              <span class="stage-counter" id="stage-counter" aria-live="polite">1 / 3</span>
+            </div>
             <div class="stage-arrows">
               <button class="btn btn-ghost btn-sm" type="button" id="stage-prev" aria-label="Previous slide">&larr; Prev</button>
               <button class="btn btn-ghost btn-sm" type="button" id="stage-next" aria-label="Next slide">Next &rarr;</button>
@@ -195,7 +205,7 @@
             <p><strong>Built something with MindPalace?</strong> Share your game or prototype to get featured in the showcase.</p>
             <div class="stage-cta-actions">
               <a class="inline-link" href="https://www.reddit.com/r/MindpalaceEngine/" target="_blank" rel="noopener noreferrer">Discuss on r/MindpalaceEngine &nearr;</a>
-              <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/issues/new?labels=showcase&amp;title=Showcase%3A+%5BGame+Title%5D&amp;body=**Game+Title%3A**+%0A**Status%3A**+Released+%2F+Playable+Demo%0A**Platforms%3A**+Android+%2F+Web%0A**Dimensions%3A**+2D+%2F+Hybrid+3D%0A**Scripting%3A**+JSON+Scene+%2F+Rust+%2F+Luau%0A**Link%3A**+%0A**Short+Description%3A**+%0A**Screenshot+(attach+below)%3A**+" target="_blank" rel="noopener noreferrer">Share your game &rarr;</a>
+              <a class="btn btn-primary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/issues/new?labels=showcase&amp;title=Showcase%3A+%5BGame+Title%5D&amp;body=**Game+Title%3A**+%0A**Status%3A**+Released+%2F+Playable+Demo%0A**Platforms%3A**+Android+%2F+Web%0A**Dimensions%3A**+2D+%2F+3D%0A**Scripting%3A**+JSON+Scene+%2F+Rust+%2F+Luau%0A**Link%3A**+%0A**Short+Description%3A**+%0A**Screenshot+(attach+below)%3A**+" target="_blank" rel="noopener noreferrer">Share your game &rarr;</a>
             </div>
           </div>
         </div>
@@ -209,34 +219,34 @@
           <div>
             <span class="section-kicker">What&rsquo;s New</span>
             <h2 class="section-title" id="whats-new-title">What&rsquo;s new in v0.20.0</h2>
-            <p class="section-desc">First-class Web 3D with keyboard input, 3D camera rigs &amp; A* pathfinding, procedural SFX, and standalone project templates.</p>
+            <p class="section-desc">New 3D/HD-2D showcases, first-class Web 3D with keyboard input, <code>mp_audio::synth</code>, 3D camera rigs &amp; A*, standalone <code>crates.io</code> templates, and hardened 12-tool <code>mp mcp</code>.</p>
           </div>
-          <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Read full v0.20.0 release notes &rarr;</a>
+          <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/releases/tag/v0.20.0" target="_blank" rel="noopener noreferrer">Read v0.20.0 release notes &rarr;</a>
         </div>
 
         <div class="bento-release">
           <article class="release-card is-wide">
             <span class="release-tag">Web 3D &amp; Input</span>
-            <h3>First-Class Web 3D &amp; Keyboard Input</h3>
-            <p>Render multi-object 3D scenes in the browser with full keyboard controls, built-in setup diagnostics, and instant bundle validation without rebuilding.</p>
-            <pre class="release-cmd"><code>mp build web --validate-only ./star-sweeper</code></pre>
+            <h3>First-Class Web 3D &amp; Gameplay Keyboard API</h3>
+            <p>Render multi-object 3D scenes in the browser via <code>mp_web::start_3d</code> and <code>DrawList3D</code>, read keyboard state with <code>is_key_down</code>/<code>keys_pressed</code>, surface CSP diagnostics, and validate staged bundles without rebuilding.</p>
+            <pre class="release-cmd"><code>mp build web --validate-only ./my-game/dist/web</code></pre>
           </article>
           <article class="release-card">
-            <span class="release-tag">Gameplay Rigs</span>
-            <h3>3D Camera Rigs &amp; A* Pathfinding</h3>
-            <p>Drive 3D cameras with <code>Camera3DRig</code>, project screen coordinates into world rays, add zero-alloc grid pathfinding, and show overlay banners.</p>
-            <pre class="release-cmd"><code>Camera3DRig &middot; tilemap_astar &middot; Banner</code></pre>
+            <span class="release-tag">3D Rigs &amp; Pathfinding</span>
+            <h3>Camera3DRig &amp; Zero-Alloc A*</h3>
+            <p>Drive 3D cameras with <code>Camera3DRig</code>, project unit plates via <code>Camera3D::project_to_canvas</code> / <code>unproject_ray</code>, run zero-alloc <code>tilemap_astar</code>, and display overlay banners.</p>
+            <pre class="release-cmd"><code>Camera3DRig &middot; project_to_canvas &middot; tilemap_astar</code></pre>
           </article>
           <article class="release-card">
-            <span class="release-tag">Audio Engine</span>
-            <h3>Procedural SFX &amp; Zero-Alloc Audio</h3>
-            <p>Synthesize deterministic 48 kHz stereo sound effects in code with ADSR envelopes, tone sweeps, and noise bursts on a zero-alloc queue.</p>
-            <pre class="release-cmd"><code>AdsrEnvelope &middot; tone_sweep &middot; AudioCueQueue</code></pre>
+            <span class="release-tag">Audio &amp; Showcases</span>
+            <h3>Procedural SFX &amp; 3 Flagship Renders</h3>
+            <p>Synthesize deterministic 48 kHz stereo audio with <code>mp_audio::synth</code> (<code>AdsrEnvelope</code>, <code>tone_sweep</code>, <code>noise_burst</code>) on <code>AudioCueQueue</code>, demonstrated by Obsidian Sanctum, Lantern Harbor, and Aegis Protocol.</p>
+            <pre class="release-cmd"><code>mp_audio::synth &middot; AudioCueQueue</code></pre>
           </article>
           <article class="release-card is-wide">
-            <span class="release-tag">Developer Ergonomics</span>
-            <h3>Standalone Templates &amp; Faster Setup</h3>
-            <p>Scaffold standalone <code>crates.io</code> projects with <code>--template 3d</code> and <code>--template slice</code>, simpler ECS and physics helpers, and automatic toolchain checks in <code>mp doctor</code>.</p>
+            <span class="release-tag">Templates &amp; Agent MCP</span>
+            <h3>Standalone crates.io Templates &amp; Hardened MCP</h3>
+            <p>Scaffold standalone <code>crates.io</code> projects with <code>--template 3d</code> and <code>--template slice</code>, verify toolchains in <code>mp doctor</code>, and connect AI agents to 12 hardened headless tools in <code>mp mcp</code> (<code>&le; 8 KB</code>, no GUI editor needed).</p>
             <pre class="release-cmd"><code>mp new ./my-3d-game --template 3d</code></pre>
           </article>
         </div>
@@ -249,8 +259,8 @@
         <div class="section-header-row">
           <div>
             <span class="section-kicker">AI Workflow</span>
-            <h2 class="section-title" id="workflow-title">A workflow both humans and AI can trust</h2>
-            <p class="section-desc">Instead of guessing whether a change broke your game, MindPalace lets you &mdash; or your AI coding assistant &mdash; check, see, test, and export automatically.</p>
+            <h2 class="section-title" id="workflow-title">Headless self-verification with bounded agent cost</h2>
+            <p class="section-desc">Edit, validate, deterministically replay, snapshot, and audit games without an open GUI editor &mdash; with bounded tool schemas (<code>mp mcp &le; 8 KB</code> across 12 tools; <code>mp capabilities --json &le; 24 KB</code>). See <a class="inline-link" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/BENCHMARKS.md" target="_blank" rel="noopener noreferrer">BENCHMARKS.md</a> for methodology and caveats.</p>
           </div>
           <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki/CLI-Reference" target="_blank" rel="noopener noreferrer">Full CLI &amp; MCP Docs &rarr;</a>
         </div>
@@ -287,13 +297,13 @@
             <div class="workflow-panel" id="wf-panel-new" role="tabpanel" aria-labelledby="wf-tab-new">
               <div class="pane-chrome">
                 <span class="pane-title"><span class="pane-dot" aria-hidden="true"></span>terminal &middot; mp new</span>
-                <button class="copy-btn pane-copy" type="button" data-copy-cmd="mp new ./star-sweeper --template 2d-arcade">Copy</button>
+                <button class="copy-btn pane-copy" type="button" data-copy-cmd="mp new ./my-game --template 2d-arcade">Copy</button>
               </div>
               <div class="pane-body">
                 <span class="panel-kicker">Start in Seconds</span>
                 <p class="section-desc" style="margin-top:0.5rem;">Create a ready-to-run standalone project with scenes, assets, and an Android shell already configured.</p>
-                <pre class="workflow-terminal"><code><span class="accent">$</span> mp new ./star-sweeper --template 2d-arcade
-<span class="ok">Created</span> ./star-sweeper (standalone crates.io mode, Android &amp; Web ready)</code></pre>
+                <pre class="workflow-terminal"><code><span class="accent">$</span> mp new ./my-game --template 2d-arcade
+<span class="ok">Created</span> ./my-game (standalone crates.io mode, Android &amp; Web ready)</code></pre>
                 <div class="meta-spec">
                   <span>Templates: empty, 2d-arcade, rust, luau, 3d, slice</span>
                   <span class="meta-sep">&middot;</span>
@@ -305,12 +315,12 @@
             <div class="workflow-panel" id="wf-panel-check" role="tabpanel" aria-labelledby="wf-tab-check" hidden>
               <div class="pane-chrome">
                 <span class="pane-title"><span class="pane-dot" aria-hidden="true"></span>terminal &middot; mp check</span>
-                <button class="copy-btn pane-copy" type="button" data-copy-cmd="mp check ./star-sweeper --json">Copy</button>
+                <button class="copy-btn pane-copy" type="button" data-copy-cmd="mp check ./my-game --json">Copy</button>
               </div>
               <div class="pane-body">
                 <span class="panel-kicker">Catch Bugs Early</span>
                 <p class="section-desc" style="margin-top:0.5rem;">Run one command to validate scenes, check scripts or Rust code, simulate gameplay, and verify the screen &mdash; returning clear pass/fail hints.</p>
-                <pre class="workflow-terminal"><code><span class="accent">$</span> mp check ./star-sweeper --json
+                <pre class="workflow-terminal"><code><span class="accent">$</span> mp check ./my-game --json
 { <span class="blue">"ok"</span>: <span class="ok">true</span>, <span class="blue">"stages"</span>: ["validate", "sim", "snap"] }</code></pre>
               </div>
             </div>
@@ -318,12 +328,12 @@
             <div class="workflow-panel" id="wf-panel-snap" role="tabpanel" aria-labelledby="wf-tab-snap" hidden>
               <div class="pane-chrome">
                 <span class="pane-title"><span class="pane-dot" aria-hidden="true"></span>terminal &middot; mp snap</span>
-                <button class="copy-btn pane-copy" type="button" data-copy-cmd="mp snap --scene ./star-sweeper --filmstrip --gif">Copy</button>
+                <button class="copy-btn pane-copy" type="button" data-copy-cmd="mp snap --scene ./my-game --filmstrip --gif">Copy</button>
               </div>
               <div class="pane-body">
                 <span class="panel-kicker">Visual Verification</span>
                 <p class="section-desc" style="margin-top:0.5rem;">Capture screenshots, filmstrips, debug overlays, and GIFs automatically so you and your agent can inspect how the game actually looks.</p>
-                <pre class="workflow-terminal"><code><span class="accent">$</span> mp snap --scene ./star-sweeper --filmstrip --gif</code></pre>
+                <pre class="workflow-terminal"><code><span class="accent">$</span> mp snap --scene ./my-game --filmstrip --gif</code></pre>
                 <div class="golden-strip" aria-label="Sample golden verification frames">
                   <figure class="golden-item">
                     <img src="./assets/images/goldens/m2_arcade_t0_all.png" alt="Golden frame for m2_arcade at tick 0" width="270" height="480" loading="lazy" />
@@ -348,19 +358,19 @@
             <div class="workflow-panel" id="wf-panel-verify" role="tabpanel" aria-labelledby="wf-tab-verify" hidden>
               <div class="pane-chrome">
                 <span class="pane-title"><span class="pane-dot" aria-hidden="true"></span>terminal &middot; mp sim</span>
-                <button class="copy-btn pane-copy" type="button" data-copy-cmd="mp sim ./star-sweeper --ticks 600 --input ./test-input.json --expect ed1947465865795a --json">Copy</button>
+                <button class="copy-btn pane-copy" type="button" data-copy-cmd="mp sim ./my-game --ticks 600 --seed 42 --date 2026-01-01 --expect 04f1d8d81584f121 --json">Copy</button>
               </div>
               <div class="pane-body">
                 <span class="badge badge-pass">24/24 Determinism Checks PASS</span>
-                <p class="section-desc" style="margin-top:0.65rem;">Replay ten seconds of gameplay from a saved input file to confirm your latest edit didn&rsquo;t silently break physics or game rules.</p>
-                <pre class="workflow-terminal"><code><span class="accent">$</span> mp sim ./star-sweeper --ticks 600 --input ./test-input.json \
-    --expect ed1947465865795a --json
+                <p class="section-desc" style="margin-top:0.65rem;">Replay ten seconds of gameplay headlessly to confirm your latest edit didn&rsquo;t silently break physics or game rules.</p>
+                <pre class="workflow-terminal"><code><span class="accent">$</span> mp sim ./my-game --ticks 600 --seed 42 --date 2026-01-01 \
+    --expect 04f1d8d81584f121 --json
 <span class="ok">PASS</span> replay matches baseline (exit 0)</code></pre>
                 <details class="tech-details">
                   <summary>View verified 600-tick replay hashes (24/24 matrix checks)</summary>
                   <div class="hash-list" aria-label="Locked 600-tick determinism hashes">
-                    <div class="hash-row"><span>Star Sweeper, replay</span><code>ed1947465865795a</code></div>
-                    <div class="hash-row"><span>Star Sweeper, no input</span><code>f55156021c8928ca</code></div>
+                    <div class="hash-row"><span>2D arcade example (m2_arcade), replay</span><code>ed1947465865795a</code></div>
+                    <div class="hash-row"><span>2D arcade example (m2_arcade), no input</span><code>f55156021c8928ca</code></div>
                     <div class="hash-row"><span>Fresh 2d-arcade</span><code>04f1d8d81584f121</code></div>
                     <div class="hash-row"><span>2D physics world</span><code>fa0e4d70d541df7e</code></div>
                     <div class="hash-row"><span>Luau state</span><code>a323325b725f8342</code></div>
@@ -373,14 +383,14 @@
             <div class="workflow-panel" id="wf-panel-build" role="tabpanel" aria-labelledby="wf-tab-build" hidden>
               <div class="pane-chrome">
                 <span class="pane-title"><span class="pane-dot" aria-hidden="true"></span>terminal &middot; mp build</span>
-                <button class="copy-btn pane-copy" type="button" data-copy-cmd="mp build web --release --single-file --portal poki ./star-sweeper">Copy</button>
+                <button class="copy-btn pane-copy" type="button" data-copy-cmd="mp build web --release --single-file --portal poki ./my-game">Copy</button>
               </div>
               <div class="pane-body">
                 <span class="panel-kicker">Ship Everywhere You Target</span>
                 <p class="section-desc" style="margin-top:0.5rem;">Package compact Google Play-ready Android builds or self-contained offline Web games, and validate staged bundles with <code>--validate-only</code>.</p>
-                <pre class="workflow-terminal"><code><span class="accent">$</span> mp build android --release --apk --abi arm64-v8a ./star-sweeper
-<span class="accent">$</span> mp build web --release --single-file --portal poki ./star-sweeper
-<span class="accent">$</span> mp build web --validate-only ./star-sweeper/dist/web</code></pre>
+                <pre class="workflow-terminal"><code><span class="accent">$</span> mp build android --release --apk --abi arm64-v8a ./my-game
+<span class="accent">$</span> mp build web --release --single-file --portal poki ./my-game
+<span class="accent">$</span> mp build web --validate-only ./my-game/dist/web</code></pre>
                 <div class="meta-spec">
                   <span class="meta-spec-pass">Base Android APK &lt; 5 MB</span>
                   <span class="meta-sep">&middot;</span>
@@ -397,10 +407,10 @@
                 <button class="copy-btn pane-copy" type="button" data-copy-cmd="mp mcp configure cursor --mode cautious">Copy</button>
               </div>
               <div class="pane-body">
-                <span class="panel-kicker">Plug Into Your AI Editor</span>
-                <p class="section-desc" style="margin-top:0.5rem;">Generate ready-to-use MCP configuration for Claude, Cursor, Codex, or OpenCode with safety modes that control what an AI agent can run.</p>
+                <span class="panel-kicker">Headless Stdio MCP &mdash; No GUI Editor Required</span>
+                <p class="section-desc" style="margin-top:0.5rem;">Generate ready-to-use MCP configuration for Claude, Cursor, Codex, or OpenCode with bounded tool schemas (<code>mp mcp &le; 8 KB</code>, 12 safety-annotated tools; <code>mp capabilities --json &le; 24 KB</code>).</p>
                 <pre class="workflow-terminal"><code><span class="accent">$</span> mp mcp configure cursor --mode cautious
-<span class="ok">Ready</span> 12 safety-annotated tools configured</code></pre>
+<span class="ok">Ready</span> 12 safety-annotated tools configured (&le; 8,192 B schema)</code></pre>
                 <details class="tech-details">
                   <summary>View 12 MCP tool names &amp; context budget (&le; 8,192 B)</summary>
                   <div class="tool-grid" aria-label="Verified MCP tools">
@@ -424,7 +434,7 @@
         </div>
 
         <details class="exit-codes">
-          <summary>View technical specs: exit codes (0&ndash;5) &amp; agent surface (28.2 KB reading path &middot; &le; 8 KB MCP)</summary>
+          <summary>View technical specs: exit codes (0&ndash;5) &amp; bounded agent surface (mp mcp &le; 8 KB / 12 tools &middot; mp capabilities &le; 24 KB)</summary>
           <div class="exit-codes-grid">
             <div class="exit-code-row"><code>0</code><span>Success &mdash; bounded JSON reports may include warnings.</span></div>
             <div class="exit-code-row"><code>1</code><span>Validation or usage error &mdash; fix scene JSON, asset refs, or flags.</span></div>
@@ -456,7 +466,7 @@
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
             </span>
             <h3>2D First, 3D When You Need It</h3>
-            <p>Build sharp, responsive 2D games out of the box, or enable hybrid 3D with shadows, skeletal animation, camera rigs, and Web 3D whenever your project calls for it.</p>
+            <p>Build sharp, responsive 2D games out of the box, or enable full 3D with shadows, skeletal animation, camera rigs, and Web 3D whenever your project calls for it.</p>
             <span class="arch-proof">0 KB 3D overhead in 2D builds</span>
           </article>
           <article class="arch-item">
@@ -465,7 +475,7 @@
             </span>
             <h3>Smooth, Predictable Gameplay</h3>
             <p>A fixed 60 Hz simulation and zero-allocation game loop prevent random frame spikes and guarantee replays behave the exact same way on every device.</p>
-            <span class="arch-proof">0 post-warmup heap allocations (18/18 suites) &middot; up to 512 bodies</span>
+            <span class="arch-proof">0 post-warmup heap allocations (18/18 &times; 2 toolchains) &middot; up to 512 bodies</span>
           </article>
           <article class="arch-item">
             <span class="arch-icon" aria-hidden="true">

@@ -121,13 +121,19 @@ function initWorkflowTabs() {
 function renderSlideMarkup(item) {
   const statusLabel = item.status === 'released' ? 'Released' : 'Engine Demo';
   const statusClass = item.status === 'released' ? 'badge-pass' : 'badge-blue';
-  const orientClass = item.imageOrientation === 'landscape' ? 'is-landscape' : 'is-portrait';
+  const isLandscape = item.imageOrientation === 'landscape';
+  const orientClass = isLandscape ? 'is-landscape' : 'is-portrait';
+  const imgW = isLandscape ? 1280 : 1080;
+  const imgH = isLandscape ? 720 : 2400;
   const specs = [item.dimensions, ...(item.platforms || [])]
     .map((s) => escapeHtml(s))
     .join(' <span class="meta-sep" aria-hidden="true">&middot;</span> ');
   const metrics = (item.metrics || [])
     .map((m) => escapeHtml(m))
     .join(' <span class="meta-sep" aria-hidden="true">&middot;</span> ');
+  const repro = item.reproCommand
+    ? `<pre class="stage-repro"><code>${escapeHtml(item.reproCommand)}</code></pre>`
+    : '';
   const links = (item.links || [])
     .map((link, i) => {
       const cls = i === 0 ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
@@ -142,7 +148,7 @@ function renderSlideMarkup(item) {
         <span class="tick tick-tr" aria-hidden="true"></span>
         <span class="tick tick-bl" aria-hidden="true"></span>
         <span class="tick tick-br" aria-hidden="true"></span>
-        <img class="${orientClass}" src="./${escapeHtml(item.image)}" alt="${escapeHtml(item.title)} showcase render" width="1080" height="2400" />
+        <img class="${orientClass}" src="./${escapeHtml(item.image)}" alt="${escapeHtml(item.title)} showcase render" width="${imgW}" height="${imgH}" />
       </div>
       <div>
         <div class="stage-meta">
@@ -153,6 +159,7 @@ function renderSlideMarkup(item) {
         <p class="stage-tagline">${escapeHtml(item.tagline)}</p>
         <p class="stage-desc">${escapeHtml(item.description)}</p>
         <div class="stage-metrics meta-spec meta-spec-pass">${metrics}</div>
+        ${repro}
         <div class="stage-actions">${links}</div>
       </div>
     </div>`;
@@ -162,6 +169,7 @@ async function initSlideshow() {
   const root = document.getElementById('games-slideshow');
   const mount = document.getElementById('stage-slide-mount');
   const dotsEl = document.getElementById('stage-dots');
+  const counterEl = document.getElementById('stage-counter');
   const prevBtn = document.getElementById('stage-prev');
   const nextBtn = document.getElementById('stage-next');
   if (!root || !mount || !dotsEl || !prevBtn || !nextBtn) return;
@@ -195,6 +203,9 @@ async function initSlideshow() {
   const goTo = (nextIdx) => {
     index = (nextIdx + items.length) % items.length;
     mount.innerHTML = renderSlideMarkup(items[index]);
+    if (counterEl) {
+      counterEl.textContent = `${index + 1} / ${items.length}`;
+    }
     if (!REDUCED_MOTION()) {
       const slide = mount.querySelector('.stage-slide');
       if (slide) {
