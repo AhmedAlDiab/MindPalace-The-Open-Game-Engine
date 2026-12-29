@@ -1,4 +1,4 @@
-//! Braziers, flames, arcane obelisk, and translucent energy rings.
+//! Braziers, layered flames, arcane obelisk, and translucent energy rings.
 
 use super::mesh_builder::MeshBuilder;
 
@@ -15,83 +15,97 @@ pub fn brazier_positions() -> [[f32; 3]; 8] {
     ]
 }
 
+/// Sculpted dark cast-iron basin with stepped pedestal, ribs, and flared rim.
 pub fn build_brazier_bowl() -> MeshBuilder {
     let mut b = MeshBuilder::new();
-    b.push_box(
-        [0.0, 0.12, 0.0],
-        [0.44, 0.12, 0.44],
-        1.0,
-        [220, 195, 160, 255],
-    );
+    let iron = [165, 172, 188, 255];
+    let iron_dark = [122, 128, 144, 255];
+    b.push_box([0.0, 0.09, 0.0], [0.46, 0.09, 0.46], 1.0, iron_dark);
+    b.push_frustum([0.0, 0.18, 0.0], 0.34, 0.22, 0.16, 8, 0.0, iron);
+    b.push_frustum([0.0, 0.34, 0.0], 0.19, 0.16, 0.44, 8, 0.10, iron_dark);
+    b.push_torus_tilted([0.0, 0.78, 0.0], 0.20, 0.04, 14, 6, 0.0, 0.0, iron);
+    b.push_frustum([0.0, 0.78, 0.0], 0.22, 0.50, 0.32, 12, 0.0, iron_dark);
+    b.push_torus_tilted([0.0, 1.10, 0.0], 0.51, 0.06, 18, 7, 0.0, 0.0, iron);
+    for i in 0..4 {
+        let a = (i as f32) * core::f32::consts::FRAC_PI_2 + 0.35;
+        let rx = a.cos() * 0.42;
+        let rz = a.sin() * 0.42;
+        b.push_box_rot_y([rx, 0.96, rz], [0.045, 0.16, 0.045], a, 1.0, iron);
+    }
+    b
+}
+
+/// Glowing ember bed disk nestled inside the iron brazier basin.
+pub fn build_brazier_ember_bed() -> MeshBuilder {
+    let mut b = MeshBuilder::new();
     b.push_frustum(
-        [0.0, 0.24, 0.0],
-        0.28,
-        0.16,
-        0.58,
-        8,
+        [0.0, 1.04, 0.0],
+        0.38,
+        0.30,
+        0.07,
+        12,
         0.0,
-        [240, 215, 175, 255],
+        [255, 110, 32, 255],
     );
-    b.push_frustum(
-        [0.0, 0.78, 0.0],
-        0.22,
-        0.52,
-        0.34,
+    b.push_dome(
+        [0.0, 1.08, 0.0],
+        0.26,
+        0.08,
+        0.26,
+        3,
         10,
-        0.0,
-        [255, 230, 185, 255],
-    );
-    b.push_torus_tilted(
-        [0.0, 1.12, 0.0],
-        0.50,
-        0.055,
-        16,
-        6,
-        0.0,
-        0.0,
-        [255, 225, 170, 255],
+        [255, 155, 52, 255],
     );
     b
 }
 
+/// Inner white-gold curved flame core tongues.
 pub fn build_brazier_flame() -> MeshBuilder {
     let mut b = MeshBuilder::new();
-    b.push_frustum(
+    b.push_flame_tongue(
         [0.0, 0.02, 0.0],
-        0.28,
-        0.02,
-        0.78,
-        6,
-        0.0,
-        [255, 210, 120, 255],
+        0.18,
+        0.74,
+        [0.06, -0.04],
+        0.2,
+        [255, 240, 185, 255],
+        [255, 195, 78, 255],
     );
-    b.push_frustum(
-        [0.10, 0.04, 0.08],
-        0.15,
-        0.01,
-        0.56,
-        5,
-        0.0,
-        [255, 130, 40, 255],
-    );
-    b.push_frustum(
-        [-0.10, 0.04, -0.07],
-        0.14,
-        0.01,
-        0.50,
-        5,
-        0.0,
-        [255, 115, 30, 255],
-    );
-    b.push_frustum(
-        [-0.04, 0.06, 0.12],
+    b.push_flame_tongue(
+        [-0.08, 0.03, 0.05],
         0.11,
-        0.01,
-        0.42,
-        5,
-        0.0,
-        [255, 160, 55, 255],
+        0.52,
+        [-0.09, 0.05],
+        1.4,
+        [255, 232, 160, 255],
+        [255, 170, 58, 255],
     );
+    b
+}
+
+/// Outer translucent amber/orange flame tongues + rising ember sparks.
+pub fn build_brazier_flame_outer() -> MeshBuilder {
+    type TongueSpec = ([f32; 3], f32, f32, [f32; 2], f32);
+    let mut b = MeshBuilder::new();
+    let tongues: [TongueSpec; 4] = [
+        ([0.02, 0.0, -0.02], 0.30, 0.96, [-0.08, 0.05], 0.8),
+        ([0.14, 0.02, 0.09], 0.19, 0.72, [0.16, 0.08], 2.1),
+        ([-0.15, 0.02, -0.08], 0.18, 0.66, [-0.14, -0.10], 3.4),
+        ([-0.03, 0.03, 0.15], 0.15, 0.58, [0.05, 0.14], 4.6),
+    ];
+    for (p, r, h, bend, ph) in tongues {
+        b.push_flame_tongue(p, r, h, bend, ph, [255, 145, 38, 255], [255, 72, 18, 255]);
+    }
+    let sparks: [[f32; 3]; 5] = [
+        [0.14, 0.92, -0.06],
+        [-0.16, 1.04, 0.10],
+        [0.05, 1.18, 0.14],
+        [-0.08, 1.28, -0.12],
+        [0.18, 1.35, 0.04],
+    ];
+    for sp in sparks {
+        b.push_crystal(sp, 0.022, 0.055, 4, [255, 220, 120, 255]);
+    }
     b
 }
 
@@ -157,9 +171,9 @@ pub fn build_energy_rings() -> MeshBuilder {
 pub fn build_pillar() -> MeshBuilder {
     let mut b = MeshBuilder::new();
     let (p1, p2, p3) = (
-        [220, 226, 240, 255],
-        [235, 240, 252, 255],
-        [225, 232, 246, 255],
+        [210, 218, 236, 255],
+        [226, 232, 248, 255],
+        [215, 224, 242, 255],
     );
     b.push_box([0.0, 0.28, 0.0], [0.74, 0.28, 0.74], 0.6, p1);
     b.push_box([0.0, 0.66, 0.0], [0.60, 0.12, 0.60], 0.7, p2);
@@ -176,13 +190,13 @@ pub fn build_arch() -> MeshBuilder {
         let z = -1.85 + t * 3.7;
         let d = (t - 0.5).abs() * 2.0;
         let y = 1.68 * (1.0 - d.powf(1.55)) + 0.30;
-        b.push_box([0.0, y, z], [0.46, 0.34, 0.22], 0.7, [215, 224, 240, 255]);
+        b.push_box([0.0, y, z], [0.46, 0.34, 0.22], 0.7, [205, 216, 236, 255]);
     }
     b.push_box(
         [0.0, 2.26, 0.0],
         [0.56, 0.26, 2.08],
         0.45,
-        [195, 204, 224, 255],
+        [188, 198, 220, 255],
     );
     b
 }

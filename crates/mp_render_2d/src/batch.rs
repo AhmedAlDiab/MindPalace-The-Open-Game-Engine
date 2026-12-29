@@ -1,8 +1,10 @@
 //! Reusable quad batching with deterministic draw splitting.
 //!
 //! [`QuadBatch`] owns its instances, stable-merge-sort scratch, and draw-range
-//! vectors. Once warmed to the required capacity, [`QuadBatch::build`] performs
-//! no heap allocation. Equal sort keys retain submission order.
+//! vectors. Call [`QuadBatch::with_capacity`] and perform one warmup
+//! [`QuadBatch::build`] / [`QuadBatch::sort`] so `scratch` and `ranges` hold
+//! the required capacity; subsequent frames perform no heap allocation. Equal
+//! sort keys retain submission order.
 
 use crate::blend::BlendMode2D;
 use crate::quad::QuadInstance;
@@ -96,13 +98,14 @@ impl QuadBatch {
         &mut self.instances
     }
 
-    /// Stable sort by `(z_layer, atlas_id, mode)` using reusable scratch.
+    /// Stable sort by `(z_layer, atlas_id, mode, blend_mode)` using reusable scratch.
     pub fn sort(&mut self) {
         stable_sort(&mut self.instances, &mut self.scratch);
         self.dirty = true;
     }
 
-    /// Sort instances and rebuild contiguous draw ranges in reused storage.
+    /// Sort instances by `(z_layer, atlas_id, mode, blend_mode)` and rebuild
+    /// contiguous draw ranges in reused storage (after warmup).
     pub fn build(&mut self) {
         stable_sort(&mut self.instances, &mut self.scratch);
         self.ranges.clear();

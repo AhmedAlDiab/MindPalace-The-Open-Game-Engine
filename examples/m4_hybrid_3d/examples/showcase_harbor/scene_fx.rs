@@ -80,7 +80,9 @@ pub fn add_lanterns_characters_and_fx(
         atlas_slot,
         5.6,
     ));
-    glows.push(([358.0, 362.0], 170.0, [1.0, 0.68, 0.20, 0.66]));
+    glows.push(([360.0, 362.0], 175.0, [1.0, 0.68, 0.20, 0.68]));
+    // Warm radial lantern light pool directly on the timber pier planks beneath Lyra.
+    glows.push(([362.0, 434.0], 150.0, [1.0, 0.62, 0.18, 0.44]));
 
     quads.push(QuadInstance::sprite(
         [432.0, 354.0],
@@ -93,20 +95,20 @@ pub fn add_lanterns_characters_and_fx(
     ));
     glows.push(([432.0, 354.0], 130.0, [0.22, 0.88, 1.0, 0.52]));
 
-    // Foreground framing night foliage boughs.
+    // Crisp silhouetted pine/willow boughs framing outer edges clear of HUD panels.
     quads.push(QuadInstance::sprite(
-        [32.0, 108.0],
-        [190.0, 170.0],
-        0.18,
+        [10.0, 148.0],
+        [152.0, 128.0],
+        0.22,
         UV_FOLIAGE,
         w,
         atlas_slot,
         6.2,
     ));
     quads.push(QuadInstance::sprite(
-        [1242.0, 92.0],
-        [196.0, 178.0],
-        -0.22,
+        [1288.0, 152.0],
+        [164.0, 132.0],
+        -0.42,
         UV_FOLIAGE,
         [0.85, 0.90, 1.0, 1.0],
         atlas_slot,

@@ -74,6 +74,11 @@ impl AegisMechs {
     }
 }
 
+fn push_contact_ring(joint: &mut MeshBuilder, radius: f32) {
+    let dark = [38, 44, 58, 255];
+    joint.push_cylinder([0.0, 0.042, 0.0], radius, radius * 0.94, 0.04, 14, dark);
+}
+
 fn build_vanguard(
     body: &mut MeshBuilder,
     joint: &mut MeshBuilder,
@@ -83,29 +88,41 @@ fn build_vanguard(
 ) {
     let (b0, j0, g0) = (body.verts.len(), joint.verts.len(), glow.verts.len());
     let col = [235, 242, 255, 255];
-    let dk = [145, 158, 178, 255];
-    // Wide armored feet & reverse-joint legs.
+    let dk = [132, 145, 168, 255];
+    // Dark ground-contact pad so cobalt legs pop cleanly off cyan holo grid.
+    push_contact_ring(joint, 0.86);
+    // Bent reverse-joint legs with splayed armored feet & knee actuators.
     for &sx in &[-0.44_f32, 0.44] {
-        body.push_box([sx, 0.14, 0.08], [0.22, 0.14, 0.36], 0.8, col);
-        joint.push_box([sx, 0.58, 0.12], [0.12, 0.38, 0.12], 0.8, dk);
-        body.push_box([sx, 0.96, -0.08], [0.16, 0.24, 0.22], 0.8, col);
-        joint.push_box([sx, 1.24, -0.02], [0.11, 0.22, 0.14], 0.8, dk);
+        body.push_tapered_box([sx, 0.14, 0.14], [0.24, 0.36], [0.16, 0.24], 0.12, col);
+        let s1 = joint.verts.len();
+        joint.push_cylinder([0.0, 0.0, 0.0], 0.11, 0.09, 0.62, 8, dk);
+        joint.pitch_range(s1, [0.0; 3], -0.22);
+        joint.transform_range(s1, [sx, 0.20, 0.04], 0.0);
+        joint.push_cylinder_z([sx - 0.11, 0.78, -0.06], 0.13, 0.13, 0.22, 8, dk);
+        let s2 = body.verts.len();
+        body.push_tapered_box([0.0, 0.28, 0.0], [0.15, 0.18], [0.18, 0.22], 0.28, col);
+        body.pitch_range(s2, [0.0; 3], 0.24);
+        body.transform_range(s2, [sx, 0.76, -0.08], 0.0);
     }
-    // Pelvis & angular armored cockpit torso.
-    joint.push_box([0.0, 1.38, 0.0], [0.36, 0.18, 0.30], 0.8, dk);
-    body.push_box([0.0, 1.88, 0.06], [0.58, 0.42, 0.48], 0.5, col);
-    body.push_box([0.0, 2.34, -0.02], [0.28, 0.14, 0.26], 0.6, col);
-    // Left shoulder 6-tube missile pod.
-    body.push_box([-0.68, 2.36, 0.0], [0.26, 0.28, 0.32], 0.8, col);
-    // Right arm heavy twin-rail cyan rail-cannon.
-    joint.push_box([0.74, 1.82, 0.16], [0.16, 0.20, 0.36], 0.8, dk);
-    body.push_box([0.74, 1.82, 0.78], [0.14, 0.14, 0.66], 0.6, col);
-    glow.push_box([0.74, 1.82, 1.48], [0.09, 0.09, 0.12], 1.0, [255; 4]);
-    glow.push_box([0.74, 1.82, 0.90], [0.06, 0.05, 0.48], 1.0, [255; 4]);
-    // Cyan cockpit visor & back thruster vents.
-    glow.push_box([0.0, 1.96, 0.56], [0.32, 0.08, 0.03], 1.0, [255; 4]);
-    glow.push_box([-0.24, 1.92, -0.46], [0.12, 0.18, 0.04], 1.0, [255; 4]);
-    glow.push_box([0.24, 1.92, -0.46], [0.12, 0.18, 0.04], 1.0, [255; 4]);
+    // Pelvis & tapered armored cockpit carapace.
+    joint.push_tapered_box([0.0, 1.36, 0.0], [0.30, 0.26], [0.40, 0.32], 0.18, dk);
+    body.push_tapered_box([0.0, 1.90, 0.06], [0.48, 0.42], [0.62, 0.50], 0.44, col);
+    body.push_tapered_box([0.0, 2.38, -0.04], [0.32, 0.28], [0.20, 0.20], 0.14, col);
+    // Angled left shoulder missile pod + right armored pauldron.
+    let lp0 = body.verts.len();
+    body.push_tapered_box([-0.74, 2.28, 0.0], [0.24, 0.30], [0.20, 0.26], 0.26, col);
+    body.pitch_range(lp0, [-0.74, 2.28, 0.0], -0.10);
+    body.push_tapered_box([0.68, 2.18, 0.06], [0.22, 0.28], [0.16, 0.22], 0.18, col);
+    // Right arm heavy cylindrical twin-rail cyan rail-cannon.
+    joint.push_cylinder_z([0.74, 1.82, -0.06], 0.15, 0.14, 0.44, 10, dk);
+    body.push_cylinder_z([0.74, 1.82, 0.26], 0.11, 0.085, 1.18, 10, col);
+    joint.push_cylinder_z([0.74, 1.82, 0.96], 0.125, 0.125, 0.14, 10, dk);
+    glow.push_cylinder_z([0.74, 1.82, 1.42], 0.065, 0.045, 0.12, 8, [255; 4]);
+    glow.push_box([0.74, 1.82, 0.86], [0.05, 0.04, 0.44], 1.0, [255; 4]);
+    // Recessed cyan cockpit visor & back thruster vents.
+    glow.push_box([0.0, 1.98, 0.56], [0.30, 0.065, 0.025], 1.0, [255; 4]);
+    glow.push_box([-0.24, 1.92, -0.46], [0.11, 0.16, 0.03], 1.0, [255; 4]);
+    glow.push_box([0.24, 1.92, -0.46], [0.11, 0.16, 0.03], 1.0, [255; 4]);
 
     body.transform_range(b0, pos, yaw);
     joint.transform_range(j0, pos, yaw);
@@ -121,26 +138,30 @@ fn build_raider(
 ) {
     let (b0, j0, g0) = (body.verts.len(), joint.verts.len(), glow.verts.len());
     let obs = [215, 215, 228, 255];
-    let dk = [132, 138, 152, 255];
+    let dk = [126, 134, 150, 255];
+    push_contact_ring(joint, 0.80);
     for &sx in &[-0.42_f32, 0.42] {
-        body.push_box([sx, 0.13, 0.04], [0.20, 0.13, 0.30], 0.8, obs);
-        joint.push_box([sx, 0.62, 0.02], [0.11, 0.42, 0.12], 0.8, dk);
-        body.push_box([sx, 1.02, -0.06], [0.15, 0.22, 0.20], 0.8, obs);
+        body.push_tapered_box([sx, 0.12, 0.08], [0.22, 0.30], [0.14, 0.20], 0.11, obs);
+        let s1 = joint.verts.len();
+        joint.push_cylinder([0.0, 0.0, 0.0], 0.10, 0.085, 0.64, 8, dk);
+        joint.pitch_range(s1, [0.0; 3], -0.18);
+        joint.transform_range(s1, [sx, 0.18, 0.02], 0.0);
+        body.push_tapered_box([sx, 1.04, -0.06], [0.14, 0.18], [0.17, 0.22], 0.24, obs);
     }
-    // Predatory angled carapace torso & jagged shoulders.
+    // Predatory sloped carapace torso & beveled angular shoulders.
     let t0 = body.verts.len();
-    body.push_box([0.0, 1.72, 0.04], [0.54, 0.40, 0.44], 0.5, obs);
-    body.push_box([-0.68, 2.02, 0.02], [0.24, 0.22, 0.28], 0.8, obs);
-    body.push_box([0.68, 2.02, 0.02], [0.24, 0.22, 0.28], 0.8, obs);
-    body.pitch_range(t0, [0.0, 1.4, 0.0], 0.14);
-    // Rotary autocannon arm & plasma lance arm.
-    joint.push_box([-0.72, 1.56, 0.48], [0.12, 0.12, 0.52], 0.8, dk);
-    joint.push_box([0.72, 1.62, 0.52], [0.10, 0.10, 0.62], 0.8, dk);
+    body.push_tapered_box([0.0, 1.72, 0.04], [0.46, 0.38], [0.58, 0.48], 0.42, obs);
+    body.push_tapered_box([-0.68, 2.02, 0.02], [0.24, 0.26], [0.16, 0.20], 0.24, obs);
+    body.push_tapered_box([0.68, 2.02, 0.02], [0.24, 0.26], [0.16, 0.20], 0.24, obs);
+    body.pitch_range(t0, [0.0, 1.4, 0.0], 0.16);
+    // Cylindrical rotary autocannon & plasma lance barrels.
+    joint.push_cylinder_z([-0.72, 1.56, 0.02], 0.11, 0.09, 0.92, 8, dk);
+    joint.push_cylinder_z([0.72, 1.62, 0.02], 0.095, 0.075, 1.08, 8, dk);
     // Glowing crimson optics & weapon tips.
-    glow.push_box([-0.18, 1.80, 0.52], [0.11, 0.05, 0.03], 1.0, [255; 4]);
-    glow.push_box([0.18, 1.80, 0.52], [0.11, 0.05, 0.03], 1.0, [255; 4]);
-    glow.push_box([0.72, 1.62, 1.18], [0.07, 0.07, 0.14], 1.0, [255; 4]);
-    glow.push_box([0.0, 1.78, -0.44], [0.22, 0.12, 0.04], 1.0, [255; 4]);
+    glow.push_box([-0.18, 1.82, 0.50], [0.10, 0.045, 0.025], 1.0, [255; 4]);
+    glow.push_box([0.18, 1.82, 0.50], [0.10, 0.045, 0.025], 1.0, [255; 4]);
+    glow.push_cylinder_z([0.72, 1.62, 1.08], 0.055, 0.04, 0.14, 8, [255; 4]);
+    glow.push_box([0.0, 1.78, -0.44], [0.20, 0.10, 0.03], 1.0, [255; 4]);
 
     body.transform_range(b0, pos, yaw);
     joint.transform_range(j0, pos, yaw);

@@ -32,7 +32,7 @@ pub(crate) fn valid_point_origin_size(point: [f32; 2], origin: [f32; 2], size: [
 }
 
 pub(crate) fn to_i32_checked(value: f32) -> Option<i32> {
-    if !value.is_finite() || value < i32::MIN as f32 || value > i32::MAX as f32 {
+    if !value.is_finite() || value < i32::MIN as f32 || value >= 2147483648.0_f32 {
         return None;
     }
     Some(value as i32)
@@ -244,4 +244,17 @@ pub fn iso_extruded_pos(center: [f32; 2], elevation: f32, height_px: f32) -> [f3
 /// Deterministic sort key `(col + row, elevation, col)`.
 pub fn iso_sort_key(col: i32, row: i32, elevation: i32) -> (i32, i32, i32) {
     (col.saturating_add(row), elevation, col)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::to_i32_checked;
+
+    #[test]
+    fn to_i32_checked_rejects_two_to_31_and_accepts_neighbors() {
+        assert_eq!(to_i32_checked(2147483648.0_f32), None);
+        assert_eq!(to_i32_checked(2147483520.0_f32), Some(2147483520));
+        assert_eq!(to_i32_checked(i32::MIN as f32), Some(i32::MIN));
+        assert_eq!(to_i32_checked(-2147483904.0_f32), None);
+    }
 }

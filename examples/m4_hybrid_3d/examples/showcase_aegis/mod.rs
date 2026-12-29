@@ -8,6 +8,7 @@ mod lighting;
 mod materials;
 mod mechs;
 mod mesh_builder;
+mod mesh_shapes;
 mod textures;
 
 use std::path::Path;

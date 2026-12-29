@@ -85,7 +85,7 @@ impl ValidationReport {
         });
     }
 
-    /// Record a non-fatal validation warning.
+    /// Record a non-fatal validation warning, capped at [`MAX_ERRORS`].
     pub fn warning(
         &mut self,
         file: &str,
@@ -93,6 +93,19 @@ impl ValidationReport {
         code: &str,
         message: impl Into<String>,
     ) {
+        if self.warnings.len() >= MAX_ERRORS {
+            if self.warnings[MAX_ERRORS - 1].code != "TOO_MANY_WARNINGS" {
+                self.warnings.truncate(MAX_ERRORS - 1);
+                self.warnings.push(ValidationError {
+                    file: file.to_owned(),
+                    path: "$".into(),
+                    code: "TOO_MANY_WARNINGS".into(),
+                    message: format!("Showing the first {} warnings", MAX_ERRORS - 1),
+                    hint: String::new(),
+                });
+            }
+            return;
+        }
         self.warnings.push(ValidationError {
             file: file.to_owned(),
             path: path.into(),
@@ -103,10 +116,13 @@ impl ValidationReport {
     }
 }
 
-/// Parse and validate a scene, returning either the typed scene or a report.
+/// Parse and validate a scene, returning the typed scene alongside any non-fatal warnings.
 ///
-/// `file` is echoed into every error so callers can aggregate many files.
-pub fn validate_scene(file: &str, json: &str) -> Result<Scene, ValidationReport> {
+/// `file` is echoed into every error and warning so callers can aggregate many files.
+pub fn validate_scene_with_warnings(
+    file: &str,
+    json: &str,
+) -> Result<(Scene, Vec<ValidationError>), ValidationReport> {
     let mut report = ValidationReport::default();
 
     // Parse once as a Value so syntax errors get a clean `$` path.
@@ -129,10 +145,17 @@ pub fn validate_scene(file: &str, json: &str) -> Result<Scene, ValidationReport>
 
     validate_scene_semantics(file, &scene, &mut report);
     if report.is_ok() {
-        Ok(scene)
+        Ok((scene, report.warnings))
     } else {
         Err(report)
     }
+}
+
+/// Parse and validate a scene, returning either the typed scene or a report.
+///
+/// `file` is echoed into every error so callers can aggregate many files.
+pub fn validate_scene(file: &str, json: &str) -> Result<Scene, ValidationReport> {
+    validate_scene_with_warnings(file, json).map(|(scene, _)| scene)
 }
 
 /// Semantic checks that serde cannot express: ranges, finiteness, collisions.
@@ -192,43 +215,42 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
             "TOO_MANY_ENTITIES",
             format!("{total_entities} entities exceeds the 100000 limit"),
         );
-        return;
-    }
-
-    let mut seen_ids = std::collections::BTreeSet::new();
-    let mut seen_camera = false;
-    for (index, entity) in scene.root_entities.iter().enumerate() {
-        let base = format!("$.root_entities[{index}]");
-        if entity.components.camera_2d.is_some() && std::mem::replace(&mut seen_camera, true) {
-            report.error(
-                file,
-                format!("{base}.components.Camera2D"),
-                "DUPLICATE_CAMERA",
-                "at most one Camera2D is allowed",
-            );
+    } else {
+        let mut seen_ids = std::collections::BTreeSet::new();
+        let mut seen_camera = false;
+        for (index, entity) in scene.root_entities.iter().enumerate() {
+            let base = format!("$.root_entities[{index}]");
+            if entity.components.camera_2d.is_some() && std::mem::replace(&mut seen_camera, true) {
+                report.error(
+                    file,
+                    format!("{base}.components.Camera2D"),
+                    "DUPLICATE_CAMERA",
+                    "at most one Camera2D is allowed",
+                );
+            }
+            if entity.id == Some(u64::MAX) {
+                report.error(
+                    file,
+                    format!("{base}.id"),
+                    "ID_RESERVED",
+                    format!(
+                        "entity id {} is reserved by the automatic id allocator",
+                        u64::MAX
+                    ),
+                );
+            }
+            if let Some(id) = entity.id
+                && !seen_ids.insert(id)
+            {
+                report.error(
+                    file,
+                    format!("{base}.id"),
+                    "DUPLICATE_ID",
+                    format!("entity id {id} is used more than once"),
+                );
+            }
+            validate_entity(file, &base, entity, report);
         }
-        if entity.id == Some(u64::MAX) {
-            report.error(
-                file,
-                format!("{base}.id"),
-                "ID_RESERVED",
-                format!(
-                    "entity id {} is reserved by the automatic id allocator",
-                    u64::MAX
-                ),
-            );
-        }
-        if let Some(id) = entity.id
-            && !seen_ids.insert(id)
-        {
-            report.error(
-                file,
-                format!("{base}.id"),
-                "DUPLICATE_ID",
-                format!("entity id {id} is used more than once"),
-            );
-        }
-        validate_entity(file, &base, entity, report);
     }
     effects::validate_effects(file, scene, report);
     crate::prefabs::validate_prefabs(file, scene, report);
@@ -532,6 +554,40 @@ fn validate_shape(file: &str, base: &str, shape: &ShapeSdf, report: &mut Validat
     }
 }
 
+pub(crate) fn is_safe_relative_asset(raw: &str) -> bool {
+    use std::path::{Component, Path};
+
+    if raw.is_empty() || raw.contains('\0') {
+        return false;
+    }
+    let bytes = raw.as_bytes();
+    let has_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if raw.starts_with('/') || raw.starts_with('\\') || has_drive {
+        return false;
+    }
+    if raw.split(['/', '\\']).any(|seg| seg == "..") {
+        return false;
+    }
+    let path = Path::new(raw);
+    if path.is_absolute() || path.has_root() {
+        return false;
+    }
+    path.components().all(|c| {
+        !matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    })
+}
+
+pub(crate) fn is_safe_2d_asset(raw: &str) -> bool {
+    if let Some(rest) = raw.strip_prefix("../assets/") {
+        is_safe_relative_asset(rest)
+    } else {
+        is_safe_relative_asset(raw)
+    }
+}
+
 fn validate_sprite(file: &str, base: &str, sprite: &SpriteRenderer, report: &mut ValidationReport) {
     if sprite.atlas.trim().is_empty() {
         report.error(
@@ -539,6 +595,13 @@ fn validate_sprite(file: &str, base: &str, sprite: &SpriteRenderer, report: &mut
             format!("{base}.atlas"),
             "EMPTY_ASSET_PATH",
             "atlas path must not be empty",
+        );
+    } else if !is_safe_2d_asset(&sprite.atlas) {
+        report.error(
+            file,
+            format!("{base}.atlas"),
+            "UNSAFE_PATH",
+            "atlas path must be a safe relative path",
         );
     }
     if sprite.frame.trim().is_empty() {
@@ -560,6 +623,13 @@ fn validate_nine_slice(file: &str, base: &str, nine: &NineSlice, report: &mut Va
             format!("{base}.atlas"),
             "EMPTY_ASSET_PATH",
             "atlas path must not be empty",
+        );
+    } else if !is_safe_2d_asset(&nine.atlas) {
+        report.error(
+            file,
+            format!("{base}.atlas"),
+            "UNSAFE_PATH",
+            "atlas path must be a safe relative path",
         );
     }
     if nine.frame.trim().is_empty() {
@@ -592,6 +662,13 @@ fn validate_text(file: &str, base: &str, text: &TextMsdf, report: &mut Validatio
             format!("{base}.font"),
             "EMPTY_ASSET_PATH",
             "font path must not be empty",
+        );
+    } else if !is_safe_2d_asset(&text.font) {
+        report.error(
+            file,
+            format!("{base}.font"),
+            "UNSAFE_PATH",
+            "font path must be a safe relative path",
         );
     }
     if text.text.is_empty() {
@@ -934,4 +1011,108 @@ fn validation_report_overflow_replaces_only_last_error() {
             .count(),
         1
     );
+}
+
+#[test]
+fn validation_report_warning_overflow_caps_at_max_errors() {
+    let mut report = ValidationReport::default();
+    for index in 0..MAX_ERRORS {
+        report.warning("f", index.to_string(), "ZERO_SCALE", "zero");
+    }
+    assert_eq!(report.warnings.len(), MAX_ERRORS);
+    assert_eq!(report.warnings[MAX_ERRORS - 1].path, "255");
+    for _ in 0..100 {
+        report.warning("f", "overflow", "EMPTY_TEXT", "empty");
+    }
+    assert_eq!(report.warnings.len(), MAX_ERRORS);
+    assert_eq!(report.warnings[MAX_ERRORS - 1].code, "TOO_MANY_WARNINGS");
+    assert_eq!(
+        report
+            .warnings
+            .iter()
+            .filter(|e| e.code == "TOO_MANY_WARNINGS")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn validate_scene_with_warnings_surfaces_zero_scale_and_empty_text() {
+    let json = r#"{
+        "version": 1,
+        "name": "warn_demo",
+        "canvas": { "width": 100, "height": 100 },
+        "root_entities": [{
+            "id": 1,
+            "components": {
+                "Transform": { "x": 10.0, "y": 10.0, "scale_x": 0.0 },
+                "TextMsdf": { "font": "assets/font.msdf.json", "text": "" }
+            }
+        }]
+    }"#;
+    let (_scene, warnings) = validate_scene_with_warnings("warn.json", json).expect("valid scene");
+    assert!(warnings.iter().any(|w| w.code == "ZERO_SCALE"));
+    assert!(warnings.iter().any(|w| w.code == "EMPTY_TEXT"));
+}
+
+#[test]
+fn too_many_entities_still_runs_structural_checks() {
+    let mut scene: Scene = serde_json::from_str(
+        r#"{"version":1,"name":"big","canvas":{"width":10,"height":10},"root_entities":[]}"#,
+    )
+    .unwrap();
+    scene.instances.push(crate::InstanceTable {
+        prefab: "missing_prefab".into(),
+        fields: Vec::new(),
+        rows: vec![Vec::new(); 100_001],
+    });
+    scene.tweens.push(crate::TweenDef {
+        entity: 99,
+        property: crate::TweenPropertyName::Position,
+        from: [0.0; 4],
+        to: [1.0; 4],
+        seconds: -1.0,
+        easing: crate::EasingName::Linear,
+    });
+    let mut report = ValidationReport::default();
+    validate_scene_semantics("big.json", &scene, &mut report);
+    assert!(report.errors.iter().any(|e| e.code == "TOO_MANY_ENTITIES"));
+    assert!(report.errors.iter().any(|e| e.code == "UNKNOWN_PREFAB"));
+    assert!(report.errors.iter().any(|e| e.code == "INVALID_TWEEN"));
+}
+
+#[test]
+fn unsafe_2d_asset_paths_rejected_while_sibling_assets_allowed() {
+    assert!(is_safe_2d_asset("../assets/textures/ui.atlas.json"));
+    for bad in [
+        "../escape.atlas.json",
+        "../../escape.wgsl",
+        "../assets/../../escape.json",
+        "/abs/path.atlas.json",
+        "C:\\drive\\a.atlas.json",
+        "\\\\unc\\share\\a.atlas.json",
+        "..\\assets\\foo.atlas.json",
+        "a\0b.atlas.json",
+    ] {
+        assert!(!is_safe_2d_asset(bad), "expected unsafe: {bad}");
+    }
+    let bad_scene = r#"{
+        "version": 1,
+        "name": "unsafe_assets",
+        "canvas": { "width": 100, "height": 100 },
+        "root_entities": [
+            { "id": 1, "components": { "SpriteRenderer": { "atlas": "../escape.atlas.json", "frame": "a" } } },
+            { "id": 2, "components": { "NineSlice": { "atlas": "/abs/ui.atlas.json", "frame": "a", "border": [1,1,1,1] } } },
+            { "id": 3, "components": { "TextMsdf": { "font": "C:\\fonts\\f.msdf.json", "text": "x" } } },
+            { "id": 4, "components": { "Tilemap": { "atlas": "\\\\unc\\s\\t.atlas.json", "tile_size": [8,8], "rows": ["."], "legend": {} } } },
+            { "id": 5, "components": { "Material2d": { "shader": "../../escape.wgsl" } } }
+        ]
+    }"#;
+    let report = validate_scene("unsafe.json", bad_scene).unwrap_err();
+    let unsafe_count = report
+        .errors
+        .iter()
+        .filter(|e| e.code == "UNSAFE_PATH")
+        .count();
+    assert_eq!(unsafe_count, 5, "{:?}", report.errors);
 }

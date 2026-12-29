@@ -80,6 +80,7 @@ pub(crate) struct WgpuStore {
     pub(crate) targets: SlotArena<WgpuTargetEntry>,
     pub(crate) surface_target: Option<RenderTargetId>,
     pending_checks: Vec<(TextureId, ValidationFuture)>,
+    completed_checks: Vec<TextureId>,
 }
 
 impl WgpuStore {
@@ -95,6 +96,7 @@ impl WgpuStore {
             targets: SlotArena::with_arena(arena_id),
             surface_target: None,
             pending_checks: Vec::new(),
+            completed_checks: Vec::new(),
         }
     }
 }
@@ -350,6 +352,7 @@ impl GpuBackend for WgpuBackend {
     fn destroy_texture(&mut self, id: TextureId) {
         let mut store = self.lock();
         store.pending_checks.retain(|(tid, _)| *tid != id);
+        store.completed_checks.retain(|tid| *tid != id);
         if let Some(entry) = store
             .textures
             .remove(id.arena(), id.index(), id.generation())
@@ -477,7 +480,13 @@ impl GpuBackend for WgpuBackend {
                 }
                 Err(RenderError::Readback(err.to_string()))
             }
-            Poll::Ready(None) => Ok(id),
+            Poll::Ready(None) => {
+                if store.completed_checks.len() >= 64 {
+                    store.completed_checks.remove(0);
+                }
+                store.completed_checks.push(id);
+                Ok(id)
+            }
             Poll::Pending => {
                 store.pending_checks.push((id, fut));
                 Ok(id)
@@ -487,9 +496,14 @@ impl GpuBackend for WgpuBackend {
 
     fn poll_pending_texture_validation(&mut self, id: TextureId) -> Option<Result<(), String>> {
         let mut store = self.lock();
-        let Some(pos) = store.pending_checks.iter().position(|(tid, _)| *tid == id) else {
+        if let Some(pos) = store.completed_checks.iter().position(|tid| *tid == id) {
+            let _ = store.completed_checks.swap_remove(pos);
             return Some(Ok(()));
-        };
+        }
+        let pos = store
+            .pending_checks
+            .iter()
+            .position(|(tid, _)| *tid == id)?;
         let _ = self.gpu.device.poll(wgpu::PollType::Poll);
         match store.pending_checks[pos]
             .1

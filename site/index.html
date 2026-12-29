@@ -24,10 +24,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" />
 
-  <link rel="stylesheet" href="./css/tokens.css" />
-  <link rel="stylesheet" href="./css/base.css" />
-  <link rel="stylesheet" href="./css/sections.css" />
-  <script src="./js/main.js" defer></script>
+  <link rel="stylesheet" href="./css/tokens.css?v=0.20.0-r2" />
+  <link rel="stylesheet" href="./css/base.css?v=0.20.0-r2" />
+  <link rel="stylesheet" href="./css/sections.css?v=0.20.0-r2" />
+  <script src="./js/main.js?v=0.20.0-r2" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -100,23 +100,53 @@
           <span class="tick tick-tr" aria-hidden="true"></span>
           <span class="tick tick-bl" aria-hidden="true"></span>
           <span class="tick tick-br" aria-hidden="true"></span>
-          <div class="hero-showcase">
-            <div class="hero-shot is-primary">
-              <img src="./assets/images/obsidian-sanctum.png" alt="Obsidian Sanctum: 3D stone courtyard with 4x MSAA, CSM shadows, 12 point lights, glowing cyan obelisk, and Renderer2D HUD" width="1280" height="720" />
-            </div>
+          <div class="hero-showcase" id="hero-triptych">
+            <button
+              class="hero-shot is-primary is-active"
+              type="button"
+              data-hero-slot="primary"
+              data-hero-id="obsidian-sanctum"
+              aria-pressed="true"
+              aria-label="Featured preview: Obsidian Sanctum"
+            >
+              <img src="./assets/images/obsidian-sanctum.png?v=0.20.0-r2" alt="Obsidian Sanctum: 3D stone courtyard with 4x MSAA, CSM shadows, 12 point lights, glowing cyan obelisk, and Renderer2D HUD" width="1280" height="720" />
+            </button>
             <div class="hero-shot-pair">
-              <div class="hero-shot">
-                <img src="./assets/images/lantern-harbor.png" alt="Lantern Harbor: HD-2D twilight harbor with custom WGSL water reflections, lantern glow, particles, and SDF RPG HUD" width="1280" height="720" />
-              </div>
-              <div class="hero-shot">
-                <img src="./assets/images/aegis-protocol.png" alt="Aegis Protocol: isometric orthographic 3D mech tactics battle with CSM shadows and projected 3D-to-2D unit plates" width="1280" height="720" />
-              </div>
+              <button
+                class="hero-shot"
+                type="button"
+                data-hero-slot="secondary"
+                data-hero-id="lantern-harbor"
+                aria-pressed="false"
+                aria-label="Preview Lantern Harbor"
+              >
+                <img src="./assets/images/lantern-harbor.png?v=0.20.0-r2" alt="Lantern Harbor: HD-2D twilight harbor with custom WGSL water reflections, lantern glow, particles, and SDF RPG HUD" width="1280" height="720" />
+              </button>
+              <button
+                class="hero-shot"
+                type="button"
+                data-hero-slot="secondary"
+                data-hero-id="aegis-protocol"
+                aria-pressed="false"
+                aria-label="Preview Aegis Protocol"
+              >
+                <img src="./assets/images/aegis-protocol.png?v=0.20.0-r2" alt="Aegis Protocol: isometric orthographic 3D mech tactics battle with CSM shadows and projected 3D-to-2D unit plates" width="1280" height="720" />
+              </button>
             </div>
           </div>
-          <div class="hero-captions">
-            <span>Obsidian Sanctum &middot; 3D Action</span>
-            <span>Lantern Harbor &middot; HD-2D RPG</span>
-            <span>Aegis Protocol &middot; Isometric 3D</span>
+          <div class="hero-captions" role="group" aria-label="Choose featured showcase preview">
+            <button class="hero-caption-btn is-active" type="button" data-hero-id="obsidian-sanctum" aria-pressed="true">
+              <strong>Obsidian Sanctum</strong>
+              <span>3D Action</span>
+            </button>
+            <button class="hero-caption-btn" type="button" data-hero-id="lantern-harbor" aria-pressed="false">
+              <strong>Lantern Harbor</strong>
+              <span>HD-2D RPG</span>
+            </button>
+            <button class="hero-caption-btn" type="button" data-hero-id="aegis-protocol" aria-pressed="false">
+              <strong>Aegis Protocol</strong>
+              <span>Isometric 3D</span>
+            </button>
           </div>
         </div>
       </div>
@@ -164,7 +194,7 @@
                 <span class="tick tick-tr" aria-hidden="true"></span>
                 <span class="tick tick-bl" aria-hidden="true"></span>
                 <span class="tick tick-br" aria-hidden="true"></span>
-                <img class="is-landscape" src="./assets/images/obsidian-sanctum.png" alt="Obsidian Sanctum showcase render" width="1280" height="720" />
+                <img class="is-landscape" src="./assets/images/obsidian-sanctum.png?v=0.20.0-r2" alt="Obsidian Sanctum showcase render" width="1280" height="720" />
               </div>
               <div>
                 <div class="stage-meta">
@@ -507,7 +537,7 @@
             </span>
             <h3>Tested Offline, End to End</h3>
             <p>Validate scenes, record replays, profile scripts, capture screenshots, and verify final builds offline before you ever upload to a store.</p>
-            <span class="arch-proof">1,519 host tests &middot; 24/24 determinism checks &middot; 12 MCP tools</span>
+            <span class="arch-proof">1,922 workspace tests &middot; 24/24 determinism checks &middot; 12 MCP tools</span>
           </article>
         </div>
       </div>

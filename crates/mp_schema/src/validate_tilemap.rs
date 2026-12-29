@@ -39,6 +39,15 @@ pub(super) fn validate_tilemap(
             );
             false
         }
+        Some(atlas) if !super::is_safe_2d_asset(atlas) => {
+            report.error(
+                file,
+                format!("{base}.atlas"),
+                "UNSAFE_PATH",
+                "tilemap atlas path must be a safe relative path",
+            );
+            true
+        }
         Some(_) => true,
         None => false,
     };

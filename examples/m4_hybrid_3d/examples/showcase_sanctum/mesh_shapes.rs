@@ -148,4 +148,138 @@ impl MeshBuilder {
             );
         }
     }
+
+    /// Curved tapered organic flame tongue rising from `base` with sinusoidal sway.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_flame_tongue(
+        &mut self,
+        base: [f32; 3],
+        radius: f32,
+        height: f32,
+        bend: [f32; 2],
+        phase: f32,
+        col_bot: [u8; 4],
+        col_top: [u8; 4],
+    ) {
+        let rings = 6usize;
+        let sides = 7usize;
+        let lerp_c = |a: [u8; 4], b: [u8; 4], t: f32| -> [u8; 4] {
+            [
+                (a[0] as f32 + (b[0] as f32 - a[0] as f32) * t) as u8,
+                (a[1] as f32 + (b[1] as f32 - a[1] as f32) * t) as u8,
+                (a[2] as f32 + (b[2] as f32 - a[2] as f32) * t) as u8,
+                255,
+            ]
+        };
+        let ring_pt = |t: f32, ang: f32| -> [f32; 3] {
+            let sway = (t * core::f32::consts::PI * 1.45 + phase).sin() * t * 0.085;
+            let cx = base[0] + bend[0] * t * t + sway;
+            let cz = base[2] + bend[1] * t * t + sway * 0.55;
+            let cy = base[1] + height * t;
+            let bulge = (1.0 - t * 0.92).powf(0.75) * (0.85 + 0.35 * (t * 2.4).sin().max(0.0));
+            let r = radius * bulge;
+            [cx + ang.cos() * r, cy, cz + ang.sin() * r]
+        };
+        for r_idx in 0..rings {
+            let t0 = r_idx as f32 / rings as f32;
+            let t1 = (r_idx + 1) as f32 / rings as f32;
+            let col = lerp_c(col_bot, col_top, (t0 + t1) * 0.5);
+            for s in 0..sides {
+                let a0 = (s as f32 / sides as f32) * core::f32::consts::TAU;
+                let a1 = ((s + 1) as f32 / sides as f32) * core::f32::consts::TAU;
+                let p0 = ring_pt(t0, a0);
+                let p1 = ring_pt(t0, a1);
+                let p2 = ring_pt(t1, a1);
+                let p3 = ring_pt(t1, a0);
+                if r_idx + 1 == rings {
+                    let tip = ring_pt(1.0, 0.0);
+                    self.push_tri(p1, p0, tip, [1.0, t0], [0.0, t0], [0.5, 1.0], col_top);
+                } else {
+                    self.push_quad(p1, p0, p3, p2, [0.5, 0.5], col);
+                }
+            }
+        }
+    }
+
+    /// Rounded dome cap (for sculpted pauldrons and helm crowns).
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_dome(
+        &mut self,
+        center: [f32; 3],
+        rx: f32,
+        ry: f32,
+        rz: f32,
+        rings: usize,
+        segs: usize,
+        col: [u8; 4],
+    ) {
+        let pt = |phi: f32, th: f32| -> ([f32; 3], [f32; 3]) {
+            let cp = phi.cos();
+            let sp = phi.sin();
+            let (ct, st) = (th.cos(), th.sin());
+            let p = [
+                center[0] + rx * cp * ct,
+                center[1] + ry * sp,
+                center[2] + rz * cp * st,
+            ];
+            let n = norm3([cp * ct / rx, sp / ry, cp * st / rz]);
+            (p, n)
+        };
+        for r in 0..rings {
+            let p0 = (r as f32 / rings as f32) * core::f32::consts::FRAC_PI_2;
+            let p1 = ((r + 1) as f32 / rings as f32) * core::f32::consts::FRAC_PI_2;
+            for s in 0..segs {
+                let t0 = (s as f32 / segs as f32) * core::f32::consts::TAU;
+                let t1 = ((s + 1) as f32 / segs as f32) * core::f32::consts::TAU;
+                let (v0, n0) = pt(p0, t0);
+                let (v1, n1) = pt(p0, t1);
+                let (v2, n2) = pt(p1, t1);
+                let (v3, n3) = pt(p1, t0);
+                let base = self.verts.len() as u32;
+                self.verts.extend_from_slice(&[
+                    Vertex3D::with_color(v0, n0, [0.0, 0.0], col),
+                    Vertex3D::with_color(v1, n1, [1.0, 0.0], col),
+                    Vertex3D::with_color(v2, n2, [1.0, 1.0], col),
+                    Vertex3D::with_color(v3, n3, [0.0, 1.0], col),
+                ]);
+                self.idxs
+                    .extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+            }
+        }
+    }
+
+    /// Continuous multi-segment draped cloak with sinusoidal fabric pleats/folds.
+    pub fn push_cloak_mesh(&mut self) {
+        let rows = 10usize;
+        let cols = 12usize;
+        let pt = |u: f32, v: f32| -> ([f32; 3], [u8; 4]) {
+            let s = u * 2.0 - 1.0;
+            let width = 0.30 + v * 0.27;
+            let fold = (s * core::f32::consts::PI * 2.5).cos() * (0.018 + v * 0.055);
+            let x = s * width + v * 0.06 * (v * 1.4).sin();
+            let y = 1.66 - v * 1.30 + (v * 2.1).sin() * 0.04;
+            let z = 0.18 + v * 0.56 + v * v * 0.24 + fold;
+            let shade = 0.62 + 0.38 * (0.5 + 0.5 * (s * core::f32::consts::PI * 2.5).cos());
+            let c = [
+                (235.0 * shade * (1.0 - v * 0.22)) as u8,
+                (44.0 * shade * (1.0 - v * 0.25)) as u8,
+                (54.0 * shade * (1.0 - v * 0.20)) as u8,
+                255,
+            ];
+            ([x, y, z], c)
+        };
+        for r in 0..rows {
+            let v0 = r as f32 / rows as f32;
+            let v1 = (r + 1) as f32 / rows as f32;
+            for c in 0..cols {
+                let u0 = c as f32 / cols as f32;
+                let u1 = (c + 1) as f32 / cols as f32;
+                let (p0, col) = pt(u0, v0);
+                let (p1, _) = pt(u1, v0);
+                let (p2, _) = pt(u1, v1);
+                let (p3, _) = pt(u0, v1);
+                self.push_quad(p0, p1, p2, p3, [0.5, 0.5], col);
+            }
+        }
+    }
 }

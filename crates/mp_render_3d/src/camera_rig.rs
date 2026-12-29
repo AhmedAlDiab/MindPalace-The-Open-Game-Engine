@@ -53,6 +53,9 @@ impl Camera3DRig {
 
     /// Add shake trauma clamped to `[0, 1]`.
     pub fn add_trauma(&mut self, amount: f32) {
+        if !self.trauma.is_finite() {
+            self.trauma = 0.0;
+        }
         if amount.is_finite() && amount > 0.0 {
             self.trauma = (self.trauma + amount).clamp(0.0, 1.0);
         }
@@ -61,43 +64,121 @@ impl Camera3DRig {
     /// Set zoom multiplier clamped to `[min_zoom, max_zoom]`.
     pub fn set_zoom(&mut self, zoom: f32) {
         if zoom.is_finite() {
-            let lo = self.min_zoom.max(0.01);
-            let hi = self.max_zoom.max(lo);
+            let lo = if self.min_zoom.is_finite() {
+                self.min_zoom.max(0.01)
+            } else {
+                0.01
+            };
+            let hi = if self.max_zoom.is_finite() {
+                self.max_zoom.max(lo)
+            } else {
+                lo
+            };
             self.zoom = zoom.clamp(lo, hi);
         }
     }
 
     /// Advance the rig one fixed step toward `target`.
+    ///
+    /// Non-finite targets or public configuration fields are ignored so a
+    /// single bad value never poisons `focus`. Following moves along the
+    /// deadzone excess with `dt`-consistent smoothing (`smoothing == 0.0` snaps
+    /// immediately to the deadzone boundary).
     pub fn step(&mut self, target: [f32; 3], dt: f32) {
         if !dt.is_finite() || dt <= 0.0 {
             return;
         }
-        let dx = target[0] - self.focus[0];
-        let dy = target[1] - self.focus[1];
-        let dz = target[2] - self.focus[2];
-        let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-        if dist > self.deadzone {
-            let alpha = self.smoothing.clamp(0.0, 1.0);
-            self.focus[0] += dx * alpha;
-            self.focus[1] += dy * alpha;
-            self.focus[2] += dz * alpha;
+        if self.focus.iter().all(|v| v.is_finite()) && target.iter().all(|v| v.is_finite()) {
+            let deadzone = if self.deadzone.is_finite() {
+                self.deadzone.max(0.0)
+            } else {
+                0.0
+            };
+            let smoothing = if self.smoothing.is_finite() {
+                self.smoothing.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let dx = target[0] - self.focus[0];
+            let dy = target[1] - self.focus[1];
+            let dz = target[2] - self.focus[2];
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            if dist.is_finite() && dist > deadzone && dist > 0.0 {
+                let excess = (dist - deadzone).max(0.0) / dist;
+                let alpha = if smoothing == 0.0 || smoothing >= 1.0 {
+                    1.0
+                } else {
+                    (1.0 - (1.0 - smoothing).powf(dt * 60.0)).clamp(0.0, 1.0)
+                };
+                let next = [
+                    self.focus[0] + dx * excess * alpha,
+                    self.focus[1] + dy * excess * alpha,
+                    self.focus[2] + dz * excess * alpha,
+                ];
+                if next.iter().all(|v| v.is_finite()) {
+                    self.focus = next;
+                }
+            }
         }
-        self.trauma = (self.trauma - dt * 1.5).max(0.0);
-        self.phase += dt * 47.0;
+        let trauma = if self.trauma.is_finite() {
+            self.trauma.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.trauma = (trauma - dt * 1.5).max(0.0);
+        let phase = if self.phase.is_finite() {
+            self.phase
+        } else {
+            0.0
+        };
+        self.phase = (phase + dt * 47.0).rem_euclid(core::f32::consts::TAU);
     }
 
     /// Apply the rig's focus, zoomed offset, and deterministic shake to `camera`.
     pub fn apply_to_camera(&self, camera: &mut Camera3D) {
-        let mag = self.trauma * self.trauma * self.shake_amplitude;
-        let sx = (self.phase * 1.13).sin() * mag;
-        let sy = (self.phase * 1.71).cos() * mag;
-        let sz = (self.phase * 2.09).sin() * mag * 0.5;
-        let z = self.zoom.max(0.01);
-        camera.target = [self.focus[0] + sx, self.focus[1] + sy, self.focus[2] + sz];
+        let trauma = if self.trauma.is_finite() {
+            self.trauma.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let amp = if self.shake_amplitude.is_finite() {
+            self.shake_amplitude
+        } else {
+            0.0
+        };
+        let phase = if self.phase.is_finite() {
+            self.phase
+        } else {
+            0.0
+        };
+        let mag = trauma * trauma * amp;
+        let (sx, _) = mp_core::sin_cos_rad(phase * 1.13);
+        let (_, sy) = mp_core::sin_cos_rad(phase * 1.71);
+        let (sz, _) = mp_core::sin_cos_rad(phase * 2.09);
+        let z = if self.zoom.is_finite() {
+            self.zoom.max(0.01)
+        } else {
+            1.0
+        };
+        let focus = if self.focus.iter().all(|v| v.is_finite()) {
+            self.focus
+        } else {
+            [0.0; 3]
+        };
+        let offset = if self.offset.iter().all(|v| v.is_finite()) {
+            self.offset
+        } else {
+            [0.0; 3]
+        };
+        camera.target = [
+            focus[0] + sx * mag,
+            focus[1] + sy * mag,
+            focus[2] + sz * mag * 0.5,
+        ];
         camera.eye = [
-            camera.target[0] + self.offset[0] * z,
-            camera.target[1] + self.offset[1] * z,
-            camera.target[2] + self.offset[2] * z,
+            camera.target[0] + offset[0] * z,
+            camera.target[1] + offset[1] * z,
+            camera.target[2] + offset[2] * z,
         ];
     }
 }
@@ -118,5 +199,40 @@ mod tests {
         let mut cam = Camera3D::new([0.0; 3], [0.0; 3], [0.0, 1.0, 0.0], 1.0, 0.1, 100.0);
         rig.apply_to_camera(&mut cam);
         assert!(cam.eye[1] > cam.target[1]);
+    }
+
+    #[test]
+    fn non_finite_target_never_poisons_focus() {
+        let mut rig = Camera3DRig::new([1.0, 2.0, 3.0], [0.0, 4.0, 8.0]);
+        rig.step([f32::NAN, 0.0, 0.0], 1.0 / 60.0);
+        rig.step([f32::INFINITY, 0.0, 0.0], 1.0 / 60.0);
+        assert_eq!(rig.focus, [1.0, 2.0, 3.0]);
+        assert!(rig.phase.is_finite());
+    }
+
+    #[test]
+    fn deadzone_excess_and_smoothing_zero_snap() {
+        let mut rig = Camera3DRig::new([0.0; 3], [0.0, 4.0, 8.0]);
+        rig.deadzone = 2.0;
+        rig.smoothing = 0.0;
+        rig.step([1.5, 0.0, 0.0], 1.0 / 60.0);
+        assert_eq!(rig.focus, [0.0; 3]);
+        rig.step([10.0, 0.0, 0.0], 1.0 / 60.0);
+        assert!((rig.focus[0] - 8.0).abs() < 1e-5, "{:?}", rig.focus);
+    }
+
+    #[test]
+    fn smoothing_is_dt_consistent() {
+        let mut a = Camera3DRig::new([0.0; 3], [0.0, 4.0, 8.0]);
+        let mut b = Camera3DRig::new([0.0; 3], [0.0, 4.0, 8.0]);
+        a.step([10.0, 0.0, 0.0], 1.0 / 30.0);
+        b.step([10.0, 0.0, 0.0], 1.0 / 60.0);
+        b.step([10.0, 0.0, 0.0], 1.0 / 60.0);
+        assert!(
+            (a.focus[0] - b.focus[0]).abs() < 1e-4,
+            "{} vs {}",
+            a.focus[0],
+            b.focus[0]
+        );
     }
 }

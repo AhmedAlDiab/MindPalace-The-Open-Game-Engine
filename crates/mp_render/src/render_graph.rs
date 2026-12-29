@@ -55,6 +55,8 @@ pub enum RenderGraphError {
     CycleDetected,
     /// Invalid dependency variant.
     InvalidDependency(NodeId),
+    /// Command or upload staging buffer exceeded `u32` indexing limits.
+    CommandOverflow,
 }
 
 impl fmt::Display for RenderGraphError {
@@ -64,6 +66,9 @@ impl fmt::Display for RenderGraphError {
             Self::CycleDetected => f.write_str("render graph contains a dependency cycle"),
             Self::InvalidDependency(id) => {
                 write!(f, "render graph references invalid node {}", id.0)
+            }
+            Self::CommandOverflow => {
+                f.write_str("command or upload staging buffer exceeded u32 limit")
             }
         }
     }
@@ -290,7 +295,7 @@ impl RenderGraph {
                 node.scissor,
                 node.resolve_target,
                 node.depth_stencil,
-            );
+            )?;
         }
 
         Ok(&self.compiled)

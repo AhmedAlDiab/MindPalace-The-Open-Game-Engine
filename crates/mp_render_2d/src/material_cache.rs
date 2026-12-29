@@ -158,7 +158,17 @@ impl Material2dPipeline {
             self.flush_deferred(backend);
         }
         let vp = ViewportUniform::new(canvas, camera);
-        let offset = self.alloc_slot(backend);
+        let offset = match self.alloc_slot(backend) {
+            Ok(offset) => offset,
+            Err(error) => {
+                log::error!("material uniform ring growth failed: {error}");
+                return;
+            }
+        };
+        let Ok(offset_u32) = u32::try_from(offset) else {
+            log::error!("material uniform offset overflow: {offset}");
+            return;
+        };
         cmd.upload_buffer(self.current.viewport, offset, bytemuck::bytes_of(&vp));
         cmd.upload_buffer(self.current.material, offset, bytemuck::bytes_of(&params));
         cmd.upload_buffer(self.current.quad, offset, bytemuck::bytes_of(&quad));
@@ -178,7 +188,7 @@ impl Material2dPipeline {
             });
         }
         pass.set_pipeline(self.pipeline);
-        let offsets = [offset as u32; 3];
+        let offsets = [offset_u32; 3];
         pass.set_bind_group(0, self.current.bind_group, &offsets);
         pass.draw(0..6, 0..1);
     }
@@ -230,11 +240,10 @@ impl Material2dPipeline {
         backend.destroy_bind_group_layout(self.bgl);
     }
 
-    fn alloc_slot(&mut self, backend: &mut dyn GpuBackend) -> u64 {
+    fn alloc_slot(&mut self, backend: &mut dyn GpuBackend) -> Result<u64, String> {
         if self.next >= self.capacity {
             let capacity = self.capacity.saturating_mul(2).max(64);
-            let next_gen = MaterialUniformGen::new(backend, self.bgl, self.stride, capacity)
-                .expect("material uniform ring growth");
+            let next_gen = MaterialUniformGen::new(backend, self.bgl, self.stride, capacity)?;
             let old = core::mem::replace(&mut self.current, next_gen);
             self.deferred_gens.push(old);
             self.capacity = capacity;
@@ -242,7 +251,7 @@ impl Material2dPipeline {
         }
         let offset = u64::from(self.next) * self.stride;
         self.next += 1;
-        offset
+        Ok(offset)
     }
 }
 

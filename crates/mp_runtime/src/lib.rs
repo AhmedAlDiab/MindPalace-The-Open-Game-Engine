@@ -229,7 +229,8 @@ impl GamePlugin for DeclarativePlugin {
         app.register_component::<SpriteRenderer>("SpriteRenderer");
         app.register_component::<NineSlice>("NineSlice");
         app.register_component::<TextMsdf>("TextMsdf");
-        app.register_component::<ScreenSpace>("ScreenSpace");
+        app.register_component::<mp_schema::ScreenSpace>("ScreenSpace");
+        app.register_component::<mp_schema::Visible>("Visible");
         app.register_component::<mp_schema::Collider2d>("Collider2d");
         app.register_component::<Tilemap>("Tilemap");
         app.register_component::<mp_schema::Material2d>("Material2d");
@@ -770,6 +771,12 @@ impl GameApp {
     /// Register a non-serializable runtime-only component type (Any-erased).
     pub fn register_runtime_component<T: Send + Sync + 'static>(&mut self) {
         self.runtime_components.insert(std::any::TypeId::of::<T>());
+    }
+
+    /// Return `true` if runtime-only component `T` was registered via [`GameApp::register_runtime_component`].
+    pub fn has_runtime_component<T: 'static>(&self) -> bool {
+        self.runtime_components
+            .contains(&std::any::TypeId::of::<T>())
     }
 
     /// Insert or replace a singleton resource on this app.
@@ -1578,8 +1585,10 @@ impl GameApp {
             self.flush_ui_detent_haptics();
         }
         self.apply_scene_requests(transition_event);
-        self.keyboard.end_tick();
-        self.overlay.tick();
+        if !self.time_control.buffering_touches() && world_dt > 0. {
+            self.keyboard.end_tick();
+            self.overlay.tick();
+        }
         // Keep the music ring ahead of the device. Inert without a stream.
         self.auto_pump_music();
         self.step_camera();

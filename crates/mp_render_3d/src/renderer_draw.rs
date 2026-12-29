@@ -209,10 +209,10 @@ impl Renderer3D {
         };
 
         let mut obj_offsets_inline = [0_u32; 64];
-        let mut obj_offsets_overflow = Vec::new();
+        self.obj_offsets_overflow.clear();
         let use_inline = item_count <= obj_offsets_inline.len();
         if !use_inline {
-            obj_offsets_overflow.reserve(item_count);
+            self.obj_offsets_overflow.reserve(item_count);
         }
         for (i, item) in draw_list.items().iter().enumerate() {
             let off = u64::from(self.alloc_uniform_slot(backend)) * self.object_stride;
@@ -220,7 +220,7 @@ impl Renderer3D {
             if use_inline {
                 obj_offsets_inline[i] = off as u32;
             } else {
-                obj_offsets_overflow.push(off as u32);
+                self.obj_offsets_overflow.push(off as u32);
             }
         }
         let scene_ext_bg = md
@@ -281,7 +281,7 @@ impl Renderer3D {
                     let obj_off = if use_inline {
                         obj_offsets_inline[idx as usize]
                     } else {
-                        obj_offsets_overflow[idx as usize]
+                        self.obj_offsets_overflow[idx as usize]
                     };
                     pass.set_bind_group(1, self.object_bind_group, &[obj_off]);
                     bind_mesh(&mut pass, item.mesh);

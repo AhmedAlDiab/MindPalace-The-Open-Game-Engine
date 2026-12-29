@@ -136,15 +136,28 @@ fn build_deck() -> MeshBuilder {
 
 fn build_under_steel() -> MeshBuilder {
     let mut b = MeshBuilder::new();
-    // Industrial fortress chassis & deep support struts dropping into the canyon.
-    b.push_box(
-        [0.0, -1.05, 0.0],
-        [5.4, 0.40, 4.4],
-        0.4,
-        [155, 165, 185, 255],
-    );
+    let dark = [148, 158, 178, 255];
+    let leg_col = [128, 138, 158, 255];
+    // Under-deck mechanical housing & cooling-vent superstructure.
+    b.push_box([0.0, -1.05, 0.0], [5.4, 0.40, 4.4], 0.4, dark);
+    b.push_box([0.0, -1.72, 0.0], [3.6, 0.34, 2.8], 0.5, leg_col);
+    for &vx in &[-2.4_f32, -0.8, 0.8, 2.4] {
+        b.push_box([vx, -1.76, 2.84], [0.42, 0.20, 0.08], 0.8, dark);
+        b.push_box([vx, -1.76, -2.84], [0.42, 0.20, 0.08], 0.8, dark);
+    }
+    // Support columns braced with angled diagonal steel trusses.
     for &(x, z) in &[(-4.4, -3.6), (4.4, -3.6), (-4.4, 3.6), (4.4, 3.6)] {
-        b.push_box([x, -3.2, z], [0.55, 2.1, 0.55], 0.6, [140, 150, 170, 255]);
+        b.push_box([x, -3.2, z], [0.52, 2.1, 0.52], 0.6, leg_col);
+        let sx = if x < 0.0 { 1.0 } else { -1.0 };
+        let sz = if z < 0.0 { 1.0 } else { -1.0 };
+        for i in 0..4 {
+            let t = i as f32 / 3.0;
+            let bx = x + sx * (0.55 + t * 1.35);
+            let by = -2.35 + t * 1.15;
+            b.push_box([bx, by, z], [0.28, 0.14, 0.16], 0.8, dark);
+            let bz = z + sz * (0.55 + t * 1.15);
+            b.push_box([x, by, bz], [0.16, 0.14, 0.28], 0.8, dark);
+        }
     }
     b
 }
@@ -166,6 +179,9 @@ fn build_conduits() -> MeshBuilder {
     b.push_box([0.0, 0.02, 0.2], [4.2, 0.03, 0.12], 1.0, w);
     b.push_box([-2.2, 0.02, -1.6], [0.12, 0.03, 2.4], 1.0, w);
     b.push_box([3.8, 1.12, -1.2], [1.6, 0.03, 0.10], 1.0, w);
+    // Subtle cyan emissive strips along the under-deck mechanical housing.
+    b.push_box([0.0, -1.48, 2.86], [3.2, 0.05, 0.05], 1.0, w);
+    b.push_box([3.66, -1.48, 0.0], [0.05, 0.05, 2.5], 1.0, w);
     b
 }
 

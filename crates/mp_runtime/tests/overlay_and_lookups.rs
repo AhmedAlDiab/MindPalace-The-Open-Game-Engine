@@ -134,3 +134,26 @@ fn missed_name_lookups_tracks_all_setters_and_find_only_when_name_missing() {
     no_ui.present_ui(&mut none_tree);
     assert_eq!(no_ui.missed_name_lookups(), 2);
 }
+
+#[test]
+fn hitstop_preserves_just_pressed_and_overlay_while_scene_reload_clears_them() {
+    let mut app = scene_without_ui();
+    app.on_key_down("Space");
+    app.show_banner("HIT", 2);
+    app.time_control_mut().hitstop(2);
+    app.step();
+    assert!(app.is_key_just_pressed("Space"));
+    assert_eq!(app.overlay_text(), Some("HIT"));
+    app.step();
+    assert!(app.is_key_just_pressed("Space"));
+    assert_eq!(app.overlay_text(), Some("HIT"));
+    app.step();
+    assert!(!app.is_key_just_pressed("Space"));
+    assert!(app.is_key_down("Space"));
+    assert_eq!(app.overlay_text(), Some("HIT"));
+
+    struct Tag;
+    assert!(!app.has_runtime_component::<Tag>());
+    app.register_runtime_component::<Tag>();
+    assert!(app.has_runtime_component::<Tag>());
+}

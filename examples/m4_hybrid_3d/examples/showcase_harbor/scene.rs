@@ -54,10 +54,10 @@ pub fn build_scene(atlas_slot: u32) -> HarborScene {
         ));
     }
 
-    // Staggered multi-story harbor village skyline.
+    // Staggered multi-story harbor village skyline with varied heights & setbacks.
     quads.push(QuadInstance::sprite(
-        [164.0, 212.0],
-        [274.0, 308.0],
+        [152.0, 198.0],
+        [270.0, 326.0],
         0.0,
         UV_TAVERN,
         w,
@@ -65,31 +65,31 @@ pub fn build_scene(atlas_slot: u32) -> HarborScene {
         3.0,
     ));
     quads.push(QuadInstance::sprite(
-        [422.0, 248.0],
-        [228.0, 238.0],
+        [418.0, 260.0],
+        [232.0, 224.0],
         0.0,
         UV_SHOP,
-        w,
-        atlas_slot,
-        3.0,
-    ));
-    quads.push(QuadInstance::sprite(
-        [688.0, 258.0],
-        [236.0, 236.0],
-        0.0,
-        UV_BOATHOUSE,
-        w,
+        [0.95, 0.94, 0.98, 1.0],
         atlas_slot,
         2.9,
     ));
     quads.push(QuadInstance::sprite(
-        [948.0, 224.0],
-        [218.0, 286.0],
+        [684.0, 266.0],
+        [238.0, 226.0],
         0.0,
-        UV_TAVERN,
-        [0.82, 0.86, 0.98, 1.0],
+        UV_BOATHOUSE,
+        w,
         atlas_slot,
         2.8,
+    ));
+    quads.push(QuadInstance::sprite(
+        [956.0, 210.0],
+        [222.0, 314.0],
+        0.0,
+        UV_TAVERN,
+        [0.80, 0.84, 0.96, 1.0],
+        atlas_slot,
+        2.95,
     ));
 
     // Warm window glow pools spilling onto the facades & quay.
@@ -124,6 +124,23 @@ pub fn build_scene(atlas_slot: u32) -> HarborScene {
             0.0,
             3.8,
         ));
+        if i < 4 {
+            let next_x = 64.0 + (i + 1) as f32 * 116.0 - 44.0;
+            quads.push(QuadInstance::line(
+                [px - 44.0, 470.0],
+                [next_x, 512.0],
+                4.5,
+                [0.09, 0.06, 0.04, 0.95],
+                3.7,
+            ));
+            quads.push(QuadInstance::line(
+                [px - 44.0, 512.0],
+                [next_x, 470.0],
+                4.0,
+                [0.07, 0.05, 0.03, 0.88],
+                3.6,
+            ));
+        }
     }
     for i in 0..2 {
         let px = 980.0 + i as f32 * 116.0;
@@ -160,6 +177,7 @@ pub fn build_scene(atlas_slot: u32) -> HarborScene {
             4.5,
         ));
     }
+    // Stacked crates & wooden barrels along the stone seawall.
     quads.push(QuadInstance::sprite(
         [196.0, 410.0],
         [42.0, 42.0],
@@ -178,6 +196,30 @@ pub fn build_scene(atlas_slot: u32) -> HarborScene {
         atlas_slot,
         4.6,
     ));
+    for &(bx, by) in &[(562.0, 356.0), (584.0, 356.0), (573.0, 336.0)] {
+        quads.push(QuadInstance::sdf_with_layer(
+            [bx, by],
+            [11.0, 13.5],
+            0.0,
+            5.0,
+            [0.08, 0.038, 0.018, 1.0],
+            [0.025, 0.018, 0.016, 1.0],
+            1.6,
+            3.6,
+        ));
+        for hy in [-6.0_f32, 6.0] {
+            quads.push(QuadInstance::sdf_with_layer(
+                [bx, by + hy],
+                [10.5, 1.4],
+                0.0,
+                0.5,
+                [0.022, 0.024, 0.032, 1.0],
+                [0.0; 4],
+                0.0,
+                3.7,
+            ));
+        }
+    }
     quads.push(QuadInstance::sdf_with_layer(
         [738.0, 540.0],
         [98.0, 16.0],

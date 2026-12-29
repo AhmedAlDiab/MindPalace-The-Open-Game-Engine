@@ -41,7 +41,9 @@ fn load(root: &Path, atlas: &str) -> Result<GameApp, mp_runtime::BuildError> {
     let scene_path = root.join("scenes").join("main.scene.json");
     let text = scene_json(atlas);
     std::fs::write(&scene_path, &text).expect("scene");
-    let scene = mp_schema::validate_scene("main.scene.json", &text).expect("valid scene");
+    // Deserialize directly so the runtime `resolve_within` containment layer is
+    // exercised even when schema validation would reject `UNSAFE_PATH` upfront.
+    let scene: mp_schema::Scene = serde_json::from_str(&text).expect("valid scene json");
     let source: Arc<dyn AssetSource> = Arc::new(FsAssetSource::new(root));
     GameApp::from_scene_with_source(scene, 42, source, scene_path)
 }

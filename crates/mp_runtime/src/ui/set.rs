@@ -553,28 +553,28 @@ impl WidgetSet {
                 if slot.disabled {
                     slot.scroll.dragging = false;
                     self.drag = None;
-                    return true;
-                }
-                if !slot.scroll.dragging {
-                    return false;
-                }
-                let delta = slot.scroll.last_y - point[1];
-                slot.scroll.last_y = point[1];
-                let offset =
-                    (slot.scroll.offset + delta).clamp(0.0, slot.scroll.max_offset.max(0.0));
-                slot.scroll.velocity = if timestamp_us > slot.scroll.last_us {
-                    let dt_us = (timestamp_us - slot.scroll.last_us).clamp(1_000, 100_000);
-                    delta / (dt_us as f32 * 1e-6) / 60.0
+                    true
+                } else if !slot.scroll.dragging {
+                    false
                 } else {
-                    delta
-                };
-                slot.scroll.last_us = timestamp_us;
-                if (offset - slot.scroll.offset).abs() > f32::EPSILON {
-                    slot.scroll.offset = offset;
-                    scroll_moved = true;
-                    sink.push(WidgetEvent::ScrollChanged { widget, offset });
+                    let delta = slot.scroll.last_y - point[1];
+                    slot.scroll.last_y = point[1];
+                    let offset =
+                        (slot.scroll.offset + delta).clamp(0.0, slot.scroll.max_offset.max(0.0));
+                    slot.scroll.velocity = if timestamp_us > slot.scroll.last_us {
+                        let dt_us = (timestamp_us - slot.scroll.last_us).clamp(1_000, 100_000);
+                        delta / (dt_us as f32 * 1e-6) / 60.0
+                    } else {
+                        delta
+                    };
+                    slot.scroll.last_us = timestamp_us;
+                    if (offset - slot.scroll.offset).abs() > f32::EPSILON {
+                        slot.scroll.offset = offset;
+                        scroll_moved = true;
+                        sink.push(WidgetEvent::ScrollChanged { widget, offset });
+                    }
+                    true
                 }
-                true
             }
             (WidgetKind::ScrollContainer, TouchPhase::Up | TouchPhase::Cancel) => {
                 slot.scroll.dragging = false;

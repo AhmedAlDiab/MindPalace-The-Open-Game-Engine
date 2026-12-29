@@ -124,6 +124,7 @@ fn collect_entity_boxes(
     };
     let scale_visible =
         tr.scale_x.is_finite() && tr.scale_y.is_finite() && tr.scale_x != 0.0 && tr.scale_y != 0.0;
+    let component_visible = !world.get::<&mp_schema::Visible>(e).is_ok_and(|v| !v.0);
     let mut add_quad = |center, [hw, hh]: [f32; 2], emitted| {
         if !(scale_visible && hw.is_finite() && hh.is_finite() && hw > 0. && hh > 0.) {
             return;
@@ -131,7 +132,7 @@ fn collect_entity_boxes(
         let corners = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
         add_corners(
             corners.map(|p| rotate_about(center, p)),
-            emitted && has_transform,
+            emitted && has_transform && component_visible,
         );
     };
     let [sx, sy] = [tr.scale_x.abs(), tr.scale_y.abs()];
@@ -174,6 +175,7 @@ fn collect_entity_boxes(
         kind.get_or_insert("text");
         if has_transform
             && scale_visible
+            && component_visible
             && v.color[3] > 0.
             && !v.text.is_empty()
             && let Some(font) = app.font_asset(&v.font)
@@ -205,7 +207,7 @@ fn collect_entity_boxes(
     }
     if let Ok(tm) = world.get::<&Tilemap>(e) {
         kind.get_or_insert("tilemap");
-        if has_transform && scale_visible {
+        if has_transform && scale_visible && component_visible {
             let atlas_pair = tm
                 .atlas
                 .as_deref()
@@ -598,5 +600,35 @@ mod tests {
         let bare = boxes.iter().find(|b| b.name == label).expect("bare box");
         assert!(!bare.visible);
         assert_eq!(bare.rect, [-10.0, -5.0, 20.0, 10.0]);
+    }
+
+    #[test]
+    fn visible_false_component_is_hidden() {
+        let scene = serde_json::from_value(json!({
+            "name": "visible_component_query",
+            "canvas": {"width": 100, "height": 100},
+            "root_entities": [
+                {"name": "hidden", "components": {
+                    "Transform": {"x": 50, "y": 50},
+                    "ScreenSpace": {},
+                    "Visible": false,
+                    "ShapeSdf": {"shape": "rounded_rect", "size": [20, 10]}
+                }},
+                {"name": "shown", "components": {
+                    "Transform": {"x": 50, "y": 50},
+                    "ScreenSpace": {},
+                    "Visible": true,
+                    "ShapeSdf": {"shape": "rounded_rect", "size": [20, 10]}
+                }}
+            ]
+        }))
+        .unwrap();
+        let app = GameApp::from_scene(scene, 42).unwrap();
+        let boxes = collect_spatial_boxes(&app, (100, 100));
+        let hidden = boxes.iter().find(|b| b.name == "hidden").unwrap();
+        let shown = boxes.iter().find(|b| b.name == "shown").unwrap();
+        assert!(!hidden.visible);
+        assert!(shown.visible);
+        assert_eq!(hidden.rect, [40.0, 45.0, 20.0, 10.0]);
     }
 }

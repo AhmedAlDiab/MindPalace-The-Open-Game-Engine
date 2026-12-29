@@ -1222,3 +1222,54 @@ fn snap_json_is_single_object() {
         "ui diagnostics omitted without a ui doc: {value}"
     );
 }
+
+#[test]
+fn validate_surfaces_zero_scale_and_empty_text_warnings_with_ok_true() {
+    let dir = fixture_dir("schema-warnings");
+    let font_meta = r#"{"version":1,"image":"font.msdf.rgba","width":2,"height":2,"size":32,"px_range":4,"line_height":40,"glyphs":{"A":{"x":0,"y":0,"w":2,"h":2,"advance":10,"offset_x":0,"offset_y":0}}}"#;
+    write(&dir.join("font.msdf.json"), font_meta);
+    std::fs::write(dir.join("font.msdf.rgba"), vec![0u8; 16]).unwrap();
+    let scene = dir.join("main.scene.json");
+    write(
+        &scene,
+        r#"{
+            "version": 1,
+            "name": "warnings_ok",
+            "canvas": { "width": 200, "height": 200 },
+            "root_entities": [{
+                "id": 1,
+                "components": {
+                    "Transform": { "x": 10, "y": 10, "scale_x": 0.0 },
+                    "TextMsdf": { "font": "font.msdf.json", "text": "" }
+                }
+            }]
+        }"#,
+    );
+    let output = run(&["validate", "--json", scene.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0));
+    let value = stdout_json(&output);
+    assert_eq!(value["ok"], true);
+    let warnings = value["warnings"].as_array().expect("warnings array");
+    let zero = warnings
+        .iter()
+        .find(|w| w["code"] == "ZERO_SCALE")
+        .expect("ZERO_SCALE warning");
+    assert_eq!(
+        zero["hint"],
+        "entity is hidden at zero scale; prefer `Visible: false`"
+    );
+    let empty = warnings
+        .iter()
+        .find(|w| w["code"] == "EMPTY_TEXT")
+        .expect("EMPTY_TEXT warning");
+    assert_eq!(
+        empty["hint"],
+        "empty text renders nothing; populate at runtime"
+    );
+
+    let text = run(&["validate", scene.to_str().unwrap()]);
+    assert_eq!(text.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&text.stderr);
+    assert!(stderr.contains("ZERO_SCALE"), "{stderr}");
+    assert!(stderr.contains("EMPTY_TEXT"), "{stderr}");
+}

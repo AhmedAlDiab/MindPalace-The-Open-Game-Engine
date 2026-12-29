@@ -1,10 +1,12 @@
 //! Orchestration for the Lantern Harbor 1280x720 custom-WGSL 2D showcase.
 
 mod atlas_buildings;
+mod atlas_characters;
 mod atlas_props;
 mod atlas_tiles;
 mod canvas;
 mod hud;
+mod hud_hotbar;
 mod scene;
 mod scene_fx;
 mod shaders;

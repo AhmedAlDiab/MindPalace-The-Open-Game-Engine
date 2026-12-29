@@ -38,6 +38,13 @@ pub fn validate_material(file: &str, base: &str, mat: &Material2d, report: &mut 
             "EMPTY_ASSET_PATH",
             "shader path must not be empty",
         );
+    } else if !crate::validate::is_safe_2d_asset(trimmed) {
+        report.error(
+            file,
+            format!("{base}.shader"),
+            "UNSAFE_PATH",
+            "shader path must be a safe relative path",
+        );
     } else if !trimmed.ends_with(".wgsl") {
         report.error(
             file,

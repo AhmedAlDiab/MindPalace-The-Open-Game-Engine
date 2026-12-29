@@ -149,22 +149,51 @@ fn paint_glow(c: &mut AtlasCanvas, ox: u32, oy: u32) {
 }
 
 fn paint_foliage(c: &mut AtlasCanvas, ox: u32, oy: u32) {
-    let cx = ox as f32 + 64.0;
-    let cy = oy as f32 + 64.0;
-    for i in 0..28u32 {
-        let ang = i as f32 * 2.399;
-        let rad = 12.0 + hash(i, 7, 501) * 34.0;
-        let lx = cx + ang.cos() * rad;
-        let ly = cy + ang.sin() * rad * 0.78;
-        let lr = 16.0 + hash(i, 9, 521) * 14.0;
-        let shade = 0.08 + hash(i, 11, 541) * 0.12;
-        c.circle(lx, ly, lr, [shade * 0.55, shade * 1.15, shade * 0.88, 0.96]);
-        c.circle(
-            lx - 3.0,
-            ly - 4.0,
-            lr * 0.62,
-            [shade * 0.75, shade * 1.48, shade * 1.25, 0.60],
-        );
+    // Crisp dark silhouetted pine/willow boughs catching subtle silver moonlight rims.
+    let fx = ox as f32;
+    let fy = oy as f32;
+    let dark = [0.04, 0.08, 0.10, 0.96];
+    let mid = [0.07, 0.14, 0.17, 0.95];
+    let rim = [0.38, 0.56, 0.72, 0.55];
+    // Main sweeping branch from upper-left corner.
+    c.line(
+        [fx + 2.0, fy + 8.0],
+        [fx + 108.0, fy + 58.0],
+        6.0,
+        [0.05, 0.04, 0.05, 0.98],
+    );
+    c.line(
+        [fx + 32.0, fy + 20.0],
+        [fx + 82.0, fy + 92.0],
+        3.5,
+        [0.05, 0.04, 0.05, 0.95],
+    );
+    let twigs: &[([f32; 2], f32, f32)] = &[
+        ([fx + 18.0, fy + 18.0], 0.5, 28.0),
+        ([fx + 36.0, fy + 28.0], 0.7, 32.0),
+        ([fx + 56.0, fy + 38.0], 0.9, 30.0),
+        ([fx + 74.0, fy + 48.0], 1.1, 26.0),
+        ([fx + 94.0, fy + 54.0], 0.8, 22.0),
+        ([fx + 44.0, fy + 46.0], 1.3, 28.0),
+        ([fx + 62.0, fy + 66.0], 1.4, 24.0),
+        ([fx + 78.0, fy + 84.0], 1.2, 20.0),
+    ];
+    for &(origin, ang, len) in twigs {
+        for k in 0..7 {
+            let spread = ang + (k as f32 - 3.0) * 0.24;
+            let nl = len * (0.68 + 0.32 * hash(k, ox, 577));
+            let tip = [origin[0] + spread.cos() * nl, origin[1] + spread.sin() * nl];
+            let col = if k % 3 == 0 { dark } else { mid };
+            c.line(origin, tip, 3.0, col);
+            if k == 0 || k == 6 {
+                c.line(
+                    [origin[0], origin[1] - 1.0],
+                    [tip[0], tip[1] - 1.0],
+                    1.2,
+                    rim,
+                );
+            }
+        }
     }
 }
 

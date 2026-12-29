@@ -3,7 +3,7 @@
 use mp_render_2d::{Font, QuadInstance, layout_text_into};
 use mp_schema::TextAlign;
 
-use super::atlas_props::UV_ITEMS;
+use super::hud_hotbar::build_hotbar;
 
 pub fn build_hud(font: &Font, font_slot: u32, atlas_slot: u32, out: &mut Vec<QuadInstance>) {
     build_character_card(font, font_slot, out);
@@ -12,7 +12,7 @@ pub fn build_hud(font: &Font, font_slot: u32, atlas_slot: u32, out: &mut Vec<Qua
 }
 
 #[allow(clippy::too_many_arguments)]
-fn txt(
+pub(super) fn txt(
     font: &Font,
     slot: u32,
     s: &str,
@@ -41,7 +41,13 @@ fn txt(
     }
 }
 
-fn wood_card(c: [f32; 2], h: [f32; 2], r: f32, border: [f32; 4], out: &mut Vec<QuadInstance>) {
+pub(super) fn wood_card(
+    c: [f32; 2],
+    h: [f32; 2],
+    r: f32,
+    border: [f32; 4],
+    out: &mut Vec<QuadInstance>,
+) {
     out.push(QuadInstance::sdf_shadowed(
         c,
         h,
@@ -69,7 +75,7 @@ fn wood_card(c: [f32; 2], h: [f32; 2], r: f32, border: [f32; 4], out: &mut Vec<Q
 
 fn build_character_card(font: &Font, slot: u32, out: &mut Vec<QuadInstance>) {
     let gold = [0.84, 0.64, 0.28, 0.85];
-    wood_card([168.0, 62.0], [144.0, 42.0], 12.0, gold, out);
+    wood_card([178.0, 62.0], [154.0, 42.0], 12.0, gold, out);
     // Warm portrait medallion.
     out.push(QuadInstance::sdf_with_layer(
         [62.0, 62.0],
@@ -117,35 +123,64 @@ fn build_character_card(font: &Font, slot: u32, out: &mut Vec<QuadInstance>) {
         font,
         slot,
         "LV 12",
-        [296.0, 44.0],
+        [314.0, 44.0],
         12.0,
         [0.98, 0.78, 0.34, 1.0],
         TextAlign::Right,
         70.0,
         out,
     );
-    bar(98.0, 56.0, 196.0, 12.0, 0.92, [0.84, 0.18, 0.22, 1.0], out);
-    txt(
+    // Shortened HP/MP bars + clean dark right-side pill badges (zero overlap).
+    bar(98.0, 56.0, 148.0, 12.0, 0.92, [0.84, 0.18, 0.22, 1.0], out);
+    pill_val(
         font,
         slot,
         "185/200",
-        [288.0, 66.0],
-        9.0,
-        [1.0, 0.94, 0.92, 0.96],
-        TextAlign::Right,
-        80.0,
+        285.0,
+        62.0,
+        [0.84, 0.28, 0.30, 0.65],
         out,
     );
-    bar(98.0, 74.0, 196.0, 10.0, 0.86, [0.14, 0.74, 0.68, 1.0], out);
-    txt(
+    bar(98.0, 74.0, 148.0, 10.0, 0.86, [0.14, 0.74, 0.68, 1.0], out);
+    pill_val(
         font,
         slot,
         "92/100",
-        [288.0, 83.0],
+        285.0,
+        79.0,
+        [0.22, 0.74, 0.68, 0.65],
+        out,
+    );
+}
+
+fn pill_val(
+    font: &Font,
+    slot: u32,
+    label: &str,
+    cx: f32,
+    cy: f32,
+    bdr: [f32; 4],
+    out: &mut Vec<QuadInstance>,
+) {
+    out.push(QuadInstance::sdf_with_layer(
+        [cx, cy],
+        [31.0, 7.5],
+        0.0,
+        4.0,
+        [0.014, 0.014, 0.022, 0.96],
+        bdr,
+        1.0,
+        11.0,
+    ));
+    txt(
+        font,
+        slot,
+        label,
+        [cx, cy + 3.2],
         8.5,
-        [0.92, 1.0, 0.98, 0.95],
-        TextAlign::Right,
-        80.0,
+        [1.0, 0.96, 0.92, 1.0],
+        TextAlign::Center,
+        58.0,
         out,
     );
 }
@@ -220,74 +255,4 @@ fn build_location_pill(font: &Font, slot: u32, out: &mut Vec<QuadInstance>) {
         110.0,
         out,
     );
-}
-
-fn build_hotbar(font: &Font, fslot: u32, aslot: u32, out: &mut Vec<QuadInstance>) {
-    let (cx, cy) = (640.0, 654.0);
-    wood_card([cx, cy], [244.0, 42.0], 14.0, [0.78, 0.58, 0.26, 0.82], out);
-    wood_card(
-        [cx, cy - 58.0],
-        [92.0, 12.0],
-        8.0,
-        [0.95, 0.72, 0.28, 0.72],
-        out,
-    );
-    txt(
-        font,
-        fslot,
-        "BRASS LANTERN",
-        [cx, cy - 53.5],
-        10.5,
-        [1.0, 0.90, 0.62, 1.0],
-        TextAlign::Center,
-        175.0,
-        out,
-    );
-
-    for (i, &iuv) in UV_ITEMS.iter().enumerate() {
-        let sx = cx - 195.0 + i as f32 * 78.0;
-        let active = i == 0;
-        let fill = if active {
-            [0.16, 0.11, 0.06, 0.96]
-        } else {
-            [0.045, 0.036, 0.042, 0.92]
-        };
-        let bdr = if active {
-            [1.0, 0.78, 0.28, 1.0]
-        } else {
-            [0.44, 0.34, 0.24, 0.78]
-        };
-        out.push(QuadInstance::sdf_with_layer(
-            [sx, cy],
-            [31.0, 31.0],
-            0.0,
-            8.0,
-            fill,
-            bdr,
-            if active { 2.4 } else { 1.3 },
-            11.0,
-        ));
-        out.push(QuadInstance::sprite(
-            [sx, cy - 2.0],
-            [46.0, 46.0],
-            0.0,
-            iuv,
-            [1.0; 4],
-            aslot,
-            13.0,
-        ));
-        let key = (b'1' + i as u8) as char;
-        let kstr = key.to_string();
-        txt(
-            font,
-            fslot,
-            &kstr,
-            [sx + 21.0, cy + 25.0],
-            10.0,
-            [1.0, 0.92, 0.74, 0.96],
-            TextAlign::Center,
-            20.0,
-            out,
-        );
-    }
 }

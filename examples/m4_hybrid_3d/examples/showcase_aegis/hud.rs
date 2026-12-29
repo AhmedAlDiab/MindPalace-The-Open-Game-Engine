@@ -162,19 +162,20 @@ fn build_unit_plates(
             out,
         );
         if let Some(chest) = cam.project_to_canvas(vp, RAIDER1_CHEST) {
-            let bx = chest[0] - 96.0;
+            let ret = [chest[0] + 18.0, chest[1] - 22.0];
+            let bx = chest[0] - 102.0;
             let by = chest[1] + 58.0;
             out.push(QuadInstance::line(
-                [chest[0] - 12.0, chest[1] + 10.0],
-                [bx + 42.0, by - 14.0],
-                2.0,
-                [1.0, 0.74, 0.22, 0.95],
+                [ret[0] - 12.0, ret[1] + 8.0],
+                [bx + 44.0, by - 14.0],
+                1.8,
+                [1.0, 0.74, 0.22, 0.92],
                 12.0,
             ));
             out.push(QuadInstance::ring(
-                chest,
-                16.0,
-                13.0,
+                ret,
+                14.5,
+                12.4,
                 [1.0, 0.36, 0.22, 0.92],
                 12.0,
             ));

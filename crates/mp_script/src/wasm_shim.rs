@@ -30,6 +30,8 @@ struct AllocHeader {
     _pad: usize,
 }
 
+const _: () = assert!(core::mem::size_of::<AllocHeader>() == HDR);
+
 unsafe fn alloc_aligned_impl(size: usize, align: usize, zeroed: bool) -> *mut c_void {
     let align = align.max(DEFAULT_ALIGN);
     if !align.is_power_of_two() {
@@ -207,6 +209,12 @@ pub unsafe extern "C" fn abort() -> ! {
     core::arch::wasm32::unreachable()
 }
 
+/// Stub for C `clock()`.
+///
+/// Always returns `0` on `wasm32-unknown-unknown` so `os.clock()` cannot leak
+/// host wall time or nondeterminism into browser execution. The Luau sandbox
+/// instruction budget is strictly interrupt-driven (never clock-driven), and
+/// game scripts must use engine ticks instead of `os.clock()`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn clock() -> i64 {
     0

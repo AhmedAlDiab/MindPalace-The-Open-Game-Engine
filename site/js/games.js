@@ -1,5 +1,7 @@
 // MindPalace /games/ showcase loader and filter pills (vanilla ES6)
 
+const ASSET_VERSION = '0.20.0-r2';
+
 const SUBMIT_GAME_URL =
   'https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/issues/new?labels=showcase&title=Showcase%3A+%5BGame+Title%5D&body=**Game+Title%3A**+%0A**Status%3A**+Released+%2F+Playable+Demo%0A**Platforms%3A**+Android+%2F+Web%0A**Dimensions%3A**+2D+%2F+3D%0A**Scripting%3A**+JSON+Scene+%2F+Rust+%2F+Luau%0A**Link%3A**+%0A**Short+Description%3A**+%0A**Screenshot+(attach+below)%3A**+';
 
@@ -63,7 +65,7 @@ function renderGameCard(game) {
   const imgW = isLandscape ? 1280 : 1080;
   const imgH = isLandscape ? 720 : 2400;
   const specs = [game.dimensions, ...(game.platforms || [])]
-    .map((s) => escapeHtml(s))
+    .map((s) => `<span class="meta-token">${escapeHtml(s)}</span>`)
     .join(' <span class="meta-sep" aria-hidden="true">&middot;</span> ');
   const metrics = (game.metrics || [])
     .map((m) => escapeHtml(m))
@@ -81,7 +83,7 @@ function renderGameCard(game) {
   return `
     <article class="game-card">
       <div class="game-card-media">
-        <img class="${orientClass}" src="../${escapeHtml(game.image)}" alt="${escapeHtml(game.title)} showcase render" width="${imgW}" height="${imgH}" loading="lazy" />
+        <img class="${orientClass}" src="../${escapeHtml(game.image)}?v=${ASSET_VERSION}" alt="${escapeHtml(game.title)} showcase render" width="${imgW}" height="${imgH}" loading="lazy" />
       </div>
       <div class="game-card-body">
         <div class="stage-meta">
@@ -114,7 +116,7 @@ async function initGamesShowcase() {
 
   let games = [];
   try {
-    const res = await fetch('../data/games.json');
+    const res = await fetch(`../data/games.json?v=${ASSET_VERSION}`, { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
     games = Array.isArray(data) ? data : [];

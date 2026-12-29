@@ -279,17 +279,29 @@ fn normalize(a: [f32; 3]) -> [f32; 3] {
     [a[0] / len, a[1] / len, a[2] / len]
 }
 
-/// Right-handed view matrix.
+/// Compute an orthonormal right-handed `(right, up, forward)` camera basis.
 ///
-/// Returns [`IDENTITY`] when `eye == target` (there is no direction to look
-/// along). When `up` is parallel to the view direction — a top-down camera with
-/// `up = +Y` looking straight down, for example — a fallback axis is chosen so
-/// the basis never collapses to zero and produces `NaN` rows.
-pub fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> Mat4 {
-    let f = normalize(sub(target, eye));
-    if dot(f, f) <= f32::EPSILON {
-        return IDENTITY;
+/// Returns `None` when any coordinate is non-finite or `eye == target`.
+/// When `up` is zero or (anti)parallel to `forward`, a perpendicular fallback
+/// axis is selected so top-down cameras never collapse to `NaN`.
+pub(crate) fn look_at_basis(
+    eye: [f32; 3],
+    target: [f32; 3],
+    up: [f32; 3],
+) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
+    if !eye.iter().all(|v| v.is_finite())
+        || !target.iter().all(|v| v.is_finite())
+        || !up.iter().all(|v| v.is_finite())
+    {
+        return None;
     }
+    let dir = sub(target, eye);
+    let len_sq = dot(dir, dir);
+    if !len_sq.is_finite() || len_sq <= 1e-12 {
+        return None;
+    }
+    let inv = len_sq.sqrt().recip();
+    let f = [dir[0] * inv, dir[1] * inv, dir[2] * inv];
     let mut up = if dot(up, up) <= f32::EPSILON {
         [0.0, 1.0, 0.0]
     } else {
@@ -308,6 +320,19 @@ pub fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> Mat4 {
     }
     let s = normalize(s);
     let u = cross(s, f);
+    Some((s, u, f))
+}
+
+/// Right-handed view matrix.
+///
+/// Returns [`IDENTITY`] when `eye == target` (there is no direction to look
+/// along). When `up` is parallel to the view direction — a top-down camera with
+/// `up = +Y` looking straight down, for example — a fallback axis is chosen so
+/// the basis never collapses to zero and produces `NaN` rows.
+pub fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> Mat4 {
+    let Some((s, u, f)) = look_at_basis(eye, target, up) else {
+        return IDENTITY;
+    };
     [
         [s[0], u[0], -f[0], 0.0],
         [s[1], u[1], -f[1], 0.0],

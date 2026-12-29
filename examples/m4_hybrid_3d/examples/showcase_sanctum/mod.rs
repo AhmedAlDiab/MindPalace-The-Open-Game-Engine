@@ -79,7 +79,7 @@ pub fn run(out: &Path) -> ExitCode {
 
     let arch = SanctumMeshes::build(headless.backend_mut());
     let chars = SanctumCharacters::build(headless.backend_mut());
-    let mut draw_list = DrawList3D::with_capacity(32, 8, 64);
+    let mut draw_list = DrawList3D::with_capacity(64, 16, 128);
     arch.push_draws(&mut draw_list, &mats);
     chars.push_draws(&mut draw_list, &mats);
 
@@ -122,8 +122,8 @@ pub fn run(out: &Path) -> ExitCode {
         rot: [0.0; 4],
     };
     let sky_params = MaterialUniform::from_array([
-        0.36,
-        0.28,
+        0.415,
+        0.305,
         WIDTH as f32 / HEIGHT as f32,
         0.0,
         0.0,

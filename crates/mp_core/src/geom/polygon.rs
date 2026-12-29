@@ -215,6 +215,7 @@ pub fn slice_polygon_halfplane(
 }
 
 /// Zero-allocation Sutherland-Hodgman clip of `subject` against a CCW convex `clip`.
+/// Both `scratch_a` and `scratch_b` must hold at least `subject.len() + clip_ccw.len()` vertices.
 /// Result vertices are left in `scratch_a[..returned_len]`.
 pub fn clip_polygon_sutherland_hodgman(
     subject: &[[f32; 2]],
@@ -222,13 +223,15 @@ pub fn clip_polygon_sutherland_hodgman(
     scratch_a: &mut [[f32; 2]],
     scratch_b: &mut [[f32; 2]],
 ) -> usize {
-    if subject.len() < 3
-        || clip_ccw.len() < 3
-        || scratch_a.len() < subject.len()
-        || scratch_b.is_empty()
-        || !all_finite(subject)
-        || !all_finite(clip_ccw)
-    {
+    if subject.len() < 3 || clip_ccw.len() < 3 || !all_finite(subject) || !all_finite(clip_ccw) {
+        return 0;
+    }
+    let required = subject.len().saturating_add(clip_ccw.len());
+    debug_assert!(
+        scratch_a.len() >= required && scratch_b.len() >= required,
+        "scratch buffers must hold at least subject.len() + clip_ccw.len() vertices"
+    );
+    if scratch_a.len() < required || scratch_b.len() < required {
         return 0;
     }
     let sign = if signed_area(clip_ccw) >= 0.0 {

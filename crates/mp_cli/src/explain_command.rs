@@ -156,6 +156,7 @@ fn error_code_details(code: &str) -> (u8, &'static str, &'static str) {
         | "TOO_MANY_NAMED_NODES"
         | "TOO_MANY_TEXTS"
         | "TOO_MANY_UI_NODES"
+        | "TOO_MANY_WARNINGS"
         | "TOO_MANY_WIDGETS"
         | "LABEL_TOO_LONG"
         | "SHADER_TOO_LARGE" => (

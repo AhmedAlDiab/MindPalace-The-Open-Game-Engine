@@ -43,10 +43,12 @@ fn fs_material(in: MaterialInput, u: MaterialUniform) -> vec4<f32> {
     let star = step(0.992, rnd) * smoothstep(0.35, 0.06, length(f)) * (1.0 - smoothstep(0.38, 0.78, uv.y));
     col = col + vec3<f32>(0.68, 0.82, 1.0) * star * (0.45 + 0.55 * fract(rnd * 9.3));
 
-    // Distant layered headland mountains silhouette.
+    // Misty layered twilight harbor headlands behind the town for depth.
+    let ridge_far = 0.72 + 0.065 * sin(uv.x * 4.4 + 0.3) + 0.03 * cos(uv.x * 11.2);
     let ridge_a = 0.78 + 0.08 * sin(uv.x * 5.2 + 0.7) + 0.04 * sin(uv.x * 12.8);
     let ridge_b = 0.87 + 0.055 * sin(uv.x * 6.8 + 2.4) + 0.025 * cos(uv.x * 18.0);
-    col = mix(col, vec3<f32>(0.012, 0.016, 0.036), smoothstep(ridge_a - 0.008, ridge_a + 0.008, uv.y));
+    col = mix(col, vec3<f32>(0.028, 0.032, 0.068), smoothstep(ridge_far - 0.012, ridge_far + 0.012, uv.y));
+    col = mix(col, vec3<f32>(0.014, 0.018, 0.042), smoothstep(ridge_a - 0.008, ridge_a + 0.008, uv.y));
     col = mix(col, vec3<f32>(0.006, 0.010, 0.024), smoothstep(ridge_b - 0.006, ridge_b + 0.006, uv.y));
     return vec4<f32>(col, 1.0);
 }

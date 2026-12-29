@@ -112,7 +112,7 @@ use clap::{Parser, Subcommand};
 use mp_core::Color;
 use mp_platform::FsAssetSource;
 use mp_render_2d::{HeadlessRenderer, Texture2D, fit_viewport};
-use mp_schema::{ValidationReport, validate_scene};
+use mp_schema::ValidationReport;
 use serde_json::{Value, json};
 
 /// Exit code for a scene or manifest that fails validation.
@@ -2676,6 +2676,7 @@ enum GenKind {
 }
 
 fn validation_success_json(mut output: Value, mut report: ValidationReport) -> Value {
+    validate_hints::enrich(&mut report);
     if validate_hints::cap_for_json(&mut report) {
         output["truncated"] = json!(true);
     }
@@ -2877,10 +2878,14 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
         };
     }
 
-    match validate_scene(&file, &text) {
-        Ok(scene) => {
+    match mp_schema::validate_scene_with_warnings(&file, &text) {
+        Ok((scene, mut schema_warnings)) => {
             // Schema is valid; now verify every referenced atlas/font asset.
             let mut asset_report = mp_tools::validate_scene_assets(&scene, &scene_path);
+            if !schema_warnings.is_empty() {
+                schema_warnings.append(&mut asset_report.warnings);
+                asset_report.warnings = schema_warnings;
+            }
             mp_runtime::fx::append_transition_warnings(&file, &scene, &mut asset_report);
             if asset_report.errors.is_empty() {
                 validate_material_shaders_gpu(&scene, &scene_path, &file, &mut asset_report);
