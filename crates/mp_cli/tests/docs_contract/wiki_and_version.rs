@@ -235,3 +235,46 @@ fn showcase_images_are_present_non_empty_and_referenced_in_readme() {
         );
     }
 }
+
+#[test]
+fn quickstart_doc_is_under_4500_bytes_and_mapped_in_wiki() {
+    let qs_path = repo_root().join("docs").join("QUICKSTART.md");
+    let raw =
+        std::fs::read(&qs_path).unwrap_or_else(|e| panic!("missing {}: {e}", qs_path.display()));
+    assert!(
+        !raw.is_empty() && raw.len() <= 4_500,
+        "docs/QUICKSTART.md must be 1..=4,500 B, got {} B",
+        raw.len()
+    );
+    assert!(
+        !raw.contains(&b'\r'),
+        "docs/QUICKSTART.md must use LF endings"
+    );
+    let script_path = wiki_script();
+    if !script_path.is_file() {
+        return;
+    }
+    let script = read(&script_path);
+    assert!(
+        wiki_page_map(&script)
+            .iter()
+            .any(|(src, dst)| src == "QUICKSTART.md" && dst == "Quickstart.md"),
+        "wiki sync script must map QUICKSTART.md -> Quickstart.md"
+    );
+    assert!(
+        wiki_slug_map(&script)
+            .iter()
+            .any(|(src, slug)| src == "QUICKSTART.md" && slug == "Quickstart"),
+        "wiki sync script must rewrite QUICKSTART.md -> Quickstart"
+    );
+    assert!(
+        wiki_rewritten_pages(&script)
+            .iter()
+            .any(|p| p == "QUICKSTART.md"),
+        "wiki sync script rewrite loop must include QUICKSTART.md"
+    );
+    assert!(
+        script.contains("* [Quickstart](Quickstart)"),
+        "wiki sync script sidebar must link Quickstart"
+    );
+}

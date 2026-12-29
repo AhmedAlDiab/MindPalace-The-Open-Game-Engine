@@ -32,40 +32,9 @@ pub(crate) fn inventory(
     let mut files = BTreeMap::new();
     let mut lower_seen = BTreeMap::<String, String>::new();
     let assets_dir = root.join("assets");
-    match fs::symlink_metadata(&assets_dir) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(Failure::new(
-                    ErrorClass::Assets,
-                    format!(
-                        "assets directory {} must not be a symlink",
-                        assets_dir.display()
-                    ),
-                ));
-            }
-            if !meta.is_dir() {
-                return Err(Failure::new(
-                    ErrorClass::Assets,
-                    format!("{} must be a directory", assets_dir.display()),
-                ));
-            }
-            walk(
-                &assets_dir,
-                "assets",
-                out_name,
-                0,
-                &mut files,
-                &mut lower_seen,
-            )?;
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(Failure::new(
-                ErrorClass::Assets,
-                format!("could not inspect {}: {error}", assets_dir.display()),
-            ));
-        }
-    }
+    walk_optional_dir(&assets_dir, "assets", out_name, &mut files, &mut lower_seen)?;
+    let scenes_dir = root.join("scenes");
+    walk_optional_dir(&scenes_dir, "scenes", out_name, &mut files, &mut lower_seen)?;
     if is_reserved(scene, out_name) {
         return Err(Failure::new(
             ErrorClass::Paths,
@@ -134,6 +103,37 @@ pub(crate) fn inventory(
         asset_bytes,
         storage_bytes,
     })
+}
+
+fn walk_optional_dir(
+    dir: &Path,
+    label: &str,
+    out_name: &str,
+    files: &mut BTreeMap<String, u64>,
+    lower_seen: &mut BTreeMap<String, String>,
+) -> Result<(), Failure> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(Failure::new(
+                    ErrorClass::Assets,
+                    format!("{label} directory {} must not be a symlink", dir.display()),
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(Failure::new(
+                    ErrorClass::Assets,
+                    format!("{} must be a directory", dir.display()),
+                ));
+            }
+            walk(dir, label, out_name, 0, files, lower_seen)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(Failure::new(
+            ErrorClass::Assets,
+            format!("could not inspect {}: {error}", dir.display()),
+        )),
+    }
 }
 
 fn walk(

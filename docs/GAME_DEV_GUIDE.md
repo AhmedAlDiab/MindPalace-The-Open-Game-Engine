@@ -727,3 +727,6 @@ nonzero.
 - **3D camera rigs & projection:** `Camera3DRig` plus `Camera3D::project_to_canvas` and `Camera3D::unproject_ray`.
 - **Procedural audio & cue queue (`mp_audio`):** `AdsrEnvelope`, `tone_sweep`, and `noise_burst` 48 kHz stereo builders, plus bounded zero-alloc `AudioCueQueue`.
 - **Web 3D hosts (`mp_web`):** `mp_web::{start_3d, start_hybrid_3d_with_setup, DrawList3D}` for multi-object WebGPU/WebGL2 hybrid 3D apps with device-recovery setup hooks.
+- **Async Web render stages (`mp_runtime`, `mp_web`, `mp_render_2d`):** `GamePlugin::render_stage_async`, `mp_web::{start_2d_with_stage_async, start_3d_with_stage_async}`, and `Renderer2D::new_sync` for non-blocking browser GPU initialization.
+- **Mouse delta, pointer lock & secondary pointer:** Per-tick `mouse_delta` and pointer-lock API across `mp_runtime`/`mp_web`/`mp_desktop` (with `Locked` → `Confined` fallback, focus-loss/Escape release), plus desktop right-click mapped to pointer ID `1` (`SECONDARY_POINTER_ID`).
+- **Hybrid 3D scenes & ECS mutators (`mp_render_3d`, `mp_schema`, `mp_runtime`):** Deterministic 3rd-person `SpringArm3D` (orbit, shoulder offset, cover collision), optional `Mesh3D`/`Camera3D`/`Custom` JSON components (bounded), `with_component`/`update_component`/`ecs`/`mp_world` helpers, `CollisionWorld::rebuild_from_app`, and `ShapeSdf` `"rect"` alias.

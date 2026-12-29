@@ -289,7 +289,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "mcp configure",
         args: "<claude|cursor|codex|opencode> [--dry-run] [--project DIR] [--mode M] [--out FILE] [--json]",
-        purpose: "Emit MCP client configuration JSON/TOML for supported coding agents.",
+        purpose: "Emit MCP client config.",
         exit_codes: &[0, 1, 2],
         reference: REF_SKILL,
         keywords: &["mcp", "configure", "claude", "cursor", "codex", "opencode"],
@@ -297,7 +297,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "new",
         args: "<PATH> [--name N] [--template empty|2d-arcade|rust|luau|3d|slice] [--genre arcade|puzzle|grid|card] [--json] [--verbose]",
-        purpose: "Scaffold a MindPalace project with scene, skills, and android/.",
+        purpose: "Scaffold project.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_SKILL,
         keywords: &[
@@ -307,7 +307,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "perceive",
         args: "[PATH] [--tick N] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--json] [--verbose]",
-        purpose: "Emit a compact, KV-cache-stable semantic scene graph (<= 32 KB JSON).",
+        purpose: "Emit semantic scene graph.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_SCENE,
         keywords: &[
@@ -325,7 +325,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "playtest",
         args: "[PATH] [--input FILE] [--ticks N] [--seed N] [--stuck-window N] [--entity ID|NAME] [--date YYYY-MM-DD] [--out PNG] [--width N] [--height N] [--json] [--verbose]",
-        purpose: "Run a deterministic playtest oracle classifying won, lost, stuck, or running.",
+        purpose: "Run playtest oracle.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_SCENE,
         keywords: &["playtest", "oracle", "won", "lost", "stuck", "diagnostic"],
@@ -333,7 +333,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "preview",
         args: "[PATH] [--phone-frame] [--overlays CSV] [--shader FILE] [--port N] [--lan]",
-        purpose: "Open the desktop preview window with hot reload, or serve a web bundle over HTTP.",
+        purpose: "Preview desktop or serve web bundle.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_SCENE,
         keywords: &[
@@ -350,7 +350,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "record",
         args: "[PATH] --out <FILE> [--seed N] [--date YYYY-MM-DD] [--phone-frame]",
-        purpose: "Record deterministic gameplay input from the desktop preview.",
+        purpose: "Record preview input.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_RUST,
         keywords: &["record", "replay", "input", "desktop", "capture"],
@@ -358,7 +358,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "rewind",
         args: "[PATH] --at T [--window N] [--step K] [--watch ID] [--snap-out PNG] [--json]",
-        purpose: "Scrub tick window ending at --at with causal diffs.",
+        purpose: "Scrub tick window with diffs.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_RUST,
         keywords: &["rewind", "scrub", "diff"],
@@ -366,7 +366,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "save migrate",
         args: "<PATH> --dry-run [--target N] [--migrations FILE] [--json] [--verbose]",
-        purpose: "Dry-run forward save migrations and report touched fields.",
+        purpose: "Dry-run save migrations.",
         exit_codes: &[0, 1, 2],
         reference: REF_RUST,
         keywords: &[
@@ -377,6 +377,14 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
             "backup",
             "version",
         ],
+    },
+    CommandMeta {
+        name: "scene codegen",
+        args: "[PATH] [--lang rust|luau] [--out P] [--json]",
+        purpose: "Emit scene name constants.",
+        exit_codes: &[0, 1, 2],
+        reference: REF_SCENE,
+        keywords: &["scene", "codegen", "constants"],
     },
     CommandMeta {
         name: "scene patch",
@@ -501,7 +509,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "test",
         args: "[PATH] [--clippy] [--filter S] [--release] [--json] [--verbose]",
-        purpose: "Run compact Cargo tests and optional Clippy diagnostics.",
+        purpose: "Run Cargo tests/Clippy.",
         exit_codes: &[0, 1, 4],
         reference: REF_RUST,
         keywords: &["test", "cargo", "clippy", "unit", "release"],
@@ -509,7 +517,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "trace",
         args: "[PATH] --entity <ID|NAME> [--ticks RANGE] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--json] [--verbose]",
-        purpose: "Trace one entity's state across an inclusive tick range.",
+        purpose: "Trace entity over ticks.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_RUST,
         keywords: &["trace", "entity", "timeline", "debug", "ticks"],
@@ -580,7 +588,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "verify-levels",
         args: "[PATH] [--filter S] [--jobs N] [--json] [--verbose]",
-        purpose: "Run a game's deterministic level solver across registered levels.",
+        purpose: "Run level solver.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_RUST,
         keywords: &["verify-levels", "levels", "solver", "puzzle", "parallel"],

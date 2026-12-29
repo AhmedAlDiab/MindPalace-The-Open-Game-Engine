@@ -21,7 +21,7 @@ after a change and check the result without opening a window.
 
 **v0.20.0** is the current workspace version (`mp --version` reports `0.20.0`).
 
-[Getting started](docs/GETTING_STARTED.md) · [Agent quick reference](llms.txt) · [Game development guide](docs/GAME_DEV_GUIDE.md)
+[Quickstart](docs/QUICKSTART.md) · [Getting started](docs/GETTING_STARTED.md) · [Agent quick reference](llms.txt) · [Game development guide](docs/GAME_DEV_GUIDE.md)
 
 | Obsidian Sanctum · 3D Action | Lantern Harbor · 2D RPG | Aegis Protocol · Isometric 3D |
 |:---:|:---:|:---:|

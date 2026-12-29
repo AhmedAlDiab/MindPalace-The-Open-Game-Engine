@@ -3,27 +3,30 @@
 mod assets;
 mod bindgen;
 mod bindgen_resolve;
+mod budget;
 mod cargo;
 mod doctor;
 mod error;
 mod fs_walk;
+mod gzip;
+mod manifest_gen;
 mod out_path;
 mod portal;
 mod project;
 mod publish;
 mod publish_recover;
+mod report;
 mod single_file;
 mod toolchain;
 pub(crate) mod validate;
 mod validate_single;
 
 use std::fs;
-use std::path::{Path, PathBuf};
-
-use serde_json::json;
+use std::path::Path;
 
 use self::error::{ErrorClass, Failure};
 use self::out_path::{OutTarget, resolve_out};
+use self::report::BuildReport;
 use crate::CliError;
 
 pub(crate) use self::portal::PortalTarget;
@@ -42,22 +45,6 @@ pub(crate) struct WebBuildOptions<'a> {
     pub(crate) validate_only: bool,
     pub(crate) json_output: bool,
     pub(crate) verbose: bool,
-}
-
-struct BuildReport {
-    target: PathBuf,
-    profile: cargo::WebBuildProfile,
-    scripting: bool,
-    single_file: bool,
-    single_file_bytes: Option<u64>,
-    playable: bool,
-    playable_max_bytes: Option<u64>,
-    portal: PortalTarget,
-    metrics: publish::BundleMetrics,
-    cargo_wasm_bytes: u64,
-    assets: Vec<String>,
-    asset_bytes: u64,
-    version: String,
 }
 
 pub(crate) fn cmd_build_web(opts: WebBuildOptions<'_>) -> Result<u8, CliError> {
@@ -98,67 +85,7 @@ pub(crate) fn cmd_build_web(opts: WebBuildOptions<'_>) -> Result<u8, CliError> {
     }
     match build_web(&opts) {
         Ok(report) => {
-            if opts.json_output {
-                let mut payload = json!({
-                    "ok": true,
-                    "exit_code": 0,
-                    "command": "build web",
-                    "mode": "web",
-                    "profile": report.profile.as_str(),
-                    "release": opts.release,
-                    "scripting": report.scripting,
-                    "single_file": report.single_file,
-                    "portal": report.portal.as_str(),
-                    "external_sdk_scripts": report.portal.external_sdk_scripts(),
-                    "out_dir": report.target.display().to_string(),
-                    "wasm_bytes": report.metrics.wasm_bytes,
-                    "cargo_wasm_bytes": report.cargo_wasm_bytes,
-                    "assets": report.assets,
-                    "bundle_bytes": report.metrics.bundle_bytes,
-                    "bundle_file_count": report.metrics.bundle_file_count,
-                    "wasm_bindgen_version": report.version,
-                });
-                if let Some(sf_bytes) = report.single_file_bytes {
-                    payload["single_file_bytes"] = json!(sf_bytes);
-                }
-                if report.playable
-                    && let (Some(max_bytes), Some(sf_bytes)) =
-                        (report.playable_max_bytes, report.single_file_bytes)
-                {
-                    payload["playable"] = json!(true);
-                    payload["playable_max_bytes"] = json!(max_bytes);
-                    payload["playable_headroom_bytes"] = json!(max_bytes.saturating_sub(sf_bytes));
-                }
-                crate::print_json_with(&payload, opts.verbose);
-            } else {
-                println!("out              {}", report.target.display());
-                println!("profile          {}", report.profile.as_str());
-                println!(
-                    "wasm             {} B (cargo {} B)",
-                    report.metrics.wasm_bytes, report.cargo_wasm_bytes
-                );
-                println!(
-                    "assets           {} ({} B)",
-                    report.assets.len(),
-                    report.asset_bytes
-                );
-                println!(
-                    "bundle           {} files ({} B)",
-                    report.metrics.bundle_file_count, report.metrics.bundle_bytes
-                );
-                if report.playable
-                    && let (Some(max_bytes), Some(sf_bytes)) =
-                        (report.playable_max_bytes, report.single_file_bytes)
-                {
-                    println!(
-                        "playable         {} B / {} B ({} B headroom)",
-                        sf_bytes,
-                        max_bytes,
-                        max_bytes.saturating_sub(sf_bytes)
-                    );
-                }
-                println!("wasm-bindgen     {}", report.version);
-            }
+            report.print(opts.json_output, opts.verbose);
             Ok(0)
         }
         Err(failure) => {
@@ -213,11 +140,12 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
     let artifact = cargo::build_wasm(&plan, profile, scripting_toolchain.as_ref())?;
     publish_recover::recover_backup(&target.target);
     let stage = publish::create_stage(&target.parent)?;
-    let (metrics, single_file_bytes) = match stage_and_publish(
+    let (metrics, budget, single_file_bytes) = match stage_and_publish(
         &stage,
         &target,
         &plan,
         &artifact,
+        profile,
         effective_single_file,
         playable_max_bytes,
         opts.portal,
@@ -233,6 +161,7 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
     Ok(BuildReport {
         target: target.target,
         profile,
+        release: opts.release,
         scripting: plan.scripting,
         single_file: effective_single_file,
         single_file_bytes,
@@ -240,6 +169,7 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
         playable_max_bytes,
         portal: opts.portal,
         metrics,
+        budget,
         cargo_wasm_bytes: artifact.cargo_wasm_bytes,
         assets,
         asset_bytes: plan.asset_bytes,
@@ -247,17 +177,27 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stage_and_publish(
     stage: &Path,
     target: &OutTarget,
     plan: &project::ProjectPlan,
     artifact: &cargo::CargoArtifact,
+    profile: cargo::WebBuildProfile,
     single_file: bool,
     playable_max_bytes: Option<u64>,
     portal: PortalTarget,
-) -> Result<(publish::BundleMetrics, Option<u64>), Failure> {
+) -> Result<(publish::BundleMetrics, budget::WebBudget, Option<u64>), Failure> {
     let wasm_bytes = bindgen::run_bindgen(&artifact.path, &plan.out_name, stage)?;
     let mut metrics = publish::finish_stage(stage, &plan.root, plan, wasm_bytes, portal)?;
+    let staged_wasm_path = stage.join(format!("{}_bg.wasm", plan.out_name));
+    let staged_wasm = fs::read(&staged_wasm_path).map_err(|error| {
+        Failure::new(
+            ErrorClass::Publish,
+            format!("could not read {}: {error}", staged_wasm_path.display()),
+        )
+    })?;
+    let web_budget = budget::WebBudget::measure(&staged_wasm, plan.scripting);
     let single_file_bytes = if single_file {
         let bytes = single_file::bundle_stage(stage, &plan.out_name, playable_max_bytes, portal)?;
         metrics.bundle_bytes = bytes;
@@ -266,8 +206,14 @@ fn stage_and_publish(
     } else {
         None
     };
+    if matches!(
+        profile,
+        cargo::WebBuildProfile::Release | cargo::WebBuildProfile::Web
+    ) {
+        web_budget.enforce(plan.scripting)?;
+    }
     publish::commit_stage(stage, &target.target)?;
-    Ok((metrics, single_file_bytes))
+    Ok((metrics, web_budget, single_file_bytes))
 }
 
 pub(crate) fn doctor_usage(

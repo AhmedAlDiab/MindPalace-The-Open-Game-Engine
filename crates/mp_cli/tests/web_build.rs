@@ -1,5 +1,7 @@
 //! Integration tests for `mp build web` and `mp doctor --web`.
 
+#[path = "web_build/ceilings.rs"]
+mod ceilings;
 #[path = "web_build/doctor.rs"]
 mod doctor;
 #[path = "web_build/failures.rs"]

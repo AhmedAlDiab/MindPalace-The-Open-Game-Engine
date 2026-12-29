@@ -13,6 +13,7 @@ gates, and an honest cross-engine comparison context (snapshot dated
 | `mp schema digest` (2D) | `<= 2,048 B` | `2,047 B` (SHA-256 `2d468808be3907b6dbe1922900f10dea5a5e6778366f1d5f484c22188ee3dbf0`) |
 | `mp schema digest --3d` | `<= 1,024 B` | `569 B` |
 | `llms.txt` | `< 2,048 B` (LF & CRLF) | Enforced by `docs_contract` |
+| `docs/QUICKSTART.md` fast-start ramp | `<= 4,500 B` | `2,227 B` (LF) |
 | Embedded Skill Pack (7 files) | `<= 22,528 B` total CRLF | `references/*.md` `<= 20,480 B` with `>= 2,048 B` CRLF headroom |
 | Base `arm64-v8a` release APK | `< 5,000,000 B` (~4.77 MiB) | `4,683,386 B` (4.68 MB, `m2_arcade` M18.1) |
 | Opt-in scripting APK | Separate measurement (`< 6,000,000 B`, not a gate) | `5,763,905 B` (5.76 MB, `m2_arcade` M18.1) |
@@ -25,10 +26,12 @@ MindPalace does **not** claim the fewest raw documentation bytes. Two distinct
 metrics are frequently conflated:
 
 1. **Docs entry-ramp bytes** — how many bytes of documentation a reader traverses
-   before the first actionable command. On the measured structural path,
-   MindPalace is mid-table at ~28 KB (`28,161 B`) and continues working toward
-   `< 6 KB` for a tighter cold-start ramp. (For reference, the measured Godot
-   4.8 baseline on that path was `80,245–160,021 B`.)
+   before the first actionable command. The dedicated fast-start ramp
+   ([`docs/QUICKSTART.md`](docs/QUICKSTART.md), **`2,227 B`**) cuts cold-start
+   reading from `28,161 B` down to `2,227 B` (below PixiJS's `5,527 B` on the
+   measured comparison). This is kept distinct from the full `README.md` +
+   `GETTING_STARTED.md` structural reading path (`28,161 B`; for reference, the
+   measured Godot 4.8 baseline on that path was `80,245–160,021 B`).
 2. **Headless self-verification & bounded MCP tool-surface cost** — whether an
    agent can edit, validate, deterministically replay, capture, and audit a game
    **without an open GUI editor**, and how many tokens the MCP tool definitions
@@ -56,4 +59,4 @@ metrics are frequently conflated:
 
 ## Related docs
 
-- [CLI reference](docs/CLI_REFERENCE.md), [Architecture](docs/ARCHITECTURE.md), [Agent workflow](docs/AI_AGENT_WORKFLOW.md), and [llms.txt](llms.txt).
+- [Quickstart](docs/QUICKSTART.md), [CLI reference](docs/CLI_REFERENCE.md), [Architecture](docs/ARCHITECTURE.md), [Agent workflow](docs/AI_AGENT_WORKFLOW.md), and [llms.txt](llms.txt).

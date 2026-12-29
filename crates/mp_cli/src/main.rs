@@ -1080,6 +1080,24 @@ enum SceneCommand {
         #[arg(long)]
         verbose: bool,
     },
+    /// Generate typed Rust or Luau constants for scene entity and UI widget names.
+    Codegen {
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Target language (`rust` or `luau`).
+        #[arg(long, value_enum, default_value_t = scene_command::CodegenLang::Rust)]
+        lang: scene_command::CodegenLang,
+        /// Write generated output atomically to this path instead of stdout.
+        #[arg(long, value_name = "PATH")]
+        out: Option<PathBuf>,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
+    },
     /// Restore the previous scene bytes from the single-step undo snapshot.
     Undo {
         /// Project directory or scene file.
@@ -2112,6 +2130,13 @@ fn main() -> ExitCode {
                 json,
                 verbose,
             } => scene_command::run_stats(&path, strict_assets, json, verbose),
+            SceneCommand::Codegen {
+                path,
+                lang,
+                out,
+                json,
+                verbose,
+            } => scene_command::run_codegen(&path, lang, out.as_deref(), json, verbose),
         },
         Command::Schema { command } => match command {
             SchemaCommand::Digest {
