@@ -541,10 +541,8 @@ fn mcp_rejects_escaping_paths_and_flag_injection_before_dispatch() {
     let canon_out = outside.canonicalize().unwrap();
     let outside_file = canon_out.join("secret.png");
     std::fs::write(&outside_file, b"nope").unwrap();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside_file, canon_root.join("escape_link.png")).unwrap();
 
-    let mut reqs = vec![
+    let reqs = vec![
         serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mp_validate","arguments":{"path":"../outside/secret.png"}}}),
         serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mp_validate","arguments":{"path":outside_file.to_str().unwrap()}}}),
         serde_json::json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mp_diff","arguments":{"a":"../outside/secret.png","b":"a.png"}}}),
@@ -557,7 +555,12 @@ fn mcp_rejects_escaping_paths_and_flag_injection_before_dispatch() {
         serde_json::json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"mp_scene_patch","arguments":{"path":"a.json","patch":[],"expect_rev":"--allow-invalid"}}}),
     ];
     #[cfg(unix)]
-    reqs.push(serde_json::json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"mp_validate","arguments":{"path":"escape_link.png"}}}));
+    let reqs = {
+        std::os::unix::fs::symlink(&outside_file, canon_root.join("escape_link.png")).unwrap();
+        let mut reqs = reqs;
+        reqs.push(serde_json::json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"mp_validate","arguments":{"path":"escape_link.png"}}}));
+        reqs
+    };
 
     let payload = reqs
         .iter()
