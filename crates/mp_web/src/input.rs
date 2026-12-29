@@ -19,6 +19,7 @@ mod raw;
 use crate::error::WebError;
 use crate::input_core::{CanvasMapping as CoreMapping, PointerQueue, RawPointer, ViewportBox};
 use crate::keyboard_core::{KeyAction, KeyQueue};
+use crate::pointer_lock_core::PointerLookInput;
 use raw::{from_core_phase, raw_event};
 
 /// Layout state used to convert canvas physical pixels into logical touches.
@@ -45,11 +46,12 @@ impl CanvasMapping {
     }
 }
 
-/// Bounded pending touch queue and keyboard/blur queue.
+/// Bounded pending touch queue, keyboard/blur queue, and relative mouse-look state.
 #[derive(Default)]
 pub(crate) struct InputState {
     pointers: PointerQueue,
     keys: KeyQueue,
+    pub(crate) look: PointerLookInput,
 }
 
 impl InputState {
@@ -57,6 +59,7 @@ impl InputState {
         Self {
             pointers: PointerQueue::new(),
             keys: KeyQueue::new(),
+            look: PointerLookInput::new(),
         }
     }
 
@@ -107,6 +110,7 @@ impl InputState {
     fn blur(&mut self) {
         self.pointers.cancel_all();
         self.keys.push_blur();
+        self.look.on_blur_or_hidden();
     }
 }
 

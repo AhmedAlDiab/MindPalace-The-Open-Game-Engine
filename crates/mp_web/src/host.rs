@@ -67,6 +67,7 @@ pub(crate) async fn run(
     window: Window,
     plugin: Option<Box<dyn GamePlugin>>,
     options: WebOptions,
+    stage_factory: Option<crate::render_resources::AsyncStageFactory>,
 ) -> Result<(), WebError> {
     dom::mark_loading(&window, &options.canvas_id);
     let loaded = fetch::load_bundle(&options).await?;
@@ -83,13 +84,9 @@ pub(crate) async fn run(
         .unwrap_or_else(|| ClipBank::new().into_shared());
     let scene_path = PathBuf::from(&manifest.scene);
     let mut app = match active_plugin.as_deref() {
-        Some(plugin) => GameApp::from_scene_with_source_and_plugin(
-            scene,
-            manifest.seed,
-            source,
-            scene_path,
-            plugin,
-        ),
+        Some(p) => {
+            GameApp::from_scene_with_source_and_plugin(scene, manifest.seed, source, scene_path, p)
+        }
         None => GameApp::from_scene_with_source(scene, manifest.seed, source, scene_path),
     }
     .map_err(|error| WebError::new(format!("game initialization failed: {error}")))?;
@@ -112,6 +109,7 @@ pub(crate) async fn run(
         &app,
         backend,
         active_plugin.as_deref(),
+        stage_factory,
     )
     .await?;
     let max_dim = render.max_texture_dimension_2d();
@@ -123,11 +121,17 @@ pub(crate) async fn run(
 
     let bridge = audio::create_bridge()?;
     let unlock_bridge = Rc::clone(&bridge);
+    let input_state = Rc::new(RefCell::new(InputState::new()));
+    let gesture_state = Rc::clone(&input_state);
+    let gesture_canvas = canvas.clone();
     let unlock_audio: Rc<dyn Fn()> = Rc::new(move || {
         let _ = unlock_bridge.unlock();
+        if gesture_state.borrow().look.should_request_on_gesture() {
+            crate::pointer_lock::request_pointer_lock(&gesture_canvas);
+        }
     });
-    let input_state = Rc::new(RefCell::new(InputState::new()));
     let _bindings = InputBindings::new(&window, &canvas, Rc::clone(&input_state), unlock_audio)?;
+    let _look = crate::pointer_lock::LookListeners::new(&window, &canvas, Rc::clone(&input_state))?;
 
     let mut frame = FrameState::new();
     let mut portal_lifecycle = crate::portal_bridge::PortalLifecycleState::new();
@@ -143,6 +147,9 @@ pub(crate) async fn run(
         let timestamp = next_frame(&window).await?;
         let delta = frame.begin_frame(timestamp);
         crate::portal_bridge::sync_portal_visibility(&window, &mut app, &mut portal_lifecycle);
+        if window.document().is_some_and(|doc| doc.hidden()) {
+            input_state.borrow_mut().look.on_blur_or_hidden();
+        }
 
         let next_physical =
             physical_size_clamped(&window, &canvas, render.max_texture_dimension_2d())?;
@@ -151,14 +158,13 @@ pub(crate) async fn run(
             render.resize(physical[0], physical[1]);
         }
 
-        let (canvas_width, canvas_height) = app.canvas_size();
-        let aspect = canvas_width as f32 / canvas_height.max(1) as f32;
-        let viewport = fit_viewport(physical[0], physical[1], aspect);
-        let mapping = CanvasMapping::new(
-            physical,
-            viewport,
-            [canvas_width as f32, canvas_height as f32],
+        let (canvas_w, canvas_h) = app.canvas_size();
+        let viewport = fit_viewport(
+            physical[0],
+            physical[1],
+            canvas_w as f32 / canvas_h.max(1) as f32,
         );
+        let mapping = CanvasMapping::new(physical, viewport, [canvas_w as f32, canvas_h as f32]);
         let (touches, key_actions) = {
             let mut input = input_state.borrow_mut();
             (input.take_touches(&mapping), input.take_key_actions())
@@ -170,6 +176,7 @@ pub(crate) async fn run(
                 crate::keyboard_core::KeyAction::Blur => app.clear_keys(),
             }
         }
+        crate::pointer_lock::sync_frame(&window, &canvas, &input_state, &mut app);
         for touch in touches {
             if !render.route_touch(&mut app, touch) {
                 app.push_touch_event(touch);
@@ -191,6 +198,12 @@ pub(crate) async fn run(
         if frame.accumulator >= FIXED_DELTA {
             frame.accumulator = 0.0;
         }
+        crate::pointer_lock::sync_request(
+            &window,
+            &canvas,
+            &input_state,
+            app.pointer_lock_requested(),
+        );
         app.emit_runtime_hook_logs();
         platform::drain_platform(&mut app, &platform, &window)?;
         audio::pump_audio(&mut app, &bridge, delta, &mut scratch);

@@ -142,7 +142,8 @@ pub fn write_luau_project_with_mode(
     let host_cargo = format!(
         "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{SCAFFOLD_RUST_VERSION}\"\n\n\
          [[bin]]\nname = \"{package}\"\npath = \"src/main.rs\"\n\n\
-         [dependencies]\n{core_package} = {{ path = \"../core\" }}\n{child_runner}\n"
+         [dependencies]\n{core_package} = {{ path = \"../core\" }}\n\n\
+         [target.'cfg(not(all(target_arch = \"wasm32\", target_os = \"unknown\")))'.dependencies]\n{child_runner}\n"
     );
     std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;
 
@@ -181,5 +182,9 @@ fn luau_crates_io_mode_emits_valid_versioned_manifests_and_wasm_entry() {
     let entry = std::fs::read_to_string(root.join("android/entry.rs")).unwrap();
     assert!(entry.contains("mod web;"));
     assert!(!entry.contains("pub fn start("));
+    let host_cargo = std::fs::read_to_string(root.join("host/Cargo.toml")).unwrap();
+    assert!(host_cargo.contains(
+        r#"[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]"#
+    ));
     let _ = std::fs::remove_dir_all(&root);
 }

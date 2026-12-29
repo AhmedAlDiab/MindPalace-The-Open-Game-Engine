@@ -267,6 +267,7 @@ impl GameApp {
         self.gestures.clear();
         self.strokes.clear();
         self.keyboard.clear();
+        self.pointer_look.clear_scene_input();
         self.overlay.clear();
         self.ui_events.clear();
         self.ui_mutations.clear();
@@ -300,8 +301,12 @@ fn idle_reset_cancels_orphan_but_fresh_midpoint_wins() {
     assert_eq!(app.take_transition_event(), TransitionEvent::None);
 
     app.on_key_down("Space");
+    app.on_mouse_delta(3.5, -2.0);
+    app.set_pointer_lock_requested(true);
     app.show_banner("ALERT", 5);
     app.clear_scene_input();
     assert!(!app.is_key_down("Space"));
+    assert_eq!(app.mouse_delta(), [0.0, 0.0]);
+    assert!(!app.pointer_lock_requested());
     assert_eq!(app.overlay_text(), None);
 }

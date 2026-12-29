@@ -94,6 +94,7 @@ pub(crate) fn sync_portal_visibility(
     let hidden = window.document().map(|doc| doc.hidden()).unwrap_or(false);
     let lifecycle_action = if hidden {
         app.clear_keys();
+        app.set_pointer_locked(false);
         portal_lifecycle.on_pause()
     } else {
         portal_lifecycle.on_resume()

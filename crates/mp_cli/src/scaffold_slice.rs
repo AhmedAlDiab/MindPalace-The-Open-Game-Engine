@@ -127,15 +127,19 @@ strip = false
         .map_err(io_error)?;
 
     let host_cargo = format!(
-        "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{MSRV}\"\n\n[[bin]]\nname = \"{package}\"\npath = \"src/main.rs\"\n\n[dependencies]\n{core_package} = {{ path = \"../core\" }}\n{c_run}\n"
+        "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{MSRV}\"\n\n[[bin]]\nname = \"{package}\"\npath = \"src/main.rs\"\n\n[dependencies]\n{core_package} = {{ path = \"../core\" }}\n\n[target.'cfg(not(all(target_arch = \"wasm32\", target_os = \"unknown\")))'.dependencies]\n{c_run}\n"
     );
     std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;
 
     let host_main = format!(
-        "use {core_ident}::{ident};\n\n\
+        "#[cfg(not(all(target_arch = \"wasm32\", target_os = \"unknown\")))]\n\
+         use {core_ident}::{ident};\n\n\
+         #[cfg(not(all(target_arch = \"wasm32\", target_os = \"unknown\")))]\n\
          fn main() -> std::process::ExitCode {{\n\
          \x20   mp_runner::host::run::<{ident}>()\n\
-         }}\n"
+         }}\n\n\
+         #[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\n\
+         fn main() {{}}\n"
     );
     std::fs::write(root.join("host/src/main.rs"), host_main).map_err(io_error)?;
 
@@ -190,5 +194,9 @@ fn slice_crates_io_mode_emits_versioned_manifests_and_wasm_entry() {
     let entry = std::fs::read_to_string(root.join("android/entry.rs")).unwrap();
     assert!(entry.contains("#[wasm_bindgen::prelude::wasm_bindgen(start)]"));
     assert!(entry.contains("mp_web::start_2d(DemoSlice::default())"));
+    let host_cargo = std::fs::read_to_string(root.join("host/Cargo.toml")).unwrap();
+    assert!(host_cargo.contains(
+        r#"[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]"#
+    ));
     let _ = std::fs::remove_dir_all(&root);
 }

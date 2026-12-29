@@ -42,8 +42,10 @@ mod diagnostic;
 mod diagnostic_json;
 mod diff;
 mod diff_command;
+mod doctor_linux;
 mod doctor_timing;
 mod elf_align;
+mod engine_discover;
 mod engine_path;
 mod explain_command;
 mod fuzz_command;
@@ -1331,6 +1333,9 @@ enum BuildCommand {
         out: Option<PathBuf>,
         #[arg(long)]
         release: bool,
+        /// Force the dev/debug profile even when `Cargo.toml` defines `[profile.web]`.
+        #[arg(long)]
+        debug: bool,
         /// Bundle HTML, JS glue, base64 `.wasm`, and assets into one deterministic `index.html`.
         #[arg(long = "single-file")]
         single_file: bool,
@@ -2495,6 +2500,7 @@ fn main() -> ExitCode {
                 path,
                 out,
                 release,
+                debug,
                 single_file,
                 playable,
                 max_bytes,
@@ -2506,6 +2512,7 @@ fn main() -> ExitCode {
                 path: &path,
                 out: out.as_deref(),
                 release,
+                debug,
                 single_file,
                 playable,
                 max_bytes,
@@ -4195,6 +4202,9 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
             "cache dir   {}",
             extras.shared_target_dir.as_deref().unwrap_or("unavailable")
         );
+        if let Some(linux_summary) = extras.linux.summary_line() {
+            println!("linux deps  {linux_summary}");
+        }
         println!("engine_ok   {engine_ok}");
         for warning in report["warnings"].as_array().into_iter().flatten() {
             if let Some(warning) = warning.as_str() {

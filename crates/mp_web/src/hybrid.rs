@@ -216,11 +216,17 @@ where
     }
     let bridge = audio::create_bridge()?;
     let unlock_bridge = Rc::clone(&bridge);
+    let input_state = Rc::new(RefCell::new(InputState::new()));
+    let gesture_state = Rc::clone(&input_state);
+    let gesture_canvas = canvas.clone();
     let unlock_audio: Rc<dyn Fn()> = Rc::new(move || {
         let _ = unlock_bridge.unlock();
+        if gesture_state.borrow().look.should_request_on_gesture() {
+            crate::pointer_lock::request_pointer_lock(&gesture_canvas);
+        }
     });
-    let input_state = Rc::new(RefCell::new(InputState::new()));
     let _bindings = InputBindings::new(&window, &canvas, Rc::clone(&input_state), unlock_audio)?;
+    let _look = crate::pointer_lock::LookListeners::new(&window, &canvas, Rc::clone(&input_state))?;
     let mut portal_lifecycle = PortalLifecycleState::new();
     if matches!(
         portal_lifecycle.on_resume(),
@@ -235,6 +241,9 @@ where
         let timestamp = host::next_frame(&window).await?;
         let delta = frame.begin_frame(timestamp);
         portal_bridge::sync_portal_visibility(&window, &mut app, &mut portal_lifecycle);
+        if window.document().is_some_and(|doc| doc.hidden()) {
+            input_state.borrow_mut().look.on_blur_or_hidden();
+        }
         let next_physical =
             host::physical_size_clamped(&window, &canvas, render.max_texture_dimension_2d())?;
         if next_physical != physical {
@@ -259,6 +268,7 @@ where
                 crate::keyboard_core::KeyAction::Blur => app.clear_keys(),
             }
         }
+        crate::pointer_lock::sync_frame(&window, &canvas, &input_state, &mut app);
         for touch in touches {
             app.push_touch_event(touch);
         }

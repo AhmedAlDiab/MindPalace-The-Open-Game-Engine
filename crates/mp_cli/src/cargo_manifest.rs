@@ -18,6 +18,8 @@ pub(crate) struct CargoManifest {
     deps: Dependencies,
     #[serde(default)]
     target: BTreeMap<String, Dependencies>,
+    #[serde(default)]
+    profile: BTreeMap<String, toml::Value>,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +74,10 @@ impl CargoManifest {
 
     pub fn is_cdylib(&self) -> bool {
         self.lib.crate_types.iter().any(|kind| kind == "cdylib")
+    }
+
+    pub fn has_web_profile(&self) -> bool {
+        self.profile.contains_key("web")
     }
 
     pub fn runner_package(&self) -> Option<&str> {

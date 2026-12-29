@@ -10,6 +10,24 @@ use serde_json::Value;
 use super::error::{ErrorClass, Failure, excerpt_from};
 use super::project::ProjectPlan;
 
+/// Effective Cargo build profile selected for `mp build web`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WebBuildProfile {
+    Dev,
+    Release,
+    Web,
+}
+
+impl WebBuildProfile {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Dev => "dev",
+            Self::Release => "release",
+            Self::Web => "web",
+        }
+    }
+}
+
 pub(crate) struct CargoArtifact {
     pub(crate) path: PathBuf,
     pub(crate) cargo_wasm_bytes: u64,
@@ -17,7 +35,7 @@ pub(crate) struct CargoArtifact {
 
 pub(crate) fn build_wasm(
     plan: &ProjectPlan,
-    release: bool,
+    profile: WebBuildProfile,
     scripting_toolchain: Option<&super::toolchain::WebScriptingToolchain>,
 ) -> Result<CargoArtifact, Failure> {
     let mut command = Command::new("cargo");
@@ -34,8 +52,14 @@ pub(crate) fn build_wasm(
     if let Some(toolchain) = scripting_toolchain {
         toolchain.apply_env(&mut command);
     }
-    if release {
-        command.arg("--release");
+    match profile {
+        WebBuildProfile::Dev => {}
+        WebBuildProfile::Release => {
+            command.arg("--release");
+        }
+        WebBuildProfile::Web => {
+            command.args(["--profile", "web"]);
+        }
     }
     let output = command.output().map_err(|error| {
         Failure::new(

@@ -23,7 +23,7 @@ pub(crate) struct DoctorExtras {
     pub jdk: Option<String>,
     pub jdk_ok: bool,
     pub rustc_ok: bool,
-    pub alsa_ok: Option<bool>,
+    pub linux: crate::doctor_linux::LinuxDesktopProbes,
     pub sccache: Option<String>,
     pub shared_target_dir: Option<String>,
 }
@@ -36,12 +36,7 @@ impl DoctorExtras {
                 "rustc < 1.96.0 (or not found): run `rustup toolchain install 1.96.0`".to_owned(),
             );
         }
-        if self.alsa_ok == Some(false) {
-            out.push(
-                "ALSA development headers not found (needed for Linux desktop audio): sudo apt install libasound2-dev pkg-config"
-                    .to_owned(),
-            );
-        }
+        out.extend(self.linux.warnings());
         if self.cargo_ndk.is_none() {
             out.push(
                 "cargo-ndk not found (needed for Android builds): cargo install cargo-ndk --locked"
@@ -64,9 +59,7 @@ impl DoctorExtras {
         report["jdk"] = json!(self.jdk);
         report["jdk_ok"] = json!(self.jdk_ok);
         report["rustc_ok"] = json!(self.rustc_ok);
-        if let Some(alsa_ok) = self.alsa_ok {
-            report["alsa_ok"] = json!(alsa_ok);
-        }
+        self.linux.insert_json(report);
         report["sccache"] = json!(self.sccache);
         report["shared_target_dir"] = json!(self.shared_target_dir);
     }
@@ -110,7 +103,7 @@ pub(crate) fn probe_doctor_extras() -> DoctorExtras {
     let rustc_ok = tool_first_line("rustc", &["--version"])
         .as_deref()
         .is_some_and(is_supported_rustc);
-    let alsa_ok = probe_alsa();
+    let linux = crate::doctor_linux::LinuxDesktopProbes::probe();
     let sccache = tool_first_line("sccache", &["--version"]);
     let shared_target_dir = shared_target_dir().map(|p| p.display().to_string());
     DoctorExtras {
@@ -120,25 +113,10 @@ pub(crate) fn probe_doctor_extras() -> DoctorExtras {
         jdk,
         jdk_ok,
         rustc_ok,
-        alsa_ok,
+        linux,
         sccache,
         shared_target_dir,
     }
-}
-
-#[cfg(target_os = "linux")]
-fn probe_alsa() -> Option<bool> {
-    Some(
-        Command::new("pkg-config")
-            .args(["--exists", "alsa"])
-            .output()
-            .is_ok_and(|o| o.status.success()),
-    )
-}
-
-#[cfg(not(target_os = "linux"))]
-fn probe_alsa() -> Option<bool> {
-    None
 }
 
 /// Parse `rustc X.Y.Z ...` into `(major, minor, patch)`.

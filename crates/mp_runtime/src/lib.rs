@@ -16,6 +16,8 @@
 
 pub mod keyboard;
 pub mod overlay;
+pub mod pointer_look;
+pub use pointer_look::PointerLookState;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -85,7 +87,7 @@ pub use mp_render as render;
 mod prefab_spawn;
 pub mod prelude;
 pub mod render_stage;
-pub use render_stage::RenderStage;
+pub use render_stage::{RenderStage, RenderStageFuture};
 pub mod save;
 pub mod save_migrate;
 pub mod scenes;
@@ -203,6 +205,21 @@ pub trait GamePlugin: Send + Sync + 'static {
         _format: mp_render::TextureFormat,
     ) -> Option<Box<dyn RenderStage>> {
         None
+    }
+
+    /// Optional async render-stage initializer used by browser (`wasm32`) and
+    /// async hosts so stages can validate WGSL and pipelines via
+    /// [`mp_render::AsyncGpuBackend`] (`Renderer3D::new_async`,
+    /// `Renderer2D::new_async`).
+    ///
+    /// The default implementation delegates to [`Self::render_stage`], keeping
+    /// all existing plugins backwards-compatible.
+    fn render_stage_async<'a>(
+        &'a self,
+        mut backend: mp_render::AsyncBackend<'a>,
+        format: mp_render::TextureFormat,
+    ) -> RenderStageFuture<'a> {
+        Box::pin(async move { self.render_stage(&mut backend, format) })
     }
 
     /// Optional Back-press hook invoked before the host defaults to
@@ -623,6 +640,7 @@ pub struct GameApp {
     held_action_count: usize,
     missed_name_lookups: std::cell::Cell<u32>,
     keyboard: keyboard::KeyboardState,
+    pointer_look: pointer_look::PointerLookState,
     overlay: overlay::OverlayState,
     resources: BTreeMap<std::any::TypeId, Box<dyn std::any::Any + Send + Sync>>,
     runtime_components: BTreeSet<std::any::TypeId>,
@@ -747,6 +765,7 @@ impl GameApp {
             held_action_count: 0,
             missed_name_lookups: std::cell::Cell::new(0),
             keyboard: keyboard::KeyboardState::new(),
+            pointer_look: pointer_look::PointerLookState::new(),
             overlay: overlay::OverlayState::new(),
             resources: BTreeMap::new(),
             runtime_components: BTreeSet::new(),
@@ -872,6 +891,39 @@ impl GameApp {
     /// Clear all held and just-pressed keys (e.g. on window blur/focus loss).
     pub fn clear_keys(&mut self) {
         self.keyboard.clear();
+    }
+
+    /// Accumulate a relative mouse delta for the current simulation tick.
+    ///
+    /// Non-finite values are ignored. Deltas survive pause/hitstop until the
+    /// next active `FixedStage` tick finishes.
+    pub fn on_mouse_delta(&mut self, dx: f32, dy: f32) {
+        self.pointer_look.on_mouse_delta(dx, dy);
+    }
+
+    /// Return the accumulated `[dx, dy]` mouse delta for the current tick.
+    pub fn mouse_delta(&self) -> [f32; 2] {
+        self.pointer_look.mouse_delta()
+    }
+
+    /// Request or release pointer lock on hosts that support it.
+    pub fn set_pointer_lock_requested(&mut self, locked: bool) {
+        self.pointer_look.set_pointer_lock_requested(locked);
+    }
+
+    /// Return `true` when gameplay currently requests pointer lock.
+    pub fn pointer_lock_requested(&self) -> bool {
+        self.pointer_look.pointer_lock_requested()
+    }
+
+    /// Record whether the host currently holds a pointer lock/grab.
+    pub fn set_pointer_locked(&mut self, locked: bool) {
+        self.pointer_look.set_pointer_locked(locked);
+    }
+
+    /// Return `true` when the host reports an active pointer lock/grab.
+    pub fn is_pointer_locked(&self) -> bool {
+        self.pointer_look.is_pointer_locked()
     }
 
     /// Set persistent overlay text, or clear it with `None`.
@@ -1621,6 +1673,7 @@ impl GameApp {
         self.apply_scene_requests(transition_event);
         if !self.time_control.buffering_touches() && world_dt > 0. {
             self.keyboard.end_tick();
+            self.pointer_look.end_tick();
             self.overlay.tick();
         }
         // Keep the music ring ahead of the device. Inert without a stream.

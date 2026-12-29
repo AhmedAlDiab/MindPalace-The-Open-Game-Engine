@@ -17,6 +17,7 @@ pub(crate) struct ProjectPlan {
     pub(crate) storage_bytes: u64,
     pub(crate) manifest: mp_web::BundleManifest,
     pub(crate) required_bindgen: String,
+    pub(crate) has_web_profile: bool,
 }
 
 pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
@@ -110,15 +111,22 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
             format!("Cargo package name `{package}` cannot form a safe wasm output name"),
         ));
     }
-    if crate::rust_tools::owning_lockfile(&root).is_none() {
-        return Err(Failure::new(
+    let lockfile = crate::rust_tools::owning_lockfile(&root).ok_or_else(|| {
+        Failure::new(
             ErrorClass::Project,
             format!(
                 "Cargo.lock is required for web builds under {}; run `cargo generate-lockfile`",
                 root.display()
             ),
-        ));
-    }
+        )
+    })?;
+    let has_web_profile = cargo.has_web_profile()
+        || lockfile
+            .parent()
+            .map(|dir| dir.join("Cargo.toml"))
+            .filter(|ws| ws != &cargo_path && ws.is_file())
+            .and_then(|ws| crate::cargo_manifest::CargoManifest::read(&ws).ok())
+            .is_some_and(|ws| ws.has_web_profile());
 
     let project_id = manifest.game.id.clone().ok_or_else(|| {
         Failure::new(
@@ -350,5 +358,6 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
         storage_bytes: inventory.storage_bytes,
         manifest: bundle_manifest,
         required_bindgen,
+        has_web_profile,
     })
 }

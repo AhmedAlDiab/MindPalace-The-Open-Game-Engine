@@ -293,6 +293,14 @@ fn rust_scaffold_uses_the_selected_checkout_for_dependencies_and_config() {
                     .and_then(|target| target.get("cfg(target_os = \"android\")"))
                     .and_then(|target| target.get("dependencies"))
                     .and_then(toml::Value::as_table),
+                parsed
+                    .get("target")
+                    .and_then(|target| {
+                        target
+                            .get(r#"cfg(not(all(target_arch = "wasm32", target_os = "unknown")))"#)
+                    })
+                    .and_then(|target| target.get("dependencies"))
+                    .and_then(toml::Value::as_table),
             ];
             let mut selected = 0;
             for (name, dependency) in tables.into_iter().flatten().flat_map(|table| table.iter()) {

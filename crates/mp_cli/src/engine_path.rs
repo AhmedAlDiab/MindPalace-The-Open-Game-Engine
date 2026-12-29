@@ -21,6 +21,7 @@ pub enum EngineSource {
     Env,
     Compiled,
     Recorded,
+    Discovered,
 }
 
 impl EngineSource {
@@ -30,6 +31,7 @@ impl EngineSource {
             Self::Env => "env",
             Self::Compiled => "compiled",
             Self::Recorded => "recorded",
+            Self::Discovered => "discovered",
         }
     }
 }
@@ -101,16 +103,19 @@ pub fn resolve_engine_root(flag: Option<&Path>) -> Result<EngineRoot, String> {
         ));
     }
     if let Ok(env_root) = std::env::var("MINDPALACE_HOME") {
-        let dir = PathBuf::from(&env_root);
-        if is_engine_root(&dir) {
-            return Ok(EngineRoot {
-                path: dir,
-                source: EngineSource::Env,
-            });
+        let trimmed = env_root.trim();
+        if !trimmed.is_empty() {
+            let dir = PathBuf::from(trimmed);
+            if is_engine_root(&dir) {
+                return Ok(EngineRoot {
+                    path: dir,
+                    source: EngineSource::Env,
+                });
+            }
+            return Err(format!(
+                "MINDPALACE_HOME={env_root} is not a MindPalace engine checkout (expected crates/mp_player/Cargo.toml under it)"
+            ));
         }
-        return Err(format!(
-            "MINDPALACE_HOME={env_root} is not a MindPalace engine checkout (expected crates/mp_player/Cargo.toml under it)"
-        ));
     }
     if let Some(path) = read_recorded() {
         let compiled = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -140,6 +145,14 @@ pub fn resolve_engine_root(flag: Option<&Path>) -> Result<EngineRoot, String> {
         return Ok(EngineRoot {
             path,
             source: EngineSource::Compiled,
+        });
+    }
+    if let Ok(cwd) = std::env::current_dir()
+        && let Some(path) = crate::engine_discover::discover_from_dir(&cwd)
+    {
+        return Ok(EngineRoot {
+            path,
+            source: EngineSource::Discovered,
         });
     }
     Err(

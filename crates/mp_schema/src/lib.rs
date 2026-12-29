@@ -305,6 +305,7 @@ impl Camera2D {
 #[allow(missing_docs)] // schemars 0.8 rewrites documented enum variants into oneOf, changing the locked scene schema.
 pub enum ShapeKind {
     // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
+    #[serde(alias = "rect")]
     RoundedRect,
     Circle,
 }
@@ -472,6 +473,21 @@ mod tests {
         assert_eq!(shape.shape, ShapeKind::RoundedRect);
         let encoded = serde_json::to_string(&scene).unwrap();
         assert!(encoded.contains("\"ShapeSdf\""));
+        let alias_scene: Scene = serde_json::from_str(
+            r#"{"version":1,"name":"demo","canvas":{"width":10,"height":10},"root_entities":[{"components":{"ShapeSdf":{"shape":"rect","size":[10.0,10.0]}}}]}"#,
+        )
+        .unwrap();
+        let alias_shape = alias_scene.root_entities[0]
+            .components
+            .shape_sdf
+            .as_ref()
+            .unwrap();
+        assert_eq!(alias_shape.shape, ShapeKind::RoundedRect);
+        assert!(
+            serde_json::to_string(&alias_scene)
+                .unwrap()
+                .contains("\"shape\":\"rounded_rect\"")
+        );
     }
 
     #[test]

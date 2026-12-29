@@ -34,6 +34,7 @@ pub(crate) struct WebBuildOptions<'a> {
     pub(crate) path: &'a Path,
     pub(crate) out: Option<&'a Path>,
     pub(crate) release: bool,
+    pub(crate) debug: bool,
     pub(crate) single_file: bool,
     pub(crate) playable: bool,
     pub(crate) max_bytes: Option<u64>,
@@ -45,6 +46,7 @@ pub(crate) struct WebBuildOptions<'a> {
 
 struct BuildReport {
     target: PathBuf,
+    profile: cargo::WebBuildProfile,
     scripting: bool,
     single_file: bool,
     single_file_bytes: Option<u64>,
@@ -66,6 +68,9 @@ pub(crate) fn cmd_build_web(opts: WebBuildOptions<'_>) -> Result<u8, CliError> {
         }
         if opts.release {
             conflicts.push("--release");
+        }
+        if opts.debug {
+            conflicts.push("--debug");
         }
         if opts.single_file {
             conflicts.push("--single-file");
@@ -99,6 +104,7 @@ pub(crate) fn cmd_build_web(opts: WebBuildOptions<'_>) -> Result<u8, CliError> {
                     "exit_code": 0,
                     "command": "build web",
                     "mode": "web",
+                    "profile": report.profile.as_str(),
                     "release": opts.release,
                     "scripting": report.scripting,
                     "single_file": report.single_file,
@@ -126,6 +132,7 @@ pub(crate) fn cmd_build_web(opts: WebBuildOptions<'_>) -> Result<u8, CliError> {
                 crate::print_json_with(&payload, opts.verbose);
             } else {
                 println!("out              {}", report.target.display());
+                println!("profile          {}", report.profile.as_str());
                 println!(
                     "wasm             {} B (cargo {} B)",
                     report.metrics.wasm_bytes, report.cargo_wasm_bytes
@@ -168,6 +175,12 @@ pub(crate) fn cmd_build_web(opts: WebBuildOptions<'_>) -> Result<u8, CliError> {
 }
 
 fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
+    if opts.debug && opts.release {
+        return Err(Failure::new(
+            ErrorClass::Usage,
+            "--debug and --release cannot be combined",
+        ));
+    }
     if !opts.playable && opts.max_bytes.is_some() {
         return Err(Failure::new(
             ErrorClass::Usage,
@@ -188,7 +201,16 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
     } else {
         None
     };
-    let artifact = cargo::build_wasm(&plan, opts.release, scripting_toolchain.as_ref())?;
+    let profile = if opts.debug {
+        cargo::WebBuildProfile::Dev
+    } else if opts.release {
+        cargo::WebBuildProfile::Release
+    } else if plan.has_web_profile {
+        cargo::WebBuildProfile::Web
+    } else {
+        cargo::WebBuildProfile::Dev
+    };
+    let artifact = cargo::build_wasm(&plan, profile, scripting_toolchain.as_ref())?;
     publish_recover::recover_backup(&target.target);
     let stage = publish::create_stage(&target.parent)?;
     let (metrics, single_file_bytes) = match stage_and_publish(
@@ -210,6 +232,7 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
     assets.sort();
     Ok(BuildReport {
         target: target.target,
+        profile,
         scripting: plan.scripting,
         single_file: effective_single_file,
         single_file_bytes,

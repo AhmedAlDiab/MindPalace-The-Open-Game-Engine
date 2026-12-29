@@ -21,6 +21,7 @@ mod input;
 pub mod keyboard;
 mod material_draw;
 pub mod overlay;
+mod pointer_lock;
 mod preview_loop;
 mod preview_textures;
 pub mod screenshot;
@@ -273,6 +274,7 @@ struct PreviewState {
     last_frame: Instant,
     cadence: PreviewCadence,
     pointer: PointerState,
+    pointer_lock: pointer_lock::DesktopPointerLock,
     /// True only while pointer `0` has an active drag that began inside the viewport.
     active_viewport_drag: bool,
     phone_frame: bool,
@@ -630,6 +632,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             last_frame: now,
             cadence: PreviewCadence::new(now),
             pointer: PointerState::default(),
+            pointer_lock: pointer_lock::DesktopPointerLock::new(),
             active_viewport_drag: false,
             phone_frame: self.options.phone_frame,
             canvas: (canvas_w, canvas_h),
@@ -693,6 +696,24 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                 match event.state {
                     ElementState::Pressed => {
                         if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
+                            // Escape releases pointer lock before dismissing modals or exiting.
+                            let unlocked = match self.state.as_mut() {
+                                Some(state)
+                                    if state.app.is_pointer_locked()
+                                        || state.app.pointer_lock_requested()
+                                        || state.pointer_lock.is_locked() =>
+                                {
+                                    state.pointer_lock.on_escape();
+                                    pointer_lock::apply_cursor_grab(&state.window, false);
+                                    state.app.set_pointer_lock_requested(false);
+                                    state.app.set_pointer_locked(false);
+                                    true
+                                }
+                                _ => false,
+                            };
+                            if unlocked {
+                                return;
+                            }
                             // Back semantics: dismiss the top modal first.
                             let dismissed = match self.state.as_mut() {
                                 Some(state) => {
@@ -803,6 +824,10 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             }
             WindowEvent::Focused(focused) => {
                 if let Some(state) = self.state.as_mut() {
+                    if state.pointer_lock.on_focus(focused) || !focused {
+                        pointer_lock::apply_cursor_grab(&state.window, false);
+                        state.app.set_pointer_locked(false);
+                    }
                     if !focused {
                         state.app.clear_keys();
                     }
@@ -815,6 +840,20 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                 self.redraw(event_loop);
             }
             _ => {}
+        }
+    }
+
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let winit::event::DeviceEvent::MouseMotion { delta: (dx, dy) } = event
+            && let Some(state) = self.state.as_mut()
+            && state.pointer_lock.should_forward_delta()
+        {
+            state.app.on_mouse_delta(dx as f32, dy as f32);
         }
     }
 
@@ -875,6 +914,7 @@ impl PreviewApp {
             }
             state.ui_preview.step(delta as f32);
         }
+        pointer_lock::sync(&state.window, &mut state.pointer_lock, &mut state.app);
         let current = revisions(&state.app);
         // Reset UiPreview only when the scene revision changes; preserve live
         // focus and scroll state across asset-only reloads.

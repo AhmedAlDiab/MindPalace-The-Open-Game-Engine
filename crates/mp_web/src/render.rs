@@ -7,7 +7,10 @@ use web_sys::HtmlCanvasElement;
 
 use crate::WebBackend;
 use crate::WebError;
-use crate::render_resources::{build_resources, map_wgpu_format, record_present};
+use crate::render_resources::{
+    AsyncStageFactory, build_render_stage, build_resources, map_wgpu_format, record_present,
+    visible_failure,
+};
 use crate::render_texture::{TextureCache, load_uploads};
 
 const SCENE_CAPACITY: usize = 4096;
@@ -21,6 +24,7 @@ pub(crate) struct RenderHost {
     backend: WebBackend,
     render_stage: Option<Box<dyn RenderStage>>,
     render_stage_format: Option<TextureFormat>,
+    stage_factory: Option<AsyncStageFactory>,
     textures: TextureCache,
     ui: Option<mp_runtime::UiTree>,
     batch: QuadBatch,
@@ -47,21 +51,27 @@ impl RenderHost {
         app: &GameApp,
         backend: WebBackend,
         plugin: Option<&dyn GamePlugin>,
+        mut stage_factory: Option<AsyncStageFactory>,
     ) -> Result<Self, WebError> {
-        let resources = build_resources(canvas, width, height, app, backend).await?;
-        let render_stage = plugin.and_then(|p| {
-            let mut gpu = resources.manager.backend()?;
-            p.render_stage(&mut gpu, resources.format)
-        });
-        let render_stage_format = render_stage.as_ref().map(|_| resources.format);
+        let res = build_resources(canvas, width, height, app, backend).await?;
+        let render_stage = build_render_stage(
+            &res.manager,
+            res.format,
+            res.error_scope,
+            plugin,
+            stage_factory.as_mut(),
+        )
+        .await?;
+        let render_stage_format = render_stage.as_ref().map(|_| res.format);
         Ok(Self {
-            manager: resources.manager,
-            renderer: resources.renderer,
-            format: resources.format,
+            manager: res.manager,
+            renderer: res.renderer,
+            format: res.format,
             backend,
             render_stage,
             render_stage_format,
-            textures: resources.textures,
+            stage_factory,
+            textures: res.textures,
             ui: None,
             batch: QuadBatch::with_capacity(SCENE_CAPACITY),
             quads: Vec::with_capacity(SCENE_CAPACITY),
@@ -69,7 +79,7 @@ impl RenderHost {
             ui_scroll: QuadBatch::with_capacity(UI_CAPACITY),
             ui_overlay: QuadBatch::with_capacity(UI_CAPACITY),
             rebuilds: crate::rebuild_budget::RebuildBudget::default(),
-            error_scope: resources.error_scope,
+            error_scope: res.error_scope,
         })
     }
 
@@ -98,13 +108,13 @@ impl RenderHost {
     /// Route a touch sample through the live HUD before forwarding to gameplay.
     pub(crate) fn route_touch(&mut self, app: &mut GameApp, touch: mp_runtime::TouchEvent) -> bool {
         app.sync_ui(&mut self.ui);
-        if let Some(ui) = &mut self.ui {
-            let (w, h) = app.canvas_size();
-            ui.update([w as f32, h as f32], app.safe_area());
-            ui.update_world_pins(app);
-            return ui.apply_touch(touch, app.ui_events_mut());
-        }
-        false
+        let Some(ui) = &mut self.ui else {
+            return false;
+        };
+        let (w, h) = app.canvas_size();
+        ui.update([w as f32, h as f32], app.safe_area());
+        ui.update_world_pins(app);
+        ui.apply_touch(touch, app.ui_events_mut())
     }
 
     /// Advance HUD scroll/animation state by one fixed tick.
@@ -123,13 +133,13 @@ impl RenderHost {
         app: &mut GameApp,
         plugin: Option<&dyn GamePlugin>,
     ) -> Result<bool, WebError> {
-        if let Some(error) = self.visible_failure() {
+        if let Some(error) = visible_failure(&self.manager, self.error_scope) {
             return Err(error);
         }
         self.reconcile_format(plugin).await?;
         self.sync_assets(app).await?;
         let status = self.present(app);
-        if let Some(error) = self.visible_failure() {
+        if let Some(error) = visible_failure(&self.manager, self.error_scope) {
             return Err(error);
         }
         match status {
@@ -187,8 +197,16 @@ impl RenderHost {
             .map_err(|error| WebError::new(format!("2D format rebuild failed: {error}")))?;
         self.format = format;
         if self.render_stage_format != Some(format) {
-            self.render_stage = plugin.and_then(|p| p.render_stage(&mut backend, format));
-            self.render_stage_format = self.render_stage.as_ref().map(|_| format);
+            let stage = build_render_stage(
+                &self.manager,
+                format,
+                self.error_scope,
+                plugin,
+                self.stage_factory.as_mut(),
+            )
+            .await?;
+            self.render_stage_format = stage.as_ref().map(|_| format);
+            self.render_stage = stage;
         }
         Ok(())
     }
@@ -213,72 +231,61 @@ impl RenderHost {
         plugin: Option<&dyn GamePlugin>,
     ) -> Result<(), WebError> {
         self.rebuilds.record_rebuild()?;
-        let resources =
+        let res =
             build_resources(canvas.clone(), physical[0], physical[1], app, self.backend).await?;
+        let stage_res = build_render_stage(
+            &res.manager,
+            res.format,
+            res.error_scope,
+            plugin,
+            self.stage_factory.as_mut(),
+        )
+        .await?;
         let _ = mp_render::take_gpu_error_for(self.error_scope);
-        self.manager = resources.manager;
-        self.renderer = resources.renderer;
-        self.format = resources.format;
-        self.render_stage = plugin.and_then(|p| {
-            let mut backend = self.manager.backend()?;
-            p.render_stage(&mut backend, self.format)
-        });
+        self.manager = res.manager;
+        self.renderer = res.renderer;
+        self.format = res.format;
+        self.render_stage = stage_res;
         self.render_stage_format = self.render_stage.as_ref().map(|_| self.format);
-        self.textures = resources.textures;
-        self.error_scope = resources.error_scope;
+        self.textures = res.textures;
+        self.error_scope = res.error_scope;
         Ok(())
-    }
-
-    fn visible_failure(&self) -> Option<WebError> {
-        if let Some(error) = mp_render::take_gpu_error_for(self.error_scope) {
-            return Some(WebError::new(format!("gpu validation error: {error}")));
-        }
-        if let Some(gpu) = self.manager.gpu()
-            && gpu.take_depth_failed()
-        {
-            return Some(WebError::new(
-                "depth target failure reported by the browser GPU context",
-            ));
-        }
-        None
     }
 
     fn present(&mut self, app: &mut GameApp) -> FrameStatus {
         let target = self.manager.size();
-        app.set_surface_size(target.map(|(width, height)| [width, height]));
+        app.set_surface_size(target.map(|(w, h)| [w, h]));
         let canvas = app.canvas_size();
-        let canvas_f = [canvas.0 as f32, canvas.1 as f32];
         let insets = app.safe_area();
         app.present_ui(&mut self.ui);
         if let Some(ui) = &mut self.ui {
-            ui.update(canvas_f, insets);
+            ui.update([canvas.0 as f32, canvas.1 as f32], insets);
             ui.update_world_pins(app);
         }
         let camera = app.camera_view();
-        let viewport = target.map(|(width, height)| {
-            fit_viewport(width, height, canvas.0 as f32 / canvas.1.max(1) as f32)
-        });
+        let viewport =
+            target.map(|(w, h)| fit_viewport(w, h, canvas.0 as f32 / canvas.1.max(1) as f32));
         self.manager.set_clear_color(app.clear_color());
         app.quads_into(&mut self.quads);
         self.batch.clear();
         self.batch.extend(self.quads.iter().copied());
-        let target_size = target.unwrap_or((canvas.0.max(1), canvas.1.max(1)));
-        let app_view: &GameApp = app;
+        let size = target.unwrap_or((canvas.0.max(1), canvas.1.max(1)));
+        let (ui_b, ui_s, ui_o) = (&mut self.ui_base, &mut self.ui_scroll, &mut self.ui_overlay);
         record_present(
             &mut self.manager,
             &mut self.renderer,
             &mut self.render_stage,
-            app_view,
+            app,
             self.ui.as_ref(),
             canvas,
-            target_size,
+            size,
             camera,
             viewport,
             insets,
             &mut self.batch,
-            &mut self.ui_base,
-            &mut self.ui_scroll,
-            &mut self.ui_overlay,
+            ui_b,
+            ui_s,
+            ui_o,
         )
     }
 }

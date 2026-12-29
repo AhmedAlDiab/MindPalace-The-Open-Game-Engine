@@ -151,12 +151,17 @@ impl Renderer3D {
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    /// Create a new instance.
+    /// Create a renderer synchronously on native/headless hosts.
+    ///
+    /// On browser (`wasm32-unknown-unknown`) targets, use [`Self::new_async`] so WGSL
+    /// compilation and pipeline validation run non-blockingly and are never bypassed.
     pub fn new(backend: &mut dyn GpuBackend, format: TextureFormat) -> Result<Self, String> {
         Self::create_sync(backend, format, Pipeline3DConfig::default())
     }
 
-    /// Create a renderer asynchronously for the given target format.
+    /// Create and validate a renderer asynchronously for the given target format.
+    ///
+    /// Available on all targets including `wasm32-unknown-unknown` with full WGSL validation.
     pub async fn new_async<B: AsyncGpuBackend>(
         backend: &mut B,
         format: TextureFormat,

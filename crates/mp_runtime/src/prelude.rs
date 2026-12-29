@@ -74,6 +74,7 @@ pub use crate::keyboard::{KeyboardState, MAX_KEY_LEN, MAX_KEYS};
 pub use crate::motion::MotionError;
 pub use crate::overlay::{MAX_OVERLAY_BYTES, OverlayState};
 pub use crate::particles::{EmitterSpec, ParticlePool};
+pub use crate::pointer_look::PointerLookState;
 pub use crate::save::{
     MAX_MIGRATION_HOPS, MigrationError, MigrationFn, MigrationStep, MigrationTable,
 };
@@ -87,7 +88,9 @@ pub use crate::ui::{
     ModalStack, Spotlight, ToastQueue, UiMutations, UiTheme, UiTree, WidgetEvent, WidgetEventSink,
     ui_tree_for,
 };
-pub use crate::{FixedStage, GameApp, GamePlugin, RenderStage, TouchEvent, TouchPhase};
+pub use crate::{
+    FixedStage, GameApp, GamePlugin, RenderStage, RenderStageFuture, TouchEvent, TouchPhase,
+};
 pub use crate::{GestureConfig, GestureEvent, GestureKind, SwipeDir4, SwipeDir8};
 pub use crate::{LevelFailure, LevelSolveOutcome, LevelSpec};
 pub use crate::{StrokeConfig, StrokeEvent, SweepShape, SweepTarget};

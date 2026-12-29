@@ -1093,6 +1093,7 @@ mod tests {
     }
 }
 
+mod async_backend;
 pub mod backend;
 pub mod backend_headless;
 pub mod backend_wgpu;
@@ -1104,6 +1105,7 @@ pub mod handles;
 pub mod render_graph;
 pub mod types;
 
+pub use async_backend::AsyncBackend;
 pub use backend::{AsyncGpuBackend, GpuBackend};
 pub use backend_headless::{
     HeadlessRecorderBackend, RecordedBindGroup, RecordedDraw, RecordedDrawKind, RecordedFrame,

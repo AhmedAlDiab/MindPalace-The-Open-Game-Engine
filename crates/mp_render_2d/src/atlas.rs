@@ -131,6 +131,45 @@ impl Texture2D {
     pub async fn white_async(backend: &mut impl AsyncGpuBackend) -> Result<Self, AssetError> {
         Self::from_rgba8_async(backend, 1, 1, &[255, 255, 255, 255], false, "mp-white").await
     }
+
+    /// Synchronous 1x1 white texture upload for native object-safe `&mut dyn GpuBackend` callers.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn white_sync(backend: &mut dyn GpuBackend) -> Result<Self, AssetError> {
+        let rgba: &[u8] = &[255, 255, 255, 255];
+        let id = backend
+            .create_texture(&TextureDesc {
+                label: "mp-white",
+                width: 1,
+                height: 1,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+                sample_count: 1,
+            })
+            .map_err(|e| AssetError::Texture(e.to_string()))?;
+        if let Err(error) = backend.write_texture(id, 1, 1, rgba) {
+            backend.destroy_texture(id);
+            return Err(AssetError::Texture(error.to_string()));
+        }
+        let sampler = backend
+            .create_sampler(&SamplerDesc {
+                label: "mp-texture-sampler",
+                address_u: AddressMode::ClampToEdge,
+                address_v: AddressMode::ClampToEdge,
+                mag_filter: FilterMode::Linear,
+                min_filter: FilterMode::Linear,
+                compare: None,
+            })
+            .map_err(|e| {
+                backend.destroy_texture(id);
+                AssetError::Texture(e.to_string())
+            })?;
+        Ok(Self {
+            id,
+            sampler,
+            width: 1,
+            height: 1,
+        })
+    }
 }
 
 /// A loaded atlas: metadata plus the uploaded texture.

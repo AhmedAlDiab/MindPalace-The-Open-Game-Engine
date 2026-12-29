@@ -1,9 +1,17 @@
 //! Resource creation, format mapping, and command submission for the 2D web host.
 
-use mp_render::{FrameStatus, RenderManager, TextureFormat};
+use mp_render::{FrameStatus, RenderManager, TextureFormat, WgpuBackend};
 use mp_render_2d::{CameraView, QuadBatch, Renderer2D, ViewportRect};
-use mp_runtime::{GameApp, RenderStage};
+use mp_runtime::{GameApp, GamePlugin, RenderStage};
 use web_sys::HtmlCanvasElement;
+
+/// Boxed future returned by an async browser render-stage factory.
+pub(crate) type AsyncStageFuture = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Option<Box<dyn RenderStage>>, String>>>,
+>;
+
+/// Factory invoked on startup, format rebuild, and device recovery to create a render stage.
+pub(crate) type AsyncStageFactory = Box<dyn FnMut(WgpuBackend, TextureFormat) -> AsyncStageFuture>;
 
 use crate::WebBackend;
 use crate::WebError;
@@ -79,6 +87,47 @@ pub(crate) async fn build_resources(
         textures,
         error_scope,
     })
+}
+
+/// Build the optional render stage via an explicit async factory or `GamePlugin::render_stage_async`.
+pub(crate) async fn build_render_stage(
+    manager: &RenderManager,
+    format: TextureFormat,
+    error_scope: u64,
+    plugin: Option<&dyn GamePlugin>,
+    stage_factory: Option<&mut AsyncStageFactory>,
+) -> Result<Option<Box<dyn RenderStage>>, WebError> {
+    let Some(mut backend) = manager.backend() else {
+        return Ok(None);
+    };
+    let stage = if let Some(factory) = stage_factory {
+        factory(backend, format).await.map_err(|error| {
+            WebError::new(format!("render stage initialization failed: {error}"))
+        })?
+    } else if let Some(plugin) = plugin {
+        plugin
+            .render_stage_async(mp_render::AsyncBackend::Wgpu(&mut backend), format)
+            .await
+    } else {
+        None
+    };
+    if let Some(error) = mp_render::take_gpu_error_for(error_scope) {
+        return Err(WebError::new(format!("gpu validation error: {error}")));
+    }
+    Ok(stage)
+}
+
+/// Return any uncaptured GPU error or browser depth-target failure.
+pub(crate) fn visible_failure(manager: &RenderManager, error_scope: u64) -> Option<WebError> {
+    if let Some(error) = mp_render::take_gpu_error_for(error_scope) {
+        return Some(WebError::new(format!("gpu validation error: {error}")));
+    }
+    if manager.gpu().is_some_and(|gpu| gpu.take_depth_failed()) {
+        return Some(WebError::new(
+            "depth target failure reported by the browser GPU context",
+        ));
+    }
+    None
 }
 
 /// Convert a reported `wgpu::TextureFormat` into the engine's `TextureFormat`.
