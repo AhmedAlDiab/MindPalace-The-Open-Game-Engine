@@ -225,6 +225,13 @@ impl GameApp {
 
     /// UI set label.
     pub fn ui_set_label(&mut self, name: &str, text: &str) -> bool {
+        if text.len() > super::widgets::MAX_LABEL_BYTES {
+            log::warn!(
+                "ui_set_label({name:?}): label ({} B) exceeds {} B limit and will be truncated",
+                text.len(),
+                super::widgets::MAX_LABEL_BYTES
+            );
+        }
         self.ui_mutations.set_label(name, text)
     }
 

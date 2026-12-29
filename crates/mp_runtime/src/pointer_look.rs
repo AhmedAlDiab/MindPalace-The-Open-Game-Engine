@@ -4,6 +4,7 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PointerLookState {
     delta: [f32; 2],
+    wheel: [f32; 2],
     cursor: Option<[f32; 2]>,
     lock_requested: bool,
     locked: bool,
@@ -14,6 +15,7 @@ impl PointerLookState {
     pub const fn new() -> Self {
         Self {
             delta: [0.0, 0.0],
+            wheel: [0.0, 0.0],
             cursor: None,
             lock_requested: false,
             locked: false,
@@ -57,6 +59,26 @@ impl PointerLookState {
         self.delta
     }
 
+    /// Accumulate a normalized mouse wheel / scroll delta for the current simulation tick.
+    ///
+    /// Non-finite inputs (`NaN`, `±Infinity`) and sums that overflow to a
+    /// non-finite value are ignored so simulation state stays bounded.
+    pub fn on_wheel(&mut self, dx: f32, dy: f32) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        let next_x = self.wheel[0] + dx;
+        let next_y = self.wheel[1] + dy;
+        if next_x.is_finite() && next_y.is_finite() {
+            self.wheel = [next_x, next_y];
+        }
+    }
+
+    /// Return the accumulated `[dx, dy]` wheel delta for the current tick.
+    pub const fn wheel_delta(&self) -> [f32; 2] {
+        self.wheel
+    }
+
     /// Set whether gameplay wants the host to lock the pointer.
     pub fn set_pointer_lock_requested(&mut self, locked: bool) {
         self.lock_requested = locked;
@@ -77,14 +99,16 @@ impl PointerLookState {
         self.locked
     }
 
-    /// Clear accumulated per-tick mouse delta after an active simulation tick.
+    /// Clear accumulated per-tick mouse and wheel deltas after an active simulation tick.
     pub fn end_tick(&mut self) {
         self.delta = [0.0, 0.0];
+        self.wheel = [0.0, 0.0];
     }
 
-    /// Reset pending delta, hover cursor, and lock request on scene transition or reload.
+    /// Reset pending deltas, hover cursor, and lock request on scene transition or reload.
     pub fn clear_scene_input(&mut self) {
         self.delta = [0.0, 0.0];
+        self.wheel = [0.0, 0.0];
         self.cursor = None;
         self.lock_requested = false;
     }
@@ -167,6 +191,41 @@ mod tests {
         app.step();
         assert_eq!(*seen.lock().unwrap(), vec![[6.0, -1.0]]);
         assert_eq!(app.mouse_delta(), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn wheel_delta_accumulates_and_survives_hitstop_until_active_tick() {
+        use crate::{FixedStage, GameApp};
+        use std::sync::{Arc, Mutex};
+
+        let seen = Arc::new(Mutex::new(Vec::<[f32; 2]>::new()));
+        let seen_ref = Arc::clone(&seen);
+        let scene: mp_schema::Scene = serde_json::from_str(
+            r#"{"version":1,"name":"wheel","canvas":{"width":200,"height":200},"root_entities":[]}"#,
+        )
+        .unwrap();
+        let mut app = GameApp::from_scene(scene, 7).unwrap();
+        app.insert_resource(seen_ref);
+        app.add_fixed_system(FixedStage::Update, |app| {
+            let wheel = app.wheel_delta();
+            if let Some(log) = app.resource::<Arc<Mutex<Vec<[f32; 2]>>>>() {
+                log.lock().unwrap().push(wheel);
+            }
+        });
+
+        app.on_wheel(1.5, -16.0);
+        app.on_wheel(f32::NAN, 8.0);
+        app.on_wheel(0.5, f32::INFINITY);
+        app.time_control_mut().hitstop(2);
+        app.step();
+        app.step();
+        assert_eq!(app.wheel_delta(), [1.5, -16.0]);
+        assert!(seen.lock().unwrap().is_empty());
+
+        app.on_wheel(0.5, 4.0);
+        app.step();
+        assert_eq!(*seen.lock().unwrap(), vec![[2.0, -12.0]]);
+        assert_eq!(app.wheel_delta(), [0.0, 0.0]);
     }
 
     #[test]

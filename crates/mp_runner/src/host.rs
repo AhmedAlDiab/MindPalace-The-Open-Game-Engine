@@ -94,7 +94,7 @@ pub fn run_with_args<G: GamePlugin + Default>(raw: &[String]) -> ExitCode {
         }
         "sim" if wants_help(args) => {
             println!(
-                "usage: game sim [--path DIR] [--scene FILE] [--ticks N] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--time SECS] [--expect HASH] [--expect-state FILE] [--dump-state FILE] [--metrics json|jsonl|csv] [--timings] [--json] [--verbose]"
+                "usage: game sim [--path DIR] [--scene FILE] [--ticks N] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--time SECS] [--expect HASH] [--expect-state FILE] [--dump-state FILE] [--visible-only] [--metrics json|jsonl|csv] [--timings] [--json] [--verbose]"
             );
             return ExitCode::SUCCESS;
         }
@@ -160,7 +160,7 @@ impl Args {
     pub(crate) fn parse(command: &str, args: &[String]) -> Result<Self, RunnerError> {
         let (flags, values): (&[&str], &[&str]) = match command {
             "sim" => (
-                &["--json", "--timings", "--verbose"],
+                &["--json", "--timings", "--verbose", "--visible-only"],
                 &[
                     "--path",
                     "--scene",
@@ -397,6 +397,7 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         .map(mp_tools::sim_metrics::MetricsFormat::parse)
         .transpose()
         .map_err(RunnerError::validation)?;
+    app.set_headless(true);
     app.set_utc_date_override(Some(date));
     if args.value("--time").is_some() {
         app.set_utc_timestamp_override(Some(args.number("--time", 0i64)?));
@@ -506,7 +507,8 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     }
     if let Some(path) = args.value("--dump-state") {
         create_output_parent(Path::new(path))?;
-        std::fs::write(path, &canonical)
+        let dumped = app.dump_state_string(args.flag("--visible-only"));
+        std::fs::write(path, dumped)
             .map_err(|error| RunnerError::asset(format!("could not write {path}: {error}")))?;
     }
     if args.flag("--json") {

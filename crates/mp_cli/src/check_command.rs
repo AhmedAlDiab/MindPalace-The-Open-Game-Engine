@@ -31,7 +31,36 @@ struct StageResult {
     value: Value,
 }
 
+pub(crate) fn ensure_input_path_exists(path: &Path) -> Result<(), CliError> {
+    if path.exists() {
+        return Ok(());
+    }
+    let cwd = std::env::current_dir()
+        .ok()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| ".".to_owned());
+    Err(CliError::asset(format!(
+        "path '{}' not found under {cwd}; pass '.' if you are already inside the project directory",
+        path.display()
+    )))
+}
+
 pub(crate) fn run(options: Options) -> Result<u8, CliError> {
+    if let Err(err) = ensure_input_path_exists(&options.path) {
+        if options.json {
+            crate::print_json_with(
+                &json!({
+                    "ok": false,
+                    "exit_code": err.code,
+                    "command": "check",
+                    "error": err.message,
+                }),
+                options.verbose,
+            );
+            return Err(err.reported_if(true));
+        }
+        return Err(err);
+    }
     let mut stages = Vec::new();
     let mut recorded_skips: Vec<&'static str> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
@@ -369,6 +398,7 @@ fn rust_stages(scope: &CargoScope) -> Vec<(&'static str, Vec<String>)> {
 
     let mut clippy = vec![
         "clippy".to_owned(),
+        "--no-deps".to_owned(),
         "--all-targets".to_owned(),
         "--message-format=json".to_owned(),
     ];

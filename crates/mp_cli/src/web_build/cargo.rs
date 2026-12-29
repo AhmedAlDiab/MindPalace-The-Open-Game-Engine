@@ -75,7 +75,7 @@ pub(crate) fn build_wasm(
             ErrorClass::Cargo,
             format!("cargo build failed for package `{}`", plan.package),
         )
-        .with_excerpt(excerpt_from(&log)));
+        .with_excerpt(extract_rustc_excerpt(&log)));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     select_artifact(plan, &stdout)
@@ -254,4 +254,91 @@ fn select_artifact(plan: &ProjectPlan, stdout: &str) -> Result<CargoArtifact, Fa
         path: canonical,
         cargo_wasm_bytes: meta.len(),
     })
+}
+
+/// Extract the first complete rustc compiler error block (up to 20 lines / 2 KiB),
+/// skipping summary-only `error: could not compile ...` lines. Falls back to
+/// `excerpt_from(log)` when no structured error block is present.
+pub(crate) fn extract_rustc_excerpt(log: &str) -> Vec<String> {
+    let is_summary = |s: &str| {
+        s.starts_with("error: could not compile ")
+            || s.starts_with("error: aborting due to ")
+            || s.starts_with("error: build failed")
+    };
+    let lines: Vec<String> = log.lines().map(crate::build_log::sanitize_line).collect();
+    let start = lines.iter().position(|line| {
+        let trimmed = line.trim_start();
+        (trimmed.starts_with("error[") || trimmed.starts_with("error:")) && !is_summary(trimmed)
+    });
+    let Some(start) = start else {
+        return excerpt_from(log);
+    };
+    let mut out = Vec::new();
+    let mut total_bytes = 0usize;
+    for (idx, line) in lines[start..].iter().enumerate() {
+        let trimmed_end = line.trim_end();
+        let trimmed_start = trimmed_end.trim_start();
+        if idx > 0
+            && (trimmed_start.starts_with("error[")
+                || trimmed_start.starts_with("error:")
+                || trimmed_start.starts_with("warning:")
+                || trimmed_start.starts_with("For more information about this error"))
+        {
+            break;
+        }
+        if idx > 0 && trimmed_end.is_empty() {
+            if !out.is_empty() {
+                break;
+            }
+            continue;
+        }
+        let clipped: String = trimmed_end.chars().take(300).collect();
+        let next_bytes = total_bytes + clipped.len() + 1;
+        if out.len() >= 20 || (next_bytes > 2048 && !out.is_empty()) {
+            break;
+        }
+        total_bytes = next_bytes;
+        out.push(clipped);
+    }
+    if out.is_empty() {
+        excerpt_from(log)
+    } else {
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_rustc_excerpt_surfaces_real_error_block_before_summary() {
+        let stderr = r#"   Compiling my_game v0.1.0 (/tmp/my_game)
+error[E0433]: failed to resolve: use of undeclared type `Foo`
+  --> src/lib.rs:12:9
+   |
+12 |     let x = Foo::new();
+   |             ^^^ use of undeclared type `Foo`
+   |
+   = help: consider importing this struct
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `my_game` (lib) due to 1 previous error
+"#;
+        let excerpt = extract_rustc_excerpt(stderr);
+        assert!(!excerpt.is_empty());
+        assert!(excerpt[0].contains("error[E0433]"), "{excerpt:?}");
+        assert!(
+            excerpt.iter().any(|l| l.contains("--> src/lib.rs:12:9")),
+            "{excerpt:?}"
+        );
+        assert!(
+            excerpt.iter().any(|l| l.contains("Foo::new()")),
+            "{excerpt:?}"
+        );
+        assert!(
+            !excerpt.iter().any(|l| l.contains("could not compile")),
+            "summary line should not crowd out root cause: {excerpt:?}"
+        );
+    }
 }

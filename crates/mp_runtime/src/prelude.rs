@@ -30,6 +30,7 @@ pub use mp_core::geom::{
     slice_polygon_halfplane, sweep_circle_aabb, sweep_circle_circle, sweep_circle_segment,
     triangulate_ear_clip,
 };
+pub use mp_core::serde_array;
 pub use mp_core::{
     Aabb2d, Circle2d, Color, DeterministicRng, Easing, Ray2d, RayHit2d, Spring1d, Spring2d,
     SpringConfig, SpringError, StableId, Vec2, raycast_aabb, raycast_circle,
@@ -50,9 +51,9 @@ pub use mp_platform::{
     PlatformEvent, SafeAreaInsets, UiCommand, decode_ad_event,
 };
 pub use mp_schema::{
-    Camera3DComponent, Collider2d, ColliderShape2d, CustomData, Material2d, Mesh3D, Parent,
-    Primitive3D, ScreenSpace, ShapeKind, ShapeSdf, TextAlign, TextMsdf, TileDef, Tilemap,
-    Transform, Visible,
+    Camera3DComponent, Collider2d, ColliderShape2d, CustomData, Material2d, Mesh3D, NineSlice,
+    Parent, Primitive3D, ScreenSpace, ShapeKind, ShapeSdf, SpriteRenderer, TextAlign, TextMsdf,
+    TileDef, Tilemap, Transform, Visible,
 };
 
 pub use crate::anim_sm::{

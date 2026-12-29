@@ -130,6 +130,7 @@ where
         &mut setup,
     )
     .await?;
+    let canvas = render.canvas().clone();
     let clamped = host::physical_size_clamped(&window, &canvas, render.max_texture_dimension_2d())?;
     if clamped != physical {
         physical = clamped;
@@ -178,14 +179,18 @@ where
             canvas_w as f32 / canvas_h.max(1) as f32,
         );
         let mapping = CanvasMapping::new(physical, viewport, [canvas_w as f32, canvas_h as f32]);
-        let (touches, key_actions, cursor) = {
+        let (touches, key_actions, cursor, wheel) = {
             let mut input = input_state.borrow_mut();
             (
                 input.take_touches(&mapping),
                 input.take_key_actions(),
                 input.take_cursor(&mapping),
+                input.take_wheel(),
             )
         };
+        if wheel != [0.0, 0.0] {
+            app.on_wheel(wheel[0], wheel[1]);
+        }
         if let Some(update) = cursor {
             match update {
                 Some([x, y]) => app.on_cursor_move(x, y),

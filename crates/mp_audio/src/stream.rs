@@ -255,6 +255,51 @@ impl MusicStream {
         Ok(written)
     }
 
+    /// Seek deterministically to `seconds` from the start of the track.
+    ///
+    /// Returns `false` if `seconds` is non-finite or the underlying stream cannot
+    /// be rewound. Negative values clamp to `0.0`; values past EOF position at EOF.
+    pub fn seek_seconds(&mut self, seconds: f32) -> bool {
+        if !seconds.is_finite() {
+            return false;
+        }
+        let clamped = f64::from(seconds.max(0.0));
+        let target_frames = (clamped * f64::from(self.reader.output_rate())).round() as u64;
+        if self.reader.rewind().is_err() {
+            return false;
+        }
+        self.packet.clear();
+        self.src_pos = 0;
+        self.finished = false;
+        let mut skipped = 0u64;
+        while skipped < target_frames {
+            self.packet.clear();
+            let decoded = match self
+                .reader
+                .read_packet_limited(&mut self.packet, crate::MAX_CLIP_FRAMES)
+            {
+                Ok(n) => n as u64,
+                Err(_) => {
+                    self.finished = true;
+                    return false;
+                }
+            };
+            if decoded == 0 {
+                self.finished = true;
+                self.src_pos = self.packet.len();
+                return true;
+            }
+            if skipped + decoded > target_frames {
+                self.src_pos = (target_frames - skipped) as usize;
+                return true;
+            }
+            skipped += decoded;
+        }
+        self.packet.clear();
+        self.src_pos = 0;
+        true
+    }
+
     /// Whether the decoder has reached end of stream.
     pub fn is_finished(&self) -> bool {
         self.finished && self.src_pos == self.packet.len()

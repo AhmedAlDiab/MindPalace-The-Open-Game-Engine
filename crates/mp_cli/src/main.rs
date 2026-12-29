@@ -481,6 +481,9 @@ enum Command {
         /// Write the canonical state JSON to this file.
         #[arg(long = "dump-state")]
         dump_state: Option<PathBuf>,
+        /// Omit entities with `Visible: false` when writing `--dump-state`.
+        #[arg(long = "visible-only")]
+        visible_only: bool,
         /// Fail with exit code 3 when `state_hash` differs from this value.
         #[arg(long)]
         expect: Option<String>,
@@ -1936,6 +1939,7 @@ fn main() -> ExitCode {
             seed,
             input,
             dump_state,
+            visible_only,
             expect,
             expect_state,
             timings,
@@ -1956,6 +1960,7 @@ fn main() -> ExitCode {
             SimOutput {
                 json,
                 timings,
+                visible_only,
                 metrics,
                 date,
                 time,
@@ -2980,6 +2985,21 @@ fn validate_input_script(path: &Path, json_output: bool, verbose: bool) -> Resul
 }
 
 fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, CliError> {
+    if let Err(err) = check_command::ensure_input_path_exists(path) {
+        if json_output {
+            print_json_with(
+                &json!({
+                    "ok": false,
+                    "exit_code": err.code,
+                    "command": "validate",
+                    "error": err.message,
+                }),
+                verbose,
+            );
+            return Err(err.reported_if(true));
+        }
+        return Err(err);
+    }
     if path.is_file()
         && path
             .file_name()
@@ -3029,6 +3049,7 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
                     }
                 }
                 if !asset_report.errors.is_empty() {
+                    validate_hints::enrich_missing_assets(&mut asset_report, &scene_path);
                     if json_output {
                         validate_hints::enrich(&mut asset_report);
                         let truncated = validate_hints::cap_for_json(&mut asset_report);
@@ -3107,6 +3128,7 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
                 validate_material_shaders_gpu(&scene, &scene_path, &file, &mut asset_report);
             }
             if !asset_report.errors.is_empty() {
+                validate_hints::enrich_missing_assets(&mut asset_report, &scene_path);
                 if json_output {
                     validate_hints::enrich(&mut asset_report);
                     let truncated = validate_hints::cap_for_json(&mut asset_report);
@@ -3178,6 +3200,7 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
 struct SimOutput {
     json: bool,
     timings: bool,
+    visible_only: bool,
     /// Optional deterministic per-frame metrics format (`json`, `jsonl`, `csv`).
     metrics: Option<String>,
     /// Raw `--date`; `None` means the reproducible 2026-01-01 default.
@@ -3207,6 +3230,21 @@ fn cmd_sim(
     expect_state: Option<&Path>,
     output: SimOutput,
 ) -> Result<u8, CliError> {
+    if let Err(err) = check_command::ensure_input_path_exists(path) {
+        if output.json {
+            print_json_with(
+                &json!({
+                    "ok": false,
+                    "exit_code": err.code,
+                    "command": "sim",
+                    "error": err.message,
+                }),
+                output.verbose,
+            );
+            return Err(err.reported_if(true));
+        }
+        return Err(err);
+    }
     let settings = manifest::Manifest::for_input(path)?;
     if ticks > mp_runtime::MAX_SIM_TICKS {
         return Err(CliError::validation(format!(
@@ -3272,6 +3310,9 @@ fn cmd_sim(
                 "--dump-state".to_owned(),
                 absolute_path(dump)?.display().to_string(),
             ]);
+            if output.visible_only {
+                args.push("--visible-only".to_owned());
+            }
         }
         if let Some(expect) = expect {
             args.extend(["--expect".to_owned(), expect.to_owned()]);
@@ -3330,6 +3371,7 @@ fn cmd_sim(
         .transpose()
         .map_err(CliError::validation)?;
     // Simulation never reads the wall clock: a daily seed must replay.
+    app.set_headless(true);
     app.set_utc_date_override(Some(date));
     app.set_utc_timestamp_override(output.time);
     let metrics_rows = if metrics_format.is_some() {
@@ -3343,7 +3385,8 @@ fn cmd_sim(
     let elapsed = started.elapsed();
 
     if let Some(dump_path) = dump_state {
-        headless_env::write_atomic(dump_path, canonical.as_bytes())?;
+        let dumped = app.dump_state_string(output.visible_only);
+        headless_env::write_atomic(dump_path, dumped.as_bytes())?;
     }
 
     let elapsed_ms = elapsed.as_secs_f64() * 1000.0;

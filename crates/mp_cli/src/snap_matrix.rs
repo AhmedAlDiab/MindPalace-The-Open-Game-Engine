@@ -145,6 +145,12 @@ fn evaluate_profile(
         .iter()
         .filter_map(|w| {
             let slot = tree.widgets().slot(w.widget)?;
+            if tree.node_hidden(slot.node)
+                || tree.inside_closed_modal(slot.node)
+                || (slot.kind == WidgetKind::Modal && !tree.widgets().modal_is_open(w.widget))
+            {
+                return None;
+            }
             let target = w
                 .name
                 .clone()
@@ -213,5 +219,47 @@ fn evaluate_profile(
         widget_count: diag.widgets.len(),
         violation_count: violations.len(),
         violations,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_tall_panel_does_not_trigger_out_of_bounds() {
+        let scene: mp_schema::Scene = serde_json::from_str(
+            r#"{
+                "version": 1,
+                "name": "panels",
+                "canvas": { "width": 320, "height": 240 },
+                "root_entities": [],
+                "ui": {
+                    "root": {
+                        "type": "stack",
+                        "children": [
+                            { "type": "stack", "name": "panel_a", "fill": [0.2, 0.2, 0.2, 1.0], "height": 120 },
+                            { "type": "stack", "name": "panel_b", "fill": [0.3, 0.2, 0.2, 1.0], "height": 500 }
+                        ]
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let mut app = GameApp::from_scene(scene, 1).unwrap();
+        app.ui_set_visible("panel_b", false);
+        let profile = MatrixProfile {
+            name: "test",
+            width: 320,
+            height: 240,
+            font_scale_mult: 1.0,
+            banner_height_px: 0,
+        };
+        let report = evaluate_profile(&mut app, (320, 240), SafeAreaInsets::ZERO, profile);
+        assert!(
+            !report.violations.iter().any(|v| v.kind == "out_of_bounds"),
+            "hidden panel should not report out_of_bounds: {:?}",
+            report.violations
+        );
     }
 }

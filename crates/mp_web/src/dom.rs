@@ -85,6 +85,25 @@ pub(crate) fn ensure_canvas(window: &Window, id: &str) -> Result<HtmlCanvasEleme
     Ok(canvas)
 }
 
+/// Clone `canvas` into a fresh untouched `<canvas>` element and swap it into the
+/// parent DOM node so a WebGL2 fallback never inherits a WebGPU-locked context.
+pub(crate) fn replace_canvas_node(
+    canvas: &HtmlCanvasElement,
+) -> Result<HtmlCanvasElement, WebError> {
+    let cloned = canvas
+        .clone_node_with_deep(false)
+        .map_err(|error| WebError::new(format!("canvas clone failed: {}", js_error(&error))))?
+        .dyn_into::<HtmlCanvasElement>()
+        .map_err(|_| WebError::new("cloned node is not a canvas"))?;
+    let parent = canvas
+        .parent_node()
+        .ok_or_else(|| WebError::new("canvas has no parent node to replace in"))?;
+    parent
+        .replace_child(&cloned, canvas)
+        .map_err(|error| WebError::new(format!("canvas swap failed: {}", js_error(&error))))?;
+    Ok(cloned)
+}
+
 /// Resize the canvas backing store from its CSS box and DPR, clamped to `max_dim`.
 ///
 /// A zero or invalid CSS box falls back to the canvas bounding rect and finally

@@ -703,7 +703,7 @@ fn validate_text(file: &str, base: &str, text: &TextMsdf, report: &mut Validatio
             "font path must be a safe relative path",
         );
     }
-    if text.text.is_empty() {
+    if text.text.is_empty() && !text.dynamic {
         report.warning(
             file,
             format!("{base}.text"),
@@ -1085,6 +1085,36 @@ fn validate_scene_with_warnings_surfaces_zero_scale_and_empty_text() {
     let (_scene, warnings) = validate_scene_with_warnings("warn.json", json).expect("valid scene");
     assert!(warnings.iter().any(|w| w.code == "ZERO_SCALE"));
     assert!(warnings.iter().any(|w| w.code == "EMPTY_TEXT"));
+}
+
+#[test]
+fn dynamic_empty_text_suppresses_empty_text_warning_and_shape_default_is_sane() {
+    let shape = ShapeSdf::default();
+    assert_eq!(shape.shape, ShapeKind::RoundedRect);
+    assert_eq!(shape.size, [32.0, 32.0]);
+    assert_eq!(shape.fill, [1.0, 1.0, 1.0, 1.0]);
+    assert_eq!(shape.border_width, 0.0);
+    assert_eq!(shape.clip_rect, None);
+
+    let json = r#"{
+        "version": 1,
+        "name": "dyn_text",
+        "canvas": { "width": 320, "height": 240 },
+        "root_entities": [
+            {
+                "id": 1,
+                "components": {
+                    "Transform": { "x": 10, "y": 10 },
+                    "TextMsdf": { "font": "fonts/main.msdf.json", "text": "", "dynamic": true }
+                }
+            }
+        ]
+    }"#;
+    let (_scene, warnings) = validate_scene_with_warnings("dyn.scene.json", json).unwrap();
+    assert!(
+        !warnings.iter().any(|w| w.code == "EMPTY_TEXT"),
+        "expected dynamic=true to suppress EMPTY_TEXT: {warnings:?}"
+    );
 }
 
 #[test]

@@ -99,6 +99,34 @@ pub(super) fn blur_listener(state: &Rc<RefCell<InputState>>) -> EventClosure {
     })
 }
 
+pub(super) fn wheel_listener(state: &Rc<RefCell<InputState>>) -> EventClosure {
+    let state = Rc::clone(state);
+    Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+        let mode = js_sys::Reflect::get(&event, &wasm_bindgen::JsValue::from_str("deltaMode"))
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        let scale = match mode as i32 {
+            1 => 16.0,
+            2 => 480.0,
+            _ => 1.0,
+        };
+        let dx = js_sys::Reflect::get(&event, &wasm_bindgen::JsValue::from_str("deltaX"))
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0)
+            * scale;
+        let dy = js_sys::Reflect::get(&event, &wasm_bindgen::JsValue::from_str("deltaY"))
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0)
+            * scale;
+        if dx.is_finite() && dy.is_finite() {
+            state.borrow_mut().push_wheel(dx as f32, dy as f32);
+        }
+    })
+}
+
 pub(super) fn leave_listener(state: &Rc<RefCell<InputState>>) -> EventClosure {
     let state = Rc::clone(state);
     Closure::<dyn FnMut(Event)>::new(move |_event: Event| {

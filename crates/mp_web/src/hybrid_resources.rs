@@ -12,6 +12,7 @@ use crate::error::WebError;
 /// Initialized swapchain manager, 2D/3D renderers, defaults, HUD font, and user state.
 pub(crate) struct HybridResources<S> {
     pub(crate) manager: RenderManager,
+    pub(crate) canvas: HtmlCanvasElement,
     pub(crate) renderer2d: Renderer2D,
     pub(crate) renderer3d: Renderer3D,
     pub(crate) default_mesh: MeshSlice3D,
@@ -38,7 +39,8 @@ pub(crate) async fn build_resources<S, Setup>(
 where
     Setup: FnMut(&mut dyn GpuBackend, &mut Renderer3D, &dyn AssetSource) -> Result<S, String>,
 {
-    let manager = crate::backend_init::init_browser_manager(canvas, width, height, backend).await?;
+    let (manager, canvas) =
+        crate::backend_init::init_browser_manager(canvas, width, height, backend).await?;
     let active = manager
         .gpu()
         .map(|gpu| crate::dom::backend_label(gpu.adapter.get_info().backend, backend))
@@ -128,6 +130,7 @@ where
     }
     Ok(HybridResources {
         manager,
+        canvas,
         renderer2d,
         renderer3d,
         default_mesh,

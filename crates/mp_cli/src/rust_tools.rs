@@ -160,10 +160,14 @@ pub(crate) fn cargo_scope(input: &Path) -> Option<CargoScope> {
             indexed_packages.dedup();
             package_dirs.sort();
             package_dirs.dedup();
-            let packages = manifest
-                .as_ref()
-                .and_then(|manifest| manifest.package.as_ref())
-                .map(|_| indexed_packages.clone());
+            let is_satellite_project = current.join("mindpalace.toml").is_file();
+            let packages = if manifest.as_ref().and_then(|m| m.package.as_ref()).is_some()
+                || (is_satellite_project && !indexed_packages.is_empty())
+            {
+                Some(indexed_packages.clone())
+            } else {
+                None
+            };
             let locked = has_workspace_lockfile(&current);
             return Some(CargoScope {
                 root: current,

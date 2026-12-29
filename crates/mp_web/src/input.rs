@@ -20,7 +20,7 @@ use crate::error::WebError;
 use crate::input_core::{CanvasMapping as CoreMapping, PointerQueue, RawPointer, ViewportBox};
 use crate::keyboard_core::{KeyAction, KeyQueue};
 use crate::pointer_lock_core::PointerLookInput;
-use raw::{blur_listener, from_core_phase, key_listener, leave_listener, listener};
+use raw::{blur_listener, from_core_phase, key_listener, leave_listener, listener, wheel_listener};
 
 /// Layout state used to convert canvas physical pixels into logical touches.
 #[derive(Clone, Copy, Debug)]
@@ -51,6 +51,7 @@ impl CanvasMapping {
 pub(crate) struct InputState {
     pointers: PointerQueue,
     keys: KeyQueue,
+    wheel: [f32; 2],
     pub(crate) look: PointerLookInput,
 }
 
@@ -59,6 +60,7 @@ impl InputState {
         Self {
             pointers: PointerQueue::new(),
             keys: KeyQueue::new(),
+            wheel: [0.0, 0.0],
             look: PointerLookInput::new(),
         }
     }
@@ -86,6 +88,23 @@ impl InputState {
     /// Drain pending keyboard and blur actions in FIFO order.
     pub(crate) fn take_key_actions(&mut self) -> Vec<KeyAction> {
         self.keys.drain()
+    }
+
+    /// Accumulate a normalized browser wheel delta (`[dx, dy]` in logical pixels).
+    pub(crate) fn push_wheel(&mut self, dx: f32, dy: f32) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        let next_x = self.wheel[0] + dx;
+        let next_y = self.wheel[1] + dy;
+        if next_x.is_finite() && next_y.is_finite() {
+            self.wheel = [next_x, next_y];
+        }
+    }
+
+    /// Drain accumulated wheel delta since the previous frame.
+    pub(crate) fn take_wheel(&mut self) -> [f32; 2] {
+        std::mem::replace(&mut self.wheel, [0.0, 0.0])
     }
 
     fn pointer_leave(&mut self) {
@@ -119,6 +138,7 @@ impl InputState {
     fn blur(&mut self) {
         self.pointers.cancel_all();
         self.keys.push_blur();
+        self.wheel = [0.0, 0.0];
         self.look.on_blur_or_hidden();
     }
 }
@@ -205,7 +225,51 @@ impl InputBindings {
             "pointerleave",
             AnyClosure::Event(leave),
         )?;
+        let wheel = wheel_listener(&state);
+        bindings.listen_passive(ListenerTarget::Canvas, "wheel", AnyClosure::Event(wheel))?;
         Ok(bindings)
+    }
+
+    fn listen_passive(
+        &mut self,
+        target: ListenerTarget,
+        name: &'static str,
+        closure: AnyClosure,
+    ) -> Result<(), WebError> {
+        let callback = closure.as_function();
+        let options = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(
+            &options,
+            &wasm_bindgen::JsValue::from_str("passive"),
+            &wasm_bindgen::JsValue::TRUE,
+        );
+        let event_target: &wasm_bindgen::JsValue = match target {
+            ListenerTarget::Window => self.window.as_ref(),
+            ListenerTarget::Canvas => self.canvas.as_ref(),
+        };
+        let add = js_sys::Reflect::get(
+            event_target,
+            &wasm_bindgen::JsValue::from_str("addEventListener"),
+        )
+        .ok()
+        .and_then(|v| v.dyn_into::<js_sys::Function>().ok());
+        let result = match add {
+            Some(func) => func.call3(
+                event_target,
+                &wasm_bindgen::JsValue::from_str(name),
+                callback,
+                options.as_ref(),
+            ),
+            None => return self.listen(target, name, closure),
+        };
+        result.map_err(|error| {
+            WebError::new(format!(
+                "could not listen for {name}: {}",
+                crate::dom::js_error(&error)
+            ))
+        })?;
+        self.listeners.push((name, target, closure));
+        Ok(())
     }
 
     fn listen(

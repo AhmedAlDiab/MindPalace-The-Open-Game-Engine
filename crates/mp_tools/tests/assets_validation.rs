@@ -113,6 +113,7 @@ fn missing_glyph_is_reported() {
             z_layer: 0.0,
             max_width: None,
             align: mp_schema::TextAlign::Left,
+            dynamic: false,
         }),
         ..Components::default()
     });
@@ -327,6 +328,7 @@ fn out_of_bounds_atlas_frame_and_invalid_font_line_height_are_rejected() {
             z_layer: 0.0,
             max_width: None,
             align: mp_schema::TextAlign::Left,
+            dynamic: false,
         }),
         ..Components::default()
     });

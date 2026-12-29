@@ -59,6 +59,12 @@ pub(super) fn eval_matrix(app: &mut GameApp) -> Result<(), StepFail> {
             .iter()
             .filter_map(|w| {
                 let slot = tree.widgets().slot(w.widget)?;
+                if tree.node_hidden(slot.node)
+                    || tree.inside_closed_modal(slot.node)
+                    || (slot.kind == WidgetKind::Modal && !tree.widgets().modal_is_open(w.widget))
+                {
+                    return None;
+                }
                 let target = w
                     .name
                     .clone()

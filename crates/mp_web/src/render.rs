@@ -19,6 +19,7 @@ const UI_CAPACITY: usize = 1024;
 /// Owns the browser canvas surface, 2D renderer, retained textures, and HUD.
 pub(crate) struct RenderHost {
     manager: RenderManager,
+    canvas: HtmlCanvasElement,
     renderer: Renderer2D,
     format: TextureFormat,
     backend: WebBackend,
@@ -65,6 +66,7 @@ impl RenderHost {
         let render_stage_format = render_stage.as_ref().map(|_| res.format);
         Ok(Self {
             manager: res.manager,
+            canvas: res.canvas,
             renderer: res.renderer,
             format: res.format,
             backend,
@@ -81,6 +83,11 @@ impl RenderHost {
             rebuilds: crate::rebuild_budget::RebuildBudget::default(),
             error_scope: res.error_scope,
         })
+    }
+
+    /// Active canvas element (updated if WebGL2 fallback replaced the DOM node).
+    pub(crate) fn canvas(&self) -> &HtmlCanvasElement {
+        &self.canvas
     }
 
     /// Active backend label reported in readiness telemetry.
@@ -243,6 +250,7 @@ impl RenderHost {
         .await?;
         let _ = mp_render::take_gpu_error_for(self.error_scope);
         self.manager = res.manager;
+        self.canvas = res.canvas;
         self.renderer = res.renderer;
         self.format = res.format;
         self.render_stage = stage_res;

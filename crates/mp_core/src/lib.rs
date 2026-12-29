@@ -23,6 +23,7 @@ pub mod id;
 pub mod pick3;
 pub mod ray2d;
 pub mod rng;
+pub mod serde_array;
 pub mod spring;
 pub mod spring2d;
 pub mod time;

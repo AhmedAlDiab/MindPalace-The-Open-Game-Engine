@@ -98,6 +98,53 @@ pub fn enrich(report: &mut ValidationReport) {
     }
 }
 
+/// Suggest scene-relative `../assets/<suffix>` when a `MISSING_ASSET` under
+/// `scenes/` actually exists beneath `<project>/assets/`.
+pub fn enrich_missing_assets(report: &mut ValidationReport, scene_path: &std::path::Path) {
+    let project_root = mp_platform::assets::project_root(scene_path);
+    let Some(scene_dir) = scene_path.parent() else {
+        return;
+    };
+    let assets_dir = project_root.join("assets");
+    for error in &mut report.errors {
+        if error.code != "MISSING_ASSET" || !error.hint.is_empty() {
+            continue;
+        }
+        let Some(rel_suffix) = extract_scene_relative_suffix(&error.message, scene_dir) else {
+            continue;
+        };
+        if assets_dir.join(&rel_suffix).is_file() {
+            error.hint =
+                format!("found at assets/{rel_suffix}; use scene-relative ../assets/{rel_suffix}");
+        }
+    }
+}
+
+fn extract_scene_relative_suffix(message: &str, scene_dir: &std::path::Path) -> Option<String> {
+    let norm_scene_dir = scene_dir.to_string_lossy().replace('\\', "/");
+    let prefix = format!("{}/", norm_scene_dir.trim_end_matches('/'));
+    let norm_msg = message.replace('\\', "/");
+    if let Some((_, after)) = norm_msg.split_once(&prefix) {
+        let candidate = after.split(':').next()?.trim();
+        if !candidate.is_empty()
+            && !candidate.starts_with("assets/")
+            && !candidate.starts_with("../")
+        {
+            return Some(candidate.to_owned());
+        }
+    }
+    if let Some((_, after)) = norm_msg.split_once("referenced 3D asset not found:") {
+        let candidate = after.trim();
+        if !candidate.is_empty()
+            && !candidate.starts_with("assets/")
+            && !candidate.starts_with("../")
+        {
+            return Some(candidate.to_owned());
+        }
+    }
+    None
+}
+
 /// Cap both diagnostic lists and report whether either lost entries.
 pub fn cap_for_json(report: &mut ValidationReport) -> bool {
     let truncated =
@@ -603,5 +650,30 @@ mod tests {
                 .contains("did you mean `grid_layout`?")
         );
         assert!(report.errors[1].hint.contains("did you mean `text`?"));
+    }
+
+    #[test]
+    fn missing_asset_hint_suggests_scene_relative_assets_prefix() {
+        let dir = std::env::temp_dir().join(format!("mp-missing-hint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::create_dir_all(dir.join("assets/fonts")).unwrap();
+        std::fs::write(dir.join("mindpalace.toml"), "[project]\nname=\"h\"\n").unwrap();
+        std::fs::write(dir.join("assets/fonts/circuit.msdf.json"), "{}").unwrap();
+        let scene_path = dir.join("scenes/main.scene.json");
+        std::fs::write(&scene_path, "{}").unwrap();
+        let wrong = dir.join("scenes/fonts/circuit.msdf.json");
+        let mut report = ValidationReport::default();
+        report.errors.push(err(
+            "$.root_entities[0].components.TextMsdf.font",
+            "MISSING_ASSET",
+            &format!("could not read {}: No such file", wrong.display()),
+        ));
+        enrich_missing_assets(&mut report, &scene_path);
+        assert_eq!(
+            report.errors[0].hint,
+            "found at assets/fonts/circuit.msdf.json; use scene-relative ../assets/fonts/circuit.msdf.json"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

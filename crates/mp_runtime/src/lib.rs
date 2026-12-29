@@ -755,7 +755,9 @@ pub struct GameApp {
     ui_mutations: Box<ui::UiMutations>,
     ui_badges: Vec<ui::Badge>,
     ui_widget_names: Vec<Option<String>>,
+    ui_widget_ids: BTreeMap<String, u16>,
     next_badge_handle: u64,
+    headless: bool,
     safe_area: SafeAreaInsets,
     surface_size: Option<[u32; 2]>,
     atlases: BTreeMap<String, AtlasAsset>,
@@ -890,7 +892,9 @@ impl GameApp {
             ui_mutations: Box::default(),
             ui_badges: Vec::new(),
             ui_widget_names: Vec::new(),
+            ui_widget_ids: BTreeMap::new(),
             next_badge_handle: u64::from(u16::MAX) + 1,
+            headless: false,
             safe_area: SafeAreaInsets::ZERO,
             surface_size: None,
             atlases: BTreeMap::new(),
@@ -925,6 +929,7 @@ impl GameApp {
             runtime_components: BTreeSet::new(),
         };
         app.ui_widget_names = collect_ui_widget_names(&app.scene);
+        app.ui_widget_ids = build_ui_widget_ids(&app.ui_widget_names);
         // Expand prefabs and reserve scene IDs BEFORE `plugin.register` runs so
         // `app.spawn()` inside `register` cannot collide with scene entity IDs.
         let expanded = mp_schema::expand_prefab_instances(&app.scene).map_err(BuildError::Asset)?;
@@ -1069,6 +1074,19 @@ impl GameApp {
     /// Return the accumulated `[dx, dy]` mouse delta for the current tick.
     pub fn mouse_delta(&self) -> [f32; 2] {
         self.pointer_look.mouse_delta()
+    }
+
+    /// Accumulate a normalized mouse wheel / scroll delta for the current simulation tick.
+    ///
+    /// Non-finite values are ignored. Deltas survive pause/hitstop until the
+    /// next active `FixedStage` tick finishes and are reset on scene transitions.
+    pub fn on_wheel(&mut self, dx: f32, dy: f32) {
+        self.pointer_look.on_wheel(dx, dy);
+    }
+
+    /// Return the accumulated `[dx, dy]` mouse wheel / scroll delta for the current tick.
+    pub fn wheel_delta(&self) -> [f32; 2] {
+        self.pointer_look.wheel_delta()
     }
 
     /// Request or release pointer lock on hosts that support it.
@@ -1547,9 +1565,44 @@ impl GameApp {
         &self.storage
     }
 
-    /// Mutable store handle for `save`/`delete`.
+    /// Mutable session-RAM [`storage::MemoryStorage`] handle for `save`/`delete`.
+    ///
+    /// Note: this store lives only in memory for the current run and is reset on
+    /// restart. For cross-reload persistence (Web `localStorage`, Desktop files,
+    /// Android encrypted storage), use [`Self::save_persistent`] /
+    /// [`Self::load_persistent`] (or [`Self::request_storage`]) and poll
+    /// [`Self::take_storage_reply`].
     pub fn storage_mut(&mut self) -> &mut storage::MemoryStorage {
         &mut self.storage
+    }
+
+    /// Queue a cross-reload persistent save request through the host storage service.
+    ///
+    /// Poll [`Self::take_storage_reply`] on subsequent ticks to observe completion.
+    pub fn save_persistent(&mut self, key: &str, value: Vec<u8>) {
+        self.request_storage(StorageRequest::Save {
+            key: key.to_owned(),
+            value,
+        });
+    }
+
+    /// Queue a cross-reload persistent read request through the host storage service.
+    ///
+    /// Poll [`Self::take_storage_reply`] on subsequent ticks to observe the loaded bytes.
+    pub fn load_persistent(&mut self, key: &str) {
+        self.request_storage(StorageRequest::Read {
+            key: key.to_owned(),
+        });
+    }
+
+    /// Seek the active music stream deterministically to `seconds`.
+    ///
+    /// Returns `false` if no music stream is open, the stream errored, or
+    /// `seconds` is non-finite.
+    pub fn seek_music(&mut self, seconds: f32) -> bool {
+        self.music
+            .as_mut()
+            .is_some_and(|stage| stage.seek_seconds(seconds))
     }
 
     /// UTC date this run observes.
@@ -2182,6 +2235,7 @@ impl GameApp {
         self.fx = fx::FxState::from_scene(&scene, self.seed);
         self.camera_rig.reload(&self.camera, self.seed);
         self.ui_widget_names = collect_ui_widget_names(&scene);
+        self.ui_widget_ids = build_ui_widget_ids(&self.ui_widget_names);
         self.scene = scene;
         self.ui_badges.clear();
         self.scene_manager.reloaded();
@@ -2383,6 +2437,36 @@ impl GameApp {
             snapshot.script_state.as_ref(),
         );
         serde_json::to_string(&value).expect("canonical state is serialisable")
+    }
+
+    /// Serialize state JSON for `--dump-state`, optionally omitting hidden entities.
+    ///
+    /// Includes the `Visible` component value when present on an entity without
+    /// altering [`Self::snapshot`] or the locked canonical `state_hash`.
+    pub fn dump_state_string(&self, visible_only: bool) -> String {
+        let mut snapshot = self.snapshot();
+        let mut entities = Vec::with_capacity(snapshot.entities.len());
+        for mut entity in snapshot.entities.drain(..) {
+            let id = StableId(entity.id);
+            let is_vis = self.is_visible(id);
+            if visible_only && !is_vis {
+                continue;
+            }
+            if let Ok(vis) = self.world.get::<&mp_schema::Visible>(id) {
+                entity
+                    .components
+                    .entry("Visible".to_owned())
+                    .or_insert_with(|| Value::Bool(vis.0));
+            }
+            entities.push(entity);
+        }
+        let value = canonical_state_value(
+            snapshot.tick,
+            snapshot.time_seconds,
+            &entities,
+            snapshot.script_state.as_ref(),
+        );
+        serde_json::to_string(&value).expect("dump state is serialisable")
     }
 
     /// Convenience allocating form of [`GameApp::quads_into`].
@@ -2814,6 +2898,18 @@ fn check_hierarchy(scene: &Scene) -> Result<(), BuildError> {
 }
 
 type AssetMaps = (BTreeMap<String, AtlasAsset>, BTreeMap<String, FontAsset>);
+
+fn build_ui_widget_ids(names: &[Option<String>]) -> BTreeMap<String, u16> {
+    let mut map = BTreeMap::new();
+    for (idx, name) in names.iter().enumerate() {
+        if let Some(name) = name
+            && let Ok(slot) = u16::try_from(idx)
+        {
+            map.entry(name.clone()).or_insert(slot);
+        }
+    }
+    map
+}
 
 fn collect_ui_widget_names(scene: &Scene) -> Vec<Option<String>> {
     fn visit(def: &WidgetDef, out: &mut Vec<Option<String>>) {
@@ -3753,6 +3849,7 @@ mod tests {
                             z_layer: 0.0,
                             max_width: None,
                             align: TextAlign::Left,
+                            dynamic: false,
                         }),
                         ..Components::default()
                     },
@@ -3771,6 +3868,7 @@ mod tests {
                             z_layer: 0.0,
                             max_width: None,
                             align: TextAlign::Left,
+                            dynamic: false,
                         }),
                         ..Components::default()
                     },

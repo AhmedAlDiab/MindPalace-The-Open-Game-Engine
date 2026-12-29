@@ -66,6 +66,7 @@ pub(crate) fn render_multifile_html(canvas_id: &str, out_name: &str, portal_tags
          <head>\n\
          <meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <link rel=\"icon\" href=\"data:image/svg+xml,%3Csvg viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23111'/%3E%3Ccircle cx='8' cy='8' r='4' fill='%23eee'/%3E%3C/svg%3E\">\n\
          <style>\n\
          {style}\
          </style>\n\
@@ -114,6 +115,7 @@ pub(crate) fn render_single_file_html(
          <head>\n\
          <meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <link rel=\"icon\" href=\"data:image/svg+xml,%3Csvg viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23111'/%3E%3Ccircle cx='8' cy='8' r='4' fill='%23eee'/%3E%3C/svg%3E\">\n\
          <style>\n\
          {style}\
          </style>\n\

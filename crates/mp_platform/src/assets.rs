@@ -151,8 +151,26 @@ impl FsAssetSource {
         } else {
             &self.root
         };
-        let canonical_root = root.canonicalize()?;
-        let canonical_path = canonical_root.join(path).canonicalize()?;
+        let canonical_root = root.canonicalize().map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "asset root {} could not be resolved: {error}",
+                    root.display()
+                ),
+            )
+        })?;
+        let candidate = canonical_root.join(path);
+        let canonical_path = candidate.canonicalize().map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "asset {} (resolved path {}) could not be loaded: {error}",
+                    path.display(),
+                    candidate.display()
+                ),
+            )
+        })?;
         if !canonical_path.starts_with(&canonical_root) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -354,12 +372,24 @@ pub fn anchor_scene(source: Option<&dyn AssetSource>, scene_path: &Path) -> (Pat
     match source.and_then(|source| source.root()) {
         Some(root) => {
             let root = absolute(root);
-            let scene = absolute(scene_path);
-            if scene.starts_with(&root) || !scene_path.is_relative() {
-                (scene, root)
-            } else {
-                (root.join(scene_path), root)
+            if !scene_path.is_relative() {
+                return (scene_path.to_path_buf(), root);
             }
+            let under_root = root.join(scene_path);
+            if under_root.exists() {
+                return (under_root, root);
+            }
+            if let Ok(cwd) = std::env::current_dir() {
+                let under_cwd = normalize_asset_path(&cwd, &scene_path.to_string_lossy());
+                if under_cwd.exists()
+                    && let (Ok(canon_scene), Ok(canon_root)) =
+                        (under_cwd.canonicalize(), root.canonicalize())
+                    && canon_scene.starts_with(&canon_root)
+                {
+                    return (under_cwd, root);
+                }
+            }
+            (under_root, root)
         }
         None => {
             let text = slash_text(&scene_path.to_string_lossy());
@@ -376,4 +406,37 @@ pub fn anchor_scene(source: Option<&dyn AssetSource>, scene_path: &Path) -> (Pat
 /// Normalize separators to `/`.
 fn slash_text(text: &str) -> String {
     text.replace('\\', "/")
+}
+
+#[cfg(test)]
+mod anchor_tests {
+    use super::*;
+
+    #[test]
+    fn anchor_scene_resolves_relative_path_against_source_root_not_foreign_cwd() {
+        let dir = std::env::temp_dir().join(format!("mp-anchor-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("scenes/main.scene.json"), "{}").unwrap();
+        std::fs::write(dir.join("assets/data.txt"), "ok").unwrap();
+
+        let source = FsAssetSource::new(&dir);
+        let (scene, root) = anchor_scene(Some(&source), Path::new("scenes/main.scene.json"));
+        assert_eq!(root, absolute(&dir));
+        assert_eq!(scene, absolute(&dir).join("scenes/main.scene.json"));
+        let resolved = resolve_within(&root, scene.parent().unwrap(), "../assets/data.txt")
+            .expect("relative asset should resolve under source root");
+        assert_eq!(source.read_string(&resolved).unwrap(), "ok");
+
+        let err = source
+            .read_bytes(Path::new("assets/missing.bin"))
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("assets/missing.bin") || msg.contains("missing.bin"),
+            "expected resolved path in error: {msg}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

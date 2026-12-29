@@ -62,12 +62,19 @@ pub(super) fn step_oracle(
     entity_sel: Option<&str>,
 ) -> OracleReport {
     let base_tick = app.tick();
-    let mut tracked = init_tracked(&app.snapshot().entities, entity_sel, base_tick);
+    let (canvas_w, canvas_h) = app.canvas_size();
+    let mut tracked = init_tracked(
+        app,
+        &app.snapshot().entities,
+        entity_sel,
+        base_tick,
+        canvas_w,
+        canvas_h,
+    );
     let held_intervals = script.as_ref().map(|s| s.held.clone()).unwrap_or_default();
     let has_held = !held_intervals.is_empty();
     let mut held_stuck_ticks = 0u64;
     let mut last_consumed_input: Option<ConsumedInput> = None;
-    let (canvas_w, canvas_h) = app.canvas_size();
     let mut replay = Replay::new(app, script);
     let mut ui_probe: Option<UiTree> = None;
     for _step_idx in 1..=ticks {
@@ -165,7 +172,14 @@ pub(super) fn step_oracle(
         }
         if tracked.is_none() {
             let snap = app.snapshot();
-            tracked = init_tracked(&snap.entities, entity_sel, cur_tick);
+            tracked = init_tracked(
+                app,
+                &snap.entities,
+                entity_sel,
+                cur_tick,
+                canvas_w,
+                canvas_h,
+            );
             if tracked.is_none() {
                 if let Some(sel) = entity_sel
                     && cur_tick.saturating_sub(base_tick) >= stuck_window
@@ -379,10 +393,38 @@ fn check_ui_outcome(tree: &UiTree) -> Option<(&'static str, String)> {
     None
 }
 
+fn is_good_default_target(
+    app: &GameApp,
+    entity: &SnapshotEntity,
+    canvas_w: u32,
+    canvas_h: u32,
+) -> bool {
+    if !entity.components.contains_key("Transform") || entity.components.contains_key("Camera2D") {
+        return false;
+    }
+    if !app.is_visible(mp_core::StableId(entity.id)) {
+        return false;
+    }
+    if entity.components.contains_key("TextMsdf")
+        && !entity.components.contains_key("SpriteRenderer")
+        && !entity.components.contains_key("ShapeSdf")
+        && !entity.components.contains_key("Collider2d")
+    {
+        return false;
+    }
+    let Some([x, y]) = transform_pos(entity) else {
+        return false;
+    };
+    x >= 0.0 && x <= f64::from(canvas_w) && y >= 0.0 && y <= f64::from(canvas_h)
+}
+
 fn init_tracked(
+    app: &GameApp,
     entities: &[SnapshotEntity],
     selector: Option<&str>,
     base_tick: u64,
+    canvas_w: u32,
+    canvas_h: u32,
 ) -> Option<TrackedState> {
     let chosen = if let Some(sel) = selector {
         let by_id = sel.strip_prefix('#').unwrap_or(sel).parse::<u64>().ok();
@@ -400,6 +442,11 @@ fn init_tracked(
                     .as_deref()
                     .is_some_and(|n| n.eq_ignore_ascii_case("player"))
                     && e.components.contains_key("Transform")
+            })
+            .or_else(|| {
+                entities
+                    .iter()
+                    .find(|e| is_good_default_target(app, e, canvas_w, canvas_h))
             })
             .or_else(|| {
                 entities.iter().find(|e| {
@@ -475,6 +522,51 @@ mod tests {
                 tick: 2,
                 phase: "down".to_owned(),
             })
+        );
+    }
+
+    #[test]
+    fn default_tracking_skips_offscreen_font_preload_and_hidden_entities() {
+        let scene: mp_schema::Scene = serde_json::from_str(
+            r#"{
+                "version": 1,
+                "name": "preload",
+                "canvas": { "width": 320, "height": 240 },
+                "root_entities": [
+                    {
+                        "id": 1,
+                        "name": "font_preload",
+                        "components": {
+                            "Transform": { "x": -1000, "y": -1000 },
+                            "TextMsdf": { "font": "fonts/main.msdf.json", "text": "preload" }
+                        }
+                    },
+                    {
+                        "id": 2,
+                        "name": "hidden_box",
+                        "components": {
+                            "Transform": { "x": 80, "y": 80 },
+                            "ShapeSdf": { "shape": "circle", "size": [16, 16] },
+                            "Visible": false
+                        }
+                    },
+                    {
+                        "id": 3,
+                        "name": "ball",
+                        "components": {
+                            "Transform": { "x": 120, "y": 100 },
+                            "ShapeSdf": { "shape": "circle", "size": [16, 16] }
+                        }
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let mut app = GameApp::from_scene(scene, 1).unwrap();
+        let report = step_oracle(&mut app, None, 2, 10, 1.0, None);
+        assert_eq!(
+            report.tracked.as_ref().and_then(|t| t.name.as_deref()),
+            Some("ball")
         );
     }
 }

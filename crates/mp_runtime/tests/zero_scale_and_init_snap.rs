@@ -81,6 +81,7 @@ fn text_entity(id: u64, scale_x: f32, scale_y: f32) -> EntityDef {
                 z_layer: 2.0,
                 max_width: None,
                 align: TextAlign::Center,
+                dynamic: false,
             }),
             ..Components::default()
         },

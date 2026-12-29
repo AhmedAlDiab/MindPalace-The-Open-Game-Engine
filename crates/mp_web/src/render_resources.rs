@@ -21,6 +21,7 @@ use crate::ui_draw::draw_ui_passes;
 /// Initialized WebGPU manager, 2D renderer, retained textures, and error scope.
 pub(crate) struct Resources {
     pub(crate) manager: RenderManager,
+    pub(crate) canvas: HtmlCanvasElement,
     pub(crate) renderer: Renderer2D,
     pub(crate) format: TextureFormat,
     pub(crate) textures: TextureCache,
@@ -35,7 +36,8 @@ pub(crate) async fn build_resources(
     app: &GameApp,
     backend: WebBackend,
 ) -> Result<Resources, WebError> {
-    let manager = crate::backend_init::init_browser_manager(canvas, width, height, backend).await?;
+    let (manager, canvas) =
+        crate::backend_init::init_browser_manager(canvas, width, height, backend).await?;
     let active = manager
         .gpu()
         .map(|gpu| crate::dom::backend_label(gpu.adapter.get_info().backend, backend))
@@ -79,6 +81,7 @@ pub(crate) async fn build_resources(
     }
     Ok(Resources {
         manager,
+        canvas,
         renderer,
         format,
         textures,

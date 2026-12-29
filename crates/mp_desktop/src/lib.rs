@@ -825,6 +825,17 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                     state.app.clear_cursor();
                 }
             }
+            WindowEvent::MouseWheel { delta, .. } => {
+                if let Some(state) = self.state.as_mut() {
+                    let (dx, dy) = match delta {
+                        winit::event::MouseScrollDelta::LineDelta(x, y) => (x * 16.0, y * 16.0),
+                        winit::event::MouseScrollDelta::PixelDelta(pos) => {
+                            (pos.x as f32, pos.y as f32)
+                        }
+                    };
+                    state.app.on_wheel(dx, dy);
+                }
+            }
             WindowEvent::MouseInput {
                 state: button_state,
                 button,

@@ -32,6 +32,19 @@ pub(crate) struct DoctorExtras {
 impl DoctorExtras {
     pub fn warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if self.rustfmt.is_none() || self.clippy.is_none() {
+            let mut missing = Vec::new();
+            if self.rustfmt.is_none() {
+                missing.push("rustfmt");
+            }
+            if self.clippy.is_none() {
+                missing.push("clippy");
+            }
+            out.push(format!(
+                "missing Rust component(s) {} (needed for `mp check`): rustup component add rustfmt clippy",
+                missing.join(", ")
+            ));
+        }
         if !self.rustc_ok {
             out.push(
                 "rustc < 1.96.0 (or not found): run `rustup toolchain install 1.96.0`".to_owned(),
@@ -103,7 +116,8 @@ pub(crate) fn check_rust_components_with(
 }
 
 pub(crate) fn probe_doctor_extras() -> DoctorExtras {
-    let rustfmt = tool_first_line("cargo", &["fmt", "--version"]);
+    let rustfmt = tool_first_line("rustfmt", &["--version"])
+        .or_else(|| tool_first_line("cargo", &["fmt", "--version"]));
     let clippy = tool_first_line("cargo", &["clippy", "--version"]);
     let cargo_ndk = tool_first_line("cargo", &["ndk", "--version"]);
     let jdk = tool_first_line("javac", &["-version"]);
@@ -280,6 +294,35 @@ mod tests {
                 .iter()
                 .any(|w| w.contains("JRE found without javac; install full JDK 21")),
             "{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn warns_with_remediation_when_rustfmt_or_clippy_missing() {
+        let mut extras = DoctorExtras {
+            rustfmt: None,
+            clippy: Some("clippy 0.1".to_owned()),
+            cargo_ndk: Some("cargo-ndk 4.0".to_owned()),
+            jdk: Some("javac 21.0.5".to_owned()),
+            java: Some("openjdk version \"21.0.5\"".to_owned()),
+            jdk_ok: true,
+            rustc_ok: true,
+            linux: crate::doctor_linux::LinuxDesktopProbes::probe(),
+            sccache: None,
+            shared_target_dir: None,
+        };
+        assert!(
+            extras
+                .warnings()
+                .iter()
+                .any(|w| w.contains("rustup component add rustfmt clippy"))
+        );
+        extras.rustfmt = Some("rustfmt 1.0".to_owned());
+        assert!(
+            !extras
+                .warnings()
+                .iter()
+                .any(|w| w.contains("rustup component add rustfmt clippy"))
         );
     }
 }

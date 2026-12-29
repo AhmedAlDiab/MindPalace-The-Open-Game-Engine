@@ -112,6 +112,7 @@ pub(crate) async fn run(
         stage_factory,
     )
     .await?;
+    let canvas = render.canvas().clone();
     let max_dim = render.max_texture_dimension_2d();
     let clamped = physical_size_clamped(&window, &canvas, max_dim)?;
     if clamped != physical {
@@ -165,14 +166,18 @@ pub(crate) async fn run(
             canvas_w as f32 / canvas_h.max(1) as f32,
         );
         let mapping = CanvasMapping::new(physical, viewport, [canvas_w as f32, canvas_h as f32]);
-        let (touches, key_actions, cursor) = {
+        let (touches, key_actions, cursor, wheel) = {
             let mut input = input_state.borrow_mut();
             (
                 input.take_touches(&mapping),
                 input.take_key_actions(),
                 input.take_cursor(&mapping),
+                input.take_wheel(),
             )
         };
+        if wheel != [0.0, 0.0] {
+            app.on_wheel(wheel[0], wheel[1]);
+        }
         if let Some(update) = cursor {
             match update {
                 Some([x, y]) => app.on_cursor_move(x, y),

@@ -249,3 +249,38 @@ fn emit_err(
     }
     Ok(code)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_only_resolves_bundle_assets_relative_to_target_dir_not_cwd() {
+        let bundle = std::env::temp_dir().join(format!("mp-web-val-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&bundle);
+        std::fs::create_dir_all(bundle.join("scenes")).unwrap();
+        std::fs::write(bundle.join("scenes/main.scene.json"), "{}").unwrap();
+        std::fs::write(bundle.join("game.js"), "export default async function() {}").unwrap();
+        std::fs::write(bundle.join("game_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        std::fs::write(
+            bundle.join("index.html"),
+            "<!doctype html><html><head><link rel=\"icon\" href=\"data:image/svg+xml,%3Csvg viewBox='0 0 16 16'%3E%3C/svg%3E\"></head><body><script type=\"module\">import('./game.js');</script></body></html>",
+        )
+        .unwrap();
+        let manifest = json!({
+            "format": mp_web::MANIFEST_FORMAT,
+            "project_id": "com.example.valdir",
+            "scene": "scenes/main.scene.json",
+            "assets": ["scenes/main.scene.json"],
+        });
+        std::fs::write(
+            bundle.join(mp_web::DEFAULT_MANIFEST_PATH),
+            serde_json::to_string(&manifest).unwrap(),
+        )
+        .unwrap();
+
+        let code = run(&bundle, PortalTarget::None, false, false).unwrap();
+        assert_eq!(code, 0);
+        let _ = std::fs::remove_dir_all(&bundle);
+    }
+}

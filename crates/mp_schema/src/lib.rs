@@ -366,6 +366,24 @@ pub struct ShapeSdf {
     pub clip_rect: Option<[f32; 4]>,
 }
 
+impl Default for ShapeSdf {
+    fn default() -> Self {
+        Self {
+            z_layer: 0.0,
+            shape: ShapeKind::RoundedRect,
+            size: [32.0, 32.0],
+            corner_radius: 0.0,
+            fill: [1.0, 1.0, 1.0, 1.0],
+            border: [0.0, 0.0, 0.0, 0.0],
+            border_width: 0.0,
+            shadow_feather: 0.0,
+            shadow_offset: [0.0, 0.0],
+            shadow_strength: 0.0,
+            clip_rect: None,
+        }
+    }
+}
+
 /// A textured sprite drawn from a baked atlas.
 ///
 /// `atlas` is the `.atlas.json` path relative to the scene file (or to the
@@ -411,6 +429,10 @@ fn default_text_size() -> f32 {
     48.0
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// Horizontal alignment applied to every laid-out line of MSDF text.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
@@ -448,6 +470,10 @@ pub struct TextMsdf {
     /// Horizontal alignment of each line around the entity origin.
     #[serde(default)]
     pub align: TextAlign,
+    /// Mark text as populated dynamically at runtime, suppressing `EMPTY_TEXT` validation warnings.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    pub dynamic: bool,
 }
 
 #[cfg(test)]
