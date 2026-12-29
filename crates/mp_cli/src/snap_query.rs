@@ -38,6 +38,7 @@ pub(crate) fn collect_spatial_boxes(app: &GameApp, canvas: (u32, u32)) -> Vec<Sp
                 kind: format!("{:?}", slot.kind).to_ascii_lowercase(),
                 rect: [r.x, r.y, r.width, r.height],
                 visible,
+                text: (!slot.label.is_empty()).then(|| slot.label.as_str().to_owned()),
             });
         }
         for t in tree.widgets().texts() {
@@ -55,6 +56,7 @@ pub(crate) fn collect_spatial_boxes(app: &GameApp, canvas: (u32, u32)) -> Vec<Sp
                 kind: "text".to_owned(),
                 rect: [r.x, r.y, r.width, r.height],
                 visible,
+                text: (!t.text.is_empty()).then(|| t.text.as_str().to_owned()),
             });
         }
     }
@@ -263,11 +265,17 @@ fn collect_entity_boxes(
     }
     let rect = [min[0], min[1], max[0] - min[0], max[1] - min[1]];
     let finite = rect.iter().all(|v| v.is_finite());
+    let text = world
+        .get::<&TextMsdf>(e)
+        .ok()
+        .filter(|t| !t.text.is_empty())
+        .map(|t| t.text.clone());
     out.push(SpatialBox {
         name: name.map_or_else(|| format!("#{}", id.raw()), str::to_owned),
         kind: kind.to_owned(),
         rect: if finite { rect } else { [0.; 4] },
         visible: finite && visible,
+        text,
     });
 }
 

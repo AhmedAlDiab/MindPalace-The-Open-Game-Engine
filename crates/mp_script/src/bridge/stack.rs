@@ -30,6 +30,8 @@ enum Op {
     Slider,
     Disabled,
     Color,
+    KeyDown,
+    KeyJustPressed,
 }
 
 impl Op {
@@ -53,6 +55,8 @@ impl Op {
             Self::Slider => "ui_slider",
             Self::Disabled => "ui_disabled",
             Self::Color => "ui_color",
+            Self::KeyDown => "key_down",
+            Self::KeyJustPressed => "key_just_pressed",
         }
     }
 }
@@ -159,7 +163,14 @@ impl Stack {
                 || exact_id(self.number(1)?),
                 |app, handle| app.ui_remove(handle.0),
             ),
-            Op::Text => scoped(strings, |app, (name, text)| app.ui_set_label(name, text)),
+            Op::Text => scoped(strings, |app, (name, text)| {
+                if text.len() > mp_schema::MAX_UI_LABEL_BYTES {
+                    crate::bridge::warn_truncation_if_active(
+                        b"warn: mp.ui_text truncated label (>96 bytes)",
+                    );
+                }
+                app.ui_set_label(name, text)
+            }),
             Op::Visible => scoped(flag, |app, (name, visible)| {
                 app.ui_set_visible(name, visible)
             }),
@@ -196,6 +207,14 @@ impl Stack {
                     }
                     app.ui_set_color(name, rgba)
                 },
+            ),
+            Op::KeyDown => scoped(
+                || (self.arity() == 1).then(|| self.string(1)).flatten(),
+                |app, code| app.is_key_down(code),
+            ),
+            Op::KeyJustPressed => scoped(
+                || (self.arity() == 1).then(|| self.string(1)).flatten(),
+                |app, code| app.is_key_just_pressed(code),
             ),
         }?;
         Ok(Reply::Bool(changed))
@@ -352,6 +371,8 @@ pub(crate) fn bind_hud(lua: &Lua, mp: &Table) -> mlua::Result<()> {
     bind!(lua, mp, "ui_slider", Slider);
     bind!(lua, mp, "ui_disabled", Disabled);
     bind!(lua, mp, "ui_color", Color);
+    bind!(lua, mp, "key_down", KeyDown);
+    bind!(lua, mp, "key_just_pressed", KeyJustPressed);
     Ok(())
 }
 

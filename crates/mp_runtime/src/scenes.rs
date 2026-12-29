@@ -273,6 +273,7 @@ impl GameApp {
         self.pointer_look.clear_scene_input();
         self.overlay.clear();
         self.ui_events.clear();
+        self.ui_events_unscaled_seen = 0;
         self.ui_mutations.clear();
         self.host_requests.back = false;
     }

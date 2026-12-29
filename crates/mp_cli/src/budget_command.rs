@@ -58,7 +58,7 @@ pub(crate) struct BudgetOptions<'a> {
 }
 
 /// Directories skipped when auditing shippable project content.
-const SKIP_DIRS: &[&str] = &[".git", ".mp", "target", "dist", "node_modules"];
+const SKIP_DIRS: &[&str] = &[".git", ".mp", "target", "dist", "node_modules", "docs"];
 
 /// Execute `mp budget [project_dir]`.
 pub(crate) fn run(opts: BudgetOptions<'_>) -> Result<u8, CliError> {

@@ -38,6 +38,7 @@ pub struct Manifest {
     pub scripting: ScriptingSection,
     pub android: AndroidSection,
     pub ads: mp_tools::manifest::AdsSection,
+    #[cfg_attr(not(feature = "preview"), allow(dead_code))]
     pub window: Option<WindowSection>,
     pub sim: Option<SimSection>,
 }

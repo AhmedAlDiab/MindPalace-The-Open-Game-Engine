@@ -112,10 +112,13 @@ pub enum AudioError {
     /// A native AAudio operation returned this result code.
     BackendCode(i32),
     /// The host selected a sample format this crate does not support.
-    #[cfg(not(any(
-        target_os = "android",
-        all(target_arch = "wasm32", target_os = "unknown")
-    )))]
+    #[cfg(all(
+        feature = "desktop-cpal",
+        not(any(
+            target_os = "android",
+            all(target_arch = "wasm32", target_os = "unknown")
+        ))
+    ))]
     UnsupportedSampleFormat(cpal::SampleFormat),
 }
 
@@ -126,10 +129,13 @@ impl std::fmt::Display for AudioError {
             Self::CommandQueueFull => f.write_str("audio command queue is full"),
             Self::Backend(message) => write!(f, "audio backend error: {message}"),
             Self::BackendCode(code) => write!(f, "AAudio error code {code}"),
-            #[cfg(not(any(
-                target_os = "android",
-                all(target_arch = "wasm32", target_os = "unknown")
-            )))]
+            #[cfg(all(
+                feature = "desktop-cpal",
+                not(any(
+                    target_os = "android",
+                    all(target_arch = "wasm32", target_os = "unknown")
+                ))
+            ))]
             Self::UnsupportedSampleFormat(format) => {
                 write!(f, "unsupported audio sample format: {format:?}")
             }
@@ -173,9 +179,17 @@ pub struct AudioHandle {
 impl AudioHandle {
     /// Opens the platform output and starts playback.
     ///
-    /// Android uses direct AAudio FFI; other native targets use the host's
-    /// default `cpal` output at its actual sample rate and sample format.
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// Android uses direct AAudio FFI; other native targets with `desktop-cpal`
+    /// enabled use the host's default `cpal` output at its actual sample rate
+    /// and sample format. When built without `desktop-cpal` on desktop targets,
+    /// this falls back cleanly to [`Self::null`].
+    #[cfg(any(
+        target_os = "android",
+        all(
+            feature = "desktop-cpal",
+            not(all(target_arch = "wasm32", target_os = "unknown"))
+        )
+    ))]
     pub fn new(bank: Arc<ClipBank>) -> Result<Self, AudioError> {
         let (producer, consumer) = RingBuffer::new(COMMAND_CAPACITY);
         let discard_through = Arc::new(AtomicU64::new(0));
@@ -247,6 +261,16 @@ impl AudioHandle {
             handle
         };
         Ok(handle)
+    }
+
+    /// Falls back cleanly to [`Self::null`] when `desktop-cpal` is disabled on desktop targets.
+    #[cfg(all(
+        not(feature = "desktop-cpal"),
+        not(target_os = "android"),
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub fn new(bank: Arc<ClipBank>) -> Result<Self, AudioError> {
+        Ok(Self::null(bank))
     }
 
     /// Returns [`AudioError::NoOutputDevice`] on the browser target.
@@ -565,5 +589,17 @@ mod tests {
         assert!(output.iter().any(|sample| *sample > 0.0));
         audio.stop_all().unwrap();
         assert!(audio.render_null(&mut [0.0; (GAIN_RAMP_FRAMES + 2) * 2]));
+    }
+
+    #[cfg(all(
+        not(feature = "desktop-cpal"),
+        not(target_os = "android"),
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    #[test]
+    fn desktop_without_cpal_falls_back_to_null_backend() {
+        let bank = ClipBank::new().into_shared();
+        let audio = AudioHandle::new(bank).expect("null fallback succeeds");
+        assert_eq!(audio.backend_kind(), BackendKind::Null);
     }
 }

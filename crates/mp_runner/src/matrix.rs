@@ -7,8 +7,8 @@ use mp_runtime::ui::{WidgetKind, prepare_ui, styled_ui_for, ui_diagnostics_for};
 use mp_runtime::viewport::{canvas_to_physical_scale, physical_to_canvas_scale};
 use mp_runtime::{GameApp, GamePlugin};
 use mp_tools::snap_matrix::{
-    DEFAULT_PROFILES, MatrixProfile, MatrixProfileReport, TextAuditInput, WidgetAuditInput,
-    collect_matrix_violations,
+    MatrixProfile, MatrixProfileReport, TextAuditInput, WidgetAuditInput,
+    collect_matrix_violations, profiles_for_orientation,
 };
 use serde_json::json;
 
@@ -46,10 +46,15 @@ pub(crate) fn run_matrix<G: GamePlugin + Default>(args: &Args) -> Result<(), Run
         app.run_ticks(tick);
     }
 
+    let orientation =
+        mp_tools::manifest::Manifest::load(&mp_platform::assets::project_root(scene_path))
+            .map(|m| m.game.orientation)
+            .unwrap_or_else(|_| "portrait".to_owned());
+    let profiles = profiles_for_orientation(&orientation);
     let base_safe_area = app.safe_area();
-    let mut reports = Vec::with_capacity(DEFAULT_PROFILES.len());
+    let mut reports = Vec::with_capacity(profiles.len());
     let mut total_violations = 0usize;
-    for profile in DEFAULT_PROFILES {
+    for &profile in profiles {
         let report = evaluate_profile(&mut app, canvas, base_safe_area, profile);
         total_violations += report.violation_count;
         reports.push(report);

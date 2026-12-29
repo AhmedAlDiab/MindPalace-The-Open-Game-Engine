@@ -165,10 +165,20 @@ pub(crate) async fn run(
             canvas_w as f32 / canvas_h.max(1) as f32,
         );
         let mapping = CanvasMapping::new(physical, viewport, [canvas_w as f32, canvas_h as f32]);
-        let (touches, key_actions) = {
+        let (touches, key_actions, cursor) = {
             let mut input = input_state.borrow_mut();
-            (input.take_touches(&mapping), input.take_key_actions())
+            (
+                input.take_touches(&mapping),
+                input.take_key_actions(),
+                input.take_cursor(&mapping),
+            )
         };
+        if let Some(update) = cursor {
+            match update {
+                Some([x, y]) => app.on_cursor_move(x, y),
+                None => app.clear_cursor(),
+            }
+        }
         for action in key_actions {
             match action {
                 crate::keyboard_core::KeyAction::Down(code) => app.on_key_down(&code),

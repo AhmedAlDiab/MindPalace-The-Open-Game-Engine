@@ -21,6 +21,7 @@ pub(crate) struct Options {
     pub expect: Option<String>,
     pub expect_state: Option<PathBuf>,
     pub skip_snap: bool,
+    pub skip_matrix: bool,
     pub json: bool,
     pub verbose: bool,
 }
@@ -199,49 +200,55 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             );
         }
 
-        let mut matrix_args = vec![
-            "snap".to_owned(),
-            "--json".to_owned(),
-            "--scene".to_owned(),
-            path_arg(&options.path),
-            "--tick".to_owned(),
-            options.ticks.to_string(),
-            "--matrix".to_owned(),
-        ];
-        push_option(
-            &mut matrix_args,
-            "--seed",
-            snap_seed.map(|seed| seed.to_string()),
-        );
-        push_option(&mut matrix_args, "--date", snap_date);
-        let matrix = run_cli_stage("matrix", &matrix_args)?;
-        let violations = matrix.value["violation_count"].as_u64().unwrap_or(0);
-        let matrix_ok = matrix.code == 0 && matrix.value["ok"] == true && violations == 0;
-        let mut matrix_summary = json!({
-            "name": "matrix",
-            "ok": matrix_ok,
-            "profile_count": matrix.value["profile_count"].clone(),
-            "violation_count": violations,
-        });
-        if options.verbose
-            && let Some(profiles) = matrix.value.get("profiles")
-        {
-            matrix_summary["profiles"] = profiles.clone();
-        }
-        if matrix.code != 0 {
-            matrix_summary["exit_code"] = json!(matrix.code);
-        }
-        stages.push(matrix_summary);
-        ui_problems = Some(ui_problems.unwrap_or(0) + violations);
-        if !matrix_ok {
-            return finish(
-                &options,
-                stages,
-                &recorded_skips,
-                matrix.code_or_validation(),
-                ui_problems,
-                None,
+        if options.skip_matrix {
+            recorded_skips.push("matrix");
+            stages
+                .push(json!({"name":"matrix", "skipped":true, "reason":"--skip-matrix requested"}));
+        } else {
+            let mut matrix_args = vec![
+                "snap".to_owned(),
+                "--json".to_owned(),
+                "--scene".to_owned(),
+                path_arg(&options.path),
+                "--tick".to_owned(),
+                options.ticks.to_string(),
+                "--matrix".to_owned(),
+            ];
+            push_option(
+                &mut matrix_args,
+                "--seed",
+                snap_seed.map(|seed| seed.to_string()),
             );
+            push_option(&mut matrix_args, "--date", snap_date);
+            let matrix = run_cli_stage("matrix", &matrix_args)?;
+            let violations = matrix.value["violation_count"].as_u64().unwrap_or(0);
+            let matrix_ok = matrix.code == 0 && matrix.value["ok"] == true && violations == 0;
+            let mut matrix_summary = json!({
+                "name": "matrix",
+                "ok": matrix_ok,
+                "profile_count": matrix.value["profile_count"].clone(),
+                "violation_count": violations,
+            });
+            if options.verbose
+                && let Some(profiles) = matrix.value.get("profiles")
+            {
+                matrix_summary["profiles"] = profiles.clone();
+            }
+            if matrix.code != 0 {
+                matrix_summary["exit_code"] = json!(matrix.code);
+            }
+            stages.push(matrix_summary);
+            ui_problems = Some(ui_problems.unwrap_or(0) + violations);
+            if !matrix_ok {
+                return finish(
+                    &options,
+                    stages,
+                    &recorded_skips,
+                    matrix.code_or_validation(),
+                    ui_problems,
+                    None,
+                );
+            }
         }
     }
 

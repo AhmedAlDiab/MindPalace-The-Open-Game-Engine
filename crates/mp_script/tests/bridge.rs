@@ -287,3 +287,69 @@ assert(mp.set_visible(9, true) and mp.visible(9) == false)
     assert_eq!(fill(7), [1.0, 0.5, 0.25, 0.35]);
     assert_eq!(fill(9), [0.1, 0.2, 0.3, 0.0]);
 }
+
+#[test]
+fn luau_keyboard_verbs_track_key_down_and_just_pressed() {
+    let mut app = GameApp::from_scene(test_scene(), 42).expect("app");
+    let vm = ScriptVm::new(ScriptConfig::default()).expect("vm");
+
+    let initial = with_app_scope(&mut app, || {
+        vm.eval_chunk(
+            "kbd0.luau",
+            "return (not mp.key_down('KeyW')) and (not mp.key_just_pressed('Space'))",
+        )
+    })
+    .expect("initial eval");
+    assert_eq!(initial, mlua::Value::Boolean(true));
+
+    app.on_key_down("KeyW");
+    app.on_key_down("Space");
+    let pressed = with_app_scope(&mut app, || {
+        vm.eval_chunk(
+            "kbd1.luau",
+            "return mp.key_down('KeyW') and mp.key_just_pressed('Space') and (not mp.key_down(123))",
+        )
+    })
+    .expect("pressed eval");
+    assert_eq!(pressed, mlua::Value::Boolean(true));
+
+    app.step();
+    let held = with_app_scope(&mut app, || {
+        vm.eval_chunk(
+            "kbd2.luau",
+            "return mp.key_down('KeyW') and (not mp.key_just_pressed('Space'))",
+        )
+    })
+    .expect("held eval");
+    assert_eq!(held, mlua::Value::Boolean(true));
+
+    app.on_key_up("KeyW");
+    let released = with_app_scope(&mut app, || {
+        vm.eval_chunk("kbd3.luau", "return not mp.key_down('KeyW')")
+    })
+    .expect("released eval");
+    assert_eq!(released, mlua::Value::Boolean(true));
+}
+
+#[test]
+fn ui_text_logs_warning_only_when_label_exceeds_max_bytes() {
+    let mut app = GameApp::from_scene(test_scene(), 42).expect("app");
+    let vm = ScriptVm::new(ScriptConfig::default()).expect("vm");
+    let mut bytes = [0u8; 256];
+    let mut lens = [0usize; 8];
+
+    with_app_scope(&mut app, || {
+        vm.eval_chunk("short.luau", "mp.ui_text('score', string.rep('a', 96))")
+    })
+    .expect("short label");
+    assert_eq!(vm.drain_logs(&mut bytes, &mut lens), 0);
+
+    with_app_scope(&mut app, || {
+        vm.eval_chunk("long.luau", "mp.ui_text('score', string.rep('a', 120))")
+    })
+    .expect("long label");
+    let count = vm.drain_logs(&mut bytes, &mut lens);
+    assert_eq!(count, 1);
+    let msg = std::str::from_utf8(&bytes[..lens[0]]).unwrap();
+    assert!(msg.contains("truncated"), "{msg}");
+}

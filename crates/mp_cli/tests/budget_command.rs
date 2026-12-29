@@ -21,7 +21,9 @@ fn fixture_dir() -> PathBuf {
 #[test]
 fn categorizes_assets_skips_scratch_dirs_and_enforces_ceilings() {
     let dir = fixture_dir();
-    for sub in ["scenes", "scripts", "assets", ".git", ".mp", "target"] {
+    for sub in [
+        "scenes", "scripts", "assets", ".git", ".mp", "target", "docs",
+    ] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
     std::fs::write(dir.join("scenes/main.scene.json"), vec![b's'; 10]).unwrap();
@@ -30,10 +32,11 @@ fn categorizes_assets_skips_scratch_dirs_and_enforces_ceilings() {
     std::fs::write(dir.join("assets/hit.wav"), vec![b'w'; 40]).unwrap();
     std::fs::write(dir.join("assets/ui.ttf"), vec![b'f'; 50]).unwrap();
     std::fs::write(dir.join("assets/cube.mpm2"), vec![b'm'; 60]).unwrap();
-    // Scratch directories must be ignored.
+    // Scratch and docs directories must be ignored.
     std::fs::write(dir.join(".git/big.bin"), vec![b'x'; 500]).unwrap();
     std::fs::write(dir.join(".mp/cache.bin"), vec![b'y'; 500]).unwrap();
     std::fs::write(dir.join("target/out.bin"), vec![b'z'; 500]).unwrap();
+    std::fs::write(dir.join("docs/screenshot.png"), vec![b'd'; 500]).unwrap();
 
     // Under budget -> exit 0.
     let r1 = Command::new(mp())

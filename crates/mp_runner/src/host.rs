@@ -88,6 +88,28 @@ pub fn run_with_args<G: GamePlugin + Default>(raw: &[String]) -> ExitCode {
         return ExitCode::from(EXIT_VALIDATION);
     };
     let result = match command.as_str() {
+        "-h" | "--help" => {
+            println!("{}", usage());
+            return ExitCode::SUCCESS;
+        }
+        "sim" if wants_help(args) => {
+            println!(
+                "usage: game sim [--path DIR] [--scene FILE] [--ticks N] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--time SECS] [--expect HASH] [--expect-state FILE] [--dump-state FILE] [--metrics json|jsonl|csv] [--timings] [--json] [--verbose]"
+            );
+            return ExitCode::SUCCESS;
+        }
+        "snap" if wants_help(args) => {
+            println!(
+                "usage: game snap [--scene FILE] [--shots FILE] [--tick N] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--out FILE] [--width N] [--height N] [--matrix] [--query EXPR] [--ascii] [--dom] [--crop SPEC] [--hide-ui] [--hide-gameplay] [--expect-state FILE] [--json] [--verbose]"
+            );
+            return ExitCode::SUCCESS;
+        }
+        "preview" if wants_help(args) => {
+            println!(
+                "usage: game preview [--path DIR] [--scene FILE] [--phone-frame] [--overlays LIST] [--shader FILE] [--window-width N] [--window-height N] [--seed N] [--date YYYY-MM-DD] [--record-out FILE]"
+            );
+            return ExitCode::SUCCESS;
+        }
         "sim" => sim::<G>(args),
         "snap" => snap::<G>(args),
         "preview" => preview::<G>(args),
@@ -107,6 +129,10 @@ pub fn run_with_args<G: GamePlugin + Default>(raw: &[String]) -> ExitCode {
             ExitCode::from(error.code)
         }
     }
+}
+
+fn wants_help(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == "--help" || arg == "-h")
 }
 
 fn usage() -> String {
@@ -1634,5 +1660,24 @@ mod tests {
             std::fs::read(&explicit_png).unwrap()
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn subcommands_accept_help_and_exit_zero() {
+        #[derive(Default)]
+        struct HelpPlugin;
+        impl GamePlugin for HelpPlugin {
+            fn register(&self, _app: &mut GameApp) {}
+        }
+        for args in [
+            vec!["--help".into()],
+            vec!["-h".into()],
+            vec!["sim".into(), "--help".into()],
+            vec!["snap".into(), "-h".into()],
+            vec!["preview".into(), "--help".into()],
+        ] {
+            let code = run_with_args::<HelpPlugin>(&args);
+            assert_eq!(code, ExitCode::SUCCESS, "args={args:?}");
+        }
     }
 }

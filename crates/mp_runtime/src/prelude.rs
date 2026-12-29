@@ -90,7 +90,8 @@ pub use crate::ui::{
     ui_tree_for,
 };
 pub use crate::{
-    FixedStage, GameApp, GamePlugin, RenderStage, RenderStageFuture, TouchEvent, TouchPhase,
+    FixedStage, GameApp, GamePlugin, PRIMARY_POINTER_ID, RenderStage, RenderStageFuture,
+    TouchEvent, TouchPhase,
 };
 pub use crate::{GestureConfig, GestureEvent, GestureKind, SwipeDir4, SwipeDir8};
 pub use crate::{LevelFailure, LevelSolveOutcome, LevelSpec};

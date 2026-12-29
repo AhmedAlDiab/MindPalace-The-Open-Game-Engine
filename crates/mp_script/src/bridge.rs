@@ -28,6 +28,36 @@ use crate::{ScriptError, map_mlua_error};
 
 thread_local! {
     static ACTIVE_APP: Cell<*mut GameApp> = const { Cell::new(std::ptr::null_mut()) };
+    static ACTIVE_LOG_RING: Cell<*const Mutex<LogRing>> = const { Cell::new(std::ptr::null()) };
+}
+
+pub(crate) struct LogRingGuard(*const Mutex<LogRing>);
+
+impl Drop for LogRingGuard {
+    fn drop(&mut self) {
+        ACTIVE_LOG_RING.with(|slot| slot.set(self.0));
+    }
+}
+
+pub(crate) fn with_log_ring<R>(ring: &Arc<Mutex<LogRing>>, f: impl FnOnce() -> R) -> R {
+    let prev = ACTIVE_LOG_RING.with(|slot| slot.replace(Arc::as_ptr(ring)));
+    let _guard = LogRingGuard(prev);
+    f()
+}
+
+pub(crate) fn warn_truncation_if_active(bytes: &[u8]) {
+    ACTIVE_LOG_RING.with(|slot| {
+        let ptr = slot.get();
+        if ptr.is_null() {
+            return;
+        }
+        // SAFETY: `with_log_ring` keeps the `Arc<Mutex<LogRing>>` alive for the
+        // synchronous duration of the VM invocation on this thread.
+        let ring = unsafe { &*ptr };
+        ring.lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .push(bytes);
+    });
 }
 
 const LOG_RING_CAPACITY: usize = 64;

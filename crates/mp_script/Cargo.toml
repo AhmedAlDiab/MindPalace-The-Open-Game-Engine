@@ -24,7 +24,7 @@ name = "mp_script"
 [dependencies]
 log.workspace = true
 mlua.workspace = true
-mp_audio.workspace = true
+mp_audio = { package = "mindpalace-audio", version = "0.20.0", path = "../mp_audio", default-features = false }
 mp_core.workspace = true
 mp_platform.workspace = true
 mp_runtime.workspace = true

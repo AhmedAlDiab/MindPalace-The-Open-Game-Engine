@@ -138,14 +138,17 @@ pub fn cmd_build_android(
     let signing = crate::signing::detect(&root);
     let report_failure = |class, message: String| {
         if json_output {
-            crate::print_json(&build_failure_json(
-                class,
-                &message,
-                &feature_list,
-                release,
-                signing.as_str(),
-                &manifest,
-            ));
+            crate::print_json_with(
+                &build_failure_json(
+                    class,
+                    &message,
+                    &feature_list,
+                    release,
+                    signing.as_str(),
+                    &manifest,
+                ),
+                false,
+            );
         }
         CliError::toolchain(message).reported_if(json_output)
     };
@@ -376,19 +379,22 @@ pub fn cmd_build_android(
                     .to_owned();
             if json_output {
                 eprintln!("mp: {message}");
-                print_json(&json!({
-                    "ok": false,
-                    "exit_code": 4,
-                    "error": message,
-                    "error_class": ErrorClass::AlignmentGate.as_str(),
-                    "hint": ErrorClass::AlignmentGate.hint(),
-                    "features": feature_list,
-                    "release": release,
-                    "release_signing": signing.as_str(),
-                    "artifacts": artifacts_json(&artifacts),
-                    "16kb": sixteen_kb,
-                    "size_gate": size_gate,
-                }));
+                crate::print_json_with(
+                    &json!({
+                        "ok": false,
+                        "exit_code": 4,
+                        "error": message,
+                        "error_class": ErrorClass::AlignmentGate.as_str(),
+                        "hint": ErrorClass::AlignmentGate.hint(),
+                        "features": feature_list,
+                        "release": release,
+                        "release_signing": signing.as_str(),
+                        "artifacts": artifacts_json(&artifacts),
+                        "16kb": sixteen_kb,
+                        "size_gate": size_gate,
+                    }),
+                    false,
+                );
             } else {
                 eprintln!("mp: {message}");
             }
@@ -410,19 +416,22 @@ pub fn cmd_build_android(
             ),
         };
         if json_output {
-            print_json(&json!({
-                "ok": false,
-                "exit_code": 4,
-                "error": message,
-                "error_class": ErrorClass::SizeGate.as_str(),
-                "hint": hint,
-                "features": feature_list,
-                "release": release,
-                "release_signing": signing.as_str(),
-                "artifacts": artifacts_json(&artifacts),
-                "16kb": sixteen_kb,
-                "size_gate": size_gate,
-            }));
+            crate::print_json_with(
+                &json!({
+                    "ok": false,
+                    "exit_code": 4,
+                    "error": message,
+                    "error_class": ErrorClass::SizeGate.as_str(),
+                    "hint": hint,
+                    "features": feature_list,
+                    "release": release,
+                    "release_signing": signing.as_str(),
+                    "artifacts": artifacts_json(&artifacts),
+                    "16kb": sixteen_kb,
+                    "size_gate": size_gate,
+                }),
+                false,
+            );
         }
         return Err(CliError::toolchain(message).reported_if(json_output));
     }
@@ -447,33 +456,36 @@ pub fn cmd_build_android(
         .or_else(|| primary("apk", None));
         let aab_artifact = primary("aab", None);
         let symbols_artifact = primary("symbols", None);
-        print_json(&json!({
-            "ok": true,
-            "exit_code": 0,
-            "command": "build android",
-            "features": feature_list,
-            "base": is_base,
-            "release": release,
-            "release_signing": signing.as_str(),
-            "apk": apk,
-            "aab": aab,
-            "apk_path": apk_artifact.map(|a| a.path.display().to_string()),
-            "apk_bytes": apk_artifact.map(|a| a.bytes),
-            "aab_path": aab_artifact.map(|a| a.path.display().to_string()),
-            "aab_bytes": aab_artifact.map(|a| a.bytes),
-            "symbols_path": symbols_artifact.map(|a| a.path.display().to_string()),
-            "symbols_bytes": symbols_artifact.map(|a| a.bytes),
-            "version_code": manifest.android.version_code,
-            "version_name": manifest.android.version_name,
-            "artifacts": artifacts_json(&artifacts),
-            "16kb": sixteen_kb,
-            "size_gate": size_gate,
-            "size_gate_thresholds": {
-                "decimal_bytes": SIZE_CEILING_BYTES,
-                "mib_bytes": SIZE_CEILING_MIB,
-                "note": "enforced only on base (default = []) release arm64-v8a APK (or AAB); x86_64-only APK is exempt",
-            },
-        }));
+        crate::print_json_with(
+            &json!({
+                "ok": true,
+                "exit_code": 0,
+                "command": "build android",
+                "features": feature_list,
+                "base": is_base,
+                "release": release,
+                "release_signing": signing.as_str(),
+                "apk": apk,
+                "aab": aab,
+                "apk_path": apk_artifact.map(|a| a.path.display().to_string()),
+                "apk_bytes": apk_artifact.map(|a| a.bytes),
+                "aab_path": aab_artifact.map(|a| a.path.display().to_string()),
+                "aab_bytes": aab_artifact.map(|a| a.bytes),
+                "symbols_path": symbols_artifact.map(|a| a.path.display().to_string()),
+                "symbols_bytes": symbols_artifact.map(|a| a.bytes),
+                "version_code": manifest.android.version_code,
+                "version_name": manifest.android.version_name,
+                "artifacts": artifacts_json(&artifacts),
+                "16kb": sixteen_kb,
+                "size_gate": size_gate,
+                "size_gate_thresholds": {
+                    "decimal_bytes": SIZE_CEILING_BYTES,
+                    "mib_bytes": SIZE_CEILING_MIB,
+                    "note": "enforced only on base (default = []) release arm64-v8a APK (or AAB); x86_64-only APK is exempt",
+                },
+            }),
+            false,
+        );
     } else {
         for artifact in &artifacts {
             println!(
@@ -1441,13 +1453,6 @@ fn size_gate_report(
         }),
         failure,
     )
-}
-
-fn print_json(value: &Value) {
-    println!(
-        "{}",
-        serde_json::to_string_pretty(value).expect("JSON values are serialisable")
-    );
 }
 
 #[cfg(test)]

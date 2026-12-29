@@ -105,3 +105,52 @@ fn ui_events_and_back_survive_hitstop_until_the_next_moving_tick() {
     assert!(app.ui_events().is_empty());
     assert!(!app.back_pressed());
 }
+
+#[test]
+fn unscaled_systems_see_click_once_during_multi_tick_hitstop() {
+    #[derive(Default)]
+    struct UnscaledClicks(u32);
+    fn observe_unscaled(app: &mut GameApp) {
+        let clicks = app
+            .ui_events()
+            .iter()
+            .filter(|event| matches!(event, WidgetEvent::Click { .. }))
+            .count() as u32;
+        let entity = app.entity(StableId(1)).unwrap();
+        app.world()
+            .world()
+            .get::<&mut UnscaledClicks>(entity)
+            .unwrap()
+            .0 += clicks;
+    }
+    let scene: Scene = serde_json::from_str(
+        r#"{"version":1,"name":"hitstop-unscaled-ui","canvas":{"width":200,"height":200},"root_entities":[{"id":1}]}"#,
+    )
+    .unwrap();
+    let mut app = GameApp::from_scene(scene, 1).unwrap();
+    let entity = app.entity(StableId(1)).unwrap();
+    app.world_mut()
+        .world_mut()
+        .insert_one(entity, UnscaledClicks::default())
+        .unwrap();
+    app.world_mut()
+        .world_mut()
+        .insert_one(entity, Clicks::default())
+        .unwrap();
+    app.add_unscaled_system(observe_unscaled);
+    app.add_fixed_system(FixedStage::Update, click_counter);
+    app.ui_events_mut().push(WidgetEvent::Click { widget: 0 });
+    app.hitstop(2);
+    app.step();
+    app.step();
+    app.step();
+    assert_eq!(
+        app.world()
+            .world()
+            .get::<&UnscaledClicks>(entity)
+            .unwrap()
+            .0,
+        1
+    );
+    assert_eq!(app.world().world().get::<&Clicks>(entity).unwrap().0, 1);
+}

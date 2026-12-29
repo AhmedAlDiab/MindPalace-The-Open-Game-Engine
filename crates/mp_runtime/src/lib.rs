@@ -274,32 +274,139 @@ pub enum TouchPhase {
     Cancel,
 }
 
-/// One pointer sample in an input replay script.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+/// One pointer or keyboard sample in an input replay script.
+#[derive(Clone, Debug, PartialEq)]
 pub struct InputEvent {
     /// Tick.
     pub tick: u64,
     /// Stable id to move. When omitted, an entity named `player` is moved.
-    #[serde(default)]
     pub target: Option<u64>,
-    /// X component.
+    /// X component (defaults to `0.0` for keyboard events).
     pub x: f32,
-    /// Y component.
+    /// Y component (defaults to `0.0` for keyboard events).
     pub y: f32,
-    #[serde(default)]
-    /// Phase.
+    /// Touch phase (`Down`/`Up` for keyboard `key_down`/`key_up`).
     pub phase: TouchPhase,
     /// Multi-touch pointer id. Single-pointer scripts omit it and keep `0`.
-    #[serde(default)]
     pub pointer_id: u32,
     /// Optional explicit event time in microseconds.
     ///
     /// Omit it for a deterministic stamp derived from `tick`, which keeps
     /// locked hashes stable and replays byte-identical. Set it only when the
     /// script must model a real sub-tick delay.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamp_us: Option<u64>,
+    /// Optional DOM `KeyboardEvent.code` for `key_down` / `key_up` replay events.
+    pub key: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InputEventSerde {
+    tick: u64,
+    #[serde(default)]
+    target: Option<u64>,
+    #[serde(default)]
+    x: f32,
+    #[serde(default)]
+    y: f32,
+    #[serde(default)]
+    phase: Option<String>,
+    #[serde(default)]
+    pointer_id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timestamp_us: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+}
+
+impl Serialize for InputEvent {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        if let Some(key) = &self.key {
+            let phase = match self.phase {
+                TouchPhase::Down => "key_down",
+                TouchPhase::Up => "key_up",
+                _ => {
+                    return Err(serde::ser::Error::custom(
+                        "keyboard InputEvent phase must be Down or Up",
+                    ));
+                }
+            };
+            let len = if self.timestamp_us.is_some() { 4 } else { 3 };
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("tick", &self.tick)?;
+            map.serialize_entry("phase", phase)?;
+            map.serialize_entry("key", key)?;
+            if let Some(ts) = self.timestamp_us {
+                map.serialize_entry("timestamp_us", &ts)?;
+            }
+            map.end()
+        } else {
+            let len = if self.timestamp_us.is_some() { 7 } else { 6 };
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("tick", &self.tick)?;
+            map.serialize_entry("target", &self.target)?;
+            map.serialize_entry("x", &self.x)?;
+            map.serialize_entry("y", &self.y)?;
+            map.serialize_entry("phase", &self.phase)?;
+            map.serialize_entry("pointer_id", &self.pointer_id)?;
+            if let Some(ts) = self.timestamp_us {
+                map.serialize_entry("timestamp_us", &ts)?;
+            }
+            map.end()
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for InputEvent {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = InputEventSerde::deserialize(deserializer)?;
+        let (phase, key) =
+            match raw.phase.as_deref() {
+                Some("key_down") => {
+                    let key = raw.key.filter(|k| !k.is_empty()).ok_or_else(|| {
+                        serde::de::Error::custom("key_down requires non-empty `key`")
+                    })?;
+                    (TouchPhase::Down, Some(key))
+                }
+                Some("key_up") => {
+                    let key = raw.key.filter(|k| !k.is_empty()).ok_or_else(|| {
+                        serde::de::Error::custom("key_up requires non-empty `key`")
+                    })?;
+                    (TouchPhase::Up, Some(key))
+                }
+                other => {
+                    if raw.key.is_some() {
+                        return Err(serde::de::Error::custom(
+                            "`key` is only valid with phase `key_down` or `key_up`",
+                        ));
+                    }
+                    let phase = match other {
+                        None | Some("down") => TouchPhase::Down,
+                        Some("move") => TouchPhase::Move,
+                        Some("up") => TouchPhase::Up,
+                        Some("cancel") => TouchPhase::Cancel,
+                        Some(bad) => {
+                            return Err(serde::de::Error::unknown_variant(
+                                bad,
+                                &["down", "move", "up", "cancel", "key_down", "key_up"],
+                            ));
+                        }
+                    };
+                    (phase, None)
+                }
+            };
+        Ok(Self {
+            tick: raw.tick,
+            target: raw.target,
+            x: raw.x,
+            y: raw.y,
+            phase,
+            pointer_id: raw.pointer_id,
+            timestamp_us: raw.timestamp_us,
+            key,
+        })
+    }
 }
 
 /// One live multi-touch sample, ingested at the next tick boundary.
@@ -321,6 +428,9 @@ pub struct TouchEvent {
     /// run to measure input latency, never across runs.
     pub timestamp_us: u64,
 }
+
+/// Canonical pointer identifier for the primary mouse or first touch pointer.
+pub const PRIMARY_POINTER_ID: u32 = 0;
 
 /// Built-in action names allowed in [`InputScript::held`] without redeclaration.
 pub const BUILTIN_ACTIONS: &[&str] = &[
@@ -614,6 +724,9 @@ pub struct GameApp {
     strokes: stroke::StrokeBuffer,
     collision_diagnostics: std::cell::RefCell<collision::CollisionWorld>,
     ui_events: ui::WidgetEventSink,
+    ui_events_unscaled_seen: usize,
+    in_unscaled_step: bool,
+    capture_escape: bool,
     ui_mutations: Box<ui::UiMutations>,
     ui_badges: Vec<ui::Badge>,
     next_badge_handle: u64,
@@ -743,6 +856,9 @@ impl GameApp {
             strokes: stroke::StrokeBuffer::new(StrokeConfig::default()),
             collision_diagnostics: std::cell::RefCell::new(collision::CollisionWorld::new()),
             ui_events: ui::WidgetEventSink::new(),
+            ui_events_unscaled_seen: 0,
+            in_unscaled_step: false,
+            capture_escape: false,
             ui_mutations: Box::default(),
             ui_badges: Vec::new(),
             next_badge_handle: u64::from(u16::MAX) + 1,
@@ -931,6 +1047,31 @@ impl GameApp {
     /// Return `true` when the host reports an active pointer lock/grab.
     pub fn is_pointer_locked(&self) -> bool {
         self.pointer_look.is_pointer_locked()
+    }
+
+    /// Record the latest logical hover cursor position (non-finite values are ignored).
+    pub fn on_cursor_move(&mut self, x: f32, y: f32) {
+        self.pointer_look.on_cursor_move(x, y);
+    }
+
+    /// Clear the hover cursor position (e.g. when the cursor leaves or loses focus).
+    pub fn clear_cursor(&mut self) {
+        self.pointer_look.clear_cursor();
+    }
+
+    /// Return the latest logical hover cursor position, if known.
+    pub fn cursor_pos(&self) -> Option<[f32; 2]> {
+        self.pointer_look.cursor_pos()
+    }
+
+    /// Configure whether desktop preview forwards `Escape` to gameplay instead of exiting.
+    pub fn set_capture_escape(&mut self, capture: bool) {
+        self.capture_escape = capture;
+    }
+
+    /// Return `true` when desktop preview should forward `Escape` to gameplay keys.
+    pub fn captures_escape(&self) -> bool {
+        self.capture_escape
     }
 
     /// Set persistent overlay text, or clear it with `None`.
@@ -1434,8 +1575,15 @@ impl GameApp {
     }
 
     /// Widget events waiting for the next tick; readable by every fixed stage.
+    /// Inside unscaled systems, only events not yet seen on an earlier tick are returned.
     pub fn ui_events(&self) -> &[ui::WidgetEvent] {
-        self.ui_events.as_slice()
+        let slice = self.ui_events.as_slice();
+        if self.in_unscaled_step {
+            let start = self.ui_events_unscaled_seen.min(slice.len());
+            &slice[start..]
+        } else {
+            slice
+        }
     }
 
     /// Route host touch/back events here. Drained only after fixed systems run.
@@ -1631,10 +1779,13 @@ impl GameApp {
         self.strokes.clear_events();
         self.ingest_live_touches();
         self.apply_input(self.tick);
+        self.in_unscaled_step = true;
         for index in 0..self.unscaled_systems.len() {
             let system = self.unscaled_systems[index];
             system(self);
         }
+        self.in_unscaled_step = false;
+        self.ui_events_unscaled_seen = self.ui_events.len();
         if world_dt > 0. {
             let current = self.tick_touches.len();
             while let Some(event) = self.buffered_touches.pop() {
@@ -1663,7 +1814,14 @@ impl GameApp {
                 self.buffered_touches.push(*event);
             }
         } else {
-            self.buffered_touches.clear();
+            // Discard queued taps/moves while paused, but preserve terminal
+            // releases (`Up`/`Cancel`) so active drags never stick on resume.
+            self.buffered_touches.retain_terminal();
+            for event in &self.tick_touches {
+                if matches!(event.phase, TouchPhase::Up | TouchPhase::Cancel) {
+                    self.buffered_touches.push(*event);
+                }
+            }
             self.gestures.clear();
             self.strokes.clear();
         }
@@ -1691,6 +1849,7 @@ impl GameApp {
         // fixed tick even when the host runs several catch-up ticks.
         if !self.time_control.buffering_touches() {
             self.ui_events.clear();
+            self.ui_events_unscaled_seen = 0;
             self.host_requests.back = false;
         }
     }

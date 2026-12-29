@@ -1,7 +1,9 @@
 //! Deterministic easing curves for tweens and transitions.
 //!
 //! Every curve maps `0.0` to `0.0` and `1.0` to `1.0`. `apply` clamps its
-//! input so a late or early frame can never overshoot by accident.
+//! *input* `t` to `[0.0, 1.0]` so out-of-range frames stay bounded; note that
+//! [`Easing::EaseOutBack`] intentionally overshoots its *output* past `1.0`
+//! before settling back to `1.0`.
 
 /// One easing curve.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

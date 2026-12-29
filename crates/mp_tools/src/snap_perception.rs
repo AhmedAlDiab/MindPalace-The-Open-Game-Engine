@@ -48,6 +48,9 @@ pub struct DomNode {
     pub rect: [f32; 4],
     /// Whether visible is enabled.
     pub visible: bool,
+    /// Optional label or displayed text (omitted from JSON when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -111,6 +114,7 @@ pub fn build_dom(boxes: &[SpatialBox]) -> Vec<DomNode> {
             kind: b.kind.clone(),
             rect: b.rect,
             visible: b.visible,
+            text: b.text.clone(),
         })
         .collect()
 }
@@ -157,12 +161,14 @@ mod tests {
                 kind: "button".into(),
                 rect: [0.0, 0.0, 200.0, 200.0],
                 visible: true,
+                text: Some("Play".into()),
             },
             SpatialBox {
                 name: "hidden".into(),
                 kind: "button".into(),
                 rect: [200.0, 200.0, 100.0, 100.0],
                 visible: false,
+                text: None,
             },
         ];
         let map = render_ascii(&boxes, [400.0, 400.0], ASCII_WIDTH, ASCII_HEIGHT);

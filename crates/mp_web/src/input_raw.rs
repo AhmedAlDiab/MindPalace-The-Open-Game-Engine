@@ -1,8 +1,13 @@
 //! DOM pointer event coordinate normalization into `RawPointer`.
 
-use mp_runtime::TouchPhase;
-use web_sys::{HtmlCanvasElement, PointerEvent};
+use std::cell::RefCell;
+use std::rc::Rc;
 
+use mp_runtime::TouchPhase;
+use wasm_bindgen::closure::Closure;
+use web_sys::{Event, HtmlCanvasElement, KeyboardEvent, PointerEvent};
+
+use super::{EventClosure, InputState, KeyClosure, PointerClosure};
 use crate::input_core::{PointerPhase, RawPointer};
 
 pub(crate) fn to_core_phase(phase: TouchPhase) -> PointerPhase {
@@ -63,5 +68,64 @@ pub(crate) fn raw_event(
         physical: [x as f32, y as f32],
         backing_size: [backing_w, backing_h],
         timestamp_us,
+        is_primary: event.is_primary(),
+    })
+}
+
+pub(super) fn key_listener(
+    state: &Rc<RefCell<InputState>>,
+    down: bool,
+    before: Option<Rc<dyn Fn()>>,
+) -> KeyClosure {
+    let state = Rc::clone(state);
+    Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+        if let Some(before) = before.as_ref() {
+            before();
+        }
+        let code = event.code();
+        let mut state = state.borrow_mut();
+        if down {
+            state.key_down(&code);
+        } else {
+            state.key_up(&code);
+        }
+    })
+}
+
+pub(super) fn blur_listener(state: &Rc<RefCell<InputState>>) -> EventClosure {
+    let state = Rc::clone(state);
+    Closure::<dyn FnMut(Event)>::new(move |_event: Event| {
+        state.borrow_mut().blur();
+    })
+}
+
+pub(super) fn leave_listener(state: &Rc<RefCell<InputState>>) -> EventClosure {
+    let state = Rc::clone(state);
+    Closure::<dyn FnMut(Event)>::new(move |_event: Event| {
+        state.borrow_mut().pointer_leave();
+    })
+}
+
+pub(super) fn listener(
+    canvas: &HtmlCanvasElement,
+    state: &Rc<RefCell<InputState>>,
+    phase: TouchPhase,
+    before: Option<Rc<dyn Fn()>>,
+) -> PointerClosure {
+    let canvas = canvas.clone();
+    let state = Rc::clone(state);
+    Closure::<dyn FnMut(PointerEvent)>::new(move |event: PointerEvent| {
+        if let Some(before) = before.as_ref() {
+            before();
+        }
+        if let Some(raw) = raw_event(&event, &canvas, phase) {
+            let mut state = state.borrow_mut();
+            match phase {
+                TouchPhase::Down => state.pointer_down(raw),
+                TouchPhase::Move => state.pointer_move(raw),
+                TouchPhase::Up => state.pointer_up(raw),
+                TouchPhase::Cancel => state.pointer_cancel(raw),
+            }
+        }
     })
 }

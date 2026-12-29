@@ -86,18 +86,24 @@ pub(crate) fn run_cli(
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
+    let single_file = path.is_file() && path.extension().is_some_and(|ext| ext == "luau");
     let root = if path.is_file() {
         path.parent().unwrap_or(Path::new("."))
     } else {
         path
     };
     let effective_require = require || env_requires_luau_analyzer();
-    let (code, stage, analyze_stage) =
-        run_script_stage_with_options(root, verbose, effective_require);
+    let (mut code, mut stage, analyze_stage) = if single_file {
+        run_script_single_file_with_options(path, root, verbose, effective_require)
+    } else {
+        run_script_stage_with_options(root, verbose, effective_require)
+    };
+    let files_checked = stage["files_checked"].as_u64().unwrap_or(0);
+    let mut warnings: Vec<String> = Vec::new();
     let mut report = json!({
         "ok": code == 0,
         "command": "script check",
-        "path": root.display().to_string(),
+        "path": if single_file { path } else { root }.display().to_string(),
         "require_analyzer": effective_require,
         "stage": stage,
     });
@@ -106,10 +112,27 @@ pub(crate) fn run_cli(
         luau_skipped = luau.get("skipped").and_then(Value::as_bool) == Some(true);
         report["luau_analyze"] = luau;
     }
+    if luau_skipped {
+        report["luau_analyze_skipped"] = json!(true);
+        warnings.push("luau-analyze not found; static type analysis skipped".to_owned());
+    }
+    if files_checked == 0 && code == 0 {
+        let msg = "no .luau files found at target path";
+        warnings.push(msg.to_owned());
+        stage["ok"] = json!(false);
+        report["stage"] = stage;
+        code = 1;
+        report["ok"] = json!(false);
+        report["exit_code"] = json!(1);
+        report["error"] = json!(msg);
+    }
+    if !warnings.is_empty() {
+        report["warnings"] = json!(warnings);
+    }
     if code == 0 && luau_skipped {
         crate::stage_guard::assert_skipped_stages_declared(&report, &["luau_analyze"])?;
     }
-    if code != 0 {
+    if code != 0 && report.get("error").is_none() {
         report["exit_code"] = json!(code);
         report["error"] = json!(if code == 4 {
             "luau-analyze not installed (required by --require / MP_REQUIRE_LUAU_ANALYZER=1)"
@@ -120,10 +143,10 @@ pub(crate) fn run_cli(
     if json_output {
         crate::print_json_with(&report, verbose);
     } else if code == 0 {
-        println!(
-            "script check ok ({} file(s))",
-            stage["files_checked"].as_u64().unwrap_or(0)
-        );
+        println!("script check ok ({files_checked} file(s))");
+        for w in &warnings {
+            eprintln!("warning: {w}");
+        }
     } else {
         eprintln!(
             "script check failed (exit {code}): {}",
@@ -142,6 +165,19 @@ pub(crate) fn run_script_stage(root: &Path, verbose: bool) -> (bool, Value) {
     script_stage_with_probe(root, verbose, probe_luau_analyze())
 }
 
+fn run_script_single_file_with_options(
+    file: &Path,
+    root: &Path,
+    verbose: bool,
+    require_analyzer: bool,
+) -> (u8, Value, Option<Value>) {
+    let probe = probe_luau_analyze();
+    let missing = matches!(probe, Ok(false));
+    let (stage_ok, mut stage) =
+        check_files_with_probe(root, vec![file.to_path_buf()], Vec::new(), verbose, probe);
+    finish_stage_with_options(stage_ok, &mut stage, missing, require_analyzer)
+}
+
 /// Run Stage 1 and optional/required `luau-analyze`, returning `(exit_code, script_stage, luau_stage)`.
 pub(crate) fn run_script_stage_with_options(
     root: &Path,
@@ -151,6 +187,15 @@ pub(crate) fn run_script_stage_with_options(
     let probe = probe_luau_analyze();
     let missing = matches!(probe, Ok(false));
     let (stage_ok, mut stage) = script_stage_with_probe(root, verbose, probe);
+    finish_stage_with_options(stage_ok, &mut stage, missing, require_analyzer)
+}
+
+fn finish_stage_with_options(
+    stage_ok: bool,
+    stage: &mut Value,
+    missing: bool,
+    require_analyzer: bool,
+) -> (u8, Value, Option<Value>) {
     if missing && require_analyzer {
         stage["ok"] = json!(false);
         stage["luau_analyze"] = json!({
@@ -163,7 +208,7 @@ pub(crate) fn run_script_stage_with_options(
             "exit_code": crate::EXIT_TOOLCHAIN,
             "reason": "luau-analyze not installed (required by --require / MP_REQUIRE_LUAU_ANALYZER=1)",
         });
-        return (crate::EXIT_TOOLCHAIN, stage, Some(luau_stage));
+        return (crate::EXIT_TOOLCHAIN, stage.clone(), Some(luau_stage));
     }
     if missing {
         let luau_stage = json!({
@@ -171,7 +216,11 @@ pub(crate) fn run_script_stage_with_options(
             "skipped": true,
             "reason": "luau-analyze not installed",
         });
-        return (if stage_ok { 0 } else { 1 }, stage, Some(luau_stage));
+        return (
+            if stage_ok { 0 } else { 1 },
+            stage.clone(),
+            Some(luau_stage),
+        );
     }
     let analyze_ok = stage["luau_analyze"] == "ok";
     let luau_stage = json!({
@@ -179,7 +228,11 @@ pub(crate) fn run_script_stage_with_options(
         "ok": analyze_ok,
         "status": stage["luau_analyze"].clone(),
     });
-    (if stage_ok { 0 } else { 1 }, stage, Some(luau_stage))
+    (
+        if stage_ok { 0 } else { 1 },
+        stage.clone(),
+        Some(luau_stage),
+    )
 }
 
 fn script_stage_with_probe(
@@ -194,7 +247,16 @@ fn script_stage_with_probe(
         diagnostics.push(io_error("scripts", error));
     }
     files.sort();
+    check_files_with_probe(root, files, diagnostics, verbose, probe)
+}
 
+fn check_files_with_probe(
+    root: &Path,
+    files: Vec<PathBuf>,
+    mut diagnostics: Vec<ScriptDiagnostic>,
+    verbose: bool,
+    probe: std::io::Result<bool>,
+) -> (bool, Value) {
     let mut sources = BTreeMap::new();
     let mut conflicts = false;
     for file in &files {

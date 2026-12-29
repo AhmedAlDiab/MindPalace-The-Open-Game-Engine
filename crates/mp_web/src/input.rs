@@ -20,7 +20,7 @@ use crate::error::WebError;
 use crate::input_core::{CanvasMapping as CoreMapping, PointerQueue, RawPointer, ViewportBox};
 use crate::keyboard_core::{KeyAction, KeyQueue};
 use crate::pointer_lock_core::PointerLookInput;
-use raw::{from_core_phase, raw_event};
+use raw::{blur_listener, from_core_phase, key_listener, leave_listener, listener};
 
 /// Layout state used to convert canvas physical pixels into logical touches.
 #[derive(Clone, Copy, Debug)]
@@ -78,9 +78,18 @@ impl InputState {
             .collect()
     }
 
+    /// Drain pending hover cursor update (`Some(Some([x, y]))` or `Some(None)` on leave/blur).
+    pub(crate) fn take_cursor(&mut self, mapping: &CanvasMapping) -> Option<Option<[f32; 2]>> {
+        self.pointers.take_cursor(&mapping.0)
+    }
+
     /// Drain pending keyboard and blur actions in FIFO order.
     pub(crate) fn take_key_actions(&mut self) -> Vec<KeyAction> {
         self.keys.drain()
+    }
+
+    fn pointer_leave(&mut self) {
+        self.pointers.cursor_leave();
     }
 
     fn pointer_down(&mut self, raw: RawPointer) {
@@ -190,6 +199,12 @@ impl InputBindings {
         bindings.listen(ListenerTarget::Window, "keyup", AnyClosure::Key(key_up))?;
         let blur = blur_listener(&state);
         bindings.listen(ListenerTarget::Window, "blur", AnyClosure::Event(blur))?;
+        let leave = leave_listener(&state);
+        bindings.listen(
+            ListenerTarget::Canvas,
+            "pointerleave",
+            AnyClosure::Event(leave),
+        )?;
         Ok(bindings)
     }
 
@@ -233,55 +248,4 @@ impl Drop for InputBindings {
             }
         }
     }
-}
-
-fn key_listener(
-    state: &Rc<RefCell<InputState>>,
-    down: bool,
-    before: Option<Rc<dyn Fn()>>,
-) -> KeyClosure {
-    let state = Rc::clone(state);
-    Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
-        if let Some(before) = before.as_ref() {
-            before();
-        }
-        let code = event.code();
-        let mut state = state.borrow_mut();
-        if down {
-            state.key_down(&code);
-        } else {
-            state.key_up(&code);
-        }
-    })
-}
-
-fn blur_listener(state: &Rc<RefCell<InputState>>) -> EventClosure {
-    let state = Rc::clone(state);
-    Closure::<dyn FnMut(Event)>::new(move |_event: Event| {
-        state.borrow_mut().blur();
-    })
-}
-
-fn listener(
-    canvas: &HtmlCanvasElement,
-    state: &Rc<RefCell<InputState>>,
-    phase: TouchPhase,
-    before: Option<Rc<dyn Fn()>>,
-) -> PointerClosure {
-    let canvas = canvas.clone();
-    let state = Rc::clone(state);
-    Closure::<dyn FnMut(PointerEvent)>::new(move |event: PointerEvent| {
-        if let Some(before) = before.as_ref() {
-            before();
-        }
-        if let Some(raw) = raw_event(&event, &canvas, phase) {
-            let mut state = state.borrow_mut();
-            match phase {
-                TouchPhase::Down => state.pointer_down(raw),
-                TouchPhase::Move => state.pointer_move(raw),
-                TouchPhase::Up => state.pointer_up(raw),
-                TouchPhase::Cancel => state.pointer_cancel(raw),
-            }
-        }
-    })
 }

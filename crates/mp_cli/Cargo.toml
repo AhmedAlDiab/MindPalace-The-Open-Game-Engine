@@ -17,10 +17,14 @@ include = ["Cargo.toml", "README.md", "build.rs", "src/**/*", "templates/**/*"]
 name = "mp"
 path = "src/main.rs"
 
+[features]
+default = ["preview"]
+preview = ["dep:mp_desktop"]
+
 [dependencies]
 clap.workspace = true
 mp_core.workspace = true
-mp_desktop.workspace = true
+mp_desktop = { workspace = true, optional = true }
 mp_platform.workspace = true
 mp_render.workspace = true
 mp_render_2d.workspace = true

@@ -135,6 +135,7 @@ fn hitstop_delivers_live_and_replay_touches_once_to_fixed_and_unscaled_systems()
             phase: TouchPhase::Down,
             pointer_id: 2,
             timestamp_us: None,
+            key: None,
         }],
         seed: None,
         date: None,
@@ -181,4 +182,39 @@ fn deferred_fifo_precedes_current_input_and_has_bounded_overflow() {
     app.push_touch_event(touch(100));
     app.set_time_scale(1.);
     app.step();
+}
+
+#[test]
+fn pause_preserves_terminal_up_and_cancel_events() {
+    fn record_phases(app: &mut GameApp) {
+        let count = app
+            .touch_events()
+            .iter()
+            .filter(|e| matches!(e.phase, TouchPhase::Up | TouchPhase::Cancel))
+            .count() as f32;
+        let down = app
+            .touch_events()
+            .iter()
+            .filter(|e| e.phase == TouchPhase::Down)
+            .count() as f32;
+        let mut tr = app.world_mut().get::<&mut Transform>(StableId(1)).unwrap();
+        tr.x += count;
+        tr.y += down;
+    }
+    let mut app = app();
+    app.add_fixed_system(FixedStage::Update, record_phases);
+    app.set_time_scale(0.);
+    app.push_touch_event(touch(1));
+    app.push_touch_event(TouchEvent {
+        pointer_id: 1,
+        x: 2.,
+        y: 3.,
+        phase: TouchPhase::Up,
+        timestamp_us: 1,
+    });
+    app.step();
+    app.set_time_scale(1.);
+    app.step();
+    assert_eq!(app.world_transform(StableId(1)).unwrap().x, 1.);
+    assert_eq!(app.world_transform(StableId(1)).unwrap().y, 0.);
 }

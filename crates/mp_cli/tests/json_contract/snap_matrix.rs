@@ -206,3 +206,68 @@ fn snap_matrix_detects_banner_collision_and_low_contrast() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn snap_matrix_landscape_manifest_uses_landscape_profiles_and_skip_matrix_works() {
+    let dir = fixture_dir("snap-matrix-landscape");
+    write(
+        &dir.join("mindpalace.toml"),
+        "[game]\nid = \"com.example.land\"\norientation = \"landscape\"\n",
+    );
+    let scene = dir.join("scenes/main.scene.json");
+    std::fs::create_dir_all(scene.parent().unwrap()).unwrap();
+    write(
+        &scene,
+        &ui_scene(
+            1280,
+            720,
+            r#"{
+    "root": {
+      "type": "stack",
+      "direction": "row",
+      "padding": [24, 24, 24, 24],
+      "gap": 24,
+      "children": [
+        { "name": "play_btn", "type": "button", "label": "Play", "width": 160, "height": 110 },
+        { "name": "opts_btn", "type": "button", "label": "Opts", "width": 160, "height": 110 }
+      ]
+    }
+  }"#,
+        ),
+    );
+    let out = run(&[
+        "snap",
+        "--scene",
+        scene.to_str().unwrap(),
+        "--matrix",
+        "--json",
+    ]);
+    let json = stdout_json(&out);
+    assert_eq!(out.status.code(), Some(0), "{json}");
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["profile_count"], 4);
+    assert_eq!(json["violation_count"], 0);
+    assert_eq!(json["profiles"][0]["profile"], "phone_16_9");
+    assert_eq!(json["profiles"][0]["width"], 1920);
+    assert_eq!(json["profiles"][0]["height"], 1080);
+
+    let check_out = run(&[
+        "check",
+        dir.to_str().unwrap(),
+        "--ticks",
+        "1",
+        "--skip-matrix",
+        "--json",
+    ]);
+    let check_json = stdout_json(&check_out);
+    assert_eq!(check_out.status.code(), Some(0), "{check_json}");
+    let matrix_stage = check_json["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "matrix")
+        .expect("matrix stage present");
+    assert_eq!(matrix_stage["skipped"], true);
+    assert_eq!(matrix_stage["reason"], "--skip-matrix requested");
+    std::fs::remove_dir_all(dir).unwrap();
+}

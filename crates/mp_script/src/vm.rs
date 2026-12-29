@@ -118,11 +118,13 @@ impl ScriptVm {
     /// Load and evaluate a Luau module chunk with the watchdog reset.
     pub fn eval_chunk(&self, name: &str, source: &str) -> Result<Value, ScriptError> {
         self.reset_watchdog();
-        self.lua
-            .load(source)
-            .set_name(name)
-            .eval::<Value>()
-            .map_err(|err| map_mlua_error(err, name))
+        crate::bridge::with_log_ring(&self.log_ring, || {
+            self.lua
+                .load(source)
+                .set_name(name)
+                .eval::<Value>()
+                .map_err(|err| map_mlua_error(err, name))
+        })
     }
 
     /// Load a chunk expecting it to return a module table (or use globals).
@@ -147,8 +149,10 @@ impl ScriptVm {
         R: FromLuaMulti,
     {
         self.reset_watchdog();
-        func.call::<R>(args)
-            .map_err(|err| map_mlua_error(err, file))
+        crate::bridge::with_log_ring(&self.log_ring, || {
+            func.call::<R>(args)
+                .map_err(|err| map_mlua_error(err, file))
+        })
     }
 }
 

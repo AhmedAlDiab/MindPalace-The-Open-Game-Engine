@@ -47,6 +47,14 @@ impl Replay {
                     t.update_world_pins(app);
                 }
                 for event in events {
+                    if let Some(key) = event.key.as_deref() {
+                        match event.phase {
+                            crate::TouchPhase::Down => app.on_key_down(key),
+                            crate::TouchPhase::Up => app.on_key_up(key),
+                            _ => {}
+                        }
+                        continue;
+                    }
                     let touch = TouchEvent {
                         pointer_id: event.pointer_id,
                         x: event.x,
@@ -95,6 +103,14 @@ impl Replay {
                 }
             }
             for event in events {
+                if let Some(key) = event.key.as_deref() {
+                    match event.phase {
+                        crate::TouchPhase::Down => app.on_key_down(key),
+                        crate::TouchPhase::Up => app.on_key_up(key),
+                        _ => {}
+                    }
+                    continue;
+                }
                 let touch = TouchEvent {
                     pointer_id: event.pointer_id,
                     x: event.x,
@@ -149,4 +165,35 @@ fn run(app: &mut GameApp, script: Option<InputScript>, ticks: u64) -> Replay {
         replay.step(app);
     }
     replay
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_input_script_round_trips_and_drives_runtime_keys() {
+        let json = r#"{"events":[{"tick":1,"phase":"key_down","key":"KeyW"},{"tick":3,"phase":"key_up","key":"KeyW"}]}"#;
+        let script: InputScript = serde_json::from_str(json).expect("parse keyboard script");
+        let reencoded = script.to_json_pretty().expect("serialize keyboard script");
+        let reparsed: InputScript =
+            serde_json::from_str(&reencoded).expect("reparse keyboard script");
+        assert_eq!(script, reparsed);
+
+        let scene: mp_schema::Scene = serde_json::from_str(
+            r#"{"version":1,"name":"kbd","canvas":{"width":64,"height":64},"root_entities":[]}"#,
+        )
+        .unwrap();
+        let mut app = GameApp::from_scene(scene, 1).unwrap();
+        let mut replay = Replay::new(&mut app, Some(script));
+
+        replay.step(&mut app); // tick 1: key_down
+        assert!(app.is_key_down("KeyW"));
+
+        replay.step(&mut app); // tick 2: held
+        assert!(app.is_key_down("KeyW"));
+
+        replay.step(&mut app); // tick 3: key_up
+        assert!(!app.is_key_down("KeyW"));
+    }
 }

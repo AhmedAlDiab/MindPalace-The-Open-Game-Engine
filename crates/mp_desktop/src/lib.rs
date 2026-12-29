@@ -714,6 +714,15 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                             if unlocked {
                                 return;
                             }
+                            if let Some(state) = self.state.as_mut()
+                                && state.app.captures_escape()
+                            {
+                                if !event.repeat {
+                                    state.app.on_key_down("Escape");
+                                }
+                                state.window.request_redraw();
+                                return;
+                            }
                             // Back semantics: dismiss the top modal first.
                             let dismissed = match self.state.as_mut() {
                                 Some(state) => {
@@ -773,10 +782,14 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                     ElementState::Released => {
                         if let Some(state) = self.state.as_mut()
                             && let PhysicalKey::Code(code) = event.physical_key
-                            && let Some(dom) = keyboard::key_code_to_dom(code)
                         {
-                            state.app.on_key_up(dom);
-                            state.window.request_redraw();
+                            if code == KeyCode::Escape && state.app.captures_escape() {
+                                state.app.on_key_up("Escape");
+                                state.window.request_redraw();
+                            } else if let Some(dom) = keyboard::key_code_to_dom(code) {
+                                state.app.on_key_up(dom);
+                                state.window.request_redraw();
+                            }
                         }
                     }
                 }
@@ -796,10 +809,20 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(state) = self.state.as_mut() {
+                    let (width, height) = state.renderer.size().unwrap_or((1, 1));
+                    let canvas = state.app.canvas_size();
+                    let (lx, ly) =
+                        canvas_position(state.phone_frame, position, width, height, canvas);
+                    state.app.on_cursor_move(lx, ly);
                     if let Some(event) = state.pointer.cursor_moved(position) {
                         apply_touch(state, event);
                     }
                     state.window.request_redraw();
+                }
+            }
+            WindowEvent::CursorLeft { .. } => {
+                if let Some(state) = self.state.as_mut() {
+                    state.app.clear_cursor();
                 }
             }
             WindowEvent::MouseInput {
@@ -830,6 +853,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                     }
                     if !focused {
                         state.app.clear_keys();
+                        state.app.clear_cursor();
                     }
                     if let Some(event) = state.pointer.focused(focused) {
                         apply_touch(state, event);
@@ -1592,6 +1616,7 @@ fn recorded_input(tick: u64, touch: mp_runtime::TouchEvent) -> InputEvent {
         phase: touch.phase,
         pointer_id: touch.pointer_id,
         timestamp_us: Some(touch.timestamp_us),
+        key: None,
     }
 }
 

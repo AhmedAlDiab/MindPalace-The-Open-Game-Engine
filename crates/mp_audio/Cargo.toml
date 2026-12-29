@@ -21,10 +21,14 @@ rustdoc-args = ["--cfg", "docsrs"]
 [lib]
 name = "mp_audio"
 
+[features]
+default = ["desktop-cpal"]
+desktop-cpal = ["dep:cpal"]
+
 [dependencies]
 lewton = "0.10"
 log.workspace = true
 rtrb = "0.4.1"
 
 [target.'cfg(not(any(target_os = "android", all(target_arch = "wasm32", target_os = "unknown"))))'.dependencies]
-cpal = { version = "0.18.2", default-features = false }
+cpal = { version = "0.18.2", default-features = false, optional = true }

@@ -330,6 +330,8 @@ enum Command {
         expect_state: Option<PathBuf>,
         #[arg(long = "skip-snap")]
         skip_snap: bool,
+        #[arg(long = "skip-matrix")]
+        skip_matrix: bool,
         #[arg(long)]
         json: bool,
         #[arg(long)]
@@ -517,6 +519,9 @@ enum Command {
         /// Tick to simulate before rendering.
         #[arg(long, conflicts_with_all = ["gif", "filmstrip"])]
         tick: Option<u64>,
+        /// Input replay JSON script to apply before rendering.
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "filmstrip", "gif"])]
+        input: Option<PathBuf>,
         /// Deterministic RNG seed.
         #[arg(long)]
         seed: Option<u64>,
@@ -603,7 +608,7 @@ enum Command {
         /// Deterministic RNG seed.
         #[arg(long, default_value_t = 42)]
         seed: u64,
-        /// Consecutive ticks an open modal may stay open before failing.
+        /// Consecutive ticks an open modal may stay open before failing (0 disables).
         #[arg(long = "max-modal-stall", default_value_t = 300)]
         max_modal_stall: u64,
         /// UTC date observed by the simulation (`YYYY-MM-DD`).
@@ -1712,6 +1717,7 @@ fn main() -> ExitCode {
             expect,
             expect_state,
             skip_snap,
+            skip_matrix,
             json,
             verbose,
         } => check_command::run(check_command::Options {
@@ -1723,6 +1729,7 @@ fn main() -> ExitCode {
             expect,
             expect_state,
             skip_snap,
+            skip_matrix,
             json,
             verbose,
         }),
@@ -1862,6 +1869,7 @@ fn main() -> ExitCode {
             scene,
             shots,
             tick,
+            input,
             seed,
             date,
             out,
@@ -2006,6 +2014,7 @@ fn main() -> ExitCode {
                     Ok(target_scene) => cmd_snap(
                         &target_scene,
                         tick,
+                        input.as_deref(),
                         seed,
                         date.as_deref(),
                         &out,
@@ -3190,6 +3199,11 @@ fn cmd_sim(
             println!("entities    {}", snapshot.entities.len());
             println!("state_hash  {}", snapshot.state_hash);
             println!("elapsed     {elapsed_ms:.3} ms");
+            if settings.features.scripting {
+                println!(
+                    "note        scripting is enabled; built-in mp sim runs data-only without Luau — use mp script profile or built host for script verification"
+                );
+            }
         }
     }
 
@@ -3287,6 +3301,11 @@ fn cmd_sim(
             "utc_date": mp_runtime::calendar::format_utc_date(app.utc_date()),
             "day_index": app.utc_day_index(),
         });
+        if settings.features.scripting {
+            value["note"] = json!(
+                "scripting is enabled; built-in mp sim runs data-only without Luau — use mp script profile or built host for script verification"
+            );
+        }
         // Wall-clock timing is opt-in so two identical `mp sim --json` runs
         // produce byte-identical stdout.
         let dropped = app.dropped_colliders();
@@ -3344,6 +3363,7 @@ fn collect_sim_metrics(
 fn cmd_snap(
     scene_path: &Path,
     tick: u64,
+    input: Option<&Path>,
     seed: Option<u64>,
     date: Option<&str>,
     out: &Path,
@@ -3364,10 +3384,14 @@ fn cmd_snap(
             mp_runtime::MAX_SIM_TICKS
         )));
     }
-    let seed = mp_tools::launch_defaults::effective_seed(seed, settings.sim.as_ref());
+    let script = input.map(diagnostic::read_input_script).transpose()?;
+    let seed = mp_tools::launch_defaults::effective_seed(
+        seed.or_else(|| script.as_ref().and_then(|s| s.seed)),
+        settings.sim.as_ref(),
+    );
     let date = sim_date(
         date,
-        None,
+        script.as_ref().and_then(|s| s.date.as_deref()),
         settings
             .sim
             .as_ref()
@@ -3395,6 +3419,12 @@ fn cmd_snap(
             "--out".to_owned(),
             absolute_path(out)?.display().to_string(),
         ];
+        if let Some(input) = input {
+            args.extend([
+                "--input".to_owned(),
+                absolute_path(input)?.display().to_string(),
+            ]);
+        }
         if let Some(width) = width {
             args.extend(["--width".to_owned(), width.to_string()]);
         }
@@ -3436,10 +3466,10 @@ fn cmd_snap(
     )
     .map_err(|error| CliError::validation(error.to_string()))?;
     app.set_utc_date_override(Some(date));
-    if tick == 0 {
+    if tick == 0 && script.is_none() {
         app.prepare_initial_frame();
     } else {
-        app.run_ticks(tick);
+        diagnostic::run_replay(&mut app, script, tick);
     }
 
     let mut renderer = HeadlessRenderer::new(width, height)
@@ -3749,6 +3779,7 @@ fn cmd_record(
     )
 }
 
+#[cfg(feature = "preview")]
 fn cmd_preview_with(
     path: &Path,
     phone_frame: bool,
@@ -3843,6 +3874,21 @@ fn cmd_preview_with(
         _ => CliError::toolchain(error.to_string()),
     })?;
     Ok(0)
+}
+
+#[cfg(not(feature = "preview"))]
+fn cmd_preview_with(
+    _path: &Path,
+    _phone_frame: bool,
+    _overlays: &[String],
+    _shader: Option<&Path>,
+    _seed: Option<u64>,
+    _date: Option<mp_runtime::calendar::UtcDate>,
+    _record_out: Option<&Path>,
+) -> Result<u8, CliError> {
+    Err(CliError::toolchain(
+        "desktop window preview disabled; rebuild with --features preview or use mp preview --port 8080",
+    ))
 }
 
 pub(crate) fn failure_fields(report: &mut Value, code: u8, message: &str) {

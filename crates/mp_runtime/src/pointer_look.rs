@@ -1,9 +1,10 @@
 //! Zero-allocation per-tick relative mouse delta and pointer-lock state.
 
-/// Fixed-size, zero-allocation state for mouse-look deltas and pointer lock.
+/// Fixed-size, zero-allocation state for mouse-look deltas, hover cursor, and pointer lock.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PointerLookState {
     delta: [f32; 2],
+    cursor: Option<[f32; 2]>,
     lock_requested: bool,
     locked: bool,
 }
@@ -13,9 +14,27 @@ impl PointerLookState {
     pub const fn new() -> Self {
         Self {
             delta: [0.0, 0.0],
+            cursor: None,
             lock_requested: false,
             locked: false,
         }
+    }
+
+    /// Record the latest logical hover cursor position (non-finite values are ignored).
+    pub fn on_cursor_move(&mut self, x: f32, y: f32) {
+        if x.is_finite() && y.is_finite() {
+            self.cursor = Some([x, y]);
+        }
+    }
+
+    /// Clear the current hover cursor position (e.g. on cursor leave or blur).
+    pub fn clear_cursor(&mut self) {
+        self.cursor = None;
+    }
+
+    /// Return the latest logical hover cursor position, if inside the window/canvas.
+    pub const fn cursor_pos(&self) -> Option<[f32; 2]> {
+        self.cursor
     }
 
     /// Accumulate a relative mouse delta for the current simulation tick.
@@ -63,9 +82,10 @@ impl PointerLookState {
         self.delta = [0.0, 0.0];
     }
 
-    /// Reset pending delta and lock request on scene transition or reload.
+    /// Reset pending delta, hover cursor, and lock request on scene transition or reload.
     pub fn clear_scene_input(&mut self) {
         self.delta = [0.0, 0.0];
+        self.cursor = None;
         self.lock_requested = false;
     }
 }
@@ -147,5 +167,23 @@ mod tests {
         app.step();
         assert_eq!(*seen.lock().unwrap(), vec![[6.0, -1.0]]);
         assert_eq!(app.mouse_delta(), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn hover_cursor_tracks_finite_positions_and_clears_on_scene_reset() {
+        let mut state = PointerLookState::new();
+        assert_eq!(state.cursor_pos(), None);
+        state.on_cursor_move(12.5, 34.5);
+        assert_eq!(state.cursor_pos(), Some([12.5, 34.5]));
+        state.on_cursor_move(f32::NAN, 10.0);
+        state.on_cursor_move(10.0, f32::INFINITY);
+        assert_eq!(state.cursor_pos(), Some([12.5, 34.5]));
+        state.end_tick();
+        assert_eq!(state.cursor_pos(), Some([12.5, 34.5]));
+        state.clear_cursor();
+        assert_eq!(state.cursor_pos(), None);
+        state.on_cursor_move(1.0, 2.0);
+        state.clear_scene_input();
+        assert_eq!(state.cursor_pos(), None);
     }
 }

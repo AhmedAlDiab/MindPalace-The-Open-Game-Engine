@@ -60,6 +60,8 @@ fn vm_registers_exactly_the_expected_mp_functions() {
             "dt",
             "entity",
             "haptic",
+            "key_down",
+            "key_just_pressed",
             "log",
             "play_note",
             "play_sfx",
