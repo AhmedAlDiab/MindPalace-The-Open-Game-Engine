@@ -7,7 +7,7 @@
 //! [`WebError`]. On `wasm32-unknown-unknown`, browser entry points
 //! `start_scene`, `start_scene_with_options`, `start_2d`,
 //! `start_2d_with_options`, `start_3d`, `start_3d_with_options`,
-//! `start_hybrid_3d`, `start_hybrid_3d_with_options`,
+//! `start_hybrid_3d`, `start_hybrid_3d_with_options`, `start_hybrid_3d_with_setup`,
 //! and (with `scripting`) `start_scripted` / `start_scripted_with_options` are
 //! exported.
 //!
@@ -75,7 +75,10 @@ mod render_texture;
 mod ui_draw;
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub use hybrid::{Hybrid3DFrame, Hybrid3DView, start_hybrid_3d, start_hybrid_3d_with_options};
+pub use hybrid::{
+    Hybrid3DFrame, Hybrid3DView, start_hybrid_3d, start_hybrid_3d_with_options,
+    start_hybrid_3d_with_setup,
+};
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use mp_runtime::GamePlugin;

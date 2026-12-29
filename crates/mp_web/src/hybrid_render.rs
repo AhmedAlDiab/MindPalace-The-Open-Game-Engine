@@ -1,9 +1,9 @@
 //! Async browser render host for the hybrid 3D scene and 2D HUD.
 
 use mp_platform::AssetSource;
-use mp_render::{FrameStatus, RenderManager, TextureFormat};
+use mp_render::{FrameStatus, GpuBackend, RenderManager, TextureFormat};
 use mp_render_2d::{Font, QuadBatch, QuadInstance, Renderer2D};
-use mp_render_3d::{Pipeline3DConfig, Renderer3D, validate_baseline_3d};
+use mp_render_3d::{MaterialId, MeshSlice3D, Pipeline3DConfig, Renderer3D, validate_baseline_3d};
 use web_sys::HtmlCanvasElement;
 
 use crate::WebBackend;
@@ -14,11 +14,14 @@ use crate::hybrid_resources::build_resources;
 
 const HUD_CAPACITY: usize = 256;
 
-/// Owns the browser canvas surface, 3D renderer, 2D renderer, and font.
-pub(crate) struct HybridRenderHost {
+/// Owns the browser canvas surface, 3D renderer, 2D renderer, user state, and font.
+pub(crate) struct HybridRenderHost<S> {
     manager: RenderManager,
     renderer2d: Renderer2D,
     renderer3d: Renderer3D,
+    default_mesh: MeshSlice3D,
+    default_material: MaterialId,
+    user_state: S,
     font: Font,
     font_slot: u32,
     format: TextureFormat,
@@ -28,26 +31,35 @@ pub(crate) struct HybridRenderHost {
     error_scope: u64,
 }
 
-impl Drop for HybridRenderHost {
+impl<S> Drop for HybridRenderHost<S> {
     fn drop(&mut self) {
         let _ = mp_render::take_gpu_error_for(self.error_scope);
     }
 }
 
-impl HybridRenderHost {
-    pub(crate) async fn new(
+impl<S> HybridRenderHost<S> {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn new<Setup>(
         canvas: HtmlCanvasElement,
         width: u32,
         height: u32,
         backend: WebBackend,
         source: &dyn AssetSource,
         font_path: &str,
-    ) -> Result<Self, WebError> {
-        let resources = build_resources(canvas, width, height, backend, source, font_path).await?;
+        setup: &mut Setup,
+    ) -> Result<Self, WebError>
+    where
+        Setup: FnMut(&mut dyn GpuBackend, &mut Renderer3D, &dyn AssetSource) -> Result<S, String>,
+    {
+        let resources =
+            build_resources(canvas, width, height, backend, source, font_path, setup).await?;
         Ok(Self {
             manager: resources.manager,
             renderer2d: resources.renderer2d,
             renderer3d: resources.renderer3d,
+            default_mesh: resources.default_mesh,
+            default_material: resources.default_material,
+            user_state: resources.user_state,
             font: resources.font,
             font_slot: resources.font_slot,
             format: resources.format,
@@ -79,17 +91,19 @@ impl HybridRenderHost {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn render_frame<F>(
+    pub(crate) async fn render_frame<Setup, F>(
         &mut self,
         canvas: &HtmlCanvasElement,
         physical: [u32; 2],
         source: &dyn AssetSource,
         font_path: &str,
         delta_seconds: f32,
+        setup: &mut Setup,
         frame_cb: &mut F,
     ) -> Result<bool, WebError>
     where
-        F: for<'a> FnMut(&Hybrid3DView<'a>, &mut Vec<QuadInstance>) -> Hybrid3DFrame,
+        Setup: FnMut(&mut dyn GpuBackend, &mut Renderer3D, &dyn AssetSource) -> Result<S, String>,
+        F: for<'a> FnMut(&Hybrid3DView<'a>, &mut S, &mut Vec<QuadInstance>) -> Hybrid3DFrame,
     {
         if let Some(error) = self.visible_failure() {
             return Err(error);
@@ -103,6 +117,9 @@ impl HybridRenderHost {
             &mut self.manager,
             &mut self.renderer2d,
             &mut self.renderer3d,
+            self.default_mesh,
+            self.default_material,
+            &mut self.user_state,
             &self.font,
             self.font_slot,
             &mut self.batch,
@@ -124,14 +141,14 @@ impl HybridRenderHost {
                 Ok(false)
             }
             FrameStatus::Lost | FrameStatus::DeviceLost | FrameStatus::NoDevice => {
-                self.rebuild_all(canvas, physical, source, font_path)
+                self.rebuild_all(canvas, physical, source, font_path, setup)
                     .await?;
                 Ok(false)
             }
             FrameStatus::NoSurface => {
                 let zero = physical[0] == 0 || physical[1] == 0;
                 if self.manager.gpu().is_none() || !zero {
-                    self.rebuild_all(canvas, physical, source, font_path)
+                    self.rebuild_all(canvas, physical, source, font_path, setup)
                         .await?;
                 }
                 Ok(false)
@@ -174,13 +191,17 @@ impl HybridRenderHost {
         Ok(())
     }
 
-    async fn rebuild_all(
+    async fn rebuild_all<Setup>(
         &mut self,
         canvas: &HtmlCanvasElement,
         physical: [u32; 2],
         source: &dyn AssetSource,
         font_path: &str,
-    ) -> Result<(), WebError> {
+        setup: &mut Setup,
+    ) -> Result<(), WebError>
+    where
+        Setup: FnMut(&mut dyn GpuBackend, &mut Renderer3D, &dyn AssetSource) -> Result<S, String>,
+    {
         let resources = build_resources(
             canvas.clone(),
             physical[0],
@@ -188,12 +209,16 @@ impl HybridRenderHost {
             self.backend,
             source,
             font_path,
+            setup,
         )
         .await?;
         let _ = mp_render::take_gpu_error_for(self.error_scope);
         self.manager = resources.manager;
         self.renderer2d = resources.renderer2d;
         self.renderer3d = resources.renderer3d;
+        self.default_mesh = resources.default_mesh;
+        self.default_material = resources.default_material;
+        self.user_state = resources.user_state;
         self.font = resources.font;
         self.font_slot = resources.font_slot;
         self.format = resources.format;

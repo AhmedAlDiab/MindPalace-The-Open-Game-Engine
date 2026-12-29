@@ -8,7 +8,7 @@ impl GameApp {
     /// Returns whether the host needs a fresh layout. A scene revision, not
     /// document equality, identifies replacement (including push and pop).
     pub fn sync_ui(&self, tree: &mut Option<UiTree>) -> bool {
-        if self.scene().ui.is_none() && self.ui_badges.is_empty() {
+        if self.scene().ui.is_none() && self.ui_badges.is_empty() && self.overlay.text().is_none() {
             let changed = tree.is_some();
             *tree = None;
             return changed;
@@ -28,11 +28,14 @@ impl GameApp {
     pub fn present_ui(&mut self, tree: &mut Option<UiTree>) -> usize {
         self.sync_ui(tree);
         let applied = if let Some(tree) = tree {
-            let applied = tree.apply_pending(self);
+            let applied = tree.apply_pending_with_misses(self);
             tree.save_badges(&mut self.ui_badges);
             tree.applied_revision = None;
             applied
         } else {
+            for entry in self.ui_mutations.entries() {
+                self.record_missed_name_lookup(entry.value.kind_label(), entry.name.as_str());
+            }
             0
         };
         self.ui_mutations.clear();
@@ -55,6 +58,7 @@ impl UiTree {
     /// Rebind assets in place: replacing the tree would lose captures, live
     /// control values and edits already consumed by an earlier presentation.
     fn sync_content(&mut self, app: &GameApp) -> bool {
+        self.overlay.set_text(app.overlay_text());
         let badges_changed = self.sync_badges(&app.ui_badges);
         let revision = app.asset_revision();
         if self.scene_revision.is_none() || self.asset_revision == Some(revision) {
@@ -74,6 +78,17 @@ impl UiTree {
         }
         self.applied_revision = Some(queue.revision());
         self.apply_mutations(queue)
+    }
+
+    pub(super) fn apply_pending_with_misses(&mut self, app: &GameApp) -> usize {
+        let queue = app.ui_mutations();
+        if queue.is_empty() || self.applied_revision == Some(queue.revision()) {
+            return 0;
+        }
+        self.applied_revision = Some(queue.revision());
+        self.apply_mutations_with(queue, |kind, name| {
+            app.record_missed_name_lookup(kind, name);
+        })
     }
 
     pub(super) fn prepare_snapshot(&mut self, app: &GameApp) {

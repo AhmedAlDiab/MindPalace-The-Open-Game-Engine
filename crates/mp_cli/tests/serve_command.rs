@@ -245,3 +245,47 @@ fn serve_recovers_stale_pid_session_lock() {
     assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), live_contents);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn serve_rejects_flag_injection_on_positional_arguments() {
+    let dir = temp_dir("flag-inj");
+    let canon = dir.canonicalize().unwrap();
+    let mut child = Command::new(mp())
+        .args(["serve", canon.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let reqs = [
+        r#"{"type":"hello","protocol_version":1}"#,
+        r#"{"id":1,"op":"validate","params":{"path":"--allow-invalid"}}"#,
+        r#"{"id":2,"op":"schema","params":{"component":"--help"}}"#,
+        r#"{"id":3,"op":"playtest","params":{"path":".","out":"--help"}}"#,
+        r#"{"id":4,"op":"scene_patch","params":{"path":".","patch":[],"expect_rev":"--allow-invalid"}}"#,
+        r#"{"id":5,"op":"shutdown"}"#,
+    ]
+    .join("\n")
+        + "\n";
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(reqs.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 6);
+    for (idx, line) in lines.iter().enumerate().take(5).skip(1) {
+        assert_eq!(line["ok"], false, "idx={idx}: {line}");
+        assert_eq!(
+            line["result"]["error_code"], "FLAG_INJECTION",
+            "idx={idx}: {line}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -2,17 +2,20 @@
 
 use mp_render::{FrameStatus, LoadOp, RenderManager};
 use mp_render_2d::{CameraView, Font, QuadBatch, QuadInstance, Renderer2D};
-use mp_render_3d::{DepthOps3D, Renderer3D};
+use mp_render_3d::{DepthOps3D, MaterialId, MeshSlice3D, Renderer3D, SceneUniform};
 
 use crate::hybrid::{Hybrid3DFrame, Hybrid3DView};
 use crate::hybrid_plan::{HybridDispatchPlan, plan_hybrid_dispatch};
 
 /// Invoke the caller's frame callback and submit the 3D scene followed by the 2D HUD.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_hybrid_frame<F>(
+pub(crate) fn draw_hybrid_frame<S, F>(
     manager: &mut RenderManager,
     renderer2d: &mut Renderer2D,
     renderer3d: &mut Renderer3D,
+    default_mesh: MeshSlice3D,
+    default_material: MaterialId,
+    user_state: &mut S,
     font: &Font,
     font_slot: u32,
     batch: &mut QuadBatch,
@@ -23,18 +26,20 @@ pub(crate) fn draw_hybrid_frame<F>(
     frame_cb: &mut F,
 ) -> FrameStatus
 where
-    F: for<'a> FnMut(&Hybrid3DView<'a>, &mut Vec<QuadInstance>) -> Hybrid3DFrame,
+    F: for<'a> FnMut(&Hybrid3DView<'a>, &mut S, &mut Vec<QuadInstance>) -> Hybrid3DFrame,
 {
     quads.clear();
     let mut frame = {
         let view = Hybrid3DView {
             font,
             font_slot,
+            default_mesh,
+            default_material,
             width,
             height,
             delta_seconds,
         };
-        frame_cb(&view, quads)
+        frame_cb(&view, user_state, quads)
     };
     batch.clear();
     batch.extend(quads.iter().copied());
@@ -51,7 +56,15 @@ where
             .as_ref()
             .map(|dl| dl.item_count().saturating_add(dl.instanced_batch_count())),
     );
-    renderer3d.set_scene_uniform(frame.scene);
+    let aspect = width as f32 / height.max(1) as f32;
+    let scene_uniform = if matches!(dispatch, HybridDispatchPlan::MultiObject(_)) {
+        let camera = frame.camera.unwrap_or_default();
+        let light = frame.light.unwrap_or_default();
+        SceneUniform::new(&camera, aspect, &light)
+    } else {
+        frame.scene
+    };
+    renderer3d.set_scene_uniform(scene_uniform);
     if matches!(dispatch, HybridDispatchPlan::SingleObject) {
         renderer3d.set_object_uniform(frame.object);
     }

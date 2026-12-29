@@ -4,7 +4,10 @@ use std::path::Path;
 
 use crate::CliError;
 use crate::manifest::DEFAULT_SCENE;
-use crate::scaffold::{ident_for, io_error, package_name, write_rust_project};
+use crate::scaffold::{
+    EngineDepMode, SCAFFOLD_RUST_VERSION, engine_dep_line, engine_dep_line_with_features,
+    engine_dir_for, ident_for, io_error, package_name, write_rust_project_with_mode,
+};
 
 pub(crate) const STARTER_LUAU: &str = r#"--!strict
 local M = {}
@@ -33,22 +36,38 @@ end
 return M
 "#;
 
-/// Scaffold a `--template luau` project that passes `mp check`, `mp sim`,
-/// `mp snap --dom`, `mp fuzz`, and `mp build android` out of the box.
-pub fn write_luau_project(root: &Path, name: &str, engine_root: &Path) -> Result<(), CliError> {
-    write_rust_project(root, name, engine_root)?;
+/// Scaffold a `--template luau` project parameterized by [`EngineDepMode`].
+pub fn write_luau_project_with_mode(
+    root: &Path,
+    name: &str,
+    mode: EngineDepMode<'_>,
+) -> Result<(), CliError> {
+    write_rust_project_with_mode(root, name, mode)?;
 
     let package = package_name(name);
     let ident = ident_for(name);
-    let engine = crate::scaffold_paths::engine_crates(root, engine_root);
-    let web_path = crate::scaffold_paths::engine_crate_toml_path(&engine, "mp_web", false);
-    let child_runtime_path =
-        crate::scaffold_paths::engine_crate_toml_path(&engine, "mp_runtime", true);
-    let child_script_path =
-        crate::scaffold_paths::engine_crate_toml_path(&engine, "mp_script", true);
-    let child_runner_path =
-        crate::scaffold_paths::engine_crate_toml_path(&engine, "mp_runner", true);
+    let engine = engine_dir_for(root, mode);
+    let plain_web = engine_dep_line("mp_web", "mindpalace-web", &engine, mode, false);
+    let scripted_web = engine_dep_line_with_features(
+        "mp_web",
+        "mindpalace-web",
+        &engine,
+        mode,
+        false,
+        &["scripting"],
+    );
+    let child_runtime = engine_dep_line("mp_runtime", "mindpalace-runtime", &engine, mode, true);
+    let child_script = engine_dep_line("mp_script", "mindpalace-script", &engine, mode, true);
+    let child_runner = engine_dep_line_with_features(
+        "mp_runner",
+        "mindpalace-runner",
+        &engine,
+        mode,
+        true,
+        &["scripting"],
+    );
     let core_package = format!("{package}-core");
+    let core_ident = format!("{}_core", package.replace('-', "_"));
     let host_package = format!("{package}-host");
 
     std::fs::create_dir_all(root.join("scripts")).map_err(io_error)?;
@@ -71,31 +90,24 @@ pub fn write_luau_project(root: &Path, name: &str, engine_root: &Path) -> Result
 
     let cargo_path = root.join("Cargo.toml");
     let cargo = std::fs::read_to_string(&cargo_path).map_err(io_error)?;
-    let cargo = cargo.replace(
-        "play-games = [\"mp_android/play-games\"]",
-        "play-games = [\"mp_android/play-games\"]\nscripting = [\"mp_player_host/scripting\"]",
-    );
-    let wasm_block = format!(
-        "\n[target.'cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))'.dependencies]\n\
-         mp_web = {{ package = \"mindpalace-web\", path = {web_path}, features = [\"scripting\"] }}\n\
-         wasm-bindgen = \"=0.2.130\"\n"
-    );
-    let cargo = if cargo.contains("[profile.release]") {
-        cargo.replace(
-            "\n[profile.release]",
-            &format!("{wasm_block}\n[profile.release]"),
+    let cargo = cargo
+        .replace(
+            "play-games = [\"mp_android/play-games\"]",
+            "play-games = [\"mp_android/play-games\"]\nscripting = [\"mp_player_host/scripting\"]",
         )
-    } else {
-        format!("{cargo}{wasm_block}")
-    };
+        .replace(&plain_web, &scripted_web);
     std::fs::write(&cargo_path, cargo).map_err(io_error)?;
 
-    let lib_path = root.join("android/entry.rs");
-    let mut lib_src = std::fs::read_to_string(&lib_path).map_err(io_error)?;
-    lib_src.push_str(
-        "\n#[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\n#[path = \"../src/web.rs\"]\nmod web;\n",
+    let entry = format!(
+        "//! Generated Android/Web cdylib entry. Game logic lives in `{core_package}`.\n\n\
+         pub use {core_ident}::{ident};\n\n\
+         #[cfg(target_os = \"android\")]\n\
+         mp_player_host::android_entry!({ident});\n\n\
+         #[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\n\
+         #[path = \"../src/web.rs\"]\n\
+         mod web;\n"
     );
-    std::fs::write(&lib_path, lib_src).map_err(io_error)?;
+    std::fs::write(root.join("android/entry.rs"), entry).map_err(io_error)?;
 
     std::fs::create_dir_all(root.join("src")).map_err(io_error)?;
     let web_src = "//! Browser wasm entry point for the Luau-scripted game.\n\n\
@@ -106,10 +118,8 @@ pub fn write_luau_project(root: &Path, name: &str, engine_root: &Path) -> Result
     std::fs::write(root.join("src/web.rs"), web_src).map_err(io_error)?;
 
     let core_cargo = format!(
-        "[package]\nname = \"{core_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{msrv}\"\n\n\
-         [dependencies]\nmp_runtime = {{ package = \"mindpalace-runtime\", path = {child_runtime_path} }}\n\
-         mp_script = {{ package = \"mindpalace-script\", path = {child_script_path} }}\n",
-        msrv = crate::scaffold::SCAFFOLD_RUST_VERSION,
+        "[package]\nname = \"{core_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{SCAFFOLD_RUST_VERSION}\"\n\n\
+         [dependencies]\n{child_runtime}\n{child_script}\n"
     );
     std::fs::write(root.join("core/Cargo.toml"), core_cargo).map_err(io_error)?;
 
@@ -130,13 +140,46 @@ pub fn write_luau_project(root: &Path, name: &str, engine_root: &Path) -> Result
     std::fs::write(root.join("core/src/lib.rs"), core_lib).map_err(io_error)?;
 
     let host_cargo = format!(
-        "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{msrv}\"\n\n\
+        "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{SCAFFOLD_RUST_VERSION}\"\n\n\
          [[bin]]\nname = \"{package}\"\npath = \"src/main.rs\"\n\n\
-         [dependencies]\n{core_package} = {{ path = \"../core\" }}\n\
-         mp_runner = {{ package = \"mindpalace-runner\", path = {child_runner_path}, features = [\"scripting\"] }}\n",
-        msrv = crate::scaffold::SCAFFOLD_RUST_VERSION,
+         [dependencies]\n{core_package} = {{ path = \"../core\" }}\n{child_runner}\n"
     );
     std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;
 
     Ok(())
+}
+
+#[test]
+fn luau_crates_io_mode_emits_valid_versioned_manifests_and_wasm_entry() {
+    let root = std::env::temp_dir().join(format!("mp-luau-cio-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    crate::project::scaffold(&root, "luau-cio").unwrap();
+    write_luau_project_with_mode(&root, "luau-cio", EngineDepMode::CratesIo("0.20.0")).unwrap();
+    assert!(!root.join("rust-toolchain.toml").exists());
+    assert!(root.join(".cargo/config.toml").is_file());
+    for rel in ["Cargo.toml", "core/Cargo.toml", "host/Cargo.toml"] {
+        let text = std::fs::read_to_string(root.join(rel)).unwrap();
+        let parsed: toml::Value =
+            toml::from_str(&text).unwrap_or_else(|e| panic!("invalid TOML in {rel}: {e}\n{text}"));
+        assert_eq!(parsed["package"]["rust-version"].as_str(), Some("1.96.0"));
+    }
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(
+        cargo.contains(
+            r#"package = "mindpalace-web", version = "0.20.0", features = ["scripting"]"#
+        )
+    );
+    assert!(cargo.contains(r#"wasm-bindgen = "=0.2.130""#));
+    assert_eq!(
+        cargo
+            .matches(
+                r#"[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]"#
+            )
+            .count(),
+        1
+    );
+    let entry = std::fs::read_to_string(root.join("android/entry.rs")).unwrap();
+    assert!(entry.contains("mod web;"));
+    assert!(!entry.contains("pub fn start("));
+    let _ = std::fs::remove_dir_all(&root);
 }

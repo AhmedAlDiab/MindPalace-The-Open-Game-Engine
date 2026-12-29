@@ -203,3 +203,71 @@ pub fn emit_toasts_pass(
         }
     }
 }
+
+/// Draw the active [`crate::overlay::OverlayState`] text banner below any toasts.
+///
+/// Allocates zero heap bytes and emits nothing when no overlay text is active.
+pub fn emit_overlay_banner_pass(
+    tree: &UiTree,
+    theme: &UiTheme,
+    font: Option<FontRef<'_>>,
+    canvas: [f32; 2],
+    insets: SafeAreaInsets,
+    out: &mut QuadBatch,
+) {
+    let Some(text) = tree.overlay_text() else {
+        return;
+    };
+    let height = 56.0f32;
+    let width = (canvas[0] * 0.8).clamp(1.0, 560.0);
+    let y = insets.top as f32 + 12.0 + tree.toasts().len() as f32 * (height + 8.0);
+    let rect = UIRect {
+        x: (canvas[0] - width) * 0.5,
+        y,
+        width,
+        height,
+    };
+    let radius = theme.corner_radius.min(height * 0.5);
+    out.push(QuadInstance::sdf_shadowed(
+        rect.center(),
+        [rect.width * 0.5, rect.height * 0.5],
+        0.0,
+        radius,
+        theme.lin(theme.surface),
+        theme.lin(theme.border),
+        theme.border_width,
+        theme.shadow_feather,
+        [0.0, 4.0],
+        0.4,
+        215.0,
+    ));
+    if let Some(font) = font {
+        let size = (theme.font_size * theme.font_scale).max(1.0);
+        let opts = TextLayoutOptions {
+            max_width: Some((width - 2.0 * theme.spacing).max(1.0)),
+            max_height: Some(height),
+            align: mp_schema::TextAlign::Center,
+            wrap: false,
+            ellipsis: true,
+            min_scale: 0.5,
+        };
+        let before = out.len();
+        let metrics = layout_text_opts_into(
+            font.meta,
+            font.slot,
+            text,
+            [rect.center()[0], rect.y],
+            size,
+            theme.lin(theme.text),
+            215.0,
+            &opts,
+            out.instances_vec_mut(),
+        );
+        if metrics.bounds[3] > 0.0 {
+            let dy = rect.center()[1] - (metrics.bounds[1] + metrics.bounds[3] * 0.5);
+            for quad in &mut out.instances_vec_mut()[before..] {
+                quad.model_matrix[13] += dy;
+            }
+        }
+    }
+}

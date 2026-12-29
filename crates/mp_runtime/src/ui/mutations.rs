@@ -26,6 +26,21 @@ pub enum UiValue {
     Color([f32; 4]),
 }
 
+impl UiValue {
+    pub(super) fn kind_label(&self) -> &'static str {
+        match self {
+            Self::Label(_) => "ui_label",
+            Self::Toggle(_) => "ui_toggle",
+            Self::Slider(_) => "ui_slider",
+            Self::ScrollOffset(_) => "ui_scroll_offset",
+            Self::ModalOpen(_) => "ui_modal",
+            Self::Visible(_) => "ui_visible",
+            Self::Disabled(_) => "ui_disabled",
+            Self::Color(_) => "ui_color",
+        }
+    }
+}
+
 impl Default for UiValue {
     fn default() -> Self {
         Self::Toggle(false)
@@ -210,11 +225,7 @@ impl GameApp {
 
     /// UI set label.
     pub fn ui_set_label(&mut self, name: &str, text: &str) -> bool {
-        let ok = self.ui_mutations.set_label(name, text);
-        if !ok {
-            self.record_missed_name_lookup("ui_label", name);
-        }
-        ok
+        self.ui_mutations.set_label(name, text)
     }
 
     /// UI set toggle.
@@ -234,11 +245,7 @@ impl GameApp {
 
     /// UI set modal open.
     pub fn ui_set_modal_open(&mut self, name: &str, open: bool) -> bool {
-        let ok = self.ui_mutations.set_modal_open(name, open);
-        if !ok {
-            self.record_missed_name_lookup("ui_modal", name);
-        }
-        ok
+        self.ui_mutations.set_modal_open(name, open)
     }
 
     /// UI set visible.

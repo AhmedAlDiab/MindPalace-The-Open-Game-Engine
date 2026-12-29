@@ -1,10 +1,13 @@
 //! `mp script profile`: deterministic Luau per-tick instruction-budget profiler.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use mp_runtime::GameApp;
+use mp_platform::FsAssetSource;
+use mp_runtime::{GameApp, replay::Replay};
 use serde_json::json;
 
+use crate::diagnostic::{parse_date, read_input_script};
 use crate::{CliError, EXIT_ASSET, EXIT_DIVERGENCE, print_json_with};
 
 /// Maximum JSON stdout size enforced for `mp script profile --json`.
@@ -53,24 +56,47 @@ pub fn run(opts: ScriptProfileOptions) -> Result<u8, CliError> {
             );
         }
     };
+    let input_script = match opts.input.as_deref().map(read_input_script).transpose() {
+        Ok(s) => s,
+        Err(err) => return fail_asset(&opts, err.message),
+    };
+
     let script_dir = script_path.parent().unwrap_or_else(|| Path::new("."));
-    let root_dir = mp_platform::assets::find_project_root(script_dir)
-        .or_else(|| Some(script_dir.to_path_buf()));
-
-    let seed = opts.seed.unwrap_or_else(|| {
-        root_dir
-            .as_deref()
-            .and_then(|r| crate::manifest::Manifest::load(r).ok())
-            .and_then(|m| m.sim.map(|s| s.default_seed))
-            .unwrap_or(0)
+    let project_root = mp_platform::assets::find_project_root(script_dir).or_else(|| {
+        if opts.path.is_dir()
+            && (opts.path.join("mindpalace.toml").is_file()
+                || opts.path.join("scenes/main.scene.json").is_file())
+        {
+            Some(opts.path.clone())
+        } else {
+            None
+        }
     });
+    let manifest = project_root
+        .as_deref()
+        .and_then(|r| crate::manifest::Manifest::load(r).ok());
+    let sim = manifest.as_ref().and_then(|m| m.sim.as_ref());
 
-    let _ = &opts.date;
-    let _ = &opts.input;
+    let seed = opts
+        .seed
+        .or_else(|| input_script.as_ref().and_then(|s| s.seed))
+        .or_else(|| sim.map(|s| s.default_seed))
+        .unwrap_or(0);
+    let date = match parse_date(
+        opts.date
+            .as_deref()
+            .or_else(|| input_script.as_ref().and_then(|s| s.date.as_deref()))
+            .or_else(|| sim.and_then(|s| s.default_date.as_deref())),
+    ) {
+        Ok(d) => d,
+        Err(err) => return fail_asset(&opts, err.message),
+    };
 
     let cfg = mp_script::ScriptConfig {
         seed,
-        root_dir,
+        root_dir: project_root
+            .clone()
+            .or_else(|| Some(script_dir.to_path_buf())),
         ..mp_script::ScriptConfig::default()
     };
 
@@ -79,25 +105,21 @@ pub fn run(opts: ScriptProfileOptions) -> Result<u8, CliError> {
         .and_then(|n| n.to_str())
         .unwrap_or("main.luau");
     let plugin = mp_script::ScriptPlugin::from_source(name, source, cfg);
-    let empty_scene: mp_schema::Scene = match serde_json::from_str(
-        r#"{"version":1,"name":"profile","canvas":{"width":360,"height":640,"background":[0,0,0,255]},"root_entities":[]}"#,
-    ) {
-        Ok(s) => s,
-        Err(err) => return fail_asset(&opts, format!("failed to build empty scene: {err}")),
-    };
-    let mut app = match GameApp::from_scene_with_plugin(empty_scene, seed, &plugin) {
+    let mut app = match build_app(project_root.as_deref(), seed, &plugin) {
         Ok(a) => a,
-        Err(err) => return fail_asset(&opts, format!("failed to initialize runtime: {err}")),
+        Err(msg) => return fail_asset(&opts, msg),
     };
+    app.set_utc_date_override(Some(date));
 
     let limit = app.script_instruction_limit();
+    let mut replay = Replay::new(&mut app, input_script);
     let mut samples = Vec::with_capacity(opts.ticks as usize);
     let mut script_errors = 0u64;
     let mut peak = 0u32;
     let mut peak_tick = 1u64;
 
     for tick in 1..=opts.ticks {
-        app.step();
+        replay.step(&mut app);
         if app.script_error().is_some() {
             script_errors += 1;
         }
@@ -130,9 +152,10 @@ pub fn run(opts: ScriptProfileOptions) -> Result<u8, CliError> {
     let over_budget = opts.max_instructions.is_some_and(|cap| peak > cap);
     let state_hash = app.snapshot().state_hash;
 
-    let payload = json!({
+    let mut payload = json!({
         "ok": !over_budget,
         "ticks": opts.ticks,
+        "date": format!("{:04}-{:02}-{:02}", date.0, date.1, date.2),
         "instruction_limit": limit,
         "min_instructions": min_ins,
         "avg_instructions": avg_ins,
@@ -145,6 +168,13 @@ pub fn run(opts: ScriptProfileOptions) -> Result<u8, CliError> {
         "state_hash": state_hash,
         "over_budget": over_budget,
     });
+    if over_budget {
+        crate::failure_fields(
+            &mut payload,
+            EXIT_DIVERGENCE,
+            "script instruction budget exceeded",
+        );
+    }
 
     if opts.json {
         let encoded = serde_json::to_string(&payload).unwrap_or_default();
@@ -173,6 +203,33 @@ pub fn run(opts: ScriptProfileOptions) -> Result<u8, CliError> {
     } else {
         Ok(0)
     }
+}
+
+fn build_app(
+    project_root: Option<&Path>,
+    seed: u64,
+    plugin: &mp_script::ScriptPlugin,
+) -> Result<GameApp, String> {
+    if let Some(root) = project_root
+        && (root.join("mindpalace.toml").is_file() || root.join("scenes/main.scene.json").is_file())
+        && let Ok(scene_path) = crate::project::resolve_scene(root)
+    {
+        let scene = crate::project::load_scene(&scene_path).map_err(|e| e.message)?;
+        return GameApp::from_scene_with_source_and_plugin(
+            scene,
+            seed,
+            Arc::new(FsAssetSource::new(root.to_path_buf())),
+            scene_path,
+            plugin,
+        )
+        .map_err(|e| format!("failed to initialize runtime: {e}"));
+    }
+    let empty_scene: mp_schema::Scene = serde_json::from_str(
+        r#"{"version":1,"name":"profile","canvas":{"width":360,"height":640,"background":[0.0,0.0,0.0,1.0]},"root_entities":[]}"#,
+    )
+    .map_err(|err| format!("failed to build empty scene: {err}"))?;
+    GameApp::from_scene_with_plugin(empty_scene, seed, plugin)
+        .map_err(|err| format!("failed to initialize runtime: {err}"))
 }
 
 fn resolve_script_path(input: &Path) -> Result<PathBuf, String> {

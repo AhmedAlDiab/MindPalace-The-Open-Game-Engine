@@ -18,6 +18,7 @@
 
 mod hot_reload;
 mod input;
+pub mod keyboard;
 mod material_draw;
 pub mod overlay;
 mod preview_loop;
@@ -689,59 +690,73 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                 event_loop.exit();
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed {
-                    if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
-                        // Back semantics: dismiss the top modal first.
-                        let dismissed = match self.state.as_mut() {
-                            Some(state) => {
-                                let consumed = state.ui_preview.back(&mut state.app);
-                                if !consumed {
-                                    state.app.push_back_press();
+                match event.state {
+                    ElementState::Pressed => {
+                        if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
+                            // Back semantics: dismiss the top modal first.
+                            let dismissed = match self.state.as_mut() {
+                                Some(state) => {
+                                    let consumed = state.ui_preview.back(&mut state.app);
+                                    if !consumed {
+                                        state.app.push_back_press();
+                                    }
+                                    consumed
                                 }
-                                consumed
+                                None => false,
+                            };
+                            if !dismissed {
+                                event_loop.exit();
                             }
-                            None => false,
-                        };
-                        if !dismissed {
-                            event_loop.exit();
+                        } else if !event.repeat
+                            && let Some(state) = self.state.as_mut()
+                        {
+                            match event.physical_key {
+                                PhysicalKey::Code(KeyCode::F1) => {
+                                    state.overlays.safe_area = !state.overlays.safe_area;
+                                }
+                                PhysicalKey::Code(KeyCode::F2) => {
+                                    state.overlays.collisions = !state.overlays.collisions;
+                                }
+                                PhysicalKey::Code(KeyCode::F3) => {
+                                    state.overlays.frame_time = !state.overlays.frame_time;
+                                }
+                                PhysicalKey::Code(KeyCode::F4) => {
+                                    state.overlays.ui_rects = !state.overlays.ui_rects;
+                                }
+                                PhysicalKey::Code(KeyCode::F5 | KeyCode::Pause) => {
+                                    state.paused = !state.paused;
+                                    log::info!(
+                                        "preview {}",
+                                        if state.paused { "paused" } else { "running" }
+                                    );
+                                }
+                                PhysicalKey::Code(KeyCode::Period) => {
+                                    state.paused = true;
+                                    state.step_once = true;
+                                }
+                                PhysicalKey::Code(KeyCode::F12) => {
+                                    state.app.request_screenshot(
+                                        mp_runtime::ScreenshotRequest::save("preview"),
+                                    );
+                                }
+                                PhysicalKey::Code(code) => {
+                                    if let Some(dom) = keyboard::key_code_to_dom(code) {
+                                        state.app.on_key_down(dom);
+                                    }
+                                }
+                                _ => {}
+                            }
+                            state.window.request_redraw();
                         }
-                    } else if !event.repeat
-                        && let Some(state) = self.state.as_mut()
-                    {
-                        match event.physical_key {
-                            PhysicalKey::Code(KeyCode::F1) => {
-                                state.overlays.safe_area = !state.overlays.safe_area;
-                            }
-                            PhysicalKey::Code(KeyCode::F2) => {
-                                state.overlays.collisions = !state.overlays.collisions;
-                            }
-                            PhysicalKey::Code(KeyCode::F3) => {
-                                state.overlays.frame_time = !state.overlays.frame_time;
-                            }
-                            PhysicalKey::Code(KeyCode::F4) => {
-                                state.overlays.ui_rects = !state.overlays.ui_rects;
-                            }
-                            PhysicalKey::Code(KeyCode::Space) => {
-                                state.paused = !state.paused;
-                                log::info!(
-                                    "preview {}",
-                                    if state.paused { "paused" } else { "running" }
-                                );
-                            }
-                            PhysicalKey::Code(KeyCode::Period) => {
-                                state.paused = true;
-                                state.step_once = true;
-                            }
-                            PhysicalKey::Code(KeyCode::F12) => {
-                                state
-                                    .app
-                                    .request_screenshot(mp_runtime::ScreenshotRequest::save(
-                                        "preview",
-                                    ));
-                            }
-                            _ => {}
+                    }
+                    ElementState::Released => {
+                        if let Some(state) = self.state.as_mut()
+                            && let PhysicalKey::Code(code) = event.physical_key
+                            && let Some(dom) = keyboard::key_code_to_dom(code)
+                        {
+                            state.app.on_key_up(dom);
+                            state.window.request_redraw();
                         }
-                        state.window.request_redraw();
                     }
                 }
             }
@@ -787,10 +802,13 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                 }
             }
             WindowEvent::Focused(focused) => {
-                if let Some(state) = self.state.as_mut()
-                    && let Some(event) = state.pointer.focused(focused)
-                {
-                    apply_touch(state, event);
+                if let Some(state) = self.state.as_mut() {
+                    if !focused {
+                        state.app.clear_keys();
+                    }
+                    if let Some(event) = state.pointer.focused(focused) {
+                        apply_touch(state, event);
+                    }
                 }
             }
             WindowEvent::RedrawRequested => {

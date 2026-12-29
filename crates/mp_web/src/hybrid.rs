@@ -1,6 +1,9 @@
 //! Async browser host loop for hybrid 3D scenes with a 2D HUD overlay.
 
+use mp_platform::AssetSource;
+use mp_render::GpuBackend;
 use mp_render_2d::QuadInstance;
+use mp_render_3d::{MaterialId, MeshSlice3D, Renderer3D};
 use web_sys::Window;
 
 use crate::backend::selected_backend;
@@ -17,6 +20,10 @@ pub struct Hybrid3DView<'a> {
     pub font: &'a mp_render_2d::Font,
     /// Texture slot bound to [`Self::font`].
     pub font_slot: u32,
+    /// Default unit cube mesh slice owned by the active [`Renderer3D`].
+    pub default_mesh: MeshSlice3D,
+    /// Default material identifier owned by the active [`Renderer3D`].
+    pub default_material: MaterialId,
     /// Current backing-store canvas width in pixels.
     pub width: u32,
     /// Current backing-store canvas height in pixels.
@@ -62,6 +69,9 @@ impl Hybrid3DFrame {
     }
 
     /// Construct a multi-object hybrid frame backed by a [`mp_render_3d::DrawList3D`].
+    ///
+    /// The active viewport aspect ratio is applied when submitting the frame in
+    /// the hybrid render host.
     pub fn from_draw_list(
         camera: mp_render_3d::Camera3D,
         light: mp_render_3d::DirectionalLight,
@@ -86,42 +96,71 @@ impl Hybrid3DFrame {
 }
 
 /// Start the hybrid 3D browser host with default options.
-pub fn start_hybrid_3d<F>(font_path: &str, frame: F) -> Result<(), wasm_bindgen::JsValue>
+pub fn start_hybrid_3d<F>(font_path: &str, mut frame: F) -> Result<(), wasm_bindgen::JsValue>
 where
     F: for<'a> FnMut(&Hybrid3DView<'a>, &mut Vec<QuadInstance>) -> Hybrid3DFrame + 'static,
 {
-    start_hybrid_3d_with_options(font_path, WebOptions::default(), frame)
+    start_hybrid_3d_with_setup(
+        font_path,
+        WebOptions::default(),
+        |_, _, _| Ok(()),
+        move |view, (), hud| frame(view, hud),
+    )
 }
 
 /// Start the hybrid 3D browser host with explicit host options.
 pub fn start_hybrid_3d_with_options<F>(
     font_path: &str,
     options: WebOptions,
-    frame: F,
+    mut frame: F,
 ) -> Result<(), wasm_bindgen::JsValue>
 where
     F: for<'a> FnMut(&Hybrid3DView<'a>, &mut Vec<QuadInstance>) -> Hybrid3DFrame + 'static,
+{
+    start_hybrid_3d_with_setup(
+        font_path,
+        options,
+        |_, _, _| Ok(()),
+        move |view, (), hud| frame(view, hud),
+    )
+}
+
+/// Start the hybrid 3D browser host with a resource setup callback invoked on
+/// initial startup and re-invoked automatically after GPU/device recovery.
+pub fn start_hybrid_3d_with_setup<S, Setup, F>(
+    font_path: &str,
+    options: WebOptions,
+    setup: Setup,
+    frame: F,
+) -> Result<(), wasm_bindgen::JsValue>
+where
+    S: 'static,
+    Setup: FnMut(&mut dyn GpuBackend, &mut Renderer3D, &dyn AssetSource) -> Result<S, String>
+        + 'static,
+    F: for<'a> FnMut(&Hybrid3DView<'a>, &mut S, &mut Vec<QuadInstance>) -> Hybrid3DFrame + 'static,
 {
     dom::install_panic_hook(&options.canvas_id);
     let window = dom::window().map_err(|error| wasm_bindgen::JsValue::from_str(error.message()))?;
     let canvas_id = options.canvas_id.clone();
     let font_path = font_path.to_owned();
     wasm_bindgen_futures::spawn_local(async move {
-        if let Err(error) = run(window, font_path, options, frame).await {
+        if let Err(error) = run(window, font_path, options, setup, frame).await {
             dom::show_error_for(&canvas_id, &error.to_string());
         }
     });
     Ok(())
 }
 
-async fn run<F>(
+async fn run<S, Setup, F>(
     window: Window,
     font_path: String,
     options: WebOptions,
+    mut setup: Setup,
     mut frame_cb: F,
 ) -> Result<(), WebError>
 where
-    F: for<'a> FnMut(&Hybrid3DView<'a>, &mut Vec<QuadInstance>) -> Hybrid3DFrame,
+    Setup: FnMut(&mut dyn GpuBackend, &mut Renderer3D, &dyn AssetSource) -> Result<S, String>,
+    F: for<'a> FnMut(&Hybrid3DView<'a>, &mut S, &mut Vec<QuadInstance>) -> Hybrid3DFrame,
 {
     dom::mark_loading(&window, &options.canvas_id);
     validate_bundle_path(&font_path)
@@ -145,6 +184,7 @@ where
         backend,
         &*source,
         &font_path,
+        &mut setup,
     )
     .await?;
     let clamped = host::physical_size_clamped(&window, &canvas, render.max_texture_dimension_2d())?;
@@ -170,6 +210,7 @@ where
                 &*source,
                 &font_path,
                 delta as f32,
+                &mut setup,
                 &mut frame_cb,
             )
             .await?

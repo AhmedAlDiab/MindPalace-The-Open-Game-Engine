@@ -802,13 +802,7 @@ impl GameApp {
 
     /// Find an entity handle by its scene name.
     pub fn find(&self, name: &str) -> Option<Entity> {
-        self.names.iter().find_map(|(id, n)| {
-            if n.as_deref() == Some(name) {
-                self.world.entity(*id)
-            } else {
-                None
-            }
-        })
+        self.find_named(name).and_then(|id| self.world.entity(id))
     }
 
     /// Insert a single component onto an entity without unary-tuple `(T,)` syntax.

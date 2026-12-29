@@ -111,3 +111,32 @@ fn unknown_genre_fails_before_creating_files() {
     assert_eq!(out.status.code(), Some(1));
     assert!(!root.exists());
 }
+
+#[test]
+fn rust_and_3d_templates_emit_wasm32_web_entrypoints() {
+    let mp = env!("CARGO_BIN_EXE_mp");
+    for (tpl, entry_rel, expected_fn) in [
+        ("rust", "android/entry.rs", "mp_web::start_2d("),
+        ("3d", "src/lib.rs", "mp_web::start_3d("),
+    ] {
+        let root = temp_dir(&format!("wasm-{tpl}"));
+        let out = Command::new(mp)
+            .args(["new", root.to_str().unwrap(), "--template", tpl, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{tpl}: {:?}", out.stderr);
+        let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        let parsed: toml::Value = toml::from_str(&cargo).expect("valid Cargo.toml");
+        assert_eq!(parsed["package"]["rust-version"].as_str(), Some("1.96.0"));
+        assert!(!root.join("rust-toolchain.toml").exists());
+        assert!(cargo.contains("mindpalace-web"), "{tpl}: {cargo}");
+        assert!(
+            cargo.contains("wasm-bindgen = \"=0.2.130\""),
+            "{tpl}: {cargo}"
+        );
+        let entry = std::fs::read_to_string(root.join(entry_rel)).unwrap();
+        assert!(entry.contains("#[wasm_bindgen::prelude::wasm_bindgen(start)]"));
+        assert!(entry.contains(expected_fn), "{tpl}: {entry}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

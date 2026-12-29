@@ -2,17 +2,23 @@
 
 use std::path::{Component, Path};
 
-use serde_json::{Value, json};
+use serde_json::json;
 
+use super::portal::PortalTarget;
+use super::validate_single::validate_single_file;
 use crate::CliError;
 
 const EXIT_INVALID_PATH: u8 = 2;
 const EXIT_VALIDATION_FAILED: u8 = 3;
-const FORBIDDEN_FLAGS: [&str; 3] = ["ads", "billing", "play_games"];
-const EXTERNAL_URL_MARKERS: [&str; 3] = ["http://", "https://", "//"];
 
-/// Validate an existing staged web bundle directory containing `mp_web.json`.
-pub(crate) fn run(dir: &Path, json_output: bool, verbose: bool) -> Result<u8, CliError> {
+/// Validate an existing staged web bundle directory containing `mp_web.json`
+/// (or a self-contained single-file `index.html`).
+pub(crate) fn run(
+    dir: &Path,
+    portal: PortalTarget,
+    json_output: bool,
+    verbose: bool,
+) -> Result<u8, CliError> {
     if !dir.is_dir() {
         return emit_err(
             EXIT_INVALID_PATH,
@@ -37,65 +43,47 @@ pub(crate) fn run(dir: &Path, json_output: bool, verbose: bool) -> Result<u8, Cl
             );
         }
     };
-    let manifest_path = root.join("mp_web.json");
-    let raw = match std::fs::read_to_string(&manifest_path) {
-        Ok(text) => text,
-        Err(e) => {
-            return emit_err(
-                EXIT_INVALID_PATH,
-                dir,
-                &[format!("could not read {}: {e}", manifest_path.display())],
-                json_output,
-                verbose,
-            );
-        }
-    };
-    let manifest: Value = match serde_json::from_str(&raw) {
-        Ok(v) => v,
-        Err(e) => {
-            return emit_err(
-                EXIT_VALIDATION_FAILED,
-                dir,
-                &[format!("invalid mp_web.json: {e}")],
-                json_output,
-                verbose,
-            );
-        }
-    };
+    let manifest_path = root.join(mp_web::DEFAULT_MANIFEST_PATH);
+    let has_manifest_file = manifest_path.is_file();
+    let html_opt = std::fs::read_to_string(root.join("index.html")).ok();
+    let is_single_file = html_opt.as_deref().is_some_and(looks_single_file);
+
+    if !has_manifest_file && !is_single_file {
+        return emit_err(
+            EXIT_INVALID_PATH,
+            dir,
+            &[format!("could not read {}", manifest_path.display())],
+            json_output,
+            verbose,
+        );
+    }
 
     let mut errors = Vec::new();
-    if manifest.get("format").and_then(Value::as_u64) != Some(1) {
-        errors.push("mp_web.json: `format` must be 1".to_owned());
+    if html_opt.is_none() {
+        errors.push("missing index.html in web bundle".to_owned());
     }
-    for flag in FORBIDDEN_FLAGS {
-        if manifest.get(flag).and_then(Value::as_bool) == Some(true) {
-            errors.push(format!(
-                "mp_web.json: forbidden mobile flag `{flag}: true` in web bundle"
-            ));
-        }
-    }
-    if has_external_url(&raw) {
-        errors.push("mp_web.json: contains disallowed external URL".to_owned());
-    }
-    let mut asset_count = 0usize;
-    match manifest.get("assets").and_then(Value::as_array) {
-        Some(assets) => {
-            asset_count = assets.len();
-            for entry in assets {
-                match entry.as_str() {
-                    Some(rel) => check_asset(&root, rel, &mut errors),
-                    None => errors.push("mp_web.json: asset entry must be a string".to_owned()),
-                }
-            }
-        }
-        None => errors.push("mp_web.json: missing `assets` array".to_owned()),
-    }
+    let asset_count = if has_manifest_file {
+        validate_multifile(&root, &manifest_path, html_opt.as_deref(), &mut errors)
+    } else {
+        validate_single_file(html_opt.as_deref().unwrap_or(""), &mut errors)
+    };
 
-    let index_path = root.join("index.html");
-    if let Ok(html) = std::fs::read_to_string(&index_path)
-        && has_external_url(&html)
-    {
-        errors.push("index.html: contains disallowed external URL".to_owned());
+    if let Some(html) = html_opt.as_deref() {
+        let effective_portal = if portal != PortalTarget::None {
+            portal
+        } else {
+            detect_portal(&root, html)
+        };
+        if let Err(failure) = effective_portal.verify_external_urls(html) {
+            errors.push(format!("index.html: {}", failure.excerpt.join("; ")));
+        }
+        let lower = html.to_ascii_lowercase();
+        if lower.contains("\"//") || lower.contains("'//") {
+            errors.push("index.html: contains disallowed protocol-relative URL".to_owned());
+        }
+        if html.contains("src=\"./portal.js\"") {
+            check_asset(&root, "portal.js", &mut errors);
+        }
     }
 
     if !errors.is_empty() {
@@ -120,6 +108,90 @@ pub(crate) fn run(dir: &Path, json_output: bool, verbose: bool) -> Result<u8, Cl
     Ok(0)
 }
 
+fn validate_multifile(
+    root: &Path,
+    manifest_path: &Path,
+    html: Option<&str>,
+    errors: &mut Vec<String>,
+) -> usize {
+    let raw = match std::fs::read_to_string(manifest_path) {
+        Ok(text) => text,
+        Err(e) => {
+            errors.push(format!("could not read mp_web.json: {e}"));
+            return 0;
+        }
+    };
+    if has_external_url(&raw) {
+        errors.push("mp_web.json: contains disallowed external URL".to_owned());
+    }
+    let manifest: mp_web::BundleManifest = match serde_json::from_str(&raw) {
+        Ok(m) => m,
+        Err(e) => {
+            errors.push(format!("invalid mp_web.json: {e}"));
+            return 0;
+        }
+    };
+    if let Err(msg) = manifest.validate(&mp_web::WebOptions::default()) {
+        errors.push(format!("mp_web.json: {msg}"));
+    }
+    for rel in &manifest.assets {
+        if let Err(msg) = mp_web::validate_bundle_path(rel) {
+            errors.push(format!("mp_web.json: invalid asset path `{rel}`: {msg}"));
+        }
+        check_asset(root, rel, errors);
+    }
+    if let Some(html) = html
+        && !looks_single_file(html)
+    {
+        match extract_module_entry(html) {
+            Some(entry) => {
+                let stem = entry.strip_suffix(".js").unwrap_or(entry);
+                let wasm_rel = format!("{stem}_bg.wasm");
+                check_asset(root, entry, errors);
+                check_asset(root, &wasm_rel, errors);
+            }
+            None => errors.push("index.html: missing module import './<name>.js'".to_owned()),
+        }
+    }
+    manifest.assets.len()
+}
+
+fn looks_single_file(html: &str) -> bool {
+    html.contains("id=\"mp-wasm-b64\"")
+        && html.contains("const MP_BUNDLED_FILES = ")
+        && html.contains("const MP_GLUE_JS = ")
+}
+
+fn extract_module_entry(html: &str) -> Option<&str> {
+    for (prefix, quote) in [("import('./", '\''), ("import(\"./", '"')] {
+        if let Some((_, rest)) = html.split_once(prefix)
+            && let Some((entry, _)) = rest.split_once(quote)
+            && entry.ends_with(".js")
+        {
+            return Some(entry);
+        }
+    }
+    None
+}
+
+fn detect_portal(root: &Path, html: &str) -> PortalTarget {
+    let portal_js = std::fs::read_to_string(root.join("portal.js")).unwrap_or_default();
+    let hay = if portal_js.is_empty() {
+        html
+    } else {
+        portal_js.as_str()
+    };
+    if hay.contains("name: \"poki\"") {
+        PortalTarget::Poki
+    } else if hay.contains("name: \"crazygames\"") {
+        PortalTarget::CrazyGames
+    } else if hay.contains("name: \"itch\"") {
+        PortalTarget::Itch
+    } else {
+        PortalTarget::None
+    }
+}
+
 fn check_asset(root: &Path, rel: &str, errors: &mut Vec<String>) {
     let rel_path = Path::new(rel);
     if rel.is_empty()
@@ -137,22 +209,16 @@ fn check_asset(root: &Path, rel: &str, errors: &mut Vec<String>) {
         Ok(canon) if !canon.starts_with(root) => {
             errors.push(format!("asset symlink escapes bundle root: {rel}"));
         }
-        _ => {
-            errors.push(format!("missing declared asset: {rel}"));
-        }
+        _ => errors.push(format!("missing declared asset: {rel}")),
     }
 }
 
 fn has_external_url(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    EXTERNAL_URL_MARKERS.iter().any(|marker| {
-        if *marker == "//" {
-            // Avoid flagging JS single-line comments or `file://` if not a protocol-relative URL.
-            lower.contains("\"//") || lower.contains("'//")
-        } else {
-            lower.contains(marker)
-        }
-    })
+    lower.contains("http://")
+        || lower.contains("https://")
+        || lower.contains("\"//")
+        || lower.contains("'//")
 }
 
 fn emit_err(

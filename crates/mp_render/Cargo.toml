@@ -31,4 +31,4 @@ wgpu.workspace = true
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 wgpu = { version = "31.0.0", default-features = false, features = ["std", "wgsl", "webgpu", "webgl"] }
-web-sys = { version = "0.3.107", features = ["HtmlCanvasElement"] }
+web-sys = { version = "=0.3.107", features = ["HtmlCanvasElement"] }

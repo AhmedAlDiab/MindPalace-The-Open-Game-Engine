@@ -1,52 +1,57 @@
 //! `--template 3d`: standalone Cargo project wired with `mp_render_3d` and
-//! `GamePlugin::render_stage()` across Android (`PlayerHost`), desktop preview
-//! (`mp_desktop`), and headless snapshots (`mp_runner` / `mp snap`).
+//! `GamePlugin::render_stage()` across Android, desktop, headless, and web.
 
 use std::path::Path;
 
 use crate::CliError;
 use crate::manifest::DEFAULT_SCENE;
-use crate::scaffold::{app_id, ident_for, namespace, package_name};
+use crate::scaffold::{
+    EngineDepMode, SCAFFOLD_RUST_VERSION as MSRV, SCAFFOLD_WASM_BINDGEN, app_id, engine_dep_line,
+    engine_dir_for, ident_for, io_error, namespace, package_name, read_cargo_config,
+};
 use crate::templates;
 
-fn io_error(error: std::io::Error) -> CliError {
-    CliError::asset(error.to_string())
-}
-
-/// Write a standalone 3D Cargo workspace with a `RenderStage` plugin.
-pub fn write_3d_project(root: &Path, name: &str, engine_root: &Path) -> Result<(), CliError> {
+/// Write a standalone 3D Cargo workspace parameterized by [`EngineDepMode`].
+pub fn write_3d_project_with_mode(
+    root: &Path,
+    name: &str,
+    mode: EngineDepMode<'_>,
+) -> Result<(), CliError> {
     let package = package_name(name);
     let ident = ident_for(name);
-    let engine = crate::scaffold_paths::engine_crates(root, engine_root);
-    let dep =
-        |dir: &str, child: bool| crate::scaffold_paths::engine_crate_toml_path(&engine, dir, child);
-    let runtime_path = dep("mp_runtime", false);
-    let schema_path = dep("mp_schema", false);
-    let player_host_path = dep("mp_player_host", false);
-    let android_path = dep("mp_android", false);
-    let child_core_path = dep("mp_core", true);
-    let child_render_path = dep("mp_render", true);
-    let child_render_3d_path = dep("mp_render_3d", true);
-    let child_runtime_path = dep("mp_runtime", true);
-    let child_runner_path = dep("mp_runner", true);
+    let engine = engine_dir_for(root, mode);
+    let dep = |a, p, child| engine_dep_line(a, p, &engine, mode, child);
+    let (dep_rt, dep_sc) = (
+        dep("mp_runtime", "mindpalace-runtime", false),
+        dep("mp_schema", "mindpalace-schema", false),
+    );
+    let (dep_ph, dep_an) = (
+        dep("mp_player_host", "mindpalace-player-host", false),
+        dep("mp_android", "mindpalace-android", false),
+    );
+    let dep_web = dep("mp_web", "mindpalace-web", false);
+    let (c_core, c_ren, c_ren3d, c_rt, c_run) = (
+        dep("mp_core", "mindpalace-core", true),
+        dep("mp_render", "mindpalace-render", true),
+        dep("mp_render_3d", "mindpalace-render-3d", true),
+        dep("mp_runtime", "mindpalace-runtime", true),
+        dep("mp_runner", "mindpalace-runner", true),
+    );
     let crate_ident = package.replace('-', "_");
     let core_package = format!("{package}-core");
     let core_ident = format!("{crate_ident}_core");
     let host_package = format!("{package}-host");
 
-    std::fs::create_dir_all(root.join("src")).map_err(io_error)?;
-    std::fs::create_dir_all(root.join(".cargo")).map_err(io_error)?;
-    std::fs::create_dir_all(root.join("core/src")).map_err(io_error)?;
-    std::fs::create_dir_all(root.join("host/src")).map_err(io_error)?;
-    std::fs::create_dir_all(root.join("scenes")).map_err(io_error)?;
-    let msrv = crate::scaffold::SCAFFOLD_RUST_VERSION;
+    for sub in ["src", ".cargo", "core/src", "host/src", "scenes"] {
+        std::fs::create_dir_all(root.join(sub)).map_err(io_error)?;
+    }
 
     let cargo = format!(
         r#"[package]
 name = "{package}"
 version = "0.1.0"
 edition = "2024"
-rust-version = "{msrv}"
+rust-version = "{MSRV}"
 
 # Standalone workspace: stops Cargo from walking up to another workspace.
 [workspace]
@@ -65,13 +70,17 @@ path = "src/lib.rs"
 
 [dependencies]
 {core_package} = {{ path = "core" }}
-mp_runtime = {{ package = "mindpalace-runtime", path = {runtime_path} }}
-mp_schema = {{ package = "mindpalace-schema", path = {schema_path} }}
+{dep_rt}
+{dep_sc}
 
 [target.'cfg(target_os = "android")'.dependencies]
-mp_player_host = {{ package = "mindpalace-player-host", path = {player_host_path} }}
+{dep_ph}
 log = "0.4"
-mp_android = {{ package = "mindpalace-android", path = {android_path} }}
+{dep_an}
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+{dep_web}
+wasm-bindgen = "{SCAFFOLD_WASM_BINDGEN}"
 
 [profile.dev]
 debug = "line-tables-only"
@@ -105,18 +114,7 @@ strip = false
     std::fs::write(root.join("Cargo.toml"), cargo).map_err(io_error)?;
 
     let core_cargo = format!(
-        r#"[package]
-name = "{core_package}"
-version = "0.1.0"
-edition = "2024"
-rust-version = "{msrv}"
-
-[dependencies]
-mp_core = {{ package = "mindpalace-core", path = {child_core_path} }}
-mp_render = {{ package = "mindpalace-render", path = {child_render_path} }}
-mp_render_3d = {{ package = "mindpalace-render-3d", path = {child_render_3d_path} }}
-mp_runtime = {{ package = "mindpalace-runtime", path = {child_runtime_path} }}
-"#
+        "[package]\nname = \"{core_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{MSRV}\"\n\n[dependencies]\n{c_core}\n{c_ren}\n{c_ren3d}\n{c_rt}\n"
     );
     std::fs::write(root.join("core/Cargo.toml"), core_cargo).map_err(io_error)?;
 
@@ -128,9 +126,9 @@ use mp_render_3d::{{
     Camera3D, DepthOps3D, DirectionalLight, DrawItem3D, DrawList3D, MaterialId, ObjectUniform,
     Renderer3D, rotation_y,
 }};
+use mp_runtime::RenderStage;
 use mp_runtime::prelude::*;
 use mp_runtime::render::FrameContext;
-use mp_runtime::RenderStage;
 
 #[derive(Default)]
 pub struct {ident};
@@ -138,6 +136,7 @@ pub struct {ident};
 impl GamePlugin for {ident} {{
     fn register(&self, _app: &mut GameApp) {{}}
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     fn render_stage(
         &self,
         backend: &mut dyn GpuBackend,
@@ -154,8 +153,18 @@ impl GamePlugin for {ident} {{
             angle: 0.0,
         }}))
     }}
+
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    fn render_stage(
+        &self,
+        _backend: &mut dyn GpuBackend,
+        _format: TextureFormat,
+    ) -> Option<Box<dyn RenderStage>> {{
+        None
+    }}
 }}
 
+#[allow(dead_code)]
 struct Stage3d {{
     renderer: Renderer3D,
     material: MaterialId,
@@ -209,20 +218,7 @@ impl RenderStage for Stage3d {{
     std::fs::write(root.join("core/src/lib.rs"), core_lib).map_err(io_error)?;
 
     let host_cargo = format!(
-        r#"[package]
-name = "{host_package}"
-version = "0.1.0"
-edition = "2024"
-rust-version = "{msrv}"
-
-[[bin]]
-name = "{package}"
-path = "src/main.rs"
-
-[dependencies]
-{core_package} = {{ path = "../core" }}
-mp_runner = {{ package = "mindpalace-runner", path = {child_runner_path} }}
-"#
+        "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{MSRV}\"\n\n[[bin]]\nname = \"{package}\"\npath = \"src/main.rs\"\n\n[dependencies]\n{core_package} = {{ path = \"../core\" }}\n{c_run}\n"
     );
     std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;
 
@@ -233,15 +229,10 @@ mp_runner = {{ package = "mindpalace-runner", path = {child_runner_path} }}
          }}\n"
     );
     std::fs::write(root.join("host/src/main.rs"), host_main).map_err(io_error)?;
-
-    let config =
-        std::fs::read_to_string(engine_root.join(".cargo/config.toml")).map_err(|error| {
-            CliError::asset(format!("could not read engine .cargo/config.toml: {error}"))
-        })?;
-    std::fs::write(root.join(".cargo/config.toml"), config).map_err(io_error)?;
+    std::fs::write(root.join(".cargo/config.toml"), read_cargo_config(mode)?).map_err(io_error)?;
 
     let lib = format!(
-        "//! Android entry points. Game logic and `RenderStage` live in `{core_package}`.\n\n\
+        "//! Android/Web entry points. Game logic and `RenderStage` live in `{core_package}`.\n\n\
          pub use {core_ident}::{ident};\n\n\
          #[cfg(target_os = \"android\")]\n\
          // SAFETY: GameActivity looks up the unmangled `android_main` symbol.\n\
@@ -257,29 +248,46 @@ mp_runner = {{ package = "mindpalace-runner", path = {child_runner_path} }}
          pub fn android_on_create(state: &mp_android::OnCreateState) {{\n\
          \x20   mp_android::init_logging();\n\
          \x20   mp_android::on_create(state);\n\
+         }}\n\n\
+         #[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\n\
+         #[wasm_bindgen::prelude::wasm_bindgen(start)]\n\
+         pub fn start() -> Result<(), wasm_bindgen::JsValue> {{\n\
+         \x20   mp_web::start_3d({ident})\n\
          }}\n"
     );
     std::fs::write(root.join("src/lib.rs"), lib).map_err(io_error)?;
 
     let scene = format!(
-        r#"{{
-  "version": 1,
-  "name": "{name}",
-  "canvas": {{
-    "width": 720,
-    "height": 1280,
-    "background": [0.08, 0.10, 0.16, 1.0]
-  }},
-  "root_entities": []
-}}
-"#
+        "{{\n  \"version\": 1,\n  \"name\": \"{name}\",\n  \"canvas\": {{\n    \"width\": 720,\n    \"height\": 1280,\n    \"background\": [0.08, 0.10, 0.16, 1.0]\n  }},\n  \"root_entities\": []\n}}\n"
     );
     std::fs::write(root.join(DEFAULT_SCENE), scene).map_err(io_error)?;
-
     std::fs::write(
         root.join("mp_host.json"),
         templates::host_json(DEFAULT_SCENE, 42),
     )
     .map_err(io_error)?;
     templates::write_android_shell(root, &namespace(name), &app_id(name), name, &package)
+}
+
+#[test]
+fn template_3d_crates_io_mode_emits_versioned_manifests_and_wasm_entry() {
+    let root = std::env::temp_dir().join(format!("mp-3d-cio-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    crate::project::scaffold(&root, "demo-3d").unwrap();
+    write_3d_project_with_mode(&root, "demo-3d", EngineDepMode::CratesIo("0.20.0")).unwrap();
+    assert!(!root.join("rust-toolchain.toml").exists());
+    assert!(root.join(".cargo/config.toml").is_file());
+    for rel in ["Cargo.toml", "core/Cargo.toml", "host/Cargo.toml"] {
+        let text = std::fs::read_to_string(root.join(rel)).unwrap();
+        let parsed: toml::Value =
+            toml::from_str(&text).unwrap_or_else(|e| panic!("invalid TOML in {rel}: {e}\n{text}"));
+        assert_eq!(parsed["package"]["rust-version"].as_str(), Some("1.96.0"));
+    }
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains(r#"package = "mindpalace-web", version = "0.20.0""#));
+    assert!(cargo.contains(r#"wasm-bindgen = "=0.2.130""#));
+    let lib = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
+    assert!(lib.contains("#[wasm_bindgen::prelude::wasm_bindgen(start)]"));
+    assert!(lib.contains("mp_web::start_3d(Demo3d)"));
+    let _ = std::fs::remove_dir_all(&root);
 }

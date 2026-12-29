@@ -112,6 +112,7 @@ pub fn emit_top(
         }
     }
     render_overlays::emit_toasts_pass(tree, theme, font, canvas, insets, out);
+    render_overlays::emit_overlay_banner_pass(tree, theme, font, canvas, insets, out);
     stamp(out, first, 220.);
 }
 

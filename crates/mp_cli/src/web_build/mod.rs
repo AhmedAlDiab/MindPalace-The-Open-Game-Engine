@@ -15,6 +15,7 @@ mod publish_recover;
 mod single_file;
 mod toolchain;
 pub(crate) mod validate;
+mod validate_single;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -59,7 +60,36 @@ struct BuildReport {
 
 pub(crate) fn cmd_build_web(opts: WebBuildOptions<'_>) -> Result<u8, CliError> {
     if opts.validate_only {
-        return validate::run(opts.path, opts.json_output, opts.verbose);
+        let mut conflicts = Vec::new();
+        if opts.out.is_some() {
+            conflicts.push("--out");
+        }
+        if opts.release {
+            conflicts.push("--release");
+        }
+        if opts.single_file {
+            conflicts.push("--single-file");
+        }
+        if opts.playable {
+            conflicts.push("--playable");
+        }
+        if opts.max_bytes.is_some() {
+            conflicts.push("--max-bytes");
+        }
+        if !conflicts.is_empty() {
+            let msg = format!(
+                "--validate-only cannot be combined with {}",
+                conflicts.join(", ")
+            );
+            let failure = Failure::new(ErrorClass::Usage, msg.clone());
+            if opts.json_output {
+                crate::print_json_with(&failure.json("build web"), opts.verbose);
+            } else {
+                eprintln!("mp: {msg}");
+            }
+            return Ok(1);
+        }
+        return validate::run(opts.path, opts.portal, opts.json_output, opts.verbose);
     }
     match build_web(&opts) {
         Ok(report) => {
