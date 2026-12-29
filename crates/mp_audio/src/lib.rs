@@ -234,7 +234,7 @@ impl AudioHandle {
             flags,
             commands: producer,
             discard_through,
-            stream_feed: Some(stream_feed.into()),
+            stream_feed: Some(StreamFeed::with_sample_rate(stream_feed, sample_rate)),
             clock,
             sample_rate,
             dropped,
@@ -291,7 +291,10 @@ impl AudioHandle {
             flags,
             commands: producer,
             discard_through,
-            stream_feed: Some(stream_feed.into()),
+            stream_feed: Some(StreamFeed::with_sample_rate(
+                stream_feed,
+                DEFAULT_SAMPLE_RATE,
+            )),
             clock,
             sample_rate: DEFAULT_SAMPLE_RATE,
             dropped,
@@ -355,15 +358,18 @@ impl AudioHandle {
     /// `None` until the producer is dropped. Pass it to
     /// [`MusicStream::open_ogg`](crate::MusicStream::open_ogg).
     pub fn take_stream_feed(&mut self) -> Option<StreamFeed> {
-        self.stream_feed.take()
+        let mut feed = self.stream_feed.take()?;
+        feed.set_sample_rate(self.sample_rate);
+        Some(feed)
     }
 
     /// Return ownership even on queue overflow. The callback also observes the
     /// boundary directly, so a full command queue cannot resurrect old samples.
-    pub fn return_stream_feed(&mut self, feed: StreamFeed) {
+    pub fn return_stream_feed(&mut self, mut feed: StreamFeed) {
         let discard_through = feed.published;
         self.discard_through
             .store(discard_through, Ordering::Release);
+        feed.set_sample_rate(self.sample_rate);
         self.stream_feed = Some(feed);
         if let Err(error) = self.send(AudioCommand::StopStream { discard_through }) {
             log::debug!("stream feed restored through discard boundary: {error}");
@@ -471,6 +477,9 @@ impl AudioHandle {
             // disconnect reopens at 48 kHz instead of 44.1 kHz.
             self.sample_rate = rate;
             self.clock.set_sample_rate(rate);
+            if let Some(feed) = self.stream_feed.as_mut() {
+                feed.set_sample_rate(rate);
+            }
         }
         self.clock.set_latency_frames(latency);
         self.flags.running.store(true, Ordering::Release);

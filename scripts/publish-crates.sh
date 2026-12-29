@@ -42,6 +42,7 @@ RETRY_AFTER_FALLBACK_SECS=60
 
 MODE=""
 STRICT=0
+ALLOW_OFFLINE=0
 DELAY_SECS=5
 VERSION=""
 
@@ -51,8 +52,7 @@ Usage: scripts/publish-crates.sh (--dry-run | --publish | --check-parity) [optio
 
 Modes:
   --dry-run         Package all 20 publishable crates locally, verify tarball
-                    size/allowlists, and run workspace publish dry-run when the
-                    registry index is reachable.
+                    size/allowlists, and run workspace publish dry-run.
   --publish         Publish all 20 crates in topological order to crates.io.
                     Requires CARGO_REGISTRY_TOKEN.
   --check-parity    Compare crates.io published versions against Cargo.toml.
@@ -61,6 +61,8 @@ Modes:
 
 Options:
   --strict          Force fail-closed parity checking even on untagged refs.
+  --allow-offline   Permit --dry-run to fall back to local tarballs when the
+                    registry is unreachable (default: fail closed).
   --delay-secs N    Delay between consecutive publishes (default: 5).
 EOF
 }
@@ -272,12 +274,15 @@ run_dry_run() {
   local offline_flag=()
   local output=""
   if ! output="$(cargo package -j 1 --workspace --locked --no-verify "${exclude_args[@]}" "${offline_flag[@]}" 2>&1)"; then
-    if grep -qiE "could not resolve|failed to download|network|dns|offline|failed to fetch|timed out|unable to access" <<< "$output"; then
-      echo "publish-crates: registry unreachable; retrying workspace packaging with --offline"
+    if [[ "$ALLOW_OFFLINE" -eq 1 ]] && grep -qiE "could not resolve|failed to download|network|dns|offline|failed to fetch|timed out|unable to access" <<< "$output"; then
+      echo "publish-crates: registry unreachable; retrying workspace packaging with --offline (--allow-offline)"
       offline_flag=(--offline)
       cargo package -j 1 --workspace --locked --no-verify "${exclude_args[@]}" --offline
     else
       printf '%s\n' "$output" >&2
+      if grep -qiE "could not resolve|failed to download|network|dns|offline|failed to fetch|timed out|unable to access" <<< "$output"; then
+        echo "error: registry unreachable during dry-run (pass --allow-offline to permit local-only tarball checks)" >&2
+      fi
       exit 1
     fi
   else
@@ -289,18 +294,21 @@ run_dry_run() {
   done
 
   if [[ "${#offline_flag[@]}" -gt 0 ]]; then
-    echo "publish-crates: skipping workspace publish dry-run while offline (all ${#PUBLISH_ORDER[@]} tarballs verified)."
+    echo "publish-crates: skipping workspace publish dry-run while offline (--allow-offline; all ${#PUBLISH_ORDER[@]} tarballs verified)."
     return 0
   fi
 
   echo "publish-crates: running cargo publish --workspace --dry-run --locked"
   local ws_out
   if ! ws_out="$(cargo publish -j 1 --workspace --dry-run --locked 2>&1)"; then
-    if grep -qiE "could not resolve|failed to download|network|dns|offline|failed to fetch|timed out|unable to access" <<< "$ws_out"; then
-      echo "publish-crates: registry unreachable during workspace dry-run; all ${#PUBLISH_ORDER[@]} tarballs passed local checks."
+    if [[ "$ALLOW_OFFLINE" -eq 1 ]] && grep -qiE "could not resolve|failed to download|network|dns|offline|failed to fetch|timed out|unable to access" <<< "$ws_out"; then
+      echo "publish-crates: registry unreachable during workspace dry-run (--allow-offline); all ${#PUBLISH_ORDER[@]} tarballs passed local checks."
       return 0
     fi
     printf '%s\n' "$ws_out" >&2
+    if grep -qiE "could not resolve|failed to download|network|dns|offline|failed to fetch|timed out|unable to access" <<< "$ws_out"; then
+      echo "error: registry unreachable during workspace dry-run (pass --allow-offline to permit local-only tarball checks)" >&2
+    fi
     exit 1
   fi
   printf '%s\n' "$ws_out"
@@ -437,6 +445,10 @@ main() {
         ;;
       --strict)
         STRICT=1
+        shift
+        ;;
+      --allow-offline)
+        ALLOW_OFFLINE=1
         shift
         ;;
       --delay-secs)

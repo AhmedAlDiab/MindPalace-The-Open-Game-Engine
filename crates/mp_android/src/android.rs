@@ -90,6 +90,7 @@ where
     let mut activity_paused = true;
     let mut window_focused = true;
     let mut destroyed = false;
+    let mut explicit_insets_received = false;
     let mut last_frame = Instant::now();
     let mut stalled_frames = 0u32;
     let mut retry_surface_at = None;
@@ -187,7 +188,7 @@ where
             }
         }
 
-        if insets_pending {
+        if insets_pending && !explicit_insets_received {
             let rect = app.content_rect();
             let content_rect = ContentRect {
                 left: rect.left,
@@ -352,6 +353,22 @@ where
         // Drain JVM-delivered events on the game thread at tick start. The
         // queue is fixed-capacity and lock-free; there is no polling loop.
         while let Some(event) = platform.poll_event() {
+            if let PlatformEvent::Insets([left, top, right, bottom]) = event {
+                explicit_insets_received = true;
+                let px = |v: f32| {
+                    if v.is_finite() && v > 0.0 {
+                        v.round().min(u32::MAX as f32) as u32
+                    } else {
+                        0
+                    }
+                };
+                game.on_lifecycle(LifecycleEvent::InsetsChanged(SafeAreaInsets::new(
+                    px(left),
+                    px(top),
+                    px(right),
+                    px(bottom),
+                )));
+            }
             game.on_platform_event(event);
         }
 

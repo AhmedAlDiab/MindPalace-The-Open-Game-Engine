@@ -62,9 +62,13 @@ impl Renderer2D {
         format: TextureFormat,
     ) -> Result<Self, String> {
         let pipeline = QuadPipeline::new_async(backend, format, DEFAULT_QUAD_SHADER).await?;
-        let white_texture = Texture2D::white_async(backend)
-            .await
-            .map_err(|error| error.to_string())?;
+        let white_texture = match Texture2D::white_async(backend).await {
+            Ok(tex) => tex,
+            Err(error) => {
+                pipeline.destroy(backend);
+                return Err(error.to_string());
+            }
+        };
         let viewport_stride = align_up(
             core::mem::size_of::<ViewportUniform>() as u64,
             u64::from(backend.limits().min_uniform_buffer_offset_alignment),

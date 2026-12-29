@@ -156,3 +156,35 @@ fn sink_sanitizes_non_finite_frames_on_pull_and_next_frame() {
     assert_eq!(sink.pull(&mut out), 1);
     assert_eq!(out[0], StereoFrame::SILENCE);
 }
+
+#[test]
+fn music_stream_resamples_to_feed_device_sample_rate() {
+    let expected_48k = decode_ogg(TONE).unwrap().len() / 2;
+    let mut reader_44k = VorbisReader::with_output_rate(TONE.to_vec(), 44_100).unwrap();
+    assert_eq!(reader_44k.output_rate(), 44_100);
+    let mut out_44k = Vec::new();
+    while reader_44k.read_packet(&mut out_44k).unwrap() > 0 {}
+
+    let (producer, consumer) = rtrb::RingBuffer::new(128);
+    let mut sink = StreamSink::new(consumer, 1.0);
+    let feed = StreamFeed::with_sample_rate(producer, 44_100);
+    let mut stream = MusicStream::open_ogg_checked(TONE.to_vec(), feed).unwrap();
+    assert_eq!(stream.output_rate(), 44_100);
+    let mut streamed = 0usize;
+    let mut scratch = [StereoFrame::SILENCE; 128];
+    loop {
+        stream.pump(128).unwrap();
+        let pulled = sink.pull(&mut scratch);
+        streamed += pulled;
+        if pulled == 0 && stream.is_finished() {
+            break;
+        }
+    }
+
+    let expected_44k = (expected_48k as f64 * 44_100.0 / 48_000.0).round() as isize;
+    assert_eq!(streamed, out_44k.len());
+    assert!(
+        (streamed as isize - expected_44k).abs() <= 4,
+        "44.1 kHz stream yielded {streamed} frames, expected ~{expected_44k} (48k={expected_48k})"
+    );
+}

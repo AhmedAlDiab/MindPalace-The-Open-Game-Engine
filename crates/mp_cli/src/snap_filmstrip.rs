@@ -13,6 +13,10 @@ const DEFAULT_COUNT: usize = 8;
 const DEFAULT_STEP: u64 = 6;
 const MAX_COLS: usize = 4;
 const LABEL_H: u32 = 16;
+const MAX_SHEET_BYTES: usize = 64 * 1024 * 1024;
+
+#[path = "snap_filmstrip_font.rs"]
+mod font;
 
 /// Parameters for `mp snap --filmstrip`.
 pub(crate) struct FilmstripOptions<'a> {
@@ -103,15 +107,29 @@ pub(crate) fn run(opts: FilmstripOptions<'_>) -> Result<u8, CliError> {
     let source: Arc<dyn mp_platform::AssetSource> = Arc::new(FsAssetSource::new(
         mp_platform::assets::project_root(&scene_file),
     ));
-    let mut renderer =
-        HeadlessRenderer::new(cell_w, cell_h).map_err(|e| CliError::toolchain(e.to_string()))?;
-
     let cols = ticks.len().min(MAX_COLS) as u32;
     let rows = ticks.len().div_ceil(MAX_COLS) as u32;
-    let full_cell_h = cell_h + LABEL_H;
-    let sheet_w = cols * cell_w;
-    let sheet_h = rows * full_cell_h;
-    let mut sheet = vec![0u8; (sheet_w as usize) * (sheet_h as usize) * 4];
+    let full_cell_h = cell_h
+        .checked_add(LABEL_H)
+        .ok_or_else(|| CliError::validation("filmstrip cell height overflow"))?;
+    let sheet_w = cols
+        .checked_mul(cell_w)
+        .ok_or_else(|| CliError::validation("filmstrip sheet width overflow"))?;
+    let sheet_h = rows
+        .checked_mul(full_cell_h)
+        .ok_or_else(|| CliError::validation("filmstrip sheet height overflow"))?;
+    let sheet_bytes = (sheet_w as usize)
+        .checked_mul(sheet_h as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| CliError::validation("filmstrip sheet size overflow"))?;
+    if sheet_bytes > MAX_SHEET_BYTES {
+        return Err(CliError::validation(format!(
+            "filmstrip contact sheet ({sheet_bytes} B) exceeds limit ({MAX_SHEET_BYTES} B); reduce --count, --width, or --height"
+        )));
+    }
+    let mut renderer =
+        HeadlessRenderer::new(cell_w, cell_h).map_err(|e| CliError::toolchain(e.to_string()))?;
+    let mut sheet = vec![0u8; sheet_bytes];
     for px in sheet.as_chunks_mut::<4>().0 {
         *px = [18, 20, 28, 255];
     }
@@ -146,6 +164,21 @@ pub(crate) fn run(opts: FilmstripOptions<'_>) -> Result<u8, CliError> {
             app.camera_view(),
             viewport,
         );
+        let mut ui = None;
+        app.present_headless_ui(&mut ui);
+        if let Some(tree) = ui.as_ref() {
+            let (theme, font) = mp_runtime::ui::ui_style_for(&app);
+            mp_runtime::ui::render_headless_ui(
+                &mut renderer,
+                tree,
+                &theme,
+                font,
+                (canvas_w, canvas_h),
+                app.camera_view(),
+                viewport,
+                app.safe_area(),
+            );
+        }
         let rgba = renderer
             .read_rgba()
             .map_err(|e| CliError::toolchain(e.to_string()))?;
@@ -233,7 +266,7 @@ fn draw_text(
     color: [u8; 4],
 ) {
     for ch in text.chars() {
-        let glyph = glyph_5x7(ch);
+        let glyph = font::glyph_5x7(ch);
         for (ry, row) in glyph.iter().enumerate() {
             for rx in 0..5u32 {
                 if (row >> (4 - rx)) & 1 == 1 {
@@ -247,29 +280,5 @@ fn draw_text(
             }
         }
         x = x.saturating_add(6);
-    }
-}
-
-fn glyph_5x7(ch: char) -> [u8; 7] {
-    match ch.to_ascii_lowercase() {
-        '0' => [0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e],
-        '1' => [0x04, 0x0c, 0x04, 0x04, 0x04, 0x04, 0x0e],
-        '2' => [0x0e, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1f],
-        '3' => [0x1f, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0e],
-        '4' => [0x02, 0x06, 0x0a, 0x12, 0x1f, 0x02, 0x02],
-        '5' => [0x1f, 0x10, 0x1e, 0x01, 0x01, 0x11, 0x0e],
-        '6' => [0x06, 0x08, 0x10, 0x1e, 0x11, 0x11, 0x0e],
-        '7' => [0x1f, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
-        '8' => [0x0e, 0x11, 0x11, 0x0e, 0x11, 0x11, 0x0e],
-        '9' => [0x0e, 0x11, 0x11, 0x0f, 0x01, 0x02, 0x0c],
-        'a' => [0x0e, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11],
-        'b' => [0x1e, 0x11, 0x11, 0x1e, 0x11, 0x11, 0x1e],
-        'c' => [0x0e, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0e],
-        'd' => [0x1c, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1c],
-        'e' => [0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x1f],
-        'f' => [0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x10],
-        't' => [0x1f, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
-        '*' => [0x00, 0x04, 0x15, 0x0e, 0x15, 0x04, 0x00],
-        _ => [0; 7],
     }
 }

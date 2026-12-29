@@ -29,6 +29,39 @@ type ValidationFuture = Pin<Box<dyn Future<Output = Option<wgpu::Error>>>>;
 pub(crate) struct WgpuTexture {
     pub(crate) texture: wgpu::Texture,
     pub(crate) view: wgpu::TextureView,
+    pub(crate) format: TextureFormat,
+}
+
+fn packed_texture_layout(
+    format: TextureFormat,
+    width: u32,
+    height: u32,
+) -> Result<(u32, usize), RenderError> {
+    if format.is_compressed() {
+        let block_bytes = match format {
+            TextureFormat::Etc2Rgb8Unorm | TextureFormat::Etc2Rgb8UnormSrgb => 8u32,
+            _ => 16u32,
+        };
+        let bpr = width
+            .div_ceil(4)
+            .checked_mul(block_bytes)
+            .ok_or_else(|| RenderError::Readback("texture row stride overflow".into()))?;
+        let rows = height.div_ceil(4) as usize;
+        let expected = (bpr as usize)
+            .checked_mul(rows)
+            .ok_or_else(|| RenderError::Readback("texture byte length overflow".into()))?;
+        return Ok((bpr, expected));
+    }
+    let bpp = format
+        .bytes_per_pixel()
+        .ok_or_else(|| RenderError::Readback(format!("format {format:?} is not row-writable")))?;
+    let bpr = width
+        .checked_mul(bpp)
+        .ok_or_else(|| RenderError::Readback("texture row stride overflow".into()))?;
+    let expected = (bpr as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| RenderError::Readback("texture byte length overflow".into()))?;
+    Ok((bpr, expected))
 }
 
 pub(crate) struct WgpuTargetEntry {
@@ -306,7 +339,11 @@ impl GpuBackend for WgpuBackend {
         .map_err(RenderError::Readback)?;
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut store = self.lock();
-        let (idx, generation) = store.textures.insert(WgpuTexture { texture, view });
+        let (idx, generation) = store.textures.insert(WgpuTexture {
+            texture,
+            view,
+            format: desc.format,
+        });
         Ok(TextureId::new(store.arena_id, idx, generation))
     }
 
@@ -328,7 +365,22 @@ impl GpuBackend for WgpuBackend {
         height: u32,
         rgba: &[u8],
     ) -> Result<(), RenderError> {
-        self.write_texture_mip(id, 0, width, height, width * 4, rgba)
+        let format = {
+            let store = self.lock();
+            store
+                .textures
+                .get(id.arena(), id.index(), id.generation())
+                .ok_or_else(|| RenderError::Readback("invalid texture handle".into()))?
+                .format
+        };
+        let (bpr, expected) = packed_texture_layout(format, width, height)?;
+        if rgba.len() != expected {
+            return Err(RenderError::Readback(format!(
+                "texture upload size mismatch for {format:?} {width}x{height}: got {}, expected {expected}",
+                rgba.len()
+            )));
+        }
+        self.write_texture_mip(id, 0, width, height, bpr, rgba)
     }
 
     fn write_texture_mip(
@@ -340,11 +392,20 @@ impl GpuBackend for WgpuBackend {
         bytes_per_row: u32,
         data: &[u8],
     ) -> Result<(), RenderError> {
+        if bytes_per_row == 0 {
+            return Err(RenderError::Readback("bytes_per_row must be > 0".into()));
+        }
         let store = self.lock();
         let tex = store
             .textures
             .get(id.arena(), id.index(), id.generation())
             .ok_or_else(|| RenderError::Readback("invalid texture handle".into()))?;
+        if mip_level >= tex.texture.mip_level_count() {
+            return Err(RenderError::Readback(format!(
+                "mip level {mip_level} out of range (mip_level_count={})",
+                tex.texture.mip_level_count()
+            )));
+        }
         self.gpu.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &tex.texture,
@@ -400,7 +461,11 @@ impl GpuBackend for WgpuBackend {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut fut: ValidationFuture = Box::pin(scope.pop());
         let mut store = self.lock();
-        let (idx, generation) = store.textures.insert(WgpuTexture { texture, view });
+        let (idx, generation) = store.textures.insert(WgpuTexture {
+            texture,
+            view,
+            format: desc.format,
+        });
         let id = TextureId::new(store.arena_id, idx, generation);
         match fut.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
             Poll::Ready(Some(err)) => {

@@ -68,6 +68,11 @@ fn build_web_single_file_is_deterministic_offline_and_embeds_exact_wasm() {
         "{}",
         String::from_utf8_lossy(&reg.stderr)
     );
+    let regular_html = fs::read_to_string(regular_out.join("index.html")).expect("regular html");
+    assert!(
+        regular_html.contains("mp preview --port 8080"),
+        "regular bundle boot overlay should recommend `mp preview --port 8080`"
+    );
     let expected_wasm = fs::read(regular_out.join("web_demo_bg.wasm")).expect("regular wasm");
 
     let out_a = temp.join("sf_a");
@@ -118,6 +123,14 @@ fn build_web_single_file_is_deterministic_offline_and_embeds_exact_wasm() {
     assert_eq!(ja["single_file_bytes"].as_u64(), Some(html_a.len() as u64));
     assert!(!html_a.contains("http://"), "unexpected http:// URL");
     assert!(!html_a.contains("https://"), "unexpected https:// URL");
+    assert!(
+        html_a.contains("decodeURIComponent(") && html_a.contains("try {"),
+        "single-file fetch shim must percent-decode keys inside try/catch"
+    );
+    assert!(
+        html_a.contains("mp preview --port 8080"),
+        "single-file boot overlay should recommend `mp preview --port 8080`"
+    );
 
     let marker = "<script id=\"mp-wasm-b64\" type=\"application/octet-stream\">";
     let start = html_a.find(marker).expect("wasm script tag") + marker.len();

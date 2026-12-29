@@ -39,9 +39,10 @@ pub use effects::{
 };
 pub use validate::{MAX_ERRORS, ValidationError, ValidationReport, validate_scene};
 pub use widgets::{
-    BadgeDef, ButtonDef, GridLayoutDef, MAX_UI_LABEL_BYTES, MAX_UI_NAMED_NODES, MAX_UI_TEXTS,
-    MAX_UI_WIDGETS, MAX_WIDGET_NAME_BYTES, ModalDef, ProgressBarDef, RadialDialDef, ScrollDef,
-    SliderDef, StackDef, StackDirection, TextDef, ToggleDef, UiDoc, UiThemeDef, WidgetDef,
+    BadgeDef, ButtonDef, GridLayoutDef, MAX_UI_LABEL_BYTES, MAX_UI_NAMED_NODES, MAX_UI_NODES,
+    MAX_UI_TEXTS, MAX_UI_WIDGETS, MAX_WIDGET_NAME_BYTES, ModalDef, ProgressBarDef, RadialDialDef,
+    ScrollDef, SliderDef, StackDef, StackDirection, TextDef, ToggleDef, UiDoc, UiThemeDef,
+    WidgetDef,
 };
 
 /// URL embedded in every scene and snapshot for editor/agent tooling.

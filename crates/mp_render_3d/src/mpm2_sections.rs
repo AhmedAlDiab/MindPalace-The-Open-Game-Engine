@@ -33,7 +33,7 @@ pub(super) fn parse_skin(b: &[u8]) -> Result<(Skeleton3D, Vec<SkinVertex3D>), St
     let mut joints = Vec::with_capacity(jcount);
     for ji in 0..jcount {
         let parent = read_i16(b, off)?;
-        if parent < -1 || (parent >= 0 && (parent as usize >= jcount || parent as usize == ji)) {
+        if parent < -1 || (parent >= 0 && (parent as usize) >= ji) {
             return Err(format!(
                 "MPM2 joint {ji} has invalid parent index {parent} (joints={jcount})"
             ));

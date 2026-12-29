@@ -47,10 +47,17 @@ function Test-16KbAligned([string]$line) {
     return $false
 }
 
+$onWindows = ($env:OS -eq "Windows_NT") -or ($IsWindows -eq $true)
+$onMac = ($IsMacOS -eq $true)
+$hostTriple = if ($onWindows) { "windows-x86_64" } elseif ($onMac) { "darwin-x86_64" } else { "linux-x86_64" }
+$exeSuffix = if ($onWindows) { ".exe" } else { "" }
+$defaultSdk = if ($onWindows) { Join-Path $env:LOCALAPPDATA "Android/Sdk" } elseif ($onMac) { Join-Path $HOME "Library/Android/sdk" } else { Join-Path $HOME "Android/Sdk" }
+$tempRoot = if ($env:TEMP) { $env:TEMP } else { [IO.Path]::GetTempPath() }
+
 $repo = Split-Path -Parent $PSScriptRoot
-$sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA "Android/Sdk" }
+$sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $defaultSdk }
 $ndk = if ($env:ANDROID_NDK_HOME) { $env:ANDROID_NDK_HOME } else { Join-Path $sdk "ndk/28.2.13676358" }
-$readelf = Join-Path $ndk "toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-readelf.exe"
+$readelf = Join-Path $ndk "toolchains/llvm/prebuilt/${hostTriple}/bin/llvm-readelf${exeSuffix}"
 
 if (-not (Test-Path $readelf)) {
     throw "llvm-readelf not found at $readelf. Set ANDROID_NDK_HOME."
@@ -87,7 +94,7 @@ function Test-LoadSegments([string]$Path, [string]$Label) {
 }
 
 function Test-ArchivedLibrary($entry, [string]$kind, [string]$expectedPath = "") {
-    $dir = Join-Path $env:TEMP ("mp-$kind-16kb-" + [Guid]::NewGuid().ToString("N"))
+    $dir = Join-Path $tempRoot ("mp-${kind}-16kb-" + [Guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $dir | Out-Null
     try {
         $out = Join-Path $dir ([IO.Path]::GetFileName($entry.FullName))
@@ -99,7 +106,7 @@ function Test-ArchivedLibrary($entry, [string]$kind, [string]$expectedPath = "")
             } else {
                 # AGP packages `llvm-strip --strip-unneeded` output, so compare
                 # against a stripped copy of the generated variant library.
-                $strip = Join-Path (Split-Path -Parent $readelf) "llvm-strip.exe"
+                $strip = Join-Path (Split-Path -Parent $readelf) "llvm-strip${exeSuffix}"
                 if (-not (Test-Path -LiteralPath $strip -PathType Leaf)) {
                     Fail "llvm-strip not found at $strip; cannot verify packaged native library freshness"
                 } else {
@@ -168,9 +175,9 @@ if (-not $SoOnly) {
     if ($apks.Count -gt 0) {
         $buildTools = Get-ChildItem (Join-Path $sdk "build-tools") -Directory -ErrorAction SilentlyContinue |
             Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
-        $zipalign = if ($buildTools) { Join-Path $buildTools.FullName "zipalign.exe" } else { "" }
+        $zipalign = if ($buildTools) { Join-Path $buildTools.FullName "zipalign${exeSuffix}" } else { "" }
         if (-not $zipalign -or -not (Test-Path $zipalign)) {
-            Fail "zipalign.exe not found under $sdk/build-tools; cannot certify an APK without it."
+            Fail "zipalign${exeSuffix} not found under ${sdk}/build-tools; cannot certify an APK without it."
             $zipalign = ""
         }
 
@@ -185,10 +192,13 @@ if (-not $SoOnly) {
             try {
                 $soEntries = @($archive.Entries | Where-Object { $_.FullName -match "^(lib/)?arm64-v8a/.*\.so$" })
                 if ($soEntries.Count -eq 0) {
+                    $otherAbiEntries = @($archive.Entries | Where-Object { $_.FullName -match "^(lib/)?(x86_64|armeabi-v7a|x86)/.*\.so$" })
                     if ($apkFile.Name -match "arm64-v8a") {
                         Fail "$($apkFile.Name) is an arm64-v8a split with no arm64-v8a/*.so entries"
+                    } elseif ($otherAbiEntries.Count -eq 0) {
+                        Fail "$($apkFile.Name) contains no native ABI .so entries at all (refusing to skip alignment gate)"
                     } else {
-                        Write-Host "INFO: no arm64-v8a libs in $($apkFile.Name) (non-arm64 split)"
+                        Write-Host "INFO: no arm64-v8a libs in $($apkFile.Name) (non-arm64 split with $($otherAbiEntries.Count) other-ABI lib(s))"
                     }
                 }
                 foreach ($entry in $soEntries) {

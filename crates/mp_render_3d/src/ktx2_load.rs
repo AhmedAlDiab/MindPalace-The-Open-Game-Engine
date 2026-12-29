@@ -33,9 +33,15 @@ pub fn load_ktx2_bytes(
         ));
     }
     let width = header.pixel_width;
-    let height = header.pixel_height.max(1);
-    if width == 0 || header.pixel_height == 0 {
+    let height = header.pixel_height;
+    let max_dim = backend.limits().max_texture_dimension_2d;
+    if width == 0 || height == 0 {
         return Err("KTX2 dimensions must be non-zero".to_owned());
+    }
+    if width > max_dim || height > max_dim {
+        return Err(format!(
+            "KTX2 dimensions {width}x{height} exceed device limit {max_dim}"
+        ));
     }
     let format = match header.format {
         Some(ktx2::Format::R8G8B8A8_SRGB) => TextureFormat::Rgba8UnormSrgb,
@@ -64,9 +70,15 @@ pub fn load_ktx2_bytes(
             TextureFormat::Etc2Rgb8Unorm | TextureFormat::Etc2Rgb8UnormSrgb => 8,
             _ => 16,
         };
-        (blocks_x * block_bytes, blocks_y)
+        let bpr = blocks_x
+            .checked_mul(block_bytes)
+            .ok_or_else(|| "KTX2 bytes-per-row overflow".to_owned())?;
+        (bpr, blocks_y)
     } else {
-        (width * 4, height)
+        let bpr = width
+            .checked_mul(4)
+            .ok_or_else(|| "KTX2 bytes-per-row overflow".to_owned())?;
+        (bpr, height)
     };
     let expected = (bpr as usize)
         .checked_mul(rows as usize)
@@ -111,6 +123,15 @@ pub fn load_basis_bytes(
 
     let transcoder = Transcoder::new(bytes).map_err(|e| format!("Basis parse failed: {e:?}"))?;
     let (width, height) = transcoder.base_dimensions();
+    let max_dim = backend.limits().max_texture_dimension_2d;
+    if width == 0 || height == 0 {
+        return Err("Basis texture dimensions must be non-zero".to_owned());
+    }
+    if width > max_dim || height > max_dim {
+        return Err(format!(
+            "Basis texture dimensions {width}x{height} exceed device limit {max_dim}"
+        ));
+    }
     let (target, gpu_format, bpr) = if backend
         .format_features(TextureFormat::Astc4x4UnormSrgb)
         .texture_binding
@@ -119,7 +140,10 @@ pub fn load_basis_bytes(
         (
             TargetFormat::Astc4x4Rgba,
             TextureFormat::Astc4x4UnormSrgb,
-            width.div_ceil(4) * 16,
+            width
+                .div_ceil(4)
+                .checked_mul(16)
+                .ok_or_else(|| "Basis bytes-per-row overflow".to_owned())?,
         )
     } else if backend
         .format_features(TextureFormat::Bc7RgbaUnormSrgb)
@@ -129,13 +153,18 @@ pub fn load_basis_bytes(
         (
             TargetFormat::Bc7Rgba,
             TextureFormat::Bc7RgbaUnormSrgb,
-            width.div_ceil(4) * 16,
+            width
+                .div_ceil(4)
+                .checked_mul(16)
+                .ok_or_else(|| "Basis bytes-per-row overflow".to_owned())?,
         )
     } else {
         (
             TargetFormat::Rgba32,
             TextureFormat::Rgba8UnormSrgb,
-            width * 4,
+            width
+                .checked_mul(4)
+                .ok_or_else(|| "Basis bytes-per-row overflow".to_owned())?,
         )
     };
     let decoded = transcoder
