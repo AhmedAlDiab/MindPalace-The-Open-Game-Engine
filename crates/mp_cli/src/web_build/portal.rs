@@ -88,7 +88,8 @@ impl PortalTarget {
     /// Verify that generated HTML/JS only contains allowlisted external URLs for `self`.
     pub(crate) fn verify_external_urls(self, content: &str) -> Result<(), Failure> {
         let allow = self.external_sdk_scripts();
-        let mut rest = content;
+        let cleaned = super::url_scan::strip_html_comments_and_script_comments(content);
+        let mut rest = cleaned.as_str();
         while let Some(idx) = rest.find("http://").or_else(|| rest.find("https://")) {
             let candidate = &rest[idx..];
             let end = candidate

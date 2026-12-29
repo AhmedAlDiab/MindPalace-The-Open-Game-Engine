@@ -28,6 +28,7 @@ pub mod error;
 pub mod font;
 mod font_emit;
 pub mod font_layout;
+mod font_wrap;
 /// Native offscreen rendering and blocking readback.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod headless;
@@ -56,7 +57,9 @@ pub use atlas::{Atlas, Texture2D, frame_uv, nine_slice_insets};
 pub use batch::{DrawRange, QuadBatch};
 pub use blend::BlendMode2D;
 pub use error::AssetError;
-pub use font::{Font, glyph_for, glyph_uv, layout_text, layout_text_into, measure_text};
+pub use font::{
+    Font, glyph_for, glyph_uv, layout_text, layout_text_into, measure_text, measure_text_bounds,
+};
 pub use font_emit::layout_text_opts_into;
 pub use font_layout::{TextLayoutMetrics, TextLayoutOptions};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]

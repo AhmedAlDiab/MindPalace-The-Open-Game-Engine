@@ -2,7 +2,7 @@
 
 use mp_runtime::replay::Replay;
 use mp_runtime::ui::UiTree;
-use mp_runtime::{GameApp, SnapshotEntity};
+use mp_runtime::{GameApp, PlaytestHint, SnapshotEntity};
 use serde_json::{Value, json};
 
 pub(super) const DEFAULT_THRESHOLD_PX: f64 = 1.0;
@@ -37,6 +37,22 @@ pub(super) struct TrackedState {
     pub last_moved_tick: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ConsumedInput {
+    pub tick: u64,
+    pub phase: String,
+}
+
+pub(super) struct OracleReport {
+    pub outcome: &'static str,
+    pub stuck_kind: Option<&'static str>,
+    pub reason: String,
+    pub stagnation_reason: Option<String>,
+    pub last_consumed_input: Option<ConsumedInput>,
+    pub tracked: Option<TrackedState>,
+    pub ui_probe: Option<UiTree>,
+}
+
 pub(super) fn step_oracle(
     app: &mut GameApp,
     script: Option<mp_runtime::InputScript>,
@@ -44,33 +60,107 @@ pub(super) fn step_oracle(
     stuck_window: u64,
     stuck_threshold_px: f64,
     entity_sel: Option<&str>,
-) -> (
-    &'static str,
-    Option<&'static str>,
-    String,
-    Option<TrackedState>,
-    Option<UiTree>,
-) {
+) -> OracleReport {
     let base_tick = app.tick();
     let mut tracked = init_tracked(&app.snapshot().entities, entity_sel, base_tick);
     let held_intervals = script.as_ref().map(|s| s.held.clone()).unwrap_or_default();
     let has_held = !held_intervals.is_empty();
     let mut held_stuck_ticks = 0u64;
+    let mut last_consumed_input: Option<ConsumedInput> = None;
     let (canvas_w, canvas_h) = app.canvas_size();
     let mut replay = Replay::new(app, script);
     let mut ui_probe: Option<UiTree> = None;
     for _step_idx in 1..=ticks {
         replay.step(app);
         let cur_tick = app.tick();
+        if let Some(ev) = app.touch_events().last() {
+            let phase = match ev.phase {
+                mp_runtime::TouchPhase::Down => "down",
+                mp_runtime::TouchPhase::Move => "move",
+                mp_runtime::TouchPhase::Up => "up",
+                mp_runtime::TouchPhase::Cancel => "cancel",
+            };
+            last_consumed_input = Some(ConsumedInput {
+                tick: cur_tick,
+                phase: phase.to_owned(),
+            });
+        } else if has_held
+            && held_intervals
+                .iter()
+                .any(|h| cur_tick >= h.start_tick && cur_tick <= h.end_tick)
+        {
+            last_consumed_input = Some(ConsumedInput {
+                tick: cur_tick,
+                phase: "held".to_owned(),
+            });
+        }
+        match app.playtest_hint() {
+            PlaytestHint::Won => {
+                return OracleReport {
+                    outcome: "won",
+                    stuck_kind: None,
+                    reason: "playtest_hint:won".to_owned(),
+                    stagnation_reason: None,
+                    last_consumed_input,
+                    tracked,
+                    ui_probe,
+                };
+            }
+            PlaytestHint::Lost => {
+                return OracleReport {
+                    outcome: "lost",
+                    stuck_kind: None,
+                    reason: "playtest_hint:lost".to_owned(),
+                    stagnation_reason: None,
+                    last_consumed_input,
+                    tracked,
+                    ui_probe,
+                };
+            }
+            PlaytestHint::AwaitingInput | PlaytestHint::Paused => {
+                held_stuck_ticks = 0;
+                if let Some(tr) = tracked.as_mut() {
+                    let snap = app.snapshot();
+                    if let Some(pos) = snap
+                        .entities
+                        .iter()
+                        .find(|e| e.id == tr.id)
+                        .and_then(transform_pos)
+                    {
+                        tr.anchor = pos;
+                        tr.position = pos;
+                        tr.last_moved_tick = cur_tick;
+                    }
+                }
+                continue;
+            }
+            PlaytestHint::Playing => {}
+        }
         if let Some((cls, why)) = check_storage_outcome(app) {
-            return (cls, None, why, tracked, ui_probe);
+            return OracleReport {
+                outcome: cls,
+                stuck_kind: None,
+                reason: why,
+                stagnation_reason: None,
+                last_consumed_input,
+                tracked,
+                ui_probe,
+            };
         }
         if app.scene().ui.is_some() {
             app.present_headless_ui(&mut ui_probe);
             if let Some(tree) = ui_probe.as_ref()
                 && let Some((cls, why)) = check_ui_outcome(tree)
             {
-                return (cls, None, why, tracked, ui_probe);
+                return OracleReport {
+                    outcome: cls,
+                    stuck_kind: None,
+                    reason: why,
+                    stagnation_reason: None,
+                    last_consumed_input,
+                    tracked,
+                    ui_probe,
+                };
             }
         }
         if tracked.is_none() {
@@ -80,13 +170,17 @@ pub(super) fn step_oracle(
                 if let Some(sel) = entity_sel
                     && cur_tick.saturating_sub(base_tick) >= stuck_window
                 {
-                    return (
-                        "stuck",
-                        Some("unreachable"),
-                        format!("tracked entity `{sel}` was not found within {stuck_window} ticks"),
+                    let reason =
+                        format!("tracked entity `{sel}` was not found within {stuck_window} ticks");
+                    return OracleReport {
+                        outcome: "stuck",
+                        stuck_kind: Some("unreachable"),
+                        stagnation_reason: Some(reason.clone()),
+                        reason,
+                        last_consumed_input,
                         tracked,
                         ui_probe,
-                    );
+                    };
                 }
                 continue;
             }
@@ -108,13 +202,16 @@ pub(super) fn step_oracle(
                     .as_deref()
                     .map(str::to_owned)
                     .unwrap_or_else(|| tr.id.to_string());
-                return (
-                    "stuck",
-                    Some("unreachable"),
-                    format!("tracked entity {label} is missing"),
+                let reason = format!("tracked entity {label} is missing");
+                return OracleReport {
+                    outcome: "stuck",
+                    stuck_kind: Some("unreachable"),
+                    stagnation_reason: Some(reason.clone()),
+                    reason,
+                    last_consumed_input,
                     tracked,
                     ui_probe,
-                );
+                };
             };
             tr.position = pos;
             if super::bounds::is_out_of_bounds(app, pos, canvas_w, canvas_h) {
@@ -123,13 +220,16 @@ pub(super) fn step_oracle(
                     .as_deref()
                     .map(str::to_owned)
                     .unwrap_or_else(|| tr.id.to_string());
-                return (
-                    "stuck",
-                    Some("unreachable"),
-                    format!("entity {label} left canvas bounds"),
+                let reason = format!("entity {label} left canvas bounds");
+                return OracleReport {
+                    outcome: "stuck",
+                    stuck_kind: Some("unreachable"),
+                    stagnation_reason: Some(reason.clone()),
+                    reason,
+                    last_consumed_input,
                     tracked,
                     ui_probe,
-                );
+                };
             }
             if !active {
                 tr.anchor = pos;
@@ -155,32 +255,60 @@ pub(super) fn step_oracle(
                         .as_deref()
                         .map(str::to_owned)
                         .unwrap_or_else(|| tr.id.to_string());
-                    return (
-                        "stuck",
-                        Some(kind),
-                        format!(
-                            "entity {label} moved {delta:.3} px < {stuck_threshold_px:.3} px over {stuck_window} ticks"
-                        ),
+                    let reason = format!(
+                        "entity {label} moved {delta:.3} px < {stuck_threshold_px:.3} px over {stuck_window} ticks"
+                    );
+                    return OracleReport {
+                        outcome: "stuck",
+                        stuck_kind: Some(kind),
+                        stagnation_reason: Some(reason.clone()),
+                        reason,
+                        last_consumed_input,
                         tracked,
                         ui_probe,
-                    );
+                    };
                 }
             }
         }
     }
-    let reason = if tracked.is_none() {
-        match entity_sel {
-            Some(sel) => format!(
-                "completed max ticks (stuck tracking disabled: target entity `{sel}` not found)"
-            ),
-            None => {
-                "completed max ticks (stuck tracking disabled: no entity with Transform)".to_owned()
-            }
+    let (outcome, reason) = match app.playtest_hint() {
+        PlaytestHint::AwaitingInput => {
+            ("awaiting_input", "playtest_hint:awaiting_input".to_owned())
         }
-    } else {
-        "completed max ticks".to_owned()
+        PlaytestHint::Paused => ("paused", "playtest_hint:paused".to_owned()),
+        _ => {
+            let reason = if tracked.is_none() {
+                match entity_sel {
+                    Some(sel) => format!(
+                        "completed max ticks (stuck tracking disabled: target entity `{sel}` not found)"
+                    ),
+                    None => {
+                        "completed max ticks (stuck tracking disabled: no entity with Transform)"
+                            .to_owned()
+                    }
+                }
+            } else {
+                "completed max ticks".to_owned()
+            };
+            ("running", reason)
+        }
     };
-    ("running", None, reason, tracked, ui_probe)
+    OracleReport {
+        outcome,
+        stuck_kind: None,
+        reason,
+        stagnation_reason: None,
+        last_consumed_input,
+        tracked,
+        ui_probe,
+    }
+}
+
+pub(super) fn consumed_input_json(input: Option<&ConsumedInput>) -> Value {
+    match input {
+        Some(ev) => json!({ "tick": ev.tick, "phase": ev.phase }),
+        None => Value::Null,
+    }
 }
 
 pub(super) fn tracked_json(tracked: Option<&TrackedState>, tick: u64) -> Value {
@@ -296,4 +424,57 @@ fn transform_pos(entity: &SnapshotEntity) -> Option<[f64; 2]> {
 
 fn round3(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn static_player_app() -> GameApp {
+        let scene: mp_schema::Scene = serde_json::from_str(
+            r#"{"version":1,"name":"pt","canvas":{"width":320,"height":240},"root_entities":[{"id":1,"name":"player","components":{"Transform":{"x":50,"y":50}}}]}"#,
+        )
+        .unwrap();
+        GameApp::from_scene(scene, 1).unwrap()
+    }
+
+    #[test]
+    fn playtest_hint_reports_lost_and_awaiting_input_cleanly() {
+        let mut lost_app = static_player_app();
+        lost_app.set_playtest_hint(PlaytestHint::Lost);
+        let report = step_oracle(&mut lost_app, None, 10, 3, 1.0, None);
+        assert_eq!(report.outcome, "lost");
+        assert_eq!(report.stuck_kind, None);
+        assert_eq!(report.stagnation_reason, None);
+        assert_eq!(
+            report.tracked.as_ref().and_then(|t| t.name.as_deref()),
+            Some("player")
+        );
+
+        let mut wait_app = static_player_app();
+        wait_app.set_playtest_hint(PlaytestHint::AwaitingInput);
+        let script = Some(mp_runtime::InputScript {
+            events: vec![mp_runtime::InputEvent {
+                tick: 2,
+                target: None,
+                x: 10.0,
+                y: 20.0,
+                phase: mp_runtime::TouchPhase::Down,
+                pointer_id: 0,
+                timestamp_us: None,
+                key: None,
+            }],
+            ..Default::default()
+        });
+        let report = step_oracle(&mut wait_app, script, 10, 2, 1.0, None);
+        assert_eq!(report.outcome, "awaiting_input");
+        assert_eq!(report.stuck_kind, None);
+        assert_eq!(
+            report.last_consumed_input,
+            Some(ConsumedInput {
+                tick: 2,
+                phase: "down".to_owned(),
+            })
+        );
+    }
 }

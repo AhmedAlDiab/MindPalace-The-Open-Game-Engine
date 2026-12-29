@@ -107,12 +107,15 @@ pub(crate) fn run_shots<G: GamePlugin + Default>(
             });
         }
         let ui = run_replay_with_ui(&mut app, script, shot.tick);
+        let (canvas_w, canvas_h) = app.canvas_size();
+        let shot_w = shot.width.unwrap_or(canvas_w);
+        let shot_h = shot.height.unwrap_or(canvas_h);
 
-        let needs_new = !matches!(renderer, Some((w, h, _)) if w == shot.width && h == shot.height);
+        let needs_new = !matches!(renderer, Some((w, h, _)) if w == shot_w && h == shot_h);
         if needs_new {
-            let created = HeadlessRenderer::new(shot.width, shot.height)
+            let created = HeadlessRenderer::new(shot_w, shot_h)
                 .map_err(|e| RunnerError::toolchain(e.to_string()))?;
-            renderer = Some((shot.width, shot.height, created));
+            renderer = Some((shot_w, shot_h, created));
         }
         let (_, _, r) = renderer.as_mut().expect("renderer initialized");
         if needs_new || stage_scene != Some(shot.scene.as_path()) {
@@ -129,13 +132,13 @@ pub(crate) fn run_shots<G: GamePlugin + Default>(
             args,
             r,
             &mut stage,
-            (shot.width, shot.height),
+            (shot_w, shot_h),
             layer_mode,
             |_| ui,
         )?;
         let stats = mp_tools::pixel_stats_within(&rgba, app.background_srgb8(), 1);
         create_output_parent(&shot.out_path)?;
-        mp_tools::write_png(&shot.out_path, shot.width, shot.height, &rgba).map_err(|e| {
+        mp_tools::write_png(&shot.out_path, shot_w, shot_h, &rgba).map_err(|e| {
             RunnerError::asset(format!("could not write {}: {e}", shot.out_path.display()))
         })?;
         let blank = stats.non_background == 0;
@@ -147,8 +150,8 @@ pub(crate) fn run_shots<G: GamePlugin + Default>(
             "name": shot.name,
             "scene": shot.scene.display().to_string(),
             "out": shot.out_path.display().to_string(),
-            "width": shot.width,
-            "height": shot.height,
+            "width": shot_w,
+            "height": shot_h,
             "tick": shot.tick,
             "hide_ui": shot.hide_ui,
             "non_background_pixels": stats.non_background,

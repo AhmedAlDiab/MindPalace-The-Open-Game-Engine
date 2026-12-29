@@ -21,6 +21,7 @@ mod publish_recover;
 mod report;
 mod single_file;
 mod toolchain;
+mod url_scan;
 pub(crate) mod validate;
 mod validate_single;
 
@@ -128,6 +129,8 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
         .then(|| opts.max_bytes.unwrap_or(PLAYABLE_DEFAULT_MAX_BYTES));
 
     let plan = project::preflight(opts.path, opts.package)?;
+    let pkg_dir = plan.manifest_path.parent().unwrap_or(&plan.root);
+    bindgen::verify_single_wasm_start(pkg_dir)?;
     let target = resolve_out(&plan.root, opts.out)?;
     let version = bindgen::verify_cli(&plan.required_bindgen)?;
     let scripting_toolchain = if plan.scripting {

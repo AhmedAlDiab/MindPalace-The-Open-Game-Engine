@@ -101,10 +101,10 @@ pub struct ResolvedShot {
     pub scene: PathBuf,
     /// Out path.
     pub out_path: PathBuf,
-    /// Width.
-    pub width: u32,
-    /// Height.
-    pub height: u32,
+    /// Width in pixels, or `None` to default to the scene canvas width.
+    pub width: Option<u32>,
+    /// Height in pixels, or `None` to default to the scene canvas height.
+    pub height: Option<u32>,
     /// Tick.
     pub tick: u64,
     /// Seed.
@@ -242,10 +242,11 @@ pub fn parse_shots_spec(json: &str, project_root: &Path) -> Result<Vec<ResolvedS
             None => default_preset,
         };
         let (width, height) = match (entry.width, entry.height, preset_dims) {
-            (Some(w), Some(h), _) => (w, h),
-            (Some(w), None, Some((_, h))) => (w, h),
-            (None, Some(h), Some((w, _))) => (w, h),
-            (None, None, Some(dims)) => dims,
+            (Some(w), Some(h), _) => (Some(w), Some(h)),
+            (Some(w), None, Some((_, h))) => (Some(w), Some(h)),
+            (None, Some(h), Some((w, _))) => (Some(w), Some(h)),
+            (None, None, Some((w, h))) => (Some(w), Some(h)),
+            (None, None, None) => (None, None),
             _ => {
                 return Err(format!(
                     "shot `{}` must specify a preset or both width and height",
@@ -253,10 +254,11 @@ pub fn parse_shots_spec(json: &str, project_root: &Path) -> Result<Vec<ResolvedS
                 ));
             }
         };
-        if !(1..=MAX_SHOT_DIMENSION).contains(&width) || !(1..=MAX_SHOT_DIMENSION).contains(&height)
+        if let (Some(w), Some(h)) = (width, height)
+            && (!(1..=MAX_SHOT_DIMENSION).contains(&w) || !(1..=MAX_SHOT_DIMENSION).contains(&h))
         {
             return Err(format!(
-                "shot `{}` size {width}x{height} is outside 1..={MAX_SHOT_DIMENSION}",
+                "shot `{}` size {w}x{h} is outside 1..={MAX_SHOT_DIMENSION}",
                 entry.name
             ));
         }

@@ -73,7 +73,10 @@ pub(super) fn eval_matrix(app: &mut GameApp) -> Result<(), StepFail> {
                         slot.kind,
                         WidgetKind::Button | WidgetKind::Toggle | WidgetKind::Slider
                     ),
-                    container: matches!(slot.kind, WidgetKind::Modal | WidgetKind::ScrollContainer),
+                    container: matches!(
+                        slot.kind,
+                        WidgetKind::Modal | WidgetKind::ScrollContainer | WidgetKind::Panel
+                    ),
                     disabled: slot.disabled,
                     has_label: !slot.label.is_empty(),
                     font_px: theme.font_size * theme.font_scale,

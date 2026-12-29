@@ -17,7 +17,9 @@
 pub mod keyboard;
 pub mod overlay;
 pub mod pointer_look;
+pub mod pointer_owner;
 pub use pointer_look::PointerLookState;
+pub use pointer_owner::{MAX_POINTER_SLOTS, PointerOwnership};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -699,6 +701,25 @@ pub struct SnapshotEntity {
     pub components: BTreeMap<String, Value>,
 }
 
+/// Optional semantic state hint reported by gameplay to `mp playtest`.
+///
+/// Reset to [`PlaytestHint::Playing`] by `clear_scene_input()` and excluded
+/// from snapshot JSON so simulation determinism hashes stay unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlaytestHint {
+    /// Normal active gameplay (default).
+    #[default]
+    Playing,
+    /// Intentionally paused waiting for player input (suppresses stuck alarm).
+    AwaitingInput,
+    /// Legitimate victory terminal state.
+    Won,
+    /// Legitimate defeat/game-over terminal state.
+    Lost,
+    /// Intentionally paused menu/modal state (suppresses stuck alarm).
+    Paused,
+}
+
 /// The deterministic app. All gameplay state lives here.
 pub struct GameApp {
     scene: Scene,
@@ -733,6 +754,7 @@ pub struct GameApp {
     capture_escape: bool,
     ui_mutations: Box<ui::UiMutations>,
     ui_badges: Vec<ui::Badge>,
+    ui_widget_names: Vec<Option<String>>,
     next_badge_handle: u64,
     safe_area: SafeAreaInsets,
     surface_size: Option<[u32; 2]>,
@@ -764,6 +786,8 @@ pub struct GameApp {
     missed_name_lookups: std::cell::Cell<u32>,
     keyboard: keyboard::KeyboardState,
     pointer_look: pointer_look::PointerLookState,
+    pointer_ownership: pointer_owner::PointerOwnership,
+    playtest_hint: PlaytestHint,
     overlay: overlay::OverlayState,
     resources: BTreeMap<std::any::TypeId, Box<dyn std::any::Any + Send + Sync>>,
     runtime_components: BTreeSet<std::any::TypeId>,
@@ -865,6 +889,7 @@ impl GameApp {
             capture_escape: false,
             ui_mutations: Box::default(),
             ui_badges: Vec::new(),
+            ui_widget_names: Vec::new(),
             next_badge_handle: u64::from(u16::MAX) + 1,
             safe_area: SafeAreaInsets::ZERO,
             surface_size: None,
@@ -893,16 +918,29 @@ impl GameApp {
             missed_name_lookups: std::cell::Cell::new(0),
             keyboard: keyboard::KeyboardState::new(),
             pointer_look: pointer_look::PointerLookState::new(),
+            pointer_ownership: pointer_owner::PointerOwnership::new(),
+            playtest_hint: PlaytestHint::Playing,
             overlay: overlay::OverlayState::new(),
             resources: BTreeMap::new(),
             runtime_components: BTreeSet::new(),
         };
+        app.ui_widget_names = collect_ui_widget_names(&app.scene);
+        // Expand prefabs and reserve scene IDs BEFORE `plugin.register` runs so
+        // `app.spawn()` inside `register` cannot collide with scene entity IDs.
+        let expanded = mp_schema::expand_prefab_instances(&app.scene).map_err(BuildError::Asset)?;
+        if !expanded.is_empty() {
+            app.scene.root_entities.extend(expanded);
+            app.scene.instances.clear();
+        }
+        if let Some(max_id) = assign_ids(&app.scene.root_entities).into_iter().max() {
+            app.world.reserve_through(StableId(max_id));
+        }
         DeclarativePlugin.register(&mut app);
         if let Some(plugin) = plugin {
             plugin.register(&mut app);
         }
         app.load_entities()?;
-        app.load_initial_assets()?;
+        app.load_initial_assets_preserving_preloaded()?;
         Ok(app)
     }
 
@@ -1066,6 +1104,72 @@ impl GameApp {
     /// Return the latest logical hover cursor position, if known.
     pub fn cursor_pos(&self) -> Option<[f32; 2]> {
         self.pointer_look.cursor_pos()
+    }
+
+    /// Claim `pointer_id` for logical control `slot` (`0..MAX_POINTER_SLOTS`).
+    pub fn claim_pointer(&mut self, slot: u8, pointer_id: u32) -> bool {
+        self.pointer_ownership.claim_pointer(slot, pointer_id)
+    }
+
+    /// Return the pointer id currently owned by logical `slot`, if any.
+    pub fn pointer_for(&self, slot: u8) -> Option<u32> {
+        self.pointer_ownership.pointer_for(slot)
+    }
+
+    /// Return the logical slot currently owning `pointer_id`, if any.
+    pub fn owner_of(&self, pointer_id: u32) -> Option<u8> {
+        self.pointer_ownership.owner_of(pointer_id)
+    }
+
+    /// Release whichever pointer is currently held by logical `slot`.
+    pub fn release_pointer(&mut self, slot: u8) {
+        self.pointer_ownership.release_pointer(slot);
+    }
+
+    /// Release `pointer_id` from whichever logical slot currently owns it.
+    pub fn release_pointer_id(&mut self, pointer_id: u32) {
+        self.pointer_ownership.release_pointer_id(pointer_id);
+    }
+
+    /// Release every logical pointer ownership slot.
+    pub fn release_all_pointers(&mut self) {
+        self.pointer_ownership.release_all_pointers();
+    }
+
+    /// Re-arm an empty logical `slot` from an unclaimed `Move` sample once
+    /// movement from `anchor` exceeds `min_delta_px`.
+    pub fn try_rearm_unclaimed_move(
+        &mut self,
+        slot: u8,
+        pointer_id: u32,
+        anchor: [f32; 2],
+        current: [f32; 2],
+        min_delta_px: f32,
+    ) -> bool {
+        self.pointer_ownership.try_rearm_unclaimed_move(
+            slot,
+            pointer_id,
+            anchor,
+            current,
+            min_delta_px,
+        )
+    }
+
+    /// Return the authored name of UI widget slot `widget` in O(1) without allocating.
+    pub fn ui_widget_name(&self, widget: u16) -> Option<&str> {
+        self.ui_widget_names
+            .get(widget as usize)
+            .and_then(Option::as_deref)
+    }
+
+    /// Set the semantic playtest outcome/state hint for `mp playtest`.
+    pub fn set_playtest_hint(&mut self, hint: PlaytestHint) {
+        self.playtest_hint = hint;
+    }
+
+    /// Return the current semantic playtest hint (defaults to [`PlaytestHint::Playing`]).
+    pub fn playtest_hint(&self) -> PlaytestHint {
+        self.playtest_hint
     }
 
     /// Configure whether desktop preview forwards `Escape` to gameplay instead of exiting.
@@ -2077,6 +2181,7 @@ impl GameApp {
         self.clear_motion();
         self.fx = fx::FxState::from_scene(&scene, self.seed);
         self.camera_rig.reload(&self.camera, self.seed);
+        self.ui_widget_names = collect_ui_widget_names(&scene);
         self.scene = scene;
         self.ui_badges.clear();
         self.scene_manager.reloaded();
@@ -2095,6 +2200,37 @@ impl GameApp {
     pub fn reload_assets(&mut self) -> Result<(), BuildError> {
         self.load_initial_assets()?;
         self.scene_manager.assets_changed();
+        Ok(())
+    }
+    fn load_initial_assets_preserving_preloaded(&mut self) -> Result<(), BuildError> {
+        let Some(source) = self.asset_source.clone() else {
+            return Ok(());
+        };
+        let base = self
+            .scene_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let mut next_slots = self.texture_slots.clone();
+        let (mut atlases, mut fonts) = load_asset_metadata(
+            &self.scene,
+            &self.asset_root,
+            &base,
+            source.as_ref(),
+            (&self.atlases, &self.fonts),
+            &mut next_slots,
+        )?;
+        // Preserve any atlases or fonts preloaded inside `GamePlugin::register`.
+        for (key, asset) in std::mem::take(&mut self.atlases) {
+            atlases.entry(key).or_insert(asset);
+        }
+        for (key, asset) in std::mem::take(&mut self.fonts) {
+            fonts.entry(key).or_insert(asset);
+        }
+        self.atlases = atlases;
+        self.fonts = fonts;
+        self.texture_slots = next_slots;
+        self.sync_live_texture_slots();
         Ok(())
     }
     fn load_initial_assets(&mut self) -> Result<(), BuildError> {
@@ -2678,6 +2814,58 @@ fn check_hierarchy(scene: &Scene) -> Result<(), BuildError> {
 }
 
 type AssetMaps = (BTreeMap<String, AtlasAsset>, BTreeMap<String, FontAsset>);
+
+fn collect_ui_widget_names(scene: &Scene) -> Vec<Option<String>> {
+    fn visit(def: &WidgetDef, out: &mut Vec<Option<String>>) {
+        if out.len() >= ui::MAX_WIDGETS {
+            return;
+        }
+        match def {
+            WidgetDef::Stack(s) => {
+                if s.fill.is_some() {
+                    out.push(s.name.clone());
+                }
+                for child in &s.children {
+                    visit(child, out);
+                }
+            }
+            WidgetDef::GridLayout(g) => {
+                if g.fill.is_some() {
+                    out.push(g.name.clone());
+                }
+                for child in &g.children {
+                    visit(child, out);
+                }
+            }
+            WidgetDef::Scroll(s) => {
+                out.push(s.name.clone());
+                for child in &s.children {
+                    visit(child, out);
+                }
+            }
+            WidgetDef::Modal(m) => {
+                out.push(m.name.clone());
+                for child in &m.children {
+                    visit(child, out);
+                }
+            }
+            WidgetDef::Button(d) => out.push(d.name.clone()),
+            WidgetDef::Toggle(d) => out.push(d.name.clone()),
+            WidgetDef::Slider(d) => out.push(d.name.clone()),
+            WidgetDef::Image(d) => out.push(d.name.clone()),
+            WidgetDef::ProgressBar(d) | WidgetDef::Gauge(d) => out.push(d.name.clone()),
+            WidgetDef::Badge(d) => out.push(d.name.clone()),
+            WidgetDef::RadialDial(d) => out.push(d.name.clone()),
+            WidgetDef::Text(_) => {}
+        }
+    }
+
+    let mut names = Vec::new();
+    if let Some(ui_doc) = &scene.ui {
+        visit(&ui_doc.root, &mut names);
+    }
+    names
+}
 
 /// Collect the atlas references named by `Image` widgets so a UI-only atlas
 /// still loads. Sprites without an explicit `atlas` are skipped: they resolve

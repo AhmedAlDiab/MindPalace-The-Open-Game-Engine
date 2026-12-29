@@ -21,6 +21,7 @@ pub(crate) struct DoctorExtras {
     pub clippy: Option<String>,
     pub cargo_ndk: Option<String>,
     pub jdk: Option<String>,
+    pub java: Option<String>,
     pub jdk_ok: bool,
     pub rustc_ok: bool,
     pub linux: crate::doctor_linux::LinuxDesktopProbes,
@@ -44,10 +45,16 @@ impl DoctorExtras {
             );
         }
         if !self.jdk_ok {
-            out.push(
-                "JDK 17 or 21 not found (needed for Android Gradle builds): install Temurin JDK 21 and set JAVA_HOME"
-                    .to_owned(),
-            );
+            if self.java.is_some() && self.jdk.is_none() {
+                out.push(
+                    "JRE found without javac; install full JDK 21 and set JAVA_HOME".to_owned(),
+                );
+            } else {
+                out.push(
+                    "JDK 17 or 21 not found (needed for Android Gradle builds): install Temurin JDK 21 and set JAVA_HOME"
+                        .to_owned(),
+                );
+            }
         }
         out
     }
@@ -57,6 +64,7 @@ impl DoctorExtras {
         report["clippy"] = json!(self.clippy);
         report["cargo_ndk"] = json!(self.cargo_ndk);
         report["jdk"] = json!(self.jdk);
+        report["java"] = json!(self.java);
         report["jdk_ok"] = json!(self.jdk_ok);
         report["rustc_ok"] = json!(self.rustc_ok);
         self.linux.insert_json(report);
@@ -99,6 +107,7 @@ pub(crate) fn probe_doctor_extras() -> DoctorExtras {
     let clippy = tool_first_line("cargo", &["clippy", "--version"]);
     let cargo_ndk = tool_first_line("cargo", &["ndk", "--version"]);
     let jdk = tool_first_line("javac", &["-version"]);
+    let java = tool_first_line("java", &["-version"]);
     let jdk_ok = jdk.as_deref().is_some_and(is_supported_jdk);
     let rustc_ok = tool_first_line("rustc", &["--version"])
         .as_deref()
@@ -111,6 +120,7 @@ pub(crate) fn probe_doctor_extras() -> DoctorExtras {
         clippy,
         cargo_ndk,
         jdk,
+        java,
         jdk_ok,
         rustc_ok,
         linux,
@@ -248,5 +258,28 @@ mod tests {
         assert!(is_supported_rustc("rustc 1.100.1 (def5678 2026-10-01)"));
         assert!(!is_supported_rustc("rustc 1.95.0 (old)"));
         assert!(!is_supported_rustc("not rustc"));
+    }
+
+    #[test]
+    fn warns_when_jre_present_without_javac() {
+        let extras = DoctorExtras {
+            rustfmt: Some("rustfmt 1.0".to_owned()),
+            clippy: Some("clippy 0.1".to_owned()),
+            cargo_ndk: Some("cargo-ndk 4.0".to_owned()),
+            jdk: None,
+            java: Some("openjdk version \"21.0.5\"".to_owned()),
+            jdk_ok: false,
+            rustc_ok: true,
+            linux: crate::doctor_linux::LinuxDesktopProbes::probe(),
+            sccache: None,
+            shared_target_dir: None,
+        };
+        let warnings = extras.warnings();
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("JRE found without javac; install full JDK 21")),
+            "{warnings:?}"
+        );
     }
 }

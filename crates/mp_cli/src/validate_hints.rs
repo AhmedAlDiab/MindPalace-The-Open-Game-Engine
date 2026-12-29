@@ -285,6 +285,14 @@ fn enum_hint(path: &str, message: &str) -> String {
             .unwrap_or("");
         let suggestion = if bad.is_empty() {
             String::new()
+        } else if (path.contains("WidgetDef") || path.contains(".ui.") || path.contains(".type"))
+            && let Some(alias) = match bad {
+                "grid" => Some("grid_layout"),
+                "label" => Some("text"),
+                _ => None,
+            }
+        {
+            format!("did you mean `{alias}`? ")
         } else {
             crate::suggest::format_suggestion_prefix(bad, &variants)
         };
@@ -296,7 +304,19 @@ fn enum_hint(path: &str, message: &str) -> String {
         &["left", "center", "right"]
     } else if path.contains("WidgetDef") || path.contains(".type") {
         &[
-            "stack", "text", "button", "toggle", "slider", "scroll", "image", "modal",
+            "stack",
+            "text",
+            "button",
+            "toggle",
+            "slider",
+            "scroll",
+            "image",
+            "modal",
+            "progress_bar",
+            "gauge",
+            "badge",
+            "grid_layout",
+            "radial_dial",
         ]
     } else {
         &[]
@@ -561,5 +581,27 @@ mod tests {
             assert_eq!(report.warnings[0].message, "0");
             assert!(!cap_for_json(&mut report));
         }
+    }
+
+    #[test]
+    fn widget_type_alias_hints_suggest_grid_layout_and_text() {
+        let mut report = ValidationReport::default();
+        report.errors.push(err(
+            "$.ui.root.type",
+            "INVALID_VALUE",
+            "unknown variant `grid`, expected one of `stack`, `text`, `grid_layout`",
+        ));
+        report.errors.push(err(
+            "$.ui.root.children[0].type",
+            "INVALID_VALUE",
+            "unknown variant `label`, expected one of `stack`, `text`, `button`",
+        ));
+        enrich(&mut report);
+        assert!(
+            report.errors[0]
+                .hint
+                .contains("did you mean `grid_layout`?")
+        );
+        assert!(report.errors[1].hint.contains("did you mean `text`?"));
     }
 }

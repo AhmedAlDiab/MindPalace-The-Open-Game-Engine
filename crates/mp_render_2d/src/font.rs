@@ -226,62 +226,64 @@ pub fn layout_text_into(
     out: &mut Vec<QuadInstance>,
 ) {
     let scale = size_px.max(0.0001) / meta.size.max(0.0001);
-    let line_height = meta.line_height.max(0.0) * scale;
-    let start_x = origin[0];
-    let mut pen_x = origin[0];
-    let mut pen_y = origin[1];
-    let mut line_start = out.len();
+    let mut state = (out, 0usize);
+    state.1 = state.0.len();
 
-    for ch in text.chars() {
-        if ch == '\n' {
-            align_line(out, line_start, pen_x - start_x, align);
-            pen_x = start_x;
-            pen_y += line_height;
-            line_start = out.len();
-            continue;
-        }
+    crate::font_wrap::walk_wrapped(
+        meta,
+        text,
+        origin,
+        size_px,
+        max_width,
+        &mut state,
+        |(out, _), ch, pen_x, pen_y, _adv| {
+            if let Some(glyph) = glyph_for(meta, ch)
+                && glyph.w > 0
+                && glyph.h > 0
+            {
+                let width = glyph.w as f32 * scale;
+                let height = glyph.h as f32 * scale;
+                let center = [
+                    pen_x + (glyph.offset_x + glyph.w as f32 * 0.5) * scale,
+                    pen_y + (glyph.offset_y + glyph.h as f32 * 0.5) * scale,
+                ];
+                out.push(QuadInstance::msdf(
+                    center,
+                    [width, height],
+                    0.0,
+                    glyph_uv(meta, glyph),
+                    color,
+                    atlas_id,
+                    meta.px_range,
+                    z_layer,
+                ));
+            }
+        },
+        |(out, line_start), line_width| {
+            align_line(out, *line_start, line_width, align);
+            *line_start = out.len();
+        },
+    );
+}
 
-        let glyph = glyph_for(meta, ch);
-        let advance = glyph
-            .map(|glyph| glyph.advance * scale)
-            .unwrap_or_else(|| size_px * 0.25);
-
-        if let Some(max_width) = max_width
-            && pen_x > start_x
-            && pen_x - start_x + advance > max_width
-        {
-            align_line(out, line_start, pen_x - start_x, align);
-            pen_x = start_x;
-            pen_y += line_height;
-            line_start = out.len();
-        }
-
-        if let Some(glyph) = glyph
-            && glyph.w > 0
-            && glyph.h > 0
-        {
-            let width = glyph.w as f32 * scale;
-            let height = glyph.h as f32 * scale;
-            let center = [
-                pen_x + (glyph.offset_x + glyph.w as f32 * 0.5) * scale,
-                pen_y + (glyph.offset_y + glyph.h as f32 * 0.5) * scale,
-            ];
-            out.push(QuadInstance::msdf(
-                center,
-                [width, height],
-                0.0,
-                glyph_uv(meta, glyph),
-                color,
-                atlas_id,
-                meta.px_range,
-                z_layer,
-            ));
-        }
-
-        pen_x += advance;
-    }
-
-    align_line(out, line_start, pen_x - start_x, align);
+/// Measure text bounds `[width, height]` using the exact word-aware wrapping
+/// rules of [`layout_text_into`]. Performs zero heap allocations.
+pub fn measure_text_bounds(
+    meta: &MsdfFontMeta,
+    text: &str,
+    size_px: f32,
+    max_width: Option<f32>,
+) -> [f32; 2] {
+    crate::font_wrap::walk_wrapped(
+        meta,
+        text,
+        [0.0, 0.0],
+        size_px,
+        max_width,
+        &mut (),
+        |_, _, _, _, _| {},
+        |_, _| {},
+    )
 }
 
 /// Measure text using the same wrapping rules as [`layout_text`].
@@ -291,34 +293,7 @@ pub fn measure_text(
     size_px: f32,
     max_width: Option<f32>,
 ) -> [f32; 2] {
-    let scale = size_px.max(0.0001) / meta.size.max(0.0001);
-    let line_height = meta.line_height.max(0.0) * scale;
-    let mut pen_x: f32 = 0.0;
-    let mut max_line: f32 = 0.0;
-    let mut lines = 1.0f32;
-
-    for ch in text.chars() {
-        if ch == '\n' {
-            max_line = max_line.max(pen_x);
-            pen_x = 0.0;
-            lines += 1.0;
-            continue;
-        }
-        let advance = glyph_for(meta, ch)
-            .map(|glyph| glyph.advance * scale)
-            .unwrap_or_else(|| size_px * 0.25);
-        if let Some(max_width) = max_width
-            && pen_x > 0.0
-            && pen_x + advance > max_width
-        {
-            max_line = max_line.max(pen_x);
-            pen_x = 0.0;
-            lines += 1.0;
-        }
-        pen_x += advance;
-    }
-    max_line = max_line.max(pen_x);
-    [max_line, lines * line_height]
+    measure_text_bounds(meta, text, size_px, max_width)
 }
 
 #[cfg(test)]
@@ -525,5 +500,76 @@ mod tests {
         // "AB" advances 22 + 22; a missing glyph would use the 10 px fallback.
         let measured = measure_text(&meta, "AB", 40.0, None);
         assert!((measured[0] - 44.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn word_wrapping_keeps_uppercase_tokens_intact() {
+        let mut meta = meta();
+        for ch in ['P', 'A', 'N', 'T', 'R', 'Y', 'C'] {
+            meta.glyphs.insert(
+                ch.to_string(),
+                MsdfGlyph {
+                    x: 0,
+                    y: 0,
+                    w: 10,
+                    h: 20,
+                    advance: 10.0,
+                    offset_x: 0.0,
+                    offset_y: -20.0,
+                },
+            );
+        }
+        // "PANTRY" = 60px, " " = 12px, "CAP" = 30px (total 102px).
+        // At max_width = 90px, old char-wrap emitted "PANTRY CA" / "P".
+        let quads = layout_text(
+            &meta,
+            0,
+            "PANTRY CAP",
+            [0.0, 0.0],
+            40.0,
+            [1.0; 4],
+            0.0,
+            Some(90.0),
+            TextAlign::Left,
+        );
+        assert_eq!(quads.len(), 9);
+        let y0 = quads[0].model_matrix[13];
+        let line1: usize = quads
+            .iter()
+            .filter(|q| (q.model_matrix[13] - y0).abs() < 1e-4)
+            .count();
+        let line2: usize = quads
+            .iter()
+            .filter(|q| (q.model_matrix[13] - (y0 + 48.0)).abs() < 1e-4)
+            .count();
+        assert_eq!(line1, 6, "first line must hold PANTRY");
+        assert_eq!(line2, 3, "second line must hold CAP");
+        let bounds = measure_text_bounds(&meta, "PANTRY CAP", 40.0, Some(90.0));
+        assert!((bounds[0] - 60.0).abs() < 1e-4);
+        assert!((bounds[1] - 96.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn word_wrapping_falls_back_to_char_break_for_long_token_and_handles_crlf() {
+        let meta = meta();
+        // Single unbroken token "ABAB" (88px) exceeds max_width (50px) -> 2 lines of 2 glyphs.
+        let bounds = measure_text_bounds(&meta, "ABAB", 40.0, Some(50.0));
+        assert!((bounds[0] - 44.0).abs() < 1e-4);
+        assert!((bounds[1] - 96.0).abs() < 1e-4);
+        // CRLF, CR, and LF all produce clean line breaks without fallback glyphs.
+        let crlf = layout_text(
+            &meta,
+            0,
+            "A\r\nB\rA",
+            [0.0, 0.0],
+            40.0,
+            [1.0; 4],
+            0.0,
+            None,
+            TextAlign::Left,
+        );
+        assert_eq!(crlf.len(), 3);
+        assert!((crlf[1].model_matrix[13] - (crlf[0].model_matrix[13] + 48.0)).abs() < 1e-4);
+        assert!((crlf[2].model_matrix[13] - (crlf[0].model_matrix[13] + 96.0)).abs() < 1e-4);
     }
 }

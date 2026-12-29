@@ -165,24 +165,37 @@ pub fn resolve_engine_root(flag: Option<&Path>) -> Result<EngineRoot, String> {
 /// Validate `dir` and record it as the fallback engine root.
 /// Returns the recorded file path.
 pub fn record_engine_root(dir: &Path) -> Result<PathBuf, String> {
+    let file = recorded_root_path().ok_or_else(|| {
+        "no per-user config directory is available; cannot record engine root".to_owned()
+    })?;
+    record_engine_root_to(dir, &file)
+}
+
+pub(crate) fn record_engine_root_to(dir: &Path, file: &Path) -> Result<PathBuf, String> {
     if !is_engine_root(dir) {
         return Err(format!(
             "{0} is not a MindPalace engine checkout (expected crates/mp_player/Cargo.toml under it)",
             dir.display()
         ));
     }
-    let file = recorded_root_path().ok_or_else(|| {
-        "no per-user config directory is available; cannot record engine root".to_owned()
-    })?;
     if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+        std::fs::create_dir_all(parent).map_err(|error| {
+            format!(
+                "could not record engine root to {} (failed to create {}): {error}",
+                file.display(),
+                parent.display()
+            )
+        })?;
     }
     let absolute =
         std::path::absolute(dir).map_err(|error| format!("invalid engine root: {error}"))?;
-    std::fs::write(&file, format!("{}\n", absolute.display()))
-        .map_err(|error| format!("could not write {}: {error}", file.display()))?;
-    Ok(file)
+    std::fs::write(file, format!("{}\n", absolute.display())).map_err(|error| {
+        format!(
+            "could not record engine root to {} (write failed): {error}",
+            file.display()
+        )
+    })?;
+    Ok(file.to_path_buf())
 }
 
 #[cfg(test)]
@@ -271,5 +284,21 @@ mod tests {
             config_dir_for("linux", blank),
             Some(PathBuf::from("/u/me/.config/mindpalace"))
         );
+    }
+
+    #[test]
+    fn record_engine_root_error_names_target_path_and_os_reason() {
+        let base = std::env::temp_dir().join(format!("mp-rec-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let engine = base.join("engine");
+        std::fs::create_dir_all(engine.join("crates/mp_player")).unwrap();
+        std::fs::write(engine.join("crates/mp_player/Cargo.toml"), "[package]\n").unwrap();
+        let blocker = base.join("config_file");
+        std::fs::write(&blocker, "not a directory").unwrap();
+        let target = blocker.join("mindpalace/engine-root.txt");
+        let err = record_engine_root_to(&engine, &target).unwrap_err();
+        assert!(err.contains(&target.display().to_string()), "{err}");
+        assert!(err.contains("failed to create"), "{err}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

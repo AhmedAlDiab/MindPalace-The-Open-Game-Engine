@@ -56,6 +56,10 @@ impl CargoScope {
         self.indexed_packages.clone()
     }
 
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
     /// Preserve `--locked` for established projects. A fresh scaffold has no
     /// lockfile yet, so Cargo must be allowed to create the first one.
     pub fn add_lock_args(&self, args: &mut Vec<String>) {

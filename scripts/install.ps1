@@ -6,8 +6,29 @@ $version = if ($env:MP_VERSION) { $env:MP_VERSION } else { "latest" }
 $installDir = if ($env:MP_INSTALL_DIR) { $env:MP_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "MindPalace\bin" }
 
 if ($version -eq "latest") {
-  $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing
-  $tag = $release.tag_name
+  $tag = $null
+  try {
+    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing
+    $tag = $release.tag_name
+  } catch {
+    # Fallback when the GitHub REST API rate-limits (HTTP 403/429).
+    try {
+      $req = [System.Net.HttpWebRequest]::Create("https://github.com/$repo/releases/latest")
+      $req.Method = "HEAD"
+      $req.AllowAutoRedirect = $false
+      $resp = $req.GetResponse()
+      try {
+        $loc = $resp.Headers["Location"]
+      } finally {
+        $resp.Close()
+      }
+      if ($loc -and $loc -match "/releases/tag/([^/?#]+)$") {
+        $tag = $Matches[1]
+      }
+    } catch {
+      $tag = $null
+    }
+  }
 } else {
   $tag = $version
 }

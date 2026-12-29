@@ -122,10 +122,20 @@ pub fn run_with_args<G: GamePlugin + Default>(raw: &[String]) -> ExitCode {
             return ExitCode::from(EXIT_VALIDATION);
         }
     };
+    let json_flag = args.iter().any(|a| a == "--json");
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("error: {}", error.message);
+            if json_flag && !matches!(error.code, EXIT_DIVERGENCE) {
+                print_json(&json!({
+                    "ok": false,
+                    "exit_code": error.code,
+                    "command": command,
+                    "error": error.message,
+                }));
+            } else {
+                eprintln!("error: {}", error.message);
+            }
             ExitCode::from(error.code)
         }
     }
@@ -1065,7 +1075,9 @@ pub(crate) fn upload_assets(
 
 /// Print a payload, capped at 32 KB unless the caller asked for `--verbose`.
 pub(crate) fn print_json_capped(value: &Value, verbose: bool) {
+    use std::io::Write;
     println!("{}", serialize_json_capped(value, verbose));
+    let _ = std::io::stdout().flush();
 }
 
 pub(crate) fn serialize_json_capped(value: &Value, verbose: bool) -> String {
@@ -1074,7 +1086,9 @@ pub(crate) fn serialize_json_capped(value: &Value, verbose: bool) -> String {
 }
 
 pub(crate) fn print_json(value: &Value) {
+    use std::io::Write;
     println!("{}", serialize_json(value));
+    let _ = std::io::stdout().flush();
 }
 
 fn serialize_json(value: &Value) -> String {

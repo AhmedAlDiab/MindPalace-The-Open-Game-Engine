@@ -1749,7 +1749,8 @@ fn run_compiled(
     command: &str,
     args: Vec<String>,
 ) -> Result<u8, CliError> {
-    cargo::run(root, package, command, &args, json_requested())
+    let want_json = json_requested() || args.iter().any(|a| a == "--json");
+    cargo::run(root, package, command, &args, want_json)
 }
 
 fn main() -> ExitCode {

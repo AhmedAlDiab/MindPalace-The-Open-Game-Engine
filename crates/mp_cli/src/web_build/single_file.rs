@@ -174,7 +174,36 @@ pub(crate) fn bundle_stage(
     );
 
     if playable_max_bytes.is_some() {
-        if html.contains("http://") || html.contains("https://") {
+        if super::url_scan::contains_external_url_in_js(&js_text) {
+            return Err(Failure::new(
+                ErrorClass::Publish,
+                "--playable bundle must not contain external http:// or https:// URLs",
+            ));
+        }
+        for (key, bytes) in &files {
+            if super::url_scan::is_license_asset(key) {
+                continue;
+            }
+            if let Ok(text) = std::str::from_utf8(bytes) {
+                let lower = key.to_ascii_lowercase();
+                let found = if lower.ends_with(".js") || lower.ends_with(".css") {
+                    super::url_scan::contains_external_url_in_js(text)
+                } else {
+                    let t = text.to_ascii_lowercase();
+                    t.contains("http://") || t.contains("https://")
+                };
+                if found {
+                    return Err(Failure::new(
+                        ErrorClass::Publish,
+                        format!(
+                            "--playable asset `{key}` must not contain external http:// or https:// URLs"
+                        ),
+                    ));
+                }
+            }
+        }
+        let cleaned_html = super::url_scan::strip_html_comments_and_script_comments(&html);
+        if cleaned_html.contains("http://") || cleaned_html.contains("https://") {
             return Err(Failure::new(
                 ErrorClass::Publish,
                 "--playable bundle must not contain external http:// or https:// URLs",

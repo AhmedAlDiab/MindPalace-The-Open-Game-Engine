@@ -76,6 +76,7 @@ pub use crate::motion::MotionError;
 pub use crate::overlay::{MAX_OVERLAY_BYTES, OverlayState};
 pub use crate::particles::{EmitterSpec, ParticlePool};
 pub use crate::pointer_look::PointerLookState;
+pub use crate::pointer_owner::{MAX_POINTER_SLOTS, PointerOwnership};
 pub use crate::save::{
     MAX_MIGRATION_HOPS, MigrationError, MigrationFn, MigrationStep, MigrationTable,
 };
@@ -90,8 +91,8 @@ pub use crate::ui::{
     ui_tree_for,
 };
 pub use crate::{
-    FixedStage, GameApp, GamePlugin, PRIMARY_POINTER_ID, RenderStage, RenderStageFuture,
-    TouchEvent, TouchPhase,
+    FixedStage, GameApp, GamePlugin, PRIMARY_POINTER_ID, PlaytestHint, RenderStage,
+    RenderStageFuture, TouchEvent, TouchPhase,
 };
 pub use crate::{GestureConfig, GestureEvent, GestureKind, SwipeDir4, SwipeDir8};
 pub use crate::{LevelFailure, LevelSolveOutcome, LevelSpec};

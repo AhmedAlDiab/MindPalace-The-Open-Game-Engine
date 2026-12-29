@@ -79,7 +79,8 @@ pub(crate) fn run(
         if let Err(failure) = effective_portal.verify_external_urls(html) {
             errors.push(format!("index.html: {}", failure.excerpt.join("; ")));
         }
-        let lower = html.to_ascii_lowercase();
+        let cleaned = super::url_scan::strip_html_comments_and_script_comments(html);
+        let lower = cleaned.to_ascii_lowercase();
         if lower.contains("\"//") || lower.contains("'//") {
             errors.push("index.html: contains disallowed protocol-relative URL".to_owned());
         }

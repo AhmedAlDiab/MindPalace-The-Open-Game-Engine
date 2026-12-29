@@ -238,6 +238,9 @@ fn classify_file(rel_posix: &str) -> &'static str {
     {
         return "scenes";
     }
+    if lower.ends_with(".msdf.rgba") || lower.ends_with(".msdf.json") {
+        return "fonts";
+    }
     let ext = lower
         .rsplit('.')
         .next()
@@ -250,5 +253,17 @@ fn classify_file(rel_posix: &str) -> &'static str {
         "ttf" | "otf" | "woff" | "woff2" | "fnt" => "fonts",
         "glb" | "gltf" | "mpm" | "mpm1" | "mpm2" | "obj" => "meshes",
         _ => "other",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_msdf_font_assets_under_fonts() {
+        assert_eq!(classify_file("assets/ui.msdf.rgba"), "fonts");
+        assert_eq!(classify_file("assets/ui.msdf.json"), "fonts");
+        assert_eq!(classify_file("assets/ui.atlas.json"), "other");
     }
 }

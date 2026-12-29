@@ -92,3 +92,40 @@ fn landscape_profiles_use_short_edge_for_dp_density() {
     );
     assert!(violations.is_empty(), "{violations:?}");
 }
+
+#[test]
+fn panel_container_wrapping_children_emits_zero_overlap_violations() {
+    let base =
+        |target: &str, rect: [f32; 4], container: bool, interactive: bool| WidgetAuditInput {
+            target: target.into(),
+            rect,
+            truncated: false,
+            overflowed: false,
+            out_of_bounds: false,
+            interactive,
+            container,
+            disabled: false,
+            has_label: false,
+            font_px: 24.0,
+            surface_srgb: [0.1, 0.1, 0.1, 1.0],
+            text_srgb: [1.0, 1.0, 1.0, 1.0],
+            bg_srgb: [0.0, 0.0, 0.0, 1.0],
+        };
+    let widgets = [
+        base("hud_row_panel", [16.0, 16.0, 800.0, 160.0], true, false),
+        base("hp_bar", [32.0, 32.0, 300.0, 40.0], false, false),
+        base("btn_pause", [640.0, 24.0, 160.0, 144.0], false, true),
+    ];
+    let violations = collect_matrix_violations(
+        &widgets,
+        &[],
+        [1080.0, 2400.0],
+        DEFAULT_PROFILES[1],
+        1.0,
+        0.0,
+    );
+    assert!(
+        !violations.iter().any(|v| v.kind == "overlap"),
+        "container panel must not trigger overlap with children: {violations:?}"
+    );
+}

@@ -112,18 +112,20 @@ pub(crate) fn run_shots(
         }
         let ui = mp_runtime::replay::run_replay_with_ui(&mut app, script, shot.tick);
         let (canvas_w, canvas_h) = app.canvas_size();
+        let shot_w = shot.width.unwrap_or(canvas_w);
+        let shot_h = shot.height.unwrap_or(canvas_h);
 
-        let needs_new = !matches!(renderer, Some((w, h, _)) if w == shot.width && h == shot.height);
+        let needs_new = !matches!(renderer, Some((w, h, _)) if w == shot_w && h == shot_h);
         if needs_new {
-            let created = HeadlessRenderer::new(shot.width, shot.height)
+            let created = HeadlessRenderer::new(shot_w, shot_h)
                 .map_err(|e| CliError::toolchain(e.to_string()))?;
-            renderer = Some((shot.width, shot.height, created));
+            renderer = Some((shot_w, shot_h, created));
         }
         let (_, _, r) = renderer.as_mut().expect("renderer initialized");
         let _textures = upload_headless_assets(&app, r)?;
         let viewport = Some(fit_viewport(
-            shot.width,
-            shot.height,
+            shot_w,
+            shot_h,
             canvas_w as f32 / canvas_h as f32,
         ));
         r.render(
@@ -166,7 +168,7 @@ pub(crate) fn run_shots(
             .map_err(|e| CliError::toolchain(e.to_string()))?;
         let stats = mp_tools::pixel_stats_within(&rgba, app.background_srgb8(), 1);
         let snapshot = app.snapshot();
-        mp_tools::write_png(&shot.out_path, shot.width, shot.height, &rgba).map_err(|e| {
+        mp_tools::write_png(&shot.out_path, shot_w, shot_h, &rgba).map_err(|e| {
             CliError::asset(format!("could not write {}: {e}", shot.out_path.display()))
         })?;
         let blank = stats.non_background == 0;
@@ -175,6 +177,8 @@ pub(crate) fn run_shots(
         }
         entries.push(entry_json(
             shot,
+            shot_w,
+            shot_h,
             &snapshot.state_hash,
             stats,
             blank,
@@ -222,8 +226,11 @@ pub(crate) fn run_shots(
     Ok(0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn entry_json(
     shot: &ResolvedShot,
+    width: u32,
+    height: u32,
     state_hash: &str,
     stats: mp_tools::PixelStats,
     blank: bool,
@@ -234,8 +241,8 @@ fn entry_json(
         "name": shot.name,
         "scene": shot.scene.display().to_string(),
         "out": shot.out_path.display().to_string(),
-        "width": shot.width,
-        "height": shot.height,
+        "width": width,
+        "height": height,
         "tick": shot.tick,
         "hide_ui": shot.hide_ui,
         "non_background_pixels": stats.non_background,

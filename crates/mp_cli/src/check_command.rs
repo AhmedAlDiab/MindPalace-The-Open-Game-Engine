@@ -34,6 +34,7 @@ struct StageResult {
 pub(crate) fn run(options: Options) -> Result<u8, CliError> {
     let mut stages = Vec::new();
     let mut recorded_skips: Vec<&'static str> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
     let manifest_root = if options.path.is_file() {
         options.path.parent().unwrap_or(Path::new("."))
     } else {
@@ -56,7 +57,15 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             stages.push(luau_stage);
         }
         if code != 0 {
-            return finish(&options, stages, &recorded_skips, code, None, None);
+            return finish(
+                &options,
+                stages,
+                &recorded_skips,
+                &warnings,
+                code,
+                None,
+                None,
+            );
         }
     }
     if let Some(scope) = cargo_scope(&options.path) {
@@ -78,7 +87,13 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                 "toolchain": true,
                 "diagnostics": diagnostics,
             }));
-            return finish(&options, stages, &recorded_skips, 4, None, None);
+            return finish(&options, stages, &recorded_skips, &warnings, 4, None, None);
+        }
+        if !scope.is_locked() {
+            warnings.push(
+                "Cargo.lock not found; ran cargo without --locked — run `cargo generate-lockfile` to lock dependencies"
+                    .to_owned(),
+            );
         }
         for (name, args) in rust_stages(&scope) {
             let stage = run_cargo(&scope.root, &args);
@@ -86,7 +101,15 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             stages.push(cargo_stage_json(name, &args, &stage, options.verbose));
             if failed {
                 let code = if stage.toolchain { 4 } else { 1 };
-                return finish(&options, stages, &recorded_skips, code, None, None);
+                return finish(
+                    &options,
+                    stages,
+                    &recorded_skips,
+                    &warnings,
+                    code,
+                    None,
+                    None,
+                );
             }
         }
     } else {
@@ -109,6 +132,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             &options,
             stages,
             &recorded_skips,
+            &warnings,
             validate.code_or_validation(),
             None,
             None,
@@ -149,6 +173,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             &options,
             stages,
             &recorded_skips,
+            &warnings,
             sim.code_or_validation(),
             None,
             None,
@@ -194,6 +219,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                 &options,
                 stages,
                 &recorded_skips,
+                &warnings,
                 snap.code_or_validation(),
                 ui_problems,
                 None,
@@ -244,6 +270,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                     &options,
                     stages,
                     &recorded_skips,
+                    &warnings,
                     matrix.code_or_validation(),
                     ui_problems,
                     None,
@@ -271,6 +298,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                 &options,
                 stages,
                 &recorded_skips,
+                &warnings,
                 crate::EXIT_VALIDATION,
                 ui_problems,
                 None,
@@ -312,13 +340,22 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             &options,
             stages,
             &recorded_skips,
+            &warnings,
             crate::EXIT_DIVERGENCE,
             ui_problems,
             Some("BUDGET_EXCEEDED"),
         );
     }
 
-    finish(&options, stages, &recorded_skips, 0, ui_problems, None)
+    finish(
+        &options,
+        stages,
+        &recorded_skips,
+        &warnings,
+        0,
+        ui_problems,
+        None,
+    )
 }
 
 fn rust_stages(scope: &CargoScope) -> Vec<(&'static str, Vec<String>)> {
@@ -459,6 +496,7 @@ fn finish(
     options: &Options,
     stages: Vec<Value>,
     recorded_skips: &[&str],
+    warnings: &[String],
     code: u8,
     ui_problems: Option<u64>,
     error_code: Option<&str>,
@@ -469,6 +507,9 @@ fn finish(
         "stages":stages,
         "ui_problems":ui_problems,
     });
+    if !warnings.is_empty() {
+        report["warnings"] = json!(warnings);
+    }
     if code == 0 {
         crate::stage_guard::assert_skipped_stages_declared(&report, recorded_skips)?;
     }

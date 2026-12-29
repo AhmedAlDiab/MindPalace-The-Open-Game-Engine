@@ -81,22 +81,70 @@ fn unc_root(norm: &str) -> Option<&str> {
     Some(&norm[..len])
 }
 
+/// Lexically normalize `.` and `..` segments without touching the filesystem.
+fn lexical_normalize(path: &str) -> String {
+    let norm = normalize_manifest_path(path);
+    let unc = unc_root(&norm).map(str::to_owned);
+    let (prefix, rest) = if let Some(ref root) = unc {
+        (root.as_str(), norm[root.len()..].trim_start_matches('/'))
+    } else if let Some(stripped) = norm.strip_prefix('/') {
+        ("/", stripped)
+    } else {
+        let bytes = norm.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'/'
+        {
+            (&norm[..3], &norm[3..])
+        } else {
+            ("", norm.as_str())
+        }
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in rest.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if let Some(last) = parts.last()
+                    && *last != ".."
+                {
+                    parts.pop();
+                } else if prefix.is_empty() {
+                    parts.push("..");
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    let body = parts.join("/");
+    if prefix.is_empty() {
+        body
+    } else if prefix.ends_with('/') {
+        format!("{prefix}{body}")
+    } else if body.is_empty() {
+        prefix.to_owned()
+    } else {
+        format!("{prefix}/{body}")
+    }
+}
+
 /// Compute the engine `crates/` path relative to `project` when both share a
-/// root, or return a normalized absolute forward-slash path otherwise.
+/// real directory ancestor, or return a normalized absolute forward-slash path otherwise.
 pub fn engine_crates(project: &Path, engine: &Path) -> String {
     let raw_proj = manifest_path_string(project);
     let raw_eng = manifest_path_string(engine);
     let proj_norm = if is_manifest_path_absolute(&raw_proj) {
-        raw_proj
+        lexical_normalize(&raw_proj)
     } else {
         let abs = std::path::absolute(project).unwrap_or_else(|_| project.to_path_buf());
-        manifest_path_string(&abs)
+        lexical_normalize(&manifest_path_string(&abs))
     };
     let eng_root = if is_manifest_path_absolute(&raw_eng) {
-        raw_eng
+        lexical_normalize(&raw_eng)
     } else {
         let abs = std::path::absolute(engine).unwrap_or_else(|_| engine.to_path_buf());
-        manifest_path_string(&abs)
+        lexical_normalize(&manifest_path_string(&abs))
     };
     let eng_crates = if eng_root == "/" {
         "/crates".to_owned()
@@ -113,7 +161,10 @@ pub fn engine_crates(project: &Path, engine: &Path) -> String {
     let from: Vec<_> = project_pb.components().collect();
     let to: Vec<_> = engine_pb.components().collect();
     let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
-    if shared == 0 {
+    let has_shared_dir = from[..shared]
+        .iter()
+        .any(|c| matches!(c, Component::Normal(_)));
+    if !has_shared_dir {
         return eng_crates;
     }
     let mut result = PathBuf::new();
@@ -210,5 +261,49 @@ mod tests {
             &engine_crate_toml_path(&got, "mp_runner", true),
             "//server/share/mp/crates/mp_runner",
         );
+    }
+
+    #[test]
+    fn engine_paths_resolve_from_root_and_child_in_temp_and_sibling_layouts() {
+        let base = std::env::temp_dir().join(format!("mp-scaffold-paths-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let engine = base.join("engine");
+        let crate_dir = engine.join("crates/mp_runtime");
+        let sibling_proj = base.join("game");
+        let nested_proj = base.join("a/b/game");
+        std::fs::create_dir_all(&crate_dir).unwrap();
+        std::fs::create_dir_all(sibling_proj.join("core")).unwrap();
+        std::fs::create_dir_all(nested_proj.join("core")).unwrap();
+        std::fs::create_dir_all(nested_proj.join("host")).unwrap();
+
+        let expected = std::fs::canonicalize(&crate_dir).unwrap();
+        for proj in [&sibling_proj, &nested_proj] {
+            let rel_base = engine_crates(proj, &engine);
+            let root_lit = engine_crate_toml_path(&rel_base, "mp_runtime", false);
+            let child_lit = engine_crate_toml_path(&rel_base, "mp_runtime", true);
+            let root_str: String = toml::from_str::<toml::Value>(&format!("p = {root_lit}"))
+                .unwrap()["p"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let child_str: String = toml::from_str::<toml::Value>(&format!("p = {child_lit}"))
+                .unwrap()["p"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            assert_eq!(
+                std::fs::canonicalize(proj.join(&root_str)).unwrap(),
+                expected
+            );
+            assert_eq!(
+                std::fs::canonicalize(proj.join("core").join(&child_str)).unwrap(),
+                expected
+            );
+        }
+        // Distinct top-level directories stay absolute (never `../../../../...`).
+        let disj = engine_crates(Path::new("/tmp/my_game"), Path::new("/opt/mp_engine"));
+        assert_eq!(disj, "/opt/mp_engine/crates");
+        assert_eq!(child_engine_crates(&disj), "/opt/mp_engine/crates");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

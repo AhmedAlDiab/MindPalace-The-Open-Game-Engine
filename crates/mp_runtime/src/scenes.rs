@@ -22,6 +22,7 @@ struct SceneState {
     camera_rig: CameraRig,
     motion: Box<crate::motion_app::MotionState>,
     ui_badges: Vec<crate::ui::Badge>,
+    ui_widget_names: Vec<Option<String>>,
     fx: FxState,
     atlases: BTreeMap<String, AtlasAsset>,
     fonts: BTreeMap<String, FontAsset>,
@@ -41,6 +42,7 @@ impl SceneState {
             camera_rig,
             motion,
             ui_badges,
+            ui_widget_names,
             fx,
             atlases,
             fonts
@@ -58,6 +60,7 @@ impl SceneState {
             camera_rig: app.camera_rig,
             motion: app.motion,
             ui_badges: app.ui_badges,
+            ui_widget_names: app.ui_widget_names,
             fx: app.fx,
             atlases: app.atlases,
             fonts: app.fonts,
@@ -271,6 +274,8 @@ impl GameApp {
         self.strokes.clear();
         self.keyboard.clear();
         self.pointer_look.clear_scene_input();
+        self.pointer_ownership.release_all_pointers();
+        self.playtest_hint = crate::PlaytestHint::Playing;
         self.overlay.clear();
         self.ui_events.clear();
         self.ui_events_unscaled_seen = 0;
