@@ -149,6 +149,55 @@ fn dispatch_op(
     let args = match op {
         "validate" => vec!["validate".to_owned(), target, "--json".to_owned()],
         "map" => vec!["map".to_owned(), target, "--json".to_owned()],
+        "graph" => {
+            let mut a = vec!["graph".to_owned(), "query".to_owned(), target];
+            let qop = params.get("op").and_then(Value::as_str).unwrap_or("find");
+            if let Err(err) = reject_flag_injection("op", qop) {
+                return err;
+            }
+            a.extend(["--op".to_owned(), qop.to_owned()]);
+            for (key, flag) in [
+                ("symbol", "--symbol"),
+                ("kind", "--kind"),
+                ("direction", "--direction"),
+                ("scope", "--scope"),
+            ] {
+                if let Some(val) = params.get(key).and_then(Value::as_str) {
+                    if let Err(err) = reject_flag_injection(key, val) {
+                        return err;
+                    }
+                    a.extend([flag.to_owned(), val.to_owned()]);
+                }
+            }
+            for (key, flag) in [
+                ("depth", "--depth"),
+                ("limit", "--limit"),
+                ("max_bytes", "--max-bytes"),
+            ] {
+                if let Some(n) = params.get(key).and_then(Value::as_u64) {
+                    a.extend([flag.to_owned(), n.to_string()]);
+                }
+            }
+            for (key, flag) in [
+                ("exclude_tests", "--exclude-tests"),
+                ("include_ambiguous", "--include-ambiguous"),
+                ("allow_stale", "--allow-stale"),
+                ("verbose", "--verbose"),
+            ] {
+                if params.get(key).and_then(Value::as_bool) == Some(true) {
+                    a.push(flag.to_owned());
+                }
+            }
+            if let Some(o) = params.get("out").and_then(Value::as_str) {
+                let safe_out = match contain_path(canon_root, o, "out", false) {
+                    Ok(safe) => safe,
+                    Err(err) => return err,
+                };
+                a.extend(["--out".to_owned(), safe_out]);
+            }
+            a.push("--json".to_owned());
+            a
+        }
         "schema" => {
             let comp = params
                 .get("component")

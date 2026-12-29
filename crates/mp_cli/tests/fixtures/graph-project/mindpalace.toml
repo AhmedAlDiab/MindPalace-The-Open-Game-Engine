@@ -1,0 +1,9 @@
+[project]
+name = "graph_fixture"
+main_scene = "scenes/main.scene.json"
+
+[features]
+scripting = true
+
+[scripting]
+entry = "scripts/main.luau"

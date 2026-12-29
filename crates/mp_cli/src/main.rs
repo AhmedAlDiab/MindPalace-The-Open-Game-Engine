@@ -51,6 +51,7 @@ mod explain_command;
 mod fuzz_command;
 mod gen_sfx_command;
 mod genre_templates;
+mod graph_command;
 mod headless_env;
 mod help_command;
 mod icons;
@@ -144,6 +145,100 @@ struct Cli {
 
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Subcommand)]
+enum GraphCommand {
+    /// Build or verify `.mp/graph/graph.json`.
+    Build {
+        /// Project directory or file inside a project.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Custom output artifact path (contained inside project root).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Rebuild in memory and exit 3 if the on-disk artifact differs.
+        #[arg(long)]
+        check: bool,
+        /// Exit 5 if the computed digest does not match this SHA-256 hex.
+        #[arg(long = "expect-digest")]
+        expect_digest: Option<String>,
+        /// Exit 1 if any diagnostic was recorded during extraction.
+        #[arg(long)]
+        strict: bool,
+        /// Print stage timings to stderr only (never into JSON).
+        #[arg(long)]
+        timings: bool,
+        /// Emit compact JSON summary.
+        #[arg(long)]
+        json: bool,
+        /// Lift summary list caps (within the 32 KB stdout ceiling).
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Check whether `.mp/graph/graph.json` exists and is up to date.
+    Status {
+        /// Project directory or file inside a project.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Custom artifact path (contained inside project root).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Emit compact JSON status (`< 1 KB`).
+        #[arg(long)]
+        json: bool,
+        /// List every stale file.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Query `.mp/graph/graph.json` (find, callers, callees, blast, snippet).
+    Query {
+        /// Project directory or file inside a project.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Query operation: `find`, `callers`, `callees`, `blast`, or `snippet`.
+        #[arg(long)]
+        op: String,
+        /// Symbol id, bare name, or substring query.
+        #[arg(long)]
+        symbol: Option<String>,
+        /// Filter `find` results by node kind.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Traversal direction for `blast` (`reverse` or `forward`).
+        #[arg(long, default_value = "reverse")]
+        direction: String,
+        /// Maximum BFS depth for `blast` (default 2, max 8).
+        #[arg(long)]
+        depth: Option<usize>,
+        /// Maximum returned items.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Maximum snippet bytes (default 2000).
+        #[arg(long = "max-bytes")]
+        max_bytes: Option<usize>,
+        /// Scope filter for `find` (`src` or `all`).
+        #[arg(long, default_value = "all")]
+        scope: String,
+        /// Exclude test files from `find` results.
+        #[arg(long = "exclude-tests")]
+        exclude_tests: bool,
+        /// Include `unknown`-confidence edges in `blast`.
+        #[arg(long = "include-ambiguous")]
+        include_ambiguous: bool,
+        /// Custom artifact path (contained inside project root).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Allow querying a stale artifact.
+        #[arg(long = "allow-stale")]
+        allow_stale: bool,
+        /// Emit compact JSON result.
+        #[arg(long)]
+        json: bool,
+        /// Lift default result caps (within 32 KB ceiling).
+        #[arg(long)]
+        verbose: bool,
+    },
 }
 
 #[derive(clap::Args)]
@@ -336,6 +431,11 @@ enum Command {
         json: bool,
         #[arg(long)]
         verbose: bool,
+    },
+    /// Build or inspect the deterministic project knowledge graph.
+    Graph {
+        #[command(subcommand)]
+        command: GraphCommand,
     },
     /// Index the scene, its asset references and the owning Cargo packages.
     Map {
@@ -1736,6 +1836,71 @@ fn main() -> ExitCode {
             json,
             verbose,
         }),
+        Command::Graph { command } => match command {
+            GraphCommand::Build {
+                path,
+                out,
+                check,
+                expect_digest,
+                strict,
+                timings,
+                json,
+                verbose,
+            } => graph_command::run_build(graph_command::GraphBuildOptions {
+                path,
+                out,
+                check,
+                expect_digest,
+                strict,
+                timings,
+                json,
+                verbose,
+            }),
+            GraphCommand::Status {
+                path,
+                out,
+                json,
+                verbose,
+            } => graph_command::run_status(graph_command::GraphStatusOptions {
+                path,
+                out,
+                json,
+                verbose,
+            }),
+            GraphCommand::Query {
+                path,
+                op,
+                symbol,
+                kind,
+                direction,
+                depth,
+                limit,
+                max_bytes,
+                scope,
+                exclude_tests,
+                include_ambiguous,
+                out,
+                allow_stale,
+                json,
+                verbose,
+            } => graph_command::query::run_query(graph_command::query::GraphQueryOptions {
+                path,
+                op,
+                symbol,
+                kind,
+                direction,
+                depth,
+                limit,
+                max_bytes,
+                scope,
+                exclude_tests,
+                include_ambiguous,
+                out,
+                allow_stale,
+                json,
+                verbose,
+            }),
+        },
         Command::Map {
             json,
             verbose,

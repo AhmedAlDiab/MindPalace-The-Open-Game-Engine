@@ -1,0 +1,9 @@
+[project]
+name = "graph_broken"
+main_scene = "scenes/broken.scene.json"
+
+[features]
+scripting = true
+
+[scripting]
+entry = "scripts/broken.luau"
