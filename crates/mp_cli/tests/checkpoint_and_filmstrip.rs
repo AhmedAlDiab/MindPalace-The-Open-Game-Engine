@@ -328,3 +328,79 @@ fn checkpoint_delete_and_prune_keep_newest_and_reject_unsafe_ids() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn snap_filmstrip_renders_ui_and_rejects_oversized_sheet() {
+    let dir = temp_dir("film-ui");
+    let scene = dir.join("scenes/ui.scene.json");
+    std::fs::write(
+        &scene,
+        r#"{"version":1,"name":"ui_only","canvas":{"width":120,"height":160,"background":[0.0,0.0,0.0,1.0]},"root_entities":[],"ui":{"root":{"type":"stack","padding":[12,12,12,12],"fill":[0.2,0.8,0.4,1.0],"children":[{"type":"button","label":"PLAY","width":96,"height":64}]}}}"#,
+    )
+    .unwrap();
+    let out_png = dir.join("ui_strip.png");
+    let ok = Command::new(mp())
+        .args([
+            "snap",
+            "--scene",
+            scene.to_str().unwrap(),
+            "--filmstrip",
+            "--count",
+            "1",
+            "--width",
+            "64",
+            "--height",
+            "80",
+            "--out",
+            out_png.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        ok.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&ok.stdout),
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let img = mp_tools::png_ops::read_png(&out_png).expect("valid PNG");
+    let mut non_black = 0usize;
+    for y in 0..80usize {
+        let row = y * (img.width as usize) * 4;
+        for px in img.rgba[row..row + 64 * 4].as_chunks::<4>().0 {
+            if px[0] > 0 || px[1] > 0 || px[2] > 0 {
+                non_black += 1;
+            }
+        }
+    }
+    assert!(
+        non_black > 100,
+        "expected filmstrip to render authored UI pixels, got {non_black}"
+    );
+
+    // Oversized sheet request (32 * 2048 * 2064 * 4 > 64 MiB) must fail cleanly with exit 1.
+    let too_big = Command::new(mp())
+        .args([
+            "snap",
+            "--scene",
+            scene.to_str().unwrap(),
+            "--filmstrip",
+            "--count",
+            "32",
+            "--width",
+            "2048",
+            "--height",
+            "2048",
+            "--out",
+            dir.join("huge.png").to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(too_big.status.code(), Some(1));
+    let tj: serde_json::Value = serde_json::from_slice(&too_big.stdout).unwrap();
+    assert_eq!(tj["ok"], false);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

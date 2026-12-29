@@ -7,62 +7,11 @@ use crate::CliError;
 use crate::manifest::DEFAULT_SCENE;
 use crate::templates;
 
-/// `com.mindpalace.my_game` style application id.
-///
-/// Android rejects a `namespace` whose segments are not valid Java
-/// identifiers, so hyphens become underscores here (the Cargo package name
-/// keeps them).
-pub fn app_id(name: &str) -> String {
-    let segment: String = name
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() {
-                ch.to_ascii_lowercase()
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let segment = segment.trim_matches('_').to_owned();
-    let segment = if segment.is_empty() {
-        "game".to_owned()
-    } else {
-        segment
-    };
-    let segment = if segment.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
-        format!("g{segment}")
-    } else {
-        segment
-    };
-    format!("com.mindpalace.{segment}")
-}
+#[path = "scaffold_names.rs"]
+mod names;
 
-/// Lower-case, hyphen-separated Cargo/package name.
-pub fn package_name(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() {
-                ch.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let trimmed = cleaned.trim_matches('-').to_owned();
-    if trimmed.is_empty() {
-        "game".to_owned()
-    } else if needs_prefix(&trimmed) {
-        format!("game-{trimmed}")
-    } else {
-        trimmed
-    }
-}
-
-/// Directory-name form of the package (used for the `namespace`).
-pub fn namespace(name: &str) -> String {
-    app_id(name)
-}
+pub(crate) use names::ident_for;
+pub use names::{app_id, namespace, package_name};
 
 /// Data-only project: scene + assets + `android/` shell + `mp_host.json`.
 pub fn write_data_project(root: &Path, name: &str) -> Result<(), CliError> {
@@ -80,18 +29,100 @@ pub fn write_data_project(root: &Path, name: &str) -> Result<(), CliError> {
     )
 }
 
-/// `--template rust`: a standalone Cargo project with the engine as path
-/// dependencies, its own empty `[workspace]`, the 16 KB cargo config, and the
-/// Android shell. Its directory is the Gradle `mpRepoRoot`.
-pub fn write_rust_project(root: &Path, name: &str, engine_root: &Path) -> Result<(), CliError> {
+/// Minimum supported Rust version emitted in scaffolded `Cargo.toml` manifests.
+pub const SCAFFOLD_RUST_VERSION: &str = "1.96.0";
+
+/// Pinned `wasm-bindgen` version emitted in scaffolded `wasm32` targets.
+pub const SCAFFOLD_WASM_BINDGEN: &str = "=0.2.130";
+
+/// Embedded fallback `.cargo/config.toml` for standalone `crates.io` scaffolds.
+pub const DEFAULT_CARGO_CONFIG_TOML: &str = "\
+[target.aarch64-linux-android]\n\
+rustflags = [\"-C\", \"link-arg=-Wl,-z,max-page-size=16384\"]\n\
+\n\
+[target.x86_64-linux-android]\n\
+rustflags = [\"-C\", \"link-arg=-Wl,-z,max-page-size=16384\"]\n";
+
+/// Dependency mode used when scaffolding Cargo manifests.
+#[derive(Clone, Copy, Debug)]
+pub enum EngineDepMode<'a> {
+    /// Local engine checkout path dependencies (default inside the workspace or with `--engine-path`).
+    LocalPath(&'a Path),
+    /// Standalone versioned `crates.io` dependencies (default when no engine checkout is resolved).
+    CratesIo(&'a str),
+}
+
+/// Format a dependency line for an engine crate in either local-path or crates.io mode.
+pub(crate) fn engine_dep_line(
+    alias: &str,
+    pkg: &str,
+    dir: &str,
+    mode: EngineDepMode<'_>,
+    child: bool,
+) -> String {
+    engine_dep_line_with_features(alias, pkg, dir, mode, child, &[])
+}
+
+/// Format an engine dependency line with optional Cargo feature flags.
+pub(crate) fn engine_dep_line_with_features(
+    alias: &str,
+    pkg: &str,
+    dir: &str,
+    mode: EngineDepMode<'_>,
+    child: bool,
+    features: &[&str],
+) -> String {
+    let feat = if features.is_empty() {
+        String::new()
+    } else {
+        let items = features
+            .iter()
+            .map(|f| format!("\"{f}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(", features = [{items}]")
+    };
+    match mode {
+        EngineDepMode::LocalPath(_) => {
+            let dir_name = pkg.replace("mindpalace-", "mp_").replace('-', "_");
+            let path_lit = crate::scaffold_paths::engine_crate_toml_path(dir, &dir_name, child);
+            format!("{alias} = {{ package = \"{pkg}\", path = {path_lit}{feat} }}")
+        }
+        EngineDepMode::CratesIo(ver) => {
+            format!("{alias} = {{ package = \"{pkg}\", version = \"{ver}\"{feat} }}")
+        }
+    }
+}
+
+/// Compute normalized engine `crates/` prefix for `mode`.
+pub(crate) fn engine_dir_for(root: &Path, mode: EngineDepMode<'_>) -> String {
+    match mode {
+        EngineDepMode::LocalPath(p) => crate::scaffold_paths::engine_crates(root, p),
+        EngineDepMode::CratesIo(_) => String::new(),
+    }
+}
+
+/// Read `.cargo/config.toml` from a local checkout or return the embedded 16 KB config.
+pub(crate) fn read_cargo_config(mode: EngineDepMode<'_>) -> Result<String, CliError> {
+    match mode {
+        EngineDepMode::LocalPath(engine_root) => {
+            std::fs::read_to_string(engine_root.join(".cargo/config.toml")).map_err(|error| {
+                CliError::asset(format!("could not read engine .cargo/config.toml: {error}"))
+            })
+        }
+        EngineDepMode::CratesIo(_) => Ok(DEFAULT_CARGO_CONFIG_TOML.to_owned()),
+    }
+}
+
+/// `--template rust` parameterized by [`EngineDepMode`].
+pub fn write_rust_project_with_mode(
+    root: &Path,
+    name: &str,
+    mode: EngineDepMode<'_>,
+) -> Result<(), CliError> {
     let package = package_name(name);
     let ident = ident_for(name);
-    let engine = crate::scaffold_paths::engine_crates(root, engine_root);
-    let child_engine = if std::path::Path::new(&engine).is_absolute() {
-        engine.clone()
-    } else {
-        format!("../{engine}")
-    };
+    let engine = engine_dir_for(root, mode);
     let crate_ident = package.replace('-', "_");
     let core_package = format!("{package}-core");
     let core_ident = format!("{crate_ident}_core");
@@ -102,19 +133,30 @@ pub fn write_rust_project(root: &Path, name: &str, engine_root: &Path) -> Result
     std::fs::create_dir_all(root.join("core/src")).map_err(io_error)?;
     std::fs::create_dir_all(root.join("host/src")).map_err(io_error)?;
 
+    let dep_runtime = engine_dep_line("mp_runtime", "mindpalace-runtime", &engine, mode, false);
+    let dep_schema = engine_dep_line("mp_schema", "mindpalace-schema", &engine, mode, false);
+    let dep_ph = engine_dep_line(
+        "mp_player_host",
+        "mindpalace-player-host",
+        &engine,
+        mode,
+        false,
+    );
+    let dep_android = engine_dep_line("mp_android", "mindpalace-android", &engine, mode, false);
+    let dep_web = engine_dep_line("mp_web", "mindpalace-web", &engine, mode, false);
+    let child_runtime = engine_dep_line("mp_runtime", "mindpalace-runtime", &engine, mode, true);
+    let child_runner = engine_dep_line("mp_runner", "mindpalace-runner", &engine, mode, true);
+
     let cargo = format!(
         r#"[package]
 name = "{package}"
 version = "0.1.0"
 edition = "2024"
+rust-version = "{SCAFFOLD_RUST_VERSION}"
 
-# Standalone workspace: stops Cargo from walking up to another workspace, so
-# this directory is the Gradle `mpRepoRoot`.
 [workspace]
 members = ["core", "host"]
 
-# Feature names match `mindpalace.toml` and `mp_cli::manifest::cargo_features`.
-# They forward to `mp_android`, so an SDK is linked only when asked for.
 [features]
 default = []
 monetization-admob = ["mp_android/admob"]
@@ -122,22 +164,23 @@ monetization-levelplay = ["mp_android/levelplay"]
 billing-googleplay = ["mp_android/play-billing"]
 play-games = ["mp_android/play-games"]
 
-# cdylib ONLY: an `rlib` sibling disables the workspace `lto = "fat"` profile
-# for the Android library and costs about 750 KB in the release APK. The host
-# binary lives in `host/` and links the `core/` rlib instead.
 [lib]
 crate-type = ["cdylib"]
 path = "android/entry.rs"
 
 [dependencies]
 {core_package} = {{ path = "core" }}
-mp_runtime = {{ package = "mindpalace-runtime", path = "{engine}/mp_runtime" }}
-mp_schema = {{ package = "mindpalace-schema", path = "{engine}/mp_schema" }}
+{dep_runtime}
+{dep_schema}
 
 [target.'cfg(target_os = "android")'.dependencies]
-mp_player_host = {{ package = "mindpalace-player-host", path = "{engine}/mp_player_host" }}
+{dep_ph}
 log = "0.4"
-mp_android = {{ package = "mindpalace-android", path = "{engine}/mp_android" }}
+{dep_android}
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+{dep_web}
+wasm-bindgen = "{SCAFFOLD_WASM_BINDGEN}"
 
 [profile.dev]
 debug = "line-tables-only"
@@ -147,8 +190,6 @@ incremental = true
 opt-level = 0
 debug = false
 
-# Same size profile as the engine: without it the base APK misses the
-# < 5,000,000 B ceiling (no LTO, symbols kept, opt-level 3).
 [profile.release]
 opt-level = "z"
 lto = "fat"
@@ -162,27 +203,23 @@ opt-level = 3
 
 [profile.release.package.mindpalace-audio]
 opt-level = 3
+
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+strip = false
 "#
     );
     std::fs::write(root.join("Cargo.toml"), cargo).map_err(io_error)?;
 
     let core_cargo = format!(
-        r#"[package]
-name = "{core_package}"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-mp_runtime = {{ package = "mindpalace-runtime", path = "{child_engine}/mp_runtime" }}
-"#
+        "[package]\nname = \"{core_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{SCAFFOLD_RUST_VERSION}\"\n\n[dependencies]\n{child_runtime}\n"
     );
     std::fs::write(root.join("core/Cargo.toml"), core_cargo).map_err(io_error)?;
 
     let core_lib = format!(
-        "//! Game logic: components, fixed systems and plugin registration.\n\
-         //!\n\
-         //! This crate is an `rlib` so both the Android `cdylib` and the host\n\
-         //! binary link the same code without disabling Fat LTO.\n\n\
+        "//! Game logic: components, fixed systems and plugin registration.\n\n\
          use mp_runtime::prelude::*;\n\n\
          #[derive(Default)]\n\
          pub struct {ident};\n\n\
@@ -195,19 +232,7 @@ mp_runtime = {{ package = "mindpalace-runtime", path = "{child_engine}/mp_runtim
     std::fs::write(root.join("core/src/lib.rs"), core_lib).map_err(io_error)?;
 
     let host_cargo = format!(
-        r#"[package]
-name = "{host_package}"
-version = "0.1.0"
-edition = "2024"
-
-[[bin]]
-name = "{package}"
-path = "src/main.rs"
-
-[dependencies]
-{core_package} = {{ path = "../core" }}
-mp_runner = {{ package = "mindpalace-runner", path = "{child_engine}/mp_runner" }}
-"#
+        "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{SCAFFOLD_RUST_VERSION}\"\n\n[[bin]]\nname = \"{package}\"\npath = \"src/main.rs\"\n\n[dependencies]\n{core_package} = {{ path = \"../core\" }}\n{child_runner}\n"
     );
     std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;
 
@@ -219,18 +244,18 @@ mp_runner = {{ package = "mindpalace-runner", path = "{child_engine}/mp_runner" 
     );
     std::fs::write(root.join("host/src/main.rs"), host_main).map_err(io_error)?;
 
-    // 16 KB page-size link flags for both shipped ABIs.
-    let config =
-        std::fs::read_to_string(engine_root.join(".cargo/config.toml")).map_err(|error| {
-            CliError::asset(format!("could not read engine .cargo/config.toml: {error}"))
-        })?;
-    std::fs::write(root.join(".cargo/config.toml"), config).map_err(io_error)?;
+    std::fs::write(root.join(".cargo/config.toml"), read_cargo_config(mode)?).map_err(io_error)?;
 
     let entry = format!(
-        "//! Generated Android cdylib entry. Game logic lives in `{core_package}`.\n\n\
+        "//! Generated Android/Web cdylib entry. Game logic lives in `{core_package}`.\n\n\
          pub use {core_ident}::{ident};\n\n\
          #[cfg(target_os = \"android\")]\n\
-         mp_player_host::android_entry!({ident});\n"
+         mp_player_host::android_entry!({ident});\n\n\
+         #[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\n\
+         #[wasm_bindgen::prelude::wasm_bindgen(start)]\n\
+         pub fn start() -> Result<(), wasm_bindgen::JsValue> {{\n\
+         \x20   mp_web::start_2d({ident})\n\
+         }}\n"
     );
     std::fs::write(root.join("android/entry.rs"), entry).map_err(io_error)?;
 
@@ -242,41 +267,25 @@ mp_runner = {{ package = "mindpalace-runner", path = "{child_engine}/mp_runner" 
     templates::write_android_shell(root, &namespace(name), &app_id(name), name, &package)
 }
 
-pub(crate) fn ident_for(name: &str) -> String {
-    let mut ident = String::new();
-    let mut upper = true;
-    for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() {
-            if upper {
-                ident.push(ch.to_ascii_uppercase());
-                upper = false;
-            } else {
-                ident.push(ch);
-            }
-        } else {
-            upper = true;
-        }
+#[test]
+fn crates_io_mode_emits_versioned_deps_and_msrv() {
+    let root = std::env::temp_dir().join(format!("mp-crates-io-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    crate::project::scaffold(&root, "demo").unwrap();
+    write_rust_project_with_mode(&root, "demo", EngineDepMode::CratesIo("0.20.0")).unwrap();
+    assert!(!root.join("rust-toolchain.toml").exists());
+    for rel in ["Cargo.toml", "core/Cargo.toml", "host/Cargo.toml"] {
+        let text = std::fs::read_to_string(root.join(rel)).unwrap();
+        let parsed: toml::Value =
+            toml::from_str(&text).unwrap_or_else(|e| panic!("invalid TOML in {rel}: {e}\n{text}"));
+        assert_eq!(parsed["package"]["rust-version"].as_str(), Some("1.96.0"));
     }
-    if ident.is_empty() {
-        "Game".to_owned()
-    } else if needs_prefix(&ident) {
-        format!("Game{ident}")
-    } else {
-        ident
-    }
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains(r#"package = "mindpalace-runtime", version = "0.20.0""#));
+    assert!(cargo.contains(r#"package = "mindpalace-web", version = "0.20.0""#));
+    let _ = std::fs::remove_dir_all(&root);
 }
 
-fn needs_prefix(s: &str) -> bool {
-    s.as_bytes()[0].is_ascii_digit()||"as break const continue crate else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while async await dyn abstract become box do final macro override priv typeof unsized virtual yield try gen test build deps examples incremental".split_ascii_whitespace().any(|k|k==s)
-}
-#[test]
-fn scaffold_names_are_valid_for_java_and_rust() {
-    for n in ["123 game", "match", "Self", "---"] {
-        assert!(crate::manifest::validate_game_id(&app_id(n)).is_ok());
-        assert!(!needs_prefix(&package_name(n)));
-        assert!(!needs_prefix(&ident_for(n)));
-    }
-}
 pub(crate) fn io_error(error: std::io::Error) -> CliError {
     CliError::asset(format!("I/O failed: {error}"))
 }

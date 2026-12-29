@@ -78,37 +78,27 @@ pub fn scaffold_with_options(
             crate::project::scaffold(root, name)?;
             crate::scaffold::write_data_project(root, name)?;
         }
-        "rust" => {
-            let engine = crate::engine_path::resolve_engine_root(engine_flag)
-                .map_err(CliError::toolchain)?;
-            let path = std::path::absolute(engine.path)
-                .map_err(|error| CliError::asset(error.to_string()))?;
+        "rust" | "luau" | "3d" | "slice" => {
+            let owned_root = match crate::engine_path::resolve_engine_root(engine_flag) {
+                Ok(engine) => Some(
+                    std::path::absolute(engine.path)
+                        .map_err(|error| CliError::asset(error.to_string()))?,
+                ),
+                Err(_) if engine_flag.is_none() => None,
+                Err(msg) => return Err(CliError::toolchain(msg)),
+            };
+            let mode = match owned_root.as_deref() {
+                Some(path) => crate::scaffold::EngineDepMode::LocalPath(path),
+                None => crate::scaffold::EngineDepMode::CratesIo(env!("CARGO_PKG_VERSION")),
+            };
             crate::project::scaffold(root, name)?;
-            crate::scaffold::write_rust_project(root, name, &path)?;
-        }
-        "luau" => {
-            let engine = crate::engine_path::resolve_engine_root(engine_flag)
-                .map_err(CliError::toolchain)?;
-            let path = std::path::absolute(engine.path)
-                .map_err(|error| CliError::asset(error.to_string()))?;
-            crate::project::scaffold(root, name)?;
-            crate::scaffold_luau::write_luau_project(root, name, &path)?;
-        }
-        "3d" => {
-            let engine = crate::engine_path::resolve_engine_root(engine_flag)
-                .map_err(CliError::toolchain)?;
-            let path = std::path::absolute(engine.path)
-                .map_err(|error| CliError::asset(error.to_string()))?;
-            crate::project::scaffold(root, name)?;
-            crate::scaffold_3d::write_3d_project(root, name, &path)?;
-        }
-        "slice" => {
-            let engine = crate::engine_path::resolve_engine_root(engine_flag)
-                .map_err(CliError::toolchain)?;
-            let path = std::path::absolute(engine.path)
-                .map_err(|error| CliError::asset(error.to_string()))?;
-            crate::project::scaffold(root, name)?;
-            crate::scaffold_slice::write_slice_project(root, name, &path)?;
+            match template {
+                "rust" => crate::scaffold::write_rust_project_with_mode(root, name, mode)?,
+                "luau" => crate::scaffold_luau::write_luau_project_with_mode(root, name, mode)?,
+                "3d" => crate::scaffold_3d::write_3d_project_with_mode(root, name, mode)?,
+                "slice" => crate::scaffold_slice::write_slice_project_with_mode(root, name, mode)?,
+                _ => unreachable!(),
+            }
         }
         other => {
             return Err(CliError::validation(format!(

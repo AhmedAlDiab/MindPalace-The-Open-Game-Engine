@@ -6,7 +6,8 @@
 //! Primary types: [`WebBackend`], [`BundleManifest`], [`WebOptions`], and
 //! [`WebError`]. On `wasm32-unknown-unknown`, browser entry points
 //! `start_scene`, `start_scene_with_options`, `start_2d`,
-//! `start_2d_with_options`, `start_hybrid_3d`, `start_hybrid_3d_with_options`,
+//! `start_2d_with_options`, `start_3d`, `start_3d_with_options`,
+//! `start_hybrid_3d`, `start_hybrid_3d_with_options`, `start_hybrid_3d_with_setup`,
 //! and (with `scripting`) `start_scripted` / `start_scripted_with_options` are
 //! exported.
 //!
@@ -19,7 +20,11 @@ mod bundle;
 mod canvas_math;
 mod error;
 #[allow(dead_code)]
+mod hybrid_plan;
+#[allow(dead_code)]
 mod input_core;
+#[allow(dead_code)]
+mod keyboard_core;
 pub mod portal_bridge;
 #[allow(dead_code)]
 mod rebuild_budget;
@@ -44,7 +49,11 @@ mod host;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod hybrid;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod hybrid_draw;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod hybrid_render;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod hybrid_resources;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[allow(dead_code)]
 mod input;
@@ -57,13 +66,19 @@ mod platform_storage;
 mod render;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[allow(dead_code)]
+mod render_resources;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[allow(dead_code)]
 mod render_texture;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[allow(dead_code)]
 mod ui_draw;
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub use hybrid::{Hybrid3DFrame, Hybrid3DView, start_hybrid_3d, start_hybrid_3d_with_options};
+pub use hybrid::{
+    Hybrid3DFrame, Hybrid3DView, start_hybrid_3d, start_hybrid_3d_with_options,
+    start_hybrid_3d_with_setup,
+};
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use mp_runtime::GamePlugin;
@@ -89,6 +104,27 @@ pub fn start_2d<P: GamePlugin + 'static>(plugin: P) -> Result<(), wasm_bindgen::
 /// Start a 2D game plugin with explicit host options.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub fn start_2d_with_options<P: GamePlugin + 'static>(
+    plugin: P,
+    options: WebOptions,
+) -> Result<(), wasm_bindgen::JsValue> {
+    spawn_host(Some(Box::new(plugin)), options)
+}
+
+/// Start a 3D or hybrid game plugin with the default host options.
+///
+/// Uses the plugin's [`GamePlugin::render_stage`] hook before the 2D/HUD pass,
+/// matching the desktop and Android host lifecycle.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub fn start_3d<P: GamePlugin + 'static>(plugin: P) -> Result<(), wasm_bindgen::JsValue> {
+    start_3d_with_options(plugin, WebOptions::default())
+}
+
+/// Start a 3D or hybrid game plugin with explicit host options.
+///
+/// Uses the plugin's [`GamePlugin::render_stage`] hook before the 2D/HUD pass,
+/// matching the desktop and Android host lifecycle.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub fn start_3d_with_options<P: GamePlugin + 'static>(
     plugin: P,
     options: WebOptions,
 ) -> Result<(), wasm_bindgen::JsValue> {

@@ -4,7 +4,9 @@ use core::fmt;
 
 /// Monotonic identifier assigned to an entity. Snapshots sort by this value so
 /// two runs of the same simulation serialise byte-for-byte identically.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct StableId(pub u64);
 
 impl StableId {
@@ -84,5 +86,11 @@ mod tests {
         let mut ids = vec![StableId(10), StableId(2), StableId(33)];
         ids.sort();
         assert_eq!(ids, vec![StableId(2), StableId(10), StableId(33)]);
+    }
+
+    #[test]
+    fn stable_id_implements_serde() {
+        fn assert_serde<T: serde::Serialize + serde::de::DeserializeOwned>() {}
+        assert_serde::<StableId>();
     }
 }

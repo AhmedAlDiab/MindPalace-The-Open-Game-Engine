@@ -1,14 +1,14 @@
 //! Async browser WebGPU render host for the 2D scene and HUD.
 
-use mp_render::{CommandList, FrameStatus, RenderManager, RenderTargetRef, TextureFormat};
+use mp_render::{FrameStatus, RenderManager, TextureFormat};
 use mp_render_2d::{QuadBatch, QuadInstance, Renderer2D, fit_viewport};
-use mp_runtime::GameApp;
+use mp_runtime::{GameApp, GamePlugin, RenderStage};
 use web_sys::HtmlCanvasElement;
 
 use crate::WebBackend;
 use crate::WebError;
+use crate::render_resources::{build_resources, map_wgpu_format, record_present};
 use crate::render_texture::{TextureCache, load_uploads};
-use crate::ui_draw::draw_ui_passes;
 
 const SCENE_CAPACITY: usize = 4096;
 const UI_CAPACITY: usize = 1024;
@@ -19,6 +19,8 @@ pub(crate) struct RenderHost {
     renderer: Renderer2D,
     format: TextureFormat,
     backend: WebBackend,
+    render_stage: Option<Box<dyn RenderStage>>,
+    render_stage_format: Option<TextureFormat>,
     textures: TextureCache,
     ui: Option<mp_runtime::UiTree>,
     batch: QuadBatch,
@@ -36,75 +38,6 @@ impl Drop for RenderHost {
     }
 }
 
-struct Resources {
-    manager: RenderManager,
-    renderer: Renderer2D,
-    format: TextureFormat,
-    textures: TextureCache,
-    error_scope: u64,
-}
-
-async fn build_resources(
-    canvas: HtmlCanvasElement,
-    width: u32,
-    height: u32,
-    app: &GameApp,
-    backend: WebBackend,
-) -> Result<Resources, WebError> {
-    let mut manager = RenderManager::new_browser(backend.into()).await;
-    manager
-        .init_canvas(canvas, width, height)
-        .await
-        .map_err(|error| {
-            WebError::new(format!(
-                "webgpu canvas initialization failed for backend {}: {error}",
-                backend.as_str()
-            ))
-        })?;
-    let error_scope = manager
-        .gpu()
-        .map(|gpu| {
-            let scope = u64::from(gpu.device_id().get());
-            gpu.device
-                .on_uncaptured_error(std::sync::Arc::new(move |error| {
-                    mp_render::store_gpu_error_for(
-                        scope,
-                        format!("uncaptured wgpu error: {error}"),
-                    );
-                }));
-            scope
-        })
-        .unwrap_or(0);
-    let format = manager
-        .surface_texture_format()
-        .ok_or_else(|| WebError::new("webgpu surface has no configured format"))?;
-    let mut backend = manager
-        .backend()
-        .ok_or_else(|| WebError::new("webgpu backend unavailable after canvas initialization"))?;
-    let mut renderer = Renderer2D::new_async(&mut backend, format)
-        .await
-        .map_err(|error| WebError::new(format!("2D renderer initialization failed: {error}")))?;
-    let textures = match load_uploads(app, &mut backend, &mut renderer, None).await {
-        Ok(textures) => textures,
-        Err(error) => {
-            renderer.destroy(&mut backend);
-            return Err(error);
-        }
-    };
-    if let Some(error) = mp_render::take_gpu_error_for(error_scope) {
-        crate::render_texture::destroy_cache(textures, &mut backend);
-        renderer.destroy(&mut backend);
-        return Err(WebError::new(format!("gpu validation error: {error}")));
-    }
-    Ok(Resources {
-        manager,
-        renderer,
-        format,
-        textures,
-        error_scope,
-    })
-}
-
 impl RenderHost {
     /// Create a host, initialize its WebGPU canvas, and load all current uploads.
     pub(crate) async fn new(
@@ -113,13 +46,21 @@ impl RenderHost {
         height: u32,
         app: &GameApp,
         backend: WebBackend,
+        plugin: Option<&dyn GamePlugin>,
     ) -> Result<Self, WebError> {
         let resources = build_resources(canvas, width, height, app, backend).await?;
+        let render_stage = plugin.and_then(|p| {
+            let mut gpu = resources.manager.backend()?;
+            p.render_stage(&mut gpu, resources.format)
+        });
+        let render_stage_format = render_stage.as_ref().map(|_| resources.format);
         Ok(Self {
             manager: resources.manager,
             renderer: resources.renderer,
             format: resources.format,
             backend,
+            render_stage,
+            render_stage_format,
             textures: resources.textures,
             ui: None,
             batch: QuadBatch::with_capacity(SCENE_CAPACITY),
@@ -180,11 +121,12 @@ impl RenderHost {
         canvas: &HtmlCanvasElement,
         physical: [u32; 2],
         app: &mut GameApp,
+        plugin: Option<&dyn GamePlugin>,
     ) -> Result<bool, WebError> {
         if let Some(error) = mp_render::take_gpu_error_for(self.error_scope) {
             return Err(WebError::new(format!("gpu validation error: {error}")));
         }
-        self.reconcile_format().await?;
+        self.reconcile_format(plugin).await?;
         self.sync_assets(app).await?;
         let status = self.present(app);
         if let Some(error) = mp_render::take_gpu_error_for(self.error_scope) {
@@ -200,49 +142,41 @@ impl RenderHost {
                 let target_format = self
                     .manager
                     .surface_texture_format()
-                    .unwrap_or(match format {
-                        mp_render::wgpu::TextureFormat::Rgba8UnormSrgb => {
-                            TextureFormat::Rgba8UnormSrgb
-                        }
-                        mp_render::wgpu::TextureFormat::Bgra8UnormSrgb => {
-                            TextureFormat::Bgra8UnormSrgb
-                        }
-                        mp_render::wgpu::TextureFormat::Rgba8Unorm => TextureFormat::Rgba8Unorm,
-                        mp_render::wgpu::TextureFormat::Bgra8Unorm => TextureFormat::Bgra8Unorm,
-                        mp_render::wgpu::TextureFormat::Rgba16Float => TextureFormat::Rgba16Float,
-                        mp_render::wgpu::TextureFormat::Rgb10a2Unorm => TextureFormat::Rgb10a2Unorm,
-                        _ => self.format,
-                    });
-                self.rebuild_format(target_format).await?;
+                    .unwrap_or_else(|| map_wgpu_format(format, self.format));
+                self.rebuild_format(target_format, plugin).await?;
                 Ok(false)
             }
             FrameStatus::Lost | FrameStatus::DeviceLost | FrameStatus::NoDevice => {
-                self.rebuild(canvas, physical, app).await?;
+                self.rebuild(canvas, physical, app, plugin).await?;
                 Ok(false)
             }
             FrameStatus::NoSurface => {
                 let zero = physical[0] == 0 || physical[1] == 0;
                 if self.manager.gpu().is_none() || !zero {
-                    self.rebuild(canvas, physical, app).await?;
+                    self.rebuild(canvas, physical, app, plugin).await?;
                 }
                 Ok(false)
             }
         }
     }
 
-    async fn reconcile_format(&mut self) -> Result<(), WebError> {
+    async fn reconcile_format(&mut self, plugin: Option<&dyn GamePlugin>) -> Result<(), WebError> {
         if let Some(format) = self.manager.surface_texture_format()
             && format != self.format
         {
-            self.rebuild_format(format).await?;
+            self.rebuild_format(format, plugin).await?;
         }
         if self.renderer.format() != self.format {
-            self.rebuild_format(self.format).await?;
+            self.rebuild_format(self.format, plugin).await?;
         }
         Ok(())
     }
 
-    async fn rebuild_format(&mut self, format: TextureFormat) -> Result<(), WebError> {
+    async fn rebuild_format(
+        &mut self,
+        format: TextureFormat,
+        plugin: Option<&dyn GamePlugin>,
+    ) -> Result<(), WebError> {
         let mut backend = self
             .manager
             .backend()
@@ -252,6 +186,10 @@ impl RenderHost {
             .await
             .map_err(|error| WebError::new(format!("2D format rebuild failed: {error}")))?;
         self.format = format;
+        if self.render_stage_format != Some(format) {
+            self.render_stage = plugin.and_then(|p| p.render_stage(&mut backend, format));
+            self.render_stage_format = self.render_stage.as_ref().map(|_| format);
+        }
         Ok(())
     }
 
@@ -272,6 +210,7 @@ impl RenderHost {
         canvas: &HtmlCanvasElement,
         physical: [u32; 2],
         app: &GameApp,
+        plugin: Option<&dyn GamePlugin>,
     ) -> Result<(), WebError> {
         self.rebuilds.record_rebuild()?;
         let resources =
@@ -280,6 +219,11 @@ impl RenderHost {
         self.manager = resources.manager;
         self.renderer = resources.renderer;
         self.format = resources.format;
+        self.render_stage = plugin.and_then(|p| {
+            let mut backend = self.manager.backend()?;
+            p.render_stage(&mut backend, self.format)
+        });
+        self.render_stage_format = self.render_stage.as_ref().map(|_| self.format);
         self.textures = resources.textures;
         self.error_scope = resources.error_scope;
         Ok(())
@@ -304,56 +248,23 @@ impl RenderHost {
         app.quads_into(&mut self.quads);
         self.batch.clear();
         self.batch.extend(self.quads.iter().copied());
-
-        let RenderHost {
-            manager,
-            renderer,
-            ui,
-            batch,
-            ui_base,
-            ui_scroll,
-            ui_overlay,
-            ..
-        } = self;
-        let Some(mut backend) = manager.backend() else {
-            return FrameStatus::NoDevice;
-        };
         let target_size = target.unwrap_or((canvas.0.max(1), canvas.1.max(1)));
         let app_view: &GameApp = app;
-        let mut cmd = CommandList::new();
-        renderer.begin_frame();
-        cmd.clear_target(
-            "mp-web-clear",
-            RenderTargetRef::Surface,
-            app_view.clear_color(),
-        );
-        renderer.record(
-            &mut backend,
-            &mut cmd,
-            RenderTargetRef::Surface,
-            canvas,
-            camera,
-            viewport,
-            batch,
-        );
-        let first_instance = batch.len() as u32;
-        draw_ui_passes(
+        record_present(
+            &mut self.manager,
+            &mut self.renderer,
+            &mut self.render_stage,
             app_view,
-            ui.as_ref(),
+            self.ui.as_ref(),
             canvas,
             target_size,
             camera,
             viewport,
             insets,
-            &mut backend,
-            &mut cmd,
-            RenderTargetRef::Surface,
-            renderer,
-            first_instance,
-            ui_base,
-            ui_scroll,
-            ui_overlay,
-        );
-        manager.render_command_list(&cmd)
+            &mut self.batch,
+            &mut self.ui_base,
+            &mut self.ui_scroll,
+            &mut self.ui_overlay,
+        )
     }
 }

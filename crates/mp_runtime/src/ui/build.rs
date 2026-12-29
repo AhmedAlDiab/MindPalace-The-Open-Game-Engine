@@ -8,8 +8,9 @@ use super::widgets::{SliderState, WidgetKind};
 
 pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) -> UINode {
     let index = *cursor;
+    let saturated = index == u16::MAX;
     *cursor = cursor.saturating_add(1);
-    if let Some(name) = widget_name(def) {
+    if !saturated && let Some(name) = widget_name(def) {
         widgets.register_name(name, index);
     }
     match def {

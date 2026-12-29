@@ -39,9 +39,10 @@ pub use effects::{
 };
 pub use validate::{MAX_ERRORS, ValidationError, ValidationReport, validate_scene};
 pub use widgets::{
-    BadgeDef, ButtonDef, GridLayoutDef, MAX_UI_LABEL_BYTES, MAX_UI_NAMED_NODES, MAX_UI_TEXTS,
-    MAX_UI_WIDGETS, MAX_WIDGET_NAME_BYTES, ModalDef, ProgressBarDef, RadialDialDef, ScrollDef,
-    SliderDef, StackDef, StackDirection, TextDef, ToggleDef, UiDoc, UiThemeDef, WidgetDef,
+    BadgeDef, ButtonDef, GridLayoutDef, MAX_UI_LABEL_BYTES, MAX_UI_NAMED_NODES, MAX_UI_NODES,
+    MAX_UI_TEXTS, MAX_UI_WIDGETS, MAX_WIDGET_NAME_BYTES, ModalDef, ProgressBarDef, RadialDialDef,
+    ScrollDef, SliderDef, StackDef, StackDirection, TextDef, ToggleDef, UiDoc, UiThemeDef,
+    WidgetDef,
 };
 
 /// URL embedded in every scene and snapshot for editor/agent tooling.
@@ -164,6 +165,17 @@ pub struct EntityDef {
 #[serde(deny_unknown_fields)]
 pub struct ScreenSpace {}
 
+/// Visibility flag component. Defaults to `true` when omitted.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct Visible(pub bool);
+
+impl Default for Visible {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
 /// The registered component set for scene v1.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
@@ -218,6 +230,9 @@ pub struct Components {
     )]
     /// Material 2d.
     pub material_2d: Option<Material2d>,
+    #[serde(rename = "Visible", default, skip_serializing_if = "Option::is_none")]
+    /// Visibility flag.
+    pub visible: Option<Visible>,
 }
 
 /// 2D transform in canvas pixels, counter-clockwise rotation in radians.

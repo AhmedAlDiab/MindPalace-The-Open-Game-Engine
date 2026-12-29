@@ -11,12 +11,13 @@ use mp_render_2d::ViewportRect;
 use mp_runtime::{TouchEvent, TouchPhase};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use web_sys::{HtmlCanvasElement, PointerEvent, Window};
+use web_sys::{Event, HtmlCanvasElement, KeyboardEvent, PointerEvent, Window};
 
 use crate::error::WebError;
 use crate::input_core::{
     CanvasMapping as CoreMapping, PointerPhase, PointerQueue, RawPointer, ViewportBox,
 };
+use crate::keyboard_core::{KeyAction, KeyQueue};
 
 fn to_core_phase(phase: TouchPhase) -> PointerPhase {
     match phase {
@@ -60,18 +61,24 @@ impl CanvasMapping {
     }
 }
 
-/// Bounded pending touch queue and the set of active pointer ids.
+/// Bounded pending touch queue and keyboard/blur queue.
 #[derive(Default)]
-pub(crate) struct InputState(PointerQueue);
+pub(crate) struct InputState {
+    pointers: PointerQueue,
+    keys: KeyQueue,
+}
 
 impl InputState {
     pub(crate) fn new() -> Self {
-        Self(PointerQueue::new())
+        Self {
+            pointers: PointerQueue::new(),
+            keys: KeyQueue::new(),
+        }
     }
 
     /// Drain pending events, mapping them with each event's recorded backing size.
     pub(crate) fn take_touches(&mut self, mapping: &CanvasMapping) -> Vec<TouchEvent> {
-        self.0
+        self.pointers
             .drain_mapped(&mapping.0)
             .into_iter()
             .map(|touch| TouchEvent {
@@ -84,24 +91,59 @@ impl InputState {
             .collect()
     }
 
+    /// Drain pending keyboard and blur actions in FIFO order.
+    pub(crate) fn take_key_actions(&mut self) -> Vec<KeyAction> {
+        self.keys.drain()
+    }
+
     fn pointer_down(&mut self, raw: RawPointer) {
-        self.0.pointer_down(raw);
+        self.pointers.pointer_down(raw);
     }
 
     fn pointer_move(&mut self, raw: RawPointer) {
-        self.0.pointer_move(raw);
+        self.pointers.pointer_move(raw);
     }
 
     fn pointer_up(&mut self, raw: RawPointer) {
-        self.0.pointer_up(raw);
+        self.pointers.pointer_up(raw);
     }
 
     fn pointer_cancel(&mut self, raw: RawPointer) {
-        self.0.pointer_cancel(raw);
+        self.pointers.pointer_cancel(raw);
+    }
+
+    fn key_down(&mut self, code: &str) {
+        self.keys.push_down(code);
+    }
+
+    fn key_up(&mut self, code: &str) {
+        self.keys.push_up(code);
+    }
+
+    fn blur(&mut self) {
+        self.keys.push_blur();
     }
 }
 
 type PointerClosure = Closure<dyn FnMut(PointerEvent)>;
+type KeyClosure = Closure<dyn FnMut(KeyboardEvent)>;
+type EventClosure = Closure<dyn FnMut(Event)>;
+
+enum AnyClosure {
+    Pointer(PointerClosure),
+    Key(KeyClosure),
+    Event(EventClosure),
+}
+
+impl AnyClosure {
+    fn as_function(&self) -> &js_sys::Function {
+        match self {
+            Self::Pointer(c) => c.as_ref().unchecked_ref(),
+            Self::Key(c) => c.as_ref().unchecked_ref(),
+            Self::Event(c) => c.as_ref().unchecked_ref(),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 enum ListenerTarget {
@@ -109,11 +151,11 @@ enum ListenerTarget {
     Canvas,
 }
 
-/// Canvas and window pointer listeners that remove themselves on `Drop`.
+/// Canvas and window pointer/keyboard/blur listeners that remove themselves on `Drop`.
 pub(crate) struct InputBindings {
     window: Window,
     canvas: HtmlCanvasElement,
-    listeners: Vec<(&'static str, ListenerTarget, PointerClosure)>,
+    listeners: Vec<(&'static str, ListenerTarget, AnyClosure)>,
 }
 
 impl InputBindings {
@@ -126,16 +168,34 @@ impl InputBindings {
         let mut bindings = Self {
             window: window.clone(),
             canvas: canvas.clone(),
-            listeners: Vec::with_capacity(4),
+            listeners: Vec::with_capacity(7),
         };
         let down = listener(canvas, &state, TouchPhase::Down, Some(unlock_audio));
-        bindings.listen(ListenerTarget::Canvas, "pointerdown", down)?;
+        bindings.listen(
+            ListenerTarget::Canvas,
+            "pointerdown",
+            AnyClosure::Pointer(down),
+        )?;
         let moved = listener(canvas, &state, TouchPhase::Move, None);
-        bindings.listen(ListenerTarget::Window, "pointermove", moved)?;
+        bindings.listen(
+            ListenerTarget::Window,
+            "pointermove",
+            AnyClosure::Pointer(moved),
+        )?;
         let up = listener(canvas, &state, TouchPhase::Up, None);
-        bindings.listen(ListenerTarget::Window, "pointerup", up)?;
+        bindings.listen(ListenerTarget::Window, "pointerup", AnyClosure::Pointer(up))?;
         let cancel = listener(canvas, &state, TouchPhase::Cancel, None);
-        bindings.listen(ListenerTarget::Window, "pointercancel", cancel)?;
+        bindings.listen(
+            ListenerTarget::Window,
+            "pointercancel",
+            AnyClosure::Pointer(cancel),
+        )?;
+        let key_down = key_listener(&state, true);
+        bindings.listen(ListenerTarget::Window, "keydown", AnyClosure::Key(key_down))?;
+        let key_up = key_listener(&state, false);
+        bindings.listen(ListenerTarget::Window, "keyup", AnyClosure::Key(key_up))?;
+        let blur = blur_listener(&state);
+        bindings.listen(ListenerTarget::Window, "blur", AnyClosure::Event(blur))?;
         Ok(bindings)
     }
 
@@ -143,9 +203,9 @@ impl InputBindings {
         &mut self,
         target: ListenerTarget,
         name: &'static str,
-        closure: PointerClosure,
+        closure: AnyClosure,
     ) -> Result<(), WebError> {
-        let callback: &js_sys::Function = closure.as_ref().unchecked_ref();
+        let callback = closure.as_function();
         let result = match target {
             ListenerTarget::Window => self.window.add_event_listener_with_callback(name, callback),
             ListenerTarget::Canvas => self.canvas.add_event_listener_with_callback(name, callback),
@@ -164,7 +224,7 @@ impl InputBindings {
 impl Drop for InputBindings {
     fn drop(&mut self) {
         for (name, target, closure) in self.listeners.drain(..) {
-            let callback: &js_sys::Function = closure.as_ref().unchecked_ref();
+            let callback = closure.as_function();
             match target {
                 ListenerTarget::Window => {
                     let _ = self
@@ -179,6 +239,26 @@ impl Drop for InputBindings {
             }
         }
     }
+}
+
+fn key_listener(state: &Rc<RefCell<InputState>>, down: bool) -> KeyClosure {
+    let state = Rc::clone(state);
+    Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+        let code = event.code();
+        let mut state = state.borrow_mut();
+        if down {
+            state.key_down(&code);
+        } else {
+            state.key_up(&code);
+        }
+    })
+}
+
+fn blur_listener(state: &Rc<RefCell<InputState>>) -> EventClosure {
+    let state = Rc::clone(state);
+    Closure::<dyn FnMut(Event)>::new(move |_event: Event| {
+        state.borrow_mut().blur();
+    })
 }
 
 fn listener(

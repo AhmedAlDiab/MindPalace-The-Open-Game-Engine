@@ -24,11 +24,24 @@ pub struct LinearResampler {
 }
 
 impl LinearResampler {
-    /// Creates a resampler from a source rate to [`DEFAULT_SAMPLE_RATE`].
+    /// Creates a resampler from `source_rate` to [`DEFAULT_SAMPLE_RATE`].
     ///
     /// [`DEFAULT_SAMPLE_RATE`]: crate::DEFAULT_SAMPLE_RATE
     pub fn new(source_rate: u32) -> Self {
-        let output = crate::DEFAULT_SAMPLE_RATE;
+        Self::with_output_rate(source_rate, crate::DEFAULT_SAMPLE_RATE)
+    }
+
+    /// Creates a resampler from `source_rate` to `output_rate`.
+    ///
+    /// A zero `output_rate` falls back to [`DEFAULT_SAMPLE_RATE`].
+    ///
+    /// [`DEFAULT_SAMPLE_RATE`]: crate::DEFAULT_SAMPLE_RATE
+    pub fn with_output_rate(source_rate: u32, output_rate: u32) -> Self {
+        let output = if output_rate == 0 {
+            crate::DEFAULT_SAMPLE_RATE
+        } else {
+            output_rate
+        };
         let step = if source_rate == 0 {
             1.0
         } else {

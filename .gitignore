@@ -32,18 +32,3 @@ Desktop.ini
 .opencode/
 *.swp
 *~
-
-# --- public mirror only -----------------------------------------------------
-# Internal design and planning documents are never published.
-ARCHITECTURE_PLAN.md
-Core_Idea.md
-ENGINE_INDEX.md
-Code_Indexer.md
-Code_Review.md
-plan.md
-walkthrough.md
-*.plan.md
-M*_SUMMARY.md
-history*.json
-scripts/sync-public.ps1
-scripts/sync-wiki.ps1

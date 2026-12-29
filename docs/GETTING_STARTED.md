@@ -4,7 +4,7 @@
 
 | Component | Version / config (verified 2026-12-11) |
 |---|---|
-| Rust | `1.96+` (workspace `rust-version = 1.96`; CI checks the minimum `1.96.0` and runs the full suite on `1.100.1`) |
+| Rust | `1.96+` (workspace `rust-version = "1.96.0"`; CI checks the minimum `1.96.0` and runs the full suite on `1.100.1`) |
 | `cargo-ndk` | `4.1.2` |
 | Android SDK | `compileSdk 36`, `targetSdk 36`, `minSdk 27` |
 | Android NDK | `28.2.13676358` (used via `cargo ndk --platform 27`) |
@@ -35,7 +35,9 @@ On Fedora or Nobara, install `alsa-lib-devel` and `pkgconf-pkg-config`
 (`sudo dnf install alsa-lib-devel pkgconf-pkg-config`). Headless Vulkan also
 needs `mesa-vulkan-drivers`.
 
-For an optional faster first CLI build on the host, run
+For standalone installation without cloning the engine, use `scripts/install.sh`
+(POSIX), `scripts/install.ps1` (Windows), or `cargo install mindpalace-cli --locked`.
+For an optional faster first CLI build from a checkout, run
 `cargo build --profile fast -p mindpalace-cli --bin mp --locked` and invoke
 `target/fast/mp` directly; it is not auto-installed. The existing
 `cargo install --path crates/mp_cli --locked --force` workflow remains available,
@@ -53,29 +55,33 @@ cargo test --workspace --locked
 cargo run -p mindpalace-cli -- doctor                                 # toolchain + GPU adapter
 cargo run -p mindpalace-cli -- doctor --json                          # machine-readable
 
-# Run the 13 release suites (13/13 suites, 20/20 tests) that measure Rust heap allocations after warm-up.
-cargo test --release --locked -p mindpalace-render-3d --test zero_allocation
-cargo test --release --locked -p mindpalace-audio --test zero_allocation --test zero_allocation_stream
-cargo test --release --locked -p mindpalace-render-2d -p mindpalace-runtime -p m2_arcade --test zero_allocation
-cargo test --release --locked -p mindpalace-runtime --test zero_allocation_ui --test zero_allocation_collision
-cargo test --release --locked -p mindpalace-runtime --test zero_allocation_motion
-# mp_mobile_kit/tests/zero_allocation.rs
-cargo test --release --locked -p mindpalace-mobile-kit --test zero_allocation
-# mp_physics_2d/tests/zero_allocation.rs
-cargo test --release --locked -p mindpalace-physics-2d --test zero_allocation
-# mp_runtime/tests/zero_allocation_grid.rs
-cargo test --release --locked -p mindpalace-runtime --test zero_allocation_grid
-# mp_script/tests/zero_allocation.rs
-cargo test --release --locked -p mindpalace-script --test zero_allocation
+# Run the 18 release suites (18/18 suites, 31/31 tests) that measure Rust heap allocations after warm-up.
+cargo test --release --locked -p mindpalace-audio --test zero_allocation --test zero_allocation_stream -- --test-threads=1
+cargo test --release --locked -p mindpalace-core --test zero_allocation_3d -- --test-threads=1
+cargo test --release --locked -p mindpalace-mobile-kit --test zero_allocation -- --test-threads=1
+cargo test --release --locked -p mindpalace-physics-2d --test zero_allocation -- --test-threads=1
+cargo test --release --locked -p mindpalace-render --test zero_allocation -- --test-threads=1
+cargo test --release --locked -p mindpalace-render-2d --test zero_allocation -- --test-threads=1
+cargo test --release --locked -p mindpalace-render-3d --test zero_allocation --test zero_allocation_phase3a -- --test-threads=1
+cargo test --release --locked -p mindpalace-runtime --test zero_allocation --test zero_allocation_collision --test zero_allocation_grid --test zero_allocation_motion --test zero_allocation_ui --test ui_capacity_zero_alloc -- --test-threads=1
+cargo test --release --locked -p mindpalace-script --test zero_allocation --test verb_allocations -- --test-threads=1
+cargo test --release --locked -p m2_arcade --test zero_allocation -- --test-threads=1
+
+# Run the 24/24 determinism matrix (6 locked hashes across Rust 1.96.0/1.100.1 × debug/release).
+bash scripts/verify-determinism-matrix.sh
 ```
 
 **Track 1 Wave 1B** passed **1,519 debug** and **1,518 release** workspace tests
 on Rust `1.96.0`, and **1,519 debug** tests on Rust `1.100.1` (no full release
-workspace run on that compiler). All 20 release tests across 13/13
-zero-allocation suites observed zero Rust heap allocations in the measured
-paths after warm-up. These paths include graphics-resource reuse, UI Image
+workspace run on that compiler). Current verification runs **31 release tests
+across 18/18 zero-allocation suites** on each compiler (`36/36` suite runs) with
+zero Rust heap allocations after warm-up — covering `mp_core/zero_allocation_3d`,
+`mp_render/zero_allocation`, `mp_render_3d/zero_allocation_phase3a`,
+`ui_capacity_zero_alloc`, `verb_allocations`, graphics-resource reuse, UI Image
 drawing, physics, mobile-kit helpers, grid paths, Luau scripting, and camera,
-hierarchy, time and pool updates.
+hierarchy, time and pool updates — plus the **24/24 determinism matrix** across
+all 6 locked hashes (`ed1947465865795a`, `f55156021c8928ca`, `04f1d8d81584f121`,
+`fa0e4d70d541df7e`, `a323325b725f8342`, `9e9b590658d43904`).
 
 **Historical M11.3 results** recorded **637 passed, 0 failed** across the
 locked host workspace. Separately, 16 CPU tests covering camera, game feel,
@@ -168,7 +174,7 @@ staged project-relative with `mp_web.json` `scripting: true` and
 local loopback HTTP (never `file://`):
 
 ```sh
-python3 -m http.server 8080 --bind 127.0.0.1 --directory examples/m2_arcade/dist/web
+mp preview examples/m2_arcade --port 8080
 ```
 
 Then open `http://127.0.0.1:8080/` in a WebGPU- or WebGL2-capable browser.

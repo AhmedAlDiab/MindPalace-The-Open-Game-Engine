@@ -1,6 +1,6 @@
 //! `--template slice`: playable vertical-slice starter project.
 //!
-//! Ships a standalone Cargo workspace (`core/` + `host/` + Android `cdylib`),
+//! Ships a standalone Cargo workspace (`core/` + `host/` + Android/Web `cdylib`),
 //! a portrait high-contrast scene passing `mp snap --matrix` with zero
 //! violations, Wave A versioned best-score save, one rewarded ad hook
 //! (`ads = false` by default), and an embedded day-1 `goldens/main_t0_all.png`.
@@ -9,39 +9,56 @@ use std::path::Path;
 
 use crate::CliError;
 use crate::manifest::DEFAULT_SCENE;
-use crate::scaffold::{app_id, ident_for, io_error, namespace, package_name};
+use crate::scaffold::{
+    EngineDepMode, SCAFFOLD_RUST_VERSION as MSRV, SCAFFOLD_WASM_BINDGEN, app_id, engine_dep_line,
+    engine_dir_for, ident_for, io_error, namespace, package_name, read_cargo_config,
+};
 use crate::templates;
 
 mod game_src;
 
 const GOLDEN_T0_ALL: &[u8] = include_bytes!("scaffold_slice/golden_t0_all.png");
 
-/// Write a playable vertical-slice starter project into `root`.
-pub fn write_slice_project(root: &Path, name: &str, engine_root: &Path) -> Result<(), CliError> {
+/// Write a playable vertical-slice starter project parameterized by [`EngineDepMode`].
+pub fn write_slice_project_with_mode(
+    root: &Path,
+    name: &str,
+    mode: EngineDepMode<'_>,
+) -> Result<(), CliError> {
     let package = package_name(name);
     let ident = ident_for(name);
-    let engine = crate::scaffold_paths::engine_crates(root, engine_root);
-    let child_engine = if Path::new(&engine).is_absolute() {
-        engine.clone()
-    } else {
-        format!("../{engine}")
-    };
+    let engine = engine_dir_for(root, mode);
+    let dep = |a, p, child| engine_dep_line(a, p, &engine, mode, child);
+    let (dep_rt, dep_sc) = (
+        dep("mp_runtime", "mindpalace-runtime", false),
+        dep("mp_schema", "mindpalace-schema", false),
+    );
+    let (dep_ph, dep_an) = (
+        dep("mp_player_host", "mindpalace-player-host", false),
+        dep("mp_android", "mindpalace-android", false),
+    );
+    let dep_web = dep("mp_web", "mindpalace-web", false);
+    let (c_rt, c_sc, c_plat, c_run) = (
+        dep("mp_runtime", "mindpalace-runtime", true),
+        dep("mp_schema", "mindpalace-schema", true),
+        dep("mp_platform", "mindpalace-platform", true),
+        dep("mp_runner", "mindpalace-runner", true),
+    );
     let crate_ident = package.replace('-', "_");
     let core_package = format!("{package}-core");
     let core_ident = format!("{crate_ident}_core");
     let host_package = format!("{package}-host");
 
-    std::fs::create_dir_all(root.join("android")).map_err(io_error)?;
-    std::fs::create_dir_all(root.join(".cargo")).map_err(io_error)?;
-    std::fs::create_dir_all(root.join("core/src")).map_err(io_error)?;
-    std::fs::create_dir_all(root.join("host/src")).map_err(io_error)?;
-    std::fs::create_dir_all(root.join("goldens")).map_err(io_error)?;
+    for sub in ["android", ".cargo", "core/src", "host/src", "goldens"] {
+        std::fs::create_dir_all(root.join(sub)).map_err(io_error)?;
+    }
 
     let cargo = format!(
         r#"[package]
 name = "{package}"
 version = "0.1.0"
 edition = "2024"
+rust-version = "{MSRV}"
 
 [workspace]
 members = ["core", "host"]
@@ -59,13 +76,17 @@ path = "android/entry.rs"
 
 [dependencies]
 {core_package} = {{ path = "core" }}
-mp_runtime = {{ package = "mindpalace-runtime", path = "{engine}/mp_runtime" }}
-mp_schema = {{ package = "mindpalace-schema", path = "{engine}/mp_schema" }}
+{dep_rt}
+{dep_sc}
 
 [target.'cfg(target_os = "android")'.dependencies]
-mp_player_host = {{ package = "mindpalace-player-host", path = "{engine}/mp_player_host" }}
+{dep_ph}
 log = "0.4"
-mp_android = {{ package = "mindpalace-android", path = "{engine}/mp_android" }}
+{dep_an}
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+{dep_web}
+wasm-bindgen = "{SCAFFOLD_WASM_BINDGEN}"
 
 [profile.dev]
 debug = "line-tables-only"
@@ -88,43 +109,25 @@ opt-level = 3
 
 [profile.release.package.mindpalace-audio]
 opt-level = 3
+
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+strip = false
 "#
     );
     std::fs::write(root.join("Cargo.toml"), cargo).map_err(io_error)?;
 
     let core_cargo = format!(
-        r#"[package]
-name = "{core_package}"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-mp_runtime = {{ package = "mindpalace-runtime", path = "{child_engine}/mp_runtime" }}
-mp_schema = {{ package = "mindpalace-schema", path = "{child_engine}/mp_schema" }}
-
-[dev-dependencies]
-mp_platform = {{ package = "mindpalace-platform", path = "{child_engine}/mp_platform" }}
-serde_json = "1"
-"#
+        "[package]\nname = \"{core_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{MSRV}\"\n\n[dependencies]\n{c_rt}\n{c_sc}\n\n[dev-dependencies]\n{c_plat}\nserde_json = \"1\"\n"
     );
     std::fs::write(root.join("core/Cargo.toml"), core_cargo).map_err(io_error)?;
     std::fs::write(root.join("core/src/lib.rs"), game_src::core_lib_rs(&ident))
         .map_err(io_error)?;
 
     let host_cargo = format!(
-        r#"[package]
-name = "{host_package}"
-version = "0.1.0"
-edition = "2024"
-
-[[bin]]
-name = "{package}"
-path = "src/main.rs"
-
-[dependencies]
-{core_package} = {{ path = "../core" }}
-mp_runner = {{ package = "mindpalace-runner", path = "{child_engine}/mp_runner" }}
-"#
+        "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{MSRV}\"\n\n[[bin]]\nname = \"{package}\"\npath = \"src/main.rs\"\n\n[dependencies]\n{core_package} = {{ path = \"../core\" }}\n{c_run}\n"
     );
     std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;
 
@@ -142,18 +145,18 @@ mp_runner = {{ package = "mindpalace-runner", path = "{child_engine}/mp_runner" 
         \x20   }\n\
         }\n";
     std::fs::write(root.join("host/build.rs"), host_build).map_err(io_error)?;
-
-    let config =
-        std::fs::read_to_string(engine_root.join(".cargo/config.toml")).map_err(|error| {
-            CliError::asset(format!("could not read engine .cargo/config.toml: {error}"))
-        })?;
-    std::fs::write(root.join(".cargo/config.toml"), config).map_err(io_error)?;
+    std::fs::write(root.join(".cargo/config.toml"), read_cargo_config(mode)?).map_err(io_error)?;
 
     let entry = format!(
-        "//! Generated Android cdylib entry. Game logic lives in `{core_package}`.\n\n\
+        "//! Generated Android/Web cdylib entry. Game logic lives in `{core_package}`.\n\n\
          pub use {core_ident}::{ident};\n\n\
          #[cfg(target_os = \"android\")]\n\
-         mp_player_host::android_entry!({ident});\n"
+         mp_player_host::android_entry!({ident});\n\n\
+         #[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\n\
+         #[wasm_bindgen::prelude::wasm_bindgen(start)]\n\
+         pub fn start() -> Result<(), wasm_bindgen::JsValue> {{\n\
+         \x20   mp_web::start_2d({ident}::default())\n\
+         }}\n"
     );
     std::fs::write(root.join("android/entry.rs"), entry).map_err(io_error)?;
 
@@ -165,4 +168,27 @@ mp_runner = {{ package = "mindpalace-runner", path = "{child_engine}/mp_runner" 
     )
     .map_err(io_error)?;
     templates::write_android_shell(root, &namespace(name), &app_id(name), name, &package)
+}
+
+#[test]
+fn slice_crates_io_mode_emits_versioned_manifests_and_wasm_entry() {
+    let root = std::env::temp_dir().join(format!("mp-slice-cio-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    crate::project::scaffold(&root, "demo-slice").unwrap();
+    write_slice_project_with_mode(&root, "demo-slice", EngineDepMode::CratesIo("0.20.0")).unwrap();
+    assert!(!root.join("rust-toolchain.toml").exists());
+    assert!(root.join(".cargo/config.toml").is_file());
+    for rel in ["Cargo.toml", "core/Cargo.toml", "host/Cargo.toml"] {
+        let text = std::fs::read_to_string(root.join(rel)).unwrap();
+        let parsed: toml::Value =
+            toml::from_str(&text).unwrap_or_else(|e| panic!("invalid TOML in {rel}: {e}\n{text}"));
+        assert_eq!(parsed["package"]["rust-version"].as_str(), Some("1.96.0"));
+    }
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains(r#"package = "mindpalace-web", version = "0.20.0""#));
+    assert!(cargo.contains(r#"wasm-bindgen = "=0.2.130""#));
+    let entry = std::fs::read_to_string(root.join("android/entry.rs")).unwrap();
+    assert!(entry.contains("#[wasm_bindgen::prelude::wasm_bindgen(start)]"));
+    assert!(entry.contains("mp_web::start_2d(DemoSlice::default())"));
+    let _ = std::fs::remove_dir_all(&root);
 }

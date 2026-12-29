@@ -69,6 +69,15 @@ fn slice_template_passes_matrix_and_day_one_verify_then_detects_drift() {
         dir.join("goldens/main_t0_all.png").is_file(),
         "slice starter must embed goldens/main_t0_all.png"
     );
+    let root_cargo = std::fs::read_to_string(dir.join("Cargo.toml")).expect("slice Cargo.toml");
+    let parsed: toml::Value = toml::from_str(&root_cargo).expect("valid slice Cargo.toml");
+    assert_eq!(parsed["package"]["rust-version"].as_str(), Some("1.96.0"));
+    assert!(!dir.join("rust-toolchain.toml").exists());
+    assert!(root_cargo.contains("mindpalace-web"));
+    assert!(root_cargo.contains("wasm-bindgen = \"=0.2.130\""));
+    let entry = std::fs::read_to_string(dir.join("android/entry.rs")).expect("slice entry.rs");
+    assert!(entry.contains("#[wasm_bindgen::prelude::wasm_bindgen(start)]"));
+    assert!(entry.contains("mp_web::start_2d("));
 
     // 1. mp snap --matrix -> 0 violations
     let matrix_out = Command::new(mp())

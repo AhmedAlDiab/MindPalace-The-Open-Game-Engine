@@ -5,7 +5,7 @@ use crate::{UiDoc, WidgetDef};
 
 pub(super) fn validate_ui(file: &str, doc: &UiDoc, report: &mut ValidationReport) {
     let mut names: Vec<(String, String)> = Vec::new();
-    let mut counts = (0usize, 0usize);
+    let mut counts = (0usize, 0usize, 0usize);
     widget(
         file,
         "$.ui.root",
@@ -35,6 +35,18 @@ pub(super) fn validate_ui(file: &str, doc: &UiDoc, report: &mut ValidationReport
                 "UI has {} text nodes, exceeding runtime cap {}",
                 counts.1,
                 crate::MAX_UI_TEXTS
+            ),
+        );
+    }
+    if counts.2 > crate::MAX_UI_NODES {
+        report.error(
+            file,
+            "$.ui.root",
+            "TOO_MANY_UI_NODES",
+            format!(
+                "UI has {} total nodes, exceeding runtime cap {}",
+                counts.2,
+                crate::MAX_UI_NODES
             ),
         );
     }
@@ -139,12 +151,24 @@ fn widget(
     def: &WidgetDef,
     report: &mut ValidationReport,
     names: &mut Vec<(String, String)>,
-    counts: &mut (usize, usize),
+    counts: &mut (usize, usize, usize),
 ) {
-    if matches!(def, WidgetDef::Text(_)) {
-        counts.1 += 1;
-    } else if !matches!(def, WidgetDef::Stack(_) | WidgetDef::GridLayout(_)) {
-        counts.0 += 1;
+    counts.2 = counts.2.saturating_add(1);
+    match def {
+        WidgetDef::Text(_) => counts.1 += 1,
+        WidgetDef::Stack(s) => {
+            if s.fill.is_some() {
+                counts.0 += 1;
+            }
+        }
+        WidgetDef::GridLayout(g) => {
+            if g.fill.is_some() {
+                counts.0 += 1;
+            }
+            let row_nodes = g.children.len().div_ceil(g.columns.max(1) as usize);
+            counts.2 = counts.2.saturating_add(row_nodes);
+        }
+        _ => counts.0 += 1,
     }
     let (width, height, children, name) = match def {
         WidgetDef::Stack(stack) => {

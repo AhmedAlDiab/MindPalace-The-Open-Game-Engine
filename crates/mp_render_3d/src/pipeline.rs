@@ -246,7 +246,7 @@ fn pipeline_desc<'a>(
         cull_mode: CullMode::Back,
         depth_stencil: Some(DepthStencilDesc {
             format: DEPTH_FORMAT,
-            depth_write_enabled: true,
+            depth_write_enabled: !config.alpha_blend,
             depth_compare: DEPTH_COMPARE,
             stencil: mp_render::StencilStateDesc::default(),
             bias: mp_render::DepthBiasDesc::NONE,

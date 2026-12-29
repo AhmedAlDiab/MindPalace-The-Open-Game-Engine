@@ -104,9 +104,21 @@ impl PolygonPipeline {
                 }],
             )
             .map_err(|e| e.to_string())?;
-        let default_pipe =
-            build_poly_pipeline_async(backend, bgl, format, BlendMode2D::Alpha, MaskMode::None)
-                .await?;
+        let default_pipe = match build_poly_pipeline_async(
+            backend,
+            bgl,
+            format,
+            BlendMode2D::Alpha,
+            MaskMode::None,
+        )
+        .await
+        {
+            Ok(pipe) => pipe,
+            Err(error) => {
+                backend.destroy_bind_group_layout(bgl);
+                return Err(error);
+            }
+        };
         let mut pipelines: [[Option<PipelineId>; 4]; 3] = Default::default();
         pipelines[BlendMode2D::Alpha.index()][MaskMode::None.index()] = Some(default_pipe);
 
@@ -115,17 +127,51 @@ impl PolygonPipeline {
             u64::from(backend.limits().min_uniform_buffer_offset_alignment),
         );
         let viewport_cap = 64_u32;
-        let (viewport_buffer, _) = alloc_buf(
+        let (viewport_buffer, _) = match alloc_buf(
             backend,
             "mp-polygon-viewport",
             BufferUsage::UNIFORM,
             u64::from(viewport_cap) * viewport_stride,
-        )?;
-        let bind_group = make_poly_bg(backend, bgl, viewport_buffer)?;
+        ) {
+            Ok(pair) => pair,
+            Err(error) => {
+                backend.destroy_pipeline(default_pipe);
+                backend.destroy_bind_group_layout(bgl);
+                return Err(error);
+            }
+        };
+        let bind_group = match make_poly_bg(backend, bgl, viewport_buffer) {
+            Ok(bg) => bg,
+            Err(error) => {
+                backend.destroy_buffer(viewport_buffer);
+                backend.destroy_pipeline(default_pipe);
+                backend.destroy_bind_group_layout(bgl);
+                return Err(error);
+            }
+        };
         let (vertex_buffer, vertex_cap) =
-            alloc_buf(backend, "mp-poly-vb", BufferUsage::VERTEX, 256 * 32)?;
+            match alloc_buf(backend, "mp-poly-vb", BufferUsage::VERTEX, 256 * 32) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    backend.destroy_bind_group(bind_group);
+                    backend.destroy_buffer(viewport_buffer);
+                    backend.destroy_pipeline(default_pipe);
+                    backend.destroy_bind_group_layout(bgl);
+                    return Err(error);
+                }
+            };
         let (index_buffer, index_cap) =
-            alloc_buf(backend, "mp-poly-ib", BufferUsage::INDEX, 512 * 4)?;
+            match alloc_buf(backend, "mp-poly-ib", BufferUsage::INDEX, 512 * 4) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    backend.destroy_buffer(vertex_buffer);
+                    backend.destroy_bind_group(bind_group);
+                    backend.destroy_buffer(viewport_buffer);
+                    backend.destroy_pipeline(default_pipe);
+                    backend.destroy_bind_group_layout(bgl);
+                    return Err(error);
+                }
+            };
         Ok(Self {
             bgl,
             pipelines,
@@ -227,49 +273,70 @@ impl PolygonPipeline {
             MaskMode::None
         };
         if self.pipelines[blend.index()][eff_mask.index()].is_none() {
-            let pipe = build_poly_pipeline(backend, self.bgl, self.format, blend, eff_mask)
-                .expect("polygon pipeline creation");
-            self.pipelines[blend.index()][eff_mask.index()] = Some(pipe);
+            match build_poly_pipeline(backend, self.bgl, self.format, blend, eff_mask) {
+                Ok(pipe) => self.pipelines[blend.index()][eff_mask.index()] = Some(pipe),
+                Err(error) => {
+                    log::error!("polygon pipeline creation failed: {error}");
+                    return;
+                }
+            }
         }
-
-        let uniform = ViewportUniform::new(canvas, camera);
-        let vp_offset = self.alloc_viewport(backend);
-        cmd.upload_buffer(
-            self.viewport_buffer,
-            vp_offset,
-            bytemuck::bytes_of(&uniform),
-        );
 
         let vbytes = bytemuck::cast_slice(batch.vertices());
         let ibytes = bytemuck::cast_slice(batch.indices());
         let vlen = vbytes.len() as u64;
         let ilen = ibytes.len() as u64;
         if self.v_offset.saturating_add(vlen) > self.vertex_cap {
-            let (b, cap) = alloc_buf(
+            match alloc_buf(
                 backend,
                 "mp-poly-vb",
                 BufferUsage::VERTEX,
                 self.vertex_cap.saturating_mul(2).max(vlen),
-            )
-            .expect("polygon vb growth");
-            let old = core::mem::replace(&mut self.vertex_buffer, b);
-            self.deferred_buffers.push(old);
-            self.vertex_cap = cap;
-            self.v_offset = 0;
+            ) {
+                Ok((b, cap)) => {
+                    let old = core::mem::replace(&mut self.vertex_buffer, b);
+                    self.deferred_buffers.push(old);
+                    self.vertex_cap = cap;
+                    self.v_offset = 0;
+                }
+                Err(error) => {
+                    log::error!("polygon vertex buffer growth failed: {error}");
+                    return;
+                }
+            }
         }
         if self.i_offset.saturating_add(ilen) > self.index_cap {
-            let (b, cap) = alloc_buf(
+            match alloc_buf(
                 backend,
                 "mp-poly-ib",
                 BufferUsage::INDEX,
                 self.index_cap.saturating_mul(2).max(ilen),
-            )
-            .expect("polygon ib growth");
-            let old = core::mem::replace(&mut self.index_buffer, b);
-            self.deferred_buffers.push(old);
-            self.index_cap = cap;
-            self.i_offset = 0;
+            ) {
+                Ok((b, cap)) => {
+                    let old = core::mem::replace(&mut self.index_buffer, b);
+                    self.deferred_buffers.push(old);
+                    self.index_cap = cap;
+                    self.i_offset = 0;
+                }
+                Err(error) => {
+                    log::error!("polygon index buffer growth failed: {error}");
+                    return;
+                }
+            }
         }
+        let vp_offset = match self.alloc_viewport(backend) {
+            Ok(offset) => offset,
+            Err(error) => {
+                log::error!("polygon viewport ring growth failed: {error}");
+                return;
+            }
+        };
+        let uniform = ViewportUniform::new(canvas, camera);
+        cmd.upload_buffer(
+            self.viewport_buffer,
+            vp_offset,
+            bytemuck::bytes_of(&uniform),
+        );
         let vo = self.v_offset;
         let io = self.i_offset;
         self.v_offset += (vlen + 3) & !3;
@@ -326,7 +393,7 @@ impl PolygonPipeline {
         backend.destroy_bind_group_layout(self.bgl);
     }
 
-    fn alloc_viewport(&mut self, backend: &mut dyn GpuBackend) -> u64 {
+    fn alloc_viewport(&mut self, backend: &mut dyn GpuBackend) -> Result<u64, String> {
         if self.viewport_next >= self.viewport_cap {
             let cap = self.viewport_cap.saturating_mul(2).max(64);
             let (buf, _) = alloc_buf(
@@ -334,9 +401,14 @@ impl PolygonPipeline {
                 "mp-polygon-viewport",
                 BufferUsage::UNIFORM,
                 u64::from(cap) * self.viewport_stride,
-            )
-            .expect("polygon viewport ring growth");
-            let bg = make_poly_bg(backend, self.bgl, buf).expect("polygon bg rebuild");
+            )?;
+            let bg = match make_poly_bg(backend, self.bgl, buf) {
+                Ok(bg) => bg,
+                Err(error) => {
+                    backend.destroy_buffer(buf);
+                    return Err(error);
+                }
+            };
             let old_buf = core::mem::replace(&mut self.viewport_buffer, buf);
             let old_bg = core::mem::replace(&mut self.bind_group, bg);
             self.deferred_buffers.push(old_buf);
@@ -346,7 +418,7 @@ impl PolygonPipeline {
         }
         let offset = u64::from(self.viewport_next) * self.viewport_stride;
         self.viewport_next += 1;
-        offset
+        Ok(offset)
     }
 }
 

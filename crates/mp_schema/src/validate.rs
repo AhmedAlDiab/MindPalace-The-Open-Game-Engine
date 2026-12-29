@@ -84,6 +84,23 @@ impl ValidationReport {
             hint: String::new(),
         });
     }
+
+    /// Record a non-fatal validation warning.
+    pub fn warning(
+        &mut self,
+        file: &str,
+        path: impl Into<String>,
+        code: &str,
+        message: impl Into<String>,
+    ) {
+        self.warnings.push(ValidationError {
+            file: file.to_owned(),
+            path: path.into(),
+            code: code.to_owned(),
+            message: message.into(),
+            hint: String::new(),
+        });
+    }
 }
 
 /// Parse and validate a scene, returning either the typed scene or a report.
@@ -372,11 +389,11 @@ fn validate_transform(
         ("scale_y", transform.scale_y),
     ] {
         if value.is_finite() && value == 0.0 {
-            report.error(
+            report.warning(
                 file,
                 format!("{base}.{field}"),
                 "ZERO_SCALE",
-                "scale must be non-zero",
+                "scale is zero; entity will be hidden (prefer Visible component)",
             );
         }
     }
@@ -578,11 +595,11 @@ fn validate_text(file: &str, base: &str, text: &TextMsdf, report: &mut Validatio
         );
     }
     if text.text.is_empty() {
-        report.error(
+        report.warning(
             file,
             format!("{base}.text"),
             "EMPTY_TEXT",
-            "text must not be empty",
+            "text is empty; placeholder or dynamic text should be populated at runtime",
         );
     }
     check_finite(file, &format!("{base}.size"), text.size, report);

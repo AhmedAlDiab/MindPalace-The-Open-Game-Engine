@@ -309,3 +309,238 @@ fn luau_template_wires_wasm_start_and_scripting_manifest() {
     assert!(manifest.contains("scripting = true"));
     assert!(manifest.contains("entry = \"scripts/main.luau\""));
 }
+
+#[test]
+fn bindgen_version_mismatch_fails_with_install_hint() {
+    let temp = TempDir::new();
+    let project = temp.join("project");
+    base_project(&project);
+    let bin = temp.join("bin");
+    let fake_bindgen_old = r#"fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--version") {
+        println!("wasm-bindgen 0.2.99");
+        return;
+    }
+    std::process::exit(1);
+}
+"#;
+    write_tool(&bin, "cargo", FAKE_CARGO_OK);
+    write_tool(&bin, "wasm-bindgen", fake_bindgen_old);
+    let envs = vec![("PATH", path_with(&bin))];
+    let output = run_mp(
+        None,
+        &["build", "web", project.to_str().unwrap(), "--json"],
+        &envs,
+    );
+    assert_eq!(output.status.code(), Some(4));
+    let value = stdout_json(&output);
+    let msg = value["error"].as_str().unwrap_or("");
+    assert!(
+        msg.contains("cargo install wasm-bindgen-cli --version 0.2.130 --locked"),
+        "expected install hint, got: {value}"
+    );
+}
+
+#[test]
+fn build_web_validate_only_accepts_valid_and_rejects_bad_bundles() {
+    let temp = TempDir::new();
+    let bundle = temp.join("bundle");
+    fs::create_dir_all(bundle.join("assets")).unwrap();
+    fs::create_dir_all(bundle.join("scenes")).unwrap();
+    write_file(&bundle.join("assets/a.txt"), "ok");
+    write_file(&bundle.join("scenes/main.scene.json"), "{}");
+    write_file(
+        &bundle.join("demo.js"),
+        "export default async function() {}",
+    );
+    write_file(&bundle.join("demo_bg.wasm"), "\0asm\x01\x00\x00\x00");
+    let valid_html =
+        "<!doctype html><html><script type=\"module\">await import('./demo.js');</script></html>";
+    write_file(&bundle.join("index.html"), valid_html);
+    let valid_manifest = r#"{"format":1,"project_id":"com.example.demo","scene":"scenes/main.scene.json","seed":42,"scripting":false,"ads":false,"billing":false,"play_games":false,"backend":"auto","assets":["assets/a.txt","scenes/main.scene.json"]}"#;
+    write_file(&bundle.join("mp_web.json"), valid_manifest);
+
+    let ok = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            bundle.to_str().unwrap(),
+            "--validate-only",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(
+        ok.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ok.stdout)
+    );
+    let ok_json = stdout_json(&ok);
+    assert_eq!(ok_json["ok"], true);
+    assert_eq!(ok_json["asset_count"], 2);
+
+    // Valid --portal poki bundle passes (explicit and auto-detected); evil URL fails exit 3.
+    write_file(
+        &bundle.join("portal.js"),
+        "window.MPPortal = { name: \"poki\" };\n",
+    );
+    write_file(
+        &bundle.join("index.html"),
+        "<!doctype html><html><script src=\"https://game-cdn.poki.com/scripts/v2/poki-sdk.js\"></script><script src=\"./portal.js\"></script><script type=\"module\">await import('./demo.js');</script></html>",
+    );
+    for extra in [&["--portal", "poki"][..], &[][..]] {
+        let mut args = vec!["build", "web", bundle.to_str().unwrap(), "--validate-only"];
+        args.extend_from_slice(extra);
+        args.push("--json");
+        let poki_ok = run_mp(None, &args, &[]);
+        assert_eq!(
+            poki_ok.status.code(),
+            Some(0),
+            "extra={extra:?} stdout={}",
+            String::from_utf8_lossy(&poki_ok.stdout)
+        );
+    }
+    write_file(
+        &bundle.join("index.html"),
+        "<!doctype html><html><script src=\"https://evil.example/x.js\"></script><script type=\"module\">await import('./demo.js');</script></html>",
+    );
+    let evil = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            bundle.to_str().unwrap(),
+            "--validate-only",
+            "--portal",
+            "poki",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(evil.status.code(), Some(3));
+
+    // Restore valid HTML, then remove wasm entrypoint -> exit 3.
+    write_file(&bundle.join("index.html"), valid_html);
+    fs::remove_file(bundle.join("demo_bg.wasm")).unwrap();
+    let no_wasm = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            bundle.to_str().unwrap(),
+            "--validate-only",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(no_wasm.status.code(), Some(3));
+    write_file(&bundle.join("demo_bg.wasm"), "\0asm\x01\x00\x00\x00");
+
+    // Missing index.html -> exit 3.
+    fs::remove_file(bundle.join("index.html")).unwrap();
+    let no_index = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            bundle.to_str().unwrap(),
+            "--validate-only",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(no_index.status.code(), Some(3));
+    write_file(&bundle.join("index.html"), valid_html);
+
+    // Unbootable manifest (missing project_id/scene) -> exit 3.
+    write_file(
+        &bundle.join("mp_web.json"),
+        r#"{"format":1,"ads":false,"billing":false,"play_games":false,"assets":["assets/a.txt"]}"#,
+    );
+    let unbootable = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            bundle.to_str().unwrap(),
+            "--validate-only",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(unbootable.status.code(), Some(3));
+
+    // Missing declared asset -> exit 3.
+    write_file(
+        &bundle.join("mp_web.json"),
+        r#"{"format":1,"project_id":"com.example.demo","scene":"scenes/main.scene.json","assets":["assets/missing.txt"]}"#,
+    );
+    let missing = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            bundle.to_str().unwrap(),
+            "--validate-only",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(missing.status.code(), Some(3));
+
+    // Forbidden mobile flag -> exit 3.
+    write_file(
+        &bundle.join("mp_web.json"),
+        r#"{"format":1,"project_id":"com.example.demo","scene":"scenes/main.scene.json","ads":true,"assets":["scenes/main.scene.json"]}"#,
+    );
+    let ads = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            bundle.to_str().unwrap(),
+            "--validate-only",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(ads.status.code(), Some(3));
+
+    // Conflicting build flags with --validate-only -> exit 1.
+    for conflict in [
+        &["--release"][..],
+        &["--out", "dist"][..],
+        &["--single-file"][..],
+        &["--playable"][..],
+        &["--max-bytes", "1024"][..],
+    ] {
+        let mut args = vec!["build", "web", bundle.to_str().unwrap(), "--validate-only"];
+        args.extend_from_slice(conflict);
+        args.push("--json");
+        let res = run_mp(None, &args, &[]);
+        assert_eq!(
+            res.status.code(),
+            Some(1),
+            "conflict={conflict:?} stdout={}",
+            String::from_utf8_lossy(&res.stdout)
+        );
+    }
+
+    // Missing directory -> exit 2.
+    let gone = temp.join("does-not-exist");
+    let bad_dir = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            gone.to_str().unwrap(),
+            "--validate-only",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(bad_dir.status.code(), Some(2));
+}

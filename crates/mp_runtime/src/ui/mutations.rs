@@ -26,6 +26,21 @@ pub enum UiValue {
     Color([f32; 4]),
 }
 
+impl UiValue {
+    pub(super) fn kind_label(&self) -> &'static str {
+        match self {
+            Self::Label(_) => "ui_label",
+            Self::Toggle(_) => "ui_toggle",
+            Self::Slider(_) => "ui_slider",
+            Self::ScrollOffset(_) => "ui_scroll_offset",
+            Self::ModalOpen(_) => "ui_modal",
+            Self::Visible(_) => "ui_visible",
+            Self::Disabled(_) => "ui_disabled",
+            Self::Color(_) => "ui_color",
+        }
+    }
+}
+
 impl Default for UiValue {
     fn default() -> Self {
         Self::Toggle(false)

@@ -29,6 +29,8 @@ import java.nio.ByteBuffer;
  * Requires zero storage permissions and zero network permissions.
  */
 final class ScreenshotHelper {
+    static final long MAX_EXPECTED_BYTES = 48L * 1024L * 1024L;
+
     private ScreenshotHelper() {}
 
     static String handle(Activity activity, JSONObject json) {
@@ -41,13 +43,15 @@ final class ScreenshotHelper {
             return replyJson(false, label, null, "invalid_screenshot_request");
         }
         File rgbaFile = new File(filePath);
+        boolean owned = false;
         try {
             if (!isUnderDir(rgbaFile, activity.getFilesDir())
                     && !isUnderDir(rgbaFile, activity.getCacheDir())) {
                 return replyJson(false, label, null, "path_outside_app_storage");
             }
+            owned = true;
             long expectedBytes = (long) width * (long) height * 4L;
-            if (expectedBytes <= 0 || expectedBytes > 128L * 1024L * 1024L) {
+            if (expectedBytes <= 0 || expectedBytes > MAX_EXPECTED_BYTES) {
                 return replyJson(false, label, null, "invalid_dimensions");
             }
             byte[] rgba = readExact(rgbaFile, (int) expectedBytes);
@@ -71,9 +75,11 @@ final class ScreenshotHelper {
         } catch (Exception e) {
             return replyJson(false, label, null, e.getMessage() == null ? "screenshot_failed" : e.getMessage());
         } finally {
-            // Always remove the raw temporary capture file.
-            //noinspection ResultOfMethodCallIgnored
-            rgbaFile.delete();
+            // Only remove temporary capture files verified to live inside app storage.
+            if (owned) {
+                //noinspection ResultOfMethodCallIgnored
+                rgbaFile.delete();
+            }
         }
     }
 

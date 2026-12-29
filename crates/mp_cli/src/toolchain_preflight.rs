@@ -12,6 +12,9 @@ pub(crate) struct MissingComponent {
     pub remediation: &'static str,
 }
 
+/// Minimum supported Rust compiler version (`1.96.0`).
+pub(crate) const MIN_RUSTC_VERSION: (u32, u32, u32) = (1, 96, 0);
+
 #[derive(Clone, Debug)]
 pub(crate) struct DoctorExtras {
     pub rustfmt: Option<String>,
@@ -19,6 +22,8 @@ pub(crate) struct DoctorExtras {
     pub cargo_ndk: Option<String>,
     pub jdk: Option<String>,
     pub jdk_ok: bool,
+    pub rustc_ok: bool,
+    pub alsa_ok: Option<bool>,
     pub sccache: Option<String>,
     pub shared_target_dir: Option<String>,
 }
@@ -26,6 +31,17 @@ pub(crate) struct DoctorExtras {
 impl DoctorExtras {
     pub fn warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if !self.rustc_ok {
+            out.push(
+                "rustc < 1.96.0 (or not found): run `rustup toolchain install 1.96.0`".to_owned(),
+            );
+        }
+        if self.alsa_ok == Some(false) {
+            out.push(
+                "ALSA development headers not found (needed for Linux desktop audio): sudo apt install libasound2-dev pkg-config"
+                    .to_owned(),
+            );
+        }
         if self.cargo_ndk.is_none() {
             out.push(
                 "cargo-ndk not found (needed for Android builds): cargo install cargo-ndk --locked"
@@ -47,6 +63,10 @@ impl DoctorExtras {
         report["cargo_ndk"] = json!(self.cargo_ndk);
         report["jdk"] = json!(self.jdk);
         report["jdk_ok"] = json!(self.jdk_ok);
+        report["rustc_ok"] = json!(self.rustc_ok);
+        if let Some(alsa_ok) = self.alsa_ok {
+            report["alsa_ok"] = json!(alsa_ok);
+        }
         report["sccache"] = json!(self.sccache);
         report["shared_target_dir"] = json!(self.shared_target_dir);
     }
@@ -87,6 +107,10 @@ pub(crate) fn probe_doctor_extras() -> DoctorExtras {
     let cargo_ndk = tool_first_line("cargo", &["ndk", "--version"]);
     let jdk = tool_first_line("javac", &["-version"]);
     let jdk_ok = jdk.as_deref().is_some_and(is_supported_jdk);
+    let rustc_ok = tool_first_line("rustc", &["--version"])
+        .as_deref()
+        .is_some_and(is_supported_rustc);
+    let alsa_ok = probe_alsa();
     let sccache = tool_first_line("sccache", &["--version"]);
     let shared_target_dir = shared_target_dir().map(|p| p.display().to_string());
     DoctorExtras {
@@ -95,9 +119,42 @@ pub(crate) fn probe_doctor_extras() -> DoctorExtras {
         cargo_ndk,
         jdk,
         jdk_ok,
+        rustc_ok,
+        alsa_ok,
         sccache,
         shared_target_dir,
     }
+}
+
+#[cfg(target_os = "linux")]
+fn probe_alsa() -> Option<bool> {
+    Some(
+        Command::new("pkg-config")
+            .args(["--exists", "alsa"])
+            .output()
+            .is_ok_and(|o| o.status.success()),
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+fn probe_alsa() -> Option<bool> {
+    None
+}
+
+/// Parse `rustc X.Y.Z ...` into `(major, minor, patch)`.
+pub(crate) fn parse_rustc_version(line: &str) -> Option<(u32, u32, u32)> {
+    let token = line.split_whitespace().nth(1)?;
+    let core = token.split('-').next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next()?.parse().ok()?;
+    Some((major, minor, patch))
+}
+
+/// Return `true` when `line` reports `rustc >= 1.96.0`.
+pub(crate) fn is_supported_rustc(line: &str) -> bool {
+    parse_rustc_version(line).is_some_and(|v| v >= MIN_RUSTC_VERSION)
 }
 
 pub(crate) fn is_supported_jdk(version_line: &str) -> bool {
@@ -201,5 +258,17 @@ mod tests {
         assert!(is_supported_jdk("javac 21.0.5"));
         assert!(!is_supported_jdk("javac 11.0.22"));
         assert!(!is_supported_jdk("no version here"));
+    }
+
+    #[test]
+    fn rustc_version_parser_checks_msrv() {
+        assert_eq!(
+            parse_rustc_version("rustc 1.96.0 (abc1234 2026-06-01)"),
+            Some((1, 96, 0))
+        );
+        assert!(is_supported_rustc("rustc 1.96.0 (abc1234 2026-06-01)"));
+        assert!(is_supported_rustc("rustc 1.100.1 (def5678 2026-10-01)"));
+        assert!(!is_supported_rustc("rustc 1.95.0 (old)"));
+        assert!(!is_supported_rustc("not rustc"));
     }
 }

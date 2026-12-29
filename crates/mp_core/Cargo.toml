@@ -25,3 +25,4 @@ name = "mp_core"
 bytemuck.workspace = true
 glam.workspace = true
 libm.workspace = true
+serde.workspace = true

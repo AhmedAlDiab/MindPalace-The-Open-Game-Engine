@@ -103,11 +103,11 @@ fn sha256_hex(data: &[u8]) -> String {
 fn schema_digest_raw_bytes_are_locked() {
     let output = run(&["schema", "digest"]);
     assert!(output.status.success());
-    assert_eq!(output.stdout.len(), 2_025);
+    assert_eq!(output.stdout.len(), 2_047);
     assert!(output.stdout.len() <= 2_048);
     assert_eq!(
         sha256_hex(&output.stdout),
-        "ba06a37b1a18bb9ee24c7f713184d0505e9a77a76027fbd0b139ab7a214700e5"
+        "2d468808be3907b6dbe1922900f10dea5a5e6778366f1d5f484c22188ee3dbf0"
     );
     assert_eq!(output.stdout, include_bytes!("fixtures/schema-digest.txt"));
 }
@@ -451,8 +451,8 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     assert_eq!(current_value["mode"], "api-diff");
     assert_eq!(current_value["project"]["status"], "current");
     assert_eq!(current_value["project"]["present"], 7);
-    assert_eq!(current_value["skill_pack_version"], 32);
-    assert_eq!(current_value["project"]["digest"], "2c5b4205d6194c68");
+    assert_eq!(current_value["skill_pack_version"], 33);
+    assert_eq!(current_value["project"]["digest"], "e358374612ad2af9");
 
     for selected in [&dir, &dir.join("scenes")] {
         let output = run(&["doctor", selected.to_str().unwrap(), "--api-diff", "--json"]);
@@ -467,7 +467,7 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     let root_text = std::fs::read_to_string(&root).unwrap();
     write(
         &skill,
-        &skill_text.replace("mp_skill_pack: 32", "mp_skill_pack: 12"),
+        &skill_text.replace("mp_skill_pack: 33", "mp_skill_pack: 12"),
     );
     std::fs::remove_file(&root).unwrap();
     let legacy = run_in(&dir, &["doctor", "--api-diff", "--json"]);

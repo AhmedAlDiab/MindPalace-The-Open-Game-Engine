@@ -70,7 +70,11 @@ impl AsyncGpuBackend for WgpuBackend {
             return Err(RenderError::Readback(err.to_string()));
         }
         let mut store = self.lock();
-        let (idx, generation) = store.textures.insert(WgpuTexture { texture, view });
+        let (idx, generation) = store.textures.insert(WgpuTexture {
+            texture,
+            view,
+            format: desc.format,
+        });
         Ok(TextureId::new(store.arena_id, idx, generation))
     }
 

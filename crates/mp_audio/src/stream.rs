@@ -1,19 +1,7 @@
 //! Lock-free streaming of decoded music into the audio callback.
 //!
-//! Long tracks are never fully decoded into a clip. Instead the game thread
-//! pumps decoded frames through an [`rtrb`] ring and the audio callback pops
-//! them, so memory stays flat no matter how long the music is.
-//!
-//! Two invariants matter here:
-//!
-//! * [`MusicStream::pump`] owns *all* decoding. It runs on the game thread.
-//! * [`StreamSink`] never allocates, locks, or decodes. It only pops.
-//!
-//! A decoded Vorbis packet can carry up to 8,192 samples, far more than a
-//! 64-frame callback budget. [`MusicStream`] therefore keeps the decoded packet
-//! in a pre-allocated buffer plus a read cursor, so a full ring pauses mid-packet
-//! and the next `pump` resumes from the exact same sample instead of dropping
-//! the remainder.
+//! [`MusicStream::pump`] decodes on the game thread and keeps unread packet
+//! samples across full rings; [`StreamSink`] only pops without allocating.
 
 use rtrb::{Consumer, PushError};
 
@@ -21,7 +9,6 @@ use rtrb::{Consumer, PushError};
 mod feed;
 pub use feed::StreamFeed;
 
-use crate::DEFAULT_SAMPLE_RATE;
 use crate::StereoFrame;
 use crate::ogg::{OggError, VorbisReader};
 
@@ -190,29 +177,41 @@ impl std::fmt::Debug for MusicStream {
 
 impl MusicStream {
     /// Opens an in-memory OGG/Vorbis track writing into `feed`.
-    ///
-    /// The feed is dropped on failure. Use [`MusicStream::open_ogg_checked`]
-    /// when the caller must keep the ring for a retry.
     pub fn open_ogg(bytes: Vec<u8>, feed: impl Into<StreamFeed>) -> Result<Self, OggError> {
         Self::open_ogg_checked(bytes, feed.into()).map_err(|(error, _feed)| error)
     }
 
-    /// Opens a track and hands `feed` back on failure.
-    ///
-    /// A failed open never consumes the ring, so the caller can retry with a
-    /// different track (`GameApp::open_music_stream` does exactly that).
+    /// Opens an in-memory OGG/Vorbis track resampling to `output_rate`.
+    pub fn open_ogg_with_rate(
+        bytes: Vec<u8>,
+        feed: impl Into<StreamFeed>,
+        output_rate: u32,
+    ) -> Result<Self, OggError> {
+        Self::open_ogg_checked_with_rate(bytes, feed.into(), output_rate)
+            .map_err(|(error, _feed)| error)
+    }
+
+    /// Opens a track using `feed.sample_rate()`, returning `feed` on failure.
     pub fn open_ogg_checked(
         bytes: Vec<u8>,
         feed: StreamFeed,
     ) -> Result<Self, (OggError, StreamFeed)> {
-        let reader = match VorbisReader::new(bytes) {
+        let rate = feed.sample_rate();
+        Self::open_ogg_checked_with_rate(bytes, feed, rate)
+    }
+
+    /// Opens a track resampling to `output_rate`, returning `feed` on failure.
+    pub fn open_ogg_checked_with_rate(
+        bytes: Vec<u8>,
+        feed: StreamFeed,
+        output_rate: u32,
+    ) -> Result<Self, (OggError, StreamFeed)> {
+        let reader = match VorbisReader::with_output_rate(bytes, output_rate) {
             Ok(reader) => reader,
             Err(error) => return Err((error, feed)),
         };
-        // Resampling can expand a packet: a 44.1 kHz packet becomes ~1.09x its
-        // source length at 48 kHz. Reserve that much so packet 1 never grows
-        // the buffer.
-        let scale = (DEFAULT_SAMPLE_RATE as f64 / f64::from(reader.source_rate().max(1))).ceil();
+        let scale =
+            (f64::from(reader.output_rate()) / f64::from(reader.source_rate().max(1))).ceil();
         let reserve = (scale as usize).max(1) * VorbisReader::max_packet_frames();
         Ok(Self {
             reader,
@@ -224,12 +223,7 @@ impl MusicStream {
         })
     }
 
-    /// Pushes at most `budget` frames into the ring.
-    ///
-    /// Refills the packet buffer only when the cursor reaches its end, so a
-    /// partially consumed packet is always resumed exactly where it stopped.
-    /// Returns the number of frames pushed (`0` means the ring is full or the
-    /// track ended), and reports a decode error once.
+    /// Pushes at most `budget` frames into the ring without dropping mid-packet samples.
     pub fn pump(&mut self, budget: usize) -> Result<usize, OggError> {
         let mut written = 0;
         while written < budget {
@@ -279,6 +273,11 @@ impl MusicStream {
     /// Source sample rate declared by the track.
     pub fn source_rate(&self) -> u32 {
         self.reader.source_rate()
+    }
+
+    /// Output sample rate produced by this stream.
+    pub fn output_rate(&self) -> u32 {
+        self.reader.output_rate()
     }
 
     /// Gives the writing half of the ring back so another stream can use it.

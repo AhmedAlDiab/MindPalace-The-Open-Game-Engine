@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.0] - 2026-12-28
+
+### Added
+- **First-class Web 3D host & input (`mp_web`, `mp_runtime`):** Added `GamePlugin::render_stage()`, multi-object `DrawList3D` in `Hybrid3DFrame`, `mp_web::start_3d`, gameplay keyboard API (`GameApp::is_key_down`/`keys_pressed` + `mp_web` `keydown`/`keyup`/`blur`), `[profile.web]` scaffold, CSP/`file://` diagnostic overlay, and `mp build web --validate-only <dir>`.
+- **Core ECS, physics & validation ergonomics:** Added `StableId` serde, `DeterministicRng::from_seed`, `Debug` derives on physics/collision/grid types, non-serde `register_runtime_component`, singleton resources, single-component `GameApp` helpers, `Visible` component, softened `EMPTY_TEXT`/`ZERO_SCALE` warnings, unified `RigidBody2D::dynamic_body`/`static_body` and `Spring2d` preset constructors (`SpringConfig::validate`), and `GameApp::missed_name_lookups()`.
+- **Gameplay & 3D rigs:** Added `Banner`/`set_overlay_text`, zero-alloc `TilemapGrid` + `GameApp::tilemap_astar`, `Camera3DRig`, and `Camera3D::project_to_canvas`/`unproject_ray`.
+- **Deterministic procedural SFX & host-agnostic audio queue (`mp_audio`):** Added `AdsrEnvelope`, `tone_sweep`, and `noise_burst` 48 kHz stereo builders plus bounded zero-alloc `AudioCueQueue`.
+- **Standalone templates & `mp doctor` checks (`mp_cli`):** Emitted `rust-version = "1.96.0"` MSRV in scaffolded `Cargo.toml` manifests and standalone `crates.io` dependency mode in `mp new`, added `rustc >= 1.96.0` and Linux `alsa` probes in `mp doctor`, and added exact `cargo install wasm-bindgen-cli --version <ver> --locked` mismatch hints in `mp build web`.
+
+### Changed
+- Bumped the Cargo workspace and all 20 publishable `mindpalace-*` crates (plus workspace examples) from `0.19.0` to `0.20.0`.
+- Reclaimed `mp capabilities --json` headroom by tightening redundant descriptions in `command_catalog.rs`.
+
 ## [0.19.0] - 2026-12-28
 
 ### Added
@@ -270,7 +283,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Shared compile-time command registry (`crates/mp_cli/src/command_catalog.rs`) paired with a `Cli::command()` ↔ `COMMAND_CATALOG` ↔ `agent_pack::PACK` 1:1 parity test and KV-cache-stable `mp capabilities --json` (14,288 B, sorted keys, zero timestamps or machine paths, reporting `schema_digest`, `schema_3d_digest`, `skill_pack`, `features`, `limits`, `exit_codes`, `error_codes`, and `commands`).
 - Deterministic ranked command discovery via `mp help search "<phrase>" [--limit N] [--json]` (`help_command.rs`) with `disable_help_subcommand = true` and full clap help fallback (`mp help`, `mp --help`, `mp help sim`, `mp help scene`, `mp help scene patch`).
 - Content-derived LF-normalized 16-hex FNV-1a scene revision tokens (`rev` in `mp validate --json`, `scene_rev` in `mp map --json`, `prev_rev`/`rev` in `mp scene set|patch|undo --json`), optimistic concurrency guard `--expect-rev <REV>` returning exit `5` (`EXIT_CONFLICT`, `REV_MISMATCH`, structured `diff` when prior undo snapshot matches), and single-step atomic `mp scene undo [PATH] [--dry-run] [--json]` backed by `.mindpalace/undo/` (`.gitignore`d, untouched by `--dry-run`/no-ops, `NO_UNDO_SNAPSHOT` exit `2` when absent).
-- Repo-root `llms.txt` (1,918 B, `< 2,048 B`) and isolated `docs/AGENTS.public.md` (1,462 B, `< 1,500 B`) mapped to mirror-root `AGENTS.md` in `scripts/sync-public.sh` with exact `cmp -s` verification, `sync-wiki.sh` exclusion, and `docs_contract` leak/link checks.
+- Repo-root `llms.txt` (1,918 B, `< 2,048 B`) and isolated `docs/AGENTS.public.md` (1,462 B, `< 1,500 B`) mapped to mirror-root `AGENTS.md` during public mirror publishing with exact `cmp -s` verification, wiki exclusion, and `docs_contract` leak/link checks.
 - Skill Pack bumped to v29 (`e0d4bf4326a7dd2b`), preserving `(28, "7e0f2f099a6639f1")` in `HISTORICAL_PACK_DIGESTS`, documenting M16.1 + Priority 5.5.1 with `"mp capabilities --json first; use nothing not listed"` (`SKILL.md` 998 B, `agents-root.md` 987 B, `references/*` 18,007 B CRLF / 2,473 B headroom under 20,480 B, pack total 19,992 B / cap 22,528 B).
 
 ### Verification (Priority 5.5.1)
@@ -2309,7 +2322,7 @@ Google Play shipping parity and token-lean external-user onboarding
 - **Scaffold icons**: `mp new` now seeds the default adaptive launcher icons
   (`mipmap-*`, foreground PNG, background colour) so a generated Android shell
   links with aapt2 out of the box.
-- `sync-public.ps1` mirrors `verify-feature-gating.ps1` and
+- Public mirror publishing includes `verify-feature-gating.ps1` and
   `verify-release-artifacts.ps1` into the public mirror.
 
 ### Hardened (2026-12-10, M8.6)

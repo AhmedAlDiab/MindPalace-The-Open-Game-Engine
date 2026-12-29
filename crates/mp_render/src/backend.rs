@@ -44,6 +44,11 @@ pub trait GpuBackend {
     ) -> Result<(), RenderError>;
 
     /// Upload raw or block-compressed bytes for a single mip level.
+    ///
+    /// The default implementation delegates `mip_level == 0` to
+    /// [`Self::write_texture`] (which uses the texture's packed row stride)
+    /// and returns an error for `mip_level > 0` when multi-mip uploads are
+    /// unsupported by the backend.
     fn write_texture_mip(
         &self,
         id: TextureId,
@@ -57,7 +62,7 @@ pub trait GpuBackend {
             self.write_texture(id, width, height, data)
         } else {
             Err(RenderError::Readback(
-                "backend does not support mip uploads".into(),
+                "backend supports mip 0 uploads only".into(),
             ))
         }
     }

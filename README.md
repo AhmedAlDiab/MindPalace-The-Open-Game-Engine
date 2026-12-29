@@ -12,11 +12,14 @@ a permitting status before loading ads.
 
 The core edit, validate, replay, and check workflow is offline once dependencies
 are cached and needs no Android SDK, device, MindPalace account, or visual
-editor. Edit JSON scenes, Rust, or Luau, then use the same `mp` commands, JSON
-reports, structured exit codes `0`–`5`, and repair hints; replay ten seconds of
-gameplay after a change and check the result without opening a window.
+editor. MindPalace focuses on headless self-verification and a bounded MCP
+tool surface (`mp mcp --tools` `<= 8,192 B`, 12 tools) rather than claiming
+the fewest raw documentation bytes; see [Benchmarks](BENCHMARKS.md). Edit JSON
+scenes, Rust, or Luau, then use the same `mp` commands, JSON reports,
+structured exit codes `0`–`5`, and repair hints; replay ten seconds of gameplay
+after a change and check the result without opening a window.
 
-**v0.16.0** is the current workspace version (`mp --version` reports `0.16.0`).
+**v0.20.0** is the current workspace version (`mp --version` reports `0.20.0`).
 
 [Getting started](docs/GETTING_STARTED.md) · [Agent quick reference](llms.txt) · [Game development guide](docs/GAME_DEV_GUIDE.md)
 
@@ -32,6 +35,8 @@ From the repository root, with Rust 1.96+, Cargo, and a C++17 compiler installed
 
 ```sh
 cargo install --path crates/mp_cli --locked --force
+# Or standalone from crates.io (via scripts/install.sh, scripts/install.ps1, or):
+# cargo install mindpalace-cli --locked
 mp doctor --record-engine-path . --json
 mp capabilities --json
 mp validate examples/m2_arcade --json
@@ -65,10 +70,10 @@ mp sim ../my-game --ticks 600 --seed 42 --date 2026-01-01 --expect 04f1d8d81584f
 mp preview ../my-game --phone-frame
 ```
 
-- **2D:** Build an arcade shooter, tile puzzle, or card game with sprites, touch controls, UI widgets, and procedural sound. Use `--template rust` for custom systems or `--template luau` for sandboxed scripts.
-- **Hybrid 3D:** Bake meshes with `mp bake mesh` and overlay a 2D HUD. Render the cube example with `cargo run --locked -p m4_hybrid_3d --release -- --snapshot hybrid-3d.png`. Snapshots need a graphics adapter or software renderer.
-- **Android:** After [Android setup](docs/ANDROID_AND_MONETIZATION.md), run `mp build android --release --apk --abi arm64-v8a ../my-game` with a release key; build a Play bundle with `mp build android --release --aab --abi all ../my-game`. Ads, billing, and Play Games are fail-closed opt-in features: all SDK code is compiled out of the base APK, each enabled SDK requires its manifest IDs, and AdMob and LevelPlay are mutually exclusive. Play SDK opt-ins require network access and do not gate consent automatically; request consent and wait for `can_request_ads: true` before loading ads.
-- **Web (Phase A & B):** With `wasm32-unknown-unknown` and exact `wasm-bindgen-cli 0.2.130` installed, run `mp doctor --web examples/m2_arcade --json` and `mp build web --release examples/m2_arcade` (or `examples/m4_hybrid_3d`). Output lands in `dist/web/` as an offline bundle (WebGPU with WebGL2 fallback, zero Luau overhead for scriptless builds, no Play SDKs). Opt-in Luau scripting (`features.scripting = true`, `mp new --template luau`) additionally uses `wasi-sdk` 34+ via `WASI_SDK_PATH` and stages `scripts/**/*.luau`. Preview locally over loopback HTTP (never `file://`): `python3 -m http.server 8080 --bind 127.0.0.1 --directory examples/m2_arcade/dist/web`.
+- **2D:** Build an arcade shooter, tile puzzle, or card game with sprites, touch controls, UI widgets, and procedural sound. Use `--template rust` for custom systems, `--template luau` for sandboxed scripts, or `--template slice` for a playable vertical-slice starter.
+- **Hybrid 3D:** Bake meshes to `MPM2` with `mp bake mesh` (skeletal skinning, morphs, animations, LODs, KTX2/Basis), light with CSM directional shadows and up to 16 point/spot lights, drive cameras with `Camera3DRig`, and overlay a 2D HUD. Use `--template 3d` for a starter, or render the cube example with `cargo run --locked -p m4_hybrid_3d --release -- --snapshot hybrid-3d.png`. Snapshots need a graphics adapter or software renderer.
+- **Android:** After [Android setup](docs/ANDROID_AND_MONETIZATION.md), run `mp build android --release --apk --abi arm64-v8a ../my-game` with a release key; build a Play bundle with `mp build android --release --aab --abi all ../my-game`. Verify outputs cross-platform with `mp verify-artifacts` and `mp verify-device`. Ads, billing, and Play Games are fail-closed opt-in features: all SDK code is compiled out of the base APK, each enabled SDK requires its manifest IDs, and AdMob and LevelPlay are mutually exclusive. Play SDK opt-ins require network access and do not gate consent automatically; request consent and wait for `can_request_ads: true` before loading ads.
+- **Web (Phase A & B):** With `wasm32-unknown-unknown` and exact `wasm-bindgen-cli 0.2.130` installed, run `mp doctor --web examples/m2_arcade --json` and `mp build web --release examples/m2_arcade` (or `examples/m4_hybrid_3d`). Output lands in `dist/web/` as an offline bundle (WebGPU with WebGL2 fallback, `mp_web::start_3d` / `DrawList3D` for Web 3D, zero Luau overhead for scriptless builds, no Play SDKs, optional `--portal itch|poki|crazygames` and `--validate-only`). Opt-in Luau scripting (`features.scripting = true`, `mp new --template luau`) additionally uses `wasi-sdk` 34+ via `WASI_SDK_PATH` and stages `scripts/**/*.luau`. Preview locally over loopback HTTP (never `file://`): `mp preview examples/m2_arcade --port 8080`.
 
 ## Verify a change
 
@@ -93,7 +98,7 @@ Other commands can have different limits. Branch on exit codes **0–5**:
 ## What MindPalace does not do yet
 
 - **Shipping:** Android ships APK/AAB builds. Web ships scriptless (Phase A) and opt-in Luau-scripted (Phase B) 2D and hybrid 3D bundles for HTTP(S) hosting without Play SDKs or `file://` launch; live Chromium WebGPU and forced-WebGL2 pixel smoke runs in CI. The desktop preview is for development only.
-- **3D:** Basic hybrid rendering, without shadows or rigged characters.
+- **3D:** Forward hybrid rendering with Reverse-Z `Depth32Float`, `1x`/`4x` MSAA, CSM directional shadows, up to 16 point/spot lights, `MPM2` skeletal skinning/morphs/animations, `Camera3DRig`, and Web 3D (`start_3d`, `DrawList3D`); no deferred PBR pipeline, global illumination, or visual 3D scene editor yet.
 - **2D physics:** Up to 512 rigid bodies and 1,024 contacts (`MAX_BODIES = 512`, `MAX_CONTACTS = 1,024`; `mp bench --physics` benchmarks up to 256 bodies), without continuous collision detection (CCD) or sensors in the rigid-body solver.
 - **Networking:** No built-in online play or multiplayer.
 - **Text:** No string-table localization, contextual Arabic shaping, or bidirectional text layout (bidi).
@@ -113,15 +118,18 @@ No full release workspace run on Rust `1.100.1`. Each workspace run passed
 7/7 distinct Java 21 scenarios. `cargo fmt --all -- --check` passed on Rust
 `1.96.0`; `cargo clippy --workspace --all-targets --locked -- -D warnings` passed on both compilers.
 
-**Warmed runtime.** On each compiler, 13/13 release zero-allocation suites
-passed (20/20 tests). The measured paths, including simulation, physics, audio
-mixing, and HUD layout, made zero Rust heap allocations after warm-up.
-`mp_script` recorded `rust_allocs=0` and a 0 B Lua memory delta over 600 ticks.
-The Lua heap is bounded; the delta measures net growth, not every allocation.
+**Warmed runtime.** On each compiler, 18/18 release zero-allocation suites
+passed (31/31 tests; 36/36 suite runs across `1.96.0` and `1.100.1`). The
+measured paths, including simulation, physics, 3D math/uniforms/culling,
+rendering resource reuse, audio mixing, and HUD/UI capacity paths, made zero
+Rust heap allocations after warm-up. `mp_script` recorded `rust_allocs=0` and a
+0 B Lua memory delta over 600 ticks across both `zero_allocation` and
+`verb_allocations`. The Lua heap is bounded; the delta measures net growth, not
+every allocation.
 
-**Determinism.** All five locked hashes matched across the 2×2 matrix of Rust
-`1.96.0` and `1.100.1` × debug and release (20/20 checks).
-Four additional direct checks of optimized Star Sweeper builds also passed.
+**Determinism.** All six locked hashes matched across the 2×2 matrix of Rust
+`1.96.0` and `1.100.1` × debug and release (24/24 checks via
+`scripts/verify-determinism-matrix.sh`).
 
 | 600-tick run | Locked hash |
 |---|---|
@@ -130,45 +138,50 @@ Four additional direct checks of optimized Star Sweeper builds also passed.
 | Fresh `2d-arcade` scaffold | `04f1d8d81584f121` |
 | 2D physics world | `fa0e4d70d541df7e` |
 | Luau state | `a323325b725f8342` |
+| `Collider2d` + `Material2d` scene | `9e9b590658d43904` |
 
 **CPU timing.** A release `mp bench --physics` run averaged **0.27 ms/step**
 at 256 bodies over 1,000 frames. This is a prior measurement on one CPU, not a performance gate.
 
-**Android size.** The latest recorded `arm64-v8a` example APKs (M18.1) predate
-v0.15.0. The `< 5 MB` gate applies to the base APK only. These measurements
-are not AAB sizes or guarantees for other games.
+**Android size.** The latest recorded `arm64-v8a` example APKs (M18.1, matched
+with [Android and monetization](docs/ANDROID_AND_MONETIZATION.md)) apply the
+enforced `< 5,000,000 B` (~4.77 MiB) gate to the base APK only. These
+measurements are not AAB sizes or guarantees for other games.
 
 | Release APK | Measured size | Comparison |
 |---|---:|---|
-| Base `m2_arcade` | 4,683,386 B (4.68 MB) | Enforced: `< 5,000,000 B (~4.77 MiB)` |
-| Opt-in scripting | 5,763,905 B (5.76 MB) | Measured separately: `< 6 MB`, not a size gate |
+| Base `m2_arcade` (M18.1) | 4,683,386 B (4.68 MB) | Enforced: `< 5,000,000 B` (~4.77 MiB) |
+| Opt-in scripting (M18.1) | 5,763,905 B (5.76 MB) | Measured separately: `< 6,000,000 B`, not a size gate |
 
 The scripting APK passed `zipalign -c -P 16 4` with `4/4 LOAD` segments aligned
 to `0x4000` (16 KB). Release builds without a release key fail unless you pass
 `--allow-debug-signing` for local checks. Never publish an artifact marked
-`release_signing=debug-fallback`.
+`release_signing=debug-fallback`. See [Benchmarks](BENCHMARKS.md) for the full
+agent-surface budget table and cross-engine comparison caveats.
 
 ## Structural reading footprint
 
-This measures bytes read along a structural documentation path to the first
-actionable line; it is not a runtime performance measurement or a total
-documentation-size claim.
+MindPalace's primary advantage is **headless self-verification without an open
+GUI editor** and a **bounded MCP tool surface** (`mp mcp --tools <= 8,192 B`,
+12 tools), not the fewest raw documentation bytes. Along the structural
+documentation path below, MindPalace is mid-table at ~28 KB and continues
+working toward `< 6 KB`. See [Benchmarks](BENCHMARKS.md) for the 21-engine
+comparison context and methodology caveats.
 
 | Path | Bytes to first line | Ratio |
 |---|---:|---:|
 | MindPalace measured path | 28,161 B | 1.0× |
 | Godot 4.8 baseline | 80,245–160,021 B | ~2.9×–5.7× larger |
 
-The Godot 4.8 baseline is ~2.9×–5.7× larger (MindPalace uses ~2.9×–5.7× fewer
-bytes on this path). The Skill Pack is a +5.9 KB routing layer over the bare
-CLI; it does not reduce raw documentation bytes.
+The Skill Pack is a +5.9 KB routing layer over the bare CLI; it does not reduce
+raw documentation bytes.
 
 ## Documentation
 
 - [Getting started](docs/GETTING_STARTED.md) · [Game development guide](docs/GAME_DEV_GUIDE.md) · [Android and monetization](docs/ANDROID_AND_MONETIZATION.md). APK builds run `:app:verifyApk` and support single-ABI releases; AABs require `--abi all`.
-- [Agent workflow](docs/AI_AGENT_WORKFLOW.md) · [CLI reference](docs/CLI_REFERENCE.md) · [llms.txt](llms.txt). Skill pack v32 has identity `2c5b4205d6194c68`. Run `mp doctor --api-diff --json` in a project to check compatibility.
+- [Agent workflow](docs/AI_AGENT_WORKFLOW.md) · [CLI reference](docs/CLI_REFERENCE.md) · [llms.txt](llms.txt). Skill pack v33 has identity `e358374612ad2af9`. Run `mp doctor --api-diff --json` in a project to check compatibility.
 - For Luau `mp.*` callbacks, start with `references/rust-api.md` in the generated pack or the [game development guide](docs/GAME_DEV_GUIDE.md). `mp capabilities --json` lists CLI commands, not script functions.
-- [Architecture](docs/ARCHITECTURE.md) · [3D status (M12.1)](docs/ARCHITECTURE.md#3d-status-m121). See how `CameraView::fit_design` centers the design space and how the HUD overlays the 3D pass.
+- [Architecture](docs/ARCHITECTURE.md) · [3D status (M12.1)](docs/ARCHITECTURE.md#3d-status-m121) · [Benchmarks](BENCHMARKS.md). See how `CameraView::fit_design` centers the design space and how the HUD overlays the 3D pass.
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## License

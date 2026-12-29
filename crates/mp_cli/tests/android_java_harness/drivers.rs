@@ -262,7 +262,7 @@ public final class Drivers {
                         && e.text.contains("\"ok\":true") && e.text.contains("\"label\":\"Boss_Win\"")),
                 "expected ok SCREENSHOT_RESULT with sanitized label: " + TestSink.events);
 
-        // Path traversal outside app storage must be rejected.
+        // Path traversal outside app storage must be rejected without deleting the file.
         java.io.File outside = new java.io.File(System.getProperty("java.io.tmpdir"), "mp-evil-escape.rgba");
         java.nio.file.Files.write(outside.toPath(), red);
         TestSink.events.clear();
@@ -273,7 +273,21 @@ public final class Drivers {
         check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.SCREENSHOT_RESULT
                         && e.text.contains("path_outside_app_storage")),
                 "path traversal must emit path_outside_app_storage");
+        check(outside.exists(), "rejected path outside app storage must NOT be deleted");
         outside.delete();
+
+        // Oversized frame exceeding 48 MiB must fail closed with invalid_dimensions.
+        java.io.File big = new java.io.File(dir, "big.rgba");
+        java.nio.file.Files.write(big.toPath(), red);
+        TestSink.events.clear();
+        String bigReq = "{\"file\":\"" + big.getAbsolutePath().replace("\\", "\\\\")
+                + "\",\"width\":4096,\"height\":4096,\"label\":\"big\",\"action\":\"save\"}";
+        shim.dispatch(EventIds.SCREENSHOT_HANDLE, bigReq.getBytes(StandardCharsets.UTF_8));
+        Thread.sleep(100);
+        check(TestSink.events.stream().anyMatch(e -> e.id == EventIds.SCREENSHOT_RESULT
+                        && e.text.contains("invalid_dimensions")),
+                "frame exceeding 48 MiB must emit invalid_dimensions: " + TestSink.events);
+        check(!big.exists(), "owned oversized capture temp file should be cleaned up");
         if (androidx.core.content.FileProvider.lastFile != null) {
             androidx.core.content.FileProvider.lastFile.delete();
         }
@@ -382,7 +396,13 @@ public final class Drivers {
         shim.onDestroy();
     }
 
+    private static float[] decodeInsets(byte[] payload) {
+        java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(payload).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        return new float[]{buf.getFloat(), buf.getFloat(), buf.getFloat(), buf.getFloat()};
+    }
+
     private static void coldLaunchInsets() {
+        TestSink.clear();
         MainActivity activity = new MainActivity();
         android.view.View decor = activity.getWindow().getDecorView();
         android.view.WindowInsets cold = new android.view.WindowInsets(0, 84, 0, 48);
@@ -393,17 +413,45 @@ public final class Drivers {
                 "MainActivity must synchronously dispatch non-zero cold-launch insets before frame 0");
         check(decor.insetsListener != null, "MainActivity must install OnApplyWindowInsetsListener");
 
+        // Flush stashed cold-launch INSETS once native is ready.
+        EngineShim shim = (EngineShim) activity.getEngineShim();
+        shim.onNativeReady(1L);
+        check(TestSink.events.stream().anyMatch(e -> {
+            if (e.id != EventIds.INSETS || e.raw.length != 16) return false;
+            float[] v = decodeInsets(e.raw);
+            return v[0] == 0f && v[1] == 84f && v[2] == 0f && v[3] == 48f;
+        }), "cold-launch INSETS [0,84,0,48] must be emitted to Rust once ready");
+
         // Pre-layout (0,0,0,0) dispatch must not clobber valid cold-launch insets.
+        TestSink.events.clear();
         android.view.WindowInsets zero = new android.view.WindowInsets(0, 0, 0, 0);
         decor.insetsListener.onApplyWindowInsets(decor, zero);
         check(decor.onApplyCount == 0,
                 "pre-layout zero insets must not clobber valid cold-launch insets");
+        check(TestSink.events.stream().noneMatch(e -> e.id == EventIds.INSETS),
+                "suppressed pre-layout zero must not emit INSETS");
 
-        // Subsequent non-zero insets update must be forwarded.
+        // Subsequent non-zero insets update must be forwarded and emitted.
         android.view.WindowInsets updated = new android.view.WindowInsets(0, 96, 0, 60);
         decor.insetsListener.onApplyWindowInsets(decor, updated);
         check(decor.onApplyCount == 1 && decor.lastAppliedInsets == updated,
                 "non-zero insets update must be forwarded to decor.onApplyWindowInsets");
+        check(TestSink.events.stream().anyMatch(e -> {
+            if (e.id != EventIds.INSETS || e.raw.length != 16) return false;
+            float[] v = decodeInsets(e.raw);
+            return v[0] == 0f && v[1] == 96f && v[2] == 0f && v[3] == 60f;
+        }), "updated INSETS [0,96,0,60] must be emitted");
+
+        // A later all-zero dispatch (immersive mode / rotation) must propagate normally.
+        TestSink.events.clear();
+        decor.insetsListener.onApplyWindowInsets(decor, zero);
+        check(decor.onApplyCount == 2 && decor.lastAppliedInsets == zero,
+                "later immersive-mode zero insets must propagate to decor.onApplyWindowInsets");
+        check(TestSink.events.stream().anyMatch(e -> {
+            if (e.id != EventIds.INSETS || e.raw.length != 16) return false;
+            float[] v = decodeInsets(e.raw);
+            return v[0] == 0f && v[1] == 0f && v[2] == 0f && v[3] == 0f;
+        }), "later immersive-mode zero INSETS must be emitted");
         activity.onDestroy();
     }
 }

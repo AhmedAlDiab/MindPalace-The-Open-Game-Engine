@@ -86,40 +86,38 @@ pub(crate) fn from_wgpu_format_features(features: wgpu::TextureFormatFeatures) -
 
 pub(crate) fn to_wgpu_buffer_usage(usage: BufferUsage) -> wgpu::BufferUsages {
     let mut out = wgpu::BufferUsages::empty();
-    if usage.contains(BufferUsage::VERTEX) {
-        out |= wgpu::BufferUsages::VERTEX;
-    }
-    if usage.contains(BufferUsage::INDEX) {
-        out |= wgpu::BufferUsages::INDEX;
-    }
-    if usage.contains(BufferUsage::UNIFORM) {
-        out |= wgpu::BufferUsages::UNIFORM;
-    }
-    if usage.contains(BufferUsage::COPY_DST) {
-        out |= wgpu::BufferUsages::COPY_DST;
-    }
-    if usage.contains(BufferUsage::COPY_SRC) {
-        out |= wgpu::BufferUsages::COPY_SRC;
-    }
-    if usage.contains(BufferUsage::MAP_READ) {
-        out |= wgpu::BufferUsages::MAP_READ;
+    for (s, d) in [
+        (BufferUsage::VERTEX, wgpu::BufferUsages::VERTEX),
+        (BufferUsage::INDEX, wgpu::BufferUsages::INDEX),
+        (BufferUsage::UNIFORM, wgpu::BufferUsages::UNIFORM),
+        (BufferUsage::COPY_DST, wgpu::BufferUsages::COPY_DST),
+        (BufferUsage::COPY_SRC, wgpu::BufferUsages::COPY_SRC),
+        (BufferUsage::MAP_READ, wgpu::BufferUsages::MAP_READ),
+    ] {
+        if usage.contains(s) {
+            out |= d;
+        }
     }
     out
 }
 
 pub(crate) fn to_wgpu_texture_usage(usage: TextureUsage) -> wgpu::TextureUsages {
     let mut out = wgpu::TextureUsages::empty();
-    if usage.contains(TextureUsage::TEXTURE_BINDING) {
-        out |= wgpu::TextureUsages::TEXTURE_BINDING;
-    }
-    if usage.contains(TextureUsage::RENDER_ATTACHMENT) {
-        out |= wgpu::TextureUsages::RENDER_ATTACHMENT;
-    }
-    if usage.contains(TextureUsage::COPY_DST) {
-        out |= wgpu::TextureUsages::COPY_DST;
-    }
-    if usage.contains(TextureUsage::COPY_SRC) {
-        out |= wgpu::TextureUsages::COPY_SRC;
+    for (s, d) in [
+        (
+            TextureUsage::TEXTURE_BINDING,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        ),
+        (
+            TextureUsage::RENDER_ATTACHMENT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        ),
+        (TextureUsage::COPY_DST, wgpu::TextureUsages::COPY_DST),
+        (TextureUsage::COPY_SRC, wgpu::TextureUsages::COPY_SRC),
+    ] {
+        if usage.contains(s) {
+            out |= d;
+        }
     }
     out
 }
@@ -197,11 +195,16 @@ pub(crate) fn to_wgpu_blend(mode: BlendModeDesc) -> wgpu::BlendState {
 }
 
 pub(crate) fn to_wgpu_color_writes(mask: ColorWriteMask) -> wgpu::ColorWrites {
-    if mask == ColorWriteMask::EMPTY {
-        wgpu::ColorWrites::empty()
-    } else {
-        wgpu::ColorWrites::ALL
-    }
+    const MAP: [(ColorWriteMask, wgpu::ColorWrites); 4] = [
+        (ColorWriteMask::RED, wgpu::ColorWrites::RED),
+        (ColorWriteMask::GREEN, wgpu::ColorWrites::GREEN),
+        (ColorWriteMask::BLUE, wgpu::ColorWrites::BLUE),
+        (ColorWriteMask::ALPHA, wgpu::ColorWrites::ALPHA),
+    ];
+    MAP.into_iter()
+        .fold(wgpu::ColorWrites::empty(), |acc, (s, d)| {
+            if mask.contains(s) { acc | d } else { acc }
+        })
 }
 
 pub(crate) fn to_wgpu_cull(cull: CullMode) -> Option<wgpu::Face> {
@@ -276,20 +279,21 @@ pub(crate) fn to_wgpu_load_color(op: LoadOp<Color>) -> wgpu::LoadOp<wgpu::Color>
 pub(crate) fn to_wgpu_load_f32(op: LoadOp<f32>) -> wgpu::LoadOp<f32> {
     match op {
         LoadOp::Load => wgpu::LoadOp::Load,
-        LoadOp::Clear(value) => wgpu::LoadOp::Clear(value),
+        LoadOp::Clear(v) => wgpu::LoadOp::Clear(v),
     }
 }
-
 pub(crate) fn to_wgpu_load_u32(op: LoadOp<u32>) -> wgpu::LoadOp<u32> {
     match op {
         LoadOp::Load => wgpu::LoadOp::Load,
-        LoadOp::Clear(value) => wgpu::LoadOp::Clear(value),
+        LoadOp::Clear(v) => wgpu::LoadOp::Clear(v),
     }
 }
-
 pub(crate) fn to_wgpu_store(op: StoreOp) -> wgpu::StoreOp {
     match op {
         StoreOp::Store => wgpu::StoreOp::Store,
         StoreOp::Discard => wgpu::StoreOp::Discard,
     }
 }
+#[cfg(test)]
+#[path = "backend_wgpu_convert_tests.rs"]
+mod tests;

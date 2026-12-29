@@ -19,6 +19,7 @@ mod backend;
 mod bus;
 pub mod clip;
 pub mod clock;
+pub mod cue_queue;
 pub mod ladder;
 pub mod mixer;
 pub mod offline;
@@ -28,6 +29,7 @@ pub mod sfx;
 pub mod state;
 pub mod stream;
 pub mod synth;
+mod synth_builders;
 mod synth_math;
 pub mod wav;
 pub mod wav_encode;
@@ -35,6 +37,7 @@ pub mod wav_encode;
 pub use backend::BackendKind;
 pub use clip::{Clip, ClipBank, ClipError, ClipId, MAX_CLIP_FRAMES};
 pub use clock::AudioClock;
+pub use cue_queue::{AudioCue, AudioCueQueue, MAX_AUDIO_CUES};
 pub use ladder::{ComboLadderConfig, ComboPitchLadder, CooldownGate};
 pub use mixer::{AudioBus, GAIN_RAMP_FRAMES, MAX_VOICES, Mixer};
 pub use offline::{
@@ -45,9 +48,9 @@ pub use sfx::{SfxPreset, bake_sfx_preset};
 pub use state::{AudioCommand, COMMAND_CAPACITY, MAX_PENDING_PLAYS, MixState};
 pub use stream::{MusicStream, STREAM_RING_FRAMES, StreamFeed, StreamSink};
 pub use synth::{
-    Adsr, Chord, MAX_ADSR_SECS, MAX_NOTE_SECS, MAX_SYNTH_FREQ_HZ, MIN_NOTE_SECS, MIN_SYNTH_FREQ_HZ,
-    Scale, SynthNote, SynthVoiceState, Waveform, bake_synth_clip, chord_midi, midi_to_hz,
-    scale_midi, semitone_ratio,
+    Adsr, AdsrEnvelope, Chord, MAX_ADSR_SECS, MAX_NOTE_SECS, MAX_SYNTH_FREQ_HZ, MIN_NOTE_SECS,
+    MIN_SYNTH_FREQ_HZ, Scale, SynthNote, SynthVoiceState, Waveform, bake_synth_clip, chord_midi,
+    midi_to_hz, noise_burst, scale_midi, semitone_ratio, tone_sweep,
 };
 pub use wav::{WavError, decode_wav};
 pub use wav_encode::encode_wav_pcm16;
@@ -231,7 +234,7 @@ impl AudioHandle {
             flags,
             commands: producer,
             discard_through,
-            stream_feed: Some(stream_feed.into()),
+            stream_feed: Some(StreamFeed::with_sample_rate(stream_feed, sample_rate)),
             clock,
             sample_rate,
             dropped,
@@ -288,7 +291,10 @@ impl AudioHandle {
             flags,
             commands: producer,
             discard_through,
-            stream_feed: Some(stream_feed.into()),
+            stream_feed: Some(StreamFeed::with_sample_rate(
+                stream_feed,
+                DEFAULT_SAMPLE_RATE,
+            )),
             clock,
             sample_rate: DEFAULT_SAMPLE_RATE,
             dropped,
@@ -352,15 +358,18 @@ impl AudioHandle {
     /// `None` until the producer is dropped. Pass it to
     /// [`MusicStream::open_ogg`](crate::MusicStream::open_ogg).
     pub fn take_stream_feed(&mut self) -> Option<StreamFeed> {
-        self.stream_feed.take()
+        let mut feed = self.stream_feed.take()?;
+        feed.set_sample_rate(self.sample_rate);
+        Some(feed)
     }
 
     /// Return ownership even on queue overflow. The callback also observes the
     /// boundary directly, so a full command queue cannot resurrect old samples.
-    pub fn return_stream_feed(&mut self, feed: StreamFeed) {
+    pub fn return_stream_feed(&mut self, mut feed: StreamFeed) {
         let discard_through = feed.published;
         self.discard_through
             .store(discard_through, Ordering::Release);
+        feed.set_sample_rate(self.sample_rate);
         self.stream_feed = Some(feed);
         if let Err(error) = self.send(AudioCommand::StopStream { discard_through }) {
             log::debug!("stream feed restored through discard boundary: {error}");
@@ -468,6 +477,9 @@ impl AudioHandle {
             // disconnect reopens at 48 kHz instead of 44.1 kHz.
             self.sample_rate = rate;
             self.clock.set_sample_rate(rate);
+            if let Some(feed) = self.stream_feed.as_mut() {
+                feed.set_sample_rate(rate);
+            }
         }
         self.clock.set_latency_frames(latency);
         self.flags.running.store(true, Ordering::Release);

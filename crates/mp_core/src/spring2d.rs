@@ -10,12 +10,40 @@ pub struct Spring2d {
 impl Spring2d {
     /// Create a new instance.
     pub fn new(position: [f32; 2], config: SpringConfig) -> Result<Self, SpringError> {
+        config.validate()?;
         Ok(Self {
             axes: [
                 Spring1d::new(position[0], config)?,
                 Spring1d::new(position[1], config)?,
             ],
         })
+    }
+    /// Creates a 2D spring with [`SpringConfig::snappy`], clamping non-finite coords to `0.0`.
+    pub fn snappy(initial: [f32; 2]) -> Self {
+        Self::from_validated_preset(initial, SpringConfig::snappy())
+    }
+    /// Creates a 2D spring with [`SpringConfig::bouncy`], clamping non-finite coords to `0.0`.
+    pub fn bouncy(initial: [f32; 2]) -> Self {
+        Self::from_validated_preset(initial, SpringConfig::bouncy())
+    }
+    /// Creates a 2D spring with [`SpringConfig::critically_damped`], clamping non-finite coords to `0.0`.
+    pub fn critically_damped(initial: [f32; 2]) -> Self {
+        Self::from_validated_preset(initial, SpringConfig::critically_damped())
+    }
+    fn from_validated_preset(initial: [f32; 2], config: SpringConfig) -> Self {
+        let safe = [
+            if initial[0].is_finite() {
+                initial[0]
+            } else {
+                0.0
+            },
+            if initial[1].is_finite() {
+                initial[1]
+            } else {
+                0.0
+            },
+        ];
+        Self::new(safe, config).expect("built-in spring preset is valid")
     }
     /// Position.
     pub fn position(&self) -> [f32; 2] {

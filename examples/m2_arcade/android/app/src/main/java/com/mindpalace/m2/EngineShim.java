@@ -47,9 +47,11 @@ public final class EngineShim {
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private final ExecutorService storageExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService screenshotExecutor = Executors.newSingleThreadExecutor();
     private final StorageCrypto storage;
 
     private final Object nativeLock = new Object();
+    private byte[] pendingInsets;
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
     private volatile boolean nativeReady = false;
@@ -91,6 +93,23 @@ public final class EngineShim {
         }
     }
 
+    /** Emit one raw event to the native queue. Stashes cold-launch insets until ready. */
+    void emitEvent(int id, byte[] payload) {
+        if (payload == null || payload.length > MAX_JNI_PAYLOAD) {
+            return;
+        }
+        synchronized (nativeLock) {
+            if (destroyed) {
+                return;
+            }
+            if (nativeReady) {
+                nativeOnEvent(sessionGeneration, id, payload);
+            } else if (id == EventIds.INSETS) {
+                pendingInsets = payload.clone();
+            }
+        }
+    }
+
     /** Emit one event to the native queue. Called by adapters on SDK threads. */
     void emitEvent(int id, String json) {
         if (json == null) return;
@@ -108,9 +127,15 @@ public final class EngineShim {
             installBackHandler();
             FeatureRegistry.create(activity, this);
             installAudioFocusListener();
+            byte[] queuedInsets;
             synchronized (nativeLock) {
                 if (destroyed) return;
                 nativeReady = true;
+                queuedInsets = pendingInsets;
+                pendingInsets = null;
+            }
+            if (queuedInsets != null) {
+                emitNative(EventIds.INSETS, queuedInsets);
             }
             requestAudioFocusIfIdle();
         });
@@ -155,6 +180,7 @@ public final class EngineShim {
             if (destroyed) return;
             destroyed = true;
             nativeReady = false;
+            pendingInsets = null;
         }
         ui.removeCallbacksAndMessages(null);
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
@@ -196,6 +222,7 @@ public final class EngineShim {
         releaseAudioFocus();
         InputBridgeHelper.hide(activity);
         storageExecutor.shutdown();
+        screenshotExecutor.shutdown();
     }
 
     private void postUi(Runnable action) {
@@ -221,7 +248,7 @@ public final class EngineShim {
             case EventIds.STORAGE_LIST -> postStorage(true, payload, this::storageList);
             case EventIds.STORAGE_FLUSH -> postStorage(false, payload, () ->
                     emitStorage("{\"flushed\":true}"));
-            case EventIds.SCREENSHOT_HANDLE -> postStorage(false, payload, () -> {
+            case EventIds.SCREENSHOT_HANDLE -> postScreenshot(payload, () -> {
                 String result = ScreenshotHelper.handle(activity, payloadObject(payload));
                 emitEvent(EventIds.SCREENSHOT_RESULT, result);
             });
@@ -324,6 +351,16 @@ public final class EngineShim {
         } catch (RejectedExecutionException stopped) {
             emitStorage(list ? "{\"error\":\"list_failed\"}"
                     : StorageCrypto.jsonError(requiredString(payloadObject(payload), "key"), stopped));
+        }
+    }
+
+    private void postScreenshot(byte[] payload, Runnable action) {
+        try {
+            screenshotExecutor.execute(action);
+        } catch (RejectedExecutionException stopped) {
+            String label = ScreenshotHelper.sanitizeLabel(optString(payloadObject(payload), "label"));
+            emitEvent(EventIds.SCREENSHOT_RESULT,
+                    ScreenshotHelper.replyJson(false, label, null, "executor_stopped"));
         }
     }
 

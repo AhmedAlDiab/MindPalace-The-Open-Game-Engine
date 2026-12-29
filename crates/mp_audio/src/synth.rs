@@ -1,5 +1,6 @@
 //! Lock-free procedural synthesis voices and startup clip baking.
 
+pub use crate::synth_builders::{AdsrEnvelope, noise_burst, tone_sweep};
 pub use crate::synth_math::{
     Chord, Scale, chord_midi, midi_to_hz, mix_seed, next_noise_sample, scale_midi, semitone_ratio,
     sin_rad_portable,

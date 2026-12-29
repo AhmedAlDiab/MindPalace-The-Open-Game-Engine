@@ -121,6 +121,25 @@ fn new_template_luau_scaffolds_and_simulates_deterministically() {
     assert_eq!(out["ok"], true);
     assert_eq!(out["template"], "luau");
     assert!(dest.join("scripts/main.luau").is_file());
+    assert!(!dest.join("rust-toolchain.toml").exists());
+    for rel in ["Cargo.toml", "core/Cargo.toml", "host/Cargo.toml"] {
+        let toml = std::fs::read_to_string(dest.join(rel)).unwrap();
+        assert!(toml.contains("rust-version = \"1.96.0\""), "{rel}: {toml}");
+    }
+    let host = std::fs::read_to_string(dest.join("host/Cargo.toml")).unwrap();
+    assert!(host.contains("features = [\"scripting\"]"), "{host}");
+    let root_cargo = std::fs::read_to_string(dest.join("Cargo.toml")).unwrap();
+    let parsed: toml::Value = toml::from_str(&root_cargo).expect("valid luau Cargo.toml");
+    assert_eq!(parsed["package"]["rust-version"].as_str(), Some("1.96.0"));
+    assert!(root_cargo.contains("features = [\"scripting\"]"));
+    let entry = std::fs::read_to_string(dest.join("android/entry.rs")).unwrap();
+    assert!(entry.contains("mod web;"));
+    assert!(!entry.contains("pub fn start("));
+    assert!(
+        std::fs::read_to_string(dest.join("src/web.rs"))
+            .unwrap()
+            .contains("mp_web::start_scripted()")
+    );
     assert!(
         std::fs::read_to_string(dest.join("mindpalace.toml"))
             .unwrap()

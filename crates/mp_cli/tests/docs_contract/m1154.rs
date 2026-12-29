@@ -30,20 +30,20 @@ fn release_metrics_and_host_contracts_stay_current() {
         "Each workspace run passed 7/7 distinct Java 21 scenarios",
         "`cargo fmt --all -- --check` passed on Rust `1.96.0`",
         "`cargo clippy --workspace --all-targets --locked -- -D warnings` passed on both compilers",
-        "On each compiler, 13/13 release zero-allocation suites passed (20/20 tests)",
+        "On each compiler, 18/18 release zero-allocation suites passed (31/31 tests; 36/36 suite runs across `1.96.0` and `1.100.1`).",
         "zero Rust heap allocations after warm-up",
-        "`mp_script` recorded `rust_allocs=0` and a 0 B Lua memory delta over 600 ticks",
-        "2×2 matrix of Rust `1.96.0` and `1.100.1` × debug and release (20/20 checks)",
-        "Four additional direct checks of optimized Star Sweeper builds also passed",
+        "`mp_script` recorded `rust_allocs=0` and a 0 B Lua memory delta over 600 ticks across both `zero_allocation` and `verb_allocations`",
+        "2×2 matrix of Rust `1.96.0` and `1.100.1` × debug and release (24/24 checks via `scripts/verify-determinism-matrix.sh`)",
         "| Star Sweeper, replay | `ed1947465865795a` |",
         "| Star Sweeper, no input | `f55156021c8928ca` |",
         "| Fresh `2d-arcade` scaffold | `04f1d8d81584f121` |",
         "| 2D physics world | `fa0e4d70d541df7e` |",
         "| Luau state | `a323325b725f8342` |",
+        "| `Collider2d` + `Material2d` scene | `9e9b590658d43904` |",
         "`mp bench --physics` run averaged **0.27 ms/step** at 256 bodies",
-        "`arm64-v8a` example APKs (M18.1)",
-        "| Base `m2_arcade` | 4,683,386 B (4.68 MB) | Enforced: `< 5,000,000 B (~4.77 MiB)` |",
-        "| Opt-in scripting | 5,763,905 B (5.76 MB) | Measured separately: `< 6 MB`, not a size gate |",
+        "`arm64-v8a` example APKs (M18.1",
+        "| Base `m2_arcade` (M18.1) | 4,683,386 B (4.68 MB) | Enforced: `< 5,000,000 B` (~4.77 MiB) |",
+        "| Opt-in scripting (M18.1) | 5,763,905 B (5.76 MB) | Measured separately: `< 6,000,000 B`, not a size gate |",
         "The scripting APK passed `zipalign -c -P 16 4` with `4/4 LOAD` segments aligned to `0x4000`",
         "`--allow-debug-signing` for local checks",
         "Never publish an artifact marked `release_signing=debug-fallback`",
@@ -84,6 +84,7 @@ fn release_metrics_and_host_contracts_stay_current() {
         "Both M11.5.9 release builds reported `release_signing=debug-fallback` in JSON after verification with `--allow-debug-signing`. These locally debug-signed artifacts are unsuitable for publishing.",
         "To reproduce the M11.5.9 measurements, explicitly select Android NDK `28.2.13676358` with Rust `1.96.0`, `cargo-ndk` `4.1.2` and API level `27`.",
         "| Verified | Artifact | `arm64-v8a` APK | AAB | symbols |",
+        "| Verified | `m2_arcade` (base, M18.1) | **4,683,386 B** | — | — |",
         "| Verified | `m2_arcade` (base, M11.5.9) | **4,572,370 B** | 9,003,116 B | 4,005,710 B |",
         "| Verified | `m4_hybrid_3d` (M11.5.9) | **4,030,266 B** | 7,823,234 B | 3,423,728 B |",
     ] {
@@ -94,11 +95,15 @@ fn release_metrics_and_host_contracts_stay_current() {
         "## Zero-allocation hot loops",
     );
     for claim in [
-        "13 integration suites run 20 tests",
+        "18 integration suites run 31 tests",
         "observed zero Rust heap allocations in the measured warmed paths",
         "motion (`zero_allocation_motion`)",
         "collision (`zero_allocation_collision`)",
-        "graphics resource reuse",
+        "mp_core/zero_allocation_3d",
+        "mp_render/zero_allocation",
+        "mp_render_3d/zero_allocation_phase3a",
+        "ui_capacity_zero_alloc",
+        "verb_allocations",
         "do not measure allocations during rendering or on the GPU",
         "`zero_allocation_grid`",
         "warmed `PhysicsWorld2D::step`",
@@ -107,7 +112,7 @@ fn release_metrics_and_host_contracts_stay_current() {
     ] {
         assert!(hot_loops.contains(claim), "Architecture missing {claim}");
     }
-    for token in ["MIT", "Apache", "Skill pack v32", "2c5b4205d6194c68"] {
+    for token in ["MIT", "Apache", "Skill pack v33", "e358374612ad2af9"] {
         assert!(readme.contains(token), "README missing {token}");
     }
     for page in docs_pages() {
@@ -125,7 +130,7 @@ fn release_metrics_and_host_contracts_stay_current() {
         (
             "CLI_REFERENCE.md",
             &[
-                "Pack v32 identity is `2c5b4205d6194c68`",
+                "Pack v33 identity is `e358374612ad2af9`",
                 "seven path/body",
                 "fixed order",
                 "Legacy v22 recognition requires",
@@ -184,7 +189,7 @@ fn release_metrics_and_host_contracts_stay_current() {
         (
             "AI_AGENT_WORKFLOW.md",
             &[
-                "Pack v32 (`2c5b4205d6194c68`)",
+                "Pack v33 (`e358374612ad2af9`)",
                 "references/rust-api.md",
                 "`0`-`5`",
                 "REV_MISMATCH",
@@ -220,13 +225,14 @@ fn release_metrics_and_host_contracts_stay_current() {
     assert!(workflow.contains("toolchain: \"1.96.0\""));
     let contributing = read(&repo_root().join("CONTRIBUTING.md"));
     for claim in [
-        "13 zero-allocation suites",
-        "13/13 suites, 20/20 tests",
+        "18 zero-allocation suites",
+        "18/18 suites, 31/31 tests",
         "--test zero_allocation_motion",
-        "mp_mobile_kit/tests/zero_allocation.rs",
-        "mp_physics_2d/tests/zero_allocation.rs",
-        "mp_runtime/tests/zero_allocation_grid.rs",
-        "mp_script/tests/zero_allocation.rs",
+        "mindpalace-core",
+        "mindpalace-render",
+        "ui_capacity_zero_alloc",
+        "verb_allocations",
+        "verify-determinism-matrix.sh",
         "< 5,000,000 B (~4.77 MiB)",
     ] {
         assert!(
@@ -236,11 +242,13 @@ fn release_metrics_and_host_contracts_stay_current() {
     }
     let getting_started = read(&repo_root().join("docs/GETTING_STARTED.md"));
     for claim in [
-        "13/13 suites, 20/20 tests",
-        "mp_mobile_kit/tests/zero_allocation.rs",
-        "mp_physics_2d/tests/zero_allocation.rs",
-        "mp_runtime/tests/zero_allocation_grid.rs",
-        "mp_script/tests/zero_allocation.rs",
+        "18/18 suites, 31/31 tests",
+        "mp_core/zero_allocation_3d",
+        "mp_render/zero_allocation",
+        "mp_render_3d/zero_allocation_phase3a",
+        "ui_capacity_zero_alloc",
+        "verb_allocations",
+        "24/24 determinism matrix",
         "1,519 debug",
         "1,518 release",
     ] {
@@ -256,7 +264,7 @@ fn release_metrics_and_host_contracts_stay_current() {
     );
     assert!(
         llms.contains(
-            "0 Rust heap allocations in 13/13 `--release --locked` zero-allocation suites (20/20 tests)"
+            "0 Rust heap allocations in 18/18 `--release --locked` zero-allocation suites (31/31 tests)"
         ),
         "llms.txt missing zero-allocation suite claim"
     );

@@ -76,16 +76,13 @@ pub(crate) async fn run(
         scene,
     } = loaded;
     let scripted_plugin = build_script_plugin(&manifest, &source, plugin.is_some())?;
-    let active_plugin: Option<&dyn GamePlugin> = match (&plugin, &scripted_plugin) {
-        (Some(custom), _) => Some(custom.as_ref()),
-        (None, Some(scripted)) => Some(scripted.as_ref()),
-        (None, None) => None,
-    };
+    let active_plugin: Option<Box<dyn GamePlugin>> = plugin.or(scripted_plugin);
     let bank = active_plugin
+        .as_deref()
         .and_then(|plugin| plugin.audio_bank())
         .unwrap_or_else(|| ClipBank::new().into_shared());
     let scene_path = PathBuf::from(&manifest.scene);
-    let mut app = match active_plugin {
+    let mut app = match active_plugin.as_deref() {
         Some(plugin) => GameApp::from_scene_with_source_and_plugin(
             scene,
             manifest.seed,
@@ -98,8 +95,6 @@ pub(crate) async fn run(
     .map_err(|error| WebError::new(format!("game initialization failed: {error}")))?;
     app.set_audio(AudioHandle::null(bank));
     let platform = BrowserPlatform::new(manifest.project_id.clone());
-    drop(scripted_plugin);
-    drop(plugin);
     if let Some(error) = app.script_error() {
         return Err(WebError::new(format!("script load failed: {error}")));
     }
@@ -108,8 +103,15 @@ pub(crate) async fn run(
     let canvas = dom::ensure_canvas(&window, &options.canvas_id)?;
     dom::mark_loading(&window, &options.canvas_id);
     let mut physical = physical_size(&window, &canvas)?;
-    let mut render =
-        RenderHost::new(canvas.clone(), physical[0], physical[1], &app, backend).await?;
+    let mut render = RenderHost::new(
+        canvas.clone(),
+        physical[0],
+        physical[1],
+        &app,
+        backend,
+        active_plugin.as_deref(),
+    )
+    .await?;
     let max_dim = render.max_texture_dimension_2d();
     let clamped = physical_size_clamped(&window, &canvas, max_dim)?;
     if clamped != physical {
@@ -169,7 +171,17 @@ pub(crate) async fn run(
             viewport,
             [canvas_width as f32, canvas_height as f32],
         );
-        let touches = input_state.borrow_mut().take_touches(&mapping);
+        let (touches, key_actions) = {
+            let mut input = input_state.borrow_mut();
+            (input.take_touches(&mapping), input.take_key_actions())
+        };
+        for action in key_actions {
+            match action {
+                crate::keyboard_core::KeyAction::Down(code) => app.on_key_down(&code),
+                crate::keyboard_core::KeyAction::Up(code) => app.on_key_up(&code),
+                crate::keyboard_core::KeyAction::Blur => app.clear_keys(),
+            }
+        }
         for touch in touches {
             if !render.route_touch(&mut app, touch) {
                 app.push_touch_event(touch);
@@ -193,7 +205,10 @@ pub(crate) async fn run(
         }
         platform::drain_platform(&mut app, &platform, &window)?;
         audio::pump_audio(&mut app, &bridge, delta, &mut scratch);
-        if render.render_frame(&canvas, physical, &mut app).await? {
+        if render
+            .render_frame(&canvas, physical, &mut app, active_plugin.as_deref())
+            .await?
+        {
             presented_frames = presented_frames.saturating_add(1);
             dom::mark_ready(&canvas, render.active_backend(), presented_frames);
         }

@@ -196,7 +196,20 @@ pub(crate) fn bundle_stage(
              el.setAttribute(\"style\", ERROR_STYLE);\n\
              if (document.body) document.body.appendChild(el);\n\
            }}\n\
-           el.textContent = message;\n\
+           el.textContent = formatBootError(message);\n\
+         }}\n\
+         function formatBootError(message) {{\n\
+           const lower = String(message).toLowerCase();\n\
+           if (location.protocol === \"file:\") {{\n\
+             return \"WebAssembly cannot boot reliably from file://. Serve this bundle over HTTP with `mp preview --port 8080` instead.\\n\\n\" + message;\n\
+           }}\n\
+           if (lower.includes(\"wasm-unsafe-eval\") || lower.includes(\"unsafe-eval\") || lower.includes(\"content security policy\") || lower.includes(\"compileerror\")) {{\n\
+             return \"WebAssembly was blocked by Content Security Policy (missing wasm-unsafe-eval / unsafe-eval) or failed to compile. Serve via `mp preview --port 8080` or an HTTP server with WASM allowed.\\n\\n\" + message;\n\
+           }}\n\
+           return message;\n\
+         }}\n\
+         if (location.protocol === \"file:\") {{\n\
+           showBootError(\"Opened via file:// protocol. Use `mp preview --port 8080` or a local HTTP server.\");\n\
          }}\n\
          function decodeB64(b64) {{\n\
            const bin = atob(b64);\n\
@@ -221,7 +234,13 @@ pub(crate) fn bundle_stage(
          const wasmBytes = decodeB64(wasmB64El ? wasmB64El.textContent : \"\");\n\
          const origFetch = window.fetch ? window.fetch.bind(window) : null;\n\
          window.fetch = async (input, init) => {{\n\
-           const key = normalizeKey(input);\n\
+           let key;\n\
+           try {{\n\
+             key = decodeURIComponent(normalizeKey(input));\n\
+           }} catch {{\n\
+             if (origFetch) return origFetch(input, init);\n\
+             return new Response(\"Not Found\", {{ status: 404 }});\n\
+           }}\n\
            if (key === MP_WASM_KEY) return new Response(wasmBytes, {{ status: 200, headers: {{ \"content-type\": \"application/wasm\" }} }});\n\
            if (Object.prototype.hasOwnProperty.call(MP_BUNDLED_FILES, key)) {{\n\
              return new Response(decodeB64(MP_BUNDLED_FILES[key]), {{ status: 200, headers: {{ \"content-type\": mimeFor(key) }} }});\n\

@@ -44,7 +44,7 @@ mp_script = { workspace = true, optional = true }
 mp_ui.workspace = true
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"
-web-sys = { version = "0.3.107", features = [
+web-sys = { version = "=0.3.107", features = [
     "Document",
     "DomRect",
     "Element",
@@ -53,6 +53,7 @@ web-sys = { version = "0.3.107", features = [
     "Headers",
     "HtmlCanvasElement",
     "HtmlElement",
+    "KeyboardEvent",
     "MouseEvent",
     "Node",
     "PointerEvent",

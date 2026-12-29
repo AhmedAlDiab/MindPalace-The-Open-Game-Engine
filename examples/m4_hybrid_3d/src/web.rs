@@ -10,10 +10,10 @@ pub fn start() -> Result<(), wasm_bindgen::JsValue> {
         angle = (angle + view.delta_seconds * 0.9).rem_euclid(std::f32::consts::TAU);
         scene::build_hud(view.font, view.font_slot, view.width, view.height, hud);
         let aspect = view.width as f32 / view.height.max(1) as f32;
-        mp_web::Hybrid3DFrame {
-            scene: scene::scene_uniform(aspect),
-            object: scene::object_uniform(angle),
-            clear_color: scene::CLEAR,
-        }
+        mp_web::Hybrid3DFrame::single(
+            scene::scene_uniform(aspect),
+            scene::object_uniform(angle),
+            scene::CLEAR,
+        )
     })
 }

@@ -1,7 +1,8 @@
 //! Static validation tests enforcing runtime UI caps (`R16`).
 
 use mp_schema::{
-    MAX_UI_LABEL_BYTES, MAX_UI_NAMED_NODES, MAX_UI_TEXTS, MAX_UI_WIDGETS, validate_scene,
+    MAX_UI_LABEL_BYTES, MAX_UI_NAMED_NODES, MAX_UI_NODES, MAX_UI_TEXTS, MAX_UI_WIDGETS,
+    validate_scene,
 };
 
 fn wrap(root_children: &str) -> String {
@@ -88,4 +89,43 @@ fn label_and_text_utf8_byte_cap_enforced() {
             "{widget}: {report:?}"
         );
     }
+}
+
+#[test]
+fn filled_stack_and_grid_count_against_widget_cap() {
+    let buttons: Vec<String> = (0..MAX_UI_WIDGETS)
+        .map(|i| format!(r#"{{"type":"button","label":"b{i}"}}"#))
+        .collect();
+    let filled_stack = format!(
+        r#"{{"version":1,"name":"caps","canvas":{{"width":200,"height":200}},"ui":{{"root":{{"type":"stack","fill":[0.1,0.2,0.3,1.0],"children":[{}]}}}}}}"#,
+        buttons.join(",")
+    );
+    let report = validate_scene("stack.scene.json", &filled_stack).unwrap_err();
+    assert!(report.errors.iter().any(|e| e.code == "TOO_MANY_WIDGETS"));
+
+    let filled_grid = format!(
+        r#"{{"version":1,"name":"caps","canvas":{{"width":200,"height":200}},"ui":{{"root":{{"type":"grid_layout","columns":2,"fill":[0.1,0.2,0.3,1.0],"children":[{}]}}}}}}"#,
+        buttons.join(",")
+    );
+    let grid_report = validate_scene("grid.scene.json", &filled_grid).unwrap_err();
+    assert!(
+        grid_report
+            .errors
+            .iter()
+            .any(|e| e.code == "TOO_MANY_WIDGETS")
+    );
+}
+
+#[test]
+fn total_ui_node_cap_accepts_max_and_rejects_overflow() {
+    assert_eq!(MAX_UI_NODES, 4_096);
+    // Root stack is 1 node, so MAX_UI_NODES - 1 empty stack children hits the exact ceiling.
+    let ok_items: Vec<&str> = (0..MAX_UI_NODES - 1)
+        .map(|_| r#"{"type":"stack"}"#)
+        .collect();
+    assert!(validate_scene("ok_nodes.scene.json", &wrap(&ok_items.join(","))).is_ok());
+
+    let bad_items: Vec<&str> = (0..MAX_UI_NODES).map(|_| r#"{"type":"stack"}"#).collect();
+    let report = validate_scene("bad_nodes.scene.json", &wrap(&bad_items.join(","))).unwrap_err();
+    assert!(report.errors.iter().any(|e| e.code == "TOO_MANY_UI_NODES"));
 }

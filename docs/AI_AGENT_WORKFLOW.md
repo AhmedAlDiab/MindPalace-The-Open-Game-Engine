@@ -8,7 +8,7 @@ structured report, not runtime surprises.
 ## The headless verification loop
 
 Start with `mp capabilities --json` for CLI commands and `mp help search "<phrase>" --json`
-for task routing. Pack v32 (`2c5b4205d6194c68`) routes Rust and Luau to
+for task routing. Pack v33 (`e358374612ad2af9`) routes Rust and Luau to
 `.agents/skills/mindpalace/references/rust-api.md`. The CLI manifest is not a
 list of Luau `mp.*` functions. For HUD targets and audio limits follow the links
 to `scene-and-ui.md` and `audio-and-fx.md`.
@@ -82,17 +82,25 @@ When the cap does apply, the envelope says `"payload_truncated": true` with
 `"omitted_bytes"` greater than zero; the empty-truncation case is never emitted.
 
 The authored UI is fixed-capacity: a screen may declare at most
-`MAX_WIDGETS = 64` widgets, and extras are dropped (no heap growth).
-`mp snap --json` warns `widget cap (64) exceeded: N widget(s) dropped` and
+`MAX_WIDGETS = 256` widgets (`256` named nodes, `128` Text entries, `256`
+queued mutations), and extras are dropped (no heap growth).
+`mp snap --json` warns `widget cap (256) exceeded: N widget(s) dropped` and
 `text metrics unavailable: no font resolved` when a labelled screen has no font,
 so a broken screen never reports a silent all-clear.
 
-`mp snap --scene <file|dir>` renders one frame directly (or use `--shots <spec.json>` for a batch). A project whose game defines a custom `GamePlugin` is dispatched to the game binary; point `--scene` at that project's scene file (or project directory) for custom frames.
-`mp bench` timing gates (`1 ms` batch build, `16.6 ms` p95 frame) target a
-`--release` build; `--json` names the `profile` and a debug run says the gate
-does not apply instead of failing with exit `4`.
+Additional v0.18–v0.20 agent commands (all bounded, deterministic JSON):
+- `mp rewind [path] --at <T> --window <N> --step <K> [--watch <ID|NAME>] [--snap-out <PNG>] --json` — tick-window scrubber with causal diffs (`<= 16 KB`).
+- `mp diff <a.png> <b.png> [--out <diff.png>] [--threshold <0..=255>] [--max-diff-pct <F>] --json` — pure-Rust visual PNG comparator and diff image generator (`<= 8 KB`).
+- `mp budget [path] --preset playable|web|android|custom [--max-bytes <N>] --json` — shippable asset-size ceiling auditor (`<= 16 KB`).
+- `mp scene stats [path] [--strict-assets] --json` — entity/component/UI `256`/`128` headroom and asset-reference auditor (`<= 8 KB`).
+- `mp script profile [path] [--ticks <N>] [--max-instructions <N>] --json` — deterministic Luau per-tick instruction-budget profiler (`<= 8 KB`).
+- `mp bake <mesh|font|atlas|spine> <file> --inspect [--max-*] --json` — pure-Rust binary asset inspection with SHA-256 and budget gates (`<= 8 KB`).
+- `mp mcp [path] [--tools] [--read-only] [--mode open|cautious|strict]` — lean 12-tool JSON-RPC 2.0 MCP facade (`<= 8,192 B` tool definitions).
 
-Standalone installs (outside the engine checkout) resolve the engine via
+Standalone installs (outside the engine checkout) work directly from `crates.io`
+via `scripts/install.sh` / `scripts/install.ps1` / `cargo install mindpalace-cli --locked`
+and scaffold standalone `crates.io` projects automatically. When using a local
+engine checkout, resolution order is:
 `--engine-path` → `MINDPALACE_HOME` → recorded root → validated compile-time
 checkout. `mp doctor --record-engine-path <checkout>` sets the default for
 future Rust scaffolds, including their Cargo dependencies and Android linker config.

@@ -22,17 +22,22 @@ PowerShell 5.1 redirection can change the encoding and line endings.
 2. **Zero hot-loop heap allocations.** The fixed simulation tick, warmed
    `QuadBatch::build`/`draw_ranges`, `GameApp::quads_into`, touch ingestion, the
    audio mixer/AAudio callback (including `StreamSink::pull`) and the 3D uniform
-   path must allocate **0 heap bytes**, proven by the 13 `#[global_allocator]`
-   integration suites (13/13 suites, 20/20 tests).
+   and culling paths must allocate **0 heap bytes**, proven by the 18
+   `#[global_allocator]` integration suites (18/18 suites, 31/31 tests on each
+   compiler; 36/36 suite runs across Rust `1.96.0` and `1.100.1`).
 3. **Packaging ceiling.** Base `arm64-v8a` release APK strictly
    `< 5,000,000 B (~4.77 MiB)`, `4/4` ELF `LOAD` segments at `0x4000`
    (16 KB), `zipalign -c -P 16 4` clean, `cdylib`-only Android library with
    `android_main` / `GameActivity_onCreate` / JNI entry symbols exported
    (`GLOBAL DEFAULT`).
 4. **Determinism.** Fixed `1/60 s` step, Xoshiro256++ RNG, ascending
-   `StableId` iteration; the canonical hashes must not move:
-   Star Sweeper 600/42/test-input = `ed1947465865795a`, fresh 2d-arcade
-   scaffold 600/42 = `04f1d8d81584f121`.
+   `StableId` iteration; all six locked hashes must not move across the 2×2
+   Rust `1.96.0`/`1.100.1` × debug/release matrix (24/24 checks via
+   `scripts/verify-determinism-matrix.sh`): Star Sweeper replay
+   `ed1947465865795a`, Star Sweeper no-input `f55156021c8928ca`, fresh
+   `2d-arcade` scaffold `04f1d8d81584f121`, 2D physics world
+   `fa0e4d70d541df7e`, Luau state `a323325b725f8342`, and
+   `Collider2d` + `Material2d` scene `9e9b590658d43904`.
 5. **Lifecycle safety.** `GpuContext` retained across surface
    terminate/init; audio callbacks set atomics only and never close the
    AAudio stream from inside a callback.
@@ -44,24 +49,24 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 
-# The 13 zero-allocation suites (13/13 suites, 20/20 tests):
-cargo test --release --locked -p mindpalace-render-3d --test zero_allocation
-cargo test --release --locked -p mindpalace-audio --test zero_allocation --test zero_allocation_stream
-cargo test --release --locked -p mindpalace-render-2d -p mindpalace-runtime -p m2_arcade --test zero_allocation
-cargo test --release --locked -p mindpalace-runtime --test zero_allocation_ui --test zero_allocation_collision --test zero_allocation_motion
-# mp_mobile_kit/tests/zero_allocation.rs
-cargo test --release --locked -p mindpalace-mobile-kit --test zero_allocation
-# mp_physics_2d/tests/zero_allocation.rs
-cargo test --release --locked -p mindpalace-physics-2d --test zero_allocation
-# mp_runtime/tests/zero_allocation_grid.rs
-cargo test --release --locked -p mindpalace-runtime --test zero_allocation_grid
-# mp_script/tests/zero_allocation.rs
-cargo test --release --locked -p mindpalace-script --test zero_allocation
+# The 18 zero-allocation suites (18/18 suites, 31/31 tests):
+cargo test --release --locked -p mindpalace-audio --test zero_allocation --test zero_allocation_stream -- --test-threads=1
+cargo test --release --locked -p mindpalace-core --test zero_allocation_3d -- --test-threads=1
+cargo test --release --locked -p mindpalace-mobile-kit --test zero_allocation -- --test-threads=1
+cargo test --release --locked -p mindpalace-physics-2d --test zero_allocation -- --test-threads=1
+cargo test --release --locked -p mindpalace-render --test zero_allocation -- --test-threads=1
+cargo test --release --locked -p mindpalace-render-2d --test zero_allocation -- --test-threads=1
+cargo test --release --locked -p mindpalace-render-3d --test zero_allocation --test zero_allocation_phase3a -- --test-threads=1
+cargo test --release --locked -p mindpalace-runtime --test zero_allocation --test zero_allocation_collision --test zero_allocation_grid --test zero_allocation_motion --test zero_allocation_ui --test ui_capacity_zero_alloc -- --test-threads=1
+cargo test --release --locked -p mindpalace-script --test zero_allocation --test verb_allocations -- --test-threads=1
+cargo test --release --locked -p m2_arcade --test zero_allocation -- --test-threads=1
 
-# Determinism:
-cargo run -p mindpalace-cli -- sim --ticks 600 --seed 42 --input examples/m2_arcade/test-input.json --expect ed1947465865795a --json examples/m2_arcade
+# Determinism (24/24 matrix across Rust 1.96.0/1.100.1 × debug/release):
+bash scripts/verify-determinism-matrix.sh
 
-# Android packaging gates (after `mp build android --release --apk <example>`):
+# Cross-OS Android packaging gates (after `mp build android --release --apk <example>`):
+mp verify-artifacts --apk examples/m2_arcade/android/app/build/outputs/apk/release/app-arm64-v8a-release.apk --expect-feature none
+# Optional Windows PowerShell scripts:
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-16kb.ps1 -Example m2_arcade
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-16kb.ps1 -Example m4_hybrid_3d
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-feature-gating.ps1 -Apk examples/m2_arcade/android/app/build/outputs/apk/release/app-arm64-v8a-release.apk -Expect none

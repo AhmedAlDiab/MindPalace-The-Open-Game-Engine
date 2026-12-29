@@ -155,6 +155,14 @@ impl UiTree {
 
     /// Apply mutations.
     pub fn apply_mutations(&mut self, mutations: &UiMutations) -> usize {
+        self.apply_mutations_with(mutations, |_, _| {})
+    }
+
+    pub(in crate::ui) fn apply_mutations_with<F: FnMut(&str, &str)>(
+        &mut self,
+        mutations: &UiMutations,
+        mut on_miss: F,
+    ) -> usize {
         let mut applied = 0;
         for entry in mutations.entries() {
             let name = entry.name.as_str();
@@ -172,6 +180,21 @@ impl UiTree {
             };
             if ok {
                 applied += 1;
+            } else {
+                let name_missing = match entry.value {
+                    UiValue::Label(_) => {
+                        self.widget_by_name(name).is_none() && self.node_by_name(name).is_none()
+                    }
+                    UiValue::Toggle(_)
+                    | UiValue::Slider(_)
+                    | UiValue::ScrollOffset(_)
+                    | UiValue::ModalOpen(_)
+                    | UiValue::Color(_) => self.widget_by_name(name).is_none(),
+                    UiValue::Visible(_) | UiValue::Disabled(_) => self.node_by_name(name).is_none(),
+                };
+                if name_missing {
+                    on_miss(entry.value.kind_label(), name);
+                }
             }
         }
         applied

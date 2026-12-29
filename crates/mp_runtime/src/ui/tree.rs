@@ -31,6 +31,7 @@ pub struct UiTree {
     hit: HitMap,
     toasts: ToastQueue,
     spotlight: Spotlight,
+    pub(super) overlay: crate::overlay::OverlayState,
     captures: [Option<capture::Capture>; 10],
     scroll_clips: Box<[Option<UIRect>]>,
     pub(super) pins: PinTable,
@@ -53,6 +54,7 @@ impl UiTree {
             hit: HitMap::new(),
             toasts: ToastQueue::new(),
             spotlight: Spotlight::new(),
+            overlay: crate::overlay::OverlayState::new(),
             captures: [None; 10],
             scroll_clips: vec![None; MAX_WIDGETS].into_boxed_slice(),
             pins: PinTable::new(),
@@ -74,6 +76,7 @@ impl UiTree {
             hit: HitMap::new(),
             toasts: ToastQueue::new(),
             spotlight: Spotlight::new(),
+            overlay: crate::overlay::OverlayState::new(),
             captures: [None; 10],
             scroll_clips: vec![None; MAX_WIDGETS].into_boxed_slice(),
             pins: PinTable::new(),
@@ -97,6 +100,7 @@ impl UiTree {
         self.asset_revision = None;
         self.applied_revision = None;
         self.badges.clear();
+        self.overlay.clear();
         self.root = root;
         self.widgets.clear();
         self.hit.clear();
@@ -232,6 +236,11 @@ impl UiTree {
     /// Toasts mut.
     pub fn toasts_mut(&mut self) -> &mut ToastQueue {
         &mut self.toasts
+    }
+
+    /// Currently active runtime overlay or banner text, if any.
+    pub fn overlay_text(&self) -> Option<&str> {
+        self.overlay.text()
     }
 
     /// Spotlight.

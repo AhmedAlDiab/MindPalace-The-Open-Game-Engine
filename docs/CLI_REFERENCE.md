@@ -22,7 +22,7 @@ segment must be a valid Java identifier and cannot be a Java keyword.
 
 | Command | Flags | Description |
 |---|---|---|
-| `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade\|rust\|luau`, `--genre arcade\|puzzle\|grid\|card`, `--json`, `--verbose` | Scaffold a project: scene JSON, JSON schema, root agent instructions, `mindpalace.toml`, `mp_host.json` and a buildable `android/` Gradle shell (wrapper included); `--json` prints `{ok, path, project, template, android, files_written}` |
+| `mp new <path>` | `--name <N>`, `--template empty\|2d-arcade\|rust\|luau\|3d\|slice`, `--genre arcade\|puzzle\|grid\|card`, `--json`, `--verbose` | Scaffold a project: scene JSON, JSON schema, root agent instructions, `mindpalace.toml`, `mp_host.json` and a buildable `android/` Gradle shell (wrapper included). Outside an engine checkout, Rust/Luau/3D/slice templates emit standalone `crates.io` dependencies; `--json` prints `{ok, path, project, template, android, files_written}` |
 | `mp validate [path]` | `--json`, `--verbose` | Validate a project manifest + main scene (strict `deny_unknown_fields`) and referenced assets; `path` may be a project dir or a scene file; media references that are absolute, climb out of the project root or resolve through an escaping symlink are reported as `ASSET_OUTSIDE_PROJECT` and never read; `--verbose` lifts the 32 KB stdout cap |
 | `mp test [path]` | `--clippy`, `--filter <EXPR>`, `--release`, `--json`, `--verbose` | Run the owning Cargo scope's tests (root/core/host for a Rust scaffold, only the game package inside the engine checkout) with a compact structured summary: libtest counts, ≤2 compiler/Clippy diagnostics by default (all with `--verbose`), exit `1` for compiler/lint/test failures and `4` for toolchain failures; `--filter` is a literal libtest substring (leading dashes are passed literally); an existing workspace lockfile is honored with `--locked`, a fresh scaffold generates its first lock |
 | `mp check [path]` | `--ticks <N=600>`, `--seed <N>`, `--date <YYYY-MM-DD>`, `--input <replay.json>`, `--expect <hash>`, `--expect-state <file>`, `--skip-snap`, `--json`, `--verbose` | One composite gate: `script` when scripting is enabled, Rust stages `fmt → clippy → test` (skipped for data-only projects), then `validate`, `sim` (compiled games dispatch to their host binary; `--expect-state` uses JSON equality) and `snap` in order, preserving the first failing stage's exit code; reports `ui_problems: null` when snap is skipped or the scene has no UI |
@@ -60,8 +60,7 @@ segment must be a valid Java identifier and cannot be a Java keyword.
 | `mp bisect [path]` | `--ticks <N=600>`, `--seed`, `--input`, `--baseline-seed`, `--baseline-input`, `--expect-state <file>`, `--date`, `--json`, `--verbose` | Compare replay prefixes against a good run using the same date; binary-search the first divergence and report its first entity/component/field difference. Baseline seed defaults to the run seed, and baseline input defaults to the run input. `--expect-state` checks the final canonical state without replacing an earlier prefix result; exits `3` on divergence. Default JSON is under 1 KB |
 | `mp rewind [path]` | `--at <TICK=0>`, `--window <1..=64=8>`, `--step <K=1>`, `--seed`, `--input`, `--date`, `--watch <ID\|NAME>`, `--snap-out <PNG>`, `--json`, `--verbose` | Scrub a deterministic tick window ending at `--at` with per-tick `state_hash`, `changed`, causal `diff`, `first_change_tick`, and optional PNG capture. JSON output is capped at 16 KB |
 | `mp trace [path]` | `--entity <ID\|#ID\|NAME>` (required), `--ticks <N=600\|START..END>`, `--seed`, `--input`, `--date`, `--json`, `--verbose` | Print one entity's components and state hash across inclusive ticks; entity ids and unique names are accepted. Default JSON is under 2 KB; verbose output is capped at 32 KB |
-| `mp snap` | `--scene <file\|dir>`, `--shots <spec.json>`, `--tick <N=0>`, `--seed <N>` (manifest, then 42), `--date <YYYY-MM-DD>` (manifest, then `2026-01-01`), `--out <png=snap.png>`, `--width`, `--height`, `--matrix`, `--query <expr>` (repeatable), `--ascii`, `--dom`, `--crop <spec>`, `--diff <a> <b>`, `--debug-overlay <bounds\|colliders\|ui\|all>`, `--filmstrip [--count N=8 --step K=6 \| --ticks t0,t1,...]`, `--gif [--delay-ms N=100] [--count N=8 --step K=6 \| --ticks t0,t1,...]`, `--verbose`, `--json` | Render one frame offscreen to PNG at the scene canvas size (or explicit size; `--tick` capped at `MAX_SIM_TICKS = 1,000,000`). `--debug-overlay` composites crisp color-coded bounds/collider/UI/safe-area outlines without changing `state_hash`. `--gif` encodes a deterministic animated GIF89a with `NETSCAPE2.0` looping (max 32 frames). `--scene` and `--shots` are alternatives: with neither, the command fails with `snap requires --scene FILE or --shots SPEC.json`. `--scene <file>` walks up to the project `Cargo.toml`, so a scene file under a compiled game is dispatched to the game binary (174 runtime entities (30 authored) for `examples/m2_arcade/scenes/game.scene.json` at tick 600); `--scene <dir>` resolves the project scene first (`main_scene`, then `scene.json`) and does the same. `--shots <spec.json>` renders a batch: the spec carries `out_dir`, optional defaults (`scene`, `preset`, `seed`, `date`, `safe_area`) and a `shots` list whose entries set `name`, optional `scene`/`preset`/`width`/`height`/`seed`/`date`/`input`/`safe_area`, `tick` and `hide_ui`. Built-in Play Console presets are `play-phone-1080x1920`, `play-phone-1080x2340`, `play-tablet-7-1200x1920`, `play-tablet-10-1600x2560` and `play-feature-1024x500`; explicit sizes are capped at 16,384 px. Shot names must be unique and 1-80 characters of `[A-Za-z0-9_-]`, and every resolved path must stay inside the project root. `--json` prints one `{ok, spec, count, shots}` object whose entries carry `name`, `scene`, `out`, `width`, `height`, `tick`, `hide_ui`, `non_background_pixels`, `distinct_colours`, `blank` and `state_hash`; a blank shot sets `ok: false`, adds `exit_code: 1` and exits `1`. `--verbose` keeps the full per-widget `ui` diagnostics instead of the summary and lifts the 32 KB stdout cap. A scene with no manifest of its own inside the engine checkout, or a data-only project, renders locally instead of dispatching |
-| `mp diff <a> <b>` | `--limit <N=16>`, `--json`, `--verbose` | Compare two snapshot JSON files field by field; exits `3` when they differ, and the `--json` envelope then reports `"ok": false` (`ok` is `total == 0`) |
+| `mp snap` | `--scene <file\|dir>`, `--shots <spec.json>`, `--tick <N=0>`, `--seed <N>` (manifest, then 42), `--date <YYYY-MM-DD>` (manifest, then `2026-01-01`), `--out <png=snap.png>`, `--width`, `--height`, `--matrix`, `--query <expr>` (repeatable), `--ascii`, `--dom`, `--crop <spec>`, `--diff <a> <b>`, `--debug-overlay <bounds\|colliders\|ui\|all>`, `--filmstrip [--count N=8 --step K=6 \| --ticks t0,t1,...]`, `--gif [--delay-ms N=100] [--count N=8 --step K=6 \| --ticks t0,t1,...]`, `--verbose`, `--json` | Render one frame offscreen to PNG at the scene canvas size (or explicit size; `--tick` capped at `MAX_SIM_TICKS = 1,000,000`). `--debug-overlay` composites crisp color-coded bounds/collider/UI/safe-area outlines without changing `state_hash`. `--gif` encodes a deterministic animated GIF89a with `NETSCAPE2.0` looping (max 32 frames). Single-frame `mp snap` resolves the current directory's project scene when `--scene` is omitted; `--matrix`, `--query`, `--ascii`, `--dom`, `--crop`, `--filmstrip`, and `--gif` require `--scene <file\|dir>`, while `--shots` accepts an optional `--scene`. `--scene <file>` walks up to the project `Cargo.toml`, so a scene file under a compiled game is dispatched to the game binary (174 runtime entities (30 authored) for `examples/m2_arcade/scenes/game.scene.json` at tick 600); `--scene <dir>` resolves the project scene first (`main_scene`, then `scene.json`) and does the same. `--shots <spec.json>` renders a batch: the spec carries `out_dir`, optional defaults (`scene`, `preset`, `seed`, `date`, `safe_area`) and a `shots` list whose entries set `name`, optional `scene`/`preset`/`width`/`height`/`seed`/`date`/`input`/`safe_area`, `tick` and `hide_ui`. Built-in Play Console presets are `play-phone-1080x1920`, `play-phone-1080x2340`, `play-tablet-7-1200x1920`, `play-tablet-10-1600x2560` and `play-feature-1024x500`; explicit sizes are capped at 16,384 px. Shot names must be unique and 1-80 characters of `[A-Za-z0-9_-]`, and every resolved path must stay inside the project root. `--json` prints one `{ok, spec, count, shots}` object whose entries carry `name`, `scene`, `out`, `width`, `height`, `tick`, `hide_ui`, `non_background_pixels`, `distinct_colours`, `blank` and `state_hash`; a blank shot sets `ok: false`, adds `exit_code: 1` and exits `1`. `--verbose` keeps the full per-widget `ui` diagnostics instead of the summary and lifts the 32 KB stdout cap. A scene with no manifest of its own inside the engine checkout, or a data-only project, renders locally instead of dispatching |
 | `mp schema digest` | `--3d`, `--json`, `--verbose` | Print a compact, name-sorted component/field digest of Scene v1 (or `Scene3d` with `--3d`); `--verbose` lifts the 32 KB stdout cap |
 | `mp script check [path]` | `--require`, `--json`, `--verbose` | Run built-in Stage 1 Luau checks and optional/required `luau-analyze` strict typing (honors `MP_REQUIRE_LUAU_ANALYZER=1`; missing analyzer is exit `4` when required or `skipped: true` otherwise) |
 | `mp script profile [path]` | `--ticks <N=60>`, `--seed <u64>`, `--date <YYYY-MM-DD>`, `--input <replay.json>`, `--max-instructions <N>`, `--json`, `--verbose` | Deterministically profile Luau per-tick instruction usage vs the watchdog limit (`<= 8,192 B` JSON); exits `3` if peak tick exceeds `--max-instructions` or `2` on invalid `--ticks`/missing script |
@@ -75,7 +74,7 @@ segment must be a valid Java identifier and cannot be a Java keyword.
 | `mp bake mesh <glb\|gltf\|mesh>` | `--out <prefix>`, `--inspect`, `--max-triangles <N>`, `--max-vertices <N>`, `--stats`, `--lods <N=4>`, `--ktx2 <true\|false>`, `--legacy-mpm1`, `--json`, `--verbose` | Bake a glTF 2.0 `.glb`/`.gltf` into binary `MPM2` `.mesh` plus `.mesh.json`, or inspect an existing `.mpm2` binary with `--inspect` (`<= 8,192 B` JSON, SHA-256, bounds, degenerate count); exits `3` on budget overrun or `2` on corrupt/missing input |
 | `mp bake spine <json>` | `--out <path>`, `--inspect`, `--max-bones <N>`, `--max-slots <N>`, `--max-bytes <N>`, `--fps <N=60>`, `--scale <F=1>`, `--json`, `--verbose` | Flatten a Spine JSON v3.8/v4.x skeleton into relative-output `.spine.baked.json` tracks or inspect an existing baked file (`<= 8,192 B` JSON, SHA-256, sorted animations, finite transform check); exits `3` on budget overrun or `2` on corrupt/missing input |
 | `mp build android [path]` | `--abi arm64-v8a\|x86_64\|all`, `--release`, `--apk` (default), `--aab` (implies `--release`), `--allow-debug-signing`, `--features <csv>`, `--json` | Build APK/AAB through the project-local `android/` Gradle shell; release runs the Rust 16 KB alignment gate and `:app:verifyApk` structural ELF checks. A base release APK must include an `arm64-v8a` split below the size ceiling unless `--abi x86_64` exempts it; a base `--aab` assembles the measured companion APK (`size_gate.applied: true`), while feature builds report `size_gate.applied: false`. A release with no configured keystore fails with exit `4` and `error_class: "signing"`; `--allow-debug-signing` passes `-PmpAllowDebugSigning=true` to Gradle for local, non-published artifacts |
-| `mp build web [path]` | `--out <dir>`, `--release`, `--single-file`, `--playable [--max-bytes <N>]`, `--json`, `--verbose` | Build an offline WebAssembly bundle (`<project>/dist/web` by default; relative `--out` resolves against cwd): locked `wasm32-unknown-unknown` build, exact `Cargo.lock`-pinned `wasm-bindgen-cli`, sorted contained asset inventory (plus `scripts/**/*.luau` and `WASI_SDK_PATH` `wasi-sdk` 34+ when `features.scripting = true`), `mp_web.json`, `index.html`, and atomic publish. `--single-file` collapses the staged bundle into one deterministic offline `index.html` with base64 `.wasm` and a virtual `fetch` shim; `--playable` implies `--single-file`, enforces a 5 MiB ceiling (overridable via `--max-bytes`), `0` external URLs, and `0` `wasi_snapshot_preview1` imports. Fails closed on Play SDKs |
+| `mp build web [path]` | `--out <dir>`, `--release`, `--single-file`, `--playable [--max-bytes <N>]`, `--portal <none\|itch\|poki\|crazygames>`, `--validate-only`, `--json`, `--verbose` | Build or validate an offline WebAssembly bundle (`<project>/dist/web` by default; relative `--out` resolves against cwd): locked `wasm32-unknown-unknown` build, exact `Cargo.lock`-pinned `wasm-bindgen-cli`, sorted contained asset inventory (plus `scripts/**/*.luau` and `WASI_SDK_PATH` `wasi-sdk` 34+ when `features.scripting = true`), `mp_web.json`, `index.html`, and atomic publish. `--portal` emits portal-specific packaging wrappers (`itch`, `poki`, `crazygames`); `--validate-only` validates an existing staged directory without rebuilding. `--single-file` collapses the staged bundle into one deterministic offline `index.html` with base64 `.wasm` and a virtual `fetch` shim; `--playable` implies `--single-file`, enforces a 5 MiB ceiling (overridable via `--max-bytes`), `0` external URLs, and `0` `wasi_snapshot_preview1` imports. Fails closed on Play SDKs |
 
 Compiled-game runners reject repeated value flags with exit `1`, including
 duplicate `--ticks`, `--out` or `--shader` arguments.
@@ -138,8 +137,7 @@ are validated before Gradle starts. Scene validation checks the configured
 `[project].main_scene` (or its default) and recursively checks `.scene.json` files
 under its parent directory, plus the project `scenes/` directory if distinct.
 It skips `target`, `android`, `.git`, `build`, `.gradle` and `node_modules`
-subdirectories. `mp snap` requires `--scene PATH`;
-the path may identify a scene file or project directory.
+subdirectories. Single-frame `mp snap` defaults to the current project scene when `--scene` is omitted; sub-modes like `--matrix`/`--query`/`--ascii`/`--dom`/`--crop`/`--filmstrip`/`--gif` require `--scene <file|dir>`.
 
 `mp bisect` stores hashes while scanning and reruns the first divergent tick
 for component differences. Bounded JSON retains tick/hash/count scalars and
@@ -148,7 +146,7 @@ a note. `mp trace` marks missing entities with `absent: true` and trims its olde
 samples first to preserve the tail. Snap UI diagnostics report non-zero
 `dropped_gesture_count`.
 
-Pack v32 identity is `2c5b4205d6194c68`. Its identity hashes seven path/body
+Pack v33 identity is `e358374612ad2af9`. Its identity hashes seven path/body
 entries in fixed order: the skill routing file, then references `rust-api.md`,
 `scene-and-ui.md`, `audio-and-fx.md`, `play-services.md`, `android-release.md`,
 and the generated root instructions. Bodies normalize CRLF/CR to LF and zero
@@ -157,8 +155,8 @@ substitutions are canonicalized for comparison. Legacy v22 recognition requires
 both version `22` and digest `2529117f38b85996`; its version header alone is
 insufficient. Use `mp doctor --api-diff --json` to inspect compatibility.
 
-Raw `mp schema digest` is locked at 2,025 bytes (ceiling 2,048 bytes), SHA-256
-`ba06a37b1a18bb9ee24c7f713184d0505e9a77a76027fbd0b139ab7a214700e5` (`mp schema digest --3d` is 569 bytes, ceiling 1,024 bytes).
+Raw `mp schema digest` is locked at 2,047 bytes (ceiling 2,048 bytes), SHA-256
+`2d468808be3907b6dbe1922900f10dea5a5e6778366f1d5f484c22188ee3dbf0` (`mp schema digest --3d` is 569 bytes, ceiling 1,024 bytes).
 
 Rust scaffolds use relative engine dependency paths; `--engine-path` selects
 the checkout and `PlayerHost::new_with_plugin` loads the plugin.
@@ -169,8 +167,10 @@ the checkout and `PlayerHost::new_with_plugin` loads the plugin.
 |---|---|---|
 | `empty` (default) | Starter scene with a card, a draggable orb and a `player` circle | Data-only: `mp build android` compiles the workspace `mp_player` crate and packages `scenes/`, `assets/` and `mp_host.json` |
 | `2d-arcade` | Same project layout; the starter scene is the `04f1d8d81584f121` baseline | Data-only, as above |
-| `rust` | Standalone Cargo project (`cdylib` + host binary) with relative engine dependency paths, an empty `[workspace]` and a copied 16 KB `.cargo/config.toml` | Compiled: its own directory is the Gradle `mpRepoRoot` and the project package is built |
+| `rust` | Standalone Cargo project (`cdylib` + host binary) with relative engine dependency paths (or standalone `crates.io` deps outside an engine checkout), `rust-version = "1.96.0"`, an empty `[workspace]` and a copied 16 KB `.cargo/config.toml` | Compiled: its own directory is the Gradle `mpRepoRoot` and the project package is built |
 | `luau` | Compiled scaffold with `scripts/main.luau`, `[features] scripting = true` and a core plugin registering `ScriptPlugin` | Compiled as above; the plugin embeds the entry source, so rebuild to ship edits |
+| `3d` | Standalone hybrid 3D `RenderStage` starter with `wasm32` `start_3d` entrypoint | Compiled as above with `mp_render_3d` linked |
+| `slice` | Playable vertical-slice starter passing `mp snap --matrix` and day-1 `mp verify` (versioned save, rewarded ad hook, matrix-safe HUD, `wasm32` `start_2d`) | Compiled as above |
 
 `mp_host.json` selects the scene and seed the player runs:
 
@@ -241,7 +241,7 @@ mp build android --release --aab --json examples/m2_arcade
 mp doctor --web examples/m2_arcade --json
 mp build web --release --json examples/m2_arcade
 mp build web --release --json examples/m4_hybrid_3d
-python3 -m http.server 8080 --bind 127.0.0.1 --directory examples/m2_arcade/dist/web
+mp preview examples/m2_arcade --port 8080
 ```
 
 ## `--json` contract
@@ -350,12 +350,13 @@ sanitized lines):
 | `0` | — | Success |
 | `1` | `usage`, `project`, `paths` | Invalid flags, manifest/`Cargo.toml`/`cdylib`/`Cargo.lock`/scene errors, enabled `ads`/`billing`/`play_games`, `ads.levelplay.adapters`, `scripting.entry`/`.lua`/`.luau` scripts when `features.scripting = false`, missing/invalid `scripting.entry` or Stage 1 script errors when `features.scripting = true`, root/ancestor/symlink/non-dir `--out`, or reserved bundle filename collisions |
 | `2` | `assets` | Symlinks, invalid bundle paths, special files, `> 1024` assets, or path + payload bytes over the bundle cap |
+| `3` | `validation`, `budget` | `--validate-only` bundle errors or `--playable` byte-ceiling overruns |
 | `4` | `toolchain`, `cargo`, `artifact`, `bindgen`, `publish` | Missing `rustc`/`cargo`/`wasm32-unknown-unknown`/`wasm-bindgen-cli` (or `wasi-sdk` when `features.scripting = true`), Cargo build error, wrong cdylib artifact selection, `wasm-bindgen-cli` version mismatch vs `Cargo.lock` or bindgen failure, or publish error |
 
 Serve built bundles over local loopback HTTP (never `file://`):
 
 ```sh
-python3 -m http.server 8080 --bind 127.0.0.1 --directory <out_dir>
+mp preview <project> --port 8080
 ```
 
 Then open `http://127.0.0.1:8080/` in a WebGPU- or WebGL2-capable browser. Both
@@ -378,9 +379,10 @@ renders the styled-UI layers into the PNG and includes a compact `ui` block:
   canvas).
 - `ui.warnings[]` — human-readable strings for the same problems (capped),
   plus `text metrics unavailable: no font resolved` when the scene labels
-  widgets but no font is available, and `widget cap (64) exceeded: N widget(s)
-  dropped` when the authored tree declares more than `MAX_WIDGETS = 64`
-  widgets (the fixed table drops the extras instead of allocating).
+  widgets but no font is available, and `widget cap (256) exceeded: N widget(s)
+  dropped` when the authored tree declares more than `MAX_WIDGETS = 256`
+  widgets (alongside `256` named nodes, `128` Text entries, and `256` queued
+  mutations; the fixed table drops the extras instead of allocating).
 - `ui.widget_count`, `ui.problem_count` and `ui.unmeasured_labels` are numbers
   an agent can branch on: `unmeasured_labels` counts labelled widgets with no
   font, so a non-zero value means `problem_count` is a lower bound.
@@ -447,8 +449,15 @@ ads = false                 # requires ad_provider when true
 ad_provider = "admob"       # "admob" XOR "levelplay"
 billing = false             # Play Billing
 play_games = false          # Play Games Services v2
-audio = true
-complex_text = false
+scripting = false           # opt-in sandboxed Luau scripting
+audio = true                # deprecated (accepted & ignored with warning)
+complex_text = false        # deprecated (accepted & ignored with warning)
+
+[scripting]                 # required when features.scripting = true
+entry = "scripts/main.luau"
+
+[ads.levelplay]             # optional LevelPlay mediation adapters
+adapters = ["unityads"]
 
 [android]
 min_sdk = 27                # >= 27 (cargo-ndk builds the native libs for it)

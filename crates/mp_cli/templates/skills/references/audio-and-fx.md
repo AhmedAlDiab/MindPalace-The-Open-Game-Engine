@@ -72,6 +72,7 @@ Match emission history for hashes. `SceneTransition::new(kind,out,in)`:
 Synth (0-alloc): `Waveform::{Sine,Square,Triangle,Saw,Noise}`, `Adsr`, `SynthNote`,
 `Scale`, `Chord`, `midi_to_hz`, `scale_midi`, `chord_midi`, `bake_synth_clip`,
 `play_note`/`play_note_at_frame`. `ComboPitchLadder`/`CooldownGate` throttle bursts.
+`mp_audio::{AdsrEnvelope, tone_sweep, noise_burst, AudioCueQueue}` (48 kHz builders/cue queue).
 `mp gen sfx [PATH] --preset click,pop,chime,win,fail,slice,impact,ping,pluck --seed 42 --out assets/sfx --json`.
 
 `mp_core::geom` (0-alloc): `segment_intersection point_in_polygon slice_polygon_halfplane

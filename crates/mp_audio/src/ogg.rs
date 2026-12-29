@@ -63,6 +63,7 @@ pub struct VorbisReader {
     reader: OggStreamReader<Cursor<Vec<u8>>>,
     channels: usize,
     source_rate: u32,
+    output_rate: u32,
     resampler: Option<LinearResampler>,
     /// Scratch conversion of the current packet; reused across packets.
     packet: Vec<StereoFrame>,
@@ -74,14 +75,22 @@ impl std::fmt::Debug for VorbisReader {
         f.debug_struct("VorbisReader")
             .field("channels", &self.channels)
             .field("source_rate", &self.source_rate)
+            .field("output_rate", &self.output_rate)
             .field("finished", &self.finished)
             .finish_non_exhaustive()
     }
 }
 
 impl VorbisReader {
-    /// Opens an in-memory OGG/Vorbis file.
+    /// Opens an in-memory OGG/Vorbis file targeting [`DEFAULT_SAMPLE_RATE`].
     pub fn new(bytes: Vec<u8>) -> Result<Self, OggError> {
+        Self::with_output_rate(bytes, DEFAULT_SAMPLE_RATE)
+    }
+
+    /// Opens an in-memory OGG/Vorbis file resampling to `output_rate`.
+    ///
+    /// A zero `output_rate` falls back to [`DEFAULT_SAMPLE_RATE`].
+    pub fn with_output_rate(bytes: Vec<u8>, output_rate: u32) -> Result<Self, OggError> {
         if bytes.is_empty() {
             return Err(OggError::Empty);
         }
@@ -92,12 +101,18 @@ impl VorbisReader {
             return Err(OggError::NoChannels);
         }
         let source_rate = clamp_vorbis_rate(reader.ident_hdr.audio_sample_rate);
-        let resampler =
-            (source_rate != DEFAULT_SAMPLE_RATE).then(|| LinearResampler::new(source_rate));
+        let output_rate = if output_rate == 0 {
+            DEFAULT_SAMPLE_RATE
+        } else {
+            clamp_vorbis_rate(output_rate)
+        };
+        let resampler = (source_rate != output_rate)
+            .then(|| LinearResampler::with_output_rate(source_rate, output_rate));
         Ok(Self {
             reader,
             channels,
             source_rate,
+            output_rate,
             resampler,
             // A Vorbis packet is at most 8,192 samples; start there.
             packet: Vec::with_capacity(8_192),
@@ -113,6 +128,11 @@ impl VorbisReader {
     /// Source sample rate declared by the stream.
     pub fn source_rate(&self) -> u32 {
         self.source_rate
+    }
+
+    /// Output sample rate produced by this reader.
+    pub fn output_rate(&self) -> u32 {
+        self.output_rate
     }
 
     /// Whether the last [`read_packet`](Self::read_packet) hit end of stream.

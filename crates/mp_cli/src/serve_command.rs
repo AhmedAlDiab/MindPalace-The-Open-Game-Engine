@@ -6,6 +6,7 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
+use crate::mcp_command::guard::{canonicalize_root, contain_path, reject_flag_injection};
 use crate::{CliError, EXIT_VALIDATION};
 
 mod session;
@@ -17,7 +18,7 @@ pub(crate) const PROTOCOL_VERSION: u32 = 1;
 
 pub(crate) fn run(path: &Path, session_dir: Option<&Path>) -> Result<u8, CliError> {
     let _session = ServeSession::acquire(session_dir)?;
-    let root_str = path.to_string_lossy().into_owned();
+    let canon_root = canonicalize_root(path);
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut reader = stdin.lock();
@@ -122,7 +123,7 @@ pub(crate) fn run(path: &Path, session_dir: Option<&Path>) -> Result<u8, CliErro
             )?;
             continue;
         }
-        let (code, result) = dispatch_op(&exe, &root_str, _session.dir(), op, &params);
+        let (code, result) = dispatch_op(&exe, &canon_root, _session.dir(), op, &params);
         write_line(
             &mut writer,
             &json!({ "id": id, "ok": code == 0, "exit_code": code, "result": result }),
@@ -131,101 +132,21 @@ pub(crate) fn run(path: &Path, session_dir: Option<&Path>) -> Result<u8, CliErro
     Ok(0)
 }
 
-fn contain_path(root: &str, raw: &str) -> Result<String, (u8, Value)> {
-    let root_path = Path::new(root);
-    let candidate = Path::new(raw);
-    let rel_str = if candidate.is_absolute() {
-        let canon_root =
-            std::fs::canonicalize(root_path).unwrap_or_else(|_| root_path.to_path_buf());
-        let resolved = resolve_absolute_path(candidate);
-        if !resolved.starts_with(&canon_root) {
-            return Err((
-                EXIT_VALIDATION,
-                json!({
-                    "ok": false,
-                    "error_code": "PATH_ESCAPE",
-                    "error": format!("path `{raw}` escapes serve root"),
-                }),
-            ));
-        }
-        return Ok(resolved.to_string_lossy().into_owned());
-    } else {
-        raw
-    };
-    mp_platform::assets::resolve_within(root_path, Path::new(""), rel_str)
-        .map(|rel| root_path.join(rel).to_string_lossy().into_owned())
-        .map_err(|e| {
-            (
-                EXIT_VALIDATION,
-                json!({
-                    "ok": false,
-                    "error_code": "PATH_ESCAPE",
-                    "error": format!("path `{raw}` escapes serve root: {e}"),
-                }),
-            )
-        })
-}
-
-fn resolve_absolute_path(path: &Path) -> std::path::PathBuf {
-    use std::path::{Component, PathBuf};
-
-    if let Ok(canon) = std::fs::canonicalize(path) {
-        return canon;
-    }
-    let mut existing = path.to_path_buf();
-    let mut tail = Vec::new();
-    while !existing.exists() {
-        let Some(name) = existing.file_name() else {
-            break;
-        };
-        tail.push(name.to_os_string());
-        if !existing.pop() {
-            break;
-        }
-    }
-    let mut resolved = std::fs::canonicalize(&existing).unwrap_or(existing);
-    for seg in tail.into_iter().rev() {
-        let seg_path = Path::new(&seg);
-        if let Some(comp) = seg_path.components().next() {
-            match comp {
-                Component::ParentDir => {
-                    resolved.pop();
-                }
-                Component::CurDir => {}
-                Component::Normal(n) => resolved.push(n),
-                _ => resolved.push(&seg),
-            }
-        }
-    }
-    // Also fold any `..` / `.` components that appeared before the missing prefix.
-    let mut normalized = PathBuf::new();
-    for comp in resolved.components() {
-        match comp {
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            Component::CurDir => {}
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    normalized
-}
-
 fn dispatch_op(
     exe: &Path,
-    root: &str,
+    canon_root: &Path,
     session_dir: &Path,
     op: &str,
     params: &Value,
 ) -> (u8, Value) {
     let target = match params.get("path").and_then(Value::as_str) {
-        Some(p) => match contain_path(root, p) {
+        Some(p) => match contain_path(canon_root, p, "path", true) {
             Ok(safe) => safe,
             Err(err) => return err,
         },
-        None => root.to_owned(),
+        None => canon_root.to_string_lossy().into_owned(),
     };
-    let mut args = match op {
+    let args = match op {
         "validate" => vec!["validate".to_owned(), target, "--json".to_owned()],
         "map" => vec!["map".to_owned(), target, "--json".to_owned()],
         "schema" => {
@@ -233,6 +154,9 @@ fn dispatch_op(
                 .get("component")
                 .and_then(Value::as_str)
                 .unwrap_or("digest");
+            if let Err(err) = reject_flag_injection("component", comp) {
+                return err;
+            }
             vec!["schema".to_owned(), comp.to_owned(), "--json".to_owned()]
         }
         "sim" => {
@@ -251,7 +175,7 @@ fn dispatch_op(
                 a.extend(["--ticks".to_owned(), t.to_string()]);
             }
             if let Some(o) = params.get("out").and_then(Value::as_str) {
-                let safe_out = match contain_path(root, o) {
+                let safe_out = match contain_path(canon_root, o, "out", false) {
                     Ok(safe) => safe,
                     Err(err) => return err,
                 };
@@ -272,6 +196,9 @@ fn dispatch_op(
                 "--json".to_owned(),
             ];
             if let Some(r) = params.get("expect_rev").and_then(Value::as_str) {
+                if let Err(err) = reject_flag_injection("expect_rev", r) {
+                    return err;
+                }
                 a.extend(["--expect-rev".to_owned(), r.to_owned()]);
             }
             if params.get("dry_run").and_then(Value::as_bool) == Some(true) {
@@ -288,19 +215,31 @@ fn dispatch_op(
     };
     let mut cmd = Command::new(exe);
     cmd.args(&args).env("MP_HEADLESS_STATE_DIR", session_dir);
-    let _ = &mut args;
     match cmd.output() {
         Ok(out) => {
             let code = match out.status.code() {
                 Some(c @ 0..=5) => c as u8,
                 _ => 4,
             };
-            let val = serde_json::from_slice::<Value>(&out.stdout).unwrap_or_else(|_| {
-                json!({ "ok": false, "error": String::from_utf8_lossy(&out.stderr).trim().to_owned() })
-            });
-            (code, val)
+            parse_child_output(code, &out.stdout, &out.stderr)
         }
         Err(e) => (4, json!({ "ok": false, "error": e.to_string() })),
+    }
+}
+
+fn parse_child_output(code: u8, stdout: &[u8], stderr: &[u8]) -> (u8, Value) {
+    match serde_json::from_slice::<Value>(stdout) {
+        Ok(val) => (code, val),
+        Err(e) => {
+            let err_code = if code == 0 { 4 } else { code };
+            let err_text = String::from_utf8_lossy(stderr).trim().to_owned();
+            let msg = if err_text.is_empty() {
+                format!("child exited {code} with non-JSON stdout: {e}")
+            } else {
+                err_text
+            };
+            (err_code, json!({ "ok": false, "error": msg }))
+        }
     }
 }
 
@@ -310,4 +249,17 @@ fn write_line(writer: &mut impl Write, value: &Value) -> Result<(), CliError> {
     writeln!(writer, "{encoded}")
         .and_then(|_| writer.flush())
         .map_err(|e| CliError::toolchain(format!("stdout write failed: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_json_stdout_on_exit_zero_is_an_error() {
+        let (code, val) = parse_child_output(0, b"not json", b"");
+        assert_eq!(code, 4);
+        assert_eq!(val["ok"], false);
+        assert!(val["error"].as_str().unwrap().contains("non-JSON stdout"));
+    }
 }

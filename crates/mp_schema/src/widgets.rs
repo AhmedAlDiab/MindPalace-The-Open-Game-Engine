@@ -17,6 +17,8 @@ pub const MAX_UI_TEXTS: usize = 128;
 pub const MAX_UI_LABEL_BYTES: usize = 96;
 /// Maximum named UI nodes tracked per tree at runtime.
 pub const MAX_UI_NAMED_NODES: usize = MAX_UI_WIDGETS;
+/// Maximum total UI nodes supported per UI tree at runtime.
+pub const MAX_UI_NODES: usize = 4_096;
 
 /// Root of an authored screen.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]

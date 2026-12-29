@@ -46,7 +46,14 @@ impl HeadlessRenderer {
             copy_src: true,
         })?;
         backend.set_surface_target(Some(target.id));
-        let renderer = Renderer2D::new(&mut backend, format).map_err(RenderError::Shader)?;
+        let renderer = match Renderer2D::new(&mut backend, format) {
+            Ok(renderer) => renderer,
+            Err(error) => {
+                backend.set_surface_target(None);
+                backend.destroy_render_target(target.id);
+                return Err(RenderError::Shader(error));
+            }
+        };
         log::info!(
             "headless 2d renderer: {} ({:?}) {}x{}",
             backend.gpu().adapter.get_info().name,

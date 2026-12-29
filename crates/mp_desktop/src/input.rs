@@ -5,14 +5,15 @@
 //! tracks the left button and only emits `Move` events between `Down` and `Up`.
 //! `Up`/`Cancel` are emitted for completeness but never reposition anything.
 //!
-//! Left-button samples use pointer id `0`. Right click and Space synthesise a
+//! Left-button samples use pointer id `0`. Right click synthesises a
 //! one-frame tap on pointer id `1`, matching a second finger on Android without
-//! ever leaving a stuck pointer behind.
+//! ever leaving a stuck pointer behind. Keyboard `Space` is forwarded directly
+//! to [`mp_runtime::GameApp`] as DOM key code `"Space"`.
 
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton};
 
-/// Stable id used by the synthetic right-click/Space tap.
+/// Stable id used by the synthetic right-click tap.
 pub const SECONDARY_POINTER_ID: u32 = 1;
 
 /// The touch phase a pointer sample maps to.
@@ -70,7 +71,7 @@ impl PointerState {
         }
     }
 
-    /// Emit a synthetic one-frame tap for a right click or Space press.
+    /// Emit a synthetic one-frame tap for a right click.
     ///
     /// Both events are produced on the press, so a held button cannot create a
     /// stuck pointer and the game sees exactly one quick tap. The tap uses

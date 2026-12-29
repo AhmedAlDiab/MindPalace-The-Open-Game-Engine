@@ -209,8 +209,39 @@ pub struct ColorWriteMask(pub u8);
 impl ColorWriteMask {
     /// Empty constant.
     pub const EMPTY: Self = Self(0);
+    /// Red channel write bit.
+    pub const RED: Self = Self(1 << 0);
+    /// Green channel write bit.
+    pub const GREEN: Self = Self(1 << 1);
+    /// Blue channel write bit.
+    pub const BLUE: Self = Self(1 << 2);
+    /// Alpha channel write bit.
+    pub const ALPHA: Self = Self(1 << 3);
     /// All constant.
     pub const ALL: Self = Self(0x0F);
+
+    /// Contains.
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    /// Union.
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+impl BitOr for ColorWriteMask {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        self.union(rhs)
+    }
+}
+
+impl BitOrAssign for ColorWriteMask {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
 }
 
 /// Key hardware limits exposed by a GPU backend.

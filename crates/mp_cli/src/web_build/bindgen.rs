@@ -45,7 +45,9 @@ pub(crate) fn verify_cli(required: &str) -> Result<String, Failure> {
         return Err(Failure::new(
             ErrorClass::Bindgen,
             format!(
-                "wasm-bindgen CLI version {installed} does not match required version {required}"
+                "wasm-bindgen CLI version {installed} does not match required version {required}; \
+                 run `cargo install wasm-bindgen-cli --version {required} --locked` \
+                 or download the matching prebuilt release"
             ),
         ));
     }

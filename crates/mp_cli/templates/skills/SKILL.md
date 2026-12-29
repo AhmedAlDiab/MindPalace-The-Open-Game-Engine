@@ -2,7 +2,7 @@
 name: mindpalace
 description: Build and verify MindPalace games with mp, Rust and Luau.
 ---
-<!-- mp_skill_pack: 32 pack_version: 32 api_digest: 2c5b4205d6194c68 -->
+<!-- mp_skill_pack: 33 pack_version: 33 api_digest: e358374612ad2af9 -->
 
 Call `mp capabilities --json` first for CLI commands, not Luau `mp.*`.
 
