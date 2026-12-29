@@ -1,50 +1,52 @@
-/* MindPalace Design Tokens — Swiss-Engineered Black & Blue + Dot Matrix */
+/* MindPalace Design Tokens — Elevated Studio Black & Blue + Dot Matrix */
 
 :root {
-  /* Lifted Dark Graphite-Black & Steel-Blue Surfaces */
+  /* Layered Obsidian-Navy Surfaces */
   --bg-canvas: #0B0F17;
-  --bg-surface: #121826;
-  --bg-code: #182133;
-  --bg-hover: #1F2A40;
+  --bg-band: #0E1420;
+  --bg-surface: #131B2B;
+  --bg-code: #182235;
+  --bg-hover: #1F2C45;
   --bg-viewport: #11192A;
 
-  /* Hairline Borders */
-  --border-default: #25334D;
-  --border-hover: #354A70;
+  /* Machined Hairlines & Specular Depth */
+  --border-default: #24324C;
+  --border-hover: #3A5480;
   --border-viewport: #283856;
   --border-blue: rgba(59, 130, 246, 0.45);
+  --specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-panel: 0 10px 30px rgba(3, 6, 12, 0.35);
+  --shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 
-  /* Primary Blue Accent */
+  /* Signature Cobalt Blue & Surgical Accents */
   --blue-solid: #2563EB;
   --blue-solid-hover: #1D4ED8;
   --blue: #3B82F6;
   --blue-light: #60A5FA;
   --blue-wash: rgba(59, 130, 246, 0.14);
 
-  /* Precision Supporting Accents */
   --cyan: #38BDF8;
   --pass: #34D399;
   --pass-bg: rgba(16, 185, 129, 0.12);
   --pass-border: rgba(16, 185, 129, 0.35);
   --amber: #F59E0B;
 
-  /* Steel / Slate Ink */
+  /* Typography Ink */
   --text-primary: #F8FAFC;
-  --text-secondary: #C7D2E2;
-  --text-muted: #8A9BB5;
+  --text-secondary: #CBD5E1;
+  --text-muted: #8B9BB4;
 
   /* Visible Blue Dot-Matrix Pattern */
   --dot-color: rgba(59, 130, 246, 0.30);
-  --dot-color-strong: rgba(96, 165, 250, 0.32);
   --dot-size: 24px;
 
-  /* Typography */
+  /* Fonts */
   --font-display: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   /* Layout & Spacing */
   --container-max: 1200px;
-  --nav-height: 64px;
+  --nav-height: 66px;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -64,6 +66,6 @@
 
   /* Motion */
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --transition-fast: 140ms var(--ease);
-  --transition-base: 200ms var(--ease);
+  --transition-fast: 150ms var(--ease);
+  --transition-base: 220ms var(--ease);
 }
