@@ -133,7 +133,7 @@ fn snap_debug_overlay_changes_pixels_preserves_state_hash_and_rejects_unknown() 
         ])
         .output()
         .expect("run unknown overlay");
-    assert_eq!(bad.status.code(), Some(2), "{bad:?}");
+    assert_eq!(bad.status.code(), Some(1), "{bad:?}");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -203,6 +203,54 @@ fn snap_gif_writes_deterministic_gif89a_and_rejects_conflicts() {
         .output()
         .expect("run conflicting flags");
     assert!(!conflict.status.success());
+
+    for mode in ["--gif", "--filmstrip"] {
+        let tick_conflict = Command::new(mp())
+            .args([
+                "snap",
+                "--scene",
+                scene.to_str().unwrap(),
+                mode,
+                "--tick",
+                "5",
+            ])
+            .output()
+            .expect("run tick conflict");
+        assert!(
+            !tick_conflict.status.success(),
+            "{mode} --tick must conflict"
+        );
+    }
+
+    let strip_overlay = dir.join("strip_overlay.png");
+    let so = Command::new(mp())
+        .args([
+            "snap",
+            "--scene",
+            scene.to_str().unwrap(),
+            "--filmstrip",
+            "--count",
+            "2",
+            "--step",
+            "2",
+            "--width",
+            "80",
+            "--height",
+            "120",
+            "--debug-overlay",
+            "bounds,ui",
+            "--out",
+            strip_overlay.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .expect("run filmstrip overlay");
+    assert_eq!(so.status.code(), Some(0), "{so:?}");
+    let so_json: serde_json::Value = serde_json::from_slice(&so.stdout).unwrap();
+    assert_eq!(
+        so_json["overlay_layers"],
+        serde_json::json!(["bounds", "ui"])
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

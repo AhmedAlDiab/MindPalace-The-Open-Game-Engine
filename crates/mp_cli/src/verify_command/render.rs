@@ -234,6 +234,7 @@ fn capture_embedded(req: &CaptureRequest<'_>) -> Result<CapturedFrame, CliError>
     }
 
     let mut logs = Vec::new();
+    app.emit_runtime_hook_logs_to(|msg| logs.push(msg.to_owned()));
     if req.layer_mode != LayerMode::GameplayOnly {
         let mut fallback_ui = None;
         let tree_ref = match &live_ui {

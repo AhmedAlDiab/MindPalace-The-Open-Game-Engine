@@ -143,9 +143,37 @@ fn build_web_portal_poki_and_crazygames_emit_bridge_and_reject_playable() {
         );
         assert_eq!(
             bad.status.code(),
-            Some(2),
-            "expected exit 2 for --playable --portal {portal}, got {:?}",
+            Some(1),
+            "expected exit 1 for --playable --portal {portal}, got {:?}",
             bad.status.code()
         );
     }
+
+    let itch_out = temp.join("playable_itch");
+    let itch = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            project.to_str().unwrap(),
+            "--out",
+            itch_out.to_str().unwrap(),
+            "--playable",
+            "--portal",
+            "itch",
+            "--json",
+        ],
+        &envs,
+    );
+    assert_eq!(
+        itch.status.code(),
+        Some(0),
+        "playable itch failed: {}",
+        String::from_utf8_lossy(&itch.stderr)
+    );
+    let j_itch = stdout_json(&itch);
+    assert_eq!(j_itch["portal"], "itch");
+    let itch_html = fs::read_to_string(itch_out.join("index.html")).unwrap();
+    assert!(itch_html.contains("window.MPPortal"));
+    assert!(!itch_html.contains("http://") && !itch_html.contains("https://"));
 }

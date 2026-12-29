@@ -371,6 +371,7 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         run_sim_replay(&mut app, script, ticks);
         None
     };
+    app.emit_runtime_hook_logs_to(|msg| eprintln!("[mp_script] {msg}"));
     let snapshot = app.snapshot();
     let canonical = app.canonical_state_string();
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -640,6 +641,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         app.run_ticks(tick);
         None
     };
+    app.emit_runtime_hook_logs_to(|msg| eprintln!("[mp_script] {msg}"));
     let layer_mode = if args.flag("--hide-ui") {
         render::LayerMode::GameplayOnly
     } else if args.flag("--hide-gameplay") {

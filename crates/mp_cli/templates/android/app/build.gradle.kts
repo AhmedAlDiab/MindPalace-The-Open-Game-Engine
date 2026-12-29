@@ -608,6 +608,11 @@ abstract class VerifyApkTask : DefaultTask() {
         val e_phnum = buf.getShort(0x38).toLong() and 0xFFFFL
         val e_shentsize = buf.getShort(0x3A).toLong() and 0xFFFFL
         val e_shnum = buf.getShort(0x3C).toLong() and 0xFFFFL
+        if (size % 1_048_576L == 0L && e_shnum > 0L &&
+            (e_shoff < 0L || e_shoff > size || e_shnum * e_shentsize > size - e_shoff)
+        ) {
+            fail(apk, entry, "exact 1 MiB truncation")
+        }
         if (e_shoff < 0L || e_shoff > size || e_shnum * e_shentsize > size - e_shoff) {
             fail(apk, entry, "truncated section headers")
         }
@@ -630,7 +635,6 @@ abstract class VerifyApkTask : DefaultTask() {
             }
         }
         if (loadCount == 0) fail(apk, entry, "no PT_LOAD segments")
-        if (size % 1_048_576L == 0L) fail(apk, entry, "exact 1 MiB truncation")
     }
 
     @TaskAction

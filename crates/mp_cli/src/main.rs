@@ -513,8 +513,8 @@ enum Command {
         #[arg(long, value_name = "FILE", conflicts_with_all = ["diff", "matrix", "queries", "ascii", "dom", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         shots: Option<PathBuf>,
         /// Tick to simulate before rendering.
-        #[arg(long, default_value_t = 0)]
-        tick: u64,
+        #[arg(long, conflicts_with_all = ["gif", "filmstrip"])]
+        tick: Option<u64>,
         /// Deterministic RNG seed.
         #[arg(long)]
         seed: Option<u64>,
@@ -1862,6 +1862,7 @@ fn main() -> ExitCode {
             verbose,
             json,
         } => {
+            let tick = tick.unwrap_or(0);
             if matrix && (out.is_some() || width.is_some() || height.is_some()) {
                 Err(CliError::validation(
                     "snap --matrix cannot be combined with --out, --width or --height",
@@ -1884,6 +1885,7 @@ fn main() -> ExitCode {
                         ticks: ticks.as_deref(),
                         delay_ms,
                         debug_overlay: debug_overlay.as_deref(),
+                        verbose,
                         json_output: json,
                     }),
                     None => Err(CliError::validation("snap --gif requires --scene FILE")),
@@ -1900,6 +1902,8 @@ fn main() -> ExitCode {
                         count,
                         step,
                         ticks: ticks.as_deref(),
+                        debug_overlay: debug_overlay.as_deref(),
+                        verbose,
                         json_output: json,
                     }),
                     None => Err(CliError::validation(
@@ -3809,7 +3813,7 @@ fn cmd_preview_with(
     Ok(0)
 }
 
-fn failure_fields(report: &mut Value, code: u8, message: &str) {
+pub(crate) fn failure_fields(report: &mut Value, code: u8, message: &str) {
     report["exit_code"] = json!(code);
     report["error"] = json!(message);
 }

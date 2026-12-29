@@ -94,9 +94,11 @@ pub(crate) async fn run(
     }
     .map_err(|error| WebError::new(format!("game initialization failed: {error}")))?;
     app.set_audio(AudioHandle::null(bank));
+    app.prepare_initial_frame();
+    app.emit_runtime_hook_logs();
     let platform = BrowserPlatform::new(manifest.project_id.clone());
     if let Some(error) = app.script_error() {
-        return Err(WebError::new(format!("script load failed: {error}")));
+        return Err(WebError::new(format!("script init failed: {error}")));
     }
 
     let backend = crate::backend::selected_backend(&options, &manifest);
@@ -140,21 +142,7 @@ pub(crate) async fn run(
     loop {
         let timestamp = next_frame(&window).await?;
         let delta = frame.begin_frame(timestamp);
-        let hidden = window.document().map(|doc| doc.hidden()).unwrap_or(false);
-        let lifecycle_action = if hidden {
-            portal_lifecycle.on_pause()
-        } else {
-            portal_lifecycle.on_resume()
-        };
-        match lifecycle_action {
-            Some(crate::portal_bridge::PortalLifecycleAction::GameplayStart) => {
-                crate::portal_bridge::call_gameplay_start(&window);
-            }
-            Some(crate::portal_bridge::PortalLifecycleAction::GameplayStop) => {
-                crate::portal_bridge::call_gameplay_stop(&window);
-            }
-            None => {}
-        }
+        crate::portal_bridge::sync_portal_visibility(&window, &mut app, &mut portal_lifecycle);
 
         let next_physical =
             physical_size_clamped(&window, &canvas, render.max_texture_dimension_2d())?;
@@ -203,6 +191,7 @@ pub(crate) async fn run(
         if frame.accumulator >= FIXED_DELTA {
             frame.accumulator = 0.0;
         }
+        app.emit_runtime_hook_logs();
         platform::drain_platform(&mut app, &platform, &window)?;
         audio::pump_audio(&mut app, &bridge, delta, &mut scratch);
         if render

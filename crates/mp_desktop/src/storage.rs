@@ -256,8 +256,16 @@ impl SyncStorage for FileStorage {
     }
 
     fn flush(&self) -> Result<(), StorageError> {
-        // Every save already called `File::sync_all`; directory fsync is not
-        // available on Windows, so there is nothing left to force.
+        // Every save already calls `File::sync_all`; sync the parent directory on
+        // Unix so renames are durable across power loss.
+        #[cfg(unix)]
+        {
+            match fs::File::open(&self.root) {
+                Ok(dir) => dir.sync_all().map_err(io)?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(io(error)),
+            }
+        }
         Ok(())
     }
 }

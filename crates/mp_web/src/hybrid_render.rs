@@ -28,6 +28,7 @@ pub(crate) struct HybridRenderHost<S> {
     backend: WebBackend,
     batch: QuadBatch,
     quads: Vec<QuadInstance>,
+    rebuilds: crate::rebuild_budget::RebuildBudget,
     error_scope: u64,
 }
 
@@ -66,6 +67,7 @@ impl<S> HybridRenderHost<S> {
             backend,
             batch: QuadBatch::with_capacity(HUD_CAPACITY),
             quads: Vec::with_capacity(HUD_CAPACITY),
+            rebuilds: crate::rebuild_budget::RebuildBudget::default(),
             error_scope: resources.error_scope,
         })
     }
@@ -133,7 +135,10 @@ impl<S> HybridRenderHost<S> {
             return Err(error);
         }
         match status {
-            FrameStatus::Presented => Ok(true),
+            FrameStatus::Presented => {
+                self.rebuilds.reset();
+                Ok(true)
+            }
             FrameStatus::Skipped | FrameStatus::Reconfigured => Ok(false),
             FrameStatus::FormatChanged(_) => {
                 let target_format = self.manager.surface_texture_format().unwrap_or(self.format);
@@ -202,6 +207,7 @@ impl<S> HybridRenderHost<S> {
     where
         Setup: FnMut(&mut dyn GpuBackend, &mut Renderer3D, &dyn AssetSource) -> Result<S, String>,
     {
+        self.rebuilds.record_rebuild()?;
         let resources = build_resources(
             canvas.clone(),
             physical[0],

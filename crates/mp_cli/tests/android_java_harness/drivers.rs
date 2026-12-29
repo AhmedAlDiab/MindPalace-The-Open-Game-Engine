@@ -25,6 +25,7 @@ public final class Drivers {
             case "clipboard_and_ime_bridge" -> clipboardAndImeBridge();
             case "ad_mismatch_and_billing_concurrency" -> adMismatchAndBillingConcurrency();
             case "cold_launch_insets" -> coldLaunchInsets();
+            case "storage_crypto_null_key_recovery" -> storageCryptoNullKeyRecovery();
             default -> throw new IllegalArgumentException("unknown scenario: " + name);
         }
     }
@@ -453,6 +454,66 @@ public final class Drivers {
             return v[0] == 0f && v[1] == 0f && v[2] == 0f && v[3] == 0f;
         }), "later immersive-mode zero INSETS must be emitted");
         activity.onDestroy();
+    }
+
+    public static final class NullKeyProvider extends java.security.Provider {
+        static boolean deleted;
+        static javax.crypto.SecretKey generated;
+        public static final class NullKeyStore extends java.security.KeyStoreSpi {
+            public NullKeyStore() {}
+            @Override public java.security.Key engineGetKey(String alias, char[] pw) {
+                return deleted ? generated : null;
+            }
+            @Override public java.security.cert.Certificate[] engineGetCertificateChain(String a) { return null; }
+            @Override public java.security.cert.Certificate engineGetCertificate(String a) { return null; }
+            @Override public java.util.Date engineGetCreationDate(String a) { return null; }
+            @Override public void engineSetKeyEntry(String a, java.security.Key k, char[] p, java.security.cert.Certificate[] c) {}
+            @Override public void engineSetKeyEntry(String a, byte[] k, java.security.cert.Certificate[] c) {}
+            @Override public void engineSetCertificateEntry(String a, java.security.cert.Certificate c) {}
+            @Override public void engineDeleteEntry(String alias) { deleted = true; }
+            @Override public java.util.Enumeration<String> engineAliases() { return java.util.Collections.emptyEnumeration(); }
+            @Override public boolean engineContainsAlias(String alias) { return true; }
+            @Override public int engineSize() { return 1; }
+            @Override public boolean engineIsKeyEntry(String alias) { return true; }
+            @Override public boolean engineIsCertificateEntry(String alias) { return false; }
+            @Override public String engineGetCertificateAlias(java.security.cert.Certificate c) { return null; }
+            @Override public void engineStore(java.io.OutputStream s, char[] p) {}
+            @Override public void engineLoad(java.io.InputStream s, char[] p) {}
+        }
+        public static final class FakeKeyGen extends javax.crypto.KeyGeneratorSpi {
+            public FakeKeyGen() {}
+            @Override protected void engineInit(java.security.SecureRandom r) {}
+            @Override protected void engineInit(java.security.spec.AlgorithmParameterSpec p, java.security.SecureRandom r) {}
+            @Override protected void engineInit(int keysize, java.security.SecureRandom r) {}
+            @Override protected javax.crypto.SecretKey engineGenerateKey() {
+                byte[] bytes = new byte[32];
+                for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) (i + 1);
+                generated = new javax.crypto.spec.SecretKeySpec(bytes, "AES");
+                return generated;
+            }
+        }
+        public NullKeyProvider() {
+            super("AndroidKeyStore", "1.0", "test");
+            put("KeyStore.AndroidKeyStore", NullKeyStore.class.getName());
+            put("KeyGenerator.AES", FakeKeyGen.class.getName());
+        }
+    }
+
+    private static void storageCryptoNullKeyRecovery() throws Exception {
+        NullKeyProvider.deleted = false;
+        NullKeyProvider.generated = null;
+        java.security.Security.insertProviderAt(new NullKeyProvider(), 1);
+        try {
+            android.content.Context ctx = new Activity();
+            StorageCrypto crypto = new StorageCrypto(ctx);
+            byte[] payload = "secret-data".getBytes(StandardCharsets.UTF_8);
+            crypto.write("slot1", payload);
+            check(NullKeyProvider.deleted, "null keystore key must trigger deleteEntry before regeneration");
+            byte[] roundtrip = crypto.read("slot1");
+            check(java.util.Arrays.equals(payload, roundtrip), "round-trip after key regeneration must match");
+        } finally {
+            java.security.Security.removeProvider("AndroidKeyStore");
+        }
     }
 }
 "#;

@@ -1449,6 +1449,40 @@ impl GameApp {
             .map_or(0, |hook| hook.drain_logs(bytes, record_lengths))
     }
 
+    /// Drain all queued runtime hook log records, emit each via
+    /// `log::info!(target: "mp_script", ...)`, and forward the decoded UTF-8
+    /// message to `sink`. Returns the number of drained records.
+    pub fn emit_runtime_hook_logs_to<F: FnMut(&str)>(&mut self, mut sink: F) -> usize {
+        if self.runtime_hook.is_none() {
+            return 0;
+        }
+        let mut bytes = [0u8; 4096];
+        let mut lengths = [0usize; 16];
+        let mut total = 0usize;
+        loop {
+            let count = self.drain_runtime_hook_logs(&mut bytes, &mut lengths);
+            if count == 0 {
+                break;
+            }
+            let mut offset = 0usize;
+            for &len in &lengths[..count] {
+                let end = offset.saturating_add(len).min(bytes.len());
+                let text = std::str::from_utf8(&bytes[offset..end]).unwrap_or("<invalid utf8>");
+                log::info!(target: "mp_script", "{text}");
+                sink(text);
+                offset = end;
+            }
+            total = total.saturating_add(count);
+        }
+        total
+    }
+
+    /// Drain all queued runtime hook log records and emit each via
+    /// `log::info!(target: "mp_script", ...)`. Returns the number of records.
+    pub fn emit_runtime_hook_logs(&mut self) -> usize {
+        self.emit_runtime_hook_logs_to(|_| {})
+    }
+
     /// Hot-reload an active script hook without resetting ECS entities or state.
     pub fn reload_script(&mut self, name: &str, source: &str) -> Result<(), String> {
         match self.runtime_hook.as_deref_mut() {

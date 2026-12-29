@@ -266,6 +266,7 @@ impl Game for PlayerHost {
         let steps = self.clock.advance(f64::from(delta_seconds));
         for _ in 0..steps {
             self.app.step();
+            self.app.emit_runtime_hook_logs();
             crate::services::drain_platform(&mut self.app, &self.shim);
             crate::services::drain_ads(&mut self.app, self.shim.ads());
         }

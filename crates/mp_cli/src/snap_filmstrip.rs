@@ -29,6 +29,8 @@ pub(crate) struct FilmstripOptions<'a> {
     pub(crate) count: Option<usize>,
     pub(crate) step: Option<u64>,
     pub(crate) ticks: Option<&'a str>,
+    pub(crate) debug_overlay: Option<&'a str>,
+    pub(crate) verbose: bool,
     pub(crate) json_output: bool,
 }
 
@@ -80,6 +82,10 @@ fn parse_tick_list(opts: &FilmstripOptions<'_>) -> Result<Vec<u64>, CliError> {
 }
 
 pub(crate) fn run(opts: FilmstripOptions<'_>) -> Result<u8, CliError> {
+    let overlay_layers = opts
+        .debug_overlay
+        .map(crate::snap_overlay::OverlayLayers::parse)
+        .transpose()?;
     let ticks = parse_tick_list(&opts)?;
     let scene_file = project::resolve_scene(opts.scene_path)?;
     let settings = manifest::Manifest::for_input(&scene_file)?;
@@ -179,9 +185,21 @@ pub(crate) fn run(opts: FilmstripOptions<'_>) -> Result<u8, CliError> {
                 app.safe_area(),
             );
         }
-        let rgba = renderer
+        let mut rgba = renderer
             .read_rgba()
             .map_err(|e| CliError::toolchain(e.to_string()))?;
+        if let Some(layers) = overlay_layers {
+            crate::snap_overlay::composite(
+                &mut rgba,
+                cell_w,
+                cell_h,
+                (canvas_w, canvas_h),
+                viewport,
+                &app,
+                ui.as_ref(),
+                layers,
+            );
+        }
         let state_hash = app.snapshot().state_hash;
         let changed = prev_hash.as_deref().is_some_and(|p| p != state_hash);
         prev_hash = Some(state_hash.clone());
@@ -221,19 +239,16 @@ pub(crate) fn run(opts: FilmstripOptions<'_>) -> Result<u8, CliError> {
         .map_err(|e| CliError::asset(format!("could not write {}: {e}", opts.out.display())))?;
 
     if opts.json_output {
-        crate::print_json(&json!({
-            "ok": true,
-            "command": "snap",
-            "mode": "filmstrip",
-            "out": opts.out.display().to_string(),
-            "width": sheet_w,
-            "height": sheet_h,
-            "columns": cols,
-            "rows": rows,
-            "cell_width": cell_w,
-            "cell_height": cell_h,
+        let mut report = json!({
+            "ok": true, "command": "snap", "mode": "filmstrip",
+            "out": opts.out.display().to_string(), "width": sheet_w, "height": sheet_h,
+            "columns": cols, "rows": rows, "cell_width": cell_w, "cell_height": cell_h,
             "frames": frame_reports,
-        }));
+        });
+        if let Some(layers) = overlay_layers {
+            report["overlay_layers"] = json!(layers.names());
+        }
+        crate::print_json_with(&report, opts.verbose);
     } else {
         println!(
             "wrote filmstrip {} ({} frames, {}x{})",

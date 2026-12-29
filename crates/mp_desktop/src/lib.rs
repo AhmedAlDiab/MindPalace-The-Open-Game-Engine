@@ -857,6 +857,7 @@ impl PreviewApp {
         if state.paused {
             if state.step_once {
                 state.app.step();
+                state.app.emit_runtime_hook_logs();
                 pump_ime(&mut state.app);
                 mp_runtime::host_requests::drain_storage(&mut state.app, &state.persistent_storage);
                 capture_recorded_input(state);
@@ -867,6 +868,7 @@ impl PreviewApp {
             let steps = state.clock.advance(delta);
             for _ in 0..steps {
                 state.app.step();
+                state.app.emit_runtime_hook_logs();
                 pump_ime(&mut state.app);
                 mp_runtime::host_requests::drain_storage(&mut state.app, &state.persistent_storage);
                 capture_recorded_input(state);

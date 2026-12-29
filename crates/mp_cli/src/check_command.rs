@@ -55,7 +55,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             stages.push(luau_stage);
         }
         if code != 0 {
-            return finish(&options, stages, &recorded_skips, code, None);
+            return finish(&options, stages, &recorded_skips, code, None, None);
         }
     }
     if let Some(scope) = cargo_scope(&options.path) {
@@ -77,7 +77,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                 "toolchain": true,
                 "diagnostics": diagnostics,
             }));
-            return finish(&options, stages, &recorded_skips, 4, None);
+            return finish(&options, stages, &recorded_skips, 4, None, None);
         }
         for (name, args) in rust_stages(&scope) {
             let stage = run_cargo(&scope.root, &args);
@@ -85,7 +85,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             stages.push(cargo_stage_json(name, &stage, options.verbose));
             if failed {
                 let code = if stage.toolchain { 4 } else { 1 };
-                return finish(&options, stages, &recorded_skips, code, None);
+                return finish(&options, stages, &recorded_skips, code, None, None);
             }
         }
     } else {
@@ -109,6 +109,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             stages,
             &recorded_skips,
             validate.code_or_validation(),
+            None,
             None,
         );
     }
@@ -148,6 +149,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             stages,
             &recorded_skips,
             sim.code_or_validation(),
+            None,
             None,
         );
     }
@@ -193,6 +195,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                 &recorded_skips,
                 snap.code_or_validation(),
                 ui_problems,
+                None,
             );
         }
 
@@ -237,6 +240,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                 &recorded_skips,
                 matrix.code_or_validation(),
                 ui_problems,
+                None,
             );
         }
     }
@@ -248,7 +252,24 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         .unwrap_or(&options.path)
         .to_string_lossy()
         .replace('\\', "/");
-    let ceiling = budget::load_scene_ceiling(&project_root, &scene_rel);
+    let ceiling = match budget::load_scene_ceiling(&project_root, &scene_rel) {
+        Ok(ceiling) => ceiling,
+        Err(err) => {
+            stages.push(json!({
+                "name": "budget",
+                "ok": false,
+                "error": err.message,
+            }));
+            return finish(
+                &options,
+                stages,
+                &recorded_skips,
+                crate::EXIT_VALIDATION,
+                ui_problems,
+                None,
+            );
+        }
+    };
     let per_tick_ms = sim_elapsed_ms / (options.ticks.max(1) as f64);
     let mut step_samples = vec![per_tick_ms];
     let (p50_ms, p95_ms, p99_ms) = budget::percentiles(&mut step_samples);
@@ -286,10 +307,11 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             &recorded_skips,
             crate::EXIT_DIVERGENCE,
             ui_problems,
+            Some("BUDGET_EXCEEDED"),
         );
     }
 
-    finish(&options, stages, &recorded_skips, 0, ui_problems)
+    finish(&options, stages, &recorded_skips, 0, ui_problems, None)
 }
 
 fn rust_stages(scope: &CargoScope) -> Vec<(&'static str, Vec<String>)> {
@@ -428,6 +450,7 @@ fn finish(
     recorded_skips: &[&str],
     code: u8,
     ui_problems: Option<u64>,
+    error_code: Option<&str>,
 ) -> Result<u8, CliError> {
     let mut report = json!({
         "ok":code == 0,
@@ -441,6 +464,9 @@ fn finish(
     if code != 0 {
         report["exit_code"] = json!(code);
         report["error"] = json!("check failed");
+        if let Some(error_code) = error_code {
+            report["error_code"] = json!(error_code);
+        }
     }
     if options.json {
         crate::print_json_with(&report, options.verbose);

@@ -14,6 +14,7 @@ export class WebAudioBridge {
     constructor() {
         this.context = null;
         this.nextTime = 0;
+        this.unlocked = false;
         this.available = typeof globalThis !== "undefined"
             && typeof (globalThis.AudioContext || globalThis.webkitAudioContext) === "function";
     }
@@ -21,27 +22,46 @@ export class WebAudioBridge {
         if (!this.available) {
             return false;
         }
+        if (this.unlocked && this.context !== null && this.context.state === "running") {
+            return true;
+        }
+        this.unlocked = false;
+        const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
+        if (!Ctor) {
+            this.available = false;
+            return false;
+        }
         try {
-            if (this.context === null) {
-                const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
-                if (!Ctor) {
-                    this.available = false;
-                    return false;
-                }
+            if (this.context === null || this.context.state === "closed") {
                 this.context = new Ctor();
                 this.nextTime = 0;
             }
             const ctx = this.context;
-            if (ctx.state !== "closed" && typeof ctx.resume === "function") {
+            if (ctx.state === "running") {
+                this.unlocked = true;
+                return true;
+            }
+            if (typeof ctx.resume === "function") {
+                const self = this;
                 const pending = ctx.resume();
-                if (pending && typeof pending.catch === "function") {
-                    pending.catch(function () {});
+                if (pending && typeof pending.then === "function") {
+                    pending.then(
+                        function () {
+                            if (self.context === ctx && ctx.state === "running") {
+                                self.unlocked = true;
+                            }
+                        },
+                        function () {
+                            if (self.context === ctx) {
+                                self.unlocked = false;
+                            }
+                        }
+                    );
                 }
             }
-            return ctx.state !== "closed";
+            return this.unlocked;
         } catch (_error) {
-            this.context = null;
-            this.available = false;
+            this.unlocked = false;
             return false;
         }
     }
@@ -98,6 +118,7 @@ export class WebAudioBridge {
         }
         this.context = null;
         this.nextTime = 0;
+        this.unlocked = false;
     }
 }
 "#)]

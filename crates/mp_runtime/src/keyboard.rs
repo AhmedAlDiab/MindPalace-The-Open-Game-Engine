@@ -11,6 +11,7 @@ struct KeySlot {
     bytes: [u8; MAX_KEY_LEN],
     len: u8,
     just_pressed: bool,
+    pending_release: bool,
 }
 
 impl KeySlot {
@@ -18,6 +19,7 @@ impl KeySlot {
         bytes: [0; MAX_KEY_LEN],
         len: 0,
         just_pressed: false,
+        pending_release: false,
     };
 
     fn as_str(&self) -> &str {
@@ -31,6 +33,7 @@ impl KeySlot {
         self.bytes[..raw.len()].copy_from_slice(raw);
         self.len = raw.len() as u8;
         self.just_pressed = just_pressed;
+        self.pending_release = false;
     }
 }
 
@@ -83,6 +86,7 @@ impl KeyboardState {
         let code = truncate_utf8(code, MAX_KEY_LEN);
         for slot in &mut self.slots[..self.count] {
             if slot.as_str() == code {
+                slot.pending_release = false;
                 return;
             }
         }
@@ -92,17 +96,22 @@ impl KeyboardState {
         }
     }
 
-    /// Record a key-up event, removing the key if present.
+    /// Record a key-up event. Sub-tick releases on a `just_pressed` key stay
+    /// readable until [`Self::end_tick`] removes the slot.
     pub fn on_key_up(&mut self, code: &str) {
         let code = truncate_utf8(code, MAX_KEY_LEN);
         if let Some(pos) = self.slots[..self.count]
             .iter()
             .position(|slot| slot.as_str() == code)
         {
-            let last = self.count - 1;
-            self.slots.swap(pos, last);
-            self.slots[last] = KeySlot::EMPTY;
-            self.count = last;
+            if self.slots[pos].just_pressed {
+                self.slots[pos].pending_release = true;
+            } else {
+                let last = self.count - 1;
+                self.slots.swap(pos, last);
+                self.slots[last] = KeySlot::EMPTY;
+                self.count = last;
+            }
         }
     }
 
@@ -114,10 +123,19 @@ impl KeyboardState {
         self.count = 0;
     }
 
-    /// Clear the edge-triggered `just_pressed` flags at the end of a tick.
+    /// Clear edge-triggered `just_pressed` flags and remove keys released sub-tick.
     pub fn end_tick(&mut self) {
-        for slot in &mut self.slots[..self.count] {
-            slot.just_pressed = false;
+        let mut i = 0;
+        while i < self.count {
+            if self.slots[i].pending_release {
+                let last = self.count - 1;
+                self.slots.swap(i, last);
+                self.slots[last] = KeySlot::EMPTY;
+                self.count = last;
+            } else {
+                self.slots[i].just_pressed = false;
+                i += 1;
+            }
         }
     }
 
@@ -166,5 +184,54 @@ mod tests {
         assert!(kb.is_key_down("KeyW"));
         kb.clear();
         assert_eq!(kb.keys_pressed().count(), 0);
+    }
+
+    #[test]
+    fn sub_tick_tap_stays_readable_until_end_tick() {
+        let mut kb = KeyboardState::new();
+        kb.on_key_down("Space");
+        kb.on_key_up("Space");
+        assert!(kb.is_key_down("Space"));
+        assert!(kb.is_key_just_pressed("Space"));
+        assert_eq!(kb.keys_pressed().count(), 1);
+        kb.end_tick();
+        assert!(!kb.is_key_down("Space"));
+        assert!(!kb.is_key_just_pressed("Space"));
+        assert_eq!(kb.keys_pressed().count(), 0);
+    }
+
+    #[test]
+    fn sub_tick_repress_remains_held_after_end_tick() {
+        let mut kb = KeyboardState::new();
+        kb.on_key_down("KeyJ");
+        kb.on_key_up("KeyJ");
+        kb.on_key_down("KeyJ");
+        assert!(kb.is_key_down("KeyJ"));
+        assert!(kb.is_key_just_pressed("KeyJ"));
+        kb.end_tick();
+        assert!(kb.is_key_down("KeyJ"));
+        assert!(!kb.is_key_just_pressed("KeyJ"));
+    }
+
+    #[test]
+    fn multiple_sub_tick_taps_mixed_with_held_keys() {
+        let mut kb = KeyboardState::new();
+        kb.on_key_down("KeyW");
+        kb.end_tick();
+        kb.on_key_down("KeyA");
+        kb.on_key_down("Space");
+        kb.on_key_down("KeyD");
+        kb.on_key_up("KeyA");
+        kb.on_key_up("KeyD");
+        kb.on_key_up("KeyW");
+        assert!(!kb.is_key_down("KeyW"));
+        assert!(kb.is_key_down("KeyA"));
+        assert!(kb.is_key_down("Space"));
+        assert!(kb.is_key_down("KeyD"));
+        kb.end_tick();
+        assert!(!kb.is_key_down("KeyA"));
+        assert!(!kb.is_key_down("KeyD"));
+        assert!(kb.is_key_down("Space"));
+        assert_eq!(kb.keys_pressed().collect::<Vec<_>>(), vec!["Space"]);
     }
 }

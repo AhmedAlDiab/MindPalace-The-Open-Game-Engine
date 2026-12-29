@@ -29,18 +29,25 @@ fn map_runtime_request(request: &AdRequest) -> PortalAdAction {
     match request {
         AdRequest::Show { kind, placement } => map_show_request(convert_kind(*kind), placement),
         AdRequest::Load { kind, placement } => map_load_request(convert_kind(*kind), placement),
-        AdRequest::ShowNative { .. }
-        | AdRequest::ShowNativePhysical { .. }
-        | AdRequest::HideNative => PortalAdAction::Unsupported {
+        AdRequest::ShowNative { placement, .. }
+        | AdRequest::ShowNativePhysical { placement, .. } => PortalAdAction::Unsupported {
             kind: PortalAdKind::Native,
+            placement: placement.clone(),
+            reason: "portal_unsupported_native_ad",
+        },
+        AdRequest::HideNative => PortalAdAction::Unsupported {
+            kind: PortalAdKind::Native,
+            placement: String::new(),
             reason: "portal_unsupported_native_ad",
         },
         AdRequest::HideBanner | AdRequest::DestroyBanner => PortalAdAction::Unsupported {
             kind: PortalAdKind::Banner,
+            placement: String::new(),
             reason: "portal_unsupported_banner_ad",
         },
         AdRequest::RequestConsent | AdRequest::ShowPrivacyOptions => PortalAdAction::Unsupported {
             kind: PortalAdKind::Unknown,
+            placement: String::new(),
             reason: "portal_unsupported_consent_request",
         },
     }
@@ -76,6 +83,26 @@ pub(crate) fn call_gameplay_start(window: &Window) {
 /// Invoke `window.MPPortal.gameplayStop()` when present.
 pub(crate) fn call_gameplay_stop(window: &Window) {
     call_void_hook(window, "gameplayStop");
+}
+
+/// Synchronize document visibility with portal gameplay lifecycle and clear held keys when hidden.
+pub(crate) fn sync_portal_visibility(
+    window: &Window,
+    app: &mut mp_runtime::GameApp,
+    portal_lifecycle: &mut super::PortalLifecycleState,
+) {
+    let hidden = window.document().map(|doc| doc.hidden()).unwrap_or(false);
+    let lifecycle_action = if hidden {
+        app.clear_keys();
+        portal_lifecycle.on_pause()
+    } else {
+        portal_lifecycle.on_resume()
+    };
+    match lifecycle_action {
+        Some(super::PortalLifecycleAction::GameplayStart) => call_gameplay_start(window),
+        Some(super::PortalLifecycleAction::GameplayStop) => call_gameplay_stop(window),
+        None => {}
+    }
 }
 
 /// Dispatch one runtime [`AdRequest`] through `window.MPPortal`, failing closed when absent.
