@@ -42,6 +42,27 @@ function initNav() {
   });
 }
 
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  btn.textContent = 'Copied';
+  btn.classList.add('is-copied');
+  window.setTimeout(() => {
+    btn.textContent = 'Copy';
+    btn.classList.remove('is-copied');
+  }, 1800);
+}
+
 function initInstallBar() {
   const modes = Array.from(document.querySelectorAll('.install-mode'));
   const codeEl = document.getElementById('install-code');
@@ -62,26 +83,7 @@ function initInstallBar() {
     btn.addEventListener('click', () => selectMode(btn));
   });
 
-  copyBtn.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(activeCmd);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = activeCmd;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-    }
-    copyBtn.textContent = 'Copied';
-    copyBtn.classList.add('is-copied');
-    window.setTimeout(() => {
-      copyBtn.textContent = 'Copy';
-      copyBtn.classList.remove('is-copied');
-    }, 1800);
-  });
+  copyBtn.addEventListener('click', () => copyText(activeCmd, copyBtn));
 }
 
 function initWorkflowTabs() {
@@ -107,6 +109,13 @@ function initWorkflowTabs() {
       activate(tabs[next]);
     });
   });
+
+  document.querySelectorAll('.pane-copy').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cmd = btn.dataset.copyCmd || '';
+      if (cmd) copyText(cmd, btn);
+    });
+  });
 }
 
 function renderSlideMarkup(item) {
@@ -128,7 +137,11 @@ function renderSlideMarkup(item) {
 
   return `
     <div class="stage-slide">
-      <div class="stage-viewport">
+      <div class="stage-viewport corner-ticks">
+        <span class="tick tick-tl" aria-hidden="true"></span>
+        <span class="tick tick-tr" aria-hidden="true"></span>
+        <span class="tick tick-bl" aria-hidden="true"></span>
+        <span class="tick tick-br" aria-hidden="true"></span>
         <img class="${orientClass}" src="./${escapeHtml(item.image)}" alt="${escapeHtml(item.title)} showcase render" width="1080" height="2400" />
       </div>
       <div>
@@ -182,6 +195,15 @@ async function initSlideshow() {
   const goTo = (nextIdx) => {
     index = (nextIdx + items.length) % items.length;
     mount.innerHTML = renderSlideMarkup(items[index]);
+    if (!REDUCED_MOTION()) {
+      const slide = mount.querySelector('.stage-slide');
+      if (slide) {
+        slide.classList.add('is-entering');
+        window.requestAnimationFrame(() => {
+          slide.classList.remove('is-entering');
+        });
+      }
+    }
     renderDots();
   };
 
