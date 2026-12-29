@@ -16,10 +16,14 @@ APKs store them uncompressed and page-aligned:
 - `useLegacyPackaging = false` in the example Gradle shells.
 - Release profile: `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`,
   `strip = "symbols"`, `opt-level = "z"`; the Android library is `cdylib`-only.
-- Gate: `scripts/verify-16kb.ps1 -Apk <apk> -Aab <aab>` audits any project
-  (including a fresh `mp new` scaffold). `-Example m0_surface|m2_arcade|m4_hybrid_3d`
-  still works for the in-repo examples, and `-SkipSizeGate` / `-SoOnly` cover
-  feature APKs and single-library checks (exit non-zero on any violation).
+- Gate: prefer cross-OS `mp verify-artifacts --apk <apk> --aab <aab>` (and
+  `mp verify-device` for on-device smoke checks). The optional repo PowerShell
+  script `scripts/verify-16kb.ps1 -Apk <apk> -Aab <aab>` also audits any project
+  (including a fresh `mp new` scaffold); it checks for any native ABI libraries,
+  failing closed on empty/no-ABI APKs while emitting `INFO` for valid
+  non-arm64 splits. `-Example m0_surface|m2_arcade|m4_hybrid_3d` still works
+  for the in-repo examples, and `-SkipSizeGate` / `-SoOnly` cover feature APKs
+  and single-library checks (exit non-zero on any violation).
 
 `verify-16kb.ps1` verifies the stripped packaged `.so` hash against the
 generated variant output. `mp build android` separately checks generated `.so`
@@ -41,6 +45,7 @@ examples passed the API 36.1 emulator launch checks.
 
 | Verified | Artifact | `arm64-v8a` APK | AAB | symbols |
 |---|---|---|---|---|
+| Verified | `m2_arcade` (base, M18.1) | **4,683,386 B** | — | — |
 | Verified | `m2_arcade` (base, M11.5.9) | **4,572,370 B** | 9,003,116 B | 4,005,710 B |
 | Verified | `m4_hybrid_3d` (M11.5.9) | **4,030,266 B** | 7,823,234 B | 3,423,728 B |
 | 2026-12-14 | `m2_arcade` (base, M11.5.8) | **4,572,114 B** | 9,002,169 B | 4,005,534 B |
@@ -59,13 +64,16 @@ examples passed the API 36.1 emulator launch checks.
 | 2026-12-11 | fresh `mp new --template rust` (base) | **4,325,190 B** | — | 3,775,238 B |
 
 Every APK above reports `4/4` `LOAD` segments at `Align 0x4000`, passes
-`zipalign -c -P 16 4`, and meets the 5,000,000 B size ceiling. The M11.2.1
+`zipalign -c -P 16 4`, and meets the 5,000,000 B size ceiling (the separate
+M18.1 opt-in scripting `m2_arcade` APK measured `5,763,905 B`, `< 6,000,000 B`,
+not subject to the base size gate). The M11.2.1
 base APK also passes `verify-feature-gating.ps1 -Expect none`. The M10.7 and
 M10.5 base APKs also passed `verify-feature-gating.ps1 -Expect none`; the M10.5
 release DEX check confirmed retained `Log.w` and `Log.e` calls.
 
-For the base release launch check, use
-`scripts/verify-android-launch.ps1 -Apk <apk> -TestBack -StorageProbe`.
+For the base release launch check, prefer cross-OS
+`mp verify-device --apk <apk> --test-back` (optional repo PowerShell script:
+`scripts/verify-android-launch.ps1 -Apk <apk> -TestBack -StorageProbe`).
 The optional `-ExpectBridge` check also requires the info-level haptic trace;
 use it with debug APKs, because release minification removes that trace.
 
@@ -170,9 +178,11 @@ only the table above is a current, dated measurement.
   and asserts the base APK contains **no** SDK classes or manifest entries and
   each feature APK contains exactly its own markers. Its UMP check recognizes
   both debug class descriptors and R8-minified release strings.
-- Feature Java sources, manifest overlays and ProGuard keeps live under
-  `examples/m2_arcade/android/app/src/features/<flag>/` and are wired in only
-  when the matching `-PmpFeatures` flag is set by `mp build android`. The base
+- Feature Java sources, manifest overlays and ProGuard keeps originate in
+  `crates/mp_cli/templates/android/` (the source of truth copied into
+  `examples/*/android/` and scaffolded projects under `app/src/features/<flag>/`)
+  and are wired in only when the matching `-PmpFeatures` flag is set by
+  `mp build android`. The base
   build installs a no-op `ConsentBridge`; the real
   Google UMP adapter is compiled in only with an ad provider, so consent calls
   are safe in every build.
@@ -343,11 +353,14 @@ Release builds emit `native-debug-symbols.zip` at
 (`ndk.debugSymbolLevel = "SYMBOL_TABLE"`); upload it alongside the `.aab`.
 `mp build android --release --apk --aab --json` reports `apk_path`,
 `aab_path`, `symbols_path` (+bytes) and `version_code`/`version_name`.
-Audit with `scripts/verify-release-artifacts.ps1 -Apk <apk> -Aab <aab>`
-(aapt2 badging, `targetSdkVersion 36`, `arm64-v8a` native code, apksigner /
-jarsigner, symbol entries) plus `verify-16kb.ps1 -Aab` and
-`verify-feature-gating.ps1 -Aab` for bundle-side gates. Pass `-Strict` to
-turn any skipped check into a failure.
+Audit cross-platform with
+`mp verify-artifacts --apk <apk> --aab <aab> --expect-feature none` (optional
+repo PowerShell scripts:
+`scripts/verify-release-artifacts.ps1 -Apk <apk> -Aab <aab>` for aapt2 badging
+incl. `targetSdkVersion 36`, `arm64-v8a` native code, apksigner / jarsigner,
+symbol entries, plus `verify-16kb.ps1 -Aab` and
+`verify-feature-gating.ps1 -Aab` for bundle-side gates). Pass `--strict` /
+`-Strict` to turn any skipped check into a failure.
 
 ## Event-driven JNI bridge (`EngineShim`)
 
@@ -482,11 +495,13 @@ zero storage permissions and zero network permissions.
 
 ## Lifecycle & stress gates
 
-- `scripts/verify-android-launch.ps1 -Apk <apk> -Package <id> [-Serial <s>] [-ExpectBridge] [-NoInput]`
+- Prefer cross-OS `mp verify-device --apk <apk> --package <id> [--serial <s>] [--expect-bridge] [--test-back] [--lock-cycles 50]`.
+  Optional repo PowerShell scripts remain available for local Windows checks:
+  `scripts/verify-android-launch.ps1 -Apk <apk> -Package <id> [-Serial <s>] [-ExpectBridge] [-NoInput]`
   installs the APK, asserts the process is alive + resumed, scans logcat for
   fatal signatures, captures a screenshot and checks it is non-blank (with
-  `-NoInput` the input-driven ship assertion is skipped).
-- `scripts/stress-lock-unlock.ps1 -Package <id> -Cycles 50` locks/unlocks the
+  `-NoInput` the input-driven ship assertion is skipped), and
+  `scripts/stress-lock-unlock.ps1 -Package <id> -Cycles 50` locks/unlocks the
   device 50× and fails on any PID change or fatal logcat line; verified
   `STRESS PASSED` with clean `surface terminated; device retained` →
   `surface initialised 1080x2400` each cycle.

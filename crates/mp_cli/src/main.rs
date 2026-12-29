@@ -345,7 +345,7 @@ enum Command {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
-    /// Run the lean 8-tool JSON-RPC 2.0 MCP facade over stdio.
+    /// Run the lean 12-tool JSON-RPC 2.0 MCP facade over stdio.
     Mcp {
         /// Project directory or scene file.
         #[arg(default_value = ".")]
@@ -506,7 +506,7 @@ enum Command {
     },
     /// Render one frame of a scene to a PNG file (or a batch with `--shots`).
     Snap {
-        /// Scene file to render (optional when `--shots` is provided).
+        /// Scene file or project directory to render (defaults to current project for single-frame snap; optional with `--shots`).
         #[arg(long)]
         scene: Option<PathBuf>,
         /// Batch store screenshot specification JSON.
@@ -1289,7 +1289,7 @@ enum BuildCommand {
     /// nor `--aab` is given. `--aab` implies `--release`. Release APKs may
     /// target a single ABI; `--aab` requires `--abi all`. On a base (feature-
     /// disabled) arm64-v8a or `all` release build the arm64-v8a APK hard-fails
-    /// with exit code 4 at >= 5,000,000 B or >= 5.0 MiB; an `x86_64`-only base
+    /// with exit code 4 at >= 5,000,000 B (~4.77 MiB); an `x86_64`-only base
     /// APK is exempt. 16 KB ELF + zipalign checks always run on release
     /// builds. A release build with no release keystore also fails closed
     /// (exit 4) unless `--allow-debug-signing` is given.

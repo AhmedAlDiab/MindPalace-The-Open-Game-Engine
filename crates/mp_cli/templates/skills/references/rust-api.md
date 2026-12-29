@@ -61,7 +61,8 @@ Shots: `request_screenshot(save/share/capture)`, `take_screenshot()`, `F12`.
 `MAX_SIM_TICKS=1_000_000`; `load_data_bytes(ref)` (<=4MiB).
 `mp_physics_2d` (opt-in, 0-alloc): `PhysicsWorld2D PhysicsConfig RigidBody2D`,
 `ColliderShape::{Circle,Box,ConvexPolygon}`, `Material2D PinJoint2D GravityWell2D dropped_contacts`.
-3D: `GamePlugin::render_stage`, `Vertex3D` (36B), `Mesh3D::upload Camera3D::orthographic DepthOps3D draw_frame_over`, `MPM1` `load_mesh_bytes`.
+3D: `GamePlugin::render_stage`, `Vertex3D` (36B), `Mesh3D::upload Camera3D::{orthographic,project_to_canvas,unproject_ray} Camera3DRig DepthOps3D draw_frame_over`, `MPM2` `load_mesh_bytes`.
+v0.20: `is_key_down/just_pressed/keys_pressed`; `tilemap_astar`; `OverlayState::{set_overlay_text,show_banner}`; `mp_web::{start_3d,start_hybrid_3d_with_setup,DrawList3D}`.
 
 ## Luau (`mp_script`)
 

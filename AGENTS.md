@@ -8,7 +8,7 @@ For CLI commands call `mp capabilities --json` first; use nothing not listed. Se
 
 ## Workflow
 
-1. Scaffold with `mp new <dir> --name <N> [--template empty|2d-arcade|rust|luau] [--genre arcade|puzzle|grid|card]`.
+1. Scaffold with `mp new <dir> --name <N> [--template empty|2d-arcade|rust|luau|3d|slice] [--genre arcade|puzzle|grid|card]`.
 2. Inspect with `mp map <dir> --json` and `mp validate <dir> --json` (record `rev`).
 3. Edit scenes surgically with `mp scene set|patch <file> ... --expect-rev <rev> --dry-run --json` (exit `5` on stale rev; revert one step with `mp scene undo <file> --json`).
 4. Verify with `mp check <dir> --json`, `mp sim <dir> --json`, and `mp snap --scene scenes/main.scene.json --matrix --json`.

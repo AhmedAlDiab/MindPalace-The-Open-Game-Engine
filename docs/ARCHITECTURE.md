@@ -7,23 +7,30 @@ of the Android target.
 
 ## Workspace crate map
 
+All 21 workspace library/binary crates (plus 3 examples):
+
 | Layer | Crate | Purpose |
 |---|---|---|
-| Core & Math | `crates/mp_core` | `FixedClock` (`FIXED_TIMESTEP_SECS = 1/60`), Xoshiro256++ `DeterministicRng`, `StableId`, color conversion |
+| Core & Math | `crates/mp_core` | `FixedClock` (`FIXED_TIMESTEP_SECS = 1/60`), Xoshiro256++ `DeterministicRng`, `StableId`, color conversion, zero-alloc 2D/3D geometry |
 | Platform & Assets | `crates/mp_platform` | Lifecycle vocabulary, `SafeAreaInsets`, `AssetSource`, platform service traits + locked JNI `MessageId` wire IDs (`0x0001–0x004E`, 61 assigned IDs) |
-| Render | `crates/mp_render` | Lazy `wgpu` adapter/device/queue (`GpuContext`), lifecycle-safe swapchain (`RenderManager`), `RenderPipeline` composition seam |
-| Render / 2D | `crates/mp_render_2d` | 4-mode instanced quad pipeline (sprite / SDF / 9-slice / MSDF), atlases, MSDF fonts, zero-alloc `QuadBatch`, headless renderer; keeps `mp_render_2d::{UINode, UIStyle, LayoutEngine, compute_layout}` as thin re-exports of `mp_ui`, which stays the owner |
+| Render | `crates/mp_render` | `GpuBackend` / `CommandList` abstraction, lazy `wgpu` adapter/device/queue (`GpuContext`), lifecycle-safe swapchain (`RenderManager`), `RenderPipeline` composition seam |
+| Render / 2D | `crates/mp_render_2d` | 4-mode instanced quad pipeline (sprite / SDF / 9-slice / MSDF), atlases, MSDF fonts, zero-alloc `QuadBatch`, headless renderer; keeps `mp_render_2d::{UINode, UIStyle, LayoutEngine, compute_layout}` as thin re-exports of `mp_ui` |
 | UI layout | `crates/mp_ui` | GPU-free `taffy` flexbox: `UINode`/`UIStyle` in physical pixels and the reusable `LayoutEngine` (cached, warmed layout allocates nothing) |
-| Render / 3D | `crates/mp_render_3d` | Opt-in GLES3-safe 3D: camera/`Mat4`, lit meshes (procedural cube), `Depth24Plus` pipeline, `Renderer3D`, zero-alloc uniforms |
-| Audio | `crates/mp_audio` | 32-voice (`MAX_VOICES = 32`) lock-free mixer over an `rtrb` command ring; AAudio (Android) / `cpal` / null backends; latency clock, 44.1→48 kHz resampler and game-thread OGG streaming via `lewton` |
+| Render / 3D | `crates/mp_render_3d` | Opt-in GLES3-safe 3D: `Camera3D`/`Camera3DRig`/`Mat4`, `MPM2` lit/skinned/morph meshes, Reverse-Z `TextureFormat::Depth32Float`, `1x`/`4x` MSAA (`MsaaTarget3D`), CSM shadows + 16 point/spot lights, `DrawList3D`, `Renderer3D`, zero-alloc uniforms |
+| Audio | `crates/mp_audio` | 32-voice (`MAX_VOICES = 32`) lock-free mixer over an `rtrb` command ring; AAudio (Android) / `cpal` / null backends; latency clock, synth builders (`AdsrEnvelope`, `tone_sweep`, `noise_burst`), `AudioCueQueue`, 44.1→48 kHz resampler and game-thread OGG streaming via `lewton` |
 | ECS | `crates/mp_ecs` | `hecs`-backed `MpWorld` with ascending `BTreeMap<StableId, Entity>` iteration |
 | Schema | `crates/mp_schema` | Strict `deny_unknown_fields` scene JSON types, baked asset metadata, semantic validator, versioned schema URLs |
-| Runtime | `crates/mp_runtime` | GPU-free deterministic `GameApp`: fixed stages, touch ingestion, `SceneDiff` hot reload, canonical `state_hash`, `quads_into`, `UiTree` HUD layout, canonical `state_diff`, `--json` budgets, versioned saves and the UTC calendar |
-| Runner | `crates/mp_runner` | Static host binary runner for compiled games (`sim`/`snap`/`preview`), enforcing the `0..4` exit-code contract |
-| CLI | `crates/mp_cli` | The `mp` binary: `new`, `validate`, `test`, `check`, `map`, `scene set`, `scene patch`, `sim`, `snap`, `diff`, `schema digest`, `preview`, `bench`, `doctor --api-diff`, `bake`, `build android` + `mindpalace.toml` parsing + the embedded `android/` shell templates |
-| Player host | `crates/mp_player` | Runs a data-only project from `mp_host.json` (`PlayerHost` on Android, headless binary on the host); `mp build android` compiles it for JSON-only projects |
+| Physics 2D | `crates/mp_physics_2d` | Opt-in deterministic zero-alloc 2D rigid-body solver (up to 512 bodies, 1,024 contacts) |
+| Mobile kit | `crates/mp_mobile_kit` | Opt-in zero-alloc ad pacing, draft bags, FSRS review, ghost trails, and tutorial helpers |
+| Scripting | `crates/mp_script` | Opt-in sandboxed Luau `--!strict` scripting runtime (`ScriptPlugin`, memory/instruction watchdogs, zero-alloc hot verbs) |
+| Runtime | `crates/mp_runtime` | GPU-free deterministic `GameApp`: fixed stages, touch/keyboard ingestion, `SceneDiff` hot reload, canonical `state_hash`, `quads_into`, `UiTree` (`256`/`128`/`256`), `OverlayState`, `TilemapGrid`/`tilemap_astar`, `state_diff`, `--json` budgets, versioned saves and the UTC calendar |
+| Runner | `crates/mp_runner` | Static host binary runner for compiled games (`sim`/`snap`/`preview`), enforcing the `0..5` exit-code contract |
+| CLI | `crates/mp_cli` | The `mp` binary: full CLI surface, `mp mcp`, `mp serve`, `mp rewind`, `mp diff`, `mp budget`, `mp scene stats`, `mp script profile`, `mp bake * --inspect`, `mp build android|web`, `mp verify-artifacts|verify-device`, embedded `android/` shell templates, Skill Pack |
+| Player host | `crates/mp_player_host` | Reusable Android host glue for audio, safe-area insets, Back handling, platform services, and styled UI (`PlayerHost`) |
+| Player binary | `crates/mp_player` | Minimal `publish = false` `cdylib` and host binary running data-only projects from `mp_host.json` via `mp_player_host` |
+| Web host | `crates/mp_web` | Browser `wasm32` bundle manifest, fetch, DOM/pointer/keyboard/audio bridges, portal bridge, and async `start_2d`/`start_3d`/`start_hybrid_3d_with_setup` hosts |
 | Desktop | `crates/mp_desktop` | `winit` preview window (phone-frame viewport, pointer→touch mapping, `notify` hot reload, debug overlays) |
-| Tools (host-only) | `crates/mp_tools` | PNG encoder/readback, pixel stats, JSON-schema export, MSDF font & atlas bakers — never linked on Android |
+| Tools (host-only) | `crates/mp_tools` | PNG encoder/readback, pixel stats, JSON-schema export, MSDF font/atlas/`MPM2` mesh/Spine bakers & SHA-256 inspectors — never linked on Android |
 | Android Host | `crates/mp_android` | `GameActivity` event pump, `AAssetManager` asset source, multi-touch/safe-area bridge, AAudio lifecycle, event-driven JNI bridge, feature-gated service adapters, desktop stub |
 | Examples | `examples/m0_surface`, `examples/m2_arcade`, `examples/m4_hybrid_3d` | Lifecycle proof, 2D Star Sweeper flagship, hybrid 3D + 2D HUD |
 
@@ -45,7 +52,9 @@ of the Android target.
   snapshot. With matching assets, ticks, seed and inputs, host and Android
   hashes agree for scenes that do not read live UTC (`utc_date()` or
   `daily_seed()`). For calendar-reading scenes, run `mp sim --date YYYY-MM-DD`
-  with the UTC date observed on the device. The Star Sweeper replay locks
+  with the UTC date observed on the device. All six locked hashes match across
+  the 2×2 matrix of Rust `1.96.0`/`1.100.1` × debug/release (`24/24` checks via
+  `scripts/verify-determinism-matrix.sh`), including Star Sweeper replay
   `ed1947465865795a` at 600 ticks with seed 42 and `test-input.json`.
 
 `state_hash` covers canonical entity components and tick state. Host ad/consent
@@ -74,14 +83,17 @@ The first stage still clears to `FrameContext::clear_color`. An overlay
 leaves the existing colour untouched.
 
 `RenderManager::render_frame_with_pipelines(&mut [&mut dyn RenderPipeline])`
-acquires the swapchain texture once, creates **one** `wgpu::CommandEncoder`,
-and runs every pipeline in slice order:
+acquires the swapchain texture once, creates **one** `CommandList` over
+`GpuBackend` (backed by a single `wgpu::CommandEncoder`), and runs every pipeline
+in slice order:
 
 1. `record_pipeline_list` gives clear ownership only to a leading pipeline
    that declares it. Empty lists and a leading 2D pass receive an initial clear.
    `Renderer3D` clears colour only when `FrameContext::clear_this_pass` is true,
-   always clears its `Depth24Plus` target, and draws the lit, back-face-culled mesh
-   (`cull_mode: Back`, `FrontFace::Ccw`).
+   always clears its Reverse-Z `TextureFormat::Depth32Float` target
+   (`DEPTH_CLEAR_VALUE = 0.0`, `CompareFunc::Greater`), and draws lit,
+   back-face-culled meshes (`cull_mode: Back`, `FrontFace::Ccw`) with optional
+   `1x`/`4x` MSAA via `MsaaTarget3D`.
 2. `RenderPipeline2D` (mp_render_2d adapter over `Renderer2D`) records its
    instanced quad pass with `LoadOp::Load` — the 2D HUD composites over the 3D
    frame without touching depth.
@@ -95,20 +107,24 @@ textures and pipelines without restarting the game simulation.
 
 3D is GLES3-safe by construction: vertex/index/uniform buffers only, no storage
 buffers or compute, `Features::empty()` under `downlevel_webgl2_defaults()`,
-`Depth24Plus` depth format. 2D-only games never link `mp_render_3d` (adds `0 KB`).
+Reverse-Z `TextureFormat::Depth32Float` depth format, and `1x`/`4x` MSAA
+(`MsaaTarget3D`). 2D-only games never link `mp_render_3d` (adds `0 KB`).
 
 ## 3D status (M12.1)
 
 `mp_render_3d` stays opt-in: a 2D-only game adds `0 KB` for it and never links
 the crate. It is GLES3-safe by construction (vertex/index/uniform buffers only,
-`Depth24Plus`, `Features::empty()` under WebGL2 downlevel defaults) and renders
-both procedural lit meshes and baked `MPM2` assets produced by `mp bake mesh`
-(glTF 2.0/GLB with meshopt compression, LODs, skinning/morphs/animations, and
-KTX2/Basis textures, plus `--legacy-mpm1`), alongside declarative
+Reverse-Z `TextureFormat::Depth32Float`, `1x`/`4x` MSAA via `MsaaTarget3D`,
+`Features::empty()` under WebGL2 downlevel defaults) and renders both procedural
+lit meshes and baked `MPM2` assets produced by `mp bake mesh` (glTF 2.0/GLB with
+meshopt compression, LODs, skinning/morphs/animations, and KTX2/Basis textures,
+plus `--legacy-mpm1`), alongside CSM directional shadows, up to 16 point/spot
+lights, `Camera3DRig`, Web 3D (`start_3d`, `DrawList3D`), and declarative
 `.scene3d.json` scenes.
 
-The hybrid pattern is authoritative: one `wgpu::CommandEncoder`, leading stage
-clears, a depth-tested 3D pass, then a 2D `LoadOp::Load` HUD overlay.
+The hybrid pattern is authoritative: one `CommandList` / `GpuBackend`
+encoder, leading stage clears, a depth-tested 3D pass, then a 2D `LoadOp::Load`
+HUD overlay.
 `mp_render::capture_validation` plus `first_gpu_error`/`take_gpu_error` latch
 uncaptured and validation errors so headless tests and hosts can assert them.
 `CameraView::fit_design` keeps a fixed design space centered with letterbox or
@@ -132,12 +148,13 @@ requires `--abi all`, and the base `arm64-v8a` APK ceiling remains
   explicit option/manifest pair fails validation.
 - **Baseline 3D capabilities**: Before creating the hybrid 3D pipeline or
   rebuilding it for a new surface format, the host validates that the chosen
-  colour format supports render attachment and sample count `1`, that alpha
-  blending is supported when enabled, and that `Depth24Plus` supports render
-  attachment and sample count `1`. A textured pipeline additionally requires
-  `TEXTURE_BINDING` and `FILTERABLE` on `Rgba8UnormSrgb`. Non-1/MSAA sample
-  count requests (including `4x`) are rejected visibly because a multisampled
-  colour resolve path is not implemented. Unsupported combinations fail visibly
+  colour format supports render attachment and the requested sample count (`1`
+  or `4`), that alpha blending is supported when enabled, and that Reverse-Z
+  `TextureFormat::Depth32Float` supports render attachment and that sample count.
+  A textured pipeline additionally requires `TEXTURE_BINDING` and `FILTERABLE`
+  on `Rgba8UnormSrgb`. `sample_count == 4` uses the offscreen multisampled
+  colour target and resolve path (`MsaaTarget3D`); unsupported sample counts
+  (such as `2`) are rejected visibly. Unsupported combinations fail visibly
   instead of leaving a blank canvas.
 - **Async construction and format rebuilds**: 3D pipeline creation awaits shader
   diagnostics. Format rebuilds are transactional: a candidate pipeline and its
@@ -228,12 +245,16 @@ requires `--abi all`, and the base `arm64-v8a` APK ceiling remains
 
 ## Zero-allocation hot loops
 
-13 integration suites run 20 tests with a counting `#[global_allocator]`.
-They observed zero Rust heap allocations in the measured warmed paths,
-including motion (`zero_allocation_motion`), collision (`zero_allocation_collision`),
-grid paths (`zero_allocation_grid`), physics world stepping, mobile-kit
-helpers, Luau scripting and graphics resource reuse. These tests do not
-measure allocations during rendering or on the GPU.
+18 integration suites run 31 tests with a counting `#[global_allocator]`
+(36/36 suite runs across Rust `1.96.0` and `1.100.1`). They observed zero Rust
+heap allocations in the measured warmed paths, including motion
+(`zero_allocation_motion`), collision (`zero_allocation_collision`), grid paths
+(`zero_allocation_grid`), 3D math/culling (`mp_core/zero_allocation_3d`),
+renderer resource reuse (`mp_render/zero_allocation`), 3D Phase 3A paths
+(`mp_render_3d/zero_allocation_phase3a`), UI capacity (`ui_capacity_zero_alloc`),
+physics world stepping, mobile-kit helpers, and Luau scripting
+(`mp_script/zero_allocation` and `mp_script/verb_allocations`). These tests do
+not measure allocations during rendering or on the GPU.
 
 The tests also cover 100 audio mixer callbacks (incl. pitched bus voices and
 bus gain/mute ramps), a warmed `StreamSink::pull` while `MusicStream` refills

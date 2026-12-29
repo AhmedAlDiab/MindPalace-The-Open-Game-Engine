@@ -105,7 +105,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     },
     CommandMeta {
         name: "build web",
-        args: "[PATH] [--out DIR] [--release] [--single-file] [--playable [--max-bytes N]] [--validate-only] [--json] [--verbose]",
+        args: "[PATH] [--out DIR] [--release] [--single-file] [--playable [--max-bytes N]] [--portal <PORTAL>] [--validate-only] [--json] [--verbose]",
         purpose: "Build or validate web bundle.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_RUST,
@@ -114,6 +114,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
             "build",
             "bundle",
             "playable",
+            "portal",
             "single-file",
             "validate",
             "wasm",
@@ -280,7 +281,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "mcp",
         args: "[PATH] [--tools] [--read-only] [--mode open|cautious|strict]",
-        purpose: "Run the lean 8-tool JSON-RPC 2.",
+        purpose: "Run 12-tool JSON-RPC 2.0 MCP.",
         exit_codes: &[0, 1, 4, 5],
         reference: REF_SKILL,
         keywords: &["mcp", "jsonrpc", "tools", "agent", "stdio", "facade"],
@@ -516,7 +517,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "validate",
         args: "[PATH] [--json] [--verbose]",
-        purpose: "Strictly validate a .",
+        purpose: "Validate scene, assets, WGSL.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_SCENE,
         keywords: &[

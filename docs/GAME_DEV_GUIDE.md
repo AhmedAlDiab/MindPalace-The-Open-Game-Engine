@@ -266,16 +266,16 @@ native tweens or timelines.
 
 `mp.ui_create_badge(name,label)` returns an optional numeric handle. Use a
 unique name (1–32 bytes) and label of at most 96 bytes. A badge is an
-input-transparent decoration, not a button. It consumes one of 64 widget slots
-and one of 64 named-node slots, shared with authored UI; Text has a separate
-32-entry table. `mp.ui_remove(handle)` removes only a live badge in the active
+input-transparent decoration, not a button. It consumes one of 256 widget slots
+and one of 256 named-node slots, shared with authored UI; Text has a separate
+128-entry table. `mp.ui_remove(handle)` removes only a live badge in the active
 scene. Creation and removal discard stale queued writes to that name. A pushed
 scene has separate badges; pop restores the previous ones. Reload or replacement
 retires old handles.
 
 #### 5. Named HUD writes
 
-Pass a **name**, not an ID. Up to 64 pending entries coalesce by name and
+Pass a **name**, not an ID. Up to 256 pending entries coalesce by name and
 operation, last value wins. `true` means queued. Names (1–32 bytes) and kinds
 are matched when applying the queue; presentation drains even unmatched writes.
 
@@ -444,9 +444,9 @@ registration fails. Pool methods allocate nothing and never spawn, despawn,
 hide, or change ECS components; the game owns that behavior.
 
 Custom render stages implement `RenderPipeline::draw(&mut self, frame:
-&mut FrameContext)`, recording into the shared encoder (`LoadOp::Load` unless
-the stage `clears_color()`); `FrameContext` carries gpu/device/queue/encoder/
-view/format/width/height plus `clear_this_pass`. `CameraView.rotation_rad`
+&mut FrameContext)`, recording into the shared `CommandList` (`LoadOp::Load`
+unless the stage `clears_color()`); `FrameContext` carries `backend`, `cmd`,
+`target`, `format`, `width`, `height`, `clear_this_pass`, and `clear_color`. `CameraView.rotation_rad`
 (f32) rotates screen↔world mapping; for gameplay input use the rig's
 `screen_to_world_unshaken` so trauma shake never moves the picking point.
 Desktop preview starts from `PreviewOptions.initial_window_size: (u32, u32)`
@@ -627,9 +627,12 @@ Upload checklist:
 1. Upload the `.aab` (Play Console).
 2. Upload `native-debug-symbols.zip` on the same release page so native
    crashes symbolicate.
-3. (Recommended) Run the audit before uploading:
-   `scripts/verify-release-artifacts.ps1 -Apk <apk> -Aab <aab>`
-   (aapt2 badging incl. `targetSdkVersion 36`, signature checks, symbols).
+3. (Recommended) Run the cross-OS audit before uploading:
+   `mp verify-artifacts --apk <apk> --aab <aab> --expect-feature none`
+   (and `mp verify-device --apk <apk> --test-back` on a connected device).
+   Optional PowerShell scripts (`scripts/verify-release-artifacts.ps1`,
+   `scripts/verify-16kb.ps1`, `scripts/verify-feature-gating.ps1`) remain in
+   the repository for local Windows workflows.
 4. Add a real keystore (`android/keystore.properties`) before first upload:
    debug-signed builds are rejected by Play Console. A release build with no
    release key now stops early with exit `4` and `error_class: "signing"`
@@ -656,8 +659,9 @@ play_games_app_id = "123456789012"
 
 Each id is required by its feature: a missing one fails the build with exit `1`
 rather than falling back to Google's sample ids (which show test ads only).
-For local verification, `--allow-debug-signing` also permits Google AdMob and
-Play Games sample IDs. Store releases and LevelPlay still reject sample IDs.
+For local verification, `--allow-debug-signing` (direct Gradle:
+`-PmpAllowDebugSigning=true`) permits the Google AdMob, Play Games, and
+LevelPlay (`85460dcd`) sample IDs. Store releases reject all three.
 
 Base builds contain **zero** SDK classes. Banner `Shown` `height_px` from
 `decode_ad_event` is the total occupied bottom-container height in physical
@@ -713,3 +717,13 @@ nonzero.
 - `mp.storage_poll()` drains one pending storage reply per call (returning `nil` when idle) with bounded payload handling and zero hot-loop allocations.
 - `mp.rng_range(min, max)` enforces valid bounds and deterministic integer/float sampling.
 - Script error paths, visibility rules, and allocation counters are enforced consistently across `mp_script` so release zero-allocation checks stay at `0 B` delta.
+
+## v0.20.0 API reference
+
+- **Keyboard input (`mp_runtime`):** `app.is_key_down(key)`, `app.is_key_just_pressed(key)`, and `app.keys_pressed()` (backed by `mp_web`'s `keydown`/`keyup`/`blur` queue in the browser).
+- **Visibility & validation:** `Visible` ECS component for non-destructive hiding; `EMPTY_TEXT` and `ZERO_SCALE` emit non-fatal warnings rather than blocking validation.
+- **Core ECS & RNG ergonomics:** `StableId` serde derives, `DeterministicRng::from_seed(seed)`, non-serde `app.register_runtime_component::<T>()`, singleton resources, single-component `GameApp` helpers, `GameApp::missed_name_lookups()`, `RigidBody2D::dynamic_body`/`static_body`, and `SpringConfig::validate`.
+- **Overlays & pathfinding:** `OverlayState` (`set_overlay_text`, `show_banner`) and zero-allocation `TilemapGrid` + `GameApp::tilemap_astar`.
+- **3D camera rigs & projection:** `Camera3DRig` plus `Camera3D::project_to_canvas` and `Camera3D::unproject_ray`.
+- **Procedural audio & cue queue (`mp_audio`):** `AdsrEnvelope`, `tone_sweep`, and `noise_burst` 48 kHz stereo builders, plus bounded zero-alloc `AudioCueQueue`.
+- **Web 3D hosts (`mp_web`):** `mp_web::{start_3d, start_hybrid_3d_with_setup, DrawList3D}` for multi-object WebGPU/WebGL2 hybrid 3D apps with device-recovery setup hooks.

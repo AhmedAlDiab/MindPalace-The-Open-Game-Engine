@@ -25,7 +25,8 @@ fn architecture_3d_status_is_current() {
         "single-ABI",
         "< 5,000,000 B",
         "LoadOp::Load",
-        "Depth24Plus",
+        "Depth32Float",
+        "MsaaTarget3D",
     ] {
         assert!(section.contains(token), "3D status section missing {token}");
     }
@@ -36,8 +37,8 @@ fn readme_and_changelog_describe_m121() {
     let readme = read(&public_readme().unwrap());
     for token in [
         "3D status (M12.1)",
-        "Skill pack v32",
-        "2c5b4205d6194c68",
+        "Skill pack v33",
+        "e358374612ad2af9",
         "fit_design",
         "verifyApk",
         "single-ABI",

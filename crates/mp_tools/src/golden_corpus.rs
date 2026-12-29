@@ -4,7 +4,7 @@
 //! PNG paths, and cross-OS pixel tolerance come from one constant.
 
 /// Relative directory from the repository root holding the checked-in corpus PNGs.
-/// Lives under `crates/` so `scripts/sync-public.sh` mirrors it automatically.
+/// Lives under `crates/` so it ships with the public repository automatically.
 pub const CORPUS_DIR: &str = "crates/mp_cli/tests/goldens/corpus";
 
 /// Exact number of checked-in golden PNGs in the locked corpus.

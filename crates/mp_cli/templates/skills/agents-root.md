@@ -12,7 +12,7 @@ MindPalace: deterministic 60 Hz, strict JSON scenes.
 ## Commands
 
 - `mp capabilities --json` / `mp help search "<phrase>" --json`
-- `mp new <dir> --name <N> [--template empty|2d-arcade|rust|luau]`
+- `mp new <dir> --name <N> [--template empty|2d-arcade|rust|luau|3d|slice]`
 - `mp validate|map|check <dir> --json`
 - `mp sim <dir> --ticks 600 --seed 42 [--expect <hash>] --json`
 - `mp scene set|patch <file> ... --expect-rev <r> --dry-run --json` / `undo`

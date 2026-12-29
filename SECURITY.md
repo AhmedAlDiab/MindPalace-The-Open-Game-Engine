@@ -3,7 +3,7 @@
 ## Supported versions
 
 MindPalace is pre-1.0. Only the latest `main` commit and the newest published
-`0.1.x` release receive security fixes; older snapshots are not patched.
+`0.x` release receive security fixes; older snapshots are not patched.
 
 ## Reporting a vulnerability
 

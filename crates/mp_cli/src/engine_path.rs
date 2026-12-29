@@ -234,15 +234,15 @@ mod tests {
         );
 
         // Linux: XDG wins when set, `~/.config` is the documented fallback.
-        let xdg = lookup(&[("HOME", "/home/me"), ("XDG_CONFIG_HOME", "/cfg")]);
+        let xdg = lookup(&[("HOME", "/u/me"), ("XDG_CONFIG_HOME", "/cfg")]);
         assert_eq!(
             config_dir_for("linux", xdg),
             Some(PathBuf::from("/cfg/mindpalace"))
         );
-        let home_only = lookup(&[("HOME", "/home/me")]);
+        let home_only = lookup(&[("HOME", "/u/me")]);
         assert_eq!(
             config_dir_for("linux", home_only),
-            Some(PathBuf::from("/home/me/.config/mindpalace"))
+            Some(PathBuf::from("/u/me/.config/mindpalace"))
         );
     }
 
@@ -253,10 +253,10 @@ mod tests {
         assert_eq!(config_dir_for("macos", lookup(empty)), None);
         assert_eq!(config_dir_for("linux", lookup(empty)), None);
         // An empty `XDG_CONFIG_HOME` must not produce a relative path.
-        let blank = lookup(&[("HOME", "/home/me"), ("XDG_CONFIG_HOME", "")]);
+        let blank = lookup(&[("HOME", "/u/me"), ("XDG_CONFIG_HOME", "")]);
         assert_eq!(
             config_dir_for("linux", blank),
-            Some(PathBuf::from("/home/me/.config/mindpalace"))
+            Some(PathBuf::from("/u/me/.config/mindpalace"))
         );
     }
 }

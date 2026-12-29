@@ -29,10 +29,11 @@ mp build android --release --apk --aab --json .
 Failure: `{ok:false, log_path, error_excerpt}` on stdout. Audit before Play upload
 of `.aab` (`outputs/bundle/release/`) and `outputs/native-debug-symbols/release/native-debug-symbols.zip`:
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-16kb.ps1 -Apk <apk> -Aab <aab>
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-feature-gating.ps1 -Apk <apk> -Expect none
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-release-artifacts.ps1 -Apk <apk> -Aab <aab>
+```sh
+mp verify-artifacts --apk <apk> --aab <aab> --expect-feature none
+mp verify-device --apk <apk> --test-back
+# Optional DEX check from an engine checkout:
+# pwsh -File "$env:MINDPALACE_HOME\scripts\verify-feature-gating.ps1" -Apk <apk> -Expect none
 ```
 
 `verify-release-artifacts` checks badging, signatures, symbols. Engine:

@@ -1,36 +1,37 @@
 # MindPalace
 
-MindPalace: deterministic 60 Hz 2D/hybrid-3D Rust game engine with strict JSON scenes, zero-alloc loops, and single-CLI Android releases (`mp`).
+Deterministic 60 Hz 2D/hybrid-3D Rust game engine: strict JSON scenes, zero-alloc loops, `mp` CLI, 12-tool `mp mcp` (`<= 8 KB`).
 
 ## Install
 
-Build `mp_cli` with a C++17 host (`g++`, `clang++` or MSVC); Debian/Ubuntu needs `libasound2-dev` and `pkg-config` for Linux `cpal`/`alsa-sys`.
+C++17 host required; Debian/Ubuntu: `libasound2-dev pkg-config`.
 
 ```bash
 cargo install --path crates/mp_cli --locked --force
 mp doctor --record-engine-path . --json
 ```
 
-Optional: `cargo build --profile fast -p mindpalace-cli --bin mp --locked` writes `target/fast/mp` (not auto-installed). Android releases retain unchanged `release` profile.
+Standalone: `cargo install mindpalace-cli --locked` (`scripts/install.sh`|`install.ps1`). Fast build: `cargo build --profile fast -p mindpalace-cli --bin mp --locked`.
 
 ## First Commands
 
-Use `mp capabilities --json`; use only listed commands.
+Call `mp capabilities --json` first (`<= 24 KB`); use only listed commands.
 
-- `mp capabilities --json` - manifest: commands, exit codes, limits, schema digests
-- `mp help search "<phrase>" --json` - ranked discovery with skill-pack paths
-- `mp validate [PATH] --json` - strict `.scene.json`/`.scene3d.json` and asset/WGSL validation (returns `rev`)
-- `mp snap --scene scenes/main.scene.json --matrix --json` - CPU/GPU zero-vision UI audit over phone ratios
-- `mp schema digest [--3d]` - digests (`2,025 B` 2D, `281 B` 3D)
-- `mp scene set|patch <PATH> ... --expect-rev <REV> --dry-run --json` - atomic edits (`exit 5` on conflict)
-- `mp scene undo [PATH] --json` - one-step restore from `.mindpalace/undo/`
+- `mp mcp [--tools|--read-only|--mode strict]` - 12-tool stdio facade (`<= 8 KB`)
+- `mp help search "<phrase>" --json` - ranked discovery + skill paths
+- `mp validate [PATH] --json` - strict `.scene.json`/`.scene3d.json`/WGSL (`rev`)
+- `mp snap --scene scenes/main.scene.json --matrix --json` - UI layout audit
+- `mp schema digest [--3d]` - `2,047 B` 2D, `569 B` 3D
+- `mp scene set|patch|stats|undo` - atomic edits (`--expect-rev`, exit `5`)
+- `mp rewind|diff|budget|script profile` - tick scrubber, PNG/state diff, caps, Luau
+- `mp bake <mesh|font|atlas|spine> --inspect` - SHA-256 + budget gates
+- `mp build web --portal <itch|poki|crazygames> --validate-only` - Web/3D (`start_3d`, `DrawList3D`)
 
 ## Hard Gates
 
-- Base `arm64-v8a` APK `< 5,000,000 B` (~4.77 MiB)
-- 16 KB ELF alignment (`4/4 LOAD` at `0x4000`; `zipalign -c -P 16 4`)
-- 0 Rust heap allocations in 13/13 `--release --locked` zero-allocation suites (20/20 tests)
-- 60 Hz fixed-timestep simulation (`MAX_SIM_TICKS=1_000_000`)
+- Base `arm64-v8a` APK `< 5,000,000 B` (~4.77 MiB), 16 KB ELF (`4/4 LOAD` `0x4000`; `zipalign -c -P 16 4`)
+- 0 Rust heap allocations in 18/18 `--release --locked` zero-allocation suites (31/31 tests)
+- 24/24 determinism matrix (6 locked hashes, 60 Hz, `MAX_SIM_TICKS=1_000_000`)
 
 ## Rule
 
@@ -39,6 +40,7 @@ Never edit engine sources, schemas, or engine tests to make a game check pass; f
 ## Docs
 
 - [AGENTS.md](AGENTS.md)
+- [BENCHMARKS.md](BENCHMARKS.md)
 - [docs/AI_AGENT_WORKFLOW.md](docs/AI_AGENT_WORKFLOW.md)
 - [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md)
 - [docs/GAME_DEV_GUIDE.md](docs/GAME_DEV_GUIDE.md)

@@ -7,8 +7,8 @@
    "ShapeSdf":{"shape":"circle","size":[64,64],"fill":[1,0,0,1]}}}]}
 ```
 
-`mp validate` rejects unknown fields (`hint`). `ShapeSdf.z_layer` default 0;
-`TextMsdf` baseline `y + size * 0.33`.
+`mp validate` rejects unknown fields (`hint`; `EMPTY_TEXT`/`ZERO_SCALE` warn). `ShapeSdf.z_layer` default 0;
+`TextMsdf` baseline `y + size * 0.33`. `Visible` hides entities non-destructively.
 
 `Collider2d`: `{"shape":{"Circle":{"radius":32}}}` (or `Aabb{half_extents}`),
 optional `offset`, `layer` (1), `mask`, `is_trigger`.
@@ -35,8 +35,8 @@ Optional top-level effects (60 Hz) and UI:
 Labels shrink then `...`. `scroll` (`max_offset`), `modal` (`open`) take `children`.
 `ModalStack` depth 6; `UiPass::{Base,Scroll(id),Overlay}`.
 
-Luau `mp.ui_create_badge(name,label)`: unique name, <=96 B label. Caps: 64 widgets,
-64 names (1-32 B), 32 Text. Queue: 64 entries, last per name/kind; true doesn't
+Luau `mp.ui_create_badge(name,label)`: unique name, <=96 B label. Caps: 256 widgets,
+256 names (1-32 B), 128 Text. Queue: 256 entries, last per name/kind; true doesn't
 guarantee a match. `mp.ui_text(name,text)` truncates at 96 B (Text/Button/Toggle/Badge),
 `mp.ui_color(name,r,g,b,a)` Image only (0..1), `mp.ui_toggle(name,on)` Toggle,
 `mp.ui_slider(name,value)` Slider, `mp.ui_visible(name,visible)`/`mp.ui_disabled(name,disabled)` subtrees.
