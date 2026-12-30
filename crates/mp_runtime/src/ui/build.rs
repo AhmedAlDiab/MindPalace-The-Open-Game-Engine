@@ -27,7 +27,7 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
                     border: stack.border.unwrap_or([0.0; 4]),
                     border_width: stack.border_width.unwrap_or(0.0),
                     shadow_offset: stack.shadow_offset.unwrap_or([0.0; 2]),
-                    shadow_feather: stack.shadow_feather.unwrap_or(0.0),
+                    shadow_feather: stack.shadow_feather,
                     shadow_strength: stack.shadow_strength.unwrap_or(0.0),
                 };
             }
@@ -244,7 +244,7 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
                     border: grid.border.unwrap_or([0.0; 4]),
                     border_width: grid.border_width.unwrap_or(0.0),
                     shadow_offset: grid.shadow_offset.unwrap_or([0.0; 2]),
-                    shadow_feather: grid.shadow_feather.unwrap_or(0.0),
+                    shadow_feather: grid.shadow_feather,
                     shadow_strength: grid.shadow_strength.unwrap_or(0.0),
                 };
             }

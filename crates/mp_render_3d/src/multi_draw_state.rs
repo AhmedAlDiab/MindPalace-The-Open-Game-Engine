@@ -2,16 +2,15 @@
 //! for [`crate::Renderer3D`] multi-draw passes.
 
 use mp_render::{
-    AddressMode, BindGroupId, BindGroupLayoutId, BufferDesc, BufferId, BufferUsage, CompareFunc,
-    FilterMode, GpuBackend, PipelineId, SamplerDesc, SamplerId, TextureDesc, TextureFormat,
-    TextureId, TextureUsage,
+    BindGroupId, BindGroupLayoutId, BufferDesc, BufferId, BufferUsage, GpuBackend, PipelineId,
+    SamplerId, TextureFormat, TextureId,
 };
 
 use crate::material::{InstanceData3D, Material3D, MaterialDesc3D, MaterialId, PipelineKey};
 use crate::multi_draw_helpers::{
-    create_material_layout, create_scene_ext_bg, create_scene_ext_layout,
+    MultiDrawInitResources, create_material_layout, create_multi_draw_resources,
+    create_scene_ext_bg, create_scene_ext_layout,
 };
-use crate::pipeline::DEPTH_FORMAT;
 use crate::textured::Texture3D;
 
 pub(crate) const LIGHTING_UNIFORM_BYTES: usize = 1264;
@@ -59,50 +58,29 @@ impl MultiDrawState {
         let lighting_stride = align_up(LIGHTING_UNIFORM_BYTES, align);
         let lighting_cap = 64_u32;
         let scene_ext_layout = create_scene_ext_layout(backend)?;
-        let material_layout = create_material_layout(backend)?;
-        let lighting_buffer = backend
-            .create_buffer(&BufferDesc {
-                label: "mp-3d-lighting",
-                size: lighting_stride * u64::from(lighting_cap),
-                usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
-            })
-            .map_err(|e| e.to_string())?;
-        let dummy_shadow_tex = backend
-            .create_texture(&TextureDesc {
-                label: "mp-3d-shadow-dummy",
-                width: 1,
-                height: 1,
-                format: DEPTH_FORMAT,
-                usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING,
-                sample_count: 1,
-            })
-            .map_err(|e| e.to_string())?;
-        let shadow_sampler = backend
-            .create_sampler(&SamplerDesc {
-                label: "mp-3d-shadow-sampler",
-                address_u: AddressMode::ClampToEdge,
-                address_v: AddressMode::ClampToEdge,
-                mag_filter: FilterMode::Linear,
-                min_filter: FilterMode::Linear,
-                compare: Some(CompareFunc::LessEqual),
-            })
-            .map_err(|e| e.to_string())?;
-        let scene_ext_bg = create_scene_ext_bg(
-            backend,
-            scene_ext_layout,
-            scene_buf,
+        let material_layout = match create_material_layout(backend) {
+            Ok(l) => l,
+            Err(e) => {
+                backend.destroy_bind_group_layout(scene_ext_layout);
+                return Err(e);
+            }
+        };
+        let MultiDrawInitResources {
             lighting_buffer,
             dummy_shadow_tex,
             shadow_sampler,
+            scene_ext_bg,
+            default_tex,
+            instance_buffer,
+        } = create_multi_draw_resources(
+            backend,
+            scene_ext_layout,
+            material_layout,
+            scene_buf,
+            lighting_stride,
+            lighting_cap,
+            INITIAL_INSTANCES,
         )?;
-        let default_tex = Texture3D::white_1x1(backend);
-        let instance_buffer = backend
-            .create_buffer(&BufferDesc {
-                label: "mp-3d-instances",
-                size: u64::from(INITIAL_INSTANCES) * core::mem::size_of::<InstanceData3D>() as u64,
-                usage: BufferUsage::VERTEX | BufferUsage::COPY_DST,
-            })
-            .map_err(|e| e.to_string())?;
         let mut state = Self {
             format,
             scene_ext_layout,
@@ -129,7 +107,13 @@ impl MultiDrawState {
             deferred_buffers: Vec::new(),
             deferred_bind_groups: Vec::new(),
         };
-        state.default_material = state.create_material(backend, MaterialDesc3D::default())?;
+        match state.create_material(backend, MaterialDesc3D::default()) {
+            Ok(mat) => state.default_material = mat,
+            Err(e) => {
+                state.destroy(backend);
+                return Err(e);
+            }
+        }
         Ok(state)
     }
 

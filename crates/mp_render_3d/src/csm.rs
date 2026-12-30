@@ -39,6 +39,12 @@ pub fn compute_cascade_splits(
     splits
 }
 
+/// Shared effective cascade resolution clamped to the backend's 2×2 atlas limit.
+#[inline]
+pub fn effective_cascade_resolution(max_dim: u32, requested: u32) -> u32 {
+    requested.clamp(64, max_dim.max(128) / 2)
+}
+
 /// Compute bounding-sphere texel-snapped Standard-Z ortho matrices for each cascade.
 pub fn compute_cascades(
     camera: &Camera3D,
@@ -46,9 +52,22 @@ pub fn compute_cascades(
     light_dir: [f32; 3],
     csm: &CsmConfig,
 ) -> CsmCascades {
+    let res = effective_cascade_resolution(u32::MAX, csm.cascade_resolution) as f32;
+    compute_cascades_with_resolution(camera, aspect, light_dir, csm, res)
+}
+
+/// Compute bounding-sphere texel-snapped Standard-Z ortho matrices using an explicit
+/// effective cascade resolution (matching [`effective_cascade_resolution`]).
+pub fn compute_cascades_with_resolution(
+    camera: &Camera3D,
+    aspect: f32,
+    light_dir: [f32; 3],
+    csm: &CsmConfig,
+    res: f32,
+) -> CsmCascades {
     let count = csm.cascade_count.clamp(1, MAX_CSM_CASCADES as u32);
     let splits = compute_cascade_splits(camera.near, csm.shadow_distance, csm);
-    let res = csm.cascade_resolution.max(64) as f32;
+    let res = res.max(64.0);
     let dir = norm3(light_dir, [0.0, -1.0, 0.0]);
     let up = if dir[1].abs() > 0.95 {
         [0.0, 0.0, 1.0]

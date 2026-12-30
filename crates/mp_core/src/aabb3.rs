@@ -101,7 +101,10 @@ impl Aabb3 {
         }
     }
 
-    /// Returns `true` if `self` and `other` overlap (inclusive).
+    /// Returns `true` if `self` and `other` overlap (inclusive on touching faces/edges).
+    ///
+    /// Note: unlike [`crate::Aabb2d::overlaps`], which is strict on touching
+    /// edges, two 3D boxes that share a boundary face, edge, or corner return `true`.
     #[inline]
     pub fn intersects(&self, other: &Self) -> bool {
         self.min[0] <= other.max[0]

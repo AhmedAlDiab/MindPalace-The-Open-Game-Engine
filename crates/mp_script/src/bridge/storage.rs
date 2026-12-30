@@ -1,23 +1,28 @@
 //! Scoped flat access to the app's deterministic in-memory script storage.
 
 use mlua::{Lua, Table};
-use mp_platform::storage::validate_key;
+use mp_platform::storage::{MAX_KEY_LEN, validate_key};
 use mp_runtime::{GameApp, StorageRequest};
 
 use super::stack;
 
 const PREFIX: &[u8] = b"script.";
+/// Maximum user-facing script storage key length (`MAX_KEY_LEN - "script.".len()` = 57 bytes)
+/// so the namespaced `"script.<key>"` key always fits within `mp_platform::storage::MAX_KEY_LEN`.
+pub(super) const MAX_SCRIPT_KEY_LEN: usize = MAX_KEY_LEN - PREFIX.len();
 pub(super) const MAX_VALUE_BYTES: usize = 4096;
 
 /// Build a validated namespaced key without allocating.
-fn storage_key<'a>(key: &str, bytes: &'a mut [u8; 64]) -> Option<&'a str> {
-    if key.len() > bytes.len() - PREFIX.len() || validate_key(key).is_err() {
+fn storage_key<'a>(key: &str, bytes: &'a mut [u8; MAX_KEY_LEN]) -> Option<&'a str> {
+    if key.len() > MAX_SCRIPT_KEY_LEN || validate_key(key).is_err() {
         return None;
     }
     let end = PREFIX.len() + key.len();
     bytes[..PREFIX.len()].copy_from_slice(PREFIX);
     bytes[PREFIX.len()..end].copy_from_slice(key.as_bytes());
-    std::str::from_utf8(&bytes[..end]).ok()
+    let full = std::str::from_utf8(&bytes[..end]).ok()?;
+    validate_key(full).ok()?;
+    Some(full)
 }
 
 pub(super) fn get(app: &GameApp, key: &str, out: &mut [u8; MAX_VALUE_BYTES]) -> Option<usize> {
@@ -138,4 +143,23 @@ pub(super) fn bind_storage(lua: &Lua, mp: &Table) -> mlua::Result<()> {
     let reader: mlua::Function = buffer.get("readstring")?;
     let scratch = lua.create_buffer([0u8; MAX_VALUE_BYTES])?;
     stack::bind_storage_callbacks(lua, mp, reader, scratch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn script_key_budget_matches_platform_max_key_len() {
+        assert_eq!(MAX_SCRIPT_KEY_LEN, MAX_KEY_LEN - PREFIX.len());
+        let mut buf = [0u8; MAX_KEY_LEN];
+        let max_key = "a".repeat(MAX_SCRIPT_KEY_LEN);
+        let full = storage_key(&max_key, &mut buf).expect("max script key must fit");
+        assert_eq!(full.len(), MAX_KEY_LEN);
+        assert!(full.starts_with("script."));
+        assert_eq!(validate_key(full), Ok(()));
+
+        let too_long = "a".repeat(MAX_SCRIPT_KEY_LEN + 1);
+        assert_eq!(storage_key(&too_long, &mut buf), None);
+    }
 }

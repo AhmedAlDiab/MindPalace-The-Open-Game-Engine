@@ -206,6 +206,39 @@ pub fn drain_platform(app: &mut GameApp, shim: &EngineShim<impl PlatformServices
     }
 }
 
+/// Internal launch-gate storage probe key excluded from user-visible listings.
+#[cfg(any(target_os = "android", test))]
+pub(crate) const LAUNCH_PROBE_KEY: &str = "mp.launch.probe";
+
+/// Exclude the internal launch probe key from `StorageReply::Keys`.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn strip_launch_probe_key(
+    reply: mp_platform::StorageReply,
+) -> mp_platform::StorageReply {
+    match reply {
+        mp_platform::StorageReply::Keys(mut keys) => {
+            keys.retain(|k| k != LAUNCH_PROBE_KEY);
+            mp_platform::StorageReply::Keys(keys)
+        }
+        other => other,
+    }
+}
+
+/// Run an offscreen format-swapped render closure while propagating rebuild errors.
+#[cfg(test)]
+pub(crate) fn format_swap_error_check<E: std::fmt::Display>(
+    rebuild_target: Result<(), E>,
+    work: impl FnOnce() -> Result<Vec<u8>, String>,
+    rebuild_restore: impl FnOnce() -> Result<(), E>,
+) -> Result<Vec<u8>, String> {
+    rebuild_target.map_err(|e| format!("screenshot format rebuild failed: {e}"))?;
+    let work_res = work();
+    let restore_res = rebuild_restore();
+    let pixels = work_res?;
+    restore_res.map_err(|e| format!("screenshot format restore failed: {e}"))?;
+    Ok(pixels)
+}
+
 #[cfg(test)]
 #[path = "services_tests.rs"]
 mod tests;

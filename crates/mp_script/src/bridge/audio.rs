@@ -68,8 +68,10 @@ pub(super) fn play_sfx(stack: &Stack) -> mlua::Result<bool> {
                 pitch,
                 looping: false,
             });
-            app.audio_mut()
-                .is_some_and(|audio| audio.play_on_bus(clip, bus, gain, pitch, false).is_ok())
+            let dispatched = app
+                .audio_mut()
+                .is_some_and(|audio| audio.play_on_bus(clip, bus, gain, pitch, false).is_ok());
+            dispatched || !app.audio_trace().is_empty()
         },
     )
 }

@@ -28,6 +28,15 @@ pub(crate) enum ScreenshotWriteDone {
     },
 }
 
+fn fail_screenshot(host: &mut PlayerHost, label: String, error: impl Into<String>) {
+    host.app.apply_screenshot_reply(ScreenshotReply {
+        ok: false,
+        label,
+        path: None,
+        error: Some(error.into()),
+    });
+}
+
 /// Apply completed background `.rgba` writes before accepting a new request.
 fn drain_screenshot_writes(host: &mut PlayerHost) {
     while let Ok(done) = host.screenshot_write_rx.try_recv() {
@@ -56,12 +65,7 @@ fn drain_screenshot_writes(host: &mut PlayerHost) {
                 });
             }
             ScreenshotWriteDone::Failed { label, error } => {
-                host.app.apply_screenshot_reply(ScreenshotReply {
-                    ok: false,
-                    label,
-                    path: None,
-                    error: Some(error),
-                });
+                fail_screenshot(host, label, error);
             }
         }
     }
@@ -73,12 +77,7 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
         return;
     };
     let Some(mut backend) = renderer.backend() else {
-        host.app.apply_screenshot_reply(ScreenshotReply {
-            ok: false,
-            label: req.label,
-            path: None,
-            error: Some("no GPU backend".to_owned()),
-        });
+        fail_screenshot(host, req.label, "no GPU backend");
         return;
     };
     let (width, height) = host.app.canvas_size();
@@ -97,12 +96,7 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
     host.batch.clear();
     host.batch.extend(host.quads.iter().copied());
     if host.renderer.is_none() {
-        host.app.apply_screenshot_reply(ScreenshotReply {
-            ok: false,
-            label: req.label,
-            path: None,
-            error: Some("renderer unavailable".to_owned()),
-        });
+        fail_screenshot(host, req.label, "renderer unavailable");
         return;
     }
     let stage_clears = if let Some(stage) = host.render_stage.as_mut() {
@@ -141,72 +135,88 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
             copy_src: true,
         });
         match rt_result {
-            Err(err) => Err(err),
+            Err(err) => Err(err.to_string()),
             Ok(rt) => {
                 let target = mp_render::RenderTargetRef::Offscreen(rt.id);
                 let prev_format = renderer2d.format();
-                if prev_format != target_format {
-                    let _ = renderer2d.rebuild_for_format(&mut backend, target_format);
-                }
-                let mut cmd = mp_render::CommandList::new();
-                renderer2d.begin_frame();
-                if !stage_clears {
-                    cmd.clear_color(target, clear);
-                }
-                if let Some(stage) = render_stage.as_mut() {
-                    let mut frame = mp_render::FrameContext {
-                        backend: &mut backend,
-                        cmd: &mut cmd,
-                        target,
-                        format: target_format,
-                        width,
-                        height,
-                        clear_this_pass: stage_clears,
-                        clear_color: clear,
-                    };
-                    stage.draw(&mut frame);
-                }
-                renderer2d.record(
-                    &mut backend,
-                    &mut cmd,
-                    target,
-                    canvas,
-                    camera,
-                    viewport,
-                    batch,
-                );
-                if hide_ui {
-                    ui_base.clear();
-                    ui_scroll.clear();
-                    ui_overlay.clear();
+                let rebuild_err = if prev_format != target_format {
+                    renderer2d
+                        .rebuild_for_format(&mut backend, target_format)
+                        .err()
                 } else {
-                    let first_instance = batch.len() as u32;
-                    draw_ui_passes(
-                        app,
-                        ui.as_ref(),
-                        canvas,
-                        (width, height),
-                        camera,
-                        viewport,
-                        insets,
+                    None
+                };
+                if let Some(err) = rebuild_err {
+                    backend.destroy_render_target(rt.id);
+                    Err(format!("screenshot format rebuild failed: {err}"))
+                } else {
+                    let mut cmd = mp_render::CommandList::new();
+                    renderer2d.begin_frame();
+                    if !stage_clears {
+                        cmd.clear_color(target, clear);
+                    }
+                    if let Some(stage) = render_stage.as_mut() {
+                        let mut frame = mp_render::FrameContext {
+                            backend: &mut backend,
+                            cmd: &mut cmd,
+                            target,
+                            format: target_format,
+                            width,
+                            height,
+                            clear_this_pass: stage_clears,
+                            clear_color: clear,
+                        };
+                        stage.draw(&mut frame);
+                    }
+                    renderer2d.record(
                         &mut backend,
                         &mut cmd,
                         target,
-                        renderer2d,
-                        first_instance,
-                        ui_base,
-                        ui_scroll,
-                        ui_overlay,
+                        canvas,
+                        camera,
+                        viewport,
+                        batch,
                     );
+                    if hide_ui {
+                        ui_base.clear();
+                        ui_scroll.clear();
+                        ui_overlay.clear();
+                    } else {
+                        let first_instance = batch.len() as u32;
+                        draw_ui_passes(
+                            app,
+                            ui.as_ref(),
+                            canvas,
+                            (width, height),
+                            camera,
+                            viewport,
+                            insets,
+                            &mut backend,
+                            &mut cmd,
+                            target,
+                            renderer2d,
+                            first_instance,
+                            ui_base,
+                            ui_scroll,
+                            ui_overlay,
+                        );
+                    }
+                    let readback = backend
+                        .submit(&cmd)
+                        .and_then(|()| backend.read_render_target_rgba(rt.id))
+                        .map_err(|e| e.to_string());
+                    backend.destroy_render_target(rt.id);
+                    let restore_res = if renderer2d.format() != prev_format {
+                        renderer2d.rebuild_for_format(&mut backend, prev_format)
+                    } else {
+                        Ok(())
+                    };
+                    readback.and_then(|rgba| {
+                        restore_res
+                            .map(|()| rgba)
+                            .map_err(|err| format!("screenshot format restore failed: {err}"))
+                    })
                 }
-                let readback = backend
-                    .submit(&cmd)
-                    .and_then(|()| backend.read_render_target_rgba(rt.id));
-                backend.destroy_render_target(rt.id);
-                if renderer2d.format() != prev_format {
-                    let _ = renderer2d.rebuild_for_format(&mut backend, prev_format);
-                }
-                readback
             }
         }
     };
@@ -215,21 +225,11 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
             let needs_host = req.action.wants_save() || req.action.wants_share();
             if needs_host {
                 if host.screenshot_writes_in_flight >= MAX_PENDING_SCREENSHOT_WRITES {
-                    host.app.apply_screenshot_reply(ScreenshotReply {
-                        ok: false,
-                        label: req.label,
-                        path: None,
-                        error: Some("screenshot save queue full".to_owned()),
-                    });
+                    fail_screenshot(host, req.label, "screenshot save queue full");
                     return;
                 }
                 let Some(dir) = host.shim.storage().internal_data_dir() else {
-                    host.app.apply_screenshot_reply(ScreenshotReply {
-                        ok: false,
-                        label: req.label,
-                        path: None,
-                        error: Some("internal data dir unavailable".to_owned()),
-                    });
+                    fail_screenshot(host, req.label, "internal data dir unavailable");
                     return;
                 };
                 let seq = NEXT_CAPTURE.fetch_add(1, Ordering::Relaxed);
@@ -262,12 +262,7 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
                 if let Err(error) = spawned {
                     host.screenshot_writes_in_flight =
                         host.screenshot_writes_in_flight.saturating_sub(1);
-                    host.app.apply_screenshot_reply(ScreenshotReply {
-                        ok: false,
-                        label: req.label,
-                        path: None,
-                        error: Some(error.to_string()),
-                    });
+                    fail_screenshot(host, req.label, error.to_string());
                 }
                 return;
             }
@@ -279,12 +274,7 @@ pub(crate) fn pump_screenshot(host: &mut PlayerHost, renderer: &mut RenderManage
             });
         }
         Err(err) => {
-            host.app.apply_screenshot_reply(ScreenshotReply {
-                ok: false,
-                label: req.label,
-                path: None,
-                error: Some(err.to_string()),
-            });
+            fail_screenshot(host, req.label, err.to_string());
         }
     }
 }

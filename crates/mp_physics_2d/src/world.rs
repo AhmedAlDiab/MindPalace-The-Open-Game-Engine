@@ -3,6 +3,10 @@
 use crate::body::{BodyId, BodyType, RigidBody2D};
 use crate::ccd_sleep;
 use crate::joint::{JointId, PinJoint2D, solve_pin_joint, warm_start_pin_joint};
+use crate::joint_extra::{
+    DistanceJoint2D, JointBreakEvent, WeldJoint2D, solve_distance_joint, solve_weld_joint,
+    warm_start_distance_joint, warm_start_weld_joint,
+};
 use crate::material::{MaterialId, MaterialTable, SharedMaterial};
 use crate::narrowphase::{Contact2D, collide_bodies};
 use crate::sensor::{SensorTracker, TriggerEvent};
@@ -69,6 +73,10 @@ pub struct PhysicsWorld2D {
     pub config: PhysicsConfig,
     bodies: Box<[Option<RigidBody2D>; MAX_BODIES]>,
     joints: Box<[Option<PinJoint2D>; MAX_JOINTS]>,
+    distance_joints: Box<[Option<DistanceJoint2D>; MAX_JOINTS]>,
+    weld_joints: Box<[Option<WeldJoint2D>; MAX_JOINTS]>,
+    joint_breaks: Box<[JointBreakEvent; MAX_JOINTS]>,
+    joint_break_count: usize,
     wells: Box<[Option<GravityWell2D>; MAX_WELLS]>,
     materials: MaterialTable,
     contacts: Box<[Contact2D; MAX_CONTACTS]>,
@@ -106,6 +114,10 @@ impl PhysicsWorld2D {
             config,
             bodies: Box::new([None; MAX_BODIES]),
             joints: Box::new([None; MAX_JOINTS]),
+            distance_joints: Box::new([None; MAX_JOINTS]),
+            weld_joints: Box::new([None; MAX_JOINTS]),
+            joint_breaks: Box::new([JointBreakEvent::default(); MAX_JOINTS]),
+            joint_break_count: 0,
             wells: Box::new([None; MAX_WELLS]),
             materials: MaterialTable::new(),
             contacts: Box::new([Contact2D::default(); MAX_CONTACTS]),
@@ -179,6 +191,16 @@ impl PhysicsWorld2D {
                     *j = None;
                 }
             }
+            for j in self.distance_joints.iter_mut() {
+                if j.is_some_and(|jn| jn.body_a == id || jn.body_b == id) {
+                    *j = None;
+                }
+            }
+            for j in self.weld_joints.iter_mut() {
+                if j.is_some_and(|jn| jn.body_a == id || jn.body_b == id) {
+                    *j = None;
+                }
+            }
             true
         } else {
             false
@@ -233,6 +255,83 @@ impl PhysicsWorld2D {
         };
         *slot = None;
         true
+    }
+
+    /// Add distance joint.
+    pub fn add_distance_joint(&mut self, mut joint: DistanceJoint2D) -> Option<JointId> {
+        if joint.body_a == joint.body_b
+            || self.body(joint.body_a).is_none()
+            || self.body(joint.body_b).is_none()
+        {
+            return None;
+        }
+        let raw = self.next_joint_id?;
+        let slot = self.distance_joints.iter_mut().find(|s| s.is_none())?;
+        self.next_joint_id = raw.checked_add(1);
+        joint.id = JointId(raw);
+        *slot = Some(joint);
+        Some(JointId(raw))
+    }
+
+    /// Distance joint.
+    pub fn distance_joint(&self, id: JointId) -> Option<&DistanceJoint2D> {
+        self.distance_joints
+            .iter()
+            .find_map(|s| s.as_ref().filter(|j| j.id == id))
+    }
+
+    /// Remove distance joint.
+    pub fn remove_distance_joint(&mut self, id: JointId) -> bool {
+        let Some(slot) = self
+            .distance_joints
+            .iter_mut()
+            .find(|s| s.is_some_and(|j| j.id == id))
+        else {
+            return false;
+        };
+        *slot = None;
+        true
+    }
+
+    /// Add weld joint.
+    pub fn add_weld_joint(&mut self, mut joint: WeldJoint2D) -> Option<JointId> {
+        if joint.body_a == joint.body_b
+            || self.body(joint.body_a).is_none()
+            || self.body(joint.body_b).is_none()
+        {
+            return None;
+        }
+        let raw = self.next_joint_id?;
+        let slot = self.weld_joints.iter_mut().find(|s| s.is_none())?;
+        self.next_joint_id = raw.checked_add(1);
+        joint.id = JointId(raw);
+        *slot = Some(joint);
+        Some(JointId(raw))
+    }
+
+    /// Weld joint.
+    pub fn weld_joint(&self, id: JointId) -> Option<&WeldJoint2D> {
+        self.weld_joints
+            .iter()
+            .find_map(|s| s.as_ref().filter(|j| j.id == id))
+    }
+
+    /// Remove weld joint.
+    pub fn remove_weld_joint(&mut self, id: JointId) -> bool {
+        let Some(slot) = self
+            .weld_joints
+            .iter_mut()
+            .find(|s| s.is_some_and(|j| j.id == id))
+        else {
+            return false;
+        };
+        *slot = None;
+        true
+    }
+
+    /// Deterministic joint break events emitted during the most recent `step`.
+    pub fn joint_break_events(&self) -> &[JointBreakEvent] {
+        &self.joint_breaks[..self.joint_break_count]
     }
 
     /// Add gravity well.
@@ -329,6 +428,7 @@ impl PhysicsWorld2D {
         // 2. Zero-alloc 1D sort-and-sweep broadphase + narrowphase contact detection.
         self.contact_count = 0;
         self.dropped_contacts = 0;
+        self.joint_break_count = 0;
         self.sensors.begin_step();
         let mut live = 0usize;
         for i in 0..MAX_BODIES {
@@ -419,6 +519,34 @@ impl PhysicsWorld2D {
                 }
             }
         }
+        for ji in 0..MAX_JOINTS {
+            if let Some(joint) = self.distance_joints[ji].as_mut()
+                && let (Some(ia), Some(ib)) = (
+                    self.body_index.get(joint.body_a.0),
+                    self.body_index.get(joint.body_b.0),
+                )
+                && ia != ib
+            {
+                let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
+                if let (Some(ba), Some(bb)) = (a.as_mut(), b.as_mut()) {
+                    warm_start_distance_joint(ba, bb, joint);
+                }
+            }
+        }
+        for ji in 0..MAX_JOINTS {
+            if let Some(joint) = self.weld_joints[ji].as_mut()
+                && let (Some(ia), Some(ib)) = (
+                    self.body_index.get(joint.body_a.0),
+                    self.body_index.get(joint.body_b.0),
+                )
+                && ia != ib
+            {
+                let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
+                if let (Some(ba), Some(bb)) = (a.as_mut(), b.as_mut()) {
+                    warm_start_weld_joint(ba, bb, joint);
+                }
+            }
+        }
 
         // 4. Sequential impulse velocity iterations (contacts + pin joints).
         let vel_iters = self
@@ -462,6 +590,49 @@ impl PhysicsWorld2D {
                     let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
                     if let (Some(ba), Some(bb)) = (a.as_mut(), b.as_mut()) {
                         solve_pin_joint(ba, bb, joint, dt);
+                    }
+                }
+            }
+            for ji in 0..MAX_JOINTS {
+                let mut broke = None;
+                if let Some(joint) = self.distance_joints[ji].as_mut()
+                    && let (Some(ia), Some(ib)) = (
+                        self.body_index.get(joint.body_a.0),
+                        self.body_index.get(joint.body_b.0),
+                    )
+                    && ia != ib
+                {
+                    let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
+                    if let (Some(ba), Some(bb)) = (a.as_mut(), b.as_mut())
+                        && let Some(tension) = solve_distance_joint(ba, bb, joint, dt)
+                    {
+                        broke = Some(JointBreakEvent {
+                            joint_id: joint.id,
+                            body_a: joint.body_a,
+                            body_b: joint.body_b,
+                            tension,
+                        });
+                    }
+                }
+                if let Some(ev) = broke {
+                    self.distance_joints[ji] = None;
+                    if self.joint_break_count < MAX_JOINTS {
+                        self.joint_breaks[self.joint_break_count] = ev;
+                        self.joint_break_count += 1;
+                    }
+                }
+            }
+            for ji in 0..MAX_JOINTS {
+                if let Some(joint) = self.weld_joints[ji].as_mut()
+                    && let (Some(ia), Some(ib)) = (
+                        self.body_index.get(joint.body_a.0),
+                        self.body_index.get(joint.body_b.0),
+                    )
+                    && ia != ib
+                {
+                    let (a, b) = pair_mut(&mut *self.bodies, ia, ib);
+                    if let (Some(ba), Some(bb)) = (a.as_mut(), b.as_mut()) {
+                        solve_weld_joint(ba, bb, joint, dt);
                     }
                 }
             }

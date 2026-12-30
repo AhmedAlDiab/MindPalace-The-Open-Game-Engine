@@ -166,6 +166,7 @@ public class PackageManager {
             r#"package android.util;
 import mp.harness.TestSink;
 public final class Log {
+    public static int v(String t, String m) { TestSink.log("V", t, m); return 0; }
     public static int i(String t, String m) { TestSink.log("I", t, m); return 0; }
     public static int w(String t, String m) { TestSink.log("W", t, m); return 0; }
     public static int w(String t, String m, Throwable e) { TestSink.log("W", t, m); return 0; }

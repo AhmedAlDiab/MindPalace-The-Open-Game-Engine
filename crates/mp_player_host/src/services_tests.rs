@@ -156,3 +156,30 @@ fn billing_and_games_events_route_to_runtime_queues() {
     assert_eq!(ime.kind, mp_runtime::host_requests::ImeEventKind::Submit);
     assert_eq!(ime.text, "Player1");
 }
+
+#[test]
+fn strip_launch_probe_key_removes_only_probe_entry() {
+    let reply = mp_platform::StorageReply::Keys(vec![
+        "save_1".to_owned(),
+        LAUNCH_PROBE_KEY.to_owned(),
+        "prefs".to_owned(),
+    ]);
+    assert_eq!(
+        strip_launch_probe_key(reply),
+        mp_platform::StorageReply::Keys(vec!["save_1".to_owned(), "prefs".to_owned()])
+    );
+}
+
+#[test]
+fn format_swap_error_check_propagates_rebuild_and_restore_errors() {
+    let err = format_swap_error_check(Err("target fail"), || Ok(vec![1]), || Ok(()));
+    assert!(err.unwrap_err().contains("target fail"));
+
+    let err = format_swap_error_check(Ok::<(), &str>(()), || Ok(vec![1]), || Err("restore fail"));
+    assert!(err.unwrap_err().contains("restore fail"));
+
+    assert_eq!(
+        format_swap_error_check(Ok::<(), &str>(()), || Ok(vec![4, 2]), || Ok(())),
+        Ok(vec![4, 2])
+    );
+}

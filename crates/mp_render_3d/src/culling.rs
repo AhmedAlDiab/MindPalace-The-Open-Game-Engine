@@ -120,7 +120,7 @@ impl SoftwareOccluder3D {
         let Some((min_x, max_x, min_y, max_y, _max_z, min_z)) = project_aabb_rect(vp, aabb) else {
             return;
         };
-        if min_z <= 0.0 {
+        if min_z <= 0.0 || min_z >= 1.0 {
             return;
         }
         // Inset by 1 cell conservatively when wide enough to avoid silhouette leaks.

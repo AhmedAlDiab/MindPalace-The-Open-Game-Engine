@@ -160,36 +160,65 @@ pub fn sample_clip_into(
         } else {
             alpha
         };
+        let dt = (ch.times[i1] - ch.times[i0]).max(0.0);
+        let is_cubic = ch.interpolation == Interpolation3D::CubicSpline && i0 != i1;
         let target = ch.target_index as usize;
         match ch.path {
             ChannelPath3D::Translation if target < pose.translations.len() => {
-                pose.translations[target] = lerp_vec3(&ch.values, i0, i1, interp_alpha);
+                pose.translations[target] = if is_cubic {
+                    hermite_vec3(&ch.values, i0, i1, alpha, dt)
+                } else {
+                    lerp_vec3(&ch.values, i0, i1, interp_alpha)
+                };
             }
             ChannelPath3D::Scale if target < pose.scales.len() => {
-                pose.scales[target] = lerp_vec3(&ch.values, i0, i1, interp_alpha);
+                pose.scales[target] = if is_cubic {
+                    hermite_vec3(&ch.values, i0, i1, alpha, dt)
+                } else {
+                    lerp_vec3(&ch.values, i0, i1, interp_alpha)
+                };
             }
             ChannelPath3D::Rotation if target < pose.rotations.len() => {
-                pose.rotations[target] = slerp_quat(&ch.values, i0, i1, interp_alpha);
+                pose.rotations[target] = if is_cubic {
+                    hermite_quat(&ch.values, i0, i1, alpha, dt)
+                } else {
+                    slerp_quat(&ch.values, i0, i1, interp_alpha)
+                };
             }
             ChannelPath3D::MorphWeights if !morph_weights.is_empty() => {
                 let stride = ch.morph_target_count();
                 if stride == 0 {
                     continue;
                 }
-                let base = |i: usize| {
-                    if ch.interpolation == Interpolation3D::CubicSpline {
-                        (i * 3 + 1) * stride
-                    } else {
-                        i * stride
-                    }
-                };
-                let b0 = base(i0);
-                let b1 = base(i1);
                 let count = morph_weights.len().min(stride);
-                for (w_idx, slot) in morph_weights[..count].iter_mut().enumerate() {
-                    let a = ch.values.get(b0 + w_idx).copied().unwrap_or(0.0);
-                    let b = ch.values.get(b1 + w_idx).copied().unwrap_or(a);
-                    *slot = a + (b - a) * interp_alpha;
+                if is_cubic {
+                    let v0 = (i0 * 3 + 1) * stride;
+                    let o0 = (i0 * 3 + 2) * stride;
+                    let in1 = (i1 * 3) * stride;
+                    let v1 = (i1 * 3 + 1) * stride;
+                    let (h00, h10, h01, h11) = hermite_basis(alpha);
+                    for (w_idx, slot) in morph_weights[..count].iter_mut().enumerate() {
+                        let p0 = ch.values.get(v0 + w_idx).copied().unwrap_or(0.0);
+                        let m0 = ch.values.get(o0 + w_idx).copied().unwrap_or(0.0) * dt;
+                        let p1 = ch.values.get(v1 + w_idx).copied().unwrap_or(p0);
+                        let m1 = ch.values.get(in1 + w_idx).copied().unwrap_or(0.0) * dt;
+                        *slot = h00 * p0 + h10 * m0 + h01 * p1 + h11 * m1;
+                    }
+                } else {
+                    let base = |i: usize| {
+                        if ch.interpolation == Interpolation3D::CubicSpline {
+                            (i * 3 + 1) * stride
+                        } else {
+                            i * stride
+                        }
+                    };
+                    let b0 = base(i0);
+                    let b1 = base(i1);
+                    for (w_idx, slot) in morph_weights[..count].iter_mut().enumerate() {
+                        let a = ch.values.get(b0 + w_idx).copied().unwrap_or(0.0);
+                        let b = ch.values.get(b1 + w_idx).copied().unwrap_or(a);
+                        *slot = a + (b - a) * interp_alpha;
+                    }
                 }
             }
             _ => {}
@@ -223,6 +252,52 @@ fn find_keyframe(times: &[f32], t: f32) -> (usize, usize, f32) {
         0.0
     };
     (lo, hi, alpha)
+}
+
+fn hermite_basis(t: f32) -> (f32, f32, f32, f32) {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    (
+        2.0 * t3 - 3.0 * t2 + 1.0,
+        t3 - 2.0 * t2 + t,
+        -2.0 * t3 + 3.0 * t2,
+        t3 - t2,
+    )
+}
+
+fn hermite_vec3(values: &[f32], i0: usize, i1: usize, t: f32, dt: f32) -> [f32; 3] {
+    let v0 = (i0 * 3 + 1) * 3;
+    let o0 = (i0 * 3 + 2) * 3;
+    let in1 = (i1 * 3) * 3;
+    let v1 = (i1 * 3 + 1) * 3;
+    let (h00, h10, h01, h11) = hermite_basis(t);
+    let get = |idx: usize| values.get(idx).copied().unwrap_or(0.0);
+    [
+        h00 * get(v0) + h10 * get(o0) * dt + h01 * get(v1) + h11 * get(in1) * dt,
+        h00 * get(v0 + 1) + h10 * get(o0 + 1) * dt + h01 * get(v1 + 1) + h11 * get(in1 + 1) * dt,
+        h00 * get(v0 + 2) + h10 * get(o0 + 2) * dt + h01 * get(v1 + 2) + h11 * get(in1 + 2) * dt,
+    ]
+}
+
+fn hermite_quat(values: &[f32], i0: usize, i1: usize, t: f32, dt: f32) -> [f32; 4] {
+    let v0 = (i0 * 3 + 1) * 4;
+    let o0 = (i0 * 3 + 2) * 4;
+    let in1 = (i1 * 3) * 4;
+    let v1 = (i1 * 3 + 1) * 4;
+    let (h00, h10, h01, h11) = hermite_basis(t);
+    let get = |idx: usize| values.get(idx).copied().unwrap_or(0.0);
+    let q = [
+        h00 * get(v0) + h10 * get(o0) * dt + h01 * get(v1) + h11 * get(in1) * dt,
+        h00 * get(v0 + 1) + h10 * get(o0 + 1) * dt + h01 * get(v1 + 1) + h11 * get(in1 + 1) * dt,
+        h00 * get(v0 + 2) + h10 * get(o0 + 2) * dt + h01 * get(v1 + 2) + h11 * get(in1 + 2) * dt,
+        h00 * get(v0 + 3) + h10 * get(o0 + 3) * dt + h01 * get(v1 + 3) + h11 * get(in1 + 3) * dt,
+    ];
+    let len = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    if len > 1e-8 {
+        [q[0] / len, q[1] / len, q[2] / len, q[3] / len]
+    } else {
+        [0.0, 0.0, 0.0, 1.0]
+    }
 }
 
 fn lerp_vec3(values: &[f32], i0: usize, i1: usize, alpha: f32) -> [f32; 3] {

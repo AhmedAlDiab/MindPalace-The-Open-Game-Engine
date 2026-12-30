@@ -147,6 +147,8 @@ pub(crate) fn run_shots(
                 [canvas_w as f32, canvas_h as f32],
             );
             diagnostics.dropped_gesture_count = app.dropped_gesture_count();
+            diagnostics.dropped_buffered_touches = app.dropped_buffered_touches();
+            diagnostics.dropped_stroke_events = app.dropped_stroke_events();
             diagnostics.dropped_colliders = app.dropped_colliders();
             diagnostics.dropped_tweens = app.dropped_tweens();
             diagnostics.dropped_timelines = app.dropped_timelines();

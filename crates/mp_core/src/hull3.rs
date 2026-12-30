@@ -34,8 +34,10 @@ pub struct ConvexHull3 {
     pub vertices: Vec<[f32; 3]>,
     /// Triangles.
     pub triangles: Vec<[u32; 3]>,
-    /// Bounds.
+    /// Bounds computed from the final hull `vertices`.
     pub bounds: Aabb3,
+    /// Whether expansion stopped at `max_verts` with input points still outside.
+    pub truncated: bool,
 }
 
 /// Fits an axis-aligned bounding box to `points`.
@@ -120,8 +122,12 @@ pub fn fit_convex_hull3(points: &[[f32; 3]], max_verts: usize) -> Option<ConvexH
     if unique.len() < 4 {
         return None;
     }
-    let bounds = Aabb3::from_points(&unique)?;
-    let (i0, i1, i2, i3) = initial_simplex(&unique)?;
+    let input_bounds = Aabb3::from_points(&unique)?;
+    let max_extent = (input_bounds.max[0] - input_bounds.min[0])
+        .max(input_bounds.max[1] - input_bounds.min[1])
+        .max(input_bounds.max[2] - input_bounds.min[2]);
+    let eps = (1e-6_f32 * max_extent).max(1e-12);
+    let (i0, i1, i2, i3) = initial_simplex(&unique, max_extent)?;
     let mut verts = vec![unique[i0], unique[i1], unique[i2], unique[i3]];
     let interior = verts
         .iter()
@@ -144,7 +150,7 @@ pub fn fit_convex_hull3(points: &[[f32; 3]], max_verts: usize) -> Option<ConvexH
 
     while verts.len() < max_verts {
         let mut best_idx: Option<usize> = None;
-        let mut best_dist = 1e-6_f32;
+        let mut best_dist = eps;
         for (pi, &p) in unique.iter().enumerate() {
             if used[pi] {
                 continue;
@@ -168,7 +174,7 @@ pub fn fit_convex_hull3(points: &[[f32; 3]], max_verts: usize) -> Option<ConvexH
         visible.clear();
         visible.extend(
             tris.iter()
-                .map(|&tri| plane_signed_distance(&verts, tri, vp) > 1e-6),
+                .map(|&tri| plane_signed_distance(&verts, tri, vp) > eps),
         );
         if !visible.iter().any(|&v| v) {
             continue;
@@ -205,22 +211,36 @@ pub fn fit_convex_hull3(points: &[[f32; 3]], max_verts: usize) -> Option<ConvexH
         core::mem::swap(&mut tris, &mut next_tris);
     }
 
+    let truncated = verts.len() == max_verts
+        && unique.iter().enumerate().any(|(pi, &p)| {
+            !used[pi] && {
+                let vp = Vec3::from_array(p);
+                tris.iter()
+                    .any(|&tri| plane_signed_distance(&verts, tri, vp) > eps)
+            }
+        });
+    let bounds = Aabb3::from_points(&verts).unwrap_or(input_bounds);
     tris.sort_unstable();
     Some(ConvexHull3 {
         vertices: verts,
         triangles: tris,
         bounds,
+        truncated,
     })
 }
 
-fn initial_simplex(unique: &[[f32; 3]]) -> Option<(usize, usize, usize, usize)> {
+fn initial_simplex(unique: &[[f32; 3]], max_extent: f32) -> Option<(usize, usize, usize, usize)> {
+    let scale = max_extent.max(1e-6);
+    let len_sq_eps = (1e-6_f32 * scale) * (1e-6_f32 * scale);
+    let area_sq_eps = (1e-6_f32 * scale * scale) * (1e-6_f32 * scale * scale);
+    let vol_eps = 1e-9_f32 * scale * scale * scale;
     let i0 = 0usize;
     let p0 = Vec3::from_array(unique[i0]);
     let i1 = argmax_tie(unique.len(), |i| {
         Vec3::from_array(unique[i]).distance_squared(p0)
     })?;
     let p1 = Vec3::from_array(unique[i1]);
-    if p1.distance_squared(p0) <= 1e-12 {
+    if p1.distance_squared(p0) <= len_sq_eps {
         return None;
     }
     let e01 = p1 - p0;
@@ -228,13 +248,13 @@ fn initial_simplex(unique: &[[f32; 3]]) -> Option<(usize, usize, usize, usize)> 
         e01.cross(Vec3::from_array(unique[i]) - p0).length_squared()
     })?;
     let base_n = e01.cross(Vec3::from_array(unique[i2]) - p0);
-    if base_n.length_squared() <= 1e-12 {
+    if base_n.length_squared() <= area_sq_eps {
         return None;
     }
     let i3 = argmax_tie(unique.len(), |i| {
         base_n.dot(Vec3::from_array(unique[i]) - p0).abs()
     })?;
-    if base_n.dot(Vec3::from_array(unique[i3]) - p0).abs() <= 1e-9 {
+    if base_n.dot(Vec3::from_array(unique[i3]) - p0).abs() <= vol_eps {
         return None;
     }
     Some((i0, i1, i2, i3))

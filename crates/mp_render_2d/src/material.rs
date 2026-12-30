@@ -1,7 +1,7 @@
 //! GLES3-safe custom 2D fragment material contract and WGSL validation.
 
 /// Maximum UTF-8 byte length accepted for a custom 2D fragment shader (256 KiB).
-pub const MAX_MATERIAL_SHADER_BYTES: usize = 256 * 1024;
+pub use mp_schema::MAX_MATERIAL_SHADER_BYTES;
 
 /// Fixed 64-byte uniform block passed to custom `fs_material` shaders.
 #[repr(C)]

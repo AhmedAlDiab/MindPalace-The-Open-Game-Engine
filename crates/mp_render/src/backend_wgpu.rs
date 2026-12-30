@@ -32,7 +32,7 @@ pub(crate) struct WgpuTexture {
     pub(crate) format: TextureFormat,
 }
 
-fn packed_texture_layout(
+pub(crate) fn packed_texture_layout(
     format: TextureFormat,
     width: u32,
     height: u32,

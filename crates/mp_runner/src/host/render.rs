@@ -104,6 +104,8 @@ pub(crate) fn render_frame(
             let mut diagnostics =
                 ui_diagnostics_for(&tree, &theme, font, [canvas.0 as f32, canvas.1 as f32]);
             diagnostics.dropped_gesture_count = app.dropped_gesture_count();
+            diagnostics.dropped_buffered_touches = app.dropped_buffered_touches();
+            diagnostics.dropped_stroke_events = app.dropped_stroke_events();
             diagnostics.dropped_colliders = app.dropped_colliders();
             diagnostics.dropped_tweens = app.dropped_tweens();
             diagnostics.dropped_timelines = app.dropped_timelines();

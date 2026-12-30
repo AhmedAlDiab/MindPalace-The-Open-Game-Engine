@@ -10,6 +10,7 @@ pub mod body;
 mod ccd_sleep;
 mod clip;
 pub mod joint;
+pub mod joint_extra;
 pub mod material;
 pub mod narrowphase;
 mod queries_geom;
@@ -26,6 +27,10 @@ mod world_hash;
 
 pub use body::{BodyId, BodyType, RigidBody2D};
 pub use joint::{JointId, PinJoint2D, solve_pin_joint, warm_start_pin_joint};
+pub use joint_extra::{
+    DistanceJoint2D, JointBreakEvent, WeldJoint2D, solve_distance_joint, solve_weld_joint,
+    warm_start_distance_joint, warm_start_weld_joint,
+};
 pub use material::{
     CombineRule, CompositeProperties, MAX_MATERIALS, Material2D, MaterialId, MaterialPiece,
     MaterialTable, SharedMaterial, composite_body_properties, polygon_density_properties,
@@ -44,6 +49,9 @@ pub use world::{
     MAX_BODIES, MAX_CONTACTS, MAX_JOINTS, MAX_POSITION_ITERATIONS, MAX_VELOCITY_ITERATIONS,
     MAX_WELLS, PhysicsConfig, PhysicsWorld2D,
 };
+
+#[cfg(test)]
+mod joint_extra_tests;
 
 #[cfg(test)]
 mod tests {

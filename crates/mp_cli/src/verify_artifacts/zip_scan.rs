@@ -22,10 +22,12 @@ impl ZipEntryMeta {
         }
         let name_len = u16::from_le_bytes(archive[off + 26..off + 28].try_into().ok()?) as usize;
         let extra_len = u16::from_le_bytes(archive[off + 28..off + 30].try_into().ok()?) as usize;
-        let start = off
-            .checked_add(30)?
-            .checked_add(name_len)?
-            .checked_add(extra_len)?;
+        let name_start = off.checked_add(30)?;
+        let name_end = name_start.checked_add(name_len)?;
+        if archive.get(name_start..name_end)? != self.name.as_bytes() {
+            return None;
+        }
+        let start = name_end.checked_add(extra_len)?;
         (start <= archive.len()).then_some(start)
     }
 
@@ -106,4 +108,47 @@ pub fn parse_central_directory(archive: &[u8]) -> Result<Vec<ZipEntryMeta>, Stri
         pos = next;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_local_header(name: &[u8], payload: &[u8]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        buf.extend_from_slice(&20u16.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        buf.extend_from_slice(name);
+        buf.extend_from_slice(payload);
+        buf
+    }
+
+    #[test]
+    fn data_offset_rejects_local_header_name_mismatch() {
+        let archive = make_local_header(b"actual.txt", b"hello");
+        let matching = ZipEntryMeta {
+            name: "actual.txt".to_owned(),
+            method: 0,
+            compressed_size: 5,
+            uncompressed_size: 5,
+            local_header_offset: 0,
+        };
+        assert_eq!(matching.data_offset(&archive), Some(30 + 10));
+        assert_eq!(matching.stored_bytes(&archive), Some(b"hello".as_slice()));
+
+        let mismatched = ZipEntryMeta {
+            name: "spoofed.txt".to_owned(),
+            ..matching
+        };
+        assert_eq!(mismatched.data_offset(&archive), None);
+        assert_eq!(mismatched.stored_bytes(&archive), None);
+    }
 }

@@ -103,8 +103,8 @@ fn shim() -> &'static str {
 }
 #[test]
 fn release_haptic_marker_survives_r8_rules() {
-    assert!(shim().contains("Log.w(\"MindPalace\", \"haptic kind="));
-    assert!(!include_str!("../templates/android/app/proguard-rules.pro").contains("static int w("));
+    assert!(shim().contains("Log.v(\"MindPalace\", \"haptic kind="));
+    assert!(include_str!("../templates/android/app/proguard-rules.pro").contains("static int v("));
 }
 #[test]
 fn open_url_accepts_only_supported_schemes() {

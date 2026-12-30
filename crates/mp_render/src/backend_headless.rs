@@ -422,12 +422,19 @@ impl GpuBackend for HeadlessRecorderBackend {
     fn write_buffer_immediate(
         &self,
         id: BufferId,
-        _offset: u64,
-        _data: &[u8],
+        offset: u64,
+        data: &[u8],
     ) -> Result<(), RenderError> {
-        self.buffers
+        let buf_size = *self
+            .buffers
             .get(id.arena(), id.index(), id.generation())
             .ok_or_else(|| RenderError::Readback("invalid buffer handle".into()))?;
+        if offset
+            .checked_add(data.len() as u64)
+            .is_none_or(|end| end > buf_size)
+        {
+            return Err(RenderError::Readback("buffer write out of bounds".into()));
+        }
         Ok(())
     }
 
@@ -451,13 +458,26 @@ impl GpuBackend for HeadlessRecorderBackend {
     fn write_texture(
         &self,
         id: TextureId,
-        _width: u32,
-        _height: u32,
-        _rgba: &[u8],
+        width: u32,
+        height: u32,
+        rgba: &[u8],
     ) -> Result<(), RenderError> {
-        self.textures
+        let &(tex_w, tex_h, format) = self
+            .textures
             .get(id.arena(), id.index(), id.generation())
             .ok_or_else(|| RenderError::Readback("invalid texture handle".into()))?;
+        if width == 0 || height == 0 || width > tex_w || height > tex_h {
+            return Err(RenderError::Readback(format!(
+                "texture write {width}x{height} out of bounds for {tex_w}x{tex_h}"
+            )));
+        }
+        let (_bpr, expected) = crate::backend_wgpu::packed_texture_layout(format, width, height)?;
+        if rgba.len() != expected {
+            return Err(RenderError::Readback(format!(
+                "texture write byte length mismatch: got {}, expected {expected}",
+                rgba.len()
+            )));
+        }
         Ok(())
     }
 
@@ -703,3 +723,46 @@ impl GpuBackend for HeadlessRecorderBackend {
 }
 
 impl AsyncGpuBackend for HeadlessRecorderBackend {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{BufferUsage, TextureUsage};
+
+    #[test]
+    fn write_buffer_immediate_checks_bounds() {
+        let mut backend = HeadlessRecorderBackend::new();
+        let buf = backend
+            .create_buffer(&BufferDesc {
+                label: "b",
+                size: 8,
+                usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
+            })
+            .unwrap();
+        assert!(backend.write_buffer_immediate(buf, 0, &[0u8; 8]).is_ok());
+        assert!(backend.write_buffer_immediate(buf, 4, &[0u8; 5]).is_err());
+        assert!(
+            backend
+                .write_buffer_immediate(buf, u64::MAX, &[0u8; 1])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn write_texture_validates_byte_length() {
+        let mut backend = HeadlessRecorderBackend::new();
+        let tex = backend
+            .create_texture(&TextureDesc {
+                label: "t",
+                width: 2,
+                height: 2,
+                format: TextureFormat::Rgba8UnormSrgb,
+                usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+                sample_count: 1,
+            })
+            .unwrap();
+        assert!(backend.write_texture(tex, 2, 2, &[0u8; 16]).is_ok());
+        assert!(backend.write_texture(tex, 2, 2, &[0u8; 15]).is_err());
+        assert!(backend.write_texture(tex, 3, 2, &[0u8; 24]).is_err());
+    }
+}

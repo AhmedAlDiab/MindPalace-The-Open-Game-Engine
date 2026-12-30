@@ -79,9 +79,12 @@ impl MultiDrawState {
                 usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
             })
             .map_err(|e| e.to_string())?;
-        backend
-            .write_buffer_immediate(uniform_buffer, 0, bytemuck::bytes_of(&uniform))
-            .map_err(|e| e.to_string())?;
+        if let Err(e) =
+            backend.write_buffer_immediate(uniform_buffer, 0, bytemuck::bytes_of(&uniform))
+        {
+            backend.destroy_buffer(uniform_buffer);
+            return Err(e.to_string());
+        }
         let (tex, samp) = desc
             .base_color_texture
             .unwrap_or((self.default_tex.id, self.default_tex.sampler));

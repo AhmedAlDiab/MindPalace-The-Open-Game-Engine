@@ -12,8 +12,26 @@ pub(crate) struct MissingComponent {
     pub remediation: &'static str,
 }
 
-/// Minimum supported Rust compiler version (`1.96.0`).
-pub(crate) const MIN_RUSTC_VERSION: (u32, u32, u32) = (1, 96, 0);
+const fn parse_msrv_triple(version: &str) -> (u32, u32, u32) {
+    let bytes = version.as_bytes();
+    let mut parts = [0u32; 3];
+    let mut part = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() && part < 3 {
+        let b = bytes[i];
+        if b == b'.' {
+            part += 1;
+        } else if b.is_ascii_digit() {
+            parts[part] = parts[part] * 10 + (b - b'0') as u32;
+        }
+        i += 1;
+    }
+    (parts[0], parts[1], parts[2])
+}
+
+/// Minimum supported Rust compiler version derived from [`crate::scaffold::SCAFFOLD_RUST_VERSION`].
+pub(crate) const MIN_RUSTC_VERSION: (u32, u32, u32) =
+    parse_msrv_triple(crate::scaffold::SCAFFOLD_RUST_VERSION);
 
 #[derive(Clone, Debug)]
 pub(crate) struct DoctorExtras {
@@ -47,9 +65,10 @@ impl DoctorExtras {
             ));
         }
         if !self.rustc_ok {
-            out.push(
-                "rustc < 1.96.0 (or not found): run `rustup toolchain install 1.96.0`".to_owned(),
-            );
+            let msrv = crate::scaffold::SCAFFOLD_RUST_VERSION;
+            out.push(format!(
+                "rustc < {msrv} (or not found): run `rustup toolchain install {msrv}`"
+            ));
         }
         out.extend(self.linux.warnings());
         if self.cargo_ndk.is_none() {
@@ -245,94 +264,5 @@ fn fnv1a_hex(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn preflight_reports_missing_components_with_remediation() {
-        let none = check_rust_components_with(|_| false);
-        assert_eq!(none.len(), 2);
-        assert!(none.iter().any(|m| m.remediation.contains("rustfmt")));
-        assert!(none.iter().any(|m| m.remediation.contains("clippy")));
-
-        let only_clippy = check_rust_components_with(|args| args[0] == "clippy");
-        assert_eq!(only_clippy.len(), 1);
-        assert_eq!(only_clippy[0].name, "rustfmt");
-
-        assert!(check_rust_components_with(|_| true).is_empty());
-    }
-
-    #[test]
-    fn jdk_version_parser_accepts_17_and_21() {
-        assert!(is_supported_jdk("javac 17.0.12"));
-        assert!(is_supported_jdk("javac 21.0.5"));
-        assert!(!is_supported_jdk("javac 11.0.22"));
-        assert!(!is_supported_jdk("no version here"));
-    }
-
-    #[test]
-    fn rustc_version_parser_checks_msrv() {
-        assert_eq!(
-            parse_rustc_version("rustc 1.96.0 (abc1234 2026-06-01)"),
-            Some((1, 96, 0))
-        );
-        assert!(is_supported_rustc("rustc 1.96.0 (abc1234 2026-06-01)"));
-        assert!(is_supported_rustc("rustc 1.100.1 (def5678 2026-10-01)"));
-        assert!(!is_supported_rustc("rustc 1.95.0 (old)"));
-        assert!(!is_supported_rustc("not rustc"));
-    }
-
-    #[test]
-    fn warns_when_jre_present_without_javac() {
-        let extras = DoctorExtras {
-            rustfmt: Some("rustfmt 1.0".to_owned()),
-            clippy: Some("clippy 0.1".to_owned()),
-            cargo_ndk: Some("cargo-ndk 4.0".to_owned()),
-            jdk: None,
-            java: Some("openjdk version \"21.0.5\"".to_owned()),
-            jdk_ok: false,
-            rustc_ok: true,
-            linux: crate::doctor_linux::LinuxDesktopProbes::probe(),
-            sccache: None,
-            shared_target_dir: None,
-            ndk_llvm_error: None,
-        };
-        let warnings = extras.warnings();
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.contains("JRE found without javac; install full JDK 21")),
-            "{warnings:?}"
-        );
-    }
-
-    #[test]
-    fn warns_with_remediation_when_rustfmt_or_clippy_missing() {
-        let mut extras = DoctorExtras {
-            rustfmt: None,
-            clippy: Some("clippy 0.1".to_owned()),
-            cargo_ndk: Some("cargo-ndk 4.0".to_owned()),
-            jdk: Some("javac 21.0.5".to_owned()),
-            java: Some("openjdk version \"21.0.5\"".to_owned()),
-            jdk_ok: true,
-            rustc_ok: true,
-            linux: crate::doctor_linux::LinuxDesktopProbes::probe(),
-            sccache: None,
-            shared_target_dir: None,
-            ndk_llvm_error: None,
-        };
-        assert!(
-            extras
-                .warnings()
-                .iter()
-                .any(|w| w.contains("rustup component add rustfmt clippy"))
-        );
-        extras.rustfmt = Some("rustfmt 1.0".to_owned());
-        assert!(
-            !extras
-                .warnings()
-                .iter()
-                .any(|w| w.contains("rustup component add rustfmt clippy"))
-        );
-    }
-}
+#[path = "toolchain_preflight_tests.rs"]
+mod tests;

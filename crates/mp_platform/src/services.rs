@@ -467,12 +467,25 @@ pub trait HapticService: Send + Sync {
     /// platform that only knows the legacy constants keeps working. Android
     /// overrides this to compose the real `VibrationEffect` primitive.
     fn play_primitive(&self, primitive: HapticPrimitive, intensity: f32) {
-        let _ = intensity;
+        let strength = if intensity.is_finite() {
+            intensity.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if strength <= 0.0 {
+            return;
+        }
         self.play(match primitive {
             HapticPrimitive::Tick => HapticKind::Light,
-            HapticPrimitive::Click => HapticKind::Medium,
+            HapticPrimitive::Click => HapticKind::Selection,
             HapticPrimitive::LowTick => HapticKind::Selection,
-            HapticPrimitive::Thud => HapticKind::Medium,
+            HapticPrimitive::Thud => {
+                if strength >= 0.75 {
+                    HapticKind::Heavy
+                } else {
+                    HapticKind::Medium
+                }
+            }
             HapticPrimitive::HeavyImpact => HapticKind::Heavy,
         });
     }
@@ -1110,6 +1123,9 @@ mod tests {
         let shim = EngineShim::new(platform);
         shim.haptics()
             .play_primitive(HapticPrimitive::HeavyImpact, 0.0);
+        assert_eq!(shim.poll_event(), None);
+        shim.haptics()
+            .play_primitive(HapticPrimitive::HeavyImpact, 0.8);
         assert_eq!(
             shim.poll_event(),
             Some(PlatformEvent::Unknown {

@@ -148,7 +148,8 @@ pub struct CardStyle {
     /// Shadow offset.
     pub shadow_offset: [f32; 2],
     /// Shadow feather.
-    pub shadow_feather: f32,
+    /// Optional authored shadow feather override (`None` falls back to theme).
+    pub shadow_feather: Option<f32>,
     /// Shadow strength.
     pub shadow_strength: f32,
 }

@@ -33,7 +33,7 @@ impl ShadowAtlas3D {
         cascade_res: u32,
     ) -> Result<TextureId, String> {
         let max_dim = backend.limits().max_texture_dimension_2d.max(128);
-        let res = cascade_res.clamp(64, max_dim / 2);
+        let res = crate::csm::effective_cascade_resolution(max_dim, cascade_res);
         if let Some(id) = self.texture
             && self.cascade_res == res
         {

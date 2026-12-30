@@ -227,11 +227,17 @@ impl Renderer3D {
         let scene_stride = aligned_stride(core::mem::size_of::<SceneUniform>(), align);
         let object_stride = aligned_stride(core::mem::size_of::<ObjectUniform>(), align);
         let uniform_cap = INITIAL_UNIFORM_SLOTS;
-        let scene_buffer = alloc_uniform_buf(
+        let scene_buffer = match alloc_uniform_buf(
             backend,
             "mp-3d-scene",
             scene_stride * u64::from(uniform_cap),
-        )?;
+        ) {
+            Ok(b) => b,
+            Err(error) => {
+                pipeline.destroy(backend);
+                return Err(error);
+            }
+        };
         let object_buffer = match alloc_uniform_buf(
             backend,
             "mp-3d-object",
@@ -260,12 +266,22 @@ impl Renderer3D {
             None
         };
         let texture_bind_group = match (pipeline.texture_layout, default_texture.as_ref()) {
-            (Some(layout), Some(tex)) => Some(Self::texture_bind_group(
-                backend,
-                layout,
-                tex.id,
-                tex.sampler,
-            )?),
+            (Some(layout), Some(tex)) => {
+                match Self::texture_bind_group(backend, layout, tex.id, tex.sampler) {
+                    Ok(bg) => Some(bg),
+                    Err(error) => {
+                        if let Some(dt) = default_texture {
+                            dt.destroy(backend);
+                        }
+                        backend.destroy_bind_group(scene_bind_group);
+                        backend.destroy_bind_group(object_bind_group);
+                        backend.destroy_buffer(object_buffer);
+                        backend.destroy_buffer(scene_buffer);
+                        pipeline.destroy(backend);
+                        return Err(error);
+                    }
+                }
+            }
             _ => None,
         };
         let (vertices, indices) = cube(1.0);
@@ -346,7 +362,11 @@ impl Renderer3D {
         sampler: SamplerId,
     ) {
         if let Some(old) = self.texture_bind_group.take() {
-            backend.destroy_bind_group(old);
+            if self.uniform_next > 0 {
+                self.deferred_bind_groups.push(old);
+            } else {
+                backend.destroy_bind_group(old);
+            }
         }
         if let Some(layout) = self.pipeline.texture_layout {
             self.custom_texture = Some((texture, sampler));

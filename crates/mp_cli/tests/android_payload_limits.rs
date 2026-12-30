@@ -147,15 +147,15 @@ fn url_and_storage_logs_expose_only_operations_and_results() {
         [
             r#"android.util.Log.w("MindPalace", "openUrl failed");"#,
             r#"android.util.Log.w("MindPalace", "toast failed");"#,
-            r#"android.util.Log.i("MindPalace", "storage read missing");"#,
-            r#"android.util.Log.i("MindPalace", "storage read ok");"#,
+            r#"android.util.Log.v("MindPalace", "storage read missing");"#,
+            r#"android.util.Log.v("MindPalace", "storage read ok");"#,
             r#"android.util.Log.e("MindPalace", "storage read failed");"#,
-            r#"android.util.Log.i("MindPalace", "storage write ok");"#,
+            r#"android.util.Log.v("MindPalace", "storage write ok");"#,
             r#"android.util.Log.e("MindPalace", "storage write failed");"#,
-            r#"android.util.Log.i("MindPalace", "storage delete ok");"#,
+            r#"android.util.Log.v("MindPalace", "storage delete ok");"#,
             r#"android.util.Log.e("MindPalace", "storage delete failed");"#,
             r#"android.util.Log.e("MindPalace", "storage " + operation + ": bad payload");"#,
-            r#"android.util.Log.i("MindPalace", "storage list ok");"#,
+            r#"android.util.Log.v("MindPalace", "storage list ok");"#,
             r#"android.util.Log.e("MindPalace", "storage list failed");"#,
         ]
     );

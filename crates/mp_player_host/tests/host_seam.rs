@@ -54,13 +54,19 @@ fn bounded_queues_and_back_are_host_visible() {
     }
     assert!(!app.request_haptic(HapticKind::Heavy));
     assert_eq!(app.dropped_haptic_count(), 1);
-    assert_eq!(app.take_haptics().count(), 32);
+    assert_eq!(
+        app.take_haptics().count(),
+        mp_runtime::host_requests::MAX_HAPTIC_REQUESTS
+    );
     for _ in 0..mp_runtime::host_requests::MAX_STORAGE_REQUESTS {
         assert!(app.request_storage(StorageRequest::Flush));
     }
     assert!(!app.request_storage(StorageRequest::List));
     assert_eq!(app.dropped_storage_count(), 1);
-    assert_eq!(app.take_storage_requests().count(), 16);
+    assert_eq!(
+        app.take_storage_requests().count(),
+        mp_runtime::host_requests::MAX_STORAGE_REQUESTS
+    );
     app.push_back_press();
     app.add_fixed_system(FixedStage::Update, |app| assert!(app.back_pressed()));
     app.step();

@@ -60,6 +60,15 @@ pub struct UiDiagnostics {
     #[serde(skip_serializing_if = "is_zero")]
     /// Dropped gesture count.
     pub dropped_gesture_count: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped mutations.
+    pub dropped_mutations: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped buffered touches.
+    pub dropped_buffered_touches: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped stroke events.
+    pub dropped_stroke_events: u32,
     /// Widgets.
     pub widgets: Vec<UiWidgetDiag>,
     #[serde(skip_serializing_if = "is_zero")]
@@ -122,6 +131,15 @@ pub struct UiSummary {
     #[serde(skip_serializing_if = "is_zero")]
     /// Dropped gesture count.
     pub dropped_gesture_count: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped mutations.
+    pub dropped_mutations: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped buffered touches.
+    pub dropped_buffered_touches: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    /// Dropped stroke events.
+    pub dropped_stroke_events: u32,
     /// Total widgets laid out.
     pub widget_count: usize,
     #[serde(skip_serializing_if = "is_zero")]
@@ -190,6 +208,9 @@ impl UiDiagnostics {
             dropped_tweens: self.dropped_tweens,
             dropped_timelines: self.dropped_timelines,
             dropped_gesture_count: self.dropped_gesture_count,
+            dropped_mutations: self.dropped_mutations,
+            dropped_buffered_touches: self.dropped_buffered_touches,
+            dropped_stroke_events: self.dropped_stroke_events,
             widget_count: self.widgets.len(),
             dropped_widgets: self.dropped_widgets,
             dropped_names: self.dropped_names,

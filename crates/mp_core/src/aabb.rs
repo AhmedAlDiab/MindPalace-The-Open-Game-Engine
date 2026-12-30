@@ -61,7 +61,10 @@ impl Aabb2d {
             && point[1] <= self.max[1]
     }
 
-    /// True when the boxes share interior area.
+    /// True when the boxes share interior area (strict touching-edge rule).
+    ///
+    /// Note: unlike [`crate::Aabb3::intersects`], which is inclusive on touching
+    /// faces/edges, two 2D boxes that only touch along an edge return `false`.
     pub fn overlaps(&self, other: &Aabb2d) -> bool {
         self.is_valid()
             && other.is_valid()

@@ -11,10 +11,13 @@ use super::args::{
 use super::{no_scope, with_current_app};
 
 pub(super) fn bind_entities(lua: &Lua, mp: &Table) -> mlua::Result<()> {
-    let entity_fn = lua.create_function(|lua, name: Value| {
+    let entity_fn = lua.create_function(|lua, value: Value| {
         require_scope()?;
+        if let Some(id) = exact_id(value.clone()) {
+            return with_current_app(|app| app.entity(id).map(|_| id.raw())).ok_or_else(no_scope);
+        }
         // Unlike the UI bindings, entity lookup also accepts numeric names.
-        let Ok(name) = mlua::LuaString::from_lua(name, lua) else {
+        let Ok(name) = mlua::LuaString::from_lua(value, lua) else {
             return Ok(None);
         };
         let Ok(name) = name.to_str() else {

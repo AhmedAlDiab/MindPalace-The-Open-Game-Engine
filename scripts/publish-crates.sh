@@ -273,11 +273,11 @@ run_dry_run() {
   )
   local offline_flag=()
   local output=""
-  if ! output="$(cargo package -j 1 --workspace --locked --no-verify "${exclude_args[@]}" "${offline_flag[@]}" 2>&1)"; then
+  if ! output="$(cargo package -j 1 --workspace --locked --no-verify "${exclude_args[@]+"${exclude_args[@]}"}" "${offline_flag[@]+"${offline_flag[@]}"}" 2>&1)"; then
     if [[ "$ALLOW_OFFLINE" -eq 1 ]] && grep -qiE "could not resolve|failed to download|network|dns|offline|failed to fetch|timed out|unable to access" <<< "$output"; then
       echo "publish-crates: registry unreachable; retrying workspace packaging with --offline (--allow-offline)"
       offline_flag=(--offline)
-      cargo package -j 1 --workspace --locked --no-verify "${exclude_args[@]}" --offline
+      cargo package -j 1 --workspace --locked --no-verify "${exclude_args[@]+"${exclude_args[@]}"}" --offline
     else
       printf '%s\n' "$output" >&2
       if grep -qiE "could not resolve|failed to download|network|dns|offline|failed to fetch|timed out|unable to access" <<< "$output"; then
@@ -361,14 +361,20 @@ run_publish() {
 
     # Poll crates.io API until the newly published version is visible.
     local waited=0
+    local confirmed=0
     while [[ "$waited" -lt 120 ]]; do
       if version_exists_on_crates_io "$crate" "$VERSION"; then
         echo "publish-crates: confirmed ${crate}@${VERSION} visible on crates.io"
+        confirmed=1
         break
       fi
       sleep 5
       waited=$((waited + 5))
     done
+    if [[ "$confirmed" -ne 1 ]]; then
+      echo "error: timed out after 120s waiting for ${crate}@${VERSION} to appear on crates.io" >&2
+      exit 1
+    fi
     if [[ "$DELAY_SECS" -gt 0 ]]; then
       sleep "$DELAY_SECS"
     fi

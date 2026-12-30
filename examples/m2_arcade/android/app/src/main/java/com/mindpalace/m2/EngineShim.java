@@ -449,7 +449,7 @@ public final class EngineShim {
             return;
         }
         window.getDecorView().performHapticFeedback(constant);
-        android.util.Log.w("MindPalace", "haptic kind=" + payload[0]);
+        android.util.Log.v("MindPalace", "haptic kind=" + payload[0]);
     }
 
     /**
@@ -562,12 +562,12 @@ public final class EngineShim {
             result.put("key", key);
             if (value == null) {
                 result.put("missing", true);
-                android.util.Log.i("MindPalace", "storage read missing");
+                android.util.Log.v("MindPalace", "storage read missing");
             } else if (!storageValueFits(key, value.length)) {
                 result.put("error", "io").put("detail", "payload_too_large");
             } else {
                 result.put("hex", toHex(value));
-                android.util.Log.i("MindPalace", "storage read ok");
+                android.util.Log.v("MindPalace", "storage read ok");
             }
         } catch (Exception error) {
             // Never fail silently: distinguish storage I/O from corrupt data.
@@ -602,7 +602,7 @@ public final class EngineShim {
             storage.write(key, value);
             result.put("key", key);
             result.put("ok", true);
-            android.util.Log.i("MindPalace", "storage write ok");
+            android.util.Log.v("MindPalace", "storage write ok");
         } catch (Exception error) {
             android.util.Log.e("MindPalace", "storage write failed");
             emitStorage(StorageCrypto.jsonError(key, error));
@@ -623,7 +623,7 @@ public final class EngineShim {
             result.put("key", key);
             result.put("ok", true);
             result.put("deleted", true);
-            android.util.Log.i("MindPalace", "storage delete ok");
+            android.util.Log.v("MindPalace", "storage delete ok");
             emitStorage(result.toString());
         } catch (Exception error) {
             android.util.Log.e("MindPalace", "storage delete failed");
@@ -653,7 +653,7 @@ public final class EngineShim {
             }
             JSONObject result = new JSONObject();
             result.put("keys", keys);
-            android.util.Log.i("MindPalace", "storage list ok");
+            android.util.Log.v("MindPalace", "storage list ok");
             emitStorage(result.toString());
         } catch (Exception error) {
             android.util.Log.e("MindPalace", "storage list failed");

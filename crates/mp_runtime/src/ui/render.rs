@@ -710,7 +710,7 @@ fn emit_node(
                         theme.lin(slot.card.fill),
                         border,
                         slot.card.border_width,
-                        slot.card.shadow_feather.max(theme.shadow_feather),
+                        slot.card.shadow_feather.unwrap_or(theme.shadow_feather),
                         slot.card.shadow_offset,
                         slot.card.shadow_strength,
                         ctx.pass.z(),

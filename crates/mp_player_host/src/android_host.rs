@@ -372,11 +372,17 @@ impl Game for PlayerHost {
                 let reply = mp_platform::decode_reply(&payload);
                 match &reply {
                     mp_platform::StorageReply::Value { key, value }
-                        if key == "mp.launch.probe" && value == b"1" =>
+                        if key == crate::services::LAUNCH_PROBE_KEY && value == b"1" =>
                     {
                         log::info!("storage probe ok");
+                        self.shim.storage_delete(crate::services::LAUNCH_PROBE_KEY);
                     }
-                    reply if reply.key() == Some("mp.launch.probe") => {
+                    mp_platform::StorageReply::Deleted { key }
+                        if key == crate::services::LAUNCH_PROBE_KEY =>
+                    {
+                        log::debug!("storage probe: cleanup acknowledged");
+                    }
+                    reply if reply.key() == Some(crate::services::LAUNCH_PROBE_KEY) => {
                         // Never swallow a probe failure silently.
                         if matches!(reply, mp_platform::StorageReply::Written { .. }) {
                             log::info!("storage probe: write acknowledged ({reply:?})");
@@ -389,7 +395,8 @@ impl Game for PlayerHost {
                     }
                     _ => {}
                 }
-                self.app.apply_storage_reply(reply);
+                self.app
+                    .apply_storage_reply(crate::services::strip_launch_probe_key(reply));
             }
             PlatformEvent::ScreenshotResult(payload) => {
                 self.app
