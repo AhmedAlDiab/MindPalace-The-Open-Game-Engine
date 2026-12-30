@@ -273,7 +273,11 @@ pub(super) fn call_tool(exe: &Path, canon_root: &Path, name: &str, args: &Value)
         Ok(a) => a,
         Err((code, val)) => return (code, val.to_string()),
     };
-    match Command::new(exe).args(&cli_args).output() {
+    match Command::new(exe)
+        .current_dir(canon_root)
+        .args(&cli_args)
+        .output()
+    {
         Ok(out) => {
             let code = match out.status.code() {
                 Some(c @ 0..=5) => c as u8,

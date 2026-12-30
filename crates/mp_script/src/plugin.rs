@@ -111,6 +111,13 @@ impl RuntimeHook for ScriptHook {
         }
     }
 
+    fn last_tick_had_error(&self) -> bool {
+        match self {
+            ScriptHook::Loaded(hook) => hook.last_tick_had_error(),
+            ScriptHook::Failed(_) => true,
+        }
+    }
+
     fn last_tick_instructions(&self) -> u32 {
         match self {
             ScriptHook::Loaded(hook) => hook.last_tick_instructions(),
@@ -171,6 +178,7 @@ struct ScriptRuntimeHook {
     initialized: bool,
     init_failed: bool,
     last_tick_instructions: u32,
+    last_tick_had_error: bool,
     last_error: Option<String>,
     last_good_state: RefCell<Option<JsonValue>>,
 }
@@ -198,6 +206,7 @@ impl ScriptRuntimeHook {
             initialized: false,
             init_failed: false,
             last_tick_instructions: 0,
+            last_tick_had_error: false,
             last_error: None,
             last_good_state: RefCell::new(None),
         })
@@ -237,7 +246,10 @@ impl ScriptRuntimeHook {
                 .last_tick_instructions
                 .saturating_add(self.vm.last_instructions());
             if let Err(err) = res {
-                self.last_error = Some(err.to_string());
+                self.last_tick_had_error = true;
+                if self.last_error.is_none() {
+                    self.last_error = Some(format!("tick {}: {err}", app.tick()));
+                }
                 return false;
             }
         }
@@ -270,7 +282,10 @@ impl ScriptRuntimeHook {
                 .last_tick_instructions
                 .saturating_add(self.vm.last_instructions());
             if let Err(err) = res {
-                self.last_error = Some(err.to_string());
+                self.last_tick_had_error = true;
+                if self.last_error.is_none() {
+                    self.last_error = Some(format!("tick {}: {err}", app.tick()));
+                }
                 return false;
             }
         }
@@ -307,7 +322,7 @@ impl RuntimeHook for ScriptRuntimeHook {
                 return;
             }
         }
-        self.last_error = None;
+        self.last_tick_had_error = false;
         self.last_tick_instructions = 0;
         if !self.dispatch_gestures(app) || !self.dispatch_ui(app) {
             return;
@@ -322,7 +337,10 @@ impl RuntimeHook for ScriptRuntimeHook {
                 .last_tick_instructions
                 .saturating_add(self.vm.last_instructions());
             if let Err(err) = res {
-                self.last_error = Some(err.to_string());
+                self.last_tick_had_error = true;
+                if self.last_error.is_none() {
+                    self.last_error = Some(format!("tick {}: {err}", app.tick()));
+                }
             }
         }
     }
@@ -346,6 +364,10 @@ impl RuntimeHook for ScriptRuntimeHook {
 
     fn last_error(&self) -> Option<&str> {
         self.last_error.as_deref()
+    }
+
+    fn last_tick_had_error(&self) -> bool {
+        self.last_tick_had_error
     }
 
     fn last_tick_instructions(&self) -> u32 {
@@ -505,5 +527,63 @@ fn clone_table_value(
             depth + 1,
         )?)),
         other => Ok(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mp_schema::Scene;
+
+    fn make_app(source: &str) -> GameApp {
+        let plugin = ScriptPlugin::from_source("test.luau", source, ScriptConfig::default());
+        let scene: Scene = serde_json::from_str(
+            r#"{"version":1,"name":"test","canvas":{"width":320,"height":240},"root_entities":[]}"#,
+        )
+        .expect("valid scene");
+        GameApp::from_scene_with_plugin(scene, 42, &plugin).expect("build app")
+    }
+
+    #[test]
+    fn script_error_stays_latched_across_subsequent_ticks() {
+        let src = r#"
+return {
+  on_tick = function(state, _dt)
+    state.n = (state.n or 0) + 1
+    if state.n == 5 then
+      error("boom at five")
+    end
+  end
+}
+"#;
+        let mut app = make_app(src);
+        for _ in 0..20 {
+            app.step();
+        }
+        let err = app.script_error().expect("error must stay latched");
+        assert!(err.contains("tick 5"), "unexpected error: {err}");
+        assert!(err.contains("boom at five"), "unexpected error: {err}");
+        assert!(
+            !app.last_tick_script_had_error(),
+            "tick 20 itself did not throw"
+        );
+    }
+
+    #[test]
+    fn unserializable_state_is_rejected_by_snapshot_state() {
+        let src = r#"
+return {
+  on_tick = function(state, _dt)
+    state.fn = function() end
+  end
+}
+"#;
+        let mut app = make_app(src);
+        app.step();
+        let snap = app.canonical_state_string();
+        assert!(
+            !snap.contains("\"script_state\""),
+            "unserializable state must not silently emit script_state: {snap}"
+        );
     }
 }

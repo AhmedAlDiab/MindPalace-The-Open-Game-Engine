@@ -415,12 +415,27 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         .transpose()?;
     let mut stopped_early = false;
     let mut matched_tick: Option<u64> = None;
+    let timings = args.flag("--timings");
+    let mut step_samples_ms: Vec<f64> = if timings {
+        Vec::with_capacity(ticks.min(4096) as usize)
+    } else {
+        Vec::new()
+    };
     let metrics_rows = if metrics_format.is_some() {
-        Some(collect_sim_metrics(&mut app, script, ticks))
+        Some(collect_sim_metrics(
+            &mut app,
+            script,
+            ticks,
+            timings.then_some(&mut step_samples_ms),
+        ))
     } else if let Some(pred) = &until_pred {
         let mut replay = mp_runtime::replay::Replay::new(&mut app, script);
         for _ in 0..ticks {
+            let t0 = timings.then(std::time::Instant::now);
             replay.step(&mut app);
+            if let Some(t0) = t0 {
+                step_samples_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            }
             if pred.matches(&app.snapshot()) {
                 stopped_early = true;
                 matched_tick = Some(app.tick());
@@ -428,11 +443,35 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             }
         }
         None
+    } else if timings {
+        let mut replay = mp_runtime::replay::Replay::new(&mut app, script);
+        for _ in 0..ticks {
+            let t0 = std::time::Instant::now();
+            replay.step(&mut app);
+            step_samples_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+        None
     } else {
         run_sim_replay(&mut app, script, ticks);
         None
     };
     app.emit_runtime_hook_logs_to(|msg| eprintln!("[mp_script] {msg}"));
+    if let Some(err) = app.script_error() {
+        let message = format!("script error: {err}");
+        if args.flag("--json") {
+            print_json_capped(
+                &json!({
+                    "ok": false,
+                    "exit_code": EXIT_VALIDATION,
+                    "file": scene_path.display().to_string(),
+                    "tick": app.tick(),
+                    "error": message,
+                }),
+                args.flag("--verbose"),
+            );
+        }
+        return Err(RunnerError::validation(message));
+    }
     let snapshot = app.snapshot();
     let canonical = app.canonical_state_string();
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -580,25 +619,46 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
                     .collect::<Vec<_>>(),
             });
         }
-        if args.flag("--timings") {
+        if timings {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
+            let (p50, p95, p99) = step_percentiles_ms(&mut step_samples_ms);
+            value["step_p50_ms"] = json!((p50 * 1000.0).round() / 1000.0);
+            value["step_p95_ms"] = json!((p95 * 1000.0).round() / 1000.0);
+            value["step_p99_ms"] = json!((p99 * 1000.0).round() / 1000.0);
         }
         print_json_capped(&value, args.flag("--verbose"));
     }
     Ok(())
 }
 
+fn step_percentiles_ms(samples: &mut [f64]) -> (f64, f64, f64) {
+    if samples.is_empty() {
+        return (0.0, 0.0, 0.0);
+    }
+    samples.sort_by(|a, b| a.total_cmp(b));
+    let at = |pct: usize| -> f64 {
+        let idx = ((samples.len() * pct).div_ceil(100)).saturating_sub(1);
+        samples[idx.min(samples.len() - 1)]
+    };
+    (at(50), at(95), at(99))
+}
+
 fn collect_sim_metrics(
     app: &mut GameApp,
     script: Option<InputScript>,
     ticks: u64,
+    mut step_samples_ms: Option<&mut Vec<f64>>,
 ) -> Vec<mp_tools::sim_metrics::FrameMetric> {
     let mut prev_ids: std::collections::BTreeSet<u64> =
         app.snapshot().entities.into_iter().map(|e| e.id).collect();
     let mut rows = Vec::with_capacity(ticks.min(1024) as usize);
     let mut replay = mp_runtime::replay::Replay::new(app, script);
     for _ in 0..ticks {
+        let t0 = step_samples_ms.as_ref().map(|_| std::time::Instant::now());
         replay.step(app);
+        if let (Some(t0), Some(samples)) = (t0, step_samples_ms.as_deref_mut()) {
+            samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
         let snap = app.snapshot();
         let cur_ids: std::collections::BTreeSet<u64> = snap.entities.iter().map(|e| e.id).collect();
         let spawned = cur_ids.difference(&prev_ids).count();

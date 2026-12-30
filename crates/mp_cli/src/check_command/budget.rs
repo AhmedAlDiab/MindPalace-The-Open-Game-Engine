@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 /// Per-scene budget ceilings loaded from `budgets.json`.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SceneBudgetCeiling {
     pub draw_calls: Option<u64>,
     pub batch_count: Option<u64>,
@@ -17,6 +18,7 @@ pub(crate) struct SceneBudgetCeiling {
 
 /// Optional project-level `budgets.json` file schema.
 #[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BudgetsFile {
     #[serde(default)]
     scenes: BTreeMap<String, SceneBudgetCeiling>,
@@ -25,20 +27,22 @@ struct BudgetsFile {
 /// Measured deterministic render/sim budget metrics for one `mp check` run.
 #[derive(Clone, Debug, Default, Serialize)]
 pub(crate) struct MeasuredBudget {
-    pub draw_calls: u64,
-    pub batch_count: u64,
-    pub allocations: u64,
+    pub draw_calls: Option<u64>,
+    pub batch_count: Option<u64>,
+    pub allocations: Option<u64>,
     pub p50_ms: f64,
     pub p95_ms: f64,
     pub p99_ms: f64,
 }
 
-/// One over-budget violation emitted when a declared ceiling is exceeded.
+/// One over-budget or unmeasured-ceiling violation emitted when a declared ceiling cannot be met.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct BudgetViolation {
     pub metric: &'static str,
-    pub measured: f64,
+    pub measured: Option<f64>,
     pub ceiling: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 fn normalize_scene_key(raw: &str) -> String {
@@ -87,46 +91,81 @@ pub(crate) fn evaluate_budget(
         return Vec::new();
     };
     let mut violations = Vec::new();
-    if let Some(max) = c.draw_calls
-        && measured.draw_calls > max
-    {
-        violations.push(BudgetViolation {
-            metric: "draw_calls",
-            measured: measured.draw_calls as f64,
-            ceiling: max as f64,
-        });
+    if let Some(max) = c.draw_calls {
+        match measured.draw_calls {
+            Some(val) if val > max => violations.push(BudgetViolation {
+                metric: "draw_calls",
+                measured: Some(val as f64),
+                ceiling: max as f64,
+                reason: None,
+            }),
+            None => violations.push(BudgetViolation {
+                metric: "draw_calls",
+                measured: None,
+                ceiling: max as f64,
+                reason: Some(
+                    "draw_calls ceiling declared in budgets.json cannot be verified because snap stage was skipped"
+                        .to_owned(),
+                ),
+            }),
+            _ => {}
+        }
     }
-    if let Some(max) = c.batch_count
-        && measured.batch_count > max
-    {
-        violations.push(BudgetViolation {
-            metric: "batch_count",
-            measured: measured.batch_count as f64,
-            ceiling: max as f64,
-        });
+    if let Some(max) = c.batch_count {
+        match measured.batch_count {
+            Some(val) if val > max => violations.push(BudgetViolation {
+                metric: "batch_count",
+                measured: Some(val as f64),
+                ceiling: max as f64,
+                reason: None,
+            }),
+            None => violations.push(BudgetViolation {
+                metric: "batch_count",
+                measured: None,
+                ceiling: max as f64,
+                reason: Some(
+                    "batch_count ceiling declared in budgets.json cannot be verified because snap stage was skipped"
+                        .to_owned(),
+                ),
+            }),
+            _ => {}
+        }
     }
-    if let Some(max) = c.allocations
-        && measured.allocations > max
-    {
-        violations.push(BudgetViolation {
-            metric: "allocations",
-            measured: measured.allocations as f64,
-            ceiling: max as f64,
-        });
+    if let Some(max) = c.allocations {
+        match measured.allocations {
+            Some(val) if val > max => violations.push(BudgetViolation {
+                metric: "allocations",
+                measured: Some(val as f64),
+                ceiling: max as f64,
+                reason: None,
+            }),
+            None => violations.push(BudgetViolation {
+                metric: "allocations",
+                measured: None,
+                ceiling: max as f64,
+                reason: Some(
+                    "allocations ceiling declared in budgets.json cannot be verified because sim did not measure allocations"
+                        .to_owned(),
+                ),
+            }),
+            _ => {}
+        }
     }
     if let Some(max) = c.p95_ms
         && measured.p95_ms > max
     {
         violations.push(BudgetViolation {
             metric: "p95_ms",
-            measured: measured.p95_ms,
+            measured: Some(measured.p95_ms),
             ceiling: max,
+            reason: None,
         });
     }
     violations
 }
 
 /// Computes `p50`/`p95`/`p99` percentiles from raw tick durations in milliseconds.
+#[allow(dead_code)]
 pub(crate) fn percentiles(samples: &mut [f64]) -> (f64, f64, f64) {
     if samples.is_empty() {
         return (0.0, 0.0, 0.0);
@@ -161,64 +200,21 @@ pub(crate) fn budget_stage_json(
         obj["error_code"] = json!("BUDGET_EXCEEDED");
         obj["violations"] = json!(violations);
         let first = &violations[0];
-        obj["error"] = json!(format!(
-            "over budget: {} measured {} > ceiling {}",
-            first.metric, first.measured, first.ceiling
-        ));
+        let msg = if let Some(reason) = &first.reason {
+            reason.clone()
+        } else {
+            format!(
+                "over budget: {} measured {} > ceiling {}",
+                first.metric,
+                first.measured.unwrap_or(0.0),
+                first.ceiling
+            )
+        };
+        obj["error"] = json!(msg);
     }
     obj
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn budget_gate_passes_within_ceiling_and_fails_when_exceeded() {
-        let measured = MeasuredBudget {
-            draw_calls: 12,
-            batch_count: 4,
-            allocations: 0,
-            p50_ms: 0.4,
-            p95_ms: 1.2,
-            p99_ms: 1.8,
-        };
-        let ok_ceiling = SceneBudgetCeiling {
-            draw_calls: Some(16),
-            batch_count: Some(8),
-            allocations: Some(0),
-            p95_ms: None,
-        };
-        assert!(evaluate_budget(&measured, Some(&ok_ceiling)).is_empty());
-
-        let tight = SceneBudgetCeiling {
-            draw_calls: Some(4),
-            batch_count: Some(2),
-            allocations: None,
-            p95_ms: Some(0.5),
-        };
-        let v = evaluate_budget(&measured, Some(&tight));
-        assert_eq!(v.len(), 3);
-        let stage = budget_stage_json(&measured, &v, true);
-        assert_eq!(stage["ok"], false);
-        assert_eq!(stage["error_code"], "BUDGET_EXCEEDED");
-        assert!(
-            stage["error"]
-                .as_str()
-                .unwrap()
-                .contains("over budget: draw_calls measured 12 > ceiling 4")
-        );
-    }
-
-    #[test]
-    fn malformed_budgets_json_fails_closed() {
-        let dir = std::env::temp_dir().join(format!("mp-budgets-bad-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("budgets.json"), "{not json").unwrap();
-        let err = load_scene_ceiling(&dir, "scenes/main.scene.json").expect_err("must fail closed");
-        assert_eq!(err.code, crate::EXIT_VALIDATION);
-        assert!(err.message.contains("invalid"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "budget_tests.rs"]
+mod tests;

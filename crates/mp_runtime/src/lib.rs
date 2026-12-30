@@ -186,6 +186,11 @@ pub trait RuntimeHook: Send + 'static {
         None
     }
 
+    /// Return `true` if the most recent fixed tick encountered a script error.
+    fn last_tick_had_error(&self) -> bool {
+        false
+    }
+
     /// Number of VM interrupt callbacks executed during the most recent fixed tick.
     fn last_tick_instructions(&self) -> u32 {
         0
@@ -2008,6 +2013,13 @@ impl GameApp {
         self.runtime_hook
             .as_deref()
             .and_then(RuntimeHook::last_error)
+    }
+
+    /// Return `true` if the most recent fixed tick encountered a script error.
+    pub fn last_tick_script_had_error(&self) -> bool {
+        self.runtime_hook
+            .as_deref()
+            .is_some_and(RuntimeHook::last_tick_had_error)
     }
 
     /// Number of VM interrupt callbacks executed during the most recent fixed tick.

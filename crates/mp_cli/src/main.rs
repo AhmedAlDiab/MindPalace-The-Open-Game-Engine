@@ -55,6 +55,7 @@ mod genre_templates;
 mod graph_command;
 mod headless_env;
 mod help_command;
+mod host_settings;
 mod icons;
 mod install_command;
 mod logcat_command;
@@ -3162,6 +3163,22 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
         return validate_input_script(path, json_output, verbose);
     }
     let scene_path = project::resolve_scene(path)?;
+    let project_root = mp_platform::assets::project_root(&scene_path);
+    if let Err(err) = host_settings::validate_project_host_settings(&project_root) {
+        if json_output {
+            print_json_with(
+                &json!({
+                    "ok": false,
+                    "exit_code": err.code,
+                    "command": "validate",
+                    "error": err.message,
+                }),
+                verbose,
+            );
+            return Err(err.reported_if(true));
+        }
+        return Err(err);
+    }
     let text = std::fs::read_to_string(&scene_path).map_err(|error| {
         CliError::asset(format!("could not read {}: {error}", scene_path.display()))
     })?;
@@ -3587,17 +3604,39 @@ fn cmd_sim(
     app.set_utc_timestamp_override(output.time);
     let mut stopped_early = false;
     let mut matched_tick: Option<u64> = None;
+    let mut step_samples_ms: Vec<f64> = if timings {
+        Vec::with_capacity(ticks.min(4096) as usize)
+    } else {
+        Vec::new()
+    };
     let metrics_rows = if metrics_format.is_some() {
-        Some(collect_sim_metrics(&mut app, script, ticks))
+        Some(collect_sim_metrics(
+            &mut app,
+            script,
+            ticks,
+            timings.then_some(&mut step_samples_ms),
+        ))
     } else if let Some(pred) = &until_pred {
         let mut replay = mp_runtime::replay::Replay::new(&mut app, script);
         for _ in 0..ticks {
+            let t0 = timings.then(Instant::now);
             replay.step(&mut app);
+            if let Some(t0) = t0 {
+                step_samples_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            }
             if pred.matches(&app.snapshot()) {
                 stopped_early = true;
                 matched_tick = Some(app.tick());
                 break;
             }
+        }
+        None
+    } else if timings {
+        let mut replay = mp_runtime::replay::Replay::new(&mut app, script);
+        for _ in 0..ticks {
+            let t0 = Instant::now();
+            replay.step(&mut app);
+            step_samples_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
         }
         None
     } else {
@@ -3763,6 +3802,10 @@ fn cmd_sim(
         }
         if timings {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
+            let (p50, p95, p99) = check_command::budget::percentiles(&mut step_samples_ms);
+            value["step_p50_ms"] = json!((p50 * 1000.0).round() / 1000.0);
+            value["step_p95_ms"] = json!((p95 * 1000.0).round() / 1000.0);
+            value["step_p99_ms"] = json!((p99 * 1000.0).round() / 1000.0);
         }
         print_json_with(&value, verbose);
     }
@@ -3773,13 +3816,18 @@ fn collect_sim_metrics(
     app: &mut mp_runtime::GameApp,
     script: Option<mp_runtime::InputScript>,
     ticks: u64,
+    mut step_samples_ms: Option<&mut Vec<f64>>,
 ) -> Vec<mp_tools::sim_metrics::FrameMetric> {
     let mut prev_ids: std::collections::BTreeSet<u64> =
         app.snapshot().entities.into_iter().map(|e| e.id).collect();
     let mut rows = Vec::with_capacity(ticks.min(1024) as usize);
     let mut replay = mp_runtime::replay::Replay::new(app, script);
     for _ in 0..ticks {
+        let t0 = step_samples_ms.as_ref().map(|_| Instant::now());
         replay.step(app);
+        if let (Some(t0), Some(samples)) = (t0, step_samples_ms.as_deref_mut()) {
+            samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
         let snap = app.snapshot();
         let cur_ids: std::collections::BTreeSet<u64> = snap.entities.iter().map(|e| e.id).collect();
         let spawned = cur_ids.difference(&prev_ids).count();

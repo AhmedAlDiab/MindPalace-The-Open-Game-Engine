@@ -23,7 +23,7 @@ pub(crate) fn tool_names() -> Vec<&'static str> {
 
 /// Returns `true` if `name` is a mutating MCP tool (`readOnlyHint: false`).
 pub(crate) fn is_mutating_tool(name: &str) -> bool {
-    name == "mp_scene_patch"
+    matches!(name, "mp_scene_patch" | "mp_playtest")
 }
 
 /// Deterministic JSON array of MCP tool definitions.
@@ -122,7 +122,7 @@ pub(crate) fn tool_definitions() -> Value {
         {
             "name": "mp_playtest",
             "description": "Run the deterministic playtest oracle (won|lost|stuck|running).",
-            "annotations": { "readOnlyHint": true, "destructiveHint": false },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false },
             "inputSchema": {
                 "type": "object",
                 "properties": {

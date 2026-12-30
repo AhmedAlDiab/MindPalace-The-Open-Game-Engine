@@ -1,6 +1,8 @@
 //! Single-process compound verification pipeline (`mp verify --spec` / `mp batch`).
 
+use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use mp_runtime::MAX_SIM_TICKS;
 use mp_schema::{Scene, validate_scene};
@@ -13,7 +15,79 @@ use crate::{CliError, EXIT_ASSET, EXIT_DIVERGENCE, EXIT_VALIDATION, print_json_v
 #[path = "batch_command/steps.rs"]
 mod steps;
 
+#[cfg(test)]
+#[path = "batch_command/tests.rs"]
+mod tests;
+
 use steps::StepFail;
+
+struct SceneRestoreGuard<'a> {
+    scene_path: &'a Path,
+    original_bytes: &'a [u8],
+    armed: bool,
+    restored: bool,
+}
+
+impl<'a> SceneRestoreGuard<'a> {
+    fn new(scene_path: &'a Path, original_bytes: &'a [u8]) -> Self {
+        Self {
+            scene_path,
+            original_bytes,
+            armed: false,
+            restored: false,
+        }
+    }
+
+    fn arm(&mut self) {
+        self.armed = true;
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+
+    fn restore_now(&mut self) -> std::io::Result<()> {
+        if self.armed && !self.restored {
+            write_atomic(self.scene_path, self.original_bytes)?;
+            self.restored = true;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for SceneRestoreGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed && !self.restored {
+            let _ = write_atomic(self.scene_path, self.original_bytes);
+            self.restored = true;
+        }
+    }
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("scene.json");
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".{file_name}.tmp-{}-{seq}", std::process::id()));
+    let write_res = (|| {
+        let mut file = std::fs::File::create(&tmp_path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp_path, path)
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    write_res
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -83,17 +157,19 @@ pub fn run(
     let original_bytes = std::fs::read(&scene_path)
         .map_err(|e| CliError::asset(format!("could not read {}: {e}", scene_path.display())))?;
     let atomic = spec.atomic.unwrap_or(true);
-    let mut wrote_patch = false;
+    let mut restore_guard = SceneRestoreGuard::new(&scene_path, &original_bytes);
     let outcome = execute(
         &spec,
         &scene_path,
         snap_out.as_deref(),
         &original_bytes,
         dry_run,
-        &mut wrote_patch,
+        atomic,
+        &mut restore_guard,
     );
     match outcome {
         Ok((state_hash, step_count, step_names)) => {
+            restore_guard.disarm();
             if json_output {
                 if verbose {
                     let value = json!({
@@ -120,11 +196,8 @@ pub fn run(
         }
         Err(mut fail) => {
             let mut rollback_failed = false;
-            if wrote_patch && atomic && !dry_run {
-                rollback_failed =
-                    apply_rollback(&mut fail, &scene_path, &original_bytes, |p, b| {
-                        std::fs::write(p, b)
-                    });
+            if restore_guard.armed && !restore_guard.restored && !dry_run {
+                rollback_failed = apply_rollback(&mut fail, &mut restore_guard);
             }
             if json_output {
                 let mut value = json!({
@@ -156,13 +229,8 @@ pub fn run(
     }
 }
 
-fn apply_rollback(
-    fail: &mut StepFail,
-    scene_path: &Path,
-    original_bytes: &[u8],
-    writer: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
-) -> bool {
-    if let Err(err) = writer(scene_path, original_bytes) {
+fn apply_rollback(fail: &mut StepFail, guard: &mut SceneRestoreGuard<'_>) -> bool {
+    if let Err(err) = guard.restore_now() {
         fail.error = format!("{}; rollback failed: {err}", fail.error);
         fail.exit_code = EXIT_ASSET;
         return true;
@@ -176,7 +244,8 @@ fn execute(
     snap_out: Option<&Path>,
     original_bytes: &[u8],
     dry_run: bool,
-    wrote_patch: &mut bool,
+    atomic: bool,
+    restore_guard: &mut SceneRestoreGuard<'_>,
 ) -> Result<(String, usize, Vec<&'static str>), StepFail> {
     let mut step_names = Vec::new();
     let mut working_bytes = original_bytes.to_vec();
@@ -206,10 +275,12 @@ fn execute(
         })?;
         working_bytes = patched.into_bytes();
         if !dry_run {
-            std::fs::write(scene_path, &working_bytes).map_err(|e| {
+            if atomic {
+                restore_guard.arm();
+            }
+            write_atomic(scene_path, &working_bytes).map_err(|e| {
                 StepFail::new("patch", EXIT_ASSET, e.to_string(), "check write permission")
             })?;
-            *wrote_patch = true;
         }
         step_names.push("patch");
     }
@@ -333,24 +404,4 @@ fn execute(
 
     let count = step_names.len();
     Ok((state_hash, count, step_names))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rollback_failure_is_reported_and_upgrades_exit_code() {
-        let mut fail = StepFail::new("queries", EXIT_VALIDATION, "query failed", "fix");
-        let failed = apply_rollback(&mut fail, Path::new("scene.json"), b"{}", |_, _| {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "read-only fs",
-            ))
-        });
-        assert!(failed);
-        assert_eq!(fail.exit_code, EXIT_ASSET);
-        assert!(fail.error.contains("query failed"));
-        assert!(fail.error.contains("rollback failed: read-only fs"));
-    }
 }

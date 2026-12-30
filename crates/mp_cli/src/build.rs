@@ -117,6 +117,7 @@ pub fn cmd_build_android(
     features: Option<&str>,
     engine_flag: Option<&Path>,
 ) -> Result<u8, CliError> {
+    crate::host_settings::validate_project_host_settings(path)?;
     // `--aab` only exists as a release bundle.
     let release = options.release || options.aab;
 

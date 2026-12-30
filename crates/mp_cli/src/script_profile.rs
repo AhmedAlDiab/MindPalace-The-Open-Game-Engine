@@ -121,9 +121,11 @@ pub fn run(opts: ScriptProfileOptions) -> Result<u8, CliError> {
 
     for tick in 1..=opts.ticks {
         replay.step(&mut app);
-        if let Some(err) = app.script_error() {
+        if app.last_tick_script_had_error() {
             script_errors += 1;
-            if first_error.is_none() {
+            if first_error.is_none()
+                && let Some(err) = app.script_error()
+            {
                 first_error = Some((tick, err.to_owned()));
             }
         }

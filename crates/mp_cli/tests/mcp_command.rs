@@ -174,8 +174,8 @@ fn mcp_tools_carry_explicit_safety_annotations_within_ceiling() {
             ann["destructiveHint"].is_boolean(),
             "{name} missing destructiveHint bool"
         );
-        if name == "mp_scene_patch" {
-            assert!(!read_only, "mp_scene_patch must be readOnlyHint: false");
+        if matches!(name, "mp_scene_patch" | "mp_playtest") {
+            assert!(!read_only, "{name} must be readOnlyHint: false");
         } else {
             assert!(read_only, "{name} must be readOnlyHint: true");
         }
@@ -277,6 +277,61 @@ fn mcp_mode_cautious_blocks_writes_but_allows_dry_run() {
     );
     assert_eq!(lines[1]["result"]["isError"], false, "{}", lines[1]);
     assert_eq!(std::fs::read(&scene).unwrap(), original);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_playtest_rejected_in_read_only_and_rejects_out_traversal() {
+    let (dir, scene, _original) = make_patch_scene("playtest-contain");
+    let mut ro = Command::new(mp())
+        .args(["mcp", dir.to_str().unwrap(), "--mode", "cautious"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let req_ro = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "mp_playtest", "arguments": {
+            "path": scene.to_str().unwrap()
+        }}
+    });
+    ro.stdin
+        .as_mut()
+        .unwrap()
+        .write_all(format!("{req_ro}\n").as_bytes())
+        .unwrap();
+    let out_ro = ro.wait_with_output().unwrap();
+    assert_eq!(out_ro.status.code(), Some(0));
+    let resp_ro: serde_json::Value =
+        serde_json::from_str(String::from_utf8(out_ro.stdout).unwrap().trim()).unwrap();
+    assert_eq!(
+        resp_ro["error"]["data"]["error_code"], "read_only_violation",
+        "{resp_ro}"
+    );
+
+    let mut open = Command::new(mp())
+        .args(["mcp", dir.to_str().unwrap(), "--mode", "open"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let req_esc = serde_json::json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": { "name": "mp_playtest", "arguments": {
+            "path": scene.to_str().unwrap(),
+            "out": "../escape.png"
+        }}
+    });
+    open.stdin
+        .as_mut()
+        .unwrap()
+        .write_all(format!("{req_esc}\n").as_bytes())
+        .unwrap();
+    let out_esc = open.wait_with_output().unwrap();
+    assert_eq!(out_esc.status.code(), Some(0));
+    let resp_esc: serde_json::Value =
+        serde_json::from_str(String::from_utf8(out_esc.stdout).unwrap().trim()).unwrap();
+    assert_eq!(resp_esc["result"]["isError"], true, "{resp_esc}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

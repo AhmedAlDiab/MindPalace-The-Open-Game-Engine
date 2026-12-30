@@ -260,8 +260,9 @@ return M
     assert_eq!(app.snapshot().script_state.unwrap()["count"], 1);
 
     app.run_ticks(1);
-    assert!(app.script_error().is_none());
-    assert_eq!(app.snapshot().script_state.unwrap()["count"], 3);
+    assert!(!app.last_tick_script_had_error());
+    assert!(app.script_error().is_some());
+    assert_eq!(app.snapshot().script_state.unwrap()["count"], 1);
 }
 
 #[test]
@@ -306,6 +307,7 @@ return M
     assert_eq!(app.snapshot().script_state.unwrap()["ticks"], 1);
 
     app.run_ticks(1);
-    assert!(app.script_error().is_none());
-    assert_eq!(app.snapshot().script_state.unwrap()["ticks"], 2);
+    assert!(!app.last_tick_script_had_error());
+    assert!(app.script_error().is_some());
+    assert_eq!(app.snapshot().script_state.unwrap()["ticks"], 1);
 }

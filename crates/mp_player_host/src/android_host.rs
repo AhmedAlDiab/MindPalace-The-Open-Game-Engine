@@ -23,6 +23,7 @@ pub struct PlayerHost {
     has_audio_focus: bool,
     quit_on_back: bool,
     pub(crate) viewport_mode: crate::ViewportMode,
+    settings_error: Option<String>,
     pub(crate) app: GameApp,
     pub(crate) shim: EngineShim<AndroidPlatform>,
     pub(crate) renderer_failures: crate::FailureLog,
@@ -63,17 +64,34 @@ impl PlayerHost {
     /// Register game code before loading entities and install its audio bank once.
     pub fn new_with_plugin(android: &AndroidApp, plugin: Arc<dyn GamePlugin>) -> Self {
         let source = Arc::new(AndroidAssetSource::new(android.asset_manager()));
-        let settings = match source.read_string(std::path::Path::new(HOST_FILE)) {
-            Ok(text) => HostSettings::from_json(&text).unwrap_or_else(|error| {
-                log::error!("{error}; using defaults");
-                HostSettings::default()
-            }),
+        let (settings, settings_error) = match source.read_string(std::path::Path::new(HOST_FILE)) {
+            Ok(text) => match HostSettings::from_json(&text) {
+                Ok(parsed) => (parsed, None),
+                Err(error) => {
+                    log::error!("{error}; refusing to boot with defaults");
+                    (HostSettings::default(), Some(error))
+                }
+            },
             Err(error) => {
                 log::warn!("{HOST_FILE} missing ({error}); using defaults");
-                HostSettings::default()
+                (HostSettings::default(), None)
             }
         };
-        let (mut app, used_fallback) = load_app_or_fallback(&settings, source, plugin.as_ref());
+        let (mut app, used_fallback) = if settings_error.is_some() {
+            (
+                GameApp::from_scene_with_source_and_plugin(
+                    crate::fallback_scene(),
+                    settings.seed,
+                    source.clone(),
+                    crate::DEFAULT_SCENE,
+                    &DataOnlyPlugin,
+                )
+                .expect("the built-in fallback scene has no asset references and must build"),
+                true,
+            )
+        } else {
+            load_app_or_fallback(&settings, source, plugin.as_ref())
+        };
         let plugin: Arc<dyn GamePlugin> = if used_fallback {
             Arc::new(DataOnlyPlugin)
         } else {
@@ -91,6 +109,7 @@ impl PlayerHost {
             has_audio_focus: false,
             quit_on_back: settings.quit_on_back,
             viewport_mode: settings.viewport_mode,
+            settings_error,
             app,
             shim: EngineShim::new(AndroidPlatform::new(android.clone())),
             renderer_failures: crate::FailureLog::default(),
@@ -114,6 +133,11 @@ impl PlayerHost {
             screenshot_write_rx,
             screenshot_writes_in_flight: 0,
         }
+    }
+
+    /// Returns the `mp_host.json` parse/validation error if the packaged file was malformed.
+    pub fn settings_error(&self) -> Option<&str> {
+        self.settings_error.as_deref()
     }
 
     /// Create or rebuild the 2D renderer when the surface format changes.

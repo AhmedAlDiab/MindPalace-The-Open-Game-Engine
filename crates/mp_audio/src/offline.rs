@@ -83,6 +83,12 @@ fn apply_command(mixer: &mut Mixer, cmd: &AudioCommand) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ScheduledCommand {
+    at_frame: u64,
+    cmd: AudioCommand,
+}
+
 /// Renders `total_frames` (clamped to [`MAX_AUDIO_VERIFY_FRAMES`]) offline at
 /// [`DEFAULT_SAMPLE_RATE`] stereo using `commands` scheduled by `(tick, cmd)`.
 ///
@@ -97,6 +103,7 @@ pub fn render_offline_hash(
     let frames = total_frames.clamp(1, MAX_AUDIO_VERIFY_FRAMES);
     let mut mixer = Mixer::new(DEFAULT_SAMPLE_RATE, bank);
     let mut cmd_idx = 0usize;
+    let mut pending: Vec<ScheduledCommand> = Vec::with_capacity(commands.len());
     let mut peak = 0.0_f32;
     let mut hash = FNV_OFFSET;
 
@@ -105,9 +112,28 @@ pub fn render_offline_hash(
 
     for frame_idx in 0..frames {
         let tick = (frame_idx / AUDIO_FRAMES_PER_TICK) as u64;
+        let cur_frame = frame_idx as u64;
         while cmd_idx < commands.len() && commands[cmd_idx].0 <= tick {
-            apply_command(&mut mixer, &commands[cmd_idx].1);
+            let cmd = commands[cmd_idx].1;
+            match cmd {
+                AudioCommand::PlayAt { at_frame, .. }
+                | AudioCommand::PlayNoteAt { at_frame, .. }
+                    if at_frame > cur_frame =>
+                {
+                    pending.push(ScheduledCommand { at_frame, cmd });
+                }
+                _ => apply_command(&mut mixer, &cmd),
+            }
             cmd_idx += 1;
+        }
+        let mut p_idx = 0usize;
+        while p_idx < pending.len() {
+            if pending[p_idx].at_frame <= cur_frame {
+                let due = pending.swap_remove(p_idx);
+                apply_command(&mut mixer, &due.cmd);
+            } else {
+                p_idx += 1;
+            }
         }
         let frame = mixer.mix_frame_unclamped(StereoFrame::SILENCE);
         let lp = frame.left.abs();
@@ -264,5 +290,37 @@ mod tests {
         );
         assert!(clipped.audio_clipped);
         assert!(clipped.audio_peak > 1.0);
+    }
+
+    #[test]
+    fn delayed_play_at_differs_from_immediate_play() {
+        let samples: Vec<f32> = (0..400)
+            .flat_map(|i| {
+                let v = (i as f32 * 0.08).sin();
+                [v, v]
+            })
+            .collect();
+        let (bank, clip) = make_bank(samples);
+        let immediate = render_offline_hash(
+            Arc::clone(&bank),
+            &[(0, AudioCommand::Play { clip, gain: 0.7 })],
+            AUDIO_FRAMES_PER_TICK,
+        );
+        let delayed = render_offline_hash(
+            bank,
+            &[(
+                0,
+                AudioCommand::PlayAt {
+                    clip,
+                    bus: AudioBus::Sfx,
+                    gain: 0.7,
+                    pitch: 1.0,
+                    looping: false,
+                    at_frame: 120,
+                },
+            )],
+            AUDIO_FRAMES_PER_TICK,
+        );
+        assert_ne!(immediate.audio_hash, delayed.audio_hash);
     }
 }

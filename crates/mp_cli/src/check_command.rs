@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-mod budget;
+pub(crate) mod budget;
 
 use crate::CliError;
 use crate::rust_tools::{CargoScope, CargoStage, cargo_scope, run_cargo};
@@ -192,10 +192,9 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         "--expect-state",
         options.expect_state.as_deref().map(path_arg),
     );
+    sim_args.push("--timings".to_owned());
     sim_args.push(path_arg(&options.path));
-    let sim_start = std::time::Instant::now();
     let sim = run_cli_stage("sim", &sim_args)?;
-    let sim_elapsed_ms = sim_start.elapsed().as_secs_f64() * 1000.0;
     let sim_ok = sim.code == 0 && sim.value["ok"] == true;
     stages.push(stage_summary("sim", &sim, sim_ok, options.verbose));
     if !sim_ok {
@@ -335,25 +334,22 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             );
         }
     };
-    let per_tick_ms = sim_elapsed_ms / (options.ticks.max(1) as f64);
-    let mut step_samples = vec![per_tick_ms];
-    let (p50_ms, p95_ms, p99_ms) = budget::percentiles(&mut step_samples);
+    let p50_ms = sim.value["step_p50_ms"].as_f64().unwrap_or(0.0);
+    let p95_ms = sim.value["step_p95_ms"].as_f64().unwrap_or(0.0);
+    let p99_ms = sim.value["step_p99_ms"].as_f64().unwrap_or(0.0);
     let measured = budget::MeasuredBudget {
         draw_calls: stages
             .iter()
             .find(|s| s["name"] == "snap")
-            .and_then(|s| s["draw_calls"].as_u64())
-            .unwrap_or(0),
+            .and_then(|s| s["draw_calls"].as_u64()),
         batch_count: stages
             .iter()
             .find(|s| s["name"] == "snap")
-            .and_then(|s| s["batch_count"].as_u64())
-            .unwrap_or(0),
+            .and_then(|s| s["batch_count"].as_u64()),
         allocations: stages
             .iter()
             .find(|s| s["name"] == "sim")
-            .and_then(|s| s["allocations"].as_u64())
-            .unwrap_or(0),
+            .and_then(|s| s["allocations"].as_u64()),
         p50_ms,
         p95_ms,
         p99_ms,
@@ -475,7 +471,14 @@ fn stage_summary(name: &str, stage: &StageResult, ok: bool, verbose: bool) -> Va
     let mut result = json!({"name":name, "ok":ok});
     let keys: &[&str] = match name {
         "validate" => &["entities", "file"],
-        "sim" => &["tick", "state_hash", "seed", "first_diff_path", "error"],
+        "sim" => &[
+            "tick",
+            "state_hash",
+            "seed",
+            "allocations",
+            "first_diff_path",
+            "error",
+        ],
         "snap" => &[
             "tick",
             "state_hash",

@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Wave 1 fail-closed hardening (`mp_cli`, `mp_runner`, `mp_script`, `mp_audio`, `mp_player_host`):** Restored `verify --spec` scenes atomically via `SceneRestoreGuard` (`Drop`) (`CR-C-01`/`CR-C-06`); latched sticky Luau runtime errors with tick context, exposed per-tick error state for `mp script profile`, failed loudly on unserializable `state` tables, and made `mp_runner` `sim` fail closed on `app.script_error()` (`CR-C-02`); refused malformed `mp_host.json` on Android (`PlayerHost::settings_error`) and validated `mp_host.json` strictly in `mp validate` and `mp build android` (`CR-C-03`); emitted in-loop per-tick `step_p50_ms`/`step_p95_ms`/`step_p99_ms` from `sim --timings` and made `mp check` budgets fail closed (`CR-C-04`); contained `mp_playtest` inside the MCP workspace root and marked it `readOnlyHint: false` (`CR-C-11`); and honored offline `PlayAt`/`PlayNoteAt` `at_frame` scheduling in `mp_audio` (`CR-C-20`/`CR-C-21`).
+
 ## [0.21.0] - 2026-12-30
 
 ### Added
