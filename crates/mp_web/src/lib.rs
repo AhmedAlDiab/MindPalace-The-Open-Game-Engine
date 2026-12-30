@@ -50,6 +50,8 @@ mod dom;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod fetch;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod gamepad;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod host;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod hybrid;

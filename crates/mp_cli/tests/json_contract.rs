@@ -961,7 +961,7 @@ fn validate_json_carries_hints_and_caps_errors() {
     assert!(with_hint >= 1, "expected a hint on the enum error: {value}");
     assert_eq!(
         errors[0]["hint"],
-        "expected one of: rect, rounded_rect, circle"
+        "expected one of: rect, rounded_rect, circle, ellipse"
     );
     assert_eq!(value["truncated"], false);
 }

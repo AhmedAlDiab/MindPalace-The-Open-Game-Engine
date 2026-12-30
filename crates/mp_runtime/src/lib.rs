@@ -14,6 +14,7 @@
 //! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
 #![deny(missing_docs)]
 
+pub mod gamepad;
 pub mod keyboard;
 pub mod overlay;
 pub mod pointer_look;
@@ -252,6 +253,7 @@ impl GamePlugin for DeclarativePlugin {
         app.register_component::<mp_schema::Parent>("Parent");
         app.register_component::<ShapeSdf>("ShapeSdf");
         app.register_component::<SpriteRenderer>("SpriteRenderer");
+        app.register_component::<mp_schema::SpriteOptions>("SpriteOptions");
         app.register_component::<NineSlice>("NineSlice");
         app.register_component::<TextMsdf>("TextMsdf");
         app.register_component::<mp_schema::ScreenSpace>("ScreenSpace");
@@ -303,6 +305,16 @@ pub struct InputEvent {
     pub timestamp_us: Option<u64>,
     /// Optional DOM `KeyboardEvent.code` for `key_down` / `key_up` replay events.
     pub key: Option<String>,
+    /// Optional gamepad slot index (`0..MAX_GAMEPADS`) for gamepad replay events.
+    pub pad: Option<usize>,
+    /// Optional gamepad button for `phase: "gamepad_button"`.
+    pub button: Option<gamepad::GamepadButton>,
+    /// Optional pressed state for `phase: "gamepad_button"`.
+    pub pressed: Option<bool>,
+    /// Optional gamepad axis for `phase: "gamepad_axis"`.
+    pub axis: Option<gamepad::GamepadAxis>,
+    /// Optional normalized axis value for `phase: "gamepad_axis"`.
+    pub value: Option<f32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -323,12 +335,50 @@ struct InputEventSerde {
     timestamp_us: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pad: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    button: Option<gamepad::GamepadButton>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pressed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    axis: Option<gamepad::GamepadAxis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    value: Option<f32>,
 }
 
 impl Serialize for InputEvent {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        if let Some(key) = &self.key {
+        if let Some(button) = self.button {
+            let pressed = self.pressed.unwrap_or(self.phase == TouchPhase::Down);
+            let pad = self.pad.unwrap_or(0);
+            let len = if self.timestamp_us.is_some() { 6 } else { 5 };
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("tick", &self.tick)?;
+            map.serialize_entry("phase", "gamepad_button")?;
+            map.serialize_entry("pad", &pad)?;
+            map.serialize_entry("button", &button)?;
+            map.serialize_entry("pressed", &pressed)?;
+            if let Some(ts) = self.timestamp_us {
+                map.serialize_entry("timestamp_us", &ts)?;
+            }
+            map.end()
+        } else if let Some(axis) = self.axis {
+            let value = self.value.unwrap_or(0.0);
+            let pad = self.pad.unwrap_or(0);
+            let len = if self.timestamp_us.is_some() { 6 } else { 5 };
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("tick", &self.tick)?;
+            map.serialize_entry("phase", "gamepad_axis")?;
+            map.serialize_entry("pad", &pad)?;
+            map.serialize_entry("axis", &axis)?;
+            map.serialize_entry("value", &value)?;
+            if let Some(ts) = self.timestamp_us {
+                map.serialize_entry("timestamp_us", &ts)?;
+            }
+            map.end()
+        } else if let Some(key) = &self.key {
             let phase = match self.phase {
                 TouchPhase::Down => "key_down",
                 TouchPhase::Up => "key_up",
@@ -367,19 +417,63 @@ impl Serialize for InputEvent {
 impl<'de> Deserialize<'de> for InputEvent {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = InputEventSerde::deserialize(deserializer)?;
-        let (phase, key) =
+        let (phase, key, pad, button, pressed, axis, value) =
             match raw.phase.as_deref() {
+                Some("gamepad_button") => {
+                    let button = raw.button.ok_or_else(|| {
+                        serde::de::Error::custom("gamepad_button requires `button`")
+                    })?;
+                    let pressed = raw.pressed.ok_or_else(|| {
+                        serde::de::Error::custom("gamepad_button requires `pressed`")
+                    })?;
+                    let phase = if pressed {
+                        TouchPhase::Down
+                    } else {
+                        TouchPhase::Up
+                    };
+                    (
+                        phase,
+                        None,
+                        Some(raw.pad.unwrap_or(0)),
+                        Some(button),
+                        Some(pressed),
+                        None,
+                        None,
+                    )
+                }
+                Some("gamepad_axis") => {
+                    let axis = raw
+                        .axis
+                        .ok_or_else(|| serde::de::Error::custom("gamepad_axis requires `axis`"))?;
+                    let value = raw
+                        .value
+                        .ok_or_else(|| serde::de::Error::custom("gamepad_axis requires `value`"))?;
+                    if !value.is_finite() {
+                        return Err(serde::de::Error::custom(
+                            "gamepad_axis `value` must be finite",
+                        ));
+                    }
+                    (
+                        TouchPhase::Move,
+                        None,
+                        Some(raw.pad.unwrap_or(0)),
+                        None,
+                        None,
+                        Some(axis),
+                        Some(value),
+                    )
+                }
                 Some("key_down") => {
                     let key = raw.key.filter(|k| !k.is_empty()).ok_or_else(|| {
                         serde::de::Error::custom("key_down requires non-empty `key`")
                     })?;
-                    (TouchPhase::Down, Some(key))
+                    (TouchPhase::Down, Some(key), None, None, None, None, None)
                 }
                 Some("key_up") => {
                     let key = raw.key.filter(|k| !k.is_empty()).ok_or_else(|| {
                         serde::de::Error::custom("key_up requires non-empty `key`")
                     })?;
-                    (TouchPhase::Up, Some(key))
+                    (TouchPhase::Up, Some(key), None, None, None, None, None)
                 }
                 other => {
                     if raw.key.is_some() {
@@ -395,11 +489,20 @@ impl<'de> Deserialize<'de> for InputEvent {
                         Some(bad) => {
                             return Err(serde::de::Error::unknown_variant(
                                 bad,
-                                &["down", "move", "up", "cancel", "key_down", "key_up"],
+                                &[
+                                    "down",
+                                    "move",
+                                    "up",
+                                    "cancel",
+                                    "key_down",
+                                    "key_up",
+                                    "gamepad_button",
+                                    "gamepad_axis",
+                                ],
                             ));
                         }
                     };
-                    (phase, None)
+                    (phase, None, None, None, None, None, None)
                 }
             };
         Ok(Self {
@@ -411,6 +514,11 @@ impl<'de> Deserialize<'de> for InputEvent {
             pointer_id: raw.pointer_id,
             timestamp_us: raw.timestamp_us,
             key,
+            pad,
+            button,
+            pressed,
+            axis,
+            value,
         })
     }
 }
@@ -787,6 +895,7 @@ pub struct GameApp {
     held_action_count: usize,
     missed_name_lookups: std::cell::Cell<u32>,
     keyboard: keyboard::KeyboardState,
+    gamepad: gamepad::GamepadState,
     pointer_look: pointer_look::PointerLookState,
     pointer_ownership: pointer_owner::PointerOwnership,
     playtest_hint: PlaytestHint,
@@ -921,6 +1030,7 @@ impl GameApp {
             held_action_count: 0,
             missed_name_lookups: std::cell::Cell::new(0),
             keyboard: keyboard::KeyboardState::new(),
+            gamepad: gamepad::GamepadState::new(),
             pointer_look: pointer_look::PointerLookState::new(),
             pointer_ownership: pointer_owner::PointerOwnership::new(),
             playtest_hint: PlaytestHint::Playing,
@@ -1061,6 +1171,55 @@ impl GameApp {
     /// Clear all held and just-pressed keys (e.g. on window blur/focus loss).
     pub fn clear_keys(&mut self) {
         self.keyboard.clear();
+    }
+
+    /// Record gamepad connection state for slot `pad` (`0..gamepad::MAX_GAMEPADS`).
+    pub fn on_gamepad_connected(&mut self, pad: usize, connected: bool) {
+        self.gamepad.on_connected(pad, connected);
+    }
+
+    /// Record a gamepad button press or release on slot `pad`.
+    pub fn on_gamepad_button(&mut self, pad: usize, button: gamepad::GamepadButton, pressed: bool) {
+        self.gamepad.on_button(pad, button, pressed);
+    }
+
+    /// Record a raw gamepad axis value on slot `pad` (finite-guarded and clamped).
+    pub fn on_gamepad_axis(&mut self, pad: usize, axis: gamepad::GamepadAxis, value: f32) {
+        self.gamepad.on_axis(pad, axis, value);
+    }
+
+    /// Return `true` if gamepad slot `pad` is currently connected.
+    pub fn is_gamepad_connected(&self, pad: usize) -> bool {
+        self.gamepad.is_connected(pad)
+    }
+
+    /// Return `true` while `button` is held on gamepad slot `pad`.
+    pub fn is_gamepad_button_down(&self, pad: usize, button: gamepad::GamepadButton) -> bool {
+        self.gamepad.is_button_down(pad, button)
+    }
+
+    /// Return `true` if `button` was pressed on gamepad slot `pad` during the current tick.
+    pub fn is_gamepad_button_just_pressed(
+        &self,
+        pad: usize,
+        button: gamepad::GamepadButton,
+    ) -> bool {
+        self.gamepad.is_button_just_pressed(pad, button)
+    }
+
+    /// Return the deadzoned axis value on gamepad slot `pad` using the default deadzone (`0.15`).
+    pub fn gamepad_axis(&self, pad: usize, axis: gamepad::GamepadAxis) -> f32 {
+        self.gamepad.axis(pad, axis)
+    }
+
+    /// Return the axis value on gamepad slot `pad` using an explicit deadzone.
+    pub fn gamepad_axis_with_deadzone(
+        &self,
+        pad: usize,
+        axis: gamepad::GamepadAxis,
+        deadzone: f32,
+    ) -> f32 {
+        self.gamepad.axis_with_deadzone(pad, axis, deadzone)
     }
 
     /// Accumulate a relative mouse delta for the current simulation tick.
@@ -2000,6 +2159,7 @@ impl GameApp {
         self.apply_scene_requests(transition_event);
         if !self.time_control.buffering_touches() && world_dt > 0. {
             self.keyboard.end_tick();
+            self.gamepad.end_tick();
             self.pointer_look.end_tick();
             self.overlay.tick();
         }
@@ -2115,6 +2275,7 @@ impl GameApp {
         sync_component(&mut self.world, entity, &def.components.camera_2d);
         sync_component(&mut self.world, entity, &def.components.shape_sdf);
         sync_component(&mut self.world, entity, &def.components.sprite_renderer);
+        sync_component(&mut self.world, entity, &def.components.sprite_options);
         sync_component(&mut self.world, entity, &def.components.nine_slice);
         sync_component(&mut self.world, entity, &def.components.text_msdf);
         sync_component(&mut self.world, entity, &def.components.screen_space);
@@ -2545,6 +2706,13 @@ impl GameApp {
                 && let Some(uv) = frame_uv(&atlas.meta, &sprite.frame)
                 && let Some(frame) = atlas.meta.frames.get(&sprite.frame)
             {
+                let opts = self
+                    .world
+                    .world()
+                    .get::<&mp_schema::SpriteOptions>(entity)
+                    .ok();
+                let additive = opts.as_deref().is_some_and(|o| o.additive);
+                let depth_hint = opts.as_deref().map_or(0, |o| o.depth_hint);
                 push_sprite_quad(
                     out,
                     frame,
@@ -2553,6 +2721,8 @@ impl GameApp {
                     linear_rgba(sprite.color),
                     atlas.texture_slot_id,
                     sprite.z_layer,
+                    additive,
+                    depth_hint,
                 );
             }
             if let Some(nine) = nine
@@ -3144,7 +3314,8 @@ pub fn frame_placement(frame: &AtlasFrame, transform: &Transform) -> ([f32; 2], 
     )
 }
 
-/// Append the sprite quad for `frame`, honouring trim placement.
+/// Append the sprite quad for `frame`, honouring trim placement, blend mode, and `depth_hint`.
+#[allow(clippy::too_many_arguments)]
 fn push_sprite_quad(
     out: &mut Vec<QuadInstance>,
     frame: &AtlasFrame,
@@ -3153,6 +3324,8 @@ fn push_sprite_quad(
     color: [f32; 4],
     texture_slot_id: u32,
     z_layer: f32,
+    additive: bool,
+    depth_hint: i32,
 ) {
     let (center, size) = frame_placement(frame, transform);
     let [u0, v0, u1, v1] = uv;
@@ -3162,7 +3335,7 @@ fn push_sprite_quad(
         if transform.scale_x < 0.0 { u0 } else { u1 },
         if transform.scale_y < 0.0 { v0 } else { v1 },
     ];
-    out.push(QuadInstance::sprite(
+    let mut quad = QuadInstance::sprite(
         center,
         size,
         transform.rot,
@@ -3170,7 +3343,14 @@ fn push_sprite_quad(
         color,
         texture_slot_id,
         z_layer,
-    ));
+    );
+    if additive {
+        quad.set_blend_mode(mp_render_2d::BlendMode2D::Additive);
+    }
+    if depth_hint != 0 {
+        quad.set_depth_hint(depth_hint);
+    }
+    out.push(quad);
 }
 
 fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
@@ -3179,6 +3359,7 @@ fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
     let radius = match shape.shape {
         ShapeKind::Circle => half_w.min(half_h),
         ShapeKind::RoundedRect => shape.corner_radius.min(half_w.min(half_h)),
+        ShapeKind::Ellipse => 0.0,
     };
     let mut quad = if shape.shadow_strength > 0.0 {
         QuadInstance::sdf_shadowed(
@@ -3206,6 +3387,9 @@ fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
             shape.z_layer,
         )
     };
+    if shape.shape == ShapeKind::Ellipse {
+        quad.set_sdf_shape(mp_render_2d::QUAD_SDF_SHAPE_ELLIPSE);
+    }
     if let Some(rect) = shape.clip_rect {
         quad.set_clip_rect(Some(rect));
     }
@@ -3681,6 +3865,7 @@ mod tests {
                     x: 100.0,
                     y: 200.0,
                     zoom: 2.5,
+                    pixel_perfect: false,
                 }),
                 ..Components::default()
             },
@@ -3959,6 +4144,8 @@ mod tests {
             [1.0; 4],
             1,
             0.0,
+            false,
+            0,
         );
         assert_eq!(out[0].uv_min_max, [0.9, 0.2, 0.1, 0.8]);
     }
@@ -4018,6 +4205,7 @@ mod tests {
                     width: 64,
                     height: 64,
                     frames,
+                    filter: Default::default(),
                 },
                 texture_slot_id: 1,
             },

@@ -64,6 +64,7 @@ fn tilemap_batches_into_one_draw_range_and_culls() {
         width: 16,
         height: 16,
         frames,
+        filter: Default::default(),
     };
     let mut legend = BTreeMap::new();
     legend.insert(

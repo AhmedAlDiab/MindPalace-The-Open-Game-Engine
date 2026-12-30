@@ -505,6 +505,9 @@ enum Command {
         /// Inject Unix seconds instead of a calendar date.
         #[arg(long, conflicts_with = "date", allow_hyphen_values = true)]
         time: Option<i64>,
+        /// Reuse the prebuilt host runner binary without invoking `cargo build`.
+        #[arg(long = "no-build")]
+        no_build: bool,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -676,8 +679,8 @@ enum Command {
         /// Composite debug outlines onto the capture (`bounds`, `colliders`, `ui`, `all`).
         #[arg(long = "debug-overlay", value_name = "LAYERS", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop"])]
         debug_overlay: Option<String>,
-        /// Number of frames to render with `--filmstrip` or `--gif` (default 8, 1..=32).
-        #[arg(long, conflicts_with = "ticks")]
+        /// Number of frames to render with `--filmstrip` or `--gif` (default 8, 1..=32; explicit `--ticks` is authoritative when both are given).
+        #[arg(long)]
         count: Option<usize>,
         /// Tick step between consecutive `--filmstrip` or `--gif` frames (default 6).
         #[arg(long, conflicts_with = "ticks")]
@@ -691,6 +694,9 @@ enum Command {
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
+        /// Reuse the prebuilt host runner binary without invoking `cargo build`.
+        #[arg(long = "no-build")]
+        no_build: bool,
     },
     /// Explain a CLI exit code (`0`–`5`) or structured error code.
     Explain {
@@ -1468,6 +1474,9 @@ enum BuildCommand {
         /// Bundle HTML, JS glue, base64 `.wasm`, and assets into one deterministic `index.html`.
         #[arg(long = "single-file")]
         single_file: bool,
+        /// Emit `.wasm`, JS glue, `mp_web.json`, and assets without generating `index.html`.
+        #[arg(long = "no-shell", visible_alias = "wasm-only", conflicts_with_all = ["playable", "single_file"])]
+        no_shell: bool,
         /// Playable-ad preset: enables `--single-file`, enforces a 5 MiB ceiling (or `--max-bytes`), `0` external URLs, and `0` WASI imports.
         #[arg(long)]
         playable: bool,
@@ -1562,6 +1571,9 @@ enum BakeCommand {
         /// Do not trim transparent sprite borders.
         #[arg(long = "no-trim")]
         no_trim: bool,
+        /// Texture sampling filter metadata written into `.atlas.json` (`linear` or `nearest`).
+        #[arg(long, default_value = "linear", value_parser = ["linear", "nearest"])]
+        filter: String,
         /// Emit machine-readable JSON on stdout.
         #[arg(long)]
         json: bool,
@@ -1756,6 +1768,17 @@ fn run_compiled(
     cargo::run(root, package, command, &args, want_json)
 }
 
+/// Forward a command to a prebuilt `mp_runner` binary without invoking `cargo build`.
+fn run_compiled_no_build(
+    root: &Path,
+    package: &str,
+    command: &str,
+    args: Vec<String>,
+) -> Result<u8, CliError> {
+    let want_json = json_requested() || args.iter().any(|a| a == "--json");
+    cargo::run_no_build(root, package, command, &args, want_json)
+}
+
 fn main() -> ExitCode {
     manifest::begin_command();
     let cli = match Cli::try_parse() {
@@ -1946,6 +1969,7 @@ fn main() -> ExitCode {
             metrics,
             date,
             time,
+            no_build,
             json,
             verbose,
             path,
@@ -1964,6 +1988,7 @@ fn main() -> ExitCode {
                 metrics,
                 date,
                 time,
+                no_build,
                 verbose,
             },
         ),
@@ -2066,6 +2091,7 @@ fn main() -> ExitCode {
             ticks,
             verbose,
             json,
+            no_build,
         } => {
             let tick = tick.unwrap_or(0);
             if matrix && (out.is_some() || width.is_some() || height.is_some()) {
@@ -2198,6 +2224,7 @@ fn main() -> ExitCode {
                         debug_overlay.as_deref(),
                         verbose,
                         json,
+                        no_build,
                     ),
                     Err(err) => Err(err),
                 }
@@ -2711,6 +2738,7 @@ fn main() -> ExitCode {
                 release,
                 debug,
                 single_file,
+                no_shell,
                 playable,
                 max_bytes,
                 portal,
@@ -2724,6 +2752,7 @@ fn main() -> ExitCode {
                 release,
                 debug,
                 single_file,
+                no_shell,
                 playable,
                 max_bytes,
                 portal,
@@ -3124,6 +3153,7 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
                 asset_report.warnings = schema_warnings;
             }
             mp_runtime::fx::append_transition_warnings(&file, &scene, &mut asset_report);
+            validate_hints::append_ui_font_warning(&file, &scene, &scene_path, &mut asset_report);
             if asset_report.errors.is_empty() {
                 validate_material_shaders_gpu(&scene, &scene_path, &file, &mut asset_report);
             }
@@ -3206,6 +3236,8 @@ struct SimOutput {
     /// Raw `--date`; `None` means the reproducible 2026-01-01 default.
     date: Option<String>,
     time: Option<i64>,
+    /// Reuse a prebuilt host runner binary without invoking `cargo build`.
+    no_build: bool,
     /// Bypass the 32 KB `--json` stdout cap.
     verbose: bool,
 }
@@ -3334,6 +3366,9 @@ fn cmd_sim(
         }
         if verbose {
             args.push("--verbose".to_owned());
+        }
+        if output.no_build {
+            return run_compiled_no_build(&root, &package, "sim", args);
         }
         return run_compiled(&root, &package, "sim", args);
     }
@@ -3587,6 +3622,7 @@ fn cmd_snap(
     debug_overlay: Option<&str>,
     verbose: bool,
     json_output: bool,
+    no_build: bool,
 ) -> Result<u8, CliError> {
     let overlay_layers = debug_overlay
         .map(snap_overlay::OverlayLayers::parse)
@@ -3656,6 +3692,9 @@ fn cmd_snap(
         }
         if verbose {
             args.push("--verbose".to_owned());
+        }
+        if no_build {
+            return run_compiled_no_build(&root, &package, "snap", args);
         }
         return run_compiled(&root, &package, "snap", args);
     }
@@ -4615,6 +4654,7 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             max_size,
             pot,
             no_trim,
+            filter,
             json,
             verbose,
         } => bake_atlas_command::run(bake_atlas_command::BakeAtlasOptions {
@@ -4629,6 +4669,11 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             max_size,
             pot,
             no_trim,
+            filter: if filter == "nearest" {
+                mp_schema::assets::AtlasFilter::Nearest
+            } else {
+                mp_schema::assets::AtlasFilter::Linear
+            },
             json,
             verbose,
         }),

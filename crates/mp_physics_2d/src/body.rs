@@ -62,6 +62,8 @@ pub struct RigidBody2D {
     pub angular_damping: f32,
     /// Gravity scale.
     pub gravity_scale: f32,
+    /// Optional per-body gravity vector overriding world gravity (finite-guarded).
+    pub gravity_override: Option<[f32; 2]>,
 }
 
 impl RigidBody2D {
@@ -143,6 +145,7 @@ impl RigidBody2D {
             linear_damping: 0.0,
             angular_damping: 0.0,
             gravity_scale: 1.0,
+            gravity_override: None,
         })
     }
 
@@ -205,6 +208,7 @@ impl RigidBody2D {
             linear_damping: 0.0,
             angular_damping: 0.0,
             gravity_scale: 0.0,
+            gravity_override: None,
         })
     }
 
@@ -224,6 +228,22 @@ impl RigidBody2D {
     /// Return a copy configured with material identifier.
     pub fn with_material_id(mut self, id: MaterialId) -> Self {
         self.material_id = Some(id);
+        self
+    }
+
+    /// Return a copy configured with a finite gravity scale multiplier.
+    pub fn with_gravity_scale(mut self, scale: f32) -> Self {
+        if scale.is_finite() {
+            self.gravity_scale = scale;
+        }
+        self
+    }
+
+    /// Return a copy configured with a finite per-body gravity vector override.
+    pub fn with_gravity_override(mut self, dir: [f32; 2]) -> Self {
+        if finite2(dir) {
+            self.gravity_override = Some(dir);
+        }
         self
     }
 

@@ -53,8 +53,8 @@ pub use animation::{
     sample_clip_into,
 };
 pub use camera::{
-    Camera3D, Projection3D, look_at, mat_mul, orthographic, orthographic_standard_z, perspective,
-    rotation_y,
+    Camera3D, IDENTITY, Mat4, Projection3D, look_at, mat_mul, orthographic,
+    orthographic_standard_z, perspective, rotation_x, rotation_y, rotation_z, scale, translation,
 };
 pub use camera_rig::Camera3DRig;
 pub use capabilities::{BASELINE_3D_TEXTURE_FORMAT, validate_baseline_3d};
@@ -77,7 +77,7 @@ pub use material::{
     InstanceData3D, Material3D, MaterialDesc3D, MaterialId, MaterialUniform, MeshLayout3D,
     PassKind3D, VertexSemantic3D,
 };
-pub use mesh::{Mesh3D, MeshSlice3D, Vertex3D, cube};
+pub use mesh::{Mesh3D, MeshSlice3D, Vertex3D, cube, cube_unit};
 pub use mesh_io::{
     MAX_MESH_INDICES, MAX_MESH_VERTICES, MESH_MAGIC, MESH_VERSION, MeshData, encode_mesh_bytes,
     load_mesh_bytes, parse_mesh_bytes,

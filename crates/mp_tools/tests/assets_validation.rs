@@ -46,6 +46,7 @@ fn write_atlas(dir: &Path, frame: &str) {
         image: "ui.rgba".to_owned(),
         width: 2,
         height: 2,
+        filter: Default::default(),
         frames,
     };
     std::fs::write(
@@ -235,6 +236,7 @@ fn an_atlas_image_that_escapes_is_reported() {
         image: "../../secret.rgba".to_owned(),
         width: 2,
         height: 2,
+        filter: Default::default(),
         frames,
     };
     std::fs::write(

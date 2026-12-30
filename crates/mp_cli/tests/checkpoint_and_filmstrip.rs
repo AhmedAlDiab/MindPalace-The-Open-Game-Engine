@@ -207,8 +207,8 @@ fn snap_filmstrip_renders_contact_sheet_and_supports_ticks_mode() {
     assert_eq!(tj["frames"].as_array().unwrap().len(), 3);
     assert_eq!(tj["frames"][1]["tick"], 12);
 
-    // Conflict: --ticks with --count.
-    let bad = Command::new(mp())
+    // Compatibility: --ticks with --count succeeds, with --ticks authoritative.
+    let both = Command::new(mp())
         .args([
             "snap",
             "--scene",
@@ -218,10 +218,12 @@ fn snap_filmstrip_renders_contact_sheet_and_supports_ticks_mode() {
             "0,5",
             "--count",
             "2",
+            "--out",
+            dir.join("both.png").to_str().unwrap(),
         ])
         .output()
         .unwrap();
-    assert_eq!(bad.status.code(), Some(1));
+    assert_eq!(both.status.code(), Some(0));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -402,5 +404,48 @@ fn snap_filmstrip_renders_ui_and_rejects_oversized_sheet() {
     let tj: serde_json::Value = serde_json::from_slice(&too_big.stdout).unwrap();
     assert_eq!(tj["ok"], false);
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn snap_filmstrip_allows_count_alongside_ticks_with_ticks_authoritative() {
+    let dir = temp_dir("filmstrip_count_ticks");
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    let scene = dir.join("scenes/main.scene.json");
+    std::fs::write(
+        &scene,
+        r#"{"version":1,"name":"strip","canvas":{"width":64,"height":64},"root_entities":[{"id":1,"name":"dot","components":{"Transform":{"x":32,"y":32},"ShapeSdf":{"shape":"circle","size":[20,20],"fill":[1,0,0,1]}}}]}"#,
+    )
+    .unwrap();
+    let out_png = dir.join("strip.png");
+    let out = Command::new(mp())
+        .args([
+            "snap",
+            "--scene",
+            scene.to_str().unwrap(),
+            "--filmstrip",
+            "--count",
+            "3",
+            "--ticks",
+            "10,20,30",
+            "--out",
+            out_png.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["ok"], true);
+    let frames = v["frames"].as_array().expect("frames array");
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames[0]["tick"], 10);
+    assert_eq!(frames[1]["tick"], 20);
+    assert_eq!(frames[2]["tick"], 30);
     let _ = std::fs::remove_dir_all(&dir);
 }

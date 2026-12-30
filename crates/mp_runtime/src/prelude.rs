@@ -52,8 +52,8 @@ pub use mp_platform::{
 };
 pub use mp_schema::{
     Camera3DComponent, Collider2d, ColliderShape2d, CustomData, Material2d, Mesh3D, NineSlice,
-    Parent, Primitive3D, ScreenSpace, ShapeKind, ShapeSdf, SpriteRenderer, TextAlign, TextMsdf,
-    TileDef, Tilemap, Transform, Visible,
+    Parent, Primitive3D, ScreenSpace, ShapeKind, ShapeSdf, SpriteOptions, SpriteRenderer,
+    TextAlign, TextMsdf, TileDef, Tilemap, Transform, Visible,
 };
 
 pub use crate::anim_sm::{
@@ -66,6 +66,7 @@ pub use crate::collision::{
 };
 pub use crate::flipbook::FlipbookPool;
 pub use crate::flipbook::{FlipbookClip, FlipbookClipId};
+pub use crate::gamepad::{GamepadAxis, GamepadButton, GamepadState, MAX_GAMEPADS};
 pub use crate::grid::{
     CardinalDir, EdgeSockets, FixedGraph, GraphEdge, GridCoord, GridSearchScratch, HexCoord,
     HexGrid, HexOrientation, IsoGrid, NeighborEdge, OccupancyBoard, Polyomino, Pulse, PulseRouter,

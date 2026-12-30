@@ -44,6 +44,7 @@ pub(crate) struct WebBuildOptions<'a> {
     pub(crate) release: bool,
     pub(crate) debug: bool,
     pub(crate) single_file: bool,
+    pub(crate) no_shell: bool,
     pub(crate) playable: bool,
     pub(crate) max_bytes: Option<u64>,
     pub(crate) portal: PortalTarget,
@@ -69,6 +70,9 @@ pub(crate) fn cmd_build_web(opts: WebBuildOptions<'_>) -> Result<u8, CliError> {
         }
         if opts.single_file {
             conflicts.push("--single-file");
+        }
+        if opts.no_shell {
+            conflicts.push("--no-shell");
         }
         if opts.playable {
             conflicts.push("--playable");
@@ -123,6 +127,12 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
         ));
     }
     opts.portal.validate(opts.playable)?;
+    if opts.no_shell && (opts.playable || opts.single_file) {
+        return Err(Failure::new(
+            ErrorClass::Usage,
+            "--no-shell cannot be combined with --playable or --single-file",
+        ));
+    }
     let effective_single_file = opts.single_file || opts.playable;
     let playable_max_bytes = opts
         .playable
@@ -157,6 +167,7 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
         &artifact,
         profile,
         effective_single_file,
+        opts.no_shell,
         playable_max_bytes,
         opts.portal,
     ) {
@@ -184,6 +195,7 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
         release: opts.release,
         scripting: plan.scripting,
         single_file: effective_single_file,
+        no_shell: opts.no_shell,
         single_file_bytes,
         playable: opts.playable,
         playable_max_bytes,
@@ -207,11 +219,12 @@ fn stage_and_publish(
     artifact: &cargo::CargoArtifact,
     profile: cargo::WebBuildProfile,
     single_file: bool,
+    no_shell: bool,
     playable_max_bytes: Option<u64>,
     portal: PortalTarget,
 ) -> Result<(publish::BundleMetrics, budget::WebBudget, Option<u64>), Failure> {
     let wasm_bytes = bindgen::run_bindgen(&artifact.path, &plan.out_name, stage)?;
-    let mut metrics = publish::finish_stage(stage, &plan.root, plan, wasm_bytes, portal)?;
+    let mut metrics = publish::finish_stage(stage, &plan.root, plan, wasm_bytes, portal, no_shell)?;
     let staged_wasm_path = stage.join(format!("{}_bg.wasm", plan.out_name));
     let staged_wasm = fs::read(&staged_wasm_path).map_err(|error| {
         Failure::new(

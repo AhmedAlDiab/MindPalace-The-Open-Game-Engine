@@ -171,6 +171,7 @@ pub fn bake_atlas_directory(
             .to_owned(),
         width: atlas_w,
         height: atlas_h,
+        filter: options.filter,
         frames,
     };
     write_json(&json_path, &meta)?;

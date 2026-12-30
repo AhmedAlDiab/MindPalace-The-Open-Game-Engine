@@ -126,6 +126,8 @@ impl FlipbookPool {
                 [1.0, 1.0, 1.0, 1.0],
                 atlas.texture_slot_id,
                 slot.z_layer,
+                false,
+                0,
             );
         }
     }

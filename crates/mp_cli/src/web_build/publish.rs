@@ -55,6 +55,7 @@ pub(crate) fn finish_stage(
     plan: &ProjectPlan,
     wasm_bytes: u64,
     portal: super::portal::PortalTarget,
+    no_shell: bool,
 ) -> Result<BundleMetrics, Failure> {
     debug_assert!(
         plan.out_name
@@ -126,17 +127,22 @@ pub(crate) fn finish_stage(
             )
         })?;
     }
-    let portal_tags = portal.html_script_tags();
-    let html =
-        super::html::render_multifile_html(mp_web::DEFAULT_CANVAS_ID, &plan.out_name, &portal_tags);
-    portal.verify_external_urls(&html)?;
-    let html_path = stage.join("index.html");
-    fs::write(&html_path, html).map_err(|error| {
-        Failure::new(
-            ErrorClass::Publish,
-            format!("could not write {}: {error}", html_path.display()),
-        )
-    })?;
+    if !no_shell {
+        let portal_tags = portal.html_script_tags();
+        let html = super::html::render_multifile_html(
+            mp_web::DEFAULT_CANVAS_ID,
+            &plan.out_name,
+            &portal_tags,
+        );
+        portal.verify_external_urls(&html)?;
+        let html_path = stage.join("index.html");
+        fs::write(&html_path, html).map_err(|error| {
+            Failure::new(
+                ErrorClass::Publish,
+                format!("could not write {}: {error}", html_path.display()),
+            )
+        })?;
+    }
     let (bundle_bytes, bundle_file_count) = super::fs_walk::stage_inventory(stage)?;
     Ok(BundleMetrics {
         wasm_bytes,

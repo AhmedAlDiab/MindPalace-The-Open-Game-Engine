@@ -134,6 +134,15 @@ fn sdf_shape_distance(p: vec2<f32>, half_size: vec2<f32>, radius: f32, kind: u32
                 d = max(d, d_cap);
             }
         }
+    } else if (kind == 4u) {
+        let ab = max(half_size, vec2<f32>(0.0001));
+        let k0 = length(p / ab);
+        let k1 = length(p / (ab * ab));
+        if (k1 > 0.00001) {
+            d = k0 * (k0 - 1.0) / k1;
+        } else {
+            d = -min(ab.x, ab.y);
+        }
     }
     return d;
 }

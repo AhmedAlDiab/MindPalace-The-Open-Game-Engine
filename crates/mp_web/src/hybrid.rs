@@ -205,6 +205,7 @@ where
             }
         }
         crate::pointer_lock::sync_frame(&window, &canvas, &input_state, &mut app);
+        crate::gamepad::poll_gamepads(&window, &mut app);
         for touch in touches {
             app.push_touch_event(touch);
         }

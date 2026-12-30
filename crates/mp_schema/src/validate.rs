@@ -1178,3 +1178,27 @@ fn unsafe_2d_asset_paths_rejected_while_sibling_assets_allowed() {
         .count();
     assert_eq!(unsafe_count, 5, "{:?}", report.errors);
 }
+
+#[test]
+fn ellipse_allows_non_uniform_size_while_circle_requires_square() {
+    let ellipse_scene = r#"{
+        "version": 1,
+        "name": "ellipse_ok",
+        "canvas": { "width": 320, "height": 240 },
+        "root_entities": [
+            { "id": 1, "components": { "ShapeSdf": { "shape": "ellipse", "size": [200, 60] } } }
+        ]
+    }"#;
+    assert!(validate_scene("ellipse.json", ellipse_scene).is_ok());
+
+    let circle_scene = r#"{
+        "version": 1,
+        "name": "circle_bad",
+        "canvas": { "width": 320, "height": 240 },
+        "root_entities": [
+            { "id": 1, "components": { "ShapeSdf": { "shape": "circle", "size": [200, 60] } } }
+        ]
+    }"#;
+    let err = validate_scene("circle.json", circle_scene).unwrap_err();
+    assert!(err.errors.iter().any(|e| e.code == "CIRCLE_NOT_SQUARE"));
+}

@@ -47,12 +47,7 @@ impl Replay {
                     t.update_world_pins(app);
                 }
                 for event in events {
-                    if let Some(key) = event.key.as_deref() {
-                        match event.phase {
-                            crate::TouchPhase::Down => app.on_key_down(key),
-                            crate::TouchPhase::Up => app.on_key_up(key),
-                            _ => {}
-                        }
+                    if dispatch_non_touch_event(app, event) {
                         continue;
                     }
                     let touch = TouchEvent {
@@ -103,12 +98,7 @@ impl Replay {
                 }
             }
             for event in events {
-                if let Some(key) = event.key.as_deref() {
-                    match event.phase {
-                        crate::TouchPhase::Down => app.on_key_down(key),
-                        crate::TouchPhase::Up => app.on_key_up(key),
-                        _ => {}
-                    }
+                if dispatch_non_touch_event(app, event) {
                     continue;
                 }
                 let touch = TouchEvent {
@@ -138,6 +128,33 @@ impl Replay {
             app.present_headless_ui(&mut self.tree);
         }
     }
+}
+
+fn dispatch_non_touch_event(app: &mut GameApp, event: &crate::InputEvent) -> bool {
+    if let Some(button) = event.button {
+        let pad = event.pad.unwrap_or(0);
+        let pressed = event
+            .pressed
+            .unwrap_or(event.phase == crate::TouchPhase::Down);
+        app.on_gamepad_connected(pad, true);
+        app.on_gamepad_button(pad, button, pressed);
+        return true;
+    }
+    if let Some(axis) = event.axis {
+        let pad = event.pad.unwrap_or(0);
+        app.on_gamepad_connected(pad, true);
+        app.on_gamepad_axis(pad, axis, event.value.unwrap_or(0.0));
+        return true;
+    }
+    if let Some(key) = event.key.as_deref() {
+        match event.phase {
+            crate::TouchPhase::Down => app.on_key_down(key),
+            crate::TouchPhase::Up => app.on_key_up(key),
+            _ => {}
+        }
+        return true;
+    }
+    false
 }
 
 /// Run replay.
@@ -195,5 +212,36 @@ mod tests {
 
         replay.step(&mut app); // tick 3: key_up
         assert!(!app.is_key_down("KeyW"));
+    }
+
+    #[test]
+    fn gamepad_input_script_round_trips_and_drives_runtime_gamepad() {
+        let json = r#"{"events":[
+            {"tick":1,"phase":"gamepad_button","pad":0,"button":"south","pressed":true},
+            {"tick":2,"phase":"gamepad_axis","pad":0,"axis":"left_x","value":0.75},
+            {"tick":3,"phase":"gamepad_button","pad":0,"button":"south","pressed":false}
+        ]}"#;
+        let script: InputScript = serde_json::from_str(json).expect("parse gamepad script");
+        let reencoded = script.to_json_pretty().expect("serialize gamepad script");
+        let reparsed: InputScript =
+            serde_json::from_str(&reencoded).expect("reparse gamepad script");
+        assert_eq!(script, reparsed);
+
+        let scene: mp_schema::Scene = serde_json::from_str(
+            r#"{"version":1,"name":"pad","canvas":{"width":64,"height":64},"root_entities":[]}"#,
+        )
+        .unwrap();
+        let mut app = GameApp::from_scene(scene, 1).unwrap();
+        let mut replay = Replay::new(&mut app, Some(script));
+
+        replay.step(&mut app); // tick 1: button down
+        assert!(app.is_gamepad_connected(0));
+        assert!(app.is_gamepad_button_down(0, crate::gamepad::GamepadButton::South));
+
+        replay.step(&mut app); // tick 2: axis
+        assert!(app.gamepad_axis(0, crate::gamepad::GamepadAxis::LeftX) > 0.5);
+
+        replay.step(&mut app); // tick 3: button up
+        assert!(!app.is_gamepad_button_down(0, crate::gamepad::GamepadButton::South));
     }
 }

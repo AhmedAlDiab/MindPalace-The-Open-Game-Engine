@@ -13,6 +13,7 @@ pub(crate) struct BuildReport {
     pub(crate) release: bool,
     pub(crate) scripting: bool,
     pub(crate) single_file: bool,
+    pub(crate) no_shell: bool,
     pub(crate) single_file_bytes: Option<u64>,
     pub(crate) playable: bool,
     pub(crate) playable_max_bytes: Option<u64>,
@@ -52,6 +53,9 @@ impl BuildReport {
                 "bundle_file_count": self.metrics.bundle_file_count,
                 "wasm_bindgen_version": self.version,
             });
+            if self.no_shell {
+                payload["shell"] = json!(false);
+            }
             if let Some(sf_bytes) = self.single_file_bytes {
                 payload["single_file_bytes"] = json!(sf_bytes);
             }

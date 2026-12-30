@@ -503,6 +503,79 @@ fn valid_fields_for(path: &str) -> Vec<&'static str> {
     }
 }
 
+/// Append a `NO_UI_FONT` warning when a scene uses UI text/button labels or
+/// `TextMsdf` entities but no `.msdf.json` font resolves anywhere in the scene
+/// or project `assets/fonts/` directory.
+pub(crate) fn append_ui_font_warning(
+    file: &str,
+    scene: &mp_schema::Scene,
+    scene_path: &std::path::Path,
+    report: &mut ValidationReport,
+) {
+    let has_text_msdf = scene
+        .root_entities
+        .iter()
+        .any(|e| e.components.text_msdf.is_some());
+    let has_ui_text = scene
+        .ui
+        .as_ref()
+        .is_some_and(|ui| widget_has_text(&ui.root));
+    if !has_text_msdf && !has_ui_text {
+        return;
+    }
+    let root = mp_platform::assets::project_root(scene_path);
+    let scene_dir = scene_path.parent().unwrap_or(&root);
+    let font_exists = |reference: &str| {
+        mp_platform::assets::resolve_within(&root, scene_dir, reference)
+            .map(|rel| root.join(rel).is_file())
+            .unwrap_or(false)
+    };
+    let explicit_font_ok = scene
+        .root_entities
+        .iter()
+        .filter_map(|e| e.components.text_msdf.as_ref())
+        .any(|t| font_exists(&t.font));
+    let dir_has_msdf = [root.join("assets/fonts"), scene_dir.join("fonts")]
+        .into_iter()
+        .any(|dir| {
+            std::fs::read_dir(dir).is_ok_and(|entries| {
+                entries.flatten().any(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .ends_with(".msdf.json")
+                })
+            })
+        });
+    if !explicit_font_ok && !dir_has_msdf {
+        report.warnings.push(mp_schema::ValidationError {
+            code: "NO_UI_FONT".to_owned(),
+            file: file.to_owned(),
+            path: "$.ui".to_owned(),
+            message: "no MSDF font resolved for UI/TextMsdf; text will render blank — add assets/fonts/*.msdf.json or run mp bake font".to_owned(),
+            hint: "add assets/fonts/*.msdf.json or run `mp bake font`".to_owned(),
+        });
+    }
+}
+
+fn widget_has_text(widget: &mp_schema::WidgetDef) -> bool {
+    match widget {
+        mp_schema::WidgetDef::Text(t) => !t.text.trim().is_empty(),
+        mp_schema::WidgetDef::Button(b) => !b.label.trim().is_empty(),
+        mp_schema::WidgetDef::Toggle(t) => !t.label.trim().is_empty(),
+        mp_schema::WidgetDef::Stack(s) => s.children.iter().any(widget_has_text),
+        mp_schema::WidgetDef::Scroll(s) => s.children.iter().any(widget_has_text),
+        mp_schema::WidgetDef::Modal(m) => m.children.iter().any(widget_has_text),
+        mp_schema::WidgetDef::GridLayout(g) => g.children.iter().any(widget_has_text),
+        mp_schema::WidgetDef::Badge(b) => !b.label.trim().is_empty(),
+        mp_schema::WidgetDef::Image(_)
+        | mp_schema::WidgetDef::Slider(_)
+        | mp_schema::WidgetDef::ProgressBar(_)
+        | mp_schema::WidgetDef::Gauge(_)
+        | mp_schema::WidgetDef::RadialDial(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -674,6 +747,30 @@ mod tests {
             report.errors[0].hint,
             "found at assets/fonts/circuit.msdf.json; use scene-relative ../assets/fonts/circuit.msdf.json"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_ui_font_warning_fires_when_missing_and_clears_when_font_present() {
+        let dir = std::env::temp_dir().join(format!("mp-no-ui-font-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(dir.join("mindpalace.toml"), "[project]\nname=\"h\"\n").unwrap();
+        let scene_path = dir.join("scenes/main.scene.json");
+        let scene: mp_schema::Scene = serde_json::from_str(
+            r#"{"version":1,"name":"ui","canvas":{"width":320,"height":240},"root_entities":[],"ui":{"root":{"type":"stack","children":[{"type":"text","text":"Hello"}]}}}"#,
+        )
+        .unwrap();
+        std::fs::write(&scene_path, "{}").unwrap();
+        let mut report = ValidationReport::default();
+        append_ui_font_warning("main.scene.json", &scene, &scene_path, &mut report);
+        assert!(report.warnings.iter().any(|w| w.code == "NO_UI_FONT"));
+
+        std::fs::create_dir_all(dir.join("assets/fonts")).unwrap();
+        std::fs::write(dir.join("assets/fonts/ui.msdf.json"), "{}").unwrap();
+        let mut report2 = ValidationReport::default();
+        append_ui_font_warning("main.scene.json", &scene, &scene_path, &mut report2);
+        assert!(report2.warnings.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

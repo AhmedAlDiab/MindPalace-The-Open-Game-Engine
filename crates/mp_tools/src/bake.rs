@@ -60,6 +60,8 @@ pub struct AtlasBakeOptions {
     pub pot: bool,
     /// Trim fully transparent borders from each sprite.
     pub trim: bool,
+    /// Texture sampling filter written into `.atlas.json`.
+    pub filter: mp_schema::assets::AtlasFilter,
 }
 
 impl Default for AtlasBakeOptions {
@@ -71,6 +73,7 @@ impl Default for AtlasBakeOptions {
             max_size: 2048,
             pot: false,
             trim: true,
+            filter: mp_schema::assets::AtlasFilter::Linear,
         }
     }
 }
@@ -396,6 +399,7 @@ pub fn bake_atlas(
             .to_owned(),
         width,
         height,
+        filter: options.filter,
         frames,
     };
     write_json(&json_path, &meta)?;

@@ -206,6 +206,14 @@ pub struct Components {
     )]
     /// Sprite renderer.
     pub sprite_renderer: Option<SpriteRenderer>,
+    /// Optional sprite blend/sort extensions (`additive`, `depth_hint`).
+    #[serde(
+        rename = "SpriteOptions",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    pub sprite_options: Option<SpriteOptions>,
     #[serde(rename = "NineSlice", default, skip_serializing_if = "Option::is_none")]
     /// Nine slice.
     pub nine_slice: Option<NineSlice>,
@@ -301,6 +309,10 @@ pub struct Camera2D {
     #[serde(default = "default_one")]
     /// Zoom.
     pub zoom: f32,
+    /// Snap rendered camera position to integer pixels when `true`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    pub pixel_perfect: bool,
 }
 
 impl Camera2D {
@@ -310,12 +322,12 @@ impl Camera2D {
             x: width as f32 * 0.5,
             y: height as f32 * 0.5,
             zoom: 1.0,
+            pixel_perfect: false,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 /// Shape kind enumeration.
 #[allow(missing_docs)] // schemars 0.8 rewrites documented enum variants into oneOf, changing the locked scene schema.
@@ -324,6 +336,26 @@ pub enum ShapeKind {
     #[serde(alias = "rect")]
     RoundedRect,
     Circle,
+    Ellipse,
+}
+
+#[cfg(feature = "schema-gen")]
+impl schemars::JsonSchema for ShapeKind {
+    fn schema_name() -> String {
+        "ShapeKind".to_owned()
+    }
+
+    fn json_schema(_gen: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
+        let mut obj = schemars::schema::SchemaObject {
+            instance_type: Some(schemars::schema::InstanceType::String.into()),
+            ..Default::default()
+        };
+        obj.enum_values = Some(vec![
+            serde_json::Value::String("rounded_rect".to_owned()),
+            serde_json::Value::String("circle".to_owned()),
+        ]);
+        schemars::schema::Schema::Object(obj)
+    }
 }
 
 /// A signed-distance-field shape drawn by the `mp_render` SDF pass.
@@ -406,6 +438,18 @@ pub struct SpriteRenderer {
     pub z_layer: f32,
 }
 
+/// Optional sprite blend and sort extensions paired with [`SpriteRenderer`].
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SpriteOptions {
+    /// When `true`, renders the entity's sprite with additive blending.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub additive: bool,
+    /// Optional intra-layer sort key allowing cross-atlas interleaving.
+    #[serde(default, skip_serializing_if = "is_i32_zero")]
+    pub depth_hint: i32,
+}
+
 /// A nine-slice frame from a baked atlas.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
@@ -431,6 +475,10 @@ fn default_text_size() -> f32 {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn is_i32_zero(value: &i32) -> bool {
+    *value == 0
 }
 
 /// Horizontal alignment applied to every laid-out line of MSDF text.

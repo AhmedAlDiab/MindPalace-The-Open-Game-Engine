@@ -13,6 +13,7 @@ pub mod material;
 pub mod narrowphase;
 pub mod shape;
 pub mod solver;
+pub mod sweep;
 mod vec2;
 mod warm_start;
 pub mod well;
@@ -31,6 +32,7 @@ pub use solver::{
     solve_contact_position, solve_contact_velocity, solve_contact_velocity_with_materials,
     sort_contacts, warm_start_contact,
 };
+pub use sweep::{Aabb2, SlideResult, move_and_slide};
 pub use well::{Falloff, GravityWell2D, MIN_SOFTENING_EPS, WellId, apply_gravity_well};
 pub use world::{
     MAX_BODIES, MAX_CONTACTS, MAX_JOINTS, MAX_POSITION_ITERATIONS, MAX_VELOCITY_ITERATIONS,

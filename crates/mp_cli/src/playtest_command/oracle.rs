@@ -510,6 +510,11 @@ mod tests {
                 pointer_id: 0,
                 timestamp_us: None,
                 key: None,
+                pad: None,
+                button: None,
+                pressed: None,
+                axis: None,
+                value: None,
             }],
             ..Default::default()
         });

@@ -1628,6 +1628,11 @@ fn recorded_input(tick: u64, touch: mp_runtime::TouchEvent) -> InputEvent {
         pointer_id: touch.pointer_id,
         timestamp_us: Some(touch.timestamp_us),
         key: None,
+        pad: None,
+        button: None,
+        pressed: None,
+        axis: None,
+        value: None,
     }
 }
 

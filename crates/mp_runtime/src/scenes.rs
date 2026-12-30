@@ -273,6 +273,7 @@ impl GameApp {
         self.gestures.clear();
         self.strokes.clear();
         self.keyboard.clear();
+        self.gamepad.clear();
         self.pointer_look.clear_scene_input();
         self.pointer_ownership.release_all_pointers();
         self.playtest_hint = crate::PlaytestHint::Playing;

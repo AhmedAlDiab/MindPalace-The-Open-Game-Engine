@@ -158,17 +158,26 @@ fn capture_compiled(
         read_png(&temp_png).map_err(|e| CliError::asset(format!("runner PNG unreadable: {e}")))?;
     let frames =
         (req.tick.max(1) as usize).saturating_mul(mp_runtime::audio_trace::AUDIO_FRAMES_PER_TICK);
-    let audio = mp_runtime::audio_trace::render_offline_hash(
-        mp_runtime::audio_trace::ClipBank::new().into_shared(),
-        &[],
-        frames,
-    );
+    let project_root = mp_platform::assets::project_root(req.scene_path);
+    let fallback_bank = super::audio_bank::load_project_clip_bank(&project_root);
+    let fallback_audio = mp_runtime::audio_trace::render_offline_hash(fallback_bank, &[], frames);
+    let audio_hash = parsed["audio_hash"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or(fallback_audio.audio_hash);
+    let audio_peak = parsed["audio_peak"]
+        .as_f64()
+        .map(|v| v as f32)
+        .unwrap_or(fallback_audio.audio_peak);
+    let audio_clipped = parsed["audio_clipped"]
+        .as_bool()
+        .unwrap_or(fallback_audio.audio_clipped);
     Ok(CapturedFrame {
         image,
         state_hash,
-        audio_hash: audio.audio_hash,
-        audio_peak: audio.audio_peak,
-        audio_clipped: audio.audio_clipped,
+        audio_hash,
+        audio_peak,
+        audio_clipped,
         non_background_pixels: non_bg,
         logs,
     })
@@ -183,6 +192,8 @@ fn capture_embedded(req: &CaptureRequest<'_>) -> Result<CapturedFrame, CliError>
     let source: Arc<dyn mp_platform::AssetSource> = Arc::new(FsAssetSource::new(
         mp_platform::assets::project_root(req.scene_path),
     ));
+    let project_root = mp_platform::assets::project_root(req.scene_path);
+    let bank = super::audio_bank::load_project_clip_bank(&project_root);
     let mut app = mp_runtime::GameApp::from_scene_with_source(
         scene,
         req.seed,
@@ -191,6 +202,7 @@ fn capture_embedded(req: &CaptureRequest<'_>) -> Result<CapturedFrame, CliError>
     )
     .map_err(|e| CliError::validation(e.to_string()))?;
     app.set_utc_date_override(Some(req.date));
+    app.set_audio(mp_runtime::audio::AudioHandle::null(Arc::clone(&bank)));
     app.enable_audio_trace(true);
     let live_ui = if let Some(script) = req.script.clone() {
         Some(mp_runtime::replay::run_replay_with_ui(
@@ -275,8 +287,6 @@ fn capture_embedded(req: &CaptureRequest<'_>) -> Result<CapturedFrame, CliError>
         (req.tick.max(1) as usize).saturating_mul(mp_runtime::audio_trace::AUDIO_FRAMES_PER_TICK);
     let commands: Vec<(u64, mp_runtime::audio_trace::AudioCommand)> =
         app.audio_trace().commands().copied().collect();
-    let project_root = mp_platform::assets::project_root(req.scene_path);
-    let bank = super::audio_bank::load_project_clip_bank(&project_root);
     let audio = mp_runtime::audio_trace::render_offline_hash(bank, &commands, frames);
     Ok(CapturedFrame {
         image: PngImage {
@@ -291,4 +301,28 @@ fn capture_embedded(req: &CaptureRequest<'_>) -> Result<CapturedFrame, CliError>
         non_background_pixels: stats.non_background,
         logs,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn offline_audio_hash_reports_nonzero_peak_for_non_silent_clip() {
+        let mut bank = mp_runtime::audio_trace::ClipBank::new();
+        let samples: Box<[f32]> = vec![0.5_f32; 960].into_boxed_slice();
+        let clip_id = bank.add_samples(samples).expect("add clip");
+        let bank = bank.into_shared();
+        let silent = mp_runtime::audio_trace::render_offline_hash(bank.clone(), &[], 1600);
+        assert_eq!(silent.audio_peak, 0.0);
+
+        let cmd = mp_runtime::audio_trace::AudioCommand::Play {
+            clip: clip_id,
+            gain: 1.0,
+        };
+        let active = mp_runtime::audio_trace::render_offline_hash(bank, &[(0, cmd)], 1600);
+        assert!(
+            active.audio_peak > 0.1,
+            "expected nonzero peak, got {}",
+            active.audio_peak
+        );
+    }
 }

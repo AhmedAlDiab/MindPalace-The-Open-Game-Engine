@@ -63,6 +63,7 @@ pub struct CameraRig {
     trauma: f32,
     offset_px: [f32; 2],
     rotation: f32,
+    pixel_perfect: bool,
     rng: DeterministicRng,
 }
 
@@ -83,10 +84,19 @@ impl CameraRig {
             trauma: 0.,
             offset_px: [0.; 2],
             rotation: 0.,
+            pixel_perfect: camera.pixel_perfect,
             rng: DeterministicRng::new(seed ^ 0x4341_4D45_5241_3244),
         };
         rig.set_zoom(camera.zoom);
         rig
+    }
+    /// Return whether rendered camera coordinates snap to integer pixels.
+    pub fn pixel_perfect(&self) -> bool {
+        self.pixel_perfect
+    }
+    /// Enable or disable integer pixel snapping on rendered camera coordinates.
+    pub fn set_pixel_perfect(&mut self, enabled: bool) {
+        self.pixel_perfect = enabled;
     }
     /// Set position.
     pub fn set_position(&mut self, position: [f32; 2]) {
@@ -232,9 +242,14 @@ impl CameraRig {
             canvas_size,
             self.rotation,
         );
+        let [px, py] = if self.pixel_perfect {
+            [p[0].round(), p[1].round()]
+        } else {
+            p
+        };
         CameraView {
-            x: p[0],
-            y: p[1],
+            x: px,
+            y: py,
             zoom: self.zoom,
             rotation_rad: self.rotation,
         }
@@ -247,6 +262,11 @@ impl CameraRig {
     /// Clamped camera view without presentation-only shake.
     pub fn unshaken_view(&self, canvas_size: [f32; 2]) -> CameraView {
         let [x, y] = self.clamp(self.position, canvas_size, 0.);
+        let (x, y) = if self.pixel_perfect {
+            (x.round(), y.round())
+        } else {
+            (x, y)
+        };
         CameraView {
             x,
             y,
@@ -272,3 +292,7 @@ impl CameraRig {
 fn finite_pair(p: [f32; 2]) -> bool {
     p.iter().all(|v| v.is_finite())
 }
+
+#[cfg(test)]
+#[path = "camera_tests.rs"]
+mod tests;

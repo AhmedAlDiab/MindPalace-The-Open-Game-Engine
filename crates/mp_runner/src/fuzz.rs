@@ -28,6 +28,11 @@ fn ev(tick: u64, x: f32, y: f32, phase: TouchPhase) -> InputEvent {
         pointer_id: 0,
         timestamp_us: None,
         key: None,
+        pad: None,
+        button: None,
+        pressed: None,
+        axis: None,
+        value: None,
     }
 }
 

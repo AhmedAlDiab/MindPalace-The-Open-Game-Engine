@@ -83,7 +83,7 @@ pub use polygon_pipeline::{POLYGON_SHADER, PolygonPipeline};
 pub use quad::{
     QUAD_FLAG_MSDF_TEXT, QUAD_FLAG_SDF, QUAD_FLAG_SPRITE, QUAD_MODE_MSDF, QUAD_MODE_NINE_SLICE,
     QUAD_MODE_SDF, QUAD_MODE_SPRITE, QUAD_SDF_SHAPE_ARC, QUAD_SDF_SHAPE_BOX,
-    QUAD_SDF_SHAPE_CAPSULE, QUAD_SDF_SHAPE_RING, QuadInstance,
+    QUAD_SDF_SHAPE_CAPSULE, QUAD_SDF_SHAPE_ELLIPSE, QUAD_SDF_SHAPE_RING, QuadInstance,
 };
 pub use renderer::{Renderer2D, batch_from_slice};
 pub use reveal::RevealMaskPass;

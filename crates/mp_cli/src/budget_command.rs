@@ -94,7 +94,18 @@ pub(crate) fn run(opts: BudgetOptions<'_>) -> Result<u8, CliError> {
     let mut files: Vec<(String, u64, &'static str)> = Vec::new();
     let mut total_bytes: u64 = 0;
 
-    walk_dir(&root, &root, &mut categories, &mut files, &mut total_bytes)?;
+    let ignore_rules = load_ignore_rules(&root);
+    let mut excluded_by_ignore: usize = 0;
+
+    walk_dir(
+        &root,
+        &root,
+        &ignore_rules,
+        &mut excluded_by_ignore,
+        &mut categories,
+        &mut files,
+        &mut total_bytes,
+    )?;
 
     files.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let file_count = files.len();
@@ -120,6 +131,7 @@ pub(crate) fn run(opts: BudgetOptions<'_>) -> Result<u8, CliError> {
         "headroom_bytes": headroom_bytes as i64,
         "over_budget": over_budget,
         "file_count": file_count,
+        "excluded_by_ignore": excluded_by_ignore,
         "categories": {
             "scenes": categories["scenes"],
             "scripts": categories["scripts"],
@@ -160,9 +172,50 @@ pub(crate) fn run(opts: BudgetOptions<'_>) -> Result<u8, CliError> {
     Ok(if over_budget { EXIT_DIVERGENCE } else { 0 })
 }
 
+fn load_ignore_rules(root: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(root.join(".mpbudgetignore")) else {
+        return Vec::new();
+    };
+    parse_ignore_rules(&text)
+}
+
+fn parse_ignore_rules(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            line.replace('\\', "/")
+                .trim_start_matches("./")
+                .trim_start_matches('/')
+                .to_owned()
+        })
+        .filter(|rule| !rule.is_empty())
+        .collect()
+}
+
+fn is_ignored(rel_posix: &str, is_dir: bool, rules: &[String]) -> bool {
+    let rel = rel_posix.trim_end_matches('/');
+    let rel_lower = rel.to_ascii_lowercase();
+    for rule in rules {
+        if let Some(ext) = rule.strip_prefix("*.") {
+            if !is_dir && rel_lower.ends_with(&format!(".{}", ext.to_ascii_lowercase())) {
+                return true;
+            }
+            continue;
+        }
+        let pat = rule.trim_end_matches('/');
+        if rel == pat || rel.starts_with(&format!("{pat}/")) {
+            return true;
+        }
+    }
+    false
+}
+
 fn walk_dir(
     root: &Path,
     dir: &Path,
+    ignore_rules: &[String],
+    excluded_by_ignore: &mut usize,
     categories: &mut BTreeMap<&'static str, u64>,
     files: &mut Vec<(String, u64, &'static str)>,
     total_bytes: &mut u64,
@@ -208,7 +261,24 @@ fn walk_dir(
             if SKIP_DIRS.contains(&name) {
                 continue;
             }
-            walk_dir(root, &path, categories, files, total_bytes)?;
+            if !ignore_rules.is_empty()
+                && let Ok(rel_dir) = path.strip_prefix(root)
+            {
+                let rel_posix = rel_dir.to_string_lossy().replace('\\', "/");
+                if is_ignored(&rel_posix, true, ignore_rules) {
+                    *excluded_by_ignore = excluded_by_ignore.saturating_add(1);
+                    continue;
+                }
+            }
+            walk_dir(
+                root,
+                &path,
+                ignore_rules,
+                excluded_by_ignore,
+                categories,
+                files,
+                total_bytes,
+            )?;
         } else if meta.is_file() {
             let canonical = match std::fs::canonicalize(&path) {
                 Ok(c) if c.starts_with(root) => c,
@@ -218,6 +288,10 @@ fn walk_dir(
                 Ok(r) => r.to_string_lossy().replace('\\', "/"),
                 Err(_) => continue,
             };
+            if is_ignored(&rel, false, ignore_rules) {
+                *excluded_by_ignore = excluded_by_ignore.saturating_add(1);
+                continue;
+            }
             let bytes = meta.len();
             let category = classify_file(&rel);
             *total_bytes = total_bytes.saturating_add(bytes);
@@ -265,5 +339,15 @@ mod tests {
         assert_eq!(classify_file("assets/ui.msdf.rgba"), "fonts");
         assert_eq!(classify_file("assets/ui.msdf.json"), "fonts");
         assert_eq!(classify_file("assets/ui.atlas.json"), "other");
+    }
+
+    #[test]
+    fn budget_ignore_excludes_prefixes_exact_paths_and_suffixes() {
+        let rules = parse_ignore_rules("# comment\nart_source/\n*.psd\nscratch/tmp.bin\n");
+        assert!(is_ignored("art_source/hero.png", false, &rules));
+        assert!(is_ignored("art_source", true, &rules));
+        assert!(is_ignored("assets/bg.PSD", false, &rules));
+        assert!(is_ignored("scratch/tmp.bin", false, &rules));
+        assert!(!is_ignored("assets/bg.png", false, &rules));
     }
 }

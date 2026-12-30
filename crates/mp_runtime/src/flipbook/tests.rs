@@ -81,6 +81,7 @@ fn emit_produces_sprite_quad() {
         width: 64,
         height: 64,
         frames: Map::from([("a".to_string(), AtlasFrame::new(0, 0, 16, 8))]),
+        filter: Default::default(),
     };
     let atlases = Map::from([(
         "fx.atlas.json".to_string(),
@@ -136,6 +137,7 @@ fn trimmed_frames_place_by_the_source_rectangle() {
                 trim_y: Some(4),
             },
         )]),
+        filter: Default::default(),
     };
     let atlases = Map::from([(
         "fx.atlas.json".to_string(),

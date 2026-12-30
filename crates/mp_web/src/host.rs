@@ -192,6 +192,7 @@ pub(crate) async fn run(
             }
         }
         crate::pointer_lock::sync_frame(&window, &canvas, &input_state, &mut app);
+        crate::gamepad::poll_gamepads(&window, &mut app);
         for touch in touches {
             if !render.route_touch(&mut app, touch) {
                 app.push_touch_event(touch);

@@ -65,7 +65,11 @@ pub struct Camera3D {
 }
 
 impl Camera3D {
-    /// Create a new instance.
+    /// Create a new perspective camera.
+    ///
+    /// `fov_y_radians` is the **vertical** field of view in radians; horizontal
+    /// FOV scales with the `aspect` (`width / height`) passed to
+    /// [`Self::projection_matrix`] or [`Self::view_projection`].
     pub fn new(
         eye: [f32; 3],
         target: [f32; 3],
@@ -168,6 +172,9 @@ impl Default for Camera3D {
 
 /// Right-handed Reverse-Z perspective projection mapping view-space `z` in
 /// `[-near, -far]` to clip depth `[1, 0]`.
+///
+/// `fov_y` is the **vertical** field of view in radians, and `aspect` is
+/// `viewport_width / viewport_height`.
 ///
 /// Non-finite or degenerate arguments fall back to a 60° field of view, square
 /// aspect and `0.1..near + 100` depth range. A `NaN` here would otherwise turn
@@ -341,6 +348,37 @@ pub fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> Mat4 {
     ]
 }
 
+/// Translation matrix for `[x, y, z]`.
+pub fn translation(t: [f32; 3]) -> Mat4 {
+    [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [t[0], t[1], t[2], 1.0],
+    ]
+}
+
+/// Non-uniform scale matrix for `[sx, sy, sz]`.
+pub fn scale(s: [f32; 3]) -> Mat4 {
+    [
+        [s[0], 0.0, 0.0, 0.0],
+        [0.0, s[1], 0.0, 0.0],
+        [0.0, 0.0, s[2], 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
+/// Rotation about the +X axis (right-handed, counter-clockwise seen from +X).
+pub fn rotation_x(angle: f32) -> Mat4 {
+    let (s, c) = mp_core::sin_cos_rad(angle);
+    [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, c, s, 0.0],
+        [0.0, -s, c, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
 /// Rotation about the +Y axis (right-handed, counter-clockwise seen from +Y).
 pub fn rotation_y(angle: f32) -> Mat4 {
     let (s, c) = mp_core::sin_cos_rad(angle);
@@ -348,6 +386,17 @@ pub fn rotation_y(angle: f32) -> Mat4 {
         [c, 0.0, -s, 0.0],
         [0.0, 1.0, 0.0, 0.0],
         [s, 0.0, c, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
+/// Rotation about the +Z axis (right-handed, counter-clockwise seen from +Z).
+pub fn rotation_z(angle: f32) -> Mat4 {
+    let (s, c) = mp_core::sin_cos_rad(angle);
+    [
+        [c, s, 0.0, 0.0],
+        [-s, c, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
         [0.0, 0.0, 0.0, 1.0],
     ]
 }
@@ -457,5 +506,20 @@ mod tests {
         );
         let matrix = camera.view_projection(f32::NAN);
         assert!(matrix.iter().flatten().all(|value| value.is_finite()));
+    }
+
+    #[test]
+    fn translation_scale_and_axis_rotations_transform_points() {
+        let t = transform(&translation([2.0, -3.0, 4.0]), [1.0, 1.0, 1.0]);
+        assert_eq!(t, [3.0, -2.0, 5.0, 1.0]);
+
+        let s = transform(&scale([2.0, 3.0, 4.0]), [1.0, -1.0, 0.5]);
+        assert_eq!(s, [2.0, -3.0, 2.0, 1.0]);
+
+        let rx = transform(&rotation_x(core::f32::consts::FRAC_PI_2), [0.0, 1.0, 0.0]);
+        assert!(rx[0].abs() < 1e-6 && rx[1].abs() < 1e-6 && (rx[2] - 1.0).abs() < 1e-6);
+
+        let rz = transform(&rotation_z(core::f32::consts::FRAC_PI_2), [1.0, 0.0, 0.0]);
+        assert!(rz[0].abs() < 1e-6 && (rz[1] - 1.0).abs() < 1e-6 && rz[2].abs() < 1e-6);
     }
 }

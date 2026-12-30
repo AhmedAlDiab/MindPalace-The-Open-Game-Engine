@@ -256,6 +256,9 @@ pub struct MeshSlice3D {
 }
 
 /// Procedural cube: 24 vertices (per-face normals), 36 indices, CCW outward.
+///
+/// The cube spans `-half_extent..=half_extent` on each axis, so its total side
+/// length is `2.0 * half_extent`. Use [`cube_unit`] for a side-length-`1.0` cube.
 pub fn cube(half_extent: f32) -> (Vec<Vertex3D>, Vec<u32>) {
     // (normal, u, v) with u x v == normal.
     const FACES: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
@@ -288,6 +291,12 @@ pub fn cube(half_extent: f32) -> (Vec<Vertex3D>, Vec<u32>) {
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
     (vertices, indices)
+}
+
+/// Procedural unit cube spanning `-0.5..=0.5` on every axis (side length `1.0`).
+pub fn cube_unit() -> crate::mesh_io::MeshData {
+    let (vertices, indices) = cube(0.5);
+    crate::mesh_io::MeshData { vertices, indices }
 }
 
 #[cfg(test)]
@@ -324,5 +333,21 @@ mod tests {
             let n = vertices[tri[0] as usize].normal;
             assert!(c[0] * n[0] + c[1] * n[1] + c[2] * n[2] > 0.0);
         }
+    }
+
+    #[test]
+    fn cube_unit_spans_minus_half_to_plus_half() {
+        let data = cube_unit();
+        assert_eq!(data.vertices.len(), 24);
+        assert_eq!(data.indices.len(), 36);
+        let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for v in &data.vertices {
+            for i in 0..3 {
+                min[i] = min[i].min(v.position[i]);
+                max[i] = max[i].max(v.position[i]);
+            }
+        }
+        assert_eq!(min, [-0.5, -0.5, -0.5]);
+        assert_eq!(max, [0.5, 0.5, 0.5]);
     }
 }

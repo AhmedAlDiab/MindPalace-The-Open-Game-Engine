@@ -281,8 +281,17 @@ impl PhysicsWorld2D {
                 for well in self.wells.iter().flatten() {
                     apply_gravity_well(well, body);
                 }
-                body.vel[0] += (body.force[0] * body.inv_mass + gx * body.gravity_scale) * dt;
-                body.vel[1] += (body.force[1] * body.inv_mass + gy * body.gravity_scale) * dt;
+                let (bgx, bgy) = match body.gravity_override {
+                    Some([ox, oy]) if ox.is_finite() && oy.is_finite() => (ox, oy),
+                    _ => (gx, gy),
+                };
+                let gscale = if body.gravity_scale.is_finite() {
+                    body.gravity_scale
+                } else {
+                    0.0
+                };
+                body.vel[0] += (body.force[0] * body.inv_mass + bgx * gscale) * dt;
+                body.vel[1] += (body.force[1] * body.inv_mass + bgy * gscale) * dt;
                 body.ang_vel += body.torque * body.inv_inertia * dt;
                 let ld = (1.0 - body.linear_damping * dt).clamp(0.0, 1.0);
                 let ad = (1.0 - body.angular_damping * dt).clamp(0.0, 1.0);
@@ -511,5 +520,28 @@ mod tests {
         assert_eq!(world.add_pin_joint(self_joint), None);
         let missing_joint = PinJoint2D::new(JointId(0), a, BodyId(999), [0.0, 0.0], [0.0, 0.0]);
         assert_eq!(world.add_pin_joint(missing_joint), None);
+    }
+
+    #[test]
+    fn per_body_gravity_scale_and_override_apply_independently() {
+        let mut world = PhysicsWorld2D::new(PhysicsConfig {
+            gravity: [0.0, -10.0],
+            ..PhysicsConfig::default()
+        });
+        let shape = ColliderShape::Circle { radius: 0.5 };
+        let b_default =
+            RigidBody2D::new_dynamic(BodyId(0), shape, Material2D::default(), [0.0, 0.0], 0.0)
+                .unwrap();
+        let b_half = b_default.with_gravity_scale(0.5);
+        let b_override = b_default.with_gravity_override([4.0, 2.0]);
+        let id_def = world.add_body(b_default).unwrap();
+        let id_half = world.add_body(b_half).unwrap();
+        let id_ovr = world.add_body(b_override).unwrap();
+
+        world.step(1.0);
+        assert!((world.body(id_def).unwrap().vel[1] - -10.0).abs() < 1e-4);
+        assert!((world.body(id_half).unwrap().vel[1] - -5.0).abs() < 1e-4);
+        assert!((world.body(id_ovr).unwrap().vel[0] - 4.0).abs() < 1e-4);
+        assert!((world.body(id_ovr).unwrap().vel[1] - 2.0).abs() < 1e-4);
     }
 }
