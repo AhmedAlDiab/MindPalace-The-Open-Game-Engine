@@ -1622,6 +1622,7 @@ fn recorded_input(tick: u64, touch: mp_runtime::TouchEvent) -> InputEvent {
     InputEvent {
         tick,
         target: None,
+        target_name: None,
         x: touch.x,
         y: touch.y,
         phase: touch.phase,

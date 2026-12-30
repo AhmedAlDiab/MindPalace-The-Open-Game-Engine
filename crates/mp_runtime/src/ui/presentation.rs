@@ -77,7 +77,7 @@ impl UiTree {
             return 0;
         }
         self.applied_revision = Some(queue.revision());
-        self.apply_mutations(queue)
+        self.apply_mutations_with(queue, app.exclusive_modals(), |_, _| {})
     }
 
     pub(super) fn apply_pending_with_misses(&mut self, app: &GameApp) -> usize {
@@ -86,7 +86,7 @@ impl UiTree {
             return 0;
         }
         self.applied_revision = Some(queue.revision());
-        self.apply_mutations_with(queue, |kind, name| {
+        self.apply_mutations_with(queue, app.exclusive_modals(), |kind, name| {
             app.record_missed_name_lookup(kind, name);
         })
     }

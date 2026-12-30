@@ -47,13 +47,14 @@ impl Replay {
                     t.update_world_pins(app);
                 }
                 for event in events {
-                    if dispatch_non_touch_event(app, event) {
+                    if dispatch_non_touch_event(app, event) || dispatch_named_target(app, event) {
                         continue;
                     }
+                    let (tx, ty) = resolve_target_coords(app, event);
                     let touch = TouchEvent {
                         pointer_id: event.pointer_id,
-                        x: event.x,
-                        y: event.y,
+                        x: tx,
+                        y: ty,
                         phase: event.phase,
                         timestamp_us: event.timestamp_us.unwrap_or(0),
                     };
@@ -98,13 +99,14 @@ impl Replay {
                 }
             }
             for event in events {
-                if dispatch_non_touch_event(app, event) {
+                if dispatch_non_touch_event(app, event) || dispatch_named_target(app, event) {
                     continue;
                 }
+                let (tx, ty) = resolve_target_coords(app, event);
                 let touch = TouchEvent {
                     pointer_id: event.pointer_id,
-                    x: event.x,
-                    y: event.y,
+                    x: tx,
+                    y: ty,
                     phase: event.phase,
                     timestamp_us: event
                         .timestamp_us
@@ -155,6 +157,29 @@ fn dispatch_non_touch_event(app: &mut GameApp, event: &crate::InputEvent) -> boo
         return true;
     }
     false
+}
+
+fn dispatch_named_target(app: &mut GameApp, event: &crate::InputEvent) -> bool {
+    let Some(name) = event.target_name.as_deref() else {
+        return false;
+    };
+    if app.ui_widget_id(name).is_some() {
+        if event.phase == crate::TouchPhase::Down {
+            app.click_ui_widget(name);
+        }
+        return true;
+    }
+    false
+}
+
+fn resolve_target_coords(app: &GameApp, event: &crate::InputEvent) -> (f32, f32) {
+    if let Some(name) = event.target_name.as_deref()
+        && let Some(id) = app.find_named(name)
+        && let Some(tr) = app.world_transform(id)
+    {
+        return (tr.x, tr.y);
+    }
+    (event.x, event.y)
 }
 
 /// Run replay.
@@ -245,3 +270,7 @@ mod tests {
         assert!(!app.is_gamepad_button_down(0, crate::gamepad::GamepadButton::South));
     }
 }
+
+#[cfg(test)]
+#[path = "replay_tests.rs"]
+mod replay_tests;

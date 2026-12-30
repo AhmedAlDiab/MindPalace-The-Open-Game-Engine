@@ -509,3 +509,14 @@ show test ads and cannot sign in.
 `monetization-levelplay`, `billing-googleplay`, `play-games`); the two ad
 providers are mutually exclusive and rejected with exit code `1` if both are
 enabled. `mp build android --features` overrides the manifest for one build.
+
+## Wave 6–13 Flags & Headless CLI Build
+
+- `mp new --orientation <portrait|landscape> --canvas <WxH>` — set `[game].orientation` and initial `scenes/main.scene.json` canvas dimensions (`64..=8192` per side) at scaffold time.
+- `mp snap --input <replay.json> --no-build` — replay an input script before capturing and reuse a prebuilt compiled runner binary.
+- `mp sim --no-build --visible-only` — reuse a prebuilt runner binary and omit hidden entities from state dumps.
+- `mp build web --package <name> --no-shell --wasm-only` — target a specific workspace package, omit generated HTML shell assets, or emit only the `.wasm` artifact.
+- `mp check --skip-matrix` — skip the viewport matrix audit when running targeted local checks.
+- `mp bake atlas --filter <glob>` — filter source PNG inputs when baking an atlas.
+- `.mpbudgetignore` — list project-relative asset paths excluded from `mp budget` audits.
+- `mindpalace-cli --no-default-features` — build a headless ALSA-free CLI binary for Linux CI/container environments.

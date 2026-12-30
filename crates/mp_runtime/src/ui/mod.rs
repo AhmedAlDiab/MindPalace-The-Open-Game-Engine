@@ -52,3 +52,7 @@ pub use widgets::{
     MAX_WIDGET_NAME_BYTES, MAX_WIDGETS, NameBuf, ScrollState, SliderState, TextSlot, ToggleState,
     WidgetEvent, WidgetEventSink, WidgetKind,
 };
+
+#[cfg(test)]
+#[path = "exclusive_modal_tests.rs"]
+mod exclusive_modal_tests;

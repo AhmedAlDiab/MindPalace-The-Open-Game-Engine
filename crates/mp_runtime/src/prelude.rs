@@ -69,9 +69,10 @@ pub use crate::flipbook::{FlipbookClip, FlipbookClipId};
 pub use crate::gamepad::{GamepadAxis, GamepadButton, GamepadState, MAX_GAMEPADS};
 pub use crate::grid::{
     CardinalDir, EdgeSockets, FixedGraph, GraphEdge, GridCoord, GridSearchScratch, HexCoord,
-    HexGrid, HexOrientation, IsoGrid, NeighborEdge, OccupancyBoard, Polyomino, Pulse, PulseRouter,
-    SquareGrid, astar_path, bfs_path, build_door_graph, connected_components, edge_matches,
-    flood_fill, iso_extruded_pos, iso_sort_key, iso_z_layer,
+    HexGrid, HexOrientation, IsoGrid, IsoProjection, NeighborEdge, OccupancyBoard, Polyomino,
+    Pulse, PulseRouter, SquareGrid, astar_path, bfs_path, build_door_graph, connected_components,
+    edge_matches, flood_fill, for_each_in_radius, for_each_in_square, iso_depth_key,
+    iso_extruded_pos, iso_sort_key, iso_z_layer,
 };
 pub use crate::keyboard::{KeyboardState, MAX_KEY_LEN, MAX_KEYS};
 pub use crate::motion::MotionError;
@@ -85,6 +86,7 @@ pub use crate::save::{
 pub use crate::storage::{SaveError, VersionedSave};
 pub use crate::tilemap::{TileHit, TileRayHit};
 pub use crate::tilemap_grid::TilemapGrid;
+pub use crate::tilemap_ops::y_sort_depth;
 pub use crate::timeline::{TimelineHandle, TimelinePool, TweenSpec, TweenTimeline};
 pub use crate::transition::{SceneTransition, TransitionEvent, TransitionKind};
 pub use crate::tween::{TweenPool, TweenProperty};

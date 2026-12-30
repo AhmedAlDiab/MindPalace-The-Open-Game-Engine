@@ -103,6 +103,8 @@ pub mod stroke;
 mod stroke_geom;
 pub mod tilemap;
 pub mod tilemap_grid;
+mod tilemap_ops;
+pub use tilemap_ops::y_sort_depth;
 pub mod timeline;
 pub mod transition;
 pub mod tween;
@@ -289,6 +291,8 @@ pub struct InputEvent {
     pub tick: u64,
     /// Stable id to move. When omitted, an entity named `player` is moved.
     pub target: Option<u64>,
+    /// Optional widget or entity name resolved during replay (takes precedence when set).
+    pub target_name: Option<String>,
     /// X component (defaults to `0.0` for keyboard events).
     pub x: f32,
     /// Y component (defaults to `0.0` for keyboard events).
@@ -323,6 +327,8 @@ struct InputEventSerde {
     tick: u64,
     #[serde(default)]
     target: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target_name: Option<String>,
     #[serde(default)]
     x: f32,
     #[serde(default)]
@@ -398,10 +404,15 @@ impl Serialize for InputEvent {
             }
             map.end()
         } else {
-            let len = if self.timestamp_us.is_some() { 7 } else { 6 };
+            let len = 6
+                + usize::from(self.target_name.is_some())
+                + usize::from(self.timestamp_us.is_some());
             let mut map = serializer.serialize_map(Some(len))?;
             map.serialize_entry("tick", &self.tick)?;
             map.serialize_entry("target", &self.target)?;
+            if let Some(name) = &self.target_name {
+                map.serialize_entry("target_name", name)?;
+            }
             map.serialize_entry("x", &self.x)?;
             map.serialize_entry("y", &self.y)?;
             map.serialize_entry("phase", &self.phase)?;
@@ -508,6 +519,7 @@ impl<'de> Deserialize<'de> for InputEvent {
         Ok(Self {
             tick: raw.tick,
             target: raw.target,
+            target_name: raw.target_name.filter(|s| !s.is_empty()),
             x: raw.x,
             y: raw.y,
             phase,
@@ -860,6 +872,7 @@ pub struct GameApp {
     ui_events_unscaled_seen: usize,
     in_unscaled_step: bool,
     capture_escape: bool,
+    exclusive_modals: bool,
     ui_mutations: Box<ui::UiMutations>,
     ui_badges: Vec<ui::Badge>,
     ui_widget_names: Vec<Option<String>>,
@@ -952,6 +965,23 @@ impl GameApp {
         Self::build(scene, seed, Some(source), scene_path.into(), Some(plugin))
     }
 
+    /// Load a `.scene.json` file from `scene_path` through `source` and build an app with `plugin`.
+    pub fn from_scene_path_with_plugin(
+        scene_path: impl AsRef<Path>,
+        seed: u64,
+        source: Arc<dyn AssetSource>,
+        plugin: &dyn GamePlugin,
+    ) -> Result<Self, BuildError> {
+        let path = scene_path.as_ref();
+        let bytes = source.read_bytes(path).map_err(|err| {
+            BuildError::Asset(format!("failed to read scene `{}`: {err}", path.display()))
+        })?;
+        let scene: Scene = serde_json::from_slice(&bytes).map_err(|err| {
+            BuildError::Asset(format!("failed to parse scene `{}`: {err}", path.display()))
+        })?;
+        Self::from_scene_with_source_and_plugin(scene, seed, source, path.to_path_buf(), plugin)
+    }
+
     fn build(
         scene: Scene,
         seed: u64,
@@ -998,6 +1028,7 @@ impl GameApp {
             ui_events_unscaled_seen: 0,
             in_unscaled_step: false,
             capture_escape: false,
+            exclusive_modals: false,
             ui_mutations: Box::default(),
             ui_badges: Vec::new(),
             ui_widget_names: Vec::new(),

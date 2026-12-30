@@ -504,6 +504,7 @@ mod tests {
             events: vec![mp_runtime::InputEvent {
                 tick: 2,
                 target: None,
+                target_name: None,
                 x: 10.0,
                 y: 20.0,
                 phase: mp_runtime::TouchPhase::Down,

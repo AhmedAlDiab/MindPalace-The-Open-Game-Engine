@@ -730,3 +730,19 @@ nonzero.
 - **Async Web render stages (`mp_runtime`, `mp_web`, `mp_render_2d`):** `GamePlugin::render_stage_async`, `mp_web::{start_2d_with_stage_async, start_3d_with_stage_async}`, and `Renderer2D::new_sync` for non-blocking browser GPU initialization.
 - **Mouse delta, pointer lock & secondary pointer:** Per-tick `mouse_delta` and pointer-lock API across `mp_runtime`/`mp_web`/`mp_desktop` (with `Locked` → `Confined` fallback, focus-loss/Escape release), plus desktop right-click mapped to pointer ID `1` (`SECONDARY_POINTER_ID`).
 - **Hybrid 3D scenes & ECS mutators (`mp_render_3d`, `mp_schema`, `mp_runtime`):** Deterministic 3rd-person `SpringArm3D` (orbit, shoulder offset, cover collision), optional `Mesh3D`/`Camera3D`/`Custom` JSON components (bounded), `with_component`/`update_component`/`ecs`/`mp_world` helpers, `CollisionWorld::rebuild_from_app`, and `ShapeSdf` `"rect"` alias.
+
+## Wave 6–13 Runtime APIs & Cookbook Gotchas
+
+- **Plugin setup & input ownership:** Perform asset loading and entity spawning in `GamePlugin::register` using scene paths relative to the asset source. Use `PointerOwnership` with explicit re-arming, `PRIMARY_POINTER_ID = 0`, `cursor_pos()`, `wheel_delta()`, `GamepadState`, and configurable Escape capture (`set_capture_escape` / `capture_escape`).
+- **Core `GameApp` & rendering helpers:**
+  - Entities & text: `GameApp::{set_visible, is_visible, set_component, set_text, spawn_prefab, particles_mut, measure_text, measure_text_with_font, is_headless}`.
+  - UI & modals: `GameApp::{ui_widget_name, ui_widget_id, ui_open_modal, set_exclusive_modals, exclusive_modals, click_ui_widget}` and optional `UiThemeDef::font` for named UI fonts (falls back to `first_font()`).
+  - Persistence & audio: `GameApp::{save_persistent, load_persistent, seek_music}` and `AudioHandle::play_music`.
+  - Isometric & tilemap helpers: `IsoGrid` (`IsoProjection::{Diamond, Staggered}`, `tile_to_screen`, `screen_to_tile`, `iso_depth_key`, `for_each_in_square`, `for_each_in_radius`), `GameApp::{tile_at, set_tile, apply_y_sort}`, and `y_sort_depth`.
+  - Physics, serialization & visuals: `mp_physics_2d::move_and_slide`, `RigidBody2D` `gravity_override`, `mp_core::serde_array`, `ShapeKind::Ellipse`, `SpriteOptions { additive, depth_hint }`, `cube_unit()`, textured particles via `EmitterSpec::with_atlas_frame` + `GameApp::resolve_atlas_frame`, explicit scene loading via `GameApp::from_scene_path_with_plugin`, and one-call headless screenshots via `mp_runner::snap_app`.
+- **Common gotchas:**
+  - `hecs` 0.11 queries use `query::<(Entity, &T)>()` directly (not `.iter()` on entity-less tuples when you need the `Entity` handle).
+  - Anchor HUD elements in `ScreenSpace` so camera pan/zoom never shifts them off-screen.
+  - Pair baked `.atlas.rgba` runtime textures with their preview `.png` only during authoring; runtime loaders read `.rgba`.
+  - Web crate vs lib name: the Cargo package is `mindpalace-web`, while the Rust library target is `mp_web`.
+  - Never call `present_headless_ui` inside gameplay fixed-tick systems — use `styled_ui_for` for read-only snapshots/diagnostics.

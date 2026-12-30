@@ -17,6 +17,7 @@ fn ev(tick: u64, x: f32, y: f32, phase: TouchPhase) -> InputEvent {
     InputEvent {
         tick,
         target: None,
+        target_name: None,
         x,
         y,
         phase,

@@ -37,7 +37,7 @@ pub struct UiDoc {
 
 /// Sparse theme overrides for an authored screen. Every field is optional
 /// and omitted when unset (Invariant #6: minimal JSON, smart defaults).
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct UiThemeDef {
@@ -101,6 +101,10 @@ pub struct UiThemeDef {
     #[allow(missing_docs)]
     // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
     pub shadow_feather: Option<f32>,
+    /// Optional `.msdf.json` font path resolved before falling back to the first loaded font.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    pub font: Option<String>,
 }
 
 /// One widget.

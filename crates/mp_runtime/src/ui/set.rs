@@ -316,7 +316,12 @@ impl WidgetSet {
         true
     }
 
-    pub(super) fn set_modal(&mut self, widget: u16, open: bool) -> bool {
+    pub(super) fn set_modal_with_exclusive(
+        &mut self,
+        widget: u16,
+        open: bool,
+        exclusive: bool,
+    ) -> bool {
         let Some(slot) = self.slot(widget) else {
             return false;
         };
@@ -324,6 +329,9 @@ impl WidgetSet {
             return false;
         }
         if open {
+            if exclusive {
+                self.modal_stack.clear();
+            }
             self.open_modal(widget);
             self.modal_is_open(widget)
         } else {

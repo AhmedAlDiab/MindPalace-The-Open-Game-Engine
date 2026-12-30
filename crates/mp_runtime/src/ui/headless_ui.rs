@@ -47,7 +47,7 @@ pub fn ui_style_for(app: &GameApp) -> (UiTheme, Option<FontRef<'_>>) {
         .and_then(|doc| doc.theme.as_ref())
         .map(UiTheme::from_def)
         .unwrap_or_default();
-    let font = app.first_font().map(|asset| FontRef {
+    let font = app.ui_font_asset().map(|asset| FontRef {
         meta: &asset.meta,
         slot: asset.texture_slot_id,
     });

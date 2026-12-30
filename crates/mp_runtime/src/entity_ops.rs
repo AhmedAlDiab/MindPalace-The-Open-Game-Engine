@@ -110,6 +110,34 @@ impl GameApp {
         self.ui_widget_ids.get(name).copied()
     }
 
+    /// Open a named modal (convenience alias for `ui_set_modal_open(name, true)`).
+    pub fn ui_open_modal(&mut self, name: &str) -> bool {
+        self.ui_set_modal_open(name, true)
+    }
+
+    /// Configure whether opening a modal automatically closes all other open modals.
+    ///
+    /// Defaults to `false` so stacked modals remain opt-in. Excluded from snapshot
+    /// serialization and canonical state hashing.
+    pub fn set_exclusive_modals(&mut self, exclusive: bool) {
+        self.exclusive_modals = exclusive;
+    }
+
+    /// Return whether exclusive modal switching is enabled.
+    pub fn exclusive_modals(&self) -> bool {
+        self.exclusive_modals
+    }
+
+    /// Queue a [`crate::ui::WidgetEvent::Click`] event for the named widget so headless
+    /// tests can drive UI interactions without constructing a [`crate::ui::UiTree`] by hand.
+    pub fn click_ui_widget(&mut self, name: &str) -> bool {
+        let Some(widget) = self.ui_widget_id(name) else {
+            return false;
+        };
+        self.ui_events
+            .push(crate::ui::WidgetEvent::Click { widget })
+    }
+
     /// Spawn a scene-authored prefab at `(x, y)` (Rust parity with Luau `mp.spawn`).
     ///
     /// Returns a descriptive error string when coordinates are non-finite, the

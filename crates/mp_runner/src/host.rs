@@ -34,7 +34,7 @@ pub(crate) const SIM_DEFAULT_DATE: (i32, u32, u32) = (2026, 1, 1);
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RunnerError {
     code: u8,
-    message: String,
+    pub(crate) message: String,
 }
 
 impl RunnerError {

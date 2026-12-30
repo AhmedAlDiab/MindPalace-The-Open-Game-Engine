@@ -130,6 +130,7 @@ fn hitstop_delivers_live_and_replay_touches_once_to_fixed_and_unscaled_systems()
         events: vec![InputEvent {
             tick: 3,
             target: None,
+            target_name: None,
             x: 2.,
             y: 3.,
             phase: TouchPhase::Down,

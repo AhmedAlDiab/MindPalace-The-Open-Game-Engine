@@ -61,6 +61,7 @@ mod manifest;
 mod map_command;
 mod mcp_command;
 mod new_project;
+mod new_project_layout;
 mod perceive_analysis;
 mod perceive_command;
 mod playtest_command;
@@ -103,6 +104,7 @@ mod verify_artifacts;
 mod verify_command;
 mod verify_device;
 mod verify_levels_command;
+mod version_skew;
 mod web_build;
 
 use std::collections::BTreeMap;
@@ -366,6 +368,12 @@ enum Command {
         /// Standalone genre starter skeleton: `arcade`, `puzzle`, `grid` or `card`.
         #[arg(long, value_name = "GENRE")]
         genre: Option<String>,
+        /// Optional manifest orientation: `portrait` or `landscape`.
+        #[arg(long, value_name = "ORIENTATION")]
+        orientation: Option<String>,
+        /// Optional logical canvas size `<W>x<H>` (each side `64..=8192`).
+        #[arg(long, value_name = "WxH")]
+        canvas: Option<String>,
         /// Emit machine-readable JSON on stdout.
         #[arg(long)]
         json: bool,
@@ -1814,6 +1822,8 @@ fn main() -> ExitCode {
             name,
             template,
             genre,
+            orientation,
+            canvas,
             json,
             verbose,
         } => cmd_new(
@@ -1821,6 +1831,8 @@ fn main() -> ExitCode {
             name,
             template.as_deref(),
             genre.as_deref(),
+            orientation.as_deref(),
+            canvas.as_deref(),
             cli.engine_path.as_deref(),
             json,
             verbose,
@@ -2800,15 +2812,24 @@ fn json_requested() -> bool {
         .any(|arg| arg.to_str() == Some("--json"))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cmd_new(
     path: &Path,
     name: Option<String>,
     template: Option<&str>,
     genre: Option<&str>,
+    orientation: Option<&str>,
+    canvas: Option<&str>,
     engine_flag: Option<&Path>,
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
+    let layout = new_project_layout::LayoutOptions {
+        orientation: orientation
+            .map(new_project_layout::Orientation::parse)
+            .transpose()?,
+        canvas: canvas.map(new_project_layout::parse_canvas).transpose()?,
+    };
     let project_name = name.unwrap_or_else(|| {
         path.file_name()
             .and_then(|name| name.to_str())
@@ -2816,8 +2837,14 @@ fn cmd_new(
             .unwrap_or("game")
             .to_owned()
     });
-    let report =
-        new_project::scaffold_with_options(path, &project_name, template, genre, engine_flag)?;
+    let report = new_project::scaffold_with_layout_options(
+        path,
+        &project_name,
+        template,
+        genre,
+        engine_flag,
+        layout,
+    )?;
     if json_output {
         print_json_with(&report.to_json(path), verbose);
     } else {
@@ -3204,6 +3231,18 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
             Ok(0)
         }
         Err(mut report) => {
+            if report.errors.iter().any(|e| e.code == "UNKNOWN_FIELD") {
+                let root = mp_platform::assets::project_root(&scene_path);
+                for skew in version_skew::check_project_version_skew(&root) {
+                    report.warnings.push(mp_schema::ValidationError {
+                        code: "VERSION_SKEW".to_owned(),
+                        file: file.clone(),
+                        path: "$".to_owned(),
+                        message: skew,
+                        hint: "align the installed `mp` CLI version with your project's `mindpalace-*` crates".to_owned(),
+                    });
+                }
+            }
             if json_output {
                 validate_hints::enrich(&mut report);
                 let truncated = validate_hints::cap_for_json(&mut report);
@@ -4452,6 +4491,7 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
     }
     let extras = toolchain_preflight::probe_doctor_extras();
     warnings.extend(extras.warnings());
+    warnings.extend(version_skew::check_project_version_skew(Path::new(".")));
     let mut report = json!({
         "ok": ok,
         "mp_version": env!("CARGO_PKG_VERSION"),

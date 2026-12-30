@@ -53,13 +53,14 @@ impl ScaffoldReport {
     }
 }
 
-/// Write a starter project using the requested template and optional genre skeleton.
-pub fn scaffold_with_options(
+/// Write a starter project with optional genre, orientation, and canvas overrides.
+pub fn scaffold_with_layout_options(
     root: &Path,
     name: &str,
     template: Option<&str>,
     genre: Option<&str>,
     engine_flag: Option<&Path>,
+    layout: crate::new_project_layout::LayoutOptions,
 ) -> Result<ScaffoldReport, CliError> {
     let parsed_genre = genre
         .map(crate::genre_templates::Genre::parse)
@@ -109,6 +110,7 @@ pub fn scaffold_with_options(
     if let Some(selected) = parsed_genre {
         crate::genre_templates::apply_genre(root, selected)?;
     }
+    crate::new_project_layout::apply_layout_options(root, layout)?;
     crate::manifest::Manifest::load(root)?;
     let entry_source = match template {
         "rust" | "3d" | "slice" => "core/src/lib.rs",
