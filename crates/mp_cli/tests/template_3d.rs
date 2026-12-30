@@ -39,7 +39,7 @@ fn template_3d_scaffolds_hyphenated_project_with_render_stage() {
 
     let lib = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap();
     assert!(lib.contains("pub use my_3d_game_core::My3dGame;"));
-    assert!(lib.contains("PlayerHost::new_with_plugin"));
+    assert!(lib.contains("mp_player_host::android_entry!(My3dGame);"));
     assert!(!dir.join("src/android_host.rs").exists());
 
     let core_cargo = std::fs::read_to_string(dir.join("core/Cargo.toml")).unwrap();

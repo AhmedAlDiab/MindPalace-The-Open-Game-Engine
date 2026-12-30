@@ -246,6 +246,14 @@ const EXTRA_ERROR_ENTRIES: &[ExplainEntry] = &[
         doc_anchor: DOC_ERROR,
     },
     ExplainEntry {
+        code: "TOO_MANY_FLIPBOOKS",
+        kind: "error_code",
+        exit_code: 1,
+        cause: "A scene declares more flipbooks than the runtime cap (32).",
+        fix: "Reduce `flipbooks` in the scene to at most 32 entries.",
+        doc_anchor: DOC_ERROR,
+    },
+    ExplainEntry {
         code: "TOO_MANY_LIGHTS",
         kind: "error_code",
         exit_code: 1,

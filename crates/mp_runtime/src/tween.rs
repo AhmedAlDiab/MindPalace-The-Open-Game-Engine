@@ -294,6 +294,9 @@ fn apply_visual(slot: &TweenSlot, world: &mut MpWorld) {
     if let Ok(mut nine) = world.get::<&mut NineSlice>(entity) {
         write(&mut nine.color);
     }
+    if let Ok(mut text) = world.get::<&mut mp_schema::TextMsdf>(entity) {
+        write(&mut text.color);
+    }
 }
 
 #[cfg(test)]

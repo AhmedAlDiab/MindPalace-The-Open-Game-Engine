@@ -6,8 +6,8 @@
 
 use mp_ui::UIRect;
 
-/// Maximum hittable widgets per frame.
-pub const MAX_HIT_TARGETS: usize = 128;
+/// Maximum hittable widgets per frame (matches [`mp_schema::MAX_UI_WIDGETS`]).
+pub const MAX_HIT_TARGETS: usize = mp_schema::MAX_UI_WIDGETS;
 
 /// Canvas-space clip rectangle (distinct from pixel-space GPU `ScissorRect`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

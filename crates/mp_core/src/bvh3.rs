@@ -8,6 +8,7 @@ use crate::aabb3::{Aabb3, Ray3, RayHit3, ray_aabb, ray_aabb_distance};
 
 const MAX_LEAF_SIZE: usize = 4;
 const TRAVERSAL_STACK_CAP: usize = 64;
+const MAX_TREE_DEPTH: usize = TRAVERSAL_STACK_CAP - 3;
 const NONE_NODE: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -112,10 +113,10 @@ impl Bvh3 {
 
         while let Some(task) = self.build_stack.pop() {
             let count = task.end - task.start;
-            if count <= MAX_LEAF_SIZE || task.depth >= TRAVERSAL_STACK_CAP - 2 {
+            if count <= MAX_LEAF_SIZE || task.depth >= MAX_TREE_DEPTH {
                 let node = &mut self.nodes[task.node_idx];
-                node.start = task.start as u32;
-                node.count = count as u32;
+                node.start = u32::try_from(task.start).expect("BVH start fits in u32");
+                node.count = u32::try_from(count).expect("BVH count fits in u32");
                 continue;
             }
             let axis = self.nodes[task.node_idx].bounds.longest_axis();
@@ -187,10 +188,13 @@ impl Bvh3 {
                         out.push(id);
                     }
                 }
-            } else if sp + 2 <= TRAVERSAL_STACK_CAP {
-                stack[sp] = node.right;
-                stack[sp + 1] = node.left;
-                sp += 2;
+            } else {
+                debug_assert!(sp + 2 <= TRAVERSAL_STACK_CAP);
+                if sp + 2 <= TRAVERSAL_STACK_CAP {
+                    stack[sp] = node.right;
+                    stack[sp + 1] = node.left;
+                    sp += 2;
+                }
             }
         }
         out.sort_unstable();

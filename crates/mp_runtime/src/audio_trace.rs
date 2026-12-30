@@ -139,11 +139,13 @@ impl AudioTrace {
             }
             _ => None,
         };
-        if let Some(ev) = event
-            && self.len < MAX_AUDIO_TRACE_EVENTS
-        {
-            self.events[self.len] = Some(ev);
-            self.len += 1;
+        if let Some(ev) = event {
+            if self.len < MAX_AUDIO_TRACE_EVENTS {
+                self.events[self.len] = Some(ev);
+                self.len += 1;
+            } else {
+                self.dropped = self.dropped.saturating_add(1);
+            }
         }
     }
 

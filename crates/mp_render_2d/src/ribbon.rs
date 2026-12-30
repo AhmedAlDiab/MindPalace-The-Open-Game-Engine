@@ -146,6 +146,9 @@ pub fn push_telegraph_arrow(
     batch.push_triangle(left, right, to, style.color);
 }
 
+/// Maximum dashes emitted by [`push_dashed_arc`] to bound per-call CPU work.
+pub const MAX_DASHES: u32 = 1024;
+
 /// Emit a dashed circular arc using portable scalar trig (`mp_core::sin_cos_rad`).
 #[allow(clippy::too_many_arguments)]
 pub fn push_dashed_arc(
@@ -158,6 +161,7 @@ pub fn push_dashed_arc(
     width: f32,
     color: [f32; 4],
 ) {
+    let dashes = dashes.min(MAX_DASHES);
     if !finite2(center)
         || !radius.is_finite()
         || radius <= 0.0

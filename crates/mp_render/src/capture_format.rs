@@ -30,7 +30,13 @@ pub(crate) fn f16_to_f32(bits: u16) -> f32 {
 }
 
 fn unorm_f32_to_u8(v: f32) -> u8 {
-    if !v.is_finite() {
+    if v.is_nan() {
+        return 0;
+    }
+    if v == f32::INFINITY {
+        return 255;
+    }
+    if v == f32::NEG_INFINITY {
         return 0;
     }
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
@@ -118,6 +124,9 @@ mod tests {
         assert_eq!(f16_to_f32(0x0000), 0.0);
         assert_eq!(f16_to_f32(0x3C00), 1.0);
         assert!((f16_to_f32(0x3800) - 0.5).abs() < 1e-6);
+        assert_eq!(unorm_f32_to_u8(f32::INFINITY), 255);
+        assert_eq!(unorm_f32_to_u8(f32::NEG_INFINITY), 0);
+        assert_eq!(unorm_f32_to_u8(f32::NAN), 0);
         assert_eq!(unorm_f32_to_u8(f16_to_f32(0x7E00)), 0);
     }
 

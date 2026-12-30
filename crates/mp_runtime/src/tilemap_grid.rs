@@ -177,6 +177,39 @@ impl crate::GameApp {
         let grid = TilemapGrid::from_tilemap(&tm, &tr)?;
         grid.astar_path_world(start_world, goal_world, scratch, out)
     }
+
+    /// Return the legend `tag` for cell `(col, row)` regardless of solidity.
+    pub fn tilemap_tag_at(&self, id: mp_core::StableId, col: i32, row: i32) -> Option<u16> {
+        if col < 0 || row < 0 {
+            return None;
+        }
+        let tm = self.world.get::<&Tilemap>(id).ok()?;
+        let row_str = tm.rows.get(row as usize)?;
+        let byte = *row_str.as_bytes().get(col as usize)?;
+        let mut buf = [0u8; 1];
+        buf[0] = byte;
+        let key = std::str::from_utf8(&buf).ok()?;
+        tm.legend.get(key).map(|def| def.tag)
+    }
+
+    /// Return a cloned [`mp_schema::TileDef`] for cell `(col, row)` regardless of solidity.
+    pub fn tilemap_def_at(
+        &self,
+        id: mp_core::StableId,
+        col: i32,
+        row: i32,
+    ) -> Option<mp_schema::TileDef> {
+        if col < 0 || row < 0 {
+            return None;
+        }
+        let tm = self.world.get::<&Tilemap>(id).ok()?;
+        let row_str = tm.rows.get(row as usize)?;
+        let byte = *row_str.as_bytes().get(col as usize)?;
+        let mut buf = [0u8; 1];
+        buf[0] = byte;
+        let key = std::str::from_utf8(&buf).ok()?;
+        tm.legend.get(key).cloned()
+    }
 }
 
 #[cfg(test)]

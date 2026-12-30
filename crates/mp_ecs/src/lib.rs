@@ -141,11 +141,13 @@ impl MpWorld {
 
     /// Ids in ascending order. This is the canonical iteration order.
     pub fn ids(&self) -> impl Iterator<Item = StableId> + '_ {
+        self.debug_assert_consistent();
         self.by_id.keys().copied()
     }
 
     /// Return the number of items.
     pub fn len(&self) -> usize {
+        self.debug_assert_consistent();
         self.by_id.len()
     }
 

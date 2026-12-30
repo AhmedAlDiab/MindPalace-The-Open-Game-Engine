@@ -7,6 +7,18 @@ use super::{ValidationReport, check_color};
 use crate::Scene;
 
 pub(super) fn validate_effects(file: &str, scene: &Scene, report: &mut ValidationReport) {
+    if scene.flipbooks.len() > crate::MAX_FLIPBOOKS {
+        report.error(
+            file,
+            "$.flipbooks",
+            "TOO_MANY_FLIPBOOKS",
+            format!(
+                "scene declares {} flipbooks; maximum is {}",
+                scene.flipbooks.len(),
+                crate::MAX_FLIPBOOKS
+            ),
+        );
+    }
     let assigned_ids: BTreeSet<u64> = crate::hierarchy::assigned_scene_ids(scene)
         .0
         .into_iter()

@@ -12,7 +12,7 @@ fn wrap(root_children: &str) -> String {
 }
 
 #[test]
-fn widget_cap_accepts_64_and_rejects_65() {
+fn widget_cap_accepts_max_and_rejects_max_plus_one() {
     assert_eq!(MAX_UI_WIDGETS, 256);
     let ok_items: Vec<String> = (0..MAX_UI_WIDGETS)
         .map(|i| format!(r#"{{"type":"button","label":"b{i}"}}"#))
@@ -27,7 +27,7 @@ fn widget_cap_accepts_64_and_rejects_65() {
 }
 
 #[test]
-fn text_cap_accepts_32_and_rejects_33() {
+fn text_cap_accepts_max_and_rejects_max_plus_one() {
     assert_eq!(MAX_UI_TEXTS, 128);
     let ok_items: Vec<String> = (0..MAX_UI_TEXTS)
         .map(|i| format!(r#"{{"type":"text","text":"t{i}"}}"#))
@@ -42,7 +42,7 @@ fn text_cap_accepts_32_and_rejects_33() {
 }
 
 #[test]
-fn named_node_cap_accepts_64_and_rejects_65() {
+fn named_node_cap_accepts_max_and_rejects_max_plus_one() {
     assert_eq!(MAX_UI_NAMED_NODES, 256);
     let ok_items: Vec<String> = (0..MAX_UI_NAMED_NODES)
         .map(|i| format!(r#"{{"type":"button","name":"n{i}","label":"ok"}}"#))

@@ -6,7 +6,10 @@ use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-pub(crate) struct CpalStream(Stream);
+pub(crate) struct CpalStream {
+    stream: Stream,
+    flags: Arc<StreamFlags>,
+}
 
 impl CpalStream {
     pub(crate) fn open(
@@ -32,11 +35,10 @@ impl CpalStream {
         let actual_rate = state.mixer().sample_rate();
         let config = StreamConfig::from(supported);
         let error_flags = Arc::clone(&flags);
-        let error_callback = move |_error| {
+        let error_callback = move |error| {
             // cpal may invoke this on a real-time thread. Atomics are sufficient;
             // logging and error-string construction stay on the game thread.
-            error_flags.disconnected.store(true, Ordering::Release);
-            error_flags.running.store(false, Ordering::Release);
+            handle_stream_error(&error, &error_flags);
         };
 
         let stream = match sample_format {
@@ -52,20 +54,35 @@ impl CpalStream {
             SampleFormat::F64 => build::<f64>(device, config, channels, state, error_callback)?,
             format => return Err(AudioError::UnsupportedSampleFormat(format)),
         };
-        Ok((Self(stream), actual_rate))
+        Ok((Self { stream, flags }, actual_rate))
     }
 
     pub(crate) fn pause(&self) -> Result<(), AudioError> {
-        self.0
+        self.stream
             .pause()
             .map_err(|error| AudioError::Backend(error.to_string()))
     }
 
     pub(crate) fn resume(&self) -> Result<(), AudioError> {
-        self.0
+        self.stream
             .play()
-            .map_err(|error| AudioError::Backend(error.to_string()))
+            .map_err(|error| AudioError::Backend(error.to_string()))?;
+        self.flags.disconnected.store(false, Ordering::Release);
+        self.flags.running.store(true, Ordering::Release);
+        Ok(())
     }
+}
+
+/// Handle a `cpal` stream error callback without heap allocation.
+///
+/// [`cpal::ErrorKind::Xrun`] (buffer underrun/overrun) is treated as recoverable
+/// so transient audio glitches do not permanently latch `disconnected = true`.
+fn handle_stream_error(error: &cpal::Error, flags: &StreamFlags) {
+    if matches!(error.kind(), cpal::ErrorKind::Xrun) {
+        return;
+    }
+    flags.disconnected.store(true, Ordering::Release);
+    flags.running.store(false, Ordering::Release);
 }
 
 fn build<T>(
@@ -112,5 +129,34 @@ where
     // channels. CHANNELS documents the source layout, not the device layout.
     for sample in &mut output[CHANNELS..] {
         *sample = T::from_sample(0.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buffer_underrun_is_recoverable_while_other_errors_disconnect() {
+        let flags = StreamFlags::new();
+        flags.running.store(true, Ordering::Release);
+        flags.disconnected.store(false, Ordering::Release);
+
+        handle_stream_error(&cpal::Error::new(cpal::ErrorKind::Xrun), &flags);
+        assert!(
+            !flags.disconnected.load(Ordering::Acquire),
+            "Xrun must not latch disconnected"
+        );
+        assert!(
+            flags.running.load(Ordering::Acquire),
+            "Xrun must keep stream running"
+        );
+
+        handle_stream_error(
+            &cpal::Error::new(cpal::ErrorKind::DeviceNotAvailable),
+            &flags,
+        );
+        assert!(flags.disconnected.load(Ordering::Acquire));
+        assert!(!flags.running.load(Ordering::Acquire));
     }
 }

@@ -17,7 +17,9 @@ pub(crate) fn assert_skipped_stages_declared(
             Some(Value::Array(items)) => items
                 .iter()
                 .find(|item| item.get("name").and_then(Value::as_str) == Some(*stage)),
-            _ => payload.get(*stage).or(Some(payload)),
+            _ => payload
+                .get(*stage)
+                .or((recorded_skips.len() == 1).then_some(payload)),
         };
         let declared = entry.is_some_and(|obj| {
             obj.get("skipped").and_then(Value::as_bool) == Some(true)
@@ -95,5 +97,7 @@ mod tests {
         assert!(assert_skipped_stages_declared(&missing_reason, &["verify-levels"]).is_err());
         let not_skipped = json!({ "ok": true, "skipped": false, "reason": "ran" });
         assert!(assert_skipped_stages_declared(&not_skipped, &["verify-levels"]).is_err());
+        // Multi-skip must not fall back to a flat top-level `skipped: true`.
+        assert!(assert_skipped_stages_declared(&ok_top, &["a", "b"]).is_err());
     }
 }

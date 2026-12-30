@@ -11,8 +11,8 @@ use mp_schema::FlipbookDef;
 
 use crate::{AtlasAsset, StableId};
 
-/// Maximum flipbooks alive at once.
-pub const MAX_FLIPBOOKS: usize = 32;
+/// Maximum flipbooks alive at once (re-exported from [`mp_schema::MAX_FLIPBOOKS`]).
+pub const MAX_FLIPBOOKS: usize = mp_schema::MAX_FLIPBOOKS;
 mod clips;
 pub use clips::{FlipbookClip, FlipbookClipId, MAX_CLIPS};
 

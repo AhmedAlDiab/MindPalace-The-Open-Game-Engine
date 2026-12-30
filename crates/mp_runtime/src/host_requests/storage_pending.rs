@@ -21,18 +21,27 @@ impl PendingStorageOp {
 
 pub(crate) struct PendingStorage {
     ops: VecDeque<PendingStorageOp>,
+    dropped: u32,
 }
 
 impl PendingStorage {
     pub(crate) fn new() -> Self {
         Self {
             ops: VecDeque::new(),
+            dropped: 0,
         }
+    }
+
+    /// Number of oldest pending storage entries evicted due to queue saturation.
+    #[allow(dead_code)]
+    pub fn dropped(&self) -> u32 {
+        self.dropped
     }
 
     fn push(&mut self, op: PendingStorageOp) {
         if self.ops.len() >= MAX_PENDING_STORAGE {
             self.ops.pop_front();
+            self.dropped = self.dropped.saturating_add(1);
         }
         self.ops.push_back(op);
     }

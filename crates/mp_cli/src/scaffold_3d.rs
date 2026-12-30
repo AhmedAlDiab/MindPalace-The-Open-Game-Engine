@@ -146,20 +146,7 @@ strip = false
         "//! Android/Web entry points. Game logic and `RenderStage` live in `{core_package}`.\n\n\
          pub use {core_ident}::{ident};\n\n\
          #[cfg(target_os = \"android\")]\n\
-         // SAFETY: GameActivity looks up the unmangled `android_main` symbol.\n\
-         #[unsafe(no_mangle)]\n\
-         fn android_main(app: mp_android::AndroidApp) {{\n\
-         \x20   mp_android::init_logging();\n\
-         \x20   let game = mp_player_host::PlayerHost::new_with_plugin(&app, std::sync::Arc::new({ident}));\n\
-         \x20   mp_android::run(app, game);\n\
-         }}\n\n\
-         #[cfg(target_os = \"android\")]\n\
-         // SAFETY: `android_on_create` is resolved with `dlsym` from the cdylib.\n\
-         #[unsafe(no_mangle)]\n\
-         pub fn android_on_create(state: &mp_android::OnCreateState) {{\n\
-         \x20   mp_android::init_logging();\n\
-         \x20   mp_android::on_create(state);\n\
-         }}\n\n\
+         mp_player_host::android_entry!({ident});\n\n\
          #[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\n\
          #[wasm_bindgen::prelude::wasm_bindgen(start)]\n\
          pub fn start() -> Result<(), wasm_bindgen::JsValue> {{\n\

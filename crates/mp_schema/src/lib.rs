@@ -38,6 +38,8 @@ pub mod widgets;
 
 /// Largest handle in the contiguous safe integer range of a double-based VM (`2^53 - 1`).
 pub const MAX_EXACT_SCRIPT_ID: u64 = (1_u64 << 53) - 1;
+/// Maximum number of flipbooks allowed per scene.
+pub const MAX_FLIPBOOKS: usize = 32;
 pub use collision::{Collider2d, ColliderShape2d};
 pub use effects::{
     EasingName, EmitterDef, FlipbookDef, TransitionDef, TransitionKindName, TweenDef,
