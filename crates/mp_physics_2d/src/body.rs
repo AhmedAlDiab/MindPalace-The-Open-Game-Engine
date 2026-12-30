@@ -64,6 +64,10 @@ pub struct RigidBody2D {
     pub gravity_scale: f32,
     /// Optional per-body gravity vector overriding world gravity (finite-guarded).
     pub gravity_override: Option<[f32; 2]>,
+    /// When `true`, overlaps emit trigger events without physical resolution.
+    pub is_sensor: bool,
+    /// Bitmask collision layer tested by `_into` spatial queries.
+    pub layer: u32,
 }
 
 impl RigidBody2D {
@@ -146,6 +150,8 @@ impl RigidBody2D {
             angular_damping: 0.0,
             gravity_scale: 1.0,
             gravity_override: None,
+            is_sensor: false,
+            layer: 1,
         })
     }
 
@@ -209,6 +215,8 @@ impl RigidBody2D {
             angular_damping: 0.0,
             gravity_scale: 0.0,
             gravity_override: None,
+            is_sensor: false,
+            layer: 1,
         })
     }
 
@@ -244,6 +252,18 @@ impl RigidBody2D {
         if finite2(dir) {
             self.gravity_override = Some(dir);
         }
+        self
+    }
+
+    /// Return a copy configured as a sensor/trigger volume (`true`) or solid body (`false`).
+    pub fn with_sensor(mut self, is_sensor: bool) -> Self {
+        self.is_sensor = is_sensor;
+        self
+    }
+
+    /// Return a copy configured with the specified collision query layer bitmask.
+    pub fn with_layer(mut self, layer: u32) -> Self {
+        self.layer = layer;
         self
     }
 

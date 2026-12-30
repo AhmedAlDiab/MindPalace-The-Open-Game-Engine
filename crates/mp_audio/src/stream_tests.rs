@@ -188,3 +188,38 @@ fn music_stream_resamples_to_feed_device_sample_rate() {
         "44.1 kHz stream yielded {streamed} frames, expected ~{expected_44k} (48k={expected_48k})"
     );
 }
+
+#[test]
+fn wav_music_stream_decodes_loops_and_seeks_deterministically() {
+    let samples: Vec<f32> = (0..480)
+        .flat_map(|i| {
+            let v = if i < 240 { 0.25 } else { -0.25 };
+            [v, v]
+        })
+        .collect();
+    let clip = crate::Clip::from_boxed(samples.into_boxed_slice()).unwrap();
+    let wav = crate::wav_encode::encode_wav_pcm16(&clip);
+
+    let (feed, mut sink) = pair(2048);
+    let mut stream = MusicStream::from_bytes(wav.clone(), feed).unwrap();
+    assert_eq!(stream.source_rate(), 48_000);
+    assert_eq!(stream.output_rate(), 48_000);
+    assert_eq!(stream.pump(1024).unwrap(), 480);
+    assert!(stream.is_finished());
+
+    // Seek to 0.005s (240 frames) -> negative half.
+    assert!(stream.seek_seconds(0.005));
+    assert!(!stream.is_finished());
+    let mut discard = [StereoFrame::SILENCE; 480];
+    let _ = sink.pull(&mut discard);
+    assert_eq!(stream.pump(1024).unwrap(), 240);
+    let first = sink.next_frame();
+    assert!(first.left < -0.1, "expected negative half, got {first:?}");
+
+    // Looping wraps past EOF cleanly.
+    stream.set_looping(true);
+    assert!(stream.is_looping());
+    assert!(stream.seek_seconds(0.0));
+    assert_eq!(stream.pump(1000).unwrap(), 1000);
+    assert!(!stream.is_finished());
+}

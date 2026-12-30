@@ -41,6 +41,8 @@ pub const QUAD_SDF_SHAPE_ARC: u32 = 2;
 pub const QUAD_SDF_SHAPE_CAPSULE: u32 = 3;
 /// Analytical ellipse SDF shape using `uv_min_max.xy` as half axes `[rx, ry]`.
 pub const QUAD_SDF_SHAPE_ELLIPSE: u32 = 4;
+/// Analytical regular hexagon SDF shape using `min(uv_min_max.x, uv_min_max.y)` as inradius.
+pub const QUAD_SDF_SHAPE_HEXAGON: u32 = 5;
 
 /// Backwards-compatible alias used by the M1 scene path.
 pub const QUAD_FLAG_SDF: u32 = QUAD_MODE_SDF;

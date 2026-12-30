@@ -72,6 +72,10 @@ pub use stroke::{StrokeConfig, StrokeEvent, SweepShape, SweepTarget};
 pub use time_control::TimeControl;
 pub mod camera;
 pub use camera::{CameraBounds, CameraFollow, CameraRig, CameraShakeConfig, MAX_REASONABLE_ZOOM};
+pub mod action_map;
+pub use action_map::{
+    ActionMap, InputBinding, MAX_ACTION_NAME_BYTES, MAX_ACTIONS, MAX_BINDINGS_PER_ACTION,
+};
 pub mod anim_sm;
 mod animation_app;
 mod canonical_json;
@@ -79,7 +83,10 @@ pub mod collision;
 pub mod flipbook;
 mod font_access;
 pub mod fx;
+pub mod gameplay_helpers;
+pub use gameplay_helpers::{CooldownTimer, PathFollower};
 pub mod grid;
+mod hit_test;
 pub mod json_budget;
 pub mod levels;
 pub use levels::{LevelFailure, LevelSolveOutcome, LevelSpec, evaluate_level};
@@ -1671,7 +1678,7 @@ impl GameApp {
             let feed = audio
                 .take_stream_feed()
                 .ok_or(music::MusicError::AlreadyStreaming)?;
-            match mp_audio::MusicStream::open_ogg_checked(bytes, feed) {
+            match mp_audio::MusicStream::from_bytes_checked(bytes, feed) {
                 Ok(stream) => Ok(stream),
                 Err((error, feed)) => {
                     audio.return_stream_feed(feed);
@@ -1696,6 +1703,15 @@ impl GameApp {
     /// The active music stream, if one is open.
     pub fn music_mut(&mut self) -> Option<&mut music::MusicStage> {
         self.music.as_mut()
+    }
+
+    /// Enable or disable seamless looping on the active music stream.
+    pub fn set_music_looping(&mut self, looping: bool) -> bool {
+        let Some(stage) = self.music.as_mut() else {
+            return false;
+        };
+        stage.set_looping(looping);
+        true
     }
 
     /// Decodes up to the stream budget into the music ring; returns frames
@@ -3389,7 +3405,7 @@ fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
     let half_h = (shape.size[1] * transform.scale_y.abs() * 0.5).max(0.0);
     let radius = match shape.shape {
         ShapeKind::Circle => half_w.min(half_h),
-        ShapeKind::RoundedRect => shape.corner_radius.min(half_w.min(half_h)),
+        ShapeKind::RoundedRect | ShapeKind::Hexagon => shape.corner_radius.min(half_w.min(half_h)),
         ShapeKind::Ellipse => 0.0,
     };
     let mut quad = if shape.shadow_strength > 0.0 {
@@ -3420,6 +3436,8 @@ fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
     };
     if shape.shape == ShapeKind::Ellipse {
         quad.set_sdf_shape(mp_render_2d::QUAD_SDF_SHAPE_ELLIPSE);
+    } else if shape.shape == ShapeKind::Hexagon {
+        quad.set_sdf_shape(mp_render_2d::QUAD_SDF_SHAPE_HEXAGON);
     }
     if let Some(rect) = shape.clip_rect {
         quad.set_clip_rect(Some(rect));

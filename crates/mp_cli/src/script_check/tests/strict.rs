@@ -86,6 +86,7 @@ mp.play_sfx(1)
 mp.haptic("tap")
 mp.key_down("KeyW")
 mp.key_just_pressed("Space")
+local _kp: { string } = mp.keys_pressed()
 mp.ui_color("score", 1, 1, 1, 1)
 mp.ui_toggle("music", true)
 mp.ui_disabled("button", false)
@@ -112,7 +113,7 @@ fn scaffold_and_all_declared_calls_pass() {
         .skip(1)
         .map(|call| call.split_once('(').unwrap().0)
         .collect();
-    assert_eq!(declared.len(), 51);
+    assert_eq!(declared.len(), 52);
     assert_eq!(called, declared);
     positive(
         "scaffold_and_all_declared_calls_pass",

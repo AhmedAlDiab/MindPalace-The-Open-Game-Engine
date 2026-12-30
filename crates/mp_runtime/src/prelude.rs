@@ -56,6 +56,9 @@ pub use mp_schema::{
     TextAlign, TextMsdf, TileDef, Tilemap, Transform, Visible,
 };
 
+pub use crate::action_map::{
+    ActionMap, InputBinding, MAX_ACTION_NAME_BYTES, MAX_ACTIONS, MAX_BINDINGS_PER_ACTION,
+};
 pub use crate::anim_sm::{
     AnimEvent, AnimHandle, AnimSmPool, AnimState, AnimStateMachine, FrameMarker,
 };
@@ -67,6 +70,7 @@ pub use crate::collision::{
 pub use crate::flipbook::FlipbookPool;
 pub use crate::flipbook::{FlipbookClip, FlipbookClipId};
 pub use crate::gamepad::{GamepadAxis, GamepadButton, GamepadState, MAX_GAMEPADS};
+pub use crate::gameplay_helpers::{CooldownTimer, PathFollower};
 pub use crate::grid::{
     CardinalDir, EdgeSockets, FixedGraph, GraphEdge, GridCoord, GridSearchScratch, HexCoord,
     HexGrid, HexOrientation, IsoGrid, IsoProjection, NeighborEdge, OccupancyBoard, Polyomino,

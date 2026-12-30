@@ -4,8 +4,9 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use mp_physics_2d::{
-    BodyId, ColliderShape, CombineRule, ConvexPolygon2D, Falloff, GravityWell2D, JointId,
-    Material2D, PhysicsConfig, PhysicsWorld2D, PinJoint2D, RigidBody2D, SharedMaterial, WellId,
+    BodyId, ColliderShape, CombineRule, ContactEvent2D, ConvexPolygon2D, Falloff, GravityWell2D,
+    JointId, Material2D, PhysicsConfig, PhysicsWorld2D, PinJoint2D, RaycastHit2D, RigidBody2D,
+    SharedMaterial, SweepHit2D, WellId,
 };
 
 thread_local! {
@@ -126,6 +127,23 @@ fn warmed_physics_world_step_does_not_allocate() {
             .unwrap();
     }
 
+    // Add a sensor volume to exercise trigger_events() inside the 0-alloc loop.
+    world
+        .add_body(
+            RigidBody2D::new_static(
+                BodyId(0),
+                ColliderShape::Box {
+                    half_extents: [3.0, 3.0],
+                },
+                mat,
+                [0.0, 0.5],
+                0.0,
+            )
+            .unwrap()
+            .with_sensor(true),
+        )
+        .unwrap();
+
     // Warm up before measuring.
     world.step(1.0 / 60.0);
     assert!(
@@ -133,12 +151,30 @@ fn warmed_physics_world_step_does_not_allocate() {
         "expected dense contact set (> 64), got {}",
         world.contacts().len()
     );
+    let mut ray_buf = [RaycastHit2D::default(); 8];
+    let mut pt_buf = [BodyId(0); 8];
+    let mut sweep_buf = [SweepHit2D::default(); 8];
+    let mut contact_buf = [ContactEvent2D::default(); 8];
     ALLOCATIONS.with(|_| {});
     let before = ALLOCATIONS.get();
     for _ in 0..300 {
         world.step(1.0 / 60.0);
+        let _ = world.trigger_events().len();
+        let _ = world.raycast_into([-5.0, 0.0], [1.0, 0.0], 15.0, u32::MAX, &mut ray_buf);
+        let _ = world.point_into([0.0, 0.0], u32::MAX, &mut pt_buf);
+        let _ = world.sweep_into(
+            [-5.0, 0.0],
+            [0.5, 0.5],
+            [10.0, 0.0],
+            u32::MAX,
+            &mut sweep_buf,
+        );
+        let _ = world.contacts_into(b1, &mut contact_buf);
     }
     let after = ALLOCATIONS.get();
-    assert_eq!(after, before, "PhysicsWorld2D::step allocated on the heap");
+    assert_eq!(
+        after, before,
+        "PhysicsWorld2D::step and _into queries allocated on the heap"
+    );
     assert!(world.state_hash() != 0);
 }

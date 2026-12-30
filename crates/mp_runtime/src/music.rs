@@ -123,6 +123,16 @@ impl MusicStage {
         self.stream.seek_seconds(seconds)
     }
 
+    /// Enable or disable seamless looping on the active music stream.
+    pub fn set_looping(&mut self, looping: bool) {
+        self.stream.set_looping(looping);
+    }
+
+    /// Return whether the active music stream loops at EOF.
+    pub fn is_looping(&self) -> bool {
+        self.stream.is_looping()
+    }
+
     /// Whether the decoder reached end of stream or a failure stopped it.
     pub fn is_finished(&self) -> bool {
         self.errored || self.stream.is_finished()
@@ -326,5 +336,19 @@ mod tests {
         assert!(!stream.is_finished());
         assert!(stream.seek_seconds(99.0));
         assert!(stream.is_finished());
+    }
+
+    #[test]
+    fn open_music_stream_accepts_wav_looping_and_seeking() {
+        let samples = vec![0.25_f32; 480 * 2];
+        let clip = mp_audio::Clip::from_boxed(samples.into_boxed_slice()).unwrap();
+        let wav = mp_audio::wav_encode::encode_wav_pcm16(&clip);
+        let mut app = app_with_audio();
+        app.open_music_stream(wav).expect("WAV music stream opens");
+        assert!(app.set_music_looping(true));
+        assert!(app.music_mut().unwrap().is_looping());
+        assert!(app.seek_music(0.002));
+        assert!(app.pump_music().unwrap() > 0);
+        app.stop_music().unwrap();
     }
 }

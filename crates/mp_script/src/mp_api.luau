@@ -17,6 +17,7 @@ local mp: {
     haptic: (kind: string) -> boolean,
     key_down: (code: string) -> boolean,
     key_just_pressed: (code: string) -> boolean,
+    keys_pressed: () -> { string },
     log: (message: string) -> (),
     play_note: (wave: string, hz: number, seconds: number, gain: number?, bus: string?) -> boolean,
     play_sfx: (clip: number, gain: number?, pitch: number?, bus: string?) -> boolean,

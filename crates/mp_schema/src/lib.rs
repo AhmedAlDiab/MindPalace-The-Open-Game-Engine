@@ -337,6 +337,7 @@ pub enum ShapeKind {
     RoundedRect,
     Circle,
     Ellipse,
+    Hexagon,
 }
 
 #[cfg(feature = "schema-gen")]

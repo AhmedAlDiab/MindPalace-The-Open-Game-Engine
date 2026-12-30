@@ -143,6 +143,15 @@ fn sdf_shape_distance(p: vec2<f32>, half_size: vec2<f32>, radius: f32, kind: u32
         } else {
             d = -min(ab.x, ab.y);
         }
+    } else if (kind == 5u) {
+        // Inigo Quilez exact regular hexagon SDF (flat-top / pointy-top symmetric via abs).
+        let k = vec3<f32>(-0.866025404, 0.5, 0.577350269);
+        let corner_r = clamp(radius, 0.0, min(half_size.x, half_size.y) * 0.5);
+        let r = max(min(half_size.x, half_size.y) - corner_r, 0.0001);
+        var q = abs(p);
+        q = q - 2.0 * min(dot(k.xy, q), 0.0) * k.xy;
+        q = q - vec2<f32>(clamp(q.x, -k.z * r, k.z * r), r);
+        d = length(q) * sign(q.y) - corner_r;
     }
     return d;
 }

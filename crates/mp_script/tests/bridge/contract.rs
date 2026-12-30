@@ -62,6 +62,7 @@ fn vm_registers_exactly_the_expected_mp_functions() {
             "haptic",
             "key_down",
             "key_just_pressed",
+            "keys_pressed",
             "log",
             "play_note",
             "play_sfx",

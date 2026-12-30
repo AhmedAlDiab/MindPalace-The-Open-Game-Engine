@@ -61,6 +61,21 @@ fn u32le(bytes: &[u8], at: usize) -> u32 {
 
 /// Decode one WAV file into a 48 kHz interleaved-stereo [`Clip`].
 pub fn decode_wav(bytes: &[u8]) -> Result<Clip, WavError> {
+    let (frames, _source_rate) = decode_wav_with_rate(bytes, DEFAULT_SAMPLE_RATE)?;
+    let mut samples = Vec::with_capacity(frames.len() * CHANNELS);
+    for frame in frames {
+        samples.push(frame.left);
+        samples.push(frame.right);
+    }
+    Clip::from_boxed(samples.into_boxed_slice()).map_err(WavError::from)
+}
+
+/// Decode one WAV file into stereo frames resampled to `output_rate`, returning `(frames, source_rate)`.
+pub(crate) fn decode_wav_with_rate(
+    bytes: &[u8],
+    output_rate: u32,
+) -> Result<(Vec<crate::StereoFrame>, u32), WavError> {
+    let output_rate = output_rate.max(1);
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(WavError::NotRiff);
     }
@@ -114,7 +129,7 @@ pub fn decode_wav(bytes: &[u8]) -> Result<Clip, WavError> {
     }
     // A RIFF chunk length fits in u32, but its resampled frame count need not
     // fit in usize on a 32-bit host. Check the cap before narrowing or allocating.
-    let out_frames = src_frames as u64 * u64::from(DEFAULT_SAMPLE_RATE) / u64::from(rate);
+    let out_frames = src_frames as u64 * u64::from(output_rate) / u64::from(rate);
     if out_frames > MAX_CLIP_FRAMES as u64 {
         return Err(WavError::Clip(ClipError::TooLong));
     }
@@ -131,24 +146,25 @@ pub fn decode_wav(bytes: &[u8]) -> Result<Clip, WavError> {
             )
         }
     };
-    let mut samples = Vec::with_capacity(out_frames * CHANNELS);
+    let mut frames = Vec::with_capacity(out_frames);
     for out in 0..out_frames {
-        let src_pos = out as f64 * rate as f64 / DEFAULT_SAMPLE_RATE as f64;
+        let src_pos = out as f64 * rate as f64 / output_rate as f64;
         let lo = (src_pos as usize).min(src_frames - 1);
         let hi = (lo + 1).min(src_frames - 1);
         let frac = (src_pos - lo as f64) as f32;
-        for channel in 0..CHANNELS {
+        let interp = |channel: usize| {
             let src_ch = if channels == 1 { 0 } else { channel };
             let a = sample(lo, src_ch);
             let b = sample(hi, src_ch);
-            samples.push(if frac == 0.0 {
+            if frac == 0.0 {
                 a
             } else {
                 crate::finite(a * (1.0 - frac) + b * frac, 0.0)
-            });
-        }
+            }
+        };
+        frames.push(crate::StereoFrame::new(interp(0), interp(1)));
     }
-    Clip::from_boxed(samples.into_boxed_slice()).map_err(WavError::from)
+    Ok((frames, rate))
 }
 
 impl ClipBank {

@@ -85,7 +85,9 @@ mod script_check;
 mod script_profile;
 mod serve_command;
 mod signing;
+mod sim_until;
 mod snap_diff;
+mod snap_expect_text;
 mod snap_filmstrip;
 mod snap_gif;
 mod snap_matrix;
@@ -499,6 +501,9 @@ enum Command {
         /// state differs from this JSON dump.
         #[arg(long = "expect-state")]
         expect_state: Option<PathBuf>,
+        /// Stop simulation early when `<entity>.<Component>.<field>==<value>` (or `!=`) matches.
+        #[arg(long, value_name = "PREDICATE")]
+        until: Option<String>,
         /// Include wall-clock `elapsed_ms` in `--json` (breaks byte-identical
         /// output between runs; omitted by default).
         #[arg(long)]
@@ -675,6 +680,9 @@ enum Command {
         /// Fail with exit 3 if canonical simulation state differs from the JSON file.
         #[arg(long = "expect-state", value_name = "FILE", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "filmstrip", "gif"])]
         expect_state: Option<PathBuf>,
+        /// Assert `TextMsdf` entity text or UI widget/text label (`TARGET=EXPECTED`, repeatable).
+        #[arg(long = "expect-text", value_name = "TARGET=EXPECTED", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "filmstrip", "gif"])]
+        expect_text: Vec<String>,
         /// Render multiple ticks into a single labelled contact-sheet PNG.
         #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "expect_state", "gif"])]
         filmstrip: bool,
@@ -1977,6 +1985,7 @@ fn main() -> ExitCode {
             visible_only,
             expect,
             expect_state,
+            until,
             timings,
             metrics,
             date,
@@ -1998,6 +2007,7 @@ fn main() -> ExitCode {
                 timings,
                 visible_only,
                 metrics,
+                until,
                 date,
                 time,
                 no_build,
@@ -2094,6 +2104,7 @@ fn main() -> ExitCode {
             diff,
             fail_on_change,
             expect_state,
+            expect_text,
             filmstrip,
             gif,
             delay_ms,
@@ -2233,6 +2244,7 @@ fn main() -> ExitCode {
                         width,
                         height,
                         expect_state.as_deref(),
+                        &expect_text,
                         debug_overlay.as_deref(),
                         verbose,
                         json,
@@ -3272,6 +3284,8 @@ struct SimOutput {
     visible_only: bool,
     /// Optional deterministic per-frame metrics format (`json`, `jsonl`, `csv`).
     metrics: Option<String>,
+    /// Optional early-stop predicate (`<entity>.<Component>.<field>==<value>`).
+    until: Option<String>,
     /// Raw `--date`; `None` means the reproducible 2026-01-01 default.
     date: Option<String>,
     time: Option<i64>,
@@ -3327,6 +3341,11 @@ fn cmd_sim(
     let timings = output.timings;
     let verbose = output.verbose;
     let script = input.map(diagnostic::read_input_script).transpose()?;
+    let until_pred = output
+        .until
+        .as_deref()
+        .map(sim_until::UntilPredicate::parse)
+        .transpose()?;
     let seed = mp_tools::launch_defaults::effective_seed(
         seed.or_else(|| script.as_ref().and_then(|script| script.seed)),
         settings.sim.as_ref(),
@@ -3388,6 +3407,9 @@ fn cmd_sim(
         if let Some(expect) = expect {
             args.extend(["--expect".to_owned(), expect.to_owned()]);
         }
+        if let Some(until) = output.until.as_deref() {
+            args.extend(["--until".to_owned(), until.to_owned()]);
+        }
         if let Some(state) = expect_state {
             args.extend([
                 "--expect-state".to_owned(),
@@ -3448,8 +3470,21 @@ fn cmd_sim(
     app.set_headless(true);
     app.set_utc_date_override(Some(date));
     app.set_utc_timestamp_override(output.time);
+    let mut stopped_early = false;
+    let mut matched_tick: Option<u64> = None;
     let metrics_rows = if metrics_format.is_some() {
         Some(collect_sim_metrics(&mut app, script, ticks))
+    } else if let Some(pred) = &until_pred {
+        let mut replay = mp_runtime::replay::Replay::new(&mut app, script);
+        for _ in 0..ticks {
+            replay.step(&mut app);
+            if pred.matches(&app.snapshot()) {
+                stopped_early = true;
+                matched_tick = Some(app.tick());
+                break;
+            }
+        }
+        None
     } else {
         diagnostic::run_replay(&mut app, script, ticks);
         None
@@ -3604,6 +3639,10 @@ fn cmd_sim(
             value["metrics_format"] = json!(fmt.as_str());
             value["metrics"] = mp_tools::sim_metrics::to_json_value(rows);
         }
+        if stopped_early {
+            value["stopped_early"] = json!(true);
+            value["matched_tick"] = json!(matched_tick);
+        }
         if timings {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
         }
@@ -3658,11 +3697,16 @@ fn cmd_snap(
     width: Option<u32>,
     height: Option<u32>,
     expect_state: Option<&Path>,
+    expect_text: &[String],
     debug_overlay: Option<&str>,
     verbose: bool,
     json_output: bool,
     no_build: bool,
 ) -> Result<u8, CliError> {
+    let text_assertions: Vec<snap_expect_text::TextAssertion> = expect_text
+        .iter()
+        .map(|raw| snap_expect_text::TextAssertion::parse(raw))
+        .collect::<Result<_, _>>()?;
     let overlay_layers = debug_overlay
         .map(snap_overlay::OverlayLayers::parse)
         .transpose()?;
@@ -3725,6 +3769,9 @@ fn cmd_snap(
                 "--expect-state".to_owned(),
                 absolute_path(expected)?.display().to_string(),
             ]);
+        }
+        for raw in expect_text {
+            args.extend(["--expect-text".to_owned(), raw.clone()]);
         }
         if json_output {
             args.push("--json".to_owned());
@@ -3921,6 +3968,34 @@ fn cmd_snap(
             return Err(CliError::divergence(message));
         }
     }
+    let text_assertions_passed = if !text_assertions.is_empty() {
+        match snap_expect_text::evaluate_all(&app, ui.as_ref(), &text_assertions) {
+            Ok(n) => Some(n),
+            Err(mismatch) => {
+                let err_json = snap_expect_text::mismatch_json(
+                    &scene_path.display().to_string(),
+                    &out.display().to_string(),
+                    app.tick(),
+                    &mismatch,
+                );
+                if json_output {
+                    if verbose {
+                        print_json_verbose(&err_json);
+                    } else {
+                        print_json(&err_json);
+                    }
+                    return Ok(EXIT_DIVERGENCE);
+                }
+                return Err(CliError::divergence(
+                    err_json["error"]
+                        .as_str()
+                        .unwrap_or("text assertion failed"),
+                ));
+            }
+        }
+    } else {
+        None
+    };
     if json_output {
         let mut value = json!({
             "ok": true,
@@ -3955,6 +4030,9 @@ fn cmd_snap(
                 "safe_area": counts.safe_area,
                 "pixels_drawn": counts.pixels_drawn,
             });
+        }
+        if let Some(passed) = text_assertions_passed {
+            value["text_assertions_passed"] = json!(passed);
         }
         if verbose {
             print_json_verbose(&value);

@@ -18,6 +18,8 @@ use mp_runtime::{GameApp, GamePlugin, InputScript};
 use mp_schema::{Scene, validate_scene};
 use serde_json::{Value, json};
 
+#[path = "host_checks.rs"]
+mod checks;
 pub(crate) mod render;
 
 pub(crate) const EXIT_VALIDATION: u8 = 1;
@@ -171,6 +173,7 @@ impl Args {
                     "--time",
                     "--expect",
                     "--expect-state",
+                    "--until",
                     "--dump-state",
                     "--metrics",
                 ],
@@ -198,6 +201,7 @@ impl Args {
                     "--query",
                     "--crop",
                     "--expect-state",
+                    "--expect-text",
                 ],
             ),
             "fuzz" => (
@@ -273,7 +277,10 @@ impl Args {
                     "unknown {command} flag: {key}"
                 )));
             }
-            if key != "--query" && parsed.values.iter().any(|(previous, _)| previous == key) {
+            if key != "--query"
+                && key != "--expect-text"
+                && parsed.values.iter().any(|(previous, _)| previous == key)
+            {
                 return Err(RunnerError::validation(format!(
                     "duplicate {command} flag: {key}"
                 )));
@@ -402,8 +409,25 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     if args.value("--time").is_some() {
         app.set_utc_timestamp_override(Some(args.number("--time", 0i64)?));
     }
+    let until_pred = args
+        .value("--until")
+        .map(checks::UntilPredicate::parse)
+        .transpose()?;
+    let mut stopped_early = false;
+    let mut matched_tick: Option<u64> = None;
     let metrics_rows = if metrics_format.is_some() {
         Some(collect_sim_metrics(&mut app, script, ticks))
+    } else if let Some(pred) = &until_pred {
+        let mut replay = mp_runtime::replay::Replay::new(&mut app, script);
+        for _ in 0..ticks {
+            replay.step(&mut app);
+            if pred.matches(&app.snapshot()) {
+                stopped_early = true;
+                matched_tick = Some(app.tick());
+                break;
+            }
+        }
+        None
     } else {
         run_sim_replay(&mut app, script, ticks);
         None
@@ -531,6 +555,10 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         if let (Some(fmt), Some(rows)) = (metrics_format, metrics_rows.as_deref()) {
             value["metrics_format"] = json!(fmt.as_str());
             value["metrics"] = mp_tools::sim_metrics::to_json_value(rows);
+        }
+        if stopped_early {
+            value["stopped_early"] = json!(true);
+            value["matched_tick"] = json!(matched_tick);
         }
         if args.flag("--timings") {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
@@ -787,6 +815,33 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             return Err(RunnerError::divergence(message));
         }
     }
+    let expect_text: Vec<&str> = args
+        .values
+        .iter()
+        .filter(|(k, _)| k == "--expect-text")
+        .map(|(_, v)| v.as_str())
+        .collect();
+    let text_assertions_passed = if !expect_text.is_empty() {
+        let mut expect_ui = None;
+        app.present_headless_ui(&mut expect_ui);
+        match checks::check_expect_text(
+            &app,
+            expect_ui.as_ref(),
+            &scene_path.display().to_string(),
+            out,
+            &expect_text,
+        ) {
+            Ok(n) => Some(n),
+            Err((err, payload)) => {
+                if args.flag("--json") {
+                    print_json_capped(&payload, args.flag("--verbose"));
+                }
+                return Err(err);
+            }
+        }
+    } else {
+        None
+    };
     if args.flag("--json") {
         let info = renderer.adapter_info();
         let mut value = json!({
@@ -803,6 +858,9 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             "adapter": info.name,
             "backend": info.backend,
         });
+        if let Some(passed) = text_assertions_passed {
+            value["text_assertions_passed"] = json!(passed);
+        }
         if let Some(diag) = &ui_diag {
             // Summary by default; `--verbose` keeps the full widget array.
             value["ui"] = if args.flag("--verbose") {

@@ -4,6 +4,7 @@ use crate::body::{BodyId, BodyType, RigidBody2D};
 use crate::joint::{JointId, PinJoint2D, solve_pin_joint, warm_start_pin_joint};
 use crate::material::{MaterialId, MaterialTable, SharedMaterial};
 use crate::narrowphase::{Contact2D, collide_bodies};
+use crate::sensor::{SensorTracker, TriggerEvent};
 use crate::solver::{
     solve_contact_position, solve_contact_velocity_with_materials, sort_contacts,
     warm_start_contact,
@@ -61,6 +62,7 @@ pub struct PhysicsWorld2D {
     contact_cache: ContactCache,
     body_index: Box<BodyIndex>,
     sweep: Box<SweepScratch>,
+    sensors: SensorTracker,
     contact_count: usize,
     dropped_contacts: u32,
     next_body_id: Option<u32>,
@@ -97,6 +99,7 @@ impl PhysicsWorld2D {
             contact_cache: ContactCache::new(),
             body_index: Box::new(BodyIndex::new()),
             sweep: Box::new([(0usize, [0.0_f32; 2], [0.0_f32; 2]); MAX_BODIES]),
+            sensors: SensorTracker::new(),
             contact_count: 0,
             dropped_contacts: 0,
             next_body_id: Some(1),
@@ -247,6 +250,15 @@ impl PhysicsWorld2D {
         &self.contacts[..self.contact_count]
     }
 
+    /// Deterministic sensor/trigger events emitted during the most recent `step`.
+    pub fn trigger_events(&self) -> &[TriggerEvent] {
+        self.sensors.events()
+    }
+
+    pub(crate) fn bodies_slice(&self) -> &[Option<RigidBody2D>; MAX_BODIES] {
+        &self.bodies
+    }
+
     /// Contacts dropped during the last `step` because `MAX_CONTACTS` was full.
     /// Manifolds are never split in half.
     pub fn dropped_contacts(&self) -> u32 {
@@ -304,6 +316,7 @@ impl PhysicsWorld2D {
         // 2. Zero-alloc 1D sort-and-sweep broadphase + narrowphase contact detection.
         self.contact_count = 0;
         self.dropped_contacts = 0;
+        self.sensors.begin_step();
         let mut live = 0usize;
         for i in 0..MAX_BODIES {
             let Some(body) = self.bodies[i] else { continue };
@@ -329,6 +342,15 @@ impl PhysicsWorld2D {
                 let Some(b) = self.bodies[j] else { continue };
                 let (first, second) = if a.id <= b.id { (a, b) } else { (b, a) };
                 if let Some(m) = collide_bodies(&first, &second) {
+                    if first.is_sensor || second.is_sensor {
+                        if first.is_sensor {
+                            self.sensors.record_pair(first.id, second.id);
+                        }
+                        if second.is_sensor {
+                            self.sensors.record_pair(second.id, first.id);
+                        }
+                        continue;
+                    }
                     let needed = (m.count as usize).min(2);
                     if self.contact_count + needed <= MAX_CONTACTS {
                         self.contact_count += m.push_into(&mut self.contacts[self.contact_count..]);
@@ -338,6 +360,7 @@ impl PhysicsWorld2D {
                 }
             }
         }
+        self.sensors.finalize_step();
         if self.config.debug_assert_on_overflow {
             debug_assert!(
                 self.dropped_contacts == 0,
