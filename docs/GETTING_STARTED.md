@@ -37,6 +37,8 @@ needs `mesa-vulkan-drivers`.
 
 For standalone installation without cloning the engine, use `scripts/install.sh`
 (POSIX), `scripts/install.ps1` (Windows), or `cargo install mindpalace-cli --locked`.
+Prebuilt Linux `x86_64` `mp` binaries are built on Ubuntu 22.04 and target
+`glibc >= 2.35` (Ubuntu 22.04+, Debian 12+, and modern Linux distributions).
 For an optional faster first CLI build from a checkout, run
 `cargo build --profile fast -p mindpalace-cli --bin mp --locked` and invoke
 `target/fast/mp` directly; it is not auto-installed. The existing

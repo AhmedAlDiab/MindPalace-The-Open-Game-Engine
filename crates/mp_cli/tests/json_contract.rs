@@ -451,8 +451,8 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     assert_eq!(current_value["mode"], "api-diff");
     assert_eq!(current_value["project"]["status"], "current");
     assert_eq!(current_value["project"]["present"], 7);
-    assert_eq!(current_value["skill_pack_version"], 33);
-    assert_eq!(current_value["project"]["digest"], "e358374612ad2af9");
+    assert_eq!(current_value["skill_pack_version"], 34);
+    assert_eq!(current_value["project"]["digest"], "820b2cdfc69396db");
 
     for selected in [&dir, &dir.join("scenes")] {
         let output = run(&["doctor", selected.to_str().unwrap(), "--api-diff", "--json"]);
@@ -467,7 +467,7 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     let root_text = std::fs::read_to_string(&root).unwrap();
     write(
         &skill,
-        &skill_text.replace("mp_skill_pack: 33", "mp_skill_pack: 12"),
+        &skill_text.replace("mp_skill_pack: 34", "mp_skill_pack: 12"),
     );
     std::fs::remove_file(&root).unwrap();
     let legacy = run_in(&dir, &["doctor", "--api-diff", "--json"]);

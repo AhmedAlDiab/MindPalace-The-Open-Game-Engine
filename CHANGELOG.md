@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Modular CLI split (`mp_cli`):** Moved `snap_overlay.rs` collider and UI drawing helpers into `snap_overlay_extra.rs` to keep both files under 300 formatted lines.
 
 ### Fixed
+- **Linux release glibc portability (`release.yml`, `docs/GETTING_STARTED.md`):** Built Linux `x86_64` `mp` release binaries on `ubuntu-22.04` with a post-build `GLIBC_2.35` ceiling check.
+- **Android ELF64, Gradle log & NDK LLVM checks (`mp_cli`, `templates/android`):** Validated `e_shentsize >= 64` when `e_shnum > 0` in ELF64 headers, failed closed on unreadable Gradle logs and malformed native split entries in `build.rs`, and probed `aarch64-linux-android27-clang++` and `llvm-ar` in `mp doctor`.
 - **Rendering & web compatibility:** Preserved default sprite return statement for shader override contract, removed redundant `&` on `window` in `Reflect::get` for `wasm32` Clippy, and mapped `.rgba.gz` assets to logical keys in browser fetch.
 - **Rust 1.100.1 & formatting parity:** Satisfied `clippy::manual_slice_fill`, `manual_flatten`, and `as_chunks_mut` lints, and formatted Wave 16–19 modules with `rustfmt`.
 - **Filesystem durability:** Added parent-directory `fsync` in undo operations.

@@ -320,7 +320,12 @@ pub fn cmd_build_android(
         let task = args.last().map(String::as_str).unwrap_or_default();
         let message = format!("Gradle {task} failed with exit code {:?}", status.code());
         let class = if task == ":app:verifyApk" {
-            verify_apk_failure_class()
+            match verify_apk_failure_class() {
+                Ok(class) => class,
+                Err(error) => {
+                    return Err(report_failure(ErrorClass::Gradle, error.message));
+                }
+            }
         } else {
             ErrorClass::Gradle
         };
@@ -565,11 +570,20 @@ fn verify_16kb_failure_class(message: &str) -> ErrorClass {
     }
 }
 
-fn verify_apk_failure_class() -> ErrorClass {
+fn read_gradle_log(path: &Path) -> Result<String, CliError> {
+    fs::read_to_string(path).map_err(|error| {
+        CliError::toolchain(format!(
+            "failed to read Gradle build log {}: {error}",
+            path.display()
+        ))
+    })
+}
+
+fn verify_apk_failure_class() -> Result<ErrorClass, CliError> {
     let Some(path) = crate::build_log::take() else {
-        return ErrorClass::Gradle;
+        return Ok(ErrorClass::Gradle);
     };
-    let log = fs::read_to_string(&path).unwrap_or_default();
+    let log = read_gradle_log(&path)?;
     crate::build_log::remember(path);
     // The log also includes prerequisite tasks, transfer sizes and cache limits.
     // Match the verifier's diagnostics, not an earlier task banner plus a size.
@@ -585,13 +599,13 @@ fn verify_apk_failure_class() -> ErrorClass {
         .lines()
         .any(|line| line.contains("mp-verify: toolchain"))
     {
-        return ErrorClass::Toolchain;
+        return Ok(ErrorClass::Toolchain);
     }
     if log
         .lines()
         .any(|line| line.contains("mp-verify: alignment"))
     {
-        return ErrorClass::AlignmentGate;
+        return Ok(ErrorClass::AlignmentGate);
     }
     if log.lines().any(|line| {
         line.contains("mp-verify: structural")
@@ -600,9 +614,9 @@ fn verify_apk_failure_class() -> ErrorClass {
                 && line.contains("truncat")
                 && (line.contains(".so:") || line.contains("ELF") || line.contains("verifyApk:")))
     }) {
-        ErrorClass::AlignmentGate
+        Ok(ErrorClass::AlignmentGate)
     } else {
-        ErrorClass::Gradle
+        Ok(ErrorClass::Gradle)
     }
 }
 
@@ -1156,33 +1170,14 @@ fn visit_packaged_libraries(
         let mut missing = split.map_or_else(|| abis.to_vec(), |abi| vec![abi]);
         let stage = ZipStage::open(path, artifact.kind)?;
         for (index, entry) in stage.names.split_terminator('\0').enumerate() {
-            let (module, relative) = if split.is_some() {
-                ("base", entry)
-            } else if let Some(parts) = entry.split_once('/') {
-                parts
-            } else {
+            let Some((module, abi, name)) = parse_native_split_entry(entry, split, path)? else {
                 continue;
             };
-            let Some(native) = relative.strip_prefix("lib/") else {
-                continue;
-            };
-            let (abi, name) = native.split_once('/').unwrap_or_default();
-            if module.is_empty()
-                || abi.is_empty()
-                || name.is_empty()
-                || name.contains('/')
-                || split.is_some_and(|want| want != abi)
-            {
-                return Err(CliError::toolchain(format!(
-                    "invalid or ambiguous native entry {}!{entry}",
-                    path.display()
-                )));
-            }
             if module == "base" && name == expected {
                 missing.retain(|want| *want != abi);
             }
             let label = format!("{}!{entry}", path.display());
-            inspect(abi, &label, &stage.dir.join(format!("{index}.so")))?;
+            inspect(&abi, &label, &stage.dir.join(format!("{index}.so")))?;
         }
         if let Some(abi) = missing.first() {
             return Err(CliError::toolchain(format!(
@@ -1201,6 +1196,46 @@ fn visit_packaged_libraries(
         return Err(CliError::toolchain("missing release bundle"));
     }
     Ok(())
+}
+
+fn parse_native_split_entry(
+    entry: &str,
+    split: Option<&str>,
+    path: &Path,
+) -> Result<Option<(String, String, String)>, CliError> {
+    let (module, relative) = if split.is_some() {
+        ("base", entry)
+    } else if let Some(parts) = entry.split_once('/') {
+        parts
+    } else if entry.contains(".so") {
+        return Err(CliError::toolchain(format!(
+            "invalid or ambiguous native entry {}!{entry}",
+            path.display()
+        )));
+    } else {
+        return Ok(None);
+    };
+    let Some(native) = relative.strip_prefix("lib/") else {
+        return Ok(None);
+    };
+    let Some((abi, name)) = native.split_once('/') else {
+        return Err(CliError::toolchain(format!(
+            "invalid or ambiguous native entry {}!{entry}",
+            path.display()
+        )));
+    };
+    if module.is_empty()
+        || abi.is_empty()
+        || name.is_empty()
+        || name.contains('/')
+        || split.is_some_and(|want| want != abi)
+    {
+        return Err(CliError::toolchain(format!(
+            "invalid or ambiguous native entry {}!{entry}",
+            path.display()
+        )));
+    }
+    Ok(Some((module.to_owned(), abi.to_owned(), name.to_owned())))
 }
 
 /// LOAD segments must align to a power-of-two multiple of `0x4000`, and every
@@ -1705,7 +1740,7 @@ mod tests {
         let classify = |log: &str| {
             fs::write(&log_path, log).unwrap();
             crate::build_log::remember(log_path.clone());
-            let class = verify_apk_failure_class();
+            let class = verify_apk_failure_class().unwrap();
             assert_eq!(crate::build_log::take().as_ref(), Some(&log_path));
             class
         };

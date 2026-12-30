@@ -26,10 +26,29 @@ pub fn check_elf64_16kb(bytes: &[u8]) -> Result<ElfReport, String> {
         return Err("only little-endian ELF64 objects are supported".to_owned());
     }
     let e_phoff = u64::from_le_bytes(bytes[32..40].try_into().unwrap());
+    let e_shoff = u64::from_le_bytes(bytes[40..48].try_into().unwrap());
     let e_phentsize = u16::from_le_bytes(bytes[54..56].try_into().unwrap()) as u64;
     let e_phnum = u16::from_le_bytes(bytes[56..58].try_into().unwrap()) as u64;
+    let e_shentsize = u16::from_le_bytes(bytes[58..60].try_into().unwrap()) as u64;
+    let e_shnum = u16::from_le_bytes(bytes[60..62].try_into().unwrap()) as u64;
     if e_phentsize < 56 {
         return Err(format!("invalid e_phentsize {e_phentsize} (< 56)"));
+    }
+    if e_shnum > 0 {
+        if e_shentsize < 64 {
+            return Err(format!(
+                "invalid e_shentsize {e_shentsize} (< 64) with e_shnum {e_shnum}"
+            ));
+        }
+        let sh_table_size = e_shnum
+            .checked_mul(e_shentsize)
+            .ok_or("section header table size overflow")?;
+        let sh_end = e_shoff
+            .checked_add(sh_table_size)
+            .ok_or("section header table offset overflow")?;
+        if sh_end > bytes.len() as u64 {
+            return Err("section headers extend past EOF".to_owned());
+        }
     }
 
     let mut load_segments = 0usize;
@@ -101,5 +120,24 @@ mod tests {
         assert!(!bad.aligned);
         assert_eq!(bad.misaligned, vec![0x1000]);
         assert!(check_elf64_16kb(&fake_elf(&[])).is_err());
+    }
+
+    #[test]
+    fn validates_section_header_entry_size_when_present() {
+        let mut bad_shent = fake_elf(&[0x4000]);
+        bad_shent[58..60].copy_from_slice(&32u16.to_le_bytes());
+        bad_shent[60..62].copy_from_slice(&1u16.to_le_bytes());
+        let err = check_elf64_16kb(&bad_shent).unwrap_err();
+        assert!(err.contains("e_shentsize 32 (< 64)"), "{err}");
+
+        let mut good_sh = fake_elf(&[0x4000]);
+        let shoff = good_sh.len() as u64;
+        good_sh.extend_from_slice(&[0u8; 64]);
+        good_sh[40..48].copy_from_slice(&shoff.to_le_bytes());
+        good_sh[58..60].copy_from_slice(&64u16.to_le_bytes());
+        good_sh[60..62].copy_from_slice(&1u16.to_le_bytes());
+        let report = check_elf64_16kb(&good_sh).unwrap();
+        assert!(report.aligned);
+        assert_eq!(report.load_segments, 1);
     }
 }

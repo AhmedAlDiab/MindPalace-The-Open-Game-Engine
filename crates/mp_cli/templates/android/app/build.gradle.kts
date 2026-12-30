@@ -613,6 +613,9 @@ abstract class VerifyApkTask : DefaultTask() {
         ) {
             fail(apk, entry, "exact 1 MiB truncation")
         }
+        if (e_shnum > 0L && e_shentsize < 64L) {
+            fail(apk, entry, "corrupt ELF (e_shentsize < 64)")
+        }
         if (e_shoff < 0L || e_shoff > size || e_shnum * e_shentsize > size - e_shoff) {
             fail(apk, entry, "truncated section headers")
         }

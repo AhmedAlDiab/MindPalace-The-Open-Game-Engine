@@ -27,6 +27,7 @@ pub(crate) struct DoctorExtras {
     pub linux: crate::doctor_linux::LinuxDesktopProbes,
     pub sccache: Option<String>,
     pub shared_target_dir: Option<String>,
+    pub ndk_llvm_error: Option<String>,
 }
 
 impl DoctorExtras {
@@ -56,6 +57,9 @@ impl DoctorExtras {
                 "cargo-ndk not found (needed for Android builds): cargo install cargo-ndk --locked"
                     .to_owned(),
             );
+        }
+        if let Some(err) = &self.ndk_llvm_error {
+            out.push(err.clone());
         }
         if !self.jdk_ok {
             if self.java.is_some() && self.jdk.is_none() {
@@ -129,6 +133,9 @@ pub(crate) fn probe_doctor_extras() -> DoctorExtras {
     let linux = crate::doctor_linux::LinuxDesktopProbes::probe();
     let sccache = tool_first_line("sccache", &["--version"]);
     let shared_target_dir = shared_target_dir().map(|p| p.display().to_string());
+    let ndk_llvm_error = crate::android_toolchain::ndk()
+        .filter(|path| path.is_dir())
+        .and_then(|path| crate::android_toolchain::probe_ndk_llvm_tools(&path).err());
     DoctorExtras {
         rustfmt,
         clippy,
@@ -140,6 +147,7 @@ pub(crate) fn probe_doctor_extras() -> DoctorExtras {
         linux,
         sccache,
         shared_target_dir,
+        ndk_llvm_error,
     }
 }
 
@@ -287,6 +295,7 @@ mod tests {
             linux: crate::doctor_linux::LinuxDesktopProbes::probe(),
             sccache: None,
             shared_target_dir: None,
+            ndk_llvm_error: None,
         };
         let warnings = extras.warnings();
         assert!(
@@ -310,6 +319,7 @@ mod tests {
             linux: crate::doctor_linux::LinuxDesktopProbes::probe(),
             sccache: None,
             shared_target_dir: None,
+            ndk_llvm_error: None,
         };
         assert!(
             extras

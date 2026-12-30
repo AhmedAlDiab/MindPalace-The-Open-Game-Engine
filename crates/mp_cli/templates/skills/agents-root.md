@@ -6,7 +6,7 @@ MindPalace: deterministic 60 Hz, strict JSON scenes.
 
 - Call `mp capabilities --json` first for CLI. Luau `mp.*`: rust-api.md.
 - Rust: `mp_runtime::prelude::*`; never edit `android/` or engine sources.
-- Loop: `mp map --json` → `mp check --json` → `mp sim --json` → `mp snap --json`.
+- Loop: `mp map --json` → `mp graph build --json` → `mp check --no-audio --json` → `mp sim --json` → `mp snap --json`.
 - Read snap `ui` diagnostics first; no wall clock/OS entropy.
 
 ## Commands

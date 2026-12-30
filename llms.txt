@@ -1,46 +1,36 @@
 # MindPalace
 
-Deterministic 60 Hz 2D/hybrid-3D Rust game engine: strict JSON scenes, zero-alloc loops, `mp` CLI, 12-tool `mp mcp` (`<= 8 KB`).
+Deterministic 60 Hz 2D/3D Rust engine: JSON scenes, 0-alloc loops, `mp` CLI, 13-tool `mp mcp` (`<=8KB`).
 
 ## Install
+C++17; Linux: `libasound2-dev pkg-config`. `cargo install mindpalace-cli --locked`.
+Dev: `cargo install --path crates/mp_cli --locked --force && mp doctor --record-engine-path . --json`.
 
-C++17 host required; Debian/Ubuntu: `libasound2-dev pkg-config`.
+## Commands
+Call `mp capabilities --json` first (`<=24KB`).
+- `mp mcp [--tools|--read-only|--mode strict]` - 13 tools (incl. `mp_graph`)
+- `mp graph build|status|query` - dependency graph cache
+- `mp help search "<phrase>" --json` - ranked discovery
+- `mp validate [PATH] --json` - `.scene.json`/`.scene3d.json`/WGSL
+- `mp check --no-audio --skip-matrix --json` - headless checks
+- `mp snap --input|--expect-text|--run-init|--no-build --matrix --json`
+- `mp sim --until <c> --dump-targets --visible-only --json`
+- `mp playtest --non-spatial`; `mp schema digest [--3d]` (`2047B`/`569B`)
+- `mp scene set|patch|stats|undo` (`--expect-rev`, exit `5`)
+- `mp rewind [--diff]|diff|budget|script run|profile`
+- `mp bake <mesh|font|atlas|spine> --inspect` (`--filter`/`--scale`/`--preview-png`)
+- `mp build web --package|--no-shell|--compress-assets --portal itch|poki|crazygames|youtube`
 
-```bash
-cargo install --path crates/mp_cli --locked --force
-mp doctor --record-engine-path . --json
-```
+## Gotchas
+- `mindpalace-cli` (`crates/mp_cli`), `mindpalace-web` (`mp_web`).
+- `hecs` 0.11: `query::<(Entity, &T)>()`; HUD in `ScreenSpace`.
+- Pair `.atlas.rgba` + `.atlas.json`; `styled_ui_for` read-only (`present_headless_ui` drains).
+- `save_persistent`/`load_persistent` persist; `storage_mut()` is RAM.
 
-Standalone: `cargo install mindpalace-cli --locked` (`scripts/install.sh`|`install.ps1`). Fast build: `cargo build --profile fast -p mindpalace-cli --bin mp --locked`.
-
-## First Commands
-
-Call `mp capabilities --json` first (`<= 24 KB`); use only listed commands.
-
-- `mp mcp [--tools|--read-only|--mode strict]` - 12-tool stdio facade (`<= 8 KB`)
-- `mp help search "<phrase>" --json` - ranked discovery + skill paths
-- `mp validate [PATH] --json` - strict `.scene.json`/`.scene3d.json`/WGSL (`rev`)
-- `mp snap --scene scenes/main.scene.json --matrix --json` - UI layout audit
-- `mp schema digest [--3d]` - `2,047 B` 2D, `569 B` 3D
-- `mp scene set|patch|stats|undo` - atomic edits (`--expect-rev`, exit `5`)
-- `mp rewind|diff|budget|script profile` - tick scrubber, PNG/state diff, caps, Luau
-- `mp bake <mesh|font|atlas|spine> --inspect` - SHA-256 + budget gates
-- `mp build web --portal <itch|poki|crazygames> --validate-only` - Web/3D (`start_3d`, `DrawList3D`)
-
-## Hard Gates
-
-- Base `arm64-v8a` APK `< 5,000,000 B` (~4.77 MiB), 16 KB ELF (`4/4 LOAD` `0x4000`; `zipalign -c -P 16 4`)
-- 0 Rust heap allocations in 18/18 `--release --locked` zero-allocation suites (31/31 tests)
-- 24/24 determinism matrix (6 locked hashes, 60 Hz, `MAX_SIM_TICKS=1_000_000`)
-
-## Rule
-
-Never edit engine sources, schemas, or engine tests to make a game check pass; fix the game scene or game code instead.
+## Gates & Rule
+APK `< 5,000,000 B`, 16 KB ELF (`4/4 LOAD` `0x4000`, `zipalign -c -P 16 4`).
+0 Rust heap allocations in 18/18 `--release --locked` zero-allocation suites (31/31 tests); 24/24 determinism.
+Never edit engine sources to pass a game check.
 
 ## Docs
-
-- [AGENTS.md](AGENTS.md)
-- [BENCHMARKS.md](BENCHMARKS.md)
-- [docs/AI_AGENT_WORKFLOW.md](docs/AI_AGENT_WORKFLOW.md)
-- [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md)
-- [docs/GAME_DEV_GUIDE.md](docs/GAME_DEV_GUIDE.md)
+[AGENTS.md](AGENTS.md) | [BENCHMARKS.md](BENCHMARKS.md) | [docs/QUICKSTART.md](docs/QUICKSTART.md) | [docs/SAFETY.md](docs/SAFETY.md) | [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md) | [docs/GAME_DEV_GUIDE.md](docs/GAME_DEV_GUIDE.md)
