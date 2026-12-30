@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-30
+
 ### Added
 - **UI & text rendering (`mp_schema`, `mp_runtime`, `mp_render_2d`):** Added `TextDef.wrap` multi-line word-wrapped UI label rendering clamped to widget bounds, `measure_paragraph_height`, `DrawableTexture2D`, 2.5D drop-shadow helper, sprite hit-flash blend, textured particles, and `ShapeKind::Ellipse`/`Hexagon` SDFs.
 - **2D/3D gameplay & runtime ergonomics (`mp_runtime`, `mp_physics_2d`, `mp_mobile_kit`):** Added zero-alloc `ActionMap`, `copy_touches_into`, `hit_test_entities_into`, visibility groups, `TweenPool`, `CanvasSpace`, `Physics2dBridge`, `move_and_slide` / `move_and_slide_3d`, opt-in swept CCD, deterministic body sleeping, sensor triggers, `MovingPlatform`, `PlatformerFeel`, `PathFollower`, `CooldownTimer`, `GamePhase` state machine, opt-in serialized resources, isometric projection/picking, `blob47` auto-tiling, seeded noise, `mp_feel` accessibility kit, `VirtualJoystick`, and localization `StringTable` with Arabic plurals.

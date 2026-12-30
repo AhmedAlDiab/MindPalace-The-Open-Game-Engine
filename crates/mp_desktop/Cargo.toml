@@ -27,7 +27,7 @@ desktop-cpal = ["mp_audio/desktop-cpal"]
 
 [dependencies]
 log.workspace = true
-mp_audio = { package = "mindpalace-audio", version = "0.20.0", path = "../mp_audio", default-features = false }
+mp_audio = { package = "mindpalace-audio", version = "0.21.0", path = "../mp_audio", default-features = false }
 mp_core.workspace = true
 mp_platform.workspace = true
 mp_render.workspace = true

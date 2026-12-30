@@ -8,7 +8,7 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mindpalace-core = "0.20.0"
+mindpalace-core = "0.21.0"
 ```
 
 Rust crate import: `use mp_core::*;`

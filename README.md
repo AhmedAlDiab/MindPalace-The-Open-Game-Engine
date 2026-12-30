@@ -19,7 +19,7 @@ scenes, Rust, or Luau, then use the same `mp` commands, JSON reports,
 structured exit codes `0`–`5`, and repair hints; replay ten seconds of gameplay
 after a change and check the result without opening a window.
 
-**v0.20.0** is the current workspace version (`mp --version` reports `0.20.0`).
+**v0.21.0** is the current workspace version (`mp --version` reports `0.21.0`).
 
 [Quickstart](docs/QUICKSTART.md) · [Getting started](docs/GETTING_STARTED.md) · [Agent quick reference](llms.txt) · [Game development guide](docs/GAME_DEV_GUIDE.md)
 
@@ -28,7 +28,7 @@ after a change and check the result without opening a window.
 | <img src="docs/images/obsidian-sanctum.png" width="280" alt="Obsidian Sanctum: a dark stone courtyard lit by warm braziers and a glowing cyan obelisk with 4x MSAA, CSM shadows, 12 point lights, and a 2D hybrid HUD" /> | <img src="docs/images/lantern-harbor.png" width="280" alt="Lantern Harbor: a twilight harbor scene with custom WGSL water reflections, lantern glow, particles, catenary lantern ropes, and a cozy-RPG SDF HUD" /> | <img src="docs/images/aegis-protocol.png" width="280" alt="Aegis Protocol: an isometric orthographic 3D mech tactics battle with CSM shadows, tactical holographic grid, plasma targeting arc, and projected 3D-to-2D HUD" /> |
 | `4x MSAA` · CSM · 12 Lights · Hybrid HUD | Custom WGSL Water & Glow · Particles · SDF UI | Orthographic `Camera3D` · Projected 3D→2D HUD |
 
-All three `1280×720` screenshots are **100% live engine captures rendered directly by MindPalace v0.20.0** (reproduce with `cargo run --release --locked -p m4_hybrid_3d --example showcase_obsidian_sanctum`, `showcase_lantern_harbor`, or `showcase_aegis_protocol`).
+All three `1280×720` screenshots are **100% live engine captures rendered directly by MindPalace v0.21.0** (reproduce with `cargo run --release --locked -p m4_hybrid_3d --example showcase_obsidian_sanctum`, `showcase_lantern_harbor`, or `showcase_aegis_protocol`).
 
 ## Quickstart: verify Star Sweeper
 

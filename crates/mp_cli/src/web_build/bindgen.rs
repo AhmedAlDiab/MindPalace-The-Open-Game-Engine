@@ -256,7 +256,7 @@ mod tests {
                 std::process::id()
             ));
             let _ = std::fs::remove_dir_all(&root);
-            let mode = crate::scaffold::EngineDepMode::CratesIo("0.20.0");
+            let mode = crate::scaffold::EngineDepMode::CratesIo("0.21.0");
             crate::project::scaffold(&root, "demo").unwrap();
             match template {
                 "rust" => {
