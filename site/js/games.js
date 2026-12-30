@@ -1,6 +1,6 @@
 // MindPalace /games/ showcase loader and filter pills (vanilla ES6)
 
-const ASSET_VERSION = '0.20.0-r2';
+const ASSET_VERSION = '0.21.0';
 
 const SUBMIT_GAME_URL =
   'https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/issues/new?labels=showcase&title=Showcase%3A+%5BGame+Title%5D&body=**Game+Title%3A**+%0A**Status%3A**+Released+%2F+Playable+Demo%0A**Platforms%3A**+Android+%2F+Web%0A**Dimensions%3A**+2D+%2F+3D%0A**Scripting%3A**+JSON+Scene+%2F+Rust+%2F+Luau%0A**Link%3A**+%0A**Short+Description%3A**+%0A**Screenshot+(attach+below)%3A**+';

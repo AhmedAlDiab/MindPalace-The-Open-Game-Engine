@@ -24,10 +24,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" />
 
-  <link rel="stylesheet" href="./css/tokens.css?v=0.20.0-r2" />
-  <link rel="stylesheet" href="./css/base.css?v=0.20.0-r2" />
-  <link rel="stylesheet" href="./css/sections.css?v=0.20.0-r2" />
-  <script src="./js/main.js?v=0.20.0-r2" defer></script>
+  <link rel="stylesheet" href="./css/tokens.css?v=0.21.0" />
+  <link rel="stylesheet" href="./css/base.css?v=0.21.0" />
+  <link rel="stylesheet" href="./css/sections.css?v=0.21.0" />
+  <script src="./js/main.js?v=0.21.0" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -37,7 +37,7 @@
       <a class="brand-slot" href="./" aria-label="MindPalace home">
         <span class="brand-mark" aria-hidden="true">MP</span>
         <span class="brand-wordmark">MINDPALACE</span>
-        <span class="version-pill">v0.20.0</span>
+        <span class="version-pill">v0.21.0</span>
       </a>
 
       <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Toggle navigation menu">
@@ -60,7 +60,7 @@
     <section class="hero dot-matrix" aria-labelledby="hero-title">
       <div class="container hero-grid">
         <div>
-          <p class="hero-eyebrow">v0.20.0 &middot; Open-Source Game Engine &middot; Free &amp; MIT / Apache-2.0</p>
+          <p class="hero-eyebrow">v0.21.0 &middot; Open-Source Game Engine &middot; Free &amp; MIT / Apache-2.0</p>
           <h1 id="hero-title">The game engine your agent can <span>verify.</span></h1>
           <p class="hero-subhead">
             Build fast, lightweight 2D and 3D games for Android and the Web &mdash; powered by Rust, with built-in tools for both human creators and AI coding agents.
@@ -80,6 +80,8 @@
               <div class="install-modes">
                 <button class="install-mode" type="button" aria-pressed="true" data-cmd="cargo install mindpalace-cli --locked">Cargo</button>
                 <span class="meta-sep" aria-hidden="true">&middot;</span>
+                <button class="install-mode" type="button" aria-pressed="false" data-cmd="curl -fsSL https://raw.githubusercontent.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/main/scripts/install.sh | sh">Prebuilt (Linux/macOS)</button>
+                <span class="meta-sep" aria-hidden="true">&middot;</span>
                 <button class="install-mode" type="button" aria-pressed="false" data-cmd="git clone https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine.git && cd MindPalace-The-Open-Game-Engine && cargo install --path crates/mp_cli --locked --force">From source</button>
                 <span class="meta-sep" aria-hidden="true">&middot;</span>
                 <button class="install-mode" type="button" aria-pressed="false" data-cmd="cargo build --profile fast -p mindpalace-cli --bin mp --locked">Fast dev</button>
@@ -89,9 +91,12 @@
                 <span class="meta-sep" aria-hidden="true">&middot;</span>
                 <a href="https://docs.rs/mindpalace-core" target="_blank" rel="noopener noreferrer">docs.rs &nearr;</a>
                 <span class="meta-sep" aria-hidden="true">&middot;</span>
-                <a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/releases/tag/v0.20.0" target="_blank" rel="noopener noreferrer">v0.20.0 Release &nearr;</a>
+                <a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/releases/tag/v0.21.0" target="_blank" rel="noopener noreferrer">v0.21.0 Release &nearr;</a>
               </div>
             </div>
+            <p class="install-note">
+              Direct binaries: <a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/releases/download/v0.21.0/mp-v0.21.0-linux-x64.tar.gz" target="_blank" rel="noopener noreferrer">mp-v0.21.0-linux-x64.tar.gz</a> &middot; <a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/releases/download/v0.21.0/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt</a> &middot; Linux <code>x86_64</code> targets <code>&lt;= GLIBC_2.35</code> (Ubuntu 22.04+, Debian 12+, Ubuntu 24.04+).
+            </p>
           </div>
         </div>
 
@@ -109,7 +114,7 @@
               aria-pressed="true"
               aria-label="Featured preview: Obsidian Sanctum"
             >
-              <img src="./assets/images/obsidian-sanctum.png?v=0.20.0-r2" alt="Obsidian Sanctum: 3D stone courtyard with 4x MSAA, CSM shadows, 12 point lights, glowing cyan obelisk, and Renderer2D HUD" width="1280" height="720" />
+              <img src="./assets/images/obsidian-sanctum.png?v=0.21.0" alt="Obsidian Sanctum: 3D stone courtyard with 4x MSAA, CSM shadows, 12 point lights, glowing cyan obelisk, and Renderer2D HUD" width="1280" height="720" />
             </button>
             <div class="hero-shot-pair">
               <button
@@ -120,7 +125,7 @@
                 aria-pressed="false"
                 aria-label="Preview Lantern Harbor"
               >
-                <img src="./assets/images/lantern-harbor.png?v=0.20.0-r2" alt="Lantern Harbor: HD-2D twilight harbor with custom WGSL water reflections, lantern glow, particles, and SDF RPG HUD" width="1280" height="720" />
+                <img src="./assets/images/lantern-harbor.png?v=0.21.0" alt="Lantern Harbor: HD-2D twilight harbor with custom WGSL water reflections, lantern glow, particles, and SDF RPG HUD" width="1280" height="720" />
               </button>
               <button
                 class="hero-shot"
@@ -130,7 +135,7 @@
                 aria-pressed="false"
                 aria-label="Preview Aegis Protocol"
               >
-                <img src="./assets/images/aegis-protocol.png?v=0.20.0-r2" alt="Aegis Protocol: isometric orthographic 3D mech tactics battle with CSM shadows and projected 3D-to-2D unit plates" width="1280" height="720" />
+                <img src="./assets/images/aegis-protocol.png?v=0.21.0" alt="Aegis Protocol: isometric orthographic 3D mech tactics battle with CSM shadows and projected 3D-to-2D unit plates" width="1280" height="720" />
               </button>
             </div>
           </div>
@@ -160,8 +165,8 @@
           <div class="proof-label">Base Android APK (&lt; 5 MB gate)</div>
         </div>
         <div class="proof-item">
-          <div class="proof-value">18/18 &times; 2</div>
-          <div class="proof-label">Zero-alloc suites (0 heap B &times; 2 toolchains)</div>
+          <div class="proof-value">36/36</div>
+          <div class="proof-label">Zero-alloc release suites (18 &times; 2 toolchains)</div>
         </div>
         <div class="proof-item">
           <div class="proof-value">24/24</div>
@@ -194,7 +199,7 @@
                 <span class="tick tick-tr" aria-hidden="true"></span>
                 <span class="tick tick-bl" aria-hidden="true"></span>
                 <span class="tick tick-br" aria-hidden="true"></span>
-                <img class="is-landscape" src="./assets/images/obsidian-sanctum.png?v=0.20.0-r2" alt="Obsidian Sanctum showcase render" width="1280" height="720" />
+                <img class="is-landscape" src="./assets/images/obsidian-sanctum.png?v=0.21.0" alt="Obsidian Sanctum showcase render" width="1280" height="720" />
               </div>
               <div>
                 <div class="stage-meta">
@@ -242,42 +247,60 @@
       </div>
     </section>
 
-    <!-- Section 4: What's New in v0.20.0 — Editorial Bento Release Showcase -->
+    <!-- Section 4: What's New in v0.21.0 — Editorial Bento Release Showcase -->
     <section class="section section-alt" id="whats-new" aria-labelledby="whats-new-title">
       <div class="container">
         <div class="section-header-row">
           <div>
             <span class="section-kicker">What&rsquo;s New</span>
-            <h2 class="section-title" id="whats-new-title">What&rsquo;s new in v0.20.0</h2>
-            <p class="section-desc">New 3D/HD-2D showcases, first-class Web 3D with keyboard input, <code>mp_audio::synth</code>, 3D camera rigs &amp; A*, standalone <code>crates.io</code> templates, and hardened 12-tool <code>mp mcp</code>.</p>
+            <h2 class="section-title" id="whats-new-title">What&rsquo;s new in v0.21.0</h2>
+            <p class="section-desc">Offline code graph, ALSA-free headless CI, compressed &amp; lit Web 3D bundles, deeper 2D/2.5D gameplay APIs, and 13-tool <code>mp mcp</code> agent verification.</p>
           </div>
-          <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/releases/tag/v0.20.0" target="_blank" rel="noopener noreferrer">Read v0.20.0 release notes &rarr;</a>
+          <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/releases/tag/v0.21.0" target="_blank" rel="noopener noreferrer">Read v0.21.0 release notes &rarr;</a>
         </div>
 
         <div class="bento-release">
           <article class="release-card is-wide">
-            <span class="release-tag">Web 3D &amp; Input</span>
-            <h3>First-Class Web 3D &amp; Gameplay Keyboard API</h3>
-            <p>Render multi-object 3D scenes in the browser via <code>mp_web::start_3d</code> and <code>DrawList3D</code>, read keyboard state with <code>is_key_down</code>/<code>keys_pressed</code>, surface CSP diagnostics, and validate staged bundles without rebuilding.</p>
-            <pre class="release-cmd"><code>mp build web --validate-only ./my-game/dist/web</code></pre>
+            <span class="release-tag">Offline Code Graph</span>
+            <h3>Deterministic Dependency Graph &amp; <code>mp_graph</code></h3>
+            <p>Build, check, and query an offline Rust (<code>syn</code> AST), Luau, scene, and asset dependency graph &mdash; exposed to AI agents via the new 13th read-only <code>mp_graph</code> MCP tool.</p>
+            <pre class="release-cmd"><code>mp graph build &middot; mp graph status &middot; mp graph query</code></pre>
           </article>
           <article class="release-card">
-            <span class="release-tag">3D Rigs &amp; Pathfinding</span>
-            <h3>Camera3DRig &amp; Zero-Alloc A*</h3>
-            <p>Drive 3D cameras with <code>Camera3DRig</code>, project unit plates via <code>Camera3D::project_to_canvas</code> / <code>unproject_ray</code>, run zero-alloc <code>tilemap_astar</code>, and display overlay banners.</p>
-            <pre class="release-cmd"><code>Camera3DRig &middot; project_to_canvas &middot; tilemap_astar</code></pre>
+            <span class="release-tag">Headless &amp; Fast CI</span>
+            <h3>ALSA-Free CLI &amp; Skill Pack v34</h3>
+            <p>Compile <code>mindpalace-cli --no-default-features</code> with <code>mp check --no-audio</code> for lean CI runners, paired with the <code>2,227 B</code> <a class="inline-link" href="./docs/QUICKSTART.md">QUICKSTART.md</a> and <a class="inline-link" href="./docs/SAFETY.md">SAFETY.md</a>.</p>
+            <pre class="release-cmd"><code>Skill Pack v34 (06b2ecf3cf33dc1a) &middot; 985 B SKILL.md</code></pre>
           </article>
           <article class="release-card">
-            <span class="release-tag">Audio &amp; Showcases</span>
-            <h3>Procedural SFX &amp; 3 Flagship Renders</h3>
-            <p>Synthesize deterministic 48 kHz stereo audio with <code>mp_audio::synth</code> (<code>AdsrEnvelope</code>, <code>tone_sweep</code>, <code>noise_burst</code>) on <code>AudioCueQueue</code>, demonstrated by Obsidian Sanctum, Lantern Harbor, and Aegis Protocol.</p>
-            <pre class="release-cmd"><code>mp_audio::synth &middot; AudioCueQueue</code></pre>
+            <span class="release-tag">Web &amp; Hybrid 3D</span>
+            <h3>Compressed Assets &amp; Lit Hybrid 3D Web</h3>
+            <p>Ship lossless <code>.rgba.gz</code> assets via browser <code>DecompressionStream</code>, WebGPU&rarr;WebGL2 canvas-safe fallback with <code>#mp-loading</code>, and lit 3D web scenes with WebAudio.</p>
+            <details class="release-details">
+              <summary>View web build flags &amp; portal support</summary>
+              <p><code>--compress-assets</code>, <code>--package</code>, <code>--no-shell</code>, <code>--portal youtube</code> (<code>15 MiB</code> preflight), <code>LightRig3D</code> + <code>draw_list_lit</code>, and WASM memory ceiling diagnostics.</p>
+            </details>
+            <pre class="release-cmd"><code>mp build web --compress-assets --portal youtube ./my-game</code></pre>
           </article>
           <article class="release-card is-wide">
-            <span class="release-tag">Templates &amp; Agent MCP</span>
-            <h3>Standalone crates.io Templates &amp; Hardened MCP</h3>
-            <p>Scaffold standalone <code>crates.io</code> projects with <code>--template 3d</code> and <code>--template slice</code>, verify toolchains in <code>mp doctor</code>, and connect AI agents to 12 hardened headless tools in <code>mp mcp</code> (<code>&le; 8 KB</code>, no GUI editor needed).</p>
-            <pre class="release-cmd"><code>mp new ./my-3d-game --template 3d</code></pre>
+            <span class="release-tag">2D / 2.5D / Gameplay Runtime</span>
+            <h3>Isometric, Physics, Audio, Input &amp; Feel Kits</h3>
+            <p>Major gameplay expansion across isometric sorting, input mapping, swept 2D physics, spatial audio, UI/localization, and reusable platformer &amp; feel primitives.</p>
+            <details class="release-details">
+              <summary>View full v0.21.0 runtime APIs</summary>
+              <p><code>IsoGrid</code>, <code>apply_y_sort</code>, <code>blob47</code>, seeded 2D noise/fBm, <code>DropShadow</code>; <code>ActionMap</code>, <code>GamepadState</code>, <code>wheel_delta()</code>, <code>PointerOwnership</code>; 2D physics sensors, swept CCD, deterministic sleeping, per-body gravity, <code>move_and_slide</code>, <code>_into</code> queries, <code>Physics2dBridge</code>, <code>move_and_slide_3d</code>; <code>ShapeKind::{Ellipse, Hexagon}</code>, <code>SpriteOptions { additive, depth_hint, flash_color }</code>, <code>DrawableTexture2D</code>, multi-line <code>TextDef.wrap</code>, <code>VirtualJoystick</code>, <code>mp_feel</code> accessibility kit, <code>StringTable</code> + Arabic 6-category plurals, WAV <code>MusicStream</code> + seeking + 2D/3D spatial audio, <code>TweenPool</code>, <code>MovingPlatform</code>, <code>PlatformerFeel</code>, <code>GamePhase</code>, <code>register_serialized_resource</code>.</p>
+            </details>
+            <pre class="release-cmd"><code>IsoGrid &middot; ActionMap &middot; Physics2dBridge &middot; mp_feel</code></pre>
+          </article>
+          <article class="release-card is-full">
+            <span class="release-tag">Agent Verification CLI</span>
+            <h3>Deeper Headless Simulation, Visual Overlays &amp; Rewind Diffs</h3>
+            <p>Target exact moments in gameplay, inspect debug overlays, diff rewinds, and run Luau scripts directly from the terminal without opening an editor.</p>
+            <details class="release-details">
+              <summary>View new v0.21.0 CLI flags</summary>
+              <p><code>mp script run</code>, <code>mp sim --until</code> / <code>--dump-targets</code> / <code>--visible-only</code> / <code>--no-build</code>, <code>mp snap --input</code> / <code>--expect-text</code> / <code>--run-init</code> / <code>--debug-overlay</code> (<code>grid</code>/<code>ids</code>/<code>pivots</code>/<code>margins</code>), <code>mp playtest --non-spatial</code>, <code>mp rewind --diff</code>, <code>mp bake atlas --filter</code> / <code>--scale</code> / <code>--preview-png</code>, <code>[validation] required_entities</code>, and Android <code>--low-memory</code> / <code>--gradle-heap</code>.</p>
+            </details>
+            <pre class="release-cmd"><code>mp script run &middot; mp rewind --diff &middot; mp snap --debug-overlay grid</code></pre>
           </article>
         </div>
       </div>
@@ -290,7 +313,7 @@
           <div>
             <span class="section-kicker">AI Workflow</span>
             <h2 class="section-title" id="workflow-title">Headless self-verification with bounded agent cost</h2>
-            <p class="section-desc">Edit, validate, deterministically replay, snapshot, and audit games without an open GUI editor &mdash; with bounded tool schemas (<code>mp mcp &le; 8 KB</code> across 12 tools; <code>mp capabilities --json &le; 24 KB</code>). See <a class="inline-link" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/BENCHMARKS.md" target="_blank" rel="noopener noreferrer">BENCHMARKS.md</a> for methodology and caveats.</p>
+            <p class="section-desc">Edit, validate, deterministically replay, snapshot, and audit games without an open GUI editor &mdash; with bounded tool schemas (<code>mp mcp</code>: 13 tools, <code>7,679 / 8,192 B</code>; <code>mp capabilities --json</code>: <code>24,319 B</code>). Start with <a class="inline-link" href="./llms.txt">llms.txt</a> (<code>2,005 B</code>), <a class="inline-link" href="./docs/QUICKSTART.md">QUICKSTART.md</a> (<code>2,227 B</code>), or <a class="inline-link" href="./docs/SAFETY.md">SAFETY.md</a>.</p>
           </div>
           <a class="btn btn-secondary btn-sm" href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki/CLI-Reference" target="_blank" rel="noopener noreferrer">Full CLI &amp; MCP Docs &rarr;</a>
         </div>
@@ -438,16 +461,17 @@
               </div>
               <div class="pane-body">
                 <span class="panel-kicker">Headless Stdio MCP &mdash; No GUI Editor Required</span>
-                <p class="section-desc" style="margin-top:0.5rem;">Generate ready-to-use MCP configuration for Claude, Cursor, Codex, or OpenCode with bounded tool schemas (<code>mp mcp &le; 8 KB</code>, 12 safety-annotated tools; <code>mp capabilities --json &le; 24 KB</code>).</p>
+                <p class="section-desc" style="margin-top:0.5rem;">Generate ready-to-use MCP configuration for Claude, Cursor, Codex, or OpenCode with bounded tool schemas (<code>mp mcp</code>: 13 safety-annotated tools, <code>7,679 / 8,192 B</code>; Skill Pack v34 <code>06b2ecf3cf33dc1a</code>; 2D schema digest <code>2,047 B</code>).</p>
                 <pre class="workflow-terminal"><code><span class="accent">$</span> mp mcp configure cursor --mode cautious
-<span class="ok">Ready</span> 12 safety-annotated tools configured (&le; 8,192 B schema)</code></pre>
+<span class="ok">Ready</span> 13 safety-annotated tools configured (7,679 / 8,192 B schema)</code></pre>
                 <details class="tech-details">
-                  <summary>View 12 MCP tool names &amp; context budget (&le; 8,192 B)</summary>
+                  <summary>View 13 MCP tool names &amp; context budget (7,679 / 8,192 B)</summary>
                   <div class="tool-grid" aria-label="Verified MCP tools">
                     <code class="tool-chip">mp_budget</code>
                     <code class="tool-chip">mp_check</code>
                     <code class="tool-chip">mp_diff</code>
                     <code class="tool-chip">mp_explain</code>
+                    <code class="tool-chip">mp_graph</code>
                     <code class="tool-chip">mp_perceive</code>
                     <code class="tool-chip">mp_playtest</code>
                     <code class="tool-chip">mp_rewind</code>
@@ -464,7 +488,7 @@
         </div>
 
         <details class="exit-codes">
-          <summary>View technical specs: exit codes (0&ndash;5) &amp; bounded agent surface (mp mcp &le; 8 KB / 12 tools &middot; mp capabilities &le; 24 KB)</summary>
+          <summary>View technical specs: exit codes (0&ndash;5) &amp; bounded agent surface (mp mcp: 7,679 / 8,192 B, 13 tools &middot; mp capabilities: 24,319 B)</summary>
           <div class="exit-codes-grid">
             <div class="exit-code-row"><code>0</code><span>Success &mdash; bounded JSON reports may include warnings.</span></div>
             <div class="exit-code-row"><code>1</code><span>Validation or usage error &mdash; fix scene JSON, asset refs, or flags.</span></div>
@@ -505,7 +529,7 @@
             </span>
             <h3>Smooth, Predictable Gameplay</h3>
             <p>A fixed 60 Hz simulation and zero-allocation game loop prevent random frame spikes and guarantee replays behave the exact same way on every device.</p>
-            <span class="arch-proof">0 post-warmup heap allocations (18/18 &times; 2 toolchains) &middot; up to 512 bodies</span>
+            <span class="arch-proof">0 post-warmup heap allocations (36/36 zero-alloc suites) &middot; up to 512 bodies</span>
           </article>
           <article class="arch-item">
             <span class="arch-icon" aria-hidden="true">
@@ -537,7 +561,7 @@
             </span>
             <h3>Tested Offline, End to End</h3>
             <p>Validate scenes, record replays, profile scripts, capture screenshots, and verify final builds offline before you ever upload to a store.</p>
-            <span class="arch-proof">1,922 workspace tests &middot; 24/24 determinism checks &middot; 12 MCP tools</span>
+            <span class="arch-proof">2,181 tests (0 failed, 0 ignored) &middot; 24/24 determinism &middot; 13 MCP tools</span>
           </article>
         </div>
       </div>
@@ -691,7 +715,9 @@
             <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki/CLI-Reference" target="_blank" rel="noopener noreferrer">CLI Reference</a></li>
             <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/BENCHMARKS.md" target="_blank" rel="noopener noreferrer">Benchmarks</a></li>
             <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a></li>
-            <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt" target="_blank" rel="noopener noreferrer">llms.txt</a></li>
+            <li><a href="./llms.txt">llms.txt</a></li>
+            <li><a href="./docs/QUICKSTART.md">Quickstart (MD)</a></li>
+            <li><a href="./docs/SAFETY.md">Safety (MD)</a></li>
             <li><a href="https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/releases" target="_blank" rel="noopener noreferrer">Releases</a></li>
           </ul>
         </div>
@@ -719,7 +745,7 @@
 
       <div class="footer-bottom">
         <span>Dual-licensed under MIT OR Apache-2.0</span>
-        <span>MSRV 1.96.0 &middot; v0.20.0</span>
+        <span>MSRV 1.96.0 &middot; v0.21.0</span>
       </div>
     </div>
   </footer>
