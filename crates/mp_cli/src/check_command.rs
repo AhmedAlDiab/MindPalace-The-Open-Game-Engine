@@ -22,6 +22,7 @@ pub(crate) struct Options {
     pub expect_state: Option<PathBuf>,
     pub skip_snap: bool,
     pub skip_matrix: bool,
+    pub no_audio: bool,
     pub json: bool,
     pub verbose: bool,
 }
@@ -124,7 +125,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                     .to_owned(),
             );
         }
-        for (name, args) in rust_stages(&scope) {
+        for (name, args) in rust_stages(&scope, options.no_audio) {
             let stage = run_cargo(&scope.root, &args);
             let failed = !stage.ok;
             stages.push(cargo_stage_json(name, &args, &stage, options.verbose));
@@ -387,7 +388,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
     )
 }
 
-fn rust_stages(scope: &CargoScope) -> Vec<(&'static str, Vec<String>)> {
+fn rust_stages(scope: &CargoScope, no_audio: bool) -> Vec<(&'static str, Vec<String>)> {
     let mut fmt = vec!["fmt".to_owned()];
     if scope.is_package_scoped() {
         scope.add_package_args(&mut fmt);
@@ -402,11 +403,17 @@ fn rust_stages(scope: &CargoScope) -> Vec<(&'static str, Vec<String>)> {
         "--all-targets".to_owned(),
         "--message-format=json".to_owned(),
     ];
+    if no_audio {
+        clippy.push("--no-default-features".to_owned());
+    }
     scope.add_lock_args(&mut clippy);
     scope.add_package_args(&mut clippy);
     clippy.extend(["--".to_owned(), "-D".to_owned(), "warnings".to_owned()]);
 
     let mut test = vec!["test".to_owned(), "--message-format=json".to_owned()];
+    if no_audio {
+        test.push("--no-default-features".to_owned());
+    }
     scope.add_lock_args(&mut test);
     scope.add_package_args(&mut test);
     test.extend(["--".to_owned(), "--quiet".to_owned()]);

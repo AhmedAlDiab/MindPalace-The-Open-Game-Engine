@@ -21,6 +21,7 @@ pub(crate) struct ProjectPlan {
     pub(crate) manifest: mp_web::BundleManifest,
     pub(crate) required_bindgen: String,
     pub(crate) has_web_profile: bool,
+    pub(crate) compress_assets: bool,
 }
 
 pub(crate) fn preflight(
@@ -244,5 +245,6 @@ pub(crate) fn preflight(
         manifest: resolved.manifest,
         required_bindgen,
         has_web_profile,
+        compress_assets: manifest.web.compress_assets,
     })
 }

@@ -92,6 +92,18 @@ fn paths_reject_unsafe_forms() {
 }
 
 #[test]
+fn logical_asset_key_strips_gz_suffix() {
+    assert_eq!(
+        logical_asset_key("assets/textures/art.atlas.rgba.gz"),
+        "assets/textures/art.atlas.rgba"
+    );
+    assert_eq!(
+        logical_asset_key("scenes/main.scene.json"),
+        "scenes/main.scene.json"
+    );
+}
+
+#[test]
 fn manifest_validation_rejects_bad_fields_and_flags() {
     let options = WebOptions::default();
     let good = manifest(&["assets/a.rgba", "s.json"], "s.json");

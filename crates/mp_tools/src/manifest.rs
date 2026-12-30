@@ -45,6 +45,9 @@ pub struct WebSection {
     pub exclude_assets: Vec<String>,
     /// Glob, suffix, or prefix patterns explicitly kept in generated web bundles.
     pub include_assets: Vec<String>,
+    /// Compress `.rgba` assets into `.rgba.gz` during multi-file web staging.
+    #[serde(default)]
+    pub compress_assets: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]

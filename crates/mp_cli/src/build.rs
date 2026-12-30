@@ -84,7 +84,7 @@ struct Artifact {
 ///
 /// A struct keeps the flag plumbing out of the command signature: every new
 /// build switch would otherwise add another positional bool.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct AndroidBuildOptions {
     pub abi: crate::build_inputs::Abi,
     /// `--release`.
@@ -95,6 +95,10 @@ pub struct AndroidBuildOptions {
     pub aab: bool,
     /// `--allow-debug-signing`: accept the debug keystore for a release build.
     pub allow_debug_signing: bool,
+    /// `--low-memory`: cap Gradle heap at `1g` and set `CARGO_BUILD_JOBS=1`.
+    pub low_memory: bool,
+    /// `--gradle-heap <SIZE>`: explicit `-Xmx<SIZE>` (`512m..=8g`).
+    pub gradle_heap: Option<String>,
     /// `--json`.
     pub json: bool,
 }
@@ -118,6 +122,9 @@ pub fn cmd_build_android(
 
     let aab = options.aab;
     let allow_debug_signing = options.allow_debug_signing;
+    let low_memory = options.low_memory;
+    let gradle_jvm_arg =
+        crate::android_heap::resolve_gradle_jvm_arg(low_memory, options.gradle_heap.as_deref())?;
     let json_output = options.json;
 
     let (root, manifest) = Manifest::find(path)?;
@@ -262,6 +269,9 @@ pub fn cmd_build_android(
     if allow_debug_signing {
         args.push("-PmpAllowDebugSigning=true".to_owned());
     }
+    if let Some(jvm_arg) = gradle_jvm_arg {
+        args.push(jvm_arg);
+    }
     // Only forward an id the manifest actually declares; the Gradle shell keeps
     // its sample default for standalone debug builds.
     for (property, value) in [
@@ -295,8 +305,15 @@ pub fn cmd_build_android(
         clear_output_dir(dir)?;
     }
     let invoke_gradle = |args: &[String]| -> Result<(), CliError> {
-        let status = run_gradle(&gradle, &android_dir, &validated_ndk, args, json_output)
-            .map_err(|error| report_failure(ErrorClass::Toolchain, error.message))?;
+        let status = run_gradle(
+            &gradle,
+            &android_dir,
+            &validated_ndk,
+            args,
+            low_memory,
+            json_output,
+        )
+        .map_err(|error| report_failure(ErrorClass::Toolchain, error.message))?;
         if status.success() {
             return Ok(());
         }
@@ -711,6 +728,7 @@ fn run_gradle(
     android_dir: &Path,
     ndk: &Path,
     args: &[String],
+    low_memory: bool,
     json_output: bool,
 ) -> Result<std::process::ExitStatus, CliError> {
     // The APK and AAB run separately; a launch failure must not show a log
@@ -739,6 +757,9 @@ fn run_gradle(
     }
     if std::env::var_os("ANDROID_NDK_ROOT").is_none() {
         command.env("ANDROID_NDK_ROOT", ndk);
+    }
+    if low_memory {
+        command.env("CARGO_BUILD_JOBS", "1");
     }
     if json_output {
         // Quiet mode: capture both streams to an exclusive log; nothing is

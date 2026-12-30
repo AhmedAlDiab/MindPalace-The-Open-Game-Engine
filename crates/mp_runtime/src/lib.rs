@@ -48,12 +48,15 @@ use serde_json::Value;
 
 pub mod audio_trace;
 pub mod calendar;
+pub mod canvas_space;
 mod entity_ops;
+pub use entity_ops::EntityGroup;
 pub mod entity_pool;
 pub mod gestures;
 pub mod hierarchy;
 pub mod host_requests;
 mod hybrid_3d;
+pub mod physics_bridge;
 pub mod replay;
 pub use replay::MAX_SIM_TICKS;
 mod runtime_assets;
@@ -120,6 +123,7 @@ pub use tilemap_ops::y_sort_depth;
 pub mod timeline;
 pub mod transition;
 pub mod tween;
+pub mod tween_pool;
 pub mod ui;
 
 pub use runtime_assets::{MAX_DATA_BYTES, TextureUpload};

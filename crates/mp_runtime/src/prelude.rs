@@ -63,6 +63,7 @@ pub use crate::anim_sm::{
     AnimEvent, AnimHandle, AnimSmPool, AnimState, AnimStateMachine, FrameMarker,
 };
 pub use crate::camera::{CameraBounds, CameraFollow, CameraRig, CameraShakeConfig};
+pub use crate::canvas_space::CanvasSpace;
 pub use crate::collision::{
     BouncePoint, CollisionWorld, EntityRayHit, EntitySweepHit, OverlapPair, SeparationConfig,
     WaypointFlowConfig, lane_flow_steering,
@@ -83,6 +84,7 @@ pub use crate::keyboard::{KeyboardState, MAX_KEY_LEN, MAX_KEYS};
 pub use crate::motion::MotionError;
 pub use crate::overlay::{MAX_OVERLAY_BYTES, OverlayState};
 pub use crate::particles::{EmitterSpec, ParticlePool};
+pub use crate::physics_bridge::{Physics2dBridge, SceneColliderDesc};
 pub use crate::platformer::{MovingPlatform, PlatformerFeel};
 pub use crate::pointer_look::PointerLookState;
 pub use crate::pointer_owner::{MAX_POINTER_SLOTS, PointerOwnership};
@@ -96,12 +98,13 @@ pub use crate::tilemap_ops::y_sort_depth;
 pub use crate::timeline::{TimelineHandle, TimelinePool, TweenSpec, TweenTimeline};
 pub use crate::transition::{SceneTransition, TransitionEvent, TransitionKind};
 pub use crate::tween::{TweenPool, TweenProperty};
+pub use crate::tween_pool::{Tween, TweenLoop, TweenPool as ScalarTweenPool};
 pub use crate::ui::{
     ModalStack, Spotlight, ToastQueue, UiMutations, UiTheme, UiTree, WidgetEvent, WidgetEventSink,
     ui_tree_for,
 };
 pub use crate::{
-    FixedStage, GameApp, GamePlugin, PRIMARY_POINTER_ID, PlaytestHint, RenderStage,
+    EntityGroup, FixedStage, GameApp, GamePlugin, PRIMARY_POINTER_ID, PlaytestHint, RenderStage,
     RenderStageFuture, TouchEvent, TouchPhase,
 };
 pub use crate::{GestureConfig, GestureEvent, GestureKind, SwipeDir4, SwipeDir8};

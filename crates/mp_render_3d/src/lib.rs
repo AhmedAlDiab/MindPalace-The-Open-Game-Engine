@@ -83,6 +83,7 @@ pub use mesh_io::{
     load_mesh_bytes, parse_mesh_bytes,
 };
 pub use morph::{MAX_MORPH_TARGETS, MorphState3D, MorphTarget3D, apply_morph_weights};
+pub use mp_core::{SlideResult3, move_and_slide_3d};
 pub use mpm2::{
     BakedAsset3D, BakedLod3D, FLAG_HAS_ANIMATIONS, FLAG_HAS_LODS, FLAG_HAS_MORPHS, FLAG_HAS_SKIN,
     FLAG_MESHOPT_COMPRESSED, MPM2_MAGIC, MPM2_VERSION, parse_baked_asset_bytes,

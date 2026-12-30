@@ -26,6 +26,7 @@ pub mod rng;
 pub mod serde_array;
 pub mod spring;
 pub mod spring2d;
+pub mod sweep3;
 pub mod time;
 
 pub use aabb::Aabb2d;
@@ -43,6 +44,7 @@ pub use ray2d::{Ray2d, RayHit2d, raycast_aabb, raycast_circle};
 pub use rng::DeterministicRng;
 pub use spring::{Spring1d, SpringConfig, SpringError};
 pub use spring2d::Spring2d;
+pub use sweep3::{SlideResult3, move_and_slide_3d};
 pub use time::{FIXED_TIMESTEP_SECS, FixedClock, MAX_ACCUMULATED_FRAMES};
 
 /// Re-exported math types so game crates do not need a direct `glam`

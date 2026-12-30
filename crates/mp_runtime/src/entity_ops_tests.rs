@@ -155,3 +155,29 @@ fn snapshot_round_trips_large_array_component_and_visible_only_dump_filters_hidd
     let vis_entities = dump_vis["entities"].as_array().unwrap();
     assert!(!vis_entities.iter().any(|e| e["id"] == hero.raw()));
 }
+
+#[test]
+fn copy_touches_into_and_entity_group_visibility() {
+    let mut app = GameApp::from_scene(test_scene(), 7).unwrap();
+    let hero = app.find_named("hero").unwrap();
+    let mut out = [TouchEvent {
+        pointer_id: 0,
+        x: 0.0,
+        y: 0.0,
+        phase: crate::TouchPhase::Cancel,
+        timestamp_us: 0,
+    }; 4];
+    assert_eq!(app.copy_touches_into(&mut out), 0);
+
+    let g = EntityGroup(3);
+    assert!(app.set_entity_group(hero, g));
+    let mut ids = [StableId(0); 4];
+    assert_eq!(app.entities_in_group_into(g, &mut ids), 1);
+    assert_eq!(ids[0], hero);
+    assert_eq!(app.entities_in_group_into(EntityGroup(9), &mut ids), 0);
+
+    assert_eq!(app.set_group_visible(g, false), 1);
+    assert!(!app.is_visible(hero));
+    assert_eq!(app.set_group_visible(g, true), 1);
+    assert!(app.is_visible(hero));
+}

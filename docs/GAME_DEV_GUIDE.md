@@ -747,3 +747,10 @@ nonzero.
   - Pair baked `.atlas.rgba` runtime textures with their preview `.png` only during authoring; runtime loaders read `.rgba`.
   - Web crate vs lib name: the Cargo package is `mindpalace-web`, while the Rust library target is `mp_web`.
   - Never call `present_headless_ui` inside gameplay fixed-tick systems — use `styled_ui_for` for read-only snapshots/diagnostics.
+
+## Wave 16 Runtime & 3D Helpers
+
+- **Borrow-free touch copy & visibility groups (`mp_runtime`):** `GameApp::copy_touches_into(&mut [TouchEvent]) -> usize`, `EntityGroup(u16)`, `set_entity_group`, `entities_in_group_into`, and `set_group_visible`.
+- **Zero-alloc scalar tweens & canvas coordinates (`mp_runtime`):** `Tween`, `TweenLoop` (`Once`, `Loop`, `PingPong`), `ScalarTweenPool<N>` (`tween_pool::TweenPool<N>`), and `CanvasSpace` (`world_to_canvas`, `canvas_to_world`, `size_to_canvas`, `size_to_world`).
+- **Declarative physics bridge & 3D sweep (`mp_runtime`, `mp_core`, `mp_render_3d`):** `Physics2dBridge<B>` (`sync_scene_colliders`, `link_dynamic`, `write_back_transforms`) and `move_and_slide_3d` / `SlideResult3` (`X -> Z -> Y` axis-separated AABB resolution).
+- **Headless desktop/runner ALSA opt-out:** `mindpalace-desktop` and `mindpalace-runner` gate `cpal`/ALSA behind default-on `desktop-cpal`; build with `--no-default-features` for headless Linux CI.

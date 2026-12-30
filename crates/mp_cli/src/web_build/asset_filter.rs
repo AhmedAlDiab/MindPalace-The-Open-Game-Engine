@@ -110,6 +110,7 @@ mod tests {
         let web = WebSection {
             exclude_assets: vec!["*.raw".to_owned()],
             include_assets: vec![],
+            compress_assets: false,
         };
         let excluded = prune_assets(&mut files, "scenes/main.scene.json", &web);
         assert_eq!(excluded, 3);
@@ -147,6 +148,7 @@ mod tests {
         let web = WebSection {
             exclude_assets: vec![],
             include_assets: vec!["assets/font.ttf".to_owned()],
+            compress_assets: false,
         };
         assert_eq!(
             prune_assets(&mut with_include, "scenes/main.scene.json", &web),

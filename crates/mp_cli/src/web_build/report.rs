@@ -20,6 +20,7 @@ pub(crate) struct BuildReport {
     pub(crate) portal: PortalTarget,
     pub(crate) metrics: publish::BundleMetrics,
     pub(crate) budget: budget::WebBudget,
+    pub(crate) wasm_memory: Option<super::wasm_mem::WasmMemoryLimits>,
     pub(crate) cargo_wasm_bytes: u64,
     pub(crate) assets: Vec<String>,
     pub(crate) excluded_assets: usize,
@@ -60,6 +61,12 @@ impl BuildReport {
                 payload["single_file_bytes"] = json!(sf_bytes);
             }
             self.budget.write_json(&mut payload);
+            if let Some(mem) = self.wasm_memory {
+                payload["wasm_initial_memory_bytes"] = json!(mem.initial_bytes);
+                if let Some(max) = mem.max_bytes {
+                    payload["wasm_max_memory_bytes"] = json!(max);
+                }
+            }
             if self.playable
                 && let (Some(max_bytes), Some(sf_bytes)) =
                     (self.playable_max_bytes, self.single_file_bytes)

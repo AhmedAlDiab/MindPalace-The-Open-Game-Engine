@@ -4,11 +4,97 @@ use std::collections::BTreeMap;
 
 use mp_core::StableId;
 use mp_ecs::MpWorld;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::GameApp;
+use crate::{GameApp, TouchEvent};
+
+/// Lightweight visibility/selection group tag stored on entities.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub struct EntityGroup(pub u16);
 
 impl GameApp {
+    /// Copy the current tick's touch events into a caller-owned slice with zero heap allocations.
+    ///
+    /// Returns the number of events copied (`touches.len().min(out.len())`).
+    pub fn copy_touches_into(&self, out: &mut [TouchEvent]) -> usize {
+        let src = self.touch_events();
+        let n = src.len().min(out.len());
+        out[..n].copy_from_slice(&src[..n]);
+        n
+    }
+
+    /// Assign or replace an [`EntityGroup`] tag on `id`.
+    ///
+    /// Returns `false` when `id` does not exist in the world.
+    pub fn set_entity_group(&mut self, id: StableId, group: EntityGroup) -> bool {
+        self.set_component(id, group)
+    }
+
+    /// Copy all entity IDs carrying `group` into `out` in deterministic [`StableId`] order.
+    ///
+    /// Performs zero heap allocations and returns the number of IDs written.
+    pub fn entities_in_group_into(&self, group: EntityGroup, out: &mut [StableId]) -> usize {
+        let mut count = 0usize;
+        for id in self.world.ids() {
+            if count >= out.len() {
+                break;
+            }
+            if self
+                .world
+                .get::<&EntityGroup>(id)
+                .is_ok_and(|g| *g == group)
+            {
+                out[count] = id;
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Show or hide every entity belonging to `group` using [`Self::set_visible`].
+    ///
+    /// Returns the number of entities updated.
+    pub fn set_group_visible(&mut self, group: EntityGroup, visible: bool) -> usize {
+        let mut buf = [StableId(0); 256];
+        let mut total = 0usize;
+        let mut last_seen: Option<StableId> = None;
+        loop {
+            let mut count = 0usize;
+            for id in self.world.ids() {
+                if last_seen.is_some_and(|prev| id <= prev) {
+                    continue;
+                }
+                if self
+                    .world
+                    .get::<&EntityGroup>(id)
+                    .is_ok_and(|g| *g == group)
+                {
+                    buf[count] = id;
+                    count += 1;
+                    if count == buf.len() {
+                        break;
+                    }
+                }
+            }
+            if count == 0 {
+                break;
+            }
+            for &id in &buf[..count] {
+                if self.set_visible(id, visible) {
+                    total += 1;
+                }
+            }
+            last_seen = Some(buf[count - 1]);
+            if count < buf.len() {
+                break;
+            }
+        }
+        total
+    }
+
     /// Read a single component inside a tight scope so callers never hold a
     /// `hecs::Ref` borrow across subsequent `app.*` calls.
     pub fn with_component<T: mp_ecs::Component, R>(

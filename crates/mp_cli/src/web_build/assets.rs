@@ -249,3 +249,46 @@ fn walk(
     }
     Ok(())
 }
+
+/// Find `.scene.json` / `.scene3d.json` files under `scenes/` or `assets/` that
+/// are absent from the final bundled `assets` list.
+pub(crate) fn find_unbundled_scenes(root: &Path, bundled_assets: &[String]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (dir_name, rel) in [("scenes", "scenes"), ("assets", "assets")] {
+        let dir = root.join(dir_name);
+        if !dir.is_dir() {
+            continue;
+        }
+        collect_scenes(&dir, rel, 0, &mut found);
+    }
+    found.sort();
+    found.retain(|path| !bundled_assets.iter().any(|b| b == path));
+    found
+}
+
+fn collect_scenes(dir: &Path, relative: &str, depth: usize, out: &mut Vec<String>) {
+    if depth >= super::fs_walk::MAX_WALK_DEPTH {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let rel = format!("{relative}/{name}");
+        if meta.file_type().is_dir() {
+            collect_scenes(&path, &rel, depth + 1, out);
+        } else if meta.file_type().is_file() {
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".scene.json") || lower.ends_with(".scene3d.json") {
+                out.push(rel);
+            }
+        }
+    }
+}

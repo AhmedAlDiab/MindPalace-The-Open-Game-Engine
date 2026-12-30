@@ -24,6 +24,7 @@ mod toolchain;
 mod url_scan;
 pub(crate) mod validate;
 mod validate_single;
+mod wasm_mem;
 
 use std::fs;
 use std::path::Path;
@@ -48,6 +49,7 @@ pub(crate) struct WebBuildOptions<'a> {
     pub(crate) playable: bool,
     pub(crate) max_bytes: Option<u64>,
     pub(crate) portal: PortalTarget,
+    pub(crate) compress_assets: bool,
     pub(crate) validate_only: bool,
     pub(crate) json_output: bool,
     pub(crate) verbose: bool,
@@ -79,6 +81,9 @@ pub(crate) fn cmd_build_web(opts: WebBuildOptions<'_>) -> Result<u8, CliError> {
         }
         if opts.max_bytes.is_some() {
             conflicts.push("--max-bytes");
+        }
+        if opts.compress_assets {
+            conflicts.push("--compress-assets");
         }
         if !conflicts.is_empty() {
             let msg = format!(
@@ -160,7 +165,8 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
     let artifact = cargo::build_wasm(&plan, profile, scripting_toolchain.as_ref())?;
     publish_recover::recover_backup(&target.target);
     let stage = publish::create_stage(&target.parent)?;
-    let (metrics, budget, single_file_bytes) = match stage_and_publish(
+    let compress_assets = (opts.compress_assets || plan.compress_assets) && !effective_single_file;
+    let (metrics, budget, single_file_bytes, wasm_memory) = match stage_and_publish(
         &stage,
         &target,
         &plan,
@@ -170,6 +176,7 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
         opts.no_shell,
         playable_max_bytes,
         opts.portal,
+        compress_assets,
     ) {
         Ok(res) => res,
         Err(failure) => {
@@ -179,7 +186,7 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
     };
     let max_storage =
         u64::try_from(mp_web::WebOptions::default().max_total_asset_bytes).unwrap_or(u64::MAX);
-    let warnings = budget::budget_warnings(
+    let mut warnings = budget::budget_warnings(
         &plan.asset_sizes,
         metrics.bundle_bytes,
         budget,
@@ -187,8 +194,31 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
         plan.storage_bytes,
         max_storage,
     );
+    if let Some(mem) = wasm_memory
+        && mem.initial_bytes > wasm_mem::WASM_INITIAL_MEM_WARN_BYTES
+    {
+        warnings.push(serde_json::json!({
+            "code": "WASM_INITIAL_MEMORY_HIGH",
+            "message": format!(
+                "initial wasm linear memory ({} B) exceeds 64 MiB soft threshold",
+                mem.initial_bytes
+            ),
+            "wasm_initial_memory_bytes": mem.initial_bytes,
+        }));
+    }
     let mut assets = plan.assets;
     assets.sort();
+    let unbundled = assets::find_unbundled_scenes(&plan.root, &assets);
+    if !unbundled.is_empty() {
+        warnings.push(serde_json::json!({
+            "code": "UNBUNDLED_SCENE",
+            "message": format!(
+                "scene file(s) omitted from web bundle (may 404 on swap): {}",
+                unbundled.join(", ")
+            ),
+            "scenes": unbundled,
+        }));
+    }
     Ok(BuildReport {
         target: target.target,
         profile,
@@ -202,6 +232,7 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
         portal: opts.portal,
         metrics,
         budget,
+        wasm_memory,
         cargo_wasm_bytes: artifact.cargo_wasm_bytes,
         assets,
         excluded_assets: plan.excluded_assets,
@@ -222,9 +253,26 @@ fn stage_and_publish(
     no_shell: bool,
     playable_max_bytes: Option<u64>,
     portal: PortalTarget,
-) -> Result<(publish::BundleMetrics, budget::WebBudget, Option<u64>), Failure> {
+    compress_assets: bool,
+) -> Result<
+    (
+        publish::BundleMetrics,
+        budget::WebBudget,
+        Option<u64>,
+        Option<wasm_mem::WasmMemoryLimits>,
+    ),
+    Failure,
+> {
     let wasm_bytes = bindgen::run_bindgen(&artifact.path, &plan.out_name, stage)?;
-    let mut metrics = publish::finish_stage(stage, &plan.root, plan, wasm_bytes, portal, no_shell)?;
+    let mut metrics = publish::finish_stage(
+        stage,
+        &plan.root,
+        plan,
+        wasm_bytes,
+        portal,
+        no_shell,
+        compress_assets,
+    )?;
     let staged_wasm_path = stage.join(format!("{}_bg.wasm", plan.out_name));
     let staged_wasm = fs::read(&staged_wasm_path).map_err(|error| {
         Failure::new(
@@ -232,6 +280,7 @@ fn stage_and_publish(
             format!("could not read {}: {error}", staged_wasm_path.display()),
         )
     })?;
+    let wasm_memory = wasm_mem::parse_wasm_memory_limits(&staged_wasm);
     let web_budget = budget::WebBudget::measure(&staged_wasm, plan.scripting);
     let single_file_bytes = if single_file {
         let bytes = single_file::bundle_stage(
@@ -255,7 +304,7 @@ fn stage_and_publish(
     }
     publish::commit_stage(stage, &target.target)?;
     record_last_web_out(&plan.root, &target.target);
-    Ok((metrics, web_budget, single_file_bytes))
+    Ok((metrics, web_budget, single_file_bytes, wasm_memory))
 }
 
 fn record_last_web_out(project_root: &Path, target: &Path) {

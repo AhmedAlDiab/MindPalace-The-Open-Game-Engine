@@ -56,6 +56,7 @@ pub(crate) fn finish_stage(
     wasm_bytes: u64,
     portal: super::portal::PortalTarget,
     no_shell: bool,
+    compress_assets: bool,
 ) -> Result<BundleMetrics, Failure> {
     debug_assert!(
         plan.out_name
@@ -85,7 +86,41 @@ pub(crate) fn finish_stage(
     }
     let mut asset_paths = plan.assets.clone();
     asset_paths.sort();
+    let mut staged_manifest = plan.manifest.clone();
+    let mut manifest_assets = Vec::with_capacity(asset_paths.len());
     for asset in &asset_paths {
+        let source = super::fs_walk::join_segments(root, asset);
+        let should_gz = compress_assets && asset.to_ascii_lowercase().ends_with(".rgba");
+        if should_gz
+            && let Ok(raw) = fs::read(&source)
+            && {
+                let gz = super::gzip::compress(&raw);
+                if gz.len() < raw.len() {
+                    let gz_name = format!("{asset}.gz");
+                    let destination = super::fs_walk::join_segments(stage, &gz_name);
+                    if let Some(parent) = destination.parent() {
+                        fs::create_dir_all(parent).map_err(|error| {
+                            Failure::new(
+                                ErrorClass::Publish,
+                                format!("could not create directory for `{gz_name}`: {error}"),
+                            )
+                        })?;
+                    }
+                    fs::write(&destination, gz).map_err(|error| {
+                        Failure::new(
+                            ErrorClass::Publish,
+                            format!("could not write `{gz_name}`: {error}"),
+                        )
+                    })?;
+                    manifest_assets.push(gz_name);
+                    true
+                } else {
+                    false
+                }
+            }
+        {
+            continue;
+        }
         let destination = super::fs_walk::join_segments(stage, asset);
         match fs::symlink_metadata(&destination) {
             Ok(_) => {
@@ -102,10 +137,12 @@ pub(crate) fn finish_stage(
                 ));
             }
         }
-        let source = super::fs_walk::join_segments(root, asset);
         copy_asset(&source, &destination, asset)?;
+        manifest_assets.push(asset.clone());
     }
-    let manifest_text = serde_json::to_string_pretty(&plan.manifest).map_err(|error| {
+    manifest_assets.sort();
+    staged_manifest.assets = manifest_assets;
+    let manifest_text = serde_json::to_string_pretty(&staged_manifest).map_err(|error| {
         Failure::new(
             ErrorClass::Publish,
             format!("could not serialize web manifest: {error}"),

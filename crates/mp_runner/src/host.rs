@@ -560,6 +560,26 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             value["stopped_early"] = json!(true);
             value["matched_tick"] = json!(matched_tick);
         }
+        if args.flag("--dump-targets") {
+            let mut entities: Vec<(u64, String)> = snapshot
+                .entities
+                .iter()
+                .map(|entity| {
+                    (
+                        entity.id,
+                        entity.name.clone().unwrap_or_else(|| entity.id.to_string()),
+                    )
+                })
+                .collect();
+            entities.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+            value["targets"] = json!({
+                "widgets": [],
+                "entities": entities
+                    .into_iter()
+                    .map(|(id, name)| json!({ "id": id, "name": name }))
+                    .collect::<Vec<_>>(),
+            });
+        }
         if args.flag("--timings") {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
         }

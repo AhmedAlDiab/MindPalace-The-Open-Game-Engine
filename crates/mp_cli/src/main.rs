@@ -19,6 +19,7 @@
 //! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
 
 mod agent_pack;
+mod android_heap;
 mod android_toolchain;
 mod api_diff;
 mod bake_atlas_command;
@@ -86,6 +87,7 @@ mod script_profile;
 mod script_run;
 mod serve_command;
 mod signing;
+mod sim_targets;
 mod sim_until;
 mod snap_diff;
 mod snap_expect_text;
@@ -438,6 +440,9 @@ enum Command {
         skip_snap: bool,
         #[arg(long = "skip-matrix")]
         skip_matrix: bool,
+        /// Pass `--no-default-features` to host `cargo clippy` and `cargo test` for ALSA-free Linux CI.
+        #[arg(long = "no-audio")]
+        no_audio: bool,
         #[arg(long)]
         json: bool,
         #[arg(long)]
@@ -495,6 +500,9 @@ enum Command {
         /// Omit entities with `Visible: false` when writing `--dump-state`.
         #[arg(long = "visible-only")]
         visible_only: bool,
+        /// Include sorted `targets` (`widgets` and `entities`) in `--json` output.
+        #[arg(long = "dump-targets")]
+        dump_targets: bool,
         /// Fail with exit code 3 when `state_hash` differs from this value.
         #[arg(long)]
         expect: Option<String>,
@@ -714,6 +722,9 @@ enum Command {
         /// Reuse the prebuilt host runner binary without invoking `cargo build`.
         #[arg(long = "no-build")]
         no_build: bool,
+        /// Attach `ScriptPlugin` and run tick 0 / `on_init` before snapping (scripted projects).
+        #[arg(long = "run-init")]
+        run_init: bool,
     },
     /// Explain a CLI exit code (`0`–`5`) or structured error code.
     Explain {
@@ -1482,6 +1493,12 @@ enum BuildCommand {
         /// configured. Local checks only: such an artifact cannot be published.
         #[arg(long)]
         allow_debug_signing: bool,
+        /// Cap Gradle heap at `1g` and set `CARGO_BUILD_JOBS=1` for constrained machines.
+        #[arg(long = "low-memory")]
+        low_memory: bool,
+        /// Explicit Gradle JVM heap (`512m..=8g`), passed via `-Dorg.gradle.jvmargs=-Xmx<SIZE>`.
+        #[arg(long = "gradle-heap", value_name = "SIZE")]
+        gradle_heap: Option<String>,
         /// Comma-separated Cargo feature override; defaults to the manifest
         /// `[features]` table. Ad providers are mutually exclusive.
         #[arg(long)]
@@ -1524,6 +1541,9 @@ enum BuildCommand {
         /// Target web portal packaging wrapper (`none`, `itch`, `poki`, `crazygames`).
         #[arg(long, value_enum, default_value_t = web_build::PortalTarget::None)]
         portal: web_build::PortalTarget,
+        /// Compress `.rgba` assets to `.rgba.gz` during multi-file web staging.
+        #[arg(long = "compress-assets")]
+        compress_assets: bool,
         /// Validate an existing staged web bundle directory (`mp_web.json`) without rebuilding.
         #[arg(long = "validate-only")]
         validate_only: bool,
@@ -1896,6 +1916,7 @@ fn main() -> ExitCode {
             expect_state,
             skip_snap,
             skip_matrix,
+            no_audio,
             json,
             verbose,
         } => check_command::run(check_command::Options {
@@ -1908,6 +1929,7 @@ fn main() -> ExitCode {
             expect_state,
             skip_snap,
             skip_matrix,
+            no_audio,
             json,
             verbose,
         }),
@@ -2011,6 +2033,7 @@ fn main() -> ExitCode {
             input,
             dump_state,
             visible_only,
+            dump_targets,
             expect,
             expect_state,
             until,
@@ -2034,6 +2057,7 @@ fn main() -> ExitCode {
                 json,
                 timings,
                 visible_only,
+                dump_targets,
                 metrics,
                 until,
                 date,
@@ -2143,6 +2167,7 @@ fn main() -> ExitCode {
             verbose,
             json,
             no_build,
+            run_init,
         } => {
             let tick = tick.unwrap_or(0);
             if matrix && (out.is_some() || width.is_some() || height.is_some()) {
@@ -2277,6 +2302,7 @@ fn main() -> ExitCode {
                         verbose,
                         json,
                         no_build,
+                        run_init,
                     ),
                     Err(err) => Err(err),
                 }
@@ -2782,6 +2808,8 @@ fn main() -> ExitCode {
                 apk,
                 aab,
                 allow_debug_signing,
+                low_memory,
+                gradle_heap,
                 features,
                 json,
                 path,
@@ -2793,6 +2821,8 @@ fn main() -> ExitCode {
                     apk,
                     aab,
                     allow_debug_signing,
+                    low_memory,
+                    gradle_heap,
                     json,
                 },
                 features.as_deref(),
@@ -2809,6 +2839,7 @@ fn main() -> ExitCode {
                 playable,
                 max_bytes,
                 portal,
+                compress_assets,
                 validate_only,
                 json,
                 verbose,
@@ -2823,6 +2854,7 @@ fn main() -> ExitCode {
                 playable,
                 max_bytes,
                 portal,
+                compress_assets,
                 validate_only,
                 json_output: json,
                 verbose,
@@ -3351,6 +3383,7 @@ struct SimOutput {
     json: bool,
     timings: bool,
     visible_only: bool,
+    dump_targets: bool,
     /// Optional deterministic per-frame metrics format (`json`, `jsonl`, `csv`).
     metrics: Option<String>,
     /// Optional early-stop predicate (`<entity>.<Component>.<field>==<value>`).
@@ -3490,6 +3523,9 @@ fn cmd_sim(
         }
         if timings {
             args.push("--timings".to_owned());
+        }
+        if output.dump_targets {
+            args.push("--dump-targets".to_owned());
         }
         if json_output {
             args.push("--json".to_owned());
@@ -3712,6 +3748,9 @@ fn cmd_sim(
             value["stopped_early"] = json!(true);
             value["matched_tick"] = json!(matched_tick);
         }
+        if output.dump_targets {
+            value["targets"] = sim_targets::dump_targets_json(app.scene(), &snapshot);
+        }
         if timings {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
         }
@@ -3771,6 +3810,7 @@ fn cmd_snap(
     verbose: bool,
     json_output: bool,
     no_build: bool,
+    run_init: bool,
 ) -> Result<u8, CliError> {
     let text_assertions: Vec<snap_expect_text::TextAssertion> = expect_text
         .iter()
@@ -3866,12 +3906,34 @@ fn cmd_snap(
     let source: Arc<dyn mp_platform::AssetSource> = Arc::new(FsAssetSource::new(
         mp_platform::assets::project_root(scene_path),
     ));
-    let mut app = mp_runtime::GameApp::from_scene_with_source(
-        scene,
-        seed,
-        source.clone(),
-        scene_path.to_path_buf(),
-    )
+    let script_plugin = if run_init && settings.features.scripting {
+        let entry = mp_platform::assets::project_root(scene_path).join("scripts/main.luau");
+        std::fs::read_to_string(&entry).ok().map(|src| {
+            mp_script::ScriptPlugin::from_source(
+                "scripts/main.luau",
+                &src,
+                mp_script::ScriptConfig::default(),
+            )
+        })
+    } else {
+        None
+    };
+    let mut app = if let Some(plugin) = script_plugin.as_ref() {
+        mp_runtime::GameApp::from_scene_with_source_and_plugin(
+            scene,
+            seed,
+            source.clone(),
+            scene_path.to_path_buf(),
+            plugin,
+        )
+    } else {
+        mp_runtime::GameApp::from_scene_with_source(
+            scene,
+            seed,
+            source.clone(),
+            scene_path.to_path_buf(),
+        )
+    }
     .map_err(|error| CliError::validation(error.to_string()))?;
     app.set_utc_date_override(Some(date));
     if tick == 0 && script.is_none() {
@@ -4619,7 +4681,13 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
             true,
             None,
         ),
-        Err(message) => (None, None, false, Some(message.clone())),
+        Err(message) => {
+            if crate::engine_path::is_standalone_unset(engine_flag) {
+                (None, Some("standalone"), true, None)
+            } else {
+                (None, None, false, Some(message.clone()))
+            }
+        }
     };
 
     let mut warnings = Vec::new();

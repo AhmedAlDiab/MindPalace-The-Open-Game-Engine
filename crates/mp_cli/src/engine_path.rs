@@ -88,6 +88,23 @@ fn read_recorded() -> Option<PathBuf> {
     is_engine_root(&candidate).then_some(candidate)
 }
 
+/// Returns `true` when no explicit `--engine-path`, `MINDPALACE_HOME`, or
+/// recorded `engine-root.txt` path was supplied (standalone crates.io usage).
+pub fn is_standalone_unset(flag: Option<&Path>) -> bool {
+    if flag.is_some() {
+        return false;
+    }
+    if std::env::var("MINDPALACE_HOME").is_ok_and(|v| !v.trim().is_empty()) {
+        return false;
+    }
+    if let Some(path) = recorded_root_path()
+        && path.is_file()
+    {
+        return false;
+    }
+    true
+}
+
 /// Resolve the engine root. `flag` is the `--engine-path` value, if given.
 pub fn resolve_engine_root(flag: Option<&Path>) -> Result<EngineRoot, String> {
     if let Some(dir) = flag {

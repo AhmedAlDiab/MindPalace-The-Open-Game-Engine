@@ -2,6 +2,8 @@
 
 #[path = "web_build/ceilings.rs"]
 mod ceilings;
+#[path = "web_build/compress_assets.rs"]
+mod compress_assets;
 #[path = "web_build/doctor.rs"]
 mod doctor;
 #[path = "web_build/failures.rs"]

@@ -238,6 +238,16 @@ pub fn validate_bundle_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Map a staged bundle asset path to its logical runtime lookup key.
+///
+/// Assets compressed for web delivery with a trailing `.gz` suffix (such as
+/// `assets/textures/art.atlas.rgba.gz`) are inflated during fetch and inserted
+/// under their original logical key without `.gz`.
+#[allow(dead_code)]
+pub(crate) fn logical_asset_key(path: &str) -> &str {
+    path.strip_suffix(".gz").unwrap_or(path)
+}
+
 #[cfg(test)]
 #[path = "bundle_tests.rs"]
 mod tests;

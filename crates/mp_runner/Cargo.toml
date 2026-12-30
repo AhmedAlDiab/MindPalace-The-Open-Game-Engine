@@ -22,11 +22,12 @@ rustdoc-args = ["--cfg", "docsrs"]
 name = "mp_runner"
 
 [features]
-default = []
+default = ["desktop-cpal"]
+desktop-cpal = ["mp_audio/desktop-cpal", "mp_desktop/desktop-cpal"]
 scripting = ["dep:mp_script"]
 
 [dependencies]
-mp_audio.workspace = true
+mp_audio = { package = "mindpalace-audio", version = "0.20.0", path = "../mp_audio", default-features = false }
 mp_core.workspace = true
 mp_platform.workspace = true
 mp_render_2d.workspace = true
@@ -37,6 +38,6 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-mp_desktop.workspace = true
+mp_desktop = { package = "mindpalace-desktop", version = "0.20.0", path = "../mp_desktop", default-features = false }
 mp_tools.workspace = true
 toml.workspace = true
