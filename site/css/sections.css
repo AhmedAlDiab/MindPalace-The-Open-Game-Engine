@@ -127,6 +127,22 @@
 .install-alt a { color: var(--text-secondary); transition: color var(--transition-fast); }
 .install-alt a:hover { color: var(--blue-light); }
 
+.install-note {
+  margin: 0.6rem 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.install-note a {
+  color: var(--blue-light);
+}
+
+.install-note a:hover {
+  text-decoration: underline;
+}
+
 /* Studio 3-Showcase Stage */
 .hero-visual {
   display: flex;
@@ -350,7 +366,7 @@
 .stage-cta-bar strong { color: var(--text-primary); }
 .stage-cta-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
 
-/* Editorial Bento Release Showcase — v0.20.0 */
+/* Editorial Bento Release Showcase — v0.21.0 */
 .bento-release {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -371,6 +387,7 @@
 }
 
 .release-card.is-wide { grid-column: span 7; }
+.release-card.is-full { grid-column: span 12; }
 .release-card:hover { border-color: var(--border-hover); background: #162033; transform: translateY(-2px); }
 
 .release-tag { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--blue-light); }
@@ -389,6 +406,27 @@
   overflow-x: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.release-details {
+  margin-top: 0.25rem;
+  border-top: 1px solid var(--border-default);
+  padding-top: 0.55rem;
+}
+
+.release-details summary {
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--blue-light);
+  user-select: none;
+}
+
+.release-details p {
+  margin: 0.45rem 0 0;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
 }
 
 /* Split-Pane Studio AI Workflow Workbench */
@@ -594,7 +632,7 @@
 
 @media (max-width: 1024px) {
   .crates-grid, .games-grid, .arch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .release-card, .release-card.is-wide { grid-column: span 6; }
+  .release-card, .release-card.is-wide, .release-card.is-full { grid-column: span 6; }
 }
 
 @media (max-width: 900px) {
@@ -615,7 +653,7 @@
 
 @media (max-width: 640px) {
   .crates-grid, .games-grid, .arch-grid { grid-template-columns: 1fr; }
-  .release-card, .release-card.is-wide { grid-column: span 12; }
+  .release-card, .release-card.is-wide, .release-card.is-full { grid-column: span 12; }
   .golden-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .install-bar { flex-direction: column; align-items: stretch; }
   .hero-captions { grid-template-columns: 1fr; gap: 0.25rem; }

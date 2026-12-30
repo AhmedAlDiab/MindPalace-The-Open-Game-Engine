@@ -1,6 +1,6 @@
 // MindPalace landing page interactions (vanilla ES6, zero dependencies)
 
-const ASSET_VERSION = '0.20.0-r2';
+const ASSET_VERSION = '0.21.0';
 
 const REDUCED_MOTION = () =>
   window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
