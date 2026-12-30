@@ -18,6 +18,9 @@ pub struct Hybrid3DView<'a> {
     pub height: u32,
     /// Clamped frame delta time in seconds.
     pub delta_seconds: f32,
+    /// Read-only runtime state carrying browser-routed keyboard, touch, cursor,
+    /// wheel, pointer-lock, and gamepad input for this frame.
+    pub app: &'a mp_runtime::GameApp,
 }
 
 /// Uniforms, optional multi-object draw list, lighting rig, and clear colour

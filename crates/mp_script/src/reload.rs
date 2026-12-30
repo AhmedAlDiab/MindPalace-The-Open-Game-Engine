@@ -1,8 +1,9 @@
 //! State-preserving mid-play Luau hot reload.
 //!
 //! New script source is checked (Stage 1 `--!strict`, purity, `require`, syntax)
-//! and compiled in isolation before touching the active callback slots. Any error
-//! leaves the live callbacks and Lua `state` table untouched.
+//! and validated in an isolated sandbox [`ScriptVm`] before touching the live
+//! Lua state or active callback slots. Any error leaves the live globals,
+//! callbacks, and Lua `state` table untouched.
 
 use mlua::{Function, Table};
 
@@ -37,6 +38,32 @@ impl ScriptVm {
         if let Some(diag) = check_script_source(name, new_source).into_iter().next() {
             return Err(diag);
         }
+
+        // Validate and evaluate inside a fresh sandbox VM first so a rejected
+        // reload can never mutate live globals before failing.
+        let sandbox = ScriptVm::new(self.config().clone()).map_err(|err| ScriptDiagnostic {
+            file: name.to_owned(),
+            line: 1,
+            code: "MP_SCRIPT_RELOAD_ERROR".to_owned(),
+            message: err.to_string(),
+        })?;
+        let sandbox_module = sandbox.load_module(name, new_source).map_err(|err| {
+            let message = err.to_string();
+            let line = parse_error_line(&message).unwrap_or(1);
+            ScriptDiagnostic {
+                file: name.to_owned(),
+                line,
+                code: "MP_SCRIPT_RELOAD_ERROR".to_owned(),
+                message,
+            }
+        })?;
+        extract_callbacks(&sandbox_module).map_err(|message| ScriptDiagnostic {
+            file: name.to_owned(),
+            line: 1,
+            code: "MP_SCRIPT_RELOAD_ERROR".to_owned(),
+            message,
+        })?;
+
         let module = self.load_module(name, new_source).map_err(|err| {
             let message = err.to_string();
             let line = parse_error_line(&message).unwrap_or(1);
@@ -47,22 +74,23 @@ impl ScriptVm {
                 message,
             }
         })?;
-        let callbacks = (|| {
-            Ok(ReloadedCallbacks {
-                on_init: optional_fn(&module, "on_init")?,
-                on_tick: optional_fn(&module, "on_tick")?,
-                on_gesture: optional_fn(&module, "on_gesture")?,
-                on_ui: optional_fn(&module, "on_ui")?,
-                on_reload: optional_fn(&module, "on_reload")?,
-            })
-        })();
-        callbacks.map_err(|message: String| ScriptDiagnostic {
+        extract_callbacks(&module).map_err(|message| ScriptDiagnostic {
             file: name.to_owned(),
             line: 1,
             code: "MP_SCRIPT_RELOAD_ERROR".to_owned(),
             message,
         })
     }
+}
+
+fn extract_callbacks(module: &Table) -> Result<ReloadedCallbacks, String> {
+    Ok(ReloadedCallbacks {
+        on_init: optional_fn(module, "on_init")?,
+        on_tick: optional_fn(module, "on_tick")?,
+        on_gesture: optional_fn(module, "on_gesture")?,
+        on_ui: optional_fn(module, "on_ui")?,
+        on_reload: optional_fn(module, "on_reload")?,
+    })
 }
 
 fn optional_fn(module: &Table, key: &str) -> Result<Option<Function>, String> {
@@ -74,5 +102,26 @@ fn optional_fn(module: &Table, key: &str) -> Result<Option<Function>, String> {
             "module field '{key}' must be a function or nil, got {}",
             other.type_name()
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{ScriptConfig, ScriptVm};
+
+    #[test]
+    fn rejected_hot_reload_leaves_live_globals_untouched() {
+        let vm = ScriptVm::new(ScriptConfig::default()).expect("vm");
+        vm.lua()
+            .globals()
+            .set("sentinel", "intact")
+            .expect("set sentinel");
+
+        let bad_source = "--!strict\nsentinel = 'corrupted'\nerror('boom')\nreturn {}\n";
+        let err = vm.hot_reload("bad.luau", bad_source);
+        assert!(err.is_err());
+
+        let after: String = vm.lua().globals().get("sentinel").expect("get sentinel");
+        assert_eq!(after, "intact");
     }
 }

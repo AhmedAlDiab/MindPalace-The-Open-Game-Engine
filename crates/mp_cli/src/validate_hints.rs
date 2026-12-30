@@ -261,16 +261,28 @@ fn hint_for(path: &str, code: &str, message: &str) -> String {
                 .to_owned()
         }
         "TOO_MANY_WIDGETS" => {
-            "keep stateful UI widgets at or below 64 per scene (split into separate screens)".to_owned()
+            format!(
+                "keep stateful UI widgets at or below {} per scene (split into separate screens)",
+                mp_schema::MAX_UI_WIDGETS
+            )
         }
         "TOO_MANY_TEXTS" => {
-            "keep UI text nodes at or below 32 per scene".to_owned()
+            format!(
+                "keep UI text nodes at or below {} per scene",
+                mp_schema::MAX_UI_TEXTS
+            )
         }
         "TOO_MANY_UI_NODES" => {
-            "keep total UI nodes at or below 4096 per scene (split into separate screens)".to_owned()
+            format!(
+                "keep total UI nodes at or below {} per scene (split into separate screens)",
+                mp_schema::MAX_UI_NODES
+            )
         }
         "TOO_MANY_NAMED_NODES" => {
-            "keep named UI nodes at or below 64 per scene (drop unused name fields)".to_owned()
+            format!(
+                "keep named UI nodes at or below {} per scene (drop unused name fields)",
+                mp_schema::MAX_UI_NAMED_NODES
+            )
         }
         "LABEL_TOO_LONG" => {
             "shorten UI label/text to at most 96 UTF-8 bytes".to_owned()
@@ -442,6 +454,7 @@ fn valid_fields_for(path: &str) -> Vec<&'static str> {
             "SpriteRenderer",
             "NineSlice",
             "TextMsdf",
+            "Visible",
         ]
     } else if p.contains("canvas") {
         vec!["width", "height", "background"]

@@ -107,6 +107,7 @@ impl<S> HybridRenderHost<S> {
         source: &dyn AssetSource,
         font_path: &str,
         delta_seconds: f32,
+        app: &mp_runtime::GameApp,
         setup: &mut Setup,
         frame_cb: &mut F,
     ) -> Result<bool, WebError>
@@ -136,6 +137,7 @@ impl<S> HybridRenderHost<S> {
             width,
             height,
             delta_seconds,
+            app,
             frame_cb,
         );
         if let Some(error) = self.visible_failure() {

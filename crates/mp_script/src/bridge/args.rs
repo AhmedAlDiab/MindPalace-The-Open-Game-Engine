@@ -68,7 +68,7 @@ pub(super) fn nonnegative_seconds(value: Value) -> Option<f32> {
 /// Reject coercions, fractions and numbers outside Luau's safe integer range.
 pub(super) fn exact_id(value: Value) -> Option<StableId> {
     let n = strict_number(value)?;
-    if !(0.0..=GameApp::MAX_EXACT_SCRIPT_ID as f64).contains(&n) || n.fract() != 0.0 {
+    if !(0.0..=mp_core::MAX_EXACT_SCRIPT_ID as f64).contains(&n) || n.fract() != 0.0 {
         return None;
     }
     Some(StableId(n as u64))

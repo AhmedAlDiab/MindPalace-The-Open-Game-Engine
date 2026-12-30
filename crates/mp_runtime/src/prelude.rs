@@ -45,7 +45,7 @@ pub use mp_platform::replies_billing::{
     decode_auth_reply, decode_billing_reply, decode_billing_reply_with_source,
     decode_gpgs_op_reply,
 };
-pub use mp_platform::storage::{StorageError, SyncStorage};
+pub use mp_platform::storage::{StorageError, StorageReply, SyncStorage};
 pub use mp_platform::{
     AdEventKind, AdEventReply, AdKind, AdService, BillingProductType, HapticKind, HapticPrimitive,
     PlatformEvent, SafeAreaInsets, UiCommand, decode_ad_event,

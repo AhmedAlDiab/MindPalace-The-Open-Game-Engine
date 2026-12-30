@@ -218,6 +218,7 @@ where
                 &*source,
                 &font_path,
                 delta as f32,
+                &app,
                 &mut setup,
                 &mut frame_cb,
             )

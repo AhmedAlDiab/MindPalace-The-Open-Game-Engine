@@ -491,9 +491,18 @@ fn validate_frames(
 }
 
 pub(crate) fn output_paths(prefix: &Path, kind: &str) -> (PathBuf, PathBuf, PathBuf) {
-    let json = PathBuf::from(format!("{}.{kind}.json", prefix.display()));
-    let raw = PathBuf::from(format!("{}.{kind}.rgba", prefix.display()));
-    let png = PathBuf::from(format!("{}.{kind}.png", prefix.display()));
+    let raw_str = prefix.to_string_lossy();
+    let json_suffix = format!(".{kind}.json");
+    let rgba_suffix = format!(".{kind}.rgba");
+    let png_suffix = format!(".{kind}.png");
+    let stem = raw_str
+        .strip_suffix(&json_suffix)
+        .or_else(|| raw_str.strip_suffix(&rgba_suffix))
+        .or_else(|| raw_str.strip_suffix(&png_suffix))
+        .unwrap_or(&raw_str);
+    let json = PathBuf::from(format!("{stem}.{kind}.json"));
+    let raw = PathBuf::from(format!("{stem}.{kind}.rgba"));
+    let png = PathBuf::from(format!("{stem}.{kind}.png"));
     (json, raw, png)
 }
 
@@ -526,6 +535,22 @@ fn rgb_to_rgba(image: &RgbImage) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_paths_dedupes_matching_suffixes() {
+        let (json, raw, png) = output_paths(Path::new("assets/textures/hero.atlas.json"), "atlas");
+        assert_eq!(json, PathBuf::from("assets/textures/hero.atlas.json"));
+        assert_eq!(raw, PathBuf::from("assets/textures/hero.atlas.rgba"));
+        assert_eq!(png, PathBuf::from("assets/textures/hero.atlas.png"));
+
+        let (json, raw, _) = output_paths(Path::new("assets/textures/hero"), "atlas");
+        assert_eq!(json, PathBuf::from("assets/textures/hero.atlas.json"));
+        assert_eq!(raw, PathBuf::from("assets/textures/hero.atlas.rgba"));
+
+        let (json, raw, _) = output_paths(Path::new("assets/fonts/ui.msdf.rgba"), "msdf");
+        assert_eq!(json, PathBuf::from("assets/fonts/ui.msdf.json"));
+        assert_eq!(raw, PathBuf::from("assets/fonts/ui.msdf.rgba"));
+    }
 
     #[test]
     fn ascii_charset_is_printable() {

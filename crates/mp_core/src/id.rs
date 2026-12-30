@@ -2,6 +2,9 @@
 
 use core::fmt;
 
+/// Largest handle in the contiguous safe integer range of a double-based VM (`2^53 - 1`).
+pub const MAX_EXACT_SCRIPT_ID: u64 = (1_u64 << 53) - 1;
+
 /// Monotonic identifier assigned to an entity. Snapshots sort by this value so
 /// two runs of the same simulation serialise byte-for-byte identically.
 #[derive(

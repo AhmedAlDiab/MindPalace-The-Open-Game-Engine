@@ -23,6 +23,7 @@ pub(crate) fn draw_hybrid_frame<S, F>(
     width: u32,
     height: u32,
     delta_seconds: f32,
+    app: &mp_runtime::GameApp,
     frame_cb: &mut F,
 ) -> FrameStatus
 where
@@ -38,6 +39,7 @@ where
             width,
             height,
             delta_seconds,
+            app,
         };
         frame_cb(&view, user_state, quads)
     };

@@ -9,7 +9,7 @@ use crate::{GameApp, runtime_assets::check_active_reference};
 
 impl GameApp {
     /// Largest handle in the contiguous safe integer range of a double-based VM.
-    pub const MAX_EXACT_SCRIPT_ID: u64 = (1_u64 << 53) - 1;
+    pub const MAX_EXACT_SCRIPT_ID: u64 = mp_core::MAX_EXACT_SCRIPT_ID;
 
     /// Spawn an unnamed, runtime-owned copy at `(x, y)`, retaining rotation and scale.
     /// Supports Transform, ShapeSdf, ScreenSpace, Collider2d, SpriteRenderer,

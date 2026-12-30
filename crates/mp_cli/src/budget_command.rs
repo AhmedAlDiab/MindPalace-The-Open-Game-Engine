@@ -58,7 +58,16 @@ pub(crate) struct BudgetOptions<'a> {
 }
 
 /// Directories skipped when auditing shippable project content.
-const SKIP_DIRS: &[&str] = &[".git", ".mp", "target", "dist", "node_modules", "docs"];
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    ".mp",
+    ".gradle",
+    "target",
+    "dist",
+    "node_modules",
+    "docs",
+];
+const SKIP_REL_DIRS: &[&str] = &["android/app/build", "android/.gradle"];
 
 /// Execute `mp budget [project_dir]`.
 pub(crate) fn run(opts: BudgetOptions<'_>) -> Result<u8, CliError> {
@@ -122,13 +131,14 @@ pub(crate) fn run(opts: BudgetOptions<'_>) -> Result<u8, CliError> {
         .collect();
 
     let over_budget = total_bytes > max_bytes;
-    let headroom_bytes = max_bytes as i128 - total_bytes as i128;
+    let headroom_bytes =
+        (max_bytes as i128 - total_bytes as i128).clamp(i64::MIN as i128, i64::MAX as i128) as i64;
     let mut report = json!({
         "ok": !over_budget,
         "preset": opts.preset.as_str(),
         "total_bytes": total_bytes,
         "max_bytes": max_bytes,
-        "headroom_bytes": headroom_bytes as i64,
+        "headroom_bytes": headroom_bytes,
         "over_budget": over_budget,
         "file_count": file_count,
         "excluded_by_ignore": excluded_by_ignore,
@@ -242,7 +252,7 @@ fn walk_dir(
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        let meta = match std::fs::symlink_metadata(&path) {
+        let mut meta = match std::fs::symlink_metadata(&path) {
             Ok(m) => m,
             Err(_) => continue,
         };
@@ -250,22 +260,24 @@ fn walk_dir(
             let Ok(target) = std::fs::canonicalize(&path) else {
                 continue;
             };
-            if !target.starts_with(root) {
+            if !target.starts_with(root) || target.is_dir() {
                 continue;
             }
-            if target.is_dir() {
-                continue;
-            }
+            meta = match std::fs::metadata(&path) {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
         }
         if meta.is_dir() {
             if SKIP_DIRS.contains(&name) {
                 continue;
             }
-            if !ignore_rules.is_empty()
-                && let Ok(rel_dir) = path.strip_prefix(root)
-            {
+            if let Ok(rel_dir) = path.strip_prefix(root) {
                 let rel_posix = rel_dir.to_string_lossy().replace('\\', "/");
-                if is_ignored(&rel_posix, true, ignore_rules) {
+                if SKIP_REL_DIRS.contains(&rel_posix.as_str()) {
+                    continue;
+                }
+                if !ignore_rules.is_empty() && is_ignored(&rel_posix, true, ignore_rules) {
                     *excluded_by_ignore = excluded_by_ignore.saturating_add(1);
                     continue;
                 }

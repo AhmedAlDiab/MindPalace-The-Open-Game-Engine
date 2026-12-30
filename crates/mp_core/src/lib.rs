@@ -38,7 +38,7 @@ pub use easing::Easing;
 pub use hull3::{
     Capsule3, ConvexHull3, Sphere3, fit_aabb3, fit_capsule3, fit_convex_hull3, fit_sphere3,
 };
-pub use id::StableId;
+pub use id::{MAX_EXACT_SCRIPT_ID, StableId};
 pub use pick3::{MeshBvh3, MeshPickHit, TriangleHit3, pick_mesh_triangles, ray_triangle};
 pub use ray2d::{Ray2d, RayHit2d, raycast_aabb, raycast_circle};
 pub use rng::DeterministicRng;

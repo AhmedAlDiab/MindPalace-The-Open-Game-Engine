@@ -76,6 +76,9 @@ fn component_names(components: &mp_schema::Components) -> Vec<&'static str> {
     if components.tilemap.is_some() {
         names.push("Tilemap");
     }
+    if components.visible.is_some() {
+        names.push("Visible");
+    }
     names.sort_unstable();
     names
 }

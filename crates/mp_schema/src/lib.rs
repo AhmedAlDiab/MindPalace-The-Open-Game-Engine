@@ -36,6 +36,8 @@ pub use tilemap::{MAX_TILEMAP_CELLS, MAX_TILEMAP_DIM, TileDef, Tilemap};
 pub mod validate;
 pub mod widgets;
 
+/// Largest handle in the contiguous safe integer range of a double-based VM (`2^53 - 1`).
+pub const MAX_EXACT_SCRIPT_ID: u64 = (1_u64 << 53) - 1;
 pub use collision::{Collider2d, ColliderShape2d};
 pub use effects::{
     EasingName, EmitterDef, FlipbookDef, TransitionDef, TransitionKindName, TweenDef,

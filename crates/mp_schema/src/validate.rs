@@ -248,6 +248,18 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
                         u64::MAX
                     ),
                 );
+            } else if let Some(id) = entity.id
+                && id > crate::MAX_EXACT_SCRIPT_ID
+            {
+                report.error(
+                    file,
+                    format!("{base}.id"),
+                    "ID_TOO_LARGE",
+                    format!(
+                        "entity id {id} exceeds MAX_EXACT_SCRIPT_ID ({})",
+                        crate::MAX_EXACT_SCRIPT_ID
+                    ),
+                );
             }
             if let Some(id) = entity.id
                 && !seen_ids.insert(id)
@@ -849,6 +861,39 @@ mod tests {
                 .errors
                 .iter()
                 .any(|error| error.code == "DUPLICATE_ID")
+        );
+    }
+
+    #[test]
+    fn max_exact_script_id_boundary_is_enforced() {
+        let max_id = crate::MAX_EXACT_SCRIPT_ID;
+        let ok_json = format!(
+            r#"{{
+                "version": 1,
+                "name": "demo",
+                "canvas": {{ "width": 10, "height": 10 }},
+                "root_entities": [ {{ "id": {max_id} }} ]
+            }}"#
+        );
+        assert!(validate_scene("scene.json", &ok_json).is_ok());
+
+        let too_large = max_id + 1;
+        let err_json = format!(
+            r#"{{
+                "version": 1,
+                "name": "demo",
+                "canvas": {{ "width": 10, "height": 10 }},
+                "root_entities": [ {{ "id": {too_large} }} ]
+            }}"#
+        );
+        let report = validate_scene("scene.json", &err_json).unwrap_err();
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|error| error.code == "ID_TOO_LARGE"),
+            "expected ID_TOO_LARGE, got: {:?}",
+            report.errors
         );
     }
 

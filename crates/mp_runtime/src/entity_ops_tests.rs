@@ -38,6 +38,14 @@ fn test_scene() -> mp_schema::Scene {
 }
 
 #[test]
+fn spawn_named_registers_entity_for_find_named() {
+    let mut app = GameApp::from_scene(test_scene(), 1).unwrap();
+    let id = app.spawn_named("sidekick");
+    assert_eq!(app.find_named("sidekick"), Some(id));
+    assert_eq!(app.find_named("missing"), None);
+}
+
+#[test]
 fn entity_ops_expose_particles_visibility_components_widgets_prefabs_and_headless() {
     let mut app = GameApp::from_scene(test_scene(), 7).unwrap();
     let hero = app.find_named("hero").unwrap();

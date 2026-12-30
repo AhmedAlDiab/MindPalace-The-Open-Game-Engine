@@ -119,7 +119,8 @@ return true
     assert_eq!(tr.rot, 1.5);
 
     let shape = app.world().world().get::<&ShapeSdf>(entity).expect("shape");
-    assert_eq!(shape.fill[3], 0.0);
+    assert_eq!(shape.fill[3], 1.0);
+    assert!(!app.is_visible(StableId(7)));
     drop(shape);
     drop(tr);
 
@@ -159,7 +160,7 @@ assert(mp.pos(9999) == nil)
 assert(mp.scale(9999) == nil)
 assert(mp.rot(9999) == nil)
 assert(mp.visible(9999) == nil)
-assert(mp.visible(8) == nil)
+assert(mp.visible(8) == true)
 assert(mp.visible("bad") == nil)
 assert(mp.visible(id) == true)
 assert(mp.set_visible(id, false))
@@ -274,7 +275,7 @@ assert(mp.set_visible(7, false) and mp.visible(7) == false)
 assert(mp.set_visible(7, false))
 assert(mp.set_visible(7, true) and mp.visible(7) == true)
 assert(mp.set_visible(7, true))
-assert(mp.set_visible(9, true) and mp.visible(9) == false)
+assert(mp.set_visible(9, true) and mp.visible(9) == true)
 "#;
     with_app_scope(&mut app, || vm.eval_chunk("visibility.luau", script)).expect("visibility");
     let fill = |id: u64| {

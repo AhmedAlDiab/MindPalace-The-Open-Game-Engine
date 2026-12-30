@@ -26,22 +26,32 @@ pub(crate) fn run_perception<G: GamePlugin + Default>(args: &Args) -> Result<(),
     let tick = validate_ticks("--tick", args.number("--tick", 0u64)?)?;
     let defaults = mp_tools::launch_defaults::LaunchDefaults::load(scene_path)
         .map_err(RunnerError::validation)?;
+    let script = args
+        .value("--input")
+        .map(crate::host::read_input_script)
+        .transpose()?;
     let seed = args.number(
         "--seed",
-        mp_tools::launch_defaults::effective_seed(None, defaults.sim.as_ref()),
+        mp_tools::launch_defaults::effective_seed(
+            script.as_ref().and_then(|s| s.seed),
+            defaults.sim.as_ref(),
+        ),
     )?;
     let scene = load_scene(scene_path)?;
     let plugin = G::default();
     let mut app = load_app_with_plugin(scene_path.to_path_buf(), scene, seed, &plugin)?;
     let date = resolve_perception_date(
-        args.value("--date"),
+        args.value("--date")
+            .or_else(|| script.as_ref().and_then(|s| s.date.as_deref())),
         defaults
             .sim
             .as_ref()
             .and_then(|sim| sim.default_date.as_deref()),
     )?;
     app.set_utc_date_override(Some(date));
-    if tick == 0 {
+    if let Some(script) = script {
+        mp_runtime::replay::run_replay(&mut app, Some(script), tick);
+    } else if tick == 0 {
         app.prepare_initial_frame();
     } else {
         app.run_ticks(tick);

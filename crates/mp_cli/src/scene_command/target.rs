@@ -38,7 +38,7 @@ pub(super) fn resolve_target(document: &Value, target: &str) -> Result<Vec<Strin
         tokens.extend(segments[1..].iter().cloned());
         return Ok(tokens);
     }
-    const SCENE_FIELDS: [&str; 10] = [
+    const SCENE_FIELDS: [&str; 12] = [
         "canvas",
         "name",
         "version",
@@ -48,6 +48,8 @@ pub(super) fn resolve_target(document: &Value, target: &str) -> Result<Vec<Strin
         "transitions",
         "particle_emitters",
         "flipbooks",
+        "prefabs",
+        "instances",
         "root_entities",
     ];
     if SCENE_FIELDS.contains(&segments[0].as_str()) {

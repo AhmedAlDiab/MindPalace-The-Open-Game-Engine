@@ -71,6 +71,7 @@ pub use entity_pool::EntityPool;
 pub use gestures::{
     GestureConfig, GestureEvent, GestureKind, GestureRecognizer, SwipeDir4, SwipeDir8,
 };
+pub use mp_core::MAX_EXACT_SCRIPT_ID;
 pub use mp_schema::assign_ids;
 pub use stroke::{StrokeConfig, StrokeEvent, SweepShape, SweepTarget};
 pub use time_control::TimeControl;
@@ -1466,6 +1467,14 @@ impl GameApp {
         let (id, entity) = self.world.spawn();
         self.names.insert(id, None);
         (id, entity)
+    }
+
+    /// Spawn a new entity with the next deterministic id and register its name
+    /// so [`Self::find_named`] can locate it immediately.
+    pub fn spawn_named(&mut self, name: &str) -> StableId {
+        let (id, _entity) = self.spawn();
+        self.set_name(id, Some(name.to_owned()));
+        id
     }
 
     /// Spawn with an explicit stable id.

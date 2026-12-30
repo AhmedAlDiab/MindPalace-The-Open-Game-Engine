@@ -539,3 +539,8 @@ enabled. `mp build android --features` overrides the manifest for one build.
 
 - `mp build web --portal <itch|poki|crazygames|youtube>` — adds fail-closed `MAX_PORTAL_FILES = 1500` and per-portal bundle size caps (`YouTube`: `15 MiB` / `15,728,640 B`, `Poki`/`CrazyGames`: `20,000,000 B`, `itch`: `500,000,000 B`).
 - `mp scene` atomic undo sidecars now `fsync` the parent directory on Unix after rename.
+
+## Error codes
+
+Run `mp explain <code>` (or `mp explain <code> --json`) to inspect any CLI exit code (`0`–`5`) or machine-readable error code (`ID_TOO_LARGE`, `FLAG_INJECTION`, `PATH_ESCAPE`, `INVALID_HELLO`, `PROTOCOL_VERSION_MISMATCH`, `UNKNOWN_OP`, `BUDGET_EXCEEDED`, `UNKNOWN_EXPLAIN_CODE`, `GRAPH_*`, and scene validation codes) without changing `mp capabilities --json`.
+
