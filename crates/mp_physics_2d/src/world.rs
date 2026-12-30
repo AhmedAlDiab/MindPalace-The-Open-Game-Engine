@@ -1,6 +1,7 @@
 //! Fixed-capacity deterministic 2D physics world (`0` heap allocs during `step`).
 
 use crate::body::{BodyId, BodyType, RigidBody2D};
+use crate::ccd_sleep;
 use crate::joint::{JointId, PinJoint2D, solve_pin_joint, warm_start_pin_joint};
 use crate::material::{MaterialId, MaterialTable, SharedMaterial};
 use crate::narrowphase::{Contact2D, collide_bodies};
@@ -36,6 +37,14 @@ pub struct PhysicsConfig {
     pub position_iterations: u8,
     /// When `true` (default), overflowing `MAX_CONTACTS` triggers a `debug_assert!`.
     pub debug_assert_on_overflow: bool,
+    /// When `true`, dynamic bodies below velocity thresholds sleep deterministically (`false` by default).
+    pub sleep_enabled: bool,
+    /// Linear speed ceiling (units/s) below which a dynamic body counts toward sleeping.
+    pub sleep_linear_threshold: f32,
+    /// Angular speed ceiling (rad/s) below which a dynamic body counts toward sleeping.
+    pub sleep_angular_threshold: f32,
+    /// Consecutive calm ticks required before entering sleep.
+    pub sleep_ticks_threshold: u16,
 }
 
 impl Default for PhysicsConfig {
@@ -45,6 +54,10 @@ impl Default for PhysicsConfig {
             velocity_iterations: 8,
             position_iterations: 3,
             debug_assert_on_overflow: true,
+            sleep_enabled: false,
+            sleep_linear_threshold: 2.0,
+            sleep_angular_threshold: 0.05,
+            sleep_ticks_threshold: 30,
         }
     }
 }
@@ -289,7 +302,7 @@ impl PhysicsWorld2D {
 
         // 1. Apply gravity + wells and integrate velocities.
         for body in self.bodies.iter_mut().flatten() {
-            if body.body_type == BodyType::Dynamic {
+            if body.body_type == BodyType::Dynamic && !body.sleeping {
                 for well in self.wells.iter().flatten() {
                     apply_gravity_well(well, body);
                 }
@@ -372,6 +385,13 @@ impl PhysicsWorld2D {
         self.contact_cache
             .warm_start(&mut self.contacts[..self.contact_count]);
         self.body_index.rebuild(&self.bodies);
+        if self.config.sleep_enabled {
+            ccd_sleep::wake_contact_partners(
+                &mut self.bodies,
+                &self.contacts[..self.contact_count],
+                &self.body_index,
+            );
+        }
 
         // 3. Warm-start contacts and pin joints before sequential velocity iterations.
         for ci in 0..self.contact_count {
@@ -449,13 +469,8 @@ impl PhysicsWorld2D {
         self.contact_cache
             .store(&self.contacts[..self.contact_count]);
 
-        // 5. Integrate positions.
-        for body in self.bodies.iter_mut().flatten() {
-            if body.body_type != BodyType::Static {
-                body.integrate_pose(dt);
-            }
-            body.clear_forces();
-        }
+        // 5. Integrate positions (swept CCD for opt-in `ccd` bodies).
+        ccd_sleep::integrate_with_ccd(&mut self.bodies, dt);
 
         // 6. Positional correction iterations.
         let pos_iters = self
@@ -476,6 +491,9 @@ impl PhysicsWorld2D {
                 }
             }
         }
+
+        // 7. Opt-in deterministic body sleeping.
+        ccd_sleep::update_sleeping(&mut self.bodies, &self.config);
     }
 
     /// Deterministic FNV-1a state hash over active body kinematics in canonical `BodyId` order.

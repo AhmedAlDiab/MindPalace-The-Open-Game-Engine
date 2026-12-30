@@ -54,7 +54,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "batch",
         args: "<SPEC> [--dry-run] [--json] [--verbose]",
-        purpose: "Alias: mp verify --spec.",
+        purpose: "Alias: verify --spec.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_SCENE,
         keywords: &["batch", "pipeline", "compound", "verify", "spec"],
@@ -62,7 +62,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "bench",
         args: "[--quads N|--physics] [--frames N] [--json] [--verbose]",
-        purpose: "Bench quads or 2D physics.",
+        purpose: "Bench quads/physics.",
         exit_codes: &[0, 1, 4],
         reference: REF_RUST,
         keywords: &[
@@ -78,7 +78,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "bisect",
         args: "[P] [--ticks N] [--seed N] [--input F] [--baseline-seed N] [--baseline-input F] [--expect-state F] [--date D] [--json] [--verbose]",
-        purpose: "Find first divergent tick.",
+        purpose: "First divergent tick.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_RUST,
         keywords: &["bisect", "diverge", "determinism", "hash", "debug", "tick"],
@@ -86,7 +86,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "budget",
         args: "[P] [--preset custom|playable|web|android] [--max-bytes N] [--top N] [--json]",
-        purpose: "Audit asset size budgets.",
+        purpose: "Audit asset budgets.",
         exit_codes: &[0, 2, 3],
         reference: REF_SKILL,
         keywords: &[
@@ -96,7 +96,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "build android",
         args: "[P] [--abi arm64-v8a|x86_64|all] [--release] [--apk] [--aab] [--allow-debug-signing] [--features CSV] [--json]",
-        purpose: "Build/gate Android APK/AAB.",
+        purpose: "Build/gate APK/AAB.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_ANDROID,
         keywords: &[
@@ -106,7 +106,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "build web",
         args: "[P] [-p NAME] [--out D] [--release] [--single-file] [--playable [--max-bytes N]] [--portal P] [--validate-only] [--json] [--verbose]",
-        purpose: "Build/validate web bundle.",
+        purpose: "Build/check web bundle.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_RUST,
         keywords: &[
@@ -124,7 +124,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "capabilities",
         args: "[--json] [--verbose]",
-        purpose: "Emit CLI manifest.",
+        purpose: "Emit manifest.",
         exit_codes: &[0],
         reference: REF_SKILL,
         keywords: &[
@@ -139,7 +139,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "check",
         args: "[P] [--ticks N] [--seed N] [--input F] [--date D] [--expect H] [--expect-state F] [--skip-snap] [--json] [--verbose]",
-        purpose: "Run project gates.",
+        purpose: "Run project checks.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_SKILL,
         keywords: &["check", "gate", "verify", "ci", "validate", "sim", "snap"],
@@ -195,7 +195,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "diff",
         args: "<A> <B> [--limit N] [--out PNG] [--threshold U8] [--max-diff-pct F] [--json]",
-        purpose: "Diff state JSON/PNGs.",
+        purpose: "Diff JSON/PNGs.",
         exit_codes: &[0, 1, 2, 3],
         reference: REF_RUST,
         keywords: &["diff", "state", "png", "image", "compare", "divergence"],
@@ -203,7 +203,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "doctor",
         args: "[P] [--web] [--timing] [--record-engine-path D] [--api-diff] [--repair-shell] [--dry-run] [--force] [--json] [--verbose]",
-        purpose: "Check host toolchains.",
+        purpose: "Check toolchains.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_ANDROID,
         keywords: &[
@@ -225,7 +225,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "explain",
         args: "<CODE> [--json]",
-        purpose: "Explain exit/error code.",
+        purpose: "Explain code.",
         exit_codes: &[0, 2],
         reference: REF_SKILL,
         keywords: &["explain", "error", "exit", "code", "fix", "help"],
@@ -233,7 +233,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "fuzz",
         args: "[P] [--ticks N] [--seed N] [--max-modal-stall N] [--date D] [--repro-out F] [--json] [--verbose]",
-        purpose: "Fuzz + ddmin shrink.",
+        purpose: "Fuzz + shrink.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_SCENE,
         keywords: &["fuzz", "monkey", "repro", "shrink", "modal", "nan", "crash"],
@@ -241,7 +241,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "gen sfx",
         args: "[P] --preset <CSV> [--seed N] [--out D] [--json] [--verbose]",
-        purpose: "Generate 48 kHz SFX WAVs.",
+        purpose: "Gen 48 kHz WAVs.",
         exit_codes: &[0, 1, 2],
         reference: REF_AUDIO,
         keywords: &["sfx", "audio", "sound", "wav", "synth", "procedural", "gen"],
@@ -249,7 +249,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "graph build",
         args: "[P] [--out F] [--check] [--expect-digest H] [--strict] [--timings] [--json] [--verbose]",
-        purpose: "Build/verify project graph.",
+        purpose: "Build/check graph.",
         exit_codes: &[0, 1, 2, 3, 5],
         reference: REF_SKILL,
         keywords: &["graph", "build", "index", "digest"],
@@ -257,7 +257,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "graph query",
         args: "[P] --op <OP> [--symbol S] [--kind K] [--direction D] [--depth N] [--limit N] [--max-bytes N] [--scope S] [--exclude-tests] [--include-ambiguous] [--out F] [--allow-stale] [--json] [--verbose]",
-        purpose: "Query project graph.",
+        purpose: "Query graph.",
         exit_codes: &[0, 1, 2],
         reference: REF_SKILL,
         keywords: &[
@@ -267,7 +267,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "graph status",
         args: "[P] [--out F] [--json] [--verbose]",
-        purpose: "Check graph staleness.",
+        purpose: "Graph staleness.",
         exit_codes: &[0, 2],
         reference: REF_SKILL,
         keywords: &["graph", "status", "stale"],
@@ -275,7 +275,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "help search",
         args: "<PHRASE> [--limit N] [--json] [--verbose]",
-        purpose: "Search commands.",
+        purpose: "Search cmds.",
         exit_codes: &[0, 1],
         reference: REF_SKILL,
         keywords: &["help", "search", "discover", "find", "command", "reference"],
@@ -283,7 +283,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "install",
         args: "[P] [--apk <F>] [--serial <ID>] [--launch] [--json]",
-        purpose: "Install APK via adb.",
+        purpose: "Install APK.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_ANDROID,
         keywords: &["install", "adb", "apk", "device", "android", "launch"],
@@ -291,7 +291,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "logcat",
         args: "[P] [--package <ID>] [--serial <ID>] [--lines <N>] [--fatal-only] [--clear] [--json]",
-        purpose: "Read Android logcat via adb.",
+        purpose: "Read logcat.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_ANDROID,
         keywords: &["logcat", "logs", "adb", "device", "android", "crash"],
@@ -299,7 +299,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "map",
         args: "[P] [--json] [--verbose]",
-        purpose: "Index scene/assets/pkgs.",
+        purpose: "Index scene/assets.",
         exit_codes: &[0, 1, 2],
         reference: REF_SKILL,
         keywords: &["map", "index", "entities", "assets", "packages", "rev"],
@@ -307,7 +307,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "mcp",
         args: "[P] [--tools] [--read-only] [--mode open|cautious|strict]",
-        purpose: "JSON-RPC 2.0 MCP.",
+        purpose: "MCP server.",
         exit_codes: &[0, 1, 4, 5],
         reference: REF_SKILL,
         keywords: &["mcp", "jsonrpc", "tools", "agent", "stdio", "facade"],
@@ -315,7 +315,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "mcp configure",
         args: "<claude|cursor|codex|opencode> [--dry-run] [--project D] [--mode M] [--out F] [--json]",
-        purpose: "Emit MCP client config.",
+        purpose: "Emit MCP config.",
         exit_codes: &[0, 1, 2],
         reference: REF_SKILL,
         keywords: &["mcp", "configure", "claude", "cursor", "codex", "opencode"],
@@ -333,7 +333,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "perceive",
         args: "[P] [--tick N] [--seed N] [--input F] [--date D] [--json] [--verbose]",
-        purpose: "Semantic scene graph.",
+        purpose: "Scene graph.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_SCENE,
         keywords: &[
@@ -359,7 +359,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "preview",
         args: "[P] [--phone-frame] [--overlays CSV] [--shader F] [--port N] [--lan]",
-        purpose: "Preview desktop or web.",
+        purpose: "Preview app/web.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_SCENE,
         keywords: &[
@@ -376,7 +376,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "record",
         args: "[P] --out <F> [--seed N] [--date D] [--phone-frame]",
-        purpose: "Record preview input.",
+        purpose: "Record input.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_RUST,
         keywords: &["record", "replay", "input", "desktop", "capture"],
@@ -384,7 +384,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "rewind",
         args: "[P] --at T [--window N] [--step K] [--watch ID] [--snap-out PNG] [--json]",
-        purpose: "Scrub tick diffs.",
+        purpose: "Scrub diffs.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_RUST,
         keywords: &["rewind", "scrub", "diff"],
@@ -392,7 +392,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "save migrate",
         args: "<P> --dry-run [--target N] [--migrations F] [--json] [--verbose]",
-        purpose: "Dry-run save migrations.",
+        purpose: "Dry-run migrations.",
         exit_codes: &[0, 1, 2],
         reference: REF_RUST,
         keywords: &[
@@ -407,7 +407,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "scene codegen",
         args: "[P] [--lang rust|luau] [--out P] [--json]",
-        purpose: "Emit scene name constants.",
+        purpose: "Emit constants.",
         exit_codes: &[0, 1, 2],
         reference: REF_SCENE,
         keywords: &["scene", "codegen", "constants"],
@@ -415,7 +415,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "scene patch",
         args: "<P> <PATCH> [--expect-rev R] [--dry-run] [--allow-invalid] [--json] [--verbose]",
-        purpose: "RFC 6902 atomic patch.",
+        purpose: "Atomic JSON patch.",
         exit_codes: &[0, 1, 2, 5],
         reference: REF_SCENE,
         keywords: &["scene", "patch", "edit", "rfc6902", "json", "atomic", "rev"],
@@ -423,7 +423,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "scene set",
         args: "<P> <TARGET> <VAL> [--expect-rev R] [--dry-run] [--allow-invalid] [--json] [--verbose]",
-        purpose: "Atomic target replace.",
+        purpose: "Atomic replace.",
         exit_codes: &[0, 1, 2, 5],
         reference: REF_SCENE,
         keywords: &["scene", "set", "edit", "field", "entity", "atomic", "rev"],
@@ -431,7 +431,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "scene stats",
         args: "[P] [--strict-assets] [--json] [--verbose]",
-        purpose: "Audit scene/UI/assets.",
+        purpose: "Audit scene.",
         exit_codes: &[0, 2, 3],
         reference: REF_SCENE,
         keywords: &["scene", "stats", "assets", "capacity", "audit"],
@@ -439,7 +439,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "scene undo",
         args: "[P] [--dry-run] [--force] [--json] [--verbose]",
-        purpose: "Restore undo snapshot.",
+        purpose: "Restore undo.",
         exit_codes: &[0, 1, 2, 5],
         reference: REF_SCENE,
         keywords: &["scene", "undo", "revert", "restore", "rollback", "backup"],
@@ -447,7 +447,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "schema <component>",
         args: "<COMPONENT> [--3d] [--json] [--verbose]",
-        purpose: "Inspect component/enum.",
+        purpose: "Inspect component.",
         exit_codes: &[0, 1],
         reference: REF_SCENE,
         keywords: &["schema", "component", "fields", "introspect", "enum"],
@@ -455,7 +455,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "schema digest",
         args: "[--3d] [--json] [--verbose]",
-        purpose: "Scene v1/3d field digest.",
+        purpose: "Schema digest.",
         exit_codes: &[0, 1],
         reference: REF_SCENE,
         keywords: &["schema", "digest", "fields", "components", "scene3d", "3d"],
@@ -463,7 +463,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "script check",
         args: "[P] [--require] [--json] [--verbose]",
-        purpose: "Luau checks + analyzer.",
+        purpose: "Check Luau.",
         exit_codes: &[0, 1, 4],
         reference: REF_RUST,
         keywords: &[
@@ -478,15 +478,23 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "script profile",
         args: "[P] [--ticks N] [--seed N] [--max-instructions N] [--json] [--verbose]",
-        purpose: "Profile Luau ticks.",
+        purpose: "Profile Luau.",
         exit_codes: &[0, 2, 3],
         reference: REF_RUST,
         keywords: &["script", "luau", "profile", "instructions", "budget"],
     },
     CommandMeta {
+        name: "script run",
+        args: "<P> [--ticks N] [--seed N] [--scene F] [--json]",
+        purpose: "Run Luau.",
+        exit_codes: &[0, 1, 2],
+        reference: REF_RUST,
+        keywords: &["script", "luau", "run", "logs"],
+    },
+    CommandMeta {
         name: "serve",
         args: "[P] [--session-dir D]",
-        purpose: "JSON-line stdio server.",
+        purpose: "Stdio server.",
         exit_codes: &[0, 1, 2, 3, 4, 5],
         reference: REF_SKILL,
         keywords: &[
@@ -496,7 +504,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "sim",
         args: "[P] [--ticks N] [--seed N] [--input F] [--dump-state F] [--expect H] [--expect-state F] [--metrics M] [--timings] [--date D] [--time I] [--json] [--verbose]",
-        purpose: "60 Hz sim + hash.",
+        purpose: "60 Hz sim.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_RUST,
         keywords: &[
@@ -513,7 +521,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "snap",
         args: "[--scene F] [--shots F] [--tick N] [--seed N] [--date D] [--out PNG] [--width N] [--height N] [--matrix] [--query E]... [--ascii] [--dom] [--crop S] [--diff A B [--fail-on-change]] [--debug-overlay L] [--filmstrip|--gif [--delay-ms MS]] [--count N] [--step K] [--ticks CSV] [--verbose] [--json]",
-        purpose: "Render frames/UI audits.",
+        purpose: "Frames/UI audits.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_SCENE,
         keywords: &[
@@ -535,7 +543,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "test",
         args: "[P] [--clippy] [--filter S] [--release] [--json] [--verbose]",
-        purpose: "Run Cargo tests/Clippy.",
+        purpose: "Cargo test/clippy.",
         exit_codes: &[0, 1, 4],
         reference: REF_RUST,
         keywords: &["test", "cargo", "clippy", "unit", "release"],
@@ -543,7 +551,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "trace",
         args: "[P] --entity <ID|NAME> [--ticks R] [--seed N] [--input F] [--date D] [--json] [--verbose]",
-        purpose: "Trace entity over ticks.",
+        purpose: "Trace entity.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_RUST,
         keywords: &["trace", "entity", "timeline", "debug", "ticks"],
@@ -551,7 +559,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "validate",
         args: "[P] [--json] [--verbose]",
-        purpose: "Validate scene/assets/WGSL.",
+        purpose: "Validate scene.",
         exit_codes: &[0, 1, 2, 4],
         reference: REF_SCENE,
         keywords: &[
@@ -561,7 +569,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "verify",
         args: "[P] [--tick N] [--seed N] [--input F] [--date D] [--width N] [--height N] [--golden F] [--tolerance PCT] [--update] [--hide-ui|--hide-gameplay] [--expect-hash H] [--expect-audio-hash H] [--expect-log S]... [--forbid-log S]... | --spec F [--dry-run] [--json] [--verbose]",
-        purpose: "Verify hash/golden/spec.",
+        purpose: "Verify hash/PNG/spec.",
         exit_codes: &[0, 1, 2, 3, 4, 5],
         reference: REF_SCENE,
         keywords: &[
@@ -582,7 +590,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "verify-artifacts",
         args: "[P] [--apk F] [--aab F] [--so F] [--symbols F] [--max-bytes N] [--require-abi A]... [--allow-unsigned|--require-signed] [--expect-feature N] [--skip-size-gate] [--strict] [--json] [--verbose]",
-        purpose: "Verify APK/AAB ELF/size.",
+        purpose: "Check APK/AAB.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_ANDROID,
         keywords: &[
@@ -598,7 +606,7 @@ pub const COMMAND_CATALOG: &[CommandMeta] = &[
     CommandMeta {
         name: "verify-device",
         args: "[P] [--apk F] [--package ID] [--activity N] [--serial ID] [--wait-seconds N] [--lock-cycles N] [--skip-install] [--expect-bridge] [--test-back] [--json] [--verbose]",
-        purpose: "Verify device + logcat.",
+        purpose: "Check device/logs.",
         exit_codes: &[0, 1, 2, 3, 4],
         reference: REF_ANDROID,
         keywords: &[

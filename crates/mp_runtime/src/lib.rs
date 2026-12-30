@@ -83,19 +83,24 @@ pub mod collision;
 pub mod flipbook;
 mod font_access;
 pub mod fx;
+pub mod game_phase;
+pub use game_phase::{GamePhase, GamePhaseState};
 pub mod gameplay_helpers;
 pub use gameplay_helpers::{CooldownTimer, PathFollower};
 pub mod grid;
 mod hit_test;
 pub mod json_budget;
 pub mod levels;
+mod serialized_resources;
 pub use levels::{LevelFailure, LevelSolveOutcome, LevelSpec, evaluate_level};
 pub mod motion;
 mod motion_app;
 pub mod music;
 pub mod particles;
+pub mod platformer;
 pub use mp_audio as audio;
 pub use mp_render as render;
+pub use platformer::{MovingPlatform, PlatformerFeel};
 mod prefab_spawn;
 pub mod prelude;
 pub mod render_stage;
@@ -810,6 +815,9 @@ pub struct Snapshot {
     /// Lazily extracted script state; omitted when no scripting hook is active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script_state: Option<Value>,
+    /// Opt-in serialized singleton resources; omitted when none are registered.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub resources: BTreeMap<String, Value>,
 }
 
 fn snapshot_schema() -> &'static str {
@@ -921,6 +929,8 @@ pub struct GameApp {
     playtest_hint: PlaytestHint,
     overlay: overlay::OverlayState,
     resources: BTreeMap<std::any::TypeId, Box<dyn std::any::Any + Send + Sync>>,
+    serialized_resources: BTreeMap<String, serialized_resources::SerializedResourceCodec>,
+    phase: GamePhaseState,
     runtime_components: BTreeSet<std::any::TypeId>,
 }
 
@@ -1074,6 +1084,8 @@ impl GameApp {
             playtest_hint: PlaytestHint::Playing,
             overlay: overlay::OverlayState::new(),
             resources: BTreeMap::new(),
+            serialized_resources: BTreeMap::new(),
+            phase: GamePhaseState::new(),
             runtime_components: BTreeSet::new(),
         };
         app.ui_widget_names = collect_ui_widget_names(&app.scene);
@@ -2139,6 +2151,7 @@ impl GameApp {
         .map(|s| self.fixed_systems.get(&s).map_or(0, Vec::len));
         self.world.debug_assert_consistent();
         self.tick = self.tick.wrapping_add(1);
+        self.phase.tick();
         self.time_control.begin_tick();
         let world_dt = self.world_dt();
         self.tick_touches.clear();
@@ -2602,6 +2615,31 @@ impl GameApp {
         }
     }
 
+    /// Current [`GamePhase`] lifecycle state (excluded from canonical state hash).
+    pub fn phase(&self) -> GamePhase {
+        self.phase.current
+    }
+
+    /// Previous [`GamePhase`] before the most recent transition.
+    pub fn previous_phase(&self) -> GamePhase {
+        self.phase.previous
+    }
+
+    /// Number of [`Self::step`] calls elapsed in the current [`GamePhase`].
+    pub fn ticks_in_phase(&self) -> u64 {
+        self.phase.ticks_in_phase
+    }
+
+    /// Transition to `next` phase. Returns `false` if already in `next`.
+    pub fn set_phase(&mut self, next: GamePhase) -> bool {
+        self.phase.set(next)
+    }
+
+    /// Return `true` when the app is currently in [`GamePhase::Play`].
+    pub fn is_playing(&self) -> bool {
+        self.phase.is_playing()
+    }
+
     /// Serialise every registered component, sorted by `StableId`.
     pub fn snapshot(&self) -> Snapshot {
         let mut entities = Vec::with_capacity(self.world.len());
@@ -2625,6 +2663,7 @@ impl GameApp {
             &entities,
             script_state.as_ref(),
         );
+        let resources = self.snapshot_serialized_resources();
         Snapshot {
             schema: SNAPSHOT_SCHEMA_URL,
             tick: self.tick,
@@ -2632,6 +2671,7 @@ impl GameApp {
             state_hash,
             entities,
             script_state,
+            resources,
         }
     }
 
@@ -2668,12 +2708,20 @@ impl GameApp {
             }
             entities.push(entity);
         }
-        let value = canonical_state_value(
+        let mut value = canonical_state_value(
             snapshot.tick,
             snapshot.time_seconds,
             &entities,
             snapshot.script_state.as_ref(),
         );
+        if !snapshot.resources.is_empty()
+            && let Value::Object(ref mut map) = value
+        {
+            map.insert(
+                "resources".to_owned(),
+                serde_json::to_value(&snapshot.resources).expect("resources are serialisable"),
+            );
+        }
         serde_json::to_string(&value).expect("dump state is serialisable")
     }
 

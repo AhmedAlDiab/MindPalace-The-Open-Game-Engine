@@ -62,6 +62,10 @@ pub struct AtlasBakeOptions {
     pub trim: bool,
     /// Texture sampling filter written into `.atlas.json`.
     pub filter: mp_schema::assets::AtlasFilter,
+    /// Nearest-neighbor integer pixel scale factor (`1..=8`).
+    pub scale: u32,
+    /// Optional path to write a human-viewable PNG preview of the packed sheet.
+    pub preview_png: Option<PathBuf>,
 }
 
 impl Default for AtlasBakeOptions {
@@ -74,6 +78,8 @@ impl Default for AtlasBakeOptions {
             pot: false,
             trim: true,
             filter: mp_schema::assets::AtlasFilter::Linear,
+            scale: 1,
+            preview_png: None,
         }
     }
 }
@@ -373,8 +379,12 @@ pub fn bake_atlas(
     let image = image::open(input)
         .map_err(|error| format!("could not decode {}: {error}", input.display()))?
         .into_rgba8();
-    let width = image.width();
-    let height = image.height();
+    let (width, height, raw_rgba) = scale_rgba_nearest(
+        image.width(),
+        image.height(),
+        image.into_raw(),
+        options.scale,
+    )?;
     if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
         return Err(format!("atlas {width}x{height} is outside 1..=16384"));
     }
@@ -387,8 +397,13 @@ pub fn bake_atlas(
 
     let (json_path, raw_path, _png_path) = output_paths(out_prefix, "atlas");
     write_parent(&raw_path)?;
-    std::fs::write(&raw_path, image.as_raw())
+    std::fs::write(&raw_path, &raw_rgba)
         .map_err(|error| format!("could not write {}: {error}", raw_path.display()))?;
+    if let Some(preview_path) = options.preview_png.as_ref() {
+        write_parent(preview_path)?;
+        crate::write_png(preview_path, width, height, &raw_rgba)
+            .map_err(|error| format!("could not write {}: {error}", preview_path.display()))?;
+    }
 
     let meta = AtlasMeta {
         version: 1,
@@ -414,6 +429,43 @@ pub fn bake_atlas(
         height,
         ..BakeReport::default()
     })
+}
+
+/// Exact nearest-neighbor integer upscale for RGBA8 buffers (`scale` in `1..=8`).
+pub(crate) fn scale_rgba_nearest(
+    width: u32,
+    height: u32,
+    raw: Vec<u8>,
+    scale: u32,
+) -> Result<(u32, u32, Vec<u8>), String> {
+    if !(1..=8).contains(&scale) {
+        return Err(format!("--scale {scale} is outside 1..=8"));
+    }
+    if scale == 1 {
+        return Ok((width, height, raw));
+    }
+    let out_w = width
+        .checked_mul(scale)
+        .ok_or_else(|| "scaled atlas width overflows u32".to_owned())?;
+    let out_h = height
+        .checked_mul(scale)
+        .ok_or_else(|| "scaled atlas height overflows u32".to_owned())?;
+    let mut out = vec![0u8; out_w as usize * out_h as usize * 4];
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let src = (y * width as usize + x) * 4;
+            let px = &raw[src..src + 4];
+            for dy in 0..scale as usize {
+                let oy = y * scale as usize + dy;
+                for dx in 0..scale as usize {
+                    let ox = x * scale as usize + dx;
+                    let dst = (oy * out_w as usize + ox) * 4;
+                    out[dst..dst + 4].copy_from_slice(px);
+                }
+            }
+        }
+    }
+    Ok((out_w, out_h, out))
 }
 
 /// Every frame must be non-empty and inside the atlas.

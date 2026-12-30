@@ -25,6 +25,16 @@ pub struct Manifest {
     pub sim: Option<SimSection>,
     /// Web.
     pub web: WebSection,
+    /// Optional project validation contracts.
+    pub validation: ValidationSection,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+/// Optional `[validation]` contract section in `mindpalace.toml`.
+pub struct ValidationSection {
+    /// Entity names required to exist in the validated scene.
+    pub required_entities: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]

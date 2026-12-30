@@ -83,6 +83,7 @@ mod schema_component;
 mod schema_digest;
 mod script_check;
 mod script_profile;
+mod script_run;
 mod serve_command;
 mod signing;
 mod sim_until;
@@ -1313,6 +1314,27 @@ enum ScriptCommand {
         #[arg(long)]
         verbose: bool,
     },
+    /// Execute a standalone `.luau` script or project entry and print `mp.log` lines/errors.
+    Run {
+        /// `.luau` script file or project directory.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Number of fixed ticks to execute (`0..=MAX_SIM_TICKS`).
+        #[arg(long, default_value_t = 1)]
+        ticks: u64,
+        /// Deterministic RNG seed override.
+        #[arg(long, default_value_t = 0)]
+        seed: u64,
+        /// Optional explicit scene JSON file.
+        #[arg(long)]
+        scene: Option<PathBuf>,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` cap.
+        #[arg(long)]
+        verbose: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1587,6 +1609,12 @@ enum BakeCommand {
         /// Do not trim transparent sprite borders.
         #[arg(long = "no-trim")]
         no_trim: bool,
+        /// Integer nearest-neighbor pixel upscale factor (`1..=8`).
+        #[arg(long, default_value_t = 1)]
+        scale: u32,
+        /// Optional path to write a human-viewable PNG preview of the packed sheet.
+        #[arg(long = "preview-png")]
+        preview_png: Option<PathBuf>,
         /// Texture sampling filter metadata written into `.atlas.json` (`linear` or `nearest`).
         #[arg(long, default_value = "linear", value_parser = ["linear", "nearest"])]
         filter: String,
@@ -2406,6 +2434,21 @@ fn main() -> ExitCode {
                 json,
                 verbose,
             }),
+            ScriptCommand::Run {
+                path,
+                ticks,
+                seed,
+                scene,
+                json,
+                verbose,
+            } => script_run::run(script_run::ScriptRunOptions {
+                path,
+                ticks,
+                seed,
+                scene,
+                json,
+                verbose,
+            }),
         },
         Command::Serve { path, session_dir } => serve_command::run(&path, session_dir.as_deref()),
         Command::Checkpoint { action } => match action {
@@ -3193,6 +3236,32 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
             }
             mp_runtime::fx::append_transition_warnings(&file, &scene, &mut asset_report);
             validate_hints::append_ui_font_warning(&file, &scene, &scene_path, &mut asset_report);
+            if let Ok(settings) = manifest::Manifest::for_input(&scene_path)
+                && !settings.validation.required_entities.is_empty()
+            {
+                let mut present: std::collections::BTreeSet<&str> =
+                    std::collections::BTreeSet::new();
+                for entity in &scene.root_entities {
+                    if let Some(name) = entity.name.as_deref() {
+                        present.insert(name);
+                    }
+                }
+                for req in &settings.validation.required_entities {
+                    if !present.contains(req.as_str()) {
+                        asset_report.errors.push(mp_schema::ValidationError {
+                            code: "MISSING_REQUIRED_ENTITY".to_owned(),
+                            file: file.clone(),
+                            path: "$.root_entities".to_owned(),
+                            message: format!(
+                                "required entity `{req}` from [validation].required_entities is missing"
+                            ),
+                            hint: format!(
+                                "add an entity named `{req}` to root_entities or update mindpalace.toml"
+                            ),
+                        });
+                    }
+                }
+            }
             if asset_report.errors.is_empty() {
                 validate_material_shaders_gpu(&scene, &scene_path, &file, &mut asset_report);
             }
@@ -4772,6 +4841,8 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             max_size,
             pot,
             no_trim,
+            scale,
+            preview_png,
             filter,
             json,
             verbose,
@@ -4787,6 +4858,8 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             max_size,
             pot,
             no_trim,
+            scale,
+            preview_png,
             filter: if filter == "nearest" {
                 mp_schema::assets::AtlasFilter::Nearest
             } else {

@@ -7,6 +7,7 @@
 #![deny(missing_docs)]
 
 pub mod body;
+mod ccd_sleep;
 mod clip;
 pub mod joint;
 pub mod material;

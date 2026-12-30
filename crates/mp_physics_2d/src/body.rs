@@ -68,6 +68,12 @@ pub struct RigidBody2D {
     pub is_sensor: bool,
     /// Bitmask collision layer tested by `_into` spatial queries.
     pub layer: u32,
+    /// When `true`, fast dynamic motion sweeps against static non-sensor bodies to prevent tunneling.
+    pub ccd: bool,
+    /// When `true`, integration is skipped until woken by contact, force, impulse, or [`Self::wake`].
+    pub sleeping: bool,
+    /// Consecutive ticks spent below configured sleep velocity thresholds.
+    pub sleep_ticks: u16,
 }
 
 impl RigidBody2D {
@@ -152,6 +158,9 @@ impl RigidBody2D {
             gravity_override: None,
             is_sensor: false,
             layer: 1,
+            ccd: false,
+            sleeping: false,
+            sleep_ticks: 0,
         })
     }
 
@@ -217,6 +226,9 @@ impl RigidBody2D {
             gravity_override: None,
             is_sensor: false,
             layer: 1,
+            ccd: false,
+            sleeping: false,
+            sleep_ticks: 0,
         })
     }
 
@@ -267,9 +279,24 @@ impl RigidBody2D {
         self
     }
 
+    /// Return a copy configured with continuous collision detection (`ccd`) enabled or disabled.
+    pub fn with_ccd(mut self, ccd: bool) -> Self {
+        self.ccd = ccd;
+        self
+    }
+
+    /// Clear sleeping state and reset consecutive sleep tick counter.
+    pub fn wake(&mut self) {
+        self.sleeping = false;
+        self.sleep_ticks = 0;
+    }
+
     /// Apply force.
     pub fn apply_force(&mut self, f: [f32; 2]) {
         if self.body_type == BodyType::Dynamic && finite2(f) {
+            if f[0] != 0.0 || f[1] != 0.0 {
+                self.wake();
+            }
             self.force = add(self.force, f);
         }
     }
@@ -277,6 +304,9 @@ impl RigidBody2D {
     /// Apply torque.
     pub fn apply_torque(&mut self, t: f32) {
         if self.body_type == BodyType::Dynamic && t.is_finite() {
+            if t != 0.0 {
+                self.wake();
+            }
             self.torque += t;
         }
     }
@@ -285,6 +315,9 @@ impl RigidBody2D {
     pub fn apply_impulse_at(&mut self, impulse: [f32; 2], world_point: [f32; 2]) {
         if self.body_type != BodyType::Dynamic || !finite2(impulse) || !finite2(world_point) {
             return;
+        }
+        if impulse[0] != 0.0 || impulse[1] != 0.0 {
+            self.wake();
         }
         let r = sub(world_point, self.world_center_of_mass());
         self.vel[0] += impulse[0] * self.inv_mass;

@@ -24,6 +24,8 @@ pub struct BakeAtlasOptions {
     pub max_size: u32,
     pub pot: bool,
     pub no_trim: bool,
+    pub scale: u32,
+    pub preview_png: Option<PathBuf>,
     pub filter: mp_schema::assets::AtlasFilter,
     pub json: bool,
     pub verbose: bool,
@@ -47,6 +49,8 @@ pub fn run(opts: BakeAtlasOptions) -> Result<u8, CliError> {
         pot: opts.pot,
         trim: !opts.no_trim,
         filter: opts.filter,
+        scale: opts.scale,
+        preview_png: opts.preview_png.clone(),
         ..mp_tools::AtlasBakeOptions::default()
     };
     if let Some(frames_path) = opts.frames.as_ref() {

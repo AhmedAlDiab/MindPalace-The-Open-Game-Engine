@@ -69,6 +69,7 @@ pub use crate::collision::{
 };
 pub use crate::flipbook::FlipbookPool;
 pub use crate::flipbook::{FlipbookClip, FlipbookClipId};
+pub use crate::game_phase::{GamePhase, GamePhaseState};
 pub use crate::gamepad::{GamepadAxis, GamepadButton, GamepadState, MAX_GAMEPADS};
 pub use crate::gameplay_helpers::{CooldownTimer, PathFollower};
 pub use crate::grid::{
@@ -82,6 +83,7 @@ pub use crate::keyboard::{KeyboardState, MAX_KEY_LEN, MAX_KEYS};
 pub use crate::motion::MotionError;
 pub use crate::overlay::{MAX_OVERLAY_BYTES, OverlayState};
 pub use crate::particles::{EmitterSpec, ParticlePool};
+pub use crate::platformer::{MovingPlatform, PlatformerFeel};
 pub use crate::pointer_look::PointerLookState;
 pub use crate::pointer_owner::{MAX_POINTER_SLOTS, PointerOwnership};
 pub use crate::save::{

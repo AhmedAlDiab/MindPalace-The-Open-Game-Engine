@@ -26,6 +26,7 @@ pub mod offline;
 pub mod ogg;
 pub mod resample;
 pub mod sfx;
+pub mod spatial;
 pub mod state;
 pub mod stream;
 pub mod synth;
@@ -45,6 +46,9 @@ pub use offline::{
 };
 pub use ogg::{OggError, VorbisReader, decode_ogg, decode_ogg_clip};
 pub use sfx::{SfxPreset, bake_sfx_preset};
+pub use spatial::{
+    AttenuationModel, SpatialAudioConfig, SpatialMix, compute_spatial_2d, compute_spatial_3d,
+};
 pub use state::{AudioCommand, COMMAND_CAPACITY, MAX_PENDING_PLAYS, MixState};
 pub use stream::{MusicStream, STREAM_RING_FRAMES, StreamFeed, StreamSink};
 pub use synth::{
