@@ -112,7 +112,7 @@ fn release_workflow_pins_only_verified_ci_actions_and_covers_all_targets() {
         );
     }
     let jobs = parse_release_jobs(&release);
-    for write_job in ["prepare", "build", "publish"] {
+    for write_job in ["prepare", "build-linux", "build", "publish"] {
         let spec = jobs
             .get(write_job)
             .unwrap_or_else(|| panic!("release.yml missing job `{write_job}`"));
@@ -130,7 +130,7 @@ fn release_workflow_pins_only_verified_ci_actions_and_covers_all_targets() {
         Some("write"),
         "publish-crates must not request contents: write"
     );
-    for checkout_job in ["build", "publish-crates"] {
+    for checkout_job in ["build-linux", "build", "publish-crates"] {
         let spec = jobs.get(checkout_job).unwrap();
         assert!(
             spec.uses.iter().any(|u| {
@@ -155,11 +155,16 @@ fn release_workflow_pins_only_verified_ci_actions_and_covers_all_targets() {
         "LICENSE-APACHE",
         "LICENSE-MIT",
         "cargo build --release --locked -p mindpalace-cli --bin mp",
+        "build-linux:",
+        "runs-on: ubuntu-24.04",
+        "container: ubuntu:22.04",
+        "GLIBC_2.35",
         "publish-crates:",
         "CARGO_REGISTRY_TOKEN",
         "bash scripts/publish-crates.sh --publish",
         "bash scripts/publish-crates.sh --check-parity --strict",
-        "needs: [build, publish-crates]",
+        "needs: [build, build-linux]",
+        "needs: [build, build-linux, publish-crates]",
         "--clobber",
         "--draft=false",
         "--verify-tag",
