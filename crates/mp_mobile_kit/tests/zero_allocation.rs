@@ -98,6 +98,13 @@ fn mobile_kit_hot_helpers_allocate_zero_heap_bytes() {
     let mut ramp = HapticRamp::new(0.05);
     let mut buf = [0u8; 64];
     let mut handoff = [[0.0f32; 2]; 4];
+    let mut joy = VirtualJoystick::new([40.0, 40.0], 30.0, 0.15, true, [0.0, 0.0, 120.0, 120.0]);
+    let mut buttons = ActionButtonCluster::new([
+        ActionButtonZone::new([220.0, 220.0], 28.0),
+        ActionButtonZone::new([270.0, 200.0], 28.0),
+        ActionButtonZone::default(),
+        ActionButtonZone::default(),
+    ]);
 
     // Warm up every path before measuring.
     flow.push(FlowScreen::Play);
@@ -147,6 +154,14 @@ fn mobile_kit_hot_helpers_allocate_zero_heap_bytes() {
         let _ = app.take_haptics().count();
         let written = encode_ghost_into(b"payload", 1, &mut buf).unwrap();
         let _ = decode_ghost(&buf[..written]).unwrap();
+        joy.handle_touch(1, mp_runtime::TouchPhase::Down, 40.0, 40.0);
+        joy.handle_touch(1, mp_runtime::TouchPhase::Move, 65.0, 40.0);
+        let _ = joy.axis();
+        joy.handle_touch(1, mp_runtime::TouchPhase::Up, 65.0, 40.0);
+        buttons.begin_tick();
+        buttons.handle_touch(2, mp_runtime::TouchPhase::Down, 220.0, 220.0);
+        let _ = buttons.is_just_pressed(0);
+        buttons.handle_touch(2, mp_runtime::TouchPhase::Up, 220.0, 220.0);
     }
     let allocated = end(guard) - start;
     assert_eq!(allocated, 0, "expected 0 allocations, got {allocated}");

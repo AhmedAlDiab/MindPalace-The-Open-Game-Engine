@@ -73,6 +73,7 @@ impl GameApp {
                         SpriteOptions {
                             additive: false,
                             depth_hint: depth,
+                            ..SpriteOptions::default()
                         },
                     )
                     .is_ok()

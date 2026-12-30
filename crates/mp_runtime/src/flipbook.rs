@@ -128,6 +128,7 @@ impl FlipbookPool {
                 slot.z_layer,
                 false,
                 0,
+                [0.0; 4],
             );
         }
     }

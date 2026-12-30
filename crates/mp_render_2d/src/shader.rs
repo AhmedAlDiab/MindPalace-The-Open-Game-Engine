@@ -260,6 +260,11 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     }
 
     if (mode == 0u) {
+        if (input.border_color.a > 0.0) {
+            let base = sampled * input.color_rgba;
+            let flash_mix = clamp(input.border_color.a, 0.0, 1.0);
+            return vec4<f32>(mix(base.rgb, input.border_color.rgb, flash_mix), base.a);
+        }
         return sampled * input.color_rgba;
     }
 

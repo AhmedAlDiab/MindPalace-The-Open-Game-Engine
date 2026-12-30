@@ -60,6 +60,7 @@ pub(super) fn step_oracle(
     stuck_window: u64,
     stuck_threshold_px: f64,
     entity_sel: Option<&str>,
+    non_spatial: bool,
 ) -> OracleReport {
     let base_tick = app.tick();
     let (canvas_w, canvas_h) = app.canvas_size();
@@ -74,6 +75,7 @@ pub(super) fn step_oracle(
     let held_intervals = script.as_ref().map(|s| s.held.clone()).unwrap_or_default();
     let has_held = !held_intervals.is_empty();
     let mut held_stuck_ticks = 0u64;
+    let mut last_state_hash = app.snapshot().state_hash;
     let mut last_consumed_input: Option<ConsumedInput> = None;
     let mut replay = Replay::new(app, script);
     let mut ui_probe: Option<UiTree> = None;
@@ -249,6 +251,30 @@ pub(super) fn step_oracle(
                 tr.anchor = pos;
                 tr.last_moved_tick = cur_tick;
                 held_stuck_ticks = 0;
+                continue;
+            }
+            if non_spatial {
+                let hash = app.snapshot().state_hash;
+                if hash != last_state_hash {
+                    last_state_hash = hash;
+                    held_stuck_ticks = 0;
+                } else {
+                    held_stuck_ticks += 1;
+                    if held_stuck_ticks >= stuck_window {
+                        let reason = format!(
+                            "non-spatial state_hash unchanged ({hash}) over {stuck_window} ticks"
+                        );
+                        return OracleReport {
+                            outcome: "stuck",
+                            stuck_kind: Some("no_progress"),
+                            stagnation_reason: Some(reason.clone()),
+                            reason,
+                            last_consumed_input,
+                            tracked,
+                            ui_probe,
+                        };
+                    }
+                }
                 continue;
             }
             let delta = (pos[0] - tr.anchor[0]).hypot(pos[1] - tr.anchor[1]);
@@ -489,7 +515,7 @@ mod tests {
     fn playtest_hint_reports_lost_and_awaiting_input_cleanly() {
         let mut lost_app = static_player_app();
         lost_app.set_playtest_hint(PlaytestHint::Lost);
-        let report = step_oracle(&mut lost_app, None, 10, 3, 1.0, None);
+        let report = step_oracle(&mut lost_app, None, 10, 3, 1.0, None, false);
         assert_eq!(report.outcome, "lost");
         assert_eq!(report.stuck_kind, None);
         assert_eq!(report.stagnation_reason, None);
@@ -519,7 +545,7 @@ mod tests {
             }],
             ..Default::default()
         });
-        let report = step_oracle(&mut wait_app, script, 10, 2, 1.0, None);
+        let report = step_oracle(&mut wait_app, script, 10, 2, 1.0, None, false);
         assert_eq!(report.outcome, "awaiting_input");
         assert_eq!(report.stuck_kind, None);
         assert_eq!(
@@ -569,7 +595,7 @@ mod tests {
         )
         .unwrap();
         let mut app = GameApp::from_scene(scene, 1).unwrap();
-        let report = step_oracle(&mut app, None, 2, 10, 1.0, None);
+        let report = step_oracle(&mut app, None, 2, 10, 1.0, None, false);
         assert_eq!(
             report.tracked.as_ref().and_then(|t| t.name.as_deref()),
             Some("ball")

@@ -52,6 +52,7 @@ pub mod canvas_space;
 mod entity_ops;
 pub use entity_ops::EntityGroup;
 pub mod entity_pool;
+pub mod feel;
 pub mod gestures;
 pub mod hierarchy;
 pub mod host_requests;
@@ -94,6 +95,7 @@ pub mod grid;
 mod hit_test;
 pub mod json_budget;
 pub mod levels;
+pub mod locale;
 mod serialized_resources;
 pub use levels::{LevelFailure, LevelSolveOutcome, LevelSpec, evaluate_level};
 pub mod motion;
@@ -1589,6 +1591,10 @@ impl GameApp {
     pub fn hitstop(&mut self, ticks: u32) {
         self.time_control.hitstop(ticks);
     }
+    /// Request hitstop using `max(current_hitstop, ticks)` so simultaneous hits do not stack.
+    pub fn request_hitstop_max(&mut self, ticks: u32) {
+        self.time_control.hitstop(ticks);
+    }
     /// Add unscaled system.
     pub fn add_unscaled_system(&mut self, system: FixedSystem) {
         self.unscaled_systems.push(system);
@@ -2812,6 +2818,7 @@ impl GameApp {
                     .ok();
                 let additive = opts.as_deref().is_some_and(|o| o.additive);
                 let depth_hint = opts.as_deref().map_or(0, |o| o.depth_hint);
+                let flash_color = opts.as_deref().map_or([0.0; 4], |o| o.flash_color);
                 push_sprite_quad(
                     out,
                     frame,
@@ -2822,6 +2829,7 @@ impl GameApp {
                     sprite.z_layer,
                     additive,
                     depth_hint,
+                    flash_color,
                 );
             }
             if let Some(nine) = nine
@@ -3425,6 +3433,7 @@ fn push_sprite_quad(
     z_layer: f32,
     additive: bool,
     depth_hint: i32,
+    flash_color: [f32; 4],
 ) {
     let (center, size) = frame_placement(frame, transform);
     let [u0, v0, u1, v1] = uv;
@@ -3448,6 +3457,9 @@ fn push_sprite_quad(
     }
     if depth_hint != 0 {
         quad.set_depth_hint(depth_hint);
+    }
+    if flash_color[3] != 0.0 {
+        quad.set_flash_color(flash_color);
     }
     out.push(quad);
 }
@@ -4247,6 +4259,7 @@ mod tests {
             0.0,
             false,
             0,
+            [0.0; 4],
         );
         assert_eq!(out[0].uv_min_max, [0.9, 0.2, 0.1, 0.8]);
     }

@@ -754,3 +754,11 @@ nonzero.
 - **Zero-alloc scalar tweens & canvas coordinates (`mp_runtime`):** `Tween`, `TweenLoop` (`Once`, `Loop`, `PingPong`), `ScalarTweenPool<N>` (`tween_pool::TweenPool<N>`), and `CanvasSpace` (`world_to_canvas`, `canvas_to_world`, `size_to_canvas`, `size_to_world`).
 - **Declarative physics bridge & 3D sweep (`mp_runtime`, `mp_core`, `mp_render_3d`):** `Physics2dBridge<B>` (`sync_scene_colliders`, `link_dynamic`, `write_back_transforms`) and `move_and_slide_3d` / `SlideResult3` (`X -> Z -> Y` axis-separated AABB resolution).
 - **Headless desktop/runner ALSA opt-out:** `mindpalace-desktop` and `mindpalace-runner` gate `cpal`/ALSA behind default-on `desktop-cpal`; build with `--no-default-features` for headless Linux CI.
+
+## Wave 17 Game-Feel, Drawable Textures, Localization & Input Helpers
+
+- **Game-Feel & Accessibility Kit (`mp_runtime::feel` / `mp_runtime::prelude`):** `GameFeelConfig` (`reduced_motion`, `flash_intensity`, `max_hitstop_ticks`), volume-preserving `SquashSpring`, tick-locked `HitFlash`, decaying `Knockback`, and non-stacking `GameApp::request_hitstop_max(ticks)`.
+- **2.5D Drop Shadows (`mp_runtime::grid::drop_shadow`):** `DropShadow` and `drop_shadow_for_height` deterministically shrink and fade elliptical ground shadows with height.
+- **CPU-Writable Textures & Sprite Hit-Flash (`mp_render_2d`, `mp_schema`):** `DrawableTexture2D` (`1..=4096` RGBA8, zero `wgpu::`, dirty tracking, `clear`, `set_pixel`, `get_pixel`, `fill_rect`, `fill_circle`, `blit_rgba`) and `SpriteOptions::flash_color` (`[r, g, b, mix]`) wired into `QuadInstance::set_flash_color`.
+- **Virtual Joystick & Buttons (`mp_mobile_kit`):** Zero-alloc `VirtualJoystick` (fixed/floating, deadzone-remapped unit vector) and 4-slot `ActionButtonCluster`.
+- **Localization (`mp_runtime::locale`):** `StringTable` (`BTreeMap`-backed JSON loader, `tr`, `tr_plural`, `missing_keys`), exact CLDR 6-category Arabic `plural_category`, and placeholder-safe `pseudolocalize`.

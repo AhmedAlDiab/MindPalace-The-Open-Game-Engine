@@ -144,6 +144,7 @@ fn apply_y_sort_preserves_additive_and_orders_cross_atlas_sprites() {
             sprite_options: Some(SpriteOptions {
                 additive: true,
                 depth_hint: 0,
+                ..SpriteOptions::default()
             }),
             ..Components::default()
         },

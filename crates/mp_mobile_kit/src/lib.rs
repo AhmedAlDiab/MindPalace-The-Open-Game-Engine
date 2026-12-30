@@ -18,6 +18,7 @@ pub mod haptic_ramp;
 pub mod lifecycle;
 pub mod tutorial;
 pub mod undo;
+pub mod virtual_joystick;
 
 pub use ad_pacing::{AdPacingConfig, AdPacingDecision, AdPacingPolicy};
 pub use draft_bag::DraftBag;
@@ -32,6 +33,7 @@ pub use haptic_ramp::HapticRamp;
 pub use lifecycle::{AutoResumeSlot, decode_versioned_or_migrate};
 pub use tutorial::{TUTORIAL_SAVE_VERSION, TutorialSequencer, TutorialState, TutorialStep};
 pub use undo::UndoStack;
+pub use virtual_joystick::{ActionButtonCluster, ActionButtonZone, VirtualJoystick};
 
 /// Prelude module.
 pub mod prelude {
@@ -50,4 +52,5 @@ pub mod prelude {
         TUTORIAL_SAVE_VERSION, TutorialSequencer, TutorialState, TutorialStep,
     };
     pub use crate::undo::UndoStack;
+    pub use crate::virtual_joystick::{ActionButtonCluster, ActionButtonZone, VirtualJoystick};
 }

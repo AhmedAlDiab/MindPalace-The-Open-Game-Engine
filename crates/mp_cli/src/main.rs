@@ -599,6 +599,9 @@ enum Command {
         /// Optional PNG capture rendered at target tick `--at`.
         #[arg(long, value_name = "PNG")]
         snap_out: Option<PathBuf>,
+        /// Emit a compact entity/input diff between two ticks (`TICK_A TICK_B`).
+        #[arg(long, num_args = 2, value_names = ["TICK_A", "TICK_B"])]
+        diff: Option<Vec<u64>>,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -823,6 +826,9 @@ enum Command {
         /// Emit KV-cache-stable JSON.
         #[arg(long)]
         json: bool,
+        /// Use state-hash progress instead of spatial entity movement for non-spatial UI/card games.
+        #[arg(long = "non-spatial")]
+        non_spatial: bool,
         /// Bypass the 32 KB `--json` stdout cap.
         #[arg(long)]
         verbose: bool,
@@ -2098,6 +2104,7 @@ fn main() -> ExitCode {
             date,
             watch,
             snap_out,
+            diff,
             json,
             verbose,
             path,
@@ -2111,6 +2118,7 @@ fn main() -> ExitCode {
             date,
             watch,
             snap_out,
+            diff: diff.and_then(|v| (v.len() == 2).then(|| (v[0], v[1]))),
             json,
             verbose,
         }),
@@ -2545,6 +2553,7 @@ fn main() -> ExitCode {
             width,
             height,
             json,
+            non_spatial,
             verbose,
         } => playtest_command::run(playtest_command::PlaytestOptions {
             path: &path,
@@ -2559,6 +2568,7 @@ fn main() -> ExitCode {
             width,
             height,
             json,
+            non_spatial,
             verbose,
         }),
         Command::Verify {

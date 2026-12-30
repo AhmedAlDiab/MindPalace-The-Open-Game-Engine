@@ -440,7 +440,7 @@ pub struct SpriteRenderer {
 }
 
 /// Optional sprite blend and sort extensions paired with [`SpriteRenderer`].
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SpriteOptions {
     /// When `true`, renders the entity's sprite with additive blending.
@@ -449,6 +449,9 @@ pub struct SpriteOptions {
     /// Optional intra-layer sort key allowing cross-atlas interleaving.
     #[serde(default, skip_serializing_if = "is_i32_zero")]
     pub depth_hint: i32,
+    /// Optional hit-flash overlay `[r, g, b, mix]` (`a` in `0.0..=1.0`).
+    #[serde(default, skip_serializing_if = "is_zero_rgba")]
+    pub flash_color: [f32; 4],
 }
 
 /// A nine-slice frame from a baked atlas.
@@ -480,6 +483,10 @@ fn is_false(value: &bool) -> bool {
 
 fn is_i32_zero(value: &i32) -> bool {
     *value == 0
+}
+
+fn is_zero_rgba(value: &[f32; 4]) -> bool {
+    value[0] == 0.0 && value[1] == 0.0 && value[2] == 0.0 && value[3] == 0.0
 }
 
 /// Horizontal alignment applied to every laid-out line of MSDF text.

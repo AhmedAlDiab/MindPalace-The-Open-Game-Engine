@@ -33,6 +33,7 @@ pub(crate) struct PlaytestOptions<'a> {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub json: bool,
+    pub non_spatial: bool,
     pub verbose: bool,
 }
 
@@ -113,6 +114,7 @@ pub(crate) fn run(opts: PlaytestOptions<'_>) -> Result<u8, CliError> {
         stuck_window,
         stuck_threshold_px,
         opts.entity,
+        opts.non_spatial,
     );
     let final_snap = app.snapshot();
     let non_bg = render_png(

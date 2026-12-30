@@ -68,19 +68,21 @@ pub use crate::collision::{
     BouncePoint, CollisionWorld, EntityRayHit, EntitySweepHit, OverlapPair, SeparationConfig,
     WaypointFlowConfig, lane_flow_steering,
 };
+pub use crate::feel::{GameFeelConfig, HitFlash, Knockback, SquashSpring};
 pub use crate::flipbook::FlipbookPool;
 pub use crate::flipbook::{FlipbookClip, FlipbookClipId};
 pub use crate::game_phase::{GamePhase, GamePhaseState};
 pub use crate::gamepad::{GamepadAxis, GamepadButton, GamepadState, MAX_GAMEPADS};
 pub use crate::gameplay_helpers::{CooldownTimer, PathFollower};
 pub use crate::grid::{
-    CardinalDir, EdgeSockets, FixedGraph, GraphEdge, GridCoord, GridSearchScratch, HexCoord,
-    HexGrid, HexOrientation, IsoGrid, IsoProjection, NeighborEdge, OccupancyBoard, Polyomino,
-    Pulse, PulseRouter, SquareGrid, astar_path, bfs_path, build_door_graph, connected_components,
-    edge_matches, flood_fill, for_each_in_radius, for_each_in_square, iso_depth_key,
-    iso_extruded_pos, iso_sort_key, iso_z_layer,
+    CardinalDir, DropShadow, EdgeSockets, FixedGraph, GraphEdge, GridCoord, GridSearchScratch,
+    HexCoord, HexGrid, HexOrientation, IsoGrid, IsoProjection, NeighborEdge, OccupancyBoard,
+    Polyomino, Pulse, PulseRouter, SquareGrid, astar_path, bfs_path, build_door_graph,
+    connected_components, drop_shadow_for_height, edge_matches, flood_fill, for_each_in_radius,
+    for_each_in_square, iso_depth_key, iso_extruded_pos, iso_sort_key, iso_z_layer,
 };
 pub use crate::keyboard::{KeyboardState, MAX_KEY_LEN, MAX_KEYS};
+pub use crate::locale::{PluralCategory, StringTable, plural_category, pseudolocalize};
 pub use crate::motion::MotionError;
 pub use crate::overlay::{MAX_OVERLAY_BYTES, OverlayState};
 pub use crate::particles::{EmitterSpec, ParticlePool};

@@ -24,6 +24,7 @@ pub mod batch;
 pub mod blend;
 mod camera_view;
 mod capsule;
+pub mod drawable_texture;
 pub mod error;
 pub mod font;
 mod font_emit;
@@ -56,6 +57,7 @@ pub mod ui;
 pub use atlas::{Atlas, Texture2D, frame_uv, nine_slice_insets};
 pub use batch::{DrawRange, QuadBatch};
 pub use blend::BlendMode2D;
+pub use drawable_texture::{DrawableTexture2D, MAX_DRAWABLE_TEXTURE_DIM};
 pub use error::AssetError;
 pub use font::{
     Font, glyph_for, glyph_uv, layout_text, layout_text_into, measure_text, measure_text_bounds,

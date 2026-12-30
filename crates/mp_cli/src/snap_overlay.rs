@@ -9,6 +9,8 @@ use mp_runtime::ui::{UiTree, WidgetKind};
 use mp_schema::{Collider2d, ColliderShape2d, ScreenSpace};
 
 use crate::CliError;
+#[path = "snap_overlay_extra.rs"]
+mod extra;
 
 const COLOR_BOUNDS: [u8; 4] = [0, 229, 255, 255];
 const COLOR_COLLIDER: [u8; 4] = [57, 255, 20, 255];
@@ -23,10 +25,14 @@ pub(crate) struct OverlayLayers {
     pub(crate) bounds: bool,
     pub(crate) colliders: bool,
     pub(crate) ui: bool,
+    pub(crate) grid: bool,
+    pub(crate) ids: bool,
+    pub(crate) pivots: bool,
+    pub(crate) margins: bool,
 }
 
 impl OverlayLayers {
-    /// Parse a comma-separated layer list (`bounds`, `colliders`, `ui`, `all`); unknown exits `1`.
+    /// Parse a comma-separated layer list (`bounds`, `colliders`, `ui`, `grid`, `ids`, `pivots`, `margins`, `all`); unknown exits `1`.
     pub(crate) fn parse(raw: &str) -> Result<Self, CliError> {
         let mut layers = Self::default();
         for part in raw.split(',') {
@@ -34,21 +40,29 @@ impl OverlayLayers {
                 "bounds" => layers.bounds = true,
                 "colliders" => layers.colliders = true,
                 "ui" => layers.ui = true,
+                "grid" => layers.grid = true,
+                "ids" => layers.ids = true,
+                "pivots" => layers.pivots = true,
+                "margins" => layers.margins = true,
                 "all" => {
                     layers = Self {
                         bounds: true,
                         colliders: true,
                         ui: true,
+                        grid: true,
+                        ids: true,
+                        pivots: true,
+                        margins: true,
                     }
                 }
                 "" => {
                     return Err(CliError::validation(format!(
-                        "empty layer name in --debug-overlay `{raw}` (valid: bounds, colliders, ui, all)"
+                        "empty layer name in --debug-overlay `{raw}` (valid: bounds, colliders, ui, grid, ids, pivots, margins, all)"
                     )));
                 }
                 other => {
                     return Err(CliError::validation(format!(
-                        "unknown --debug-overlay layer `{other}` (valid: bounds, colliders, ui, all)"
+                        "unknown --debug-overlay layer `{other}` (valid: bounds, colliders, ui, grid, ids, pivots, margins, all)"
                     )));
                 }
             }
@@ -62,6 +76,10 @@ impl OverlayLayers {
             (self.bounds, "bounds"),
             (self.colliders, "colliders"),
             (self.ui, "ui"),
+            (self.grid, "grid"),
+            (self.ids, "ids"),
+            (self.pivots, "pivots"),
+            (self.margins, "margins"),
         ]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
@@ -75,6 +93,10 @@ pub(crate) struct OverlayCounts {
     pub(crate) bounds: usize,
     pub(crate) colliders: usize,
     pub(crate) ui: usize,
+    pub(crate) grid: usize,
+    pub(crate) ids: usize,
+    pub(crate) pivots: usize,
+    pub(crate) margins: usize,
     pub(crate) safe_area: usize,
     pub(crate) pixels_drawn: usize,
 }
@@ -187,6 +209,18 @@ pub(crate) fn composite(
     }
     if layers.ui {
         draw_ui(&mut canvas, app, ui, canvas_size, &mut counts);
+    }
+    if layers.grid {
+        extra::draw_grid(&mut canvas, canvas_size, &mut counts);
+    }
+    if layers.ids {
+        extra::draw_ids(&mut canvas, app, canvas_size, &mut counts);
+    }
+    if layers.pivots {
+        extra::draw_pivots(&mut canvas, app, canvas_size, &mut counts);
+    }
+    if layers.margins {
+        extra::draw_margins(&mut canvas, ui, &mut counts);
     }
     counts.pixels_drawn = canvas.pixels_drawn;
     counts

@@ -528,3 +528,9 @@ enabled. `mp build android --features` overrides the manifest for one build.
 - `mp build web` now reports `wasm_initial_memory_bytes` / `wasm_max_memory_bytes` (warning above `64 MiB` initial memory) and emits `UNBUNDLED_SCENE` warnings for `.scene.json` / `.scene3d.json` files omitted from the bundle.
 - `mp check --no-audio` — pass `--no-default-features` to host `cargo clippy` and `cargo test` for ALSA-free Linux CI.
 - `mindpalace-desktop --no-default-features` and `mindpalace-runner --no-default-features` — disable the default-on `desktop-cpal` feature for ALSA-free headless Linux builds.
+
+## Wave 17 Diagnostics & Overlay Additions
+
+- `mp playtest --non-spatial` — evaluate stuck detection using `state_hash` transitions instead of entity pixel movement for stationary UI/card games.
+- `mp rewind --diff <TICK_A> <TICK_B>` — emit a compact entity/input diff between two explicit ticks within the 16 KB JSON ceiling; `--window 1 --at 0` cleanly includes tick `0`.
+- `mp snap --debug-overlay <layers>` — adds `grid`, `ids`, `pivots`, and `margins` alongside `bounds`, `colliders`, `ui`, and `all`.

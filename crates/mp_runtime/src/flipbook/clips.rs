@@ -165,6 +165,7 @@ impl FlipbookPool {
                 clip.z_layer,
                 false,
                 0,
+                [0.0; 4],
             );
         }
     }

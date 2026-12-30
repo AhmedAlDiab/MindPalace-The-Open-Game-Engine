@@ -117,6 +117,12 @@ impl QuadInstance {
         self.flags[2] = kind;
     }
 
+    /// Set the sprite hit-flash tint `[r, g, b, mix]` stored in `border_color`
+    /// (unused by [`QUAD_MODE_SPRITE`]).
+    pub fn set_flash_color(&mut self, color: [f32; 4]) {
+        self.border_color = color;
+    }
+
     /// Set the intra-layer `depth_hint` sort key in `flags[2]` for non-SDF quads.
     pub fn set_depth_hint(&mut self, hint: i32) {
         if self.flags[0] != QUAD_MODE_SDF {
