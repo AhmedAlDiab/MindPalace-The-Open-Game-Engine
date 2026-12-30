@@ -2,7 +2,7 @@
 name: mindpalace
 description: Build and verify MindPalace games with mp, Rust and Luau.
 ---
-<!-- mp_skill_pack: 34 pack_version: 34 api_digest: 820b2cdfc69396db -->
+<!-- mp_skill_pack: 34 pack_version: 34 api_digest: 06b2ecf3cf33dc1a -->
 
 Call `mp capabilities --json` first for CLI commands, not Luau `mp.*`.
 
@@ -14,7 +14,6 @@ Call `mp capabilities --json` first for CLI commands, not Luau `mp.*`.
 | Ads, consent, billing, Play Games, cloud saves | `references/play-services.md` |
 | Store metadata, icons, release, audits | `references/android-release.md` |
 
-Loop: `mp map --json` → `mp graph build --json` / `mp graph query` (`mp_graph` MCP)
-→ `mp check --no-audio --json` → `mp sim --until <c> --json` → `mp snap --input --expect-text --json`
-→ `mp script run` → `mp scene set|patch --expect-rev R --dry-run --json` →
-`mp build web --compress-assets --package` / `mp build android --release --apk --aab --json`. Never edit `android/`.
+Loop (`--json`): `mp map` → `mp graph build|query` (`mp_graph`) → `mp check --no-audio`
+→ `mp sim --until <c>` → `mp snap --input --expect-text` → `mp script run`
+→ `mp scene set|patch --expect-rev R --dry-run` → `mp build web|android --release`. Never edit `android/`.

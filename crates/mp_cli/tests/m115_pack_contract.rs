@@ -37,7 +37,7 @@ fn yaml_v21_and_legacy_headers_survive_normalized_checkouts() {
     let skill = pack.join("SKILL.md");
     let original = fs::read_to_string(&skill).unwrap().replace("\r\n", "\n");
     assert!(original.starts_with("---\nname: mindpalace\ndescription: "));
-    assert!(original.contains("\n---\n<!-- mp_skill_pack: 33 pack_version: 33"));
+    assert!(original.contains("\n---\n<!-- mp_skill_pack: 34 pack_version: 34"));
     let route = original.lines().find(|s| s.contains("rust-api.md"));
     assert!(route.is_some_and(|s| s.contains("Luau")));
     assert!(original.replace('\n', "\r\n").len() <= pack_budget::SKILL_MD_MAX);
@@ -52,9 +52,9 @@ fn yaml_v21_and_legacy_headers_survive_normalized_checkouts() {
         fs::write(path, text).unwrap();
     }
     let lf = diff(&root);
-    assert_eq!(lf["skill_pack_version"], 33);
-    assert_eq!(lf["project"]["version"], 33);
-    assert_eq!(lf["project"]["digest"], "e358374612ad2af9");
+    assert_eq!(lf["skill_pack_version"], 34);
+    assert_eq!(lf["project"]["version"], 34);
+    assert_eq!(lf["project"]["digest"], "06b2ecf3cf33dc1a");
     assert_eq!(lf["project"]["status"], "current");
     assert!(original.contains(lf["project"]["digest"].as_str().unwrap()));
     let mut references_crlf = 0;

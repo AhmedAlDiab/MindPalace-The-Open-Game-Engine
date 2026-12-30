@@ -452,7 +452,7 @@ fn doctor_api_diff_reports_current_drift_and_flag_conflict() {
     assert_eq!(current_value["project"]["status"], "current");
     assert_eq!(current_value["project"]["present"], 7);
     assert_eq!(current_value["skill_pack_version"], 34);
-    assert_eq!(current_value["project"]["digest"], "820b2cdfc69396db");
+    assert_eq!(current_value["project"]["digest"], "06b2ecf3cf33dc1a");
 
     for selected in [&dir, &dir.join("scenes")] {
         let output = run(&["doctor", selected.to_str().unwrap(), "--api-diff", "--json"]);
