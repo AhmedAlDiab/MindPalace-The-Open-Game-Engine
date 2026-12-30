@@ -2,15 +2,32 @@
 
 use std::collections::BTreeMap;
 
+const WASM_MAGIC_HEADER: &[u8; 8] = b"\0asm\x01\0\0\0";
+
 /// Validate an inlined single-file `index.html` web bundle and return declared asset count.
 pub(super) fn validate_single_file(html: &str, errors: &mut Vec<String>) -> usize {
-    let wasm_ok = html
+    match html
         .split_once("id=\"mp-wasm-b64\"")
         .and_then(|(_, rest)| rest.split_once('>'))
         .and_then(|(_, rest)| rest.split_once("</script>"))
-        .is_some_and(|(b64, _)| !b64.trim().is_empty());
-    if !wasm_ok {
-        errors.push("index.html: single-file bundle missing inlined wasm payload".to_owned());
+        .map(|(b64, _)| b64.trim())
+        .filter(|b64| !b64.is_empty())
+    {
+        None => {
+            errors.push("index.html: single-file bundle missing inlined wasm payload".to_owned());
+        }
+        Some(wasm_b64) => match decode_base64(wasm_b64) {
+            None => {
+                errors.push("index.html: invalid base64 for inlined wasm payload".to_owned());
+            }
+            Some(bytes) if !bytes.starts_with(WASM_MAGIC_HEADER) => {
+                errors.push(
+                    "index.html: inlined wasm payload missing valid \\0asm v1 magic header"
+                        .to_owned(),
+                );
+            }
+            Some(_) => {}
+        },
     }
     let Some(map_json) = html
         .split_once("const MP_BUNDLED_FILES = ")
@@ -86,4 +103,43 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn html_with_wasm(wasm_b64: &str) -> String {
+        let manifest = r#"{"format":1,"project_id":"demo","scene":"scenes/main.scene.json","seed":42,"assets":["scenes/main.scene.json"]}"#;
+        let manifest_b64 = super::super::single_file::encode_base64(manifest.as_bytes());
+        let scene_b64 = super::super::single_file::encode_base64(b"{}");
+        format!(
+            "<script id=\"mp-wasm-b64\" type=\"text/plain\">{wasm_b64}</script>\n\
+             <script>const MP_BUNDLED_FILES = {{\"{}\": \"{manifest_b64}\", \"scenes/main.scene.json\": \"{scene_b64}\"}};\n</script>",
+            mp_web::DEFAULT_MANIFEST_PATH
+        )
+    }
+
+    #[test]
+    fn validates_inlined_wasm_base64_and_magic_header() {
+        let mut errors = Vec::new();
+        let valid_b64 = super::super::single_file::encode_base64(WASM_MAGIC_HEADER);
+        validate_single_file(&html_with_wasm(&valid_b64), &mut errors);
+        assert!(errors.is_empty(), "valid wasm rejected: {errors:?}");
+
+        let mut bad_b64_errors = Vec::new();
+        validate_single_file(&html_with_wasm("!!!not-base64!!!"), &mut bad_b64_errors);
+        assert!(
+            bad_b64_errors.iter().any(|e| e.contains("invalid base64")),
+            "{bad_b64_errors:?}"
+        );
+
+        let mut bad_magic_errors = Vec::new();
+        let not_wasm = super::super::single_file::encode_base64(b"not-a-wasm-binary");
+        validate_single_file(&html_with_wasm(&not_wasm), &mut bad_magic_errors);
+        assert!(
+            bad_magic_errors.iter().any(|e| e.contains("magic header")),
+            "{bad_magic_errors:?}"
+        );
+    }
 }

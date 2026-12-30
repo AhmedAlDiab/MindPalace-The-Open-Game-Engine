@@ -20,6 +20,8 @@ pub(crate) struct CargoManifest {
     target: BTreeMap<String, Dependencies>,
     #[serde(default)]
     profile: BTreeMap<String, toml::Value>,
+    #[serde(default)]
+    features: BTreeMap<String, toml::Value>,
 }
 
 #[derive(Deserialize)]
@@ -87,6 +89,11 @@ impl CargoManifest {
 
     pub fn has_web_profile(&self) -> bool {
         self.profile.contains_key("web")
+    }
+
+    /// Return `true` when `Cargo.toml` declares a `[features]` entry named `name`.
+    pub fn has_feature(&self, name: &str) -> bool {
+        self.features.contains_key(name)
     }
 
     pub fn runner_package(&self) -> Option<&str> {

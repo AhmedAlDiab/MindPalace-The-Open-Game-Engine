@@ -13,6 +13,7 @@ use mp_tools::snap_matrix::{
 use super::SnapStepSpec;
 use crate::{EXIT_ASSET, EXIT_VALIDATION};
 
+#[derive(Debug)]
 pub(super) struct StepFail {
     pub step: &'static str,
     pub exit_code: u8,
@@ -142,7 +143,7 @@ pub(super) fn render_snap(
     out_path: &Path,
     snap: &SnapStepSpec,
     dry_run: bool,
-) -> Result<(), StepFail> {
+) -> Result<bool, StepFail> {
     let canvas = app.canvas_size();
     let width = snap.width.unwrap_or(canvas.0);
     let height = snap.height.unwrap_or(canvas.1);
@@ -155,7 +156,7 @@ pub(super) fn render_snap(
         ));
     }
     if dry_run {
-        return Ok(());
+        return Ok(false);
     }
     let mut renderer = HeadlessRenderer::new(width, height).map_err(|e| {
         StepFail::new(
@@ -206,7 +207,7 @@ pub(super) fn render_snap(
     }
     mp_tools::write_png(out_path, width, height, &rgba)
         .map_err(|e| StepFail::new("snap", EXIT_ASSET, e, "ensure snap output path is writable"))?;
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn build_app(

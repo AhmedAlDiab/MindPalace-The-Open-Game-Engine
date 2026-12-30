@@ -168,27 +168,39 @@ pub fn run(
         &mut restore_guard,
     );
     match outcome {
-        Ok((state_hash, step_count, step_names)) => {
+        Ok((state_hash, step_count, step_names, snap_skipped)) => {
             restore_guard.disarm();
             if json_output {
                 if verbose {
-                    let value = json!({
+                    let mut value = json!({
                         "ok": true,
                         "state_hash": state_hash,
                         "steps": step_count,
                         "step_names": step_names,
                         "dry_run": dry_run,
                     });
+                    if snap_skipped {
+                        value["skipped"] = json!(true);
+                        value["reason"] = json!("dry-run skips GPU rendering");
+                    }
                     print_json_verbose(&value);
                 } else {
                     // Compact single-line pass envelope (~45-60 B).
-                    let line = json!({
+                    let mut line = json!({
                         "ok": true,
                         "state_hash": state_hash,
                         "steps": step_count,
                     });
+                    if snap_skipped {
+                        line["skipped"] = json!(true);
+                        line["reason"] = json!("dry-run skips GPU rendering");
+                    }
                     println!("{}", serde_json::to_string(&line).expect("json serializes"));
                 }
+            } else if snap_skipped {
+                println!(
+                    "batch ok: {step_count} steps, state_hash={state_hash} (snap skipped: dry-run skips GPU rendering)"
+                );
             } else {
                 println!("batch ok: {step_count} steps, state_hash={state_hash}");
             }
@@ -246,7 +258,7 @@ fn execute(
     dry_run: bool,
     atomic: bool,
     restore_guard: &mut SceneRestoreGuard<'_>,
-) -> Result<(String, usize, Vec<&'static str>), StepFail> {
+) -> Result<(String, usize, Vec<&'static str>, bool), StepFail> {
     let mut step_names = Vec::new();
     let mut working_bytes = original_bytes.to_vec();
 
@@ -349,6 +361,19 @@ fn execute(
         .sim
         .as_ref()
         .and_then(|s| s.default_date.as_deref());
+    if dry_run && spec.snap.is_some() {
+        let mut asset_report = mp_tools::validate_scene_assets(&scene, scene_path);
+        if !asset_report.errors.is_empty() {
+            crate::validate_hints::enrich(&mut asset_report);
+            let first = &asset_report.errors[0];
+            return Err(StepFail::new(
+                "snap",
+                EXIT_VALIDATION,
+                first.message.clone(),
+                first.hint.clone(),
+            ));
+        }
+    }
     let mut app = steps::build_app(
         scene,
         scene_path,
@@ -397,11 +422,15 @@ fn execute(
         step_names.push("matrix");
     }
 
+    let mut snap_skipped = false;
     if let (Some(snap), Some(out)) = (&spec.snap, snap_out) {
-        steps::render_snap(&app, out, snap, dry_run)?;
-        step_names.push("snap");
+        if steps::render_snap(&app, out, snap, dry_run)? {
+            step_names.push("snap");
+        } else {
+            snap_skipped = true;
+        }
     }
 
     let count = step_names.len();
-    Ok((state_hash, count, step_names))
+    Ok((state_hash, count, step_names, snap_skipped))
 }

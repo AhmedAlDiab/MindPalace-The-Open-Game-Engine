@@ -110,7 +110,6 @@ pub fn error_excerpt(log_text: &str) -> Vec<String> {
         "Caused by",
         "Execution failed",
         "BUILD FAILED",
-        "e: ",
     ];
     let mut primary: Vec<String> = Vec::new();
     let mut secondary: Vec<String> = Vec::new();
@@ -123,6 +122,7 @@ pub fn error_excerpt(log_text: &str) -> Vec<String> {
         }
         let is_task = line.contains("> Task");
         let is_primary = primary_markers.iter().any(|marker| line.contains(marker))
+            || line.starts_with("e: ")
             || (is_task && line.contains("FAILED"));
         if is_primary {
             if !primary.contains(&line) {
@@ -261,5 +261,19 @@ mod tests {
         remember(PathBuf::from("x.log"));
         assert_eq!(take(), Some(PathBuf::from("x.log")));
         assert_eq!(take(), None, "a report must not reuse a stale log");
+    }
+
+    #[test]
+    fn kotlin_error_prefix_ignores_note_and_file_lines() {
+        let log = concat!(
+            "Note: some file: uses unchecked operations.\n",
+            "File: /tmp/Foo.kt:12\n",
+            "e: file:///tmp/Foo.kt:12:5 Unresolved reference: bar\n",
+        );
+        let excerpt = error_excerpt(log);
+        assert_eq!(
+            excerpt,
+            vec!["e: file:///tmp/Foo.kt:12:5 Unresolved reference: bar"]
+        );
     }
 }

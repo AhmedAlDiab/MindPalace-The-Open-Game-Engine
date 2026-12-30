@@ -1352,7 +1352,7 @@ mod tests {
             ("snap", "--expct"),
             ("preview", "--expct"),
             ("sim", "--phone-frame"),
-            ("snap", "--ticks"),
+            ("snap", "--dump-state"),
             ("preview", "--expect"),
         ] {
             let err = Args::parse(command, &[flag.into(), "value".into()]).unwrap_err();

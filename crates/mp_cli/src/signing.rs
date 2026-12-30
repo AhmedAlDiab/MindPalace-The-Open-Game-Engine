@@ -6,27 +6,33 @@
 //! never read, logged or forwarded: Gradle loads them itself, so they cannot
 //! leak into a process list.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Where a release build gets its signing key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SigningSource {
     /// `android/keystore.properties` with all four keys.
     Keystore,
     /// `MP_KEYSTORE_PATH`, `MP_KEYSTORE_PASSWORD`, `MP_KEY_ALIAS`,
     /// `MP_KEY_PASSWORD`.
     Env,
+    /// `android/keystore.properties` had all four keys, but `storeFile` does not exist.
+    MissingStoreFile(PathBuf),
+    /// `android/keystore.properties` exists, but is missing or blank for one or more required keys.
+    IncompleteProperties(Vec<&'static str>),
     /// No release key: Gradle signs with the debug keystore.
     DebugFallback,
 }
 
 impl SigningSource {
     /// Stable JSON token.
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::Keystore => "keystore",
             Self::Env => "env",
-            Self::DebugFallback => "debug-fallback",
+            Self::MissingStoreFile(_) | Self::IncompleteProperties(_) | Self::DebugFallback => {
+                "debug-fallback"
+            }
         }
     }
 
@@ -40,18 +46,34 @@ impl SigningSource {
     /// check) passes `--allow-debug-signing`.
     ///
     /// Returns the message to report when the gate rejects the build.
-    pub fn check_release(self, release: bool, allow_debug: bool) -> Result<(), String> {
-        if !release || self != Self::DebugFallback || allow_debug {
+    pub fn check_release(&self, release: bool, allow_debug: bool) -> Result<(), String> {
+        if !release || matches!(self, Self::Keystore | Self::Env) || allow_debug {
             return Ok(());
         }
-        Err(
-            "release build would be signed with the debug keystore: write \
-             android/keystore.properties (storeFile, storePassword, keyAlias, \
-             keyPassword) or set MP_KEYSTORE_PATH, MP_KEYSTORE_PASSWORD, \
-             MP_KEY_ALIAS and MP_KEY_PASSWORD; pass --allow-debug-signing only for a \
-             local, non-published build"
-                .to_owned(),
-        )
+        match self {
+            Self::MissingStoreFile(path) => Err(format!(
+                "android/keystore.properties references missing storeFile `{}`; \
+                 create the keystore or fix storeFile (or pass --allow-debug-signing only for a \
+                 local, non-published build)",
+                path.display()
+            )),
+            Self::IncompleteProperties(missing) => Err(format!(
+                "android/keystore.properties is incomplete (missing or empty: {}); \
+                 fill all required keys or set MP_KEYSTORE_PATH, MP_KEYSTORE_PASSWORD, \
+                 MP_KEY_ALIAS and MP_KEY_PASSWORD (or pass --allow-debug-signing only for a \
+                 local, non-published build)",
+                missing.join(", ")
+            )),
+            Self::DebugFallback => Err(
+                "release build would be signed with the debug keystore: write \
+                 android/keystore.properties (storeFile, storePassword, keyAlias, \
+                 keyPassword) or set MP_KEYSTORE_PATH, MP_KEYSTORE_PASSWORD, \
+                 MP_KEY_ALIAS and MP_KEY_PASSWORD; pass --allow-debug-signing only for a \
+                 local, non-published build"
+                    .to_owned(),
+            ),
+            Self::Keystore | Self::Env => Ok(()),
+        }
     }
 }
 
@@ -66,32 +88,48 @@ pub fn detect(root: &Path) -> SigningSource {
 /// Testable form: `env` resolves a variable name.
 pub fn detect_with(root: &Path, env: impl Fn(&str) -> Option<String>) -> SigningSource {
     match read_properties(root) {
-        Some(properties)
-            if REQUIRED_KEYS.iter().all(|key| {
-                properties
-                    .iter()
-                    .any(|(name, value)| name == key && !value.is_empty())
-            }) =>
-        {
-            if properties
+        Some(properties) => {
+            let missing: Vec<&'static str> = REQUIRED_KEYS
+                .iter()
+                .copied()
+                .filter(|key| {
+                    !properties
+                        .iter()
+                        .any(|(name, value)| name == key && !value.is_empty())
+                })
+                .collect();
+            if !missing.is_empty() {
+                let fallback = fallback_source(&env);
+                return if fallback == SigningSource::Env {
+                    fallback
+                } else {
+                    SigningSource::IncompleteProperties(missing)
+                };
+            }
+            let store_path = properties
                 .iter()
                 .find(|(name, _)| name == "storeFile")
-                .is_some_and(|(_, path)| {
+                .map(|(_, path)| {
                     let path = Path::new(path);
-                    let path = if path.is_absolute() {
+                    if path.is_absolute() {
                         path.to_path_buf()
                     } else {
                         root.join("android").join(path)
-                    };
-                    path.is_file()
+                    }
                 })
-            {
+                .expect("storeFile checked present");
+            if store_path.is_file() {
                 SigningSource::Keystore
             } else {
-                fallback_source(&env)
+                let fallback = fallback_source(&env);
+                if fallback == SigningSource::Env {
+                    fallback
+                } else {
+                    SigningSource::MissingStoreFile(store_path)
+                }
             }
         }
-        _ => fallback_source(&env),
+        None => fallback_source(&env),
     }
 }
 
@@ -158,14 +196,43 @@ mod tests {
     }
 
     #[test]
-    fn a_blank_value_falls_back() {
+    fn a_blank_value_reports_incomplete_properties() {
         let dir = scratch("blank");
         std::fs::write(
             dir.join("android/keystore.properties"),
             "storeFile=release.jks\nstorePassword=\nkeyAlias=b\nkeyPassword=c\n",
         )
         .unwrap();
-        assert_eq!(detect_with(&dir, no_env), SigningSource::DebugFallback);
+        let detected = detect_with(&dir, no_env);
+        assert_eq!(
+            detected,
+            SigningSource::IncompleteProperties(vec!["storePassword"])
+        );
+        assert_eq!(detected.as_str(), "debug-fallback");
+        let msg = detected
+            .check_release(true, false)
+            .expect_err("incomplete properties must fail release");
+        assert!(msg.contains("storePassword"), "{msg}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_store_file_is_named_distinctly() {
+        let dir = scratch("missing-jks");
+        std::fs::write(
+            dir.join("android/keystore.properties"),
+            "storeFile=absent-release.jks\nstorePassword=a\nkeyAlias=b\nkeyPassword=c\n",
+        )
+        .unwrap();
+        let expected = dir.join("android/absent-release.jks");
+        let detected = detect_with(&dir, no_env);
+        assert_eq!(detected, SigningSource::MissingStoreFile(expected.clone()));
+        assert_eq!(detected.as_str(), "debug-fallback");
+        let msg = detected
+            .check_release(true, false)
+            .expect_err("missing storeFile must fail release");
+        assert!(msg.contains("absent-release.jks"), "{msg}");
+        assert!(msg.contains(&expected.display().to_string()), "{msg}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

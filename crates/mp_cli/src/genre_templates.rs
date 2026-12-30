@@ -224,3 +224,16 @@ const CARD_SCENE: &str = r#"{
   }
 }
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_genre_starter_scenes_pass_schema_validation() {
+        for genre in [Genre::Arcade, Genre::Puzzle, Genre::Grid, Genre::Card] {
+            mp_schema::validate_scene(genre.as_str(), genre.scene_json())
+                .unwrap_or_else(|report| panic!("{} starter invalid: {report:?}", genre.as_str()));
+        }
+    }
+}

@@ -219,3 +219,33 @@ fn script_profile_surfaces_first_runtime_error_message_and_tick() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn script_profile_reports_actual_dropped_ui_mutation_commands() {
+    let dir = temp_dir("dropped");
+    let overflow = dir.join("overflow.luau");
+    fs::write(
+        &overflow,
+        "--!strict\nlocal M = {}\nfunction M.on_tick(_state, _dt)\n  for i = 1, 300 do\n    mp.ui_text(\"w\" .. tostring(i), \"x\")\n  end\nend\nreturn M\n",
+    )
+    .unwrap();
+    let out = Command::new(mp())
+        .args(["script", "profile"])
+        .arg(&overflow)
+        .args(["--ticks", "1", "--seed", "7", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: Value = serde_json::from_slice(&out.stdout).expect("overflow profile json");
+    assert!(
+        v["dropped_commands"].as_u64().unwrap_or(0) > 0,
+        "expected dropped_commands > 0 when overflowing UI mutations, got: {v}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

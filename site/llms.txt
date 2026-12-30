@@ -1,0 +1,36 @@
+# MindPalace
+
+Deterministic 60 Hz 2D/3D Rust engine: JSON scenes, 0-alloc loops, `mp` CLI, 13-tool `mp mcp` (`<=8KB`).
+
+## Install
+C++17; Linux: `libasound2-dev pkg-config`. `cargo install mindpalace-cli --locked`.
+Dev: `cargo install --path crates/mp_cli --locked --force && mp doctor --record-engine-path . --json`.
+
+## Commands
+Call `mp capabilities --json` first (`<=24KB`).
+- `mp mcp [--tools|--read-only|--mode strict]` - 13 tools (incl. `mp_graph`)
+- `mp graph build|status|query` - dependency graph cache
+- `mp help search "<phrase>" --json` - ranked discovery
+- `mp validate [PATH] --json` - `.scene.json`/`.scene3d.json`/WGSL
+- `mp check --no-audio --skip-matrix --json` - headless checks
+- `mp snap --input|--expect-text|--run-init|--no-build --matrix --json`
+- `mp sim --until <c> --dump-targets --visible-only --json`
+- `mp playtest --non-spatial`; `mp schema digest [--3d]` (`2047B`/`569B`)
+- `mp scene set|patch|stats|undo` (`--expect-rev`, exit `5`)
+- `mp rewind [--diff]|diff|budget|script run|profile`
+- `mp bake <mesh|font|atlas|spine> --inspect` (`--filter`/`--scale`/`--preview-png`)
+- `mp build web --package|--no-shell|--compress-assets --portal itch|poki|crazygames|youtube`
+
+## Gotchas
+- `mindpalace-cli` (`crates/mp_cli`), `mindpalace-web` (`mp_web`).
+- `hecs` 0.11: `query::<(Entity, &T)>()`; HUD in `ScreenSpace`.
+- Pair `.atlas.rgba` + `.atlas.json`; `styled_ui_for` read-only (`present_headless_ui` drains).
+- `save_persistent`/`load_persistent` persist; `storage_mut()` is RAM.
+
+## Gates & Rule
+APK `< 5,000,000 B`, 16 KB ELF (`4/4 LOAD` `0x4000`, `zipalign -c -P 16 4`).
+0 Rust heap allocations in 18/18 `--release --locked` zero-allocation suites (31/31 tests); 24/24 determinism.
+Never edit engine sources to pass a game check.
+
+## Docs
+[AGENTS.md](AGENTS.md) | [BENCHMARKS.md](BENCHMARKS.md) | [docs/QUICKSTART.md](docs/QUICKSTART.md) | [docs/SAFETY.md](docs/SAFETY.md) | [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md) | [docs/GAME_DEV_GUIDE.md](docs/GAME_DEV_GUIDE.md)

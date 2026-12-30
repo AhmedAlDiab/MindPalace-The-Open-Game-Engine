@@ -175,9 +175,15 @@ pub(crate) fn bundle_stage(
 
     if playable_max_bytes.is_some() {
         if super::url_scan::contains_external_url_in_js(&js_text) {
+            let stripped = super::url_scan::strip_js_css_comments(&js_text);
+            let detail = super::url_scan::first_external_url_snippet(&stripped)
+                .map(|s| format!(": `{s}`"))
+                .unwrap_or_default();
             return Err(Failure::new(
                 ErrorClass::Publish,
-                "--playable bundle must not contain external http:// or https:// URLs",
+                format!(
+                    "--playable bundle must not contain external http:// or https:// URLs{detail}"
+                ),
             ));
         }
         for (key, bytes) in &files {
@@ -186,17 +192,25 @@ pub(crate) fn bundle_stage(
             }
             if let Ok(text) = std::str::from_utf8(bytes) {
                 let lower = key.to_ascii_lowercase();
-                let found = if lower.ends_with(".js") || lower.ends_with(".css") {
-                    super::url_scan::contains_external_url_in_js(text)
+                let (found, scan_text) = if lower.ends_with(".js") || lower.ends_with(".css") {
+                    let s = super::url_scan::strip_js_css_comments(text);
+                    let sl = s.to_ascii_lowercase();
+                    (sl.contains("http://") || sl.contains("https://"), s)
                 } else {
                     let t = text.to_ascii_lowercase();
-                    t.contains("http://") || t.contains("https://")
+                    (
+                        t.contains("http://") || t.contains("https://"),
+                        text.to_owned(),
+                    )
                 };
                 if found {
+                    let detail = super::url_scan::first_external_url_snippet(&scan_text)
+                        .map(|s| format!(": `{s}`"))
+                        .unwrap_or_default();
                     return Err(Failure::new(
                         ErrorClass::Publish,
                         format!(
-                            "--playable asset `{key}` must not contain external http:// or https:// URLs"
+                            "--playable asset `{key}` must not contain external http:// or https:// URLs{detail}"
                         ),
                     ));
                 }
@@ -204,9 +218,14 @@ pub(crate) fn bundle_stage(
         }
         let cleaned_html = super::url_scan::strip_html_comments_and_script_comments(&html);
         if cleaned_html.contains("http://") || cleaned_html.contains("https://") {
+            let detail = super::url_scan::first_external_url_snippet(&cleaned_html)
+                .map(|s| format!(": `{s}`"))
+                .unwrap_or_default();
             return Err(Failure::new(
                 ErrorClass::Publish,
-                "--playable bundle must not contain external http:// or https:// URLs",
+                format!(
+                    "--playable bundle must not contain external http:// or https:// URLs{detail}"
+                ),
             ));
         }
     } else {

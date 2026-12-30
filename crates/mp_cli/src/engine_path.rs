@@ -107,6 +107,13 @@ pub fn is_standalone_unset(flag: Option<&Path>) -> bool {
 
 /// Resolve the engine root. `flag` is the `--engine-path` value, if given.
 pub fn resolve_engine_root(flag: Option<&Path>) -> Result<EngineRoot, String> {
+    resolve_engine_root_with_env(flag, std::env::var("MINDPALACE_HOME").ok())
+}
+
+fn resolve_engine_root_with_env(
+    flag: Option<&Path>,
+    env_home: Option<String>,
+) -> Result<EngineRoot, String> {
     if let Some(dir) = flag {
         if is_engine_root(dir) {
             return Ok(EngineRoot {
@@ -119,7 +126,7 @@ pub fn resolve_engine_root(flag: Option<&Path>) -> Result<EngineRoot, String> {
             dir.display()
         ));
     }
-    if let Ok(env_root) = std::env::var("MINDPALACE_HOME") {
+    if let Some(env_root) = env_home {
         let trimmed = env_root.trim();
         if !trimmed.is_empty() {
             let dir = PathBuf::from(trimmed);
@@ -130,7 +137,7 @@ pub fn resolve_engine_root(flag: Option<&Path>) -> Result<EngineRoot, String> {
                 });
             }
             return Err(format!(
-                "MINDPALACE_HOME={env_root} is not a MindPalace engine checkout (expected crates/mp_player/Cargo.toml under it)"
+                "MINDPALACE_HOME=\"{env_root}\" is not a MindPalace engine checkout (expected crates/mp_player/Cargo.toml under it)"
             ));
         }
     }
@@ -317,5 +324,20 @@ mod tests {
         assert!(err.contains(&target.display().to_string()), "{err}");
         assert!(err.contains("failed to create"), "{err}");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn empty_mindpalace_home_is_unset_and_invalid_value_is_quoted() {
+        let ok = resolve_engine_root_with_env(None, Some(String::new()));
+        assert!(
+            ok.is_ok(),
+            "empty MINDPALACE_HOME must fall through: {ok:?}"
+        );
+        let err = resolve_engine_root_with_env(None, Some("/no/such engine dir".to_owned()))
+            .expect_err("invalid non-empty MINDPALACE_HOME must error");
+        assert!(
+            err.contains("MINDPALACE_HOME=\"/no/such engine dir\""),
+            "expected quoted value in error: {err}"
+        );
     }
 }

@@ -9,8 +9,12 @@ use serde_json::json;
 
 use crate::CliError;
 
+mod io;
 mod manage;
 pub(crate) mod sha256;
+
+#[cfg(test)]
+mod tests;
 
 pub(crate) use self::manage::{run_delete, run_list, run_prune};
 
@@ -164,6 +168,12 @@ fn next_created_seq(root: &Path) -> u64 {
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let p = entry.path();
+            if p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".tmp") || n.ends_with(".old"))
+            {
+                continue;
+            }
             if p.is_dir()
                 && let Ok(m) = load_manifest(&p)
             {
@@ -177,32 +187,12 @@ fn next_created_seq(root: &Path) -> u64 {
 pub(crate) fn run_save(id: &str, path: &Path, json_output: bool) -> Result<u8, CliError> {
     let cp_dir = checkpoint_dir(path, id)?;
     let created_seq = next_created_seq(path);
-    let files_dir = cp_dir.join("files");
-    if cp_dir.exists() {
-        fs::remove_dir_all(&cp_dir).map_err(|e| CliError::asset(e.to_string()))?;
-    }
-    fs::create_dir_all(&files_dir).map_err(|e| CliError::asset(e.to_string()))?;
     let tracked = collect_tracked_files(path)?;
-    let mut hashes = BTreeMap::new();
-    for (rel, bytes) in &tracked {
-        let safe = safe_rel_path(rel)?;
-        let dst = files_dir.join(safe);
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent).map_err(|e| CliError::asset(e.to_string()))?;
-        }
-        fs::write(&dst, bytes).map_err(|e| CliError::asset(e.to_string()))?;
-        hashes.insert(rel.clone(), sha256::hex(bytes));
+    for rel in tracked.keys() {
+        let _ = safe_rel_path(rel)?;
     }
-    let manifest = Manifest {
-        version: 1,
-        id: id.to_owned(),
-        created_seq,
-        files: hashes,
-    };
-    let encoded = serde_json::to_string_pretty(&manifest)
-        .map_err(|e| CliError::toolchain(format!("JSON encode failed: {e}")))?;
-    fs::write(cp_dir.join("manifest.json"), format!("{encoded}\n"))
-        .map_err(|e| CliError::asset(e.to_string()))?;
+    let parent_dir = checkpoints_dir(path);
+    let manifest = io::stage_and_swap(&parent_dir, &cp_dir, id, created_seq, &tracked)?;
     if json_output {
         crate::print_json(&json!({
             "ok": true, "command": "checkpoint save", "id": id,
@@ -216,11 +206,7 @@ pub(crate) fn run_save(id: &str, path: &Path, json_output: bool) -> Result<u8, C
 
 pub(crate) fn run_restore(id: &str, path: &Path, json_output: bool) -> Result<u8, CliError> {
     let cp_dir = checkpoint_dir(path, id)?;
-    let manifest = load_manifest(&cp_dir)?;
-    let files_dir = cp_dir.join("files");
-    for rel in manifest.files.keys() {
-        let _ = safe_rel_path(rel)?;
-    }
+    let (manifest, verified) = io::read_verified(&cp_dir, id)?;
     let current = collect_tracked_files(path)?;
     let mut removed = Vec::new();
     for rel in current.keys() {
@@ -229,15 +215,11 @@ pub(crate) fn run_restore(id: &str, path: &Path, json_output: bool) -> Result<u8
             removed.push(rel.clone());
         }
     }
-    for rel in manifest.files.keys() {
-        let safe = safe_rel_path(rel)?;
-        let (src, dst) = (files_dir.join(&safe), path.join(&safe));
+    for (safe, bytes) in verified {
+        let dst = path.join(&safe);
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(|e| CliError::asset(e.to_string()))?;
         }
-        let bytes = fs::read(&src).map_err(|e| {
-            CliError::asset(format!("checkpoint file {} missing: {e}", src.display()))
-        })?;
         fs::write(&dst, bytes).map_err(|e| CliError::asset(e.to_string()))?;
     }
     if json_output {

@@ -39,6 +39,12 @@ pub(crate) fn run_list(path: &Path, json_output: bool) -> Result<u8, CliError> {
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
             let p = entry.path();
+            if p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".tmp") || n.ends_with(".old"))
+            {
+                continue;
+            }
             if p.is_dir()
                 && let Ok(manifest) = load_manifest(&p)
             {

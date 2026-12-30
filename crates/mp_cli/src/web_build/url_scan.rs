@@ -169,6 +169,30 @@ pub(crate) fn contains_external_url_in_js(js: &str) -> bool {
     stripped.contains("http://") || stripped.contains("https://")
 }
 
+/// Return a ~60-byte UTF-8-safe snippet around the first `http://` or `https://` occurrence.
+pub(crate) fn first_external_url_snippet(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let pos = match (lower.find("http://"), lower.find("https://")) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => return None,
+    };
+    let mut start = pos.saturating_sub(20);
+    while start > 0 && !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = (pos + 40).min(text.len());
+    while end < text.len() && !text.is_char_boundary(end) {
+        end += 1;
+    }
+    let snippet = text[start..end]
+        .chars()
+        .map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch })
+        .collect::<String>();
+    Some(snippet.trim().to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,5 +231,14 @@ mod tests {
         let bad = "<html><head><script src=\"https://evil.example/x.js\"></script></head></html>";
         let bad_sanitized = strip_html_comments_and_script_comments(bad);
         assert!(bad_sanitized.contains("https://evil.example/x.js"));
+    }
+
+    #[test]
+    fn first_external_url_snippet_captures_surrounding_context() {
+        let js = "const endpoint = \"https://evil.example/api/v1/track?id=1\";\n";
+        let snippet = first_external_url_snippet(js).expect("must find url");
+        assert!(snippet.contains("https://evil.example"), "{snippet}");
+        assert!(snippet.len() <= 64, "snippet too long: {snippet}");
+        assert!(first_external_url_snippet("const ok = 42;").is_none());
     }
 }

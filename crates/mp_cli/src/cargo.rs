@@ -31,6 +31,7 @@ fn map_exit_code(code: Option<i32>) -> u8 {
 /// Run a prebuilt host runner binary directly without invoking `cargo build`.
 ///
 /// Fails with [`CliError::toolchain`] (exit 4) when the binary is not yet built.
+#[cfg(test)]
 pub fn run_no_build(
     root: &Path,
     package: &str,
@@ -38,7 +39,21 @@ pub fn run_no_build(
     args: &[String],
     json: bool,
 ) -> Result<u8, CliError> {
-    let bin = find_prebuilt_bin(root, package).ok_or_else(|| {
+    run_no_build_with_profile(root, package, command, args, json, None)
+}
+
+/// Run a prebuilt host runner binary for an optional Cargo profile without invoking `cargo build`.
+///
+/// Fails with [`CliError::toolchain`] (exit 4) when the binary is not yet built.
+pub fn run_no_build_with_profile(
+    root: &Path,
+    package: &str,
+    command: &str,
+    args: &[String],
+    json: bool,
+    profile: Option<&str>,
+) -> Result<u8, CliError> {
+    let bin = find_prebuilt_bin(root, package, profile).ok_or_else(|| {
         CliError::toolchain("host binary not built yet; run without --no-build first")
     })?;
     let mut cmd = CargoCommand::new(&bin);
@@ -83,12 +98,20 @@ pub fn run_no_build(
     Ok(code)
 }
 
-fn find_prebuilt_bin(root: &Path, package: &str) -> Option<std::path::PathBuf> {
+fn find_prebuilt_bin(
+    root: &Path,
+    package: &str,
+    requested_profile: Option<&str>,
+) -> Option<std::path::PathBuf> {
     let target_dir = std::env::var_os("CARGO_TARGET_DIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| root.join("target"));
     let exe_suffix = std::env::consts::EXE_SUFFIX;
-    for profile in ["debug", "release"] {
+    let profiles: Vec<&str> = match requested_profile {
+        Some(p) => vec![p],
+        None => vec!["debug", "release"],
+    };
+    for profile in profiles {
         let candidate = target_dir
             .join(profile)
             .join(format!("{package}{exe_suffix}"));
@@ -110,6 +133,18 @@ pub fn run(
     args: &[String],
     json: bool,
 ) -> Result<u8, CliError> {
+    run_with_profile(root, package, command, args, json, None)
+}
+
+/// Run `cargo run --quiet --package <package> [--profile <name>] -- <command> <args>` in `root`.
+pub fn run_with_profile(
+    root: &Path,
+    package: &str,
+    command: &str,
+    args: &[String],
+    json: bool,
+    profile: Option<&str>,
+) -> Result<u8, CliError> {
     let program = "cargo";
     let mut cargo = CargoCommand::new(program);
     cargo
@@ -117,10 +152,11 @@ pub fn run(
         .arg("run")
         .arg("--quiet")
         .arg("--package")
-        .arg(package)
-        .arg("--")
-        .arg(command)
-        .args(args);
+        .arg(package);
+    if let Some(profile) = profile {
+        cargo.arg("--profile").arg(profile);
+    }
+    cargo.arg("--").arg(command).args(args);
     crate::toolchain_preflight::apply_cargo_cache_env(&mut cargo, root);
     let _run_dir = crate::headless_env::HeadlessRunDir::create().ok();
     if let Some(dir) = _run_dir.as_ref() {

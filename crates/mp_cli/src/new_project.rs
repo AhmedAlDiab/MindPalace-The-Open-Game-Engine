@@ -66,6 +66,11 @@ pub fn scaffold_with_layout_options(
         .map(crate::genre_templates::Genre::parse)
         .transpose()?;
     let template = template.unwrap_or("empty");
+    if parsed_genre.is_some() && matches!(template, "rust" | "luau" | "3d" | "slice") {
+        return Err(CliError::validation(format!(
+            "--genre cannot be combined with `--template {template}`; omit `--template` or use `--template empty`"
+        )));
+    }
     // Validate the derived package before creating the destination. In
     // particular, a project named `class` would derive
     // `com.mindpalace.class`, which Java rejects even though the name is
@@ -111,7 +116,8 @@ pub fn scaffold_with_layout_options(
         crate::genre_templates::apply_genre(root, selected)?;
     }
     crate::new_project_layout::apply_layout_options(root, layout)?;
-    crate::manifest::Manifest::load(root)?;
+    let manifest = crate::manifest::Manifest::load(root)?;
+    manifest.validate_scripting_cargo_feature(root)?;
     let entry_source = match template {
         "rust" | "3d" | "slice" => "core/src/lib.rs",
         "luau" => "scripts/main.luau",
@@ -182,5 +188,26 @@ mod tests {
         assert!(value["path"].as_str().unwrap().contains("out"));
         assert!(value["project_dir"].as_str().unwrap().contains("out"));
         assert!(Path::new(value["entry_source"].as_str().unwrap()).ends_with("core/src/lib.rs"));
+    }
+
+    #[test]
+    fn genre_is_rejected_with_compiled_templates() {
+        let root = std::env::temp_dir().join(format!("mp-new-genre-reject-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for tmpl in ["rust", "luau", "3d", "slice"] {
+            let err = scaffold_with_layout_options(
+                &root,
+                "demo",
+                Some(tmpl),
+                Some("arcade"),
+                None,
+                crate::new_project_layout::LayoutOptions::default(),
+            )
+            .expect_err("genre with compiled template must fail");
+            assert_eq!(err.code, crate::EXIT_VALIDATION, "{tmpl}: {err:?}");
+            assert!(err.message.contains("--genre"), "{tmpl}: {err:?}");
+            assert!(err.message.contains(tmpl), "{tmpl}: {err:?}");
+        }
+        assert!(!root.exists(), "must fail before creating project dir");
     }
 }

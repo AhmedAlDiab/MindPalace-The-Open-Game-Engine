@@ -174,7 +174,7 @@ pub fn run(opts: ScriptProfileOptions) -> Result<u8, CliError> {
             "tick": tick,
             "message": message,
         })),
-        "dropped_commands": 0,
+        "dropped_commands": app.ui_mutations().dropped(),
         "state_hash": state_hash,
         "over_budget": over_budget,
     });

@@ -46,7 +46,7 @@ const EXIT_ENTRIES: &[ExplainEntry] = &[
         code: "3",
         kind: "exit_code",
         exit_code: 3,
-        cause: "Deterministic simulation hash, state snapshot, or golden image diverged.",
+        cause: "Deterministic simulation hash, state snapshot, or golden image diverged, or a verification, budget, bundle, or asset gate failed.",
         fix: "Inspect the diff or bisect report (`mp bisect` / `mp snap --diff`) before updating baselines.",
         doc_anchor: DOC_EXIT,
     },
@@ -211,6 +211,14 @@ const EXTRA_ERROR_ENTRIES: &[ExplainEntry] = &[
         exit_code: 1,
         cause: "A UI widget name contains disallowed characters.",
         fix: "Use alphanumeric, underscore, or hyphen characters in widget names.",
+        doc_anchor: DOC_ERROR,
+    },
+    ExplainEntry {
+        code: "MISSING_GLYPH",
+        kind: "error_code",
+        exit_code: 1,
+        cause: "A TextMsdf entity or UI widget text/label uses a character not present in the resolved .msdf.json font atlas.",
+        fix: "Re-bake the font with `mp bake font --charset ...` to include the missing glyph(s).",
         doc_anchor: DOC_ERROR,
     },
     ExplainEntry {

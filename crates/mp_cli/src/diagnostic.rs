@@ -122,7 +122,7 @@ pub fn read_input_script(path: &Path) -> Result<InputScript, CliError> {
         ))
     })?;
     serde_json::from_str(&text).map_err(|error| {
-        CliError::asset(format!("invalid input script {}: {error}", path.display()))
+        CliError::validation(format!("invalid input script {}: {error}", path.display()))
     })
 }
 

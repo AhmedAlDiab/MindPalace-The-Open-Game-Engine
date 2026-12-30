@@ -131,6 +131,7 @@ pub fn cmd_build_android(
     let (root, manifest) = Manifest::find(path)?;
     options.abi.validate(aab)?;
     crate::build_inputs::validate(&root, &manifest)?;
+    manifest.validate_scripting_cargo_feature(&root)?;
     let feature_list: Vec<String> = match features {
         Some(list) => Manifest::validate_feature_list(list)?,
         None => manifest

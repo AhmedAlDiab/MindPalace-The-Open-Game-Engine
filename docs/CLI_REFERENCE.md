@@ -424,7 +424,7 @@ Example (abridged):
 | `0` | Success |
 | `1` | Validation / usage error (bad schema, unknown flags, manifest conflict) |
 | `2` | Asset / IO error (missing scene file or unreadable IO; a missing referenced atlas/font is a validation error, exit `1`) |
-| `3` | Divergence (`mp sim --expect` hash mismatch, or `mp diff` found differing snapshots) |
+| `3` | Divergence or failed verification/budget/bundle/asset gate (`mp sim --expect` hash mismatch, `mp diff` differing snapshots, `mp verify`, `mp budget`, `mp playtest` lost/stuck, or over-budget `mp script profile`) |
 | `4` | Toolchain / GPU failure, the base-release APK ceiling (`< 5,000,000 B (~4.77 MiB)` required), a release build without a release keystore, or a forwarded child process that failed outside `0`-`5` |
 | `5` | Scene revision conflict (`REV_MISMATCH`), including stale `--expect-rev` and refused `mp scene undo` overwrites |
 

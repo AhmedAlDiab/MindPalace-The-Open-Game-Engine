@@ -106,6 +106,7 @@ mod test_command;
 mod toolchain_preflight;
 mod trace_command;
 mod validate_hints;
+mod validate_project;
 mod verify_artifacts;
 mod verify_command;
 mod verify_device;
@@ -531,6 +532,9 @@ enum Command {
         /// Reuse the prebuilt host runner binary without invoking `cargo build`.
         #[arg(long = "no-build")]
         no_build: bool,
+        /// Optional Cargo profile forwarded when delegating to a compiled host binary.
+        #[arg(long)]
+        profile: Option<String>,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -726,6 +730,9 @@ enum Command {
         /// Reuse the prebuilt host runner binary without invoking `cargo build`.
         #[arg(long = "no-build")]
         no_build: bool,
+        /// Optional Cargo profile forwarded when delegating to a compiled host binary.
+        #[arg(long)]
+        profile: Option<String>,
         /// Attach `ScriptPlugin` and run tick 0 / `on_init` before snapping (scripted projects).
         #[arg(long = "run-init")]
         run_init: bool,
@@ -998,7 +1005,6 @@ enum Command {
         #[arg(long)]
         verbose: bool,
     },
-    /// Compare two canonical state dumps and report the first differences.
     /// Audit shippable project asset sizes against a target byte budget.
     Budget {
         /// Project directory to audit.
@@ -1839,6 +1845,18 @@ fn run_compiled(
     cargo::run(root, package, command, &args, want_json)
 }
 
+/// Forward a command to a game's statically compiled `mp_runner` binary with an optional Cargo profile.
+fn run_compiled_with_profile(
+    root: &Path,
+    package: &str,
+    command: &str,
+    args: Vec<String>,
+    profile: Option<&str>,
+) -> Result<u8, CliError> {
+    let want_json = json_requested() || args.iter().any(|a| a == "--json");
+    cargo::run_with_profile(root, package, command, &args, want_json, profile)
+}
+
 /// Forward a command to a prebuilt `mp_runner` binary without invoking `cargo build`.
 fn run_compiled_no_build(
     root: &Path,
@@ -1846,8 +1864,19 @@ fn run_compiled_no_build(
     command: &str,
     args: Vec<String>,
 ) -> Result<u8, CliError> {
+    run_compiled_no_build_with_profile(root, package, command, args, None)
+}
+
+/// Forward a command to a prebuilt `mp_runner` binary without invoking `cargo build`.
+fn run_compiled_no_build_with_profile(
+    root: &Path,
+    package: &str,
+    command: &str,
+    args: Vec<String>,
+    profile: Option<&str>,
+) -> Result<u8, CliError> {
     let want_json = json_requested() || args.iter().any(|a| a == "--json");
-    cargo::run_no_build(root, package, command, &args, want_json)
+    cargo::run_no_build_with_profile(root, package, command, &args, want_json, profile)
 }
 
 fn main() -> ExitCode {
@@ -2049,6 +2078,7 @@ fn main() -> ExitCode {
             date,
             time,
             no_build,
+            profile,
             json,
             verbose,
             path,
@@ -2070,6 +2100,7 @@ fn main() -> ExitCode {
                 date,
                 time,
                 no_build,
+                profile,
                 verbose,
             },
         ),
@@ -2176,6 +2207,7 @@ fn main() -> ExitCode {
             verbose,
             json,
             no_build,
+            profile,
             run_init,
         } => {
             let tick = tick.unwrap_or(0);
@@ -2312,6 +2344,7 @@ fn main() -> ExitCode {
                         verbose,
                         json,
                         no_build,
+                        profile.as_deref(),
                         run_init,
                     ),
                     Err(err) => Err(err),
@@ -3165,7 +3198,10 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
     }
     let scene_path = project::resolve_scene(path)?;
     let project_root = mp_platform::assets::project_root(&scene_path);
-    if let Err(err) = host_settings::validate_project_host_settings(&project_root) {
+    if let Err(err) = manifest::Manifest::for_input(&scene_path)
+        .and_then(|m| m.validate_scripting_cargo_feature(&project_root))
+        .and_then(|()| host_settings::validate_project_host_settings(&project_root))
+    {
         if json_output {
             print_json_with(
                 &json!({
@@ -3295,6 +3331,12 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
                 asset_report.warnings = schema_warnings;
             }
             mp_runtime::fx::append_transition_warnings(&file, &scene, &mut asset_report);
+            validate_project::validate_ui_glyph_coverage(
+                &file,
+                &scene,
+                &scene_path,
+                &mut asset_report,
+            );
             validate_hints::append_ui_font_warning(&file, &scene, &scene_path, &mut asset_report);
             if let Ok(settings) = manifest::Manifest::for_input(&scene_path)
                 && !settings.validation.required_entities.is_empty()
@@ -3345,6 +3387,84 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
                     eprintln!("{file}: {} asset error(s)", asset_report.errors.len());
                 }
                 return Ok(EXIT_VALIDATION);
+            }
+
+            if path.is_dir() {
+                let primary_canon = std::fs::canonicalize(&scene_path).ok();
+                let mut secondary_results = Vec::new();
+                for candidate in validate_project::discover_project_scenes(&project_root) {
+                    if std::fs::canonicalize(&candidate).ok() == primary_canon {
+                        continue;
+                    }
+                    let check =
+                        validate_project::validate_secondary_scene(&candidate, &project_root);
+                    for err in check.report.errors {
+                        asset_report.errors.push(err);
+                    }
+                    for warn in check.report.warnings {
+                        asset_report.warnings.push(warn);
+                    }
+                    secondary_results.push(check.file);
+                }
+                if !asset_report.errors.is_empty() {
+                    validate_hints::enrich_missing_assets(&mut asset_report, &scene_path);
+                    if json_output {
+                        validate_hints::enrich(&mut asset_report);
+                        let truncated = validate_hints::cap_for_json(&mut asset_report);
+                        print_json_with(
+                            &json!({
+                                "ok": false,
+                                "exit_code": EXIT_VALIDATION,
+                                "error": "validation failed",
+                                "file": file,
+                                "errors": asset_report.errors,
+                                "warnings": asset_report.warnings,
+                                "truncated": truncated,
+                            }),
+                            verbose,
+                        );
+                    } else {
+                        print_validation_text(&asset_report);
+                        eprintln!("{file}: {} validation error(s)", asset_report.errors.len());
+                    }
+                    return Ok(EXIT_VALIDATION);
+                }
+                if json_output {
+                    let mut output = json!({
+                        "ok": true,
+                        "file": file,
+                        "rev": scene_command::scene_rev(text.as_bytes()),
+                        "version": scene.version,
+                        "entities": scene.root_entities.len(),
+                        "canvas": {
+                            "width": scene.canvas.width,
+                            "height": scene.canvas.height,
+                        },
+                    });
+                    if !secondary_results.is_empty() {
+                        output["secondary_scenes"] = json!(secondary_results);
+                    }
+                    print_json_with(&validation_success_json(output, asset_report), verbose);
+                } else {
+                    print_validation_text(&asset_report);
+                    if secondary_results.is_empty() {
+                        println!(
+                            "{file}: ok ({} entities, {}x{})",
+                            scene.root_entities.len(),
+                            scene.canvas.width,
+                            scene.canvas.height
+                        );
+                    } else {
+                        println!(
+                            "{file}: ok ({} entities, {}x{}, +{} secondary scene(s))",
+                            scene.root_entities.len(),
+                            scene.canvas.width,
+                            scene.canvas.height,
+                            secondary_results.len()
+                        );
+                    }
+                }
+                return Ok(0);
             }
 
             if json_output {
@@ -3421,6 +3541,8 @@ struct SimOutput {
     time: Option<i64>,
     /// Reuse a prebuilt host runner binary without invoking `cargo build`.
     no_build: bool,
+    /// Optional Cargo profile forwarded when delegating to a compiled host binary.
+    profile: Option<String>,
     /// Bypass the 32 KB `--json` stdout cap.
     verbose: bool,
 }
@@ -3562,9 +3684,15 @@ fn cmd_sim(
             args.push("--verbose".to_owned());
         }
         if output.no_build {
-            return run_compiled_no_build(&root, &package, "sim", args);
+            return run_compiled_no_build_with_profile(
+                &root,
+                &package,
+                "sim",
+                args,
+                output.profile.as_deref(),
+            );
         }
-        return run_compiled(&root, &package, "sim", args);
+        return run_compiled_with_profile(&root, &package, "sim", args, output.profile.as_deref());
     }
     let scene_path = project::resolve_scene(path)?;
     let scene = match project::load_scene(&scene_path) {
@@ -3869,6 +3997,7 @@ fn cmd_snap(
     verbose: bool,
     json_output: bool,
     no_build: bool,
+    profile: Option<&str>,
     run_init: bool,
 ) -> Result<u8, CliError> {
     let text_assertions: Vec<snap_expect_text::TextAssertion> = expect_text
@@ -3948,9 +4077,9 @@ fn cmd_snap(
             args.push("--verbose".to_owned());
         }
         if no_build {
-            return run_compiled_no_build(&root, &package, "snap", args);
+            return run_compiled_no_build_with_profile(&root, &package, "snap", args, profile);
         }
-        return run_compiled(&root, &package, "snap", args);
+        return run_compiled_with_profile(&root, &package, "snap", args, profile);
     }
     let scene = project::load_scene(scene_path)?;
     let (canvas_width, canvas_height) = (scene.canvas.width.max(1), scene.canvas.height.max(1));

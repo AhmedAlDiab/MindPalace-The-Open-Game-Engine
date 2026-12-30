@@ -165,6 +165,12 @@ impl AndroidValidation for AndroidSection {
                          ca-app-pub-<digits>~<digits>"
                     )));
                 }
+                Some(id) if id == SAMPLE_ADMOB_APP_ID => {
+                    return Err(CliError::validation(format!(
+                        "android.admob_app_id `{id}` is Google's sample AdMob app ID; \
+                         replace it with your own AdMob app ID before building"
+                    )));
+                }
                 Some(_) => {}
             }
         }
@@ -207,6 +213,10 @@ impl AndroidValidation for AndroidSection {
         Ok(())
     }
 }
+
+/// Google's sample AdMob app ID used by standalone Android Studio fallbacks;
+/// rejected by `mp build android` so test ads never ship in real builds.
+const SAMPLE_ADMOB_APP_ID: &str = "ca-app-pub-3940256099942544~3347511713";
 
 /// `Some(trimmed)` when the field holds visible text.
 fn non_empty(value: Option<&str>) -> Option<&str> {
@@ -312,6 +322,27 @@ impl Manifest {
             )));
         }
         Ok((root.clone(), Self::load(&root)?))
+    }
+
+    /// Reject `features.scripting = true` on compiled templates whose `Cargo.toml`
+    /// does not declare a `scripting` feature.
+    pub fn validate_scripting_cargo_feature(&self, root: &Path) -> Result<(), CliError> {
+        if !self.features.scripting {
+            return Ok(());
+        }
+        let cargo_path = root.join("Cargo.toml");
+        if cargo_path.is_file() {
+            let cargo = crate::cargo_manifest::CargoManifest::read(&cargo_path)?;
+            if !cargo.has_feature(FEATURE_SCRIPTING) {
+                return Err(CliError::validation(
+                    "features.scripting = true is not supported by this project template because \
+                     Cargo.toml does not declare a `scripting` feature; scaffold with \
+                     `mp new --template luau` or declare `scripting = [\"mp_player_host/scripting\"]` \
+                     in Cargo.toml",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Validate an explicit `--features` list: known names only, and the two
@@ -561,6 +592,13 @@ mod tests {
 
     #[test]
     fn a_sample_admob_id_is_rejected() {
+        let android = android_with(&format!(
+            "[project]\nname = \"x\"\n\n[android]\nadmob_app_id = \"{SAMPLE_ADMOB_APP_ID}\"\n"
+        ));
+        let err = android
+            .validate_features(&[FEATURE_ADMOB.to_owned()])
+            .expect_err("Google's sample AdMob app ID must be rejected");
+        assert!(err.message.contains("sample"), "{err:?}");
         let android = android_with(
             "[project]\nname = \"x\"\n\n[android]\nadmob_app_id = \"ca-app-pub-3940256099942544~3347511713x\"\n",
         );
@@ -581,7 +619,7 @@ mod tests {
     #[test]
     fn a_well_formed_admob_id_passes() {
         let android = android_with(
-            "[project]\nname = \"x\"\n\n[android]\nadmob_app_id = \"ca-app-pub-3940256099942544~3347511713\"\n",
+            "[project]\nname = \"x\"\n\n[android]\nadmob_app_id = \"ca-app-pub-1234567890123456~1234567890\"\n",
         );
         assert!(
             android
@@ -590,6 +628,49 @@ mod tests {
         );
         // The id is only required when the feature is enabled.
         assert!(android.validate_features(&[]).is_ok());
+    }
+
+    #[test]
+    fn scripting_feature_requires_cargo_declaration_on_compiled_projects() {
+        let base = std::env::temp_dir().join(format!("mp-scripting-feat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let rust_dir = base.join("rust_proj");
+        crate::project::scaffold(&rust_dir, "rust-demo").unwrap();
+        crate::scaffold::write_rust_project_with_mode(
+            &rust_dir,
+            "rust-demo",
+            crate::scaffold::EngineDepMode::CratesIo("0.21.0"),
+        )
+        .unwrap();
+        let manifest_path = rust_dir.join("mindpalace.toml");
+        let text = std::fs::read_to_string(&manifest_path).unwrap();
+        let updated = if text.contains("[features]") {
+            text.replace("[features]", "[features]\nscripting = true")
+        } else {
+            format!("{text}\n[features]\nscripting = true\n")
+        };
+        std::fs::write(&manifest_path, updated).unwrap();
+        let manifest = Manifest::load(&rust_dir).unwrap();
+        let err = manifest
+            .validate_scripting_cargo_feature(&rust_dir)
+            .expect_err("rust template lacks scripting Cargo feature");
+        assert!(err.message.contains("--template luau"), "{err:?}");
+
+        let luau_dir = base.join("luau_proj");
+        crate::project::scaffold(&luau_dir, "luau-demo").unwrap();
+        crate::scaffold_luau::write_luau_project_with_mode(
+            &luau_dir,
+            "luau-demo",
+            crate::scaffold::EngineDepMode::CratesIo("0.21.0"),
+        )
+        .unwrap();
+        let luau_manifest = Manifest::load(&luau_dir).unwrap();
+        assert!(
+            luau_manifest
+                .validate_scripting_cargo_feature(&luau_dir)
+                .is_ok()
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

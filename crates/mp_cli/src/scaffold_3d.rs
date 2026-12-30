@@ -168,8 +168,10 @@ strip = false
     );
     std::fs::write(root.join("src/lib.rs"), lib).map_err(io_error)?;
 
+    let escaped_name =
+        serde_json::to_string(name).map_err(|e| CliError::validation(e.to_string()))?;
     let scene = format!(
-        "{{\n  \"version\": 1,\n  \"name\": \"{name}\",\n  \"canvas\": {{\n    \"width\": 720,\n    \"height\": 1280,\n    \"background\": [0.08, 0.10, 0.16, 1.0]\n  }},\n  \"root_entities\": []\n}}\n"
+        "{{\n  \"version\": 1,\n  \"name\": {escaped_name},\n  \"canvas\": {{\n    \"width\": 720,\n    \"height\": 1280,\n    \"background\": [0.08, 0.10, 0.16, 1.0]\n  }},\n  \"root_entities\": []\n}}\n"
     );
     std::fs::write(root.join(DEFAULT_SCENE), scene).map_err(io_error)?;
     std::fs::write(
@@ -204,5 +206,19 @@ fn template_3d_crates_io_mode_emits_versioned_manifests_and_wasm_entry() {
     assert!(host_cargo.contains(
         r#"[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]"#
     ));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn template_3d_escapes_special_chars_in_scene_name() {
+    let root = std::env::temp_dir().join(format!("mp-3d-esc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let special = "demo \"3d\"\\game";
+    crate::project::scaffold(&root, "demo-3d").unwrap();
+    write_3d_project_with_mode(&root, special, EngineDepMode::CratesIo("0.21.0")).unwrap();
+    let scene_text = std::fs::read_to_string(root.join(DEFAULT_SCENE)).unwrap();
+    let scene = mp_schema::validate_scene("main.scene.json", &scene_text)
+        .expect("escaped 3d scene JSON must validate");
+    assert_eq!(scene.name, special);
     let _ = std::fs::remove_dir_all(&root);
 }
